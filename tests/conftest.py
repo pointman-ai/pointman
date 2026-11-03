@@ -204,6 +204,6 @@ class _Postgres:
 
         pg.close_pools()
         with cls._connect() as a:
-            for name in cls.made:
+            for name in list(cls.made):
                 a.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
         cls.made.clear()

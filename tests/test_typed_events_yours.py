@@ -10,7 +10,7 @@ from tests.test_needs import bind, report
 from tests.test_server import make_token
 from tests.test_terminals import device, eventually
 from tests.test_themes import MINE, builtins  # noqa: F401  (builtins is a fixture)
-from tests.test_typed_events import NEXT, cursor, linked_ids, new_thread, of, ok, since
+from tests.test_typed_events import NEXT, cursor, linked_ids, new_channel, of, ok, since
 from tests.test_v1 import machine_ref
 
 ON_EXIT = "app.panes.terminal.on_exit"
@@ -71,7 +71,7 @@ def test_items_made_changed_and_moved(env):  # noqa: F811
     assert t["work"]["owner"] == {"id": james_id, "name": "james"} and t["work"]["doers"] == [{"id": scene_id, "name": "scene"}]
     assert t["work"]["labels"] == ["types"] and t["work"]["createdAt"].endswith("Z")
     event = next(e for e in of(page, "itemCreated") if "task" in e["itemCreated"])
-    assert event["workspace"] == {"id": "ws_1", "name": "james"} and "channel" not in event and "thread" not in event
+    assert event["workspace"]["id"] == "ws_1" and "channel" not in event and "inThread" not in event
     # changed: as it is now, once (the move is its own event, not an itemUpdated as well)
     [changed] = about(of(page, "itemUpdated"), "itemUpdated", "task", tid)
     assert changed["task"]["work"]["title"] == "Type every event"
@@ -138,8 +138,8 @@ def test_what_needs_you_is_yours_alone(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
     olive = make_token(env["data"], "olive", "member", "human")
     start, theirs = cursor(c, james), cursor(c, olive)
-    thr = new_thread(c, scene, "Grade", "@james which grade do you want, warm or cool?")
-    root = thr["id"].replace("thr", "post")
+    ch = new_channel(c, scene, "Grade", "@james which grade do you want, warm or cool?")
+    root = ch["lastPost"]["id"]
 
     def lists(after) -> list[list[dict]]:
         return [e["needsYouChanged"].get("items", []) for e in of(since(c, james, after), "needsYouChanged")]
@@ -150,25 +150,27 @@ def test_what_needs_you_is_yours_alone(env):  # noqa: F811
     assert item["kind"] == "KIND_QUESTION" and item["post"]["blocks"][0]["text"]["markdown"].startswith("@james which")
     page = since(c, james, start)
     assert "scene" in {m["handle"] for m in page["linked"]["members"]}
-    assert thr["id"] in linked_ids(page, "threads") and root not in linked_ids(page, "posts")
+    # the channel comes whole in its channel.created, so it isn't summarised again, and the post is whole too
+    assert of(page, "channelCreated")[-1]["channelCreated"]["channel"]["id"] == ch["id"]
+    assert ch["id"] not in linked_ids(page, "channels") and root not in linked_ids(page, "posts")
 
     # a node's record for him, with what its button opens
     bind(env)
     after = cursor(c, james)
-    n = int(root.removeprefix("post_"))
+    n, at = int(ch["id"].removeprefix("ch_")), int(root.removeprefix("post_"))
     build = {"id": "studio/checks/build", "state": "blocked", "kind": "permission", "app": "terraform",
              "title": "terraform apply", "msg": "Apply 3 to add?", "for": ["james"],
-             "action": {"label": "Open it", "open": f"pointman://thread/{n}?post={n}"}}
+             "action": {"label": "Open it", "open": f"pointman://channel/{n}?post={at}"}}
     assert report(env, build).status_code == 200
     got = of(since(c, james, after), "needsYouChanged")
     [record] = got[-1]["needsYouChanged"]["records"]
     assert record["id"] == "studio/checks/build" and record["state"] == "STATE_BLOCKED"
     assert record["kind"] == "KIND_PERMISSION" and record["alert"] is True and record["node"] == machine_ref(env)
-    assert record["thread"] == {"id": thr["id"]} and record["post"] == {"id": root}
-    assert record["action"] == {"label": "Open it", "open": f"pointman://thread/{n}?post={n}"}
+    assert record["channel"] == {"id": ch["id"]} and record["post"] == {"id": root}
+    assert record["action"] == {"label": "Open it", "open": f"pointman://channel/{n}?post={at}"}
     assert record["title"] == "terraform apply" and record["updatedAt"].endswith("Z") and int(record["version"]) >= 1
     assert [i["post"]["id"] for i in got[-1]["needsYouChanged"]["items"]] == [root]   # (and the post still)
-    assert "channel" not in got[-1] and "thread" not in got[-1]
+    assert "channel" not in got[-1] and "inThread" not in got[-1]
 
     # done on one of his apps: the list without it
     after = cursor(c, james)

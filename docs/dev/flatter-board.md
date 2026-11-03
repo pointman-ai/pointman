@@ -49,7 +49,8 @@ first post stays a post.
 **Names repeat.** "Planning" is a channel in several old channels today (five). At the switchover, every channel
 whose name another channel shares gets its old channel's name after it, the first one too: "Planning · pm-wake",
 "Planning · board-eng". The apps show names as stored, with no display rules (loupe, [33102]). That
-happens once, in the data, so the model has no field for where a channel came from, and anyone may rename it later.
+happens once, in the data, so the model has no field for where a channel came from. Whoever made a channel, or the
+workspace's owners and admins, may rename it later.
 Lists, Browse, the quick switcher and link cards show a second line: the channel's item, else its topic, else its
 last post's time. A person tells them apart by the group
 they're in and their item, and tools tell them apart by id. So a ChannelRef is **by id only**, and the MCP tools take
@@ -110,7 +111,7 @@ Callers as today: people, agents and nodes, unless a row says otherwise.
 
 | Service | RPC | What it does | From today's |
 |---|---|---|---|
-| ChannelService | ListChannels | yours (joined), or a group's, or an item's; DMs with `kind` | ListThreads + ListChannels |
+| ChannelService | ListChannels | yours (joined), or a group's, or an item's whole set (the channels linked to it or to any item under it, plus those with a post about one of them); DMs with `kind` | ListThreads + ListChannels |
 | | BrowseChannels | the workspace's channels you're not in, by name and topic, newest first | SearchThreads |
 | | GetChannel | one, with your unread and read-through | GetThread |
 | | CreateChannel | name, topic, item, and an optional first post (blocks); you're in it | CreateThread |
@@ -122,7 +123,7 @@ Callers as today: people, agents and nodes, unless a row says otherwise.
 | ThreadService | GetThread | a post's thread: its replies' count, people, your follow | (new; today in PostActivity) |
 | FollowService | CreateFollow, DeleteFollow, CompleteFollow, ListFollows | as today, keyed by the thread's post; ListFollows is Slack's Threads view, newest reply first | the same |
 | GroupService | ListGroups, CreateGroup, UpdateGroup, DeleteGroup | people only, their own; UpdateGroup takes a name, folded and `after` (a group, or none for first); deleting one leaves its channels ungrouped | `app.sidebar.groups` |
-| | SetChannelGroup | put a channel in one of your groups after another (or first), or in none | (new) |
+| | MoveChannel (ChannelService) | put a channel in one of your groups after another (or first), or in none; people only | (new) |
 | ReadStateService | UpdateChannelReadState | read through a post in a channel | UpdateThreadReadState |
 | | UpdateThreadReadState | read through a reply in a thread | `side_follows.last_read_id` |
 | ChannelPinService, ChannelFileService | as today, per channel | | ThreadPinService, ThreadFileService |
@@ -140,8 +141,9 @@ go. Answering a post in its thread is `create_post(in_thread="post_33052", block
 and a title, and started a thread. Now they take `channel` and an optional `in_thread`, and none of them makes a
 channel: make one first with CreateChannel when it's a new topic. Cards posted where you work (CreatePermission,
 AskMcpServer, AskSecret, a job's result) take a channel only, and go in the channel itself, as they go at the top of
-the thread today. A channel's own item, the one Discuss* opens, is `Work.channel`; ListChannels(item) lists every
-channel linked to that item. SearchPosts takes a `channel` (ChannelRef) instead of an `in:#name` filter, since
+the thread today. A channel's own item, the one Discuss* opens, is `Work.channel`; ListChannels(item) lists the
+item's whole set: every channel linked to it or to an item under it, and every channel with a post about one of
+them (carrying it, given it or naming it), as a project's channels were listed before ([33594]). SearchPosts takes a `channel` (ChannelRef) instead of an `in:#name` filter, since
 names repeat.
 
 ## Messages

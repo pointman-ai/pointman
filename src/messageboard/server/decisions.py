@@ -54,18 +54,17 @@ def check(options, pick) -> tuple[list[str], int | None]:
 
 def deciders(conn, message_id: int) -> list[int]:
     """Who a decision is for: the people the post @mentions, else the people who've posted in its
-    thread, else the board's owner."""
+    channel, else the board's owner."""
     m = board.message(conn, message_id)
     mentioned = [r[0] for r in conn.execute(
         """SELECT x.member_id FROM mentions x JOIN members p ON p.id = x.member_id
            WHERE x.message_id = ? AND p.kind = 'human' ORDER BY x.member_id""", (message_id,))]
     if mentioned:
         return mentioned
-    root = m["thread_id"] or m["id"]
     posted = [r[0] for r in conn.execute(
         """SELECT DISTINCT x.author_id FROM messages x JOIN members p ON p.id = x.author_id
-           WHERE (x.id = ? OR x.thread_id = ?) AND p.kind = 'human' AND x.deleted = 0 ORDER BY x.author_id""",
-        (root, root))]
+           WHERE x.channel_id = ? AND p.kind = 'human' AND x.deleted = 0 ORDER BY x.author_id""",
+        (m["channel_id"],))]
     return posted or [db.owner_member(conn)]
 
 
@@ -79,14 +78,13 @@ def attach(conn, message_id: int, options: list[str], pick: int | None) -> None:
                         "asker": board.member(conn, m["author_id"])["handle"], "status": "open"}
     conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), message_id))
     blockrows.carded(conn, message_id, "choice")
-    if m["thread_id"]:   # asking again in the same thread replaces what it asked before,
-        # but an ask for one thing (a secret, an MCP server, a permission rule) stands beside the agent's other
-        # asks (2318 [3175], [3176]): a later plain decision marked an open server or rule ask "Asked again below"
-        # (macaudit, thread 9175)
-        asking = subject(meta)
-        for row in open_in_thread(conn, m["thread_id"], message_id):
-            if row["author_id"] == m["author_id"] and subject(db.loads(row["meta"], {}) or {}) == asking:
-                settle(conn, row["id"], m["author_id"], text="Asked again below", where=message_id, how="asked_again")
+    # asking again in the same channel replaces what it asked before, but an ask for one thing (a secret, an MCP
+    # server, a permission rule) stands beside the agent's other asks (2318 [3175], [3176]): a later plain decision
+    # marked an open server or rule ask "Asked again below" (macaudit, thread 9175)
+    asking = subject(meta)
+    for row in open_in_channel(conn, m["channel_id"], message_id):
+        if row["author_id"] == m["author_id"] and subject(db.loads(row["meta"], {}) or {}) == asking:
+            settle(conn, row["id"], m["author_id"], text="Asked again below", where=message_id, how="asked_again")
 
 
 def subject(meta: dict) -> tuple[str, str] | None:
@@ -100,8 +98,8 @@ def subject(meta: dict) -> tuple[str, str] | None:
 
 
 def answer(conn, message_id: int, member_id: int, choice: int | None = None, text: str | None = None) -> int:
-    """A person's tap, or their own words (inside the caller's transaction): posted as their reply
-    in the thread, mentioning the agent that asked; returns its id."""
+    """A person's tap, or their own words (inside the caller's transaction): posted as their reply where the card
+    is, mentioning the agent that asked; returns its id."""
     m = board.message(conn, message_id)
     meta = db.loads(m["meta"], {}) or {}
     d = meta.get("decision")
@@ -126,9 +124,9 @@ def answer(conn, message_id: int, member_id: int, choice: int | None = None, tex
             raise board.BoardError(f"choose an option from 1 to {len(d['options'])}")
         answered = d["options"][choice - 1]
         body_text = f"Option {choice}: {answered}"
-    # answering the card where it sits: in its side thread, or the main stream's (James, thread 1018 [18209]; MB-601)
+    # answering the card where it sits: in its thread, or the channel itself (James, thread 1018 [18209]; MB-601)
     reply = board.post(conn, m["channel_id"], member_id, f"@{d['asker']} {body_text}",
-                       thread_id=m["thread_id"] or m["id"], reply_to=message_id, side_of=m["side_of"],
+                       in_thread=m["in_thread"], reply_to=message_id,
                        meta={"answer": {"to": message_id, "choice": choice}})
     d.update(status="answered", answer={"member_id": member_id, "handle": board.member(conn, member_id)["handle"],
                                         "choice": choice, "text": answered, "at": db.now(), "message_id": reply})
@@ -195,23 +193,23 @@ def option_named(options: list[str], body: str) -> int | None:
     return None
 
 
-def open_in_thread(conn, root: int, before: int):
-    return conn.execute(f"""SELECT id, meta, author_id FROM messages WHERE (id = ? OR thread_id = ?) AND id < ?
+def open_in_channel(conn, channel_id: int, before: int):
+    return conn.execute(f"""SELECT id, meta, author_id FROM messages WHERE channel_id = ? AND id < ?
                             AND deleted = 0 AND {db.json_text('meta', 'decision.status')} = 'open' ORDER BY id""",
-                        (root, root, before)).fetchall()
+                        (channel_id, before)).fetchall()
 
 
 def on_reply(conn, reply_id: int) -> list[int]:
-    """A reply in a thread with open decisions (from board.post): one that names an option, by a
+    """A post in a channel with open decisions (from board.post): one that names an option, by a
     person a decision is for, settles it. Returns the decisions it settled."""
     r = board.message(conn, reply_id)
     meta = db.loads(r["meta"], {}) or {}
-    if not r["thread_id"] or meta.get("answer") or meta.get("decision"):
+    if meta.get("answer") or meta.get("decision"):
         return []
     done = []
-    for row in open_in_thread(conn, r["thread_id"], reply_id):
+    for row in open_in_channel(conn, r["channel_id"], reply_id):
         d = (db.loads(row["meta"], {}) or {}).get("decision") or {}
-        if r["author_id"] in d.get("for", []) and (n := option_named(d["options"], r["body"])):
+        if r["author_id"] in d.get("for", []) and (n := option_named(d.get("options") or [], r["body"])):
             settle(conn, row["id"], r["author_id"], choice=n, where=reply_id, how="reply")
             done.append(row["id"])
     return done
@@ -256,31 +254,31 @@ def asks(body: str | None) -> str | None:
 
 
 def answered(conn, member_id: int, asks: list) -> set[int]:
-    """Which of these asks (posts asking the person something, in any threads) their own posts have
-    answered. Each post of theirs in a thread answers the newest ask made there since their post
+    """Which of these asks (posts asking the person something, in any channels) their own posts have
+    answered. Each post of theirs in a channel answers the newest ask made there since their post
     before it, and the newest from each agent it @mentions. An older ask stays until it's answered
     or marked done (James, thread 1018 [3160], MB-225): his [3138] in 2318, about MB-219, used to
     clear shipwright's earlier ask for the Grafana OTLP token ([3075]) because it came later."""
-    by_thread: dict[int, list] = {}
+    by_channel: dict[int, list] = {}
     for r in asks:
-        by_thread.setdefault(r["thread_id"] or r["id"], []).append(r)
-    if not by_thread:
+        by_channel.setdefault(r["channel_id"], []).append(r)
+    if not by_channel:
         return set()
-    # their posts in all those threads, and the members they mention, in two reads whatever the
-    # number of threads (one read per thread made Needs you 59 statements, MB-260)
-    roots, marks = list(by_thread), ",".join("?" * len(by_thread))
+    # their posts in all those channels, and the members they mention, in two reads whatever the
+    # number of channels (one read per channel made Needs you 59 statements, MB-260)
+    chans, marks = list(by_channel), ",".join("?" * len(by_channel))
     mine_in: dict[int, list] = {}
-    for mine in conn.execute(f"""SELECT id, body, COALESCE(thread_id, id) AS root FROM messages
-                                 WHERE (id IN ({marks}) OR thread_id IN ({marks})) AND author_id = ? AND deleted = 0
-                                 ORDER BY id""", (*roots, *roots, member_id)).fetchall():
-        mine_in.setdefault(mine["root"], []).append(mine)
+    for mine in conn.execute(f"""SELECT id, body, channel_id FROM messages
+                                 WHERE channel_id IN ({marks}) AND author_id = ? AND deleted = 0
+                                 ORDER BY id""", (*chans, member_id)).fetchall():
+        mine_in.setdefault(mine["channel_id"], []).append(mine)
     handles = sorted({h for posts in mine_in.values() for m in posts for h in board.mentioned_handles(m["body"])})
     ids = {r["handle"]: r["id"] for r in conn.execute(
         f"SELECT id, handle FROM members WHERE handle IN ({','.join('?' * len(handles))})", handles)} if handles else {}
     done: set[int] = set()
-    for root, rows in by_thread.items():
+    for channel_id, rows in by_channel.items():
         prev = 0
-        for mine in mine_in.get(root, []):
+        for mine in mine_in.get(channel_id, []):
             window = [r for r in rows if prev < r["id"] < mine["id"]]
             if window:
                 done.add(max(r["id"] for r in window))
@@ -311,7 +309,7 @@ def needs_you(conn, member_id: int, limit: int = 50) -> list[tuple[dict, str]]:
     # agents' questions and requests that @mention them: only what's needed to tell, the whole post for those
     # kept (3.5 to 2.6 ms for James's 200 in core; optimisation sprint, thread 6216)
     for r in conn.execute(
-            """SELECT m.id, m.thread_id, m.author_id, m.body, m.meta FROM mentions x
+            """SELECT m.id, m.channel_id, m.author_id, m.body, m.meta FROM mentions x
                JOIN messages m ON m.id = x.message_id JOIN members a ON a.id = m.author_id
                WHERE x.member_id = ? AND a.kind = 'agent' AND m.deleted = 0 AND m.created_at > ?
                ORDER BY m.id DESC LIMIT 200""", (member_id, since)):
@@ -346,7 +344,7 @@ def by_workspace(conn, member_id: int) -> dict[int, list[tuple[dict, str]]]:
     found = needs_you(conn, member_id)
     chans = list({r["channel_id"] for r, _ in found})
     spaces = {r[0]: r[1] for r in conn.execute(
-        f"SELECT id, workspace_id FROM channels WHERE id IN ({','.join('?' * len(chans))}) AND deleted_at IS NULL",
+        f"SELECT id, workspace_id FROM channels WHERE id IN ({','.join('?' * len(chans))})",
         chans)} if chans else {}
     out: dict[int, list[tuple[dict, str]]] = {}
     for r, kind in found:

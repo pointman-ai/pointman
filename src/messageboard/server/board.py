@@ -490,17 +490,40 @@ def channel_counts(conn, member_id: int, channel_ids: list[int]) -> dict[int, tu
     return {r["id"]: (r["unread"] if r["id"] else 0, r["mentioned"]) for r in rows}
 
 
+def item_channels(conn, item_id: int) -> list[int]:
+    """An item's whole set of channels (ListChannels(item); shipwright, thread 2800 [33594]): those linked to it or
+    to any item under it, and every channel with a post about one of them (projects.about: carrying it, given it
+    or naming it)."""
+    from . import projects
+
+    items = [r[0] for r in conn.execute(
+        """WITH RECURSIVE under(id) AS (SELECT CAST(? AS BIGINT)
+               UNION SELECT i.id FROM items i JOIN under u ON i.parent_id = u.id OR i.project_id = u.id)
+           SELECT id FROM under""", (item_id,))]
+    pairs, args = projects.about(items)
+    return [r[0] for r in conn.execute(
+        f"""SELECT id FROM channels WHERE item_id IN ({",".join("?" * len(items))})
+            UNION SELECT m.channel_id FROM ({pairs}) a JOIN messages m ON m.id = a.post_id WHERE m.deleted = 0""",
+        (*items, *args))]
+
+
 def channels_for(conn, member_id: int, *, workspace_id: int | None = None, kind: str | None = None,
                  group_id: int | None = None, item_id: int | None = None, joined: bool = True,
                  archived: bool = False, before: int | None = None, limit: int = 500) -> list[dict]:
     """Channels as a member's lists show them, newest post first: those they're in (joined), else every one they
-    may see; a kind's (channel, dm), a group's of theirs, or an item's; archived ones only when asked. A DM with no
-    posts isn't listed. Each row: the channel, its last_read, unread (posts from others they haven't read),
-    mentioned (unread posts that @mention them), joined, and its group of theirs."""
+    may see; a kind's (channel, dm), a group's of theirs, or an item's whole set (item_channels); archived ones only
+    when asked. A DM with no posts isn't listed. Each row: the channel, its last_read, unread (posts from others they
+    haven't read), mentioned (unread posts that @mention them), joined, its group of theirs, and their membership
+    row's member_row and member_left_at (null: never in it), so channels_out needn't read them again."""
+    in_item = "TRUE"
+    if item_id is not None:
+        found = item_channels(conn, item_id)
+        in_item = f"c.id IN ({','.join(str(int(i)) for i in found)})" if found else "FALSE"
     rows = conn.execute(f"""
         WITH {MENTIONED_IN}
         SELECT c.*, COALESCE(cm.last_read, 0) AS last_read, (cm.member_id IS NOT NULL AND cm.left_at IS NULL) AS joined,
-            ({UNREAD_POSTS}) AS unread, COALESCE(mi.n, 0) AS mentioned, gc.group_id
+            ({UNREAD_POSTS}) AS unread, COALESCE(mi.n, 0) AS mentioned, gc.group_id,
+            cm.member_id AS member_row, cm.left_at AS member_left_at
         FROM channels c LEFT JOIN channel_members cm ON cm.channel_id = c.id AND cm.member_id = :me
         LEFT JOIN mentioned_in mi ON mi.channel_id = c.id
         LEFT JOIN group_channels gc ON gc.member_id = :me AND gc.channel_id = c.id
@@ -508,13 +531,13 @@ def channels_for(conn, member_id: int, *, workspace_id: int | None = None, kind:
           AND (CAST(:ws AS BIGINT) IS NULL OR c.workspace_id = :ws)
           AND (CAST(:kind AS TEXT) IS NULL OR c.kind = :kind)
           AND (CAST(:grp AS BIGINT) IS NULL OR gc.group_id = :grp)
-          AND (CAST(:item AS BIGINT) IS NULL OR c.item_id = :item)
+          AND {in_item}
           AND (NOT CAST(:joined AS BOOLEAN) OR (cm.member_id IS NOT NULL AND cm.left_at IS NULL))
           AND ((c.archived_at IS NOT NULL) = CAST(:archived AS BOOLEAN))
           AND (c.kind <> 'dm' OR c.last_post_id IS NOT NULL)
           AND (CAST(:before AS BIGINT) IS NULL OR COALESCE(c.last_post_id, c.id) < :before)
         ORDER BY COALESCE(c.last_post_id, c.id) DESC LIMIT :limit""",
-                        {"me": member_id, "ws": workspace_id, "kind": kind, "grp": group_id, "item": item_id,
+                        {"me": member_id, "ws": workspace_id, "kind": kind, "grp": group_id,
                          "joined": "true" if joined else "false", "archived": "true" if archived else "false",
                          "before": before, "limit": limit}).fetchall()
     return [dict(r) for r in rows]
@@ -1029,37 +1052,55 @@ _INBOX = """
     WITH hits AS ({hits}),
          found AS (SELECT id, MIN(rank) AS rank FROM hits GROUP BY id)
     SELECT {what}
-    FROM found f JOIN messages m ON m.id = f.id JOIN channels c ON c.id = m.channel_id
+    FROM found f JOIN messages m ON m.id = f.id JOIN channels c ON c.id = m.channel_id{joins}
     WHERE m.id > :cursor AND (m.author_id != :me OR f.rank = {own}) AND m.deleted = 0{more}"""
 
 
-def _inbox_sql(what: str, more: str, wakes: bool) -> str:
+def _inbox_sql(what: str, more: str, wakes: bool, joins: str = "") -> str:
     rules = WAKE_RULES if wakes else INBOX_RULES
     hits = "\n        UNION ALL ".join(f"SELECT id, {rank} AS rank FROM ({sql}) AS r{rank}"
                                      for rank, sql in enumerate(rules.values()))
     why = "CASE f.rank " + " ".join(f"WHEN {rank} THEN '{name}'" for rank, name in enumerate(rules)) + " END"
-    return _INBOX.format(hits=hits, what=what.format(why=why), more=more, own=list(rules).index("job"))
+    return _INBOX.format(hits=hits, what=what.format(why=why), more=more, own=list(rules).index("job"), joins=joins)
 
 
 def inbox(conn, member_id: int, *, since: int | None = None, limit: int = 50, newest_first: bool = False,
           before: int | None = None, workspace_id: int | None = None,
-          posted_since: float | None = None, wakes: bool = False) -> list[tuple[sqlite3.Row, str]]:
+          posted_since: float | None = None, wakes: bool = False,
+          with_channel: bool = False) -> list[tuple[sqlite3.Row, str]]:
     """What's for this member (INBOX_RULES): posts that need them or put a decision to them, @mentions, DMs, replies
     to their posts, replies in threads they follow, and the results of jobs they asked for. Each row comes with
     why it's here (`job`, `needs`, `mention`, `dm`, `reply` or `thread`, the first that holds). wakes: what wakes an
     agent, which is those and a person's post in a channel it's in (`channel`). before: only older than
     that post (a page back); workspace_id: only that workspace's; posted_since: only those posted since then
-    (seconds)."""
+    (seconds). with_channel: each row also has its channel's channel_kind, channel_name, channel_workspace and
+    channel_seen (the member may see it), and the post it answers (replies.QUOTED's quote_* columns), in the same
+    read."""
+    from .replies import QUOTED
     cursor = since if since is not None else member(conn, member_id)["inbox_cursor"]
     order = "DESC" if newest_first else "ASC"
+    what = "m.*, {why} AS why" + (f""", c.kind AS channel_kind, c.name AS channel_name,
+        c.workspace_id AS channel_workspace, ({visible_sql("c", member_id)}) AS channel_seen, {QUOTED}""" if with_channel
+        else "")
     more = (" AND m.id < :before" if before is not None else "") + \
            (" AND c.workspace_id = :ws" if workspace_id is not None else "") + \
            (" AND m.created_at >= :posted" if posted_since is not None else "")
-    rows = conn.execute(_inbox_sql("m.*, {why} AS why", more, wakes) + f" ORDER BY m.id {order} LIMIT :limit",
+    rows = conn.execute(_inbox_sql(what, more, wakes, " LEFT JOIN messages q ON q.id = m.reply_to" if with_channel
+                                   else "") + f" ORDER BY m.id {order} LIMIT :limit",
                         {"me": member_id, "cursor": cursor, "limit": limit, "before": before, "ws": workspace_id,
                          "posted": posted_since}
                         ).fetchall()
     return [(r, r["why"]) for r in rows]
+
+
+SEEN = "(SELECT inbox_cursor FROM members WHERE id = :me)"     # what the member has seen, in the statement itself
+
+
+def inbox_seen(conn, member_id: int) -> tuple[int, int]:
+    """(where the member has seen their inbox to, how many posts inbox() has after it), in one read."""
+    row = conn.execute(_inbox_sql(f"COUNT(*) AS n, {SEEN} AS seen", "", False).replace(":cursor", SEEN),
+                       {"me": member_id}).fetchone()
+    return row["seen"], row["n"]
 
 
 def inbox_count(conn, member_id: int, *, since: int | None = None, wakes: bool = False) -> int:

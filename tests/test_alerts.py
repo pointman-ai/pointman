@@ -10,8 +10,8 @@ from messageboard.server import db, decisions, push
 from tests.fake_vault_node import Node
 from tests.test_board import call, env  # noqa: F401  (env is a fixture)
 from tests.test_needs import bind, cursor, mine, report
-from tests.test_replies import first, inbox, n, say, start
 from tests.test_server import make_token, publish, upload
+from tests.test_typed_conversations import new_channel, new_post
 from tests.test_typed_mcp import line
 from tests.test_v1 import png
 
@@ -34,33 +34,34 @@ def sent_to(env, monkeypatch) -> list[dict]:
 
 def test_a_post_notifies_you_only_when_its_for_you(env):  # noqa: F811
     """James: "just those that mention us, flag for attention etc - ie the notifications that end up in needs you".
-    A mention, a DM, a post that needs you and a decision put to you notify; a reply to your post and a post in a
-    side thread you follow wait in the inbox without a banner, unless they mention you."""
+    A mention, a DM, a post that needs you and a decision put to you notify; a reply to your post and a reply in a
+    thread you follow wait in the inbox without a banner, unless they mention you."""
     c, james, scene = env["client"], env["james"], env["scene"]
-    t = start(c, james)
-    reply = say(c, scene, t["id"], "on it", reply_to=first(t))
-    q = say(c, james, t["id"], "warmer?")
-    side = say(c, scene, t["id"], "yes, 3200K", reply_to=q["id"], side=True)
-    more = say(c, scene, t["id"], "and the rim light", side_of=q["id"])
-    mention = say(c, scene, t["id"], "@james can you check the cut?")
-    called = say(c, scene, t["id"], "@james done, see above", reply_to=first(t))   # a reply that mentions him
+    ch = new_channel(c, james, "Loft", "Too blue?")
+    cid, top = ch["id"], ch["lastPost"]["id"]
+    reply = new_post(c, scene, cid, "on it", reply_to={"id": top})
+    q = new_post(c, james, cid, "warmer?")
+    in_thread = new_post(c, scene, q["id"], "yes, 3200K", reply_to={"id": q["id"]})
+    more = new_post(c, scene, q["id"], "and the rim light")          # in a thread he follows: he started it
+    mention = new_post(c, scene, cid, "@james can you check the cut?")
+    called = new_post(c, scene, cid, "@james done, see above", reply_to={"id": top})   # a reply that mentions him
     dm = c.post(f"{W}/dms:open", json={"members": [{"name": "james"}]}, headers=scene).json()["channel"]
-    dm_thread = start(c, scene, "hi", "a word", channel=dm["id"])
-    text, err = call(c, scene, "create_post", thread=n(first(t)), blocks=["please approve the deploy"], needs=["james"])
+    dm_post = new_post(c, scene, dm["id"], "a word")
+    text, err = call(c, scene, "create_post", channel=cid, blocks=["please approve the deploy"], needs=["james"])
     assert not err, text
     needed = line(text, "id")
-    text, err = call(c, scene, "create_post", thread=n(first(t)),
+    text, err = call(c, scene, "create_post", channel=cid,
                      blocks=["@james which model?", {"ask": {"choice": {"options": ["SDXL", "FLUX"], "pick": 2}}}])
     assert not err, text
     decision = line(text, "id")
 
     assert alerts(c, james) == {
-        reply["id"]: ("WHY_REPLY", False), side["id"]: ("WHY_REPLY", False),
-        more["id"]: ("WHY_SIDE", False), mention["id"]: ("WHY_MENTION", True),
-        called["id"]: ("WHY_MENTION", True), first(dm_thread): ("WHY_DM", True),
+        reply["id"]: ("WHY_REPLY", False), in_thread["id"]: ("WHY_REPLY", False),
+        more["id"]: ("WHY_FOLLOW", False), mention["id"]: ("WHY_MENTION", True),
+        called["id"]: ("WHY_MENTION", True), dm_post["id"]: ("WHY_DM", True),
         needed: ("WHY_NEEDS", True), decision: ("WHY_NEEDS", True)}
-    # his own posts never notify him, and a plain post in his thread isn't in his inbox at all
-    plain = say(c, scene, t["id"], "a plain post in james's thread")
+    # his own posts never notify him, and a plain post in his channel isn't in his inbox at all
+    plain = new_post(c, scene, cid, "a plain post in james's channel")
     assert plain["id"] not in alerts(c, james) and q["id"] not in alerts(c, james)
 
 
@@ -68,15 +69,15 @@ def test_everything_in_needs_you_notifies(env):  # noqa: F811
     """The two never disagree: each post in a person's Needs you (a decision, a request, an agent's question) is in
     their inbox marked `alert`."""
     c, james, scene, editor = env["client"], env["james"], env["scene"], env["editor"]
-    t = start(c, james)
-    asked = say(c, scene, t["id"], "@james which model?")
-    question = say(c, editor, t["id"], "@james should I render the loft tonight?")
-    request = say(c, editor, t["id"], "@james please sign in to Figma on the studio Mac")
-    text, err = call(c, scene, "create_post", thread=n(first(t)), blocks=["the key for the render farm"], needs=["james"])
+    cid = new_channel(c, james, "Loft", "Too blue?")["id"]
+    asked = new_post(c, scene, cid, "@james which model?")
+    question = new_post(c, editor, cid, "@james should I render the loft tonight?")
+    request = new_post(c, editor, cid, "@james please sign in to Figma on the studio Mac")
+    text, err = call(c, scene, "create_post", channel=cid, blocks=["the key for the render farm"], needs=["james"])
     assert not err, text
     conn = db.connect(env["data"] / "board.db")
     try:
-        decisions.attach(conn, n(asked["id"]), ["SDXL", "FLUX"], 2)
+        decisions.attach(conn, int(asked["id"].split("_")[1]), ["SDXL", "FLUX"], 2)
     finally:
         conn.close()
     needs = [x["post"]["id"] for x in c.get(f"{W}/needsYou", headers=james).json().get("items", [])]

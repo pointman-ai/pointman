@@ -324,22 +324,22 @@ def spawned(w, handle: str, profile: str = "loupe") -> None:
     """An agent spawned from a profile on studio, its required Open Design in place there."""
     health(w.c, w.mac, "studio", ext_part("opendesign"), *(
         [ext_part(profile, "0.1.0", kind="profile")] if profile != "loupe" else []))
-    r = say(w.c, w.james, w.tid, f"/spawn {handle} --profile {profile}")
+    r = say(w.c, w.james, w.ch, f"/spawn {handle} --profile {profile}")
     assert r.status_code in (200, 201), r.text
     w.node.take("spawn")
 
 
 def agent_command(w, who, text: str):
-    """A post in the thread over /v1 (CreatePost), where `/agent` is a command: its answer is core's post."""
-    return w.c.post(f"{W}/posts", json={"thread": {"id": f"thr_{w.tid}"}, "blocks": [{"text": {"markdown": text}}]},
+    """A post in the channel over /v1 (CreatePost), where `/agent` is a command: its answer is core's post."""
+    return w.c.post(f"{W}/posts", json={"channel": {"id": f"ch_{w.ch}"}, "blocks": [{"text": {"markdown": text}}]},
                     headers=who)
 
 
 def didnt_run(w, r) -> str:
-    """A refused command stays in the thread; @board's "Didn't run: …" is in its side thread (MB-718): the words."""
+    """A refused command stays in the channel; @board's "Didn't run: …" is in its thread (MB-718): the words."""
     assert r.status_code == 201, r.text
-    side = w.c.get(f"{W}/posts", headers=w.james, params={"thread": f"thr_{w.tid}", "side_of": r.json()["post"]["id"]})
-    last = side.json()["posts"][-1]
+    thread = w.c.get(f"{W}/posts", headers=w.james, params={"in_thread": r.json()["post"]["id"]})
+    last = thread.json()["posts"][-1]
     assert last["author"]["name"].lower() == "board", last
     return last["blocks"][0]["text"]["markdown"].removeprefix("Didn't run: ")
 
@@ -367,7 +367,7 @@ def test_notes_reach_the_wake_and_the_node_route(world):
     assert r.json()["agent"]["notes"] == "We ship on Fridays.\nAsk @kim before changing the icons."
     # notes alone leave the registry's source as the node seeded it
     assert r.json()["agent"]["source"] == "SOURCE_NODE"
-    say(w.c, w.james, w.tid, "@ux2 have a look")
+    say(w.c, w.james, w.ch, "@ux2 have a look")
     assert woke(w.node)["notes"] == "We ship on Fridays.\nAsk @kim before changing the icons."
     node = w.c.get("/v1/node/agents/ux2", params={"machine": "studio"}, headers=w.mac).json()
     assert node == {"handle": "ux2", "profile": "loupe", "notes": "We ship on Fridays.\nAsk @kim before changing the "
@@ -378,7 +378,7 @@ def test_notes_reach_the_wake_and_the_node_route(world):
     assert agent_of(w, "ux2")["notes"] == "Use the brand colours.\nNever the old logo."
     assert "has no notes from the workspace now" in said(agent_command(w, w.james, "/agent ux2 notes"))
     assert "notes" not in agent_of(w, "ux2")
-    say(w.c, w.james, w.tid, "@ux2 again")
+    say(w.c, w.james, w.ch, "@ux2 again")
     assert woke(w.node).get("notes") is None                    # none: left out on the stream
     # at most 4000 characters; owners and admins only
     assert w.c.patch(url, json={"changes": {"notes": "x" * 4001}}, headers=w.james).status_code in (400, 422)
@@ -396,7 +396,7 @@ def test_agent_profile_sets_and_clears_an_agents_profile(world):
     wasn't spawned from one: a profile in the workspace's catalogue, else one naming those there; `none` clears it.
     Owners and admins only, as for notes."""
     w = world
-    say(w.c, w.james, w.tid, "/spawn plain claude")
+    say(w.c, w.james, w.ch, "/spawn plain claude")
     w.node.take("spawn")
     woke(w.node)
     assert "profile" not in agent_of(w, "plain")
@@ -406,7 +406,7 @@ def test_agent_profile_sets_and_clears_an_agents_profile(world):
     assert agent_of(w, "plain")["profile"] == {"id": "loupe"}
     audit = json.loads(kept(w.data, "SELECT detail FROM audit WHERE action = 'agent.settings' ORDER BY id DESC LIMIT 1"))
     assert (audit["handle"], audit["before"]["profile"], audit["after"]["profile"]) == ("plain", None, "loupe")
-    say(w.c, w.james, w.tid, "@plain have a look")
+    say(w.c, w.james, w.ch, "@plain have a look")
     assert woke(w.node)["profile"] == "loupe"
     # /agent <name> alone says it
     assert said(agent_command(w, w.james, "/agent plain")).startswith("🧩 **plain** has profile: loupe; ")
@@ -427,7 +427,7 @@ def test_agent_profile_sets_and_clears_an_agents_profile(world):
     assert r.status_code == 201 and "**plain** isn't from a profile now" in said(r), r.text
     assert "profile" not in agent_of(w, "plain")
     assert "has profile: none; " in said(agent_command(w, w.james, "/agent plain"))
-    say(w.c, w.james, w.tid, "@plain again")
+    say(w.c, w.james, w.ch, "@plain again")
     assert woke(w.node).get("profile") is None
     # "/" offers it, and after `profile`, the workspace's profiles
     agent = {c["name"]: c for c in w.c.get(f"{W}/commands", headers=w.james).json()["commands"]}["agent"]
@@ -480,13 +480,13 @@ def test_the_memory_seed_happens_once(world):
                         "LIMIT 1") == "note"
     # nor on a bring-back, after an upgrade with more memories, nor for another agent's
     land(w.data, sage("0.2.0", {"memory/house-style.md": b"Changed.\n", "memory/more.md": b"More.\n"}))
-    say(w.c, w.james, w.tid, "/despawn sage1")
+    say(w.c, w.james, w.ch, "/despawn sage1")
     w.node.take("despawn")
     health(w.c, w.mac, "studio", ext_part("opendesign"), ext_part("sage", "0.2.0", kind="profile"))
-    say(w.c, w.james, w.tid, "/spawn sage1 --profile sage")
+    say(w.c, w.james, w.ch, "/spawn sage1 --profile sage")
     assert w.node.take("spawn")["params"]["profile_version"] == "0.2.0"
     assert memories(w, "sage1") == ["# House style\n\nShort posts.", "James decides releases."]
-    say(w.c, w.james, w.tid, "/spawn sage2 --profile sage")
+    say(w.c, w.james, w.ch, "/spawn sage2 --profile sage")
     w.node.take("spawn")
     assert memories(w, "sage2") == ["Changed.", "More."]
     assert kept(w.data, "SELECT memory_seed FROM agent_settings WHERE member_id = "
@@ -503,9 +503,9 @@ def test_an_agent_made_from_a_profile_before_seeding_isnt_seeded_later(world):
         conn.execute("DELETE FROM memories")
     finally:
         conn.close()
-    say(w.c, w.james, w.tid, "/despawn old")
+    say(w.c, w.james, w.ch, "/despawn old")
     w.node.take("despawn")
-    say(w.c, w.james, w.tid, "/spawn old")
+    say(w.c, w.james, w.ch, "/spawn old")
     w.node.take("spawn")
     assert memories(w, "old") == []
 

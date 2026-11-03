@@ -2,7 +2,7 @@
 
 The database writes the log itself (db.migrate_events), so posts made through /api, /v1, MCP or the
 CLI all show up. Who sees an event is decided here, when it's read: the channel's viewers (a DM's
-members), and a `thread.read` only its reader. Each event carries the post as it is now, so an app
+members), and a `channel.read` or `thread.read` only its reader. Each event carries the post as it is now, so an app
 applies it without fetching.
 
 Start without a cursor: no events, and the cursor to follow from (load what you show first). An app
@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
-from types import SimpleNamespace
 
 from fastapi import APIRouter, Depends, Query, Request
 
@@ -22,21 +21,22 @@ from .. import board, decisions, replies
 from .. import needs as needs_records
 from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, workspace
-from .conversations import (actor, follows_out, list_channels, needs_you_items, posts_out, present_out, side_out,
-                            status_out, threads_out)
+from .conversations import (actor, channels_out, follows_out, groups_out, needs_you_items, posts_out, present_out,
+                            status_out, thread_out)
 from .models import EventCounts, EventOut, EventPage, PaneControl, ThemesVersion, TodayUpdated
 from .needs import records_out
 
 router = APIRouter()
 GAP_AFTER = 5000      # (runs' progress makes many events: an hour away mustn't mean a reload)
 MAX_KINDS = 32        # in `except` and in `batch`
-POSTS = {"thread.created", "post.created", "post.edited", "reaction.changed", "question.updated",
-         "permission.updated"}
-COUNTED = {"thread.created", "post.created", "post.deleted", "thread.read"}       # they change your badges
+POSTS = {"post.created", "post.edited", "reaction.changed", "question.updated", "permission.updated"}
+COUNTED = {"post.created", "post.deleted", "channel.read", "channel.created"}       # they change your badges
 MEMBERS = ("member.created", "member.updated")
-CHANNELS = ("channel.updated", "channel.deleted", "channel.restored")
-THREADS = ("thread.archived", "thread.restored")
-CALLS = ("call.started", "call.updated", "call.ended")       # a call in a thread (VOICE-16): its subject the call
+# a channel made, changed, archived, restored or joined (channel.members: its subject who): `channel_info` it now
+CHANNELS = ("channel.created", "channel.updated", "channel.archived", "channel.restored", "channel.members")
+BY_CHANNEL = ("channel.read", "channel.present", "channel.status", *CHANNELS)      # about the channel, not a post
+BY_THREAD = ("thread.read", "thread.updated", "follow.updated")      # their subject is the thread's first post
+CALLS = ("call.started", "call.updated", "call.ended")       # a call in a channel (VOICE-16): its subject the call
 # a run's node sent more of its events (MB-669): its subject the run, the events those run_event_batches names. Each
 # running agent's node sends about one a second, so they don't count towards GAP_AFTER: an app that was away isn't
 # made to reload for live traces it wasn't showing (one that never shows them skips run_events)
@@ -65,7 +65,7 @@ def read(c: sqlite3.Connection, ctx, member_id: int, workspace_ids: list[int], a
     """(events, next cursor, gap) after `after`, as `member_id` may see them through `token_id`, in one
     snapshot. A layout.updated is only for the apps whose device uses that layout (its subject: the device's
     id, or 0 for the shared one, which a token with no device reads). A run.events only for a stream holding its
-    trace: `traces`, the (runs, threads) its traces_held names (MB-669), and never a long poll's. Kinds in `skip`
+    trace: `traces`, the (runs, channels) its traces_held names (MB-669), and never a long poll's. Kinds in `skip`
     are left out, and the cursor moves past them as past those the reader can't see."""
     with core_db.snapshot(c):
         last = newest(c)
@@ -78,21 +78,19 @@ def read(c: sqlite3.Connection, ctx, member_id: int, workspace_ids: list[int], a
         if after > last or pruned or behind > GAP_AFTER:
             return [], last, True
         marks = ",".join("?" * len(workspace_ids))
-        runs, threads = traces or ([], [])
+        runs, chans = traces or ([], [])
         held = " OR ".join(
             ([f"e.subject IN ({','.join('?' * len(runs))})"] if runs else [])
-            + ([f"""e.subject IN (SELECT id FROM agent_runs WHERE thread_id IN ({','.join('?' * len(threads))}))
-                   OR e.subject IN (SELECT run_id FROM run_events WHERE thread_id IN ({','.join('?' * len(threads))}))"""]
-               if threads else [])) or "false"
-        # an event in a channel is its viewers'; one without (an agent's settings) is the workspace's. A deleted
-        # channel's are no one's but its going and coming back: core's own posts still land in it (board.post)
+            + ([f"""e.subject IN (SELECT id FROM agent_runs WHERE channel_id IN ({','.join('?' * len(chans))}))
+                   OR e.subject IN (SELECT run_id FROM run_events WHERE channel_id IN ({','.join('?' * len(chans))}))"""]
+               if chans else [])) or "false"
+        # an event in a channel is its viewers' (a DM's members'); one without (an agent's settings) is the
+        # workspace's
         rows = c.execute(f"""SELECT e.* FROM events e LEFT JOIN channels ch ON ch.id = e.channel_id
                              WHERE e.id > ? AND e.workspace_id IN ({marks})
                                AND (e.member_id IS NULL OR e.member_id = ?)
                                AND (e.channel_id IS NULL OR ch.kind = 'channel'
                                     OR ch.id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))
-                               AND (e.channel_id IS NULL OR ch.deleted_at IS NULL
-                                    OR e.kind IN ('channel.deleted', 'channel.restored'))
                                AND (e.kind <> 'layout.updated' OR e.subject = COALESCE(
                                     (SELECT CASE WHEN d.share_panes THEN 0 ELSE d.id END FROM devices d
                                      WHERE d.member_id = ? AND d.token_id = ? ORDER BY d.id DESC LIMIT 1), 0))
@@ -100,7 +98,7 @@ def read(c: sqlite3.Connection, ctx, member_id: int, workspace_ids: list[int], a
                                {f"AND e.kind NOT IN ({','.join('?' * len(skip))})" if skip else ""}
                              ORDER BY e.id LIMIT ?""",
                          (after, *workspace_ids, member_id, member_id, member_id, token_id, RUN_EVENTS, *runs,
-                          *threads, *threads, *sorted(skip), limit)).fetchall()
+                          *chans, *chans, *sorted(skip), limit)).fetchall()
         events = render(c, ctx, member_id, rows, token_id)
         return events, rows[-1]["id"] if len(rows) == limit else last, False
 
@@ -108,37 +106,37 @@ def read(c: sqlite3.Connection, ctx, member_id: int, workspace_ids: list[int], a
 def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
            token_id: int | None = None) -> list[EventOut]:
     """In one query each for the posts and the read marks, however many events."""
-    ids = list({r["subject"] for r in rows if r["kind"] in POSTS})
+    # channel.created: the first post made with the channel (CreateChannel's), the post.created written in the same
+    # transaction. Events rows are never updated, so their xmin is the transaction that wrote them, and one write
+    # transaction runs at a time (db.transaction), without savepoints
+    made = [r["id"] for r in rows if r["kind"] == "channel.created"]
+    firsts_made = {r[0]: r[1] for r in c.execute(
+        f"""SELECT e.id, MIN(p.subject) FROM events e JOIN events p ON p.channel_id = e.channel_id
+                AND p.kind = 'post.created' AND p.xmin = e.xmin
+            WHERE e.id IN ({','.join('?' * len(made))}) GROUP BY e.id""", made)} if made else {}
+    ids = list({r["subject"] for r in rows if r["kind"] in POSTS} | set(firsts_made.values()))
     posts = {}
     if ids:
         found = c.execute(f"SELECT * FROM messages WHERE id IN ({','.join('?' * len(ids))}) AND deleted = 0",
                           ids).fetchall()
         posts = {int(p.id[5:]): p for p in posts_out(c, ctx, member_id, found)}
-    threads = {r["subject"] for r in rows if r["kind"] == "thread.read"}
-    reads = {}
-    if threads:
-        reads = {r["thread_id"]: r["last_read"] for r in c.execute(
-            f"SELECT thread_id, last_read FROM thread_reads WHERE member_id = ? AND thread_id IN "
-            f"({','.join('?' * len(threads))})", (member_id, *threads))}
+    reads = {}          # channel.read: where the reader has read each channel to; thread.read: each thread
+    if read_chans := list({r["subject"] for r in rows if r["kind"] == "channel.read"}):
+        reads |= {("channel", r[0]): r[1] for r in c.execute(
+            f"SELECT channel_id, last_read FROM channel_members WHERE member_id = ? AND channel_id IN "
+            f"({','.join('?' * len(read_chans))})", (member_id, *read_chans))}
+    if read_threads := list({r["subject"] for r in rows if r["kind"] == "thread.read"}):
+        reads |= {("thread", r[0]): r[1] for r in c.execute(
+            f"SELECT post_id, last_read_id FROM thread_follows WHERE member_id = ? AND post_id IN "
+            f"({','.join('?' * len(read_threads))})", (member_id, *read_threads))}
     from .agents import agents_by_id, runs_by_id
     from .jobs import jobs_by_id
 
     runs = runs_by_id(c, list({r["subject"] for r in rows if r["kind"] == "run.updated"}))
     agents = agents_by_id(c, list({r["subject"] for r in rows if r["kind"] == "agent.updated"}))
     jobs = jobs_by_id(c, list({r["subject"] for r in rows if r["kind"] == "job.updated"}))
-    present = {t: present_out(c, ctx, t) for t in {r["subject"] for r in rows if r["kind"] == "thread.present"}}
-    status = {t: status_out(c, ctx, t) for t in {r["subject"] for r in rows if r["kind"] == "thread.status"}}
-    # thread.archived and thread.restored: each thread as the reader's list has it now
-    archived = list({r["subject"] for r in rows if r["kind"] in THREADS})
-    thread_infos = {decode("thread", t.id): t for t in threads_out(c, ctx, member_id, c.execute(
-        f"SELECT * FROM messages WHERE id IN ({','.join('?' * len(archived))})", archived).fetchall())} \
-        if archived else {}
-    calls = list({r["subject"] for r in rows if r["kind"] in CALLS})     # each call's thread
-    call_threads = {r[0]: r[1] for r in c.execute(
-        f"SELECT id, thread_id FROM calls WHERE id IN ({','.join('?' * len(calls))})", calls)} if calls else {}
-    traced = list({r["subject"] for r in rows if r["kind"] == RUN_EVENTS})     # each run's thread
-    run_threads = {r[0]: r[1] for r in c.execute(
-        f"SELECT id, thread_id FROM agent_runs WHERE id IN ({','.join('?' * len(traced))})", traced)} if traced else {}
+    present = {t: present_out(c, ctx, t) for t in {r["subject"] for r in rows if r["kind"] == "channel.present"}}
+    status = {t: status_out(c, ctx, t) for t in {r["subject"] for r in rows if r["kind"] == "channel.status"}}
     from .items import items_by_id, moves_by_id
 
     moves = moves_by_id(c, list({r["subject"] for r in rows if r["kind"] == "item.moved"}))
@@ -154,19 +152,18 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
     items = items_by_id(c, list({r["subject"] for r in rows if r["kind"] in ("item.created", "item.updated",
                                                                             "project.archived", "project.restored")}
                                 | {int(m.item[5:]) for m in moves.values()}))
-    # side.updated and follow.updated: each root's side thread, and the reader's follow, as they are now
-    side_ids = list({r["subject"] for r in rows if r["kind"] in ("side.updated", "follow.updated")})
-    side_rows = {r["id"]: r for r in c.execute(f"SELECT * FROM messages WHERE id IN ({','.join('?' * len(side_ids))})",
-                                               side_ids)} if side_ids else {}
-    sides = replies.sides(c, member_id, list(side_rows.values()))
+    # thread.updated and follow.updated: each thread, and the reader's follow, as they are now
+    firsts_ids = list({r["subject"] for r in rows if r["kind"] in BY_THREAD})
+    firsts = {r["id"]: r for r in c.execute(f"SELECT * FROM messages WHERE id IN ({','.join('?' * len(firsts_ids))})",
+                                            firsts_ids)} if firsts_ids else {}
     controls = {}       # pane.controlled: who controls each pane now, as its row keeps it
     if pane_ids := list({r["subject"] for r in rows if r["kind"] == "pane.controlled"}):
         controls = {r["id"]: core_db.loads(r["control"], None) for r in c.execute(
             f"SELECT id, control FROM panes WHERE id IN ({','.join('?' * len(pane_ids))})", pane_ids)}
     followed = {}
     if wanted := [i for i in {r["subject"] for r in rows if r["kind"] == "follow.updated"}]:
-        found = [f for i in wanted for f in replies.follows(c, member_id, root_id=i)]
-        followed = {decode("post", o.root.id): o for o in follows_out(c, ctx, member_id, found)}
+        found = [f for i in wanted for f in replies.follows(c, member_id, post_id=i)]
+        followed = {decode("post", o.post.id): o for o in follows_out(c, ctx, member_id, found)}
     pins = {}           # each pin.added's pin as it is now (yours only: member_id), by workspace and post
     for ws in {r["workspace_id"] for r in rows if r["kind"] == "pin.added"}:
         from .. import post_pins
@@ -175,11 +172,11 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
         found = [x for i in {r["subject"] for r in rows if r["kind"] == "pin.added" and r["workspace_id"] == ws}
                  if (x := post_pins.one(c, member_id, ws, i)) is not None]
         pins |= {(ws, x["post_id"]): o for x, o in zip(found, post_pins_out(c, ws, member_id, found))}
-    roots = {}
+    threads_of = {}
     for r in rows:      # deleted posts' threads, which their post no longer gives; and pins' posts'
         if r["kind"] in ("post.deleted", "pin.added", "pin.removed"):
-            roots[r["subject"]] = c.execute("SELECT COALESCE(thread_id, id) FROM messages WHERE id = ?",
-                                            (r["subject"],)).fetchone()
+            found = c.execute("SELECT in_thread FROM messages WHERE id = ?", (r["subject"],)).fetchone()
+            threads_of[r["subject"]] = found[0] if found else None
     # the reader's badges after anything that changes them, once per channel and once for the inbox
     counted = {r["id"]: r["channel_id"] or channel_of(c, r["subject"]) for r in rows if r["kind"] in COUNTED}
     badges = board.channel_counts(c, member_id, [ch for ch in set(counted.values()) if ch])
@@ -201,10 +198,13 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
         config = config_out(person_config.get(c, member_id, device=person_config.device_of(c, member_id, token_id)))
     from .people import members_by_id, nodes_out
 
-    channels = {}       # (workspace, channel) -> the channel as the reader's list has it, for a channel.updated
-    for ws in {r["workspace_id"] for r in rows if r["kind"] in ("channel.updated", "channel.restored")}:
-        listed = list_channels(SimpleNamespace(id=ws), SimpleNamespace(member_id=member_id), c, ctx)
-        channels |= {(ws, decode("channel", ch.id)): ch for ch in listed}
+    channels = {}       # each channel.* event's channel as the reader sees it now (visible: read() let only those through)
+    if chan_ids := list({r["channel_id"] for r in rows if r["kind"] in CHANNELS}):
+        found = c.execute(f"SELECT * FROM channels WHERE id IN ({','.join('?' * len(chan_ids))})", chan_ids).fetchall()
+        channels = {decode("channel", o.id): o for o in channels_out(c, ctx, member_id, found)}
+    groups = {}         # group.updated (the reader's own): each group as it is now, none once deleted
+    for ws in {r["workspace_id"] for r in rows if r["kind"] == "group.updated"}:
+        groups |= {(ws, decode("group", g.id)): g for g in groups_out(c, member_id, ws)}
     members = {}        # (workspace, member) -> them as the workspace's list has them, for member.*
     for ws in {r["workspace_id"] for r in rows if r["kind"] in MEMBERS}:
         who = list({r["subject"] for r in rows if r["kind"] in MEMBERS and r["workspace_id"] == ws})
@@ -240,34 +240,27 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
         projects = {ws: [project_out(p) for p in project_sources.listing(c, ws)] for ws in spaces}
     out = []
     for r in rows:
-        post = posts.get(r["subject"]) if r["kind"] in POSTS else None
+        post = posts.get(r["subject"]) if r["kind"] in POSTS else \
+            posts.get(firsts_made.get(r["id"])) if r["kind"] == "channel.created" else None
         ch = counted.get(r["id"])
         counts = EventCounts(unread=badges[ch][0], mentions=badges[ch][1], inbox=inbox,
                              needs_you=waiting.get(r["workspace_id"], 0)) if ch in badges else None
         run = runs.get(r["subject"]) if r["kind"] == "run.updated" else None
-        if r["kind"] in ("thread.read", "thread.present", "thread.status", *THREADS):
-            thread = r["subject"]
-        elif r["kind"] in CALLS:
-            thread = call_threads.get(r["subject"])
-        elif r["kind"] == RUN_EVENTS:
-            thread = run_threads.get(r["subject"])
-        elif r["kind"] == "run.updated":
-            thread = decode("thread", run.thread) if run and run.thread else None
-        elif post is not None:
-            thread = int(post.thread[4:])
-        elif r["kind"] in ("post.deleted", "pin.added", "pin.removed") and roots.get(r["subject"]):
-            thread = roots[r["subject"]][0]
-        elif r["subject"] in side_rows and r["kind"] in ("side.updated", "follow.updated"):
-            thread = side_rows[r["subject"]]["thread_id"] or r["subject"]
+        if post is not None:
+            in_thread = post.in_thread
+        elif r["kind"] in ("post.deleted", "pin.added", "pin.removed"):
+            in_thread = encode("post", threads_of.get(r["subject"]))
+        elif r["kind"] in BY_THREAD:
+            in_thread = encode("post", r["subject"])
         else:
-            thread = None
+            in_thread = None
         out.append(EventOut(cursor=encode("event", r["id"]), type=r["kind"], at=iso(r["at"]),
                             workspace=encode("workspace", r["workspace_id"]), channel=encode("channel", r["channel_id"]),
-                            thread=encode("thread", thread), post=post,
-                            post_id=None if r["kind"] in ("thread.read", "thread.present", "thread.status", *THREADS, *CALLS,
+                            in_thread=in_thread, post=post,
+                            post_id=None if r["kind"] in (*BY_CHANNEL, *CALLS, "group.updated",
                                                           "run.updated", RUN_EVENTS, "agent.updated", "job.updated",
                                                           "work.updated", "layout.updated", "config.updated",
-                                                          "themes.updated", *PROJECTS, *CHANNELS,
+                                                          "themes.updated", *PROJECTS,
                                                           "node.updated", "needs_you.changed", "device.updated",
                                                           "today.updated", "extension.updated", "approval.created",
                                                           "approval.updated", "pane.controlled", *MEMBERS)
@@ -275,8 +268,8 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
                             else encode("post", r["subject"]),
                             run=run, agent=agents.get(r["subject"]) if r["kind"] == "agent.updated" else None,
                             job=jobs.get(r["subject"]) if r["kind"] == "job.updated" else None,
-                            present=present.get(r["subject"]) if r["kind"] == "thread.present" else None,
-                            status=status.get(r["subject"]) if r["kind"] == "thread.status" else None,
+                            present=present.get(r["subject"]) if r["kind"] == "channel.present" else None,
+                            status=status.get(r["subject"]) if r["kind"] == "channel.status" else None,
                             item=(items.get(r["subject"]) if r["kind"] in ("item.created", "item.updated",
                                                                            "project.archived", "project.restored") else
                                   items.get(int(moves[r["subject"]].item[5:])) if r["kind"] == "item.moved"
@@ -286,15 +279,14 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
                             question=post.question if post is not None and r["kind"] == "question.updated" else None,
                             permission=post.permission if post is not None and r["kind"] == "permission.updated"
                             else None,
-                            read_through=encode("post", reads.get(r["subject"])) if r["kind"] == "thread.read"
-                            else None, counts=counts,
+                            read_through=encode("post", reads.get((r["kind"].split(".")[0], r["subject"])) or None)
+                            if r["kind"] in ("channel.read", "thread.read") else None, counts=counts,
                             layout=layouts.get(r["workspace_id"]) if r["kind"] == "layout.updated" else None,
                             config=config if r["kind"] == "config.updated" else None,
                             themes=ThemesVersion(version=r["subject"]) if r["kind"] == "themes.updated" else None,
                             projects=projects.get(r["workspace_id"]) if r["kind"] in PROJECTS else None,
-                            channel_info=channels.get((r["workspace_id"], r["subject"]))
-                            if r["kind"] in ("channel.updated", "channel.restored") else None,
-                            thread_info=thread_infos.get(r["subject"]) if r["kind"] in THREADS else None,
+                            channel_info=channels.get(r["channel_id"]) if r["kind"] in CHANNELS else None,
+                            group=groups.get((r["workspace_id"], r["subject"])) if r["kind"] == "group.updated" else None,
                             member=members.get((r["workspace_id"], r["subject"])) if r["kind"] in MEMBERS else None,
                             node=nodes.get((r["workspace_id"], r["subject"])) if r["kind"] == "node.updated" else None,
                             extension=extensions.get(r["subject"]) if r["kind"] == "extension.updated" else None,
@@ -304,10 +296,8 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
                             needs_records=records.get(r["workspace_id"]) if r["kind"] == "needs_you.changed" else None,
                             today=TodayUpdated(sections=[s for s, bit in TODAY_BITS.items() if r["subject"] & bit],
                                                version=r["id"]) if r["kind"] == "today.updated" else None,
-                            root=encode("post", r["subject"]) if r["kind"] in ("side.updated", "follow.updated")
-                            else None,
-                            side=side_out(sides[r["subject"]]) if r["kind"] == "side.updated" and r["subject"] in sides
-                            else None,
+                            thread=thread_out(c, member_id, firsts[r["subject"]])
+                            if r["kind"] == "thread.updated" and r["subject"] in firsts else None,
                             follow=followed.get(r["subject"]) if r["kind"] == "follow.updated" else None,
                             pane_control=PaneControl(**controls[r["subject"]])
                             if r["kind"] == "pane.controlled" and controls.get(r["subject"]) else None,
@@ -336,7 +326,7 @@ async def list_events(request: Request, after: str | None = None,
                           "event kinds this app never wants, comma-separated (like work.updated): left out, and "
                           "the cursor moves past them")),
                       batch: str | None = Query(None, description=(
-                          "event kinds that can wait, comma-separated (like thread.status,thread.present,"
+                          "event kinds that can wait, comma-separated (like channel.status,channel.present,"
                           "run.updated): with `wait`, they gather for up to `batch_wait` seconds and come as one "
                           "page, while any other kind (a post) answers at once with them")),
                       batch_wait: float = Query(5, ge=0, le=30, description="how long `batch` kinds gather"),

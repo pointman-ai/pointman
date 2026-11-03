@@ -32,31 +32,44 @@ def sql(env, statement: str, args=()) -> None:
 def test_a_channel_made_renamed_given_a_topic_or_archived_is_an_event(env):  # noqa: F811
     c, james = env["client"], env["james"]
     start = cursor(env)
-    made = c.post("/v1/workspaces/ws_1/channels", json={"name": "loft", "topic": "Lighting"}, headers=james)
+    made = c.post("/v1/workspaces/ws_1/channels", headers=james, json={
+        "name": "loft", "topic": "Lighting", "blocks": [{"text": {"markdown": "Kicking off"}}]})
     assert made.status_code == 201, made.text
     cid = made.json()["channel"]["id"]
-    [e] = since(env, start, kinds={"channelUpdated"})
-    info = e["channelUpdated"]["channel"]
-    assert e["channel"] == {"id": cid, "name": "loft"} and info["name"] == "loft" and info["topic"] == "Lighting"
-    # a post in it moves its newest post, which isn't a channel.updated (thread.created says so)
+    [e] = since(env, start, kinds={"channelCreated"})
+    info = e["channelCreated"]["channel"]
+    assert e["channel"] == {"id": cid} and info["name"] == "loft" and info["topic"] == "Lighting"
+    # with the first post it was made with, as that post's own post.created has it too
+    first = e["channelCreated"]["post"]
+    assert first["blocks"][0]["text"]["markdown"] == "Kicking off" and first["channel"] == {"id": cid}
+    assert [x["postCreated"]["post"]["id"] for x in since(env, start, kinds={"postCreated"})] == [first["id"]]
+    # a post in it moves its newest post, which isn't a channel.updated (post.created says so)
     after = cursor(env)
-    c.post("/v1/workspaces/ws_1/threads", headers=james, json={
-        "channel": {"id": cid}, "title": "Warm", "blocks": [{"text": {"markdown": "warmer"}}]})
-    assert since(env, after, kinds={"channelUpdated"}) == []
+    r = c.post("/v1/workspaces/ws_1/posts", headers=james, json={
+        "channel": {"id": cid}, "blocks": [{"text": {"markdown": "warmer"}}]})
+    assert r.status_code == 201, r.text
+    assert since(env, after, kinds={"channelUpdated", "channelCreated"}) == []
     sql(env, "UPDATE channels SET topic = ? WHERE id = ?", ("Lighting, warmer", int(cid[3:])))
     sql(env, "UPDATE channels SET topic = ? WHERE id = ?", ("Lighting, warmer", int(cid[3:])))   # the same: nothing
     [e] = since(env, after, kinds={"channelUpdated"})
     info = e["channelUpdated"]["channel"]
-    assert info["topic"] == "Lighting, warmer" and info["threadCount"] == 1
+    assert info["topic"] == "Lighting, warmer" and info["postCount"] == 2
+    # a channel made with no post has none
     after = cursor(env)
-    sql(env, "UPDATE channels SET archived = 1 WHERE id = ?", (int(cid[3:]),))
-    [e] = since(env, after, kinds={"channelUpdated"})
-    assert e["channel"] == {"id": cid, "name": "loft"} and "channel" not in e["channelUpdated"]     # gone from the list
+    bare = c.post("/v1/workspaces/ws_1/channels", headers=james, json={"name": "empty"}).json()["channel"]["id"]
+    [e] = since(env, after, kinds={"channelCreated"})
+    assert e["channel"] == {"id": bare} and "post" not in e["channelCreated"]
+    after = cursor(env)
+    archived = c.post(f"/v1/workspaces/ws_1/channels/{cid}:archive", json={}, headers=james)
+    assert archived.status_code == 200, archived.text
+    [e] = since(env, after, kinds={"channelArchived", "channelUpdated"})
+    assert e["channel"] == {"id": cid} and e["channelArchived"]["channel"]["archivedAt"]
     # a DM's reach only its members
-    after = cursor(env, "editor")
-    c.post("/api/dms", json={"handle": "scene"}, headers=james)
-    assert [e["channelUpdated"]["channel"]["kind"] for e in since(env, after, kinds={"channelUpdated"})] == ["KIND_DM"]
-    assert since(env, after, "editor", kinds={"channelUpdated"}) == []
+    after = cursor(env)
+    dm = c.post("/v1/workspaces/ws_1/dms:open", json={"members": [{"name": "scene"}]}, headers=james)
+    assert dm.status_code == 200, dm.text
+    assert [e["channelCreated"]["channel"]["kind"] for e in since(env, after, kinds={"channelCreated"})] == ["KIND_DM"]
+    assert since(env, after, "editor", kinds={"channelCreated"}) == []
 
 
 def test_a_member_joining_or_changing_is_an_event_and_being_seen_isnt(env):  # noqa: F811
@@ -82,7 +95,7 @@ def test_a_member_joining_or_changing_is_an_event_and_being_seen_isnt(env):  # n
     after = cursor(env)
     sql(env, "UPDATE members SET despawned_at = ? WHERE handle = 'scene'", (time.time(),))
     [e] = since(env, after, kinds={"memberUpdated"})
-    assert "now" not in e["memberUpdated"] and "thread" not in e
+    assert "now" not in e["memberUpdated"] and "channel" not in e
 
 
 def test_a_node_coming_going_or_changing_what_it_runs_is_an_event(tmp_path, monkeypatch):
@@ -148,8 +161,8 @@ def test_what_needs_you_comes_as_an_event_and_in_the_counts(env):  # noqa: F811
                 for e in since(env, after, kinds={"needsYouChanged"})]
 
     eventually(lambda: lists(start) and lists(start)[-1] == [f"post_{asked['id']}"])
-    created = [e["threadCreated"] for e in since(env, start, kinds={"threadCreated"})
-               if e["threadCreated"]["post"]["id"] == f"post_{asked['id']}"]
+    created = [e["postCreated"] for e in since(env, start, kinds={"postCreated"})
+               if e["postCreated"]["post"]["id"] == f"post_{asked['id']}"]
     assert created[0]["counts"]["needsYou"] == 1
     assert since(env, start, "editor", kinds={"needsYouChanged"}) == []          # James's alone
     # done on one of his apps: the others hear at once

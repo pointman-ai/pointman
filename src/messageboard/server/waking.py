@@ -181,25 +181,24 @@ def create_run(conn, member_id: int, trigger: dict, session_id: str, taken_throu
     """A run on `machine`, and what it was given taken from its inbox. Its 👀 comes once its node says the session has
     the post (took), not now: a queued run that failed or hit a limit left one on posts nobody answered (James, 649
     [14207])."""
-    rid = conn.execute("""INSERT INTO agent_runs (member_id, channel_id, thread_id, trigger_message_id, status,
-                          session_id, started_at, machine_id) VALUES (?, ?, ?, ?, 'running', ?, ?, ?) RETURNING id""",
-                       (member_id, trigger["channel_id"], trigger.get("root") or trigger["thread_id"] or trigger["id"],
-                        trigger["id"], session_id, db.now(),
+    rid = conn.execute("""INSERT INTO agent_runs (member_id, channel_id, trigger_message_id, status,
+                          session_id, started_at, machine_id) VALUES (?, ?, ?, 'running', ?, ?, ?) RETURNING id""",
+                       (member_id, trigger["channel_id"], trigger["id"], session_id, db.now(),
                         names.machine_number(conn, machine, make=True))).fetchone()[0]
     if taken_through:
         board.advance_inbox(conn, member_id, taken_through)
     return rid
 
 
-def create_live_run(conn, member_id: int, channel_id: int, thread: int, session_id: str, activity: str, pane: str,
+def create_live_run(conn, member_id: int, channel_id: int, session_id: str, activity: str, pane: str,
                     person: int, machine: str | None = None) -> int:
     """A live session's run, in a voice call (VOICE-6), on its node's `machine`: no post woke it, so none is taken
     from its inbox. While it runs, the agent's new posts wait (tick), and its node ends it as any run (PATCH
     …/runs/{id})."""
-    return conn.execute("""INSERT INTO agent_runs (member_id, channel_id, thread_id, status, session_id, started_at,
+    return conn.execute("""INSERT INTO agent_runs (member_id, channel_id, status, session_id, started_at,
                                                    activity, activity_at, call_pane, asked_by, machine_id)
-                           VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                        (member_id, channel_id, thread, session_id, db.now(), activity, db.now(), pane,
+                           VALUES (?, ?, 'running', ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                        (member_id, channel_id, session_id, db.now(), activity, db.now(), pane,
                          person, names.machine_number(conn, machine, make=True))).fetchone()[0]
 
 
@@ -222,7 +221,7 @@ def outgrown(conn, session_id: str | None) -> bool:
     return row is not None and row["context_tokens"] > ROTATE_AT
 
 
-def wake_params(conn, member_id: int, handle: str, a: dict, run: int, thread: int, session: tuple[str, str],
+def wake_params(conn, member_id: int, handle: str, a: dict, run: int, channel: int, session: tuple[str, str],
                 person: str | None = None) -> dict:
     """agent.wake's params but the waker's own (its prompt, and `resident`): what a live session starts with too
     (POST /v1/node/agents/{handle}/live, VOICE-6), from this one place, so the two can't drift. `a`: the agent's
@@ -230,7 +229,7 @@ def wake_params(conn, member_id: int, handle: str, a: dict, run: int, thread: in
     post started the run (MB-727: the node puts it in the run's MB_RUN_PERSON), None when none did."""
     workspace = audit.workspace_of(conn, member_id)
     return ({"person": person} if person else {}) | {
-        "run_id": run, "handle": handle, "thread": thread, "folder": a.get("folder"),
+        "run_id": run, "handle": handle, "channel": channel, "folder": a.get("folder"),
         "client": a.get("client") or "claude", "model": a.get("model"), "mcp": a.get("mcp") or "board",
         # no permission mode or tools allowed without asking: those are the node's alone
         # (its allowlist file), so core can't widen what an agent does (shipwright, 1809 [1875])
@@ -324,14 +323,14 @@ def eyes_back(conn, run) -> list[int]:
             eyed.add(p["eyes"])
     gone = []
     for post in sorted(eyed):
-        m = conn.execute("SELECT id, thread_id FROM messages WHERE id = ?", (post,)).fetchone()
+        m = conn.execute("SELECT id, channel_id FROM messages WHERE id = ?", (post,)).fetchone()
         if m is None:
             continue
-        answered = conn.execute("""SELECT 1 FROM messages WHERE author_id = ? AND thread_id = ? AND id > ?
+        answered = conn.execute("""SELECT 1 FROM messages WHERE author_id = ? AND channel_id = ? AND id > ?
                                    AND deleted = 0
                                    UNION ALL SELECT 1 FROM reactions WHERE message_id = ? AND member_id = ?
                                    AND emoji = '✅' LIMIT 1""",
-                                (run["member_id"], m["thread_id"] or m["id"], post, post, run["member_id"])).fetchone()
+                                (run["member_id"], m["channel_id"], post, post, run["member_id"])).fetchone()
         if answered is None and conn.execute(
                 "DELETE FROM reactions WHERE message_id = ? AND member_id = ? AND emoji = '👀'",
                 (post, run["member_id"])).rowcount:
@@ -385,10 +384,6 @@ def folders_answer(conn, machine: str) -> list[str]:
                                        handles).fetchall()]
 
 
-def _root(i: dict) -> int:
-    return i.get("root") or i["thread_id"] or i["id"]
-
-
 def session_of(conn, handle: str) -> str | None:
     """The agent's one Claude session, once it has had one (agent_sessions)."""
     row = conn.execute("""SELECT s.session_id FROM agent_sessions s JOIN members m ON m.id = s.member_id
@@ -408,9 +403,8 @@ def keep_session(conn, handle: str, session_id: str) -> None:
 
 
 def hold(conn, handle: str, woke: dict, since: float) -> None:
-    """The loop guard holds an agent's wake, its hour's runs counted from `since`: said once in the thread of the
-    post it holds, by @board, naming the agent without waking it (a mention would only be held too). Logged each
-    time."""
+    """The loop guard holds an agent's wake, its hour's runs counted from `since`: said once where the post it holds
+    is, by @board, naming the agent without waking it (a mention would only be held too). Logged each time."""
     until = since + 3600
     log.info("waking: @%s held by the loop guard until %s (post %s)", handle,
              time.strftime("%H:%M:%S", time.gmtime(until)), woke["id"])
@@ -424,11 +418,11 @@ def hold(conn, handle: str, woke: dict, since: float) -> None:
         me = thread_status.board_member(conn)
         if me is None:
             return
-        root = board.message(conn, _root(woke))
-        board.post(conn, root["channel_id"], me,
+        held = board.message(conn, woke["id"])
+        board.post(conn, held["channel_id"], me,
                    f"⏸ `@{handle}` has started its most runs an hour from other agents' posts (the loop guard), so this "
                    f"waits until {time.strftime('%H:%M', time.gmtime(until))} UTC. A person's post wakes it now.",
-                   thread_id=root["id"])
+                   in_thread=held["in_thread"])
         conn.execute("UPDATE core_wakes SET held_at = ? WHERE member_id = (SELECT id FROM members WHERE handle = ?)",
                      (db.now(), handle))
 
@@ -510,7 +504,7 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
             continue
         if not items:
             continue
-        woke = items[0]                 # what woke it: the run's thread
+        woke = items[0]                 # what woke it: the run's channel
         if row["given_back"]:
             # what a refused wake or prompt gave back goes with what woke it now: it doesn't wake it alone
             # (run_ended does, once), but the inbox moves past it with this one. The newest of it fill what's left
@@ -580,7 +574,7 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
         if restarting:
             continue        # its session's being stopped to start again (renew): what's new goes to the new one
         trigger = woke
-        root = _root(trigger)       # the run's thread (its record, and 👀): the session is the agent's, not the thread's
+        channel = trigger["channel_id"]     # the run's channel (its record): the session is the agent's, not the channel's
         open_ = conn.execute(f"""SELECT session_id FROM resident_sessions WHERE member_id = ?
                                  AND machine_id = (SELECT id FROM machines WHERE name = ?)
                                  AND state IN ({','.join('?' * len(OPEN))})""",
@@ -607,7 +601,7 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
                 session = start_session(conn, handle, None if fresh else known, now)
                 run = create_run(conn, m["id"], trigger, session[0], through, a.get("machine"))
                 kind, params = "agent.wake", {
-                    **wake_params(conn, m["id"], handle, a, run, root, session,
+                    **wake_params(conn, m["id"], handle, a, run, channel, session,
                                   person=person_of(trigger)),
                     "prompt": prompt_v4(handle, items, fresh=fresh),
                     # not resident: the node runs it as `claude -p`, which ends with its turn (RUNS), resuming
@@ -624,7 +618,7 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
         posted = conn.execute("SELECT created_at FROM messages WHERE id = ?", (trigger["id"],)).fetchone()
         if posted:
             otel.woke(handle, db.now() - posted[0])
-        log.info("waking: @%s %s from thread %s (run %s, request %s)", handle, kind, root, run, rid)
+        log.info("waking: @%s %s from channel %s (run %s, request %s)", handle, kind, channel, run, rid)
         done.append((handle, kind, rid))
     return done
 
@@ -686,9 +680,9 @@ def job_quote(job_id: int, result) -> str | None:
 def job_ended(conn, request_id: int, machine_id: int | None, kinds: Callable[[], set[str]]) -> int | None:
     """After a node's report on a request (PATCH …/requests/{id}, and splits.after_update): if the job it's part of
     has ended, an agent asked for it, and nothing has told that agent (its result was posted for it: job_for), the
-    machine that ran it says so, naming the agent, which wakes it: in the job's thread, else in a DM with it, with
-    a short form of its result (job_quote) and its file. A render that failed, or was done with no thread to post in,
-    waited unheard (PFE-21). `kinds()`: work an agent asks a machine for (core's request kinds and the extensions'
+    machine that ran it says so, naming the agent, which wakes it: where the job was asked (its channel, or a post's
+    thread), else in a DM with it, with a short form of its result (job_quote) and its file. A render that failed, or
+    was done with nowhere to post, waited unheard (PFE-21). `kinds()`: work an agent asks a machine for (core's request kinds and the extensions'
     commands), so core's own jobs (wakes, spawns, moves) never say anything. A share_file only when it failed: done,
     it's the agent's own post.
     Inside the caller's transaction. The post, if one was made."""
@@ -716,15 +710,15 @@ def job_ended(conn, request_id: int, machine_id: int | None, kinds: Callable[[],
     if isinstance(result, dict) and isinstance(result.get("asset_id"), int):
         text += f"\n\npointman://asset/{result['asset_id']}"        # (attached: board.linked_assets)
     meta = {"job": {"id": job["id"], "kind": job["kind"], "for": asker, "status": job["status"]}}
-    thread = (db.loads(job["params"], {}) or {}).get("thread_id")
-    if thread:
+    params = db.loads(job["params"], {}) or {}
+    if channel := params.get("channel_id"):
         try:
-            return board.post(conn, board.message(conn, thread)["channel_id"], machine_id, text, thread_id=thread,
-                              meta=meta)
+            return board.post(conn, channel, machine_id, text, in_thread=params.get("in_thread"), meta=meta)
         except (board.BoardError, replies.Misplaced) as e:
-            log.warning("waking: job %s's end couldn't go in thread %s (%s): a DM instead", job["id"], thread, e)
-    return board.post(conn, board.dm(conn, [machine_id, asker]), machine_id, text, meta=meta,
-                      title=f"{job['kind']} (job {job['id']})")
+            log.warning("waking: job %s's end couldn't go in channel %s (%s): a DM instead", job["id"], channel, e)
+    ws = job["workspace_id"] if "workspace_id" in job.keys() else None
+    dm = board.open_dm(conn, ws or audit.workspace_of(conn, asker), [machine_id, asker])
+    return board.post(conn, dm, machine_id, text, meta=meta)
 
 
 def renew(conn, member_id: int) -> int | None:

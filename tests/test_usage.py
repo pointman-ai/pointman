@@ -32,10 +32,11 @@ def test_the_board_sums_usage_by_agent_and_who_wrote_to_whom(tmp_path, monkeypat
         c.post("/api/agent/usage", headers=mac, json={"machine": "studio", "rows": [row]})        # sent twice: once
         c.post("/api/agent/usage", headers=mac, json={"machine": "studio", "rows": [
             {**row, "session_id": "X9", "cwd": "/Users/j/notes", "output": 20, "turns": 1}]})
-        general = next(ch["id"] for ch in c.get("/api/channels", headers=james).json() if ch.get("name") == "general")
-        t = c.post(f"/api/channels/{general}/threads", json={"title": "Loft", "body": "@scene relight it"},
-                   headers=james).json()
-        c.post(f"/api/threads/{t['id']}/posts", json={"body": "Done, @james have a look"}, headers=scene)
+        loft = c.post("/v1/workspaces/ws_1/channels", headers=james, json={
+            "name": "Loft", "blocks": [{"text": {"markdown": "@scene relight it"}}]})
+        assert loft.status_code == 201, loft.text
+        c.post("/v1/workspaces/ws_1/posts", headers=scene, json={
+            "channel": {"id": loft.json()["channel"]["id"]}, "blocks": [{"text": {"markdown": "Done, @james have a look"}}]})
         u = c.get("/api/usage", params={"days": 1, "tz": 480}, headers=james).json()
         agents = {r["agent"]: r for r in u["tokens"]["by_agent"]}
         assert agents["@message-board-56"]["output"] == 500 and agents["notes (not on the board)"]["output"] == 20

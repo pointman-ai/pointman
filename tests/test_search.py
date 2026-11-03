@@ -1,4 +1,4 @@
-"""Search (board.search): BM25 over posts and their threads' titles (the words index), with filters; and
+"""Search (board.search): BM25 over posts and their channels' names (the words index), with filters; and
 search.search, which adds meaning for a question."""
 
 import time
@@ -7,6 +7,8 @@ import httpx
 import pytest
 
 from messageboard.server import board, db, search
+
+WS = 1      # the board's one workspace
 
 
 @pytest.fixture
@@ -17,8 +19,8 @@ def b(tmp_path):
     c = db.connect(path)
     ids = {h: db.ensure_member(c, h, h.title(), kind, None)
            for h, kind in (("james", "human"), ("scene", "agent"), ("editor", "agent"))}
-    ids["eng"] = board.create_channel(c, "board-eng", None, ids["james"])
-    ids["spark"] = board.create_channel(c, "spark", None, ids["james"])
+    ids["eng"] = board.create_channel(c, WS, "board-eng", ids["james"])
+    ids["spark"] = board.create_channel(c, WS, "spark", ids["james"])
     return c, ids
 
 
@@ -26,12 +28,14 @@ def ids(rows):
     return [r["id"] for r in rows]
 
 
-def test_word_forms_titles_and_ranking(b):
+def test_word_forms_names_and_ranking(b):
     conn, i = b
-    pg = board.post(conn, i["eng"], i["james"], "for the DBs can we use it everywhere?", title="Postgres everywhere")
-    deployed = board.post(conn, i["eng"], i["scene"], "The router was deployed to the server", thread_id=pg)
+    ch = board.create_channel(conn, WS, "Postgres everywhere", i["james"])
+    pg = board.post(conn, ch, i["james"], "for the DBs can we use it everywhere?")
+    deployed = board.post(conn, ch, i["scene"], "The router was deployed to the server")
     board.post(conn, i["spark"], i["editor"], "Unrelated: the loft lights are too blue")
-    # word forms: "deploys" finds "deployed"; a thread's title is in every post of it (as the bench has it)
+    # word forms: "deploys" finds "deployed"; a channel's name is in every post of it (as the bench has a thread's
+    # title)
     assert ids(board.search(conn, i["james"], "deploys")) == [deployed]
     assert set(ids(board.search(conn, i["james"], "postgres"))) == {pg, deployed}
     # BM25: the post with the rarer word, and more of it, first
@@ -46,15 +50,16 @@ def test_word_forms_titles_and_ranking(b):
 
 def test_filters(b):
     conn, i = b
-    a = board.post(conn, i["eng"], i["scene"], "render the loft again", title="Loft")
+    a = board.post(conn, i["eng"], i["scene"], "render the loft again")
     b = board.post(conn, i["spark"], i["editor"], "the loft voice bug")
     assert ids(board.search(conn, i["james"], "loft from:@scene")) == [a]
-    assert ids(board.search(conn, i["james"], "loft in:#spark")) == [b]
+    # one channel's, by its id (names repeat)
+    assert ids(board.search(conn, i["james"], "loft", channel_id=i["spark"])) == [b]
     assert set(ids(board.search(conn, i["james"], "loft"))) == {a, b}
     # filters alone: the newest that match
     assert ids(board.search(conn, i["james"], "from:@editor")) == [b]
     # a decision
-    d = board.post(conn, i["eng"], i["scene"], "Which loft light?", thread_id=a)
+    d = board.post(conn, i["eng"], i["scene"], "Which loft light?", in_thread=a)
     conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps({"decision": {"options": ["a", "b"]}}), d))
     assert ids(board.search(conn, i["james"], "loft is:decision")) == [d]
     # dates
@@ -66,14 +71,14 @@ def test_filters(b):
 
 def test_the_index_follows_edits_and_deletes_and_dms_stay_private(b):
     conn, i = b
-    root = board.post(conn, i["eng"], i["james"], "Nodes", title="Nodes")
-    p = board.post(conn, i["eng"], i["scene"], "first draft about herdr", thread_id=root)
+    board.post(conn, i["eng"], i["james"], "Nodes")
+    p = board.post(conn, i["eng"], i["scene"], "first draft about herdr")
     board.edit(conn, p, i["scene"], "second draft about tmux")
     assert board.search(conn, i["james"], "herdr") == []
     assert ids(board.search(conn, i["james"], "tmux")) == [p]
     board.delete(conn, p, i["scene"])
     assert board.search(conn, i["james"], "tmux") == []
-    dm = board.dm(conn, [i["james"], i["scene"]])
+    dm = board.open_dm(conn, WS, [i["james"], i["scene"]])
     secret = board.post(conn, dm, i["james"], "the vault passphrase plan")
     assert ids(board.search(conn, i["scene"], "vault passphrase")) == [secret]
     assert board.search(conn, i["editor"], "vault passphrase") == []
@@ -86,14 +91,14 @@ def test_text_the_index_cant_take_is_matched_as_written(b):
         assert ids(board.search(conn, i["james"], q)) == [p], q
 
 
-def test_at_most_n_a_thread_when_asked(b):
+def test_at_most_n_a_channel_when_asked(b):
     conn, i = b
-    root = board.post(conn, i["eng"], i["james"], "herdr one", title="herdr")
+    root = board.post(conn, i["eng"], i["james"], "herdr one")
     for n in range(5):
-        board.post(conn, i["eng"], i["scene"], f"herdr reply {n}", thread_id=root)
+        board.post(conn, i["eng"], i["scene"], f"herdr reply {n}", in_thread=root)
     other = board.post(conn, i["spark"], i["editor"], "herdr elsewhere")
     assert len(board.search(conn, i["james"], "herdr")) == 7
-    capped = board.search(conn, i["james"], "herdr", per_thread=2)
+    capped = board.search(conn, i["james"], "herdr", per_channel=2)
     assert len(capped) == 3 and other in ids(capped)
 
 
@@ -123,7 +128,7 @@ def test_meaning_only_for_a_question_fused_and_checked_again(b, monkeypatch):
     conn, i = b
     words = board.post(conn, i["eng"], i["scene"], "the upload stalled on HTTP/2")
     meaning = board.post(conn, i["eng"], i["editor"], "pasted screenshots hung before sending")
-    dm = board.dm(conn, [i["scene"], i["editor"]])
+    dm = board.open_dm(conn, WS, [i["scene"], i["editor"]])
     private = board.post(conn, dm, i["scene"], "a private note about uploads")
     svc = FakeService(ranking=[meaning, private])
     # typed words: words alone, and the service isn't asked (MorpheusBench's board searches)
@@ -149,15 +154,15 @@ def test_meaning_only_for_a_question_fused_and_checked_again(b, monkeypatch):
 def test_a_number_brings_its_post_first_whatever_its_age(b, monkeypatch):
     monkeypatch.setenv("MB_SEARCH_RECENCY", "0.05")
     conn, i = b
-    old = board.post(conn, i["eng"], i["james"], "The memory plan", title="Memory")
+    old = board.post(conn, i["eng"], i["james"], "The memory plan")
     conn.execute("UPDATE messages SET created_at = created_at - 30 * 86400 WHERE id = ?", (old,))
-    newer = board.post(conn, i["eng"], i["scene"], f"see thread {old} for the plan")
-    assert ids(search.search(conn, i["james"], f"thread {old}", 10))[:2] == [old, newer]
+    newer = board.post(conn, i["eng"], i["scene"], f"see post {old} for the plan")
+    assert ids(search.search(conn, i["james"], f"post {old}", 10))[:2] == [old, newer]
 
 
 def test_a_rebuild_sends_the_newest_first(b):
     conn, i = b
-    posts = [board.post(conn, i["eng"], i["james"], f"post {n}", title=f"T{n}") for n in range(5)]
+    posts = [board.post(conn, i["eng"], i["james"], f"post {n}") for n in range(5)]
     conn.execute("DELETE FROM search_outbox")
     search.rebuild(conn)                  # every post queued at the same time
     svc = FakeService()
@@ -179,26 +184,27 @@ def test_newer_posts_a_little_higher(b, monkeypatch):
 def test_the_outbox_keeps_the_service_current(b):
     conn, i = b
     conn.execute("DELETE FROM search_outbox")
-    root = board.post(conn, i["eng"], i["james"], "first", title="Nodes")
-    reply = board.post(conn, i["eng"], i["scene"], "herdr is fine", thread_id=root)
+    ch = board.create_channel(conn, WS, "Nodes", i["james"])
+    root = board.post(conn, ch, i["james"], "first")
+    reply = board.post(conn, ch, i["scene"], "herdr is fine")
     svc = FakeService()
     assert search.drain(conn, svc) == 2
-    # each as MorpheusBench embedded it: channel and thread, then id, time, author (an agent marked) and words
+    # each as MorpheusBench embedded it: the channel's name, then id, time, author (an agent marked) and words
     when = lambda pid: time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(board.message(conn, pid)["created_at"]))
     assert [(d["id"], d["text"]) for d in svc.upserts] == [
-        (root, f"#board-eng › Nodes\n[{root}] {when(root)} @james: first"),
-        (reply, f"#board-eng › Nodes\n[{reply}] {when(reply)} @scene (agent): herdr is fine")]
+        (root, f"Nodes\n[{root}] {when(root)} @james: first"),
+        (reply, f"Nodes\n[{reply}] {when(reply)} @scene (agent): herdr is fine")]
     assert search.drain(conn, svc) == 0
-    # an edit, a renamed thread (its replies carry the title), a delete
+    # an edit, a renamed channel (its posts carry the name), a delete
     board.edit(conn, reply, i["scene"], "herdr is the backend")
-    conn.execute("UPDATE messages SET title = 'Nodes and herdr' WHERE id = ?", (root,))
+    board.update_channel(conn, ch, name="Nodes and herdr")
     board.delete(conn, root, i["james"])
     svc = FakeService()
     search.drain(conn, svc)
-    assert [(d["id"], d["text"].split("\n")[0]) for d in svc.upserts] == [(reply, "#board-eng › Nodes and herdr")]
+    assert [(d["id"], d["text"].split("\n")[0]) for d in svc.upserts] == [(reply, "Nodes and herdr")]
     assert svc.deletes == [root]
     # the service down: the posts stay queued for the next try
-    board.post(conn, i["eng"], i["scene"], "one more", thread_id=reply)
+    board.post(conn, ch, i["scene"], "one more")
     with pytest.raises(httpx.ConnectError):
         search.drain(conn, FakeService(fail=True))
     assert conn.execute("SELECT COUNT(*) FROM search_outbox").fetchone()[0] == 1
