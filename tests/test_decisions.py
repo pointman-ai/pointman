@@ -58,8 +58,10 @@ def choice(options, pick=None) -> dict:
 
 
 def say(env, who, text, *more, **args) -> tuple[int, str]:
-    """create_post in the Loft channel: the post's number, and the tool's answer."""
-    said, err = call(env["c"], env[who], "create_post", channel=env["ch"], blocks=[text, *more], **args)
+    """create_post in the Loft channel (or, with in_thread, in a post's thread there): the post's number, and the
+    tool's answer."""
+    where = {} if "in_thread" in args else {"channel": env["ch"]}
+    said, err = call(env["c"], env[who], "create_post", **where, blocks=[text, *more], **args)
     assert not err, said
     return int(line(said, "id").removeprefix("post_")), said
 
