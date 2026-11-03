@@ -66,6 +66,13 @@ def takes(fields: dict, name: str, kind: str) -> bool:
     return f is not None and f.message_type is not None and f.message_type.name == kind
 
 
+def one_of(a, b) -> bool:
+    """Whether two fields are halves of one oneof (CreatePost's `where`: a channel or a thread), so a request takes
+    one of them, never both."""
+    return a.containing_oneof is not None and b.containing_oneof is not None and \
+        a.containing_oneof.full_name == b.containing_oneof.full_name
+
+
 def run(group: str, verb: str, given: list[str], request, c, w, p, where) -> str:
     """`/group verb` and the words after it (`given`), run as `p` in workspace `w` (and where it's run, if anywhere:
     v1/commands.py's Where, a channel and the thread in it)."""
@@ -80,8 +87,10 @@ def run(group: str, verb: str, given: list[str], request, c, w, p, where) -> str
     fields = {f.name: f for f in cls.DESCRIPTOR.fields}
     body = request_of(d, cls.DESCRIPTOR, given)
     if where is not None and not {"channel", "in_thread"} & body.keys() and takes(fields, "channel", "ChannelRef"):
-        body["channel"] = {"id": encode("channel", where.channel)}
-        if where.in_thread is not None and takes(fields, "in_thread", "PostRef"):
+        thread = where.in_thread is not None and takes(fields, "in_thread", "PostRef")
+        if not (thread and one_of(fields["channel"], fields["in_thread"])):   # (a thread names its channel)
+            body["channel"] = {"id": encode("channel", where.channel)}
+        if thread:
             body["in_thread"] = {"id": encode("post", where.in_thread)}
     check_given(d, body)
     if "workspace" in fields:
