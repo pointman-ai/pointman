@@ -97,9 +97,11 @@ message OfferGithubAppRequest {
 message OfferGithubAppResponse {
   // Who got the one-time link: the board's owner.
   MemberRef sent_to = 1;
-  // The DM thread it's in.
-  ThreadRef thread = 2;
+  reserved 2;
+  reserved "thread";
   Linked linked = 3;
+  // The DM it's in.
+  ChannelRef channel = 4;
 }
 
 message GetGithubLinkRequest {

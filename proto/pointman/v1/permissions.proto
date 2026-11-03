@@ -1,5 +1,5 @@
 // Permission rules in a machine's ~/.claude/settings.json (permissions.py, docs/dev/permissions.md; MB-335): anyone in
-// a thread asks for one, as a card there; an owner approves it signed by their device, or declines it; the machine's
+// a channel asks for one, as a card there; an owner approves it signed by their device, or declines it; the machine's
 // node checks the signature again and adds the rule.
 syntax = "proto3";
 
