@@ -1052,16 +1052,16 @@ _INBOX = """
     WITH hits AS ({hits}),
          found AS (SELECT id, MIN(rank) AS rank FROM hits GROUP BY id)
     SELECT {what}
-    FROM found f JOIN messages m ON m.id = f.id JOIN channels c ON c.id = m.channel_id
+    FROM found f JOIN messages m ON m.id = f.id JOIN channels c ON c.id = m.channel_id{joins}
     WHERE m.id > :cursor AND (m.author_id != :me OR f.rank = {own}) AND m.deleted = 0{more}"""
 
 
-def _inbox_sql(what: str, more: str, wakes: bool) -> str:
+def _inbox_sql(what: str, more: str, wakes: bool, joins: str = "") -> str:
     rules = WAKE_RULES if wakes else INBOX_RULES
     hits = "\n        UNION ALL ".join(f"SELECT id, {rank} AS rank FROM ({sql}) AS r{rank}"
                                      for rank, sql in enumerate(rules.values()))
     why = "CASE f.rank " + " ".join(f"WHEN {rank} THEN '{name}'" for rank, name in enumerate(rules)) + " END"
-    return _INBOX.format(hits=hits, what=what.format(why=why), more=more, own=list(rules).index("job"))
+    return _INBOX.format(hits=hits, what=what.format(why=why), more=more, own=list(rules).index("job"), joins=joins)
 
 
 def inbox(conn, member_id: int, *, since: int | None = None, limit: int = 50, newest_first: bool = False,
@@ -1074,15 +1074,19 @@ def inbox(conn, member_id: int, *, since: int | None = None, limit: int = 50, ne
     agent, which is those and a person's post in a channel it's in (`channel`). before: only older than
     that post (a page back); workspace_id: only that workspace's; posted_since: only those posted since then
     (seconds). with_channel: each row also has its channel's channel_kind, channel_name, channel_workspace and
-    channel_seen (the member may see it), in the same read."""
+    channel_seen (the member may see it), and the post it answers (replies.QUOTED's quote_* columns), in the same
+    read."""
+    from .replies import QUOTED
     cursor = since if since is not None else member(conn, member_id)["inbox_cursor"]
     order = "DESC" if newest_first else "ASC"
     what = "m.*, {why} AS why" + (f""", c.kind AS channel_kind, c.name AS channel_name,
-        c.workspace_id AS channel_workspace, ({visible_sql("c", member_id)}) AS channel_seen""" if with_channel else "")
+        c.workspace_id AS channel_workspace, ({visible_sql("c", member_id)}) AS channel_seen, {QUOTED}""" if with_channel
+        else "")
     more = (" AND m.id < :before" if before is not None else "") + \
            (" AND c.workspace_id = :ws" if workspace_id is not None else "") + \
            (" AND m.created_at >= :posted" if posted_since is not None else "")
-    rows = conn.execute(_inbox_sql(what, more, wakes) + f" ORDER BY m.id {order} LIMIT :limit",
+    rows = conn.execute(_inbox_sql(what, more, wakes, " LEFT JOIN messages q ON q.id = m.reply_to" if with_channel
+                                   else "") + f" ORDER BY m.id {order} LIMIT :limit",
                         {"me": member_id, "cursor": cursor, "limit": limit, "before": before, "ws": workspace_id,
                          "posted": posted_since}
                         ).fetchall()

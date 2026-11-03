@@ -86,15 +86,26 @@ def recount(conn, post_id: int) -> None:
                     WHERE id = ?""", (post_id, post_id, post_id, post_id))
 
 
+# the post a row answers, read with it (`q`, joined on the row's reply_to): quotes() takes it rather than reading it
+QUOTED = ("q.id AS quote_id, q.in_thread AS quote_in_thread, q.channel_id AS quote_channel_id, "
+          "q.author_id AS quote_author_id, q.body AS quote_body, q.deleted AS quote_deleted, "
+          "q.created_at AS quote_created_at")
+
+
 def quotes(conn, rows) -> dict[int, dict]:
     """{post id: {id, author_id, text}} for what each of these posts answers: its first QUOTE characters ("" once
-    deleted), so a quote draws without another fetch."""
+    deleted), so a quote draws without another fetch. Rows read with QUOTED's columns bring it with them."""
     ids = sorted({r["reply_to"] for r in rows if r["reply_to"]})
     if not ids:
         return {}
-    found = {r["id"]: r for r in conn.execute(
-        f"SELECT id, in_thread, channel_id, author_id, body, deleted, created_at FROM messages "
-        f"WHERE id IN ({','.join('?' * len(ids))})", ids)}
+    if all("quote_id" in r.keys() for r in rows):
+        found = {r["quote_id"]: {k: r[f"quote_{k}"] for k in ("in_thread", "channel_id", "author_id", "body", "deleted",
+                                                             "created_at")} | {"id": r["quote_id"]}
+                 for r in rows if r["quote_id"] is not None}
+    else:
+        found = {r["id"]: r for r in conn.execute(
+            f"SELECT id, in_thread, channel_id, author_id, body, deleted, created_at FROM messages "
+            f"WHERE id IN ({','.join('?' * len(ids))})", ids)}
     answer.messages(found.values())       # (an answer's Linked takes them as read: answer.py)
     out = {}
     for r in rows:

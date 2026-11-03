@@ -22,10 +22,8 @@ PAGE = {"include_posts": "true", "include_pins": "true", "include_runs": "true"}
 # each by 1 to 4, thread 20439 [20703]). The thread page down to 30 once its summary took its first and newest posts'
 # authors, files and rows from its posts (VEL-9). A thread too long for its page's newest 50 posts runs 2 more,
 # however long: its first post's files and author, which that page doesn't hold (VEL-9). In the flatter board
-# (MB-823) a thread's page is a channel's (GetChannel), and the list of a channel's threads is gone; and the inbox
-# 13, since its page here is replies (reply_to) to James's post, which read the post they quote: one statement however
-# many, which the old page of a thread's replies didn't run.
-BUDGETS = {"me": 6, "channels": 8, "posts": 12, "inbox": 13, "needs-you": 11, "available": 14,
+# (MB-823) a thread's page is a channel's (GetChannel), and the list of a channel's threads is gone.
+BUDGETS = {"me": 6, "channels": 8, "posts": 12, "inbox": 12, "needs-you": 11, "available": 14,
            "needs-you, with asks": 29,
            "channel page": 30, "long channel page": 32}
 
