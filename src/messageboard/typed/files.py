@@ -191,9 +191,9 @@ def ListFilePosts(req: files_service_pb2.ListFilePostsRequest, x: Call) -> files
     some, more = paged(every, lambda o: o.post.id, req.page, 50, 50, order=lambda i: -int(i.rsplit("_", 1)[1]))
     posts, _ = posts_pb(x.c, [o.post for o in some])
     out = files_service_pb2.ListFilePostsResponse(file_posts=[files_pb2.FilePost(
-        post=post, thread=conversations_pb2.ThreadSummary(
-            id=o.thread.id, title=o.thread.title or "",
-            channel=refs_pb2.ChannelRef(id=o.thread.channel))) for o, post in zip(some, posts)])
+        post=post, channel=conversations_pb2.ChannelSummary(
+            id=o.channel.id, kind=conversations_pb2.Channel.Kind.Value(f"KIND_{o.channel.kind.upper()}"),
+            name=o.channel.name)) for o, post in zip(some, posts)])
     if more:
         out.page.next = more
     out.linked.CopyFrom(convert.linked(x, out))
@@ -242,28 +242,38 @@ def DeleteNote(req: files_service_pb2.DeleteNoteRequest, x: Call) -> files_servi
 
 
 # ---------------------------------------------------------------- shared from a machine (TYPES-14)
-# ShareFile's work, once a hand-written MCP tool. A file shared in a thread is read by the node with the watched folder (the Mac's
+# ShareFile's work, once a hand-written MCP tool. A file shared in a channel is read by the node with the watched folder (the Mac's
 # `publish`); one sent to an agent or a machine goes node to node from the caller's own (deliveries.py).
 
 SHARE_WAIT = 300   # seconds a share waits at most for its post
 
 
-def channel_of(c, p, thread_id: int | None, channel_id: int | None):
-    """The channel a share goes in: the thread's, or the one named for a new thread, if the caller may post there."""
-    if thread_id is None and channel_id is None:
-        raise ApiError(422, "invalid_request", "Say where: thread=<id>, or channel='#…' and a title for a new thread.")
-    ch = board.channel(c, board.message(c, thread_id)["channel_id"] if thread_id is not None else channel_id)
+def channel_of(c, p, channel_id: int | None, in_thread: int | None):
+    """Where a share goes: (the channel, the first post of the thread in it, or None for the channel itself), if the
+    caller may see it. A reply's own id means the thread it's in. It makes no channel."""
+    if channel_id is None and in_thread is None:
+        raise ApiError(422, "invalid_request", "Say where: channel=<ch_N>, with in_thread=<post_N> for a thread in it. "
+                                               "Sharing makes no channel: create_channel first for a new topic.")
+    try:
+        if in_thread is not None:
+            in_thread = board.thread_of(c, in_thread)
+            cid = board.message(c, in_thread)["channel_id"]
+            if channel_id is not None and channel_id != cid:
+                raise ApiError(422, "invalid_request", f"post_{in_thread}'s thread is in ch_{cid}, not ch_{channel_id}")
+            channel_id = cid
+        ch = board.channel(c, channel_id)
+    except board.BoardError as e:
+        raise ApiError(404, "not_found", str(e)) from None
     if not board.can_see(c, ch, p.member_id):
         raise ApiError(403, "forbidden", board.unseen(ch))
-    return ch
+    return ch, in_thread
 
 
-async def share(x: Call, *, path: str, thread_id: int | None = None, channel_id: int | None = None,
-                title: str | None = None, text: str = "", as_is: bool = False, link: str | None = None,
-                wait: float = 60) -> dict:
-    """share_file: the Mac posts a file under its watched folder in the thread as the caller, with its proxies (none
-    with as_is). {job, channel, online, done} and, once posted, {post, thread}."""
-    ch = channel_of(x.c, x.p, thread_id, channel_id)
+async def share(x: Call, *, path: str, channel_id: int | None = None, in_thread: int | None = None,
+                text: str = "", as_is: bool = False, link: str | None = None, wait: float = 60) -> dict:
+    """share_file: the Mac posts a file under its watched folder in the channel (or a thread in it) as the caller,
+    with its proxies (none with as_is). {job, channel, online, done} and, once posted, {post}."""
+    ch, in_thread = channel_of(x.c, x.p, channel_id, in_thread)
     index = x.c.execute("SELECT root FROM file_index ORDER BY updated_at DESC LIMIT 1").fetchone()
     root = (index["root"] if index else "") or ""
     rel = path.strip()
@@ -274,15 +284,13 @@ async def share(x: Call, *, path: str, thread_id: int | None = None, channel_id:
     if rel.startswith("/") or ".." in PurePosixPath(rel).parts:
         raise ApiError(422, "invalid_request", f"{path} isn't under the Mac's watched folder ({root or '~/Documents/youtube'}). "
                                                "Copy it somewhere under there first.")
-    if thread_id is not None:
-        board.in_thread(x.c, x.p.member_id, thread_id, "sharing a file")
+    board.in_channel(x.c, x.p.member_id, ch["id"], "sharing a file")
     try:
         opens = design.link(link)
     except design.LinkError as e:
         raise ApiError(422, "invalid_request", str(e)) from None
-    params = {"path": rel, "channel_id": ch["id"], "thread_id": thread_id, "text": text,
-              "title": title if thread_id is None else None, **({"as_is": True} if as_is else {}),
-              **({"link": opens} if opens else {})}
+    params = {"path": rel, "channel_id": ch["id"], "in_thread": in_thread, "text": text,
+              **({"as_is": True} if as_is else {}), **({"link": opens} if opens else {})}
     t = db.now()
     rid = x.c.execute("""INSERT INTO requests (kind, params, created_by, member_id, created_at, updated_at)
                          VALUES ('publish', ?, ?, ?, ?, ?) RETURNING id""",
@@ -304,7 +312,7 @@ async def share(x: Call, *, path: str, thread_id: int | None = None, channel_id:
             mid = (db.loads(r["result"], {}) or {}).get("message_id")
             out |= {"done": True, "said": r["message"]}
             if mid:
-                out |= {"post": mid, "thread": board.message(x.c, mid)["thread_id"] or mid}
+                out |= {"post": mid}
             return out
     return out
 
@@ -322,22 +330,20 @@ def sending_machine(x: Call) -> str:
         return row["machine"]
 
 
-async def send(x: Call, *, path: str, to: str, into: str | None = None, thread_id: int | None = None,
-               channel_id: int | None = None, title: str | None = None, text: str = "", wait: float = 60) -> dict:
+async def send(x: Call, *, path: str, to: str, into: str | None = None, channel_id: int | None = None,
+               in_thread: int | None = None, text: str = "", wait: float = 60) -> dict:
     """share_file(to=…): a file as it is, from the caller's machine straight into an agent's (or a machine's) inbox,
     node to node, followed up to `wait` seconds (deliveries.py). {delivery, machine, whom, status, job} and, once it's
     landed, {delivered}; a failure while it waits is refused here, not posted."""
     machine = sending_machine(x)
     if not path.strip().startswith(("/", "~/")):
         raise ApiError(422, "invalid_request", f"path: {path!r} is a file on {machine}: give it absolute or as ~/…")
-    if thread_id is None and channel_id is not None and not (title or "").strip():
-        raise ApiError(422, "invalid_request", "A new thread needs a short title (or pass thread to post in one).")
     deadline = time.monotonic() + max(0, min(wait, SHARE_WAIT))
     try:
         with db.transaction(x.c):
             started = deliveries.start(x.c, x.ctx.streams, member_id=x.p.member_id, handle=x.p.handle, machine=machine,
                                        workspace_id=audit.workspace_of(x.c, x.p.member_id), path=path, to=to,
-                                       into=into, thread_id=thread_id, channel_id=channel_id, title=title, text=text)
+                                       into=into, channel_id=channel_id, in_thread=in_thread, text=text)
             if wait > 0:
                 deliveries.follow(x.c, started["id"], True)
     except deliveries.Refused as e:
@@ -369,9 +375,8 @@ async def send(x: Call, *, path: str, to: str, into: str | None = None, thread_i
 async def ShareFile(req: files_service_pb2.ShareFileRequest, x: Call):
     """share_file: posted by the Mac from its watched folder (share), or sent node to node from the caller's machine
     (send) with `to_agent` or `to_machine`."""
-    where = {"thread_id": refs.number(req.thread.id) if req.HasField("thread") else None,
-             "channel_id": refs.number(req.channel.id) if req.HasField("channel") else None,
-             "title": req.title if req.HasField("title") else None, "text": req.text,
+    where = {"channel_id": refs.number(req.channel.id) if req.HasField("channel") else None,
+             "in_thread": refs.number(req.in_thread.id) if req.HasField("in_thread") else None, "text": req.text,
              "wait": seconds(req.wait) if req.HasField("wait") else 60}
     out = files_service_pb2.ShareFileResponse()
     if req.HasField("to_agent") or req.HasField("to_machine"):

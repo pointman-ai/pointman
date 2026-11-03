@@ -40,7 +40,7 @@ from .. import audit, board, node_binding
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor, once
-from .models import (FileOut, LinkOut, NewFile, NewNote, NewVersion, NoteChanges, NoteOut, Page, PostInThread, RenditionOut,
+from .models import (FileOut, LinkOut, NewFile, NewNote, NewVersion, NoteChanges, NoteOut, Page, PostInChannel, RenditionOut,
                      StartUpload,
                      UploadOut, UploadPartOut, VersionOut)
 
@@ -62,7 +62,7 @@ def seen_where(w: Workspace, p) -> tuple[str, tuple]:
     return ("""p.workspace_id = ? AND (substr(a.path, 1, ?) = ?
                OR EXISTS (SELECT 1 FROM message_attachments x JOIN messages m ON m.id = x.message_id
                           JOIN channels c ON c.id = m.channel_id
-                          WHERE x.asset_id = a.id AND m.deleted = 0 AND c.deleted_at IS NULL AND (c.kind = 'channel'
+                          WHERE x.asset_id = a.id AND m.deleted = 0 AND (c.kind = 'channel'
                                 OR c.id IN (SELECT channel_id FROM channel_members WHERE member_id = ?)))
                OR (substr(a.path, 1, ?) != ? AND NOT EXISTS (SELECT 1 FROM message_attachments x
                                                             WHERE x.asset_id = a.id)))""",
@@ -541,21 +541,21 @@ def delete_note(note: str, request: Request, w: Workspace = Depends(workspace), 
 # ---------------------------------------------------------------- where a file is, and deleting one
 
 
-@router.get("/workspaces/{ws}/files/{file}/posts", response_model=list[PostInThread], tags=["files"])
+@router.get("/workspaces/{ws}/files/{file}/posts", response_model=list[PostInChannel], tags=["files"])
 def file_posts(file: str, request: Request, w: Workspace = Depends(workspace), p=Depends(actor),
                c: sqlite3.Connection = Depends(conn)):
-    """The posts a file is on that you can see, newest first, each with its thread."""
-    from .conversations import posts_out, threads_out
+    """The posts a file is on that you can see, newest first, each with its channel."""
+    from .conversations import channels_out, posts_out
 
     ctx = request.app.state.ctx
     a = file_row(c, ctx, w, p, file)
     rows = [r for r in board.asset_messages(c, a["id"], p.member_id, limit=50)
             if c.execute("SELECT 1 FROM channels WHERE id = ? AND workspace_id = ?", (r["channel_id"], w.id)).fetchone()]
     posts = posts_out(c, ctx, p.member_id, rows)
-    roots = {r["thread_id"] or r["id"] for r in rows}
-    threads = {t.id: t for t in threads_out(c, ctx, p.member_id, c.execute(
-        f"SELECT * FROM messages WHERE id IN ({','.join('?' * len(roots))})", list(roots)).fetchall())} if roots else {}
-    return [PostInThread(post=o, thread=threads[o.thread]) for o in posts if o.thread in threads]
+    cids = {r["channel_id"] for r in rows}
+    channels = {ch.id: ch for ch in channels_out(c, ctx, p.member_id, c.execute(
+        f"SELECT * FROM channels WHERE id IN ({','.join('?' * len(cids))})", list(cids)).fetchall())} if cids else {}
+    return [PostInChannel(post=o, channel=channels[o.channel]) for o in posts if o.channel in channels]
 
 
 @router.delete("/workspaces/{ws}/files/{file}", status_code=204, tags=["files"])
