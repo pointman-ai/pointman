@@ -57,10 +57,9 @@ def plan(conn, message_id: int) -> dict | None:
         return None
     if conn.execute("SELECT 1 FROM mentions WHERE message_id = ?", (message_id,)).fetchone():
         return None
-    root_id = m["thread_id"] or m["id"]
     before = conn.execute("""SELECT m.id, m.body, a.handle, a.kind FROM messages m JOIN members a ON a.id = m.author_id
-                             WHERE (m.id = ? OR m.thread_id = ?) AND m.id < ? AND m.deleted = 0 ORDER BY m.id""",
-                          (root_id, root_id, message_id)).fetchall()
+                             WHERE m.channel_id = ? AND (m.in_thread IS NULL OR m.also_in_channel) AND m.id < ?
+                               AND m.deleted = 0 ORDER BY m.id""", (m["channel_id"], message_id)).fetchall()
     wake = wakeable(conn)
     participants = list(dict.fromkeys(r["handle"] for r in before if r["kind"] == "agent" and r["handle"] in wake))
     rules: list[str] = []
@@ -74,9 +73,8 @@ def plan(conn, message_id: int) -> dict | None:
                                       WHERE m.channel_id = ? AND m.id < ? AND a.kind = 'agent'
                                       ORDER BY m.id DESC LIMIT ?""", (m["channel_id"], message_id, CHANNEL_RECENT))
         if r[0] in wake))
-    title = conn.execute("SELECT title FROM messages WHERE id = ?", (root_id,)).fetchone()[0] or ""
-    lines = [f"Thread “{title}” in #{channel['name']}."]
-    if before and m["thread_id"]:
+    lines = [f"Channel “{channel['name'] or ''}”."]
+    if before:
         lines.append(f"Previous post, by @{before[-1]['handle']}: {' '.join((before[-1]['body'] or '').split())[:300]}")
     lines.append(f"New post, by @{author['handle']}: {' '.join((m['body'] or '').split())[:700]}")
     return {"message_id": message_id, "today": participants, "rules": rules, "candidates": candidates,
@@ -146,22 +144,21 @@ def shadow_once(db_path, url: str, cursor: int | None, http: httpx.Client) -> in
 
 def report(conn, limit: int = 100) -> list[dict]:
     """The latest shadow decisions, each with who actually answered (agents who posted after it in
-    the thread before the next person did) and the post itself."""
+    the channel before the next person did) and the post itself."""
     out = []
     for r in conn.execute("SELECT * FROM routing_log ORDER BY message_id DESC LIMIT ?", (limit,)).fetchall():
         m = conn.execute("SELECT * FROM messages WHERE id = ?", (r["message_id"],)).fetchone()
         if m is None:
             continue
-        root_id = m["thread_id"] or m["id"]
         answered = []
         for a in conn.execute("""SELECT a.handle, a.kind FROM messages x JOIN members a ON a.id = x.author_id
-                                 WHERE x.thread_id = ? AND x.id > ? AND x.deleted = 0 ORDER BY x.id""",
-                              (root_id, m["id"])).fetchall():
+                                 WHERE x.channel_id = ? AND x.id > ? AND x.deleted = 0 ORDER BY x.id""",
+                              (m["channel_id"], m["id"])).fetchall():
             if a["kind"] != "agent":
                 break
             if a["handle"] not in answered:
                 answered.append(a["handle"])
-        out.append({"message_id": m["id"], "thread_id": root_id, "at": r["created_at"], "body": (m["body"] or "")[:300],
+        out.append({"message_id": m["id"], "channel_id": m["channel_id"], "at": r["created_at"], "body": (m["body"] or "")[:300],
                     "today": json.loads(r["today"]), "rules": json.loads(r["rules"]), "model": r["model"],
                     "scores": json.loads(r["scores"] or "{}"), "candidates": json.loads(r["candidates"]),
                     "model_ms": r["model_ms"], "error": r["error"], "answered": answered})

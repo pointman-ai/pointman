@@ -835,7 +835,7 @@ def _pane_ctl_out(f: S.PaneCtlFrame) -> dict | None:
         out["title"] = x.title
     elif op == "context":
         c, ctx = x.context, {}
-        for k in ("thread", "item", "agent", "post", "file"):
+        for k in ("channel", "item", "agent", "post", "file"):
             if c.HasField(k):
                 v = getattr(c, k)
                 ctx[k] = _word(v) if k in ("item", "agent") else v.id

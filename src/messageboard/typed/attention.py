@@ -1,5 +1,5 @@
 """attention_service.proto's calls in core (TYPES-5): your inbox, Needs you and its records, unread mentions, read
-states, the side threads you follow, and the visits the apps log. Each is today's /v1 route underneath, answered as
+states, the threads you follow, and the visits the apps log. Each is today's /v1 route underneath, answered as
 the .proto's messages, with the summaries of what they link beside them (common.proto's Linked, from convert.linked)."""
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from ..server.v1 import conversations as v1_conv
 from ..server.v1 import engage as v1_engage
 from ..server.v1 import needs as v1_needs
 from ..server.v1.common import ApiError, encode
-from ..server.v1.models import ChannelRead, EngagementClose, EngagementOpen, InboxSeen, NeedDone, NeedSeen, ReadThrough
+from ..server.v1.models import EngagementClose, EngagementOpen, InboxSeen, NeedDone, NeedSeen, ReadThrough
 from . import convert
 from .convert import stamp
 from .doors import snake
@@ -103,13 +103,12 @@ async def TakeInbox(req: svc.TakeInboxRequest, x: Call) -> svc.TakeInboxResponse
 
 def ListUnreadMentions(req: svc.ListUnreadMentionsRequest, x: Call) -> svc.ListUnreadMentionsResponse:
     after, limit = page(req)
-    got = v1_conv.channel_mentions(req.channel.id, req.thread.id if req.HasField("thread") else None, after,
-                                   limit, w=x.w, p=x.p, c=x.c)
+    got = v1_conv.channel_mentions(req.channel.id, None, after, limit, w=x.w, p=x.p, c=x.c)
     out = svc.ListUnreadMentionsResponse()
     for m in got.items:
-        u = out.unread_mentions.add(post=refs_pb2.PostRef(id=m.post), thread=refs_pb2.ThreadRef(id=m.thread))
-        if m.side_of:
-            u.side_of.id = m.side_of
+        u = out.unread_mentions.add(post=refs_pb2.PostRef(id=m.post), channel=refs_pb2.ChannelRef(id=req.channel.id))
+        if m.in_thread:
+            u.in_thread.id = m.in_thread
     if got.next:
         out.page.next = got.next
     return out
@@ -127,7 +126,7 @@ def UpdateInboxReadState(req: svc.UpdateInboxReadStateRequest, x: Call) -> svc.U
 
 
 def UpdateThreadReadState(req: svc.UpdateThreadReadStateRequest, x: Call) -> svc.UpdateThreadReadStateResponse:
-    v1_conv.update_thread_read_state(req.thread.id,
+    v1_conv.update_thread_read_state(req.post.id,
                                      ReadThrough(through=req.through.id if req.HasField("through") else None),
                                      w=x.w, p=x.p, c=x.c)
     return svc.UpdateThreadReadStateResponse()
@@ -135,7 +134,7 @@ def UpdateThreadReadState(req: svc.UpdateThreadReadStateRequest, x: Call) -> svc
 
 def UpdateChannelReadState(req: svc.UpdateChannelReadStateRequest, x: Call) -> svc.UpdateChannelReadStateResponse:
     v1_conv.update_channel_read_state(req.channel.id,
-                                      ChannelRead(through=req.through.id if req.HasField("through") else None),
+                                      ReadThrough(through=req.read_through.id if req.HasField("read_through") else None),
                                       w=x.w, p=x.p, c=x.c)
     return svc.UpdateChannelReadStateResponse()
 
@@ -255,12 +254,12 @@ def ClearNeedRecord(req: svc.ClearNeedRecordRequest, x: Call) -> svc.ClearNeedRe
     return svc.ClearNeedRecordResponse(record=refs_pb2.NeedRecordRef(id=rid), cleared=bool(touched))
 
 
-# ---------------------------------------------------------------- side threads you follow
+# ---------------------------------------------------------------- threads you follow
 
 
 def follow_pb(f) -> attention_pb2.Follow:
-    """Today's SideFollowOut as a Follow: its root, newest reply and thread by id, their summaries in Linked."""
-    out = attention_pb2.Follow(post=refs_pb2.PostRef(id=f.root.id), thread=refs_pb2.ThreadRef(id=f.thread.id),
+    """/v1's FollowOut as a Follow: its first post, newest reply and channel by id, their summaries in Linked."""
+    out = attention_pb2.Follow(post=refs_pb2.PostRef(id=f.post.id), channel=refs_pb2.ChannelRef(id=f.channel.id),
                                unread=f.unread, done=f.done, reason=enum(attention_pb2.Follow.Reason, f.reason),
                                followed_at=stamp(f.followed_at))
     if f.latest is not None:
@@ -269,7 +268,7 @@ def follow_pb(f) -> attention_pb2.Follow:
 
 
 def ListFollows(req: svc.ListFollowsRequest, x: Call) -> svc.ListFollowsResponse:
-    follows = [follow_pb(f) for f in v1_conv.list_side_follows(req.unread, w=x.w, p=x.p, c=x.c, x=x.ctx)]
+    follows = [follow_pb(f) for f in v1_conv.list_follows(req.unread, w=x.w, p=x.p, c=x.c, x=x.ctx)]
     return with_linked(x, svc.ListFollowsResponse(follows=follows))
 
 
@@ -293,8 +292,8 @@ def CompleteFollow(req: svc.CompleteFollowRequest, x: Call) -> svc.CompleteFollo
 
 def CreateEngagement(req: svc.CreateEngagementRequest, x: Call) -> svc.CreateEngagementResponse:
     E = attention_pb2.Engagement
-    if req.WhichOneof("subject") == "thread":
-        subject = req.thread.id
+    if req.WhichOneof("subject") == "channel":
+        subject = req.channel.id
     elif req.task.name:
         subject = req.task.name
     else:   # a TaskId's task_412 is today's item_412 (ids get their own prefixes at the switch)
@@ -303,8 +302,8 @@ def CreateEngagement(req: svc.CreateEngagementRequest, x: Call) -> svc.CreateEng
     got = v1_engage.open_engagement(EngagementOpen(subject=subject, source=word(E.Source, req.source), query=query),
                                     w=x.w, p=x.p, c=x.c)
     out = E(id=got.id, source=req.source)
-    if req.WhichOneof("subject") == "thread":
-        out.thread.CopyFrom(req.thread)
+    if req.WhichOneof("subject") == "channel":
+        out.channel.CopyFrom(req.channel)
     else:
         out.task.CopyFrom(req.task)
     if query is not None and req.source == E.SOURCE_SEARCH:   # (kept for a search only, as engage.open_ does)
