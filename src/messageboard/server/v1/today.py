@@ -22,7 +22,7 @@ from functools import cached_property
 from fastapi import APIRouter, Depends, Query, Response
 
 from .. import board, board_links, decisions, panes, person_config, post_pins, todos
-from .. import db as core_db
+from .. import db as core_db, refs as refs_
 from .common import ApiError, Workspace, conn, decode, encode, iso, person, workspace
 from .conversations import authors_of, core, needs_you_items, post_row
 from .models import (NewTodo, TodayAvailable, TodayInput, TodayOut, TodayPane, TodaySection, TodoChanges, TodoDayCount,
@@ -254,14 +254,15 @@ def needs_you(d: Day) -> list[dict]:
     shown = d.needs[:3]
     if not shown:
         return [{"type": "empty", "id": "needs_you", "title": "Nothing's waiting on you."}]
-    chans = {decode("channel", i.post.channel) for i in shown}
-    names = {r["id"]: r["name"] if r["kind"] != "dm" else "Direct message" for r in d.c.execute(
-        f"SELECT id, kind, name FROM channels WHERE id IN ({','.join('?' * len(chans))})", list(chans))}
+    names = refs_.Refs(d.c, d.w.id, d.p.member_id)       # a channel's label as everywhere: its name, a DM's people
+    for i in shown:
+        names.want_channel(decode("channel", i.post.channel))
+    names.resolve()
     items = []
     for i in shown:
         icon, tone, badge = KINDS.get(i.kind, QUESTION)
         cid, post = decode("channel", i.post.channel), decode("post", i.post.id)
-        item = {"id": i.post.id, "title": names.get(cid) or f"Channel {cid}", "subtitle": i.post.text,
+        item = {"id": i.post.id, "title": names.channel(cid)["label"], "subtitle": i.post.text,
                 "avatar": i.post.author.handle, "at": i.post.created_at, "icon": icon, "tone": tone, "badge": badge,
                 "link": board_links.post_link(cid, post, decode("post", i.post.in_thread) if i.post.in_thread else None),
                 "swipe": DONE_SWIPE}
