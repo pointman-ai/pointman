@@ -165,7 +165,7 @@ struct MyWorkRow: View {
                 Text("What you own, do and review, in every project").font(.subheadline).foregroundStyle(.secondary)
             }
         } icon: {
-            Image(systemName: "person.crop.circle.badge.checkmark").font(.title2).foregroundStyle(Tone.new)
+            Image(systemName: "person.crop.circle.badge.checkmark").font(.title2).foregroundStyle(.tint)   // chrome, not a link (MB-803)
         }
         .padding(.vertical, Space.xs)
     }
