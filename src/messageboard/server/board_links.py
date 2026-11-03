@@ -82,8 +82,9 @@ def rewrite_board_links(text: str, *, merged: dict[int, int], thread_of: dict[in
       named is gone.
     - `old_dms`: an old DM channel's id -> its DM channel's id. Its link becomes that DM's, its query kept.
 
-    `thread/N` becomes `channel/N`, or `channel/D?thread=N` for an old DM thread merged into DM D's thread; `?post=M`
-    stays, with `thread=` the thread M is a reply in, when it's one; `&side=1` becomes `thread=` M's thread. A bare
+    `thread/N` becomes `channel/N`, or `channel/D?thread=N` for an old DM thread merged into DM D, the oldest too
+    (its posts are post N's thread now, as every merged one's are); `?post=M` stays, with `thread=` the thread M is a
+    reply in, when it's one; `&side=1` becomes `thread=` M's thread. A bare
     `thr_N` becomes `ch_N` (`ch_D` when merged). An old channel in neither map is left as written."""
     old_dms = old_dms or {}
 
@@ -97,7 +98,7 @@ def rewrite_board_links(text: str, *, merged: dict[int, int], thread_of: dict[in
         channel = merged.get(n, n)
         post, side = _id(q.pop("post", None)), q.pop("side", None) == "1"
         if post is None:
-            link = channel_link(channel, thread=n if channel != n else None, scheme=scheme)
+            link = channel_link(channel, thread=n if n in merged else None, scheme=scheme)
         elif side:                                      # that post's side thread, which is now its thread
             in_thread = thread_of.get(post, post)
             link = channel_link(channel, thread=in_thread, post=post if in_thread != post else None, scheme=scheme)
