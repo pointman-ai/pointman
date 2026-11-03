@@ -68,7 +68,7 @@ def test_an_agent_switching_off_a_persons_workflow_tells_them(env, conn):  # noq
 def test_switch_on_takes_a_revision_never_one_turned_down(env, conn):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
     ok(save(c, james, "release", RELEASE.replace("on = true", "on = false")))           # revision 1, off
-    ok(save(c, scene, "release", RELEASE.replace("#general", "#random")))              # 2: scene's draft
+    ok(save(c, scene, "release", RELEASE.replace("ch_9102", "ch_9109")))                # 2: scene's draft (#random)
     ok(c.post(f"{FLOWS}/release:reject", headers=james, json={"revision": 2, "why": "not #random"}))
     no = switch(c, scene, on=True)
     assert no.status_code == 409 and "turned revision 2 down" in no.json()["error"]["message"]

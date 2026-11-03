@@ -4,6 +4,7 @@ result posted where it was asked (a reply in that thread, or a post in the chann
 check has finished. GitHub is the stand-in from test_github_app."""
 
 from messageboard.server import db, github_app, github_watch
+from tests import fake_waker
 from tests.test_board import call, env, num  # noqa: F401  (env is a fixture)
 from tests.test_github_app import REPO, connect, fake, made, signed  # noqa: F401  (fixtures)
 from tests.test_typed_mcp import line
@@ -21,11 +22,10 @@ NEXT = "/v1/workspaces/ws_1"
 
 
 def channel(made):
-    """James's channel "CI" (CreateChannel), with his first post: (its id, that post's id)."""
-    r = made["client"].post(f"{NEXT}/channels", headers=made["james"], json={
-        "name": "CI", "blocks": [{"text": {"markdown": "Is #42 green?"}}]})
-    assert r.status_code == 201, r.text
-    return r.json()["channel"]["id"], r.json()["channel"]["lastPost"]["id"]
+    """James's channel "CI", with his first post: (ch_N, its post_N)."""
+    data = made["env"]["data"]
+    cid = fake_waker.channel(data, "CI", "james", "Is #42 green?")
+    return f"ch_{cid}", f"post_{fake_waker.kept(data, 'SELECT MIN(id) FROM messages WHERE channel_id = ?', cid)}"
 
 
 def say(made, ch, text):
