@@ -13,7 +13,7 @@ use clap::{Args, Subcommand};
 use serde_json::{json, Value};
 
 use super::api::{self, Core};
-use super::slash::thread_ref;
+use super::slash::channel_ref;
 use super::typed;
 use crate::config;
 use crate::permissions::{self, FILE};
@@ -21,7 +21,7 @@ use crate::permissions::{self, FILE};
 #[derive(Args)]
 #[command(after_help = "Adding a rule needs a person's approval, signed in the app by one of their devices that's in \
                         (`pointman devices list`): there's no other way in. Agents can ask over MCP too: \
-                        create_permission(rule, why, thread, list=…).")]
+                        create_permission(rule, why, channel, list=…).")]
 pub struct PermissionsArgs {
     #[command(subcommand)]
     pub cmd: PermissionsCmd,
@@ -29,7 +29,7 @@ pub struct PermissionsArgs {
 
 #[derive(Subcommand)]
 pub enum PermissionsCmd {
-    /// Ask for a rule (a card in the thread for a person to approve), then wait until this machine has added it (or
+    /// Ask for a rule (a card in the channel for a person to approve), then wait until this machine has added it (or
     /// it's declined)
     Add {
         #[command(flatten)]
@@ -44,9 +44,9 @@ pub enum PermissionsCmd {
         #[arg(value_parser = list_name)]
         list: String,
         rule: String,
-        /// Say so in this thread (its number)
+        /// Say so in this channel (ch_N)
         #[arg(long)]
-        thread: Option<String>,
+        channel: Option<String>,
     },
 }
 
@@ -65,9 +65,9 @@ pub struct AskArgs {
     /// What it's for, in a line (shown on the card)
     #[arg(long)]
     pub why: String,
-    /// The thread the card goes in (its number)
+    /// The channel the card goes in (ch_N)
     #[arg(long)]
-    pub thread: String,
+    pub channel: String,
     /// Ask as this agent (its token from ~/.config/pointman/agents/<handle>.token)
     #[arg(long = "as", value_name = "HANDLE")]
     pub as_agent: Option<String>,
@@ -79,7 +79,7 @@ pub struct AskArgs {
 pub fn run(a: PermissionsArgs) -> Result<()> {
     match a.cmd {
         PermissionsCmd::Add { ask, wait } => add(&ask, Duration::from_secs(wait)),
-        PermissionsCmd::Remove { list, rule, thread } => remove(&rule, &list, thread.as_deref()),
+        PermissionsCmd::Remove { list, rule, channel } => remove(&rule, &list, channel.as_deref()),
     }
 }
 
@@ -112,7 +112,7 @@ fn request(a: &AskArgs) -> Result<(Core, Value, Value)> {
     let ws = json!({"id": api::workspace(&core)?});
     let machine = super::board()?.name;
     let req = json!({"workspace": ws, "rule": rule, "list": list_value(&a.list), "why": a.why.trim(),
-                     "thread": {"id": thread_ref(&a.thread)?}, "machine": {"name": machine}});
+                     "channel": {"id": channel_ref(&a.channel)?}, "machine": {"name": machine}});
     let made = typed::call(&core, "PermissionService.CreatePermission", req)?;
     Ok((core, ws, made["permission"].clone()))
 }
@@ -171,7 +171,7 @@ fn decided_by(got: &Value) -> Option<&str> {
     members.iter().find(|m| by["id"].is_string() && m["id"] == by["id"])?["handle"].as_str()
 }
 
-fn remove(rule: &str, list: &str, thread: Option<&str>) -> Result<()> {
+fn remove(rule: &str, list: &str, channel: Option<&str>) -> Result<()> {
     let file = permissions::settings_file();
     let gone = permissions::remove(&file, list, rule).map_err(anyhow::Error::msg)?;
     let rule = rule.trim();
@@ -185,14 +185,12 @@ fn remove(rule: &str, list: &str, thread: Option<&str>) -> Result<()> {
         json!({"op": "permission.remove", "rule": rule, "list": list, "by": std::env::var("USER").unwrap_or_default()}),
     );
     println!("Took `{rule}` out of {list} in {FILE}: from the next run on, it asks again");
-    if let Some(t) = thread {
+    if let Some(c) = channel {
         let board = super::board()?;
         let core = board.core(None)?;
-        let n = thread_ref(t)?;
-        let root = core.get(&format!("/v1/node/messages/{}", n.trim_start_matches("thr_")))?;
-        let channel = root["channel_id"].as_i64().ok_or_else(|| anyhow!("no thread {t}"))?;
+        let n = channel_ref(c)?;
         let text = format!("`{rule}` is out of {list} in `{FILE}` on {} (`pointman permissions remove`)", board.name);
-        core.post(&format!("/v1/node/channels/{channel}/messages"), &json!({"body": text, "thread_id": root["id"]}))?;
+        core.post(&format!("/v1/node/channels/{}/messages", n.trim_start_matches("ch_")), &json!({"body": text}))?;
     }
     Ok(())
 }
@@ -221,10 +219,11 @@ mod tests {
     }
 
     #[test]
-    fn threads_as_typed() {
-        assert_eq!(thread_ref("4841").unwrap(), "thr_4841");
-        assert_eq!(thread_ref("thr_4841").unwrap(), "thr_4841");
-        assert_eq!(thread_ref("[4841]").unwrap(), "thr_4841");
-        assert!(thread_ref("general").is_err());
+    fn channels_as_typed() {
+        assert_eq!(channel_ref("4841").unwrap(), "ch_4841");
+        assert_eq!(channel_ref("ch_4841").unwrap(), "ch_4841");
+        for bad in ["general", "#general", "thr_4841", "[4841]"] {
+            assert!(channel_ref(bad).is_err(), "{bad}");
+        }
     }
 }

@@ -1326,7 +1326,7 @@ impl Extensions {
                 Ok(json!({"ok": true, "message": format!("{id} is starting again on {}", self.opts.machine)}))
             }
             "update" => Err(format!("update {id} with `pointman upgrade {id}` on {}", self.opts.machine)),
-            "auth" => Err(format!("add {id}'s account from the apps: /{id} add in any thread")),
+            "auth" => Err(format!("add {id}'s account from the apps: /{id} add in any channel")),
             other => Err(format!("nothing to {other} for {part}")),
         }
     }
@@ -1840,7 +1840,7 @@ impl Extensions {
                     None,
                     "stopped",
                     &["auth"],
-                    Some(format!("No {} yet: /{id} add in any thread", c.title)),
+                    Some(format!("No {} yet: /{id} add in any channel", c.title)),
                 );
                 q["parent"] = json!(pid);
                 out.push(q);

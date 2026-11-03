@@ -2,7 +2,7 @@
 //! mirror each other - that is a hard rule"; docs/dev/cli.md). Every command and verb in clap's tree is in core's
 //! table of slash commands (docs/dev/commands.json, which `python -m messageboard.server.commands --json` writes) or
 //! its `local` list of what only a machine does for itself, and every one in the table is in clap's tree with the
-//! same verbs; one the table says runs in a thread takes `--thread`. What the table marks `app` (/token, /member,
+//! same verbs; one the table says runs in a channel takes `--channel`. What the table marks `app` (/token, /member,
 //! /pair: they make a token or a pairing) runs only in the apps, so it has no `pointman` form (James, thread 7431
 //! [13870]), but for what the machine reads with its own token and what's local (`devices add`). An extension's own
 //! commands are in neither: the CLI reads them from core at run time (src/cli/slash.rs).
@@ -22,11 +22,11 @@ fn table() -> Value {
     serde_json::from_str(&std::fs::read_to_string(repo().join("docs/dev/commands.json")).unwrap()).unwrap()
 }
 
-/// Each command in clap's tree, as `pointman cli-tree` says it: its path, its verbs, whether it takes `--thread`,
+/// Each command in clap's tree, as `pointman cli-tree` says it: its path, its verbs, whether it takes `--channel`,
 /// whether it's hidden, whether it's a method's (from the .proto files: cli/typed.rs).
 struct Clap {
     verbs: Vec<String>,
-    thread: bool,
+    channel: bool,
     hidden: bool,
     typed: bool,
 }
@@ -40,17 +40,17 @@ fn tree() -> BTreeMap<String, Clap> {
         .iter()
         .map(|e| {
             let verbs = e["verbs"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect();
-            let c = Clap { verbs, thread: e["thread"] == true, hidden: e["hidden"] == true, typed: e["typed"] == true };
+            let c = Clap { verbs, channel: e["channel"] == true, hidden: e["hidden"] == true, typed: e["typed"] == true };
             (e["path"].as_str().unwrap().to_string(), c)
         })
         .collect()
 }
 
-/// A slash command in the table: its name, its verbs, whether it runs in a thread, whether only the apps run it.
+/// A slash command in the table: its name, its verbs, whether it runs in a channel, whether only the apps run it.
 struct Slash {
     name: String,
     verbs: Vec<String>,
-    thread: bool,
+    channel: bool,
     app: bool,
 }
 
@@ -58,9 +58,9 @@ struct Slash {
 /// list`: /v1/node/devices, and whether this machine trusts each; the API's `/devices list` is an app's alone).
 const MACHINE_READS: [&str; 2] = ["member list", "devices list"];
 
-/// Whether `pointman <path>` runs in a thread: it takes `--thread`, or each of its own verbs does, a method's (`github
+/// Whether `pointman <path>` runs in a channel: it takes `--channel`, or each of its own verbs does, a method's (`github
 /// get`) and a machine's (`permissions add`) aside, as neither is its slash command's.
-fn runs_in_a_thread(clap: &BTreeMap<String, Clap>, local: &BTreeSet<String>, path: &str, c: &Clap) -> bool {
+fn runs_in_a_channel(clap: &BTreeMap<String, Clap>, local: &BTreeSet<String>, path: &str, c: &Clap) -> bool {
     let own: Vec<String> = c
         .verbs
         .iter()
@@ -69,9 +69,9 @@ fn runs_in_a_thread(clap: &BTreeMap<String, Clap>, local: &BTreeSet<String>, pat
         .collect();
     let subs: Vec<&Clap> = own.iter().filter_map(|p| clap.get(p)).collect();
     if c.verbs.is_empty() || (subs.is_empty() && own.len() == c.verbs.len()) {
-        return c.thread; // no verbs, or a positional's choices (`agent <name> add|…`)
+        return c.channel; // no verbs, or a positional's choices (`agent <name> add|…`)
     }
-    !subs.is_empty() && subs.iter().all(|s| s.thread)
+    !subs.is_empty() && subs.iter().all(|s| s.channel)
 }
 
 /// Each way the two differ, a line each.
@@ -90,7 +90,7 @@ fn mismatches(clap: &BTreeMap<String, Clap>, table: &Value) -> Vec<String> {
                 .map(|v| v.iter().filter_map(|x| x["name"].as_str().or(x.as_str())).map(str::to_string).collect())
                 .unwrap_or_default();
             let path = c["cli"].as_str().map(str::to_string).unwrap_or_else(|| name.clone());
-            (path, Slash { name, verbs, thread: c["thread"] == true, app: c["app"] == true })
+            (path, Slash { name, verbs, channel: c["channel"] == true, app: c["app"] == true })
         })
         .collect();
     let shown = |p: &str| clap.get(p).filter(|c| !c.hidden);
@@ -119,11 +119,11 @@ fn mismatches(clap: &BTreeMap<String, Clap>, table: &Value) -> Vec<String> {
                 out.push(format!("`pointman {p}` has no /{} {v}, and isn't local", s.name));
             }
         }
-        if s.thread != runs_in_a_thread(clap, &local, path, c) {
-            out.push(if s.thread {
-                format!("/{} runs in a thread, but `pointman {path}` takes no --thread", s.name)
+        if s.channel != runs_in_a_channel(clap, &local, path, c) {
+            out.push(if s.channel {
+                format!("/{} runs in a channel, but `pointman {path}` takes no --channel", s.name)
             } else {
-                format!("`pointman {path}` takes --thread, but /{} doesn't run in one", s.name)
+                format!("`pointman {path}` takes --channel, but /{} doesn't run in one", s.name)
             });
         }
     }
@@ -172,7 +172,7 @@ fn a_command_or_verb_on_one_side_only_is_found() {
         match c["name"].as_str().unwrap() {
             "agent" => c["verbs"].as_array_mut().unwrap().push("frobnicate".into()),
             "machine" => c["verbs"].as_array_mut().unwrap().retain(|v| v != "rename"),
-            "unpin" => c["thread"] = false.into(),
+            "unpin" => c["channel"] = false.into(),
             "spawn" => c["app"] = true.into(),
             _ => {}
         }
@@ -192,7 +192,7 @@ fn a_command_or_verb_on_one_side_only_is_found() {
             "`pointman pin` has no slash command, and isn't local",
             "`pointman secrets run` has no /secrets run, and isn't local",
             "`pointman spawn` is there, but /spawn runs only in the apps",
-            "`pointman unpin` takes --thread, but /unpin doesn't run in one",
+            "`pointman unpin` takes --channel, but /unpin doesn't run in one",
             "`teleport` is local, but pointman has no such command",
         ]
     );

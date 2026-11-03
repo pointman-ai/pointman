@@ -27,7 +27,7 @@ about an hour, and 41 GB of composites went that way in a week.
 
 | From | How |
 |---|---|
-| CLI | `pointman push <file>… --to @editor [--into renders/C0028] [--thread N \| --channel '#x' --title t] [-m caption]` |
+| CLI | `pointman push <file>… --to @editor [--into renders/C0028] [--channel ch_N \| @handle] [--in-thread P] [-m caption]` |
 | MCP | `share_file(path, to="@editor", into="renders/C0028", thread_id=N, text="…")` |
 
 - **`to`** is an agent (`@editor`: the machine it's registered on) or a machine (`mac-m4`: no agent named). It
@@ -39,7 +39,7 @@ about an hour, and 41 GB of composites went that way in a week.
   `root` on purpose: dailies publishes new videos under `root`, and a 12 GB delivery mustn't be published again.
 - **The path** is S's: the CLI's own file, or for share_file a path on the caller's machine (absolute or `~/…`).
   S sends only from under its `root` or a folder in `[deliveries] send`, as `push` does.
-- **The post** goes where `--thread`/`--channel` say; with neither, to the receiving agent's DM with the sender.
+- **The post** goes where `--channel`/`--in-thread` say; with neither, to the receiving agent's DM with the sender.
   A delivery to a machine with no thread or channel is recorded and posts nothing.
 - **One post a delivery, at most:** core looks for the sender's post with that `meta.delivery` first, so a job of
   it that ends a second time names nobody again (PFE-91).
