@@ -97,9 +97,9 @@ def test_a_mention_never_wakes_a_robot_and_its_author_is_told(conn):
     names.machine_number(conn, "studio")          # the spawns' machine, as its node's report made it
     for m in (scene, mac, ext):
         agent_registry.from_spawn(conn, m, "studio", "~/x", "claude", None)
-    ch = board.create_channel(conn, "loft", "the loft", james)
+    ch = board.create_channel(conn, 1, "loft", james, topic="the loft")
     unheard.sweep(conn)                                              # its first look: from now on
-    root = board.post(conn, ch, james, "@scene @mac @spacesheep a look at the set?", title="Loft")
+    root = board.post(conn, ch, james, "@scene @mac @spacesheep a look at the set?")
     wakes = board.pending_wakes(conn)
     assert [i["id"] for i in wakes["scene"]] == [root] and not {"mac", "spacesheep"} & set(wakes)
     assert {a["handle"] for a in waking.resident_agents(conn, every=True)} == {"scene"}
