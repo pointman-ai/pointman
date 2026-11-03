@@ -17,7 +17,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from messageboard.server import board, db, decisions, pg
+from messageboard.server import board, db, pg
 
 WORDS = ("deploy router postgres sqlite thread render loft light blue search index cursor event node stream "
          "vault secret machine agent session wake review version upload bucket shadow model gliner board").split()
@@ -89,8 +89,6 @@ def run(path: Path, posts: int, given: bool = False) -> dict[str, tuple[float, f
           + f"; the thread timed has {replies} replies")
     eng = conn.execute("SELECT channel_id FROM messages WHERE id = ?", (thread,)).fetchone()[0]
     out = {
-        "changes summary": timed(lambda: (board.change_summary(conn, me, feed_since=None, online_seconds=120),
-                                          decisions.count(conn, me))),
         "a thread read": timed(lambda: board.thread(conn, thread)),
         "inbox": timed(lambda: board.inbox(conn, me, limit=50)),
         "search, a rare word": timed(lambda: board.search(conn, me, "kubernetes", 20)),

@@ -388,7 +388,3 @@ def mark_done(conn, member_id: int, message_id: int, *, by_person: bool = False,
                        ON CONFLICT DO NOTHING""", (member_id, message_id, db.now(), reason)).rowcount and by_person:
         from . import engage
         engage.on_done(conn, member_id, message_id)
-
-
-def count(conn, member_id: int) -> int:
-    return len(needs_you(conn, member_id, limit=99))

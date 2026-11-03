@@ -60,7 +60,6 @@ thread_id = lite.execute("SELECT id FROM messages WHERE thread_id IS NULL ORDER 
 channel_id = lite.execute("SELECT channel_id FROM messages WHERE id = ?", (thread_id,)).fetchone()[0]
 
 cases = {
-    "change_summary (/api/changes)": lambda c: board.change_summary(c, me, feed_since=None, online_seconds=90),
     "inbox": lambda c: board.inbox(c, me, limit=50),
     "thread (biggest)": lambda c: board.thread(c, thread_id),
     "list_available": lambda c: board.available_members(c, me, thread_id=thread_id),
