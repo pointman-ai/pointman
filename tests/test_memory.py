@@ -161,8 +161,8 @@ def test_filters_and_kinds(b):
     fact = memory.create(conn, i["scene"], i["ws"], "the router used 1.9 GB", "fact")
     dec = memory.create(conn, i["scene"], i["ws"], "the router stays off", "decision")
     got = lambda q, **kw: set(keys(memory.recall(conn, i["scene"], q, config=no_recency(), **kw)))
-    # in:/has: are posts' alone; from: someone else is posts'; from: yourself keeps your memories
-    assert got("router in:#spark") == {("post", s)}
+    # has: is posts' alone; from: someone else is posts'; from: yourself keeps your memories. No in:#name: names
+    # repeat (docs/dev/flatter-board.md)
     assert got("router from:@editor") == {("post", s)}
     assert ("memory", fact) in got("router from:@scene") and ("post", s) not in got("router from:@scene")
     # is:decision: decision posts and decision memories; another kind: those memories alone

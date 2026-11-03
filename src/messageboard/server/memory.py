@@ -51,7 +51,7 @@ NOTE_LANES = ("note_words", "note_meaning", "post_words", "post_meaning")     # 
 MAX_CHARS = 4000          # one statement, not a document
 MAX_REFS = 20
 DAY = 86400.0
-POST_FILTERS = ("from", "in", "has", "is", "before", "after")
+POST_FILTERS = ("from", "has", "is", "before", "after")
 Key = tuple[str, int]           # ("post", id), ("memory", id) or ("note", id)
 WEIGHTS = "post_words=1,post_meaning=1,note_words=0.25,note_meaning=0.5,memory_words=1,memory_meaning=1"
 NOTE_WEIGHTS = "note_words=2,note_meaning=3,post_words=2,post_meaning=2"
@@ -285,9 +285,9 @@ def recall(conn, member_id: int, query: str, scope: str = "all", limit: int = 10
            now: float | None = None) -> Recall:
     """The member's memories and the posts it can see that best match the query (see the module), best first,
     each with how it was found, and the board's notes to lead with. scope: mine (memories), board (posts and
-    notes) or all. Filters, in the query or `filters`: from:@handle, in:#channel, has:file, is:decision (or a
+    notes) or all. Filters, in the query or `filters`: from:@handle, has:file, is:decision (or a
     memory's kind), before:/after: YYYY-MM-DD, and kind (a memory's); a filtered search leaves notes out. A post
-    comes with its thread's title and the posts around it."""
+    comes with where it is (its channel, and its thread when it's a reply) and the posts around it there."""
     if scope not in SCOPES:
         raise board.BoardError(f"scope is one of {', '.join(SCOPES)}")
     cfg = config or Config.from_env()
@@ -300,7 +300,7 @@ def recall(conn, member_id: int, query: str, scope: str = "all", limit: int = 10
     me = board.member(conn, member_id)
     # a memory's kind (kind:, or is: with one) finds memories alone, but is:decision decision posts too
     posts = scope != "mine" and "kind" not in filters and (is_ not in KINDS or is_ == "decision")
-    memories = scope != "board" and "in" not in filters and "has" not in filters \
+    memories = scope != "board" and "has" not in filters \
         and filters.get("from", me["handle"]).lower() == me["handle"]
     notes = posts and bool(text) and not any(k in filters for k in POST_FILTERS)
     on = lambda lane: cfg.weights.get(lane, 0) > 0 or (lane in NOTE_LANES and notes and cfg.note_weights.get(lane, 0) > 0)
