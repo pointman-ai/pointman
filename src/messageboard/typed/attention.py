@@ -56,6 +56,12 @@ def with_linked(x: Call, out):
 # ---------------------------------------------------------------- the inbox and mentions
 
 
+def inbox_why(why: str) -> int:
+    """board.inbox's rule as InboxItem.Why: its `thread` (a reply in a thread you follow, as wake headings word it)
+    is WHY_FOLLOW."""
+    return enum(attention_pb2.InboxItem.Why, "follow" if why == "thread" else why)
+
+
 def ListInbox(req: svc.ListInboxRequest, x: Call) -> svc.ListInboxResponse:
     after, limit = page(req)
     got = v1_conv.list_inbox(after, limit, req.since.ToJsonString() if req.HasField("since") else None,
@@ -63,7 +69,7 @@ def ListInbox(req: svc.ListInboxRequest, x: Call) -> svc.ListInboxResponse:
     posts, activity = posts_pb(x.c, [i.post for i in got.items])   # each post as ListPosts has it, what's around it beside
     out = svc.ListInboxResponse(unread=got.unread, activity=activity)
     for i, post in zip(got.items, posts):
-        out.items.append(attention_pb2.InboxItem(post=post, why=enum(attention_pb2.InboxItem.Why, i.why),
+        out.items.append(attention_pb2.InboxItem(post=post, why=inbox_why(i.why),
                                                  unread=i.unread, alert=i.alert))
     if got.next:
         out.page.next = got.next
@@ -96,7 +102,7 @@ async def TakeInbox(req: svc.TakeInboxRequest, x: Call) -> svc.TakeInboxResponse
     posts, _ = posts_pb(x.c, v1_conv.posts_out(x.c, x.ctx, x.p.member_id, [r for r, _ in items]))
     out = svc.TakeInboxResponse(unread=board.unread_inbox(x.c, x.p.member_id, wakes=wakes))
     for (_, why), post in zip(items, posts):
-        out.items.append(attention_pb2.InboxItem(post=post, why=enum(attention_pb2.InboxItem.Why, why), unread=True,
+        out.items.append(attention_pb2.InboxItem(post=post, why=inbox_why(why), unread=True,
                                                  alert=alerts.post(why)))
     return with_linked(x, out)
 
