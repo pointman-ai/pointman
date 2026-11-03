@@ -64,11 +64,14 @@ message Profile {
   option (google.api.resource) = { type: "pointman.ai/Profile" pattern: "workspaces/{workspace}/members/{member}/profile" };
   MemberRef member = 1;
   int32 posts = 2;
-  int32 threads = 3;
+  reserved 3;
+  reserved "threads";
   optional google.protobuf.Timestamp first_post_at = 4;
   optional google.protobuf.Timestamp last_post_at = 5;
   // Where they post most, most first.
   repeated ChannelPosts channels = 6;
+  // The channels they made.
+  int32 channels_made = 7;
 
   message ChannelPosts {
     ChannelRef channel = 1;

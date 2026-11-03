@@ -45,8 +45,9 @@ message GithubFollow {
   ];
   // The repo: owner/name.
   string repo = 2 [(buf.validate.field).string.pattern = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"];
-  // The channel it posts in; a channel, not a DM.
-  ChannelRef channel = 3 [(buf.validate.field).required = true];
+  // The channel it posts in; a channel, not a DM. Unset when you make it: the repo's own channel, "github:
+  // owner/repo", made on its first follow and shared by every later one.
+  optional ChannelRef channel = 3;
   optional google.protobuf.Timestamp created_at = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
