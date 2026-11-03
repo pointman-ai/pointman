@@ -121,13 +121,14 @@ def came_back(conn, state: str, code: str, iss: str | None = None) -> dict:
     if row["used_at"] is not None:
         raise OAuthError("this sign-in was already finished")
     if row["expires_at"] < db.now():
-        raise OAuthError("this sign-in link expired: start again")
+        raise OAuthError("This sign-in link has expired. Start it again from Pointman.")
     if not code:
         raise OAuthError("the sign-in came back without a code")
     conn.execute("UPDATE oauth_states SET used_at = ? WHERE state_hash = ?", (db.now(), row["state_hash"]))
-    return {"extension": row["extension"], "machine": row["machine"],
-            "person": board.member(conn, row["person_id"])["handle"],
-            "token": finishes.hold(finishes.MCP, state, code, iss)}
+    person = board.member(conn, row["person_id"])["handle"]
+    return {"extension": row["extension"], "machine": row["machine"], "person": person,
+            "token": finishes.hold(finishes.MCP, state, code, iss, extension=row["extension"], label=None,
+                                   person=person)}
 
 
 def finish(conn, state: str, code: str, iss: str | None, member_id: int) -> dict:
@@ -135,10 +136,10 @@ def finish(conn, state: str, code: str, iss: str | None, member_id: int) -> dict
     memory, if `member_id` is its person (OAuthError otherwise). Returns {extension, machine, person, request_id}."""
     row = _row(conn, state)
     if row is None or row["used_at"] is None or row["request_id"] is not None:
-        raise OAuthError("this sign-in isn't waiting to finish: start again")
+        raise OAuthError("This sign-in has already finished or was stopped. Start it again from Pointman.")
     person = board.member(conn, row["person_id"])
     if row["person_id"] != member_id:
-        raise OAuthError(f"this sign-in is @{person['handle']}'s: only they can finish it")
+        raise OAuthError(f"@{person['handle']} started this sign-in, so only they can finish it. Nothing was saved.")
     t = db.now()
     rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, created_at, updated_at)
                           VALUES ('oauth_code', ?, ?, ?, ?, ?, ?) RETURNING id""",

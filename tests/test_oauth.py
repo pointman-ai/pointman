@@ -65,14 +65,30 @@ def follow_sign_in(up: Upstream, c: TestClient, url: str, app: dict) -> dict:
     r = httpx.get(url, follow_redirects=False)
     back = urlparse(r.headers["location"])
     assert back.path == "/oauth/callback"
-    done = finish(c, app, finish_token(c.get("/oauth/callback", params=parse_qs(back.query))))
+    done = finish(c, app, finish_token(c.get("/oauth/callback", params=parse_qs(back.query), follow_redirects=False)))
     assert done.status_code == 200, done.text
     return done.json()["signIn"]
 
 
-def finish_token(page) -> str:
-    assert page.status_code == 200 and "Finish in Pointman" in page.text, page.text
-    return re.search(r"pointman://finish-sign-in#([A-Za-z0-9_-]+)", page.text).group(1)
+def callback(c: TestClient, **params):
+    """The provider sends the browser back to core's callback (its redirect to the app isn't followed)."""
+    return c.get("/oauth/callback", params=params, follow_redirects=False)
+
+
+def finish_token(back) -> str:
+    """The one-time token core's callback sends back to the app's sign-in window (MB-820), in the fragment."""
+    assert back.status_code == 302, back.text
+    where = back.headers["location"]
+    assert re.fullmatch(r"pointman://finish-sign-in#[A-Za-z0-9_-]{32}", where), where
+    return where.split("#", 1)[1]
+
+
+def came_back_with(back) -> str:
+    """The words core's callback sends back to the app instead of a token."""
+    assert back.status_code == 302, back.text
+    where = urlparse(back.headers["location"])
+    assert (where.scheme, where.netloc, where.fragment) == ("pointman", "finish-sign-in", ""), where
+    return parse_qs(where.query)["error"][0]
 
 
 def finish(c: TestClient, app: dict, token: str):
@@ -172,7 +188,7 @@ def test_codes_go_once_to_the_machine_that_asked(node, monkeypatch):
     c, mac = node["c"], node["mac"]
     node["pump"].__exit__(None, None, None)                          # leave the code for this test to take
     monkeypatch.setattr(oauth, "CALLBACK_WAIT", 0.5)
-    token = finish_token(c.get("/oauth/callback", params={"state": "s" * 20, "code": "the-code"}))
+    token = finish_token(callback(c, state="s" * 20, code="the-code"))
     # nothing goes to the machine until James's app finishes it (MB-820)
     assert not [r for r in c.get("/api/requests", headers=node["james"]).json() if r["kind"] == "oauth_code"]
     got = finish(c, app_token(node["data"], "james", "iPhone"), token)
@@ -186,11 +202,9 @@ def test_codes_go_once_to_the_machine_that_asked(node, monkeypatch):
     assert first.json() == {"code": "the-code", "iss": None}
     assert c.post("/api/agent/oauth/code", headers=mac, json={"state": "s" * 20, "machine": "studio"}).status_code == 404
     # a state can be used once, and an unknown one is refused
-    again = c.get("/oauth/callback", params={"state": "s" * 20, "code": "x"})
-    assert again.status_code == 400 and "already" in again.text
-    assert c.get("/oauth/callback", params={"state": "nope" * 5, "code": "x"}).status_code == 400
-    assert "denied" in c.get("/oauth/callback", params={"error": "access_denied",
-                                                         "error_description": "denied"}).text
+    assert "already" in came_back_with(callback(c, state="s" * 20, code="x"))
+    assert "isn't one of ours" in came_back_with(callback(c, state="nope" * 5, code="x"))
+    assert came_back_with(callback(c, error="access_denied", error_description="denied")) == "denied"
 
 
 def test_only_the_person_whose_sign_in_it_is_finishes_it(node, monkeypatch):
@@ -205,15 +219,21 @@ def test_only_the_person_whose_sign_in_it_is_finishes_it(node, monkeypatch):
     monkeypatch.setattr(oauth, "CALLBACK_WAIT", 0.5)
     make_token(node["data"], "ana", "member", "human")
     ana = app_token(node["data"], "ana", "iPad")
-    token = finish_token(c.get("/oauth/callback", params={"state": "m" * 20, "code": "anas-code"}))
+    token = finish_token(callback(c, state="m" * 20, code="anas-code"))
     r = finish(c, ana, token)
-    assert r.status_code == 403 and "@james's" in r.text
+    assert r.status_code == 403 and "@james started this sign-in" in r.text
     # nothing went to the machine, the code is gone, and so is the token and the state
     assert not [r for r in c.get("/api/requests", headers=node["james"]).json() if r["kind"] == "oauth_code"]
     assert c.post("/api/agent/oauth/code", headers=mac, json={"state": "m" * 20, "machine": "studio"}).status_code == 404
-    assert finish(c, app_token(node["data"], "james", "iPhone"), token).status_code == 404
-    assert c.get("/oauth/callback", params={"state": "m" * 20, "code": "x"}).status_code == 400
-    assert "anas-code" not in everything_stored(node["data"])
+    james_app = app_token(node["data"], "james", "iPhone")
+    assert finish(c, james_app, token).status_code == 404
+    assert "already" in came_back_with(callback(c, state="m" * 20, code="x"))
+    assert "anas-code" not in everything_stored(node["data"]) and token not in everything_stored(node["data"])
+    # and James sees it in the audit log: someone consented to his sign-in's link
+    audit = c.get(f"{WS}/auditEvents", params={"limit": 200}, headers=james_app).json()["auditEvents"]
+    entry = next(a for a in audit if a["action"] == "sign_in.finish_refused")
+    assert (entry["detail"]["whose"], entry["detail"]["tried"], entry["detail"]["extension"]) == ("james", "ana",
+                                                                                                "sheep")
 
 
 def test_only_a_node_asks_whose_a_session_is(node):

@@ -1086,9 +1086,9 @@ and job kinds, so either `pointman` reaches either node.
   `<id>_sign_in`, which gives a link to post to them. The extension makes the link with PKCE,
   and the verifier never leaves it. The provider sends the browser back to core's
   `/oauth/callback`, which can't tell whose browser it is, so it finishes nothing there (MB-820, login
-  CSRF): it holds the code in memory and gives that browser a one-time token for the Pointman app on
-  the device (`pointman://finish-sign-in#<token>`). The app finishes it with `FinishSignIn`, and only
-  the sign-in's own person can. Then core keeps the code in memory for five minutes, never in the
+  CSRF): it holds the code in memory and redirects to `pointman://finish-sign-in#<token>`, which only
+  the app's own sign-in window catches (the apps open every sign-in page in ASWebAuthenticationSession).
+  The app finishes it with `FinishSignIn`, and only the sign-in's own person can. Then core keeps the code in memory for five minutes, never in the
   database or a log line, and queues `oauth_code` (the state only) for that machine. The node takes
   the code once and hands it to the extension, and the app says whether it worked.
 - **Once, for every node** (thread 10562 [10805]): the signing node seals the tokens to itself, and core

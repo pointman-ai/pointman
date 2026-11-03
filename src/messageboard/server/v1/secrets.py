@@ -594,8 +594,7 @@ def finish_sign_in(token: str, w: Workspace, p, c: sqlite3.Connection) -> tuple[
         raise ApiError(403, "forbidden", "a person finishes a sign-in in the Pointman app")
     held = finishes.take(token)
     if held is None:
-        raise ApiError(404, "not_found", "that finish link was used already, is out of time or isn't one of ours: "
-                                         "start the sign-in again")
+        raise ApiError(404, "not_found", "This sign-in link has been used or has expired. Start it again from Pointman.")
     refused = None
     with core_db.transaction(c):
         if held.kind == finishes.ACCOUNT:
@@ -603,14 +602,21 @@ def finish_sign_in(token: str, w: Workspace, p, c: sqlite3.Connection) -> tuple[
             if s is None or s["workspace_id"] != w.id:
                 raise not_found("sign-in")
             rid, refused = sign_ins.finish(c, s, held.code, p.member_id)
-            sid = s["id"]
+            sid, what = s["id"], f"sgn_{s['id']}"
         else:
+            sid, what = None, oauth.item_name(held.extension, held.person)
             try:
-                rid, sid = oauth.finish(c, held.key, held.code, held.iss, p.member_id)["request_id"], None
+                rid = oauth.finish(c, held.key, held.code, held.iss, p.member_id)["request_id"]
             except oauth.OAuthError as e:
                 refused = str(e)
+        if refused and held.person != p.handle:
+            # someone consented to another person's sign-in link: the attack MB-820 stops, for James to see
+            audit.by(c, p, "sign_in.finish_refused", what, {"whose": held.person, "tried": p.handle,
+                                                            "extension": held.extension, "label": held.label},
+                     workspace_id=w.id)
     if refused:
-        raise ApiError(403, "forbidden", refused)
+        raise ApiError(403 if held.person != p.handle else 409, "forbidden" if held.person != p.handle else "conflict",
+                       refused)
     return rid, sid
 
 

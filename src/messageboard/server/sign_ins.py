@@ -46,6 +46,7 @@ LABEL = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 FORM = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 EXT = re.compile(r"[a-z][a-z0-9_]{1,31}")
 STATE = re.compile(r"[A-Za-z0-9._~-]{16,128}")   # a redirect's state: URL-safe, and too long to guess (as oauth.py's)
+STOPPED = "This sign-in has already finished or was stopped. Start it again from Pointman."
 
 _codes: dict[int, tuple[str, float]] = {}       # sign-in -> (code, until): memory only, never the database
 _states: dict[str, tuple[int, float, bool]] = {}    # a redirect's state, hashed -> (its sign-in, until, taken): memory
@@ -189,16 +190,17 @@ def came_back(conn, state_: str, code: str, error: str | None = None) -> dict | 
         _states[h] = (got[0], got[1], True)      # (kept, taken, till it's old: the sign-in isn't "restarted" meanwhile)
     s = row(conn, got[0])
     if s is None or s["code_request"] is not None or not redirects(conn, s):
-        raise SignInError(409, "this sign-in isn't waiting to come back: start again")
+        raise SignInError(409, STOPPED)
     if got[1] < db.now() or db.now() - s["created_at"] > GIVE_UP_WAITING:
-        raise SignInError(409, "this sign-in link expired: start again")
+        raise SignInError(409, "This sign-in link has expired. Start it again from Pointman.")
     code = (code or "").strip()
     why = error or ("the sign-in came back without a code" if not code or len(code) > 4096 else None)
     token = None
     if why:
         _end(conn, s, why)
     else:
-        token = finishes.hold(finishes.ACCOUNT, s["id"], code)
+        token = finishes.hold(finishes.ACCOUNT, s["id"], code, extension=s["ext"], label=s["label"] or None,
+                              person=board.member(conn, s["member_id"])["handle"])
     return {"extension": s["ext"], "machine": s["machine"], "item": _started(conn, s).get("item"), "token": token,
             "error": why}
 
@@ -208,12 +210,11 @@ def finish(conn, s, code: str, member_id: int) -> tuple[int | None, str | None]:
     does, if `member_id` is the sign-in's person (who started it: sign-ins are a person's). Anyone else ends it, saying
     who tried. (the code job, or None) and why it was refused."""
     if s["member_id"] != member_id:
-        whose, who = board.member(conn, s["member_id"]), board.member(conn, member_id)
-        _end(conn, s, f"@{who['handle']} tried to finish it, but it's @{whose['handle']}'s: start again")
-        return None, f"this sign-in is @{whose['handle']}'s: only they can finish it"
-    now = state(conn, s)
-    if now["state"] != "waiting" or s["code_request"] is not None or not redirects(conn, s):
-        return None, f"this sign-in isn't waiting to finish (it's {now['state']}): start again"
+        whose, who = board.member(conn, s["member_id"])["handle"], board.member(conn, member_id)["handle"]
+        _end(conn, s, f"@{who} tried to finish this sign-in, but @{whose} started it. Start it again from Pointman.")
+        return None, f"@{whose} started this sign-in, so only they can finish it. Nothing was saved."
+    if state(conn, s)["state"] != "waiting" or s["code_request"] is not None or not redirects(conn, s):
+        return None, STOPPED
     with _lock:
         _codes[s["id"]] = (code, time.time() + CODE_SECONDS)
     return _code_job(conn, s), None

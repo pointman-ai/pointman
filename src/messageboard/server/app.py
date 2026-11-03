@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
@@ -2738,14 +2738,15 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 return req
             await asyncio.sleep(0.4)
 
-    @app.get("/oauth/callback", response_class=HTMLResponse, include_in_schema=False)
+    @app.get("/oauth/callback", include_in_schema=False)
     async def oauth_callback(state: str = "", code: str = "", iss: str | None = None, error: str | None = None,
                              error_description: str | None = None):
         """Where a provider sends the person back after they sign in: to an extension's account's sign-in that comes
         back by redirect (sign_ins.py, MB-816), whose states are looked for first, or to an MCP server's (oauth.py).
         Whose browser this is isn't known, so it finishes nothing (MB-820, login CSRF): the code is held in memory under
-        a one-time token, and this page hands that token to the Pointman app on this device, which finishes it as its
-        signed-in person (FinishSignIn), only if they're the sign-in's."""
+        a one-time token, and this answers a redirect to `pointman://finish-sign-in#<token>`, which the app's own
+        sign-in window (ASWebAuthenticationSession) catches and finishes as its signed-in person (FinishSignIn), only
+        if they're the sign-in's. Anything else goes back as `pointman://finish-sign-in?error=<words>`."""
         said = error_description or error
 
         def hand_over():
@@ -2762,30 +2763,18 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         try:
             out = await asyncio.to_thread(hand_over)
         except (oauth.OAuthError, sign_ins.SignInError) as e:
-            return _sign_in_page("Sign-in didn't finish", str(e), ok=False)
+            return _back_to_app(error=str(e))
         if out is None or out.get("error"):         # the provider's words (or no code came back)
-            return _sign_in_page("Sign-in didn't finish", out["error"] if out else said, ok=False)
-        name = out["extension"].capitalize()
-        return _sign_in_page("Finish in Pointman", f"Open Pointman on this device to finish signing in to {name}. "
-                             "It finishes only for the person who started it. No Pointman here? Start the sign-in "
-                             "again on a device that has it.",
-                             link=("Open Pointman", f"pointman://finish-sign-in#{out['token']}"))
+            return _back_to_app(error=out["error"] if out else said)
+        return _back_to_app(token=out["token"])
 
-    def _sign_in_page(title: str, text: str, ok: bool = True, link: tuple[str, str] | None = None) -> HTMLResponse:
-        """A sign-in's page; `link` (words, address): a button the page also follows by itself."""
-        from html import escape
-
-        mark = "✓" if ok else "!"
-        button = "" if link is None else (
-            f'<p><a class="b" href="{escape(link[1])}">{escape(link[0])}</a></p>'
-            f"<script>location.replace({json.dumps(link[1])})</script>")
-        return HTMLResponse(f"""<!doctype html><meta charset="utf-8"><meta name="viewport"
-content="width=device-width,initial-scale=1"><title>{escape(title)}</title><style>body{{font:16px/1.5 -apple-system,
-system-ui,sans-serif;max-width:28rem;margin:18vh auto;padding:0 1.5rem;color:#1d1d1f}}@media(prefers-color-scheme:
-dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}.b{{display:inline-block;padding:.6rem 1.1rem;
-border-radius:.6rem;background:#0071e3;color:#fff;text-decoration:none}}</style><div class="m">{mark}</div>
-<h1>{escape(title)}</h1><p>{escape(text)}</p>{button}""", status_code=200 if ok else 400,
-                            headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+    def _back_to_app(token: str | None = None, error: str | None = None) -> RedirectResponse:
+        """The callback's answer: back to the app's sign-in window, with the finish token in the fragment (never a log
+        line or a referrer), or the words saying why not."""
+        where = f"pointman://finish-sign-in#{token}" if token else \
+            "pointman://finish-sign-in?" + urlencode({"error": (error or "the sign-in didn't finish")[:300]})
+        return RedirectResponse(where, status_code=302, headers={"Cache-Control": "no-store",
+                                                                 "Referrer-Policy": "no-referrer"})
 
     # the vault, for people (the apps): names, access, versions and every use, never a value
 

@@ -8,7 +8,6 @@ import logging
 import re
 import threading
 import time
-from html import unescape
 
 from fastapi.testclient import TestClient
 
@@ -16,7 +15,7 @@ from messageboard.server import db, names, oauth, sign_ins
 from tests import sealing
 from tests.fake_vault_node import Node
 from tests.test_board import env  # noqa: F401  (env is a fixture)
-from tests.test_oauth import everything_stored
+from tests.test_oauth import callback, came_back_with, everything_stored, finish_token
 from tests.test_server import make_token
 from tests.test_sign_ins import BASE, answer, claim, finish, setup, sign_in, start
 from tests.test_v1 import app_token
@@ -131,12 +130,6 @@ GOOGLE = "https://accounts.google.com/o/oauth2/v2/auth?client_id=c&code_challeng
 CODE = "4/0Ab-g00gle-c0de"
 
 
-def finish_token(page) -> str:
-    """The one-time token the callback page hands the Pointman app on that device (MB-820)."""
-    assert page.status_code == 200 and "Finish in Pointman" in page.text, page.text
-    return re.search(r"pointman://finish-sign-in#([A-Za-z0-9_-]+)", page.text).group(1)
-
-
 def finish_in_app(c, who, token: str):
     return c.post(f"{BASE}/signIns:finish", json={"token": token}, headers=who)       # FinishSignIn
 
@@ -173,15 +166,12 @@ def test_a_sign_in_that_comes_back_by_redirect_needs_nothing_pasted(env, caplog)
                                                              "machine": "studio"}) is None
 
     # a state that isn't one of ours gets the page as before, and the sign-in still waits
-    wrong = c.get("/oauth/callback", params={"state": "W" * 32, "code": "x"})
-    assert wrong.status_code == 400 and "didn't finish" in unescape(wrong.text)
+    assert "isn't one of ours" in came_back_with(callback(c, state="W" * 32, code="x"))
     assert sign_in(c, app, sid)["state"] == "STATE_WAITING"
 
-    # Google sends the person back: core holds the code and gives that browser a token for the Pointman app there
-    # (MB-820). Nothing goes to the node yet.
-    page = c.get("/oauth/callback", params={"state": STATE, "code": CODE, "scope": "openid email",
-                                            "authuser": "0", "prompt": "consent"})
-    token = finish_token(page)
+    # Google sends the person back: core holds the code and sends the browser back to the app's sign-in window with a
+    # one-time token (MB-820). Nothing goes to the node yet.
+    token = finish_token(callback(c, state=STATE, code=CODE, scope="openid email", authuser="0", prompt="consent"))
     assert node.ask("POST", "/v1/node/requests/claim", json={"kinds": ["credential.code"], "machine": "studio"}) is None
     assert sign_in(c, app, sid)["state"] == "STATE_WAITING"
 
@@ -225,8 +215,7 @@ def test_a_sign_in_that_comes_back_by_redirect_needs_nothing_pasted(env, caplog)
     assert sealing.unseal(row["sealed"], node.key, row["id"]).decode() == refresh
 
     # its state was taken once: coming back again doesn't finish
-    again = c.get("/oauth/callback", params={"state": STATE, "code": CODE})
-    assert again.status_code == 400 and "didn't finish" in unescape(again.text)
+    assert "already used" in came_back_with(callback(c, state=STATE, code=CODE))
     # neither the code nor the state is in the database (but in the link the extension made, as an MCP sign-in's
     # is) or a log line
     stored = everything_stored(env["data"]).replace(GOOGLE, "")
@@ -248,14 +237,13 @@ def test_a_redirect_with_an_error_a_bad_state_or_a_core_restart_fails_the_sign_i
 
     # Google says no: the page has its words, and the sign-in ends with them; no code goes to the node
     sid = started("work", "a" * 32)
-    page = c.get("/oauth/callback", params={"state": "a" * 32, "error": "access_denied",
-                                            "error_description": "The user denied access"})
-    assert page.status_code == 400 and "The user denied access" in page.text
+    said = came_back_with(callback(c, state="a" * 32, error="access_denied", error_description="The user denied access"))
+    assert said == "The user denied access"
     got = sign_in(c, app, sid)
     assert got["state"] == "STATE_FAILED" and got["error"] == "The user denied access"
     assert c.post("/v1/node/requests/claim", json={"kinds": ["credential.code"], "machine": "studio"},
                   headers=mac).json() is None
-    assert c.get("/oauth/callback", params={"state": "a" * 32, "code": "x"}).status_code == 400   # and it's used
+    assert "already used" in came_back_with(callback(c, state="a" * 32, code="x"))                # and it's used
 
     # core restarted: the state is gone from memory, so the sign-in has failed, and its link doesn't finish
     sid = started("home", "b" * 32)
@@ -263,15 +251,14 @@ def test_a_redirect_with_an_error_a_bad_state_or_a_core_restart_fails_the_sign_i
     monkeypatch.setattr(sign_ins, "_states", {})
     got = sign_in(c, app, sid)
     assert got["state"] == "STATE_FAILED" and "restarted" in got["error"]
-    assert c.get("/oauth/callback", params={"state": "b" * 32, "code": "x"}).status_code == 400
+    assert "isn't one of ours" in came_back_with(callback(c, state="b" * 32, code="x"))
 
     # one left alone past its 15 minutes has failed, and its link doesn't finish either
     sid = started("old", "c" * 32)
     conn.execute("UPDATE sign_ins SET created_at = created_at - 1000 WHERE id = ?", (int(sid[4:]),))
     conn.commit()
     assert sign_in(c, app, sid)["state"] == "STATE_FAILED"
-    late = c.get("/oauth/callback", params={"state": "c" * 32, "code": "x"})
-    assert late.status_code == 400 and "expired" in late.text
+    assert "expired" in came_back_with(callback(c, state="c" * 32, code="x"))
 
     # a state that isn't URL-safe, or too short to be safe, fails the start, and isn't kept
     for label, bad in (("short", "s" * 15), ("spaces", "a b " * 8), ("long", "l" * 129)):
@@ -295,15 +282,18 @@ def test_only_the_sign_ins_own_person_finishes_it(env, monkeypatch):  # noqa: F8
         sid = start(c, app, "google", ["studio"], form="account", label=label).json()["signIn"]["id"]
         finish(c, mac, claim(c, mac, "credential.sign_in"),
                {"url": "https://accounts.google.com/o/oauth2/v2/auth", "item": f"google.{label}", "state": state})
-        return sid, finish_token(c.get("/oauth/callback", params={"state": state, "code": "c0de-" + label}))
+        return sid, finish_token(callback(c, state=state, code="c0de-" + label))
 
     # James started it; Ana's browser came back with it (he sent her the link, say) and her app tries: refused, and
     # nothing goes to the node. James's sign-in ends, saying who tried, and the token is used up all the same.
     sid, token = came_back("work", "a" * 32)
     r = finish_in_app(c, ana, token)
-    assert r.status_code == 403 and "@james's" in r.text
+    assert r.status_code == 403 and "@james started this sign-in" in r.text
     got = sign_in(c, app, sid)
-    assert got["state"] == "STATE_FAILED" and "@ana tried to finish it" in got["error"]
+    assert got["state"] == "STATE_FAILED" and "@ana tried to finish this sign-in" in got["error"]
+    audit = c.get(f"{BASE}/auditEvents", params={"limit": 200}, headers=app).json()["auditEvents"]
+    entry = next(a for a in audit if a["action"] == "sign_in.finish_refused")
+    assert (entry["detail"]["whose"], entry["detail"]["tried"], entry["detail"]["label"]) == ("james", "ana", "work")
     assert c.post("/v1/node/requests/claim", json={"kinds": ["credential.code"], "machine": "studio"},
                   headers=mac).json() is None
     assert c.get(f"/v1/node/sign-ins/{sid}/code", params={"machine": "studio"}, headers=mac).status_code == 404
