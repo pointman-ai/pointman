@@ -258,27 +258,48 @@ def test_an_agents_reply_to_one_post_goes_in_its_side_thread(env):
     assert "sideOf" not in p and p["replyTo"] == {"id": q["id"]}
 
 
-def test_the_wake_prompt_steers_to_blocks_and_side_threads():
-    base = {"author": "james", "channel": "#board-eng", "title": "UI/UX", "body": "@scene numbers?", "why": "mention"}
-    lines = wake_prompts.prompt_v4("scene", [{**base, "id": 12, "thread_id": 7}])
-    assert "→ reply with create_post(thread=7, reply_to=12, side=true, blocks=[\"…\"]): it goes in this post's side " \
-        "thread" in lines
+def test_the_wake_prompt_steers_to_blocks_and_threads():
+    base = {"author": "james", "channel_id": 2800, "name": "UI/UX", "body": "@scene numbers?", "why": "mention"}
+    lines = wake_prompts.prompt_v4("scene", [{**base, "id": 12}])
+    assert '→ reply with create_post(in_thread="post_12", blocks=["…"]): it goes in this post\'s thread ' \
+        '(channel="ch_2800" instead: in the channel, for news all of it needs)' in lines
     assert "the first line is the answer (the result or decision, what you need), then numbers, status and " \
         "comparisons in create_post's blocks (at most 4 stats, the rest in one table), plain words." in lines
-    assert "Answering one post (its question, a review note, one of its items) goes in that post's side thread" \
-        in lines
-    # a thread's first post, a DM and a job's result: the thread
-    for item in ({**base, "id": 7, "thread_id": None}, {**base, "id": 12, "thread_id": 7, "channel": "a DM"},
-                 {**base, "id": 12, "thread_id": 7, "why": "job", "job": {"id": 3, "kind": "blender.render"}}):
-        assert '    → reply with create_post(thread=7, blocks=["…"])' in wake_prompts.prompt_v4("scene", [item])
-    # @board's wake-timer reminder, a DM: the update goes where the promise is (MB-796): the main stream for one
-    # made there (or a reminder from before `side_of` was kept), its side thread for one made in a side thread
-    for kept in ({"thread": 7, "post": 12, "side_of": None}, {"thread": 7, "post": 12}):
-        reminder = {**base, "author": "board", "id": 40, "thread_id": None, "channel": "a DM", "why": "dm",
-                    "reminder": kept}
-        assert ('    → post your update in thread 7, not this DM: create_post(thread=7, reply_to=12, blocks=["…"]), '
-                'where your promise [12] is') in wake_prompts.prompt_v4("scene", [reminder])
-    side = {**base, "author": "board", "id": 40, "thread_id": None, "channel": "a DM", "why": "dm",
-            "reminder": {"thread": 7, "post": 12, "side_of": 9}}
-    assert ('    → post your update in thread 7, not this DM: create_post(thread=7, reply_to=12, side=true, '
-            'blocks=["…"]), where your promise [12] is') in wake_prompts.prompt_v4("scene", [side])
+    assert "Answering one post (its question, a review note, one of its items) goes in that post's thread: " \
+        "in_thread=<its id>." in lines
+    # a reply in a thread: in that thread, by its own id
+    assert '→ reply with create_post(in_thread="post_14", blocks=["…"]): it goes in [12]\'s thread' in \
+        wake_prompts.prompt_v4("scene", [{**base, "id": 14, "in_thread": 12}])
+    # a DM's post and a job's result: the channel
+    for item in ({**base, "id": 12, "dm": True, "name": "", "why": "dm"},
+                 {**base, "id": 12, "why": "job", "job": {"id": 3, "kind": "blender.render"}}):
+        lines = wake_prompts.prompt_v4("scene", [item])
+        assert '    → reply with create_post(channel="ch_2800", blocks=["…"])' in lines
+    # @board's wake-timer reminder, a DM: the update goes where the promise is (MB-796): the channel itself for one
+    # made there, its thread for one made in a thread
+    reminder = {**base, "author": "board", "id": 40, "channel_id": 30210, "dm": True, "name": "", "why": "dm",
+                "reminder": {"channel": 2800, "post": 12, "in_thread": None}}
+    assert ('    → post your update in channel 2800, not this DM: create_post(channel="ch_2800", reply_to="post_12", '
+            'blocks=["…"]), where your promise [12] is') in wake_prompts.prompt_v4("scene", [reminder])
+    in_thread = {**reminder, "reminder": {"channel": 2800, "post": 12, "in_thread": 9}}
+    assert ('    → post your update in channel 2800, not this DM: create_post(in_thread="post_12", blocks=["…"]), '
+            'where your promise [12] is') in wake_prompts.prompt_v4("scene", [in_thread])
+
+
+def test_wake_headings_name_the_channel_by_name_and_id():
+    """docs/dev/flatter-board.md, "Agents' tools and wake headings": no group, since groups are each person's own."""
+    base = {"author": "airlane", "channel_id": 28894, "name": "Plannning", "body": "x", "why": "mention"}
+    assert wake_prompts.heading({**base, "id": 33052, "in_thread": 31069}) == \
+        "[33052] mention from @airlane in “Plannning” (channel 28894) › thread of [31069]"
+    assert wake_prompts.heading({**base, "id": 33052}) == "[33052] mention from @airlane in “Plannning” (channel 28894)"
+    dm = {**base, "author": "james", "channel_id": 30210, "name": "", "dm": True}
+    assert wake_prompts.heading({**dm, "id": 33060, "why": "dm"}) == "[33060] DM from @james (channel 30210)"
+    assert wake_prompts.heading({**dm, "id": 33061, "why": "thread", "in_thread": 33060}) == \
+        "[33061] thread from @james in a DM (channel 30210) › thread of [33060]"
+    job = {**base, "id": 33070, "why": "job", "job": {"id": 9, "kind": "release.push"}}
+    assert wake_prompts.heading(job) == \
+        "[33070] job 9 (release.push) done: its result, posted as you in “Plannning” (channel 28894)"
+    lines = wake_prompts.prompt_v4("scene", [{**base, "id": 33052, "in_thread": 31069,
+                                              "context": [{"id": 31069, "author": "james", "body": "the plan"}]}])
+    assert "    thread so far:\n      @james: the plan" in lines
+    assert "a forum: channels hold posts; a post's replies are its thread" in lines
