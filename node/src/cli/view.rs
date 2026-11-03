@@ -71,18 +71,22 @@ const REWIND: u64 = 5_000;
 /// The most lines Activity keeps.
 const KEEP: usize = 300;
 
-/// Kinds Activity leaves out (ListEvents' `skip`): who's reading or present, statuses and edits as they stream, runs,
-/// which Runs shows, and what's only yours as it changes: what waits on you (the Needs feed's own signal, a bare
-/// "needs you changed" on Activity, PT-17), your layout, panes, settings, themes and devices, and live traces.
-const NOISE: [&str; 19] = [
+/// Kinds Activity leaves out (ListEvents' `skip`): who's reading, present, joining or leaving, statuses and edits as
+/// they stream, runs, which Runs shows, and what's only yours as it changes: what waits on you (the Needs feed's own
+/// signal, a bare "needs you changed" on Activity, PT-17), your groups, layout, panes, settings, themes and devices,
+/// and live traces.
+const NOISE: [&str; 22] = [
     "work_updated",
     "run_updated",
+    "channel_read",
     "thread_read",
-    "thread_present",
-    "thread_status",
+    "channel_present",
+    "channel_status",
+    "channel_members",
     "today_updated",
-    "side_updated",
+    "thread_updated",
     "follow_updated",
+    "group_updated",
     "node_updated",
     "job_updated",
     "reaction_changed",
@@ -201,7 +205,7 @@ impl Feed {
     }
 }
 
-/// A run, as ListRuns says it is, with its thread's title and the words of the post that woke it from the answer's
+/// A run, as ListRuns says it is, with its channel's name and the words of the post that woke it from the answer's
 /// `linked`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Run {
@@ -209,8 +213,8 @@ pub struct Run {
     pub agent: String,
     /// running, stopping, done, failed or stopped
     pub state: String,
+    /// Where it is: its channel's name in quotes (names repeat), or a DM.
     pub channel: String,
-    pub thread: String,
     pub started: Option<String>,
     pub finished: Option<String>,
     pub activity: String,
@@ -238,8 +242,7 @@ impl Run {
             id: text(&r["id"]),
             agent: text(&r["agent"]["name"]),
             state: state.into(),
-            channel: text(&r["channel"]["name"]),
-            thread: find("threads", &r["thread"]["id"]).map(|t| text(&t["title"])).unwrap_or_default(),
+            channel: channel_name(&r["channel"], linked),
             started: r["startedAt"].as_str().map(str::to_string),
             finished: r["finishedAt"].as_str().map(str::to_string),
             activity: one_line(&text(&r["activity"])),
@@ -256,13 +259,9 @@ impl Run {
         matches!(self.state.as_str(), "running" | "stopping")
     }
 
-    /// #channel › its thread's title
+    /// “its channel's name”, or a DM
     fn place(&self) -> String {
-        match (self.channel.as_str(), self.thread.as_str()) {
-            ("", _) => self.thread.clone(),
-            (c, "") => format!("#{c}"),
-            (c, t) => format!("#{c} › {t}"),
-        }
+        self.channel.clone()
     }
 }
 
@@ -299,7 +298,7 @@ impl Need {
             id: text(&post["id"]),
             at: post["createdAt"].as_str().map(str::to_string),
             kind: kind.into(),
-            what: format!("@{}{}", text(&post["author"]["name"]), where_in(&Value::Null, &post["thread"], linked)),
+            what: format!("@{}{}", text(&post["author"]["name"]), where_in(&post["channel"], linked)),
             words: one_line(full.first().copied().unwrap_or("")),
             full: full.join("\n\n"),
         }
@@ -330,24 +329,26 @@ impl Need {
     }
 }
 
-/// Where a post is, as " in #channel › its thread's title", or " in a DM › …", from an answer's `linked`: the
-/// channel given, else its thread's. Core's refs carry only the channel's id: its name and kind are its summary's.
-fn where_in(channel: &Value, thread: &Value, linked: &Value) -> String {
-    let find = |kind: &str, id: &Value| list(&linked[kind]).iter().find(|x| !id.is_null() && x["id"] == *id);
-    let thread = find("threads", &thread["id"]);
-    let channel = match (&channel["id"], thread) {
-        (Value::Null, Some(t)) => &t["channel"],
-        _ => channel,
-    };
-    let channel = find("channels", &channel["id"]).unwrap_or(channel);
-    let place = match channel["name"].as_str() {
-        _ if channel["kind"] == "KIND_DM" => " in a DM".to_string(),
-        Some(c) if !c.is_empty() => format!(" in #{c}"),
+/// A channel as a place, from an answer's `linked`: “its name” in quotes, since names repeat, or "a DM", which its
+/// members name; "" for one the answer doesn't name. Core's refs carry only the channel's id: its name and kind are
+/// its summary's.
+fn channel_name(channel: &Value, linked: &Value) -> String {
+    let listed = list(&linked["channels"]).iter().find(|c| !channel["id"].is_null() && c["id"] == channel["id"]);
+    let c = listed.unwrap_or(channel);
+    if c["kind"] == "KIND_DM" {
+        return "a DM".into();
+    }
+    match c["name"].as_str().map(|n| n.split_whitespace().collect::<Vec<_>>().join(" ")) {
+        Some(n) if !n.is_empty() => format!("“{n}”"),
         _ => String::new(),
-    };
-    match thread.map(|t| text(&t["title"])).filter(|t| !t.is_empty()) {
-        Some(title) => format!("{place} › {title}"),
-        None => place,
+    }
+}
+
+/// Where a post is, as " in “its channel”" or " in a DM" ([`channel_name`]); "" for nowhere the answer names.
+fn where_in(channel: &Value, linked: &Value) -> String {
+    match channel_name(channel, linked) {
+        place if place.is_empty() => place,
+        place => format!(" in {place}"),
     }
 }
 
@@ -361,15 +362,15 @@ pub struct Happened {
 }
 
 impl Happened {
-    /// One of ListEvents' events, its thread's title from the answer's `linked`.
+    /// One of ListEvents' events, its channel's name from the answer's `linked`.
     pub fn from(e: &Value, linked: &Value) -> Happened {
-        let place = where_in(&e["channel"], &e["thread"], linked);
+        let place = where_in(&e["channel"], linked);
         let words = |post: &Value| {
             let first = list(&post["blocks"]).iter().find_map(|b| b["text"]["markdown"].as_str());
             one_line(first.or(post["preview"].as_str()).unwrap_or(""))
         };
         let kind = e.as_object().and_then(|o| {
-            o.keys().find(|k| !matches!(k.as_str(), "id" | "time" | "workspace" | "channel" | "thread")).cloned()
+            o.keys().find(|k| !matches!(k.as_str(), "id" | "time" | "workspace" | "channel" | "inThread")).cloned()
         });
         let payload = kind.as_ref().map(|k| &e[k.as_str()]).unwrap_or(&Value::Null);
         // who it's about: their handle as the workspace lists them now, else the ref's, else its summary's
@@ -384,10 +385,12 @@ impl Happened {
             Some("postCreated") => {
                 (format!("@{}{place}", text(&payload["post"]["author"]["name"])), words(&payload["post"]))
             }
-            Some("threadCreated") => (
-                format!("@{} started a thread{place}", text(&payload["post"]["author"]["name"])),
-                words(&payload["post"]),
-            ),
+            Some("channelCreated") => {
+                let by = [&payload["post"]["author"], &payload["channel"]["createdBy"]].into_iter().find(|m| m.is_object());
+                let by = who(by.unwrap_or(&Value::Null), &Value::Null, "");
+                let place = where_in(&payload["channel"], linked);
+                (format!("{} made a channel{place}", or_q(&by)), words(&payload["post"]))
+            }
             Some(k @ ("itemCreated" | "itemUpdated")) => {
                 let item = payload.as_object().and_then(|o| o.values().next()).unwrap_or(&Value::Null);
                 let named = item["ref"].as_str().or(item["key"].as_str()).unwrap_or("?");
@@ -1325,7 +1328,7 @@ impl View {
         f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }).block(boxed("")), right);
     }
 
-    /// Everything that happened that you may see, newest first, your DMs too: posts, threads, tasks and the rest
+    /// Everything that happened that you may see, newest first, your DMs too: posts, channels, tasks and the rest
     /// (PT-6), read as this machine's owner.
     fn activity(&self, f: &mut Frame, area: Rect) {
         let mut items: Vec<ListItem> = self.happened.iter().map(|h| ListItem::new(happened_line(h))).collect();
@@ -1585,14 +1588,14 @@ fn machine_name(m: &Machine) -> Line<'static> {
     line
 }
 
-/// @agent state HH:MM #channel, a run.
+/// @agent state HH:MM “channel”, a run.
 fn run_line(r: &Run) -> Line<'static> {
     let style = match r.state.as_str() {
         "running" | "stopping" => Style::new().fg(Color::Yellow),
         "failed" => Style::new().fg(Color::Red),
         _ => Style::new().fg(Color::DarkGray),
     };
-    let channel = if r.channel.is_empty() { String::new() } else { format!("#{}", r.channel) };
+    let channel = &r.channel;
     Line::from(vec![
         Span::raw(format!("@{:<14} ", r.agent)),
         Span::styled(format!("{:<8}", r.state), style),
@@ -2359,27 +2362,26 @@ mod tests {
     }
 
     /// ListNeedsYou's and ListNeedRecords' answers, as [`needs_now`] gives them: a decision pm-cli put to you in
-    /// #pm-cli, loupe's question in a DM, and a record raised about shipwright, blocked on you.
+    /// “Feedback”, loupe's question in a DM, and a record raised about shipwright, blocked on you.
     fn needs() -> Value {
-        let post = |id: &str, thread: &str, author: &str, at: &str, blocks: &[&str]| {
+        let post = |id: &str, channel: &str, author: &str, at: &str, blocks: &[&str]| {
             let blocks: Vec<Value> = blocks.iter().map(|b| json!({"text": {"markdown": b}})).collect();
-            json!({"id": id, "thread": {"id": thread}, "author": {"id": "mem_1", "name": author}, "createdAt": at,
+            json!({"id": id, "channel": {"id": channel}, "author": {"id": "mem_1", "name": author}, "createdAt": at,
                    "blocks": blocks})
         };
         json!({
             "items": [
-                {"kind": "KIND_DECISION", "post": post("post_28200", "thr_4555", "pm-cli", "2026-10-30T12:01:51Z",
+                {"kind": "KIND_DECISION", "post": post("post_28200", "ch_4555", "pm-cli", "2026-10-30T12:01:51Z",
                                                         &["Which do you want?", "My pick is the first."])},
-                {"kind": "KIND_QUESTION", "post": post("post_28700", "thr_9001", "loupe", "2026-10-31T02:10:00Z",
+                {"kind": "KIND_QUESTION", "post": post("post_28700", "ch_9001", "loupe", "2026-10-31T02:10:00Z",
                                                         &["Can I install the Mac build now?"])},
             ],
             "records": [{"id": "deploy/creds", "state": "STATE_BLOCKED", "title": "Deploy waits on your key",
                          "msg": "Run /deploy add in the app.", "updatedAt": "2026-10-31T01:00:00Z",
                          "agent": {"id": "mem_30"}, "version": 3}],
             "linked": {
-                "threads": [{"id": "thr_4555", "title": "Feedback", "channel": {"id": "ch_7"}},
-                            {"id": "thr_9001", "title": "Mac build", "channel": {"id": "ch_99"}}],
-                "channels": [{"id": "ch_7", "kind": "KIND_CHANNEL", "name": "pm-cli"}, {"id": "ch_99", "kind": "KIND_DM"}],
+                "channels": [{"id": "ch_4555", "kind": "KIND_CHANNEL", "name": "Feedback"},
+                             {"id": "ch_9001", "kind": "KIND_DM"}],
                 "members": [{"id": "mem_30", "name": "shipwright"}],
             },
         })
@@ -2400,8 +2402,8 @@ mod tests {
         assert_eq!(v.screen(), Screen::Needs);
         let lines = drawn_at(&v, 200, 30);
         let at = |what: &str| lines.iter().position(|l| l.contains(what)).unwrap_or_else(|| panic!("{what}: {lines:#?}"));
-        assert!(at("question @loupe in a DM › Mac build: Can I install") < at("blocked  @shipwright Deploy waits"));
-        assert!(at("blocked  @shipwright Deploy waits on your key: Run /deploy add") < at("decision @pm-cli in #pm-cli"));
+        assert!(at("question @loupe in a DM: Can I install") < at("blocked  @shipwright Deploy waits"));
+        assert!(at("blocked  @shipwright Deploy waits on your key: Run /deploy add") < at("decision @pm-cli in “Feedback”"));
         assert!(has(&lines, "Question  post_28700"), "the picked one beside the list: {lines:#?}");
         assert!(!has(&lines, "My pick is the first."), "a decision's later blocks only when it's picked");
         v.key(key(KeyCode::Down));
@@ -2451,13 +2453,20 @@ mod tests {
     /// Your DMs come into Activity, read as this machine's owner: one says it's in a DM.
     #[test]
     fn activity_says_a_dm_is_one() {
-        let e = json!({"id": "evt_9", "time": "2026-10-31T02:00:00Z", "channel": {"id": "ch_99"},
-                       "thread": {"id": "thr_9001"},
+        let e = json!({"id": "evt_9", "time": "2026-10-31T02:00:00Z", "channel": {"id": "ch_9001"},
+                       "inThread": {"id": "post_9002"},
                        "postCreated": {"post": {"author": {"name": "loupe"}, "blocks": [{"text": {"markdown": "Installed."}}]}}});
-        let linked = json!({"threads": [{"id": "thr_9001", "title": "Mac build"}],
-                            "channels": [{"id": "ch_99", "kind": "KIND_DM", "name": "dm-2-290"}]});
+        let linked = json!({"channels": [{"id": "ch_9001", "kind": "KIND_DM"}]});
         let h = Happened::from(&e, &linked);
-        assert_eq!((h.what.as_str(), h.words.as_str()), ("@loupe in a DM › Mac build", "Installed."));
+        assert_eq!((h.what.as_str(), h.words.as_str()), ("@loupe in a DM", "Installed."));
+        // a channel someone made, with its first post: its name, in quotes since names repeat
+        let made = json!({"id": "evt_10", "time": "2026-10-31T02:01:00Z", "channel": {"id": "ch_9100"},
+                          "channelCreated": {"channel": {"id": "ch_9100", "kind": "KIND_CHANNEL", "name": "Mac  build",
+                                                         "createdBy": {"id": "mem_290", "name": "loupe"}},
+                                             "post": {"author": {"name": "loupe"},
+                                                      "blocks": [{"text": {"markdown": "Can I install it?"}}]}}});
+        let h = Happened::from(&made, &json!({}));
+        assert_eq!((h.what.as_str(), h.words.as_str()), ("@loupe made a channel in “Mac build”", "Can I install it?"));
     }
 
     /// James, thread 4555 [28188]: "if the tui can be opened that machine should have all the permission it needs to
@@ -2481,8 +2490,8 @@ mod tests {
     /// failed.
     fn runs() -> Value {
         let run = |id: &str, agent: &str, state: &str, started: &str| {
-            json!({"id": id, "agent": {"id": "mem_1", "name": agent}, "state": state, "channel": {"id": "ch_5", "name": "board-eng"},
-                   "thread": {"id": "thr_26805"}, "trigger": {"id": "post_1"}, "startedAt": started})
+            json!({"id": id, "agent": {"id": "mem_1", "name": agent}, "state": state, "channel": {"id": "ch_26805"},
+                   "trigger": {"id": "post_1"}, "startedAt": started})
         };
         let mut macnet = run("run_3", "macnet", "STATE_RUNNING", "2026-10-30T10:20:00Z");
         macnet["activity"] = json!("Building the Mac app\nstep 3");
@@ -2497,7 +2506,7 @@ mod tests {
         json!({
             "active": [macnet.clone()],
             "recent": [editor, macnet, cutout],
-            "linked": {"threads": [{"id": "thr_26805", "title": "30Oct MacOS Opt"}],
+            "linked": {"channels": [{"id": "ch_26805", "kind": "KIND_CHANNEL", "name": "30Oct MacOS Opt"}],
                        "posts": [{"id": "post_1", "preview": "@macnet make it fast\nplease"}]},
         })
     }
@@ -2519,7 +2528,7 @@ mod tests {
         assert_eq!(lines.iter().filter(|l| listed(l)).count(), 1, "once, though in both pages");
         // the picked run: what it's doing, where, on what, and what woke it
         assert!(has(&lines, "Running since") && has(&lines, "for 20 min"), "{lines:#?}");
-        assert!(has(&lines, "In #board-eng › 30Oct MacOS Opt.") && has(&lines, "On MB-713."), "{lines:#?}");
+        assert!(has(&lines, "In “30Oct MacOS Opt”.") && has(&lines, "On MB-713."), "{lines:#?}");
         assert!(has(&lines, "Woken by: @macnet make it fast") && !has(&lines, "please"), "{lines:#?}");
         assert!(has(&lines, "Now: Building the Mac app") && has(&lines, "21 steps"), "{lines:#?}");
         v.key(key(KeyCode::Char('j')));
@@ -2538,8 +2547,8 @@ mod tests {
         let events: Vec<Value> = ids
             .iter()
             .map(|(n, what)| match *what {
-                "post" => json!({"id": format!("evt_{n}"), "time": "2026-10-30T10:39:00Z", "channel": {"id": "ch_19"},
-                    "thread": {"id": "thr_4555"}, "postCreated": {"post": {"author": {"id": "mem_2", "name": "james"},
+                "post" => json!({"id": format!("evt_{n}"), "time": "2026-10-30T10:39:00Z", "channel": {"id": "ch_4555"},
+                    "postCreated": {"post": {"author": {"id": "mem_2", "name": "james"},
                     "blocks": [{"text": {"markdown": "the panels are all waiting\nsince 21 Oct"}}]}}}),
                 "task" => json!({"id": format!("evt_{n}"), "time": "2026-10-30T10:40:00Z", "itemCreated": {"task": {"ref": "PT-14",
                     "work": {"title": "pm's panels wait on core", "state": {"name": "In progress"}}}}}),
@@ -2554,8 +2563,8 @@ mod tests {
                     "now": {"id": "mem_40", "kind": "KIND_AGENT", "handle": "pt14nix", "name": "pt14nix"}}}),
             })
             .collect();
-        json!({"fresh": fresh, "events": events, "linked": {"threads": [{"id": "thr_4555", "title": "Feedback"}],
-                                                              "channels": [{"id": "ch_19", "kind": "KIND_CHANNEL", "name": "pm-cli"}]}})
+        json!({"fresh": fresh, "events": events,
+               "linked": {"channels": [{"id": "ch_4555", "kind": "KIND_CHANNEL", "name": "Feedback"}]}})
     }
 
     #[test]
@@ -2569,7 +2578,7 @@ mod tests {
         let lines = drawn(&v);
         let at = |h: &str| lines.iter().position(|l| l.contains(h)).unwrap_or_else(|| panic!("{h}: {lines:#?}"));
         assert!(
-            has(&lines, "@james in #pm-cli › Feedback: the panels are all waiting") && !has(&lines, "since 21 Oct")
+            has(&lines, "@james in “Feedback”: the panels are all waiting") && !has(&lines, "since 21 Oct")
         );
         assert!(at("PT-14 new: pm's panels wait on core") < at("@james"), "newest first: {lines:#?}");
         // following on: the new on top, the pick staying on its line
@@ -2604,14 +2613,12 @@ mod tests {
     /// named nobody. Each names who or what it's about, or is left out.
     #[test]
     fn activity_names_who_or_what_each_line_is_about_or_leaves_it_out() {
-        let linked = json!({"threads": [{"id": "thr_4555", "title": "Feedback"}],
-                            "channels": [{"id": "ch_19", "kind": "KIND_CHANNEL", "name": "pm-cli"}],
+        let linked = json!({"channels": [{"id": "ch_4555", "kind": "KIND_CHANNEL", "name": "Feedback"}],
                             "members": [{"id": "mem_41", "kind": "KIND_AGENT", "handle": "ownerreads", "name": "Owner reads"}]});
         let line = |kind: &str, payload: Value, place: bool| {
             let mut e = json!({"id": "evt_1", "time": "2026-10-31T17:20:00Z"});
             if place {
-                e["channel"] = json!({"id": "ch_19"});
-                e["thread"] = json!({"id": "thr_4555"});
+                e["channel"] = json!({"id": "ch_4555"});
             }
             e[kind] = payload;
             let h = Happened::from(&e, &linked);
@@ -2631,7 +2638,7 @@ mod tests {
         let project = json!({"project": {"key": "SGTM", "work": {"title": "How-to shorts"}}, "projects": []});
         assert_eq!(line("projectArchived", project, false), "SGTM archived: How-to shorts");
         // where it happened names it
-        assert_eq!(line("postDeleted", json!({"post": {"id": "post_9"}}), true), "post deleted in #pm-cli › Feedback");
+        assert_eq!(line("postDeleted", json!({"post": {"id": "post_9"}}), true), "post deleted in “Feedback”");
         // nobody and nowhere: left out
         assert_eq!(line("memberUpdated", json!({"member": {"id": "mem_99"}}), false), "");
         assert_eq!(line("needsYouChanged", json!({"items": [{"kind": "KIND_DECISION"}], "records": []}), false), "");

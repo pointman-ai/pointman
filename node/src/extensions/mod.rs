@@ -199,7 +199,7 @@ const GITHUB_CALLS: &[(&str, &str)] = &[("GET", "/v1/node/github/app"), ("POST",
 /// turns the marker green (James, thread 13661 [14154]). Any other id is a 404 without asking core.
 const OWN_POST: &str = "/v1/node/messages/";
 /// What of its own post an extension gets back.
-const OWN_POST_KEYS: &[&str] = &["id", "thread_id", "deleted", "reactions"];
+const OWN_POST_KEYS: &[&str] = &["id", "channel_id", "in_thread", "deleted", "reactions"];
 /// How many of each extension's posts the node keeps, newest, in `extension-posts/<id>.json` in its state folder
 /// (not the extension's own, which it can write).
 const OWN_POSTS_KEPT: usize = 5000;
@@ -825,7 +825,7 @@ impl Extensions {
         let calls = self.live.lock().unwrap().clone().ok_or("this node runs no live sessions")?;
         let agent = wire::handle_of(&join.agent).filter(|a| !a.is_empty()).ok_or("agents.join needs the agent")?;
         let pane = Some(join.pane.id.clone()).filter(|p| !p.is_empty()).ok_or("agents.join needs the call's pane")?;
-        let thread = self.panes.call_channel(&pane, ext)?;
+        let channel = self.panes.call_channel(&pane, ext)?;
         let instructions = join.instructions.clone();
         if instructions.as_ref().is_some_and(|i| i.len() > MAX_INSTRUCTIONS) {
             return Err(format!("agents.join's instructions are over {} KiB", MAX_INSTRUCTIONS >> 10));
@@ -874,7 +874,7 @@ impl Extensions {
         let join = crate::wakes::LiveJoin {
             agent: agent.to_string(),
             pane: pane.clone(),
-            thread,
+            channel,
             // a hosted call's: an agent on another machine joins it through core (callrelay.rs, VOICE-23)
             call: hosted.as_ref().and_then(|(h, _)| h.call_of(&pane)),
             instructions,

@@ -150,9 +150,9 @@ fn host_join(agent: &str) -> LiveJoin {
     LiveJoin {
         agent: agent.into(),
         pane: "pane_7".into(),
-        thread: 21260,
+        channel: 21260,
         call: Some("call_2".into()),
-        instructions: Some("You're in a call in #pm-voice.".into()),
+        instructions: Some("You're in a call in “Voice”.".into()),
         effort: Some("low".into()),
     }
 }
@@ -172,7 +172,7 @@ async fn an_agent_on_another_machine_joins_and_talks_through_core() {
     assert_eq!(
         core.sent()[0],
         json!({"t": "call_relay", "call": "call_2", "agent": "irohnix", "op": "join", "n": 1,
-               "instructions": "You're in a call in #pm-voice.", "effort": "low"})
+               "instructions": "You're in a call in “Voice”.", "effort": "low"})
     );
     relay
         .clone()
