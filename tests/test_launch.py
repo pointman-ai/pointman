@@ -95,7 +95,7 @@ def test_each_part_is_its_own_routes_answer(env):
     assert out["needsYou"]["items"][0]["post"]["id"] == s["asked"]["id"]
     assert out["inbox"]["items"][0]["post"]["id"] == s["asked"]["id"]
     assert [x["id"] for x in out["runs"]["runs"]] == [f"run_{s['run']}"]
-    assert "general" in {ch.get("name") for ch in out["channels"]["channels"]}
+    assert s["channel"]["id"] in {ch["id"] for ch in out["channels"]["channels"]}     # (the channels james is in)
     assert out["projects"]["projects"][0]["key"] == "MB"
 
 
@@ -165,7 +165,7 @@ def test_a_part_that_fails_is_null_and_named(env, monkeypatch):
     # a node's token reads as its machine's member, an agent (MB-549)
     node = ok(c.get(f"{BASE}/launch", headers=env["mac"]))["launch"]
     assert {e["part"] for e in node["errors"]} == set(refused)
-    assert node["me"]["me"]["handle"] == "mac" and node["channels"]["channels"]
+    assert node["me"]["me"]["handle"] == "mac" and not node.get("channels", {}).get("channels")  # (it's in none)
 
 
 def test_it_stays_quick_as_the_board_grows(env):

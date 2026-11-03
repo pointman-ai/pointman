@@ -511,10 +511,13 @@ def test_a_post_in_an_items_channel_links_itself_and_the_task_lists_its_posts(en
     text, err = call(c, scene, "get_channel", channel=notes, include_posts=True)
     assert not err, text
     # (each post by its first block's words: `- [block_N] words`)
-    posts = {p.split("\n      - [", 1)[1].split("] ", 1)[1].split("\n", 1)[0]: p
-             for p in text.split("\n  - id: post_")[1:]}
-    assert f"item: {t} “Grade it”" in posts["LUT picked"], text
-    assert "item: " not in posts["not about it"], text
+    by_words = lambda text: {p.split("\n      - [", 1)[1].split("] ", 1)[1].split("\n", 1)[0]: p  # noqa: E731
+                             for p in text.split("\n  - id: post_")[1:]}
+    assert f"item: {t} “Grade it”" in by_words(text)["LUT picked"], text
+    text, err = call(c, scene, "list_posts", in_thread=root)      # (its replies, in its thread)
+    assert not err, text
+    replies = by_words(text)
+    assert f"item: {t} “Grade it”" in replies["nice"] and "item: " not in replies["not about it"], text
     assert line(call(c, scene, "list_tasks", query=t)[0], "post_count") == "3"
     assert line(call(c, scene, "get_task", task=t)[0], "post_count") == "3"
     toml, revision = project_file(call(c, scene, "get_project_file", project="PFE")[0])

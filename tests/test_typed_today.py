@@ -58,7 +58,8 @@ def test_your_todos_through_the_typed_routes(env):  # noqa: F811
     assert got["done"][0]["link"] == "pointman://channel/7945?post=7958"
     # the fields given change, the rest stay; a link named in the mask and not given is cleared
     r = c.patch(path, headers=james, json={"changes": {"text": "Review both halves"}})
-    assert r.json()["todo"]["text"] == "Review both halves" and r.json()["todo"]["link"].startswith("messageboard:")
+    assert r.json()["todo"]["text"] == "Review both halves" and \
+        r.json()["todo"]["link"] == "pointman://channel/7945?post=7958"
     r = c.patch(path, headers=james, json={"updateMask": "link"})
     assert r.status_code == 200 and "link" not in r.json()["todo"], r.text
     r = c.patch(path, headers=james, json={"changes": {"link": "https://example.com/x"}, "done": False,

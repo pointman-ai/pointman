@@ -494,7 +494,7 @@ def test_workflows_list_get_and_test(core):  # noqa: F811
     assert [f["name"] for f in typed(run(core, "/workflows list"))["workflows"]] == ["canary"]
     assert "Canary fired" in json.dumps(typed(run(core, "/workflows get canary", who="scene")))
     dry = typed(run(core, "/workflows test canary"))                       # a dry run, doing none of it
-    assert "post in #security › Canary: Decoy " in json.dumps(dry, ensure_ascii=False), dry
+    assert "post in ch_9101: Decoy " in json.dumps(dry, ensure_ascii=False), dry
     assert typed(run(core, "/workflow-runs list --workflow canary")).get("runs", []) == []
     assert refused(run(core, "/workflows edit canary")).startswith("usage: /workflows list")
 
