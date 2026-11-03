@@ -3109,8 +3109,9 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     @app.get("/api/channels")
     def list_channels(p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """The channels the caller is in, newest post first (`mb`'s list: /v1/node/channels)."""
-        return [channel_out(conn, c, p.member_id) for c in board.channels_for(conn, p.member_id)]
+        """The channels the caller can see, newest post first, each saying whether they're in it (`mb`'s list:
+        /v1/node/channels)."""
+        return [channel_out(conn, c, p.member_id) for c in board.channels_for(conn, p.member_id, joined=False)]
 
     def one_channel(conn, cid: int, p: Principal) -> dict:
         ch = visible_channel(conn, cid, p)
