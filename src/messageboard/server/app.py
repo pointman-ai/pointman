@@ -336,10 +336,6 @@ class RenameIn(BaseModel):
     title: str
 
 
-class ThreadReadIn(BaseModel):
-    message_id: int | None = None     # read up to here (default: all of it)
-
-
 class SyncIn(BaseModel):
     path: str
     channel_id: int | None = None
@@ -358,31 +354,10 @@ class ReadIn(BaseModel):
     message_id: int
 
 
-class AnswerIn(BaseModel):
-    choice: int | None = None        # an option, from 1; or none, with text: your own words
-    text: str | None = None
-
-
-class EngagementOpenIn(BaseModel):
-    subject_kind: Literal["thread", "item"]
-    subject_id: int
-    source: Literal["mention", "search", "list", "push", "link", "other"]
-    query: str | None = Field(None, max_length=500)    # the search, when source is search
-
-
-class EngagementCloseIn(BaseModel):
-    dwell: float = Field(ge=0, le=2**53)    # seconds on screen
-    read_to_end: bool = False
-
-
 class NameIn(BaseModel):
     handle: str | None = None
     name: str | None = None
     description: str | None = None      # the profile's: focus areas, abilities, what you work on
-
-
-class ReactionIn(BaseModel):
-    emoji: str
 
 
 class RunLimit(BaseModel):
@@ -1334,29 +1309,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             if body.description is not None:
                 board.set_description(conn, p.member_id, body.description)
         return {"member": member_out(board.member(conn, p.member_id))}
-
-    @app.get("/api/changes")
-    async def changes_feed(after: str | None = None, wait: float = Query(25, ge=0, le=55),
-                           feed_since: float | None = None, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Long poll: returns this member's summary (badges, per-channel revisions, the Mac)
-        as soon as it differs from `after` (the etag the app last saw), or after `wait` seconds."""
-        deadline = time.monotonic() + wait
-        while True:
-            seen = changes.version
-            def summarise():
-                # one snapshot for all its reads: each statement alone takes its own connection, so a
-                # post committing meanwhile was in some and not others (unread 1 with the old rev, MB-229)
-                with db.snapshot(conn):
-                    out = board.change_summary(conn, p.member_id, feed_since=feed_since, online_seconds=ONLINE_SECONDS)
-                    out["needs_you"] = decisions.count(conn, p.member_id)
-                return out
-
-            summary = await asyncio.to_thread(summarise)
-            etag = hashlib.sha1(json.dumps(summary, sort_keys=True).encode()).hexdigest()[:16]
-            left = deadline - time.monotonic()
-            if etag != after or left <= 0 or changes.closing:
-                return {"etag": etag, **summary}
-            await changes.wait(seen, min(left, 10))   # re-check every 10 s: the Mac can go offline silently
 
     @app.get("/api/status")
     def status(p: Principal = Depends(viewer), conn=Depends(get_db)):
@@ -3238,51 +3190,11 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         audit.by(conn, p, "token.revoke", name)
         return {"revoked": out}
 
-    @app.get("/api/members")
-    def list_members(p: Principal = Depends(viewer), conn=Depends(get_db)):
-        return [member_out(m) for m in board.members(conn, listed=True)]
-
-    @app.get("/api/members/{handle}/profile")
-    def member_profile(handle: str, before: int | None = None, limit: int = Query(30, ge=1, le=100),
-                       p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Someone's profile: who they are, their description, what they've been up to, and their
-        posts you can see, newest first (page back with before=<the last post's id>)."""
-        m = next((r for r in board.members(conn) if r["handle"] == handle.lstrip("@").lower()), None)
-        if m is None:
-            raise HTTPException(404, f"no member @{handle.lstrip('@')}")
-        rows = board.member_posts(conn, m["id"], p.member_id, before=before, limit=limit)
-        posts = []
-        for r, out in zip(rows, messages_out(conn, rows, p.member_id, attachment_limit=4)):
-            root = board.message(conn, r["thread_id"]) if r["thread_id"] else r
-            ch = board.channel(conn, r["channel_id"])
-            posts.append({"message": out, "thread_id": root["id"], "thread_title": root["title"],
-                          "channel": ch["name"] if ch["kind"] == "channel" else None})
-        return {"member": member_out(m),
-                "stats": board.profile_stats(conn, m["id"], p.member_id),
-                "posts": posts, "has_more": len(rows) == limit}
-
     @app.get("/api/commands")
     def list_commands(p: Principal = Depends(viewer), conn=Depends(get_db)):
         """What typing "/" in a composer offers: each command's usage and its arguments, with the
         choices it has right now (commands.listing). Only the posted ones: an app this old can't run the rest."""
         return {"commands": [c for c in commands.listing(conn, p.member_id, ctx) if not c["private"]]}
-
-    @app.get("/api/mention-candidates")
-    def mention_candidates(thread_id: int | None = None, channel_id: int | None = None,
-                           asset_id: int | None = None, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Who to suggest after "@" in a composer, best first by `score` (board.available_members,
-        agentrank.py): who's posted in this thread, then this board, who you and everyone mention and
-        answer, who posted lately and would answer now; everyone else after, for when you type their name."""
-        if asset_id and not (thread_id or channel_id):
-            channel_id, thread_id = board.discussion_thread(conn, asset_id)
-        if thread_id:
-            m = visible_message(conn, thread_id, p)
-            thread_id, channel_id = m["thread_id"] or m["id"], m["channel_id"]
-        elif channel_id:
-            one_channel(conn, channel_id, p)
-        keys = ("status", "active", "last_in_thread", "last_in_channel", "last_active", "last_post", "score")
-        return {"members": [{**member_out(m), **{k: m[k] for k in keys}}
-                            for m in board.available_members(conn, p.member_id, thread_id, channel_id)]}
 
     @app.get("/api/channels")
     def list_channels(p: Principal = Depends(viewer), conn=Depends(get_db)):
@@ -3471,40 +3383,6 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         info["pins"] = pins.listing(conn, root["id"])
         return {"thread": info, "posts": posts, "present": board.present(conn, root["id"])}
 
-    @app.get("/api/threads/{tid}/attachments")
-    def thread_attachments(tid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Every file posted in a thread, first to last (one per asset version): what swiping
-        through the thread's media pages over."""
-        visible_message(conn, tid, p)
-        rows = conn.execute("""SELECT x.message_id, x.asset_id, x.version_id, m.kind, m.meta
-                               FROM message_attachments x JOIN messages m ON m.id = x.message_id
-                               WHERE (m.id = ? OR m.thread_id = ?) AND m.deleted = 0
-                               ORDER BY m.id, x.position""", (tid, tid)).fetchall()
-        asset_ids = sorted({r["asset_id"] for r in rows})
-        seen, args = seen_files(conn, p)        # (a thread's in one workspace, its files in the caller's: MB-818)
-        assets = {a["id"]: a for a in conn.execute(
-            ASSET_SELECT + f" WHERE a.id IN ({','.join('?' * len(asset_ids))}) AND {seen}",
-            (*asset_ids, *args))} if asset_ids else {}
-        version_ids = sorted({r["version_id"] or assets[r["asset_id"]]["latest_version_id"]
-                              for r in rows if r["asset_id"] in assets} - {None})
-        versions = {v["id"]: v for v in versions_out(conn, conn.execute(
-            f"SELECT * FROM versions WHERE id IN ({','.join('?' * len(version_ids))})", version_ids).fetchall())
-        } if version_ids else {}
-        items, seen = [], set()
-        for r in rows:
-            asset = assets.get(r["asset_id"])
-            if asset is None:
-                continue
-            vid = r["version_id"] or asset["latest_version_id"]
-            if (asset["id"], vid) in seen:
-                continue
-            seen.add((asset["id"], vid))
-            meta = db.loads(r["meta"], {}) or {}
-            items.append({"message_id": r["message_id"], "asset": asset_out(asset, None),
-                          "version": versions.get(vid),
-                          "timecode": meta.get("timecode") if r["kind"] == "note" else None})
-        return {"items": items}
-
     @app.post("/api/threads/{tid}/posts")
     def reply(tid: int, body: MessageIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
         m = visible_message(conn, tid, p)
@@ -3515,13 +3393,6 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
                 mid = board.post(conn, m["channel_id"], p.member_id, body.body, thread_id=m["thread_id"] or m["id"],
                                  attachments=attaching(conn, p, body.attachments))
         return messages_out(conn, [board.message(conn, mid)], p.member_id, attachment_limit=None)[0]
-
-    @app.post("/api/threads/{tid}/read")
-    def update_thread_read_state(tid: int, body: ThreadReadIn | None = None, p: Principal = Depends(viewer),
-                                 conn=Depends(get_db)):
-        visible_message(conn, tid, p)
-        board.mark_thread_read(conn, tid, p.member_id, body.message_id if body else None)
-        return {"ok": True}
 
     @app.patch("/api/threads/{tid}")
     def rename(tid: int, body: RenameIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
@@ -3594,18 +3465,6 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
             conn.execute("UPDATE syncs SET backfilled_at = ? WHERE id = ?", (db.now(), sid))
         return next(sync_out(s) for s in board.syncs(conn) if s["id"] == sid)
 
-    @app.post("/api/channels/{cid}/read")
-    def update_channel_read_state(cid: int, body: ReadIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Mark a category read: every thread started up to message_id (older apps send the
-        newest top-level message they've shown)."""
-        visible_channel(conn, cid, p)
-        with db.transaction(conn):
-            board.mark_read(conn, cid, p.member_id, body.message_id)
-            for t in conn.execute("SELECT id, last_post_id FROM messages WHERE channel_id = ? AND thread_id IS NULL "
-                                  "AND id <= ?", (cid, body.message_id)).fetchall():
-                board.mark_thread_read(conn, t["id"], p.member_id, t["last_post_id"])
-        return {"ok": True}
-
     def visible_message(conn, mid: int, p: Principal):
         m = board.message(conn, mid)
         if not sees_channel(conn, board.channel(conn, m["channel_id"]), p):
@@ -3615,78 +3474,6 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
     @app.get("/api/messages/{mid}")
     def get_post(mid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
         return messages_out(conn, [visible_message(conn, mid, p)], p.member_id, attachment_limit=None)[0]
-
-    # ------------------------------------------------------------ decisions and needs you (decisions.py)
-
-    @app.post("/api/messages/{mid}/answer")
-    def answer_decision(mid: int, body: AnswerIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Answer a decision: an option (from 1) or your own words. It's posted as your reply in the
-        thread, mentioning the agent that asked; returns that reply and the decision."""
-        visible_message(conn, mid, p)
-        try:
-            with db.transaction(conn):
-                reply = decisions.answer(conn, mid, p.member_id, body.choice, body.text)
-        except board.BoardError as e:
-            raise HTTPException(400, str(e)) from e
-        return {"reply": messages_out(conn, [board.message(conn, reply)], p.member_id)[0],
-                "decision": messages_out(conn, [board.message(conn, mid)], p.member_id)[0]["decision"]}
-
-    @app.get("/api/needs-you")
-    def needs_you(limit: int = Query(50, ge=1, le=200), p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """What's waiting on you, newest first: open decisions for you, and agents' questions that
-        @mention you and that you haven't replied to since."""
-        items = decisions.needs_you(conn, p.member_id, limit)
-        msgs = {m["id"]: m for m in messages_out(conn, [r for r, _ in items], p.member_id, attachment_limit=4)}
-        out = []
-        for r, kind in items:
-            root = board.message(conn, r["thread_id"] or r["id"])
-            ch = board.channel(conn, r["channel_id"])
-            out.append({"kind": kind, "message": msgs[r["id"]], "thread": {"id": root["id"], "title": root["title"]},
-                        "channel": {"id": ch["id"], "name": ch["name"], "kind": ch["kind"]}})
-        return {"items": out}
-
-    @app.post("/api/needs-you/{mid}/done")
-    def needs_you_done(mid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Take an item off Needs you: dealt with somewhere else."""
-        visible_message(conn, mid, p)
-        decisions.mark_done(conn, p.member_id, mid, by_person=True)
-        return {"ok": True}
-
-    # ------------------------------------------------------------ the engagement log (engage.py)
-
-    @app.post("/api/engagements")
-    def open_engagement(body: EngagementOpenIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """You've opened a thread or a task: a visit starts now; its id, to close it with when you leave."""
-        if body.subject_kind == "thread":
-            m = visible_message(conn, body.subject_id, p)
-            if m["thread_id"] is not None:
-                raise HTTPException(404, "no such thread")
-            ws = board.channel(conn, m["channel_id"])["workspace_id"]
-        else:
-            row = conn.execute("""SELECT workspace_id FROM items WHERE id = ? AND workspace_id IN
-                                  (SELECT workspace_id FROM workspace_members WHERE member_id = ?)""",
-                               (body.subject_id, p.member_id)).fetchone()
-            if row is None:
-                raise HTTPException(404, "no such item")
-            ws = row[0]
-        if (eid := engage.open_(conn, ws, p.member_id, body.subject_kind, body.subject_id, body.source,
-                                body.query)) is None:
-            raise HTTPException(403, "only people's visits are logged")
-        return {"id": eid}
-
-    @app.post("/api/engagements/{eid}/close")
-    def close_engagement(eid: int, body: EngagementCloseIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """You've left it: how long it was on screen, and whether you read to the end."""
-        if not engage.close(conn, p.member_id, eid, body.dwell, body.read_to_end):
-            raise HTTPException(404, "no such engagement")
-        return {"ok": True}
-
-    @app.get("/api/messages/{mid}/thread")
-    def get_thread(mid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        visible_message(conn, mid, p)
-        root, replies = board.thread(conn, mid)
-        out = messages_out(conn, [root, *replies], p.member_id)
-        return {"root": out[0], "replies": out[1:]}
 
     @app.delete("/api/messages/{mid}")
     def delete_message(mid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
@@ -3700,12 +3487,6 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
         collect_logs(conn, collect_garbage)      # a thread's runs' logs (MB-669), if it was a thread's first post
         return {"deleted": mid}
-
-    @app.post("/api/messages/{mid}/reactions")
-    def toggle_reaction(mid: int, body: ReactionIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        visible_message(conn, mid, p)
-        on = board.toggle_reaction(conn, mid, p.member_id, body.emoji)
-        return {"on": on, "message": messages_out(conn, [board.message(conn, mid)], p.member_id)[0]}
 
     @app.get("/api/inbox")
     def get_inbox(since: int | None = None, limit: int = Query(50, le=500), newest_first: bool = True,
@@ -3730,52 +3511,6 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
     def inbox_seen(body: ReadIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
         board.advance_inbox(conn, p.member_id, body.message_id)
         return {"ok": True, "unread": board.unread_inbox(conn, p.member_id)}
-
-    @app.get("/api/search")
-    def search_all(q: str, limit: int = Query(30, le=200), p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Posts that match, best first (board.search: ranked, with filters like from:@x in:#y), the
-        threads they're in, in the same order (each with its matching posts' ids), and files by name."""
-        try:
-            rows = search.search(conn, p.member_id, q, limit, ctx.search_service,      # (their first workspace's:
-                                 workspace_id=audit.workspace_of(conn, p.member_id))    # MB-819)
-        except board.BoardError as e:
-            raise HTTPException(400, str(e))
-        threads: dict[int, dict] = {}
-        for r in rows:
-            tid = r["thread_id"] or r["id"]
-            if tid not in threads:
-                root = board.message(conn, tid)
-                threads[tid] = {"id": tid, "title": root["title"], "channel_id": root["channel_id"], "post_ids": []}
-            threads[tid]["post_ids"].append(r["id"])
-        text, _ = board.search_filters(q)
-        like = f"%{db.like_escape(text.strip())}%"
-        seen, seen_args = seen_files(conn, p)       # only files the caller may see (MB-819)
-        found = conn.execute(ASSET_SELECT + f" WHERE ({db.contains('a.title')} OR {db.contains('a.path')}) AND {seen} "
-                             "ORDER BY a.updated_at DESC LIMIT ?", (like, like, *seen_args, limit)).fetchall() \
-            if text.strip() else []
-        return {"messages": messages_out(conn, rows, p.member_id, attachment_limit=4),
-                "threads": list(threads.values()), "assets": assets_out(conn, found)}
-
-    @app.get("/api/search/ranked")
-    def search_ranked(q: str, limit: int = Query(20, le=100), kinds: str = "thread,item",
-                      p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Threads and items that match, best first (search.ranked: words and meaning, a thread by its
-        best posts, raised by navboost and recent activity), each with its score."""
-        wanted = tuple(k for k in search.KINDS if k in {s.strip() for s in kinds.split(",")})
-        if not wanted:
-            raise HTTPException(400, "kinds: thread, item, or both")
-        try:
-            hits = search.ranked(conn, p.member_id, q, limit, ctx.search_service, kinds=wanted,
-                                 workspace_id=audit.workspace_of(conn, p.member_id))      # (MB-819)
-        except board.BoardError as e:
-            raise HTTPException(400, str(e))
-        return {"results": [
-            {"kind": h["kind"], "id": h["id"], "score": round(h["score"], 6),
-             "relevance": round(h["relevance"], 6), "nav": round(h["nav"], 4), "recency": round(h["recency"], 4),
-             **({"title": h["row"]["title"], "channel_id": h["row"]["channel_id"]} if h["kind"] == "thread" else
-                {"title": h["row"]["title"], "ref": h["row"]["ref"], "state": h["row"]["state"]})}
-            for h in hits]}
-
 
     # ------------------------------------------------------------ the node's long poll
 
