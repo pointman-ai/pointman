@@ -279,12 +279,13 @@ Core with its generated code (MB-823), the node and CLI (MB-824), projects (MB-8
 the apps (MB-827) each land on it by PR, reviewed as usual, and it merges main in as main moves. MB-828 rehearses
 the migration on it, runs the full push checks at its head, and ships it as one release.
 
-**Extensions in their own repos** (the SDK, rota, release, spacesheep, voice, dailies, trace, resolve and the rest)
+**Extensions in their own repos** (the Rust SDK, rota, release, spacesheep, voice, dailies, trace, resolve and the rest)
 each get a `flatter-board` branch of their own, with PRs reviewed onto it the same way. None is tagged or released
 until MB-828, which tags them all and installs them in its one release. A node puts `pointman_extension` on every
 Python extension's path, so they switch with the node anyway. And a version released early could be installed on
-a node that still speaks the old protocol (patchbay, [33152]). In this repo that's the protocol, `extensions/github`
-and `extensions/linear`, which land on this repo's branch.
+a node that still speaks the old protocol (patchbay, [33152]). In this repo that's the protocol, the Python SDK
+(`src/messageboard/extensions/sdk`, the copy a node puts on extensions' path), `extensions/github` and
+`extensions/linear`, which land on this repo's branch.
 
 ## Not changing
 
