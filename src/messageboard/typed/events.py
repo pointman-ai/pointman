@@ -65,18 +65,6 @@ def device_ref(c, member_id: int | None, word: str | None) -> refs_pb2.DeviceRef
     return refs_pb2.DeviceRef(id=encode("device", d["id"])) if d is not None else None
 
 
-def side_pb(s, by_handle: dict[str, int]):
-    from pointman.v1 import conversations_pb2
-
-    out = conversations_pb2.SideThread(count=s.count, unread=s.unread,
-                                       people=[convert.member(by_handle[h]) for h in s.people if h in by_handle])
-    if s.last_id:
-        out.last.id = s.last_id
-    if s.last_at:
-        out.last_at.CopyFrom(stamp(s.last_at))
-    return out
-
-
 class Events:
     """A page of /v1's events as Events, each kind's resources converted in a fixed number of lookups however many
     events: their posts, items, moves, projects and the handles they name."""
@@ -95,8 +83,7 @@ class Events:
         qs = list({o.post.id: o.post for o in self.outs if o.post is not None}.values())
         posts, activity = posts_pb(self.c, qs) if qs else ([], [])
         self.posts = {q.id: (p, a) for q, p, a in zip(qs, posts, activity)}
-        handles = {h for o in self.outs if o.side for h in o.side.people}
-        handles |= {o.extension.by for o in self.outs if o.extension and o.extension.by}
+        handles = {o.extension.by for o in self.outs if o.extension and o.extension.by}
         handles |= {o.pane_control.by.person for o in self.outs if o.pane_control and o.pane_control.by}
         self.by_handle = convert.members_by_handle(self.c, handles)
         items = [o.item for o in self.outs if o.item is not None]
@@ -130,12 +117,8 @@ class Events:
     def one(self, o: EventOut) -> Event:
         kind = o.type.replace(".", "_")
         out = Event(id=o.cursor, time=stamp(o.at), workspace=refs_pb2.WorkspaceRef(id=o.workspace))
-        if o.channel:
-            out.channel.id = o.channel
-        if o.thread:
-            out.thread.id = o.thread
         body = getattr(out, kind)
-        body.SetInParent()   # a payload with nothing in it (channel_deleted) is still its kind
+        body.SetInParent()   # a payload with nothing in it is still its kind
         subject = self.subjects.get(convert.number(o.cursor))
         if kind in WITH_POST and o.post is not None:
             post, activity = self.posts[o.post.id]
@@ -144,8 +127,10 @@ class Events:
                 body.activity.CopyFrom(activity)
         elif kind in WITH_POST and o.post_id:   # deleted since: which post it was, and nothing of it (as /v1's post_id)
             body.post.id = o.post_id
-            if o.thread:
-                body.post.thread.id = o.thread
+            if o.channel:
+                body.post.channel.id = o.channel
+            if o.in_thread:
+                body.post.in_thread.id = o.in_thread
         if "counts" in body.DESCRIPTOR.fields_by_name and o.counts is not None:
             body.counts.CopyFrom(counts_pb(o.counts))
         getattr(self, kind, lambda o, body, subject: None)(o, body, subject)
@@ -157,15 +142,21 @@ class Events:
         if o.post_id:
             body.post.id = o.post_id
 
-    def thread_read(self, o, body, subject):
+    def channel_read(self, o, body, subject):
         if o.read_through:
             body.read_through.id = o.read_through
 
-    def thread_present(self, o, body, subject):
+    thread_read = channel_read
+
+    def channel_present(self, o, body, subject):
         body.present.extend(convert.presence_pb(o.present or []))
 
-    def thread_status(self, o, body, subject):
+    def channel_status(self, o, body, subject):
         body.status.extend(convert.status_pb(o.status or []))
+
+    def thread_updated(self, o, body, subject):
+        if o.thread is not None:
+            body.thread.CopyFrom(convert.thread_pb(self.c, o.thread))
 
     def question_updated(self, o, body, subject):
         from .terminals import question_pb
@@ -179,15 +170,10 @@ class Events:
         if o.permission is not None:
             body.permission.CopyFrom(permission_pb(self.c, o.permission)[0])
 
-    def side_updated(self, o, body, subject):
-        body.root.id = o.root or encode("post", subject)
-        if o.side is not None:
-            body.side.CopyFrom(side_pb(o.side, self.by_handle))
-
     def follow_updated(self, o, body, subject):
         from .attention import follow_pb
 
-        body.root.id = o.root or encode("post", subject)
+        body.root.id = o.post_id or encode("post", subject)
         if o.follow is not None:
             body.follow.CopyFrom(follow_pb(o.follow))
 
@@ -203,15 +189,23 @@ class Events:
 
     def channel_updated(self, o, body, subject):
         if o.channel_info is not None:
-            body.channel.CopyFrom(convert.channel_pb(o.channel_info, SimpleNamespace(id=decode("workspace", o.workspace))))
+            body.channel.CopyFrom(convert.channels_pb(self.c, [o.channel_info],
+                                                      SimpleNamespace(id=decode("workspace", o.workspace)))[0])
 
-    channel_restored = channel_updated
+    channel_created = channel_restored = channel_archived = channel_updated
 
-    def thread_archived(self, o, body, subject):
-        if o.thread_info is not None:
-            body.thread.CopyFrom(convert.threads_pb(self.c, [o.thread_info])[0])
+    def channel_members(self, o, body, subject):
+        """Someone joined or left (the event's subject): whether they're in it now."""
+        body.member.id = encode("member", subject)
+        if o.channel:
+            body.joined = self.c.execute("""SELECT 1 FROM channel_members WHERE channel_id = ? AND member_id = ?
+                                            AND left_at IS NULL""", (decode("channel", o.channel), subject)).fetchone() \
+                is not None
 
-    thread_restored = thread_archived
+    def group_updated(self, o, body, subject):
+        body.group.id = encode("group", subject)
+        if o.group is not None:
+            body.now.CopyFrom(convert.group_pb(o.group))
 
     def call_started(self, o, body, subject):
         from .calls import call_pb

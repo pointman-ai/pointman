@@ -1621,11 +1621,11 @@ BEGIN
     SELECT mb_now(), c.workspace_id, c.id, new.member_id, 'channel.read', c.id FROM channels c WHERE c.id = new.channel_id;
     RETURN NULL;
 END $$;
--- someone joined or left a channel: channel.members, to everyone who sees it
+-- someone joined or left a channel: channel.members, to everyone who sees it, its subject who
 CREATE OR REPLACE FUNCTION events_channel_members() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     INSERT INTO events (at, workspace_id, channel_id, kind, subject)
-    SELECT mb_now(), c.workspace_id, c.id, 'channel.members', c.id FROM channels c WHERE c.id = new.channel_id;
+    SELECT mb_now(), c.workspace_id, c.id, 'channel.members', new.member_id FROM channels c WHERE c.id = new.channel_id;
     RETURN NULL;
 END $$;
 CREATE OR REPLACE FUNCTION events_channel_present() RETURNS trigger LANGUAGE plpgsql AS $$

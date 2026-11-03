@@ -32,9 +32,9 @@ MAX_KINDS = 32        # in `except` and in `batch`
 POSTS = {"post.created", "post.edited", "reaction.changed", "question.updated", "permission.updated"}
 COUNTED = {"post.created", "post.deleted", "channel.read"}       # they change your badges
 MEMBERS = ("member.created", "member.updated")
-# a channel made, changed, archived, restored or joined: its subject the channel, `channel_info` it now
+# a channel made, changed, archived, restored or joined (channel.members: its subject who): `channel_info` it now
 CHANNELS = ("channel.created", "channel.updated", "channel.archived", "channel.restored", "channel.members")
-BY_CHANNEL = ("channel.read", "channel.present", "channel.status", *CHANNELS)      # their subject is the channel
+BY_CHANNEL = ("channel.read", "channel.present", "channel.status", *CHANNELS)      # about the channel, not a post
 BY_THREAD = ("thread.read", "thread.updated", "follow.updated")      # their subject is the thread's first post
 CALLS = ("call.started", "call.updated", "call.ended")       # a call in a channel (VOICE-16): its subject the call
 # a run's node sent more of its events (MB-669): its subject the run, the events those run_event_batches names. Each
@@ -191,7 +191,7 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
     from .people import members_by_id, nodes_out
 
     channels = {}       # each channel.* event's channel as the reader sees it now (visible: read() let only those through)
-    if chan_ids := list({r["subject"] for r in rows if r["kind"] in CHANNELS}):
+    if chan_ids := list({r["channel_id"] for r in rows if r["kind"] in CHANNELS}):
         found = c.execute(f"SELECT * FROM channels WHERE id IN ({','.join('?' * len(chan_ids))})", chan_ids).fetchall()
         channels = {decode("channel", o.id): o for o in channels_out(c, ctx, member_id, found)}
     groups = {}         # group.updated (the reader's own): each group as it is now, none once deleted
@@ -274,7 +274,7 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
                             config=config if r["kind"] == "config.updated" else None,
                             themes=ThemesVersion(version=r["subject"]) if r["kind"] == "themes.updated" else None,
                             projects=projects.get(r["workspace_id"]) if r["kind"] in PROJECTS else None,
-                            channel_info=channels.get(r["subject"]) if r["kind"] in CHANNELS else None,
+                            channel_info=channels.get(r["channel_id"]) if r["kind"] in CHANNELS else None,
                             group=groups.get((r["workspace_id"], r["subject"])) if r["kind"] == "group.updated" else None,
                             member=members.get((r["workspace_id"], r["subject"])) if r["kind"] in MEMBERS else None,
                             node=nodes.get((r["workspace_id"], r["subject"])) if r["kind"] == "node.updated" else None,
