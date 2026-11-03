@@ -1196,12 +1196,7 @@ async fn run(a: RunArgs) -> Result<()> {
     let stream = stream::Stream::new(offer);
     members::serve(std::sync::Arc::new(calls::StreamCore(stream.clone())));
     // node.toml's [keep_awake]: a power assertion (a Mac) or a logind lock (Linux) while its mode says so (awake/,
-    // MB-577, MB-781); the old `keep_awake = true` moves to `mode = "always"` first, once
-    match nodetoml::move_old(&nodetoml::path()) {
-        Ok(Some(said)) => tracing::info!("keep awake: {said}"),
-        Ok(None) => {}
-        Err(e) => tracing::warn!("keep awake: moving the old keep_awake failed: {e}"),
-    }
+    // MB-577, MB-781)
     let awake = awake::Keeper::new(awake::path(), awake::power());
     // node.toml, its version and what keeping the machine awake comes to, to core after each look when they change:
     // core's Node.settings, settings_version and awake (nodesettings.rs, MB-782). The first look before the stream
