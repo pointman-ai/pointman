@@ -72,6 +72,12 @@ extend google.protobuf.FieldOptions {
   // A `bytes` field that's a picture, by its media type (image/jpeg): an MCP tool's answer sends it as an image, after
   // the words of the message that holds it (TYPES-14: the node's `look`).
   string media = 51009;
+  // A string that's a board file, `pointman://asset/<id>` (`?v=` a version), in an extension command's params
+  // (MB-817): the node fetches it before the command runs, with the access of the member who asked for the job, and
+  // gives the extension its path on the machine instead. On a `repeated string`, each one; on a field of a message
+  // the params hold, there too. The SDK's `manifest write` puts it in the command's params as
+  // `format = "pointman-file"`, which is what the node reads (docs/dev/extensions.md, "Board files").
+  bool board_file = 51014;
 }
 
 extend google.protobuf.MessageOptions {

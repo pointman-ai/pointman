@@ -1,9 +1,10 @@
 //! Board files, and renders split across machines (MB-356): the Python node's extensions.py `fetch`,
 //! `part_folder`, `part_result` and `_join`, for core's server/splits.py.
 //!
-//! - **Board files:** a job's `file` that's a board link (`pointman://asset/<id>`, `?v=` a version)
-//!   is fetched into the extension's own folder, once per version, checked against its sha256, and
-//!   passed on as a path. A .zip (a .blend and its textures) is unpacked and its .blend given.
+//! - **Board files:** each board link (`pointman://asset/<id>`, `?v=` a version) in a job's marked params
+//!   (board_files.rs) is fetched into the extension's own folder, once per version, checked against its sha256, and
+//!   passed on as a path. For Blender's commands (UNPACKS), a .zip (a .blend and its textures) is unpacked and its
+//!   .blend given; any other command gets the .zip as it is.
 //! - **Parts:** one part of a split render (`params.part`) renders into a folder its parts share (one
 //!   per file and settings, so asking again carries on from the frames there), posts nothing, and
 //!   answers with its frames as a short video (`segment`), uploaded for the join.
@@ -32,6 +33,9 @@ use crate::types::pointman::v1::RenderJoinParams;
 pub const JOIN: &str = "render.join";
 /// The kinds core may split across machines: a node running one also joins (splits.py's SPLITTABLE).
 pub const SPLITTABLE: &[&str] = &["blender.render"];
+/// The commands whose board file may be a .zip of a .blend and its textures, given as its .blend (MB-817): Blender's
+/// render and preview. Any other command gets a .zip as it is, whatever its name.
+pub const UNPACKS: &[&str] = &["blender.render", "blender.preview"];
 
 /// A board link to a file: its asset's id and what follows `?` (`v=`, a version's id or number).
 pub fn asset_link(s: &str) -> Option<(i64, String)> {
@@ -47,15 +51,15 @@ pub fn asset_link(s: &str) -> Option<(i64, String)> {
 /// and a second part waits for the first's download and unpack, then finds them there.
 static FETCHING: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
 
-/// The board file `asset` (core's `GET /v1/node/assets/{id}`) holds, in the extension's folder
-/// (`<state>/files/<sha256>/<name>`): fetched once per version and checked against its hash. A .zip
-/// gives its one .blend, unpacked beside it once.
-pub async fn fetch(files: &dyn Files, asset: &Value, query: &str, state_dir: &Path) -> Result<PathBuf> {
+/// The board file `asset` (core's `GET /v1/node/requests/{job}/assets/{id}`) holds, in the extension's folder
+/// (`<state>/files/<sha256>/<name>`): fetched once per version and checked against its hash. With `unpack` (UNPACKS'
+/// commands), a .zip gives its one .blend, unpacked beside it once.
+pub async fn fetch(files: &dyn Files, asset: &Value, query: &str, state_dir: &Path, unpack: bool) -> Result<PathBuf> {
     let (sha, name, url) = original(asset, query)?;
     let lock = FETCHING.get_or_init(Mutex::default).lock().unwrap().entry(sha.clone()).or_default().clone();
     let got = {
         let _one = lock.lock().await;
-        fetch_one(files, &sha, &name, &url, state_dir).await
+        fetch_one(files, &sha, &name, &url, state_dir, unpack).await
     };
     // the last one waiting takes the lock away
     let mut all = FETCHING.get_or_init(Mutex::default).lock().unwrap();
@@ -66,32 +70,57 @@ pub async fn fetch(files: &dyn Files, asset: &Value, query: &str, state_dir: &Pa
 }
 
 /// [`fetch`], once it's this file's turn.
-async fn fetch_one(files: &dyn Files, sha: &str, name: &str, url: &str, state_dir: &Path) -> Result<PathBuf> {
+async fn fetch_one(
+    files: &dyn Files,
+    sha: &str,
+    name: &str,
+    url: &str,
+    state_dir: &Path,
+    unpack: bool,
+) -> Result<PathBuf> {
     let folder = state_dir.join("files").join(sha);
     let dest = folder.join(name);
     if !dest.exists() {
         std::fs::create_dir_all(&folder).with_context(|| format!("making {}", folder.display()))?;
         files.download(url, &dest, Some(sha)).await?;
     }
-    if !dest.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
+    if !unpack || !dest.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
         return Ok(dest);
     }
     let name = name.to_string();
     tokio::task::spawn_blocking(move || unpacked(&dest, &name)).await?
 }
 
-/// The version `query` asks for (`v=` its id, else its number; the newest without one), and its
-/// original: (sha256, name, link).
-fn original(asset: &Value, query: &str) -> Result<(String, String, String)> {
+/// The roles a version's original can have, as core gives them (v1/files.py's renditions_in): `file` (shared as it
+/// is) first, then what an upload's type makes it. Its thumbnails, posters and waveforms are never it.
+const ORIGINALS: [&str; 6] = ["file", "document", "video", "audio", "image", "usdz"];
+
+/// What fetching `asset` would add to the extension's folder: the original's sha256 and its size in bytes, 0 when
+/// that version is there already.
+pub fn to_fetch(asset: &Value, query: &str, state_dir: &Path) -> Result<(String, u64)> {
+    let (sha, name, _) = original(asset, query)?;
+    let here = state_dir.join("files").join(&sha).join(&name).exists();
+    let size = if here { 0 } else { original_file(asset, query).and_then(|f| f["size"].as_u64()).unwrap_or(0) };
+    Ok((sha, size))
+}
+
+/// The original's entry among the version's files.
+fn original_file<'a>(asset: &'a Value, query: &str) -> Option<&'a Value> {
     let want =
         query.split('&').filter_map(|kv| kv.split_once('=')).filter(|(k, _)| *k == "v").map(|(_, v)| v).next_back();
     let want = want.filter(|w| !w.is_empty());
     let versions = asset["versions"].as_array().map(Vec::as_slice).unwrap_or_default();
     let by = |k: &str| want.and_then(|w| versions.iter().find(|x| text(&x[k]) == w));
     let version = by("id").or_else(|| by("number")).or(versions.first());
-    let file = version.and_then(|v| v["files"].as_array()).and_then(|fs| fs.iter().find(|f| f["role"] == "file"));
-    let Some(f) = file else {
-        bail!("that board file has no original to render: share the .blend with share_file(as_is=True)");
+    let files = version.and_then(|v| v["files"].as_array())?;
+    ORIGINALS.iter().find_map(|role| files.iter().find(|f| f["role"] == *role))
+}
+
+/// The version `query` asks for (`v=` its id, else its number; the newest without one), and its
+/// original: (sha256, name, link).
+fn original(asset: &Value, query: &str) -> Result<(String, String, String)> {
+    let Some(f) = original_file(asset, query) else {
+        bail!("that board file's version has no original to fetch, only its previews");
     };
     let sha = f["sha256"].as_str().unwrap_or_default();
     // the folder it's kept in is named by it: only a sha256 will do
@@ -401,10 +430,37 @@ mod tests {
         assert_eq!(original(&asset, "v=80").unwrap().0, a); // by id
         assert_eq!(original(&asset, "v=1").unwrap().0, a); // by number
         assert_eq!(original(&asset, "v=5").unwrap().0, b); // no such version: the newest
-        let none = json!({"versions": [{"id": 1, "files": [{"role": "video", "sha256": a}]}]});
-        assert!(original(&none, "").unwrap_err().to_string().contains("share_file(as_is=True)"));
+        let previews = json!([{"role": "thumb", "sha256": a}, {"role": "poster", "sha256": a}]);
+        let none = json!({"versions": [{"id": 1, "files": previews}]});
+        assert!(original(&none, "").unwrap_err().to_string().contains("no original"));
         let bad = json!({"versions": [{"files": [{"role": "file", "sha256": "../../x", "name": "x"}]}]});
         assert!(original(&bad, "").is_err());
+    }
+
+    /// MB-817: an upload's original has the role its type gives it (a PDF's is `document`, a video's `video`), and a
+    /// file shared as it is (`file`) comes before a preview of it.
+    #[test]
+    fn the_original_whatever_its_role() {
+        let (pdf, mp4, blend) = ("c".repeat(64), "d".repeat(64), "e".repeat(64));
+        let one = |files: Value| json!({"versions": [{"id": 1, "number": 1, "files": files}]});
+        let invoice = one(json!([{"role": "thumb", "sha256": "0".repeat(64), "name": "t.webp"},
+                                 {"role": "document", "sha256": pdf, "name": "invoice.pdf", "url": "/media/p",
+                                  "size": 812}]));
+        assert_eq!(original(&invoice, "").unwrap(), (pdf.clone(), "invoice.pdf".into(), "/media/p".into()));
+        let video = one(
+            json!([{"role": "poster", "sha256": "0".repeat(64)}, {"role": "video", "sha256": mp4, "name": "cut.mp4"}]),
+        );
+        assert_eq!(original(&video, "").unwrap().0, mp4);
+        let shared = one(json!([{"role": "video", "sha256": mp4, "name": "preview.mp4"},
+                                {"role": "file", "sha256": blend, "name": "scene.blend"}]));
+        assert_eq!(original(&shared, "").unwrap().0, blend);
+        // its size, until it's in the extension's folder
+        let dir = std::env::temp_dir().join(format!("mbn-tofetch-{}", std::process::id()));
+        assert_eq!(to_fetch(&invoice, "", &dir).unwrap(), (pdf.clone(), 812));
+        std::fs::create_dir_all(dir.join("files").join(&pdf)).unwrap();
+        std::fs::write(dir.join("files").join(&pdf).join("invoice.pdf"), b"%PDF").unwrap();
+        assert_eq!(to_fetch(&invoice, "", &dir).unwrap(), (pdf, 0));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

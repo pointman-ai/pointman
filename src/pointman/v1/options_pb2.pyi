@@ -68,6 +68,8 @@ V1_KEY_FIELD_NUMBER: _ClassVar[int]
 v1_key: _descriptor.FieldDescriptor
 MEDIA_FIELD_NUMBER: _ClassVar[int]
 media: _descriptor.FieldDescriptor
+BOARD_FILE_FIELD_NUMBER: _ClassVar[int]
+board_file: _descriptor.FieldDescriptor
 PLACE_FIELD_NUMBER: _ClassVar[int]
 place: _descriptor.FieldDescriptor
 STRICT_FIELD_NUMBER: _ClassVar[int]
