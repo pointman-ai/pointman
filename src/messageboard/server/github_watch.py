@@ -172,6 +172,8 @@ def run(conn, actor_id: int, text: str, *, channel_id: int, in_thread: int | Non
     ch = board.channel(conn, channel_id)
     if in_thread is not None:
         in_thread = board.thread_of(conn, in_thread)       # (a reply's own id means the thread it's in)
+        if board.message(conn, in_thread)["channel_id"] != channel_id:
+            raise board.BoardError(f"in_thread: post {in_thread} isn't in ch_{channel_id}")
     action, target = parsed
     open_here = conn.execute("""SELECT * FROM github_watches WHERE channel_id = ? AND done_at IS NULL
                                 ORDER BY id""", (channel_id,)).fetchall()
