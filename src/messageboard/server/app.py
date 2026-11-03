@@ -1794,12 +1794,11 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.post("/api/uploads")
     def start_upload(body: UploadIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
         """Start sending bytes (or resume): `exists` when one of the caller's workspaces has them already (MB-819).
-        Bytes core stores for others are sent again, through core and checked against their sha256 before they're
-        theirs too: never straight to the bucket, where a wrong upload's check deletes the stored bytes."""
-        stored = storage.has(body.sha256)
-        if stored and has_bytes_here(conn, p, body.sha256):
+        Bytes core stores for others are sent again and checked against their sha256 before they're the caller's
+        too; straight to the bucket as well, since a bucket upload has a key of its own (MB-830)."""
+        if storage.has(body.sha256) and has_bytes_here(conn, p, body.sha256):
             return {"exists": True}
-        if body.direct and storage.kind == "s3" and body.size > 0 and not stored:
+        if body.direct and storage.kind == "s3" and body.size > 0:
             return start_direct_upload(conn, body, p)
         up = conn.execute("SELECT * FROM uploads WHERE sha256 = ? AND size = ? AND s3_upload_id IS NULL "
                           "AND workspace_id IS NULL AND member_id = ?",
@@ -1816,11 +1815,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         return {"exists": False, "id": uid, "received": 0}
 
     def own_upload(conn, uid: str, p: Principal):
-        """An old /api upload the caller may send to (MB-819): through core, only one they started; one straight to
-        the bucket, anyone's who asked for its bytes, as one upload per sha256 keeps two from finishing over each
-        other's stored bytes (but its bytes are its starter's: store_blob). /v1's uploads are a 404 here."""
+        """An old /api upload, through core or straight to the bucket: only whoever started it sends to it or
+        finishes it (MB-819, MB-830). /v1's uploads are a 404 here."""
         up = conn.execute("SELECT * FROM uploads WHERE id = ? AND workspace_id IS NULL", (uid,)).fetchone()
-        if up is None or (up["s3_upload_id"] is None and up["member_id"] != p.member_id):
+        if up is None or up["member_id"] != p.member_id:
             raise HTTPException(404, "no such upload")
         return up
 
@@ -1846,18 +1844,18 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         return {"received": size}
 
     def start_direct_upload(conn, body: UploadIn, p: Principal) -> dict:
-        """Parts go straight from the client to the bucket, in parallel; asking
-        again resumes (only the missing parts get URLs, and fresh ones). One per sha256, whoever asks: its starter's
-        workspaces get the bytes (own_upload)."""
+        """Parts go straight from the client to the bucket, in parallel; asking again resumes (only the missing parts
+        get URLs, and fresh ones). One per sha256 and starter, at a key of its own (storage.staging_key, as /v1's are):
+        no one else's parts land in it, and its bytes become the blob only once they match (MB-830)."""
         from botocore.exceptions import ClientError
 
         up = conn.execute("SELECT * FROM uploads WHERE sha256 = ? AND size = ? AND s3_upload_id IS NOT NULL "
-                          "AND workspace_id IS NULL",
-                          (body.sha256, body.size)).fetchone()
+                          "AND workspace_id IS NULL AND member_id = ?",
+                          (body.sha256, body.size, p.member_id)).fetchone()
         done: list[dict] = []
         if up is not None:
             try:
-                done = storage.uploaded_parts(up["sha256"], up["s3_upload_id"])
+                done = storage.uploaded_parts(up["sha256"], up["s3_upload_id"], storage.staging_key(up["id"]))
             except ClientError:   # aborted or expired in the bucket: start over
                 conn.execute("DELETE FROM uploads WHERE id = ?", (up["id"],))
                 up = None
@@ -1867,30 +1865,35 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             conn.execute("""INSERT INTO uploads (id, sha256, size, mime, created_at, s3_upload_id, part_size, member_id)
                             VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                          (uid, body.sha256, body.size, body.mime, db.now(),
-                          storage.start_multipart(body.sha256, body.mime), part_size, p.member_id))
+                          storage.start_multipart(body.sha256, body.mime, storage.staging_key(uid)), part_size,
+                          p.member_id))
             up = conn.execute("SELECT * FROM uploads WHERE id = ?", (uid,)).fetchone()
         count = -(-up["size"] // up["part_size"])
         have = {d["PartNumber"] for d in done if d["Size"] == min(up["part_size"],
                                                                  up["size"] - (d["PartNumber"] - 1) * up["part_size"])}
         missing = [n for n in range(1, count + 1) if n not in have]
-        urls = storage.part_urls(up["sha256"], up["s3_upload_id"], missing, PART_URL_TTL)
+        urls = storage.part_urls(up["sha256"], up["s3_upload_id"], missing, PART_URL_TTL, storage.staging_key(up["id"]))
         received = sum(min(up["part_size"], up["size"] - (n - 1) * up["part_size"]) for n in have)
         conn.execute("UPDATE uploads SET received = ? WHERE id = ?", (received, up["id"]))
         return {"exists": False, "id": up["id"], "mode": "s3", "part_size": up["part_size"], "part_count": count,
                 "received": received, "parts": [{"number": n, "url": urls[n]} for n in missing]}
 
     def complete_direct_upload(conn, up) -> dict:
-        parts = storage.uploaded_parts(up["sha256"], up["s3_upload_id"])
+        """Its parts joined at its own key, checked, and only then the blob (storage.adopt): wrong bytes take their own
+        key with them, never a blob that's stored (MB-830)."""
+        key = storage.staging_key(up["id"])
+        parts = storage.uploaded_parts(up["sha256"], up["s3_upload_id"], key)
         count = -(-up["size"] // up["part_size"])
         numbers = {p["PartNumber"] for p in parts}
         missing = [n for n in range(1, count + 1) if n not in numbers]
         if missing or sum(p["Size"] for p in parts) != up["size"]:
             return JSONResponse({"error": "parts missing", "missing": missing}, status_code=409)
-        storage.finish_multipart(up["sha256"], up["s3_upload_id"], parts)
-        if storage.sha256_of(up["sha256"]) != up["sha256"]:
-            storage.delete(up["sha256"])
+        storage.finish_multipart(up["sha256"], up["s3_upload_id"], parts, key)
+        if storage.key_sha256(key) != up["sha256"]:
+            storage.delete_key(key)
             conn.execute("DELETE FROM uploads WHERE id = ?", (up["id"],))
             raise HTTPException(400, "upload doesn't match its sha256; start again")
+        storage.adopt(key, up["sha256"])
         store_blob(conn, up["sha256"], up["size"], up["mime"], up["member_id"])
         conn.execute("DELETE FROM uploads WHERE id = ?", (up["id"],))
         return {"sha256": up["sha256"]}
@@ -1901,9 +1904,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         try:
             rows = conn.execute("SELECT * FROM uploads WHERE created_at < ?", (db.now() - STALE_UPLOAD,)).fetchall()
             for up in rows:
-                if up["s3_upload_id"] and storage.kind == "s3":     # (/v1's are staged: their own key)
-                    storage.abort_multipart(up["sha256"], up["s3_upload_id"],
-                                            storage.staging_key(up["id"]) if up["workspace_id"] else None)
+                if up["s3_upload_id"] and storage.kind == "s3":     # (each staged at its own key)
+                    storage.abort_multipart(up["sha256"], up["s3_upload_id"], storage.staging_key(up["id"]))
                 (upload_dir / f"{up['id']}.part").unlink(missing_ok=True)
                 conn.execute("DELETE FROM uploads WHERE id = ?", (up["id"],))
             return len(rows)
