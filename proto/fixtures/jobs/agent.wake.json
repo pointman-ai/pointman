@@ -3,7 +3,7 @@
   "params": {
     "run_id": 3301,
     "handle": "scene",
-    "thread": 18120,
+    "channel": 18120,
     "folder": "~/agents/scene",
     "client": "claude",
     "model": null,
@@ -62,8 +62,8 @@
       "agent": {
         "name": "scene"
       },
-      "thread": {
-        "id": "thr_18120"
+      "channel": {
+        "id": "ch_18120"
       },
       "folder": "~/agents/scene",
       "client": "claude",

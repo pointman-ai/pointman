@@ -236,7 +236,7 @@ class Server:
         # agents can be heard, never live with a silent agent
         if not self._ready.wait(WARM_WAIT_S):
             self.host.log(f"the models aren't ready after {WARM_WAIT_S:.0f} s; starting the call anyway")
-        self.engine(p.get("settings")).start(_id(p.get("call")), _id(p.get("thread")), _handles(p.get("agents")))
+        self.engine(p.get("settings")).start(_id(p.get("call")), _id(p.get("channel")), _handles(p.get("agents")))
         return {}
 
     def invite(self, p: dict) -> dict:

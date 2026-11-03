@@ -809,7 +809,7 @@ mod tests {
     fn what_core_sends_is_taken_whole() {
         let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/mcp_servers_contract.json");
         let core: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
-        let mut p = json!({"run_id": 7, "handle": "scene", "thread": 1, "folder": "/tmp", "prompt": "hi",
+        let mut p = json!({"run_id": 7, "handle": "scene", "channel": 1, "folder": "/tmp", "prompt": "hi",
                            "session": {"id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c", "how": "new"}});
         for k in ["mcp_servers", "mcp_records"] {
             p[k] = core["wake"][k].clone();

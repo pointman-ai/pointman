@@ -82,7 +82,7 @@ class ServerTests(unittest.TestCase):
         self.node.close()
 
     def start(self):
-        self.assertEqual(self.node.ask("engine.start", {"call": "call_1", "thread": "thr_9", "agents": ["research"]}),
+        self.assertEqual(self.node.ask("engine.start", {"call": "call_1", "channel": "ch_9", "agents": ["research"]}),
                          {"jsonrpc": "2.0", "id": 1, "result": {}})
         self.assertEqual(self.node.ask("engine.seat", {"call": "call_1", "pane": "pane_4", "person": "james"})["result"], {})
         self.assertTrue(wait(lambda: self.node.sent("agents.say")))
@@ -159,7 +159,7 @@ class ServerTests(unittest.TestCase):
         self.node.server._ready.clear()               # as warm() does while the models load
         rid = next(self.node.ids)
         self.node.lines.put(json.dumps({"jsonrpc": "2.0", "id": rid, "method": "engine.start",
-                                        "params": {"call": "call_3", "thread": "t", "agents": ["research"]}}) + "\n")
+                                        "params": {"call": "call_3", "channel": "c", "agents": ["research"]}}) + "\n")
         time.sleep(0.3)
         self.assertNotIn(rid, self.node.answers)      # the call stays starting
         self.node.server._ready.set()
@@ -187,7 +187,7 @@ class ServerTests(unittest.TestCase):
 
     def test_requests_sent_together_are_answered_in_order(self):
         rid = next(self.node.ids)
-        for i, (method, params) in enumerate([("engine.start", {"call": "call_2", "thread": "t", "agents": []}),
+        for i, (method, params) in enumerate([("engine.start", {"call": "call_2", "channel": "c", "agents": []}),
                                               ("engine.seat", {"call": "call_2", "pane": "pane_5", "person": "james"}),
                                               ("engine.invite", {"call": "call_2", "agents": ["design"]})]):
             self.node.lines.put(json.dumps({"jsonrpc": "2.0", "id": rid + i, "method": method, "params": params}) + "\n")

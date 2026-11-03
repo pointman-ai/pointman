@@ -5,7 +5,7 @@
     "kind": "blender.render",
     "file": "messageboard://asset/5100?v=2",
     "name": "scene.blend",
-    "thread_id": 5918,
+    "channel_id": 5918,
     "parts": [
       {
         "frames": "1-20",
@@ -29,8 +29,8 @@
       "kind": "blender.render",
       "file": "messageboard://asset/5100?v=2",
       "name": "scene.blend",
-      "thread": {
-        "id": "thr_5918"
+      "channel": {
+        "id": "ch_5918"
       },
       "parts": [
         {

@@ -4,8 +4,7 @@
     "handle": "typesjobs",
     "type": "claude",
     "dir": "~/Documents",
-    "thread_id": 5918,
-    "channel_id": 61,
+    "channel_id": 5918,
     "spawned_by": 9,
     "card_id": 19846,
     "model": "claude-opus-5-5",
@@ -28,11 +27,8 @@
       },
       "type": "claude",
       "dir": "~/Documents",
-      "thread": {
-        "id": "thr_5918"
-      },
       "channel": {
-        "id": "ch_61"
+        "id": "ch_5918"
       },
       "spawnedBy": {
         "id": "mem_9"

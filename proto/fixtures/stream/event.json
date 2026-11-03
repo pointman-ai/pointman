@@ -2,18 +2,17 @@
  "kind": "event",
  "frames": [
   {
-   "name": "a post in a channel",
+   "name": "a channel made",
    "from": "core",
    "one_way": true,
    "today": {
     "t": "event",
     "cursor": "evt_13",
-    "type": "post.created",
+    "type": "channel.created",
     "data": {
      "at": "2026-10-23T23:49:58.132Z",
      "workspace": "ws_1",
      "channel": "ch_1",
-     "in_thread": null,
      "post_id": "post_1",
      "post": {
       "id": "post_1",
@@ -73,7 +72,37 @@
      "config": null,
      "themes": null,
      "projects": null,
-     "channel_info": null,
+     "channel_info": {
+      "id": "ch_1",
+      "kind": "channel",
+      "name": "Loft",
+      "topic": null,
+      "members": null,
+      "item": null,
+      "created_by": {
+       "id": "mem_2",
+       "handle": "scene",
+       "name": "Scene",
+       "kind": "agent",
+       "avatar_url": null
+      },
+      "created_at": "2026-10-23T23:49:58.130Z",
+      "last_post_at": "2026-10-23T23:49:58.130Z",
+      "last_post": null,
+      "post_count": 1,
+      "unread": 1,
+      "mentions": 0,
+      "read_through": null,
+      "joined": false,
+      "group": null,
+      "sync": null,
+      "archived_at": null,
+      "archived_by": null,
+      "present": null,
+      "status": null,
+      "posts": null,
+      "earlier": null
+     },
      "member": null,
      "node": null,
      "extension": null,
@@ -99,14 +128,16 @@
       "channel": {
        "id": "ch_1"
       },
-      "thread": {
-       "id": "thr_1"
-      },
-      "threadCreated": {
+      "channelCreated": {
+       "channel": {
+        "id": "ch_1",
+        "kind": "KIND_CHANNEL",
+        "name": "Loft"
+       },
        "post": {
         "id": "post_1",
-        "thread": {
-         "id": "thr_1"
+        "channel": {
+         "id": "ch_1"
         },
         "author": {
          "id": "mem_2"
@@ -144,16 +175,7 @@
        {
         "id": "ch_1",
         "kind": "KIND_CHANNEL",
-        "name": "general"
-       }
-      ],
-      "threads": [
-       {
-        "id": "thr_1",
-        "title": "Loft",
-        "channel": {
-         "id": "ch_1"
-        }
+        "name": "Loft"
        }
       ]
      }
@@ -161,7 +183,7 @@
    }
   },
   {
-   "name": "a reply in its thread",
+   "name": "a post in it",
    "from": "core",
    "one_way": true,
    "today": {
@@ -172,12 +194,12 @@
      "at": "2026-10-23T23:49:58.187Z",
      "workspace": "ws_1",
      "channel": "ch_1",
-     "in_thread": "post_1",
+     "in_thread": null,
      "post_id": "post_2",
      "post": {
       "id": "post_2",
       "channel": "ch_1",
-      "in_thread": "post_1",
+      "in_thread": null,
       "author": {
        "id": "mem_2",
        "handle": "scene",
@@ -258,14 +280,11 @@
       "channel": {
        "id": "ch_1"
       },
-      "thread": {
-       "id": "thr_1"
-      },
       "postCreated": {
        "post": {
         "id": "post_2",
-        "thread": {
-         "id": "thr_1"
+        "channel": {
+         "id": "ch_1"
         },
         "author": {
          "id": "mem_2"
@@ -303,16 +322,7 @@
        {
         "id": "ch_1",
         "kind": "KIND_CHANNEL",
-        "name": "general"
-       }
-      ],
-      "threads": [
-       {
-        "id": "thr_1",
-        "title": "Loft",
-        "channel": {
-         "id": "ch_1"
-        }
+        "name": "Loft"
        }
       ]
      }
