@@ -716,7 +716,8 @@ def job_ended(conn, request_id: int, machine_id: int | None, kinds: Callable[[],
             return board.post(conn, channel, machine_id, text, in_thread=params.get("in_thread"), meta=meta)
         except (board.BoardError, replies.Misplaced) as e:
             log.warning("waking: job %s's end couldn't go in channel %s (%s): a DM instead", job["id"], channel, e)
-    dm = board.open_dm(conn, job.get("workspace_id") or audit.workspace_of(conn, asker), [machine_id, asker])
+    ws = job["workspace_id"] if "workspace_id" in job.keys() else None
+    dm = board.open_dm(conn, ws or audit.workspace_of(conn, asker), [machine_id, asker])
     return board.post(conn, dm, machine_id, text, meta=meta)
 
 
