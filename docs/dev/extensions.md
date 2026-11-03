@@ -1503,6 +1503,39 @@ api.pointman.ai instead, and a hosted core is switched to it with `MB_GITHUB_SHA
   of the setup URL); webhook URL `https://api.pointman.ai/v1/github/hooks` with its secret; the permissions and
   events above.
 
+**One Google client for every hosted workspace** (MB-839, MB-840; #extensions thread 32338;
+[`cloud/google.py`](../../src/messageboard/cloud/google.py), core's
+[`oauth_shared.py`](../../src/messageboard/server/oauth_shared.py)). A Google OAuth client has fixed redirect URIs and
+one secret, so, as with the App, Pointman's own client points at api.pointman.ai. A hosted core is switched to it
+with `MB_GOOGLE_SHARED=1` (with its `MB_CLOUD_TOKEN`). A self-hosted core leaves it off, and its extensions sign in
+with the client their person gives them, back to core's own `/oauth/callback` (MB-816). That's chosen by the
+deployment, never tried after a failure.
+
+| Route | Called by | Does |
+|---|---|---|
+| core: `GET /v1/node/oauth/{provider}/client` | a node, for a sign-in form | `{provider, client_id, redirect_uri}`, from the cloud; 404 `no_shared_client` with it off |
+| api: `GET /v1/oauth/google/client` | core, with its cloud token | The client's id (never its secret) and its one redirect URI |
+| api: `POST /v1/oauth/google/states` `{state_hash}` | core, as a sign-in's start is taken | Keeps the state's sha-256 for its workspace, 15 minutes |
+| api: `GET /v1/oauth/google/callback` | the person, sent by Google | Sends them on to that workspace's `/oauth/callback`, same query, once |
+| core: `POST /v1/node/oauth/{provider}/token` | a node, for its extension | A code exchanged or a token refreshed, through the cloud |
+| api: `POST /v1/oauth/google/token` | core, with its cloud token | Adds the secret, asks Google, answers as Google did |
+
+- **Secrets.** The client's id and secret are on api.pointman.ai only (`CLOUD_GOOGLE_CLIENT_ID`, `_SECRET`). No core,
+  node or vault has the secret. Set once in Google Cloud: the client's one redirect URI,
+  `https://api.pointman.ai/v1/oauth/google/callback`.
+- **Routing.** Core registers a sign-in's state when the provider link its extension gives sends the browser to the
+  cloud's callback (`redirect_uri`), before the go link can be opened; if the cloud won't take it, the start fails
+  saying why. The callback sends the browser only to the workspace that registered it (its address from the
+  cloud's own registry, never from the request), once. A state nobody registered, one more than 15 minutes old or one
+  used goes nowhere. From core's `/oauth/callback` on, it finishes as any redirect's does (MB-820).
+- **The broker.** `{grant: "code", code, verifier, redirect_uri}` or `{grant: "refresh", refresh_token}`. A code is
+  exchanged only by the core it came back to, once, within 10 minutes; a refresh token only by the workspace Google
+  gave it to through here. Another's answers 403 `not_yours`. Google's refusals come back as 400 with Google's own
+  `code` (`invalid_grant`: sign in again), no answer as 502 `upstream`. Each token a node gets is audited
+  (`oauth.token`: the provider and grant, never the token).
+- **Nothing kept is a value.** The cloud keeps only sha-256s (`oauth_states`, `oauth_codes`, `oauth_grants`), and
+  nothing it's sent or answers is logged: no state, code, verifier, token or secret.
+
 **Connecting a repo without the App** (a plain webhook, as before): `MB_GITHUB_WEBHOOK_SECRET` in
 core's environment (core never makes one itself: thread 1832 [1868]), the repo's webhook with the
 same secret, the hook URL and the events above, then `POST /v1/workspaces/ws_1/github/follows`.
