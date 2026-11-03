@@ -1,9 +1,8 @@
 import Foundation
 #if os(macOS)
 import SystemConfiguration
-#endif
 
-/// This Mac's name, taken from the system's settings with no lookup. `Host.current()` and `ProcessInfo.hostName`
+/// This Mac's name (macOS only: SCDynamicStore isn't on iOS, whose callers use UIDevice), taken from the system's settings with no lookup. `Host.current()` and `ProcessInfo.hostName`
 /// resolve the Mac's names and addresses, `.local` included, which is an mDNS query macOS counts as a "find devices
 /// on local networks?" request: an ad hoc signed harness (RenderBench, keys-smoke) raised the alert for it with every
 /// build (MB-812). `SCDynamicStore` reads the same names from the configuration without asking the network.
@@ -26,19 +25,11 @@ enum ThisMacName {
     }
 
     static func systemComputerName() -> String? {
-        #if os(macOS)
         SCDynamicStoreCopyComputerName(nil, nil).map { $0 as NSString as String }
-        #else
-        nil
-        #endif
     }
 
     static func systemLocalHostName() -> String? {
-        #if os(macOS)
         SCDynamicStoreCopyLocalHostName(nil).map { $0 as NSString as String }
-        #else
-        nil
-        #endif
     }
 
     static func systemHostName() -> String? {
@@ -47,3 +38,4 @@ enum ThisMacName {
         return String(cString: buffer)
     }
 }
+#endif

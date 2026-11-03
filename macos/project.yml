@@ -383,6 +383,7 @@ targets:
       - path: ../ios/MessageBoardTests/TerminalTests.swift
       - path: ../ios/MessageBoardTests/TerminalDirectTests.swift
       - path: ../ios/MessageBoardTests/DeviceKeyTests.swift
+      - path: ../ios/MessageBoardTests/ThisMacNameTests.swift
       - path: ../ios/MessageBoardTests/KeychainPreloadTests.swift
       - path: ../ios/MessageBoardTests/TrustedDevicesTests.swift
       # Sign in with Pointman against the stand-in (shared with the iOS tests)
