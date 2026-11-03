@@ -53,7 +53,7 @@ fn is_ref(m: &MessageDescriptor) -> bool {
         && m.fields().first().is_some_and(|f| f.name() == "id")
 }
 
-/// Text shaped like an id (`thr_5`), which a name never is (refs.toml's rule).
+/// Text shaped like an id (`ch_5`), which a name never is (refs.toml's rule).
 fn id_shaped(s: &str) -> bool {
     s.split_once('_').is_some_and(|(kind, n)| {
         !kind.is_empty()
@@ -560,7 +560,7 @@ mod tests {
     fn one_kinds_message_and_the_forms_today_has() {
         let wake: AgentWakeParams =
             v1(&fixtures().into_iter().find(|j| j.0 == "agent.wake").unwrap().1["params"]).unwrap();
-        assert_eq!((wake.run.id.as_str(), wake.thread.id.as_str(), wake.agent.name.as_str()), ("run_3301", "thr_18120", "scene"));
+        assert_eq!((wake.run.id.as_str(), wake.channel.id.as_str(), wake.agent.name.as_str()), ("run_3301", "ch_18120", "scene"));
         assert_eq!(wake.session.how, Some(agent_wake_params::session::How::HOW_RESUME.into()));
         let seal = &wake.mcp_records[0].secrets;
         assert_eq!(seal["docs_token"].secret_version.id, "sec_77");
@@ -597,7 +597,7 @@ mod tests {
         assert_eq!(refused(json!({"profile": ["loupe"]})), r#"profile: ["loupe"] isn't an id"#);
         assert_eq!(refused(json!({"notes": 4})), "notes: 4 isn't text");
         assert_eq!(refused(json!({"mcp_servers": "x"})), r#"mcp_servers: "x" isn't a list"#);
-        assert_eq!(refused(json!({"thread": "five", "run_id": true})), r#"run_id: true isn't an id"#);
+        assert_eq!(refused(json!({"channel": "five", "run_id": true})), r#"run_id: true isn't an id"#);
         let wake: AgentWakeParams = v1(&json!({"behaviors": ["karpathy", 3], "model": null, "colour": "red"})).unwrap();
         assert_eq!(wake.behaviors.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["karpathy"]);
         let open = |p: Value| v1::<TerminalOpenParams>(&p).unwrap_err();

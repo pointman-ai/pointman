@@ -1188,7 +1188,7 @@ mod tests {
         let data = state.join("machine-data");
         let id = "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c";
         for how in ["new", "resume"] {
-            let wake = crate::wakes::parse_wake(&json!({"run_id":1,"handle":"tester","thread":9,
+            let wake = crate::wakes::parse_wake(&json!({"run_id":1,"handle":"tester","channel":9,
                 "folder":"/w","client":"toy","model":"zai-coding-plan/glm-5.3",
                 "session":{"id":id,"how":how},"prompt":"Check this."}))
             .unwrap();
@@ -1423,7 +1423,7 @@ settings = { providers = [{ apiKey = "", baseUrl = "https://vendor.example" }] }
         assert!(c.said_limit("Your TOY QUOTA is spent") && !c.said_limit("boom"));
         let state = std::env::temp_dir().join(format!("mb-clientmanifest-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&state);
-        let wake = crate::wakes::parse_wake(&json!({"run_id": 1, "handle": "toyer", "thread": 9, "folder": "/w",
+        let wake = crate::wakes::parse_wake(&json!({"run_id": 1, "handle": "toyer", "channel": 9, "folder": "/w",
             "client": "toy", "model": "big", "session": {"id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c", "how": "new"},
             "prompt": "-Hi.\n\nCheck twice."}))
         .unwrap();
