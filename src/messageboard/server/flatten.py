@@ -247,8 +247,7 @@ def _members(x, now: float, moved: dict) -> None:
          SELECT c.id, w.member_id, %s, coalesce(r.last_read, 0)
          FROM channels c
          JOIN (SELECT m.channel_id, m.author_id AS member_id FROM messages m JOIN members a ON a.id = m.author_id
-               WHERE m.deleted = 0 AND ((a.kind = 'human' AND m.created_at >= %s)
-                                        OR (a.kind = 'agent' AND a.despawned_at IS NULL))
+               WHERE m.deleted = 0 AND ((a.kind = 'human' AND m.created_at >= %s) OR a.kind = 'agent')
                UNION
                SELECT r.channel_id, r.member_id FROM flat_reads r JOIN members a ON a.id = r.member_id
                WHERE a.kind = 'human' AND r.read_at >= %s
