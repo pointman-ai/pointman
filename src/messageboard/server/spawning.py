@@ -5,10 +5,11 @@ it posts the card all the same, so the card always shows who asked.
 
 The board makes the member and asks that machine's Mac agent to set it up (a folder, its own board
 token, a place in wake.toml: the 'spawn' request). When the Mac says it's ready, the board mentions
-the new agent in the thread, which starts its first session: it says hello there. Every session
+the new agent where the /spawn was (its channel, or the thread it was in), which starts its first session: it says
+hello there. Every session
 runs on its CLI's own login (the subscription), never an API key.
 
-Each spawn and despawn is a card in the thread (a post of kind 'spawn', meta['spawn']: the agent,
+Each spawn and despawn is a card where it was asked (a post of kind 'spawn', meta['spawn']: the agent,
 its type and machine, and its state: spawning, ready, failed or despawned), which the apps draw.
 Who may despawn: a person, any spawned agent; an agent, only those it spawned itself (so agents a
 person spawned are theirs to remove). Its posts stay; its token and wake entry go.
@@ -244,12 +245,10 @@ def profiles(conn, ctx, workspace_id: int) -> dict:
     return {i: (m, source) for i, (m, source) in got.items() if m.agent is not None}
 
 
-def workspace_of(conn, actor_id: int, thread_id: int | None, channel_id: int | None) -> int:
-    """The workspace a /spawn is in: its thread's or channel's, else (from a terminal) its author's."""
+def workspace_of(conn, actor_id: int, channel_id: int | None) -> int:
+    """The workspace a /spawn is in: its channel's, else its author's."""
     from . import audit
 
-    if thread_id is not None:
-        channel_id = board.message(conn, thread_id)["channel_id"]
     row = conn.execute("SELECT workspace_id FROM channels WHERE id = ?", (channel_id,)).fetchone() \
         if channel_id is not None else None
     return row[0] if row else audit.workspace_of(conn, actor_id)
@@ -269,49 +268,52 @@ def parse_quietly(text: str | None) -> tuple[str, ...] | None:
         return ("error",)
 
 
-def run(conn, actor_id: int, text: str, *, thread_id: int | None, channel_id: int | None = None,
-        ctx=None) -> int | None:
-    """A post that's a /spawn or /despawn does that instead of being posted: returns its card's id,
-    or None if the text is an ordinary post. `ctx`: core's (its registry), for the workspace's profiles."""
+def run(conn, actor_id: int, text: str, *, channel_id: int, in_thread: int | None = None, ctx=None) -> int | None:
+    """A post that's a /spawn or /despawn does that instead of being posted, its card where the post would have gone
+    (the channel, or in_thread's thread): returns its card's id, or None if the text is an ordinary post. `ctx`:
+    core's (its registry), for the workspace's profiles."""
     parsed = parse(text or "")
     if parsed is None:
         return None
     from . import audit
 
     if parsed[0] == "despawn":
-        out = despawn(conn, actor_id, parsed[1], thread_id=thread_id, channel_id=channel_id)
+        out = despawn(conn, actor_id, parsed[1], channel_id=channel_id, in_thread=in_thread)
         audit.record(conn, actor_id, "agent.despawn", f"@{parsed[1].lstrip('@').lower()}")
         return out["message_id"]
-    found = profiles(conn, ctx, workspace_of(conn, actor_id, thread_id, channel_id))
-    parsed = parse(text, found, machines(conn), agent_registry.clients(conn, workspace_of(conn, actor_id, thread_id, channel_id)))
-    out = spawn(conn, actor_id, parsed[1], parsed[2], machine=parsed[3], folder=parsed[4], thread_id=thread_id,
-                channel_id=channel_id, task=brief(text), profile=parsed[5], profiles=found)
+    found = profiles(conn, ctx, workspace_of(conn, actor_id, channel_id))
+    parsed = parse(text, found, machines(conn), agent_registry.clients(conn, workspace_of(conn, actor_id, channel_id)))
+    out = spawn(conn, actor_id, parsed[1], parsed[2], machine=parsed[3], folder=parsed[4], channel_id=channel_id,
+                in_thread=in_thread, task=brief(text), profile=parsed[5], profiles=found)
     audit.record(conn, actor_id, "agent.spawn", f"@{out['handle']}",
-                 {"type": out["type"], "machine": out["machine"], "dir": out["dir"], "thread": thread_id,
+                 {"type": out["type"], "machine": out["machine"], "dir": out["dir"], "channel": channel_id,
                   **({"profile": out["profile"]} if out.get("profile") else {}),
                   **({"setup": out["setup"]["approvals"]} if out.get("setup") else {})})
     notify_setup(conn, ctx, out)
     return out["message_id"]
 
 
-def from_terminal(conn, actor_id: int, text: str, ctx=None) -> tuple[str, dict | None]:
-    """`pointman spawn|despawn` (James, thread 2255 [3327]: the CLI and the "/" commands alike): as if
-    posted, but with no thread, so a new agent's card starts its own in #general, where it says hello.
-    What to tell the person, and the setup card a spawn waits on (`{approval, for}`) or None. Inside the
-    caller's transaction."""
+def from_terminal(conn, actor_id: int, text: str, ctx=None, *, channel_id: int | None = None,
+                  in_thread: int | None = None) -> tuple[str, dict | None]:
+    """`pointman spawn|despawn` (James, thread 2255 [3327]: the CLI and the "/" commands alike): as if posted in
+    `channel_id` (or in_thread's thread), where the card goes and a new agent says hello. A spawn needs a channel; a
+    despawn without one goes where its agent was spawned. What to tell the person, and the setup card a spawn waits
+    on (`{approval, for}`) or None. Inside the caller's transaction."""
     from . import audit
 
     parsed = parse(text or "")
     if parsed is None:
         raise SpawnError("/spawn or /despawn")
     if parsed[0] == "despawn":
-        out = despawn(conn, actor_id, parsed[1])
+        out = despawn(conn, actor_id, parsed[1], channel_id=channel_id, in_thread=in_thread)
         audit.record(conn, actor_id, "agent.despawn", f"@{out['handle']}")
         return f"Despawned **{out['handle']}**: no more sessions on {out['machine']}; its posts stay.", None
-    found = profiles(conn, ctx, workspace_of(conn, actor_id, None, None))
-    parsed = parse(text, found, machines(conn), agent_registry.clients(conn, workspace_of(conn, actor_id, None, None)))
-    out = spawn(conn, actor_id, parsed[1], parsed[2], machine=parsed[3], folder=parsed[4], task=brief(text),
-                profile=parsed[5], profiles=found)
+    if channel_id is None:
+        raise SpawnError("say which channel the new agent's card goes in: its id (ch_N), where it says hello")
+    found = profiles(conn, ctx, workspace_of(conn, actor_id, channel_id))
+    parsed = parse(text, found, machines(conn), agent_registry.clients(conn, workspace_of(conn, actor_id, channel_id)))
+    out = spawn(conn, actor_id, parsed[1], parsed[2], machine=parsed[3], folder=parsed[4], channel_id=channel_id,
+                in_thread=in_thread, task=brief(text), profile=parsed[5], profiles=found)
     audit.record(conn, actor_id, "agent.spawn", f"@{out['handle']}",
                  {"type": out["type"], "machine": out["machine"], "dir": out["dir"], "via": "terminal",
                   **({"profile": out["profile"]} if out.get("profile") else {}),
@@ -319,7 +321,8 @@ def from_terminal(conn, actor_id: int, text: str, ctx=None) -> tuple[str, dict |
     notify_setup(conn, ctx, out)
     source = f" from the {out['profile']} profile" if out.get("profile") else ""
     said = (f"Spawning **{out['handle']}**{source}: {out['label']} on {out['machine']}, working in `{out['dir']}`. "
-            f"It says hello in #general, in \"New agent: {out['handle']}\".")
+            f"It says hello in ch_{out['channel_id']}" + (f", in the thread of [{out['in_thread']}]."
+                                                        if out["in_thread"] else "."))
     setup = out.get("setup")
     if setup:
         said += f"\n\nFirst, its setup waits for {_named(setup['for'])} to approve it: {setup['what']}."
@@ -327,10 +330,10 @@ def from_terminal(conn, actor_id: int, text: str, ctx=None) -> tuple[str, dict |
 
 
 def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | None = None, folder: str | None = None,
-          thread_id: int | None = None, channel_id: int | None = None, task: str | None = None,
+          channel_id: int, in_thread: int | None = None, task: str | None = None,
           profile: str | None = None, profiles: dict | None = None) -> dict:
-    """`profile`: the agent profile the /spawn names (`kind` is then its `:client`, if any), from
-    `profiles` (the workspace's: profiles())."""
+    """Its card goes in `channel_id`, or in in_thread's thread there. `profile`: the agent profile the /spawn names
+    (`kind` is then its `:client`, if any), from `profiles` (the workspace's: profiles())."""
     handle = name.strip().lstrip("@").lower()
     if not HANDLE.match(handle):
         raise SpawnError(f"{name!r} can't be a handle: lowercase letters, digits, - and _ (up to 32)")
@@ -380,7 +383,7 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
         model = made.agent.model
     if model and not agent_registry.MODEL.match(model):
         raise SpawnError(f"model {model!r}: a model's name, like haiku or claude-sonnet-5-5")
-    clients = agent_registry.clients(conn, workspace_of(conn, spawner_id, thread_id, channel_id))
+    clients = agent_registry.clients(conn, workspace_of(conn, spawner_id, channel_id))
     if not kind:
         raise SpawnError(f"usage: {USAGE}, a new agent's type one of {', '.join(clients)}, or --profile and an "
                          f"agent profile")
@@ -399,7 +402,7 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
         machine = match
     elif existing is not None and existing["spawned_machine"] in known:
         machine = existing["spawned_machine"]       # brought back: where its files are (editor, 1018 [2452])
-    ws = workspace_of(conn, spawner_id, thread_id, channel_id)
+    ws = workspace_of(conn, spawner_id, channel_id)
     # from a profile: the profile itself installed on the machine, then its dependencies (dependencies.for_spawn)
     checker = dependencies.Checker(conn, ws) if made is not None else None
     if checker is not None and not machine:
@@ -424,13 +427,8 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
         raise SpawnError(f"{machine}'s node doesn't run agent profiles yet: update it, or name another machine")
     folder = (folder or "").strip() or prev.get("dir") or (made.agent.folder_for(handle) if made is not None
                                                            else f"~/agents/{handle}")
-    if thread_id is not None:
-        root = board.message(conn, thread_id)
-        thread_id, channel_id = root["thread_id"] or root["id"], root["channel_id"]
-        if not board.can_see(conn, board.channel(conn, channel_id), spawner_id):
-            raise SpawnError("that's someone else's DM")
-    else:
-        channel_id = channel_id or board.resolve_channel(conn, "#general", spawner_id)["id"]
+    if not board.can_see(conn, board.channel(conn, channel_id), spawner_id):
+        raise SpawnError("that's someone else's DM")
     label = clients[kind] + (f" ({model})" if model else "")
     version = made.extension.version if made is not None else None
     source = f" from the {profile} profile ({version})" if made is not None else ""
@@ -472,15 +470,14 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
         card |= {"status": "setup", "note": f"Waiting for {_named(whom)} to approve its setup: {what}"[:200],
                  "setup": {"approvals": ids, "for": whom}}
         status += f"\n\n🧩 Its setup waits for {_named(whom)} to approve it: {what}."
-    mid = board.post(conn, channel_id, spawner_id, status, thread_id=thread_id, kind="spawn", meta={"spawn": card},
-                     title=None if thread_id else f"New agent: {handle}")
-    thread_id = thread_id or mid
+    mid = board.post(conn, channel_id, spawner_id, status, in_thread=in_thread, kind="spawn", meta={"spawn": card})
+    in_thread = board.message(conn, mid)["in_thread"]
     t = db.now()
     rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine_id, created_at, updated_at,
                                                 status, workspace_id)
                           VALUES ('spawn', ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                        (db.dumps(jobparams.params("spawn", {
-                           "handle": handle, "type": kind, "dir": folder, "thread_id": thread_id,
+                           "handle": handle, "type": kind, "dir": folder,
                            "channel_id": channel_id, "spawned_by": spawner_id, "card_id": mid,
                            **({"model": model} if model else {}),
                            # the node checks it has the package; ready() seeds the registry from it
@@ -493,7 +490,7 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
                                                                             machine), t, t, "setup" if setup else "queued",
                         ws)).fetchone()[0]
     return {"handle": handle, "type": kind, "label": label, "machine": machine, "dir": folder,
-            "thread_id": thread_id, "message_id": mid, "request_id": rid, "setup": setup,
+            "channel_id": channel_id, "in_thread": in_thread, "message_id": mid, "request_id": rid, "setup": setup,
             **({"profile": profile, "profile_version": version} if made is not None else {})}
 
 
@@ -670,7 +667,8 @@ def spawn_request(conn, rid: int):
 
 
 def ready(conn, rid: int) -> int | None:
-    """The Mac set it up: mention it in the thread and close the request. Its first session starts on
+    """The Mac set it up: mention it where its card is (the channel, or the card's thread) and close the request.
+    Its first session starts on
     the task the /spawn gave it (and reports back to whoever spawned it), or else says hello. A spawn whose
     settings the registry can't keep fails, its card saying why (MB-587): None then."""
     r = spawn_request(conn, rid)
@@ -698,7 +696,7 @@ def ready(conn, rid: int) -> int | None:
     else:
         hello = (f"@{p['handle']} you've just been spawned: {where}. "
                  "Say hello here in one line: who you are and what you can help with.")
-    mid = board.post(conn, p["channel_id"], p["spawned_by"], hello, thread_id=p["thread_id"])
+    mid = board.post(conn, p["channel_id"], p["spawned_by"], hello, in_thread=_card_thread(conn, p))
     conn.execute("UPDATE requests SET status = 'done', message = ?, result = ?, updated_at = ? WHERE id = ?",
                  (f"@{p['handle']} is ready", db.dumps({"message_id": mid}), db.now(), rid))
     update_card(conn, p.get("card_id"), status="ready")
@@ -762,7 +760,7 @@ def profile_avatar(conn, ctx, rid: int) -> None:
     m = board.member_by_handle(conn, p["handle"]) if p.get("profile") and p.get("handle") else None
     if m is None or m["avatar_sha"] or getattr(ctx, "storage", None) is None:
         return
-    ws = workspace_of(conn, p.get("spawned_by") or m["id"], None, p.get("channel_id"))
+    ws = workspace_of(conn, p.get("spawned_by") or m["id"], p.get("channel_id"))
     got = profiles(conn, ctx, ws).get(p["profile"])
     made = got[0] if got else None
     if made is None or not made.agent.avatar or made.extension.version != p.get("profile_version"):
@@ -793,9 +791,10 @@ def update_card(conn, message_id: int | None, **changes) -> None:
                  (db.dumps(meta), body, db.now(), message_id))
 
 
-def despawn(conn, actor_id: int, name: str, *, thread_id: int | None = None, channel_id: int | None = None) -> dict:
+def despawn(conn, actor_id: int, name: str, *, channel_id: int | None = None, in_thread: int | None = None) -> dict:
     """Take a spawned agent away: no more sessions (its machine drops it from wake.toml), its token
-    revoked, its posts kept. A person can despawn any spawned agent; an agent only those it spawned."""
+    revoked, its posts kept. A person can despawn any spawned agent; an agent only those it spawned. Its card goes in
+    `channel_id` (or in_thread's thread), else where the agent's spawn card is."""
     handle = name.strip().lstrip("@").lower()
     m = board.member_by_handle(conn, handle)
     if m is None or m["spawned_by"] is None:
@@ -807,24 +806,28 @@ def despawn(conn, actor_id: int, name: str, *, thread_id: int | None = None, cha
         raise SpawnError(f"@{handle} was spawned by @{spawner['handle']}: only "
                          + ("a person can despawn it" if spawner["kind"] == "human"
                             else f"@{spawner['handle']} or a person can despawn it"))
-    if thread_id is not None:
-        root = board.message(conn, thread_id)
-        thread_id, channel_id = root["thread_id"] or root["id"], root["channel_id"]
-    else:
+    if channel_id is None:
         spawned = conn.execute(f"SELECT params FROM requests WHERE kind = 'spawn' AND {db.json_text('params', 'handle')} = ? "
                                "ORDER BY id DESC LIMIT 1", (handle,)).fetchone()
         p = db.loads(spawned["params"], {}) if spawned else {}
-        thread_id, channel_id = p.get("thread_id"), p.get("channel_id")
-        channel_id = channel_id or board.resolve_channel(conn, "#general", actor_id)["id"]
+        if not p.get("channel_id"):
+            raise SpawnError(f"say which channel @{handle}'s despawn card goes in: its id (ch_N)")
+        channel_id, in_thread = p["channel_id"], _card_thread(conn, p)
     if not board.can_see(conn, board.channel(conn, channel_id), actor_id):
         raise SpawnError("that's someone else's DM")
     card = {"handle": handle, "machine": m["spawned_machine"], "status": "despawned", "by": actor["handle"]}
     mid = board.post(conn, channel_id, actor_id, f"🛑 Despawned **{handle}**: no more sessions; its posts stay.",
-                     thread_id=thread_id, kind="spawn", meta={"spawn": card},
-                     title=None if thread_id else f"Despawned: {handle}")
+                     in_thread=in_thread, kind="spawn", meta={"spawn": card})
     rid = _take_away(conn, m, actor)
     return {"handle": handle, "machine": m["spawned_machine"], "message_id": mid, "request_id": rid,
-            "thread_id": thread_id or mid}
+            "channel_id": channel_id, "in_thread": board.message(conn, mid)["in_thread"]}
+
+
+def _card_thread(conn, p: dict) -> int | None:
+    """The thread a spawn's card is a reply in (a spawn job's params), where its agent's hello goes: None for a card
+    in the channel itself, or a card that's gone."""
+    row = conn.execute("SELECT in_thread FROM messages WHERE id = ?", (p.get("card_id") or 0,)).fetchone()
+    return row["in_thread"] if row else None
 
 
 def _take_away(conn, m, actor) -> int:
@@ -873,7 +876,7 @@ def never_started(conn, member_id: int, error: str | None) -> int | None:
     return board.post(conn, p["channel_id"], me,
                       f"⚠️ @{spawner['handle']} **{m['handle']}** couldn't start: {why[:300]}\n\n"
                       f"It's despawned, so it's off the lists. `{again}` brings it back"
-                      + (" on another model." if model else "."), thread_id=p["thread_id"])
+                      + (" on another model." if model else "."), in_thread=_card_thread(conn, p))
 
 
 def _nearest(conn, kind: str, model: str) -> str | None:
