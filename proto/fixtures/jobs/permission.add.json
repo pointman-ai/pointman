@@ -5,7 +5,7 @@
     "rule": "Bash(npm test:*)",
     "list": "permissions.allow",
     "file": "~/.claude/settings.json",
-    "thread": 5918,
+    "channel": 5918,
     "handle": "scene",
     "signed": {
       "device": "1A2B-3C4D-5E6F-7A8B",
@@ -21,8 +21,8 @@
       "rule": "Bash(npm test:*)",
       "list": "permissions.allow",
       "file": "~/.claude/settings.json",
-      "thread": {
-        "id": "thr_5918"
+      "channel": {
+        "id": "ch_5918"
       },
       "askedBy": {
         "name": "scene"
