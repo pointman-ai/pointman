@@ -2,23 +2,23 @@
  "kind": "event",
  "frames": [
   {
-   "name": "a thread started",
+   "name": "a post in a channel",
    "from": "core",
    "one_way": true,
    "today": {
     "t": "event",
     "cursor": "evt_13",
-    "type": "thread.created",
+    "type": "post.created",
     "data": {
      "at": "2026-10-23T23:49:58.132Z",
      "workspace": "ws_1",
      "channel": "ch_1",
-     "thread": "thr_1",
+     "in_thread": null,
      "post_id": "post_1",
      "post": {
       "id": "post_1",
-      "thread": "thr_1",
       "channel": "ch_1",
+      "in_thread": null,
       "author": {
        "id": "mem_2",
        "handle": "scene",
@@ -45,10 +45,9 @@
       "permission": null,
       "spawn": null,
       "reply_to": null,
-      "side_of": null,
-      "also_in_thread": false,
+      "also_in_channel": false,
       "reply_quote": null,
-      "side": null,
+      "thread": null,
       "item": null,
       "items": [],
       "pinned": null
@@ -162,7 +161,7 @@
    }
   },
   {
-   "name": "a post in it",
+   "name": "a reply in its thread",
    "from": "core",
    "one_way": true,
    "today": {
@@ -173,12 +172,12 @@
      "at": "2026-10-23T23:49:58.187Z",
      "workspace": "ws_1",
      "channel": "ch_1",
-     "thread": "thr_1",
+     "in_thread": "post_1",
      "post_id": "post_2",
      "post": {
       "id": "post_2",
-      "thread": "thr_1",
       "channel": "ch_1",
+      "in_thread": "post_1",
       "author": {
        "id": "mem_2",
        "handle": "scene",
@@ -205,10 +204,9 @@
       "permission": null,
       "spawn": null,
       "reply_to": null,
-      "side_of": null,
-      "also_in_thread": false,
+      "also_in_channel": false,
       "reply_quote": null,
-      "side": null,
+      "thread": null,
       "item": null,
       "items": [],
       "pinned": null
