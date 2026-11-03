@@ -108,10 +108,10 @@ Extensions (MCP servers too)
   pointman sign-in <name>               once for you, for every node it's on
   pointman import-mcp                   your Claude Code MCP servers, once
   pointman core ext list|remove         the workspace's catalogue
-  pointman <extension> <verb> …         an extension's own, as /rota usage: pointman rota usage --thread N
+  pointman <extension> <verb> …         an extension's own, as /rota usage: pointman rota usage --channel N
 
 Agents
-  pointman spawn | despawn              as /spawn and /despawn
+  pointman spawn | despawn              as /spawn (--channel N: where its card goes) and /despawn
   pointman agent <name> [add|remove <extension> | notes <text> | profile <id|none>]   as /agent
   pointman agents restart [name…]       restart sessions in this node when each is next idle
   pointman agents export <name>         an agent as an agent profile's repo, to release
@@ -120,8 +120,8 @@ Agents
 Posting and publishing
   pointman post · push
   pointman projects export|apply|check · workflows edit   TOML files here
-  pointman pin | unpin … --thread N     as /pin and /unpin
-  pointman github-watches create <PR> --thread N   a PR's CI, reported in the thread
+  pointman pin | unpin … --channel N    as /pin and /unpin
+  pointman github-watches create <PR> --channel N [--in-thread P]   a PR's CI, reported there
 
 Secrets and settings
   pointman secrets add|share|run
@@ -284,12 +284,12 @@ Like `allow`, agents can't run these without asking.
 The Claude Code permission rules in `~/.claude/settings.json`, which agents' runs on this machine follow.
 
 ```bash
-pointman permissions add allow 'Bash(gh pr merge:*)' --why "merge reviewed PRs" --thread 4841
+pointman permissions add allow 'Bash(gh pr merge:*)' --why "merge reviewed PRs" --channel ch_4841
 pointman permissions remove allow 'Bash(gh pr merge:*)'
 ```
 
-- **`add`** posts a card in the thread for a person to approve, then waits (up to `--wait`, 600 s) until the
-  rule is in. Asking without waiting is the API's `pointman permissions create <rule> --why … --thread N`.
+- **`add`** posts a card in the channel for a person to approve, then waits (up to `--wait`, 600 s) until the
+  rule is in. Asking without waiting is the API's `pointman permissions create <rule> --why … --channel N`.
 - Either way, a rule goes in only when a person approves it in the app, signed by a device this
   machine trusts. Agents ask with the `create_permission` tool.
 - **`remove`** takes a rule out of `allow`, `autoMode.allow` or `autoMode.environment`.
@@ -629,14 +629,14 @@ These are the API's calls (below).
 
 ### `pointman post`
 
-`pointman post TARGET [TEXT…] [--reply-to THREAD] [--task REF] [--blocks FILE] [--token T]`
+`pointman post CHANNEL [TEXT…] [--in-thread POST] [--task REF] [--blocks FILE] [--token T]`
 
 ```bash
-pointman post '#general' 'Nightly render done'
-echo "Backups OK" | pointman post '@james'      # a DM; the text from stdin
-pointman post '#scene' 'Re-rendering now' --reply-to 812
-pointman post '#scene' 'Grade exported' --reply-to 812 --task PFE-12   # about a project task
-pointman post '#general' 'Nightly: all green' --blocks nightly.json    # stats, a table… under the text
+pointman post ch_2800 'Nightly render done'       # a channel by its id: names repeat, so never by its name
+echo "Backups OK" | pointman post '@james'      # your DM with him (one per set of people); the text from stdin
+pointman post ch_2800 'Re-rendering now' --in-thread 33052   # a reply in that post's thread
+pointman post ch_2800 'Grade exported' --in-thread 33052 --task PFE-12   # about a project task
+pointman post ch_2800 'Nightly: all green' --blocks nightly.json    # stats, a table… under the text
 ```
 
 `--blocks` takes a JSON file of blocks drawn under the text, as the API's `NewPost.blocks`: a list of them, or a pane's
@@ -652,16 +652,16 @@ something that should, pass a member's token with `--token`.
 
 ### `pointman posts create|list|get|delete`
 
-`pointman posts create <blocks>... --thread <thread id> [flags]` · `posts list --thread <thread id> [flags]` ·
-`posts get <post>` · `posts delete <post>`
+`pointman posts create <blocks>... [flags]` (`--channel <channel id>`, or `--in-thread <post id>` for a reply) ·
+`posts list [flags]` · `posts get <post>` · `posts delete <post>`
 
 Posts as the API has them (TYPES-4, [types.md](types.md)). Nothing about these commands is written in the CLI: it
 builds them when it starts, from posts_service.proto's descriptors (node/src/cli/doors.rs and typed.rs), so their
 words, arguments, flags and help are the .proto's, the same as core derives (`--help` shows them).
 
 ```bash
-pointman posts create "Release 50 is live." @chart.json --thread 5918 --task TYPES-4   # two blocks
-pointman posts list --thread 5918 --limit 20
+pointman posts create "Release 50 is live." @chart.json --channel 5918 --task TYPES-4   # two blocks
+pointman posts list --channel 5918 --limit 20
 pointman posts get 19443                                                               # or post_19443
 ```
 
@@ -700,7 +700,7 @@ no other name for it:
 | `permissions request`, `list` | `permissions create`, `permission-rules list --machine` |
 | `secrets list`, `remove` | `secrets list`, `secrets revoke` |
 | `secrets allow`, `disallow` | `secrets update --access-add`, `--access-remove` |
-| `secrets get NAME --thread N` (its chip) | `secrets share NAME --thread N`; `secrets get` is the item and its log |
+| `secrets get NAME --thread N` (its chip) | `secrets share NAME --channel N`; `secrets get` is the item and its log |
 | `themes list` | `themes list` (yours, as core has them) |
 | `agents register`, `move`, `list` | `agents register`, `agents move`, `agents list` (the workspace's) |
 
@@ -709,22 +709,23 @@ needs your device.
 
 ### `pointman push`
 
-`pointman push PATH… [-m CAPTION] [--by WHO] [--thread ID | --channel '#x' --title T] [--as-is | --watch [--existing] | --to @AGENT|MACHINE [--into FOLDER]]`
+`pointman push PATH… [-m CAPTION] [--by WHO] [--channel ch_N|@handle] [--in-thread POST] [--as-is | --watch [--existing] | --to @AGENT|MACHINE [--into FOLDER]]`
 
 Publishes files now. Paths must be inside the folder this machine publishes (agent.toml's `root`); a
 folder means every file in it that Pointman knows how to show.
 
 ```bash
-pointman push scene/work/v3.png -m "Is the window light too blue?" --thread 812
-pointman push scene/renders/loft --channel '#scene' --title 'Loft lighting pass'
+pointman push scene/work/v3.png -m "Is the window light too blue?" --channel ch_812
+pointman push scene/renders/loft --channel ch_812 --in-thread 33052   # replies in that post's thread
 pointman push automation/out/cut.mp4 --by editor        # stored, not posted
 ```
 
-- `--thread` posts each file in that thread. `--channel` with `--title` starts a thread (or a DM, with
-  `'@james'`) with the first file, and the rest follow it. With neither, files are only stored.
+- `--channel` posts the first file in that channel (or your DM, with `'@james'`), and the rest go in its thread.
+  `--in-thread` posts them all in that post's thread. A push never makes a channel. With neither, files are only
+  stored.
 - **`--as-is`** publishes the file exactly as it is, with no proxy, poster or thumbnail, so another
   machine can fetch the full-quality original (`get_file` gives its link). Not with `--watch`.
-- **`--watch`** keeps a folder or file published into the thread: whenever something in it changes, the
+- **`--watch`** keeps a folder or file published into the channel (or thread): whenever something in it changes, the
   node publishes it. `--existing` also posts what's there now. `pointman push --watching` lists what's
   watched, and `pointman push --unwatch ID` stops one.
 - **`--to`** delivers each file as it is into another machine's inbox: an agent's (`--to @editor`, the
@@ -779,31 +780,31 @@ pointman workflows edit canary canary.toml    # or a file (- for stdin), its rev
 
 ### `pointman pin`, `unpin`, `github-watches`
 
-`pin` and `unpin` are the same as `/pin` and `/unpin` in the thread `--thread` names, as you. A PR's CI is watched
-from a thread with the .proto's GithubWatchService.
+`pin` and `unpin` are the same as `/pin` and `/unpin` in the channel `--channel` names, as you. A PR's CI is watched
+from a channel, or a thread in it, with the .proto's GithubWatchService.
 
 ```bash
-pointman pin https://x.dev/docs Dev docs --thread 812     # a link pinned to the thread's title bar
-pointman unpin Dev docs --thread 812                      # by its link or its title
-pointman github-watches create https://github.com/o/r/pull/12 --thread thr_812   # the CI result comes there, @mentioning you
-pointman github-watches list --thread thr_812
-pointman github-watches delete --thread thr_812 --github-watch ghw_3
+pointman pin https://x.dev/docs Dev docs --channel ch_812     # a link pinned to the channel's title bar
+pointman unpin Dev docs --channel ch_812                      # by its link or its title
+pointman github-watches create https://github.com/o/r/pull/12 --channel ch_812 --in-thread post_33052   # the CI result comes in that thread, @mentioning you
+pointman github-watches list --channel ch_812
+pointman github-watches delete --channel ch_812 --github-watch ghw_3
 ```
 
 ### An extension's own: `pointman rota usage`
 
-An extension's slash commands are `pointman` commands with the same words: `/rota usage` in a thread is
-`pointman rota usage --thread N`, and `/cam still` is `pointman cam still --thread N`. They aren't built into
+An extension's slash commands are `pointman` commands with the same words: `/rota usage` in a channel is
+`pointman rota usage --channel N`, and `/cam still` is `pointman cam still --channel N`. They aren't built into
 `pointman`. A command it doesn't have, if the workspace has an extension by that name with commands
 (ListExtensions, with this machine's token), runs from core's table (ListCommands, as the "/" menu reads it, with
 this machine's token too, so listing its verbs asks no one). Its verb has to be one of the extension's there, and
-only then is it run, as you (RunCommand, `POST …/commands/<extension>:run`, the one call on its card). The machine's answer comes to the thread, as `/rota usage` posted there would.
+only then is it run, as you (RunCommand, `POST …/commands/<extension>:run`, the one call on its card). The machine's answer comes to the channel, as `/rota usage` posted there would.
 
 ```bash
 pointman rota                                             # its verbs, from core
-pointman rota usage --thread 812                          # as /rota usage in thread 812
-pointman linear add "Fix the login bug" --thread 812      # words as the command's params, in order
-pointman cam still --machine studio --thread 812          # on that machine, where it's on more than one
+pointman rota usage --channel ch_812                      # as /rota usage in channel 812
+pointman linear add "Fix the login bug" --channel ch_812  # words as the command's params, in order
+pointman cam still --machine studio --channel ch_812      # on that machine, where it's on more than one
 ```
 
 ### How a slash command runs from here
@@ -906,14 +907,14 @@ core both ways, so a theme you save there reaches every device of yours. These w
 
 The vault, the same as `/secrets` in the apps. The value is sealed on this machine to each approved
 machine's key, and only the sealed copies go to core. Then `add` says it as `/secrets add NAME
-pointman://secret/NAME`, the form core takes, never the value (James, thread 7431 [13773]). With `--thread N`
-that's a post in the thread, which the apps draw as a hidden secret a tap shows.
+pointman://secret/NAME`, the form core takes, never the value (James, thread 7431 [13773]). With `--channel N`
+that's a post in the channel, which the apps draw as a hidden secret a tap shows.
 
 ```bash
 pointman secrets add KEY                                  # asks for the value, hidden
 pointman secrets add GRAFANA_API_KEY "$GRAFANA_API_KEY" --access @shipwright --note "Grafana Cloud"
-pointman secrets add DEPLOY_TOKEN "$(< token.txt)" --thread 812   # and says so in thread 812, by its pointer
-pointman secrets share KEY --thread 812                   # its chip in thread 812, to reveal and copy in the apps
+pointman secrets add DEPLOY_TOKEN "$(< token.txt)" --channel ch_812   # and says so in channel 812, by its pointer
+pointman secrets share KEY --channel ch_812                   # its chip in channel 812, to reveal and copy in the apps
 ```
 
 - With no value, `add` reads a pipe or asks without showing what you type. A value typed on the command
