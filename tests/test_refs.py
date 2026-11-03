@@ -105,10 +105,10 @@ def test_channels_posts_and_replies_are_refs_with_the_new_links(env):  # noqa: F
     assert refs.link("pointman://thread/5")["kind"] == "link"           # no thread/ address: an outside link
 
 
-def test_a_projects_channels_are_its_own_and_where_its_work_is(env):  # noqa: F811
-    """EXT-70 (loupe, thread 17979 [19193]): the trace navigator filters by project, so core lists a project's
-    channels as Refs: those linked to it or to one of its items (an item's own among them), and those with a post that
-    carries or names one of its items, the latest activity first, only those the reader can read."""
+def test_an_items_channels_are_its_own_its_childrens_and_where_its_work_is(env):  # noqa: F811
+    """EXT-70 (loupe, thread 17979 [19193]): the trace navigator filters by project. ListChannels(item) gives an item's
+    whole set: the channels linked to it or to any item under it, and those with a post that carries or names one of
+    them, the newest post first, only those the reader can read (shipwright, 2800 [33594])."""
     c, james, editor = env["client"], env["james"], env["editor"]
     new_project(c, james)
     voice = task(c, james, "Voice picker")
@@ -118,26 +118,22 @@ def test_a_projects_channels_are_its_own_and_where_its_work_is(env):  # noqa: F8
         made = {"name": name, "blocks": [{"text": {"markdown": "start"}}], **({"item": {"name": item}} if item else {})}
         return ok(c.post(f"{W}/channels", json=made, headers=james), 201)["channel"]["id"]
 
-    def project_channels(who, key="MB"):
-        return c.get(f"{W}/projects/{key}/channels", headers=who)
+    def item_channels(who, item="MB") -> list[str]:
+        return [x["id"] for x in ok(c.get(f"{W}/channels", params={"item": item}, headers=who)).get("channels", [])]
 
     first_, second, other = channel("First", "MB"), channel("Second", "MB"), channel("Elsewhere")
     named, carried = channel(f"About {voice['ref']}"), channel("Carries it")
     say(c, james, named, f"{voice['ref']} is next")
     say(c, james, carried, "on it", task={"name": voice["ref"]})
     say(c, james, first_, "newest now")
-    got = ok(project_channels(james))
-    listed = got["channels"]
     # elsewhere, but a post there carries or names one of its tasks (MB-618; patchbay, [19201])
-    assert [x["id"] for x in listed] == [first_, carried, named, second, own] and other not in str(got)
-    assert (listed[0]["kind"], listed[0]["label"], listed[0]["url"]) == \
-        ("channel", "First", f"pointman://channel/{first_[3:]}")
+    assert item_channels(james) == [first_, carried, named, second, own] and other not in item_channels(james)
     # a DM that carries one of its tasks: only its people see it there
     dm = ok(c.post(f"{W}/dms:open", json={"members": [{"name": "scene"}]}, headers=james))["channel"]["id"]
     say(c, james, dm, "salary talk", task={"name": voice["ref"]})
-    assert dm in [x["id"] for x in ok(project_channels(james))["channels"]]
-    assert dm not in str(ok(project_channels(editor)))
-    assert project_channels(james, voice["ref"]).status_code == 404     # a task's ref isn't a project's key
+    assert dm in item_channels(james) and dm not in item_channels(editor)
+    # a task's set: its own channel and those with a post about it, not its project's
+    assert item_channels(james, voice["ref"]) == [dm, carried, named, own]
 
 
 def test_workflows_and_runs_resolve_for_the_reader(env):  # noqa: F811
