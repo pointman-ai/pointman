@@ -352,7 +352,8 @@ def test_a_spawn_for_a_client_its_node_hasnt_got_is_refused_with_pm_add(studio):
         assert r.status_code == 400
         assert r.json()["detail"] == \
             "studio doesn't have Codex CLI: `pm add codex --nodes studio` installs it, then spawn again"
-        assert not any(m["handle"] == "thumbs" for m in c.get("/api/members", headers=james).json()), "no member"
+        members = c.get("/v1/workspaces/ws_1/members", headers=james).json()["members"]
+        assert not any(m["handle"] == "thumbs" for m in members), "no member"
         # once it's there (`pm add codex`: the node's update says so), the same spawn goes through
         node.say_clients(["claude", "codex"])
         deadline = time.time() + 5

@@ -815,6 +815,10 @@ message CredentialSignInResult {
   // A code to show while it waits.
   optional string code = 4;
   optional bool waits = 5;
+  // It comes back by redirect, to core's /oauth/callback: nothing to paste (MB-816).
+  optional bool redirects = 6;
+  // The redirect's state, from the node: core takes it out and keeps it in memory, never in the job.
+  optional string state = 7;
 }
 
 // credential.code: the person's pasted code (fetched by the node, never in the job): finish the sign-in.

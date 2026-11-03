@@ -488,6 +488,7 @@ mod tests {
             shell: "/bin/sh".into(),
             settle: Duration::from_secs(1),
             alone: Duration::from_secs(5),
+            starts_within: crate::sessions::STARTS_WITHIN,
         });
         let sight = crate::call_sight::Sight::new();
         sight.set_sessions(Arc::new(|session: &str| (session == "sess-1").then_some(7)));
@@ -535,6 +536,7 @@ mod tests {
             shell: "/bin/sh".into(),
             settle: Duration::from_secs(1),
             alone: Duration::from_secs(5),
+            starts_within: crate::sessions::STARTS_WITHIN,
         });
         let status = crate::status::Status::new(None);
         let ctx = Ctx {

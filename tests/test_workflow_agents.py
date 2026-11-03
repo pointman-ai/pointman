@@ -52,7 +52,7 @@ def switched_on(env, name: str) -> None:
     tool(env, "propose_workflow", workflow=name, person="james")
     card = env["conn"].execute("""SELECT id FROM messages WHERE meta LIKE '%workflow_enable%' ORDER BY id DESC
                                   LIMIT 1""").fetchone()[0]
-    r = env["c"].post(f"/api/messages/{card}/answer", json={"choice": 1}, headers=env["james"])
+    r = env["c"].post(f"/v1/workspaces/ws_1/decisions/post_{card}:answer", json={"choice": 1}, headers=env["james"])
     assert r.status_code == 200, r.text
     assert wf.get(env["conn"], 1, name)["enabled"]
 

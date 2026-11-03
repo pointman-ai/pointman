@@ -810,6 +810,22 @@ source = "node/src/main.rs"
 hidden = true
 
 [[group.setting]]
+key = "--session-start-secs"
+type = "int"
+default = 60
+doc = "Seconds a resident session's shell has to start its program (an rc file waiting for input never does) before the session is put away and its run fails saying why."
+source = "node/src/main.rs"
+hidden = true
+
+[[group.setting]]
+key = "--session-settle-ms"
+type = "int"
+default = 15000
+doc = "How long starting a resident session waits for it to get past starting up, in milliseconds."
+source = "node/src/main.rs"
+hidden = true
+
+[[group.setting]]
 key = "--terminal-idle-secs"
 type = "int"
 default = 900

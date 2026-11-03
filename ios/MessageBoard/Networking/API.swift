@@ -483,6 +483,15 @@ struct API {
     func approveMachine(_ machine: String, fingerprint: String) async throws -> MachineKey {
         try await v1.approve(machine, fingerprint: fingerprint, in: try await ws())
     }
+    /// A machine's settings changed (MB-782): only the paths in `mask`, with the version read
+    func updateNodeSettings(machine: String, settings: KeepAwakeSettings, mask: [String], version: String?) async throws -> AwakeWriteResult {
+        try await v1.updateNodeSettings(machine: machine, settings: settings, mask: mask, version: version, in: try await ws())
+    }
+    /// a queued settings change's job (MB-782)
+    func awakeJob(_ id: String) async -> AwakeJobState? {
+        guard let ws = try? await ws() else { return nil }
+        return await v1.awakeJob(id, in: ws)
+    }
     func rejectMachine(_ machine: String) async throws { try await v1.reject(machine, in: try await ws()) }
 
     // MARK: files and notes

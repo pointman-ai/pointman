@@ -110,15 +110,15 @@ for ordering and unread counts. Schema and migrations live in `server/db.py` (se
 
 | Long poll | Who | Returns |
 |---|---|---|
-| `GET /api/changes` | apps | `board.change_summary`: badges, per-channel `rev`, the Mac's status |
+| `GET /v1/workspaces/{ws}/events` | apps | what happened since their cursor: posts, reactions, runs, badges (`counts`) |
 | `GET /api/wake/next` | the waker | `board.pending_wakes` per agent, plus which sessions are open |
 | `GET /api/agent/next` | the machine agent | queued requests, notes, syncs |
 | `GET /api/agent/lookups` | the machine agent | tool-use ids waiting to be placed |
 | `GET /api/channel/next` | `mb channel` | new posts for that session |
 | MCP `take_inbox` with `wait` | agents | the next inbox items |
 
-The `rev` per channel is a fingerprint (newest post id, edits, reactions, run activity …). When
-you add something an app should redraw for, make sure it moves a `rev` in `change_summary`.
+When you add something an app should redraw for, make sure it comes as an event on `…/events`
+(typed/events.py).
 
 ## Key flows
 

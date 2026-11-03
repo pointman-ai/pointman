@@ -235,7 +235,8 @@ def test_spawn_from_a_profile(world):
     assert (card["type"], card["model"], card["profile"], card["profile_version"]) == ("claude", "opus", "loupe",
                                                                                        "0.3.0")
     # the member is the profile's: its description, and its face once its node has set it up
-    member = next(m for m in c.get("/api/members", headers=james).json() if m["handle"] == "ux2")
+    members = c.get("/v1/workspaces/ws_1/members", headers=james).json()["members"]
+    member = next(m for m in members if m["handle"] == "ux2")
     assert member["description"] == parse(LOUPE.format(more="")).agent.description
     cmd = node.take("spawn")
     p = cmd["params"]

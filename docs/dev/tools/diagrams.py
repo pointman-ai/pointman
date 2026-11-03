@@ -122,7 +122,7 @@ def system() -> Svg:
                                                         "wakes agents (claude -p) · session lookups"], "machine")
     s.box(680, 360, 280, 90, "nixos (mb agent run)", ["Linux · its own Claude Code sessions", "wakes agents · lookups · metrics"],
           "machine")
-    s.arrow([(230, 84), (230, 176)], "REST + /api/changes long poll", both=True)
+    s.arrow([(230, 84), (230, 176)], "/v1 REST + its events long poll", both=True)
     s.arrow([(760, 84), (760, 176)], "MCP /mcp (+ X-MB-Session)", both=True)
     s.arrow([(150, 262), (150, 356)], "signed media URLs", dashed=True)
     s.arrow([(490, 262), (490, 356)], "long polls: wakes, requests, lookups", both=True)
@@ -139,7 +139,7 @@ def live() -> Svg:
           "server")
     s.arrow([(250, 76), (316, 76)], "commit")
     s.arrow([(540, 76), (606, 76)], "≤100 ms")
-    polls = [("/api/changes", "apps", "person"), ("/api/wake/next", "the waker", "machine"),
+    polls = [("/v1/…/events", "apps", "person"), ("/api/wake/next", "the waker", "machine"),
              ("/api/agent/next", "Mac agent", "machine"), ("/api/channel/next", "mb channel", "agent")]
     for i, (path, who, kind) in enumerate(polls):
         x = 20 + i * 240
@@ -161,7 +161,7 @@ def wake() -> Svg:
         (3, 1, "MCP calls with X-MB-Session (get_thread, …)"),
         (2, 1, "PATCH /api/runs/{id}: live activity from the transcript", "dashed"),
         (3, 1, "create_post(thread=…)"),
-        (1, 0, "/api/changes: the channel's rev moved → the apps reload", "dashed"),
+        (1, 0, "post.created on the apps' events → they show it", "dashed"),
         (2, 1, "PATCH /api/runs/{id}: done"),
     ])
 

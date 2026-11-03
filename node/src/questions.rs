@@ -784,6 +784,7 @@ Which colour should the button be?
             shell: "/bin/sh".into(),
             settle: Duration::from_secs(1),
             alone: Duration::from_secs(5),
+            starts_within: crate::sessions::STARTS_WITHIN,
         });
         let q = Questions::new(
             stream,

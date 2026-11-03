@@ -673,6 +673,12 @@ struct RunArgs {
     /// The shell terminals open, and resident sessions start in [default: the person's login shell]
     #[arg(long, hide = true)]
     shell: Option<PathBuf>,
+    /// Seconds a resident session's shell has to start its program before the session is put away (MB-801)
+    #[arg(long, default_value_t = sessions::STARTS_WITHIN.as_secs(), hide = true)]
+    session_start_secs: u64,
+    /// How long starting a resident session waits for it to get past starting up, in milliseconds
+    #[arg(long, default_value_t = 15_000, hide = true)]
+    session_settle_ms: u64,
     /// Seconds without a frame before a terminal is closed
     #[arg(long, default_value_t = terminals::IDLE.as_secs(), hide = true)]
     terminal_idle_secs: u64,
@@ -1175,8 +1181,9 @@ async fn run(a: RunArgs) -> Result<()> {
         exe: std::env::current_exe()?,
         node_exe: termkeep::node_exe(),
         shell: a.shell.clone().map(|p| config::expand(&p)).unwrap_or_else(terminals::login_shell),
-        settle: Duration::from_secs(15),
+        settle: Duration::from_millis(a.session_settle_ms),
         alone: sessions::ALONE,
+        starts_within: Duration::from_secs(a.session_start_secs),
     });
     // what sessions' Claude Code hooks say they're doing (hooks.rs): the word on their state, and agents' records
     // ("Needs you") from it
