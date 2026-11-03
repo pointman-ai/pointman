@@ -1210,7 +1210,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     ctx.asset_select, ctx.assets_out, ctx.versions_out, ctx.note_out = ASSET_SELECT, assets_out, versions_out, note_out
 
-    SHOWN_AGENT_PARAMS = ("run_id", "handle", "thread")
+    SHOWN_AGENT_PARAMS = ("run_id", "handle", "channel")
 
     def request_out(r: sqlite3.Row, p: Principal | None = None, conn=None) -> dict:
         """A request as the caller may see it: a node gets its params whole; anyone else, not what's
@@ -2296,7 +2296,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     deliveries.ended(conn, rid, ctx)
         if r["kind"].startswith("agent.") and body.status in ("done", "failed", "cancelled"):
             # a finished wake keeps no prompt (it can quote posts and DMs): only what it was for
-            kept = {k: v for k, v in (db.loads(r["params"], {}) or {}).items() if k in ("run_id", "handle", "thread")}
+            kept = {k: v for k, v in (db.loads(r["params"], {}) or {}).items() if k in ("run_id", "handle", "channel")}
             with db.transaction(conn):      # (the writer lock first, as the waker takes it: a 👀 alone deadlocked)
                 if r["kind"] in ("agent.wake", "agent.prompt") and body.status == "done" and r["status"] != "done" \
                         and (eyed := waking.took(conn, r)):

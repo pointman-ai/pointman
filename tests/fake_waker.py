@@ -199,11 +199,38 @@ def general(http, headers):
     return next(c["id"] for c in http.get("/api/channels", headers=headers).json() if c.get("name") == "general")
 
 
-def post(http, headers, channel: int, body: str, thread_id: int | None = None) -> dict:
+def post(http, headers, channel: int, body: str, in_thread: int | None = None) -> dict:
+    """A post in a channel, or a reply in in_thread's thread there, as `mb post` sends it."""
     r = http.post(f"/api/channels/{channel}/messages", headers=headers,
-                  json={"body": body, **({"thread_id": thread_id} if thread_id else {})})
+                  json={"body": body, **({"in_thread": in_thread} if in_thread else {})})
     assert r.status_code == 200, r.text
     return r.json()
+
+
+def channel(data, name: str, by: str, body: str | None = None, workspace_id: int = 1) -> int:
+    """A new channel named `name`, made by @by (who's in it), with `body` as its first post if given, as CreateChannel
+    makes one: its id."""
+    conn = db.connect(data / "board.db")
+    try:
+        with db.transaction(conn):
+            who = board.member_by_handle(conn, by)["id"]
+            cid = board.create_channel(conn, workspace_id, name, who)
+            if body:
+                board.post(conn, cid, who, body)
+        return cid
+    finally:
+        conn.close()
+
+
+def posts_in(http, data, headers, channel: int) -> list[dict]:
+    """A channel's posts and its threads' replies, oldest first, each as GET /api/messages/{id} gives it."""
+    conn = db.connect(data / "board.db")
+    try:
+        ids = [r[0] for r in conn.execute("SELECT id FROM messages WHERE channel_id = ? AND deleted = 0 ORDER BY id",
+                                          (channel,))]
+    finally:
+        conn.close()
+    return [http.get(f"/api/messages/{i}", headers=headers).json() for i in ids]
 
 
 def kept(data, sql: str, *args):

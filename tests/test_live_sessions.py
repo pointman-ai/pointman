@@ -54,7 +54,7 @@ def test_a_node_starts_an_agents_live_session_in_a_call(world):
             voice="af_heart", voice_speed=1.2)
     ch = general(http, james)
     root = post(http, james, ch, "Call about the loft")
-    reply = post(http, james, ch, "the brief", thread_id=root["id"])
+    reply = post(http, james, ch, "the brief", in_thread=root["id"])
     pane = call_pane(data)
     r = live(http, mac, "@Scene", pane, reply["id"])               # any post in the thread: its root
     assert r.status_code == 201, r.text
@@ -283,7 +283,7 @@ def test_posts_wait_during_the_call_and_wake_the_agent_after(world):
     root = post(http, james, ch, "Call about the loft")
     call = live(http, mac, "scene", call_pane(data), root["id"]).json()
     asked = post(http, james, ch, "@scene while you're in the call: the barn?")
-    also = post(http, james, ch, "@scene and the loft's light", thread_id=root["id"])
+    also = post(http, james, ch, "@scene and the loft's light", in_thread=root["id"])
     node.quiet()                                            # no agent.prompt into the call, and no other run
     assert [a[0] for a in active(http, james)] == [call["run_id"]]
     node.finish(call["run_id"])
