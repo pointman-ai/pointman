@@ -2084,7 +2084,8 @@ impl Extensions {
     /// The board files a job names (board_files.rs), each fetched into its extension's folder, in `links`' order. Core
     /// is asked for every one through the job (`/v1/node/requests/{job}/assets/{id}`), so it's the access of the member
     /// who asked for it, never the node's, and a file already in the folder is asked for too (MB-817). Any it refuses
-    /// fails the job, saying which, before anything is downloaded; so does too little room for what isn't here yet.
+    /// fails the job, saying which, before anything is downloaded; so do a `?v=` that names none of the file's versions
+    /// and too little room for what isn't here yet.
     async fn fetch(
         &self,
         job: i64,
@@ -2111,8 +2112,10 @@ impl Extensions {
         }
         // room on the disk for what isn't in the folder yet, each file once
         let mut need = HashMap::new();
-        for (asset, query) in &assets {
-            let (sha, size) = splits::to_fetch(asset, query, &host.state_dir)?;
+        for (l, (asset, query)) in links.iter().zip(&assets) {
+            // a pin to no version of it, or one with no original, fails here, before anything is downloaded
+            let (sha, size) = splits::to_fetch(asset, query, &host.state_dir)
+                .map_err(|e| anyhow::anyhow!("couldn't get board file {}: {e:#}", l.link))?;
             need.insert(sha, size);
         }
         let need: u64 = need.values().sum();

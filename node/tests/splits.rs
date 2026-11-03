@@ -366,7 +366,8 @@ async fn a_board_file_is_fetched_checked_and_given_as_a_path() {
 /// MB-817: every board link in a command's marked params (a list, a field of an object) is fetched and given as its
 /// path, each asked for through the job (core's job-scoped route: the access of whoever asked for it), a file the node
 /// has already too; a PDF arrives as itself and a .zip as it is. A file the job's member can't see, or a job with no
-/// member, fails the job before the extension runs, saying which; so does more than the disk has room for.
+/// member, fails the job before the extension runs, saying which; so do more than the disk has room for, and a `?v=`
+/// that pins none of the file's versions.
 #[tokio::test]
 async fn a_commands_marked_params_get_every_board_file_with_the_requesters_access() {
     let dir = Scratch::new("markedfiles");
@@ -424,6 +425,15 @@ async fn a_commands_marked_params_get_every_board_file_with_the_requesters_acces
     assert_eq!(end["body"]["status"], "failed", "{end}");
     assert!(end["body"]["message"].as_str().unwrap().contains("MB on this node's disk"), "{end}");
     assert!(!files.join(&big).exists(), "nothing fetched");
+
+    // a ?v= that names none of its versions fails the job, saying which link, rather than taking the newest
+    let params = json!({"attachments": ["pointman://asset/41?v=410", "pointman://asset/43?v=7"]});
+    let end = job(&mut core, &ctl, &node, 925, "blender.mail", params).await;
+    assert_eq!(end["body"]["status"], "failed", "{end}");
+    let said = "couldn't get board file pointman://asset/43?v=7: it has no version 7 (v= is one of its versions' ids \
+                or numbers)";
+    assert_eq!(end["body"]["message"], said, "{end}");
+    assert!(end["body"]["result"].is_null(), "the extension never ran: {end}");
 }
 
 #[tokio::test]

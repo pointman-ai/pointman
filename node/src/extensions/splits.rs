@@ -100,28 +100,34 @@ const ORIGINALS: [&str; 6] = ["file", "document", "video", "audio", "image", "us
 pub fn to_fetch(asset: &Value, query: &str, state_dir: &Path) -> Result<(String, u64)> {
     let (sha, name, _) = original(asset, query)?;
     let here = state_dir.join("files").join(&sha).join(&name).exists();
-    let size = if here { 0 } else { original_file(asset, query).and_then(|f| f["size"].as_u64()).unwrap_or(0) };
+    let size = if here { 0 } else { original_file(asset, query)?["size"].as_u64().unwrap_or(0) };
     Ok((sha, size))
 }
 
-/// The original's entry among the version's files.
-fn original_file<'a>(asset: &'a Value, query: &str) -> Option<&'a Value> {
+/// The original's entry among the version's files. A `v=` that names none of the file's versions is an error, never
+/// the newest: a pinned link gets what it pins or fails (MB-817).
+fn original_file<'a>(asset: &'a Value, query: &str) -> Result<&'a Value> {
     let want =
         query.split('&').filter_map(|kv| kv.split_once('=')).filter(|(k, _)| *k == "v").map(|(_, v)| v).next_back();
     let want = want.filter(|w| !w.is_empty());
     let versions = asset["versions"].as_array().map(Vec::as_slice).unwrap_or_default();
-    let by = |k: &str| want.and_then(|w| versions.iter().find(|x| text(&x[k]) == w));
-    let version = by("id").or_else(|| by("number")).or(versions.first());
-    let files = version.and_then(|v| v["files"].as_array())?;
-    ORIGINALS.iter().find_map(|role| files.iter().find(|f| f["role"] == *role))
+    let by = |k: &str, w: &str| versions.iter().find(|x| text(&x[k]) == w);
+    let version = match want {
+        None => versions.first(),
+        Some(w) => match by("id", w).or_else(|| by("number", w)) {
+            Some(v) => Some(v),
+            None => bail!("it has no version {w} (v= is one of its versions' ids or numbers)"),
+        },
+    };
+    let files = version.and_then(|v| v["files"].as_array());
+    let found = files.and_then(|files| ORIGINALS.iter().find_map(|role| files.iter().find(|f| f["role"] == *role)));
+    found.context("that board file's version has no original to fetch, only its previews")
 }
 
-/// The version `query` asks for (`v=` its id, else its number; the newest without one), and its
-/// original: (sha256, name, link).
+/// The version `query` asks for (`v=` its id, else its number; the newest without one, or with an empty one), and
+/// its original: (sha256, name, link).
 fn original(asset: &Value, query: &str) -> Result<(String, String, String)> {
-    let Some(f) = original_file(asset, query) else {
-        bail!("that board file's version has no original to fetch, only its previews");
-    };
+    let f = original_file(asset, query)?;
     let sha = f["sha256"].as_str().unwrap_or_default();
     // the folder it's kept in is named by it: only a sha256 will do
     if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -429,7 +435,13 @@ mod tests {
         assert_eq!(original(&asset, "").unwrap(), (b.clone(), "scene.blend".into(), "/media/x".into()));
         assert_eq!(original(&asset, "v=80").unwrap().0, a); // by id
         assert_eq!(original(&asset, "v=1").unwrap().0, a); // by number
-        assert_eq!(original(&asset, "v=5").unwrap().0, b); // no such version: the newest
+        assert_eq!(original(&asset, "v=").unwrap().0, b); // an empty v= pins nothing: the newest
+        assert_eq!(original(&asset, "e=1&s=sig").unwrap().0, b); // nor does another word
+        // a v= that names no version is an error, never the newest, for the size check too
+        let none = "it has no version 5 (v= is one of its versions' ids or numbers)";
+        assert_eq!(original(&asset, "v=5").unwrap_err().to_string(), none);
+        let dir = std::env::temp_dir().join(format!("mbn-noversion-{}", std::process::id()));
+        assert_eq!(to_fetch(&asset, "v=5", &dir).unwrap_err().to_string(), none);
         let previews = json!([{"role": "thumb", "sha256": a}, {"role": "poster", "sha256": a}]);
         let none = json!({"versions": [{"id": 1, "files": previews}]});
         assert!(original(&none, "").unwrap_err().to_string().contains("no original"));
