@@ -322,7 +322,7 @@ def offer_creation(conn, base: str, workspace_id: int, org: str | None, name: st
             f"({base}/v1/github/app/new?state={state}) and tap **Create GitHub App** (change the name there if "
             "GitHub says it's taken). GitHub then hands its key back to core, which keeps it on its volume. "
             "The link works once, for an hour.")
-    return board.post(conn, board.dm(conn, [owner, gh]), gh, text, title="Create the GitHub App")
+    return board.post(conn, board.open_dm(conn, workspace_id, [owner, gh]), gh, text)
 
 
 def creation_page(conn, base: str, state: str) -> tuple[str, int]:
