@@ -1,6 +1,6 @@
 """Latency budgets the suite can hold without timing anything (MB-204, latency epic MB-196): the
 database statements each of the apps' hot read routes runs, from its Server-Timing header (MB-198).
-A route stays within its budget, and opening a thread or reading the inbox runs as many statements
+A route stays within its budget, and opening a channel or reading the inbox runs as many statements
 for a long one as for a short one. Timings would flake on a busy machine; a statement count doesn't,
 and a route that starts reading per post (the usual way they get slow) shows up here first. The
 times themselves are bench/latency.py's, against the real core."""
@@ -8,10 +8,10 @@ times themselves are bench/latency.py's, against the real core."""
 import re
 
 from messageboard.server import board, db
-from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
+from tests.test_board import env  # noqa: F401  (env is a fixture)
 
 W = "/v1/workspaces/ws_1"
-PAGE = {"include_posts": "true", "include_pins": "true", "include_runs": "true"}    # MB-313's thread screen
+PAGE = {"include_posts": "true", "include_pins": "true", "include_runs": "true"}    # MB-313's channel screen
 # the most statements each may run: today's count and a little room. Raise one only on purpose (available: 14 for
 # the one query of agents out of usage, unheard.limits: thread 11406; needs-you, with asks: 27 for its posts'
 # references, MB-613: one statement reads a page's, one per kind resolves them, however many posts; then 28, and the
@@ -21,10 +21,11 @@ PAGE = {"include_posts": "true", "include_pins": "true", "include_runs": "true"}
 # and posts the call read already, and a page of posts comes with its blocks' rows (TYPES-15: the switch had raised
 # each by 1 to 4, thread 20439 [20703]). The thread page down to 30 once its summary took its first and newest posts'
 # authors, files and rows from its posts (VEL-9). A thread too long for its page's newest 50 posts runs 2 more,
-# however long: its first post's files and author, which that page doesn't hold (VEL-9).
-BUDGETS = {"me": 6, "channels": 8, "threads": 13, "posts": 12, "inbox": 12, "needs-you": 11, "available": 14,
+# however long: its first post's files and author, which that page doesn't hold (VEL-9). In the flatter board
+# (MB-823) a thread's page is a channel's (GetChannel), and the list of a channel's threads is gone.
+BUDGETS = {"me": 6, "channels": 8, "posts": 12, "inbox": 12, "needs-you": 11, "available": 14,
            "needs-you, with asks": 29,
-           "thread page": 30, "long thread page": 32}
+           "channel page": 30, "long channel page": 32}
 
 
 def handles(got: dict) -> dict[str, str]:
@@ -43,66 +44,66 @@ def test_hot_reads_stay_within_their_statement_budgets(env):
     conn = db.connect(env["data"] / "board.db")
     me = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
     scene = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
-    general = int(channel_id(c, james, "general"))
-    ch = f"ch_{general}"
+    c.get(f"{W}/channels", headers=james)               # the token's first call notes it was seen
 
-    def thread(n: int) -> str:
-        """A thread James started, with n replies from @scene: each one in his inbox too."""
-        root = board.post(conn, general, me, f"a thread of {n}")
+    def channel(n: int) -> str:
+        """A channel James started, with n posts from @scene answering his first: each one in his inbox too."""
+        ch = board.create_channel(conn, 1, f"a channel of {n}", me)
+        root = board.post(conn, ch, me, f"a channel of {n}")
         for i in range(n):
-            board.post(conn, general, scene, f"reply {i}: " + "a few words " * 10, thread_id=root)
-        return f"thr_{root}"
+            board.post(conn, ch, scene, f"reply {i}: " + "a few words " * 10, reply_to=root)
+        return f"ch_{ch}"
 
-    short = thread(5)
+    short = channel(5)
     newest = {"order": "ORDER_NEWEST", "limit": 50}
     counts = {
         "me": statements(c, "/v1/me", james),
         "channels": statements(c, f"{W}/channels", james),
-        "threads": statements(c, f"{W}/threads", james, channel=ch),
-        "posts": statements(c, f"{W}/posts", james, thread=short, **newest),
-        # MB-313's one request for a thread's screen, its parts reading the thread once
-        "thread page": statements(c, f"{W}/threads/{short}", james, **PAGE),
+        "posts": statements(c, f"{W}/posts", james, channel=short, **newest),
+        # MB-313's one request for a channel's screen, its parts reading the channel once
+        "channel page": statements(c, f"{W}/channels/{short}", james, **PAGE),
         "inbox": statements(c, f"{W}/inbox", james),
         "needs-you": statements(c, f"{W}/needsYou", james),
         "available": statements(c, f"{W}/available", james),
     }
     over = {k: (n, BUDGETS[k]) for k, n in counts.items() if n > BUDGETS[k]}
     assert not over, f"over budget (statements, budget): {over}"
-    # the @ suggestions in the thread's own answer cost no more than asking for them apart (ionet, thread 7376)
-    whole = statements(c, f"{W}/threads/{short}", james, **PAGE, include_available="true")
-    assert whole <= counts["thread page"] + counts["available"], (whole, counts["thread page"], counts["available"])
+    # the @ suggestions in the channel's own answer cost no more than asking for them apart (ionet, thread 7376)
+    whole = statements(c, f"{W}/channels/{short}", james, **PAGE, include_available="true")
+    assert whole <= counts["channel page"] + counts["available"], (whole, counts["channel page"], counts["available"])
 
-    long = thread(150)        # and 155 posts in the inbox now
-    assert statements(c, f"{W}/posts", james, thread=long, **newest) == counts["posts"]
+    long = channel(150)       # and 155 posts in the inbox now
+    assert statements(c, f"{W}/posts", james, channel=long, **newest) == counts["posts"]
     assert statements(c, f"{W}/inbox", james) == counts["inbox"]
-    assert statements(c, f"{W}/threads", james, channel=ch) == counts["threads"]
-    # a route whose statements grow with its rows fails here (VEL-9): a thread page of 150 replies costs what one of 75
-    # does (both past the page's newest 50), and the channel list with ten more channels, each with a reply James
+    # a route whose statements grow with its rows fails here (VEL-9): a channel page of 150 posts costs what one of 75
+    # does (both past the page's newest 50), and the channel list with ten more channels, each with a post James
     # hasn't read, what it did with one
-    mid = thread(75)
-    pages = [statements(c, f"{W}/threads/{t}", james, **PAGE) for t in (mid, long)]
-    assert pages[0] == pages[1] <= BUDGETS["long thread page"], (pages, counts["thread page"])
+    mid = channel(75)
+    pages = [statements(c, f"{W}/channels/{ch}", james, **PAGE) for ch in (mid, long)]
+    assert pages[0] == pages[1] <= BUDGETS["long channel page"], (pages, counts["channel page"])
     for i in range(10):
-        other = board.create_channel(conn, f"more-{i}", None, me)
-        board.post(conn, other, scene, "a reply", thread_id=board.post(conn, other, me, f"in more-{i}"))
+        other = board.create_channel(conn, 1, f"more-{i}", me)
+        board.post(conn, other, me, f"in more-{i}")
+        board.post(conn, other, scene, "a post")
     assert statements(c, f"{W}/channels", james) == counts["channels"]
 
 
 def test_needs_you_runs_as_many_statements_for_ten_threads_of_asks_as_for_two(env):
     """MB-260: Needs you read the person's posts once per thread with an ask, 59 statements in
-    production. Asks answered and still open, in 2 threads and then in 10, cost the same."""
+    production. Asks answered and still open, in 2 threads and then in 10, cost the same: each a post's thread."""
     c, james = env["client"], env["james"]
     conn = db.connect(env["data"] / "board.db")
     me = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
     scene = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
-    general = int(channel_id(c, james, "general"))
+    c.get(f"{W}/channels", headers=james)               # the token's first call notes it was seen
 
     def asks(n: int) -> None:
         for _ in range(n):
-            root = board.post(conn, general, me, "a shot to grade")
-            board.post(conn, general, scene, "@james which grade should I use?", thread_id=root)
-            board.post(conn, general, me, "@scene the warm one", thread_id=root)      # answers it
-            board.post(conn, general, scene, "@james and the sky, keep it?", thread_id=root)   # still open
+            ch = board.create_channel(conn, 1, "a shot to grade", me)
+            board.post(conn, ch, me, "a shot to grade")
+            board.post(conn, ch, scene, "@james which grade should I use?")
+            board.post(conn, ch, me, "@scene the warm one")      # answers it
+            board.post(conn, ch, scene, "@james and the sky, keep it?")   # still open
 
     asks(2)
     few = c.get(f"{W}/needsYou", headers=james)
@@ -130,7 +131,7 @@ def test_the_vault_lists_twelve_items_in_as_many_statements_as_two(env):
             for i in range(start, start + n):
                 vault.store(conn, name=f"KEY_{i}", member_id=ids["james"], machine="studio",
                             grant=[ids["scene"]] if i % 2 else [], hours=None, note=f"key {i}", channel_id=general,
-                            thread_id=None, title=None, text="x")
+                            text="x")
 
     store(2, 0)
     for h in (james, scene):                         # each token's first call also notes it was seen
@@ -151,9 +152,9 @@ def test_the_vault_lists_twelve_items_in_as_many_statements_as_two(env):
     assert who[one["versions"][0]["storedBy"]["id"]] == "james"
 
 
-def test_a_thread_page_reads_twelve_agents_in_it_in_as_many_statements_as_two(env):
-    """A busy thread's page ran two statements for each agent that had posted in it: who it spawned with a
-    run going there (its status line) and its member row (who's watching): 64 statements at the apps'
+def test_a_channel_page_reads_twelve_agents_in_it_in_as_many_statements_as_two(env):
+    """A busy thread's page (a channel's, now) ran two statements for each agent that had posted in it: who it
+    spawned with a run going there (its status line) and its member row (who's watching): 64 statements at the apps'
     launch (loupe, thread 2800 [5063]). Now the same for twelve agents as for two."""
     from tests.test_server import make_token
     from tests.test_thread_status import post, run
@@ -161,9 +162,9 @@ def test_a_thread_page_reads_twelve_agents_in_it_in_as_many_statements_as_two(en
     c, james = env["client"], env["james"]
     conn = db.connect(env["data"] / "board.db")
     me = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
-    general = int(channel_id(c, james, "general"))
-    root = board.post(conn, general, me, "who's on what")
-    page = f"{W}/threads/thr_{root}?" + "&".join(f"{k}={v}" for k, v in PAGE.items())
+    root = board.create_channel(conn, 1, "Who's on what", me)
+    board.post(conn, root, me, "who's on what")
+    page = f"{W}/channels/ch_{root}?" + "&".join(f"{k}={v}" for k, v in PAGE.items())
 
     def agents(first: int, n: int) -> None:
         """n agents that each posted here, each waiting on a helper it spawned that's at work here."""
@@ -273,7 +274,7 @@ def test_nodes_name_their_forms_secrets_in_one_statement_when_some_arent_in_the_
     general = conn.execute("SELECT id FROM channels WHERE name = 'general'").fetchone()[0]
     with db.transaction(conn):
         vault.store(conn, name="rota.key.work", member_id=me, machine="studio", grant=[], hours=None, note=None,
-                    channel_id=general, thread_id=None, title=None, text="x")
+                    channel_id=general, text="x")
 
     def heartbeat(n: int) -> None:
         forms = [{"id": f"f{i}", "title": f"Key {i}", "item": "rota.key.work" if i == 0 else f"rota.key.k{i}",
