@@ -1985,13 +1985,12 @@ class ItemOut(BaseModel):
                                                "one that changed it")
     progress: dict[str, int] | None = Field(None, description="epics and projects: their tasks by category "
                                                               "(initiatives: their projects)")
-    thread: Named | None = Field(None, description="its own thread, once someone opens it (POST …/items/{item}/thread)")
-    channel: Named | None = Field(None, description="a project's: where its items' threads go (else #projects)")
+    channel: Named | None = Field(None, description="its own channel, once someone opens it (POST …/items/{item}/channel)")
     ready: bool = Field(description="open, not held, and nothing it needs is open")
     auto: bool = Field(False, description="a project's auto mode: when an item's last open need closes, its agents "
-                                          "(its doers, else its owner) are told in its thread, each once it has "
+                                          "(its doers, else its owner) are told in its channel, each once it has "
                                           "nothing else in progress in the project")
-    post_count: int = Field(0, description="posts about it in channels outside its own thread, carrying it or "
+    post_count: int = Field(0, description="posts about it in channels outside its own channel, carrying it or "
                                            "naming it in their text (MB-618): GET …/items/{item}/posts?elsewhere=true "
                                            "lists them")
     revision: int = Field(description="send it back as If-Match when you change it")
@@ -2042,7 +2041,6 @@ class NewItem(BaseModel):
 
 class ItemChanges(BaseModel):
     """Only what's sent changes; null clears. State changes by a move, never here."""
-    channel: str | None = Field(None, description="a project's: the channel (ch_12) its items' threads go in")
     project: str | None = Field(None, description="move a task or epic to this project (its key, GTM), with everything "
                                                   "under it: it keeps its id, history and posts, and gets a ref there; "
                                                   "its old ref still opens it. parent: an epic there, else the project")
@@ -2081,9 +2079,9 @@ class ItemChanges(BaseModel):
     x: dict | None = None
 
 
-class ItemThreadOut(BaseModel):
+class ItemChannelOut(BaseModel):
     item: str
-    thread: str = Field(description="read and reply with the thread routes")
+    channel: str = Field(description="read and post in it with the channel routes")
 
 
 class NewMove(BaseModel):
@@ -2471,10 +2469,10 @@ class ThemesVersion(BaseModel):
     version: int
 
 
-class ProjectThreadsOut(BaseModel):
-    """A project's threads (EXT-70: the trace navigator's project filter): its channel's and its items' own, as
-    Refs, the latest activity first."""
-    threads: list[Ref] = Field(description="kind thread; only threads you can read, at most 500")
+class ProjectChannelsOut(BaseModel):
+    """A project's channels (EXT-70: the trace navigator's project filter): those linked to it or to one of its
+    items, as Refs, the latest activity first."""
+    channels: list[Ref] = Field(description="kind channel; only channels you can read, at most 500")
 
 
 class ConnectedProject(BaseModel):

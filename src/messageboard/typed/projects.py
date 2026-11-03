@@ -169,7 +169,7 @@ class Typed:
     number of queries however many items."""
 
     COLUMNS = ("id", "level", "owner_id", "lead_id", "parent_id", "project_id", "sprint_id", "milestone_id",
-               "channel_id", "thread_id")
+               "channel_id")
 
     def __init__(self, c, items: list[ItemOut], sources: dict[int, tuple | None] | None = None):
         """`sources`: projects' sources read already (a project's extension, open and target; None: core's own)."""
@@ -236,7 +236,7 @@ class Typed:
             obj = refs_pb2.ObjectRef(**{FIELD[level]: self.item_id(n, level)})
         elif kind in ("person", "agent") and rid.startswith("mem_"):
             obj = refs_pb2.ObjectRef(member=self.member(number(rid)))
-        elif kind in ("channel", "thread", "post", "file") and "_" in rid:   # (refs.py's ids are the Refs' own)
+        elif kind in ("channel", "post", "file") and "_" in rid:   # (refs.py's ids are the Refs' own)
             obj = refs_pb2.ObjectRef(**{kind: getattr(refs_pb2, kind.capitalize() + "Ref")(id=rid)})
         elif kind == "milestone" and rid.startswith("milestone_"):
             obj = refs_pb2.ObjectRef(milestone=refs_pb2.MilestoneRef(id=f"ms_{number(rid)}"))
@@ -280,8 +280,8 @@ class Typed:
         for name in ("closed_at", "started_at"):
             if getattr(i, name):
                 getattr(w, name).CopyFrom(stamp(getattr(i, name)))
-        if row["thread_id"]:
-            w.thread.id = f"thr_{row['thread_id']}"
+        if row["channel_id"]:
+            w.channel.id = f"ch_{row['channel_id']}"
         return w
 
     def progress(self, i: ItemOut) -> pr.Progress:
@@ -339,8 +339,6 @@ class Typed:
                        auto=i.auto, rank=i.rank, progress=self.progress(i))
         if row["lead_id"]:
             p.lead.CopyFrom(self.member(row["lead_id"]))
-        if row["channel_id"]:
-            p.channel.id = f"ch_{row['channel_id']}"
         level, parent = self.under(i)
         if level == "initiative":
             p.initiative.CopyFrom(self.item_id(parent, "initiative"))
@@ -390,7 +388,7 @@ WORK = ("title", "body", "kind", "owner", "doers", "reviewers", "labels", "needs
         "start", "target", "deadline", "why", "held", "slug", "appetite", "hill", "x")
 OWN = {"task": ("epic", "parent_task", "sprint", "milestone", "duplicate_of", "priority", "estimate"),
        "epic": ("milestone", "parent_epic", "sprint", "priority", "estimate"),
-       "project": ("key", "lead", "channel", "goal", "auto", "initiative", "team", "priority", "source"),
+       "project": ("key", "lead", "goal", "auto", "initiative", "team", "priority", "source"),
        "initiative": ("goal", "priority")}
 PARENTS = ("epic", "parent_task", "parent_epic", "initiative")
 
@@ -457,8 +455,6 @@ def v1_fields(names: Names, level: str, msg, paths: list[str], creating: bool) -
             out[name] = names.milestone(value) if here else None
         elif name == "duplicate_of":
             out["duplicates"] = [names.item(value)] if here else []
-        elif name == "channel":
-            out[name] = value.id if here else None
         elif name == "source":
             continue   # (a project's source is given when it's made: CreateProject)
         elif f.is_repeated:
@@ -685,7 +681,7 @@ def ranked(level: str) -> Callable:
 def discussed(level: str) -> Callable:
     def call(req, x: Call):
         it = found(x, level, Names(x.c, x.w.id).item(getattr(req, REF_FIELD[level])))
-        v1_items.item_thread(it.id, w=x.w, p=x.p, c=x.c)
+        v1_items.item_channel(it.id, w=x.w, p=x.p, c=x.c)
         res, linked = again(x, level, number(it.id))
         return getattr(ps, f"Discuss{NAME[level]}Response")(**{REF_FIELD[level]: res, "linked": linked})
     return call
