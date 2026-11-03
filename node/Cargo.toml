@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.4.11"    # a sign-in that comes back by redirect hands people core's go link and finishes only in its person's app (MB-820, MB-832)
+version = "0.4.12"    # extensions use core's shared OAuth client, an ask's countdown is no new question, marked params bring their board files, keep-awake's one-time move is gone (MB-841, MB-844, MB-817, MB-790)
 edition = "2021"
 rust-version = "1.91"
 resolver = "3"
