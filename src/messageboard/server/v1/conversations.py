@@ -480,13 +480,14 @@ def page_of(rows: list, limit: int, key) -> tuple[list, str | None]:
 @router.get("/workspaces/{ws}/channels", response_model=Page[ChannelOut], tags=["conversations"])
 def list_channels(after: str | None = None, limit: int = Query(200, ge=1, le=500),
                   group: str | None = Query(None, description="one of your groups' (grp_N)"),
-                  item: str | None = Query(None, description="an item's (a ref or item_N): every channel linked to it"),
+                  item: str | None = Query(None, description="an item's (a ref or item_N): its whole set, every channel "
+                                         "linked to it or an item under it, or with a post about one of them"),
                   kind: Literal["channel", "dm"] | None = None,
                   archived: bool = Query(False, description="archived ones instead (MB-638)"),
                   w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn),
                   x=Depends(core)):
-    """Your channels (those you're in) and DMs with posts, the newest post first; or a group's of yours, or every
-    channel linked to an item (in it or not); archived ones only with `archived`. Each with what's unread for you
+    """Your channels (those you're in) and DMs with posts, the newest post first; or a group's of yours, or an
+    item's whole set (board.item_channels: in it or not); archived ones only with `archived`. Each with what's unread for you
     and its newest post. A node's own member lists those it may see."""
     grp = decode("group", group) if group else None
     rows = board.channels_for(c, p.member_id, workspace_id=w.id, kind=kind, group_id=grp, item_id=task(c, w, item),

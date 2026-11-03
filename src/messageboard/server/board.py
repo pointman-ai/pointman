@@ -490,13 +490,34 @@ def channel_counts(conn, member_id: int, channel_ids: list[int]) -> dict[int, tu
     return {r["id"]: (r["unread"] if r["id"] else 0, r["mentioned"]) for r in rows}
 
 
+def item_channels(conn, item_id: int) -> list[int]:
+    """An item's whole set of channels (ListChannels(item); shipwright, thread 2800 [33594]): those linked to it or
+    to any item under it, and every channel with a post about one of them (projects.about: carrying it, given it
+    or naming it)."""
+    from . import projects
+
+    items = [r[0] for r in conn.execute(
+        """WITH RECURSIVE under(id) AS (SELECT CAST(? AS BIGINT)
+               UNION SELECT i.id FROM items i JOIN under u ON i.parent_id = u.id OR i.project_id = u.id)
+           SELECT id FROM under""", (item_id,))]
+    pairs, args = projects.about(items)
+    return [r[0] for r in conn.execute(
+        f"""SELECT id FROM channels WHERE item_id IN ({",".join("?" * len(items))})
+            UNION SELECT m.channel_id FROM ({pairs}) a JOIN messages m ON m.id = a.post_id WHERE m.deleted = 0""",
+        (*items, *args))]
+
+
 def channels_for(conn, member_id: int, *, workspace_id: int | None = None, kind: str | None = None,
                  group_id: int | None = None, item_id: int | None = None, joined: bool = True,
                  archived: bool = False, before: int | None = None, limit: int = 500) -> list[dict]:
     """Channels as a member's lists show them, newest post first: those they're in (joined), else every one they
-    may see; a kind's (channel, dm), a group's of theirs, or an item's; archived ones only when asked. A DM with no
-    posts isn't listed. Each row: the channel, its last_read, unread (posts from others they haven't read),
-    mentioned (unread posts that @mention them), joined, and its group of theirs."""
+    may see; a kind's (channel, dm), a group's of theirs, or an item's whole set (item_channels); archived ones only
+    when asked. A DM with no posts isn't listed. Each row: the channel, its last_read, unread (posts from others they
+    haven't read), mentioned (unread posts that @mention them), joined, and its group of theirs."""
+    in_item = "TRUE"
+    if item_id is not None:
+        found = item_channels(conn, item_id)
+        in_item = f"c.id IN ({','.join(str(int(i)) for i in found)})" if found else "FALSE"
     rows = conn.execute(f"""
         WITH {MENTIONED_IN}
         SELECT c.*, COALESCE(cm.last_read, 0) AS last_read, (cm.member_id IS NOT NULL AND cm.left_at IS NULL) AS joined,
@@ -508,13 +529,13 @@ def channels_for(conn, member_id: int, *, workspace_id: int | None = None, kind:
           AND (CAST(:ws AS BIGINT) IS NULL OR c.workspace_id = :ws)
           AND (CAST(:kind AS TEXT) IS NULL OR c.kind = :kind)
           AND (CAST(:grp AS BIGINT) IS NULL OR gc.group_id = :grp)
-          AND (CAST(:item AS BIGINT) IS NULL OR c.item_id = :item)
+          AND {in_item}
           AND (NOT CAST(:joined AS BOOLEAN) OR (cm.member_id IS NOT NULL AND cm.left_at IS NULL))
           AND ((c.archived_at IS NOT NULL) = CAST(:archived AS BOOLEAN))
           AND (c.kind <> 'dm' OR c.last_post_id IS NOT NULL)
           AND (CAST(:before AS BIGINT) IS NULL OR COALESCE(c.last_post_id, c.id) < :before)
         ORDER BY COALESCE(c.last_post_id, c.id) DESC LIMIT :limit""",
-                        {"me": member_id, "ws": workspace_id, "kind": kind, "grp": group_id, "item": item_id,
+                        {"me": member_id, "ws": workspace_id, "kind": kind, "grp": group_id,
                          "joined": "true" if joined else "false", "archived": "true" if archived else "false",
                          "before": before, "limit": limit}).fetchall()
     return [dict(r) for r in rows]

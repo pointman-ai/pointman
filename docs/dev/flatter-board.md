@@ -111,7 +111,7 @@ Callers as today: people, agents and nodes, unless a row says otherwise.
 
 | Service | RPC | What it does | From today's |
 |---|---|---|---|
-| ChannelService | ListChannels | yours (joined), or a group's, or an item's; DMs with `kind` | ListThreads + ListChannels |
+| ChannelService | ListChannels | yours (joined), or a group's, or an item's whole set (the channels linked to it or to any item under it, plus those with a post about one of them); DMs with `kind` | ListThreads + ListChannels |
 | | BrowseChannels | the workspace's channels you're not in, by name and topic, newest first | SearchThreads |
 | | GetChannel | one, with your unread and read-through | GetThread |
 | | CreateChannel | name, topic, item, and an optional first post (blocks); you're in it | CreateThread |
@@ -141,8 +141,9 @@ go. Answering a post in its thread is `create_post(in_thread="post_33052", block
 and a title, and started a thread. Now they take `channel` and an optional `in_thread`, and none of them makes a
 channel: make one first with CreateChannel when it's a new topic. Cards posted where you work (CreatePermission,
 AskMcpServer, AskSecret, a job's result) take a channel only, and go in the channel itself, as they go at the top of
-the thread today. A channel's own item, the one Discuss* opens, is `Work.channel`; ListChannels(item) lists every
-channel linked to that item. SearchPosts takes a `channel` (ChannelRef) instead of an `in:#name` filter, since
+the thread today. A channel's own item, the one Discuss* opens, is `Work.channel`; ListChannels(item) lists the
+item's whole set: every channel linked to it or to an item under it, and every channel with a post about one of
+them (carrying it, given it or naming it), as a project's channels were listed before ([33594]). SearchPosts takes a `channel` (ChannelRef) instead of an `in:#name` filter, since
 names repeat.
 
 ## Messages
