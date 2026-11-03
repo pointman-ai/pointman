@@ -68,7 +68,7 @@ KINDS = [
     ({"type": "empty", "id": "e", "title": "Nothing yet", "note": "come back later"}, "empty"),
     # panes.md's, typed in their own views (TYPES-9)
     ({"type": "waterfall", "id": "wf", "title": "Security check, 22 Oct", "state": "live",
-      "started": "2026-10-22T02:18:00Z", "compact": True, "thread": 17979, "machine": "mac-m4",
+      "started": "2026-10-22T02:18:00Z", "compact": True, "channel": 17979, "machine": "mac-m4",
       "totals": {"ms": 4512000, "cost_usd": 69.41, "tokens": 2460000, "tokens_cached": 216000000, "llm_calls": 514,
                  "tool_calls": 590, "errors": 15},
       "spans": [{"id": "a:pm-cli", "parent": None, "kind": "agent", "name": "@pm-cli", "agent": "pm-cli",
@@ -78,7 +78,7 @@ KINDS = [
                  "tokens_out": 7, "tokens_cached": 649347, "state": "ok", "input": "ls", "output": "a.py"}]}, "view"),
     ({"type": "review", "id": "rv", "review": "rev_1", "files": [], "threads": []}, "view"),
     ({"type": "traces", "id": "tr", "days": 7, "more": True, "loading": False, "items": [
-        {"id": "17979", "thread": 17979, "title": "agent-visualizers", "state": "live",
+        {"id": "17979", "channel": 17979, "title": "agent-visualizers", "state": "live",
          "start": "2026-10-23T01:12:00Z", "end": None, "agents": ["loupe", "patchbay"], "machines": ["mac-m4"],
          "totals": {"ms": 79295386, "cost_usd": 160.09, "tokens": 5270532, "tokens_cached": 560382139,
                     "llm_calls": 1204, "tool_calls": 1238, "errors": 16}}]}, "view"),

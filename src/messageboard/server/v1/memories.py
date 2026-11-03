@@ -24,8 +24,8 @@ def memory_out(c: sqlite3.Connection, member_id: int, row) -> MemoryOut:
 def out_of(m: dict) -> MemoryOut:
     """memory.py's memory (as recall gives it) for the API."""
     return MemoryOut(id=encode("memory", m["id"]), kind=m["kind"], text=m["text"],
-                     refs=[MemoryRefOut(post=encode("post", r["id"]), thread=encode("thread", r["thread_id"]),
-                                        thread_title=r["thread_title"]) for r in m["refs"]],
+                     refs=[MemoryRefOut(post=encode("post", r["id"]), channel=encode("channel", r["channel_id"]),
+                                        channel_name=r["channel"]) for r in m["refs"]],
                      created_at=iso(m["created_at"]), updated_at=iso(m["updated_at"]))
 
 
@@ -83,7 +83,7 @@ def recall(request: Request, q: str = Query("", max_length=500), scope: memory.S
            c: sqlite3.Connection = Depends(conn)):
     """Your memories and the posts you can see that match, best first: words and meaning over each,
     fused (memory.py). Filters in `q` as in search, and is:<kind> for one kind of memory. Each post comes
-    with its thread and the posts around it; `unanswered` names a meaning lane the search service didn't
+    with its channel and the posts around it; `unanswered` names a meaning lane the search service didn't
     answer, so the app can say it's words alone."""
     x = request.app.state.ctx
     found = memory.recall(c, p.member_id, q, scope, limit, workspace_id=w.id, service=x.search_service, config=x.recall)
@@ -98,12 +98,12 @@ def recall(request: Request, q: str = Query("", max_length=500), scope: memory.S
             out.append(RecallHitOut(type="post", score=h["score"], lanes=h["lanes"], post=encode("post", h["id"]),
                                     memories=[CitingMemoryOut(id=encode("memory", m["id"]), kind=m["kind"],
                                                               text=m["text"]) for m in h["memories"]],
-                                    thread=encode("thread", h["thread_id"]), thread_title=h["thread_title"],
-                                    channel=encode("channel", h["channel_id"]), author=h["author"],
+                                    channel=encode("channel", h["channel_id"]), channel_name=h["channel"],
+                                    in_thread=encode("post", h["in_thread"]), author=h["author"],
                                     created_at=iso(h["created_at"]), text=h["text"], before=near(h["before"]),
                                     after=near(h["after"])))
     notes = [RecallNoteOut(id=encode("memory", n["id"]), kind=n["kind"], about=n["about"], text=n["text"],
-                           thread=encode("thread", n["thread_id"]), thread_title=n["thread_title"],
+                           channel=encode("channel", n["channel_id"]), channel_name=n["channel"],
                            posts=[encode("post", p) for p in n["posts"]], updated_at=iso(n["updated_at"]),
                            score=n["score"]) for n in found.notes]
     return RecallOut(notes=notes, hits=out, unanswered=found.unanswered)

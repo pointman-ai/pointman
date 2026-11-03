@@ -16,6 +16,7 @@ from ..server.v1.models import ExtensionInstallIn, ExtensionNodesIn, ExtensionSi
 from .agents import body, enum, handle_of, member_ids, page, paged, put, struct
 from .convert import linked, stamp
 from .routes import Call
+from .secrets import where
 
 E, P = extensions_pb2.Extension, extensions_pb2.Package
 
@@ -340,11 +341,12 @@ def DeleteMcpServer(req: svc.DeleteMcpServerRequest, x: Call) -> svc.DeleteMcpSe
 
 
 def AskMcpServer(req: svc.AskMcpServerRequest, x: Call) -> svc.AskMcpServerResponse:
-    """mcp_access.request posts the decision in the thread, the server by its full name."""
+    """mcp_access.request posts the decision in the channel itself, the server by its full name."""
+    ch = where(x.c, x.p, decode("channel", req.channel.id))
     try:
         with db.transaction(x.c):
-            mid = mcp_access.request(x.c, x.p.member_id, req.server, req.why, decode("thread", req.thread.id))
-            board.in_thread(x.c, x.p.member_id, mid, "posting")
+            mid = mcp_access.request(x.c, x.p.member_id, req.server, req.why, ch["id"])
+            board.in_channel(x.c, x.p.member_id, ch["id"], "posting")
             server = db.loads(board.message(x.c, mid)["meta"], {})["access"]["server"]
     except board.BoardError as e:
         raise ApiError(400, "invalid_request", str(e)) from None

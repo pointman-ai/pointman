@@ -17,8 +17,8 @@ Every job's params carry `delivery`, core's own context, which nodes pass over: 
 caption, by, path}`, and from job 2 on `id` (job 1's) and `file` (what job 1 offered).
 
 **The record,** when the last fetch is done: a version of the asset at the offer's `rel` (or
-`deliveries/<into>/<name>`), and a post, as the sender, in the thread asked for (else the receiving agent's DM with the
-sender; a delivery to a machine with neither posts nothing) that names the agent, which wakes it (PFE-21). Sent
+`deliveries/<into>/<name>`), and a post, as the sender, in the channel or thread asked for (else the receiving agent's
+DM with the sender; a delivery to a machine with neither posts nothing) that names the agent, which wakes it (PFE-21). Sent
 directly, the bytes aren't on the board: the blob's row says where they are (`held_on`), /media answers 404 with that,
 and an upload of the same bytes later stores them and clears it. A delivery that fails posts one line saying why, with
 no mention, so nobody's woken for it, unless share_file is still waiting on it: then the tool tells its caller, and
@@ -95,17 +95,17 @@ def resolve_to(conn, to: str, workspace_id: int) -> tuple[str, str | None]:
 
 
 def start(conn, streams, *, member_id: int, handle: str, machine: str, workspace_id: int, path: str, to: str,
-          into: str | None = None, thread_id: int | None = None, channel_id: int | None = None,
-          title: str | None = None, text: str | None = None, by: str | None = None) -> dict:
+          into: str | None = None, channel_id: int | None = None, in_thread: int | None = None,
+          text: str | None = None, by: str | None = None) -> dict:
     """Inside a transaction: a delivery of `path` on `machine` (S), as the member asking, to `to`. Job 1 queued on S;
-    `{id, from, to_machine, to_agent}`. Refused when `to` or `into` doesn't hold, the thread isn't theirs to post in,
+    `{id, from, to_machine, to_agent}`. Refused when `to` or `into` doesn't hold, the channel isn't theirs to post in,
     or either node isn't on the stream taking its kind."""
     path = (path or "").strip()
     if not path or "\0" in path:
         raise Refused(400, "path: the file on the sending machine")
     into = clean_into(into)
     dest, agent = resolve_to(conn, to, workspace_id)
-    post = where(conn, member_id, thread_id, channel_id, title)
+    post = where(conn, member_id, channel_id, in_thread)
     for m, kind in ((machine, OFFER), (dest, FETCH)):
         if not streams.takes(m, kind, workspace_id):
             raise Refused(409, f"{m}'s node isn't connected, or doesn't take {kind}: update it (`pointman upgrade` "
@@ -121,21 +121,20 @@ def start(conn, streams, *, member_id: int, handle: str, machine: str, workspace
     return {"id": rid, "from": machine, "to_machine": dest, "to_agent": agent}
 
 
-def where(conn, member_id: int, thread_id: int | None, channel_id: int | None, title: str | None) -> dict | None:
-    """Where the delivery's post goes, as the sender may post: a thread, or a new one in a channel (with a title).
-    None: the receiving agent's DM with the sender, or nowhere for a machine."""
+def where(conn, member_id: int, channel_id: int | None, in_thread: int | None) -> dict | None:
+    """Where the delivery's post goes, as the sender may post: a channel, or a post's thread in it (by its first
+    post: a reply's own id means the thread it's in). None: the receiving agent's DM with the sender, or nowhere for a
+    machine."""
     try:
-        if thread_id is not None:
-            root = board.message(conn, thread_id)
-            if not board.can_see(conn, board.channel(conn, root["channel_id"]), member_id):
-                raise Refused(403, f"thread {thread_id}: not one you can post in")
-            return {"thread_id": root["thread_id"] or root["id"]}
+        if in_thread is not None:
+            first = board.message(conn, board.thread_of(conn, in_thread))
+            if channel_id is not None and first["channel_id"] != channel_id:
+                raise Refused(400, f"in_thread: post {in_thread} isn't in channel {channel_id}")
+            channel_id, in_thread = first["channel_id"], first["id"]
         if channel_id is not None:
-            if not (title or "").strip():
-                raise Refused(400, "a new thread needs a title (or give thread_id)")
             if not board.can_see(conn, board.channel(conn, channel_id), member_id):
                 raise Refused(403, f"channel {channel_id}: not one you can post in")
-            return {"channel_id": channel_id, "title": " ".join(title.split())[:200]}
+            return {"channel_id": channel_id, **({"in_thread": in_thread} if in_thread is not None else {})}
     except board.BoardError as e:
         raise Refused(404, str(e)) from None
     return None
@@ -306,15 +305,13 @@ def _post(conn, job, delivery: dict, text: str, attachment: tuple[int, int] | No
         log.warning("delivery %s: posted already (post %s), not again", delivery.get("id") or job["id"], earlier[0])
         return earlier[0]
     try:
-        if post.get("thread_id"):
-            cid, thread, title = board.message(conn, post["thread_id"])["channel_id"], post["thread_id"], None
-        elif post.get("channel_id"):
-            cid, thread, title = post["channel_id"], None, post.get("title")
+        if post.get("channel_id"):
+            cid, thread = post["channel_id"], post.get("in_thread")
         elif agent and (m := board.member_by_handle(conn, agent)) and m["id"] != job["member_id"]:
-            cid, thread, title = board.dm(conn, [job["member_id"], m["id"]]), None, None
+            cid, thread = board.open_dm(conn, job["workspace_id"], [job["member_id"], m["id"]]), None
         else:
             return None
-        return board.post(conn, cid, job["member_id"], text, thread_id=thread, title=title,
+        return board.post(conn, cid, job["member_id"], text, in_thread=thread,
                           attachments=[attachment] if attachment else None,
                           meta={"delivery": delivery.get("id") or job["id"], **({"shared": shared} if shared else {})})
     except ValueError as e:     # board.BoardError, replies.Misplaced: the thread's gone, say; the record stands

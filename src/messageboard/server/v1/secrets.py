@@ -28,7 +28,7 @@ from .. import (audit, board, devices, ext_commands, ext_vault, names, node_bind
 from .. import db as core_db
 from ..names import JOBS
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
-from .conversations import actor, thread_row
+from .conversations import actor, channel_row
 from .health import node
 from .models import (NewSecret, NodeJournal, NodeSecret, NodeVaultSync, SealTarget, Seals, SecretLogOut, SecretMade,
                      SecretOut, SecretReveal, SecretRevealed, SecretVersionOut, ExtensionSignInCode, ExtensionSignInOut)
@@ -102,7 +102,7 @@ def make_secret(body: NewSecret, w: Workspace = Depends(workspace), p=Depends(ac
         except board.BoardError as e:
             raise ApiError(400, "invalid_request", str(e)) from None
     # where it was added (James, thread 649 [2978]): announced there once it's sealed, as an agent's share is
-    root = thread_row(c, w, p, body.thread) if body.thread and not request else None
+    ch = channel_row(c, w, p, body.channel) if body.channel and not request else None
     if not c.execute("SELECT 1 FROM machine_keys WHERE approved_key IS NOT NULL").fetchone():
         raise ApiError(409, "conflict", "no machine's key is approved yet: approve one (Machines, or "
                                         "`pointman machine approve`) so there's somewhere to seal it")
@@ -110,8 +110,7 @@ def make_secret(body: NewSecret, w: Workspace = Depends(workspace), p=Depends(ac
         with core_db.transaction(c):
             sid = vault.store(c, name=body.name, member_id=p.member_id, machine=vault.APP, grant=grant,
                               hours=body.expires_hours, note=body.note,
-                              channel_id=root["channel_id"] if root else None, thread_id=root["id"] if root else None,
-                              title=None, text="")
+                              channel_id=ch["id"] if ch else None, text="")
             c.execute("UPDATE vault_items SET workspace_id = ? WHERE name = ?", (w.id, body.name))
             if request:     # the agent's request it answers (MB-67): an app's version has no announcement post
                 c.execute("UPDATE secrets SET message_id = ? WHERE id = ?", (request, sid))
@@ -171,7 +170,7 @@ def revoke_secret(name: str, w: Workspace = Depends(workspace), p=Depends(actor)
 def give_access(name: str, handle: str, w: Workspace = Depends(workspace), p=Depends(actor),
                 c: sqlite3.Connection = Depends(conn)):
     """Put someone on an item's list: they can use it from now on (MB-243; `/secrets allow` in a
-    thread does this with a post that @mentions them)."""
+    channel does this with a post that @mentions them)."""
     row = item_row(c, w, p, name)
     may_manage(c, w, p, row)
     if board.member_by_handle(c, handle.lstrip("@").lower()) is None:

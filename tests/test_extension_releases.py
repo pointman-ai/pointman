@@ -553,15 +553,12 @@ def test_githubs_machine_half_comes_from_its_own_repo_and_is_one_github(gh):
     assert menu[0]["args"][0]["choices"] == ["get", "add"]
     assert [(a["name"], a.get("verbs")) for a in menu[0]["args"][1:]] == [("words", ["get"]), ("name", ["add"])]
     # posted, the extension's go to its machine, and core's get is run, not posted
-    from tests.test_board import channel_id
-    general = channel_id(c, gh["env"]["james"], "general")
-    thr = c.post("/v1/workspaces/ws_1/threads", headers=james, json={
-        "channel": {"id": f"ch_{general}"}, "title": "GitHub", "blocks": [{"text": {"markdown": "hi"}}]}).json()
-    thr = thr["thread"]["id"]
+    from tests.fake_waker import channel
+    ch = f"ch_{channel(gh['env']['data'], 'GitHub', 'james', 'hi')}"
 
     def post(text):
         return c.post("/v1/workspaces/ws_1/posts", headers=james, json={
-            "thread": {"id": thr}, "blocks": [{"text": {"markdown": text}}]})
+            "channel": {"id": ch}, "blocks": [{"text": {"markdown": text}}]})
     r = post("/github add work")
     assert r.status_code == 201, r.text
     [answer] = [b["extensionAnswer"] for b in r.json()["post"]["blocks"] if "extensionAnswer" in b]
@@ -570,7 +567,7 @@ def test_githubs_machine_half_comes_from_its_own_repo_and_is_one_github(gh):
         r = post(text)
         assert r.status_code == 201, r.text
         [reply] = c.get("/v1/workspaces/ws_1/posts", headers=james, params={
-            "thread": thr, "side_of": r.json()["post"]["id"]}).json()["posts"][1:]
+            "in_thread": r.json()["post"]["id"]}).json()["posts"][1:]
         assert reply["blocks"][0]["text"]["markdown"] == "Didn't run: /github takes one of: get, add"
     assert "run, not posted" in post("/github get").json()["error"]["message"]
     assert catalogue(c, james)["github"]["source"]["repo"] == "pointman-ai/pointman-github"
@@ -650,9 +647,9 @@ def test_a_release_gives_its_robot_its_face(gh):
     from PIL import Image
 
     from messageboard.server import avatars
-    from tests.fake_waker import kept
+    from tests.fake_waker import channel, kept
     from tests.test_extension_accounts import running
-    from tests.test_typed_conversations import NEXT, new_thread
+    from tests.test_typed_conversations import NEXT
 
     c, james, fake, env = gh["client"], gh["james"], gh["fake"], gh["env"]
     data = env["data"]
@@ -671,9 +668,9 @@ def test_a_release_gives_its_robot_its_face(gh):
         return kept(data, "SELECT avatar_sha FROM members WHERE extension = 'rota'")
 
     def post() -> None:
-        tid = new_thread(c, james, "Pages", "hi")["id"]
+        ch = f"ch_{channel(data, 'Pages', 'james', 'hi')}"
         r = c.post(f"{NEXT}/posts", headers=env["mac"],
-                   json={"thread": {"id": tid}, "blocks": [{"text": {"markdown": "A comment"}}],
+                   json={"channel": {"id": ch}, "blocks": [{"text": {"markdown": "A comment"}}],
                          "asExtension": {"id": "rota"}})
         assert r.status_code == 201, r.text
 

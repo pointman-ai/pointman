@@ -1,6 +1,6 @@
 """The CLI and slash commands mirror each other (James, thread 7431 [13755], [13773]): one table of every board
 command (commands.py), which the "/" menu, the run route and docs/dev/commands.json read; POST …/commands/run runs
-any of them as its caller, a thread-bound one in the thread it names; and the CLI's board commands have slash forms,
+any of them as its caller, a channel-bound one in the channel it names; and the CLI's board commands have slash forms,
 each calling what its own /v1 route does. The .proto's groups are commands too (TYPES-8: typed/slash.py), each verb
 run as its /next route runs it. A secret's value is never taken: only its sealed pointer."""
 
@@ -17,11 +17,11 @@ RUN_ROUTE = "/v1/workspaces/ws_1/commands/{command}:run"     # RunCommand, as a 
 CLI_DOC = Path(commands.__file__).resolve().parents[3] / "docs" / "dev" / "cli.md"
 
 
-def run(core, text, who="james", thread=None):  # noqa: F811
-    """RunCommand: `/name args…` as `who`, in `thread` (its id, or its number) when given."""
+def run(core, text, who="james", channel=None):  # noqa: F811
+    """RunCommand: `/name args…` as `who`, in `channel` (its id) when given."""
     name, _, args = text.removeprefix("/").partition(" ")
     return core["c"].post(f"{NEXT}/commands/{name}:run", headers=core[who], json={
-        "args": args, **({"thread": {"id": str(thread)}} if thread is not None else {})})
+        "args": args, **({"channel": {"id": channel}} if channel is not None else {})})
 
 
 def post_n(r) -> int:
@@ -47,9 +47,9 @@ def typed(r) -> dict:
 
 
 def reply(core, text, who="james"):  # noqa: F811
-    """Posted in the fixture's thread, as the apps post (CreatePost, its words a text block)."""
+    """Posted in the fixture's channel, as the apps post (CreatePost, its words a text block)."""
     return core["c"].post(f"{NEXT}/posts", headers=core[who], json={
-        "thread": {"id": core["thread"]}, "blocks": [{"text": {"markdown": text}}]})
+        "channel": {"id": core["channel"]}, "blocks": [{"text": {"markdown": text}}]})
 
 
 def posted(r) -> tuple[str, str]:
@@ -68,7 +68,7 @@ def test_commands_json_is_the_table():
     assert on_disk == commands.table(), "docs/dev/commands.json is stale: uv run python -m messageboard.server.commands --json"
     assert len({c["name"] for c in on_disk["commands"]}) == len(on_disk["commands"])
     for c in on_disk["commands"]:
-        assert set(c) <= {"name", "usage", "summary", "verbs", "thread", "cli", "app", "typed"} and \
+        assert set(c) <= {"name", "usage", "summary", "verbs", "channel", "cli", "app", "typed"} and \
             c["usage"].startswith("/" + c["name"])
     assert {c["name"] for c in on_disk["commands"] if c.get("app")} == {"member", "token", "pair",
                                                                          "approvals", "pairings", "devices",
@@ -161,15 +161,15 @@ def test_the_menu_has_every_command_as_the_table_says(core):  # noqa: F811
 # ---------------------------------------------------------------- the run route
 
 
-def test_thread_bound_ones_run_in_the_thread_named(core):  # noqa: F811
-    assert "acts in a thread" in refused(run(core, "/pin https://example.com/spec Spec"))
-    r = run(core, "/pin https://example.com/spec Spec", thread=core["thread"])
+def test_channel_bound_ones_run_in_the_channel_named(core):  # noqa: F811
+    assert "acts in a channel" in refused(run(core, "/pin https://example.com/spec Spec"))
+    r = run(core, "/pin https://example.com/spec Spec", channel=core["channel"])
     assert said(r).startswith("📌 Pinned") and r.json()["post"]["id"].startswith("post_")
-    pins = core["c"].get(f"{NEXT}/threads/{core['thread']}/pins", headers=core["james"]).json()["threadPins"]
+    pins = core["c"].get(f"{NEXT}/channels/{core['channel']}/pins", headers=core["james"]).json()["channelPins"]
     assert [(p["url"], p["title"]) for p in pins] == [("https://example.com/spec", "Spec")]
-    # an agent, as its own posted /unpin would (a thread is its id now: thr_12, never its bare number)
-    assert said(run(core, "/unpin Spec", who="scene", thread=core["thread"])).startswith("Unpinned [Spec]")
-    assert run(core, "/pin https://example.com/x", thread="thr_999999").status_code == 404
+    # an agent, as its own posted /unpin would (a channel is its id: ch_12, never its bare number)
+    assert said(run(core, "/unpin Spec", who="scene", channel=core["channel"])).startswith("Unpinned [Spec]")
+    assert run(core, "/pin https://example.com/x", channel="ch_999999").status_code == 404
     # the post is the record, as one posted is
     assert rows(core, "SELECT body FROM messages WHERE id = ?", (post_n(r),))[0]["body"] == said(r)
 
@@ -220,7 +220,7 @@ def test_a_value_is_refused_and_never_repeated(core):  # noqa: F811
     stored(core)
     for text in ("/secrets add DEER_API_KEY sk-live-not-for-a-post", "/secrets add sk-live-not-for-a-post",
                  "/secrets add DEER_API_KEY pointman://secret/OTHER sk-live-x"):
-        for r in (run(core, text), run(core, text, thread=core["thread"]), reply(core, text)):
+        for r in (run(core, text), run(core, text, channel=core["channel"]), reply(core, text)):
             message = refused(r)
             assert message == secret_access.NOT_A_POST and "sk-live" not in r.text, (text, r.text)
     assert not rows(core, "SELECT id FROM messages WHERE body LIKE '%sk-live%'")
@@ -230,12 +230,12 @@ def test_a_value_is_refused_and_never_repeated(core):  # noqa: F811
 def test_a_sealed_secrets_pointer_is_kept_as_the_post(core):  # noqa: F811
     stored(core)
     text = "/secrets add DEER_API_KEY pointman://secret/DEER_API_KEY"
-    assert "DEER_API_KEY** v1 is in the vault" in said(run(core, text))           # no thread: nothing posted
+    assert "DEER_API_KEY** v1 is in the vault" in said(run(core, text))           # no channel: nothing posted
     r = reply(core, text)                                                          # posted, as the apps do
     assert posted(r) == (text, "james")
     meta = rows(core, "SELECT meta FROM messages WHERE id = ?", (int(r.json()["post"]["id"][5:]),))[0]["meta"]
     assert json.loads(meta)["secret_pointer"] == {"name": "DEER_API_KEY", "version": 1}
-    r = run(core, text, thread=core["thread"])                                     # the CLI's, in a thread
+    r = run(core, text, channel=core["channel"])                                   # the CLI's, in a channel
     assert said(r) == text and r.json()["post"]
     # a pointer to nothing there, or to one that isn't yours, is refused
     assert "no NOPE in the vault" in refused(run(core, "/secrets add NOPE pointman://secret/NOPE"))
@@ -244,11 +244,11 @@ def test_a_sealed_secrets_pointer_is_kept_as_the_post(core):  # noqa: F811
 
 def test_secrets_share_posts_its_pointer_for_whoever_may_use_it(core):  # noqa: F811
     """`/secrets share NAME` (James, thread 649 [15747]; `/secrets get` until the typed get took the name, TYPES-8):
-    one that's stored already, its pointer posted as you in the thread, which the apps draw as the chip a tap reveals
+    one that's stored already, its pointer posted as you in the channel, which the apps draw as the chip a tap reveals
     and copies. Refused as add is; the value is never touched."""
     stored(core)
     chip = "/secrets share DEER_API_KEY pointman://secret/DEER_API_KEY"
-    r = run(core, "/secrets share DEER_API_KEY", thread=core["thread"])       # the apps' "/" menu, and the CLI's
+    r = run(core, "/secrets share DEER_API_KEY", channel=core["channel"])     # the apps' "/" menu, and the CLI's
     assert said(r) == chip and r.json()["post"]
     post = rows(core, "SELECT body, meta FROM messages WHERE id = ?", (post_n(r),))[0]
     assert post["body"] == chip
@@ -256,10 +256,10 @@ def test_secrets_share_posts_its_pointer_for_whoever_may_use_it(core):  # noqa: 
     for text in ("/secrets share DEER_API_KEY", chip):                         # posted, as typed or as it posts
         assert posted(reply(core, text)) == (chip, "james"), text
     before = rows(core, "SELECT COUNT(*) AS n FROM messages")[0]["n"]
-    assert refused(run(core, "/secrets share DEER_API_KEY")) == secret_access.IN_A_THREAD
-    assert "no NOPE in the vault" in refused(run(core, "/secrets share NOPE", thread=core["thread"]))
+    assert refused(run(core, "/secrets share DEER_API_KEY")) == secret_access.IN_A_CHANNEL
+    assert "no NOPE in the vault" in refused(run(core, "/secrets share NOPE", channel=core["channel"]))
     assert "no DEER_API_KEY in the vault that you may use" in \
-        refused(run(core, "/secrets share DEER_API_KEY", who="scene", thread=core["thread"]))
+        refused(run(core, "/secrets share DEER_API_KEY", who="scene", channel=core["channel"]))
     assert "no DEER_API_KEY in the vault that you may use" in refused(reply(core, "/secrets share DEER_API_KEY",
                                                                             who="scene"))
     for text in ("/secrets share", "/secrets share DEER_API_KEY sk-live-x",
@@ -269,7 +269,7 @@ def test_secrets_share_posts_its_pointer_for_whoever_may_use_it(core):  # noqa: 
     assert rows(core, "SELECT COUNT(*) AS n FROM messages")[0]["n"] == before
     # `/secrets get` is the typed get: the item and its log, run and never posted
     assert "run, not posted" in refused(reply(core, "/secrets get DEER_API_KEY"))
-    got = typed(run(core, "/secrets get DEER_API_KEY", thread=core["thread"]))
+    got = typed(run(core, "/secrets get DEER_API_KEY", channel=core["channel"]))
     assert got["secret"]["name"] == "DEER_API_KEY" and "pointman://" not in json.dumps(got)
     assert rows(core, "SELECT COUNT(*) AS n FROM messages")[0]["n"] == before
 
@@ -352,11 +352,11 @@ def test_words_become_the_request_at_each_fields_place():
         d, cls, _ = slash.table()[(group, verb)]
         return slash.request_of(d, cls.DESCRIPTOR, list(words))
 
-    assert request("posts", "create", "Relit", "take two", "--reply-to", "post_7", "--side") == {
+    assert request("posts", "create", "Relit", "take two", "--reply-to", "post_7", "--also-in-channel") == {
         "blocks": [{"text": {"markdown": "Relit"}}, {"text": {"markdown": "take two"}}],
-        "reply_to": {"id": "post_7"}, "side": True}
-    assert request("posts", "list", "--thread=thr_3", "--limit", "5", "--order", "newest", "--elsewhere", "false") == {
-        "thread": {"id": "thr_3"}, "page": {"limit": 5}, "order": "ORDER_NEWEST", "elsewhere": False}
+        "reply_to": {"id": "post_7"}, "also_in_channel": True}
+    assert request("posts", "list", "--channel=ch_3", "--limit", "5", "--order", "newest", "--elsewhere", "false") == {
+        "channel": {"id": "ch_3"}, "page": {"limit": 5}, "order": "ORDER_NEWEST", "elsewhere": False}
     assert request("config", "update", "--values", "app.panes.opacity=0.8", "--values", "app.theme=dusk",
                    "--values", "app.links.open_in_app=true", "--version", "3") == {
         "values": {"app.panes.opacity": 0.8, "app.theme": "dusk", "app.links.open_in_app": True}, "version": 3}
@@ -369,29 +369,30 @@ def test_words_become_the_request_at_each_fields_place():
 
 
 def test_posts_create_list_and_get(core):  # noqa: F811
-    """`/posts …` as PostService has them (it was hand-written, TYPES-4): create in the thread it's run in (or
-    --thread's), each word a text block; list a thread's; get one."""
-    made = typed(run(core, "/posts create 'Relit, take two' --reply-to post_1", who="scene", thread=core["thread"]))
+    """`/posts …` as PostService has them (it was hand-written, TYPES-4): create in the channel it's run in (or
+    --channel's), each word a text block; list a channel's; get one."""
+    made = typed(run(core, f"/posts create 'Relit, take two' --reply-to post_{core['post']}", who="scene",
+                     channel=core["channel"]))
     post = made["post"]
-    assert post["thread"]["id"] == core["thread"] and [b["text"]["markdown"] for b in post["blocks"]] == \
+    assert post["channel"]["id"] == core["channel"] and [b["text"]["markdown"] for b in post["blocks"]] == \
         ["Relit, take two"]
     assert {m["id"]: m["handle"] for m in made["linked"]["members"]}[post["author"]["id"]] == "scene"
     assert rows(core, "SELECT body FROM messages WHERE id = ?", (int(post["id"][5:]),))[0]["body"] == \
         "Relit, take two"
-    listed = typed(run(core, f"/posts list --thread {core['thread']}"))["posts"]
+    listed = typed(run(core, f"/posts list --channel {core['channel']}"))["posts"]
     assert [q["id"] for q in listed][-1] == post["id"]
     got = typed(run(core, f"/posts get {post['id']}"))["post"]
     assert got["id"] == post["id"] and got["blocks"][0]["text"]["markdown"] == "Relit, take two"
-    assert typed(run(core, "/posts create elsewhere", thread=core["thread"]))["post"]["thread"]["id"] == \
-        core["thread"]
+    assert typed(run(core, "/posts create elsewhere", channel=core["channel"]))["post"]["channel"]["id"] == \
+        core["channel"]
     # what the door takes, else its usage (400); what the .proto's rules refuse, their words (422)
-    assert refused(run(core, "/posts create hello")) == \
-        "--thread is missing: usage: /posts create <blocks>... --thread <thread id> [flags]"
+    r = run(core, "/posts create hello")                                 # neither a channel nor a thread
+    assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "where", r.text
     assert refused(run(core, "/posts list --nope")) == "--nope isn't one of its flags: usage: /posts list [flags]"
     assert refused(run(core, "/posts get post_1 post_2")) == "'post_2' is more than it takes: usage: /posts get <post>"
     assert refused(run(core, "/posts list --limit")) == "--limit takes a value: usage: /posts list [flags]"
-    assert refused(run(core, "/posts list --limit 9999", thread=core["thread"]), 422) == "page.limit: 1 to 200"
-    r = run(core, "/posts list")                                         # neither a thread nor a task
+    assert refused(run(core, "/posts list --limit 9999", channel=core["channel"]), 422) == "page.limit: 1 to 200"
+    r = run(core, "/posts list")                                         # neither a channel, a thread nor a task
     assert r.status_code == 422 and r.json()["error"]["violations"][0]["field"] == "where", r.text
     # posted, a typed verb is refused as any run command is
     r = reply(core, "/posts list")
@@ -455,7 +456,7 @@ def test_permission_rules_through_its_node_and_a_request_as_a_card(core):  # noq
         t.join(15)
     assert "Bash(ls:*)" in said(out["r"])
     r = run(core, "/permissions create 'Bash(gh pr merge:*)' --list allow --why 'merge reviewed PRs' --machine studio",
-            thread=core["thread"])
+            channel=core["channel"])
     assert typed(r)["permission"]["rule"] == "Bash(gh pr merge:*)"
     assert rows(core, "SELECT r.rule, mc.name AS machine FROM permission_requests r JOIN machines mc ON mc.id = r.machine_id") == [{"rule": "Bash(gh pr merge:*)",
                                                                             "machine": "studio"}]
@@ -493,7 +494,7 @@ def test_workflows_list_get_and_test(core):  # noqa: F811
     assert [f["name"] for f in typed(run(core, "/workflows list"))["workflows"]] == ["canary"]
     assert "Canary fired" in json.dumps(typed(run(core, "/workflows get canary", who="scene")))
     dry = typed(run(core, "/workflows test canary"))                       # a dry run, doing none of it
-    assert "post in #security › Canary: Decoy " in json.dumps(dry, ensure_ascii=False), dry
+    assert "post in ch_9101: Decoy " in json.dumps(dry, ensure_ascii=False), dry
     assert typed(run(core, "/workflow-runs list --workflow canary")).get("runs", []) == []
     assert refused(run(core, "/workflows edit canary")).startswith("usage: /workflows list")
 
@@ -508,7 +509,7 @@ def test_a_card_runs_only_the_command_it_names(core):  # noqa: F811
     stored(core)
     k, fp = james_device(core)
     a = c.post("/v1/node/approvals", headers=mac, json={
-        "machine": "studio", "command": f"pointman pin https://example.com/spec Spec --thread {core['n']}",
+        "machine": "studio", "command": f"pointman pin https://example.com/spec Spec --channel {core['channel']}",
         "summary": "Run /pin https://example.com/spec Spec",
         "routes": [{"method": "POST", "path": RUN_ROUTE}], "limit": 5}).json()
     assert c.post(f"{NEXT}/approvals/{a['id']}:approve", headers=james, json=signed(k, fp, a)).status_code == 200
@@ -517,7 +518,7 @@ def test_a_card_runs_only_the_command_it_names(core):  # noqa: F811
         r = call(c, mac, a, "POST", f"{NEXT}/commands/{name}:run", {"args": args})
         assert r.json()["status"] == 403, (text, r.text)
     r = call(c, mac, a, "POST", f"{NEXT}/commands/pin:run",
-             {"args": "https://example.com/spec Spec", "thread": {"id": core["thread"]}})
+             {"args": "https://example.com/spec Spec", "channel": {"id": core["channel"]}})
     assert r.json()["status"] == 200 and r.json()["body"]["reply"].startswith("📌 Pinned"), r.text
     james_id = f"mem_{rows(core, 'SELECT id FROM members WHERE handle = ?', ('james',))[0]['id']}"
     assert c.get(f"{NEXT}/secrets/DEER_API_KEY", headers=james).json()["secret"]["access"] == [

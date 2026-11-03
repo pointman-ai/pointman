@@ -9,7 +9,7 @@ import time
 from messageboard.server import db, panes
 from messageboard.typed import calls
 from tests.test_calls import (WS, core, jobs, live, member, ok, person, report, sql, start,  # noqa: F401  (core is a fixture)
-                              stamp, thread)
+                              stamp, standup)
 
 
 def share(core, cid, kind, title="MacBook Pro Camera", who="james", status=200, **more):  # noqa: F811
@@ -105,7 +105,7 @@ def test_a_person_in_the_call_shares_and_core_asks_its_node(core):  # noqa: F811
 
 def test_only_a_person_in_the_live_call_shares(core):  # noqa: F811
     c = core["c"]
-    starting = start(core, thread(core), machine={"name": "studio"})["id"]
+    starting = start(core, standup(core), machine={"name": "studio"})["id"]
     assert share(core, starting, "camera", status=409)["error"]["message"].startswith("this call isn't live")
     cid = live(core)["id"]
     share(core, cid, "camera", status=409)                            # joined, but its node hasn't them in it yet

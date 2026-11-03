@@ -21,8 +21,8 @@ from functools import cached_property
 
 from fastapi import APIRouter, Depends, Query, Response
 
-from .. import board, decisions, panes, person_config, post_pins, todos
-from .. import db as core_db
+from .. import board, board_links, decisions, panes, person_config, post_pins, todos
+from .. import db as core_db, refs as refs_
 from .common import ApiError, Workspace, conn, decode, encode, iso, person, workspace
 from .conversations import authors_of, core, needs_you_items, post_row
 from .models import (NewTodo, TodayAvailable, TodayInput, TodayOut, TodayPane, TodaySection, TodoChanges, TodoDayCount,
@@ -222,12 +222,11 @@ def rings(d: Day) -> list[dict]:
         if len(counts) > 1 and all(k == 1 for k, _ in counts) else ", ".join(count(k, noun) for k, noun in counts)
     # agents at work now, of those at work today (started since midnight, or still going)
     busy, today = set(), set()
-    for r in d.c.execute("""SELECT m.handle, r.status IN ('running', 'cancelling') AS busy
+    for r in d.c.execute(f"""SELECT m.handle, r.status IN ('running', 'cancelling') AS busy
                             FROM agent_runs r JOIN members m ON m.id = r.member_id JOIN channels c ON c.id = r.channel_id
-                            WHERE c.workspace_id = ? AND c.deleted_at IS NULL AND (c.kind = 'channel'
-                                  OR c.id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))
+                            WHERE c.workspace_id = ? AND {board.visible_sql("c", d.p.member_id)}
                               AND (r.status IN ('running', 'cancelling') OR r.started_at >= ?)""",
-                         (d.w.id, d.p.member_id, d.start)):
+                         (d.w.id, d.start)):
         today.add(r["handle"])
         if r["busy"]:
             busy.add(r["handle"])
@@ -255,18 +254,18 @@ def needs_you(d: Day) -> list[dict]:
     shown = d.needs[:3]
     if not shown:
         return [{"type": "empty", "id": "needs_you", "title": "Nothing's waiting on you."}]
-    chans = {decode("channel", i.post.channel) for i in shown}
-    where = {r["id"]: "DM" if r["kind"] == "dm" else f"#{r['name']}" for r in d.c.execute(
-        f"SELECT id, kind, name FROM channels WHERE id IN ({','.join('?' * len(chans))})", list(chans))}
+    names = refs_.Refs(d.c, d.w.id, d.p.member_id)       # a channel's label as everywhere: its name, a DM's people
+    for i in shown:
+        names.want_channel(decode("channel", i.post.channel))
+    names.resolve()
     items = []
     for i in shown:
         icon, tone, badge = KINDS.get(i.kind, QUESTION)
-        thread, post = decode("thread", i.thread.id), decode("post", i.post.id)
-        item = {"id": i.post.id, "title": i.thread.title or f"Thread {thread}", "subtitle": i.post.text,
+        cid, post = decode("channel", i.post.channel), decode("post", i.post.id)
+        item = {"id": i.post.id, "title": names.channel(cid)["label"], "subtitle": i.post.text,
                 "avatar": i.post.author.handle, "at": i.post.created_at, "icon": icon, "tone": tone, "badge": badge,
-                "link": f"messageboard://thread/{thread}?post={post}", "swipe": DONE_SWIPE}
-        if ctx := where.get(decode("channel", i.post.channel)):
-            item["context"] = ctx
+                "link": board_links.post_link(cid, post, decode("post", i.post.in_thread) if i.post.in_thread else None),
+                "swipe": DONE_SWIPE}
         if i.post.decision is not None:
             item["note"] = "   ".join(f"{k}. {o}" for k, o in enumerate(i.post.decision.options, 1))
         items.append(item)
@@ -296,7 +295,7 @@ def done_today(d: Day) -> list[dict]:
             "id": encode("post", r["id"]), "title": first_line(r["body"])[:500],
             "avatar": authors[r["author_id"]]["handle"] if r["author_id"] in authors else None,
             "at": iso(r["created_at"]),
-            "link": f"messageboard://thread/{r['thread_id'] or r['id']}?post={r['id']}"}))
+            "link": board_links.post_link(r["channel_id"], r["id"], r["in_thread"])}))
     for r in d.c.execute("""SELECT i.id, i.ref, i.title, i.closed_at, m.handle FROM items i
                             LEFT JOIN members m ON m.id = i.owner_id
                             WHERE i.workspace_id = ? AND i.level = 'task' AND i.category = 'done' AND i.closed_at >= ?
@@ -312,8 +311,8 @@ def done_today(d: Day) -> list[dict]:
 
 
 def pinned(d: Day) -> list[dict]:
-    """Your newest pins (MB-624), each opening its post or, for a side pin, its side thread, swiped or deleted to
-    unpin; then All pinned, which opens the Pinned panel."""
+    """Your newest pins (MB-624), each opening its post or, for a pin with its thread, that thread, swiped or
+    deleted to unpin; then All pinned, which opens the Pinned panel."""
     rows = post_pins.mine(d.c, d.p.member_id, d.w.id, post_pins.TODAY)
     if not rows:
         return [{"type": "empty", "id": "pinned", "title": "Nothing pinned yet.",
@@ -322,7 +321,7 @@ def pinned(d: Day) -> list[dict]:
     for row, pin in zip(rows, post_pins.out(d.c, d.w.id, d.p.member_id, rows)):
         title = pin["excerpt"] or ("Deleted post" if post_pins.gone(row) else "A post with no text")
         item = {"id": encode("post", row["post_id"]), "title": title,
-                "subtitle": f"{pin['thread']['label']} · {pin['channel']['label']}", "icon": "pin.fill",
+                "subtitle": pin["channel"]["label"], "icon": "pin.fill",
                 "at": iso(row["pinned_at"]), "link": post_pins.link(row), "swipe": UNPIN_SWIPE}
         if pin["author"]["state"] != "missing":
             item["avatar"] = pin["author"]["label"].removeprefix("@")

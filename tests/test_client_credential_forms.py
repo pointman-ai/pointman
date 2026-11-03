@@ -87,7 +87,7 @@ def test_client_health_enables_form_commands_and_vault_following(store):
     assert command["verbs"] == [{"name": "add", "summary": "Add API key", "form": "key"}]
     assert ext_commands.machines_with(c, 2, "codex") == []
     with pytest.raises(board.BoardError, match="in the app"):
-        ext_commands.run(c, None, None, "/codex add", thread_id=1, channel_id=1, workspace_id=1)
+        ext_commands.run(c, None, None, "/codex add", channel_id=1, workspace_id=1)
 
 
 def test_arbitrary_client_health_does_not_authorize_extension_secrets(store):
@@ -208,7 +208,7 @@ def test_client_add_does_not_echo_accidentally_supplied_key_words(store, monkeyp
         pytest.fail("private-form input must not reach argument parsing")
     monkeypatch.setattr(ext_commands, "_params", no_parse)
     with pytest.raises(board.BoardError, match="in the app") as caught:
-        ext_commands.run(c, None, None, "/codex add fixture-secret-value", thread_id=1, channel_id=1, workspace_id=1)
+        ext_commands.run(c, None, None, "/codex add fixture-secret-value", channel_id=1, workspace_id=1)
     assert "fixture-secret-value" not in str(caught.value)
 
 

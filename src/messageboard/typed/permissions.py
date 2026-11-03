@@ -47,7 +47,7 @@ def CreatePermission(req: permissions_service_pb2.CreatePermissionRequest, x: Ca
         list_ = NAMES[req.list] if req.HasField("list") else permissions.list_for(req.rule)
     except board.BoardError as e:
         raise ApiError(400, "invalid_request", str(e)) from None
-    body = checked(NewPermission, rule=req.rule, list=list_, why=req.why, thread=req.thread.id,
+    body = checked(NewPermission, rule=req.rule, list=list_, why=req.why, channel=req.channel.id,
                    machine=req.machine.name if req.HasField("machine") else None)
     q = v1_perm.create_permission(body, Response(), w=x.w, p=x.p, c=x.c)
     perm, linked = permission_pb(x.c, q)

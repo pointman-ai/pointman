@@ -20,7 +20,7 @@ NODE = {"t": "hello", "protocol": 2, "node": "studio-rs", "machine": "studio", "
         "kinds": ["pane.open"], "extensions": [GITHUB]}
 APP = {"t": "hello", "protocol": 2, "kind": "app", "app": "iPhone", "version": "2.0"}
 PR = {"url": "https://github.com/pointman-ai/pointman/pull/42"}
-BODY = {"extension": {"id": "github"}, "open": "view", "target": PR, "context": {"thread": {"id": "thr_4815"}, "item": {"name": "MB-1"}}}
+BODY = {"extension": {"id": "github"}, "open": "view", "target": PR, "context": {"channel": {"id": "ch_4815"}, "item": {"name": "MB-1"}}}
 
 
 def state(value: str) -> dict:
@@ -77,8 +77,8 @@ def opened(core, node, app, body=BODY):
 def test_context_carries_a_place_in_a_file():
     """EXT-16: a file link's place, or a review's line, as the panes on that machine get it."""
     path = "/Users/james/x/node/src/gc.rs"
-    assert panes.clean_context({"thread": "thr_4815", "path": path, "line": 503, "end": 505, "token": "no"}) == \
-        {"thread": "thr_4815", "path": path, "line": 503, "end": 505}
+    assert panes.clean_context({"channel": "ch_4815", "path": path, "line": 503, "end": 505, "token": "no"}) == \
+        {"channel": "ch_4815", "path": path, "line": 503, "end": 505}
     assert panes.clean_context({"path": path}) == {"path": path}
     for bad, why in (({"line": 3}, "give its path"), ({"path": path, "line": 9, "end": 3}, "at least line"),
                      ({"path": path, "line": 0}, "1 to"), ({"path": path, "line": 10**8}, "1 to"),
@@ -105,7 +105,7 @@ def test_a_pane_is_opened_filled_and_used_through_core(core):
         cmd = next_of(node, "command")
         assert cmd["kind"] == "pane.open" and cmd["machine"] == "studio"
         assert cmd["params"] == {"pane": pid, "extension": "github", "open": "view", "target": PR,
-                                 "context": {"thread": "thr_4815", "item": "MB-1"}, "viewer": {"person": "james"}}
+                                 "context": {"channel": "ch_4815", "item": "MB-1"}, "viewer": {"person": "james"}}
 
         node.send_json({"t": "pane_ctl", "id": pid, "op": "opened", "format": "blocks", "title": "PR 42", "x": 1})
         want = {"t": "pane_ctl", "id": pid, "op": "opened", "format": "blocks", "title": "PR 42"}
@@ -444,7 +444,7 @@ def test_a_layout_is_one_per_person_with_a_version_and_an_event_for_their_apps(c
     c, james, L = core["c"], core["james"], "/v1/workspaces/ws_1/layout"
     github = {"pane": {"extension": "github", "open": "view", "target": {"item": "MB-339"}}}
     terminal = {"pane": {"kind": "terminal", "terminal": {"kind": "session", "handle": "scene"}}}
-    root = split("h", {"pane": {"kind": "thread", "thread": "thr_4815"}}, split("v", github, terminal), ratio=0.6)
+    root = split("h", {"pane": {"kind": "channel", "channel": "ch_4815"}}, split("v", github, terminal), ratio=0.6)
     layout = windows(root, {"pane": {"kind": "project", "project": "MB"}}, front=1)
     assert c.get(L, headers=james).json()["layout"] == {}         # version 0, none saved; no device: the shared one
     with stream(c, james, APP) as app, stream(c, core["editor"], APP) as stranger:
@@ -482,13 +482,13 @@ def test_a_layout_is_one_per_person_with_a_version_and_an_event_for_their_apps(c
                         ({"pane": {"kind": "extensions", "listing": 7}}, 400),
                         ({"pane": {"kind": "inbox", "list": "settings"}}, 400),                  # one of its lists, or none
                         ({"pane": {"kind": "inbox", "list": ["machines"]}}, 400),
-                        (split("x", {"pane": {"kind": "thread"}}), 400),
-                        (split("h", {"pane": {"kind": "thread"}}, ratio=2), 422),
+                        (split("x", {"pane": {"kind": "channel"}}), 400),
+                        (split("h", {"pane": {"kind": "channel"}}, ratio=2), 422),
                         (split("h", *[{"pane": {"kind": "project", "project": "MB"}}] * 9), 422),
                         ({"other": 1}, 400)):
         r = c.patch(L, headers=james, json={"version": 2, "windows": windows(bad)})
         assert r.status_code == status, (bad, r.text)
-    deep = {"pane": {"kind": "thread"}}
+    deep = {"pane": {"kind": "channel"}}
     for _ in range(9):
         deep = split("h", deep)
     for bad, status in ((windows(deep), 400), ([], 422), (windows(root) * 9, 422), ([{"tabs": [], "tab": 0}], 422),
@@ -630,7 +630,7 @@ def test_opening_a_pane_and_saving_a_layout_stay_quick(core):
     """James, thread 5179 [5199]: pane management stays smooth and fast. Opening a pane and saving a
     layout each run a few statements, whatever else there is."""
     c, james = core["c"], core["james"]
-    layout = windows(split("h", {"pane": {"kind": "thread", "thread": "thr_1"}}))
+    layout = windows(split("h", {"pane": {"kind": "channel", "channel": "ch_1"}}))
     with stream(c, core["mac"], NODE) as node, stream(c, james, APP):
         c.get("/v1/workspaces/ws_1/layout", headers=james)                    # the token's first call notes it
         first = c.post("/v1/workspaces/ws_1/panes", headers=james, json=BODY)

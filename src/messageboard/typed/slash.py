@@ -8,8 +8,8 @@ rest), `--kebab value` for the others (each time for a list; `key=value` for a m
 is true), each read as its field's text is (routes.from_text; a block's words a text block, as mcp.value has it; a
 free-form value, or any other message, as its JSON) and put at its place in the request (doors.py's `at`). A
 reference is its name (`--task MB-12`, a leading @ or # off) or its id (`--task-id task_412`), each of a list's one
-of the list (TYPES-20). The workspace is the caller's, and a thread the request names is the one it's run in unless
-it says another. The reply is the response's standard JSON, in a code block."""
+of the list (TYPES-20). The workspace is the caller's, and a channel the request names (with the thread in it) is
+the one it's run in unless it says another. The reply is the response's standard JSON, in a code block."""
 
 from __future__ import annotations
 
@@ -60,8 +60,22 @@ def usage(d: dict) -> str:
     return "usage: /" + d["usage"].removeprefix("pointman ")
 
 
-def run(group: str, verb: str, given: list[str], request, c, w, p, root) -> str:
-    """`/group verb` and the words after it (`given`), run as `p` in workspace `w` (and thread `root`, if any)."""
+def takes(fields: dict, name: str, kind: str) -> bool:
+    """Whether a request has a field `name` of message type `kind` (ChannelRef, PostRef)."""
+    f = fields.get(name)
+    return f is not None and f.message_type is not None and f.message_type.name == kind
+
+
+def one_of(a, b) -> bool:
+    """Whether two fields are halves of one oneof (CreatePost's `where`: a channel or a thread), so a request takes
+    one of them, never both."""
+    return a.containing_oneof is not None and b.containing_oneof is not None and \
+        a.containing_oneof.full_name == b.containing_oneof.full_name
+
+
+def run(group: str, verb: str, given: list[str], request, c, w, p, where) -> str:
+    """`/group verb` and the words after it (`given`), run as `p` in workspace `w` (and where it's run, if anywhere:
+    v1/commands.py's Where, a channel and the thread in it)."""
     d, cls, impl = table()[(group, verb)]
     if "anyone" not in d["callers"] and kind_of(p) not in {CALLERS[x] for x in d["callers"] if x in CALLERS}:
         raise ApiError(403, "forbidden", f"/{group} {verb} is for {' and '.join(d['callers'])}")
@@ -72,10 +86,12 @@ def run(group: str, verb: str, given: list[str], request, c, w, p, root) -> str:
         raise ApiError(404, "not_found", f"/{group} {verb} isn't served yet")
     fields = {f.name: f for f in cls.DESCRIPTOR.fields}
     body = request_of(d, cls.DESCRIPTOR, given)
-    thread = fields.get("thread")
-    if root is not None and "thread" not in body and thread is not None and thread.message_type is not None \
-            and thread.message_type.name == "ThreadRef":
-        body["thread"] = {"id": encode("thread", root["id"])}
+    if where is not None and not {"channel", "in_thread"} & body.keys() and takes(fields, "channel", "ChannelRef"):
+        thread = where.in_thread is not None and takes(fields, "in_thread", "PostRef")
+        if not (thread and one_of(fields["channel"], fields["in_thread"])):   # (a thread names its channel)
+            body["channel"] = {"id": encode("channel", where.channel)}
+        if thread:
+            body["in_thread"] = {"id": encode("post", where.in_thread)}
     check_given(d, body)
     if "workspace" in fields:
         body["workspace"] = {"id": encode("workspace", w.id)}

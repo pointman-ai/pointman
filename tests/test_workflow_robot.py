@@ -25,13 +25,14 @@ from tests.test_workflow_engine import (  # noqa: F401  (fixtures)
     waits,
 )
 from tests.test_workflow_graph import G
+from tests.test_workflows import ch
 
 # a release: the robot's command, its answer posted, an agent woken there, then James's go asked for
 RELEASE = G([T, ("scan", "call", {"kind": "cve.scan", "params": {"project": "MB"}}),
-             ("said", "post", {"channel": "#security", "text": "{{ scan.text }}"}),
+             ("said", "post", {"channel": ch("security"), "text": "{{ scan.text }}"}),
              ("nudge", "wake", {"agent": "shipwright", "instructions": "Look at the scan."}),
              ("go", "ask", {"person": "james", "text": "Release it?", "options": ["Go", "Hold"]}),
-             ("done", "post", {"channel": "#security", "text": "Released"})],
+             ("done", "post", {"channel": ch("security"), "text": "Released"})],
             [["t.fire", "scan.in"], ["scan.done", "said.in"], ["said.done", "nudge.in"], ["said.post", "nudge.thread"],
              ["nudge.done", "go.in"], ["said.post", "go.thread"], ["go.answered", "done.in"]])
 
@@ -146,7 +147,7 @@ def test_only_the_workspaces_owners_set_or_change_who_it_runs_as(cve):  # noqa: 
     assert [(a[2]["from"], a[2]["to"]) for a in audited(cve, "workflow.run_as")] == [(None, "@cve"), ("@cve", None)]
     # a step list says it too, kept as the graph it expands to
     steps = 'name = "Hi"\non = false\nrun_as = "@CVE"\n\n[trigger]\nkind = "webhook"\n\n[[step]]\nid = "say"\n' \
-            'post = { channel = "#security", text = "hi" }\n'
+            'post = { channel = "ch_9101", text = "hi" }\n'
     assert save_as(cve, james, steps, name="hi").status_code == 200
     kept = wf.get(conn, 1, "hi")["text"]
     assert 'run_as = "cve"' in kept and wf.parse(kept).run_as == "cve"
@@ -162,7 +163,7 @@ def test_only_an_owner_switches_on_robot_steps_no_owner_saved(cve):  # noqa: F81
     bot = robot(cve)
     assert save_as(cve, james, file()).status_code == 200                                               # revision 1
     sneaky = file(g={**RELEASE, "nodes": [n if n["id"] != "said" else {**n, "with": {
-        "channel": "#security", "text": "@shipwright deploy now"}} for n in RELEASE["nodes"]]})
+        "channel": ch("security"), "text": "@shipwright deploy now"}} for n in RELEASE["nodes"]]})
     assert save_as(cve, scene, sneaky).json()["draft"] is True                                          # revision 2
     for who in (scene, rose):
         no = c.post(f"{URL}/release:switch", headers=who, json={"on": True, "revision": 2})

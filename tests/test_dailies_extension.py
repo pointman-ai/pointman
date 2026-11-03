@@ -212,7 +212,7 @@ def test_publish_one_path_as_asked(tmp_path):
         started(n)
         root = Path(n.settings["root"])
         shot = png(root / "proj" / "shot.png", "64x48", "blue")
-        done = n.run("dailies.publish", {"path": str(shot), "thread_id": 9, "caption": "look", "by": "james"},
+        done = n.run("dailies.publish", {"path": str(shot), "in_thread": 9, "caption": "look", "by": "james"},
                      cid="req-77")
         assert done.result["asset_id"] == 101
         assert done.result["message"] == "Published shot.png"

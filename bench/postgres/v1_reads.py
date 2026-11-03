@@ -1,12 +1,12 @@
 """The apps' /v1 reads, timed in process (FastAPI's TestClient, no network) on a board you give it:
-channels, a channel's threads, a thread's posts, the inbox, events and who's available.
+channels, a channel's posts, a thread's replies, the inbox, events and who's available.
 
     uv run python bench/postgres/v1_reads.py DATA_DIR [--runs 200]
     MB_DATABASE_URL=postgresql://... uv run python bench/postgres/v1_reads.py DATA_DIR    # on Postgres
 
 It writes to the board it's given (a token for its owner, and a few posts so there are events to
-read): give it a copy. It uses only what core had before the Postgres port (create_app, admin, the
-/v1 routes), so the same script times main and the port. docs/dev/postgres.md has the results."""
+read): give it a copy. It uses only create_app, admin, board.post and the /v1 routes, on the flatter
+board's tables (MB-823). docs/dev/postgres.md has the results from before it, on threads."""
 
 from __future__ import annotations
 
@@ -39,15 +39,15 @@ def main() -> None:
     # the same few posts on every run, so there are events to read (a board copied before the event
     # log has none)
     general = conn.execute("SELECT id FROM channels WHERE name = 'general'").fetchone()[0]
-    root = board.post(conn, general, me["id"], "bench: events to read", title="bench")
+    root = board.post(conn, general, me["id"], "bench: events to read")
     for i in range(30):
-        p = board.post(conn, general, me["id"], f"bench post {i}", thread_id=root)
+        p = board.post(conn, general, me["id"], f"bench post {i}", in_thread=root)
         if i % 2:
             board.toggle_reaction(conn, p, me["id"], "👍")
     last = conn.execute("SELECT MAX(id) FROM events").fetchone()[0] or 0
-    ch = conn.execute("""SELECT channel_id FROM messages WHERE thread_id IS NULL AND deleted = 0
+    ch = conn.execute("""SELECT channel_id FROM messages WHERE in_thread IS NULL AND deleted = 0
                          GROUP BY channel_id ORDER BY COUNT(*) DESC LIMIT 1""").fetchone()[0]
-    thr = conn.execute("""SELECT id FROM messages WHERE thread_id IS NULL AND deleted = 0 AND id != ?
+    thr = conn.execute("""SELECT id FROM messages WHERE in_thread IS NULL AND deleted = 0 AND id != ?
                           ORDER BY reply_count DESC LIMIT 1""", (root,)).fetchone()[0]
     replies = conn.execute("SELECT reply_count FROM messages WHERE id = ?", (thr,)).fetchone()[0]
     c = TestClient(app)
@@ -55,15 +55,15 @@ def main() -> None:
     ws = "/v1/workspaces/ws_1"
     paths = {
         "channels": f"{ws}/channels",
-        "a channel's threads": f"{ws}/channels/{encode('channel', ch)}/threads",
-        "a thread's posts": f"{ws}/threads/{encode('thread', thr)}/posts",
+        "a channel's posts": f"{ws}/posts?channel={encode('channel', ch)}",
+        "a thread's replies": f"{ws}/posts?in_thread={encode('post', thr)}",
         "the inbox": f"{ws}/inbox",
         "events (the last 45)": f"{ws}/events?after=evt_{max(0, last - 45)}",
         "who's available": f"{ws}/available",
     }
     backend = "postgres" if os.environ.get("MB_DATABASE_URL") else "sqlite"
     print(f"{backend}, core from {Path(messageboard.__file__).parent}")
-    print(f"  {conn.execute('SELECT COUNT(*) FROM messages').fetchone()[0]} posts; the busiest channel's threads, "
+    print(f"  {conn.execute('SELECT COUNT(*) FROM messages').fetchone()[0]} posts; the busiest channel's posts, "
           f"the thread with the most replies ({replies}); events {max(0, last - 45)}..{last}")
     for name, url in paths.items():
         for _ in range(10):

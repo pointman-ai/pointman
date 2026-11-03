@@ -3,30 +3,30 @@
     {
       "name": "spawn",
       "usage": "/spawn <name> [client] [machine] [~/folder] [--profile <profile>]",
-      "summary": "Start a new agent in this thread, or bring back a despawned one; lines below the command are its task, which it starts on at once",
+      "summary": "Start a new agent in this channel, or bring back a despawned one; lines below the command are its task, which it starts on at once",
       "verbs": [],
-      "thread": false
+      "channel": false
     },
     {
       "name": "despawn",
       "usage": "/despawn <name>",
       "summary": "Remove an agent spawned from the board (its posts stay)",
       "verbs": [],
-      "thread": false
+      "channel": false
     },
     {
       "name": "pin",
       "usage": "/pin <link> [title]",
-      "summary": "Pin a link to this thread's title bar (agents see it in get_thread)",
+      "summary": "Pin a link to this channel's title bar (agents see it in get_channel)",
       "verbs": [],
-      "thread": true
+      "channel": true
     },
     {
       "name": "unpin",
       "usage": "/unpin <link or title>",
-      "summary": "Take a pinned link off this thread",
+      "summary": "Take a pinned link off this channel",
       "verbs": [],
-      "thread": true
+      "channel": true
     },
     {
       "name": "agent",
@@ -38,7 +38,7 @@
         "notes",
         "profile"
       ],
-      "thread": false
+      "channel": false
     },
     {
       "name": "member",
@@ -49,7 +49,7 @@
         "add",
         "remove"
       ],
-      "thread": false,
+      "channel": false,
       "app": true
     },
     {
@@ -61,7 +61,7 @@
         "create",
         "revoke"
       ],
-      "thread": false,
+      "channel": false,
       "app": true
     },
     {
@@ -74,14 +74,14 @@
         "reject",
         "rename"
       ],
-      "thread": false
+      "channel": false
     },
     {
       "name": "pair",
       "usage": "/pair [name]",
       "summary": "A one-time link to sign a new device in as you (shown to you only, works once for 10 minutes)",
       "verbs": [],
-      "thread": false,
+      "channel": false,
       "app": true
     },
     {
@@ -89,35 +89,35 @@
       "usage": "/add <extension>[==version|range] [--unverified] [--nodes a,b|all] · /add <name> --url <url> [--oauth] [--header K=secret:NAME] [--nodes a,b|all] · /add <name> --command <program> [--env K=secret:NAME] [--nodes a,b|all] [--args …]",
       "summary": "Add an extension, a client agents run on (claude, codex) or an MCP server, on every node or those named",
       "verbs": [],
-      "thread": false
+      "channel": false
     },
     {
       "name": "remove",
       "usage": "/remove <extension> [--nodes a,b|all]",
       "summary": "Stop an extension and take it off every node or those named (the catalogue keeps it); an MCP server goes from every node",
       "verbs": [],
-      "thread": false
+      "channel": false
     },
     {
       "name": "upgrade",
       "usage": "/upgrade [extension…] [--nodes a,b|all]",
       "summary": "Move extensions to the newest version in their range, then each node to core's build, on every node or those named",
       "verbs": [],
-      "thread": false
+      "channel": false
     },
     {
       "name": "list",
       "usage": "/list [--nodes a,b|all]",
       "summary": "The workspace's extensions, clients and MCP servers, with the nodes that have each",
       "verbs": [],
-      "thread": false
+      "channel": false
     },
     {
       "name": "sign-in",
       "usage": "/sign-in <name> [--nodes a,b|all]",
       "summary": "Sign in to an MCP server (OAuth) or an extension that runs in core, once for you: the link to open",
       "verbs": [],
-      "thread": false
+      "channel": false
     },
     {
       "name": "ext",
@@ -127,13 +127,13 @@
         "list",
         "remove"
       ],
-      "thread": false,
+      "channel": false,
       "cli": "core ext"
     },
     {
       "name": "secrets",
-      "usage": "/secrets list [flags] · /secrets get <secret> [flags] · /secrets update <secret> [flags] · /secrets revoke <secret> [flags] · /secrets reveal <secret> --signed <Signed> [flags] · /secrets ask <secret> --why <text> --thread <thread id> [flags] · /secrets add <name> pointman://secret/<name> · /secrets share <name>",
-      "summary": "The vault: a value is sealed on your device and only its pointer is sent (the apps' form, or `pointman secrets add`); share posts one's pointer in the thread again, to reveal and copy",
+      "usage": "/secrets list [flags] · /secrets get <secret> [flags] · /secrets update <secret> [flags] · /secrets revoke <secret> [flags] · /secrets reveal <secret> --signed <Signed> [flags] · /secrets ask <secret> --why <text> --channel <channel id> [flags] · /secrets add <name> pointman://secret/<name> · /secrets share <name>",
+      "summary": "The vault: a value is sealed on your device and only its pointer is sent (the apps' form, or `pointman secrets add`); share posts one's pointer in the channel again, to reveal and copy",
       "verbs": [
         "list",
         "get",
@@ -144,7 +144,7 @@
         "add",
         "share"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -157,7 +157,7 @@
         "delete",
         "new"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -165,7 +165,7 @@
       "usage": "/status [--nodes a,b|all]",
       "summary": "Each node: connected?, its agents' sessions, its jobs",
       "verbs": [],
-      "thread": false
+      "channel": false
     },
     {
       "name": "agents",
@@ -178,7 +178,7 @@
         "register",
         "move"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -188,7 +188,7 @@
       "verbs": [
         "get"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -198,7 +198,7 @@
       "verbs": [
         "list"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -210,7 +210,7 @@
         "get",
         "stop"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -220,7 +220,7 @@
       "verbs": [
         "list"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -231,7 +231,7 @@
         "list",
         "get"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -241,7 +241,7 @@
       "verbs": [
         "list"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -254,7 +254,7 @@
         "approve",
         "deny"
       ],
-      "thread": false,
+      "channel": false,
       "app": true,
       "typed": true
     },
@@ -266,17 +266,17 @@
         "list",
         "take"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
       "name": "unread-mentions",
-      "usage": "/unread-mentions list (--channel <channel name> | --channel-id <channel id>) [flags]",
+      "usage": "/unread-mentions list --channel <channel id> [flags]",
       "summary": "Your inbox, and what @mentions you",
       "verbs": [
         "list"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -286,27 +286,27 @@
       "verbs": [
         "update"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
       "name": "thread-read-states",
-      "usage": "/thread-read-states update --thread <thread id> [flags]",
+      "usage": "/thread-read-states update --post <post id> [flags]",
       "summary": "How far you've read",
       "verbs": [
         "update"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
       "name": "channel-read-states",
-      "usage": "/channel-read-states update (--channel <channel name> | --channel-id <channel id>) [flags]",
+      "usage": "/channel-read-states update --channel <channel id> [flags]",
       "summary": "How far you've read",
       "verbs": [
         "update"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -317,7 +317,7 @@
         "list",
         "clear"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -331,20 +331,20 @@
         "raise",
         "clear"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
       "name": "follows",
       "usage": "/follows list [flags] · /follows create --post <post id> · /follows delete --post <post id> · /follows complete --post <post id>",
-      "summary": "The side threads you follow",
+      "summary": "The threads you follow, each named by its first post",
       "verbs": [
         "list",
         "create",
         "delete",
         "complete"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -355,12 +355,12 @@
         "create",
         "close"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
       "name": "calls",
-      "usage": "/calls start --thread <thread id> [flags] · /calls join <call> · /calls leave <call> · /calls invite <call> (--agents <list of member name> | --agents-ids <list of member id>) [flags] · /calls show <call> --blocks <list of Block> [flags] · /calls end <call> · /calls get <call> · /calls list [flags] · /calls report <call> [flags] · /calls caption <call> --captions <list of Caption> · /calls close <call> [flags]",
+      "usage": "/calls start --channel <channel id> [flags] · /calls join <call> · /calls leave <call> · /calls invite <call> (--agents <list of member name> | --agents-ids <list of member id>) [flags] · /calls show <call> --blocks <list of Block> [flags] · /calls end <call> · /calls get <call> · /calls list [flags] · /calls report <call> [flags] · /calls caption <call> --captions <list of Caption> · /calls close <call> [flags]",
       "summary": "calls: start, join, leave, invite, show, end, get, list, report, caption, close",
       "verbs": [
         "start",
@@ -375,7 +375,7 @@
         "caption",
         "close"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -385,7 +385,7 @@
       "verbs": [
         "update"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -397,7 +397,7 @@
         "stop",
         "report"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -408,22 +408,36 @@
         "get",
         "update"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
       "name": "channels",
-      "usage": "/channels list [flags] · /channels get <channel> [flags] · /channels create <name> [flags] · /channels update <channel> --name <text> [flags] · /channels delete <channel> [flags] · /channels restore <channel> [flags]",
-      "summary": "channels: list, get, create, update, delete, restore",
+      "usage": "/channels list [flags] · /channels browse [flags] · /channels get <channel> [flags] · /channels create <name> [flags] · /channels update <channel> [flags] · /channels archive <channel> · /channels restore <channel> · /channels join <channel> · /channels leave <channel> · /channels move <channel> [flags]",
+      "summary": "channels: list, browse, get, create, update, archive, restore, join, leave, move",
       "verbs": [
         "list",
+        "browse",
         "get",
         "create",
         "update",
-        "delete",
-        "restore"
+        "archive",
+        "restore",
+        "join",
+        "leave",
+        "move"
       ],
-      "thread": false,
+      "channel": false,
+      "typed": true
+    },
+    {
+      "name": "channel-members",
+      "usage": "/channel-members list --channel <channel id> [flags]",
+      "summary": "channel-members: list",
+      "verbs": [
+        "list"
+      ],
+      "channel": false,
       "typed": true
     },
     {
@@ -433,55 +447,62 @@
       "verbs": [
         "open"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
       "name": "threads",
-      "usage": "/threads list [flags] · /threads get <thread> [flags] · /threads create <title> (--channel <channel name> | --channel-id <channel id>) [flags] · /threads update <thread> --title <a title> · /threads archive <thread> · /threads restore <thread> · /threads search --query <text> [flags]",
-      "summary": "threads: list, get, create, update, archive, restore, search",
+      "usage": "/threads get --post <post id>",
+      "summary": "Threads: a post's replies, named by that post",
+      "verbs": [
+        "get"
+      ],
+      "channel": false,
+      "typed": true
+    },
+    {
+      "name": "groups",
+      "usage": "/groups list · /groups create <name> · /groups update <group> [flags] · /groups delete <group>",
+      "summary": "Your own groups of channels, seen by nobody else",
       "verbs": [
         "list",
-        "get",
         "create",
         "update",
-        "archive",
-        "restore",
-        "search"
+        "delete"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
-      "name": "thread-pins",
-      "usage": "/thread-pins list --thread <thread id>",
-      "summary": "thread-pins: list",
+      "name": "channel-pins",
+      "usage": "/channel-pins list --channel <channel id>",
+      "summary": "channel-pins: list",
       "verbs": [
         "list"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
-      "name": "thread-files",
-      "usage": "/thread-files list --thread <thread id>",
-      "summary": "thread-files: list",
+      "name": "channel-files",
+      "usage": "/channel-files list --channel <channel id>",
+      "summary": "channel-files: list",
       "verbs": [
         "list"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
       "name": "github-watches",
-      "usage": "/github-watches create <pr> --thread <thread id> · /github-watches list --thread <thread id> · /github-watches delete --thread <thread id> --github-watch <github watch id>",
-      "summary": "A thread's watches of PRs' CI (/github-watches create, list, delete), each a person's or an agent's",
+      "usage": "/github-watches create <pr> --channel <channel id> [flags] · /github-watches list --channel <channel id> · /github-watches delete --github-watch <github watch id> --channel <channel id>",
+      "summary": "A channel's watches of PRs' CI (/github-watches create, list, delete), each a person's or an agent's",
       "verbs": [
         "create",
         "list",
         "delete"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -492,7 +513,7 @@
         "list",
         "run"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -503,7 +524,7 @@
         "list",
         "publish"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -513,7 +534,7 @@
       "verbs": [
         "list"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -523,7 +544,7 @@
       "verbs": [
         "list"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -533,7 +554,7 @@
       "verbs": [
         "list"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -548,12 +569,12 @@
         "uninstall",
         "approve"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
       "name": "mcp-servers",
-      "usage": "/mcp-servers create <name> [flags] · /mcp-servers update --mcp-server <extension id> [flags] · /mcp-servers delete --mcp-server <extension id> · /mcp-servers ask --server <text> --why <text> --thread <thread id>",
+      "usage": "/mcp-servers create <name> [flags] · /mcp-servers update --mcp-server <extension id> [flags] · /mcp-servers delete --mcp-server <extension id> · /mcp-servers ask --server <text> --why <text> --channel <channel id>",
       "summary": "mcp-servers: create, update, delete, ask",
       "verbs": [
         "create",
@@ -561,7 +582,7 @@
         "delete",
         "ask"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -573,7 +594,7 @@
         "get",
         "answer"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -584,7 +605,7 @@
         "grant",
         "revoke"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -598,7 +619,7 @@
         "delete",
         "share"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -608,7 +629,7 @@
       "verbs": [
         "create"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -618,7 +639,7 @@
       "verbs": [
         "list"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -629,7 +650,7 @@
         "create",
         "complete"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -642,7 +663,7 @@
         "update",
         "delete"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -652,7 +673,7 @@
       "verbs": [
         "get"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -662,7 +683,7 @@
       "verbs": [
         "offer"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -672,7 +693,7 @@
       "verbs": [
         "get"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -682,19 +703,19 @@
       "verbs": [
         "create"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
       "name": "github-follows",
-      "usage": "/github-follows list [flags] · /github-follows create (--channel <channel name> | --channel-id <channel id>) [flags] · /github-follows delete --github-follow <github follow id>",
+      "usage": "/github-follows list [flags] · /github-follows create [flags] · /github-follows delete --github-follow <github follow id>",
       "summary": "github-follows: list, create, delete",
       "verbs": [
         "list",
         "create",
         "delete"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -705,7 +726,7 @@
         "list",
         "rename"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -717,7 +738,7 @@
         "list",
         "delete"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -730,7 +751,7 @@
         "create",
         "cancel"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -740,7 +761,7 @@
       "verbs": [
         "list"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -750,7 +771,7 @@
       "verbs": [
         "update"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -760,7 +781,7 @@
       "verbs": [
         "keep"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -772,7 +793,7 @@
         "approve",
         "reject"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -784,13 +805,13 @@
         "fix",
         "check"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
       "name": "panes",
       "usage": "/panes create [flags] · /panes list [flags] · /panes get <pane> · /panes delete <pane> · /panes control <pane> [flags] · /panes open [flags] · /panes move --address <text> --to <text> [flags] · /panes close --address <text> · /panes set --address <text> --state <Struct>",
-      "summary": "Your panes: an extension's, a video's or a call's, open on a machine beside your threads",
+      "summary": "Your panes: an extension's, a video's or a call's, open on a machine beside your channels",
       "verbs": [
         "create",
         "list",
@@ -802,7 +823,7 @@
         "close",
         "set"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -814,7 +835,7 @@
         "update",
         "read"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -827,7 +848,7 @@
         "update",
         "create"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -837,7 +858,7 @@
       "verbs": [
         "get"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -856,7 +877,7 @@
         "move",
         "suggest"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -874,7 +895,7 @@
         "discuss",
         "move"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -893,7 +914,7 @@
         "archive",
         "restore"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -910,7 +931,7 @@
         "rank",
         "discuss"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -921,7 +942,7 @@
         "list",
         "undo"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -932,7 +953,7 @@
         "list",
         "create"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -943,7 +964,7 @@
         "list",
         "create"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -954,7 +975,7 @@
         "get",
         "update"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -965,7 +986,7 @@
         "get",
         "update"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -978,7 +999,7 @@
         "update",
         "delete"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -988,7 +1009,7 @@
       "verbs": [
         "list"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -998,7 +1019,7 @@
       "verbs": [
         "get"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1008,7 +1029,7 @@
       "verbs": [
         "input"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1020,7 +1041,7 @@
         "get",
         "update"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1030,7 +1051,7 @@
       "verbs": [
         "get"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1040,7 +1061,7 @@
       "verbs": [
         "list"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1050,7 +1071,7 @@
       "verbs": [
         "list"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1061,7 +1082,7 @@
         "get",
         "update"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1073,7 +1094,7 @@
         "delete",
         "generate"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1083,7 +1104,7 @@
       "verbs": [
         "get"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1093,7 +1114,7 @@
       "verbs": [
         "create"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1103,7 +1124,7 @@
       "verbs": [
         "create"
       ],
-      "thread": false,
+      "channel": false,
       "app": true,
       "typed": true
     },
@@ -1116,7 +1137,7 @@
         "list",
         "delete"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1131,7 +1152,7 @@
         "join",
         "leave"
       ],
-      "thread": false,
+      "channel": false,
       "app": true,
       "typed": true
     },
@@ -1144,7 +1165,7 @@
         "create",
         "delete"
       ],
-      "thread": false,
+      "channel": false,
       "app": true,
       "typed": true
     },
@@ -1155,7 +1176,7 @@
       "verbs": [
         "get"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1169,12 +1190,12 @@
         "delete",
         "recall"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
       "name": "permissions",
-      "usage": "/permissions create <rule> --why <text> --thread <thread id> [flags] · /permissions get <permission> · /permissions approve <permission> --signed <Signed> · /permissions decline <permission>",
+      "usage": "/permissions create <rule> --why <text> --channel <channel id> [flags] · /permissions get <permission> · /permissions approve <permission> --signed <Signed> · /permissions decline <permission>",
       "summary": "permissions: create, get, approve, decline",
       "verbs": [
         "create",
@@ -1182,7 +1203,7 @@
         "approve",
         "decline"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1192,12 +1213,12 @@
       "verbs": [
         "list"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
       "name": "posts",
-      "usage": "/posts create <blocks>... --thread <thread id> [flags] · /posts list [flags] · /posts get <post> · /posts update <post> --blocks <list of Block> · /posts delete <post> · /posts search --query <text> [flags] · /posts pin <post> [flags] · /posts unpin <post> · /posts link <post> (--task <task name> | --task-id <task id>) [flags] · /posts unlink <post> (--task <task name> | --task-id <task id>)",
+      "usage": "/posts create <blocks>... [flags] · /posts list [flags] · /posts get <post> · /posts update <post> --blocks <list of Block> · /posts delete <post> · /posts search --query <text> [flags] · /posts pin <post> [flags] · /posts unpin <post> · /posts link <post> (--task <task name> | --task-id <task id>) [flags] · /posts unlink <post> (--task <task name> | --task-id <task id>)",
       "summary": "posts: create, list, get, update, delete, search, pin, unpin, link, unlink",
       "verbs": [
         "create",
@@ -1211,7 +1232,7 @@
         "link",
         "unlink"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1222,7 +1243,7 @@
         "create",
         "delete"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1233,7 +1254,7 @@
         "answer",
         "settle"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1243,7 +1264,7 @@
       "verbs": [
         "tap"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1253,7 +1274,7 @@
       "verbs": [
         "list"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1266,7 +1287,7 @@
         "delete",
         "move"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1276,7 +1297,7 @@
       "verbs": [
         "register"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1287,19 +1308,19 @@
         "create",
         "seal"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
       "name": "syncs",
-      "usage": "/syncs list [flags] · /syncs create <path> [flags] · /syncs delete <sync>",
+      "usage": "/syncs list [flags] · /syncs create <path> --channel <channel id> [flags] · /syncs delete <sync>",
       "summary": "syncs: list, create, delete",
       "verbs": [
         "list",
         "create",
         "delete"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1309,7 +1330,7 @@
       "verbs": [
         "get"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1320,7 +1341,7 @@
         "get",
         "answer"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1335,7 +1356,7 @@
         "read",
         "wait"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1346,7 +1367,7 @@
         "list",
         "append"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1356,7 +1377,7 @@
       "verbs": [
         "attach"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1368,7 +1389,7 @@
         "list",
         "search"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1378,7 +1399,7 @@
       "verbs": [
         "get"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1388,7 +1409,7 @@
       "verbs": [
         "get"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1398,7 +1419,7 @@
       "verbs": [
         "update"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1408,7 +1429,7 @@
       "verbs": [
         "list"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1419,7 +1440,7 @@
         "record",
         "list"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1441,7 +1462,7 @@
         "archive",
         "restore"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1451,7 +1472,7 @@
       "verbs": [
         "update"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1461,7 +1482,7 @@
       "verbs": [
         "list"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1471,7 +1492,7 @@
       "verbs": [
         "list"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1481,7 +1502,7 @@
       "verbs": [
         "get"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     },
     {
@@ -1492,7 +1513,7 @@
         "get",
         "update"
       ],
-      "thread": false,
+      "channel": false,
       "typed": true
     }
   ],

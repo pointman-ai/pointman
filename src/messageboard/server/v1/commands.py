@@ -1,7 +1,7 @@
 """Every board command, run as whoever sends it (James, thread 7431 [13755], [13773]: the CLI and slash commands
 mirror each other). `pointman <command> …` and a private command in the apps' composer both come here as the
-command's text; a command that's posted in a thread (/pin, /secrets share, an extension's verb) runs as a post of it
-would, through v1/conversations.py's `command`, in the thread the call names.
+command's text; a command that's posted in a channel (/pin, /secrets share, an extension's verb) runs as a post of it
+would, through v1/conversations.py's `command`, in the channel (or the thread in it) the call names.
 
 - **The .proto's:** a typed group's verb (`/tasks list`, `/secrets get`: TYPES-8) runs as its /next route does
   (typed/slash.py); a group's hand-written verbs (`/secrets add`) run here.
@@ -12,7 +12,7 @@ would, through v1/conversations.py's `command`, in the thread the call names.
   command (`Run /pin …`). Since this one route runs every command, such a call runs only the command its card names,
   as a route would bound it, and never one that makes a token or a pairing (/token, /member, /pair, and a typed one
   whose route approvals.NEVER names: /pairings create).
-- **The answer:** `reply`, markdown for whoever ran it only; `post` when it posted in the thread; `setup` for a spawn
+- **The answer:** `reply`, markdown for whoever ran it only; `post` when it posted in the channel; `setup` for a spawn
   that waits on its setup card.
 - **Secrets:** core never holds a value (vault.py). `/secrets add NAME pointman://secret/NAME` is what a client sends
   once it has sealed the value itself, and `pointman://secret/NAME` in a post is a pointer to it; any other value is
@@ -24,6 +24,7 @@ from __future__ import annotations
 import re
 import shlex
 import sqlite3
+from typing import NamedTuple
 
 import anyio
 from fastapi import APIRouter, Depends, Request, Response
@@ -64,8 +65,8 @@ def list_commands(request: Request, w: Workspace = Depends(workspace), p=Depends
 def run_command(body: CommandRun, request: Request, w: Workspace = Depends(workspace), p=Depends(actor),
                 c: sqlite3.Connection = Depends(conn)):
     """Any slash command, run as you: what `pointman <command>` and the apps' private commands send. One that acts
-    in a thread (/pin, /unpin, /secrets share, an extension's verb, a /spawn's card) needs `thread`, and
-    posts there as it would posted; the rest answer only you. Each needs the role its own route does; /member,
+    in a channel (/pin, /unpin, /secrets share, an extension's verb, a /spawn's card) needs `channel` (and
+    `in_thread` for a thread in it), and posts there as it would posted; the rest answer only you. Each needs the role its own route does; /member,
     /token, /machine and /pair are a workspace's owners' and admins', from an app, and their reply can hold a new
     token or a pairing link: show it to you, once. `/spawn` from a profile whose dependencies need setting up
     answers its setup card in `setup` (approvals.py)."""
@@ -74,29 +75,32 @@ def run_command(body: CommandRun, request: Request, w: Workspace = Depends(works
     text = body.text.strip()
     name = text.split(maxsplit=1)[0][1:].lower() if text.startswith("/") else ""
     under_card(c, p, name)
-    root = in_thread(c, w, p, body.thread) if body.thread is not None else None
+    where = run_in(c, w, p, body.channel, body.in_thread) \
+        if body.channel is not None or body.in_thread is not None else None
     try:
         given = words(text)[1:] if name in table.TYPED else []
         if given and slash.door(name, given[0].lower()) is not None:     # the .proto's (TYPES-8)
-            return CommandResult(reply=slash.run(name, given[0].lower(), given[1:], request, c, w, p, root))
+            return CommandResult(reply=slash.run(name, given[0].lower(), given[1:], request, c, w, p, where))
         if name in admin_commands.NAMES:
             if p.token_kind != "app" or not admin_commands.may(w.role, p.kind):
                 raise ApiError(403, "forbidden", "a workspace's owners and admins run these, from an app")
             return CommandResult(reply=admin_commands.run(c, p, w.id, text, request.app.state.ctx.base_url(request)))
-        if name == "agent" and root is None:        # `pointman agent`: unposted
+        if name == "agent" and where is None:       # `pointman agent`: unposted
             with core_db.transaction(c):
                 return CommandResult(reply=agent_extensions.change(c, _registry(request), p, w.id,
                                                                    *agent_extensions.parse(text)))
-        if name in ("spawn", "despawn") and root is None:          # `pointman spawn|despawn`: the card in #general
+        if name in ("spawn", "despawn"):            # `pointman spawn|despawn`: the card in the channel named
             with core_db.transaction(c):
-                reply, setup = spawning.from_terminal(c, p.member_id, text, request.app.state.ctx)
+                reply, setup = spawning.from_terminal(c, p.member_id, text, request.app.state.ctx,
+                                                      channel_id=where.channel if where else None,
+                                                      in_thread=where.in_thread if where else None)
             return CommandResult(reply=reply, setup=setup)
         if name == "secrets":
-            return secrets(request, c, w, p, text, root)
+            return secrets(request, c, w, p, text, where)
         if name in RUN:
-            return CommandResult(reply=RUN[name](Call(request, c, w, p, root), words(text)[1:]))
+            return CommandResult(reply=RUN[name](Call(request, c, w, p, where), words(text)[1:]))
         if name in table.HAND or extension_verbs(request, c, w, name):
-            return posted(request, c, w, p, text, root, name)
+            return posted(request, c, w, p, text, where, name)
         if name in table.BY_NAME:                   # a typed group, with none of its verbs
             raise Usage(f"usage: {table.BY_NAME[name]['usage']}")
     except Usage as e:
@@ -121,14 +125,30 @@ def under_card(c: sqlite3.Connection, p, name: str) -> None:
                                          "what it named, so it needs a card of its own")
 
 
-def in_thread(c: sqlite3.Connection, w: Workspace, p, thread) -> sqlite3.Row:
-    """The thread a command runs in (thr_… or its number), as the caller sees it."""
-    n = terminals.thread_number(thread)
-    root = terminals.root_in(c, w.id, n) if n is not None else None
-    if root is None:
-        raise not_found("thread")
-    visible(c, w, p, root["channel_id"])
-    return root
+class Where(NamedTuple):
+    """Where a command runs: a channel's id, and the first post of a thread in it (None: the channel itself)."""
+    channel: int
+    in_thread: int | None = None
+
+
+def run_in(c: sqlite3.Connection, w: Workspace, p, channel, in_thread) -> Where:
+    """The channel a command runs in (ch_… or its number), and the thread in it (a post, post_… or its number: a
+    reply's own means the thread it's in), as the caller sees them. A thread alone names its channel."""
+    post = None
+    if in_thread is not None:
+        n = str(in_thread).removeprefix("post_")
+        post = c.execute("SELECT id, in_thread, channel_id FROM messages WHERE id = ? AND deleted = 0",
+                         (int(n),)).fetchone() if n.isdigit() and not isinstance(in_thread, bool) else None
+        if post is None:
+            raise not_found("thread")
+    n = terminals.channel_number(channel) if channel is not None else post["channel_id"]
+    ch = terminals.channel_in(c, w.id, n) if n is not None else None
+    if ch is None:
+        raise not_found("channel")
+    if post is not None and post["channel_id"] != ch["id"]:
+        raise ApiError(422, "invalid_request", f"in_thread: post_{post['id']} isn't in ch_{ch['id']}")
+    visible(c, w, p, ch["id"])
+    return Where(ch["id"], (post["in_thread"] or post["id"]) if post is not None else None)
 
 
 def extension_verbs(request: Request, c: sqlite3.Connection, w: Workspace, name: str) -> bool:
@@ -136,12 +156,13 @@ def extension_verbs(request: Request, c: sqlite3.Connection, w: Workspace, name:
     return m is not None and any(cmd.slash for cmd in m.commands)
 
 
-def posted(request: Request, c: sqlite3.Connection, w: Workspace, p, text: str, root, name: str) -> CommandResult:
-    """A command that posts in a thread, as posting it there would (conversations.command)."""
-    if root is None:
-        raise Usage(f"/{name} acts in a thread: say which (`thread`; `--thread N` on the CLI)")
+def posted(request: Request, c: sqlite3.Connection, w: Workspace, p, text: str, where: Where | None,
+           name: str) -> CommandResult:
+    """A command that posts in a channel, as posting it there would (conversations.command)."""
+    if where is None:
+        raise Usage(f"/{name} acts in a channel: say which (`channel`; `--channel ch_N` on the CLI)")
     with core_db.transaction(c):
-        mid = command(c, p, text, root["id"], root["channel_id"], registry=_registry(request),
+        mid = command(c, p, text, channel_id=where.channel, in_thread=where.in_thread, registry=_registry(request),
                       workspace_id=w.id, ctx=request.app.state.ctx)
     if mid is None:
         raise Usage(f"/{name} takes one of: {', '.join(table.BY_NAME.get(name, {}).get('verbs') or [])}")
@@ -152,10 +173,10 @@ def posted(request: Request, c: sqlite3.Connection, w: Workspace, p, text: str, 
 
 
 class Call:
-    """What a run command has: the request, the connection, the workspace, who's running it, and its thread."""
+    """What a run command has: the request, the connection, the workspace, who's running it, and where."""
 
-    def __init__(self, request: Request, c: sqlite3.Connection, w: Workspace, p, root) -> None:
-        self.request, self.c, self.w, self.p, self.root = request, c, w, p, root
+    def __init__(self, request: Request, c: sqlite3.Connection, w: Workspace, p, where: Where | None) -> None:
+        self.request, self.c, self.w, self.p, self.where = request, c, w, p, where
 
     @property
     def ctx(self):
@@ -470,15 +491,15 @@ def ext(x: Call, given: list[str]) -> str:
 # ---------------------------------------------------------------- the vault: /secrets
 
 
-def secrets(request: Request, c: sqlite3.Connection, w: Workspace, p, text: str, root) -> CommandResult:
-    """/secrets add and share, the vault's hand-written verbs (the rest are typed: typed/slash.py). In a thread each
+def secrets(request: Request, c: sqlite3.Connection, w: Workspace, p, text: str, where: Where | None) -> CommandResult:
+    """/secrets add and share, the vault's hand-written verbs (the rest are typed: typed/slash.py). In a channel each
     posts there (secret_access.run); a sealed add answers you without one, and share only goes in one. A value is
     never taken (secret_access.parse refuses it)."""
     action, name, _ = secret_access.parse(text)     # (add or share, else its usage)
-    if root is not None:
-        return posted(request, c, w, p, text, root, "secrets")
+    if where is not None:
+        return posted(request, c, w, p, text, where, "secrets")
     if action == "share":
-        raise Usage(secret_access.IN_A_THREAD)
+        raise Usage(secret_access.IN_A_CHANNEL)
     with core_db.transaction(c):
         s = secret_access.pointed(c, w.id, name, p.member_id)
     return CommandResult(reply=f"**{name}** v{s['version']} is in the vault: `pointman://secret/{name}`.")

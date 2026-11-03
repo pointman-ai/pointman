@@ -7,9 +7,10 @@ followed repo's PRs, reviews, CI, issues, pushes and releases into the channel t
 - **The App's** deliveries carry their installation, and post only in channels of workspaces that
   connected it; a repo webhook's post wherever its repo is followed.
 - **Once:** each delivery id is kept a week, so GitHub's retries never post twice.
-- **Threads:** each PR and issue gets its own thread in the following channel (`#42 Title`), and
-  its reviews, comments, CI and merge go there. Pushes to the default branch, and CI on it, go to
-  one thread per repo and branch; releases to one per repo.
+- **Threads:** each PR and issue gets its own thread in the following channel: a post that starts
+  with its `#42 Title`, and its reviews, comments, CI and merge as replies in that post's thread.
+  Pushes to the default branch, and CI on it, go to one thread per repo and branch; releases to one
+  per repo.
 - **Quiet:** edits, labels, new commits on a PR and passing CI are left out; CI that passes after
   failing says so. Text from GitHub never @mentions anyone on the board.
 """
@@ -48,11 +49,11 @@ def verify(secret: str, body: bytes, signature: str | None) -> bool:
 
 @dataclass
 class Post:
-    series: str                 # the thread it belongs in, made the first time
-    title: str                  # that thread's title
+    series: str                 # the thread it belongs in (its first post's meta), made the first time
+    title: str                  # that thread's first post's first line
     text: str
-    opener: str = ""            # the thread's first post, when this event isn't the one that opens it
-    opens: bool = False         # this event's text is the thread's first post
+    opener: str = ""            # the rest of the thread's first post, when this event isn't the one that opens it
+    opens: bool = False         # this event's text is the rest of the thread's first post
     meta: dict = field(default_factory=dict)
 
 
@@ -198,15 +199,16 @@ def member(conn) -> int:
     return db.ensure_member(conn, HANDLE, "GitHub", "robot", DESCRIPTION)
 
 
-def _thread(conn, channel_id: int, author: int, p: Post) -> tuple[int | None, bool]:
-    """The thread for p's series in this channel, made the first time: (id, whether p opened it)."""
-    row = conn.execute(f"""SELECT id FROM messages WHERE channel_id = ? AND thread_id IS NULL AND deleted = 0
+def _thread(conn, channel_id: int, author: int, p: Post) -> tuple[int, bool]:
+    """The first post of p's series' thread in this channel, posted the first time: (its id, whether p opened
+    it)."""
+    row = conn.execute(f"""SELECT id FROM messages WHERE channel_id = ? AND in_thread IS NULL AND deleted = 0
                           AND {db.json_text('meta', 'series')} = ? ORDER BY id DESC LIMIT 1""",
                        (channel_id, p.series)).fetchone()
     if row:
         return row["id"], False
-    first = p.text if p.opens else p.opener
-    return board.post(conn, channel_id, author, first, title=p.title, meta={"series": p.series, **p.meta}), p.opens
+    first = f"{p.title}\n\n{p.text if p.opens else p.opener}"
+    return board.post(conn, channel_id, author, first, meta={"series": p.series, **p.meta}), p.opens
 
 
 def handled(conn, delivery: str | None) -> bool:
@@ -234,7 +236,7 @@ def deliver(conn, event: str, delivery: str | None, payload: dict) -> list[int]:
         return []
     run = payload.get("workflow_run") or {}
     if event == "workflow_run" and payload.get("action") == "completed" and run:
-        # PRs' CI watched from threads (github_watch.py): checked on the next pass, followed or not
+        # PRs' CI watched from channels (github_watch.py): checked on the next pass, followed or not
         numbers = [int(p["number"]) for p in run.get("pull_requests") or [] if str(p.get("number", "")).isdigit()]
         marks = ",".join("?" * len(numbers))
         conn.execute(f"""UPDATE github_watches SET due_at = 0 WHERE done_at IS NULL AND LOWER(repo) = LOWER(?)
@@ -263,11 +265,11 @@ def deliver(conn, event: str, delivery: str | None, payload: dict) -> list[int]:
     made = []
     for f in follows:
         for p in posts:
-            thread_id, opened = _thread(conn, f["channel_id"], author, p)
+            first, opened = _thread(conn, f["channel_id"], author, p)
             if opened:
-                made.append(thread_id)
+                made.append(first)
             else:
-                made.append(board.post(conn, f["channel_id"], author, p.text, thread_id=thread_id))
+                made.append(board.post(conn, f["channel_id"], author, p.text, in_thread=first))
     return made
 
 

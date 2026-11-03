@@ -5,8 +5,9 @@ moving and stopping are a person's."""
 import time
 
 from messageboard.server import db, names
-from tests.test_board import channel_id, env  # noqa: F401  (a fixture)
-from tests.test_v1 import new_post, new_thread, ok
+from tests import fake_waker
+from tests.test_board import env  # noqa: F401  (a fixture)
+from tests.test_v1 import ok
 
 NEXT = "/v1/workspaces/ws_1"
 
@@ -91,9 +92,9 @@ def test_registering_and_moving_are_a_persons(env):  # noqa: F811
 
 def test_unregistered_agents(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
-    general, thread = work(env)
-    new_post(c, scene, f"thr_{thread}", "On it")
-    new_post(c, env["editor"], f"thr_{thread}", "Me too")
+    channel, _ = work(env)
+    fake_waker.post(c, scene, channel, "On it")
+    fake_waker.post(c, env["editor"], channel, "Me too")
     r = c.get(f"{NEXT}/unregistered-agents", headers=james)
     assert r.status_code == 200, r.text
     got = {a["handle"]: a for a in r.json()["agents"]}
@@ -105,24 +106,23 @@ def test_unregistered_agents(env):  # noqa: F811
 
 
 def work(env):  # noqa: F811
-    """A task, and a thread whose first post names it: a run woken there is on it."""
+    """A task, and a channel "Work" whose first post names it: a run woken there is on it. (The channel, the post.)"""
     c, james = env["client"], env["james"]
     ok(c.post(f"{NEXT}/projects", headers=james, json={"project": {"key": "MB", "work": {"title": "Message Board"}}}), 201)
     ok(c.post(f"{NEXT}/tasks", headers=james, json={"project": {"name": "MB"}, "task": {"work": {"title": "At work"}}}),
        201)                                                                                                    # MB-1
-    general = channel_id(c, james, "general")
-    root = new_thread(c, james, "Work", "@scene MB-1 please", channel=f"ch_{general}")
-    return general, int(root["id"][4:])
+    channel = fake_waker.channel(env["data"], "Work", "james", "@scene MB-1 please")
+    return channel, fake_waker.kept(env["data"], "SELECT last_post_id FROM channels WHERE id = ?", channel)
 
 
 def test_runs_and_who_is_at_work(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
-    general, thread = work(env)
+    channel, first = work(env)
     conn = db.connect(env["data"] / "board.db")
     agent = member(conn, "scene")
-    run = conn.execute("""INSERT INTO agent_runs (member_id, channel_id, thread_id, trigger_message_id, status, started_at,
-                          activity) VALUES (?, ?, ?, ?, 'running', ?, 'Reading the thread') RETURNING id""",
-                       (agent, general, thread, thread, time.time() - 60)).fetchone()[0]
+    run = conn.execute("""INSERT INTO agent_runs (member_id, channel_id, trigger_message_id, status, started_at,
+                          activity) VALUES (?, ?, ?, 'running', ?, 'Reading the channel') RETURNING id""",
+                       (agent, channel, first, time.time() - 60)).fetchone()[0]
     for doing in ("Editing agents.py", "Running the suite"):
         conn.execute("UPDATE agent_runs SET activity = ? WHERE id = ?", (doing, run))
 
@@ -130,16 +130,16 @@ def test_runs_and_who_is_at_work(env):  # noqa: F811
     assert r.status_code == 200, r.text
     (got,) = r.json()["runs"]
     assert got["id"] == f"run_{run}" and got["agent"] == {"id": f"mem_{agent}", "name": "scene"}
-    assert (got["state"], got["channel"], got["thread"], got["trigger"]) == (
-        "STATE_RUNNING", {"id": f"ch_{general}", "name": "general"}, {"id": f"thr_{thread}"}, {"id": f"post_{thread}"})
+    assert (got["state"], got["channel"], got["trigger"]) == (
+        "STATE_RUNNING", {"id": f"ch_{channel}"}, {"id": f"post_{first}"})          # a channel by id only
     task = got["item"]["item"]["id"]
     assert got["item"]["how"] == "HOW_MENTIONED" and task.startswith("task_") and got["item"]["item"]["name"] == "MB-1"
     linked = r.json()["linked"]
-    # what it links, once each (convert.linked): the agent, the post that woke it and its author, its thread, its task
+    # what it links, once each (convert.linked): the agent, the post that woke it and its author, its channel, its task
     kinds = {m["handle"]: m["kind"] for m in linked["members"]}
     assert kinds == {"scene": "KIND_AGENT", "james": "KIND_PERSON"}
     assert [p["id"] for p in linked["posts"]] == [got["trigger"]["id"]]
-    assert [t["title"] for t in linked["threads"]] == ["Work"]
+    assert {"id": f"ch_{channel}", "kind": "KIND_CHANNEL", "name": "Work"} in linked["channels"]
     assert [(t["id"], t["ref"], t["state"]["category"]) for t in linked["tasks"]] == [(task, "MB-1", "CATEGORY_BACKLOG")]
     assert c.get(f"{NEXT}/runs/run_{run}", headers=scene).json()["run"] == got
     # filters and pages: by agent (an id or a handle), since a time, a page at a time
@@ -156,15 +156,15 @@ def test_runs_and_who_is_at_work(env):  # noqa: F811
     assert [a["activity"] for a in first["activity"] + rest["activity"]] == [a["activity"] for a in steps.json()["activity"]]
     assert c.get(f"{NEXT}/runs/run_{run}/activity", headers=james, params={"after": "x"}).status_code == 400
 
-    # at work now: the run, in its thread, on its task, with what it did just before
+    # at work now: the run, in its channel, on its task, with what it did just before
     r = c.get(f"{NEXT}/at-work", headers=james)
     assert r.status_code == 200, r.text
     (row,) = r.json()["atWork"]
     assert (row["agent"], row["how"], row["state"], row["run"]) == (
         {"id": f"mem_{agent}", "name": "scene"}, "HOW_RUN", "STATE_WORKING", {"id": f"run_{run}"})
     assert row["activity"] == "Running the suite" and row["recent"][0]["text"] == "Editing agents.py"
-    assert {"id": f"thr_{thread}", "title": "Work", "channel": {"id": f"ch_{general}", "name": "general"}} in \
-        r.json()["linked"]["threads"]
+    assert row["channel"] == {"id": f"ch_{channel}"}
+    assert {"id": f"ch_{channel}", "kind": "KIND_CHANNEL", "name": "Work"} in r.json()["linked"]["channels"]
     assert c.get(f"{NEXT}/at-work/scene", headers=james).json()["atWork"] == row
     assert c.get(f"{NEXT}/at-work/mem_{agent}", headers=james).json()["atWork"] == row
 
@@ -181,15 +181,13 @@ def test_runs_and_who_is_at_work(env):  # noqa: F811
 
 def test_list_available(env):  # noqa: F811
     c, james = env["client"], env["james"]
-    general, thread = work(env)
-    r = c.get(f"{NEXT}/available", headers=james, params={"thread": f"thr_{thread}"})
+    channel, _ = work(env)
+    r = c.get(f"{NEXT}/available", headers=james, params={"channel": f"ch_{channel}"})
     assert r.status_code == 200, r.text
     shown = {m["handle"]: m for m in r.json()["linked"]["members"]}
     assert "scene" in shown and {a["member"]["id"] for a in r.json()["available"]} == {m["id"] for m in
                                                                                           shown.values()}
-    assert c.get(f"{NEXT}/available", headers=james, params={"thread": "thr_99999"}).status_code == 404
-    # a query's text is a Ref: an id when it's shaped as one, else its name (TYPES-20): #general by name
-    by_name = c.get(f"{NEXT}/available", headers=james, params={"channel": "general"})
-    assert by_name.status_code == 200 and by_name.json()["available"], by_name.text
-    assert c.get(f"{NEXT}/available", headers=james, params={"channel": "nowhere"}).status_code == 404
+    assert c.get(f"{NEXT}/available", headers=james, params={"channel": "ch_99999"}).status_code == 404
+    # a channel is named by its id only (MB-822: names repeat), so a name is refused, not looked up
+    assert c.get(f"{NEXT}/available", headers=james, params={"channel": "general"}).status_code in (400, 422)
     assert c.get(f"{NEXT}/available", headers=env["mac"]).status_code == 200       # a node reads, as /v1

@@ -22,25 +22,19 @@ def ok(r, status: int = 200) -> dict:
     return r.json()
 
 
-def general(c, headers) -> str:
-    """#general's id (ch_1)."""
-    return next(ch["id"] for ch in ok(c.get(f"{BASE}/channels", headers=headers))["channels"]
-                if ch.get("name") == "general")
-
-
 def words(text: str) -> list[dict]:
     return [{"text": {"markdown": text}}]
 
 
-def new_thread(c, headers, title: str, text: str, channel: str | None = None) -> dict:
-    """A thread in `channel` (#general unless given), started with these words: CreateThread's thread."""
-    body = {"channel": {"id": channel or general(c, headers)}, "title": title, "blocks": words(text)}
-    return ok(c.post(f"{BASE}/threads", json=body, headers=headers), 201)["thread"]
+def new_channel(c, headers, name: str, text: str | None = None) -> dict:
+    """A new channel, with these words as its first post if given: CreateChannel's channel."""
+    body = {"name": name, **({"blocks": words(text)} if text else {})}
+    return ok(c.post(f"{BASE}/channels", json=body, headers=headers), 201)["channel"]
 
 
-def new_post(c, headers, thread: str, text: str) -> dict:
-    """A reply in the thread (thr_12): CreatePost's post."""
-    body = {"thread": {"id": thread}, "blocks": words(text)}
+def new_post(c, headers, channel: str, text: str) -> dict:
+    """A post in the channel (ch_12): CreatePost's post."""
+    body = {"channel": {"id": channel}, "blocks": words(text)}
     return ok(c.post(f"{BASE}/posts", json=body, headers=headers), 201)["post"]
 
 
@@ -50,19 +44,20 @@ def new_task(c, headers, title: str, project: str = "MB") -> dict:
 
 
 def seeded(env) -> dict:
-    """A thread that mentions james, a decision for him, a run going on and a task done: each by its id (thr_12,
+    """A channel that mentions james, a decision for him, a run going on and a task done: each by its id (ch_12,
     post_34, task_5), the post with when it was made, the task with its ref (MB-2)."""
     c, james, scene = env["client"], env["james"], env["scene"]
-    t = new_thread(c, james, "Relight", "go @scene")["id"]
-    asked = new_post(c, scene, t, "@james which model?")
+    ch = new_channel(c, james, "Relight", "go @scene")
+    first = int(ch["lastPost"]["id"][5:])
+    asked = new_post(c, scene, ch["id"], "@james which model?")
     conn = db.connect(env["data"] / "board.db")
     from messageboard.server import decisions
     decisions.attach(conn, int(asked["id"][5:]), ["SDXL", "FLUX"], 2)
-    run = open_run(env["data"], "scene", int(t[4:]), "s1")
+    run = open_run(env["data"], "scene", first, "s1")
     ok(c.post(f"{BASE}/projects", json={"project": {"key": "MB", "work": {"title": "Message Board"}}}, headers=james), 201)
     task = new_task(c, james, "Launch")
-    return {"thread": {"id": t}, "asked": {"id": asked["id"], "created_at": asked["createdAt"]}, "run": run,
-            "task": {"id": task["id"], "ref": task["ref"]}, "conn": conn}
+    return {"channel": {"id": ch["id"]}, "first": first, "asked": {"id": asked["id"], "created_at": asked["createdAt"]},
+            "run": run, "task": {"id": task["id"], "ref": task["ref"]}, "conn": conn}
 
 
 def without(d: dict, *keys) -> dict:
@@ -100,7 +95,7 @@ def test_each_part_is_its_own_routes_answer(env):
     assert out["needsYou"]["items"][0]["post"]["id"] == s["asked"]["id"]
     assert out["inbox"]["items"][0]["post"]["id"] == s["asked"]["id"]
     assert [x["id"] for x in out["runs"]["runs"]] == [f"run_{s['run']}"]
-    assert "general" in {ch.get("name") for ch in out["channels"]["channels"]}
+    assert s["channel"]["id"] in {ch["id"] for ch in out["channels"]["channels"]}     # (the channels james is in)
     assert out["projects"]["projects"][0]["key"] == "MB"
 
 
@@ -119,18 +114,18 @@ def test_since_sets_runs_inbox_and_closed(env):
     """iolaunch, [7500]: Today keeps runs and results since the app's midnight, and the tasks closed since."""
     c, james, scene = env["client"], env["james"], env["scene"]
     s = seeded(env)
-    conn, t = s["conn"], s["thread"]
+    conn, ch = s["conn"], s["channel"]
     midnight = time.time() - 3600
     # a run that finished before midnight, one after, and one still going (seeded)
-    old, done = (open_run(env["data"], "scene", int(t["id"][4:])) for _ in range(2))
+    old, done = (open_run(env["data"], "scene", s["first"]) for _ in range(2))
     conn.execute("UPDATE agent_runs SET status = 'done', started_at = ?, finished_at = ? WHERE id = ?",
                  (midnight - 600, midnight - 300, old))
     conn.execute("UPDATE agent_runs SET status = 'done', started_at = ?, finished_at = ? WHERE id = ?",
                  (midnight - 600, midnight + 60, done))
     # a post for james from before midnight and one after
-    before = new_post(c, scene, t["id"], "@james last night")["id"]
+    before = new_post(c, scene, ch["id"], "@james last night")["id"]
     conn.execute("UPDATE messages SET created_at = ? WHERE id = ?", (midnight - 60, int(before[5:])))
-    after = new_post(c, scene, t["id"], "@james this morning")["id"]
+    after = new_post(c, scene, ch["id"], "@james this morning")["id"]
     # tasks done before and after midnight, one dropped after it, one still open (seeded)
     tasks = [new_task(c, james, f"Task {n}") for n in range(3)]
     for task, category, at in zip(tasks, ("done", "done", "dropped"), (midnight - 60, midnight + 60, midnight + 90)):
@@ -170,7 +165,7 @@ def test_a_part_that_fails_is_null_and_named(env, monkeypatch):
     # a node's token reads as its machine's member, an agent (MB-549)
     node = ok(c.get(f"{BASE}/launch", headers=env["mac"]))["launch"]
     assert {e["part"] for e in node["errors"]} == set(refused)
-    assert node["me"]["me"]["handle"] == "mac" and node["channels"]["channels"]
+    assert node["me"]["me"]["handle"] == "mac" and not node.get("channels", {}).get("channels")  # (it's in none)
 
 
 def test_it_stays_quick_as_the_board_grows(env):
@@ -181,16 +176,16 @@ def test_it_stays_quick_as_the_board_grows(env):
     since = {"since": iso(time.time() - 3600)}
 
     def grow(n):
-        """n more channels, each with a thread for scene, three replies for james, a run and a task done."""
+        """n more channels, each with a post for scene, three posts for james, a run and a task done."""
         from messageboard.server import decisions
         for _ in range(n):
             k = conn.execute("SELECT COUNT(*) FROM channels").fetchone()[0]
-            ch = ok(c.post(f"{BASE}/channels", json={"name": f"room-{k}"}, headers=james), 201)
-            t = new_thread(c, james, f"Topic {k}", "@scene look", channel=ch["channel"]["id"])["id"]
+            ch = new_channel(c, james, f"room-{k}", "@scene look")
+            first = int(ch["lastPost"]["id"][5:])
             for _ in range(3):
-                asked = new_post(c, scene, t, "@james which?")["id"]
+                asked = new_post(c, scene, ch["id"], "@james which?")["id"]
             decisions.attach(conn, int(asked[5:]), ["A", "B"], 1)
-            open_run(env["data"], "scene", int(t[4:]))
+            open_run(env["data"], "scene", first)
             task = new_task(c, james, f"Task {k}")
             conn.execute("UPDATE items SET category = 'done', closed_at = ? WHERE id = ?",
                          (time.time(), int(task["id"][5:])))

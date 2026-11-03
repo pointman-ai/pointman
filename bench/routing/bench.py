@@ -1,7 +1,8 @@
 """Route a person's post with no @mention: which agent(s) should it wake? (thread 868)
 
-Compares today's rule (every agent that has posted in the thread), "the last agent to post", and
-GLiNER2.5-Decide over the agents in the thread and channel, on 84 real board posts (DMs left out:
+Compares today's rule (every agent that has posted in the conversation: the post's thread when it's a
+reply, else its channel), "the last agent to post", and GLiNER2.5-Decide over the agents in the conversation
+and channel, on 84 real board posts (DMs left out:
 a DM goes to the other member). Gold labels: gold.py.
 """
 
@@ -20,12 +21,12 @@ agents = {a["handle"]: a for a in data["agents"]}
 WAKES = {h for h, a in agents.items() if a["wake"] and not a["despawned_at"]} | {"linux"}   # linux answers from its own inbox
 posts = [p for p in data["posts"] if p["channel"] is not None]   # DMs: always the other member
 
-# agents seen answering in each channel (who a new thread there could be for)
+# agents seen answering in each channel (who a post opening a conversation there could be for)
 channel_agents: dict[str, set] = {}
 for p in data["posts"]:
     channel_agents.setdefault(p["channel"], set()).update(p["participants"], p["answered"])
 
-NOBODY = ("nobody", "No agent needs to answer: the post only introduces or titles a new thread, "
+NOBODY = ("nobody", "No agent needs to answer: the post only opens a new channel or thread, "
                     "is a status note to everyone, or only acknowledges or thanks.")
 
 
@@ -35,7 +36,7 @@ def describe(h: str) -> str:
 
 
 def candidates(p) -> list[str]:
-    c = set(p["participants"]) | (channel_agents.get(p["channel"], set()) if p["new_thread"] or not p["participants"] else set())
+    c = set(p["participants"]) | (channel_agents.get(p["channel"], set()) if p["first"] or not p["participants"] else set())
     return sorted(h for h in c if h in WAKES)
 
 
@@ -52,7 +53,7 @@ def last_agent(p) -> str | None:
 
 
 def state(p) -> str:
-    lines = [f"Thread “{p['title']}” in #{p['channel']}."]
+    lines = [f"In #{p['channel']}."]
     if p["context"]:
         c = p["context"][-1]
         lines.append(f"Previous post, by @{c['author']}: {' '.join(c['body'].split())[:300]}")
@@ -84,16 +85,16 @@ def score(name, picks: dict[int, set]):
 today = {p["id"]: {h for h in p["participants"] if h in WAKES} for p in posts}
 last = {p["id"]: ({a} if (a := last_agent(p)) and a in WAKES else set()) for p in posts}
 print(f"{len(posts)} posts (no @mention, not a DM); gold: {sum(GOLD[p['id']] == {'none'} for p in posts)} for nobody\n")
-score("today: everyone in the thread", today)
+score("today: everyone in the conversation", today)
 score("last agent to post", last)
 
 def hinted(p, h: str) -> str:
-    """The label's description with the facts a literal reader needs: who posted last, who's in the thread."""
+    """The label's description with the facts a literal reader needs: who posted last, who's in the conversation."""
     facts = []
     if p["context"] and p["context"][-1]["author"] == h:
         facts.append("wrote the previous post, which the new post replies to")
     elif h in p["participants"]:
-        facts.append("has posted in this thread")
+        facts.append("has posted in this conversation")
     return (f"@{h}" + (f" ({'; '.join(facts)})" if facts else "") + ": " + describe(h))[:300]
 
 
@@ -129,7 +130,7 @@ MENTION = re.compile(r"(?<![\w@/.`])@([a-z0-9][a-z0-9_-]*)")
 
 def rules_v2(p) -> set:
     """1. Continuing your own post that @mentioned agents: those agents. 2. Otherwise the last agent
-    to post in the thread (not the Mac's automatic status). 3. Nobody known: empty (the caller decides)."""
+    to post in the conversation (not the Mac's automatic status). 3. Nobody known: empty (the caller decides)."""
     ctx = p["context"]
     if ctx and ctx[-1]["author"] not in agents:          # the post before is by a person (you, continuing)
         named = {h for h in MENTION.findall(ctx[-1]["body"]) if h in WAKES}
