@@ -97,8 +97,9 @@ def test_score_puts_thread_then_channel_then_who_you_talk_to(conn, monkeypatch):
         + agentrank.WEIGHTS["social"] * (g.social(scene) - g.social(editor)), abs=0.01)
     # with no thread or channel, who James talks to leads
     assert board.available_members(conn, james)[0]["handle"] == "sound"
-    # someone else, who never mentioned anyone, still sees @sound as the board's most answered
-    assert board.available_members(conn, editor)[0]["handle"] == "sound"
+    # someone with no edges (editor has one: scene posted right after it), who never posted or mentioned anyone,
+    # still sees @sound as the board's most answered
+    assert board.available_members(conn, quiet)[0]["handle"] == "sound"
 
 
 def test_recency_and_availability_add_to_the_score(conn, monkeypatch):
