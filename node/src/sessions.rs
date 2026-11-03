@@ -14,7 +14,10 @@
 //!   they're from). So the session has your environment as an interactive shell has it, the prompt and any token
 //!   never sit on a command line, in a history or in a log, and the keeper's program is the agent itself. Of what
 //!   Claude Code asks once at start, the node answers only what it asked for itself (loading the board's channel); a
-//!   new folder's trust question it never does.
+//!   new folder's trust question it never does. A shell that hasn't started its program within
+//!   [`STARTS_WITHIN`] (the launch file still unread) is waiting at its startup for what nobody here types, an rc
+//!   file's question (oh-my-zsh's "Would you like to update? [Y/n]", MB-801): the session is put away, saying what
+//!   its terminal shows, and its run fails so, rather than reading as starting for good.
 //! - **Its screen** is the node's own: a vt100 model of its output, which start-up questions, the prompt box, a
 //!   model's error and the apps' session terminals read.
 //! - **State:** `exited` once its program has ended (the keeper says how: `/exit` ends it with 0), `missing` once its
@@ -46,6 +49,9 @@ use crate::types::pointman::node::v1::{
 /// How long a session's keeper keeps it with no node (a shell terminal's keeper, 2 minutes): longer than any
 /// update or restart; past it, the waker resumes it when the node's back.
 pub const ALONE: Duration = Duration::from_secs(24 * 3600);
+/// How long a new session's shell has to start its program (`session-exec` takes the launch file): past it, its
+/// startup is waiting for what nobody here types, and the session is put away (MB-801).
+pub const STARTS_WITHIN: Duration = Duration::from_secs(60);
 /// A session's terminal, in cells.
 pub const COLS: u16 = 120;
 pub const ROWS: u16 = 40;
@@ -73,6 +79,8 @@ pub struct View {
     pub state_since: Option<f64>,
     /// Claude Code's session id, as its hooks reported it.
     pub session_id: Option<String>,
+    /// Why its program never started, when its shell didn't start it in time: what follows "its shell".
+    pub never_started: Option<String>,
 }
 
 /// Text to type into a session, without control characters (but newlines and tabs): an escape
@@ -302,6 +310,8 @@ pub struct Options {
     pub settle: Duration,
     /// How long a keeper keeps its session with no node: [`ALONE`], shorter in tests.
     pub alone: Duration,
+    /// How long a new session's shell has to start its program: [`STARTS_WITHIN`], shorter in tests.
+    pub starts_within: Duration,
 }
 
 /// One session the node has, through its keeper's socket.
@@ -318,6 +328,9 @@ struct Live {
     seen: AtomicU64,
     /// Why its program ended, once it has, as the keeper said (`the shell exited (0)`).
     exited: Mutex<Option<String>>,
+    /// Why its program never started, once the node has put it away for that: what follows "its shell" (`didn't
+    /// start its program within 60 s; its terminal shows "…"`).
+    never_started: Mutex<Option<String>>,
     /// Its keeper's gone: the socket closed.
     gone: AtomicBool,
     changed: tokio::sync::Notify,
@@ -346,6 +359,7 @@ impl Live {
             screen: Mutex::new(screen),
             seen: AtomicU64::new(0),
             exited: Mutex::new(None),
+            never_started: Mutex::new(None),
             gone: AtomicBool::new(false),
             changed: tokio::sync::Notify::new(),
             paste: AtomicBool::new(paste),
@@ -481,6 +495,25 @@ impl Live {
     async fn hang_up(&self) {
         let _ = self.keeper.lock().await.hangup().await;
     }
+
+    /// Its shell never started its program (its launch file still unread after `within`): why, from the last line
+    /// its terminal shows, and its keeper hung up.
+    async fn put_away_unstarted(&self, within: Duration) {
+        let secs = within.as_secs();
+        let why = match last_shown(&self.text()) {
+            Some(line) => format!("didn't start its program within {secs} s; its terminal shows {line:?}"),
+            None => format!("didn't start its program within {secs} s, and its terminal shows nothing"),
+        };
+        warn!("session @{} in {}: its shell {why}", self.handle, self.pane);
+        *self.never_started.lock().unwrap() = Some(why);
+        self.hang_up().await;
+    }
+}
+
+/// The last line a screen shows, trimmed, at most 160 characters: what a start-up that's stuck waits on.
+fn last_shown(screen: &str) -> Option<String> {
+    let line = screen.lines().map(str::trim).rfind(|l| !l.is_empty())?;
+    Some(line.chars().take(160).collect())
 }
 
 /// A new session's pane, its keeper's id: the handle and when it started, in milliseconds written in base 36, so
@@ -751,6 +784,7 @@ impl Sessions {
                     state_since: Some(state_since),
                     // the conversation's id as its hooks reported it
                     session_id: self.status().and_then(|s| s.state_of_pane(&l.pane)).map(|(_, id)| id),
+                    never_started: l.never_started.lock().unwrap().clone(),
                 }
             })
             .collect())
@@ -759,6 +793,12 @@ impl Sessions {
     /// Whether the agent's session ended on its own (`/exit`), so the node doesn't bring it back at start.
     pub fn ended_on_purpose(&self, handle: &str) -> bool {
         self.of(handle).is_some_and(|l| l.ended_on_purpose())
+    }
+
+    /// Why the agent's session never started its program, if the node put it away for that: what follows "its
+    /// shell".
+    pub fn never_started(&self, handle: &str) -> Option<String> {
+        self.of(handle).and_then(|l| l.never_started.lock().unwrap().clone())
     }
 
     async fn start(&self, handle: &str, launch: Launch) -> Answer<SocketSessionStartAnswer> {
@@ -806,10 +846,15 @@ impl Sessions {
                 return Err(e);
             }
         };
-        // a launch file nobody read (its program never started) doesn't stay
+        // its shell has `starts_within` to start its program (`session-exec` takes the launch file): one still there
+        // then was never taken, so the shell's startup is waiting for something (MB-801); it goes, and so does the
+        // session, saying what its terminal shows
+        let (within, waiting) = (self.opts.starts_within, live.clone());
         tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_secs(60)).await;
-            let _ = std::fs::remove_file(file);
+            tokio::time::sleep(within).await;
+            if std::fs::remove_file(&file).is_ok() {
+                waiting.put_away_unstarted(within).await;
+            }
         });
         self.live.lock().unwrap().insert(handle.to_string(), live.clone());
         let asks = launch.argv.iter().any(|a| a == crate::wakes::DEV_CHANNELS);
@@ -1172,8 +1217,11 @@ fn check_launch(req: &SocketSessionStartRequest) -> Result<Launch, String> {
 #[cfg(unix)]
 pub fn exec_launch(file: &Path) -> i32 {
     use std::os::unix::process::CommandExt;
-    let text = std::fs::read_to_string(file);
-    let _ = std::fs::remove_file(file);
+    // taken first, by a rename, so the node's check that the program started (it removes a launch file still there
+    // past `starts_within`) and this read can't both have it
+    let taken = file.with_extension("taken");
+    let text = std::fs::rename(file, &taken).and_then(|_| std::fs::read_to_string(&taken));
+    let _ = std::fs::remove_file(&taken);
     let Ok(text) = text else {
         eprintln!("pointman-node: this session's launch is gone (already used, or expired)");
         return 1;
@@ -1357,6 +1405,14 @@ mod tests {
         assert!(check_launch(&bad_env).unwrap_err().starts_with("env"));
     }
 
+    #[test]
+    fn a_stuck_start_says_the_last_line_it_shows() {
+        let screen = "Last login: Mon Nov  2\n[oh-my-zsh] Would you like to update? [Y/n]   \n\n\n";
+        assert_eq!(last_shown(screen).as_deref(), Some("[oh-my-zsh] Would you like to update? [Y/n]"));
+        assert_eq!(last_shown("\n  \n"), None);
+        assert_eq!(last_shown(&"x".repeat(500)).map(|l| l.len()), Some(160));
+    }
+
     #[cfg(unix)]
     #[test]
     fn exec_launch_reads_and_removes_its_file() {
@@ -1371,6 +1427,7 @@ mod tests {
         unsafe { libc::sigaction(libc::SIGPIPE, std::ptr::null(), &mut now) };
         assert_eq!(now.sa_sigaction, libc::SIG_IGN, "SIGPIPE isn't ignored after a failed exec");
         assert!(!file.exists());
+        assert!(!file.with_extension("taken").exists());
         assert_eq!(exec_launch(&file), 1);
         std::fs::remove_dir_all(dir).ok();
     }
