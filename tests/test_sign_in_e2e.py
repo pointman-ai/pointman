@@ -7,6 +7,7 @@ import json
 import logging
 import threading
 import time
+from html import unescape
 
 from fastapi.testclient import TestClient
 
@@ -161,7 +162,7 @@ def test_a_sign_in_that_comes_back_by_redirect_needs_nothing_pasted(env, caplog)
 
     # a state that isn't one of ours gets the page as before, and the sign-in still waits
     wrong = c.get("/oauth/callback", params={"state": "W" * 32, "code": "x"})
-    assert wrong.status_code == 400 and "didn't finish" in wrong.text
+    assert wrong.status_code == 400 and "didn't finish" in unescape(wrong.text)
     assert sign_in(c, app, sid)["state"] == "STATE_WAITING"
 
     # Google sends the person back: core queues credential.code, and the node takes the code once, its extension
@@ -205,12 +206,13 @@ def test_a_sign_in_that_comes_back_by_redirect_needs_nothing_pasted(env, caplog)
 
     # its state was taken once: coming back again doesn't finish
     again = c.get("/oauth/callback", params={"state": STATE, "code": CODE})
-    assert again.status_code == 400 and "didn't finish" in again.text
+    assert again.status_code == 400 and "didn't finish" in unescape(again.text)
     # neither the code nor the state is in the database (but in the link the extension made, as an MCP sign-in's
     # is) or a log line
     stored = everything_stored(env["data"]).replace(GOOGLE, "")
     assert CODE not in stored and STATE not in stored and refresh not in stored
-    logged = caplog.text.replace(GOOGLE, "")
+    logged = "\n".join(r.getMessage() for r in caplog.records          # (but the test client's own request lines)
+                       if not r.name.startswith(("httpx", "httpcore"))).replace(GOOGLE, "")
     assert CODE not in logged and STATE not in logged
 
 
