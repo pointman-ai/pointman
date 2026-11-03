@@ -1008,12 +1008,19 @@ def test_bs_usage_shows_none_of_as(walls, a_machine):
 @gap("reads", "ListApiCalls (GET /v1/workspaces/ws_2/apiCalls) shows A's tokens' names and what they call",
      "v1/people.py:270 (api_calls has no workspace)", "record the caller's workspace and filter by it")
 def test_bs_api_calls_show_none_of_as(walls, a_thread):
+    """The counts are kept in memory, and the first /api request a minute after the last flush sets off core's
+    own flush in the background. That flush can take A's count and not have written it yet when B looks, and
+    the gap seems closed when it isn't. Flushing first restarts that minute, so A's count stays for this
+    test's own flush, and A's row must be there before B's list says anything."""
     from messageboard.server import api_usage
 
+    api_usage.flush(walls["data"] / "board.db")
     made(walls["c"].get("/api/channels", headers=walls["ada"]))
     api_usage.flush(walls["data"] / "board.db")
+    if not sql(walls, "SELECT 1 FROM api_calls WHERE caller = 'ada' AND route = '/api/channels'"):
+        raise Setup("A's /api/channels call wasn't counted")
     got = made(walls["c"].get("/v1/workspaces/ws_2/apiCalls", headers=walls["bea"]))
-    assert "apiCalls" not in got, got            # B has made no /api calls: any listed are A's
+    assert "ada" not in {r["caller"] for r in got.get("apiCalls", [])}, got
 
 
 def test_bs_folders_show_none_of_as_files(walls):
