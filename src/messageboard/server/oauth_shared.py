@@ -25,7 +25,7 @@ import httpx
 from ..env import env
 from . import settings
 
-PROVIDERS = {"google": "GOOGLE_SHARED"}      # provider -> the setting that turns its shared client on
+PROVIDERS = ("google",)                      # the providers a shared client can be on for (`shared`)
 CLOUD_WAIT = 10                              # seconds core waits for api.pointman.ai
 CLIENT_SECONDS = 3600                        # the client's id and redirect URI are asked again after this
 
@@ -49,7 +49,7 @@ def http() -> httpx.Client:
 
 def shared(provider: str) -> bool:
     """Whether this core signs `provider`'s accounts in with Pointman's shared client."""
-    return provider in PROVIDERS and settings.on(PROVIDERS[provider])
+    return provider == "google" and settings.on("GOOGLE_SHARED")
 
 
 def _base() -> str:
