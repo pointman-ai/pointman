@@ -1,9 +1,9 @@
-"""Replies and side threads (docs/dev/replies.md; James, #board-eng thread 649 [12970], [13026]).
+"""Replies and threads (docs/dev/replies.md, docs/dev/flatter-board.md; James, #board-eng thread 649 [12970], [13026]).
 
-A post can answer another in its thread (`reply_to`, drawn as a one-line quote), and can sit in the side thread
-of a main-stream post (`side_of`: one level deep), shown in the main stream too with `also_in_thread`. A root
-keeps its side thread's count and newest reply (side_count, side_last_at, side_last_id). Members follow a side
-thread when they start it, reply in it or are @mentioned in it (side_follows), and the inbox shows posts in the
+A post can answer another (`reply_to`, drawn as a one-line quote), and can sit in the thread of a post in the
+channel (`in_thread`: one level deep, named by its first post), shown in the channel too with `also_in_channel`. A
+thread's first post keeps its count and newest reply (reply_count, last_reply_at, last_reply_id). Members follow a
+thread when they start it, reply in it or are @mentioned in it (thread_follows), and the inbox shows posts in the
 ones they follow.
 """
 
@@ -12,7 +12,7 @@ from __future__ import annotations
 from . import db
 
 QUOTE = 140          # characters of the quoted post a reply carries
-PEOPLE = 5           # who replied, as a root's side line shows them
+PEOPLE = 5           # who replied, as a thread's line shows them
 REASONS = ("started", "replied", "mentioned", "manual")
 
 
@@ -20,73 +20,70 @@ class Misplaced(ValueError):
     """Where a post was asked to go can't be (a 422 on the API)."""
 
 
-def place(conn, root_id: int, reply_to: int | None, side_of: int | None, side: bool | None,
-          also_in_thread: bool) -> tuple[int | None, int | None, bool]:
-    """Where a new post in thread `root_id` goes, checked: (reply_to, side_of, also_in_thread). `side`: in
-    reply_to's side thread, which is reply_to's own side_of, or reply_to itself when it's in the main stream."""
-    target = None
+def place(conn, channel_id: int, in_thread: int | None, reply_to: int | None,
+          also_in_channel: bool) -> tuple[int | None, int | None, bool]:
+    """Where a new post in channel `channel_id` goes, checked: (in_thread, reply_to, also_in_channel). in_thread:
+    a post whose thread it goes in (a reply's own id means the thread it's in); reply_to: the post it answers, in
+    that thread, or in the channel for a post in the channel."""
+    if in_thread is not None:
+        first = conn.execute("SELECT id, channel_id, in_thread, deleted FROM messages WHERE id = ?",
+                             (in_thread,)).fetchone()
+        if first is None or first["channel_id"] != channel_id:
+            raise Misplaced(f"in_thread: post {in_thread} isn't in this channel")
+        if first["in_thread"] is not None:
+            first = conn.execute("SELECT id, channel_id, in_thread, deleted FROM messages WHERE id = ?",
+                                 (first["in_thread"],)).fetchone()
+        if first["deleted"]:
+            raise Misplaced(f"in_thread: post {first['id']} was deleted")
+        in_thread = first["id"]
+    elif also_in_channel:
+        raise Misplaced("also_in_channel: only for a reply in a thread (in_thread)")
     if reply_to is not None:
-        target = conn.execute("SELECT id, thread_id, side_of, deleted FROM messages WHERE id = ?", (reply_to,)).fetchone()
-        if target is None or (target["thread_id"] or target["id"]) != root_id:
-            raise Misplaced(f"reply_to: post {reply_to} isn't in this thread")
+        target = conn.execute("SELECT id, channel_id, in_thread, deleted FROM messages WHERE id = ?",
+                              (reply_to,)).fetchone()
+        if target is None or target["channel_id"] != channel_id:
+            raise Misplaced(f"reply_to: post {reply_to} isn't in this channel")
         if target["deleted"]:
             raise Misplaced(f"reply_to: post {reply_to} was deleted")
-    if side:
-        if target is None:
-            raise Misplaced("side: say which post's side thread with reply_to")
-        own = target["side_of"] or target["id"]
-        if side_of is not None and side_of != own:
-            raise Misplaced(f"side_of: post {reply_to} is in post {own}'s side thread, not {side_of}'s")
-        side_of = own
-    if side_of is None:
-        if also_in_thread:
-            raise Misplaced("also_in_thread: only for a post in a side thread (side_of, or side with reply_to)")
-        return reply_to, None, False
-    root = conn.execute("SELECT id, thread_id, side_of, deleted FROM messages WHERE id = ?", (side_of,)).fetchone()
-    if root is None or (root["thread_id"] or root["id"]) != root_id:
-        raise Misplaced(f"side_of: post {side_of} isn't in this thread")
-    if root["side_of"] is not None:
-        raise Misplaced(f"side_of: post {side_of} is in post {root['side_of']}'s side thread, and side threads are one "
-                        f"level deep: side_of={root['side_of']}")
-    if root["deleted"]:
-        raise Misplaced(f"side_of: post {side_of} was deleted")
-    if target is not None and target["id"] != side_of and target["side_of"] != side_of:
-        raise Misplaced(f"reply_to: post {reply_to} isn't in post {side_of}'s side thread")
-    return reply_to, side_of, bool(also_in_thread)
+        where = target["in_thread"] or (target["id"] if in_thread is not None else None)
+        if where != in_thread:
+            raise Misplaced(f"reply_to: post {reply_to} isn't in " + (f"post {in_thread}'s thread" if in_thread
+                                                                      else "the channel itself"))
+    return in_thread, reply_to, bool(also_in_channel)
 
 
-def follow(conn, member_id: int, root_id: int, reason: str, at: float, read_to: int | None = None) -> None:
-    """They follow the side thread (once: a follow keeps its first reason and when it began), read up to
-    `read_to` (else up to its root, so all of it is new to them)."""
-    conn.execute(f"""INSERT INTO side_follows (member_id, root_id, last_read_id, followed_at, reason)
+def follow(conn, member_id: int, post_id: int, reason: str, at: float, read_to: int | None = None) -> None:
+    """They follow post_id's thread (once: a follow keeps its first reason and when it began), read up to
+    `read_to` (else up to its first post, so all of it is new to them)."""
+    conn.execute(f"""INSERT INTO thread_follows (member_id, post_id, last_read_id, followed_at, reason)
                      VALUES (?, ?, ?, ?, ?)
-                     ON CONFLICT (member_id, root_id) DO UPDATE SET last_read_id =
-                         {db.greatest("COALESCE(side_follows.last_read_id, 0)", "excluded.last_read_id")}""",
-                 (member_id, root_id, read_to or root_id, at, reason))
+                     ON CONFLICT (member_id, post_id) DO UPDATE SET last_read_id =
+                         {db.greatest("COALESCE(thread_follows.last_read_id, 0)", "excluded.last_read_id")}""",
+                 (member_id, post_id, read_to or post_id, at, reason))
 
 
-def on_side_post(conn, post_id: int, root_id: int, author_id: int, at: float, mentioned: set[int]) -> None:
-    """A post went into root_id's side thread: the root's count and newest reply, and who follows it now: the
-    root's author when this starts it, the author (read up to here), and whoever it @mentions. Anyone else's
-    done goes, since something new has come."""
-    row = conn.execute("""UPDATE messages SET side_count = side_count + 1, side_last_at = ?, side_last_id = ?
-                          WHERE id = ? RETURNING author_id, side_count""", (at, post_id, root_id)).fetchone()
-    if row["side_count"] == 1 and row["author_id"] != author_id:
-        follow(conn, row["author_id"], root_id, "started", at)
-    follow(conn, author_id, root_id, "started" if row["author_id"] == author_id else "replied", at, post_id)
+def on_reply(conn, reply_id: int, post_id: int, author_id: int, at: float, mentioned: set[int]) -> None:
+    """A reply went into post_id's thread: the first post's count and newest reply, and who follows it now: the
+    first post's author when this starts it, the author (read up to here), and whoever it @mentions. Anyone
+    else's done goes, since something new has come."""
+    row = conn.execute("""UPDATE messages SET reply_count = reply_count + 1, last_reply_at = ?, last_reply_id = ?
+                          WHERE id = ? RETURNING author_id, reply_count""", (at, reply_id, post_id)).fetchone()
+    if row["reply_count"] == 1 and row["author_id"] != author_id:
+        follow(conn, row["author_id"], post_id, "started", at)
+    follow(conn, author_id, post_id, "started" if row["author_id"] == author_id else "replied", at, reply_id)
     for m in mentioned - {author_id}:
-        follow(conn, m, root_id, "mentioned", at)
-    conn.execute("UPDATE side_follows SET done_at = NULL WHERE root_id = ? AND member_id != ? AND done_at IS NOT NULL",
-                 (root_id, author_id))
+        follow(conn, m, post_id, "mentioned", at)
+    conn.execute("UPDATE thread_follows SET done_at = NULL WHERE post_id = ? AND member_id != ? AND done_at IS NOT NULL",
+                 (post_id, author_id))
 
 
-def recount(conn, root_id: int) -> None:
-    """A root's side line again from what's left in it (a reply in it was deleted)."""
+def recount(conn, post_id: int) -> None:
+    """A thread's line again from what's left in it (a reply in it was deleted)."""
     conn.execute("""UPDATE messages SET
-                        side_count = (SELECT COUNT(*) FROM messages s WHERE s.side_of = ? AND s.deleted = 0),
-                        side_last_id = (SELECT MAX(s.id) FROM messages s WHERE s.side_of = ? AND s.deleted = 0),
-                        side_last_at = (SELECT MAX(s.created_at) FROM messages s WHERE s.side_of = ? AND s.deleted = 0)
-                    WHERE id = ?""", (root_id, root_id, root_id, root_id))
+                        reply_count = (SELECT COUNT(*) FROM messages s WHERE s.in_thread = ? AND s.deleted = 0),
+                        last_reply_id = (SELECT MAX(s.id) FROM messages s WHERE s.in_thread = ? AND s.deleted = 0),
+                        last_reply_at = (SELECT MAX(s.created_at) FROM messages s WHERE s.in_thread = ? AND s.deleted = 0)
+                    WHERE id = ?""", (post_id, post_id, post_id, post_id))
 
 
 def quotes(conn, rows) -> dict[int, dict]:
@@ -110,91 +107,86 @@ def clip(text: str | None, n: int = QUOTE) -> str:
     return text if len(text) <= n else text[:n - 1].rstrip() + "…"
 
 
-def sides(conn, member_id: int, rows) -> dict[int, dict]:
-    """{root id: {count, last_at, last_id, people, unread}} for the roots among these posts with a side thread.
-    people: who replied there, the latest first, at most PEOPLE handles. unread, for member_id: replies by others
-    past where they've read it to, when they follow it, else past where they've read the thread."""
-    ids = [r["id"] for r in rows if r["side_count"]]
+def threads(conn, member_id: int, rows) -> dict[int, dict]:
+    """{post id: {count, last_at, last_id, people, unread, following, done_at}} for the posts among these with a
+    thread. people: who replied there, the latest first, at most PEOPLE handles. unread, for member_id: replies by
+    others past where they've read it to (all of them when they don't follow it)."""
+    ids = [r["id"] for r in rows if r["reply_count"]]
     if not ids:
         return {}
     marks = ",".join("?" * len(ids))
     people: dict[int, list[str]] = {}
-    for r in conn.execute(f"""SELECT s.side_of, a.handle, MAX(s.id) AS last FROM messages s
+    for r in conn.execute(f"""SELECT s.in_thread, a.handle, MAX(s.id) AS last FROM messages s
                               JOIN members a ON a.id = s.author_id
-                              WHERE s.side_of IN ({marks}) AND s.deleted = 0
-                              GROUP BY s.side_of, a.handle ORDER BY last DESC""", ids):
-        if len(people.setdefault(r["side_of"], [])) < PEOPLE:
-            people[r["side_of"]].append(r["handle"])
+                              WHERE s.in_thread IN ({marks}) AND s.deleted = 0
+                              GROUP BY s.in_thread, a.handle ORDER BY last DESC""", ids):
+        if len(people.setdefault(r["in_thread"], [])) < PEOPLE:
+            people[r["in_thread"]].append(r["handle"])
+    follows = {r["post_id"]: r for r in conn.execute(
+        f"SELECT post_id, last_read_id, done_at FROM thread_follows WHERE member_id = ? AND post_id IN ({marks})",
+        (member_id, *ids))}
     unread = {r[0]: r[1] for r in conn.execute(
-        f"""SELECT s.side_of, COUNT(*) FROM messages s
-            LEFT JOIN side_follows f ON f.root_id = s.side_of AND f.member_id = ?
-            LEFT JOIN thread_reads tr ON tr.member_id = ? AND tr.thread_id = s.thread_id
-            WHERE s.side_of IN ({marks}) AND s.deleted = 0 AND s.author_id != ?
-              AND s.id > COALESCE(f.last_read_id, tr.last_read, 0)
-            GROUP BY s.side_of""", (member_id, member_id, *ids, member_id))}
-    return {r["id"]: {"count": r["side_count"], "last_at": r["side_last_at"], "last_id": r["side_last_id"],
-                      "people": people.get(r["id"], []), "unread": unread.get(r["id"], 0)} for r in rows
-            if r["side_count"]}
+        f"""SELECT s.in_thread, COUNT(*) FROM messages s
+            LEFT JOIN thread_follows f ON f.post_id = s.in_thread AND f.member_id = ?
+            WHERE s.in_thread IN ({marks}) AND s.deleted = 0 AND s.author_id != ?
+              AND s.id > COALESCE(f.last_read_id, 0)
+            GROUP BY s.in_thread""", (member_id, *ids, member_id))}
+    return {r["id"]: {"count": r["reply_count"], "last_at": r["last_reply_at"], "last_id": r["last_reply_id"],
+                      "people": people.get(r["id"], []), "unread": unread.get(r["id"], 0),
+                      "following": r["id"] in follows,
+                      "done_at": follows[r["id"]]["done_at"] if r["id"] in follows else None}
+            for r in rows if r["reply_count"]}
 
 
-def side_root(conn, root_id: int, post_id: int) -> dict | None:
-    """The main-stream post `post_id` of thread root_id, whose side thread it is; None if it isn't one."""
+def first_post(conn, post_id: int) -> dict | None:
+    """The post whose thread post_id names: itself in the channel, or the first post of the thread it's a reply in."""
     row = conn.execute("SELECT * FROM messages WHERE id = ? AND deleted = 0", (post_id,)).fetchone()
-    if row is None or (row["thread_id"] or row["id"]) != root_id or row["side_of"] is not None:
-        return None
+    if row is not None and row["in_thread"] is not None:
+        row = conn.execute("SELECT * FROM messages WHERE id = ? AND deleted = 0", (row["in_thread"],)).fetchone()
     return row
 
 
-def read(conn, member_id: int, root_id: int, through: int | None = None) -> None:
-    """They've read the side thread they follow up to `through` (default: all of it)."""
-    conn.execute(f"""UPDATE side_follows SET last_read_id = {db.greatest("COALESCE(last_read_id, 0)", "CAST(? AS BIGINT)")}
-                     WHERE member_id = ? AND root_id = ?""",
-                 (through or side_last(conn, root_id), member_id, root_id))
+def read(conn, member_id: int, post_id: int, through: int | None = None) -> None:
+    """They've read post_id's thread up to `through` (default: all of it), when they follow it."""
+    conn.execute(f"""UPDATE thread_follows SET last_read_id = {db.greatest("COALESCE(last_read_id, 0)", "CAST(? AS BIGINT)")}
+                     WHERE member_id = ? AND post_id = ?""",
+                 (through or last_reply(conn, post_id), member_id, post_id))
 
 
-def read_sides(conn, member_id: int, thread_id: int) -> None:
-    """The whole thread read: every side thread in it they follow, up to its newest reply."""
-    conn.execute(f"""UPDATE side_follows f SET last_read_id = {db.greatest("COALESCE(f.last_read_id, 0)", "r.side_last_id")}
-                     FROM messages r WHERE f.member_id = ? AND r.id = f.root_id
-                       AND (r.id = ? OR r.thread_id = ?) AND r.side_last_id IS NOT NULL
-                       AND r.side_last_id > COALESCE(f.last_read_id, 0)""", (member_id, thread_id, thread_id))
+def last_reply(conn, post_id: int) -> int:
+    row = conn.execute("SELECT COALESCE(last_reply_id, id) FROM messages WHERE id = ?", (post_id,)).fetchone()
+    return row[0] if row else post_id
 
 
-def side_last(conn, root_id: int) -> int:
-    row = conn.execute("SELECT COALESCE(side_last_id, id) FROM messages WHERE id = ?", (root_id,)).fetchone()
-    return row[0] if row else root_id
-
-
-def done(conn, member_id: int, root_id: int) -> bool:
+def done(conn, member_id: int, post_id: int) -> bool:
     """Dealt with (and read), until something new comes. False if they don't follow it."""
-    return conn.execute(f"""UPDATE side_follows SET done_at = ?,
+    return conn.execute(f"""UPDATE thread_follows SET done_at = ?,
                                 last_read_id = {db.greatest("COALESCE(last_read_id, 0)", "CAST(? AS BIGINT)")}
-                            WHERE member_id = ? AND root_id = ?""",
-                        (db.now(), side_last(conn, root_id), member_id, root_id)).rowcount > 0
+                            WHERE member_id = ? AND post_id = ?""",
+                        (db.now(), last_reply(conn, post_id), member_id, post_id)).rowcount > 0
 
 
-def unfollow(conn, member_id: int, root_id: int) -> None:
-    conn.execute("DELETE FROM side_follows WHERE member_id = ? AND root_id = ?", (member_id, root_id))
+def unfollow(conn, member_id: int, post_id: int) -> None:
+    conn.execute("DELETE FROM thread_follows WHERE member_id = ? AND post_id = ?", (member_id, post_id))
 
 
 FOLLOWS = """
-    SELECT f.member_id, f.root_id, f.last_read_id, f.done_at, f.followed_at, f.reason,
-           (SELECT COUNT(*) FROM messages s WHERE s.side_of = f.root_id AND s.deleted = 0 AND s.author_id != f.member_id
+    SELECT f.member_id, f.post_id, f.last_read_id, f.done_at, f.followed_at, f.reason, c.id AS channel_id,
+           (SELECT COUNT(*) FROM messages s WHERE s.in_thread = f.post_id AND s.deleted = 0 AND s.author_id != f.member_id
                 AND s.id > COALESCE(f.last_read_id, 0)) AS unread
-    FROM side_follows f JOIN messages r ON r.id = f.root_id JOIN channels c ON c.id = r.channel_id
-    WHERE f.member_id = :me AND c.deleted_at IS NULL AND r.deleted = 0
+    FROM thread_follows f JOIN messages r ON r.id = f.post_id JOIN channels c ON c.id = r.channel_id
+    WHERE f.member_id = :me AND r.deleted = 0
       AND (CAST(:ws AS BIGINT) IS NULL OR c.workspace_id = :ws)
       AND (c.kind = 'channel' OR c.id IN (SELECT channel_id FROM channel_members WHERE member_id = :me))"""
 
 
 def follows(conn, member_id: int, workspace_id: int | None = None, *, unread_only: bool = False,
-            root_id: int | None = None, limit: int = 200) -> list[dict]:
-    """The side threads they follow: unread first, then the rest, each newest reply first. Each is the follow
-    with `unread` (replies by others past where they've read to)."""
-    rows = conn.execute(f"""SELECT * FROM ({FOLLOWS} {"AND f.root_id = :root" if root_id else ""}) x
+            post_id: int | None = None, limit: int = 200) -> list[dict]:
+    """The threads they follow, Slack's Threads view: newest reply first (unread_only: those with replies past
+    where they've read). Each is the follow with `unread` (replies by others past where they've read to)."""
+    rows = conn.execute(f"""SELECT * FROM ({FOLLOWS} {"AND f.post_id = :post" if post_id else ""}) x
                             {"WHERE x.unread > 0" if unread_only else ""}
-                            ORDER BY (x.unread > 0) DESC,
-                                     (SELECT COALESCE(side_last_id, id) FROM messages WHERE id = x.root_id) DESC
+                            ORDER BY (SELECT COALESCE(last_reply_id, id) FROM messages WHERE id = x.post_id) DESC
                             LIMIT :limit""",
-                        {"me": member_id, "ws": workspace_id, "root": root_id, "limit": limit}).fetchall()
+                        {"me": member_id, "ws": workspace_id, "post": post_id, "limit": limit}).fetchall()
     return [dict(r) for r in rows]
