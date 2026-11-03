@@ -7,7 +7,7 @@
       "to_machine": "studio",
       "into": "renders",
       "post": {
-        "thread_id": 5918
+        "channel_id": 5918
       },
       "caption": "The second cut",
       "by": "james",
@@ -25,8 +25,8 @@
         },
         "into": "renders",
         "post": {
-          "thread": {
-            "id": "thr_5918"
+          "channel": {
+            "id": "ch_5918"
           }
         },
         "caption": "The second cut",
