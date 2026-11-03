@@ -46,21 +46,17 @@ _NOW_WEIGHT = f"weight * power(2, -(? - updated_at) / {_HL}) * CASE kind WHEN 'm
 
 
 def on_post(conn, message_id: int) -> None:
-    """A new post's edges, in its channel's workspace: its author → each member it mentions, and the thread's
+    """A new post's edges, in its channel's workspace: its author → each member it mentions, and the channel's
     previous poster → its author."""
-    m = conn.execute(f"""SELECT m.author_id, m.thread_id, m.created_at, c.workspace_id FROM messages m
+    m = conn.execute(f"""SELECT m.author_id, m.channel_id, m.created_at, c.workspace_id FROM messages m
                          JOIN channels c ON c.id = m.channel_id WHERE m.id = ? AND {_COUNTED}""", (message_id,)).fetchone()
     if m is None:
         return
     ws, author, at = m["workspace_id"], m["author_id"], m["created_at"]
     dsts = [r[0] for r in conn.execute(f"SELECT member_id FROM mentions WHERE message_id = ? AND member_id NOT IN ({LEFT_OUT})",
                                        (message_id,))]
-    if m["thread_id"] is not None:
-        prev = conn.execute(f"""SELECT m.author_id FROM messages m WHERE (m.id = ? OR m.thread_id = ?) AND m.id < ?
-                                AND {_COUNTED} ORDER BY m.id DESC LIMIT 1""",
-                            (m["thread_id"], m["thread_id"], message_id)).fetchone()
-    else:
-        prev = None
+    prev = conn.execute(f"""SELECT m.author_id FROM messages m WHERE m.channel_id = ? AND m.id < ?
+                            AND {_COUNTED} ORDER BY m.id DESC LIMIT 1""", (m["channel_id"], message_id)).fetchone()
     rows = [(ws, author, d, "mention", at) for d in dsts if d != author]
     if prev and prev[0] != author:
         rows.append((ws, prev[0], author, "follows", at))
@@ -83,9 +79,9 @@ def backfill(conn) -> int:
             w, u = edges.get((ws, src, dst, kind), (0.0, at))
             edges[(ws, src, dst, kind)] = (rank.decay(w, u, at, _HL) + 1, at)
 
-    last: dict[int, int] = {}            # each thread's latest author so far
+    last: dict[int, int] = {}            # each channel's latest author so far
     for mid, author, tid, at, ws in conn.execute(f"""
-            SELECT m.id, m.author_id, COALESCE(m.thread_id, m.id), m.created_at, c.workspace_id
+            SELECT m.id, m.author_id, m.channel_id, m.created_at, c.workspace_id
             FROM messages m JOIN channels c ON c.id = m.channel_id WHERE {_COUNTED} ORDER BY m.id""").fetchall():
         for dst in mentioned.get(mid, ()):
             add(ws, author, dst, "mention", at)

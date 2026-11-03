@@ -1320,10 +1320,10 @@ def delete_note(conn, note_id: int, member_id: int) -> None:
 
 def deleted_notes_posts(conn) -> int:
     """Every start (db.migrate): the posts of file notes deleted before MB-649 go as delete_note takes them now, each
-    by its author; one in an archived thread waits until the thread is restored. How many went."""
+    by its author; one in an archived channel waits until the channel is restored. How many went."""
     rows = conn.execute("""SELECT m.id, m.author_id FROM notes n JOIN messages m ON m.id = n.message_id
-                           JOIN messages r ON r.id = COALESCE(m.thread_id, m.id)
-                           WHERE n.deleted <> 0 AND m.deleted = 0 AND r.archived_at IS NULL""").fetchall()
+                           JOIN channels c ON c.id = m.channel_id
+                           WHERE n.deleted <> 0 AND m.deleted = 0 AND c.archived_at IS NULL""").fetchall()
     for r in rows:
         with db.transaction(conn):
             delete(conn, r["id"], r["author_id"], admin=True)

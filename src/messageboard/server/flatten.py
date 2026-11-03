@@ -437,8 +437,44 @@ def _folded(x, member: int, old: int) -> bool:
     return False
 
 
+# stored text a link may be in (docs/dev/flatter-board.md "Links and refs"): (table, key, column, JSON), each rewritten
+# once by board_links.rewrite_board_links (fbwords; not idempotent, so inside this transaction only)
+TEXTS = (("messages", "id", "body", False), ("post_blocks", "id", "body", True), ("items", "id", "body", False),
+         ("items", "id", "why", False), ("items", "id", "done_when", False), ("notes", "id", "body", False),
+         ("memories", "id", "body", False), ("memories", "id", "about", False), ("channel_pins", "id", "url", False),
+         ("channel_pins", "id", "title", False))
+LINKY = r"(pointman|messageboard)://(thread|channel)/|\mthr_[0-9]"
+
+
 def _links(x, moved: dict) -> None:
-    pass
+    """Old links in what core stores, rewritten once: pointman://thread/N is channel N (a merged DM thread's, its
+    DM's with the thread open), &side=1 the post's thread, a link to an old channel its name as plain text (#name),
+    to an old DM the DM, and a bare thr_N ch_N. The texts' references are found again afterwards (text_refs'
+    backfill)."""
+    from .board_links import rewrite_board_links
+
+    maps = {"merged": dict(x("SELECT thread, dm FROM flat_merged").fetchall()),
+            "thread_of": dict(x("SELECT id, in_thread FROM messages WHERE in_thread IS NOT NULL").fetchall()),
+            "old_channels": dict(x("SELECT id, coalesce(name, '') FROM old_channels WHERE kind <> 'dm'").fetchall()),
+            "old_dms": dict(x("SELECT old, new FROM flat_dm").fetchall())}
+    changed: dict[str, int] = {}
+    for tbl, key, col, is_json in TEXTS:
+        for rid, text in x(f"SELECT {key}, {col} FROM {tbl} WHERE {col} ~ %s", (LINKY,)).fetchall():
+            new = rewrite_board_links(text, **maps)
+            if new == text:
+                continue
+            if is_json:
+                json.loads(new)              # still JSON, or the move stops here (a rewrite must never break a block)
+            x(f"UPDATE {tbl} SET {col} = %s WHERE {key} = %s", (new, rid))
+            changed[f"{tbl}.{col}"] = changed.get(f"{tbl}.{col}", 0) + 1
+            if tbl in ("messages", "items"):
+                owner = "post" if tbl == "messages" else "item"
+                x("DELETE FROM text_refs_done WHERE owner = %s AND owner_id = %s", (owner, rid))
+    # references to threads and old channels are found again, as the new kinds, by text_refs' backfill
+    x("""DELETE FROM text_refs_done d USING text_refs t WHERE t.owner = d.owner AND t.owner_id = d.owner_id
+         AND t.kind IN ('thread', 'channel') AND d.owner IN ('post', 'item')""")
+    x("DELETE FROM text_refs WHERE kind IN ('thread', 'channel')")
+    moved["links_rewritten"] = changed
 
 
 def _settings(x, moved: dict) -> None:
