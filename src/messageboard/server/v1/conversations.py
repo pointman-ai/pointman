@@ -1079,14 +1079,13 @@ def list_inbox(after: str | None = None, limit: int = Query(50, ge=1, le=200),
     before = decode("post", after) if after else None
     # only the page, read in the workspace: reading every inbox post to keep 50 cost ~0.5 s (MB-253)
     items = board.inbox(c, p.member_id, since=0, limit=limit + 1, newest_first=True, before=before,
-                        workspace_id=w.id, posted_since=moment("since", since))
-    seen = board.member(c, p.member_id)["inbox_cursor"]
-    unread = board.inbox_count(c, p.member_id, since=seen)      # (every workspace's, as before)
+                        workspace_id=w.id, posted_since=moment("since", since), with_channel=True)
+    seen, unread = board.inbox_seen(c, p.member_id)      # (every workspace's unread, as before)
     more = len(items) > limit
     items = items[:limit]
-    chans = list({r["channel_id"] for r, _ in items})
-    seen_chans = c.execute(f"""SELECT c.id, c.kind, c.name, c.workspace_id FROM channels c WHERE c.id IN ({marks(chans)})
-                               AND {board.visible_sql("c", p.member_id)}""", chans).fetchall() if chans else []
+    seen_chans = list({r["channel_id"]: {"id": r["channel_id"], "kind": r["channel_kind"], "name": r["channel_name"],
+                                         "workspace_id": r["channel_workspace"]}
+                       for r, _ in items if r["channel_seen"]}.values())
     answer.channels(seen_chans)                  # (Linked takes them as read)
     names_ = {r["id"]: r["name"] for r in seen_chans}
     out = posts_out(c, x, p.member_id, [r for r, _ in items])

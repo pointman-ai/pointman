@@ -209,7 +209,7 @@ def on_reply(conn, reply_id: int) -> list[int]:
     done = []
     for row in open_in_channel(conn, r["channel_id"], reply_id):
         d = (db.loads(row["meta"], {}) or {}).get("decision") or {}
-        if r["author_id"] in d.get("for", []) and (n := option_named(d["options"], r["body"])):
+        if r["author_id"] in d.get("for", []) and (n := option_named(d.get("options") or [], r["body"])):
             settle(conn, row["id"], r["author_id"], choice=n, where=reply_id, how="reply")
             done.append(row["id"])
     return done

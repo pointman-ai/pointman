@@ -1066,23 +1066,37 @@ def _inbox_sql(what: str, more: str, wakes: bool) -> str:
 
 def inbox(conn, member_id: int, *, since: int | None = None, limit: int = 50, newest_first: bool = False,
           before: int | None = None, workspace_id: int | None = None,
-          posted_since: float | None = None, wakes: bool = False) -> list[tuple[sqlite3.Row, str]]:
+          posted_since: float | None = None, wakes: bool = False,
+          with_channel: bool = False) -> list[tuple[sqlite3.Row, str]]:
     """What's for this member (INBOX_RULES): posts that need them or put a decision to them, @mentions, DMs, replies
     to their posts, replies in threads they follow, and the results of jobs they asked for. Each row comes with
     why it's here (`job`, `needs`, `mention`, `dm`, `reply` or `thread`, the first that holds). wakes: what wakes an
     agent, which is those and a person's post in a channel it's in (`channel`). before: only older than
     that post (a page back); workspace_id: only that workspace's; posted_since: only those posted since then
-    (seconds)."""
+    (seconds). with_channel: each row also has its channel's channel_kind, channel_name, channel_workspace and
+    channel_seen (the member may see it), in the same read."""
     cursor = since if since is not None else member(conn, member_id)["inbox_cursor"]
     order = "DESC" if newest_first else "ASC"
+    what = "m.*, {why} AS why" + (f""", c.kind AS channel_kind, c.name AS channel_name,
+        c.workspace_id AS channel_workspace, ({visible_sql("c", member_id)}) AS channel_seen""" if with_channel else "")
     more = (" AND m.id < :before" if before is not None else "") + \
            (" AND c.workspace_id = :ws" if workspace_id is not None else "") + \
            (" AND m.created_at >= :posted" if posted_since is not None else "")
-    rows = conn.execute(_inbox_sql("m.*, {why} AS why", more, wakes) + f" ORDER BY m.id {order} LIMIT :limit",
+    rows = conn.execute(_inbox_sql(what, more, wakes) + f" ORDER BY m.id {order} LIMIT :limit",
                         {"me": member_id, "cursor": cursor, "limit": limit, "before": before, "ws": workspace_id,
                          "posted": posted_since}
                         ).fetchall()
     return [(r, r["why"]) for r in rows]
+
+
+SEEN = "(SELECT inbox_cursor FROM members WHERE id = :me)"     # what the member has seen, in the statement itself
+
+
+def inbox_seen(conn, member_id: int) -> tuple[int, int]:
+    """(where the member has seen their inbox to, how many posts inbox() has after it), in one read."""
+    row = conn.execute(_inbox_sql(f"COUNT(*) AS n, {SEEN} AS seen", "", False).replace(":cursor", SEEN),
+                       {"me": member_id}).fetchone()
+    return row["seen"], row["n"]
 
 
 def inbox_count(conn, member_id: int, *, since: int | None = None, wakes: bool = False) -> int:
