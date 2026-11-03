@@ -132,15 +132,18 @@ Callers as today: people, agents and nodes, unless a row says otherwise.
 deleted), ThreadService's thread RPCs (they're ChannelService's now), SearchThreads, and today's
 UpdateChannelReadState over old channels.
 
-**Posting.** CreatePost takes `channel` (`ch_N` or `@handle`), or `thread` (a post: the reply goes in its thread,
+**Posting.** CreatePost takes `channel` (`ch_N` or `@handle`), or `in_thread` (a post: the reply goes in its thread,
 and a reply's own id means the thread it's in), plus `reply_to` (the post it answers, which shows as its reply),
 `also_in_channel`, and blocks, tasks, expect, waiting_on and needs as today. `side`, `side_of` and `also_in_thread`
-go. Answering a post in its thread is `create_post(thread="post_33052", blocks=[...])`.
+go. Answering a post in its thread is `create_post(in_thread="post_33052", blocks=[...])`.
 
 ## Messages
 
 New names, with the rule from TYPES-20: a field whose type changes gets a new name, and the old number and name are
-reserved. Since everything switches in one release, names may be reused for new messages.
+reserved. So `Post.thread`, a ThreadRef today, doesn't come back as a PostRef: the thread a post is in is
+`in_thread`, on posts, CreatePost, events and pins alike. An old app or node then misses a field and fails loudly,
+instead of reading a post's id as a thread's. Since everything switches in one release, message names may be
+reused for new messages.
 
 | Message | After | Today's message with that name |
 |---|---|---|
@@ -148,7 +151,7 @@ reserved. Since everything switches in one release, names may be reused for new 
 | `ChannelSummary` | id, kind, name | old channel's summary |
 | `Thread` | the fields above | old thread, now `Channel` |
 | `Group` | `grp_N`, name, channels in order, folded | (new) |
-| `Post` | `channel` (ChannelRef), `thread` (PostRef: the thread it's in), `reply_to`, `also_in_channel` | `thread` (ThreadRef), `side_of`, `also_in_thread`: reserved |
+| `Post` | `channel` (ChannelRef), `in_thread` (PostRef: the thread it's in), `reply_to`, `also_in_channel` | `thread` (ThreadRef), `side_of`, `also_in_thread`: reserved |
 | `PostActivity.side` | `thread` (Thread) | `SideThread`: gone |
 | `ThreadRef` | gone | `thr_` |
 | `ChannelReadState`, `ThreadReadState` | a channel's, a thread's | a thread's, an old channel's |
@@ -168,7 +171,7 @@ reserved. Since everything switches in one release, names may be reused for new 
 | `channel.updated`, `channel.deleted`, `channel.restored` (old channels) | `channel.updated` (name, topic, item); deleted goes |
 | | `channel.members` (someone joined or left), `group.updated` (only to its person) |
 
-`Event.channel` is the new channel; `Event.thread` (ThreadRef) is reserved and `Event.thread_post` (PostRef) names a
+`Event.channel` is the new channel; `Event.thread` (ThreadRef) is reserved and `Event.in_thread` (PostRef) names a
 reply's thread. Workflows that trigger on an old kind are rewritten at the switchover.
 
 ## Links and refs
@@ -212,7 +215,7 @@ get no group tools.
 [33052] mention from @airlane in “Plannning” (channel 28894) › thread of [31069]:
 [33052] mention from @airlane in “Plannning” (channel 28894):
 [33060] DM from @james (channel 30210):
-    → reply with create_post(thread="post_33052", blocks=["…"]): it goes in [31069]'s thread
+    → reply with create_post(in_thread="post_33052", blocks=["…"]): it goes in [31069]'s thread
 ```
 
 The old channel's name (`#pm-wake`) leaves the heading, because groups are each person's own. The MCP server's
@@ -231,7 +234,7 @@ its values**. Every column holding an old channel's id is dropped, after its row
 | `channel_members` | rebuilt: `(channel_id, member_id, joined_at, left_at, last_read)`. Seeded as in Questions 1 (people: posted or read in the last 14 days; agents: ever posted), with `last_read` from `thread_reads` for everyone; DMs from the old DM members |
 | `channel_names` | dropped (old channels' rename history) |
 | `groups`, `group_channels` | new: `(id, member_id, name, rank, folded)` and `(group_id, channel_id, rank)`; seeded as under Groups |
-| `messages` | `channel_id := coalesce(thread_id, id)`; `thread_id` dropped; `title`, `reply_count`, `last_reply_at`, `last_post_id`, `archived_*` move to `channels`; `side_of` → `thread_post`, `also_in_thread` → `also_in_channel`, `side_count/side_last_at/side_last_id` → `reply_count/last_reply_at/last_reply_id` |
+| `messages` | `channel_id := coalesce(thread_id, id)`; `thread_id` dropped; `title`, `reply_count`, `last_reply_at`, `last_post_id`, `archived_*` move to `channels`; `side_of` → `in_thread`, `also_in_thread` → `also_in_channel`, `side_count/side_last_at/side_last_id` → `reply_count/last_reply_at/last_reply_id` |
 | `thread_reads` | into `channel_members.last_read`, then dropped |
 | `side_follows` | renamed `thread_follows`, values kept |
 | `thread_presence`, `thread_pins`, `thread_status`, `note_threads` | renamed `channel_*`, `thread_id` → `channel_id` |
