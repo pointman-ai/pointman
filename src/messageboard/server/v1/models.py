@@ -579,7 +579,7 @@ class NeedRecordOut(BaseModel):
     updated_at: str
     agent: str | None = Field(None, examples=["refposts"], description="the agent it's about (a handle), from its id")
     node: str | None = Field(None, examples=["mac-m4"], description="the node it's from (its name), from its source")
-    thread: str | None = Field(None, description="the thread its button opens")
+    channel: str | None = Field(None, description="the channel its button opens")
     post: str | None = Field(None, description="the post its button opens")
     workflow: str | None = Field(None, examples=["flow_12"], description="the workflow that put it there: a "
                                                                           "needs_you step's card, a draft waiting, or "

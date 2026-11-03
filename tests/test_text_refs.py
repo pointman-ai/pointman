@@ -4,9 +4,31 @@ as UTF-16 spans, and sent with the post as TextRefs beside it (PostActivity.refs
 import json
 
 from tests.test_board import env  # noqa: F401  (env is a fixture)
-from tests.test_replies import ok, say, start
 
 W = "/v1/workspaces/ws_1"
+
+
+def ok(r, status=200) -> dict:
+    assert r.status_code == status, r.text
+    return r.json()
+
+
+def start(c, who, name, text) -> dict:
+    """A new channel (CreateChannel's) whose first post is `text`."""
+    return ok(c.post(f"{W}/channels", headers=who, json={"name": name, "blocks": [{"text": {"markdown": text}}]}),
+              201)["channel"]
+
+
+def first(ch) -> int:
+    """A channel's first post, from start's answer (its newest post then)."""
+    return int(ch["lastPost"]["id"].split("_")[1])
+
+
+def say(c, who, where, text, **more) -> dict:
+    """A post (CreatePost's) in channel `where` (ch_N), or with a post (post_N) a reply in its thread."""
+    at = {"inThread": {"id": where}} if where.startswith("post_") else {"channel": {"id": where}}
+    return ok(c.post(f"{W}/posts", headers=who, json={**at, "blocks": [{"text": {"markdown": text}}], **more}),
+              201)["post"]
 
 
 def project(c, who) -> dict:
@@ -40,8 +62,9 @@ def test_a_posts_references_come_back_as_spans_and_refs(env):  # noqa: F811
     voice = task(c, james, "Voice picker")
     ref = voice["ref"]
     t = start(c, scene, "Refs", "start")
-    n = t["id"][4:]
-    post_at = f"pointman://thread/{n}?post={n}"
+    n = t["id"].split("_")[1]
+    m = say(c, scene, t["id"], "the plan")["id"].split("_")[1]
+    post_at = f"pointman://channel/{n}?post={m}"
     text = (f"🎙 @scene {ref} needs {post_at}, see [the plan](pointman://item/{ref}) and "
             f"https://github.com/pointman-ai/pointman/pull/42. Not `MB-99` or {ref[:-1]}999 or @nobody, "
             f"and [{n}] is a list's citation: three digits at least make a post number.")
@@ -58,7 +81,7 @@ def test_a_posts_references_come_back_as_spans_and_refs(env):  # noqa: F811
     assert text.encode("utf-16-le")[6:18].decode("utf-16-le") == "@scene"
     assert refs[1]["object"] == {"task": {"id": voice["id"], "name": voice["ref"]}}
     assert [(x["ref"], x["title"]) for x in got["linked"]["tasks"]] == [(ref, "Voice picker")]   # its pill's words
-    assert refs[2]["object"] == {"post": {"id": f"post_{n}"}}
+    assert refs[2]["object"] == {"post": {"id": f"post_{m}"}}
     assert refs[4]["object"] == {"url": "https://github.com/pointman-ai/pointman/pull/42"}
     assert refs[4]["label"] == "pointman-ai/pointman#42"                 # its pill's words, where Linked has none
     # an edit finds them again
@@ -85,7 +108,7 @@ def test_a_tasks_body_and_older_posts_get_their_references(env):  # noqa: F811
     t = start(c, scene, "Old", f"see {a['ref']}")
     conn = db.connect(env["data"] / "board.db")
     try:
-        pid = int(t["id"][4:])
+        pid = first(t)
         conn.execute("DELETE FROM text_refs WHERE owner = 'post' AND owner_id = ?", (pid,))
         conn.execute("DELETE FROM text_refs_done WHERE owner = 'post' AND owner_id = ?", (pid,))
         assert text_refs.backfill(conn) >= 1
@@ -98,33 +121,46 @@ def test_a_tasks_body_and_older_posts_get_their_references(env):  # noqa: F811
 
 
 def test_a_reference_into_a_dm_shows_nothing_of_it_to_someone_not_in_it(env):  # noqa: F811
-    """patchbay, thread 2141 [18970]: a ref is resolved for its reader. One to a DM's post, thread or a deleted channel
-    gives someone outside it only what was written: no object, no summary."""
+    """patchbay, thread 2141 [18970]: a ref is resolved for its reader. One to a DM, or to a post in it, gives someone
+    outside it only what was written: no object, no summary. A #name is only words, since names repeat."""
     c, james, editor = env["client"], env["james"], env["editor"]
     dm = ok(c.post(f"{W}/dms:open", json={"members": [{"name": "scene"}]}, headers=james))["channel"]["id"]
-    secret = start(c, james, "Salary talk", "between us", channel=dm)
-    gone = ok(c.post(f"{W}/channels", json={"name": "old-room"}, headers=james), 201)["channel"]["id"]
-    assert ok(c.delete(f"{W}/channels/{gone}", headers=james)) == {}
-    tid = secret["id"][4:]
-    text = f"as I said in pointman://thread/{tid}?post={tid} and pointman://thread/{tid}, ask in #old-room"
+    secret = say(c, james, dm, "between us")
+    d, pid = dm.split("_")[1], secret["id"].split("_")[1]
+    text = f"as I said in pointman://channel/{d}?post={pid} and pointman://channel/{d}, ask in #general"
     t = start(c, james, "Pay", text)
 
     def read_as(who) -> tuple[list[dict], dict]:
-        body = ok(c.get(f"{W}/posts", params={"thread": t["id"]}, headers=who))
+        body = ok(c.get(f"{W}/posts", params={"channel": t["id"]}, headers=who))
         return body["activity"][0]["refs"], body
 
     outside, body = read_as(editor)
-    assert [(r["written"], r["state"]) for r in outside][:2] == [
-        (f"pointman://thread/{tid}?post={tid}", "STATE_NO_ACCESS"), (f"pointman://thread/{tid}", "STATE_NO_ACCESS")]
-    assert all("object" not in r for r in outside[:2]), outside
-    assert "Salary" not in json.dumps(body) and "between us" not in json.dumps(body)
+    assert [(r["written"], r["state"]) for r in outside] == [
+        (f"pointman://channel/{d}?post={pid}", "STATE_NO_ACCESS"), (f"pointman://channel/{d}", "STATE_NO_ACCESS")]
+    assert all("object" not in r for r in outside), outside
+    assert "between us" not in json.dumps(body)
     inside, body = read_as(james)
-    assert [(kind(r), r["state"]) for r in inside[:2]] == [("post", "STATE_OPEN"), ("thread", "STATE_OPEN")]
-    assert inside[1]["object"] == {"thread": {"id": secret["id"]}}
-    assert "Salary talk" in {x["title"] for x in body["linked"]["threads"]}
+    assert [(kind(r), r["state"]) for r in inside] == [("post", "STATE_OPEN"), ("channel", "STATE_OPEN")]
+    assert inside[1]["object"] == {"channel": {"id": dm}}
     assert "between us" in {x["preview"] for x in body["linked"]["posts"]}
-    # a deleted channel's name still matches its old name only while it's there: a ref to it isn't open
-    assert all(r["state"] != "STATE_OPEN" for r in inside if kind(r) == "channel")
+
+
+def test_old_thread_links_and_names_name_nothing(env):  # noqa: F811
+    """docs/dev/flatter-board.md: the parsers know only the new forms, so an old `thread/` link the move missed names
+    nothing rather than something else; a channel link's `thread=` names the post whose thread it opens."""
+    from messageboard.server import db, text_refs
+
+    c, scene = env["client"], env["scene"]
+    t = start(c, scene, "Links", "start")
+    n = t["id"].split("_")[1]
+    m = say(c, scene, t["id"], "the plan")["id"].split("_")[1]
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        found = text_refs.find(conn, 1, f"pointman://thread/{n} pointman://channel/{n}?thread={m} #general ch_{n}")
+    finally:
+        conn.close()
+    assert [(f["written"], f["kind"], f["target"]) for f in found] == [
+        (f"pointman://channel/{n}?thread={m}", "post", m)]
 
 
 def test_a_post_that_names_tasks_is_about_each_of_them(env):  # noqa: F811
@@ -136,8 +172,7 @@ def test_a_post_that_names_tasks_is_about_each_of_them(env):  # noqa: F811
     a, b, d = (task(c, james, t) for t in ("Voice picker", "Sign-in", "Docs"))
     t = start(c, scene, "Work", "start")
     words = f"{b['ref']} needs {a['ref']} first, then {b['ref']} again"
-    p = ok(c.post(f"{W}/posts", headers=scene, json={"thread": {"id": t["id"]}, "blocks": [{"text": {"markdown": words}}],
-                                                     "task": {"name": d["ref"]}}), 201)["post"]
+    p = say(c, scene, t["id"], words, task={"name": d["ref"]})
 
     def post() -> dict:
         return read(c, james, p)["post"]
@@ -159,7 +194,7 @@ def test_a_post_that_names_tasks_is_about_each_of_them(env):  # noqa: F811
     assert (listed(b), count(b), count(a), count(d)) == ([], 0, 1, 1)
     # a DM's post names it, but the task's card is the workspace's: not listed, not counted
     dm = ok(c.post(f"{W}/dms:open", json={"members": [{"name": "scene"}]}, headers=james))["channel"]["id"]
-    start(c, james, "Aside", f"about {b['ref']}", channel=dm)
+    say(c, james, dm, f"about {b['ref']}")
     assert (listed(b), count(b)) == ([], 0)
 
 
@@ -169,7 +204,7 @@ on = true
 kind = "webhook"
 [[step]]
 id = "say"
-post = { channel = "#general", text = "hello" }
+post = { channel = "ch_9102", text = "hello" }
 '''
 
 
@@ -181,6 +216,7 @@ def test_workflows_and_their_runs_are_references_with_their_live_state(env):  # 
     from messageboard.server import db, workflow_runs
     from messageboard.server import workflows as wf
     from tests.test_typed_workflows import CI, FLOWS, save
+    from tests.test_workflows import made_channels
 
     c, james, scene = env["client"], env["james"], env["scene"]
     hello = ok(save(c, james, "say", SAY))["workflow"]["id"]
@@ -188,6 +224,7 @@ def test_workflows_and_their_runs_are_references_with_their_live_state(env):  # 
     conn = db.connect(env["data"] / "board.db")
     try:
         with db.transaction(conn):
+            made_channels(conn, conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0])
             done = wf.saw(conn, wf.get(conn, 1, "say"), {})
             waiting = wf.saw(conn, wf.get(conn, 1, "ci"), {"status": "failed", "branch": "main"})
         workflow_runs.run_ready(conn)

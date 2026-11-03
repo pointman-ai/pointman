@@ -6,11 +6,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from urllib.parse import parse_qs, urlsplit
-
 from fastapi import APIRouter, Depends, Response
 
-from .. import alerts, audit, decisions, needs, node_binding, waking
+from .. import alerts, audit, board_links, decisions, needs, node_binding, waking
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, encode, iso, person, workspace
 from .models import NeedRecordOut, NeedSeen, NeedsReport
@@ -31,21 +29,20 @@ def refused(e: needs.Refused) -> ApiError:
 def about(r: dict, action: dict | None) -> dict:
     """What a record is about, so the apps can open it (MB-611, refposts in thread 2141 [18755]): the node or the
     agent its source is (`node:<name>`, `agent:<handle>`), the agent a node's session record names
-    (`<machine>/sessions/<handle>/…`), and the thread and post its button opens. Nothing is read off an id's first
-    segment, so a new family of records never shows a node that isn't one (loupe, [18771])."""
+    (`<machine>/sessions/<handle>/…`), and the channel and post its button opens (a channel link: board_links.py).
+    Nothing is read off an id's first segment, so a new family of records never shows a node that isn't one (loupe,
+    [18771])."""
     source, parts = r.get("source") or "", r["id"].split("/")
-    agent = node = thread = post = None
+    agent = node = channel = post = None
     if source.startswith("node:"):
         node = source[5:] or None
         agent = parts[2] if len(parts) > 2 and parts[1] == "sessions" else None
     elif source.startswith("agent:"):
         agent = source[6:] or None
-    url = urlsplit(str((action or {}).get("open") or ""))
-    if url.scheme == "pointman" and url.netloc == "thread" and url.path.strip("/").isdigit():
-        thread = encode("thread", int(url.path.strip("/")))
-        at = parse_qs(url.query).get("post", [""])[0]
-        post = encode("post", int(at)) if at.isdigit() and len(at) <= 18 else None
-    return {"agent": agent, "node": node, "thread": thread, "post": post}
+    if link := board_links.parse(str((action or {}).get("open") or "")):
+        channel = encode("channel", link.channel)
+        post = encode("post", link.post or link.thread) if link.post or link.thread else None
+    return {"agent": agent, "node": node, "channel": channel, "post": post}
 
 
 def workflow_of(r: dict) -> str | None:
