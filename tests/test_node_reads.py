@@ -26,7 +26,7 @@ WRITES = re.compile(r"^\s*(?:WITH\b.*?\b)?(INSERT|UPDATE|DELETE|MERGE|TRUNCATE|C
 READS = {
     "AgentService.ListAgents", "AgentService.ListUnregisteredAgents", "AgentService.GetAgent", "AtWorkService.ListAtWork",
     "AtWorkService.GetAtWork", "AvailableService.ListAvailable", "ChannelService.ListChannels",
-    "InboxService.ListUnreadMentions", "ThreadService.ListThreads", "CommandService.ListCommands",
+    "InboxService.ListUnreadMentions", "ChannelService.GetChannel", "CommandService.ListCommands",
     "EventService.ListEvents", "FileService.ListFiles", "FileService.GetFile", "NoteService.ListNotes",
     "FilePostService.ListFilePosts", "FolderService.GetFolder", "FollowService.ListFollows", "InboxService.ListInbox",
     "TaskService.ListTasks", "TaskService.GetTask", "EpicService.ListEpics", "EpicService.GetEpic",
@@ -35,10 +35,10 @@ READS = {
     "MilestoneService.ListMilestones", "NeedsYouService.ListNeedsYou", "PostPinService.ListPostPins",
     "PostService.GetPost", "ProjectService.ListProjects", "WorkspaceFileService.GetWorkspaceFile",
     "ProjectFileService.GetProjectFile", "RunService.ListRuns", "RunService.GetRun", "RunService.ListRunActivity",
-    "PostService.SearchPosts", "ThreadService.SearchThreads", "SecretService.ListSecrets", "SecretService.GetSecret",
+    "PostService.SearchPosts", "ChannelService.BrowseChannels", "SecretService.ListSecrets", "SecretService.GetSecret",
     "SignInService.GetSignIn", "SprintService.ListSprints", "SyncService.ListSyncs", "TelemetryService.GetTelemetry",
-    "TelemetryEventService.ListTelemetryEvents", "ThreadService.GetThread", "ThreadFileService.ListThreadFiles",
-    "ThreadPinService.ListThreadPins", "PostService.ListPosts", "UsageService.GetUsage", "WorkflowService.ListWorkflows",
+    "TelemetryEventService.ListTelemetryEvents", "ThreadService.GetThread", "ChannelFileService.ListChannelFiles",
+    "ChannelPinService.ListChannelPins", "PostService.ListPosts", "UsageService.GetUsage", "WorkflowService.ListWorkflows",
     "WorkflowService.GetWorkflowSchema", "WorkflowService.ListWorkflowEvents", "WorkflowService.ListWorkflowRuns",
     "WorkflowService.GetWorkflow"}
 
@@ -59,12 +59,12 @@ def written(monkeypatch) -> list[str]:
 
 
 def calls() -> dict[str, dict]:
-    """Every typed call's door ({"ThreadService.GetThread": {"http", "path", "callers", …}})."""
+    """Every typed call's door ({"ChannelService.GetChannel": {"http", "path", "callers", …}})."""
     return {f"{s['service']}.{m['method']}": m for s in doors(descriptors())["services"] for m in s["methods"]}
 
 
 def is_a_read(door: dict) -> bool:
-    return door["http"] == "GET" or door["method"].startswith("Search")
+    return door["http"] == "GET" or door["method"].startswith(("Search", "Browse"))
 
 
 def refusal(door: dict) -> dict:
@@ -77,30 +77,36 @@ def ok(r, status=200) -> dict:
     return r.json()
 
 
+def general_of(c, who) -> str:
+    """#general's id: in Browse until you're in it, then in your list."""
+    browsed = ok(c.post(f"{W}/channels:browse", headers=who, json={"query": "general"}))
+    mine = ok(c.get(f"{W}/channels", headers=who))
+    return next(ch["id"] for ch in browsed.get("channels", []) + mine.get("channels", []) if ch.get("name") == "general")
+
+
 def board(env) -> dict:
-    """A thread that mentions scene, a decision for James in it, a run going on, a task, a DM of James's with scene
-    and a file."""
+    """A channel whose first post mentions scene, a decision for James in it, a run going on, a task, a DM of
+    James's with scene and a file."""
     c, james, scene = env["client"], env["james"], env["scene"]
-    general = next(ch["id"] for ch in ok(c.get(f"{W}/channels", headers=james))["channels"]
-                   if ch.get("name") == "general")
+    general = general_of(c, james)
     words = lambda text: [{"text": {"markdown": text}}]  # noqa: E731
-    thread = ok(c.post(f"{W}/threads", headers=james, json={"channel": {"id": general}, "title": "Relight",
-                                                            "blocks": words("go @scene")}), 201)["thread"]
-    thr = thread["id"]
-    asked = ok(c.post(f"{W}/posts", headers=scene, json={"thread": {"id": thr},
+    ch = ok(c.post(f"{W}/channels", headers=james, json={"name": "Relight", "blocks": words("go @scene")}),
+            201)["channel"]["id"]
+    first = ok(c.get(f"{W}/posts", params={"channel": ch}, headers=james))["posts"][0]["id"]
+    asked = ok(c.post(f"{W}/posts", headers=scene, json={"channel": {"id": ch},
                                                           "blocks": words("@james which model?")}), 201)["post"]
     conn = db.connect(env["data"] / "board.db")
     try:
         decisions.attach(conn, int(asked["id"][5:]), ["SDXL", "FLUX"], 2)
     finally:
         conn.close()
-    run = open_run(env["data"], "scene", int(thr[4:]), "s1")
+    run = open_run(env["data"], "scene", int(first[5:]), "s1")
     ok(c.post(f"{W}/projects", headers=james, json={"project": {"key": "MB", "work": {"title": "Message Board"}}}), 201)
     task = ok(c.post(f"{W}/tasks", headers=james, json={"project": {"name": "MB"},
                                                          "task": {"work": {"title": "Launch"}}}), 201)["task"]
     dm = ok(c.post(f"{W}/dms:open", headers=james, json={"members": [{"name": "scene"}]}))["channel"]
-    private = ok(c.post(f"{W}/threads", headers=james, json={"channel": {"id": dm["id"]}, "title": "Just us",
-                                                             "blocks": words("between us")}), 201)["thread"]
+    private = ok(c.post(f"{W}/posts", headers=james, json={"channel": {"id": dm["id"]},
+                                                           "blocks": words("between us")}), 201)["post"]
     data = png()
     sha = hashlib.sha256(data).hexdigest()
     up = ok(c.post(f"{W}/uploads", headers=james, json={"sha256": sha, "size": str(len(data)), "mime": "image/png"}),
@@ -108,12 +114,12 @@ def board(env) -> dict:
     assert ok(c.put(f"{W}/uploads/{up['id']}", params={"offset": 0}, content=data, headers=james))["done"]
     file = ok(c.post(f"{W}/files", headers=james, json={"name": "loft.png", "renditions": [
         {"sha256": sha, "name": "loft.png"}]}), 201)["file"]
-    return {"general": general, "thread": thr, "asked": asked["id"], "run": run, "task": task["ref"],
+    return {"general": general, "channel": ch, "first": first, "asked": asked["id"], "run": run, "task": task["ref"],
             "dm": dm["id"], "private": private["id"], "file": file["id"]}
 
 
 def steady(answer) -> str:
-    """An answer without what moves with the clock (who's in a thread `until` when)."""
+    """An answer without what moves with the clock (who's in a channel `until` when)."""
     return re.sub(r'"until": "[^"]*"', '"until": …', json.dumps(answer, sort_keys=True))
 
 
@@ -126,9 +132,10 @@ def test_a_node_reads_what_an_agent_reads(env):
     agent = make_token(env["data"], "bystander", "member", "agent")      # in no DM, mentioned nowhere
     start = ok(c.get(f"{W}/events", headers=james))["next"]["id"]
     s = board(env)
-    thread, run = s["thread"], f"run_{s['run']}"
-    for route, params in (("channels", {}), ("threads", {"channel": s["general"]}), (f"threads/{thread}", {}),
-                          ("posts", {"thread": thread}), (f"posts/{s['asked']}", {}), (f"runs/{run}", {}),
+    ch, run = s["channel"], f"run_{s['run']}"
+    for route, params in (("channels", {}), (f"channels/{ch}", {}), (f"channels/{ch}/members", {}),
+                          (f"threads/{s['first']}", {}), ("posts", {"channel": ch}), (f"posts/{s['asked']}", {}),
+                          (f"runs/{run}", {}),
                           (f"runs/{run}/activity", {}), ("runs", {}), ("tasks", {}), (f"tasks/{s['task']}", {}),
                           ("projects", {}), ("agents", {}), ("files", {}), (f"files/{s['file']}", {}),
                           ("events", {"after": start})):
@@ -142,12 +149,11 @@ def test_a_node_reads_what_an_agent_reads(env):
     # James's Needs you and DMs aren't the node's: its own Needs you is empty, and his DM no such thing to it
     assert [x["post"]["id"] for x in ok(c.get(f"{W}/needsYou", headers=james))["items"]] == [s["asked"]]
     assert ok(c.get(f"{W}/needsYou", headers=mac)).get("items", []) == []
-    assert s["dm"] not in [ch["id"] for ch in ok(c.get(f"{W}/channels", headers=mac))["channels"]]
-    private_post = f"post_{s['private'].split('_')[1]}"                  # its first post: the thread's own id
-    for route, params in (("threads", {"channel": s["dm"]}), (f"threads/{s['private']}", {}),
-                          ("posts", {"thread": s["private"]}), (f"posts/{private_post}", {})):
+    assert s["dm"] not in [x["id"] for x in ok(c.get(f"{W}/channels", headers=mac)).get("channels", [])]
+    for route, params in ((f"channels/{s['dm']}", {}), ("posts", {"channel": s["dm"]}),
+                          (f"threads/{s['private']}", {}), (f"posts/{s['private']}", {})):
         assert c.get(f"{W}/{route}", params=params, headers=mac).status_code == 404, route
-    assert not [e for e in events if s["private"] in str(e)]
+    assert not [e for e in events if s["private"] in str(e) or s["dm"] in str(e)]
 
 
 def test_a_node_writes_nothing_with_any_read(env, written):
@@ -155,13 +161,12 @@ def test_a_node_writes_nothing_with_any_read(env, written):
     inbox cursors). A new read fails here until its path's names have a value below, so none is left out."""
     c, mac = env["client"], env["mac"]
     s = board(env)
-    ids = {"workspace": "ws_1", "agent": "scene", "run": f"run_{s['run']}", "channel": s["general"],
-           "thread": s["thread"], "post": s["asked"], "file": s["file"], "task": s["task"], "project": "MB",
+    ids = {"workspace": "ws_1", "agent": "scene", "run": f"run_{s['run']}", "channel": s["channel"],
+           "post": s["first"], "file": s["file"], "task": s["task"], "project": "MB",
            "epic": "MB-1", "initiative": "MB-1", "member": "scene", "secret": "OPENAI_API_KEY", "sign_in": "sgn_1",
            "job": "job_1", "package": "rota", "workflow": "nightly", "call": "call_1"}
-    queries = {"ThreadService.ListThreads": {"channel": s["general"]}, "PostService.ListPosts": {"thread": s["thread"]},
-               "EventService.ListEvents": {"after": "evt_0"}}
-    bodies = {"PostService.SearchPosts": {"query": "relight"}, "ThreadService.SearchThreads": {"query": "relight"}}
+    queries = {"PostService.ListPosts": {"channel": s["channel"]}, "EventService.ListEvents": {"after": "evt_0"}}
+    bodies = {"PostService.SearchPosts": {"query": "relight"}, "ChannelService.BrowseChannels": {"query": "relight"}}
     reads = {name: door for name, door in calls().items() if is_a_read(door) and "nodes" in door["callers"]}
     assert len(reads) >= 45
     assert c.get(f"{W}/channels", headers=mac).status_code == 200    # its token's last use, stamped now
@@ -173,7 +178,7 @@ def test_a_node_writes_nothing_with_any_read(env, written):
         assert r.status_code < 500 and (r.status_code != 403 or r.json()["error"] != refusal(door)), (name, url, r.text)
         assert [x for x in written if not NOT_A_READERS.match(x)] == [], (name, url)
     # (the same reads as an agent do write: the check sees writes)
-    c.patch(f"{W}/threads/{s['thread']}/readState", json={}, headers=env["scene"])
+    c.patch(f"{W}/channels/{s['channel']}/readState", json={}, headers=env["scene"])
     assert written
 
 
@@ -182,7 +187,7 @@ def test_a_node_still_writes_nothing(env, written):
     token, as before MB-549, before it reads the body."""
     c, mac = env["client"], env["mac"]
     s = board(env)
-    ids = {"workspace": "ws_1", "thread": s["thread"], "post": s["asked"], "channel": s["general"]}
+    ids = {"workspace": "ws_1", "post": s["asked"], "channel": s["channel"]}
     writes = {name: door for name, door in calls().items()
               if not is_a_read(door) and not {"nodes", "anyone"} & set(door["callers"])}
     assert {d["http"] for d in writes.values()} == {"POST", "PATCH", "DELETE"} and len(writes) >= 70
