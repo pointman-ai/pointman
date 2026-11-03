@@ -182,10 +182,12 @@ message TelemetryEvent {
   optional string how = 5;
   optional MachineRef machine = 6;
   optional string folder = 7;
-  // Where it was spawned.
-  optional ThreadRef thread = 8;
+  reserved 8;
+  reserved "thread";
   // Renamed: its handle before.
   optional string old = 9;
+  // Where it was spawned.
+  optional ChannelRef channel = 10;
 
   enum What {
     WHAT_UNSPECIFIED = 0;

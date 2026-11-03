@@ -561,10 +561,12 @@ message PanesHeldFrame {
 }
 
 // The traces an app shows now (MB-669), sent again whenever that changes: core sends Event.run_events only for these
-// runs and threads' runs, so a run's live words reach just the screens showing its trace. Empty: none.
+// runs and channels' runs, so a run's live words reach just the screens showing its trace. Empty: none.
 message TracesHeldFrame {
   repeated RunRef runs = 1 [(buf.validate.field).repeated.max_items = 50];
-  repeated ThreadRef threads = 2 [(buf.validate.field).repeated.max_items = 50];
+  reserved 2;
+  reserved "threads";
+  repeated ChannelRef channels = 3 [(buf.validate.field).repeated.max_items = 50];
 }
 
 // An agent's live session in a call hosted on another machine (VOICE-23, docs/dev/calls.md "Agents from other

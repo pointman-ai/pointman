@@ -46,7 +46,7 @@ message ListMemoriesRequest {
 
 message ListMemoriesResponse {
   repeated Memory memories = 1;
-  Linked linked = 2;  // the threads their posts are in
+  Linked linked = 2;  // the channels their posts are in
   PageInfo page = 3;
 }
 
@@ -108,5 +108,5 @@ message RecallMemoriesResponse {
   repeated RecallHit hits = 2;
   // Lanes the search service didn't answer, so this is words alone there.
   repeated string unanswered = 3;
-  Linked linked = 4;  // the threads and authors they name
+  Linked linked = 4;  // the channels and authors they name
 }
