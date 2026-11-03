@@ -37,6 +37,7 @@ pub mod install;
 pub mod local; // EXT-23
 pub mod manifest;
 pub mod mcp;
+pub mod board_files; // MB-817
 pub mod content; // TYPES-9
 pub mod engine; // VOICE-16
 pub mod outputs; // MB-353
@@ -1954,10 +1955,24 @@ impl Extensions {
         let failed = |message: String| Outcome { status: "failed", message, result: None };
         // one part of a render split across machines (splits.py)
         let part = params.as_object_mut().and_then(|p| p.remove("part"));
-        if let Some(link) = params["file"].as_str().filter(|f| splits::asset_link(f).is_some()).map(str::to_string) {
-            self.patch(&path, json!({"message": "fetching the file from the board"})).await;
-            match self.fetch(&link, &host).await {
-                Ok(local) => params["file"] = json!(local),
+        // its board files, each with the access of whoever asked for the job (board_files.rs, MB-817)
+        let links = board_files::links(host.manifest.command(&kind).and_then(|c| c.params_schema()).as_ref(), &params);
+        if !links.is_empty() {
+            let what = match links.len() {
+                1 => "fetching the file from the board".to_string(),
+                n => format!("fetching {n} files from the board"),
+            };
+            self.patch(&path, json!({"message": what})).await;
+            // Blender's .zip is a .blend and its textures; anything else's is a file like any other
+            let unpack = splits::UNPACKS.contains(&kind.as_str());
+            match self.fetch(cmd.id, &links, &host, unpack).await {
+                Ok(paths) => {
+                    for (l, local) in links.iter().zip(paths) {
+                        if let Some(v) = params.pointer_mut(&l.pointer) {
+                            *v = json!(local);
+                        }
+                    }
+                }
                 Err(e) => return failed(format!("{e:#}")),
             }
         }
@@ -2072,18 +2087,61 @@ impl Extensions {
         }
     }
 
-    /// A board file a job names (`pointman://asset/<id>`), fetched into its extension's folder.
-    async fn fetch(&self, link: &str, host: &Host) -> anyhow::Result<PathBuf> {
+    /// The board files a job names (board_files.rs), each fetched into its extension's folder, in `links`' order. Core
+    /// is asked for every one through the job (`/v1/node/requests/{job}/assets/{id}`), so it's the access of the member
+    /// who asked for it, never the node's, and a file already in the folder is asked for too (MB-817). Any it refuses
+    /// fails the job, saying which, before anything is downloaded; so do a `?v=` that names none of the file's versions
+    /// and too little room for what isn't here yet.
+    async fn fetch(
+        &self,
+        job: i64,
+        links: &[board_files::Link],
+        host: &Host,
+        unpack: bool,
+    ) -> anyhow::Result<Vec<PathBuf>> {
         let files = self.files.lock().unwrap().clone();
         let Some(files) = files else { anyhow::bail!("this node can't fetch board files yet") };
-        let Some((id, query)) = splits::asset_link(link) else { anyhow::bail!("{link} isn't a board file") };
-        let (status, asset) =
-            self.core("GET", &format!("/v1/node/assets/{id}"), Map::new(), None).await.map_err(anyhow::Error::msg)?;
-        if status >= 400 {
-            let why = asset["detail"].as_str().map(str::to_string).unwrap_or_else(|| asset.to_string());
-            anyhow::bail!("couldn't get board file {id} ({status}): {why}");
+        let mut assets = Vec::with_capacity(links.len());
+        for l in links {
+            let Some((id, query)) = splits::asset_link(&l.link) else { anyhow::bail!("{} isn't a board file", l.link) };
+            let at = format!("/v1/node/requests/{job}/assets/{id}");
+            let (status, asset) = self.core("GET", &at, Map::new(), None).await.map_err(anyhow::Error::msg)?;
+            if status >= 400 {
+                let why = asset["error"]["message"]
+                    .as_str()
+                    .or_else(|| asset["detail"].as_str())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| asset.to_string());
+                anyhow::bail!("couldn't get board file {} ({status}): {why}", l.link);
+            }
+            assets.push((asset, query));
         }
-        splits::fetch(files.as_ref(), &asset, &query, &host.state_dir).await
+        // room on the disk for what isn't in the folder yet, each file once
+        let mut need = HashMap::new();
+        for (l, (asset, query)) in links.iter().zip(&assets) {
+            // a pin to no version of it, or one with no original, fails here, before anything is downloaded
+            let (sha, size) = splits::to_fetch(asset, query, &host.state_dir)
+                .map_err(|e| anyhow::anyhow!("couldn't get board file {}: {e:#}", l.link))?;
+            need.insert(sha, size);
+        }
+        let need: u64 = need.values().sum();
+        if need > 0 {
+            let dir = host.state_dir.join("files");
+            std::fs::create_dir_all(&dir).map_err(|e| anyhow::anyhow!("making {}: {e}", dir.display()))?;
+            let free = crate::health::disk::free(&dir).map_err(anyhow::Error::msg)?;
+            if need > free {
+                anyhow::bail!(
+                    "its board files need {} MB on this node's disk and {} MB is free: make room, or run it on another machine",
+                    need.div_ceil(1 << 20),
+                    free >> 20
+                );
+            }
+        }
+        let mut paths = Vec::with_capacity(assets.len());
+        for (asset, query) in &assets {
+            paths.push(splits::fetch(files.as_ref(), asset, query, &host.state_dir, unpack).await?);
+        }
+        Ok(paths)
     }
 
     /// `render.join`: a split render's parts as one video, published as the render's file.

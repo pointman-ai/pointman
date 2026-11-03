@@ -74,8 +74,12 @@ pub struct Opts {
     pub blobs: Arc<Mutex<std::collections::BTreeMap<String, Vec<u8>>>>,
     /// Core's side of MCP servers' sign-ins (MB-352): whose tokens are whose, states, codes, tokens.
     pub oauth: Arc<Mutex<MockOAuth>>,
-    /// Board files `GET /v1/node/assets/{id}` answers with, by id (MB-356); 404 for any other.
+    /// Board files `GET /v1/node/assets/{id}` answers with, by id (MB-356); 404 for any other. A job's fetch,
+    /// `GET /v1/node/requests/{job}/assets/{id}` (MB-817), answers with the same unless `job_refusals` says otherwise.
     pub assets: Arc<Mutex<serde_json::Map<String, Value>>>,
+    /// What a job's fetch of a board file answers instead (MB-817), by `<job>/<asset id>` or `<job>/*` (every file):
+    /// `(status, message)`, as core refuses a file the job's member can't see (404) or a job with no member (403).
+    pub job_refusals: Arc<Mutex<std::collections::BTreeMap<String, (u16, String)>>>,
     /// How long `GET /media/…` waits before it answers (a slow line).
     pub media_delay: Duration,
     /// The machine's person's app settings (MB-366): `{version, values, set}` for `GET`/`PUT /v1/node/config`;
@@ -267,6 +271,7 @@ impl Default for Opts {
             blobs: Arc::default(),
             oauth: Arc::default(),
             assets: Arc::default(),
+            job_refusals: Arc::default(),
             media_delay: Duration::ZERO,
             config: Arc::new(Mutex::new(Value::Null)),
             themes: Arc::new(Mutex::new(Value::Null)),
@@ -534,6 +539,7 @@ async fn connection(
                         let notes = opts.notes.clone();
                         let oauth = opts.oauth.clone();
                         let assets = opts.assets.clone();
+                        let job_refusals = opts.job_refusals.clone();
                         let config = opts.config.clone();
                         let themes = opts.themes.clone();
                         let themes_delay = opts.themes_delay;
@@ -560,6 +566,7 @@ async fn connection(
                                 .or_else(|| live_answer(&f, &live))
                                 .or_else(|| here_answer(&f, &here))
                                 .or_else(|| traces_answer(&f, &traces, &blobs))
+                                .or_else(|| job_file_answer(&f, &assets, &job_refusals))
                                 .or_else(|| answer(&f, &vault, &questions, &notes, &oauth, &assets));
                             if let Some((delay, status, body)) = got {
                                 tokio::time::sleep(delay).await;
@@ -692,6 +699,7 @@ async fn http_call(tcp: tokio::net::TcpStream, want: &str, opts: &Opts, history:
         (403, json!({"error": {"code": "forbidden", "message": "not this core's token"}}))
     } else {
         traces_answer(&call, &opts.traces, &opts.blobs)
+            .or_else(|| job_file_answer(&call, &opts.assets, &opts.job_refusals))
             .or_else(|| answer(&call, &opts.vault, &opts.questions, &opts.notes, &opts.oauth, &opts.assets))
             .map(|(_, s, b)| (s, b))
             .unwrap_or((404, json!({"detail": "Not Found"})))
@@ -756,6 +764,32 @@ async fn media(
 fn echoed(params: &Value) -> Value {
     let a = &params["arguments"];
     if params["name"] == "create_post" { a["blocks"][0].clone() } else { a["text"].clone() }
+}
+
+/// A job's board file (MB-817): `GET /v1/node/requests/{job}/assets/{id}`, the test's file unless the test refuses it
+/// for that job, in /v1's error shape as core's /v1/node routes answer.
+fn job_file_answer(
+    call: &Value,
+    assets: &Mutex<serde_json::Map<String, Value>>,
+    refusals: &Mutex<std::collections::BTreeMap<String, (u16, String)>>,
+) -> Option<(Duration, u16, Value)> {
+    let path = call["path"].as_str()?.strip_prefix("/v1/node/requests/")?;
+    let (job, id) = path.split_once("/assets/")?;
+    if call["method"] != "GET" {
+        return None;
+    }
+    let refused = refusals.lock().unwrap();
+    let error = |status: u16, message: &str| {
+        let code = if status == 403 { "permission_denied" } else { "not_found" };
+        Some((Duration::ZERO, status, json!({"error": {"code": code, "message": message}})))
+    };
+    if let Some((status, message)) = refused.get(&format!("{job}/{id}")).or_else(|| refused.get(&format!("{job}/*"))) {
+        return error(*status, message);
+    }
+    match assets.lock().unwrap().get(id) {
+        Some(asset) => Some((Duration::ZERO, 200, asset.clone())),
+        None => error(404, "no such asset that the job's member can see"),
+    }
 }
 
 /// What core would answer a call with: (delay, status, body), or None to never answer.

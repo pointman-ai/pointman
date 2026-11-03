@@ -791,9 +791,10 @@ changes, and an extension with hand-written schemas works as before.
   says something else, for CI. A field's comment is its `description`; buf.validate's rules are the JSON Schema
   keywords they match (`min_len`, `max_len`, `pattern`, number ranges, `max_items`, `required`…); an enum is a
   string, its values' names in lower case without the enum's prefix (`PRIVACY_PUBLIC` is `public`), as
-  settings.proto's are; `(pointman.v1.setting).default` is its `default`; and a message is closed
-  (`additionalProperties = false`). A rule with no keyword is refused, naming the field, so the manifest never
-  says less than the proto.
+  settings.proto's are; `(pointman.v1.setting).default` is its `default`; `(pointman.v1.board_file) = true` is
+  `format = "pointman-file"` (a board file the node fetches, [below](#board-files-in-a-commands-params)); and a
+  message is closed (`additionalProperties = false`). A rule with no keyword is refused, naming the field, so the
+  manifest never says less than the proto.
 - **The types:** in a Rust extension, the SDK's `proto::build()` in build.rs makes buffa's types for the proto,
   so a handler takes `UploadParams` and returns `UploadResult` (`ext.typed_command`), in the manifest's JSON both
   ways.
@@ -821,6 +822,34 @@ changes, and an extension with hand-written schemas works as before.
 
 [pointman-extension-template](https://github.com/pointman-ai/pointman-extension-template) is set up this way, and
 [pointman-extension](https://github.com/pointman-ai/pointman-extension)'s README has the rest.
+
+### Board files in a command's params
+
+A command can take files from the board: a post's attachment, a shared render, a PDF to mail (MB-817,
+[`node/src/extensions/board_files.rs`](../../node/src/extensions/board_files.rs)). The extension never fetches one
+itself; the node does, before the command starts, and the extension gets a path on its machine.
+
+- **Marking a param:** `format = "pointman-file"` on a string in the command's `params`: a param, a list's `items`,
+  or a field of an object the params hold. From a proto, `(pointman.v1.board_file) = true` on the field, which
+  `manifest write` turns into that. A top-level `file` counts as marked without it, as it always has.
+- **What the node does:** each `pointman://asset/<id>` in a marked place (`?v=` pins a version, by its id or number;
+  the newest without one, or with an empty one) is asked for through the job, `GET /v1/node/requests/{job}/assets/{id}`, so core answers
+  only for a file the member who asked for the job can see, in the node's own workspace: an agent can hand an
+  extension only what it could open itself. A job with no member (a panel's, an MCP server's) gets none. The original is
+  fetched (a PDF as itself, a video as itself; never a thumbnail), once per version, checked against its sha256,
+  into the extension's `files/<sha256>/`, and the link is replaced by its path. A file already there is still asked
+  for, so the check is never skipped. A string that isn't a board link (a path) is left as it is, as is an unmarked
+  one.
+- **A path reaches the extension as written:** the node checks board links only, so a marked param can still name any
+  file on the machine. An extension that sends files off the machine (mail's attachments) must take only paths in its
+  own `files/` folder, where the node puts what it fetched, and refuse any other.
+- **When it can't:** a link core refuses (unknown, or one the job's member can't see), a `?v=` that names none of
+  the file's versions (never the newest instead), or too little room on the disk for what isn't fetched yet, fails the
+  job before the extension runs, naming the link.
+- **A .zip** stays a .zip, except for Blender's commands (`blender.render`, `blender.preview`), where it's a .blend
+  and its textures and the .blend is given.
+- **Size:** no limit of the node's beyond the disk; a command with one of its own (mail's) checks it itself.
+- **Local calls** (`ext.call` from the machine itself) make no job, so their board links are passed on as they are.
 
 ## On the Python node today
 
@@ -864,8 +893,9 @@ loft's frames split by hand between the Mac and the RTX box)
   takes the next one whenever it's free: a faster machine takes more, and one that goes away
   leaves its parts to the rest. The apps see only the render; its message says the frames done on
   each machine ("render: 312 of 750 frames (nixos 240, studio 72), ~2 h left").
-- **On the node:** it fetches the file once per version (checked against its hash, unzipped if it's
-  a .zip) into the extension's folder, renders the part's frames into one folder per file and
+- **On the node:** it fetches the file once per version (with the access of whoever asked for the render, checked
+  against its hash, unzipped if it's a .zip: [board files](#board-files-in-a-commands-params)) into the extension's
+  folder, renders the part's frames into one folder per file and
   settings (so its parts share it, and asking again carries on from frames already there),
   then uploads the part's frames as a short video and finishes the part with it. It posts nothing.
 - **Joining:** when the last part is done, core queues `render.join` with a link to each part's

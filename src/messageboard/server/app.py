@@ -40,7 +40,7 @@ from ..typed import jobparams
 from . import projects as pj
 from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github_app, github_evidence, github_links, github_mirror, github_watch, idle, linear_mirror, mcp_tools, memory, names, needs, node_binding, node_settings, notes, numbers, oauth, otel, panes, permissions, pg, pins, project_auto, push, registry, relays, routing, schema, search, sessions, settings, sign_ins, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking, workflow_runs
 from .v1 import people as v1_people
-from .v1.files import has_bytes, seen_files, sees_file
+from .v1.files import has_bytes, member_sees_file, seen_files, sees_file
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -1419,6 +1419,28 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         a = conn.execute(ASSET_SELECT + f" WHERE a.id = ? AND {seen}", (asset_id, *args)).fetchone()
         if a is None:
             raise HTTPException(404, "no such asset")
+        return asset_whole(conn, a)
+
+    @app.get("/api/requests/{rid}/assets/{asset_id}")
+    def job_file(rid: int, asset_id: int, p: Principal = Depends(node_only), conn=Depends(get_db)):
+        """A board file a job's params name, as GET /api/assets/{id} gives it, for the node running the job: only if
+        the member who asked for the job may see it (MB-817), never with the node's own access alone, and in the node's
+        own workspace. A job with no member (a panel's, an MCP server's) fetches none. As
+        /v1/node/requests/{id}/assets/{id}."""
+        r = conn.execute("SELECT member_id, claimed_by, status FROM requests WHERE id = ?", (rid,)).fetchone()
+        if r is None or r["claimed_by"] != p.name or r["status"] != "running":
+            raise HTTPException(404, "no such request running here")
+        if r["member_id"] is None:
+            raise HTTPException(403, "this job has no member who asked for it, so it can't use board files")
+        a = conn.execute(ASSET_SELECT + " WHERE a.id = ?", (asset_id,)).fetchone()
+        if a is None or not sees_file(conn, p, asset_id) or not member_sees_file(conn, r["member_id"], asset_id):
+            # the same answer for one they can't see as for an unknown id (MB-818)
+            raise HTTPException(404, "no such asset that the job's member can see")
+        return asset_whole(conn, a)
+
+    def asset_whole(conn, a) -> dict:
+        """A file's row as the routes give it: with its versions, newest first, and its notes."""
+        asset_id = a["id"]
         vrows = conn.execute("SELECT * FROM versions WHERE asset_id = ? ORDER BY number DESC",
                              (asset_id,)).fetchall()
         versions = versions_out(conn, vrows)
