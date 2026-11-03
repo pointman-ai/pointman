@@ -174,6 +174,10 @@ SETTINGS: tuple[Setting, ...] = (
       "api.pointman.ai (MB-517): installing, its tokens and its webhooks go through CLOUD_URL with CLOUD_TOKEN, and "
       "GRANT_ISSUER signs what comes back. Core holds none of the App's secrets and makes no App of its own. Off, "
       "the App is this core's own (the GITHUB_APP_ variables, or `<data>/github-app.json`).", "github"),
+    S("GOOGLE_SHARED", "bool", "", "Google sign-ins use Pointman's own OAuth client, shared by every hosted workspace "
+      "through api.pointman.ai (MB-840): the cloud routes each one back here and does the token exchange, with "
+      "CLOUD_URL and CLOUD_TOKEN. Core and its nodes hold none of the client's secrets, and its extensions ask for no "
+      "client of their own. Off, an extension signs in with the client its person gives it.", "integrations"),
     S("GITHUB_REPO", "string", "pointman-ai/pointman", "The repo whose commits since the last deploy core "
       "records as deploy evidence when it starts on a new commit.", "github"),
     S("DOCS_REPO", "string", "pointman-ai/pointman", "The repo whose docs/dev pages `docs.publish` publishes.",

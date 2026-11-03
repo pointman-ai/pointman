@@ -25,6 +25,9 @@ shows, and the value goes into the vault without anyone seeing it. Core's part:
   one-time token for that browser (finishes.py), and the person's app redeems it (`finish`). Only the sign-in's own
   person finishes it; then the code goes as a pasted one does, in memory 5 minutes and `credential.code` for its node.
   Anyone else ends the sign-in, which says who tried.
+- **Through Pointman's shared client** (MB-840; oauth_shared.py): a provider link whose redirect_uri is the cloud's
+  callback has its state's hash registered there as the start is taken, so the cloud sends the browser back to this
+  core's /oauth/callback; from there it goes as above. When the cloud won't take it, the start fails saying why.
 """
 
 from __future__ import annotations
@@ -35,7 +38,7 @@ import threading
 import time
 
 from ..typed import jobparams
-from . import audit, board, db, finishes, names, oauth, vault
+from . import audit, board, db, finishes, names, oauth, oauth_shared, vault
 
 CODE_SECONDS = 300
 GIVE_UP = 600
@@ -170,13 +173,20 @@ def took_state(conn, request_id: int, result: dict | None, done: bool) -> None:
     s = conn.execute(f"{ROW} WHERE s.start_request = ?", (request_id,)).fetchone()
     if s is None:
         return
+    page = page if isinstance(page, str) and oauth.provider_link(page) else None
+    if (provider := oauth_shared.provider_of(page)) is not None:
+        # through Pointman's shared client (MB-840): the cloud's callback sends the browser back here only once it
+        # knows the state, so that's before anyone can open the go link
+        try:
+            oauth_shared.register(provider, said)
+        except oauth_shared.SharedError as e:
+            raise SignInError(502, f"Pointman's {provider.capitalize()} sign-in couldn't start: {e}") from None
     t = db.now()
     with _lock:
         for k, v in list(_states.items()):
             if v[1] < t:
                 _states.pop(k, None)
-        _states[_hash(said)] = (s["id"], s["created_at"] + GIVE_UP_WAITING, False,
-                                page if isinstance(page, str) and oauth.provider_link(page) else None)
+        _states[_hash(said)] = (s["id"], s["created_at"] + GIVE_UP_WAITING, False, page)
     result["redirects"] = True
 
 
