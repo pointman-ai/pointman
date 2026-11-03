@@ -32,7 +32,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parents[1] / "src"))
 from e2e_local_core import NODE_DIR, Core, free_port, wait_until  # noqa: E402
-from e2e_secrets import Node, Session, line  # noqa: E402
+from e2e_secrets import Node, Session, line, new_channel  # noqa: E402
 
 VALUE = "glc_e2e-not-for-core-4f1d"            # made up
 PIPED = "piped-e2e-value 7c2a"
@@ -151,9 +151,8 @@ def main() -> None:
               "value; Ctrl-C there leaves echo on")
 
         # ---- the seals Rust made open on studio, through a ticket, as an agent uses them
-        general = next(c["id"] for c in http.get("/api/channels", headers=james).json() if c.get("name") == "general")
-        tid = http.post(f"/api/channels/{general}/threads", headers=james, json={"title": "P4", "body": "@scene"}).json()["id"]
-        core.open_run("scene", tid, "S0")
+        _, first = new_channel(http, james, "P4", "@scene")
+        core.open_run("scene", first, "S0")
         scene = Session(binary, studio, tok["scene"], "S0", scratch / "relays.log")
         sessions.append(scene)
         for name, want in (("RS_KEY", VALUE), ("RS_PIPED", PIPED), ("RS_TYPED", TYPED), ("PY_KEY", VALUE)):

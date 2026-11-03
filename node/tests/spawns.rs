@@ -84,7 +84,7 @@ async fn a_spawn_makes_its_folder_and_token_file_and_core_closes_it() {
         &ctl,
         41,
         "spawn",
-        json!({"handle": "scout", "type": "claude", "dir": "~/elsewhere/scout/work", "thread_id": 5, "channel_id": 1,
+        json!({"handle": "scout", "type": "claude", "dir": "~/elsewhere/scout/work", "channel_id": 5,
                "spawned_by": 1, "card_id": 6}),
     );
     let ready = core.seen(0, 10.0, |f| f["path"] == "/v1/node/agent/spawns/41/ready").await;

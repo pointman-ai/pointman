@@ -1363,7 +1363,7 @@ async fn a_permission_rule_goes_in_only_when_a_pinned_device_signs_it() {
     let cmd = |request: &str, signed: Value| {
         json!({"t": "command", "kind": "permission.add", "machine": MACHINE, "params": {
             "request": request, "rule": rule, "list": "permissions.allow", "file": "~/.claude/settings.json",
-            "thread": 4841, "handle": "loupe", "signed": signed}})
+            "channel": 4841, "handle": "loupe", "signed": signed}})
     };
     let untouched = std::fs::read_to_string(&settings).unwrap();
 

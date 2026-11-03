@@ -458,7 +458,7 @@ async fn a_join_publishes_the_parts_as_one_video() {
         parts.push(json!({"frames": frames, "machine": machine, "folder": format!("/renders/{i}"), "url": url}));
     }
     let params = json!({"render": 900, "kind": "blender.render", "file": "pointman://asset/31", "name": "scene.blend",
-                        "thread_id": 5, "parts": parts});
+                        "channel_id": 5, "parts": parts});
     let mut core = Mock::start(opts).await;
     let node = start(&dir, &core);
     let (ctl, _) = running(&mut core, &node).await;
