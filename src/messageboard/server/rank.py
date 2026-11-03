@@ -1,4 +1,4 @@
-HALF_LIFE = {"thread": 7*86400, "item": 7*86400, "agent": 3*86400, "edge": 14*86400, "nav": 30*86400}
+HALF_LIFE = {"channel": 7*86400, "item": 7*86400, "agent": 3*86400, "edge": 14*86400, "nav": 30*86400}
 def decay(value: float, updated_at: float, now: float, half_life: float) -> float:
     return value * 2 ** (-(now - updated_at) / half_life)
 def recency(t: float, now: float, half_life: float) -> float:
