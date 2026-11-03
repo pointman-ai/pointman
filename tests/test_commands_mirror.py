@@ -68,7 +68,7 @@ def test_commands_json_is_the_table():
     assert on_disk == commands.table(), "docs/dev/commands.json is stale: uv run python -m messageboard.server.commands --json"
     assert len({c["name"] for c in on_disk["commands"]}) == len(on_disk["commands"])
     for c in on_disk["commands"]:
-        assert set(c) <= {"name", "usage", "summary", "verbs", "thread", "cli", "app", "typed"} and \
+        assert set(c) <= {"name", "usage", "summary", "verbs", "channel", "cli", "app", "typed"} and \
             c["usage"].startswith("/" + c["name"])
     assert {c["name"] for c in on_disk["commands"] if c.get("app")} == {"member", "token", "pair",
                                                                          "approvals", "pairings", "devices",
