@@ -237,7 +237,7 @@ def test_the_agents_own_node_starts_its_session_for_the_calls_starter(core):  # 
     assert r.status_code == 201, r.text
     run = sql(core, "SELECT *, (SELECT name FROM machines WHERE id = agent_runs.machine_id) AS machine FROM agent_runs WHERE id = ?", (r.json()["run_id"],))[0]
     assert run["call_pane"] == cid and run["asked_by"] == int(member(core, "james")[4:])     # the starter's
-    assert run["status"] == "running" and run["activity"].startswith("In a call in #")
+    assert run["status"] == "running" and run["activity"].startswith("In a call in “")
     sql(core, "UPDATE agent_runs SET status = 'done' WHERE id = ?", (run["id"],))
     # only the agent's own machine, a call hosted elsewhere, an agent asked in, a call that's live, one of the two
     assert live(c, core["mac"], "cairn", "studio", call=cid, channel=ch).status_code == 404     # not studio's agent

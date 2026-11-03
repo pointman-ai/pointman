@@ -10,7 +10,7 @@ from pathlib import Path
 from messageboard.server import commands, db, ext_commands, names, secret_access
 from tests.test_approvals import call, james_device, signed
 from tests.test_permissions import NODE, in_background
-from tests.test_terminals import core, first_post, next_of, rows, stream  # noqa: F401  (core: a fixture)
+from tests.test_terminals import core, next_of, rows, stream  # noqa: F401  (core: a fixture)
 
 NEXT = "/v1/workspaces/ws_1"
 RUN_ROUTE = "/v1/workspaces/ws_1/commands/{command}:run"     # RunCommand, as a card names it: any command
@@ -371,8 +371,7 @@ def test_words_become_the_request_at_each_fields_place():
 def test_posts_create_list_and_get(core):  # noqa: F811
     """`/posts …` as PostService has them (it was hand-written, TYPES-4): create in the channel it's run in (or
     --channel's), each word a text block; list a channel's; get one."""
-    first = first_post(core["data"], core["n"])
-    made = typed(run(core, f"/posts create 'Relit, take two' --reply-to post_{first}", who="scene",
+    made = typed(run(core, f"/posts create 'Relit, take two' --reply-to post_{core['post']}", who="scene",
                      channel=core["channel"]))
     post = made["post"]
     assert post["channel"]["id"] == core["channel"] and [b["text"]["markdown"] for b in post["blocks"]] == \
