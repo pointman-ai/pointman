@@ -69,8 +69,9 @@ def test_links_say_what_they_are():
 
 
 def test_channels_posts_and_replies_are_refs_with_the_new_links(env):  # noqa: F811
-    """docs/dev/flatter-board.md, "Links and refs": a channel's Ref is its name as stored and channel/N, a DM's
-    "a DM"; a post's opens it in its channel, and a reply's in its thread (board_links.py)."""
+    """docs/dev/flatter-board.md, "Links and refs": a channel's Ref is its bare name as stored (no `#`) and channel/N,
+    a DM's the names of who it's with, as the sidebar has them; a post's opens it in its channel, and a reply's in its
+    thread (board_links.py)."""
     c, james = env["client"], env["james"]
     ch = ok(c.post(f"{W}/channels", json={"name": "Planning · board-eng"}, headers=james), 201)["channel"]["id"]
     top = ok(c.post(f"{W}/posts", json={"channel": {"id": ch}, "blocks": [{"text": {"markdown": "the plan"}}]},
@@ -78,19 +79,23 @@ def test_channels_posts_and_replies_are_refs_with_the_new_links(env):  # noqa: F
     reply = ok(c.post(f"{W}/posts", json={"inThread": {"id": top}, "blocks": [{"text": {"markdown": "ok"}}]},
                       headers=james), 201)["post"]["id"]
     dm = ok(c.post(f"{W}/dms:open", json={"members": [{"name": "scene"}]}, headers=james))["channel"]["id"]
-    cid, tid, rid, did = (int(x.split("_")[1]) for x in (ch, top, reply, dm))
+    said = ok(c.post(f"{W}/posts", json={"channel": {"id": dm}, "blocks": [{"text": {"markdown": "hi"}}]},
+                     headers=james), 201)["post"]["id"]
+    cid, tid, rid, did, sid = (int(x.split("_")[1]) for x in (ch, top, reply, dm, said))
     [(me, )] = sql(env, "SELECT id FROM members WHERE handle = 'james'")
     conn = db.connect(env["data"] / "board.db")
     try:
         r = refs.Refs(conn, 1, me)
         for x in (cid, did):
             r.want_channel(x)
-        for x in (tid, rid):
+        for x in (tid, rid, sid):
             r.want_post(x)
         r.resolve()
         assert r.channel(cid) == {"kind": "channel", "id": ch, "label": "Planning · board-eng",
                                   "url": f"pointman://channel/{cid}", "state": "open", "image": None}
-        assert (r.channel(did)["label"], r.channel(did)["url"]) == ("a DM", f"pointman://channel/{did}")
+        # james reads it: the DM is named by who else is in it
+        assert (r.channel(did)["label"], r.channel(did)["url"]) == ("Scene", f"pointman://channel/{did}")
+        assert r.post(sid)["label"] == f"[{sid}] in Scene"
         assert (r.post(tid)["label"], r.post(tid)["url"]) == \
             (f"[{tid}] in Planning · board-eng", f"pointman://channel/{cid}?post={tid}")
         assert r.post(rid)["url"] == f"pointman://channel/{cid}?thread={tid}&post={rid}"
