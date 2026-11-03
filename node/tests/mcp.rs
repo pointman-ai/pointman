@@ -504,10 +504,18 @@ async fn signing_in_tokens_and_sessions_go_through_the_node() {
     );
     let done = op(&node, fix("extension/spacesheep/ana")).await;
     assert_eq!(done["message"], "Open the link to sign in to Sheep as @ana", "{done}");
-    assert!(done["url"].as_str().unwrap().starts_with("https://auth.example/authorize?state=st-ana"), "{done}");
     assert_eq!(
-        oauth.lock().unwrap().states.last().cloned().unwrap(),
-        json!({"state": "st-ana", "extension": "spacesheep", "person": "ana", "machine": "studio", "started_by": null})
+        done["url"],
+        format!("{server}/oauth/go/37ecda9ddd80ef338a0bd7fea24a34c8f08dee8ebca5b74983e6b8fbc983a4ce"),
+        "{done}"
+    );
+    let told = oauth.lock().unwrap().states.last().cloned().unwrap();
+    let page = told["url"].as_str().unwrap_or_default().to_string();
+    assert!(page.starts_with("https://auth.example/authorize?state=st-ana"), "{told}");
+    assert_eq!(
+        told,
+        json!({"state": "st-ana", "extension": "spacesheep", "person": "ana", "machine": "studio", "started_by": null,
+               "url": page})
     );
     let done = op(&node, fix("extension/spacesheep")).await;
     assert_eq!(done["error"], "sign-ins are per person: pick one under spacesheep");
@@ -525,7 +533,10 @@ async fn signing_in_tokens_and_sessions_go_through_the_node() {
     assert_eq!(tools["result"]["tools"][0]["name"], "spacesheep_sign_in", "{tools}");
     let link = bridge.ask(3, "tools/call", json!({"name": "spacesheep_sign_in", "arguments": {}})).await;
     let text = tool_text(&link["result"]);
-    assert!(text.starts_with("Post this link to @mia (only they should open it) to sign in to Sheep on studio; it works for 15 minutes:\nhttps://auth.example/authorize?state=st-mia"), "{text}");
+    assert_eq!(
+        text,
+        format!("Post this link to @mia (only they should open it) to sign in to Sheep on studio; it works for 15 minutes:\n{server}/oauth/go/f4417650458ba4c1518462c3355baed4213bcdffe73fe1daeb7c221437b5131e")
+    );
     oauth.lock().unwrap().codes.insert("st-mia".into(), ("another-code".into(), None));
     let done =
         job(&mut core, &ctl, &node, 607, "oauth_code", json!({"extension": "spacesheep", "state": "st-mia"})).await;
@@ -569,13 +580,20 @@ async fn node_health_signs_a_person_in_to_a_server_the_node_serves() {
         (Some("done"), Some("Open the link to sign in to Sheep as @ana")),
         "{done}"
     );
-    assert!(
-        done["result"]["url"].as_str().unwrap().starts_with("https://auth.example/authorize?state=st-ana"),
+    // ana gets core's go link; the provider's link went to core with the state (MB-820)
+    let server = core.url().trim_end_matches('/').to_string();
+    assert_eq!(
+        done["result"]["url"],
+        format!("{server}/oauth/go/37ecda9ddd80ef338a0bd7fea24a34c8f08dee8ebca5b74983e6b8fbc983a4ce"),
         "{done}"
     );
+    let told = oauth.lock().unwrap().states.last().cloned().unwrap();
+    let page = told["url"].as_str().unwrap_or_default().to_string();
+    assert!(page.starts_with("https://auth.example/authorize?state=st-ana"), "{told}");
     assert_eq!(
-        oauth.lock().unwrap().states.last().cloned().unwrap(),
-        json!({"state": "st-ana", "extension": "spacesheep", "person": "ana", "machine": "studio", "started_by": "ana"})
+        told,
+        json!({"state": "st-ana", "extension": "spacesheep", "person": "ana", "machine": "studio", "started_by": "ana",
+               "url": page})
     );
     let done = job(&mut core, &ctl, &node, 702, "health.fix", fix("extension/spacesheep/ana", "mia")).await;
     assert_eq!(
