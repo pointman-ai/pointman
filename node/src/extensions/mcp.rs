@@ -187,6 +187,12 @@ impl Extensions {
         let _ = self.mcp.redirect_uri.set(format!("{}/oauth/callback", server.trim_end_matches('/')));
     }
 
+    /// Core's `/oauth/callback`: an account's sign-in link that comes back by redirect sends the browser there too
+    /// (`credentials.sign_in`, MB-816). Empty before core's address is known.
+    pub(super) fn redirect_uri(&self) -> String {
+        self.mcp.redirect_uri.get().cloned().unwrap_or_default()
+    }
+
     /// An extension with `[mcp]` this node runs, by id (starting or running).
     fn mcp_host(&self, id: &str) -> Option<Arc<Host>> {
         self.hosts.lock().unwrap().get(id).filter(|h| h.manifest.mcp.is_some()).cloned()

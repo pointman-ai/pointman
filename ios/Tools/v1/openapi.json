@@ -5305,9 +5305,17 @@
      "prompt": {
       "type": "string"
      },
+     "redirects": {
+      "description": "It comes back by redirect, to core's /oauth/callback: nothing to paste (MB-816).",
+      "type": "boolean"
+     },
      "secret": {
       "$ref": "#/components/schemas/SecretRef",
       "description": "The vault item it fills."
+     },
+     "state": {
+      "description": "The redirect's state, from the node: core takes it out and keeps it in memory, never in the job.",
+      "type": "string"
      },
      "url": {
       "type": "string"

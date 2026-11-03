@@ -9666,10 +9666,18 @@ extension Components {
             internal var code: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CredentialSignInResult/prompt`.
             internal var prompt: Swift.String?
+            /// It comes back by redirect, to core's /oauth/callback: nothing to paste (MB-816).
+            ///
+            /// - Remark: Generated from `#/components/schemas/CredentialSignInResult/redirects`.
+            internal var redirects: Swift.Bool?
             /// The vault item it fills.
             ///
             /// - Remark: Generated from `#/components/schemas/CredentialSignInResult/secret`.
             internal var secret: Components.Schemas.SecretRef?
+            /// The redirect's state, from the node: core takes it out and keeps it in memory, never in the job.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CredentialSignInResult/state`.
+            internal var state: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CredentialSignInResult/url`.
             internal var url: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CredentialSignInResult/waits`.
@@ -9679,26 +9687,34 @@ extension Components {
             /// - Parameters:
             ///   - code: A code to show while it waits.
             ///   - prompt:
+            ///   - redirects: It comes back by redirect, to core's /oauth/callback: nothing to paste (MB-816).
             ///   - secret: The vault item it fills.
+            ///   - state: The redirect's state, from the node: core takes it out and keeps it in memory, never in the job.
             ///   - url:
             ///   - waits:
             internal init(
                 code: Swift.String? = nil,
                 prompt: Swift.String? = nil,
+                redirects: Swift.Bool? = nil,
                 secret: Components.Schemas.SecretRef? = nil,
+                state: Swift.String? = nil,
                 url: Swift.String? = nil,
                 waits: Swift.Bool? = nil
             ) {
                 self.code = code
                 self.prompt = prompt
+                self.redirects = redirects
                 self.secret = secret
+                self.state = state
                 self.url = url
                 self.waits = waits
             }
             internal enum CodingKeys: String, CodingKey {
                 case code
                 case prompt
+                case redirects
                 case secret
+                case state
                 case url
                 case waits
             }

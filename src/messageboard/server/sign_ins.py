@@ -15,10 +15,18 @@ shows, and the value goes into the vault without anyone seeing it. Core's part:
   Its state is then `waiting`, which shows that code, and core asks the node for `credential.wait` at once, in
   the code job's place: the node gets the value when the page says yes and stores it as `credential.code` does.
   Nothing is pasted, so there's no 5-minute code window; it fails after 15 minutes, as GitHub's codes do.
+- **One that comes back by redirect** (MB-816; James, #extensions thread 32338: Google's Gmail and Calendar scopes need
+  the authorization-code flow, whose page shows no code): the node sends the extension `redirect_uri`, core's
+  /oauth/callback, and its start answers a `state` too. That state comes out of the job's result before it's kept
+  (`took_state`): core holds it in memory only, until the sign-in ends, and the result keeps only `redirects`. Its state
+  is `waiting`, with its link and no code. The provider sends the browser back with the state and a code
+  (`came_back`), which then go as a pasted code does: in memory 5 minutes, and `credential.code` for its node. A state
+  is taken once; a core restart forgets it, and the sign-in has failed then.
 """
 
 from __future__ import annotations
 
+import hashlib
 import re
 import threading
 import time
@@ -34,9 +42,15 @@ WAIT = "credential.wait"
 LABEL = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 FORM = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 EXT = re.compile(r"[a-z][a-z0-9_]{1,31}")
+STATE = re.compile(r"[A-Za-z0-9._~-]{16,128}")   # a redirect's state: URL-safe, and too long to guess (as oauth.py's)
 
 _codes: dict[int, tuple[str, float]] = {}       # sign-in -> (code, until): memory only, never the database
+_states: dict[str, tuple[int, float, bool]] = {}    # a redirect's state, hashed -> (its sign-in, until, taken): memory
 _lock = threading.Lock()
+
+
+def _hash(state: str) -> str:
+    return hashlib.sha256(state.encode()).hexdigest()
 
 
 class SignInError(Exception):
@@ -98,14 +112,27 @@ def waits(conn, s) -> bool:
     return bool(_started(conn, s).get("waits"))
 
 
+def redirects(conn, s) -> bool:
+    """Whether it comes back by redirect, to core's /oauth/callback (MB-816): nothing to paste either."""
+    return bool(_started(conn, s).get("redirects"))
+
+
+def _awaited(sid: int) -> bool:
+    """Whether core still holds the state its redirect brings back (not after a restart)."""
+    with _lock:
+        return any(v[0] == sid for v in _states.values())
+
+
 def state(conn, s) -> dict:
     """{state, url, prompt, code, waits, item, version, error} from its jobs."""
     out = {"state": "starting", "url": None, "prompt": None, "code": None, "waits": False, "item": None,
            "version": None, "error": None}
     first, second = _req(conn, s["start_request"]), _req(conn, s["code_request"])
+    back = False
     if first is not None and first["status"] == "done":
         got = db.loads(first["result"], {}) or {}
-        waiting = bool(got.get("waits"))
+        back = bool(got.get("redirects"))
+        waiting = bool(got.get("waits")) or back
         out.update(url=got.get("url"), prompt=got.get("prompt"), item=got.get("item"), waits=waiting,
                    code=str(got.get("code") or "")[:64] or None, state="waiting" if waiting else "code")
     for r in (first, second):
@@ -115,19 +142,71 @@ def state(conn, s) -> dict:
         if second["status"] == "done":
             got = db.loads(second["result"], {}) or {}
             return {**out, "state": "done", "item": got.get("item") or out["item"], "version": got.get("version")}
-        if not out["waits"]:
+        if not out["waits"] or back:        # a pasted code, or the one its redirect brought: its node stores it now
             out["state"] = "storing"
     give_up = GIVE_UP_WAITING if out["waits"] else GIVE_UP
     if out["state"] != "done" and db.now() - s["created_at"] > give_up:
         return {**out, "state": "failed", "error": f"it took more than {give_up // 60} minutes: start again"}
+    if back and second is None and not _awaited(s["id"]):
+        return {**out, "state": "failed", "error": "the board restarted before the sign-in came back: start again"}
     return out
+
+
+def took_state(conn, request_id: int, result: dict | None, done: bool) -> None:
+    """Its start's answer, before it's kept (PATCH …/requests/{id}): a redirect's `state` comes out of `result`, so
+    it's never stored. Once the start is done, core holds it in memory for the sign-in, and the result says
+    `redirects`."""
+    said = result.pop("state", None) if isinstance(result, dict) else None
+    if said is None or not done:
+        return
+    if not isinstance(said, str) or not STATE.fullmatch(said):
+        raise SignInError(400, "the extension's state isn't 16 to 128 URL-safe characters (A-Z a-z 0-9 . _ ~ -)")
+    s = conn.execute(f"{ROW} WHERE s.start_request = ?", (request_id,)).fetchone()
+    if s is None:
+        return
+    t = db.now()
+    with _lock:
+        for k, v in list(_states.items()):
+            if v[1] < t:
+                _states.pop(k, None)
+        _states[_hash(said)] = (s["id"], s["created_at"] + GIVE_UP_WAITING, False)
+    result["redirects"] = True
+
+
+def came_back(conn, state_: str, code: str, error: str | None = None) -> dict | None:
+    """The provider sent the person back to /oauth/callback (inside the caller's transaction): None if the state isn't a
+    sign-in's (it may be an MCP server's, oauth.py). Else it's taken, once, and the code goes as a pasted one does:
+    {extension, machine, item, request_id, error}, the code's job to watch. The provider's error (or no code) ends the
+    sign-in with its words, in `error`."""
+    h = _hash(state_ or "")
+    with _lock:
+        got = _states.get(h)
+        if got is None or got[2]:
+            return None
+        _states[h] = (got[0], got[1], True)      # (kept, taken, till it's old: the sign-in isn't "restarted" meanwhile)
+    s = row(conn, got[0])
+    if s is None or s["code_request"] is not None or not redirects(conn, s):
+        raise SignInError(409, "this sign-in isn't waiting to come back: start again")
+    if got[1] < db.now() or db.now() - s["created_at"] > GIVE_UP_WAITING:
+        raise SignInError(409, "this sign-in link expired: start again")
+    rid = _code_job(conn, s)
+    code = (code or "").strip()
+    why = error or ("the sign-in came back without a code" if not code or len(code) > 4096 else None)
+    if why:
+        conn.execute("UPDATE requests SET status = 'failed', message = ?, updated_at = ? WHERE id = ?",
+                     (why[:300], db.now(), rid))
+    else:
+        with _lock:
+            _codes[s["id"]] = (code, time.time() + CODE_SECONDS)
+    return {"extension": s["ext"], "machine": s["machine"], "item": _started(conn, s).get("item"), "request_id": rid,
+            "error": why}
 
 
 def started(conn, request_id: int) -> None:
     """Its start's job is done (inside the caller's transaction): one that waits gets its node's
     `credential.wait` now, in the code job's place, since nothing will be pasted."""
     s = conn.execute(f"{ROW} WHERE s.start_request = ?", (request_id,)).fetchone()
-    if s is None or s["code_request"] is not None or not waits(conn, s):
+    if s is None or s["code_request"] is not None or not waits(conn, s) or redirects(conn, s):
         return
     who = board.member(conn, s["member_id"])
     rid = _queue(conn, WAIT, {"ext": s["ext"], "form": s["form"], "label": s["label"], "sign_in": f"sgn_{s['id']}"},
@@ -146,11 +225,17 @@ def give_code(conn, s, code: str) -> None:
         raise SignInError(409, f"this sign-in isn't waiting for a code ({said})")
     with _lock:
         _codes[s["id"]] = (code, time.time() + CODE_SECONDS)
+    _code_job(conn, s)
+
+
+def _code_job(conn, s) -> int:
+    """`credential.code` for the sign-in's node: it takes the code and finishes."""
     who = board.member(conn, s["member_id"])
     rid = _queue(conn, "credential.code", {"ext": s["ext"], "form": s["form"], "label": s["label"],
                                            "sign_in": f"sgn_{s['id']}"},
                  s["machine"], s["member_id"], who["handle"], s["workspace_id"])
     conn.execute("UPDATE sign_ins SET code_request = ?, code_at = ? WHERE id = ?", (rid, db.now(), s["id"]))
+    return rid
 
 
 def take_code(s) -> str | None:
@@ -173,7 +258,8 @@ def store(conn, s, name: str, machine: str) -> int:
         raise SignInError(409, "that sign-in isn't storing now")
     if s["secret_id"] is not None:
         raise SignInError(409, "that sign-in stored its value already")
-    if not now["waits"] and (s["code_at"] is None or db.now() - s["code_at"] > CODE_SECONDS):
+    pasted = not now["waits"] or redirects(conn, s)     # (a redirect's code is as fresh as a pasted one)
+    if pasted and (s["code_at"] is None or db.now() - s["code_at"] > CODE_SECONDS):
         raise SignInError(409, "the code was given more than 5 minutes ago: start again")
     if not now["item"] or name != now["item"]:
         raise SignInError(403, f"that sign-in stores {now['item'] or 'nothing yet'}, not {name}")

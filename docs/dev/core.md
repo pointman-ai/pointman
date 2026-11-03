@@ -563,14 +563,18 @@ patchbay's shape, thread 2255 [3156], with core's checks [3158] (`server/sign_in
 | Who | Call | What |
 |---|---|---|
 | app | `POST /v1/workspaces/{ws}/extensions/{ext}/sign-in {machine, form, label}` | `sgn_N`; queues `credential.sign_in` for the machine's node |
-| app | `GET …/sign-ins/{id}` | `{state: starting \| code \| storing \| done \| failed, url, prompt, item, version, error}`; only who started it |
+| app | `GET …/sign-ins/{id}` | `{state: starting \| code \| waiting \| storing \| done \| failed, url, prompt, code, waits, item, version, error}`; only who started it |
 | app | `POST …/sign-ins/{id}/code {code}` | in `code` state only: the code is kept in memory 5 min and `credential.code` is queued |
+| node | `PATCH /v1/node/requests/{id}` of `credential.sign_in` | a result with `state` comes back by redirect (MB-816): core takes the state out before keeping the result (which says `redirects` instead) and holds it in memory until the sign-in ends; the sign-in is `waiting`, with its `url` and no code. One that isn't 16–128 URL-safe characters fails the job |
+| browser | `GET /oauth/callback?state=…&code=…` | a sign-in's state first (else an MCP server's, `oauth.py`): taken once, then as a pasted code: in memory 5 min, `credential.code` queued, and the page waits for it to say "Signed in" or why not. An unknown, used or expired state gets the "didn't finish" page; `error` ends the sign-in with the provider's words |
 | node | `GET /v1/node/sign-ins/{id}/code?machine=` | the code, once, to the sign-in's own machine's node |
 | node | `POST /v1/node/secrets {sign_in, name}` | one new version, only of the item the start's result named, while the code job runs, within 5 min of the code: the person's (access, stored by), sealed to every approved machine |
 | node | `PUT /v1/node/secrets/{id}/seals` | the sealed copies; the version goes live |
 
 The state comes from the two jobs (a failed one fails the sign-in) and fails by itself after 10
-minutes. The audit records `secret.store` as the person, `via: node <machine>`, with the sign-in.
+minutes (15 for one that waits or comes back by redirect). A redirect's state is never in the database or a log line,
+as a code isn't; a core restart forgets it, and the sign-in has failed then. The audit records `secret.store` as the
+person, `via: node <machine>`, with the sign-in.
 
 ## Admin commands in the apps (MB-224)
 

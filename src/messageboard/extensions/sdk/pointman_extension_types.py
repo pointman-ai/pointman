@@ -1676,6 +1676,8 @@ class CredentialsSignInRequest(Message):
     # Who's signing in.
     person: MemberRef | None = None
     session: SignInRef | None = None
+    # Core's /oauth/callback, always sent: a link that comes back by redirect sends the browser there (MB-816).
+    redirect_uri: str = ""
 
 
 @dataclass(kw_only=True)
@@ -1687,6 +1689,9 @@ class CredentialsSignInResponse(Message):
     # It finishes by itself (CredentialsWait), and `code` is what the person enters on the page.
     waits: bool = False
     code: str | None = None
+    # The link comes back by redirect, to `redirect_uri` with this state and a code (MB-816): nothing to paste, and the
+    # code goes to CredentialsCode. Opaque and URL-safe; core keeps it in memory only, until the sign-in ends.
+    state: str | None = None
 
 
 @dataclass(kw_only=True)
@@ -1694,7 +1699,7 @@ class CredentialsCodeRequest(Message):
 
     form: str = ""
     session: SignInRef | None = None
-    # What the person pasted.
+    # What the person pasted, or what the redirect brought back (exchange it with the same `redirect_uri`).
     code: str = ""
 
 
@@ -2289,8 +2294,8 @@ HealthCheckRequest._SPEC = (('people', 'people', 'message', MemberRef, 'rep', No
 HealthCheckResponse._SPEC = (('parts', 'parts', 'message', Health.Part, 'rep', None),)
 HealthFixRequest._SPEC = (('part', 'part', 'string', None, 'one', None), ('action', 'action', 'enum', Health.Action, 'one', None), ('force', 'force', 'bool', None, 'one', None), ('person', 'person', 'message', MemberRef, 'opt', None))
 HealthFixResponse._SPEC = (('message', 'message', 'string', None, 'one', None), ('url', 'url', 'string', None, 'opt', None))
-CredentialsSignInRequest._SPEC = (('form', 'form', 'string', None, 'one', None), ('label', 'label', 'string', None, 'one', None), ('person', 'person', 'message', MemberRef, 'opt', None), ('session', 'session', 'message', SignInRef, 'opt', None))
-CredentialsSignInResponse._SPEC = (('url', 'url', 'string', None, 'one', None), ('prompt', 'prompt', 'string', None, 'opt', None), ('waits', 'waits', 'bool', None, 'one', None), ('code', 'code', 'string', None, 'opt', None))
+CredentialsSignInRequest._SPEC = (('form', 'form', 'string', None, 'one', None), ('label', 'label', 'string', None, 'one', None), ('person', 'person', 'message', MemberRef, 'opt', None), ('session', 'session', 'message', SignInRef, 'opt', None), ('redirect_uri', 'redirectUri', 'string', None, 'one', None))
+CredentialsSignInResponse._SPEC = (('url', 'url', 'string', None, 'one', None), ('prompt', 'prompt', 'string', None, 'opt', None), ('waits', 'waits', 'bool', None, 'one', None), ('code', 'code', 'string', None, 'opt', None), ('state', 'state', 'string', None, 'opt', None))
 CredentialsCodeRequest._SPEC = (('form', 'form', 'string', None, 'one', None), ('session', 'session', 'message', SignInRef, 'opt', None), ('code', 'code', 'string', None, 'one', None))
 CredentialsCodeResponse._SPEC = (('value', 'value', 'string', None, 'one', None),)
 CredentialsWaitRequest._SPEC = (('form', 'form', 'string', None, 'one', None), ('session', 'session', 'message', SignInRef, 'opt', None))
