@@ -519,9 +519,9 @@ async fn core_wakes_resident_agents_through_the_node() {
     node.socket_ready().await;
     let sock = node.socket.clone();
     let sid = "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c";
-    // `thread`: the post that woke it, only for the run's record
-    let wake = |run: i64, thread: u64, folder: &Path, how: &str, prompt: &str| {
-        json!({"run_id": run, "handle": "scout", "thread": thread, "folder": folder, "client": "claude",
+    // `channel`: where the post that woke it is, only for the run's record
+    let wake = |run: i64, channel: u64, folder: &Path, how: &str, prompt: &str| {
+        json!({"run_id": run, "handle": "scout", "channel": channel, "folder": folder, "client": "claude",
                "model": null, "mcp": "board", "permission_mode": "auto", "allowed_tools": ["mcp__message-board"],
                "session": {"id": sid, "how": how}, "prompt": prompt})
     };
@@ -878,7 +878,7 @@ async fn a_shell_that_waits_at_startup_fails_its_run_saying_why() {
     let sock = node.socket.clone();
 
     let t = Instant::now();
-    let wake = json!({"run_id": 130, "handle": "scout", "thread": 42, "folder": scout, "client": "claude",
+    let wake = json!({"run_id": 130, "handle": "scout", "channel": 42, "folder": scout, "client": "claude",
                       "model": null, "mcp": "board", "permission_mode": "auto", "allowed_tools": ["mcp__message-board"],
                       "session": {"id": "4c75b2d3-1e5f-4a6b-9c7d-8e9f0a1b2c3d", "how": "new"}, "prompt": "You are @scout"});
     ctl.send(Ctl::Send(json!({"t": "command", "id": 30, "kind": "agent.wake", "params": wake, "machine": "studio"})))

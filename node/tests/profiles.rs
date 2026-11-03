@@ -120,7 +120,7 @@ async fn a_woken_run_has_its_persona_before_its_behaviours_and_goes_ahead_withou
     let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
 
     let wake = |run: i64, handle: &str, profile: &str| {
-        json!({"run_id": run, "handle": handle, "thread": 9, "folder": folder.to_string_lossy(), "client": "claude",
+        json!({"run_id": run, "handle": handle, "channel": 9, "folder": folder.to_string_lossy(), "client": "claude",
                "mcp": "board", "permission_mode": "auto", "resident": false,
                "session": {"id": format!("3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b{run:02}"), "how": "new"},
                "prompt": format!("You are @{handle}. Design it."), "profile": profile})
