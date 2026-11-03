@@ -9,6 +9,8 @@ import XCTest
 final class TourUITests: XCTestCase {
     private var env: [String: String] { ProcessInfo.processInfo.environment }
     private var phone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+    /// TOUR_TEXT names an accessibility size: the iPad is one column with the tab bar, as MainTabs.usesStack decides
+    private var accessibilityText: Bool { (env["TOUR_TEXT"] ?? "").contains("Accessibility") }
 
     /// Each test from an empty saved layout, not another's tiles (loupe, thread 9921 [13138]).
     override func setUp() {
@@ -37,14 +39,11 @@ final class TourUITests: XCTestCase {
 
     private func tab(_ app: XCUIApplication, _ name: String) {
         // the iPhone's tabs; the iPad has them too at accessibility text sizes (GTM-27), where it's one column
-        if phone || app.tabBars.firstMatch.waitForExistence(timeout: 3) {
+        if phone || accessibilityText {
             let b = app.tabBars.buttons[name]
             XCTAssertTrue(b.waitForExistence(timeout: 15), name)
             b.tap()
         } else {
-            // at large text with two tiles the sidebar steps aside: its button brings it back
-            let show = app.buttons["Show Sidebar"].firstMatch
-            if show.waitForExistence(timeout: 2) { show.tap(); sleep(1) }
             let b = app.buttons[name].firstMatch.exists ? app.buttons[name].firstMatch : app.staticTexts[name].firstMatch
             XCTAssertTrue(b.waitForExistence(timeout: 15), name)
             b.tap()
@@ -296,7 +295,8 @@ final class TourUITests: XCTestCase {
             app.buttons["send"].tap()
             sleep(2)
             shot(app, "07-sent")
-            // a fresh query: at accessibility sizes the sent composer is rebuilt, and the old one's query times out
+            // a fresh query: at accessibility sizes the old composer's query has timed out after Send, and the send
+            // sometimes doesn't finish at all (MB-850)
             let again = (app.textFields["composer"].exists ? app.textFields["composer"] : app.textViews["composer"]).firstMatch
             XCTAssertTrue(again.waitForExistence(timeout: 15), "the composer after sending")
             again.tap()

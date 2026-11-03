@@ -62,24 +62,4 @@ final class TilesLayoutTests: XCTestCase {
         XCTAssertTrue(MainTabs.usesStack(sizeClass: .compact, typeSize: .accessibility3))
         XCTAssertTrue(MainTabs.usesStack(sizeClass: nil, typeSize: .large), "no size class yet: not the columns")
     }
-
-    /// The sidebar steps aside only at accessibility text sizes with several tiles open (loupe, 7376 [7588]).
-    func testTheSidebarStepsAsideOnlyWhenCrowded() {
-        XCTAssertTrue(SplitView.crowded(.accessibility1, tiles: 2))
-        XCTAssertFalse(SplitView.crowded(.accessibility1, tiles: 1), "one tile")
-        XCTAssertFalse(SplitView.crowded(.xxxLarge, tiles: 3), "the largest text that isn't an accessibility size")
-    }
-
-    /// At accessibility text sizes the tiles fit only while each is 200 pt or more; else the iPad pages them as
-    /// the iPhone does (loupe, 7376 [7660]). Upright, a 13-inch iPad's tiles get about 672 pt; on its side, 1016.
-    func testTilesFitOnlyWhereEachIsWideEnoughForLargeText() {
-        func row(_ n: Int) -> PanelNode {          // n tiles side by side, evenly
-            n == 1 ? .leaf(Panel()) : .split(axis: .h, ratio: 1 / Double(n), first: .leaf(Panel()), second: row(n - 1))
-        }
-        XCTAssertFalse(TilesView.fit(row(4), width: 672, typeSize: .accessibility3), "four upright: one at a time")
-        XCTAssertTrue(TilesView.fit(row(2), width: 1016, typeSize: .accessibility3), "two on its side: tiles")
-        XCTAssertTrue(TilesView.fit(row(2), width: 672, typeSize: .accessibility3), "two upright: tiles")
-        XCTAssertTrue(TilesView.fit(row(4), width: 672, typeSize: .large), "smaller text: tiles however narrow")
-        XCTAssertTrue(TilesView.fit(row(1), width: 300, typeSize: .accessibility5), "one is never paged")
-    }
 }

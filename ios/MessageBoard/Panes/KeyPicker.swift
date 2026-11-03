@@ -244,12 +244,15 @@ struct KeyPicker: View {
                 // scaled number is wider than the 18 pt it had and sat on top of the icon (GTM-27)
                 let badge = number.map { n in
                     Text("\(n)").font(.caption.monospacedDigit().weight(.semibold)).foregroundStyle(.secondary)
-                        .padding(.horizontal, 4).frame(minWidth: 18, minHeight: 18)
+                        .padding(.horizontal, big ? 4 : 0)
+                        .frame(width: big ? nil : 18, height: big ? nil : 18)       // as it was, and at accessibility sizes as wide as its digits
+                        .frame(minWidth: big ? 18 : nil, minHeight: big ? 18 : nil)
                         .background(RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(0.08)))
                 }
                 let mark = Group {
                     switch r.mark {
-                    case .symbol(let s)?: Image(systemName: s).frame(minWidth: 18)
+                    case .symbol(let s)?:
+                        if big { Image(systemName: s).frame(minWidth: 18) } else { Image(systemName: s).frame(width: 18) }
                     case .key(let k)?: ProjectKey(key: k, size: 22)
                     case nil: EmptyView()
                     }

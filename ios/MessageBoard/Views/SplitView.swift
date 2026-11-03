@@ -52,16 +52,6 @@ struct SplitView: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
-        // four columns don't fit at accessibility text sizes: the sidebar steps aside while several tiles
-        // are open (its button still brings it back), and comes back with one tile or smaller text
-        .onChange(of: Self.crowded(typeSize, tiles: tiles.count), initial: true) { was, crowded in
-            if was == crowded {
-                // as it opens: after the split view's first layout, which puts all its columns back
-                if crowded { DispatchQueue.main.async { visibility = .doubleColumn } }
-            } else {
-                withAnimation { visibility = crowded ? .doubleColumn : .all }
-            }
-        }
     }
 
     @Environment(TouchTiles.self) private var tiles
@@ -69,12 +59,6 @@ struct SplitView: View {
 
     /// the middle column's width, as it usually is: what's left of the window is the tiles'
     static let list: CGFloat = 360
-
-    /// Too many columns for the sidebar too: accessibility text sizes with several tiles open (loupe, thread
-    /// 7376 [7588]; at AX-XL in portrait the four columns were ~130 pt each, breaking words mid-way).
-    static func crowded(_ typeSize: DynamicTypeSize, tiles: Int) -> Bool {
-        typeSize.isAccessibilitySize && tiles > 1
-    }
 
     private func place(_ root: Route?) {
         switch root {
