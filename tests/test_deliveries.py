@@ -449,7 +449,9 @@ def test_a_second_delivery_at_the_same_path_is_version_2(core):
             finish(c, mac, jobs(conn)[-1]["id"], path=LANDED, sha256=sha, via="direct")
             landed.append(c.get(f"/api/deliveries/{one}", headers=james).json()["delivered"])
     assert landed[0]["asset_id"] == landed[1]["asset_id"]
-    asset = c.get(f"/api/assets/{landed[0]['asset_id']}", headers=james).json()
+    # read by the receiving node: it's posted only in editor's DM with studio, so James doesn't see it (MB-818)
+    assert c.get(f"/api/assets/{landed[0]['asset_id']}", headers=james).status_code == 404
+    asset = c.get(f"/api/assets/{landed[0]['asset_id']}", headers=mac).json()
     assert (asset["path"], asset["project"]["slug"]) == ("jev/C0028.mov", "jev")
     assert [(v["number"], v["files"][0]["sha256"]) for v in asset["versions"]] == [(2, "b2" * 32), (1, "a1" * 32)]
     channels = {conn.execute("SELECT channel_id FROM messages WHERE id = ?", (d["message_id"],)).fetchone()[0]

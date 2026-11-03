@@ -279,11 +279,7 @@ def test_b_cant_read_as_conversations_through_api(walls, a_thread, path):
 
 
 API_MEDIA_READS = [
-    pytest.param("/api/feed", marks=gap("reads", "GET /api/feed lists A's published work", "app.py:1176", LEGACY_FIX)),
-    pytest.param("/api/projects", marks=gap("reads", "GET /api/projects lists A's projects", "app.py:1207", LEGACY_FIX)),
-    pytest.param("/api/assets", marks=gap("reads", "GET /api/assets lists A's files", "app.py:1224", LEGACY_FIX)),
-    pytest.param("/api/assets/{asset}", marks=gap("reads", "GET /api/assets/{id} reads A's file, with media links",
-                                                   "app.py:1251 (WHERE a.id = ?)", LEGACY_FIX)),
+    "/api/feed", "/api/projects", "/api/assets", "/api/assets/{asset}", "/api/assets/{asset}/messages",   # (MB-818)
     "/api/notes",                                       # (MB-653)
 ]
 
@@ -292,6 +288,18 @@ API_MEDIA_READS = [
 def test_b_cant_read_as_media_through_api(walls, a_media, path):
     r = walls["c"].get(path.format(**a_media), headers=walls["bea"])
     assert refused(r) or not leaks(r), r.text[:300]
+
+
+def test_b_cant_list_as_files_in_a_thread_through_api(walls, a_thread, a_media):
+    """MB-818: the old thread-files route lists only files the caller can see in their own workspaces (reading the
+    thread itself is still a gap above: /api/threads/{id})."""
+    c, files = walls["c"], {"files": {"files": [{"file": {"id": f"file_{a_media['asset']}"}}]}}
+    made(c.post("/v1/workspaces/ws_1/posts", headers=walls["ada"],
+                json={"thread": {"id": a_thread["thread"]}, "blocks": [*words("the logo"), files]}))
+    path = f"/api/threads/{a_thread['n']}/attachments"
+    assert [i["asset"]["id"] for i in made(c.get(path, headers=walls["ada"]))["items"]] == [a_media["asset"]]
+    r = c.get(path, headers=walls["bea"])
+    assert refused(r) or r.json()["items"] == [], r.text[:300]
 
 
 API_PEOPLE_READS = [
@@ -368,11 +376,20 @@ def test_b_cant_react_to_as_post_through_api(walls, a_thread):
     assert not sql(walls, "SELECT 1 FROM reactions WHERE message_id = ?", (a_thread["post_n"],))
 
 
-@gap("writes", "DELETE /api/assets/{id}: a person in B deletes A's file, its versions and notes",
-     "app.py:1266 (by id; any person passes)", LEGACY_FIX)
 def test_b_cant_delete_as_file_through_api(walls, a_media):
-    walls["c"].delete(f"/api/assets/{a_media['asset']}", headers=walls["bea"])
+    """MB-818: the old route deletes only a file the caller can see in their own workspace (404), a person's or a
+    node's."""
+    for who in ("bea", "bnode"):
+        assert walls["c"].delete(f"/api/assets/{a_media['asset']}", headers=walls[who]).status_code == 404, who
+        assert walls["c"].delete(f"/v1/node/assets/{a_media['asset']}", headers=walls[who]).status_code == 404, who
     assert sql(walls, "SELECT 1 FROM assets WHERE id = ?", (a_media["asset"],))
+
+
+def test_bs_node_cant_fetch_as_file(walls, a_media):
+    """MB-818: the node's fetch of a job's board file (/v1/node/assets/{id}) finds only its own workspace's."""
+    c = walls["c"]
+    assert c.get(f"/v1/node/assets/{a_media['asset']}", headers=walls["bnode"]).status_code == 404
+    assert made(c.get(f"/v1/node/assets/{a_media['asset']}", headers=walls["anode"]))["id"] == a_media["asset"]
 
 
 def test_b_cant_note_as_file_through_api(walls, a_media):

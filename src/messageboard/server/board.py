@@ -650,10 +650,14 @@ def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | N
     for asset_id, _ in attachments:
         if not here(asset_id):
             raise BoardError(f"no asset {asset_id}")
-    # a pasted link to a file attaches it, so everyone (agents too) sees exactly what's meant
+    # a pasted link to a file attaches it, so everyone (agents too) sees exactly what's meant: a file its author may
+    # see, or a link would show a DM's file to the whole channel (MB-818)
+    from .v1.files import member_sees_file   # (it imports this module)
+
     attached = {a for a, _ in attachments}
     for asset_id, version_id in linked_assets(conn, body):
-        if asset_id not in attached and len(attachments) < 12 and here(asset_id):
+        if asset_id not in attached and len(attachments) < 12 and here(asset_id) and \
+                member_sees_file(conn, author_id, asset_id):
             attachments.append((asset_id, version_id))
             attached.add(asset_id)
     t = db.now()

@@ -32,10 +32,11 @@ import re
 import sqlite3
 import time
 import uuid
+from types import SimpleNamespace
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
-from .. import audit, board
+from .. import audit, board, node_binding
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor, once
@@ -66,6 +67,39 @@ def seen_where(w: Workspace, p) -> tuple[str, tuple]:
                OR (substr(a.path, 1, ?) != ? AND NOT EXISTS (SELECT 1 FROM message_attachments x
                                                             WHERE x.asset_id = a.id)))""",
             (w.id, len(mine), mine, p.member_id, len(UPLOADS), UPLOADS))
+
+
+def seen_files(c: sqlite3.Connection, p, node: bool | None = None) -> tuple[str, list]:
+    """SQL over assets `a` and projects `p` for the files `p` may see in every workspace they're in (MB-653): a person's
+    or agent's as seen_where; a node's (its token, or `node`), every file in its workspace, since it acts for its
+    machine and its extensions (Resolve's markers, the dailies' notes), not as one viewer (shipwright, thread 2650
+    [22414]). None of them: false."""
+    if node is None:              # (a member with no token at hand is never a node's: member_sees_file says)
+        node = hasattr(p, "token_kind") and node_binding.is_node(p)
+    conds, args = [], []
+    for (ws,) in c.execute("SELECT workspace_id FROM workspace_members WHERE member_id = ? ORDER BY workspace_id",
+                           (p.member_id,)):
+        cond, more = ("p.workspace_id = ?", (ws,)) if node else seen_where(SimpleNamespace(id=ws), p)
+        conds.append(f"({cond})")
+        args += more
+    return "(" + (" OR ".join(conds) or "false") + ")", args
+
+
+def sees_file(c: sqlite3.Connection, p, asset_id: int, node: bool | None = None) -> bool:
+    """Whether `p` may see file `asset_id` (MB-818): the one check every route that takes a file's id asks, answering
+    as for an unknown id when it's no. `p` is anyone with a member_id and handle, a token's or not (a job's requester,
+    MB-817); `node` as seen_files."""
+    cond, args = seen_files(c, p, node)
+    return c.execute(f"SELECT 1 FROM assets a JOIN projects p ON p.id = a.project_id WHERE a.id = ? AND {cond}",
+                     (asset_id, *args)).fetchone() is not None
+
+
+def member_sees_file(c: sqlite3.Connection, member_id: int, asset_id: int) -> bool:
+    """sees_file for a member, with no token at hand (a post's author, a job's requester): a machine's own member
+    (EXT-83) sees as its node does."""
+    m = c.execute("SELECT handle, kind FROM members WHERE id = ?", (member_id,)).fetchone()
+    return m is not None and sees_file(c, SimpleNamespace(member_id=member_id, handle=m["handle"]), asset_id,
+                                       node=m["kind"] == "robot")
 
 
 def file_row(c: sqlite3.Connection, ctx, w: Workspace, p, file: str) -> sqlite3.Row:

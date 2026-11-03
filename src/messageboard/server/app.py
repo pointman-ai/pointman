@@ -40,6 +40,7 @@ from ..typed import jobparams
 from . import projects as pj
 from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github_app, github_evidence, github_links, github_mirror, github_watch, idle, linear_mirror, mcp_tools, memory, names, needs, node_binding, node_settings, notes, numbers, oauth, otel, panes, permissions, pg, pins, project_auto, push, registry, relays, routing, schema, search, sessions, settings, sign_ins, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking, workflow_runs
 from .v1 import people as v1_people
+from .v1.files import seen_files, sees_file
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -1386,7 +1387,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.get("/api/feed")
     def feed(before: str | None = None, kind: str | None = None, project: str | None = None,
              limit: int = Query(40, le=200), p: Principal = Depends(viewer), conn=Depends(get_db)):
-        where, args = [], []
+        seen, seen_args = seen_files(conn, p)       # only files the caller may see (MB-818)
+        where, args = [seen], list(seen_args)
         if before:
             t, _, vid = before.partition(":")
             where.append("(v.created_at < ? OR (v.created_at = ? AND v.id < ?))")
@@ -1398,9 +1400,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             where.append("p.slug = ?")
             args.append(project)
         sql = """SELECT v.* FROM versions v JOIN assets a ON a.id = v.asset_id
-                 JOIN projects p ON p.id = a.project_id"""
-        if where:
-            sql += " WHERE " + " AND ".join(where)
+                 JOIN projects p ON p.id = a.project_id WHERE """ + " AND ".join(where)
         sql += " ORDER BY v.created_at DESC, v.id DESC LIMIT ?"
         vrows = conn.execute(sql, args + [limit]).fetchall()
         versions = versions_out(conn, vrows)
@@ -1416,16 +1416,21 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.get("/api/projects")
     def projects(p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """The projects of the caller's workspaces, counted and covered by the files they may see (MB-818)."""
+        seen, args = seen_files(conn, p)
         out = []
-        for r in conn.execute("""
-            SELECT p.*, COUNT(a.id) asset_count FROM projects p LEFT JOIN assets a ON a.project_id = p.id
-            GROUP BY p.id ORDER BY p.updated_at DESC"""):
-            cover = conn.execute("""
-                SELECT f.sha256, f.name FROM assets a JOIN files f ON f.version_id = a.latest_version_id
-                WHERE a.project_id = ? AND f.role = 'thumb' ORDER BY a.updated_at DESC LIMIT 1""",
-                (r["id"],)).fetchone()
+        for r in conn.execute(f"""
+            SELECT p.*, COUNT(a.id) asset_count FROM projects p LEFT JOIN assets a ON a.project_id = p.id AND {seen}
+            WHERE p.workspace_id IN (SELECT workspace_id FROM workspace_members WHERE member_id = ?)
+            GROUP BY p.id ORDER BY p.updated_at DESC""", (*args, p.member_id)):
+            cover = conn.execute(f"""
+                SELECT f.sha256, f.name FROM assets a JOIN projects p ON p.id = a.project_id
+                JOIN files f ON f.version_id = a.latest_version_id
+                WHERE a.project_id = ? AND f.role = 'thumb' AND {seen} ORDER BY a.updated_at DESC LIMIT 1""",
+                (r["id"], *args)).fetchone()
             kinds = {k["kind"]: k["n"] for k in conn.execute(
-                "SELECT kind, COUNT(*) n FROM assets WHERE project_id = ? GROUP BY kind", (r["id"],))}
+                f"""SELECT a.kind, COUNT(*) n FROM assets a JOIN projects p ON p.id = a.project_id
+                    WHERE a.project_id = ? AND {seen} GROUP BY a.kind""", (r["id"], *args))}
             out.append({"slug": r["slug"], "name": r["name"], "created_at": r["created_at"],
                         "updated_at": r["updated_at"], "asset_count": r["asset_count"], "kinds": kinds,
                         "cover_url": media_url(cover["sha256"], cover["name"]) if cover else None})
@@ -1435,7 +1440,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     def list_assets(project: str | None = None, kind: str | None = None, q: str | None = None,
                     prefix: str | None = None, parent: str | None = None, limit: int = Query(200, le=1000),
                     p: Principal = Depends(viewer), conn=Depends(get_db)):
-        where, args = [], []
+        seen, seen_args = seen_files(conn, p)       # only files the caller may see (MB-818)
+        where, args = [seen], list(seen_args)
         if parent is not None:
             # files directly inside this folder (not in subfolders)
             base = parent.strip("/") + "/"
@@ -1454,13 +1460,16 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if q:
             where.append(f"({db.contains('a.title')} OR {db.contains('a.path')})")
             args += [f"%{db.like_escape(q)}%"] * 2
-        sql = ASSET_SELECT + (" WHERE " + " AND ".join(where) if where else "")
+        sql = ASSET_SELECT + " WHERE " + " AND ".join(where)
         sql += " ORDER BY a.updated_at DESC LIMIT ?"
         return assets_out(conn, conn.execute(sql, args + [limit]).fetchall())
 
     @app.get("/api/assets/{asset_id}")
     def get_file(asset_id: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        a = conn.execute(ASSET_SELECT + " WHERE a.id = ?", (asset_id,)).fetchone()
+        """A file the caller may see, with its versions and notes; any other is a 404, as an unknown id is (MB-818).
+        Also /v1/node/assets/{id}: the node's fetch of a job's board file."""
+        seen, args = seen_files(conn, p)
+        a = conn.execute(ASSET_SELECT + f" WHERE a.id = ? AND {seen}", (asset_id, *args)).fetchone()
         if a is None:
             raise HTTPException(404, "no such asset")
         vrows = conn.execute("SELECT * FROM versions WHERE asset_id = ? ORDER BY number DESC",
@@ -1476,10 +1485,19 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.delete("/api/assets/{asset_id}")
     def delete_asset(asset_id: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """A file the caller may see (else 404, as an unknown id), deleted by whoever uploaded it or its workspace's
+        owners and admins, as /v1's DeleteFile; or by a node, in its own workspace (the dailies' stray frames: MB-818)."""
         if p.kind != "human" and not p.admin and p.role != "daemon":
             raise HTTPException(403, "only people (and the Mac) can delete from the dailies")
-        if conn.execute("SELECT 1 FROM assets WHERE id = ?", (asset_id,)).fetchone() is None:
+        seen, args = seen_files(conn, p)
+        a = conn.execute(f"""SELECT a.path, wm.role FROM assets a JOIN projects p ON p.id = a.project_id
+                             LEFT JOIN workspace_members wm ON wm.workspace_id = p.workspace_id AND wm.member_id = ?
+                             WHERE a.id = ? AND {seen}""", (p.member_id, asset_id, *args)).fetchone()
+        if a is None:
             raise HTTPException(404, "no such asset")
+        if not (node_binding.is_node(p) or a["path"].startswith(f"board/uploads/{p.handle}/")
+                or a["role"] in ("owner", "admin")):
+            raise HTTPException(403, "whoever uploaded it, or a workspace's owner or admin, deletes a file")
         shas = [r[0] for r in conn.execute(
             "SELECT DISTINCT f.sha256 FROM files f JOIN versions v ON v.id = f.version_id WHERE v.asset_id = ?",
             (asset_id,))]
@@ -2095,22 +2113,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     """
     ctx.note_select = NOTE_SELECT
 
-    def seen_files(conn, p: Principal) -> tuple[str, list]:
-        """SQL over assets `a` and projects `p` for the files `p` may see (MB-653), in the workspaces they're in: a
-        person's or agent's as /v1's file and note routes see them (v1/files.py's seen_where); a node's, every file in
-        its workspace, since it acts for its machine and its extensions (Resolve's markers, the dailies' notes), not as
-        one viewer (shipwright, thread 2650 [22414])."""
-        from .v1.files import seen_where
-
-        node = node_binding.is_node(p)
-        conds, args = [], []
-        for (ws,) in conn.execute("SELECT workspace_id FROM workspace_members WHERE member_id = ? ORDER BY workspace_id",
-                                  (p.member_id,)):
-            cond, more = ("p.workspace_id = ?", (ws,)) if node else seen_where(SimpleNamespace(id=ws), p)
-            conds.append(f"({cond})")
-            args += more
-        return "(" + (" OR ".join(conds) or "false") + ")", args
-
     @app.get("/api/notes")
     def list_notes(asset_id: int | None = None, open: bool | None = None, since: float | None = None,
                    include_deleted: bool = False, limit: int = Query(500, le=5000),
@@ -2153,8 +2155,16 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.get("/api/assets/{asset_id}/messages")
     def asset_discussion(asset_id: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Where this file has come up on the board."""
-        rows = board.asset_messages(conn, asset_id, p.member_id)
+        """Where this file has come up on the board: a file the caller may see (else 404), in its workspace's posts
+        they can read (MB-818, as /v1's ListFilePosts)."""
+        seen, args = seen_files(conn, p)
+        a = conn.execute(f"SELECT p.workspace_id FROM assets a JOIN projects p ON p.id = a.project_id "
+                         f"WHERE a.id = ? AND {seen}", (asset_id, *args)).fetchone()
+        if a is None:
+            raise HTTPException(404, "no such asset")
+        rows = [r for r in board.asset_messages(conn, asset_id, p.member_id)
+                if conn.execute("SELECT 1 FROM channels WHERE id = ? AND workspace_id = ?",
+                                (r["channel_id"], a["workspace_id"])).fetchone()]
         out = messages_out(conn, rows, p.member_id, attachment_limit=1)
         titles = {c["id"]: c for c in board.channels_for(conn, p.member_id)}
         for m in out:
@@ -3242,6 +3252,14 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         return {"messages": messages_out(conn, rows, p.member_id),
                 "has_more": after is None and len(rows) == limit}
 
+    def attaching(conn, p: Principal, refs: list) -> list[tuple[int, int | None]]:
+        """A post's files by id: each one the poster may see, else refused as an unknown id is (board.post's "no
+        asset"), so attaching can't show anyone a file its poster can't (MB-818)."""
+        for a in refs:
+            if not sees_file(conn, p, a.asset_id):
+                raise board.BoardError(f"no asset {a.asset_id}")
+        return [(a.asset_id, a.version_id) for a in refs]
+
     @app.post("/api/channels/{cid}/messages")
     def create_post(cid: int, body: MessageIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
         if board.channel(conn, cid)["deleted_at"] is not None:     # (board.post lets core's own posts in)
@@ -3257,8 +3275,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
                     raise HTTPException(400, str(e)) from e
             with db.transaction(conn):
                 mid = board.post(conn, cid, p.member_id, body.body, thread_id=body.thread_id, title=body.title,
-                                 attachments=[(a.asset_id, a.version_id) for a in body.attachments], item_id=item,
-                                 blocks=body.blocks)
+                                 attachments=attaching(conn, p, body.attachments), item_id=item, blocks=body.blocks)
         return messages_out(conn, [board.message(conn, mid)], p.member_id, attachment_limit=None)[0]
 
     # ------------------------------------------------------------ spawning agents (spawning.py)
@@ -3344,7 +3361,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
             raise HTTPException(400, "a thread needs a title")
         with db.transaction(conn):
             mid = board.post(conn, cid, p.member_id, body.body, title=body.title,
-                             attachments=[(a.asset_id, a.version_id) for a in body.attachments])
+                             attachments=attaching(conn, p, body.attachments))
         return one_thread(conn, mid, p)
 
     def one_thread(conn, tid: int, p: Principal) -> dict:
@@ -3375,8 +3392,10 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
                                WHERE (m.id = ? OR m.thread_id = ?) AND m.deleted = 0
                                ORDER BY m.id, x.position""", (tid, tid)).fetchall()
         asset_ids = sorted({r["asset_id"] for r in rows})
+        seen, args = seen_files(conn, p)        # (a thread's in one workspace, its files in the caller's: MB-818)
         assets = {a["id"]: a for a in conn.execute(
-            ASSET_SELECT + f" WHERE a.id IN ({','.join('?' * len(asset_ids))})", asset_ids)} if asset_ids else {}
+            ASSET_SELECT + f" WHERE a.id IN ({','.join('?' * len(asset_ids))}) AND {seen}",
+            (*asset_ids, *args))} if asset_ids else {}
         version_ids = sorted({r["version_id"] or assets[r["asset_id"]]["latest_version_id"]
                               for r in rows if r["asset_id"] in assets} - {None})
         versions = {v["id"]: v for v in versions_out(conn, conn.execute(
@@ -3405,7 +3424,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
                 (mid := slash_github(conn, p, body.body, m["thread_id"] or m["id"])) is None:
             with db.transaction(conn):
                 mid = board.post(conn, m["channel_id"], p.member_id, body.body, thread_id=m["thread_id"] or m["id"],
-                                 attachments=[(a.asset_id, a.version_id) for a in body.attachments])
+                                 attachments=attaching(conn, p, body.attachments))
         return messages_out(conn, [board.message(conn, mid)], p.member_id, attachment_limit=None)[0]
 
     @app.post("/api/threads/{tid}/read")
