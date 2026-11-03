@@ -364,10 +364,11 @@ def test_a_moved_session_is_its_agent_over_the_stream_and_on_its_channel(core, m
         assert got.status_code == 200 and got.json()["handle"] == who, got.text
         text, err = tool(ws, 3, "get_me")
         assert not err and line(text, "handle") == who, text
-        text, err = tool(ws, 4, "create_thread", channel="#general", title="Moved", blocks=["in the node now"])
+        text, err = tool(ws, 4, "create_channel", name="Moved", blocks=["in the node now"])
         assert not err, text
-    tid = int(line(text, "id").removeprefix("thr_"))
-    assert c.get(f"/api/threads/{tid}", headers=james).json()["posts"][0]["author"]["handle"] == who
+    ch = int(line(text, "id").removeprefix("ch_"))
+    assert conn.execute("""SELECT m.handle FROM messages p JOIN members m ON m.id = p.author_id WHERE p.channel_id = ?
+                           ORDER BY p.id LIMIT 1""", (ch,)).fetchone()[0] == who
     assert conn.execute("SELECT channel_until FROM members WHERE id = ?", (mid,)).fetchone()[0] > time.time()
     assert members(conn) == before                               # no member of its own, nor any other
     assert conn.execute("SELECT COUNT(*) FROM session_lookups").fetchone()[0] == 0     # never looked up

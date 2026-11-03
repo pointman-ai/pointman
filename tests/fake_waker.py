@@ -118,7 +118,7 @@ class FakeNode:
         return r.json()
 
     def finish(self, run_id: int, status: str = "done", **fields) -> dict:
-        return self.run(run_id, status=status, **({"summary": "Replied in the thread.", "cost_usd": 0.02}
+        return self.run(run_id, status=status, **({"summary": "Replied in the channel.", "cost_usd": 0.02}
                                                   if status == "done" else {}) | fields)
 
     def queued(self) -> str:
@@ -170,7 +170,7 @@ def open_run(data, handle: str, message_id: int, session_id: str | None = None,
     try:
         with db.transaction(conn):
             m = conn.execute("SELECT id FROM members WHERE handle = ?", (handle,)).fetchone()
-            trigger = conn.execute("SELECT id, channel_id, thread_id FROM messages WHERE id = ?",
+            trigger = conn.execute("SELECT id, channel_id, in_thread FROM messages WHERE id = ?",
                                    (message_id,)).fetchone()
             return waking.create_run(conn, m[0], dict(trigger), session_id, taken_through)
     finally:

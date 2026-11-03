@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from messageboard.server.app import create_app
 from tests.fake_ext_node import publish
+from tests.fake_waker import channel, posts_in
 from tests.test_server import make_token
 
 
@@ -24,11 +25,15 @@ def world(tmp_path, monkeypatch):
     return client, make_token(data, "mac", "agent"), make_token(data, "iphone", "viewer"), root
 
 
-def sync(c, viewer, path, title, **extra):
-    """Opt a folder in to auto-publishing, into a new thread in #general."""
-    general = next(ch["id"] for ch in c.get("/api/channels", headers=viewer).json() if ch["name"] == "general")
-    return c.post("/api/syncs", json={"path": path, "channel_id": general, "title": title, **extra},
-                  headers=viewer).json()
+def sync(c, viewer, path, name, **extra):
+    """Opt a folder in to auto-publishing, into a new channel called `name`."""
+    ch = channel(c.app.state.ctx.db_path.parent, name, "iphone")
+    return c.post("/api/syncs", json={"path": path, "channel_id": ch, **extra}, headers=viewer).json()
+
+
+def posts(c, viewer, s) -> list[dict]:
+    """The posts in a sync's channel."""
+    return posts_in(c, c.app.state.ctx.db_path.parent, viewer, s["channel_id"])
 
 
 def png(shade: int = 0) -> bytes:
@@ -56,7 +61,7 @@ def dailies(c, mac, root, rel, kind, files, **post):
                    **({"path": at} if at else {})} for role, p, data, mime, at in files]})
 
 
-def test_a_synced_folder_publishes_into_its_thread_and_notes_come_back(world):
+def test_a_synced_folder_publishes_into_its_channel_and_notes_come_back(world):
     c, mac, viewer, root = world
     jev = sync(c, viewer, "jev", "JEV work")
     scene = sync(c, viewer, "scene", "Scene")
@@ -83,8 +88,7 @@ def test_a_synced_folder_publishes_into_its_thread_and_notes_come_back(world):
     base = page["page_url"].rsplit("/", 1)[0]
     assert c.get(f"{base}/a.wav").content == b"RIFF....WAVE"
     assert c.get(f"{base}/_up/jev/notes.json").text == "{}"
-    posts = c.get(f"/api/threads/{jev['thread_id']}", headers=viewer).json()["posts"]
-    assert {a["asset"]["path"] for m in posts for a in m["attachments"]} == {"jev/raw/C0001.MP4",
+    assert {a["asset"]["path"] for m in posts(c, viewer, jev) for a in m["attachments"]} == {"jev/raw/C0001.MP4",
                                                                            "jev/compare/page.html"}
 
     # an unchanged file published again isn't posted again
@@ -117,8 +121,7 @@ def test_a_new_sync_can_post_whats_already_there(world):
         rel = f"scene/look-{n}.png"
         dailies(c, mac, root, rel, "image", [("image", rel, png(n * 60), "image/png", None)], sync_id=s["id"])
     assert c.patch(f"/v1/node/syncs/{s['id']}", json={"backfilled": True}, headers=mac).status_code == 200
-    posts = c.get(f"/api/threads/{s['thread_id']}", headers=viewer).json()["posts"]
-    assert sum(m["attachment_count"] for m in posts) == 3
+    assert sum(m["attachment_count"] for m in posts(c, viewer, s)) == 3
     assert c.get("/v1/node/syncs", headers=mac).json()[0]["backfilled_at"]     # done once
 
 
