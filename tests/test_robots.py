@@ -14,7 +14,8 @@ from messageboard.server.v1.common import ApiError
 from messageboard.server.v1.workflows import person_only
 from tests.fake_waker import open_run
 from tests.test_terminals import core  # noqa: F401  (a fixture: james the owner, on a device; editor; scene; mac)
-from tests.test_v1 import general_id, new_thread, ok
+from tests.test_board import channel_id
+from tests.test_v1 import ok
 
 WS = "/v1/workspaces/ws_1"
 
@@ -114,12 +115,12 @@ def test_robots_are_listed_apart_from_agents(conn):
     scene = db.ensure_member(conn, "scene", "Scene", "agent", None)
     me = thread_status.board_member(conn)
     ext = robots.extension_robot(conn, 1, "spacesheep")
-    ch = board.create_channel(conn, "loft", "the loft", james)
-    root = board.post(conn, ch, james, "@scene relight it", title="Loft")
+    ch = board.create_channel(conn, 1, "Loft", james, topic="the loft")
+    root = board.post(conn, ch, james, "@scene relight it")
     for m in (scene, me, ext):                                         # each has posted, so none is unlisted
-        board.post(conn, ch, m, "here", thread_id=root)
+        board.post(conn, ch, m, "here", in_thread=root)
     # whom to @mention: never a robot, which hears nothing
-    assert [m["handle"] for m in board.available_members(conn, james, thread_id=root, channel_id=ch)] == ["scene"]
+    assert [m["handle"] for m in board.available_members(conn, james, in_thread=root, channel_id=ch)] == ["scene"]
     # everyone: people, then agents, then robots
     assert [(m["kind"], m["handle"]) for m in board.members(conn)] == [
         ("human", "james"), ("agent", "scene"), ("robot", "board"), ("robot", "spacesheep")]
@@ -158,9 +159,10 @@ def test_members_come_out_as_robots_apart_from_agents(core):  # noqa: F811
     assert {m["handle"] for m in robots_only} == {"mac", "spacesheep"}
     # the machine's robot is itself a robot to its node, keeps its node token and posts as before
     assert ok(c.get("/v1/me", headers=mac))["me"]["kind"] == "KIND_ROBOT"
-    thread = new_thread(c, james, "Renders", "the nightly render?")
-    posted = c.post(f"/v1/node/channels/{int(general_id(c, james).split('_')[1])}/messages", headers=mac,
-                    json={"body": "rendered", "thread_id": int(thread["id"].split("_")[1])})
+    general = channel_id(c, james, "general")
+    asked = ok(c.post(f"/api/channels/{general}/messages", headers=james, json={"body": "the nightly render?"}))
+    posted = c.post(f"/v1/node/channels/{general}/messages", headers=mac,
+                    json={"body": "rendered", "in_thread": asked["id"]})
     assert posted.status_code == 200 and posted.json()["author"]["handle"] == "mac", posted.text
     got = ok(c.get(f"{WS}/posts/post_{posted.json()['id']}", headers=james))
     author = {m["id"]: m for m in got["linked"]["members"]}[got["post"]["author"]["id"]]
