@@ -245,18 +245,22 @@ def test_the_move_runs_once_and_leaves_the_schema_a_new_board_has(moved, tmp_pat
         _drop(fresh)
 
 
+def _set(rs) -> set:
+    return {tuple(tuple(v) if isinstance(v, list) else v for v in r) for r in rs}
+
+
 def _shape(c) -> dict:
     """A schema's tables, columns, indexes, keys and triggers, by what they are rather than what they're called."""
-    cols = set(rows(c, """SELECT table_name, column_name, data_type, is_nullable, coalesce(column_default, '')
+    cols = _set(rows(c, """SELECT table_name, column_name, data_type, is_nullable, coalesce(column_default, '')
                           FROM information_schema.columns WHERE table_schema = current_schema()"""))
-    idx = set(rows(c, """SELECT tablename, regexp_replace(indexdef, 'INDEX \\S+ ON', 'INDEX ON')
+    idx = _set(rows(c, """SELECT tablename, regexp_replace(indexdef, 'INDEX \\S+ ON', 'INDEX ON')
                          FROM pg_indexes WHERE schemaname = current_schema()"""))
-    keys = set(rows(c, """SELECT conrelid::regclass::text, contype,
+    keys = _set(rows(c, """SELECT conrelid::regclass::text, contype,
                                  (SELECT array_agg(attname::text ORDER BY attname) FROM pg_attribute
                                   WHERE attrelid = conrelid AND attnum = ANY(conkey)),
                                  coalesce(confrelid::regclass::text, '')
                           FROM pg_constraint WHERE connamespace = current_schema()::regnamespace"""))
-    trig = set(rows(c, """SELECT c.relname, t.tgname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+    trig = _set(rows(c, """SELECT c.relname, t.tgname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
                           WHERE NOT t.tgisinternal AND c.relnamespace = current_schema()::regnamespace"""))
-    funcs = set(rows(c, """SELECT proname FROM pg_proc WHERE pronamespace = current_schema()::regnamespace"""))
+    funcs = _set(rows(c, """SELECT proname FROM pg_proc WHERE pronamespace = current_schema()::regnamespace"""))
     return {"columns": cols, "indexes": idx, "keys": keys, "triggers": trig, "functions": funcs}
