@@ -159,8 +159,8 @@ def test_waker_takes_only_what_the_prompt_shows(world):
 
 
 def test_long_messages_are_marked_as_cut_in_the_prompt():
-    item = {"id": 7, "thread_id": None, "why": "mention", "author": "james", "channel": "#general",
-            "body": "x " * 3000, "length": 6000, "root": 7, "context": []}
+    item = {"id": 7, "channel_id": 7, "name": "general", "why": "mention", "author": "james",
+            "body": "x " * 3000, "length": 6000, "context": []}
     text = prompt_v4("scene", [item])
     assert "cut short: get_post(7) has all of it" in text
     short = {**item, "body": "hi", "length": 2}
@@ -169,8 +169,8 @@ def test_long_messages_are_marked_as_cut_in_the_prompt():
 
 def test_a_reported_problem_goes_on_the_board_before_the_first_reply():
     """James, 14876 [16441]: a reported issue becomes a task first, and the "on it" reply links it (MB-538)."""
-    item = {"id": 7, "thread_id": None, "why": "mention", "author": "james", "channel": "#general",
-            "body": "the page is grey", "length": 16, "root": 7, "context": []}
+    item = {"id": 7, "channel_id": 7, "name": "general", "why": "mention", "author": "james",
+            "body": "the page is grey", "length": 16, "context": []}
     text = prompt_v4("scene", [item])
     rule = next(line for line in text.splitlines() if "goes on the board before your first reply" in line)
     assert "list_tasks" in rule and "create_task" in rule and "In progress" in rule and "passes task" in rule
@@ -178,29 +178,29 @@ def test_a_reported_problem_goes_on_the_board_before_the_first_reply():
 
 def test_work_an_agent_repeats_becomes_a_workflow():
     """James, 649 [23198]: agents build workflows, not hidden scripts, for tasks they repeat (MB-667)."""
-    item = {"id": 7, "thread_id": None, "why": "mention", "author": "james", "channel": "#general",
-            "body": "deploy again", "length": 12, "root": 7, "context": []}
+    item = {"id": 7, "channel_id": 7, "name": "general", "why": "mention", "author": "james",
+            "body": "deploy again", "length": 12, "context": []}
     rule = next(line for line in prompt_v4("scene", [item]).splitlines() if "becomes a workflow" in line)
     assert "save_workflow" in rule and "not a script in your scratchpad" in rule and "`call`" in rule
 
 
 def test_a_report_wanted_at_a_time_sets_the_wake_timer_in_the_first_reply():
     """James, 25476 [28695]: a morning update can't be missed, so the agent sets its `expect` at once (MB-749)."""
-    item = {"id": 7, "thread_id": None, "why": "mention", "author": "james", "channel": "#general",
-            "body": "update me in the morning", "length": 24, "root": 7, "context": []}
+    item = {"id": 7, "channel_id": 7, "name": "general", "why": "mention", "author": "james",
+            "body": "update me in the morning", "length": 24, "context": []}
     rule = next(line for line in prompt_v4("scene", [item]).splitlines() if "wake timer" in line)
     assert "first reply" in rule and "`expect`" in rule
-    assert "any later post of yours in that thread, side replies too, sets it again" in rule
+    assert "any later post of yours there, replies in its threads too, sets it again" in rule
     assert "Never end a turn with work still owed and nothing set to wake you" in rule
 
 
 def test_a_fresh_session_is_told_where_what_it_knew_is():
     """MB-684: a session started in place of one grown too long says so first, and where to read up."""
-    item = {"id": 7, "thread_id": None, "why": "mention", "author": "james", "channel": "#general",
-            "body": "carry on", "length": 8, "root": 7, "context": []}
+    item = {"id": 7, "channel_id": 7, "name": "general", "why": "mention", "author": "james",
+            "body": "carry on", "length": 8, "context": []}
     lines = prompt_v4("scene", [item], fresh=True).splitlines()
     assert lines[2].startswith("This is a fresh session") and all(
-        w in lines[2] for w in ("recall_memories", "MEMORY.md", "list_tasks", "get_thread"))
+        w in lines[2] for w in ("recall_memories", "MEMORY.md", "list_tasks", "get_channel"))
     assert "fresh session" not in prompt_v4("scene", [item])
 
 

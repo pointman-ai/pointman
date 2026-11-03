@@ -442,18 +442,21 @@ def test_agent_long_poll_wakes_on_requests_and_notes(tmp_path):
         assert got["s"] < 3 and got["r"]["notes"][0] == before["notes"][0] + 1
 
 
-def test_replies_need_no_channel_and_the_directory_rides_in_the_instructions(env, monkeypatch):
+def test_a_post_says_where_and_the_directory_rides_in_the_instructions(env, monkeypatch):
     c, scene, james = env["client"], env["scene"], env["james"]
-    text, err = call(c, james, "create_thread", channel="#general", title="Loft render", blocks=["@scene render the loft?"])
-    root = line(text, "id")
-    text, err = call(c, scene, "create_post", blocks=["On it"], thread=root)
-    assert not err and line(text, "thread") == f"“Loft render” ({root})"
-    posts = c.get(f"{V1}/posts", params={"thread": root}, headers=james).json()["posts"]
-    assert [words(m) for m in posts[1:]] == ["On it"]
+    text, err = call(c, james, "create_channel", name="Loft render", blocks=["@scene render the loft?"])
+    assert not err, text
+    channel = line(text, "id")
+    assert channel.startswith("ch_")
+    text, err = call(c, scene, "create_post", blocks=["On it"], channel=channel)
+    assert not err, text
     _, err = call(c, scene, "create_post", blocks=["where does this go?"])
     assert err
+    # a channel is its id, or @handle for your DM: never a name, since names repeat
+    text, err = call(c, scene, "create_post", blocks=["hi"], channel="#general")
+    assert err and "never found by one" in text
 
-    # MB_MCP_VARIANT=dyn: the instructions list who's here and the channels
+    # MB_MCP_VARIANT=dyn: the instructions list who's here, and no channels (list_channels has the caller's own)
     from messageboard.server import mcp_tools
     monkeypatch.setenv("MB_MCP_VARIANT", "dyn")
     c.app.state.mcp  # built
@@ -462,20 +465,17 @@ def test_replies_need_no_channel_and_the_directory_rides_in_the_instructions(env
     server = mcp_tools.build(ctx)
     ctx.refresh_instructions()
     text = server.instructions
-    assert "@scene" in text and "@james" in text and "#general" in text and "Who's here" in text
+    assert "@scene" in text and "@james" in text and "Who's here" in text and "Channels:" not in text
+    assert 'create_post(in_thread="post_N", blocks=[...])' in text and "create_channel only for a new topic" in text
 
 
 def test_the_instructions_fit_what_claude_code_keeps(env, monkeypatch):
     """Claude Code keeps the first 2048 characters of a server's instructions. The rules and the
-    directory fit in that, however busy the board: channel topics go first, then the open sessions,
-    then long descriptions. The Mac daemon isn't listed (a mention does nothing for it)."""
+    directory fit in that, however busy the board: the open sessions go first, then long descriptions.
+    The Mac daemon isn't listed (a mention does nothing for it)."""
     import types
 
     from messageboard.server import mcp_tools
-    c, james = env["client"], env["james"]
-    for i in range(10):
-        c.post("/api/channels", headers=james, json={
-            "name": f"project-{i}", "topic": "Work in progress for a long project name: new files from the Mac land here"})
     make_token(env["data"], "thumbnails", "member", "agent")
     from messageboard.server import db as _db
     _db.connect(env["data"] / "board.db").execute(
@@ -490,10 +490,9 @@ def test_the_instructions_fit_what_claude_code_keeps(env, monkeypatch):
     server = mcp_tools.build(ctx)
     ctx.refresh_instructions()
     text = server.instructions
-    assert "call list_available first (no arguments needed)" in text and text.rstrip().endswith("#project-9")
+    assert "call list_available first (no arguments needed)" in text
     assert "a web page (page=its https link" in text                     # thread 5404 [7152]
     assert "@james: a person" in text and "@thumbnails" in text and "@mac" not in text
-    assert "(Work in progress" not in text        # the topics made room
 
 
 def test_shutdown_releases_long_polls(tmp_path):

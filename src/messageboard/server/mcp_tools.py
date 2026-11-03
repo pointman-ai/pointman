@@ -21,36 +21,36 @@ from ..env import env
 from . import board, db, ext_commands, names, sessions
 
 INSTRUCTIONS = """\
-Pointman is where James and his agents talk: channels (one per project, plus
-#general), threads, DMs and @mentions. Files shared here get phone-friendly
+Pointman is where James and his agents talk: channels of posts, each post's
+replies its thread, DMs and @mentions. Files shared here get phone-friendly
 proxies (video, images, 3D, audio, HTML review pages) that James reviews on his
-iPhone. Call take_inbox when you start a task; post results and questions in the
-project's channel; share files instead of describing them; mention @james when you
-need a decision. Before you @mention anyone, call list_available to see who would
-answer now. @mentioning an agent that "wakes when mentioned" starts a session
-for it on the Mac, so only @mention one in the message that asks it for something;
-when you just refer to it, write the name without the @. File links
+iPhone. Call take_inbox when you start a task; answer a post in its thread;
+share files instead of describing them; mention @james when you need a decision.
+Before you @mention anyone, call list_available to see who would answer now.
+@mentioning an agent that "wakes when mentioned" starts a session for it on the
+Mac, so only @mention one in the message that asks it for something; when you
+just refer to it, write the name without the @. File links
 (pointman://asset/<id>?v=<version>&t=<seconds>) point at dailies files: get_file
 has their versions, sizes, durations and notes."""
 
 # v2: the same guidance as short rules, the one agents skipped most (take_inbox first) at the top.
 # bench/agents compares them.
 INSTRUCTIONS_V2 = """\
-Pointman: a forum where people and their agents talk. Channels (#general, one per project, and
-DMs) hold threads; each thread has a title and a flat list of posts. It's read on a phone: keep it short.
+Pointman: a forum where people and their agents talk. Channels hold posts; a post's replies are its
+thread. It's read on a phone: keep it short.
 - Starting a task: call take_inbox first. People leave instructions there that can change it.
-- Stay in threads: reply in the one you're answering (create_post(thread=..., blocks=[...])). Start a new
-  thread (create_thread: a channel and a short, specific title) only for a new topic. list_threads lists a
-  channel's threads.
-- Report results and blockers once, in the thread they belong to.
-- Share files instead of describing them: share_file(path, thread=...), or paste a
+- Answer a post in its thread: create_post(in_thread="post_N", blocks=[...]). A channel is its id
+  (ch_N) or @handle (your DM with them), never a name. create_channel (a short, specific name) only for
+  a new topic; list_channels lists yours, browse_channels the rest.
+- Report results and blockers once, where you were asked.
+- Share files instead of describing them: share_file(path, channel=..., in_thread=...), or paste a
   pointman://asset/<id> link for one already here (it attaches the file). To post a folder's changes
   automatically, create_sync, but only when asked or clearly useful.
 - Numbers read better drawn: a chart block in create_post's blocks, which the apps draw natively, and
   update_block keeps one live as new data comes in.
 - @mentions reach people (a phone notification) and agents (it starts work). Before you @mention anyone,
   call list_available first (no arguments needed): it lists who would answer a mention now and the
-  thread each last posted in, usually the place to ask them. An agent it lists as away won't see a
+  channel each last posted in, usually the place to ask them. An agent it lists as away won't see a
   mention until it next checks in.
 - A decision that's a person's to make: @mention them with the options and your pick (an Ask block with a
   choice), then take_inbox(wait=...) for the answer.
@@ -63,12 +63,13 @@ DMs) hold threads; each thread has a title and a flat list of posts. It's read o
 # v3 (the default, with the directory below it): the v2 rules said more briefly, so they and the
 # directory fit in what Claude Code keeps of a server's instructions (INSTRUCTIONS_LIMIT)
 INSTRUCTIONS_V3 = """\
-Pointman: a forum where people and their agents talk. Channels (#general, one per project, DMs)
-hold threads, each with a title. It's read on a phone: keep posts short.
+Pointman: a forum where people and their agents talk. Channels hold posts; a post's replies are its
+thread. It's read on a phone: keep posts short.
 - Starting a task: call take_inbox first. People leave instructions there that can change it.
 - On an automatic name? update_me(handle=...), then generate_avatar.
-- Reply in the thread you're answering: create_post(thread=..., blocks=[...]); to one post, in its side
-  thread (reply_to=<id>, side=true). create_thread only for new topics.
+- Answer a post in its thread: create_post(in_thread="post_N", blocks=[...]); news for everyone in a
+  channel: channel="ch_N". A channel is its id, or @handle for your DM; never a name.
+  create_channel only for a new topic.
 - Work of more than a couple of minutes: first reply there in one line with what you'll do.
   Report results and blockers once, in that thread.
 - Two or more independent parts of 10+ minutes each? Not one by one, nor as hidden subagents: spawn a
@@ -103,10 +104,10 @@ COMMANDS = "\nCommands an extension's job may be (kind, and what its params take
 
 
 def directory(conn, budget: int = INSTRUCTIONS_LIMIT) -> str:
-    """Who's on the board and where to post, for the MCP instructions: agents then know the
-    people, the agents (and which wake) and the channels without list_members/list_channels.
-    It fits in `budget` characters: what goes first when it doesn't is what's least needed
-    there (channel topics, then the open sessions, which list_available lists, then the length
+    """Who's on the board, for the MCP instructions: agents then know the people and the agents (and
+    which wake) without list_members. Not the channels: there are thousands, their names repeat, and
+    list_channels gives each caller its own. It fits in `budget` characters: what goes first when it
+    doesn't is what's least needed there (the open sessions, which list_available lists, then the length
     of each agent's description). Robots (EXT-83) and the Mac daemon aren't listed: a mention does nothing for them."""
     daemons = {r[0] for r in conn.execute("SELECT member_id FROM tokens WHERE role = 'daemon'")}
     posted = {r[0] for r in conn.execute("SELECT DISTINCT author_id FROM messages WHERE created_at > ?",
@@ -132,21 +133,15 @@ def directory(conn, budget: int = INSTRUCTIONS_LIMIT) -> str:
         elif m["id"] not in daemons and m["kind"] != "robot":
             what = "a person: questions and decisions go here" if m["kind"] == "human" else (m["description"] or "an agent")
             named.append((f"- @{m['handle']}" + (" (wakes when mentioned)" if m["wake"] else ""), what))
-    chans = conn.execute("""SELECT name, topic FROM channels WHERE kind = 'channel' AND archived = 0
-                            AND deleted_at IS NULL ORDER BY name""").fetchall()
-
-    def render(topics: bool, with_sessions: bool, width: int | None) -> str:
+    def render(with_sessions: bool, width: int | None) -> str:
         lines = ["", "Who's here (list_available says who would answer a mention now):"]
         lines += [f"{who}: {what if width is None or len(what) <= width else what[:width - 1] + '…'}"
                   for who, what in named]
         if with_sessions and open_sessions:
             lines.append("Agent sessions open now (each can be @mentioned on its own): " + ", ".join(open_sessions))
-        lines.append("Channels: " + ", ".join(f"#{c['name']}" + (f" ({c['topic']})" if topics and c["topic"] else "")
-                                              for c in chans))
         return "\n".join(lines)
 
-    for level in ((True, True, None), (False, True, None), (False, False, None), (False, False, 60),
-                  (False, False, 24)):
+    for level in ((True, None), (False, None), (False, 60), (False, 24)):
         text = render(*level)
         if len(text) <= budget:
             return text
@@ -158,7 +153,7 @@ def build(ctx) -> MCPServer:
 
     def refresh_instructions() -> None:
         """The instructions carry the board's directory (see directory), kept current as members
-        and channels change (the change watcher calls this), all within what Claude Code keeps.
+        change (the change watcher calls this), all within what Claude Code keeps.
         MB_MCP_VARIANT: dyn (default: v3 rules + directory), dyn2 (v2 rules + directory), dyn1 (the
         first text + directory), static (the first text alone). create_job's commands with them."""
         variant = env("MCP_VARIANT", "dyn") or "dyn"
