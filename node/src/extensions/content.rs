@@ -133,6 +133,12 @@ fn review(r: &Value) -> Result<(), String> {
     if !text("review") {
         return Err("review must be text".into());
     }
+    // its place: a channel, and a thread in it (its first post) or none
+    for k in ["channel", "in_thread"] {
+        if o.get(k).is_some_and(|v| !v.is_null() && !whole(v)) {
+            return Err(format!("{k} must be a post's or channel's number, or null"));
+        }
+    }
     for k in ["rev", "files_rev"] {
         if !num(k) {
             return Err(format!("{k} must be a whole number"));
@@ -162,14 +168,16 @@ fn review(r: &Value) -> Result<(), String> {
     }
     match o.get("outbox") {
         None | Some(Value::Null) => Ok(()),
+        // its place is the block's own channel, and the thread there when it has one (docs/dev/review.md)
         Some(v)
             if v.get("key").is_some_and(Value::is_string)
-                && v.get("thread").is_some_and(whole)
+                && v.get("channel").is_some_and(whole)
+                && v.get("in_thread").is_none_or(|t| t.is_null() || whole(t))
                 && v.get("text").is_some_and(Value::is_string) =>
         {
             Ok(())
         }
-        Some(_) => Err("outbox must be null or a post: key, thread and text".into()),
+        Some(_) => Err("outbox must be null or a post: key, channel, in_thread (or none) and text".into()),
     }
 }
 

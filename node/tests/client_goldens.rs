@@ -372,7 +372,7 @@ fn path_of(path: &str) -> String {
 }
 
 fn wake(handle: &str, run: i64, client: &str, work: &Path, session: (&str, &str), prompt: &str) -> Value {
-    json!({"run_id": run, "handle": handle, "thread": 2800, "folder": work, "client": client,
+    json!({"run_id": run, "handle": handle, "channel": 2800, "folder": work, "client": client,
            "session": {"id": session.0, "how": session.1}, "prompt": prompt, "resident": false})
 }
 
@@ -406,7 +406,7 @@ async fn claude_run_new_session() {
                 c.send(
                     72,
                     "agent.prompt",
-                    json!({"run_id": 5, "handle": "scene", "thread": 9, "text": "Also the sky."}),
+                    json!({"run_id": 5, "handle": "scene", "channel": 9, "text": "Also the sky."}),
                 );
                 assert_eq!(c.report(72).await["status"], "done");
             }

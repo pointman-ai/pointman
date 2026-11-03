@@ -402,7 +402,7 @@ async fn a_hosted_call_from_start_to_empty() {
 
     // who started it with both halves, as core fills a command's references (TYPES-20): the report takes james's id
     // from it, with no lookup
-    let start = json!({"t": "command", "id": 71, "kind": "call.start", "params": {"call": "call_7", "thread": "thr_1",
+    let start = json!({"t": "command", "id": 71, "kind": "call.start", "params": {"call": "call_7", "channel": "ch_1",
                        "agents": [], "started_by": {"id": "mem_2", "name": "james"}, "workspace": "ws_1"}});
     ctl.send(Ctl::Send(start)).unwrap();
     let done = report(&core, 71).await;
@@ -484,7 +484,7 @@ async fn opens_for_calls_it_doesnt_host_are_refused_and_stopping_ends_its_calls(
     assert!(closed["reason"].as_str().unwrap().contains("isn't hosted"), "{closed}");
     assert_eq!(report(&core, 81).await["status"], "failed");
 
-    let start = json!({"t": "command", "id": 82, "kind": "call.start", "params": {"call": "call_7", "thread": "thr_1",
+    let start = json!({"t": "command", "id": 82, "kind": "call.start", "params": {"call": "call_7", "channel": "ch_1",
                        "agents": [], "started_by": "james", "workspace": "ws_1"}});
     ctl.send(Ctl::Send(start)).unwrap();
     assert_eq!(report(&core, 82).await["status"], "done");
@@ -519,7 +519,7 @@ async fn the_real_engine_hosts_a_call() {
     setup(&dir, &phone);
     let engine = Path::new(env!("CARGO_MANIFEST_DIR")).join("engine");
     let (mut core, mut node, ctl) = boot_with(&dir, &engine, Path::new(&python)).await;
-    let start = json!({"t": "command", "id": 91, "kind": "call.start", "params": {"call": "call_7", "thread": "thr_1",
+    let start = json!({"t": "command", "id": 91, "kind": "call.start", "params": {"call": "call_7", "channel": "ch_1",
                        "agents": [], "started_by": "james", "workspace": "ws_1"}});
     ctl.send(Ctl::Send(start)).unwrap();
     let path = "/v1/node/requests/91";
@@ -655,7 +655,7 @@ async fn a_shared_screen_reaches_the_agent_as_it_was_when_the_person_finished_sp
     opts.here.lock().unwrap().push("scene".into()); // its session runs here, on the call's node
     opts.live.lock().unwrap().push_back((
         201,
-        json!({"run_id": 501, "handle": "scene", "thread": 1, "folder": dir.path("scene").to_string_lossy(),
+        json!({"run_id": 501, "handle": "scene", "channel": 1, "folder": dir.path("scene").to_string_lossy(),
                "client": "claude", "model": null, "mcp": "board",
                "session": {"id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c", "how": "resume"},
                "behaviors": [], "mcp_servers": [], "mcp_records": [], "permissions": [], "profile": null,
@@ -671,7 +671,7 @@ async fn a_shared_screen_reaches_the_agent_as_it_was_when_the_person_finished_sp
         agents.to_str().unwrap(),
     ];
     let (mut core, mut node, ctl) = boot_opts(&dir, &engine, Path::new(&python), opts, &more).await;
-    let start = json!({"t": "command", "id": 91, "kind": "call.start", "params": {"call": "call_7", "thread": "thr_1",
+    let start = json!({"t": "command", "id": 91, "kind": "call.start", "params": {"call": "call_7", "channel": "ch_1",
                        "agents": ["scene"], "started_by": "james", "workspace": "ws_1"}});
     ctl.send(Ctl::Send(start)).unwrap();
     let path = "/v1/node/requests/91";

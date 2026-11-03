@@ -23,7 +23,7 @@ socket from open to accept, so the plugin's tests and the extension's run withou
 - **One review, shown in both** (call 1). The review extension keeps each review on the machine that has its
   files. Neovim and the pane are two views of it. A comment made in one shows in the other at the next `rev`.
 - **Nothing reaches the agent until you send.** Comments, replies and your verdict on a round wait as *pending*.
-  `send` posts them all as one post in the review's thread, which wakes its agent.
+  `send` posts them all as one post in the review's channel (or its thread there), which wakes its agent.
 - **Agents change code in their own copy** (call 2). A round in an agent's copy is a commit there; rejecting it
   reverts that commit. In your own repo or a PR's copy a round is a patch, applied only when you accept it.
 - **Moving never leaves the device.** Only actions reach the node: the pane is as quick as Neovim.
@@ -37,7 +37,7 @@ What the extension keeps, and what `review.get` answers. Ids are the extension's
 ```json
 {"id": "rv_7", "rev": 12, "files_rev": 9, "state": "open",
  "title": "shipwright's gc fix", "machine": "mac-m4", "folder": "/Users/jamesbriggs/Documents/mb-gc",
- "thread": 15864, "agent": "shipwright", "by": "james",
+ "channel": 15864, "in_thread": null, "agent": "shipwright", "by": "james",
  "source": {"kind": "agent", "agent": "shipwright", "base": "origin/main", "head": "HEAD", "uncommitted": true},
  "files": [{"path": "node/src/gc.rs", "previous_path": null, "status": "modified", "additions": 19, "deletions": 1,
             "patch": "@@ -494,7 +494,16 @@ fn worktree_stays(…"}],
@@ -58,7 +58,7 @@ What the extension keeps, and what `review.get` answers. Ids are the extension's
 | `files_rev` | The `rev` at which `files` last changed (opened, a round came, a round accepted or reverted, `t` switched what's diffed) |
 | `state` | `open` or `closed` (`review.close`, or its folder gone) |
 | `folder`, `machine` | Where its files are, absolute on that machine. It must be one of the extension's `roots` |
-| `thread` | Where `send` posts, and where its agent is woken. An agent's review: the agent's latest thread unless given |
+| `channel`, `in_thread` | Where `send` posts, and where its agent is woken: a channel, and a thread in it (its first post) or null for the channel itself. An agent's review: the agent's latest channel unless given |
 | `agent` | Who answers it: the agent whose copy it is, or the one named at open. Null for a review nobody answers yet |
 | `by` | Whose review it is: the person who opened it, or the person an agent opened it for |
 | `source` | `kind` `repo` (your git), `agent` (an agent's copy) or `pr` (a PR checked out to a review copy); `base`, `head`, `uncommitted` (the working tree's changes too); a PR's `pr` link |
@@ -90,8 +90,8 @@ checks them before the extension sees them.
 
 | Kind | Params | Answer |
 |---|---|---|
-| `review.list` | `folder?`, `all?` (closed ones too) | `{reviews: [{id, title, folder, agent, thread, state, rev, waiting, proposed, updated_at}]}`, newest first; a folder's only, with `folder` |
-| `review.open` | one of `folder`, `agent` or `pr`; `base?`, `uncommitted?` (default true), `thread?`, `agent?` (who answers), `title?` | `{review}`: the open review of that source if there is one, else a new one |
+| `review.list` | `folder?`, `all?` (closed ones too) | `{reviews: [{id, title, folder, agent, channel, in_thread, state, rev, waiting, proposed, updated_at}]}`, newest first; a folder's only, with `folder` |
+| `review.open` | one of `folder`, `agent` or `pr`; `base?`, `uncommitted?` (default true), `channel?`, `in_thread?`, `agent?` (who answers), `title?` | `{review}`: the open review of that source if there is one, else a new one |
 | `review.get` | `review` | `{review}` |
 | `review.comment` | `review`, `rev`, `path`, `side`, `line`, `end?`, `body`, `key?` | `{review, comment}`: a pending comment, `comment` its id. `stale` when `rev` is below `files_rev`. `key` is kept on it, so a view swaps its draft for it |
 | `review.reply` | `review`, `comment`, `body`, `key?` | `{review, reply}`: a pending reply in that conversation, with its `key` |
@@ -106,7 +106,7 @@ checks them before the extension sees them.
 
 The agent's own two are [below](#the-agents-side).
 
-**What `send` posts.** One post in the review's thread, mentioning its agent so the post wakes it. Each pending item
+**What `send` posts.** One post in the review's channel (or its thread there), mentioning its agent so the post wakes it. Each pending item
 is on its own line, with its id, its place as a file link (core's `file:line` links, EXT-16), and its text:
 
 ```text
@@ -124,18 +124,18 @@ Answer each with review.answer (the review behaviour says how).
 
 ## Opening one
 
-- **`/review`** in a thread opens the review of an agent's copy (`/review @shipwright`), a folder (`/review
+- **`/review`** in a channel opens the review of an agent's copy (`/review @shipwright`), a folder (`/review
   ~/Documents/pointman`), or a PR (`/review https://github.com/…/pull/42`). It answers by opening the review pane
-  beside the thread, on the review's machine (EXT-16: a command's answer opens a pane). The answer carries
+  beside the channel, on the review's machine (EXT-16: a command's answer opens a pane). The answer carries
   `pane: {open: "review", target: {review: "rv_7"}}`. Core opens that pane for whoever ran the command, on the machine
   that answered, checked as an agent's `open_pane` is: the extension's own `[[panes]]` only, a target of at most 4 KiB.
   The answer's `text` still goes on the post.
 - **`/nvim review …`** (EXT-21) opens the same review in Neovim, in a terminal pane.
-- **An agent** opens one for you with `create_job(kind="review.open", params={"extension": {folder, agent, thread}})`, and posts its link.
+- **An agent** opens one for you with `create_job(kind="review.open", params={"extension": {folder, agent, channel}})`, and posts its link.
 - **The sources:**
   - `folder`: that repo, base `origin/<default branch>` unless given.
   - `agent`: the folder the agent last opened a review from, else its wake folder (`agents.sessions` gives the
-    folder: EXT-23 adds it). The agent's latest thread is the review's.
+    folder: EXT-23 adds it). The agent's latest channel is the review's.
   - `pr`: checked out into a review copy in the extension's state folder (`git worktree add` of the machine's clone
     of that repo, found among `roots` by its remote), at the PR's head, its base the PR's base. Its comments stay in
     Pointman (call 4).
@@ -149,7 +149,7 @@ diff block's files plus what's drawn on and between the lines. It is a pane bloc
 
 ```json
 {"type": "review", "id": "rv", "review": "rv_7", "rev": 12, "files_rev": 9,
- "machine": "mac-m4", "folder": "/Users/jamesbriggs/Documents/mb-gc", "thread": 15864,
+ "machine": "mac-m4", "folder": "/Users/jamesbriggs/Documents/mb-gc", "channel": 15864, "in_thread": null,
  "title": "shipwright's gc fix", "source": "agent's copy · origin/main…HEAD · uncommitted too", "uncommitted": true,
  "files": [{"path": "node/src/gc.rs", "previous_path": null, "status": "modified", "additions": 19, "deletions": 1, "patch": "…"}],
  "threads": [{"id": "c1", "path": "node/src/gc.rs", "side": "new", "line": 503, "end": 503,
@@ -171,14 +171,15 @@ diff block's files plus what's drawn on and between the lines. It is a pane bloc
 - `rounds` draw as a bar under the lines they answer (their first answered comment's place), with Accept and Reject on
   a proposed one. A round that answers no comment draws its bar above the first file it changes. Opening one shows
   its `files` as their own diff.
-- `waiting` is the count on the Send key, with the thread it posts to ("Send 2 to Bug reports"). Nothing is shown
-  when it's 0. `thread` is the review's thread: the only place a pane's send posts.
+- `waiting` is the count on the Send key, with the channel it posts to ("Send 2 to Bug reports"). Nothing is shown
+  when it's 0. `channel` and `in_thread` are the review's place: the only place a pane's send posts.
 - **`outbox`** is how a pane's send posts as you (call 6), and only when you sent it (shipwright, 17734 [17754]):
   1. On `s`, the app makes a fresh key, keeps it on the device until it's posted, and sends the input `send {key}`.
-  2. The extension fills `outbox` with the post: `{"key": "k_send_14", "thread": 15864, "text": "…"}`.
+  2. The extension fills `outbox` with the post: `{"key": "k_send_14", "channel": 15864, "in_thread": null, "text": "…"}`.
   3. The app posts that text as the person, with `key` as its idempotency key, then sends `sent {key, post}`. The
      extension marks the items sent with that post and empties `outbox`.
-  - **An app posts only an outbox whose key it made, and only in the block's `thread`.** It drops any other. So no
+  - **An app posts only an outbox whose key it made, and only where the block is: its `channel` and `in_thread` both
+    match the block's.** It drops any other. So no
     extension, and nothing else that can write a pane's content, can post as you by setting `outbox`, and a second app
     showing the pane (the iPad beside the Mac) never posts it.
   - A send survives the app quitting halfway: the key is on the device, and the app posts the outbox when it opens the
@@ -281,16 +282,16 @@ node names no extension ([extensions.md](extensions.md): extensions never change
 
 ## The agent's side
 
-The review extension's behaviour (EXT-21's skill) tells the thread's agent what a send means and how to answer. Agents
+The review extension's behaviour (EXT-21's skill) tells the review's agent what a send means and how to answer. Agents
 reach the verbs through `create_job`, until core grants extensions' tools per agent.
 
 | Kind | Params | Answer |
 |---|---|---|
-| `review.answer` | `review`, `comment`, `body`, `post?` | `{review}`: the agent's reply under that comment, linked to its post in the thread when it gives one. It's `sent` at once: the agent posts its answer itself |
+| `review.answer` | `review`, `comment`, `body`, `post?` | `{review}`: the agent's reply under that comment, linked to its post in the review's channel when it gives one. It's `sent` at once: the agent posts its answer itself |
 | `review.round` | `review`, `answers`, then `commit` (in its copy, already made) or `patch` (for your repo or a PR's copy, a unified diff it couldn't apply) | `{review, round}`: round N, `proposed` |
 | `review.get`, `review.list`, `review.open` | as above | as above |
 
-- An agent answers each item of the send by its id: a reply in the thread, then `review.answer` for each comment, so
+- An agent answers each item of the send by its id: a reply where the send was posted, then `review.answer` for each comment, so
   the answer shows under the line in Neovim and the pane.
 - A fix is a round: in its own copy it commits, then calls `review.round` with the commit and the comments it
   answers. Never in your repo: there it sends the patch.
@@ -335,7 +336,7 @@ format = "blocks"
 opens = ["command", "link"]
 
 [permissions]
-agents = true                    # an agent's copy and latest thread
+agents = true                    # an agent's copy and latest channel
 post = true                      # sends from Neovim post as the machine
 folders = []                     # reviews only in roots: the machine's agents' folders, and these
 ```

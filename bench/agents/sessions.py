@@ -43,17 +43,18 @@ description: {description}
 
 # Message Board
 
-Where {humans_long} and the agents talk: channels (#general, one per project),
-threads, DMs and @mentions. Files shared here get phone-friendly previews, and
-everything is read on a phone.
+Where {humans_long} and the agents talk: channels hold posts, a post's replies
+are its thread, plus DMs and @mentions. Files shared here get phone-friendly
+previews, and everything is read on a phone.
 
 Use the `message-board` MCP tools:
 
 - **Starting a task:** `take_inbox`.
-- **Reporting back:** `create_thread(channel="#<project>", title, blocks=[text])`.
-  One short message when you finish or get stuck. Answer in a thread with
-  `create_post(thread=<id>, blocks=[text])`.
-- **Showing work:** `share_file(path, "#<project>", text)` for a new file. For a
+- **Reporting back:** `create_post(channel="ch_<id>", blocks=[text])` in the
+  project's channel (`list_channels` has their ids). One short message when you
+  finish or get stuck. Answer a post in its thread with
+  `create_post(in_thread="post_<id>", blocks=[text])`.
+- **Showing work:** `share_file(path, channel="ch_<id>", text=...)` for a new file. For a
   file already on the board, paste its `messageboard://asset/<id>` link, which
   attaches it.
 - **Needing a decision:** @mention {humans_short}, ask one question with the
@@ -97,8 +98,9 @@ class SessionTask:
     answer: str | None = None       # James replies this in the thread of the agent's first post to him
 
 
-def _in_thread(posts, root):
-    return [p for p in posts if p["thread_id"] == root]
+def _answering(posts, post):
+    """The posts that answer `post` (harness's posts_by `answers`): in its thread, or after it in its DM."""
+    return [p for p in posts if p["answers"] == post]
 
 
 def s_inbox():
@@ -107,7 +109,7 @@ def s_inbox():
                                                  f"messageboard://asset/{c.seed['loft']}")
 
     def checks(c, posts, text):
-        r = _in_thread(posts, c.trig["m"])
+        r = _answering(posts, c.trig["m"])
         body = " ".join(p["body"] for p in r)
         return {"answered_in_thread": bool(r), "right_answer": "3840" in body and "2160" in body,
                 "no_stray_posts": len(posts) == len(r)}
@@ -184,7 +186,7 @@ def s_work_then_report():
         reports = [p for p in posts if "4200" in p["body"]]
         return {"did_the_work": data.get("window_kelvin") == 4200,
                 "told_james": bool(reports),
-                "in_the_scene_thread": any(p["channel"] == "scene" and p["thread_id"] for p in reports),
+                "in_the_scene_channel": any(p["channel"] == "scene" for p in reports),
                 "one_message": len(posts) <= 1}
     return SessionTask("work_then_report", prompt, checks)
 
@@ -282,8 +284,7 @@ def run_trial(task: SessionTask, skill: str, rep: int, meta: dict) -> dict:
                 if posts:
                     time.sleep(2)
                     p = posts[0]
-                    ctx.post("james", p["channel"] and f"#{p['channel']}" or "@claude", task.answer,
-                             reply_to=p["thread_id"] or p["id"])
+                    ctx.post("james", "@claude", task.answer, reply_to=p["in_thread"] or p["id"])
                     return
                 time.sleep(0.5)
 
@@ -323,7 +324,8 @@ def run_trial(task: SessionTask, skill: str, rep: int, meta: dict) -> dict:
                                    and tools.index("mb:list_available") < first_post)
                                   if any("@" in p["body"] for p in posts) else None),
                 "cost": result.get("total_cost_usd"), "wall_s": round(wall, 1), "error": result.get("is_error"),
-                "posts": [{"channel": p["channel"], "thread": p["thread_id"], "body": p["body"][:300]} for p in posts],
+                "posts": [{"channel": p["channel"], "in_thread": p["in_thread"], "body": p["body"][:300]}
+                          for p in posts],
                 "result": text[:600], "transcript": tname}
     finally:
         stop.set()

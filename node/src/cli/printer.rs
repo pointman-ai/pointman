@@ -377,8 +377,8 @@ impl<'a> Printer<'a> {
         }
     }
 
-    /// One value: a reference as Linked's summary of it, else its name and id (`@scene (mem_7)`, `#general (ch_2)`,
-    /// `MB-12 (task_412)`), else its id; a link to any object as its member's; a date as YYYY-MM-DD, a time or duration
+    /// One value: a reference as Linked's summary of it (`“Planning” (ch_2800)`, `a DM (ch_30210)`), else its name and
+    /// id (`@scene (mem_7)`, `MB-12 (task_412)`), else its id; a link to any object as its member's; a date as YYYY-MM-DD, a time or duration
     /// as its JSON, an enum as the word inputs take, a number as the shortest that reads back.
     fn value(&self, k: SingularKind, v: &Value, own_id: bool) -> String {
         match k {
