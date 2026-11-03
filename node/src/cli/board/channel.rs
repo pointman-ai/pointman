@@ -1329,7 +1329,7 @@ mod tests {
         assert_eq!(note["method"], "notifications/claude/channel");
         assert_eq!(note["params"]["meta"], json!({"from": "james", "channel_id": "77", "message_id": "77"}));
         let content = note["params"]["content"].as_str().unwrap();
-        assert!(content.contains("relight the loft") && content.contains("create_post(thread=77"), "{content}");
+        assert!(content.contains("relight the loft") && content.contains("create_post(in_thread=\"post_77\""), "{content}");
         until("the next poll", || seen.lock().unwrap().len() >= 2);
         {
             let seen = seen.lock().unwrap();
