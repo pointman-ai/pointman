@@ -679,17 +679,24 @@ def github_events(conn, event: str, payload: dict) -> int:
 
 
 def _own(conn, e, workflow_id: int) -> bool:
-    """An event about a post in a channel this workflow's own runs posted in (its own posts, and the replies to its
-    wakes and asks): never fires it again, so a workflow that wakes an agent where it watches can't loop on the
-    agent's answer (patchbay's review, #security 18010 [18471])."""
+    """An event about a post in a thread this workflow's own runs posted in (its own posts, and the replies to its
+    wakes and asks, in their threads or answering them), or in a DM it posted in (where its wakes and asks with no
+    thread go): never fires it again, so a workflow that wakes an agent where it watches can't loop on the agent's
+    answer (patchbay's review, #security 18010 [18471]). A channel it posts in is still watched outside its threads."""
     if not e.post_id:
         return False
-    row = conn.execute("SELECT channel_id FROM messages WHERE id = ?", (int(e.post_id.split("_")[-1]),)).fetchone()
+    row = conn.execute("""SELECT m.id, m.in_thread, m.reply_to, m.channel_id, c.kind FROM messages m
+                          JOIN channels c ON c.id = m.channel_id WHERE m.id = ?""",
+                       (int(e.post_id.split("_")[-1]),)).fetchone()
     if row is None:
         return False
-    return conn.execute("""SELECT 1 FROM messages WHERE channel_id = ? AND meta IS NOT NULL
-                           AND CAST(meta AS jsonb) -> 'workflow' ->> 'id' = ? LIMIT 1""",
-                        (row["channel_id"], str(workflow_id))).fetchone() is not None
+    mine = "meta IS NOT NULL AND CAST(meta AS jsonb) -> 'workflow' ->> 'id' = ?"
+    top = row["in_thread"] or row["id"]
+    if conn.execute(f"SELECT 1 FROM messages WHERE (id = ? OR in_thread = ? OR id = ?) AND {mine} LIMIT 1",
+                    (top, top, row["reply_to"], str(workflow_id))).fetchone() is not None:
+        return True
+    return row["kind"] == "dm" and conn.execute(f"SELECT 1 FROM messages WHERE channel_id = ? AND {mine} LIMIT 1",
+                                                (row["channel_id"], str(workflow_id))).fetchone() is not None
 
 
 def tick(db_path, ctx, *, minute: bool) -> int:

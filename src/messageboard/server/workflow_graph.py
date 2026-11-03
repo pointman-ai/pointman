@@ -44,6 +44,7 @@ COMMAND = re.compile(r"[a-z][a-z0-9_-]*\.[a-z][a-z0-9_]*")   # an extension's co
 ID = re.compile(r"[a-z0-9_]{1,64}")
 RUN_AS = re.compile(r"@?[A-Za-z0-9][A-Za-z0-9_-]{0,63}")    # a member's handle (a robot's: FLOW-29)
 CHANNEL = re.compile(r"ch_[1-9][0-9]{0,17}|@[A-Za-z0-9][A-Za-z0-9_-]{0,63}")   # a post step's: by id, or a DM
+POST_ID = re.compile(r"(?:post_)?[1-9][0-9]{0,17}")                              # a post, written: post_12 or 12
 PORT_AT = re.compile(r"([a-z0-9_]+)\.([A-Za-z0-9_]+)")
 TEMPLATE = re.compile(r"\{\{\s*([^{}]*?)\s*\}\}")          # any {{ … }} in a literal
 REF = re.compile(r"(\w+)\.(\w+)")                           # what's inside one: node.port
@@ -786,6 +787,9 @@ def values(listed: list[dict], edges: list, catalog: dict[str, Kind] = CATALOG) 
             if (channel := lit("channel")) is not None and not CHANNEL.fullmatch(channel):
                 bad("channel", f"{channel!r} isn't a channel: one is named by its id, or @handle for a DM.",
                     "Like ch_101, or @james.")
+            if (thread := lit("thread")) is not None and not POST_ID.fullmatch(thread):
+                bad("thread", f"{thread!r} isn't a post: a thread is named by its first post.",
+                    "Like post_33052, or wire a step's post to it.")
         elif kind == "ask":
             options = lit("options")
             if options is not None and not (2 <= len(options) <= MAX_OPTIONS and all(1 <= len(x) <= 80
