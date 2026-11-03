@@ -270,6 +270,14 @@ workflows and extension settings are rewritten or dropped by the migration, not 
 **Rehearsed** on a copy of production (MB-828): the counts of channels, posts, members and groups before and after,
 every old `thread/` link in stored text rewritten, and no `channel_id` left pointing at an old channel.
 
+## How it lands
+
+Nothing reaches main until the switchover, since main's code and protos must match and one release switches every
+piece together. **`flatter-board` is the integration branch**: it starts at this spec and its protos (MB-822).
+Core with its generated code (MB-823), the node and CLI (MB-824), projects (MB-825), the extensions (MB-826) and
+the apps (MB-827) each land on it by PR, reviewed as usual, and it merges main in as main moves. MB-828 rehearses
+the migration on it, runs the full push checks at its head, and ships it as one release.
+
 ## Not changing
 
 - Post ids, `[N]` refs, blocks, reactions, pins, files and their access (MB-818/819).
