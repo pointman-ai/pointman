@@ -207,6 +207,11 @@ pub struct Credential {
     pub needed: u32,
     #[serde(default)]
     pub sign_in: bool,
+    /// A sign-in form's provider whose shared OAuth client core may have (`google`, MB-841): the extension may ask
+    /// for it (`oauth.shared_client`) and exchange and refresh through core (`oauth.token`), and its sign-in comes
+    /// back to the shared client's redirect_uri when core has one.
+    #[serde(default)]
+    pub shared_client: Option<String>,
 }
 
 impl Credential {
@@ -434,6 +439,13 @@ impl Manifest {
         self.secret_prefixes().iter().any(|p| p == prefix)
     }
 
+    /// Whether one of its sign-in forms names `provider` as its `shared_client` (MB-841): only then may it ask the node
+    /// for that provider's shared client, or exchange and refresh through it.
+    pub fn shares_client(&self, provider: &str) -> bool {
+        let named = |c: &Credential| c.sign_in && c.shared_client.as_deref() == Some(provider);
+        !provider.is_empty() && self.credentials.iter().any(named)
+    }
+
     /// The credentials forms, as the heartbeat's `credentials` before counts are added.
     pub fn credential_forms(&self) -> Vec<Value> {
         self.credentials
@@ -471,6 +483,17 @@ mod tests {
     }
 
     #[test]
+    fn only_a_sign_in_form_that_names_a_provider_shares_its_client() {
+        let form = "[[credentials]]\nid = \"account\"\ntitle = \"x\"\nitem = \"rota.{label}\"\n";
+        let m = manifest(&format!("{form}sign_in = true\nshared_client = \"google\"\n"));
+        assert!(m.shares_client("google"));
+        assert!(!m.shares_client("github") && !m.shares_client(""));
+        // a form that doesn't sign in shares nothing (MB-841)
+        assert!(!manifest(&format!("{form}shared_client = \"google\"\n")).shares_client("google"));
+        assert!(!manifest(&format!("{form}sign_in = true\n")).shares_client("google"));
+    }
+
+    #[test]
     fn a_fixed_item_takes_a_label_for_another_one() {
         let form = |item: &str| Credential {
             id: "key".into(),
@@ -481,6 +504,7 @@ mod tests {
             placeholder: String::new(),
             needed: 1,
             sign_in: false,
+            shared_client: None,
         };
         let (grok, rota) = (form("grok.key"), form("rota.{label}"));
         assert_eq!(grok.name(""), Ok("grok.key".into()));

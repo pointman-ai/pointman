@@ -75,7 +75,7 @@ use crate::types::pointman::v1::{
     CredentialWaitResult, DocsPublishParams, PublishParams, PublishResult, RenderJoinParams, RescanParams,
     RescanResult,
 };
-use host::{Host, Launch, NodeMethods};
+use host::{Host, Launch, NodeMethods, Refusal};
 use manifest::{Manifest, ToolDecl};
 
 /// One `[[tools]]` entry of a running extension, as a session's tool list has it (agent_tools.rs).
@@ -95,8 +95,9 @@ use wire::{
     agents_join_request, AgentsJoinResponse, AgentsSessionsResponse, BoardPostRequest, BoardPostResponse, Call,
     CommandCancelRequest, CoreCallResponse, CredentialsCodeRequest, CredentialsSignInRequest, CredentialsWaitRequest,
     FilesGetRequest, FilesGetResponse, FilesListRequest, FilesListResponse, FilesPublishResponse, FilesPutRequest,
-    FilesPutResponse, NotesChangedRequest, OwnFile, Reply, RunRef, SecretGetResponse, SecretListResponse,
-    SessionEndedRequest, SessionPrepareRequest, SyncsChangedRequest,
+    FilesPutResponse, NotesChangedRequest, OauthSharedClientResponse, OauthTokenRequest, OauthTokenResponse, OwnFile,
+    Reply, RunRef, SecretGetResponse, SecretListResponse, SessionEndedRequest, SessionPrepareRequest,
+    SyncsChangedRequest,
 };
 
 pub(crate) type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -2528,18 +2529,98 @@ impl Extensions {
         Ok((host, form, item))
     }
 
+    /// Core's shared OAuth client for a provider (MB-841, `GET /v1/node/oauth/{provider}/client`): None on a 404, when
+    /// this core has none (a self-hosted core). Any other answer refuses, never falls back to core's own callback.
+    async fn shared_client(&self, provider: &str) -> Result<Option<OauthSharedClientResponse>, Refusal> {
+        if !provider_name(provider) {
+            return Err(format!("{provider:?} isn't a provider: lowercase letters, digits and _").into());
+        }
+        let path = format!("/v1/node/oauth/{provider}/client");
+        let (status, body) = self.core("GET", &path, Map::new(), None).await?;
+        match status {
+            200 => {
+                let text = |k: &str| body.get(k).and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_string);
+                let redirect_uri = text("redirect_uri").filter(|u| u.starts_with("https://"));
+                let (Some(client_id), Some(redirect_uri)) = (text("client_id"), redirect_uri) else {
+                    let why = format!("core's shared {provider} client has no client_id or https redirect_uri");
+                    return Err(why.into());
+                };
+                Ok(Some(OauthSharedClientResponse { shared: true, client_id, redirect_uri, ..Default::default() }))
+            }
+            404 => Ok(None),
+            _ => Err(core_refusal(status, &body)),
+        }
+    }
+
+    /// `oauth.shared_client` (MB-841): the provider's shared client, or `shared` false when core has none.
+    async fn oauth_shared_client(&self, manifest: &Manifest, provider: &str) -> Result<Reply, Refusal> {
+        shared_provider(manifest, provider)?;
+        Ok(Reply::OauthSharedClient(self.shared_client(provider).await?.unwrap_or_default()))
+    }
+
+    /// `oauth.token` (MB-841): a code exchanged, or a refresh token refreshed, with the provider's shared client,
+    /// through core (`POST /v1/node/oauth/{provider}/token`), which the cloud answers with the provider's own answer.
+    /// Core's refusal comes back with its code. Nothing here logs the code, verifier or tokens.
+    async fn oauth_token(&self, manifest: &Manifest, r: OauthTokenRequest) -> Result<Reply, Refusal> {
+        use wire::oauth_token_request::Grant;
+        let provider = r.provider.as_str();
+        shared_provider(manifest, provider)?;
+        let (body, did) = match &r.grant {
+            Some(Grant::Code(c)) => {
+                if c.code.is_empty() || c.verifier.is_empty() || !c.redirect_uri.starts_with("https://") {
+                    return Err("oauth.token's code needs its code, verifier and https redirect_uri".into());
+                }
+                let (code, verifier, redirect_uri) = (&c.code, &c.verifier, &c.redirect_uri);
+                let body = json!({"grant": "code", "code": code, "verifier": verifier, "redirect_uri": redirect_uri});
+                (body, "exchanged a code")
+            }
+            Some(Grant::RefreshToken(t)) if !t.is_empty() => {
+                (json!({"grant": "refresh", "refresh_token": t}), "refreshed a token")
+            }
+            _ => return Err("oauth.token needs a code or a refresh_token".into()),
+        };
+        let path = format!("/v1/node/oauth/{provider}/token");
+        let (status, got) = self.core("POST", &path, Map::new(), Some(body)).await?;
+        if status != 200 {
+            return Err(core_refusal(status, &got));
+        }
+        let text = |k: &str| got.get(k).and_then(Value::as_str).map(str::to_string);
+        let access_token = text("access_token").filter(|t| !t.is_empty());
+        let access_token = access_token.ok_or_else(|| format!("core's {provider} token answer has no access_token"))?;
+        info!("extension {} {did} with the shared {provider} client, through core", manifest.id());
+        Ok(Reply::OauthToken(OauthTokenResponse {
+            access_token,
+            expires_in: got.get("expires_in").and_then(Value::as_i64).unwrap_or(0),
+            token_type: text("token_type").unwrap_or_default(),
+            scope: text("scope").unwrap_or_default(),
+            refresh_token: text("refresh_token"),
+            id_token: text("id_token"),
+            ..Default::default()
+        }))
+    }
+
     /// `credential.sign_in`: the extension starts its sign-in and gives the link (agent/sign_in.py).
     async fn sign_in(&self, params: &Value) -> Result<(String, Value), String> {
         let p: CredentialSignInParams = jobparams::params(params)?;
         let (host, form, item) = self.sign_in_form(&p.extension.id, &p.form, p.label.as_deref())?;
-        let redirect_uri = self.redirect_or_refuse()?;
+        let mut redirect_uri = self.redirect_or_refuse()?;
+        // a form with a shared client comes back to the shared client's redirect_uri (the cloud's callback, which
+        // routes it to this core) when core has one; core's own on a 404 (a self-hosted core); refused on anything else
+        // (MB-841)
+        if let Some(provider) = form.shared_client.as_deref() {
+            let shared = self.shared_client(provider).await;
+            if let Some(shared) = shared.map_err(|e| format!("the shared {provider} client: {}", e.message))? {
+                redirect_uri = shared.redirect_uri;
+            }
+        }
         let person = Some(p.person.name.as_str()).filter(|h| !h.is_empty()).map(wire::member);
         let ask = CredentialsSignInRequest {
             form: form.id.clone(),
             label: p.label.as_deref().unwrap_or("").to_lowercase(),
             person: person.into(),
             session: wire::SignInRef { id: p.sign_in.id.clone(), ..Default::default() }.into(),
-            // always: a link that comes back by redirect sends the browser to core's /oauth/callback (MB-816)
+            // always: a link that comes back by redirect sends the browser to core's /oauth/callback (MB-816), or the
+            // shared client's (MB-841)
             redirect_uri,
             ..Default::default()
         };
@@ -2981,7 +3062,7 @@ impl crate::runs::Hooks for Extensions {
 }
 
 impl NodeMethods for Extensions {
-    fn answer<'a>(&'a self, manifest: &'a Manifest, call: Call) -> BoxFuture<'a, Result<Reply, String>> {
+    fn answer<'a>(&'a self, manifest: &'a Manifest, call: Call) -> BoxFuture<'a, Result<Reply, Refusal>> {
         Box::pin(async move {
             let id = manifest.id();
             match call {
@@ -2991,7 +3072,7 @@ impl NodeMethods for Extensions {
                     let prefix = r.prefix;
                     if !manifest.lists_secrets(&prefix) {
                         let may: Vec<String> = manifest.secret_prefixes().iter().map(|p| format!("\"{p}\"")).collect();
-                        return Err(format!("secret.list takes a prefix {id} may list: {}", may.join(", ")));
+                        return Err(format!("secret.list takes a prefix {id} may list: {}", may.join(", ")).into());
                     }
                     let mut names: Vec<String> =
                         self.vault_names(&prefix).await?.into_iter().filter(|n| manifest.allows_secret(n)).collect();
@@ -3002,7 +3083,7 @@ impl NodeMethods for Extensions {
                 Call::SecretGet(r) => {
                     let name = r.secret.name.clone();
                     if !manifest.allows_secret(&name) {
-                        return Err(format!("{id} may not use the secret {name:?}: it isn't in its permissions"));
+                        return Err(format!("{id} may not use the secret {name:?}: it isn't in its permissions").into());
                     }
                     let value = self.open_secret(&name, id, manifest.installed_release).await?;
                     info!("extension {id} used the secret {name}");
@@ -3019,14 +3100,15 @@ impl NodeMethods for Extensions {
                     }
                     Ok(Reply::FilesPublish(published_as_reply(&published)))
                 }
-                Call::FilesPut(r) => self.own_file_put(id, r).await,
-                Call::FilesList(r) => self.own_file_list(id, r).await,
-                Call::FilesGet(r) => self.own_file_get(id, r).await,
+                Call::FilesPut(r) => Ok(self.own_file_put(id, r).await?),
+                Call::FilesList(r) => Ok(self.own_file_list(id, r).await?),
+                Call::FilesGet(r) => Ok(self.own_file_get(id, r).await?),
                 Call::AgentsSessions(_) => {
                     if !manifest.permissions.agents {
                         return Err(format!(
                             "{id} may not list this node's agents: its permissions have no agents = true"
-                        ));
+                        )
+                        .into());
                     }
                     let agents = self.agents.lock().unwrap().clone().ok_or("this node runs no agents")?;
                     // each agent with both halves: the ids it lacks asked for first, a few seconds at most; one still
@@ -3045,13 +3127,15 @@ impl NodeMethods for Extensions {
                     if !manifest.permissions.agents {
                         return Err(format!(
                             "{id} may not have agents join calls: its permissions have no agents = true"
-                        ));
+                        )
+                        .into());
                     }
-                    self.live_call(id, call).await
+                    Ok(self.live_call(id, call).await?)
                 }
                 Call::BoardPost(r) => {
                     if !manifest.permissions.post {
-                        return Err(format!("{id} may not post on the board: its permissions have no post = true"));
+                        let why = format!("{id} may not post on the board: its permissions have no post = true");
+                        return Err(why.into());
                     }
                     let thread = wire::thread_number(&r.thread)
                         .ok_or("board.post needs the thread to post in (thr_<number>)")?;
@@ -3062,7 +3146,7 @@ impl NodeMethods for Extensions {
                         return Err("board.post posts text, never a slash command".into());
                     }
                     if let Some(bad) = r.links.iter().find(|l| !l.starts_with("https://") || l.len() > 2048) {
-                        return Err(format!("board.post: a link is https, at most 2,048 characters: {bad}"));
+                        return Err(format!("board.post: a link is https, at most 2,048 characters: {bad}").into());
                     }
                     if r.side_of.as_option().is_some_and(|p| wire::post_number(p).is_none()) {
                         return Err("board.post's side_of is the post whose side thread it's in (post_<number>)".into());
@@ -3098,7 +3182,7 @@ impl NodeMethods for Extensions {
                         || (id == "github" && GITHUB_CALLS.iter().any(|(cm, p)| *cm == m && path == *p)))
                         && !path.contains("..");
                     if !ok {
-                        return Err(format!("{id} may not call {m} {path} on core"));
+                        return Err(format!("{id} may not call {m} {path} on core").into());
                     }
                     let body = r.body.as_option().map(wire::from_value);
                     let (status, body) = if r.gzip {
@@ -3123,9 +3207,11 @@ impl NodeMethods for Extensions {
                     Ok(core_reply(status, &body))
                 }
                 call @ (Call::OauthLoad(_) | Call::OauthSave(_) | Call::OauthPeople(_)) if manifest.mcp.is_some() => {
-                    self.oauth(manifest, call).await
+                    Ok(self.oauth(manifest, call).await?)
                 }
-                other => Err(format!("no method {}", other.method())),
+                Call::OauthSharedClient(r) => self.oauth_shared_client(manifest, &r.provider).await,
+                Call::OauthToken(r) => self.oauth_token(manifest, r).await,
+                other => Err(format!("no method {}", other.method()).into()),
             }
         })
     }
@@ -3151,6 +3237,31 @@ fn core_reply(status: u16, body: &Value) -> Reply {
         body: Some(wire::to_value(body)).into(),
         ..Default::default()
     })
+}
+
+/// An `oauth.*` call for a provider none of its sign-in forms names as `shared_client` is refused before core is asked
+/// (MB-841).
+fn shared_provider(manifest: &Manifest, provider: &str) -> Result<(), Refusal> {
+    if manifest.shares_client(provider) {
+        return Ok(());
+    }
+    let id = manifest.id();
+    let why = format!("{id} may not use a shared {provider:?} client: none of its sign-in forms names it");
+    Err(why.into())
+}
+
+/// A provider as a form's `shared_client` names it, and core's routes take it: `google`.
+fn provider_name(p: &str) -> bool {
+    (1..=32).contains(&p.len())
+        && p.starts_with(|c: char| c.is_ascii_lowercase())
+        && p.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// Core's refusal as an extension gets it (MB-841): what core said, and its error's code kept (`invalid_grant`,
+/// `upstream`, `not_yours`), so the extension can tell signing in again from trying later.
+fn core_refusal(status: u16, body: &Value) -> Refusal {
+    let code = body["error"]["code"].as_str().filter(|c| host::is_code(c)).map(str::to_string);
+    Refusal { message: core_said(status, body), code }
 }
 
 /// What core said was wrong in an answer that wasn't what was asked for.
@@ -4025,7 +4136,7 @@ for line in sys.stdin:
         std::fs::remove_file(dev.join("extension.toml")).unwrap();
         assert_eq!(x.root_for("demo").unwrap(), released);
         let call = wire::call("secret.get", json!({"secret": {"name": "MIXPANEL_SA_SECRET"}})).unwrap().unwrap();
-        let error = x.answer(&host.manifest, call).await.err().expect("development read refused before core");
+        let error = x.answer(&host.manifest, call).await.err().expect("development read refused before core").message;
         assert!(error.contains("development copy") && error.contains("install a released version"), "{error}");
         assert!(x.make("demo", &released).unwrap().manifest.installed_release);
         // Existing extension-owned credentials retain their previous route.

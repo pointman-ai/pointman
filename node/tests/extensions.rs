@@ -361,6 +361,141 @@ async fn posts_job_as(
     done["body"]["result"]["answers"].clone()
 }
 
+/// A `credential.sign_in` for the stand-in's `account` form with this label, as core's report has it once it's done
+/// or failed.
+async fn sign_in_job(
+    core: &mut Mock,
+    ctl: &tokio::sync::mpsc::UnboundedSender<Ctl>,
+    node: &Node,
+    rid: i64,
+    label: &str,
+) -> Value {
+    let params = json!({"ext": "demo", "form": "account", "label": label, "sign_in": format!("si_{rid}")});
+    ctl.send(Ctl::Send(json!({"t": "command", "id": rid, "kind": "credential.sign_in", "params": params}))).unwrap();
+    let path = format!("/v1/node/requests/{rid}");
+    let done = core.call(20.0, |f| f["path"] == path.as_str() && f["body"]["status"].is_string()).await;
+    done.unwrap_or_else(|| panic!("no report:\n{}", node.log_text()))["body"].clone()
+}
+
+/// MB-841: a sign-in form with `shared_client = "google"` uses core's shared client. Its sign-in comes back to the
+/// shared client's redirect_uri (the cloud's callback) when core has one, to core's own /oauth/callback on a 404 (a
+/// self-hosted core), and is refused on any other answer, never sent to core's own after a failure.
+/// `oauth.shared_client` and `oauth.token` reach core and bring its answer back, with core's error code kept as the
+/// error's `data.code`; a provider none of its forms names is refused before core is asked. No code, verifier or token
+/// reaches the log.
+#[tokio::test]
+async fn a_shared_client_and_its_tokens_go_through_core() {
+    let dir = Scratch::new("shared");
+    setup(&dir);
+    let with = MANIFEST.replace("sign_in = true\n", "sign_in = true\nshared_client = \"google\"\n");
+    assert_ne!(with, MANIFEST);
+    std::fs::write(dir.path("ext/demo/0.2.0/extension.toml"), with).unwrap();
+    let opts = Opts::default();
+    let shared = opts.shared_oauth.clone();
+    let mut core = Mock::start(opts).await;
+    let node = start(&dir, &core);
+    let (_, _hello, _, ctl) = core.hello(5.0).await.expect("hello");
+    let running = frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
+    running.unwrap_or_else(|| panic!("demo never ran:\n{}", node.log_text()));
+    let server = core.url().trim_end_matches('/').to_string();
+    let cloud = "https://api.pointman.ai/v1/oauth/google/callback";
+    // the redirect label's state, as an_extension_runs_and_its_jobs_are_done_and_reported has it: core's go link
+    let go = format!("{server}/oauth/go/551e78b337979caae1c11cb826e98ad6fb3cdf5f0c9ced8050bdb1f93632cefa");
+    let shared_client = json!(["oauth.shared_client", {"provider": "google"}]);
+
+    // a self-hosted core has no shared client (404): the sign-in comes back to core's own callback, as before
+    let done = sign_in_job(&mut core, &ctl, &node, 601, "redirect").await;
+    assert_eq!(done["status"], "done", "{done}");
+    let own = format!("https://accounts.example/auth?redirect_uri={server}/oauth/callback");
+    assert_eq!(done["result"]["provider_url"], own);
+    assert_eq!(done["result"]["url"], go.as_str());
+    let only_shared_client = json!({"post": false, "asks": [shared_client], "calls": []});
+    let answers = posts_job(&mut core, &ctl, &node, 610, only_shared_client.clone()).await;
+    assert_eq!(answers[0]["result"], json!({}), "shared false, no client: {answers}");
+
+    // with core's shared client, it comes back to the cloud's callback, and people still get core's go link
+    *shared.lock().unwrap() = json!({"client_id": "1234-abc.apps.googleusercontent.com", "redirect_uri": cloud});
+    let done = sign_in_job(&mut core, &ctl, &node, 602, "redirect").await;
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(done["result"]["provider_url"], format!("https://accounts.example/auth?redirect_uri={cloud}"));
+    assert_eq!(done["result"]["url"], go.as_str());
+
+    let token = |grant: Value| json!(["oauth.token", grant]);
+    let code =
+        |c: &str| json!({"provider": "google", "code": {"code": c, "verifier": "v-secret", "redirectUri": cloud}});
+    let refresh = |t: &str| json!({"provider": "google", "refreshToken": t});
+    let asks = json!([
+        shared_client,
+        token(code("c-ok")),
+        token(refresh("rt-ok")),
+        token(refresh("rt-theirs")),
+        token(code("c-used")),
+        ["oauth.shared_client", {"provider": "github"}],
+        token(json!({"provider": "github", "refreshToken": "rt-ok"})),
+        token(json!({"provider": "google"})),
+    ]);
+    let answers = posts_job(&mut core, &ctl, &node, 611, json!({"post": false, "asks": asks, "calls": []})).await;
+    assert_eq!(
+        answers[0]["result"],
+        json!({"shared": true, "clientId": "1234-abc.apps.googleusercontent.com", "redirectUri": cloud}),
+        "{answers}"
+    );
+    let scope = "https://www.googleapis.com/auth/calendar";
+    assert_eq!(
+        answers[1]["result"],
+        json!({"accessToken": "at-1", "expiresIn": "3599", "tokenType": "Bearer", "scope": scope,
+               "refreshToken": "rt-1", "idToken": "idt-1"}),
+        "Google's answer, as Google names it: {answers}"
+    );
+    assert_eq!(
+        answers[2]["result"],
+        json!({"accessToken": "at-2", "expiresIn": "3599", "tokenType": "Bearer", "scope": scope}),
+        "{answers}"
+    );
+    assert_eq!(
+        answers[3]["error"],
+        json!({"code": -32000, "message": "that refresh token was issued to another workspace",
+               "data": {"code": "not_yours"}}),
+        "core's code kept: {answers}"
+    );
+    assert_eq!(answers[4]["error"]["data"], json!({"code": "invalid_grant"}), "{answers}");
+    for n in [5, 6] {
+        let refused = &answers[n]["error"];
+        let said = "demo may not use a shared \"github\" client: none of its sign-in forms names it";
+        assert_eq!(refused["message"], said, "{answers}");
+        assert!(refused.get("data").is_none(), "{answers}");
+    }
+    assert_eq!(answers[7]["error"]["message"], "oauth.token needs a code or a refresh_token", "{answers}");
+    let history = core.history.lock().unwrap().clone();
+    let oauth: Vec<&Value> =
+        history.iter().filter(|f| f["path"].as_str().is_some_and(|p| p.starts_with("/v1/node/oauth/"))).collect();
+    assert!(oauth.iter().all(|f| f["path"].as_str().unwrap().starts_with("/v1/node/oauth/google/")), "{oauth:?}");
+    let sent: Vec<&Value> = oauth.iter().filter(|f| f["method"] == "POST").map(|f| &f["body"]).collect();
+    assert_eq!(
+        sent,
+        [
+            &json!({"grant": "code", "code": "c-ok", "verifier": "v-secret", "redirect_uri": cloud}),
+            &json!({"grant": "refresh", "refresh_token": "rt-ok"}),
+            &json!({"grant": "refresh", "refresh_token": "rt-theirs"}),
+            &json!({"grant": "code", "code": "c-used", "verifier": "v-secret", "redirect_uri": cloud}),
+        ],
+        "only the calls for its own provider, with a grant, reach core"
+    );
+
+    // the cloud not answering (502): the sign-in is refused, not sent to core's own callback, and `upstream` is kept
+    *shared.lock().unwrap() = json!({"down": true});
+    let done = sign_in_job(&mut core, &ctl, &node, 603, "redirect").await;
+    assert_eq!(done["status"], "failed", "{done}");
+    assert_eq!(done["message"], "the shared google client: api.pointman.ai didn't answer", "{done}");
+    let answers = posts_job(&mut core, &ctl, &node, 612, only_shared_client).await;
+    assert_eq!(answers[0]["error"]["data"], json!({"code": "upstream"}), "{answers}");
+
+    let log = node.log_text();
+    for secret in ["c-ok", "c-used", "v-secret", "rt-ok", "rt-theirs", "at-1", "at-2", "rt-1", "idt-1"] {
+        assert!(!log.contains(secret), "{secret} in the node's log");
+    }
+}
+
 /// EXT-36: an extension lists the vault's names under its own prefix or any its permissions cover (tuis lists the
 /// github extension's accounts, `github.*`), and only names it may open; another prefix is refused before core is
 /// asked, naming the ones it may list.
