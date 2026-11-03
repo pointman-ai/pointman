@@ -4,7 +4,7 @@ CLI's, long polls GET /v1/node/channel/next for them)."""
 import threading
 import time
 
-from messageboard.server import db
+from messageboard.server import board, db
 from tests.fake_waker import general, world  # noqa: F401 - a fixture
 from tests.test_server import make_token
 
@@ -52,17 +52,17 @@ def test_a_sessions_channel_gets_its_messages_live(world):
     got = poll(http, claude, got["cursor"], read=str(msg["id"])).json()
     assert me()["inbox_cursor"] == msg["id"] and eyes(msg["id"]) and not eyes(more["id"])
     poll(http, claude, got["cursor"], read=str(more["id"]))
-    # thanks, and another agent's post in its thread, don't reach it (as they don't wake agents)
+    # its answer in the post's thread follows that thread; thanks there, and another agent's post in the channel,
+    # don't reach it (as they don't wake agents)
+    board.post(conn, ch, me()["id"], "On it.", in_thread=msg["id"])
     scene = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
-    conn.execute("INSERT INTO messages (channel_id, author_id, body, kind, thread_id, created_at) "
-                 "VALUES (?, ?, 'FYI the cut uses this shot.', 'message', ?, ?)", (ch, scene, msg["id"], time.time()))
-    conn.execute("INSERT INTO messages (channel_id, author_id, body, kind, thread_id, created_at) "
-                 "VALUES (?, ?, 'On it.', 'message', ?, ?)", (ch, me()["id"], msg["id"], time.time()))
-    http.post(f"/api/channels/{ch}/messages", json={"body": "thanks!", "thread_id": msg["id"]}, headers=james)
+    board.post(conn, ch, scene, "FYI the cut uses this shot.")
+    http.post(f"/api/channels/{ch}/messages", json={"body": "thanks!", "in_thread": msg["id"]}, headers=james)
     quiet = poll(http, claude, got["cursor"]).json()
     assert quiet["items"] == [] and quiet["cursor"] > got["cursor"]
-    # a person's post in its thread does (`thread`: a reply link to its post would be a `reply`, replies.md)
-    reply = http.post(f"/api/channels/{ch}/messages", json={"body": "and the lights?", "thread_id": msg["id"]},
+    # a person's reply in the thread it follows does (`thread`: a reply link to its post would be a `reply`,
+    # replies.md)
+    reply = http.post(f"/api/channels/{ch}/messages", json={"body": "and the lights?", "in_thread": msg["id"]},
                       headers=james).json()
     items = poll(http, claude, quiet["cursor"]).json()["items"]
     assert [(i["id"], i["why"]) for i in items] == [(reply["id"], "thread")]

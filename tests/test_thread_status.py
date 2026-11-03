@@ -1,41 +1,53 @@
-"""A thread's status (thread_status.py, MB-101 and MB-102; James, thread 2484 [2575]): working, quiet,
+"""A channel's status (thread_status.py, MB-101 and MB-102; James, thread 2484 [2575]): working, quiet,
 waiting, overdue and offline lines from runs, posts' `expect` and `waiting_on`, helpers and nodes; core's
-clock makes thread.status events and reminds an agent once its promised time has passed."""
+clock makes channel.status events and reminds an agent once its promised time has passed."""
 
 import pytest
 
 from messageboard.server import board, db, names, thread_status
-from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
+from tests.test_board import call, env, num  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
 
 
+def new_channel(c, who, name, text) -> int:
+    """A channel (CreateChannel's) with that first post: its number."""
+    r = c.post("/v1/workspaces/ws_1/channels", json={"name": name, "blocks": [{"text": {"markdown": text}}]},
+               headers=who)
+    assert r.status_code == 201, r.text
+    return num(r.json()["channel"]["id"])
+
+
 def setup(env):
+    """The board, and `root`: a channel named Loft, its first post james's "@scene relight the loft"."""
     c, james = env["client"], env["james"]
     conn = db.connect(env["data"] / "board.db")
     ids = dict(conn.execute("SELECT handle, id FROM members").fetchall())
-    root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
-                  json={"title": "Loft", "body": "@scene relight the loft"}, headers=james).json()["id"]
-    return c, james, conn, ids, root
+    return c, james, conn, ids, new_channel(c, james, "Loft", "@scene relight the loft")
+
+
+def first_post(conn, channel: int) -> int:
+    return conn.execute("SELECT MIN(id) FROM messages WHERE channel_id = ?", (channel,)).fetchone()[0]
 
 
 def thread(c, james, root):
-    """GetThread's status lines, with each one's member and whom it waits on by handle (from the members it links)."""
-    got = c.get(f"/v1/workspaces/ws_1/threads/thr_{root}", headers=james).json()
+    """GetChannel's status lines, with each one's member and whom it waits on by handle (from the members it links)."""
+    got = c.get(f"/v1/workspaces/ws_1/channels/ch_{root}", headers=james).json()
     handles = {m["id"]: m["handle"] for m in got.get("linked", {}).get("members", [])}
     return [{**line, "member": handles[line["member"]["id"]],
              "waitingOn": [handles[w["id"]] for w in line.get("waitingOn", [])]} for line in got.get("status", [])]
 
 
 def run(conn, member, root, *, activity="running UI tests", ago=0):
+    """A run going on in channel `root`, woken by its first post."""
     t = db.now() - ago
-    return conn.execute("""INSERT INTO agent_runs (member_id, channel_id, thread_id, trigger_message_id, status,
-                           started_at, activity, activity_at) VALUES (?, (SELECT channel_id FROM messages WHERE id = ?),
-                           ?, ?, 'running', ?, ?, ?) RETURNING id""",
-                        (member, root, root, root, t, activity, t)).fetchone()[0]
+    return conn.execute("""INSERT INTO agent_runs (member_id, channel_id, trigger_message_id, status, started_at,
+                           activity, activity_at) VALUES (?, ?, ?, 'running', ?, ?, ?) RETURNING id""",
+                        (member, root, first_post(conn, root), t, activity, t)).fetchone()[0]
 
 
 def post(conn, member, root, text, **promise):
-    mid = board.post(conn, board.message(conn, root)["channel_id"], member, text, thread_id=root)
+    """A post in channel `root`, with its promise."""
+    mid = board.post(conn, root, member, text)
     thread_status.promise(conn, mid, **{"expect": None, "waiting_on": None, **promise})
     return mid
 
@@ -126,7 +138,7 @@ def test_a_promise_in_a_thread_reply_to_a_person_isnt_in_their_inbox(env):
 
 
 def test_a_despawned_agent_isnt_reminded(env):
-    """Its work is handed back or done: a ⏰ for it would wake nothing and only fill the thread (MB-795)."""
+    """Its work is handed back or done: a ⏰ for it would wake nothing and only fill the channel (MB-795)."""
     c, james, conn, ids, root = setup(env)
     mid = post(conn, ids["scene"], root, "On it: relighting, about 1h.", expect="1h")
     age(conn, mid, 75 * 60)
@@ -165,33 +177,33 @@ def test_offline_when_the_agents_node_is_gone(env):
     assert line["state"] == "STATE_OFFLINE"
 
 
-def test_an_items_thread_shows_its_people_at_work_elsewhere(env):
+def test_an_items_channel_shows_its_people_at_work_elsewhere(env):
     """James, 2484 [2706]: gantt was building MB-81 in 2141, where loupe spawned it, and MB-81's own thread
-    showed nothing. An open item's thread shows its owner waiting on its helper, and the helper at work,
-    with the thread it's in."""
+    showed nothing. An open item's channel shows its owner waiting on its helper, and the helper at work,
+    with the channel it's in."""
     from messageboard.server import projects
 
     c, james, conn, ids, root = setup(env)
-    elsewhere = c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
-                       json={"title": "Projects UI", "body": "the design side"}, headers=james).json()["id"]
+    elsewhere = new_channel(c, james, "Projects UI", "the design side")
     make_token(env["data"], "gantt", "member", "agent")
     ids = dict(conn.execute("SELECT handle, id FROM members").fetchall())
     conn.execute("UPDATE members SET spawned_by = ? WHERE id = ?", (ids["scene"], ids["gantt"]))
     with db.transaction(conn):
         project = projects.create(conn, 1, ids["james"], level="project", title="Board", key="MB")
         task = projects.create(conn, 1, ids["james"], level="task", title="Gantt view", parent_id=project)
-    conn.execute("UPDATE items SET owner_id = ?, thread_id = ? WHERE id = ?", (ids["scene"], root, task))
+    conn.execute("UPDATE items SET owner_id = ? WHERE id = ?", (ids["scene"], task))
+    conn.execute("UPDATE channels SET item_id = ? WHERE id = ?", (task, root))
     run(conn, ids["gantt"], elsewhere, activity="running the iPad UI tests")
     lines = {x["member"]: x for x in thread(c, james, root)}
     assert lines["scene"]["state"] == "STATE_WAITING" and lines["scene"]["waitingOn"] == ["gantt"]
     assert lines["gantt"]["state"] == "STATE_WORKING" and lines["gantt"]["doing"] == "running the iPad UI tests"
-    assert lines["gantt"]["thread"] == {"id": f"thr_{elsewhere}"}      # where it's at work
-    assert thread_status.refresh(conn) >= 1                                # the clock watches the item's thread
+    assert lines["gantt"]["channel"] == {"id": f"ch_{elsewhere}"}      # where it's at work
+    assert thread_status.refresh(conn) >= 1                                # the clock watches the item's channel
     conn.execute("UPDATE items SET category = 'done' WHERE id = ?", (task,))
     assert thread(c, james, root) == []                                   # done: nothing to show
 
 
-def test_the_clock_says_when_a_threads_status_changes(env):
+def test_the_clock_says_when_a_channels_status_changes(env):
     c, james, conn, ids, root = setup(env)
     after = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]["id"]
     rid = run(conn, ids["scene"], root)
@@ -199,22 +211,23 @@ def test_the_clock_says_when_a_threads_status_changes(env):
     conn.execute("UPDATE agent_runs SET status = 'done', finished_at = ? WHERE id = ?", (db.now(), rid))
     assert thread_status.refresh(conn) == 1                                           # back to nothing
     events = [e for e in c.get("/v1/workspaces/ws_1/events", params={"after": after}, headers=james).json()["events"]
-              if "threadStatus" in e]
-    # each event carries the status as it is when read, like thread.present: the run has finished now
-    assert len(events) == 2 and events[0]["thread"] == {"id": f"thr_{root}"}
-    assert events[1]["threadStatus"].get("status", []) == []
+              if "channelStatus" in e]
+    # each event carries the status as it is when read, like channel.present: the run has finished now
+    assert len(events) == 2 and events[0]["channel"] == {"id": f"ch_{root}"}
+    assert events[1]["channelStatus"].get("status", []) == []
 
 
 def test_agents_promise_through_create_post(env):
     c, james, conn, ids, root = setup(env)
-    text, err = call(c, env["scene"], "create_post", thread=root, blocks=["Handing the grade to editor."],
+    text, err = call(c, env["scene"], "create_post", channel=f"ch_{root}", blocks=["Handing the grade to editor."],
                      expect="45m", waiting_on=["@editor"])
     assert not err, text
     line = thread(c, james, root)[0]
     assert line["state"] == "STATE_WAITING" and line["expectBy"]
-    text, err = call(c, env["scene"], "create_post", thread=root, blocks=["x"], expect="soon")
+    posted = conn.execute("SELECT COUNT(*) FROM messages WHERE channel_id = ?", (root,)).fetchone()[0]
+    text, err = call(c, env["scene"], "create_post", channel=f"ch_{root}", blocks=["x"], expect="soon")
     assert err and "expect: a duration, such as 45m" in text, text          # what a duration is, as before
-    assert board.message(conn, root)["id"] == root
+    assert conn.execute("SELECT COUNT(*) FROM messages WHERE channel_id = ?", (root,)).fetchone()[0] == posted
 
 
 @pytest.mark.parametrize("text,secs", [("45m", 2700), ("1h", 3600), ("1h30m", 5400), ("2 hours", 7200),
@@ -241,12 +254,12 @@ def test_a_stuck_or_offline_run_is_in_its_wakers_needs_you(env):
     rid = run(conn, ids["scene"], root)
     assert needs() == []
     conn.execute("UPDATE agent_runs SET activity_at = activity_at - 40 * 60 WHERE id = ?", (rid,))
-    assert needs() == [("KIND_STUCK", f"post_{root}")]
+    assert needs() == [("KIND_STUCK", f"post_{first_post(conn, root)}")]
     conn.execute("UPDATE agent_runs SET activity_at = ? WHERE id = ?", (db.now(), rid))    # it moved again
     assert needs() == []
     conn.execute(f"UPDATE members SET wake_machine_id = {names.machine_number(conn, 'studio')} WHERE id = ?", (ids["scene"],))
     conn.execute("INSERT INTO agents (name, last_seen) VALUES ('studio', ?)", (db.now() - 600,))
-    assert needs() == [("KIND_OFFLINE", f"post_{root}")]
+    assert needs() == [("KIND_OFFLINE", f"post_{first_post(conn, root)}")]
     conn.execute("UPDATE agent_runs SET status = 'done', finished_at = ? WHERE id = ?", (db.now(), rid))
     assert needs() == []
 
@@ -260,7 +273,7 @@ def test_a_line_shows_a_short_activity_not_an_agents_reasoning(env):
     run(conn, ids["scene"], root, activity=long)
     line = thread(c, james, root)[0]
     assert line["doing"].endswith("…") and len(line["doing"]) <= 60 and "\n" not in line["doing"]
-    face = c.get(f"/v1/workspaces/ws_1/threads/thr_{root}", headers=james).json()["present"][0]
+    face = c.get(f"/v1/workspaces/ws_1/channels/ch_{root}", headers=james).json()["present"][0]
     assert face["doing"] == line["doing"]
     assert board.short_activity("Running xcodebuild test") == "Running xcodebuild test"
 
