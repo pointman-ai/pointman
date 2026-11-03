@@ -1,12 +1,14 @@
 """@ suggestions scored (agentrank.py; haystack, thread 9495 [9515]): agent_edges grow as posts come in
-(mentions, and who answers whom in a thread), halve every two weeks, are backfilled from the posts already
-there, and rank board.available_members with a score the REST, v1 and MCP answers all carry."""
+(mentions, and who answers whom in a channel), halve every two weeks, are backfilled from the posts already
+there, and rank board.available_members with a score the v1 and MCP answers both carry."""
 
 import pytest
 
 from messageboard.server import agentrank, board, db, rank
-from messageboard.server.v1.common import encode
-from tests.test_board import call, channel_id, env, line  # noqa: F401  (the fixture)
+from tests.test_board import call, env, line, num  # noqa: F401  (the fixture)
+
+V1 = "/v1/workspaces/ws_1"
+WS = 1      # the board's own workspace
 
 
 @pytest.fixture
@@ -28,19 +30,19 @@ def edges(conn):
 
 def test_posts_grow_mention_and_follows_edges(conn, monkeypatch):
     james, scene, editor = members(conn, "james", "scene", "editor")
-    ch = board.create_channel(conn, "loft", "the loft", james)
+    ch = board.create_channel(conn, WS, "Loft", james)
     t0 = 1_000_000.0
     monkeypatch.setattr(db, "now", lambda: t0)
-    root = board.post(conn, ch, james, "@scene relight it, @editor cut after", title="Loft")
-    board.post(conn, ch, scene, "on it", thread_id=root)
-    board.post(conn, ch, scene, "done", thread_id=root)              # after itself: no edge
+    board.post(conn, ch, james, "@scene relight it, @editor cut after")
+    board.post(conn, ch, scene, "on it")
+    board.post(conn, ch, scene, "done")                               # after itself: no edge
     got = edges(conn)
     assert got == {(james, scene, "mention"): (1.0, t0), (james, editor, "mention"): (1.0, t0),
                    (james, scene, "follows"): (1.0, t0)}
     # two weeks on, the edge has halved before the new one adds
     t1 = t0 + rank.HALF_LIFE["edge"]
     monkeypatch.setattr(db, "now", lambda: t1)
-    board.post(conn, ch, james, "thanks @scene", thread_id=root)
+    board.post(conn, ch, james, "thanks @scene")
     w, u = edges(conn)[(james, scene, "mention")]
     assert w == pytest.approx(rank.decay(1.0, t0, t1, rank.HALF_LIFE["edge"]) + 1) == pytest.approx(1.5)
     assert u == t1 and (scene, james, "follows") in edges(conn)
@@ -48,14 +50,11 @@ def test_posts_grow_mention_and_follows_edges(conn, monkeypatch):
 
 def test_backfill_makes_the_edges_posting_would_have(conn, monkeypatch):
     james, scene, editor = members(conn, "james", "scene", "editor")
-    ch = board.create_channel(conn, "loft", "the loft", james)
+    ch = board.create_channel(conn, WS, "Loft", james)
     for i, (who, body) in enumerate([(james, "@scene look"), (scene, "@editor yours"), (editor, "ok"),
                                      (james, "@scene @editor thanks")]):
         monkeypatch.setattr(db, "now", lambda i=i: 1_000_000.0 + i * 86400)
-        if i == 0:
-            root = board.post(conn, ch, who, body, title="Loft")
-        else:
-            board.post(conn, ch, who, body, thread_id=root)
+        board.post(conn, ch, who, body)
     live = edges(conn)
     conn.execute("DELETE FROM agent_edges")
     assert agentrank.backfill(conn) == len(live)
@@ -71,18 +70,18 @@ def test_backfill_makes_the_edges_posting_would_have(conn, monkeypatch):
 
 def test_score_puts_thread_then_channel_then_who_you_talk_to(conn, monkeypatch):
     james, scene, editor, sound, quiet = members(conn, "james", "scene", "editor", "sound", "quiet")
-    loft = board.create_channel(conn, "loft", "the loft", james)
-    other = board.create_channel(conn, "other", "elsewhere", james)
+    loft = board.create_channel(conn, WS, "Loft", james)
+    other = board.create_channel(conn, WS, "Mix", james)
     now = 2_000_000.0
     monkeypatch.setattr(db, "now", lambda: now - 86400)
-    elsewhere = board.post(conn, other, james, "@sound levels?", title="Mix")
+    elsewhere = board.post(conn, other, james, "@sound levels?")
     for _ in range(3):                                               # James talks to @sound most
-        board.post(conn, other, sound, "fixed", thread_id=elsewhere)
-        board.post(conn, other, james, "@sound again", thread_id=elsewhere)
-    board.post(conn, loft, editor, "a cut", title="Cut")
-    t = board.post(conn, loft, scene, "a light", title="Light")
+        board.post(conn, other, sound, "fixed", in_thread=elsewhere)
+        board.post(conn, other, james, "@sound again", in_thread=elsewhere)
+    board.post(conn, loft, editor, "a cut")
+    t = board.post(conn, loft, scene, "a light")
     monkeypatch.setattr(db, "now", lambda: now)
-    got = board.available_members(conn, james, thread_id=t, channel_id=loft)
+    got = board.available_members(conn, james, in_thread=t, channel_id=loft)
     order = [m["handle"] for m in got]
     # the channel is a boost: @sound, whom James mentions and who answers him, passes @editor, who only posted here
     assert order[:4] == ["scene", "sound", "editor", "quiet"], [(m["handle"], m["score"]) for m in got]
@@ -99,12 +98,12 @@ def test_score_puts_thread_then_channel_then_who_you_talk_to(conn, monkeypatch):
 
 def test_recency_and_availability_add_to_the_score(conn, monkeypatch):
     james, old, new = members(conn, "james", "old", "new")
-    ch = board.create_channel(conn, "loft", "the loft", james)
+    ch = board.create_channel(conn, WS, "Loft", james)
     now = 3_000_000.0
     monkeypatch.setattr(db, "now", lambda: now - 30 * 86400)
-    board.post(conn, ch, old, "long ago", title="A")
+    board.post(conn, ch, old, "long ago")
     monkeypatch.setattr(db, "now", lambda: now - 3600)
-    board.post(conn, ch, new, "just now", title="B")
+    board.post(conn, ch, new, "just now")
     monkeypatch.setattr(db, "now", lambda: now)
     score = {m["handle"]: m["score"] for m in board.available_members(conn, james)}
     assert score["new"] - score["old"] == pytest.approx(
@@ -118,30 +117,29 @@ def test_recency_and_availability_add_to_the_score(conn, monkeypatch):
 
 def test_every_answer_carries_the_score(env):
     c, james, scene, editor = env["client"], env["james"], env["scene"], env["editor"]
-    general = channel_id(c, james, "general")
-    t = c.post(f"/api/channels/{general}/threads", json={"title": "Grade", "body": "@editor warmer?"},
-               headers=james).json()
-    c.post(f"/api/threads/{t['id']}/posts", json={"body": "warmer"}, headers=editor)
-    got = c.get("/v1/workspaces/ws_1/available", params={"thread": encode("thread", t["id"])}, headers=james).json()
+    grade = c.post(f"{V1}/channels", json={"name": "Grade"}, headers=james).json()["channel"]["id"]
+    c.post(f"/api/channels/{num(grade)}/messages", json={"body": "@editor warmer?"}, headers=james)
+    c.post(f"/api/channels/{num(grade)}/messages", json={"body": "warmer"}, headers=editor)
+    got = c.get(f"{V1}/available", params={"channel": grade}, headers=james).json()
     rows, handles = got["available"], {m["id"]: m["handle"] for m in got["linked"]["members"]}
     scores = [r.get("score", 0.0) for r in rows]                     # a JSON number; proto3 leaves a 0 out
     assert handles[rows[0]["member"]["id"]] == "editor" and scores[0] > max(scores[1], 0)
     assert all(isinstance(s, (int, float)) for s in scores) and scores == sorted(scores, reverse=True)
-    text, err = call(c, scene, "list_available", thread=t["id"])
+    text, err = call(c, scene, "list_available", channel=grade)
     first = text.split("\n\n")[0]
     assert not err and line(first, "member").startswith("@editor (") and line(first, "status") == "live"
-    assert "in_thread_at: " in first and float(line(first, "score")) > 0     # posted in this thread, and its score
+    assert "in_channel_at: " in first and float(line(first, "score")) > 0    # posted in this channel, and its score
 
 
 def test_the_last_to_speak_in_a_thread_comes_first(conn, monkeypatch):
     james, scene, editor = members(conn, "james", "scene", "editor")
-    ch = board.create_channel(conn, "loft", "the loft", james)
+    ch = board.create_channel(conn, WS, "Loft", james)
     monkeypatch.setattr(db, "now", lambda: 1_000_000.0)
-    t = board.post(conn, ch, scene, "a light", title="Light")
+    t = board.post(conn, ch, scene, "a light")
     monkeypatch.setattr(db, "now", lambda: 1_000_060.0)
-    board.post(conn, ch, editor, "a cut", thread_id=t)
+    board.post(conn, ch, editor, "a cut", in_thread=t)
     assert agentrank.turns({scene: 1.0, editor: 2.0, james: 3.0}) == {james: 1.0, editor: 0.5, scene: 1 / 3}
-    got = board.available_members(conn, james, thread_id=t, channel_id=ch)
+    got = board.available_members(conn, james, in_thread=t, channel_id=ch)
     assert [m["handle"] for m in got[:2]] == ["editor", "scene"]
 
 
@@ -149,12 +147,12 @@ def test_edges_stay_in_their_workspace_and_leave_the_board_out(conn, monkeypatch
     from messageboard.server import thread_status
     james, scene, editor = members(conn, "james", "scene", "editor")
     bot = thread_status.board_member(conn)
-    ch = board.create_channel(conn, "loft", "the loft", james)
+    ch = board.create_channel(conn, WS, "Loft", james)
     monkeypatch.setattr(db, "now", lambda: 1_000_000.0)
-    root = board.post(conn, ch, james, "start", title="Loft")
-    board.post(conn, ch, bot, "✅ **scene** is ready", thread_id=root)          # the board's card: no edges
-    board.post(conn, ch, scene, "@board hi", thread_id=root)
-    board.post(conn, ch, editor, "a cut", thread_id=root, kind="spawn")        # not a post anyone wrote
+    board.post(conn, ch, james, "start")
+    board.post(conn, ch, bot, "✅ **scene** is ready")                          # the board's card: no edges
+    board.post(conn, ch, scene, "@board hi")
+    board.post(conn, ch, editor, "a cut", kind="spawn")                         # not a post anyone wrote
     got = edges(conn)
     assert got.keys() == {(james, scene, "follows")}                           # past the card, to James's post
     assert conn.execute("SELECT DISTINCT workspace_id FROM agent_edges").fetchall() == [(1,)]
@@ -166,11 +164,11 @@ def test_edges_stay_in_their_workspace_and_leave_the_board_out(conn, monkeypatch
 
 def test_friend_is_personal_and_both_ways(conn, monkeypatch):
     james, scene, editor, sound = members(conn, "james", "scene", "editor", "sound")
-    ch = board.create_channel(conn, "loft", "the loft", james)
+    a, b = board.create_channel(conn, WS, "A", james), board.create_channel(conn, WS, "B", james)
     monkeypatch.setattr(db, "now", lambda: 1_000_000.0)
-    board.post(conn, ch, scene, "@james look", title="A")                    # scene → james: james's friend
+    board.post(conn, a, scene, "@james look")                                # scene → james: james's friend
     for _ in range(5):
-        board.post(conn, ch, editor, "@sound levels", title="B")             # popular, but not with James
+        board.post(conn, b, editor, "@sound levels")                         # popular, but not with James
     g = agentrank.Graph.read(conn, james, 1, 1_000_000.0)
     assert g.friend(scene) == 1.0 and g.friend(sound) == 0.0
     assert g.social(sound) == 1.0 and g.social(scene) == 0.0
