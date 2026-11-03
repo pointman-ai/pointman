@@ -45,11 +45,12 @@ ROOT = Path(__file__).resolve().parents[2]
 RESULTS = ROOT / "bench" / "results"
 SEED = Path(tempfile.gettempdir()) / "mb-agent-bench-seed"
 CLAUDE = shutil.which("claude") or "/opt/homebrew/bin/claude"
-POSTING = ("mb:create_post", "mb:create_thread")   # the board's tools that post, as the run logs name them
+POSTING = ("mb:create_post", "mb:create_channel")   # the board's tools that post, as the run logs name them
+WS = "/v1/workspaces/ws_1"                          # the board's one workspace, on /v1
 
 
 def post_words(inp: dict) -> str:
-    """A create_post's (or create_thread's) words, as core reads them from its blocks (typed/blockrows.words): each
+    """A create_post's (or create_channel's) words, as core reads them from its blocks (typed/blockrows.words): each
     text block's markdown, a block given as a string being one, headings left out, a blank line between."""
     blocks = inp.get("blocks") or []
     out = []
@@ -134,22 +135,25 @@ def seed(force: bool = False) -> dict:
                   [{"role": "video", "sha256": sha, "name": "cut_v7.mp4", "mime": "video/mp4", "size": 2400,
                     "width": 1920, "height": 1080, "duration": 612.4}], caption="Cut v7: tightened intro")
 
-    channels = {c["name"]: c["id"] for c in web.get("/api/channels", headers=h("james")).json() if c.get("name")}
-    for name in ("scene", "understanding-jev"):   # publishing no longer makes a project's channel
-        if name not in channels:
-            channels[name] = web.post("/api/channels", json={"name": name}, headers=h("james")).json()["id"]
+    # the channels the tasks post in, made here (publishing makes none); names repeat, so the seed keeps their ids
+    channels = {}
+    for name in ("general", "scene", "understanding-jev"):
+        r = web.post(f"{WS}/channels", json={"name": name}, headers=h("james"))
+        assert r.status_code == 201, (name, r.status_code, r.text)
+        channels[name] = r.json()["channel"]["id"]
 
     def post(who, channel, body, reply_to=None):
-        r = web.post(f"/api/channels/{channels[channel]}/messages", json={"body": body, "thread_id": reply_to},
-                     headers=h(who))
-        assert r.status_code == 200, (who, channel, r.status_code, r.text)
-        return r.json()["id"]
+        """A post in the seed's channel, or with `reply_to`, a reply in that post's thread."""
+        where = {"in_thread": {"id": f"post_{reply_to}"}} if reply_to else {"channel": {"id": channels[channel]}}
+        r = web.post(f"{WS}/posts", json={**where, "blocks": [{"text": {"markdown": body}}]}, headers=h(who))
+        assert r.status_code == 201, (who, channel, r.status_code, r.text)
+        return int(r.json()["post"]["id"].removeprefix("post_"))
 
     post("james", "general", "Morning all. Today: finish the loft lighting and lock the JEV cut.")
     q = post("james", "scene", "Loft v3 is looking great, but the window light might be a touch blue.")
     post("scene", "scene", "I can warm it up to about 4200K and re-render, want me to?", reply_to=q)
     post("editor", "understanding-jev", "Cut v7 is up: tightened the intro, 10:12 total.")
-    # a thread @claude answered earlier (the 'thanks' task replies in it)
+    # a post @claude answered earlier, in its thread (the 'thanks' task replies there)
     t = post("james", "general", "@claude how many dailies files are there in the scene project?")
     post("claude", "general", "One so far: loft_v3.png (2 versions).", reply_to=t)
     # everyone's inbox starts empty, as if they'd caught up
@@ -185,12 +189,20 @@ class Ctx:
                             headers={"Authorization": f"Bearer {self.seed['tokens'][who]}"})
 
     def post(self, who, channel, body, reply_to=None) -> int:
-        if channel.startswith("@"):
-            cid = self.api(who).post("/api/dms", json={"handle": channel[1:]}).json()["id"]
+        """A post as `who`: in one of the seed's channels (by its name there) or the DM with @handle, or with
+        `reply_to`, a reply in that post's thread. Its number."""
+        api = self.api(who)
+        if reply_to:
+            where = {"in_thread": {"id": f"post_{reply_to}"}}
+        elif channel.startswith("@"):
+            dm = api.post(f"{WS}/dms:open", json={"members": [{"name": channel[1:]}]})
+            dm.raise_for_status()
+            where = {"channel": {"id": dm.json()["channel"]["id"]}}
         else:
-            cid = self.seed["channels"][channel.lstrip("#")]
-        return self.api(who).post(f"/api/channels/{cid}/messages",
-                                  json={"body": body, "thread_id": reply_to}).json()["id"]
+            where = {"channel": {"id": self.seed["channels"][channel.lstrip("#")]}}
+        r = api.post(f"{WS}/posts", json={**where, "blocks": [{"text": {"markdown": body}}]})
+        r.raise_for_status()
+        return int(r.json()["post"]["id"].removeprefix("post_"))
 
     def db(self):
         """The trial's own Postgres (its `mb serve` started it): reached through the socket its
@@ -215,7 +227,14 @@ class Ctx:
         return items
 
     def posts_by(self, handle: str, after: int) -> list:
-        return self.db().execute("""SELECT m.*, c.name AS channel, c.kind AS channel_kind FROM messages m
+        """The agent's posts since `after`, each with `answers`: the post whose thread it's in, or, for one in a DM
+        itself, the post before it there from someone else (the wake prompt answers a post in a DM in the DM)."""
+        return self.db().execute("""SELECT m.*, c.name AS channel, c.kind AS channel_kind,
+                                           COALESCE(m.in_thread, CASE WHEN c.kind = 'dm' THEN
+                                               (SELECT MAX(o.id) FROM messages o WHERE o.channel_id = m.channel_id
+                                                AND o.in_thread IS NULL AND o.author_id <> m.author_id
+                                                AND o.id < m.id) END) AS answers
+                                    FROM messages m
                                     JOIN members a ON a.id = m.author_id JOIN channels c ON c.id = m.channel_id
                                     WHERE a.handle = ? AND m.id > ? AND m.deleted = 0 ORDER BY m.id""",
                                  (handle, after)).fetchall()
@@ -231,8 +250,9 @@ class Task:
     repo: Callable[[Path], None] | None = None   # makes the agent's folder (coding tasks)
 
 
-def _replies(posts, thread) -> list:
-    return [p for p in posts if p["thread_id"] == thread]
+def _replies(posts, post) -> list:
+    """The posts that answer `post` (posts_by's `answers`): in its thread, or after it in its DM."""
+    return [p for p in posts if p["answers"] == post]
 
 
 def t_pong():
@@ -485,7 +505,8 @@ def run_trial(task: Task, variant: Variant, rep: int, meta: dict) -> dict:
                 "turns": result.get("num_turns"), "tools": tools, "classifier_errors": denied,
                 "cost": result.get("total_cost_usd"), "api_s": round((result.get("duration_api_ms") or 0) / 1000, 1),
                 "wall_s": round(wall, 1), "error": result.get("is_error"), "model": variant.model or "default",
-                "posts": [{"channel": p["channel"], "thread": p["thread_id"], "body": p["body"][:300]} for p in posts],
+                "posts": [{"channel": p["channel"], "in_thread": p["in_thread"], "body": p["body"][:300]}
+                          for p in posts],
                 "transcript": tname, **({"diff": diff[:20000]} if ctx.repo else {})}
     finally:
         server.terminate()
