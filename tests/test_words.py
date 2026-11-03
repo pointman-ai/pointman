@@ -64,7 +64,7 @@ class BM25:
 # ---------------------------------------------------------------- the fixture
 
 
-THREADS = [
+CHANNELS = [
     ("Postgres everywhere", ["Shall we move the board to Postgres? @scene", "Deployed the router to the new server",
                              "pgcopy copied 79 tables, 43,974 rows in 5.3 s", "The router's mem_limit is 2600m."]),
     ("Search and recsys", ["BM25 beats ts_rank on typed searches (0.571 against 0.443)",
@@ -84,6 +84,7 @@ TEXTS = ["Running, runs and ran: the runner's running", "e-mail EMAIL e.mail mb_
 QUERIES = ["postgres router", "why did the router deploy", "loft lights rendering", "BM25 ts_rank", "x.toml",
            "memories notes answered", "mem_limit 2600m", "how many tables did pgcopy copy", "token config",
            "decisions and preferences", "the", "lighting rendered"]
+WS = 1      # the board's one workspace
 
 
 @pytest.fixture
@@ -93,19 +94,20 @@ def board_(tmp_path):
     c = db.connect(path)
     who = {h: db.ensure_member(c, h, h.title(), kind, None)
            for h, kind in (("james", "human"), ("scene", "agent"))}
-    ch = board.create_channel(c, "board-eng", None, who["james"])
-    for title, posts in THREADS:
-        root = board.post(c, ch, who["james"], posts[0], title=title)
+    for name, posts in CHANNELS:
+        ch = board.create_channel(c, WS, name, who["james"])
+        board.post(c, ch, who["james"], posts[0])
         for text in posts[1:]:
-            board.post(c, ch, who["scene"], text, thread_id=root)
+            board.post(c, ch, who["scene"], text)
     return c, who
 
 
 def reference(conn) -> tuple[BM25, list[dict]]:
-    """The bench's BM25 over every post core has, as the bench exports them (its thread's title, its text)."""
+    """The bench's BM25 over every post core has, as the bench exports them (its thread's title, its text): a post's
+    channel's name stands for the title."""
     records = [dict(r) for r in conn.execute(
-        """SELECT m.id, COALESCE(r.title, m.title, '') AS thread_title, COALESCE(m.body, '') AS text
-           FROM messages m LEFT JOIN messages r ON r.id = m.thread_id WHERE m.deleted = 0 ORDER BY m.id""")]
+        """SELECT m.id, COALESCE(c.name, '') AS thread_title, COALESCE(m.body, '') AS text
+           FROM messages m JOIN channels c ON c.id = m.channel_id WHERE m.deleted = 0 ORDER BY m.id""")]
     return BM25(records), records
 
 
@@ -114,7 +116,7 @@ def core_scores(conn, query: str) -> dict[int, float]:
         db.words_search("post", "hit.doc_id AS id", "", "true"), (query, 10_000))}
 
 
-@pytest.mark.parametrize("text", TEXTS + [p for _, posts in THREADS for p in posts] + [t for t, _ in THREADS])
+@pytest.mark.parametrize("text", TEXTS + [p for _, posts in CHANNELS for p in posts] + [n for n, _ in CHANNELS])
 def test_the_same_words_as_the_bench(board_, text):
     conn, _ = board_
     got = [r[0] for r in conn.execute("SELECT w FROM mb_words(?) AS w", (text,))]
@@ -134,13 +136,18 @@ def test_the_same_bm25_scores_as_the_bench(board_):
         assert sorted(ours, key=lambda p: (-ours[p], -p)) == sorted(theirs, key=lambda p: (-theirs[p], -p)), query
 
 
+def posts_in(conn, name: str) -> tuple[int, list[int]]:
+    """A channel by its name (each is made once here), and its posts' ids, oldest first."""
+    ch = conn.execute("SELECT id FROM channels WHERE name = ?", (name,)).fetchone()[0]
+    return ch, [r[0] for r in conn.execute("SELECT id FROM messages WHERE channel_id = ? ORDER BY id", (ch,))]
+
+
 def test_the_index_follows_the_posts(board_):
     conn, who = board_
-    root = conn.execute("SELECT id FROM messages WHERE title = 'Loft lights'").fetchone()[0]
-    reply = conn.execute("SELECT id FROM messages WHERE thread_id = ? ORDER BY id LIMIT 1", (root,)).fetchone()[0]
-    board.edit(conn, reply, who["scene"], "The garden lamps are too blue")
-    conn.execute("UPDATE messages SET title = 'Garden lamps' WHERE id = ?", (root,))   # every reply's words change
-    board.delete(conn, root, who["james"])
+    ch, (first, second, *_) = posts_in(conn, "Loft lights")
+    board.edit(conn, second, who["scene"], "The garden lamps are too blue")
+    board.update_channel(conn, ch, name="Garden lamps")        # every post's words change
+    board.delete(conn, first, who["james"])
     bench, records = reference(conn)
     for query in ("loft", "garden lamps", "blue"):
         theirs = {records[i]["id"]: s for i, s in bench.scores(query).items()}
@@ -154,25 +161,25 @@ def test_the_index_follows_the_posts(board_):
 def test_a_word_the_index_lacks_is_the_start_of_one(board_):
     conn, who = board_
     ids = lambda q: [r["id"] for r in board.search(conn, who["james"], q)]
-    pg_root = conn.execute("SELECT id FROM messages WHERE title = 'Postgres everywhere'").fetchone()[0]
-    assert pg_root in ids("postgr")            # typing as you go
+    _, (pg_first, *_) = posts_in(conn, "Postgres everywhere")
+    assert pg_first in ids("postgr")            # typing as you go
     assert ids("navbo") and ids("navboost") == ids("navbo")
     assert ids("zz") == [] and ids("kubernetes") == []      # two letters aren't expanded; nothing has it
 
 
 def test_typing_extends_the_last_word_by_the_commonest(board_):
     conn, who = board_
-    ch = conn.execute("SELECT id FROM channels WHERE name = 'board-eng'").fetchone()[0]
-    root = board.post(conn, ch, who["james"], "the project plan", title="Projects")
+    ch = board.create_channel(conn, WS, "Projects", who["james"])
+    root = board.post(conn, ch, who["james"], "the project plan")
     for n in range(3):
-        board.post(conn, ch, who["scene"], f"project status {n}", thread_id=root)
+        board.post(conn, ch, who["scene"], f"project status {n}")
     # 25 words that begin "pro", each once, all before "project" in order: the 20 commonest win, not the first 20
-    board.post(conn, ch, who["scene"], " ".join(f"proa{chr(97 + n)}" for n in range(25)), thread_id=root)
+    board.post(conn, ch, who["scene"], " ".join(f"proa{chr(97 + n)}" for n in range(25)))
     ids = lambda q, typing=True: {r["id"] for r in board.search(conn, who["james"], q, 100, typing=typing)}
     assert root in ids("pro")
     # the last word typed is the start of one even when the index has it ("memo" finds memory); not otherwise
     m = conn.execute("SELECT id FROM messages WHERE body LIKE 'Agents keep memories%'").fetchone()[0]
-    board.post(conn, ch, who["scene"], "a memo about it", thread_id=root)
+    board.post(conn, ch, who["scene"], "a memo about it")
     assert m in ids("memo") and m not in ids("memo", typing=False)
     assert m not in ids("memo plan")           # only the last word
 

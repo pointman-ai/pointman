@@ -26,9 +26,11 @@ def env(tmp_path, monkeypatch):
     editor = make_token(data, "editor", "member", "agent")
     conn = db.connect(data / "board.db")
     conn.execute("UPDATE members SET wake = 1 WHERE handle IN ('scene', 'editor')")
-    general = channel_id(c, james, "general")
-    tid = c.post(f"/api/channels/{general}/threads", json={"title": "Loft", "body": "Relight it"}, headers=james).json()["id"]
-    yield {"c": c, "james": james, "sam": sam, "scene": scene, "editor": editor, "conn": conn, "tid": tid}
+    made = c.post(f"{V1}/channels", json={"name": "Loft", "blocks": [{"text": {"markdown": "Relight it"}}]},
+                  headers=james)
+    assert made.status_code == 201, made.text
+    yield {"c": c, "james": james, "sam": sam, "scene": scene, "editor": editor, "conn": conn,
+           "ch": made.json()["channel"]["id"]}
     conn.close()
     c.__exit__(None, None, None)
 
@@ -56,8 +58,8 @@ def choice(options, pick=None) -> dict:
 
 
 def say(env, who, text, *more, **args) -> tuple[int, str]:
-    """create_post in the Loft thread: the post's number, and the tool's answer."""
-    said, err = call(env["c"], env[who], "create_post", thread=env["tid"], blocks=[text, *more], **args)
+    """create_post in the Loft channel: the post's number, and the tool's answer."""
+    said, err = call(env["c"], env[who], "create_post", channel=env["ch"], blocks=[text, *more], **args)
     assert not err, said
     return int(line(said, "id").removeprefix("post_")), said
 
@@ -80,13 +82,13 @@ def ask(env, **extra):
 
 def test_ask_answer_and_only_the_asker_wakes(env):
     c, conn = env["c"], env["conn"]
-    say(env, "editor", "Cut is ready.")   # another agent in the thread
+    say(env, "editor", "Cut is ready.")   # another agent in the channel
     mid, said = ask(env)
     assert asked(said)["decides"] == [{"id": member(env, "james"), "name": "james"}]   # for whom it @mentions
     m = c.get(f"/api/messages/{mid}", headers=env["james"]).json()
     assert m["decision"]["options"] == ["SDXL on nixos", "FLUX on this Mac"] and m["decision"]["pick"] == 2
     assert m["decision"]["status"] == "open" and m["decision"]["asker"] == "scene"
-    text, _ = call(c, env["scene"], "get_thread", thread=env["tid"], include_posts=True)
+    text, _ = call(c, env["scene"], "get_channel", channel=env["ch"], include_posts=True)
     card = asked(text)
     assert card["state"] == "STATE_OPEN" and card["choice"] == {"options": ["SDXL on nixos", "FLUX on this Mac"], "pick": 2}
 
@@ -94,7 +96,7 @@ def test_ask_answer_and_only_the_asker_wakes(env):
     assert r.status_code == 200, r.text
     assert words(r.json()["reply"]) == "@scene Option 2: FLUX on this Mac"
     assert r.json()["ask"]["state"] == "STATE_ANSWERED" and r.json()["ask"]["answer"]["text"] == "FLUX on this Mac"
-    # it wakes scene (mentioned) and not editor, though editor posted in the thread
+    # it wakes scene (mentioned) and not editor, though editor posted in the channel
     reply = num(r.json()["reply"]["id"])
     pending = {h: [i for i in items if not i.get("skip")] for h, items in board.pending_wakes(conn).items()}
     assert any(i["id"] == reply for i in pending["scene"])
@@ -105,20 +107,20 @@ def test_ask_answer_and_only_the_asker_wakes(env):
 
 
 def test_a_card_is_answered_where_it_sits(env):
-    """A tap answers in the card's side thread when it's in one, and in the main stream when it isn't, replying to
+    """A tap answers in the card's thread when it's in one, and in the channel itself when it isn't, replying to
     the card either way (James, thread 1018 [18209]; MB-601)."""
     c, conn, james = env["c"], env["conn"], env["james"]
     main, _ = ask(env)
     r = num(answer(env, main, choice=1).json()["reply"]["id"])
-    row = conn.execute("SELECT reply_to, side_of FROM messages WHERE id = ?", (r,)).fetchone()
-    assert (row["reply_to"], row["side_of"]) == (main, None)
+    row = conn.execute("SELECT reply_to, in_thread FROM messages WHERE id = ?", (r,)).fetchone()
+    assert (row["reply_to"], row["in_thread"]) == (main, None)
 
     root, _ = say(env, "editor", "Two cuts are ready.")
-    side, said = ask(env, reply_to=root, side=True)
-    assert conn.execute("SELECT side_of FROM messages WHERE id = ?", (side,)).fetchone()[0] == root, said
+    side, said = ask(env, in_thread=f"post_{root}", reply_to=f"post_{root}")
+    assert conn.execute("SELECT in_thread FROM messages WHERE id = ?", (side,)).fetchone()[0] == root, said
     r = num(answer(env, side, choice=2).json()["reply"]["id"])
-    row = conn.execute("SELECT reply_to, side_of FROM messages WHERE id = ?", (r,)).fetchone()
-    assert (row["reply_to"], row["side_of"]) == (side, root)
+    row = conn.execute("SELECT reply_to, in_thread FROM messages WHERE id = ?", (r,)).fetchone()
+    assert (row["reply_to"], row["in_thread"]) == (side, root)
     pending = {h: [i for i in items if not i.get("skip")] for h, items in board.pending_wakes(conn).items()}
     assert any(i["id"] == r for i in pending["scene"])   # the asker still wakes for it (cairn, [18236])
 
@@ -135,7 +137,7 @@ def test_answer_in_your_own_words_and_only_if_its_for_you(env):
 def test_options_are_checked(env):
     for options, pick, why in (["Only one"], None, "2 to 4"), (["A", "B", "C", "D", "E"], None, "2 to 4"), \
                               (["A", "a"], None, "differ"), (["A", "B"], 3, "1 to 2"), (["A", "x" * 81], None, "short label"):
-        text, err = call(env["c"], env["scene"], "create_post", thread=env["tid"],
+        text, err = call(env["c"], env["scene"], "create_post", channel=env["ch"],
                          blocks=["@james pick?", choice(options, pick)])
         assert err and why in text, text
 
@@ -147,8 +149,8 @@ def test_needs_you_lists_decisions_and_real_questions(env):
     items = needs_you(env)
     assert [(i["kind"], i["post"]["id"]) for i in items] == [("KIND_QUESTION", f"post_{q_id}"),
                                                               ("KIND_DECISION", f"post_{mid}")]
-    assert items[0]["post"]["thread"] == {"id": f"thr_{env['tid']}"}
-    # answering the decision and replying in the thread clear both
+    assert items[0]["post"]["channel"] == {"id": env["ch"]}
+    # answering the decision and replying in the channel clear both
     answer(env, mid, choice=1)
     assert needs_you(env) == []   # his reply came after q too
 
@@ -181,7 +183,7 @@ def test_a_request_without_a_question_mark():
 
 
 def test_a_decision_settled_in_the_conversation_fills_itself_in(env):
-    """James, thread 649 [2220]: the thread decides before anyone taps, and the card says so."""
+    """James, thread 649 [2220]: the channel decides before anyone taps, and the card says so."""
     c, conn = env["c"], env["conn"]
     # the agent that asked says so: its words with create_post, then settle_decision with the option it came to
     # (marked, settle_decision's own way)
@@ -196,7 +198,7 @@ def test_a_decision_settled_in_the_conversation_fills_itself_in(env):
     # a tap afterwards says it's been settled, and by whom
     r = answer(env, mid, choice=1)
     assert r.status_code == 400 and "settled" in r.text and "@scene" in r.text
-    text, _ = call(c, env["scene"], "get_thread", thread=env["tid"], include_posts=True)
+    text, _ = call(c, env["scene"], "get_channel", channel=env["ch"], include_posts=True)
     card = asked(text)
     assert card["state"] == "STATE_SETTLED" and card["answer"]["text"] == "FLUX on this Mac"
     assert card["answer"]["by"] == {"id": member(env, "scene"), "name": "scene"}
@@ -230,7 +232,7 @@ def test_a_decision_settled_in_the_conversation_fills_itself_in(env):
 
 def test_requests_show_in_needs_you_too(env):
     """James, thread 649 [2356] (MB-73): an agent asking him to act, with no question mark, belongs in
-    Needs you, as does a post that names him in `needs`; replying in the thread takes it off."""
+    Needs you, as does a post that names him in `needs`; replying in the channel takes it off."""
     c, conn = env["c"], env["conn"]
     james = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
     ask = lambda text, **kw: say(env, "scene", text, **kw)[0]  # noqa: E731
@@ -240,9 +242,9 @@ def test_requests_show_in_needs_you_too(env):
     kinds = {r["id"]: kind for r, kind in decisions.needs_you(conn, james)}
     assert kinds.get(run_it) == "request" and kinds.get(flagged) == "request" and fyi not in kinds
     # needs is for people
-    text, err = call(c, env["scene"], "create_post", thread=env["tid"], blocks=["x"], needs=["editor"])
+    text, err = call(c, env["scene"], "create_post", channel=env["ch"], blocks=["x"], needs=["editor"])
     assert err and "people" in text
-    # his reply in the thread answers the newest; the earlier one stays until he answers it or marks it done
+    # his reply in the channel answers the newest; the earlier one stays until he answers it or marks it done
     say(env, "james", "done")
     kinds = {r["id"]: kind for r, kind in decisions.needs_you(conn, james)}
     assert run_it in kinds and flagged not in kinds
