@@ -854,10 +854,15 @@ class EventOut(BaseModel):
     """Something that happened. `post` is the post as it is now (for new posts, edits and reactions)."""
     cursor: str = Field(examples=["evt_90210"], description="pass back as `after` to continue from here")
     type: str = Field(examples=["post.created"],
-                      description="thread.created | post.created | post.edited | post.deleted | reaction.changed | "
-                                  "thread.read (yours, from another app) | run.updated (an agent's run started, "
+                      description="channel.created | channel.updated | channel.archived | channel.restored (a channel "
+                                  "made, renamed, given a topic or an item, archived or restored: `channel_info`) | "
+                                  "channel.members (someone joined or left: `channel_info`) | post.created | "
+                                  "post.edited | post.deleted | reaction.changed | channel.read (yours, from another "
+                                  "app: `read_through`) | thread.read (yours: a thread's replies read further, "
+                                  "`post_id` its first post) | thread.updated (a thread's count or newest reply "
+                                  "changed: `post_id`, `thread`) | run.updated (an agent's run started, "
                                   "changed or finished) | agent.updated (an agent's settings) | job.updated (a job "
-                                  "for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or "
+                                  "for a machine queued, moved on or finished) | channel.present (who's in a channel changed) | channel.status (what's going on in a channel changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or "
                                   "gone) | permission.updated (a permission card approved, added, failed or "
                                   "declined) | layout.updated (this device's panes' layout, saved from another device "
                                   "that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on "
@@ -866,12 +871,9 @@ class EventOut(BaseModel):
                                   "~/.config/pointman/themes/) | project.updated (a project made, "
                                   "connected or gone: `projects` is the workspace's list now) | project.archived | "
                                   "project.restored (a project archived or brought back: `item` is it, `projects` "
-                                  "the workspace's list now) | channel.updated (a "
-                                  "channel made, renamed, given a topic or archived: `channel_info`) | "
-                                  "channel.deleted (a channel deleted: `channel`; take it and its threads away) | "
-                                  "channel.restored (a deleted channel brought back: `channel_info`) | "
-                                  "thread.archived | thread.restored (a thread archived or open again, MB-638: "
-                                  "`thread_info`) | call.started | call.updated | call.ended (a call in the thread, "
+                                  "the workspace's list now) | group.updated (yours: one of your groups made, changed "
+                                  "or deleted, or a channel's place in it: `group`, null once deleted) | "
+                                  "call.started | call.updated | call.ended (a call in the channel, "
                                   "VOICE-16: the typed API's events carry it) | run.events (a run's node sent more of its events, MB-669: "
                                   "the typed API's events carry them) | "
                                   "member.created (someone joined the workspace: `member`) | member.updated (a "
@@ -885,24 +887,24 @@ class EventOut(BaseModel):
                                   "(one of the workspace's extensions added, changed, removed, granted to an agent "
                                   "or taken off one, installed, uninstalled or signed in to: `extension`) | approval.created | "
                                   "approval.updated (yours: a command asking to act as you, and every change to it: "
-                                  "`approval`) | side.updated (a side thread's count or newest reply changed: `root`, "
-                                  "`side`) | follow.updated (yours: a side thread you follow, read, marked done, or "
-                                  "followed or unfollowed: `root`, `follow`) | pane.controlled (yours: who "
+                                  "`approval`) | follow.updated (yours: a thread you follow, marked done, or followed "
+                                  "or unfollowed: `post_id`, `follow`) | pane.controlled (yours: who "
                                   "controls one of your panes now, or that nobody does: `pane_control`) | pin.added "
-                                  "(yours: a post pinned, or its side changed: `pin`, `post_id`) | pin.removed (yours: "
+                                  "(yours: a post pinned, or its with_thread changed: `pin`, `post_id`) | pin.removed (yours: "
                                   "unpinned: `post_id`)")
     at: str
     workspace: str
-    channel: str | None = None
-    thread: str | None = None
-    post_id: str | None = Field(None, description="the post it's about (thread.read: none)")
+    channel: str | None = Field(None, examples=["ch_2800"])
+    in_thread: str | None = Field(None, description="for a reply: the thread it's in (its first post)")
+    post_id: str | None = Field(None, description="the post it's about; for thread.read, thread.updated and "
+                                                  "follow.updated, the thread's first post")
     post: PostOut | None = None
-    read_through: str | None = Field(None, description="thread.read: read up to this post")
+    read_through: str | None = Field(None, description="channel.read, thread.read: read up to this post")
     run: "RunOut | None" = Field(None, description="run.updated: the run as it is now")
     agent: "AgentOut | None" = Field(None, description="agent.updated: its settings as they are now")
     job: "JobOut | None" = Field(None, description="job.updated: the job as it is now")
-    present: list[PresentOut] | None = Field(None, description="thread.present: who's in the thread now")
-    status: list[StatusLineOut] | None = Field(None, description="thread.status: what's going on in the thread now")
+    present: list[PresentOut] | None = Field(None, description="channel.present: who's in the channel now")
+    status: list[StatusLineOut] | None = Field(None, description="channel.status: what's going on in the channel now")
     item: "ItemOut | None" = Field(None, description="item.created / item.updated / item.moved / project.archived / "
                                                      "project.restored: the item as it is now")
     move: "MoveOut | None" = Field(None, description="item.moved: the move")
@@ -912,7 +914,7 @@ class EventOut(BaseModel):
                                                            "in `post`)")
     permission: Permission | None = Field(None, description="permission.updated: the request as it is now (also "
                                                             "in `post`)")
-    counts: "EventCounts | None" = Field(None, description="thread.created, post.created, post.deleted, thread.read: "
+    counts: "EventCounts | None" = Field(None, description="post.created, post.deleted, channel.read: "
                                                            "your badges after it, so the apps needn't ask")
     layout: "LayoutOut | None" = Field(None, description="layout.updated: this device's layout as it is now")
     config: "ConfigOut | None" = Field(None, description="config.updated (yours): your settings as they are now")
@@ -921,11 +923,11 @@ class EventOut(BaseModel):
     projects: "list[ConnectedProject] | None" = Field(None, description="project.updated, project.archived, "
                                                        "project.restored: the workspace's projects as GET "
                                                        "/v1/workspaces/{ws}/projects lists them now")
-    channel_info: "ChannelOut | None" = Field(None, description="channel.updated, channel.restored: the channel as GET "
-                                                               "…/channels lists it for you now (null: archived, "
-                                                               "deleted, or not one you see)")
-    thread_info: "ThreadOut | None" = Field(None, description="thread.archived, thread.restored: the thread as GET "
-                                                             "…/threads/{thr} gives it now")
+    channel_info: "ChannelOut | None" = Field(None, description="channel.created, channel.updated, channel.archived, "
+                                                               "channel.restored, channel.members: the channel as GET "
+                                                               "…/channels/{ch} gives it to you now (null: not one you "
+                                                               "see)")
+    group: "GroupOut | None" = Field(None, description="group.updated (yours): the group as it is now (null: deleted)")
     member: "MemberOut | None" = Field(None, description="member.created / member.updated: the member as GET "
                                                          "…/members lists them now (null: no longer listed, like an "
                                                          "agent taken away)")
@@ -941,10 +943,9 @@ class EventOut(BaseModel):
                                                                          "lists them")
     today: "TodayUpdated | None" = Field(None, description="today.updated: which of Today's sections changed, and "
                                                          "its version now")
-    root: str | None = Field(None, description="side.updated, follow.updated: the side thread's root post")
     thread: ThreadOut | None = Field(None, description="thread.updated: the post's thread now (unread: yours)")
-    follow: "SideFollowOut | None" = Field(None, description="follow.updated (yours): the follow as GET …/follows "
-                                                             "lists it now (null: you don't follow it any more)")
+    follow: "FollowOut | None" = Field(None, description="follow.updated (yours): the follow as GET …/follows "
+                                                         "lists it now (null: you don't follow it any more)")
     pane_control: "PaneControl | None" = Field(None, description="pane.controlled (yours): who controls one of your "
                                                                  "panes now, or that nobody does (`until` null). A "
                                                                  "Mac app on `machine` shows it's being controlled")
@@ -2567,6 +2568,31 @@ class TodayUpdated(BaseModel):
     version: int = Field(description="Today's version now (this event's own number)")
 
 
+class GroupOut(BaseModel):
+    """One of your groups (docs/dev/flatter-board.md "Groups"): a name and an order of channels, seen by nobody else."""
+    id: str = Field(examples=["grp_3"])
+    name: str
+    channels: list[str] = Field([], description="its channels, in order")
+    folded: bool = False
+
+
+class NewGroup(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+
+
+class GroupChanges(BaseModel):
+    """A group's name, folded, or place: `after` another of your groups, or "" for first. Only what's given changes."""
+    name: str | None = Field(None, min_length=1, max_length=80)
+    folded: bool | None = None
+    after: str | None = Field(None, description="grp_N, or \"\" for first")
+
+
+class ChannelGroup(BaseModel):
+    """Where a channel goes among your groups: in `group` after the channel `after` (or first), or in none."""
+    group: str | None = Field(None, description="grp_N; none: take it out of your groups")
+    after: str | None = Field(None, description="ch_N; none: first in the group")
+
+
 PostPinOut.model_rebuild()
 EventOut.model_rebuild()
 EventPage.model_rebuild()
@@ -2890,27 +2916,3 @@ class RelayOut(BaseModel):
 class RelaysOut(BaseModel):
     relays: list[RelayOut]
 
-
-class GroupOut(BaseModel):
-    """One of your groups (docs/dev/flatter-board.md "Groups"): a name and an order of channels, seen by nobody else."""
-    id: str = Field(examples=["grp_3"])
-    name: str
-    channels: list[str] = Field([], description="its channels, in order")
-    folded: bool = False
-
-
-class NewGroup(BaseModel):
-    name: str = Field(min_length=1, max_length=80)
-
-
-class GroupChanges(BaseModel):
-    """A group's name, folded, or place: `after` another of your groups, or "" for first. Only what's given changes."""
-    name: str | None = Field(None, min_length=1, max_length=80)
-    folded: bool | None = None
-    after: str | None = Field(None, description="grp_N, or \"\" for first")
-
-
-class ChannelGroup(BaseModel):
-    """Where a channel goes among your groups: in `group` after the channel `after` (or first), or in none."""
-    group: str | None = Field(None, description="grp_N; none: take it out of your groups")
-    after: str | None = Field(None, description="ch_N; none: first in the group")
