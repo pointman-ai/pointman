@@ -140,22 +140,15 @@ def _signed(text: str, flow: wf.Workflow) -> str:
     return f"{text}\n\n*Workflow: {flow.name.replace('@', '@' + chr(0x2060))}*"
 
 
-def _where(conn, channel, title, person: int) -> tuple[int, int | None, str | None]:
-    """(channel, thread or None, a new thread's title) for a post that isn't a reply to a step's post: a thread by its
-    title in a channel (made if missing), or a new thread there."""
+def _where(conn, channel, person: int) -> int:
+    """The channel a post that isn't in a step's post's thread goes in: ch_N, or @handle for the DM with them, as its
+    person may see it."""
     if not channel:
         raise StepError("say where: a channel, or a step's post")
     try:
-        ch = board.resolve_channel(conn, channel, person)
+        return board.resolve_channel(conn, channel, person)["id"]
     except board.BoardError as e:
         raise StepError(str(e)) from None
-    title = title if isinstance(title, str) else None
-    if title:
-        found = conn.execute("""SELECT id FROM messages WHERE channel_id = ? AND thread_id IS NULL AND deleted = 0
-                                AND title = ? ORDER BY id DESC LIMIT 1""", (ch["id"], title)).fetchone()
-        if found:
-            return ch["id"], found[0], None
-    return ch["id"], None, title or None
 
 
 class Limit(Exception):
@@ -184,13 +177,17 @@ def perform(conn, row, flow: wf.Workflow, run, node: str, kind: str, a: dict, ev
     mark = {"workflow": {"id": row["id"], "run": run["id"], "step": node, "trigger": flow.trigger.get("kind")}}
 
     if kind == "post":
-        if (pid := a.get("at")) is not None:
+        # a reply goes where the post it answers is (in its thread, or in the channel); `thread`, in a post's thread
+        if (pid := a.get("reply_to")) is not None:
             m = board.message(conn, pid)
-            cid, thread, title = m["channel_id"], m["thread_id"] or m["id"], None
+            cid, thread = m["channel_id"], m["in_thread"]
+        elif (pid := a.get("thread")) is not None:
+            m = board.message(conn, pid)
+            cid, thread = m["channel_id"], m["in_thread"] or m["id"]
         else:
-            cid, thread, title = _where(conn, a.get("channel"), a.get("thread"), person)
-        mid = board.post(conn, cid, me, _signed(a["text"], flow), thread_id=thread, title=title,
-                         reply_to=a.get("reply_to"), meta=mark)
+            cid, thread = _where(conn, a.get("channel"), person), None
+        mid = board.post(conn, cid, me, _signed(a["text"], flow), in_thread=thread, reply_to=a.get("reply_to"),
+                         meta=mark)
         return {"gave": {"post": mid}, "did": f"posted post {mid}"}
 
     if kind == "wake":
@@ -209,24 +206,23 @@ def perform(conn, row, flow: wf.Workflow, run, node: str, kind: str, a: dict, ev
                 f"```json\n{shown}\n```")
         if (pid := a.get("thread")) is not None:
             m = board.message(conn, pid)
-            mid = board.post(conn, m["channel_id"], me, _signed(text, flow), thread_id=m["thread_id"] or m["id"],
+            mid = board.post(conn, m["channel_id"], me, _signed(text, flow), in_thread=m["in_thread"] or m["id"],
                              meta=mark)
         else:
-            cid = board.dm(conn, [me, agent["id"]])
-            mid = board.post(conn, cid, me, _signed(text, flow), title=f"{flow.name}: run {run['id']}", meta=mark)
+            cid = board.open_dm(conn, ws, [me, agent["id"]])
+            mid = board.post(conn, cid, me, _signed(text, flow), meta=mark)
         return {"gave": {"post": mid, "run": None}, "did": f"woke @{agent['handle']} in post {mid}"}
 
     if kind == "ask":
         who = _person(conn, a["person"], ws)
         if (pid := a.get("thread")) is not None:
             m = board.message(conn, pid)
-            cid, thread, title = m["channel_id"], m["thread_id"] or m["id"], None
+            cid, thread = m["channel_id"], m["in_thread"] or m["id"]
         else:
-            cid = board.dm(conn, [me, who["id"]])
-            thread, title = None, f"{flow.name}: run {run['id']}"
+            cid, thread = board.open_dm(conn, ws, [me, who["id"]]), None
         meta = {**mark, "workflow_ask": {"run": run["id"]}}
-        mid = board.post(conn, cid, me, _signed(f"@{who['handle']} {a['text']}", flow), thread_id=thread,
-                         title=title, meta=meta)
+        mid = board.post(conn, cid, me, _signed(f"@{who['handle']} {a['text']}", flow), in_thread=thread,
+                         meta=meta)
         decisions.attach(conn, mid, list(a["options"]), None)
         minutes = a.get("minutes")
         return {"wait": {"ask": mid, "until": db.now() + minutes * 60 if minutes else None},
@@ -263,7 +259,7 @@ def perform(conn, row, flow: wf.Workflow, run, node: str, kind: str, a: dict, ev
             if a.get("thread") is None:
                 raise StepError(f"thread: {a['said']} isn't a post this run made")
             m = board.message(conn, a["thread"])
-            spec = {"kind": "thread", "thread": f"thr_{m['thread_id'] or m['id']}"}
+            spec = {"kind": "channel", "channel": f"ch_{m['channel_id']}", "thread": m["in_thread"] or m["id"]}
         elif a.get("project") is not None:
             spec = {"kind": "project", "project": str(a["project"]).upper()}
         elif a.get("page") is not None:
@@ -460,7 +456,7 @@ def ask_on(conn, row, person: dict, by: dict) -> int:
     """Inside the caller's transaction: ask `person` to switch workflow `row`'s newest revision on, in @board's DM
     with them, with what each step would do with a sample event. Nothing on the card mentions anyone but them (the
     file's name and steps are the drafting agent's words), and each step's line is cut short so every step shows.
-    Asked again, it's in the same thread, so the earlier card is settled. The decision card's id."""
+    Asked again, it's in the first card's thread, so the earlier card is settled. The decision card's id."""
     import re
 
     from .thread_status import board_member
@@ -479,12 +475,11 @@ def ask_on(conn, row, person: dict, by: dict) -> int:
     rest = (f"{by['handle']} drafted workflow **{row['name']}** ({title}, revision {row['revision']}, a {kind} "
             f"trigger) and asks you to switch it on. {runs}\n\nWhat each step would do, with a sample "
             f"event:\n{lines}").replace("@", "@\u2060")
-    cid = board.dm(conn, [me, person["id"]])
-    heading = f"Switch on {row['name']}?"
-    before = conn.execute("""SELECT id FROM messages WHERE channel_id = ? AND thread_id IS NULL AND title = ?
-                             AND deleted = 0 ORDER BY id DESC LIMIT 1""", (cid, heading)).fetchone()
-    mid = board.post(conn, cid, me, f"@{person['handle']} {rest}", title=None if before else heading,
-                     thread_id=before[0] if before else None,
+    cid = board.open_dm(conn, row["workspace_id"], [me, person["id"]])
+    before = conn.execute("""SELECT id FROM messages WHERE channel_id = ? AND in_thread IS NULL AND deleted = 0
+                             AND meta IS NOT NULL AND CAST(meta AS jsonb) -> 'workflow_enable' ->> 'workflow' = ?
+                             ORDER BY id DESC LIMIT 1""", (cid, str(row["id"]))).fetchone()
+    mid = board.post(conn, cid, me, f"@{person['handle']} {rest}", in_thread=before[0] if before else None,
                      meta={"workflow_enable": {"workflow": row["id"], "revision": row["revision"]}})
     decisions.attach(conn, mid, list(ASK_OPTIONS), None)
     return mid
@@ -506,11 +501,11 @@ def _enable_answered(conn, message_id: int, member_id: int, choice: int | None) 
                         (row["workspace_id"], member_id)).fetchone() if row else None
     if who["kind"] != "human" or role is None or role["role"] == "guest":
         return
-    me, thread = board_member(conn), m["thread_id"] or m["id"]
+    me, thread = board_member(conn), m["in_thread"] or m["id"]      # the answer goes in the card's thread
     if row["revision"] != ask["revision"]:
         board.post(conn, m["channel_id"], me, f"Not switched on: {row['name']} has changed since (revision "
                                               f"{row['revision']} now). Ask again for the new one.",
-                   thread_id=thread, reply_to=message_id)
+                   in_thread=thread, reply_to=message_id)
         return
     try:
         did = wf.switch(conn, row, on=True, member_id=member_id, revision=row["revision"])
@@ -518,13 +513,13 @@ def _enable_answered(conn, message_id: int, member_id: int, choice: int | None) 
             audit.record(conn, member_id, "workflow.switch_on", f"flow_{row['id']}", did,
                          workspace_id=row["workspace_id"])
     except (wf.Refused, wf.Problems, ValueError) as e:
-        board.post(conn, m["channel_id"], me, f"Not switched on: {str(e)[:300]}", thread_id=thread,
+        board.post(conn, m["channel_id"], me, f"Not switched on: {str(e)[:300]}", in_thread=thread,
                    reply_to=message_id)
         return
     robot = wf.parse(row["text"]).run_as        # (its @ mentions no one: a robot never reads)
     runs = f"@\u2060{robot}, {robot_is(conn, robot)}" if robot else f"@{who['handle']}"
     board.post(conn, m["channel_id"], me, f"Switched on: {row['name']} revision {row['revision']} runs as "
-                                          f"{runs}.", thread_id=thread, reply_to=message_id)
+                                          f"{runs}.", in_thread=thread, reply_to=message_id)
 
 
 def on_decided(conn, message_id: int, member_id: int, choice: int | None) -> None:
@@ -626,7 +621,7 @@ def board_events(conn, ctx) -> int:
         through = min(through, upto)    # a person with more than a page waits for the next look
         for e in seen:
             found += [(row["id"], e) for row, flow in mine
-                      if _is(e.type, flow.trigger.get("event")) and not _own(conn, e, row["id"])]
+                      if e.type == flow.trigger.get("event") and not _own(conn, e, row["id"])]
     started = 0
     with db.transaction(conn):
         for wid, e in found:
@@ -683,24 +678,18 @@ def github_events(conn, event: str, payload: dict) -> int:
     return started
 
 
-def _is(kind: str, wanted: str | None) -> bool:
-    """An event of the kind a trigger wants: a post.created trigger takes a thread's first post too."""
-    return kind == wanted or (wanted == "post.created" and kind == "thread.created")
-
-
 def _own(conn, e, workflow_id: int) -> bool:
-    """An event about a post in a thread this workflow's own runs posted in (its own posts, and the replies to its
+    """An event about a post in a channel this workflow's own runs posted in (its own posts, and the replies to its
     wakes and asks): never fires it again, so a workflow that wakes an agent where it watches can't loop on the
     agent's answer (patchbay's review, #security 18010 [18471])."""
     if not e.post_id:
         return False
-    row = conn.execute("SELECT id, thread_id FROM messages WHERE id = ?", (int(e.post_id.split("_")[-1]),)).fetchone()
+    row = conn.execute("SELECT channel_id FROM messages WHERE id = ?", (int(e.post_id.split("_")[-1]),)).fetchone()
     if row is None:
         return False
-    top = row["thread_id"] or row["id"]
-    return conn.execute("""SELECT 1 FROM messages WHERE (id = ? OR thread_id = ?) AND meta IS NOT NULL
+    return conn.execute("""SELECT 1 FROM messages WHERE channel_id = ? AND meta IS NOT NULL
                            AND CAST(meta AS jsonb) -> 'workflow' ->> 'id' = ? LIMIT 1""",
-                        (top, top, str(workflow_id))).fetchone() is not None
+                        (row["channel_id"], str(workflow_id))).fetchone() is not None
 
 
 def tick(db_path, ctx, *, minute: bool) -> int:
@@ -755,8 +744,9 @@ def dry_run(flow: wf.Workflow, event: dict) -> list[dict]:
         a = step.args
         fill = lambda k: wf.fill(str(a.get(k) or ""), ctx)    # noqa: E731
         would = {
-            "post": lambda: f"post in {a.get('channel') or a.get('reply_to')}"
-                            + (f" › {a['thread']}" if a.get("thread") else "") + f": {fill('text')}",
+            "post": lambda: (f"reply to {a['reply_to']}" if a.get("reply_to") else
+                             f"post in the thread of {a['thread']}" if a.get("thread") else
+                             f"post in {a.get('channel')}") + f": {fill('text')}",
             "wake": lambda: f"wake @{a['agent']}: {fill('instructions')}",
             "ask": lambda: f"ask @{a['person']}: {fill('text')} ({' / '.join(a['options'])}), then wait for the answer",
             "wait": lambda: f"wait for a reply in {a.get('in')}" if a["for"] == "reply" else f"wait {a['minutes']} min",

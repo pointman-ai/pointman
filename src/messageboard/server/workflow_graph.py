@@ -43,6 +43,7 @@ STARTUP_PREFIXES = ("PYTHON", "LD_", "DYLD_")
 COMMAND = re.compile(r"[a-z][a-z0-9_-]*\.[a-z][a-z0-9_]*")   # an extension's command: <extension>.<verb>
 ID = re.compile(r"[a-z0-9_]{1,64}")
 RUN_AS = re.compile(r"@?[A-Za-z0-9][A-Za-z0-9_-]{0,63}")    # a member's handle (a robot's: FLOW-29)
+CHANNEL = re.compile(r"ch_[1-9][0-9]{0,17}|@[A-Za-z0-9][A-Za-z0-9_-]{0,63}")   # a post step's: by id, or a DM
 PORT_AT = re.compile(r"([a-z0-9_]+)\.([A-Za-z0-9_]+)")
 TEMPLATE = re.compile(r"\{\{\s*([^{}]*?)\s*\}\}")          # any {{ … }} in a literal
 REF = re.compile(r"(\w+)\.(\w+)")                           # what's inside one: node.port
@@ -71,7 +72,7 @@ VERIFY = ("secret-url", "hmac-sha256", "github", "stripe")
 # GitHub's deliveries through the workspace's App (Pointman App), as events too: no webhook or secret of the workflow's
 # own (FLOW-55; James, thread 1018 [26903])
 GITHUB_EVENTS = ("github.push", "github.pull_request", "github.workflow_run", "github.release")
-BOARD_EVENTS = ("post.created", "thread.created", "item.created", "item.updated", "item.moved", "run.updated",
+BOARD_EVENTS = ("post.created", "channel.created", "item.created", "item.updated", "item.moved", "run.updated",
                 "job.updated", "node.updated", "needs_you.changed", *GITHUB_EVENTS)
 LATER = {"trigger.extension": "an extension's events start workflows in version 2"}
 # a manual trigger's inputs (FLOW-22): what StartWorkflow is given, each a text, number or bool output of the trigger
@@ -177,21 +178,21 @@ CATALOG: dict[str, Kind] = {
         {"inputs": [{"name": "sha", "type": "text", "required": True, "help": "the commit"}],
          "starters": ["james"]}, trigger=True),
     "post": action((
-        i("channel", "text", "#name"), i("thread", "text", "a thread's title in it, made if missing"),
-        i("reply_to", "post", "a reply to this post"), i("text", "text", "the post, Markdown", req=True)),
+        i("channel", "text", "ch_N, or @handle for your DM with them"), i("thread", "post", "in this post's thread"),
+        i("reply_to", "post", "a reply to this post, where it is"), i("text", "text", "the post, Markdown", req=True)),
         (o("done", ORDER), o("post", "post", "the post it made")),
-        "Post in a channel's thread, or as a reply", {"channel": "#security", "thread": "Canary",
-                                                     "text": "Decoy {{ t.memo }} used"}),
+        "Post in a channel, in a post's thread, or as a reply", {"channel": "ch_101",
+                                                                "text": "Decoy {{ t.memo }} used"}),
     "wake": action((
         i("agent", "handle", "who: a handle, written in the file", req=True, lit=True),
         i("instructions", "text", "what it's to do; the event goes in as data", req=True),
-        i("thread", "post", "in this post's thread, else a new one")),
+        i("thread", "post", "in this post's thread, else in the workflow's DM with it")),
         (o("done", ORDER), o("run", "text", "its run"), o("post", "post", "the post that woke it")),
         "Wake an agent with instructions", {"agent": "shipwright", "instructions": "Check the machine it names."}),
     "panel": action((
         i("person", "handle", "whose device: a handle, written in the file", req=True, lit=True),
         i("device", "text", "which of their devices (default: the one open now)"),
-        i("thread", "text", "a thread, or a post's"), i("project", "text", "a project's key"),
+        i("thread", "text", "a post's thread, open beside its channel"), i("project", "text", "a project's key"),
         i("page", "text", "an https link"), i("extension", "text", "an extension's pane: its id"),
         i("pane", "text", "which of its panes"), i("instructions", "text", "shown on top of the pane")),
         (o("done", ORDER),),
@@ -204,7 +205,7 @@ CATALOG: dict[str, Kind] = {
     "ask": action((
         i("person", "handle", "who decides: a handle, written in the file", req=True, lit=True),
         i("text", "text", "the question", req=True), i("options", "list", "2 to 6 answers", req=True),
-        i("thread", "post", "asked in this post's thread, else in the workflow's"),
+        i("thread", "post", "asked in this post's thread, else in the workflow's DM with them"),
         i("minutes", "number", "how long to wait for the answer, then timed_out")),
         (o("answered", ORDER), o("timed_out", ORDER, "no answer within its minutes"),
          o("choice", "number", "the answer's place in options, from 1"), o("answer", "text", "the answer's words"),
@@ -692,7 +693,7 @@ def validate(graph: dict, catalog: dict[str, Kind] = CATALOG) -> list[dict]:
 
 
 def values(listed: list[dict], edges: list, catalog: dict[str, Kind] = CATALOG) -> list[dict]:
-    """What a literal must be beyond its type, kind by kind: v1's rules (a cron's five fields, a channel's #, an ask's
+    """What a literal must be beyond its type, kind by kind: v1's rules (a cron's five fields, a channel's id, an ask's
     2 to 6 options), so a file that fits its types but can't run says so before it's saved."""
     from .workflows import _conditions, _zone_ok, cron_problem
 
@@ -782,8 +783,9 @@ def values(listed: list[dict], edges: list, catalog: dict[str, Kind] = CATALOG) 
             if (event := lit("event")) is not None and event not in BOARD_EVENTS:
                 bad("event", f"{event!r} isn't one of the board's events.", f"One of {', '.join(BOARD_EVENTS)}.")
         elif kind == "post":
-            if (channel := lit("channel")) is not None and not channel.startswith("#"):
-                bad("channel", f"{channel!r} isn't a channel.", "Like #security.")
+            if (channel := lit("channel")) is not None and not CHANNEL.fullmatch(channel):
+                bad("channel", f"{channel!r} isn't a channel: one is named by its id, or @handle for a DM.",
+                    "Like ch_101, or @james.")
         elif kind == "ask":
             options = lit("options")
             if options is not None and not (2 <= len(options) <= MAX_OPTIONS and all(1 <= len(x) <= 80
@@ -802,8 +804,8 @@ def values(listed: list[dict], edges: list, catalog: dict[str, Kind] = CATALOG) 
         elif kind == "panel":
             targets = [t for t in ("thread", "project", "page", "extension") if given(t)]
             if not targets:
-                out.append(problem("E_MISSING_INPUT", nid, "A panel opens one thing: a thread, a project, a page or "
-                                                           "an extension's pane.", "Fill one of them."))
+                out.append(problem("E_MISSING_INPUT", nid, "A panel opens one thing: a post's thread, a project, a "
+                                                           "page or an extension's pane.", "Fill one of them."))
             elif len(targets) > 1:
                 out.append(problem("E_FIELD", nid, f"A panel opens one thing; this has {', '.join(targets)}.",
                                    "Keep one."))
@@ -1441,7 +1443,7 @@ def dump(name: str, on: bool, graph: dict, run_as: str | None = None) -> str:
 def _example(kind: str, catalog: dict[str, Kind]) -> dict:
     """A small graph that uses `kind` (its node's literals are the catalog's example): what the schema shows."""
     w = catalog[kind].example
-    canary, say = ("t", "trigger.canary", {}), ("say", "post", {"channel": "#security", "text": "Decoy {{ t.memo }}"})
+    canary, say = ("t", "trigger.canary", {}), ("say", "post", {"channel": "ch_101", "text": "Decoy {{ t.memo }}"})
     hook, sev = ("t", "trigger.webhook", {}), ("sev", "field", {"path": "severity"})
     schedule = ("t", "trigger.schedule", {"cron": "0 9 * * 1-5"})
 
@@ -1451,24 +1453,24 @@ def _example(kind: str, catalog: dict[str, Kind]) -> dict:
         if kind == "trigger.canary":
             return g([("t", kind, w), say], [["t.fire", "say.in"]])
         if kind == "trigger.schedule":
-            return g([("t", kind, w), ("say", "post", {"channel": "#eng", "text": "Morning: {{ t.at }}"})],
+            return g([("t", kind, w), ("say", "post", {"channel": "ch_102", "text": "Morning: {{ t.at }}"})],
                      [["t.fire", "say.in"]])
         if kind == "trigger.manual":
-            return g([("t", kind, w), ("say", "post", {"channel": "#eng", "text": "{{ t.by }} started it: {{ t.sha }}"})],
+            return g([("t", kind, w), ("say", "post", {"channel": "ch_102", "text": "{{ t.by }} started it: {{ t.sha }}"})],
                      [["t.fire", "say.in"]])
         return g([("t", kind, w), ("title", "field", {"path": "title"}),
-                  ("say", "post", {"channel": "#eng", "text": "Came: {{ title.value }}"})],
+                  ("say", "post", {"channel": "ch_102", "text": "Came: {{ title.value }}"})],
                  [["t.fire", "say.in"], ["t.event", "title.record"]])
     if kind in ("post", "wake", "panel", "needs_you"):
         return g([canary, (kind, kind, w)], [["t.fire", f"{kind}.in"]])
     if kind == "ask":
         return g([canary, ("ask", kind, w), ("real", "if", {"test": "is", "b": 1}),
                   ("rotate", "needs_you", {"person": "james", "title": "Rotate the keys"}),
-                  ("nobody", "post", {"channel": "#security", "text": "No answer about {{ t.memo }}"})],
+                  ("nobody", "post", {"channel": "ch_101", "text": "No answer about {{ t.memo }}"})],
                  [["t.fire", "ask.in"], ["ask.answered", "real.in"], ["ask.choice", "real.a"],
                   ["real.true", "rotate.in"], ["ask.timed_out", "nobody.in"]])
     if kind == "wait":
-        return g([canary, ("wait", kind, w), ("again", "post", {"channel": "#security", "text": "Still {{ t.memo }}"})],
+        return g([canary, ("wait", kind, w), ("again", "post", {"channel": "ch_101", "text": "Still {{ t.memo }}"})],
                  [["t.fire", "wait.in"], ["wait.done", "again.in"]])
     if kind in ("if", "stop"):
         return g([hook, sev, ("high", "if", {"test": "is", "b": "high"}),
@@ -1479,29 +1481,29 @@ def _example(kind: str, catalog: dict[str, Kind]) -> dict:
     if kind == "join":
         return g([hook, ("x", "wake", {"agent": "reviewer", "instructions": "Review it."}),
                   ("y", "wake", {"agent": "security", "instructions": "Check it."}), ("join", kind, w),
-                  ("say", "post", {"channel": "#eng"})],
+                  ("say", "post", {"channel": "ch_102"})],
                  [["t.fire", "x.in"], ["t.fire", "y.in"], ["x.done", "join.a"], ["y.done", "join.b"],
                   ["x.post", "join.x"], ["y.post", "join.y"], ["join.done", "say.in"], ["join.merged", "say.text"]])
     if kind in ("foreach", "const"):
         return g([schedule, ("tasks", "const", {"value": ["MB-1", "MB-2"], "type": "list"}), ("foreach", "foreach", {}),
-                  ("nudge", "post", {"channel": "#tasks", "text": "{{ foreach.index }}: {{ foreach.item }}"}),
-                  ("done", "post", {"channel": "#tasks", "text": "Nudged them all."})],
+                  ("nudge", "post", {"channel": "ch_103", "text": "{{ foreach.index }}: {{ foreach.item }}"}),
+                  ("done", "post", {"channel": "ch_103", "text": "Nudged them all."})],
                  [["t.fire", "foreach.in"], ["tasks.value", "foreach.list"], ["foreach.each", "nudge.in"],
                   ["nudge.done", "foreach.next"], ["foreach.finished", "done.in"]])
     if kind == "call":
         return g([schedule, ("call", kind, w), ("foreach", "foreach", {}),
-                  ("nudge", "post", {"channel": "#security", "text": "New: {{ foreach.item }}"})],
+                  ("nudge", "post", {"channel": "ch_101", "text": "New: {{ foreach.item }}"})],
                  [["t.fire", "call.in"], ["call.done", "foreach.in"], ["call.items", "foreach.list"],
                   ["foreach.each", "nudge.in"], ["nudge.done", "foreach.next"]])
     if kind == "run":
-        return g([schedule, ("refresh", kind, w), ("say", "post", {"channel": "#gtm", "text": "{{ refresh.days }} days"}),
-                  ("oops", "post", {"channel": "#gtm", "text": "The refresh failed: {{ refresh.why }}"})],
+        return g([schedule, ("refresh", kind, w), ("say", "post", {"channel": "ch_104", "text": "{{ refresh.days }} days"}),
+                  ("oops", "post", {"channel": "ch_104", "text": "The refresh failed: {{ refresh.why }}"})],
                  [["t.fire", "refresh.in"], ["refresh.done", "say.in"], ["refresh.failed", "oops.in"]])
     if kind == "field":
-        return g([hook, ("field", kind, w), ("say", "post", {"channel": "#eng", "text": "PR: {{ field.value }}"})],
+        return g([hook, ("field", kind, w), ("say", "post", {"channel": "ch_102", "text": "PR: {{ field.value }}"})],
                  [["t.fire", "say.in"], ["t.event", "field.record"]])
     return g([canary, ("template", kind, {"text": "Decoy {memo}, from {ip}"}),
-              ("say", "post", {"channel": "#security"})],
+              ("say", "post", {"channel": "ch_101"})],
              [["t.fire", "say.in"], ["t.memo", "template.memo"], ["t.src_ip", "template.ip"],
               ["template.text", "say.text"]])
 
