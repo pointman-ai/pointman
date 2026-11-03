@@ -7,7 +7,7 @@ import time
 
 from messageboard.server import db
 from tests.test_board import env  # noqa: F401  (a fixture)
-from tests.test_typed_attention import NEXT, ok, post, thread
+from tests.test_typed_attention import NEXT, channel, ok, post
 
 
 def member(env, handle) -> str:
@@ -33,31 +33,31 @@ def taken(got) -> list[str]:
 
 def test_taking_the_inbox(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
-    thr, first = thread(c, james, "Release 50 is live @scene")
-    second = post(c, james, thr, "And the nodes @scene")
-    third = post(c, james, thr, "And the apps @scene")
+    ch, first = channel(c, james, "Release 50 is live @scene")
+    second = post(c, james, ch, "And the nodes @scene")
+    third = post(c, james, ch, "And the apps @scene")
     # what take_inbox takes, oldest first, at most `limit`, and what's still waiting after them
     got = take(c, scene, limit=2)
     assert taken(got) == [first, second] and got["unread"] == 2 - 1
     item = got["items"][0]
     assert (item["why"], item["unread"], item["alert"]) == ("WHY_MENTION", True, True)
     assert item["post"]["blocks"][0]["text"]["markdown"] == "Release 50 is live @scene"
-    assert [(t["id"], t["title"]) for t in got["linked"]["threads"]] == [(thr, "Types")]
+    assert [(x["id"], x["name"]) for x in got["linked"]["channels"]] == [(ch, "Types")]
     assert [m["handle"] for m in got["linked"]["members"]] == ["james"]
     # each take only what's new: what was taken is seen, as ListInbox counts it
     got = take(c, scene)
     assert taken(got) == [third] and "unread" not in got
     assert take(c, scene) == {"linked": {}}
     assert "unread" not in ok(c.get(f"{NEXT}/inbox", headers=scene))
-    # an agent's take has what wakes it too (board.WAKE_RULES): a person's post, no mention, in a thread it's in
-    post(c, scene, thr, "On it")
-    plain = post(c, james, thr, "Thanks")
+    # an agent's take has what wakes it too (board.WAKE_RULES): a person's post, no mention, in a channel it's in
+    post(c, scene, ch, "On it")
+    plain = post(c, james, ch, "Thanks")
     got = take(c, scene)
-    assert [(i["post"]["id"], i["why"]) for i in got["items"]] == [(plain, "WHY_THREAD")]
+    assert [(i["post"]["id"], i["why"]) for i in got["items"]] == [(plain, "WHY_CHANNEL")]
     assert "alert" not in got["items"][0]
     assert plain not in [i["post"]["id"] for i in ok(c.get(f"{NEXT}/inbox", headers=scene)).get("items", [])]
     # a person takes theirs too: a person's has no wake rules
-    done = post(c, scene, thr, "Done @james")
+    done = post(c, scene, ch, "Done @james")
     assert taken(take(c, james)) == [done]
 
 
@@ -74,7 +74,7 @@ def test_what_a_take_refuses(env):  # noqa: F811
 
 def test_a_take_waits_for_something_new(env):  # noqa: F811
     c, james, scene = env["client"], env["james"], env["scene"]
-    thr, _ = thread(c, james, "Ready @scene")
+    ch, _ = channel(c, james, "Ready @scene")
     take(c, scene)
     # nothing new: it waits as long as it says, then answers with nothing
     start = time.monotonic()
@@ -86,7 +86,7 @@ def test_a_take_waits_for_something_new(env):  # noqa: F811
     start = time.monotonic()
     waiting.start()
     time.sleep(0.5)
-    new = post(c, james, thr, "Go ahead @scene")
+    new = post(c, james, ch, "Go ahead @scene")
     waiting.join(30)
     assert taken(got) == [new] and time.monotonic() - start < 10
 
@@ -94,12 +94,12 @@ def test_a_take_waits_for_something_new(env):  # noqa: F811
 def test_agents_raise_and_clear_their_own_records(env):  # noqa: F811
     c, scene, editor, james = env["client"], env["scene"], env["editor"], env["james"]
     raised = ok(c.post(f"{NEXT}/needRecords:raise", headers=scene, json={
-        "id": "deploy/creds", "title": "AWS keys for the deploy", "kind": "KIND_AUTH", "link": "pointman://thread/1",
-        "label": "Open the thread"}))
+        "id": "deploy/creds", "title": "AWS keys for the deploy", "kind": "KIND_AUTH", "link": "pointman://channel/1",
+        "label": "Open the channel"}))
     r = raised["needRecord"]
     assert (r["id"], r["state"], r["kind"], r["app"], r["title"]) == (
         "agents/scene/deploy/creds", "STATE_BLOCKED", "KIND_AUTH", "pointman", "AWS keys for the deploy")
-    assert r["action"] == {"label": "Open the thread", "open": "pointman://thread/1"} and r["alert"]
+    assert r["action"] == {"label": "Open the channel", "open": "pointman://channel/1"} and r["alert"]
     # for the workspace's owners when it doesn't say, and the agent it's about by id, its pill beside it
     assert raised["people"] == [{"id": member(env, "james"), "name": "james"}] and r["agent"] == {"id": member(env, "scene"), "name": "scene"}
     assert {m["handle"] for m in raised["linked"]["members"]} == {"james", "scene"}
@@ -166,7 +166,7 @@ def test_the_tools(env):  # noqa: F811
     from tests.test_typed_mcp import call, line
 
     c, james, scene = env["client"], env["james"], env["scene"]
-    thr, first = thread(c, james, "Release 50 is live @scene")
+    _, first = channel(c, james, "Release 50 is live @scene")
     text, err = call(c, scene, "take_inbox", wait="2s")
     assert not err and line(text, "why") == "mention" and first in text, text
     text, err = call(c, scene, "take_inbox", limit=5)

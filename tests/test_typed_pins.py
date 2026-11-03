@@ -1,23 +1,28 @@
 """The posts you pin, through the typed routes (TYPES-5; docs/dev/pins.md, MB-624): PinPost and UnpinPost on a post,
-and your pins listed with the summaries of their posts, threads, channels and authors."""
+and your pins listed with the summaries of their posts, channels and authors."""
 
 from tests.test_board import env  # noqa: F401  (a fixture)
-from tests.test_typed_conversations import NEXT, linked_ids, new_post, new_thread, ok
+from tests.test_typed_conversations import NEXT, linked_ids, new_channel, new_post, ok
 
 
 def test_pins_through_the_typed_routes(env):  # noqa: F811
     c, james, scene, editor = env["client"], env["james"], env["scene"], env["editor"]
-    tid = new_thread(c, james, "Pins", "Root")["id"]
-    first = new_post(c, scene, tid, "Worth keeping")["id"]
-    second = new_post(c, scene, tid, "This one too")["id"]
+    ch = new_channel(c, james, "Pins", "Root")["id"]
+    first = new_post(c, scene, ch, "Worth keeping")["id"]
+    second = new_post(c, scene, ch, "This one too")["id"]
     r = ok(c.post(f"{NEXT}/posts/{first}:pin", headers=james, json={}))
     pin = r["pin"]
-    assert pin["post"] == {"id": first} and pin["thread"] == {"id": tid} and not pin.get("side")
+    assert pin["post"] == {"id": first} and pin["channel"] == {"id": ch} and not pin.get("withThread")
+    assert "inThread" not in pin
     assert pin["excerpt"] == "Worth keeping" and pin["pinnedAt"].endswith("Z") and not pin.get("missing")
-    assert first in linked_ids(r, "posts") and tid in linked_ids(r, "threads")
-    assert pin["channel"]["id"] in linked_ids(r, "channels") and pin["author"]["id"] in linked_ids(r, "members")
-    # again: only `side` changes
-    assert ok(c.post(f"{NEXT}/posts/{first}:pin", headers=james, json={"side": True}))["pin"]["side"] is True
+    assert first in linked_ids(r, "posts") and ch in linked_ids(r, "channels")
+    assert pin["author"]["id"] in linked_ids(r, "members")
+    # again: only `with_thread` changes
+    assert ok(c.post(f"{NEXT}/posts/{first}:pin", headers=james, json={"with_thread": True}))["pin"]["withThread"] is True
+    # a reply's pin names the thread it's in
+    reply = new_post(c, scene, first, "In its thread")["id"]
+    assert ok(c.post(f"{NEXT}/posts/{reply}:pin", headers=james, json={}))["pin"]["inThread"] == {"id": first}
+    assert ok(c.post(f"{NEXT}/posts/{reply}:unpin", headers=james)) == {}
     ok(c.post(f"{NEXT}/posts/{second}:pin", headers=james, json={}))
     # yours alone, newest first, paged; a post's own read says you pinned it
     page = ok(c.get(f"{NEXT}/pins", headers=james, params={"limit": 1}))
@@ -25,7 +30,7 @@ def test_pins_through_the_typed_routes(env):  # noqa: F811
     rest = ok(c.get(f"{NEXT}/pins", headers=james, params={"after": page["page"]["next"]}))
     assert [p["post"]["id"] for p in rest["postPins"]] == [first]
     assert "postPins" not in ok(c.get(f"{NEXT}/pins", headers=editor))
-    assert ok(c.get(f"{NEXT}/posts/{first}", headers=james))["activity"]["pinned"] == "PINNED_SIDE"
+    assert ok(c.get(f"{NEXT}/posts/{first}", headers=james))["activity"]["pinned"] == "PINNED_THREAD"
     assert "pinned" not in ok(c.get(f"{NEXT}/posts/{first}", headers=editor))["activity"]
     # a deleted post's pin stays, marked missing
     assert ok(c.delete(f"{NEXT}/posts/{second}", headers=james)) == {}
