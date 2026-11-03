@@ -245,6 +245,14 @@ def test_only_the_person_whose_sign_in_it_is_finishes_it(node, monkeypatch):
                                                                                                 "sheep")
 
 
+def test_a_go_link_sends_browsers_only_to_https_or_this_machine():
+    # MB-820: what core's /oauth/go may 302 to, as a node gives it
+    assert oauth.provider_link("https://accounts.google.com/o/oauth2/v2/auth?state=s")
+    assert oauth.provider_link("http://127.0.0.1:8123/oauth/authorize") and oauth.provider_link("http://localhost/a")
+    for bad in ("http://evil.example/a", "javascript:alert(1)", "pointman://finish-sign-in#t", "", None):
+        assert not oauth.provider_link(bad), bad
+
+
 def test_only_a_node_asks_whose_a_session_is(node):
     c = node["c"]
     assert c.post("/api/agent/oauth/person", headers=node["mac"],

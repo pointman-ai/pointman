@@ -30,6 +30,7 @@ import hashlib
 import logging
 import re
 import threading
+from urllib.parse import urlsplit
 
 from ..typed import jobparams
 from . import board, db, ext_scope, finishes, mcp_servers, names, vault
@@ -104,7 +105,7 @@ def register(conn, *, state: str, extension: str, machine: str, person_id: int, 
     if len(state or "") < 16:
         raise OAuthError("a state must be at least 16 characters")
     t = db.now()
-    if url and url.startswith("https://"):
+    if provider_link(url):
         with _lock:
             for k, v in list(_pages.items()):
                 if v[1] < t:
@@ -120,6 +121,13 @@ def register(conn, *, state: str, extension: str, machine: str, person_id: int, 
                         used_at = NULL""",
                  (_hash(state), check_extension(extension), names.machine_number(conn, machine, make=True), person_id,
                   started_by, t, t + STATE_SECONDS))
+
+
+def provider_link(url: str | None) -> bool:
+    """A provider's page core's go link may send a browser to: https, or http on this machine (a provider run locally,
+    as tests' is)."""
+    p = urlsplit(url or "")
+    return p.scheme == "https" or (p.scheme == "http" and p.hostname in ("127.0.0.1", "localhost", "::1"))
 
 
 def page(conn, h: str) -> str | None:

@@ -35,7 +35,7 @@ import threading
 import time
 
 from ..typed import jobparams
-from . import audit, board, db, finishes, names, vault
+from . import audit, board, db, finishes, names, oauth, vault
 
 CODE_SECONDS = 300
 GIVE_UP = 600
@@ -176,7 +176,7 @@ def took_state(conn, request_id: int, result: dict | None, done: bool) -> None:
             if v[1] < t:
                 _states.pop(k, None)
         _states[_hash(said)] = (s["id"], s["created_at"] + GIVE_UP_WAITING, False,
-                                page if isinstance(page, str) and page.startswith("https://") else None)
+                                page if isinstance(page, str) and oauth.provider_link(page) else None)
     result["redirects"] = True
 
 
