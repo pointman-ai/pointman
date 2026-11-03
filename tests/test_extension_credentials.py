@@ -40,3 +40,14 @@ def test_the_form_is_data_the_manifest_checks():
             manifest(FORM.replace(old, new))
     with pytest.raises(ManifestError, match="appears twice"):
         manifest(FORM + FORM.split("\n\n", 1)[1])            # the same [[credentials]] block again
+
+
+def test_a_sign_in_form_may_name_a_shared_client():
+    """MB-841: a sign-in form names the provider whose shared OAuth client core may have; only a sign-in form can."""
+    shared = FORM + 'sign_in = true\nshared_client = "google"\n'
+    assert manifest(shared).credentials[0].shared_client == "google"
+    assert manifest().credentials[0].shared_client is None
+    with pytest.raises(ManifestError, match="only a form with sign_in = true"):
+        manifest(FORM + 'shared_client = "google"\n')
+    with pytest.raises(ManifestError, match="shared_client"):
+        manifest(shared.replace('"google"', '"../google"'))

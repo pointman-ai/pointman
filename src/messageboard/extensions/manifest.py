@@ -766,6 +766,11 @@ class Credential(_Strict):
                                                      "apps offer Sign in, the extension's `credentials.sign_in` gives "
                                                      "a link, `credentials.code` takes the code the page shows and "
                                                      "gives the value, and the node seals it into the vault")
+    shared_client: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{0,31}$",
+                                      description="a sign-in's provider whose shared OAuth client the core may have "
+                                                  "(google, MB-841): with one, the sign-in comes back to its "
+                                                  "redirect_uri, and the extension exchanges and refreshes through "
+                                                  "core (`oauth.shared_client`, `oauth.token`)")
 
     @field_validator("value")
     @classmethod
@@ -775,6 +780,12 @@ class Credential(_Strict):
         except re.error as e:
             raise ValueError(f"credentials.value isn't a regular expression: {e}") from None
         return v
+
+    @model_validator(mode="after")
+    def _shared(self) -> Credential:
+        if self.shared_client and not self.sign_in:
+            raise ValueError("credentials.shared_client: only a form with sign_in = true signs in with a shared client")
+        return self
 
     @property
     def labelled(self) -> bool:

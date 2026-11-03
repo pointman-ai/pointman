@@ -568,6 +568,58 @@ class CredentialsWaitResponse(_message.Message):
     value: str
     def __init__(self, value: _Optional[str] = ...) -> None: ...
 
+class OauthSharedClientRequest(_message.Message):
+    __slots__ = ("provider",)
+    PROVIDER_FIELD_NUMBER: _ClassVar[int]
+    provider: str
+    def __init__(self, provider: _Optional[str] = ...) -> None: ...
+
+class OauthSharedClientResponse(_message.Message):
+    __slots__ = ("shared", "client_id", "redirect_uri")
+    SHARED_FIELD_NUMBER: _ClassVar[int]
+    CLIENT_ID_FIELD_NUMBER: _ClassVar[int]
+    REDIRECT_URI_FIELD_NUMBER: _ClassVar[int]
+    shared: bool
+    client_id: str
+    redirect_uri: str
+    def __init__(self, shared: _Optional[bool] = ..., client_id: _Optional[str] = ..., redirect_uri: _Optional[str] = ...) -> None: ...
+
+class OauthTokenRequest(_message.Message):
+    __slots__ = ("provider", "code", "refresh_token")
+    PROVIDER_FIELD_NUMBER: _ClassVar[int]
+    CODE_FIELD_NUMBER: _ClassVar[int]
+    REFRESH_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    provider: str
+    code: OauthCodeGrant
+    refresh_token: str
+    def __init__(self, provider: _Optional[str] = ..., code: _Optional[_Union[OauthCodeGrant, _Mapping]] = ..., refresh_token: _Optional[str] = ...) -> None: ...
+
+class OauthCodeGrant(_message.Message):
+    __slots__ = ("code", "verifier", "redirect_uri")
+    CODE_FIELD_NUMBER: _ClassVar[int]
+    VERIFIER_FIELD_NUMBER: _ClassVar[int]
+    REDIRECT_URI_FIELD_NUMBER: _ClassVar[int]
+    code: str
+    verifier: str
+    redirect_uri: str
+    def __init__(self, code: _Optional[str] = ..., verifier: _Optional[str] = ..., redirect_uri: _Optional[str] = ...) -> None: ...
+
+class OauthTokenResponse(_message.Message):
+    __slots__ = ("access_token", "expires_in", "token_type", "scope", "refresh_token", "id_token")
+    ACCESS_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_IN_FIELD_NUMBER: _ClassVar[int]
+    TOKEN_TYPE_FIELD_NUMBER: _ClassVar[int]
+    SCOPE_FIELD_NUMBER: _ClassVar[int]
+    REFRESH_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    ID_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    access_token: str
+    expires_in: int
+    token_type: str
+    scope: str
+    refresh_token: str
+    id_token: str
+    def __init__(self, access_token: _Optional[str] = ..., expires_in: _Optional[int] = ..., token_type: _Optional[str] = ..., scope: _Optional[str] = ..., refresh_token: _Optional[str] = ..., id_token: _Optional[str] = ...) -> None: ...
+
 class McpInfoRequest(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...

@@ -240,6 +240,13 @@ def allows_secret(patterns: list[str], name: str) -> bool:
                for p in patterns)
 
 
+def shares_client(manifest: dict, provider: str) -> bool:
+    """Whether a sign-in form of the manifest names `provider` as its `shared_client` (MB-841): only then does the
+    node take `oauth.shared_client` and `oauth.token` for it."""
+    return bool(provider) and any(c.get("sign_in") and c.get("shared_client") == provider
+                                  for c in manifest.get("credentials") or [])
+
+
 class StandInNode:
     def __init__(self, root: str | Path = ".", *, settings: dict | None = None,
                  secrets: dict[str, str] | None = None, methods: dict[str, Callable[[Any], Any]] | None = None,
@@ -249,8 +256,10 @@ class StandInNode:
         """root: the extension's folder (its extension.toml). secrets: the vault as the extension may see
         it, by name; secret.get and secret.list only reach the names its permissions cover. methods:
         anything more it may ask the node, by method: a fake gets its request message (an `oauth.load`'s
-        OauthLoadRequest) and returns its response message. config_dir: its settings folder (a node's
-        `~/.config/pointman/extensions/<id>`); one in the state folder's parent when not given."""
+        OauthLoadRequest) and returns its response message; one that raises ExtensionFailed with a `code`
+        (`invalid_grant`) is core's refusal, its code kept as the node keeps it. config_dir: its settings
+        folder (a node's `~/.config/pointman/extensions/<id>`); one in the state folder's parent when not
+        given."""
         self.root = Path(root).resolve()
         self.manifest = tomllib.loads((self.root / "extension.toml").read_text(encoding="utf-8"))
         self.id = self.manifest["extension"]["id"]
@@ -471,6 +480,10 @@ class StandInNode:
                 raise ExtensionFailed(f"{method} is the node's to ask, not the extension's")
             req = m.params.from_json(p) if m is not None else p
             self.asked.append((method, req))
+            if method in ("oauth.shared_client", "oauth.token") and not shares_client(self.manifest, req.provider):
+                # as the node does, before anything is asked (MB-841)
+                raise ExtensionFailed(f'{self.id} may not use a shared "{req.provider}" client: none of its sign-in '
+                                      "forms names it")
             if method in self.methods:
                 got = self.methods[method](req)
                 if m is not None:
@@ -495,6 +508,9 @@ class StandInNode:
                 raise ExtensionFailed(f"no method {method}")
         except Exception as e:  # noqa: BLE001 - the extension gets the reason, as from a node
             reply = {"error": {"code": -32000, "message": str(e)}}
+            code = getattr(e, "code", None)
+            if isinstance(code, str) and code:     # a fake's ExtensionFailed(code=…): core's, as the node keeps it
+                reply["error"]["data"] = {"code": code}
         try:
             self._send({"jsonrpc": "2.0", "id": msg["id"], **reply})
         except ExtensionFailed:

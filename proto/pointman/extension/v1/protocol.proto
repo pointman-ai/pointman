@@ -163,6 +163,12 @@ service ExtensionHostService {
   rpc OauthSave(OauthSaveRequest) returns (OauthSaveResponse);
   // Whose tokens this machine refreshes.
   rpc OauthPeople(OauthPeopleRequest) returns (OauthPeopleResponse);
+  // The provider's shared OAuth client on this core, Pointman's own, or none (MB-841): for a provider one of its
+  // credentials forms names as its shared_client.
+  rpc OauthSharedClient(OauthSharedClientRequest) returns (OauthSharedClientResponse);
+  // A code exchanged, or a refresh token refreshed, with that shared client, through core; the client's secret never
+  // leaves the cloud.
+  rpc OauthToken(OauthTokenRequest) returns (OauthTokenResponse);
   // Bring an agent into one of its call panes as a live session (permissions.agents; docs/dev/call.md).
   rpc AgentsJoin(AgentsJoinRequest) returns (AgentsJoinResponse);
   // Words for the live session, as the person said them.
@@ -606,6 +612,56 @@ message CredentialsWaitRequest {
 message CredentialsWaitResponse {
   // What goes in the vault: never shown or logged.
   string value = 1 [(buf.validate.field).string.min_len = 1];
+}
+
+// A form with `shared_client` signs in with the provider's shared client, when core has one (MB-841): the extension
+// asks for it, sends people to Google with its client_id and the redirect_uri CredentialsSignIn gave (the cloud's
+// callback), and exchanges and refreshes through OauthToken. Only for a provider one of its forms names.
+message OauthSharedClientRequest {
+  // As the form's shared_client: google.
+  string provider = 1 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9_]{0,31}$"];
+}
+
+message OauthSharedClientResponse {
+  // False: this core has none for the provider (a self-hosted core), and the extension uses its own client.
+  bool shared = 1;
+  string client_id = 2;
+  // Where the provider sends the browser back: the cloud's callback, which routes it to this core.
+  string redirect_uri = 3;
+}
+
+// Core's error comes back as the call's error, with core's code kept (its JSON-RPC error's data.code): invalid_grant
+// (sign in again), upstream (try later), not_yours (a code or token issued to another workspace), no_shared_client.
+message OauthTokenRequest {
+  string provider = 1 [(buf.validate.field).string.pattern = "^[a-z][a-z0-9_]{0,31}$"];
+  oneof grant {
+    option (buf.validate.oneof).required = true;
+    // A sign-in's code, exchanged.
+    OauthCodeGrant code = 2;
+    // A refresh token, refreshed. Never shown or logged.
+    string refresh_token = 3 [(buf.validate.field).string.min_len = 1];
+  }
+}
+
+// The code a sign-in's redirect brought back, with its PKCE verifier and the redirect_uri it was sent to. Never shown
+// or logged.
+message OauthCodeGrant {
+  string code = 1 [(buf.validate.field).string.min_len = 1];
+  string verifier = 2 [(buf.validate.field).string.min_len = 1];
+  string redirect_uri = 3 [(buf.validate.field).string.prefix = "https://"];
+}
+
+// The provider's own answer, fields as it names them. Never shown or logged.
+message OauthTokenResponse {
+  string access_token = 1;
+  // Seconds.
+  int64 expires_in = 2;
+  string token_type = 3;
+  string scope = 4;
+  // On an exchange, and when the provider gives a new one.
+  optional string refresh_token = 5;
+  // On an exchange.
+  optional string id_token = 6;
 }
 
 // ---- An [mcp] extension's server (docs/dev/extensions.md, MCP servers through the node)
