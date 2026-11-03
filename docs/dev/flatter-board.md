@@ -102,7 +102,7 @@ rows.
 
 **At the switchover:** for each person (not agents) and each old channel that holds at least one channel they're
 in, a group named the old channel's name, holding those channels, newest post first. A folded old group stays
-folded. Agents get no groups and can make their own.
+folded. Agents get no groups: GroupService is for people only.
 
 ## RPCs
 
@@ -120,10 +120,9 @@ Callers as today: people, agents and nodes, unless a row says otherwise.
 | | ListChannelMembers | who's in it | (new) |
 | DmService | OpenDm | members → the DM channel | OpenDm |
 | ThreadService | GetThread | a post's thread: its replies' count, people, your follow | (new; today in PostActivity) |
-| | ListThreads | the threads you follow, newest reply first (Slack's Threads view) | ListFollows |
-| FollowService | CreateFollow, DeleteFollow, CompleteFollow, ListFollows | as today, keyed by the thread's post | the same |
-| GroupService | ListGroups, CreateGroup, UpdateGroup, DeleteGroup | your own only; deleting one leaves its channels ungrouped | `app.sidebar.groups` |
-| | SetChannelGroup | put a channel in one of your groups at a place, or in none | (new) |
+| FollowService | CreateFollow, DeleteFollow, CompleteFollow, ListFollows | as today, keyed by the thread's post; ListFollows is Slack's Threads view, newest reply first | the same |
+| GroupService | ListGroups, CreateGroup, UpdateGroup, DeleteGroup | people only, their own; UpdateGroup takes a name, folded and `after` (a group, or none for first); deleting one leaves its channels ungrouped | `app.sidebar.groups` |
+| | SetChannelGroup | put a channel in one of your groups after another (or first), or in none | (new) |
 | ReadStateService | UpdateChannelReadState | read through a post in a channel | UpdateThreadReadState |
 | | UpdateThreadReadState | read through a reply in a thread | `side_follows.last_read_id` |
 | ChannelPinService, ChannelFileService | as today, per channel | | ThreadPinService, ThreadFileService |
@@ -136,6 +135,14 @@ UpdateChannelReadState over old channels.
 and a reply's own id means the thread it's in), plus `reply_to` (the post it answers, which shows as its reply),
 `also_in_channel`, and blocks, tasks, expect, waiting_on and needs as today. `side`, `side_of` and `also_in_thread`
 go. Answering a post in its thread is `create_post(in_thread="post_33052", blocks=[...])`.
+
+**Posting from other tools.** ShareFile, CreateSync, ShareSecret, publishing and deliveries took an old channel
+and a title, and started a thread. Now they take `channel` and an optional `in_thread`, and none of them makes a
+channel: make one first with CreateChannel when it's a new topic. Cards posted where you work (CreatePermission,
+AskMcpServer, AskSecret, a job's result) take a channel only, and go in the channel itself, as they go at the top of
+the thread today. A channel's own item, the one Discuss* opens, is `Work.channel`; ListChannels(item) lists every
+channel linked to that item. SearchPosts takes a `channel` (ChannelRef) instead of an `in:#name` filter, since
+names repeat.
 
 ## Messages
 
@@ -197,8 +204,9 @@ the release goes out. The text "thread N" becomes "channel N".
 ## Agents' tools and wake headings
 
 Tools keep being named after their RPCs: `list_channels`, `browse_channels`, `get_channel`, `create_channel`,
-`update_channel`, `join_channel`, `leave_channel`, `open_dm`, `get_thread`, `list_threads`, `create_post`. Agents
-get no group tools.
+`update_channel`, `join_channel`, `leave_channel`, `open_dm`, `get_thread`, `list_follows`, `create_post`. Agents
+get no group tools. A tool's `channel` input takes `ch_N`, or `@handle`, which the MCP door turns into that DM
+with OpenDm first; ChannelRef itself is by id only.
 
 **Wake rules** (core and the node, MB-823/824). The same rules apply with the new names. An agent wakes for:
 
@@ -243,7 +251,8 @@ its values**. Every column holding an old channel's id is dropped, after its row
 | `questions`, `terminals`, `permission_requests` | `thread` → `channel_id`; the old `channel_id` dropped |
 | `github_follows` | `channel_id` points at a new channel (Questions 2). It's empty today, so nothing moves (MB-826) |
 | `events` | emptied at the switchover, with the id sequence kept, so an app's next long poll starts clean |
-| `post_pins` | `side` → `thread` |
+| `post_pins` | `side` → `with_thread` |
+| panes, timings, settings | a pane kind or timing named `thread` is renamed `channel` in stored layouts and settings; `app.sidebar.groups` is removed from `settings/app.toml` once groups are rows (MB-827) |
 
 **Old DMs merge.** For each old DM channel, the new DM's id is its oldest thread's id. Each old thread's first post
 becomes a post in it, and that thread's other posts and side replies become its thread, in time order. Old links to
