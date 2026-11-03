@@ -1129,7 +1129,7 @@ CREATE TABLE IF NOT EXISTS secrets (
     machine_id bigint REFERENCES machines(id),          -- where it was read; none when an app sealed it (vault.APP)
     recipients text NOT NULL,
     channel_id bigint REFERENCES channels(id),
-    title text,
+    in_thread bigint REFERENCES messages(id),           -- the post whose thread its announcement goes in
     text text,
     message_id bigint REFERENCES messages(id),
     status text NOT NULL DEFAULT 'reading',
