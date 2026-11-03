@@ -7,6 +7,7 @@ package pointman.v1;
 
 import "buf/validate/validate.proto";
 import "google/protobuf/duration.proto";
+import "google/protobuf/field_mask.proto";
 import "pointman/v1/agents.proto";
 import "pointman/v1/blocks.proto";
 import "pointman/v1/common.proto";
@@ -75,14 +76,8 @@ service DmService {
 // Threads: a post's replies, named by that post.
 service ThreadService {
   // A post's thread: how many replies, who replied, and whether you follow it. Its replies are ListPosts' with
-  // `in_thread`.
+  // `in_thread`; the threads you follow are ListFollows'.
   rpc GetThread(GetThreadRequest) returns (GetThreadResponse) {
-    option (pointman.v1.callers) = CALLER_PERSON;
-    option (pointman.v1.callers) = CALLER_AGENT;
-    option (pointman.v1.callers) = CALLER_NODE;
-  }
-  // The threads you follow, the newest reply first, each with what's unread for you.
-  rpc ListThreads(ListThreadsRequest) returns (ListThreadsResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
     option (pointman.v1.callers) = CALLER_AGENT;
     option (pointman.v1.callers) = CALLER_NODE;
@@ -99,7 +94,7 @@ service GroupService {
   rpc CreateGroup(CreateGroupRequest) returns (CreateGroupResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
   }
-  // Rename one of your groups, or fold or unfold it.
+  // Rename one of your groups, fold or unfold it, or move it among your groups.
   rpc UpdateGroup(UpdateGroupRequest) returns (UpdateGroupResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
   }
@@ -107,8 +102,8 @@ service GroupService {
   rpc DeleteGroup(DeleteGroupRequest) returns (DeleteGroupResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
   }
-  // Put a channel in one of your groups, at a place among its channels, or in none. A channel is in at most one of
-  // your groups, so it leaves any other.
+  // Put a channel in one of your groups, after another of its channels (or first), or in none. A channel is in at
+  // most one of your groups, so it leaves any other.
   rpc SetChannelGroup(SetChannelGroupRequest) returns (SetChannelGroupResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
   }
@@ -259,6 +254,8 @@ message UpdateChannelRequest {
   optional string topic = 4 [(pointman.v1.text) = TEXT_KIND_TITLE, (buf.validate.field).string.max_len = 500];
   // The task, epic or project it's for now: its id or ref (MB-12).
   optional ItemRef item = 5;
+  // Which of them to change: the fields given when unset. A field named here and left out is cleared.
+  google.protobuf.FieldMask update_mask = 6;
 }
 // What UpdateChannel answers: the channel, with the summaries of what it links.
 message UpdateChannelResponse {
@@ -338,20 +335,6 @@ message GetThreadResponse {
   reserved 3 to 10;
   reserved "present", "status", "posts", "activity", "earlier", "pins", "runs", "available";
 }
-message ListThreadsRequest {
-  WorkspaceRef workspace = 1;
-  PageRequest page = 3;
-  // Before MB-822: an old channel's or a project's threads, now ListChannels'.
-  reserved 2, 4, 5;
-  reserved "channel", "project", "archived";
-  // Only those with replies you haven't read.
-  bool unread = 6;
-}
-message ListThreadsResponse {
-  repeated Thread threads = 1;   // the newest reply first
-  Linked linked = 2;             // their posts and channels, once each
-  PageInfo page = 3;
-}
 message ListGroupsRequest {
   WorkspaceRef workspace = 1;
 }
@@ -379,6 +362,10 @@ message UpdateGroupRequest {
   ];
   // Folded (true) or open (false) in your sidebar.
   optional bool folded = 4;
+  // Its place among your groups: after this one. Named in update_mask and left out: first.
+  optional GroupRef after = 5;
+  // Which of them to change: the fields given when unset. A field named here and left out is cleared.
+  google.protobuf.FieldMask update_mask = 6;
 }
 message UpdateGroupResponse {
   Group group = 1;

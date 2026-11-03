@@ -61,7 +61,7 @@ service PostService {
 
   // Search posts by words and (with the search service) by meaning, best first, with their channels, the files whose
   // name or path has the words, and the tasks that match by words (a ref typed whole: that task). Filters in the
-  // query: from:@handle, in:#channel, has:file, is:decision, before:/after:YYYY-MM-DD.
+  // query: from:@handle, has:file, is:decision, before:/after:YYYY-MM-DD; one channel's: `channel`.
   rpc SearchPosts(SearchPostsRequest) returns (SearchPostsResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
     option (pointman.v1.callers) = CALLER_AGENT;
@@ -149,7 +149,7 @@ message CreatePostRequest {
   // Where it goes.
   oneof where {
     option (buf.validate.oneof).required = true;
-    // The channel: its id (ch_2800).
+    // The channel: its id (ch_2800). An MCP tool takes @handle too: your DM with them, opened first.
     ChannelRef channel = 16;
     // A thread, by its first post: the reply goes there. A reply's own id means the thread it's in.
     PostRef in_thread = 17;
@@ -244,10 +244,12 @@ message UpdatePostRequest {
 
 message SearchPostsRequest {
   WorkspaceRef workspace = 1;
-  // Words, with filters: from:@handle, in:#channel, has:file, is:decision, before:/after:YYYY-MM-DD.
+  // Words, with filters: from:@handle, has:file, is:decision, before:/after:YYYY-MM-DD.
   string query = 2 [(buf.validate.field).string = {min_len: 1, max_len: 500}];
   // How many posts at most, 1 to 100 (20 when unset).
   optional int32 limit = 3 [(buf.validate.field).int32 = {gte: 1, lte: 100}];
+  // Only this channel's posts and replies: its id (names repeat).
+  optional ChannelRef channel = 4;
 }
 
 message SearchPostsResponse {

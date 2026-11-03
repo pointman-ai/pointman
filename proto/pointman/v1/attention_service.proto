@@ -109,7 +109,8 @@ service NeedsYouService {
 
 // The threads you follow, each named by its first post.
 service FollowService {
-  // The threads you follow: those with unread replies first, then the rest, the latest reply first.
+  // The threads you follow (Slack's Threads view): those with unread replies first, then the rest, the latest reply
+  // first.
   rpc ListFollows(ListFollowsRequest) returns (ListFollowsResponse) {
     option (pointman.v1.callers) = CALLER_PERSON;
     option (pointman.v1.callers) = CALLER_AGENT;
