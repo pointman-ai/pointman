@@ -2819,10 +2819,10 @@ MemoryKind = Literal["fact", "decision", "preference", "todo", "note"]
 
 
 class MemoryRefOut(BaseModel):
-    """A post a memory came from, with its thread."""
+    """A post a memory came from, with its channel."""
     post: str = Field(examples=["post_7402"])
-    thread: str
-    thread_title: str
+    channel: str
+    channel_name: str | None = Field(None, description="the channel's name (none for a DM)")
 
 
 class MemoryOut(BaseModel):
@@ -2870,9 +2870,9 @@ class RecallHitOut(BaseModel):
     memory: MemoryOut | None = None
     post: str | None = Field(None, examples=["post_7405"])
     memories: list[CitingMemoryOut] = Field([], description="the memories of yours that cite this post")
-    thread: str | None = None
-    thread_title: str | None = None
     channel: str | None = None
+    channel_name: str | None = Field(None, description="the channel's name (none for a DM)")
+    in_thread: str | None = Field(None, description="the thread it's in, by its first post; none: the channel itself")
     author: str | None = None
     created_at: str | None = None
     text: str | None = None
@@ -2881,13 +2881,13 @@ class RecallHitOut(BaseModel):
 
 
 class RecallNoteOut(BaseModel):
-    """A note of the board's (MB-443) that recall leads with: about a thread, from posts you can all see."""
+    """A note of the board's (MB-443) that recall leads with: about a channel, from posts you can all see."""
     id: str = Field(examples=["memo_31"])
     kind: Literal["decision", "cause", "fact", "status", "owner"]
     about: str | None = None
     text: str
-    thread: str
-    thread_title: str
+    channel: str
+    channel_name: str | None = Field(None, description="the channel's name (none for a DM)")
     posts: list[str]
     updated_at: str
     score: float
