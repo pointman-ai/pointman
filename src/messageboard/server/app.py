@@ -3278,8 +3278,11 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     @app.post("/api/channels")
     def new_channel(body: ChannelIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """A channel in the caller's workspace (their first, as an old /api route names none), as /v1's
+        CreateChannel makes it in its workspace (MB-819)."""
         with db.transaction(conn):
             cid = board.create_channel(conn, body.name, body.topic, p.member_id)
+            conn.execute("UPDATE channels SET workspace_id = ? WHERE id = ?", (audit.workspace_of(conn, p.member_id), cid))
         return one_channel(conn, cid, p)
 
     def one_channel(conn, cid: int, p: Principal) -> dict:
@@ -3290,11 +3293,22 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     @app.post("/api/dms")
     def open_dm(body: DMIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """The DM with someone in a workspace the caller is in, in that workspace (their first together), as /v1's
+        OpenDm (MB-819): anyone else is nobody here."""
         other = board.member_by_handle(conn, body.handle)
-        if other is None:
+        shared = other and conn.execute("""SELECT a.workspace_id FROM workspace_members a JOIN workspace_members b
+                                           ON b.workspace_id = a.workspace_id AND b.member_id = ?
+                                           WHERE a.member_id = ? ORDER BY a.workspace_id LIMIT 1""",
+                                        (other["id"], p.member_id)).fetchone()
+        if not shared:
             raise HTTPException(404, f"nobody called @{body.handle}")
         with db.transaction(conn):
             cid = board.dm(conn, [p.member_id, other["id"]])
+            made = conn.execute("SELECT workspace_id FROM channels WHERE id = ?", (cid,)).fetchone()
+            if made["workspace_id"] not in caller_workspaces(conn, p.member_id):
+                if conn.execute("SELECT COUNT(*) FROM messages WHERE channel_id = ?", (cid,)).fetchone()[0]:
+                    raise HTTPException(409, "that DM is in another workspace")
+                conn.execute("UPDATE channels SET workspace_id = ? WHERE id = ?", (shared[0], cid))
         return one_channel(conn, cid, p)
 
     @app.get("/api/channels/{cid}")
@@ -3304,9 +3318,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
     @app.get("/api/channels/{cid}/messages")
     def channel_messages(cid: int, before: int | None = None, after: int | None = None,
                          limit: int = Query(50, le=200), p: Principal = Depends(viewer), conn=Depends(get_db)):
-        ch = board.channel(conn, cid)
-        if not board.can_see(conn, ch, p.member_id):
-            raise HTTPException(404, "no such channel")
+        visible_channel(conn, cid, p)
         rows = board.history(conn, cid, before=before, after=after, limit=limit)
         return {"messages": messages_out(conn, rows, p.member_id),
                 "has_more": after is None and len(rows) == limit}
@@ -3321,8 +3333,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     @app.post("/api/channels/{cid}/messages")
     def create_post(cid: int, body: MessageIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        if board.channel(conn, cid)["deleted_at"] is not None:     # (board.post lets core's own posts in)
-            raise HTTPException(404, "no such channel")
+        visible_channel(conn, cid, p)    # (board.post lets core's own posts into a deleted one; its thread is cid's)
         if (mid := slash_spawn(conn, p, body.body, body.thread_id, cid)) is None and \
                 (mid := slash_pin(conn, p, body.body, body.thread_id)) is None and \
                 (mid := slash_github(conn, p, body.body, body.thread_id)) is None:
@@ -3400,9 +3411,14 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     # ------------------------------------------------------------ threads (the forum)
 
+    def sees_channel(conn, ch, p: Principal) -> bool:
+        """The caller may read channel `ch`: one of their workspaces' (MB-819: an old /api route names no workspace, so
+        an id alone mustn't reach another's), and board.can_see's (not deleted, or a DM they're in)."""
+        return ch["workspace_id"] in caller_workspaces(conn, p.member_id) and board.can_see(conn, ch, p.member_id)
+
     def visible_channel(conn, cid: int, p: Principal):
         ch = board.channel(conn, cid)
-        if not board.can_see(conn, ch, p.member_id):
+        if not sees_channel(conn, ch, p):
             raise HTTPException(404, "no such channel")
         return ch
 
@@ -3508,7 +3524,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         if body.channel_id is not None:
             return visible_channel(conn, body.channel_id, p)["id"]
         if body.channel:
-            return board.resolve_channel(conn, body.channel, p.member_id)["id"]
+            return visible_channel(conn, board.resolve_channel(conn, body.channel, p.member_id)["id"], p)["id"]
         raise HTTPException(400, "say where: thread_id, or a channel (a new thread there)")
 
     def syncs_seen(conn, p) -> list[dict]:
@@ -3578,7 +3594,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     def visible_message(conn, mid: int, p: Principal):
         m = board.message(conn, mid)
-        if not board.can_see(conn, board.channel(conn, m["channel_id"]), p.member_id):
+        if not sees_channel(conn, board.channel(conn, m["channel_id"]), p):
             raise HTTPException(404, "no such message")
         return m
 
@@ -3660,6 +3676,10 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     @app.delete("/api/messages/{mid}")
     def delete_message(mid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        # board.delete says who may (its author, or an admin), only in the caller's own workspaces (MB-819)
+        if board.channel(conn, board.message(conn, mid)["channel_id"])["workspace_id"] \
+                not in caller_workspaces(conn, p.member_id):
+            raise HTTPException(404, "no such message")
         with db.transaction(conn):
             board.delete(conn, mid, p.member_id, admin=p.admin)
         from ..typed.traces import collect_logs
@@ -3702,7 +3722,8 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         """Posts that match, best first (board.search: ranked, with filters like from:@x in:#y), the
         threads they're in, in the same order (each with its matching posts' ids), and files by name."""
         try:
-            rows = search.search(conn, p.member_id, q, limit, ctx.search_service)
+            rows = search.search(conn, p.member_id, q, limit, ctx.search_service,      # (their first workspace's:
+                                 workspace_id=audit.workspace_of(conn, p.member_id))    # MB-819)
         except board.BoardError as e:
             raise HTTPException(400, str(e))
         threads: dict[int, dict] = {}
@@ -3714,8 +3735,10 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
             threads[tid]["post_ids"].append(r["id"])
         text, _ = board.search_filters(q)
         like = f"%{db.like_escape(text.strip())}%"
-        found = conn.execute(ASSET_SELECT + f" WHERE {db.contains('a.title')} OR {db.contains('a.path')} "
-                             "ORDER BY a.updated_at DESC LIMIT ?", (like, like, limit)).fetchall() if text.strip() else []
+        seen, seen_args = seen_files(conn, p)       # only files the caller may see (MB-819)
+        found = conn.execute(ASSET_SELECT + f" WHERE ({db.contains('a.title')} OR {db.contains('a.path')}) AND {seen} "
+                             "ORDER BY a.updated_at DESC LIMIT ?", (like, like, *seen_args, limit)).fetchall() \
+            if text.strip() else []
         return {"messages": messages_out(conn, rows, p.member_id, attachment_limit=4),
                 "threads": list(threads.values()), "assets": assets_out(conn, found)}
 
@@ -3728,7 +3751,8 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         if not wanted:
             raise HTTPException(400, "kinds: thread, item, or both")
         try:
-            hits = search.ranked(conn, p.member_id, q, limit, ctx.search_service, kinds=wanted)
+            hits = search.ranked(conn, p.member_id, q, limit, ctx.search_service, kinds=wanted,
+                                 workspace_id=audit.workspace_of(conn, p.member_id))      # (MB-819)
         except board.BoardError as e:
             raise HTTPException(400, str(e))
         return {"results": [

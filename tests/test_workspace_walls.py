@@ -250,28 +250,27 @@ LEGACY = "app.py's /api routes take no workspace (Principal has none); board.can
 LEGACY_FIX = "give the request a workspace (the token's, or the target's checked against workspace_members) " \
              "and add it to can_see/channels_for; or retire /api for /v1"
 
-API_READS = [
-    pytest.param("/api/channels", marks=gap("reads", "GET /api/channels lists A's channels, with previews",
-                                             "app.py:2738, board.channels_for (board.py:373)", LEGACY_FIX)),
-    pytest.param("/api/channels/{channel}", marks=gap("reads", "GET /api/channels/{id} reads A's channel",
-                                                  "app.py:2763", LEGACY_FIX)),
-    pytest.param("/api/channels/{channel}/messages", marks=gap("reads", "GET /api/channels/{id}/messages reads A's posts",
-                                                           "app.py:2767, board.can_see (board.py:307)", LEGACY_FIX)),
-    pytest.param("/api/channels/{channel}/threads", marks=gap("reads", "GET /api/channels/{id}/threads reads A's threads",
-                                                          "app.py:2855", LEGACY_FIX)),
-    pytest.param("/api/threads/{n}", marks=gap("reads", "GET /api/threads/{id} reads A's thread",
-                                                "app.py:2881 (visible_message)", LEGACY_FIX)),
-    pytest.param("/api/messages/{post_n}", marks=gap("reads", "GET /api/messages/{id} reads A's post",
-                                                      "app.py:3011", LEGACY_FIX)),
-    pytest.param("/api/messages/{n}/thread", marks=gap("reads", "GET /api/messages/{id}/thread reads A's thread",
-                                                        "app.py:3080", LEGACY_FIX)),
-    pytest.param("/api/search?q=zebracorp", marks=gap("reads", "GET /api/search searches A's posts",
-                                                       "app.py:3129 passes workspace_id=None to board.search_where",
-                                                       "pass the caller's workspace, as /v1's SearchPosts does")),
-    pytest.param("/api/search/ranked?q=zebracorp", marks=gap(
-        "reads", "GET /api/search/ranked finds A's threads", "app.py:3151, search.visible_channels(None) (search.py:121)",
-        "pass the caller's workspace")),
+API_READS = [         # each a wall since MB-819: the old /api routes answer only in the caller's workspaces
+    "/api/channels", "/api/channels/{channel}", "/api/channels/{channel}/messages", "/api/channels/{channel}/threads",
+    "/api/threads/{n}", "/api/messages/{post_n}", "/api/messages/{n}/thread", "/api/search?q=zebracorp",
+    "/api/search/ranked?q=zebracorp",
 ]
+
+
+def test_as_own_still_read_and_post_through_api(walls, a_thread, a_media):
+    """The other side of the walls on the old /api routes (MB-819): A's person reads, replies, searches and opens a
+    DM in A, and A's node posts in A's channel (`mb post`); B's search finds none of A's files."""
+    c, ada = walls["c"], walls["ada"]
+    assert a_thread["channel"] in [ch["id"] for ch in made(c.get("/api/channels", headers=ada))]
+    assert made(c.get(f"/api/messages/{a_thread['post_n']}", headers=ada))["id"] == a_thread["post_n"]
+    made(c.post(f"/api/threads/{a_thread['n']}/posts", headers=ada, json={"body": "still ours"}))
+    made(c.post(f"/v1/node/channels/{a_thread['channel']}/messages", headers=walls["anode"],
+                json={"body": "from the node", "thread_id": a_thread["n"]}))
+    assert posts_in(walls, a_thread["n"])[-2:] == ["still ours", "from the node"]
+    assert made(c.post("/api/dms", headers=ada, json={"handle": "axel"}))["kind"] == "dm"
+    found = made(c.get("/api/search", params={"q": "zebracorp"}, headers=ada))
+    assert [a["id"] for a in found["assets"]] == [a_media["asset"]] and found["messages"]
+    assert made(c.get("/api/search", params={"q": "zebracorp"}, headers=walls["bea"]))["assets"] == []
 
 
 @pytest.mark.parametrize("path", API_READS)
@@ -331,7 +330,6 @@ def test_b_cant_list_as_people_or_machines_through_api(walls, a_machine, path):
                               or "alpha-mac" in r.text), r.text[:300]
 
 
-@gap("reads", "GET /api/changes counts A's channels' unread posts", "app.py:1135, board.change_summary", LEGACY_FIX)
 def test_b_cant_count_as_channels_through_api(walls, a_thread):
     got = made(walls["c"].get("/api/changes", params={"wait": 0}, headers=walls["bea"]))
     assert a_thread["channel"] not in [ch["id"] for ch in got["channels"]]
@@ -357,8 +355,6 @@ def posts_in(w, thread_n) -> list[str]:
                                    (thread_n, thread_n))]
 
 
-@gap("writes", "POST /api/channels/{id}/messages posts in A's channel", "app.py:2777, board.post → can_see",
-     LEGACY_FIX)
 def test_b_cant_post_in_as_channel_through_api(walls, a_thread):
     r = walls["c"].post(f"/api/channels/{a_thread['channel']}/messages", headers=walls["bea"],
                         json={"body": "bravo was here"})
@@ -366,13 +362,11 @@ def test_b_cant_post_in_as_channel_through_api(walls, a_thread):
     assert not sql(walls, "SELECT 1 FROM messages WHERE channel_id = ? AND body LIKE '%bravo%'", (a_thread["channel"],))
 
 
-@gap("writes", "POST /api/threads/{id}/posts replies in A's thread", "app.py:2922 (visible_message)", LEGACY_FIX)
 def test_b_cant_reply_in_as_thread_through_api(walls, a_thread):
     walls["c"].post(f"/api/threads/{a_thread['n']}/posts", headers=walls["bea"], json={"body": "bravo was here"})
     assert not any("bravo" in b for b in posts_in(walls, a_thread["n"]))
 
 
-@gap("writes", "POST /api/messages/{id}/reactions reacts to A's post", "app.py:3099", LEGACY_FIX)
 def test_b_cant_react_to_as_post_through_api(walls, a_thread):
     walls["c"].post(f"/api/messages/{a_thread['post_n']}/reactions", headers=walls["bea"], json={"emoji": "👀"})
     assert not sql(walls, "SELECT 1 FROM reactions WHERE message_id = ?", (a_thread["post_n"],))
@@ -456,16 +450,11 @@ def test_b_cant_approve_as_machines_key_through_api(walls, a_machine):
     assert sql(walls, "SELECT approved_key FROM machine_keys WHERE machine_id = (SELECT id FROM machines WHERE name = 'alpha-mac')")[0]["approved_key"] == before
 
 
-@gap("writes", "POST /api/dms opens a DM with A's person (and B's posts in it reach their inbox)",
-     "app.py:2754, board.member_by_handle (any member)", "only with members of the caller's workspace, as /v1's OpenDm")
 def test_b_cant_dm_as_person_through_api(walls):
     r = walls["c"].post("/api/dms", headers=walls["bea"], json={"handle": "ada"})
     assert refused(r) or r.status_code == 400
 
 
-@gap("writes", "POST /api/channels: a channel B makes lands in A's workspace (channels.workspace_id DEFAULT 1)",
-     "app.py:2742, board.create_channel (board.py:260); pg.SCHEMA channels DEFAULT 1",
-     "make it in the caller's workspace; drop the DEFAULT 1 so a missing workspace fails")
 def test_a_channel_b_makes_through_api_is_bs(walls):
     made(walls["c"].post("/api/channels", headers=walls["bea"], json={"name": "bravo-news"}))
     assert sql(walls, "SELECT workspace_id FROM channels WHERE name = 'bravo-news'")[0]["workspace_id"] == 2
