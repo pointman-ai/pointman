@@ -120,6 +120,15 @@ class Cancelled(Exception):
     pass
 
 
+class HostError(RuntimeError):
+    """The node turned a request down (`request()`): its reason, and `code`, core's short word for it when core
+    gave one, to branch on: `invalid_grant` (sign in again) or `upstream` (try later) from `oauth_token` (MB-841)."""
+
+    def __init__(self, message: str, code: str | None = None):
+        super().__init__(message)
+        self.code = code
+
+
 class Refused(Exception):
     """Turn down a pane's input: the app undoes what it showed early (a card snaps back) and shows
     why, as `raise Refused("Linear decides when parents close")`."""
@@ -830,9 +839,31 @@ class Extension:
         node when it's needed. Never kept in settings or on disk."""
         return self.request(types.SecretGetRequest(secret=types.SecretRef(name=name)), timeout).value
 
+    def oauth_shared_client(self, provider: str, timeout: float = 30) -> types.OauthSharedClientResponse:
+        """Core's shared OAuth client for a provider a sign-in form of the manifest names as its `shared_client`
+        (MB-841): `shared`, its `client_id`, and the `redirect_uri` its sign-ins come back to (the one
+        `credentials.sign_in` gives too). `shared` False: this core has none (a self-hosted core), so the
+        extension uses its own client."""
+        return self.request(types.OauthSharedClientRequest(provider=provider), timeout)
+
+    def oauth_token(self, provider: str, *, code: str | None = None, verifier: str | None = None,
+                    redirect_uri: str | None = None, refresh_token: str | None = None,
+                    timeout: float = 30) -> types.OauthTokenResponse:
+        """A sign-in's code exchanged (with its PKCE verifier and the redirect_uri it was sent to), or a refresh
+        token refreshed, with the provider's shared client, through core, which never holds its secret: the
+        provider's own answer (access_token, expires_in, …). HostError when core refuses, with core's `code`:
+        `invalid_grant` means sign in again, `upstream` try later. Never log what goes in or comes back."""
+        if (code is None) == (refresh_token is None):
+            raise ValueError("oauth_token takes a code (with its verifier and redirect_uri) or a refresh_token")
+        if code is not None:
+            grant = types.OauthCodeGrant(code=code, verifier=verifier or "", redirect_uri=redirect_uri or "")
+            return self.request(types.OauthTokenRequest(provider=provider, code=grant), timeout)
+        return self.request(types.OauthTokenRequest(provider=provider, refresh_token=refresh_token), timeout)
+
     def request(self, message: Message, timeout: float = 30) -> Message:
         """Ask the node something: a request message (types.OauthLoadRequest(person=…)), answered with its
-        response message. RuntimeError with the node's reason if it says no."""
+        response message. HostError (a RuntimeError) with the node's reason, and core's code if it gave one, if
+        it says no."""
         if not isinstance(message, Message):
             raise TypeError("request takes a request message (pointman_extension_types), as "
                             "ext.request(types.FilesPublishRequest(body=…)); a method's name and a dict are gone")
@@ -851,7 +882,10 @@ class Extension:
         finally:
             self._answers.pop(rid, None)
         if slot[2] is not None:
-            raise RuntimeError(slot[2])
+            error = slot[2]
+            data = error.get("data") if isinstance(error.get("data"), dict) else {}
+            code = data.get("code") if isinstance(data.get("code"), str) and data.get("code") else None
+            raise HostError(str(error.get("message") or f"the node turned {method} down"), code)
         return slot[1] or {}
 
     def allowed(self, path: str | Path) -> Path:
@@ -1190,7 +1224,8 @@ class Extension:
                 slot = self._answers.get(str(rid))
                 if slot:
                     slot[1] = msg.get("result")
-                    slot[2] = (msg.get("error") or {}).get("message") if "error" in msg else None
+                    error = msg.get("error") if "error" in msg else None
+                    slot[2] = None if error is None else error if isinstance(error, dict) else {"message": str(error)}
                     slot[0].set()
                 continue
             if method in self._methods:

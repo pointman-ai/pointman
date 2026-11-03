@@ -106,6 +106,10 @@ pub struct Opts {
     pub here: Arc<Mutex<Vec<String>>>,
     /// Core's traces (MB-669, TraceService): each run's events, the appends as asked, and the logs attached.
     pub traces: Arc<Mutex<MockTraces>>,
+    /// Core's shared Google client (MB-841) for `GET /v1/node/oauth/google/client` and `POST …/token`: null answers
+    /// 404 `no_shared_client`, as a self-hosted core; `{client_id, redirect_uri}` the client, and `{"down": true}`
+    /// 502 `upstream`, as when the cloud doesn't answer. See [`shared_oauth_answer`] for the token calls.
+    pub shared_oauth: Arc<Mutex<Value>>,
 }
 
 /// Core's side of runs' traces (MB-669): AppendRunEvents keeps the first of each seq and refuses a batch that starts
@@ -281,6 +285,7 @@ impl Default for Opts {
             live: Arc::default(),
             here: Arc::default(),
             traces: Arc::default(),
+            shared_oauth: Arc::new(Mutex::new(Value::Null)),
         }
     }
 }
@@ -548,6 +553,7 @@ async fn connection(
                         let live = opts.live.clone();
                         let here = opts.here.clone();
                         let (traces, blobs) = (opts.traces.clone(), opts.blobs.clone());
+                        let shared_oauth = opts.shared_oauth.clone();
                         let frames = frames.clone();
                         tokio::spawn(async move {
                             if hang {
@@ -567,6 +573,7 @@ async fn connection(
                                 .or_else(|| here_answer(&f, &here))
                                 .or_else(|| traces_answer(&f, &traces, &blobs))
                                 .or_else(|| job_file_answer(&f, &assets, &job_refusals))
+                                .or_else(|| shared_oauth_answer(&f, &shared_oauth))
                                 .or_else(|| answer(&f, &vault, &questions, &notes, &oauth, &assets));
                             if let Some((delay, status, body)) = got {
                                 tokio::time::sleep(delay).await;
@@ -1105,6 +1112,47 @@ pub fn mcp_servers_answer(call: &Value, servers: &Mutex<Value>) -> Option<(Durat
         (false, Some("studio")) => (Duration::ZERO, 200, json!({"servers": servers})),
         (false, m) => (Duration::ZERO, 403, json!({"detail": format!("this token isn't {m:?}'s")})),
     })
+}
+
+/// Core's shared OAuth client's node routes (MB-841): the client, and the token broker. A code `c-ok` or a refresh
+/// token `rt-ok` gets Google's answer (with a new refresh token and an id token only for the code); `rt-theirs` is
+/// one issued to another workspace (403 `not_yours`); any other is Google's `invalid_grant` (400).
+pub fn shared_oauth_answer(call: &Value, shared: &Mutex<Value>) -> Option<(Duration, u16, Value)> {
+    let path = call["path"].as_str()?.split('?').next()?;
+    let (provider, what) = path.strip_prefix("/v1/node/oauth/")?.split_once('/')?;
+    let refused = |status: u16, code: &str, message: &str| {
+        Some((Duration::ZERO, status, json!({"error": {"code": code, "message": message}})))
+    };
+    let client = shared.lock().unwrap().clone();
+    if provider != "google" || client.is_null() {
+        return refused(404, "no_shared_client", &format!("this core has no shared {provider} client"));
+    }
+    if client["down"] == true {
+        return refused(502, "upstream", "api.pointman.ai didn't answer");
+    }
+    let body = &call["body"];
+    let ok = |body: Value| Some((Duration::ZERO, 200, body));
+    match (call["method"].as_str()?, what) {
+        ("GET", "client") => ok(json!({"provider": provider, "client_id": client["client_id"],
+                                       "redirect_uri": client["redirect_uri"]})),
+        ("POST", "token") => {
+            let given = (body["grant"].as_str(), body["code"].as_str(), body["refresh_token"].as_str());
+            let scope = "https://www.googleapis.com/auth/calendar";
+            let pkce = body["verifier"].is_string() && body["redirect_uri"].is_string();
+            match given {
+                (Some("code"), Some("c-ok"), _) if pkce => ok(json!({"access_token": "at-1", "expires_in": 3599,
+                    "token_type": "Bearer", "scope": scope, "refresh_token": "rt-1", "id_token": "idt-1"})),
+                (Some("refresh"), _, Some("rt-ok")) => {
+                    ok(json!({"access_token": "at-2", "expires_in": 3599, "token_type": "Bearer", "scope": scope}))
+                }
+                (Some("refresh"), _, Some("rt-theirs")) => {
+                    refused(403, "not_yours", "that refresh token was issued to another workspace")
+                }
+                _ => refused(400, "invalid_grant", "Bad Request"),
+            }
+        }
+        _ => None,
+    }
 }
 
 /// An agent's live session in a call (VOICE-6): the next of the answers the test set.

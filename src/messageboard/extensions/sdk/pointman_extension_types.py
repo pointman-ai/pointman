@@ -1725,6 +1725,68 @@ class CredentialsWaitResponse(Message):
 
 
 @dataclass(kw_only=True)
+class OauthSharedClientRequest(Message):
+    """A form with `shared_client` signs in with the provider's shared client, when core has one (MB-841): the
+    extension asks for it, sends people to Google with its client_id and the redirect_uri CredentialsSignIn gave
+    (the cloud's callback), and exchanges and refreshes through OauthToken. Only for a provider one of its forms
+    names.
+    """
+
+    # As the form's shared_client: google.
+    provider: str = ""
+
+
+@dataclass(kw_only=True)
+class OauthSharedClientResponse(Message):
+
+    # False: this core has none for the provider (a self-hosted core), and the extension uses its own client.
+    shared: bool = False
+    client_id: str = ""
+    # Where the provider sends the browser back: the cloud's callback, which routes it to this core.
+    redirect_uri: str = ""
+
+
+@dataclass(kw_only=True)
+class OauthTokenRequest(Message):
+    """Core's error comes back as the call's error, with core's code kept (its JSON-RPC error's data.code):
+    invalid_grant (sign in again), upstream (try later), not_yours (a code or token issued to another
+    workspace), no_shared_client.
+    """
+
+    provider: str = ""
+    # A sign-in's code, exchanged.
+    code: OauthCodeGrant | None = None
+    # A refresh token, refreshed. Never shown or logged.
+    refresh_token: str | None = None
+
+
+@dataclass(kw_only=True)
+class OauthCodeGrant(Message):
+    """The code a sign-in's redirect brought back, with its PKCE verifier and the redirect_uri it was sent to.
+    Never shown or logged.
+    """
+
+    code: str = ""
+    verifier: str = ""
+    redirect_uri: str = ""
+
+
+@dataclass(kw_only=True)
+class OauthTokenResponse(Message):
+    """The provider's own answer, fields as it names them. Never shown or logged."""
+
+    access_token: str = ""
+    # Seconds.
+    expires_in: int = 0
+    token_type: str = ""
+    scope: str = ""
+    # On an exchange, and when the provider gives a new one.
+    refresh_token: str | None = None
+    # On an exchange.
+    id_token: str | None = None
+
+
+@dataclass(kw_only=True)
 class McpInfoRequest(Message):
     pass
 
@@ -2300,6 +2362,12 @@ CredentialsCodeRequest._SPEC = (('form', 'form', 'string', None, 'one', None), (
 CredentialsCodeResponse._SPEC = (('value', 'value', 'string', None, 'one', None),)
 CredentialsWaitRequest._SPEC = (('form', 'form', 'string', None, 'one', None), ('session', 'session', 'message', SignInRef, 'opt', None))
 CredentialsWaitResponse._SPEC = (('value', 'value', 'string', None, 'one', None),)
+OauthSharedClientRequest._SPEC = (('provider', 'provider', 'string', None, 'one', None),)
+OauthSharedClientResponse._SPEC = (('shared', 'shared', 'bool', None, 'one', None), ('client_id', 'clientId', 'string', None, 'one', None), ('redirect_uri', 'redirectUri', 'string', None, 'one', None))
+OauthTokenRequest._SPEC = (('provider', 'provider', 'string', None, 'one', None), ('code', 'code', 'message', OauthCodeGrant, 'opt', 'grant'), ('refresh_token', 'refreshToken', 'string', None, 'opt', 'grant'))
+OauthTokenRequest._ONEOFS = {'grant': ('code', 'refresh_token')}
+OauthCodeGrant._SPEC = (('code', 'code', 'string', None, 'one', None), ('verifier', 'verifier', 'string', None, 'one', None), ('redirect_uri', 'redirectUri', 'string', None, 'one', None))
+OauthTokenResponse._SPEC = (('access_token', 'accessToken', 'string', None, 'one', None), ('expires_in', 'expiresIn', 'int64', None, 'one', None), ('token_type', 'tokenType', 'string', None, 'one', None), ('scope', 'scope', 'string', None, 'one', None), ('refresh_token', 'refreshToken', 'string', None, 'opt', None), ('id_token', 'idToken', 'string', None, 'opt', None))
 McpInfoRequest._SPEC = ()
 McpInfoResponse._SPEC = (('name', 'name', 'string', None, 'one', None), ('instructions', 'instructions', 'string', None, 'opt', None))
 McpListToolsRequest._SPEC = (('person', 'person', 'message', MemberRef, 'opt', None), ('fresh', 'fresh', 'bool', None, 'one', None))
@@ -2422,6 +2490,8 @@ METHODS: dict[str, Method] = {
     'oauth.load': Method('oauth.load', 'OauthLoad', 'node', OauthLoadRequest, OauthLoadResponse),
     'oauth.save': Method('oauth.save', 'OauthSave', 'node', OauthSaveRequest, OauthSaveResponse),
     'oauth.people': Method('oauth.people', 'OauthPeople', 'node', OauthPeopleRequest, OauthPeopleResponse),
+    'oauth.shared_client': Method('oauth.shared_client', 'OauthSharedClient', 'node', OauthSharedClientRequest, OauthSharedClientResponse),
+    'oauth.token': Method('oauth.token', 'OauthToken', 'node', OauthTokenRequest, OauthTokenResponse),
     'agents.join': Method('agents.join', 'AgentsJoin', 'node', AgentsJoinRequest, AgentsJoinResponse),
     'agents.say': Method('agents.say', 'AgentsSay', 'node', AgentsSayRequest, AgentsSayResponse),
     'agents.interrupt': Method('agents.interrupt', 'AgentsInterrupt', 'node', AgentsInterruptRequest, AgentsInterruptResponse),

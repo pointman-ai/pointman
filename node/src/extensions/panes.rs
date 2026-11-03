@@ -1749,14 +1749,16 @@ mod tests {
     // ---------------------------------------------------------------- a pane on a test stream
 
     struct NoMethods;
+    use super::super::host::Refusal;
+    use super::super::wire::Reply;
 
     impl super::super::host::NodeMethods for NoMethods {
         fn answer<'a>(
             &'a self,
             _: &'a super::super::manifest::Manifest,
             _: super::super::wire::Call,
-        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<super::super::wire::Reply, String>> + Send + 'a>> {
-            Box::pin(async { Err("nothing here".to_string()) })
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Reply, Refusal>> + Send + 'a>> {
+            Box::pin(async { Err(Refusal::from("nothing here")) })
         }
     }
 
