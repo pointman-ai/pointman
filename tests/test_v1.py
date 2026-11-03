@@ -1244,7 +1244,7 @@ def test_a_node_opens_an_extensions_own_vault_items(env):
     for name in ("rota.work", "rota.personal", "OPENAI_API_KEY"):
         with db.transaction(conn):
             sid = vault.store(conn, name=name, member_id=jid, machine="studio", grant=[], hours=None, note="",
-                              channel_id=None, thread_id=None, title=None, text="")
+                              channel_id=None, text="")
             vault.ready(conn, sid, {"studio": f"sealed {name} for studio"}, {"kind": "token"})
     ask = {"machine": "studio"}
     assert c.get("/v1/node/vault", params={**ask, "prefix": "rota."}, headers=mac).status_code == 403   # not installed
@@ -1278,7 +1278,7 @@ def test_a_node_opens_named_items_only_with_its_extension_robots_grant(env):
         robot = robots.extension_robot(conn, 1, "spacesheep")
         other = robots.extension_robot(conn, 1, "rota")
         sid = vault.store(conn, name="MIXPANEL_SA_SECRET", member_id=jid, machine="studio", grant=[],
-                          hours=None, note="", channel_id=None, thread_id=None, title=None, text="")
+                          hours=None, note="", channel_id=None, text="")
         vault.ready(conn, sid, {"studio": "sealed test credential"}, {})
     url = "/v1/node/vault/MIXPANEL_SA_SECRET"
     ask = {"machine": "studio", "extension": "spacesheep"}
@@ -1327,7 +1327,7 @@ def test_a_node_cannot_open_another_workspaces_named_robot_secret(env):
         robot = robots.extension_robot(conn, 1, "spacesheep")
         assert robots.extension_robot(conn, 2, "spacesheep") == robot
         sid = vault.store(conn, name="MIXPANEL_SA_SECRET", member_id=jid, machine="studio", grant=[robot],
-                          hours=None, note="", channel_id=None, thread_id=None, title=None, text="")
+                          hours=None, note="", channel_id=None, text="")
         # Even a seal for B's machine and the shared robot's grant cannot cross the workspace boundary.
         vault.ready(conn, sid, {"studio": "sealed A", "acme-node": "sealed B"}, {})
     acme = make_token(env["data"], "acme-node", "daemon", "robot")
@@ -1443,9 +1443,9 @@ def test_secrets_names_and_access_never_values(env):
     general = conn.execute("SELECT id FROM channels WHERE name = 'general'").fetchone()[0]
     with db.transaction(conn):
         vault.store(conn, name="OPENAI_API_KEY", member_id=ids["james"], machine="studio", grant=[ids["scene"]],
-                    hours=None, note="for transcripts", channel_id=general, thread_id=None, title=None, text="key")
+                    hours=None, note="for transcripts", channel_id=general, text="key")
         vault.store(conn, name="HETZNER", member_id=ids["james"], machine="studio", grant=[], hours=None, note="",
-                    channel_id=general, thread_id=None, title=None, text="ssh")
+                    channel_id=general, text="ssh")
     # a person sees every item; an agent only what it may use; nothing anywhere is a value
     secrets = "/v1/workspaces/ws_1/secrets"
     assert {x["name"] for x in ok(c.get(secrets, headers=james))["secrets"]} == {"OPENAI_API_KEY", "HETZNER"}
