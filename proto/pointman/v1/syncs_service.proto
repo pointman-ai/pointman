@@ -21,7 +21,8 @@ service SyncService {
     option (pointman.v1.callers) = CALLER_AGENT;
     option (pointman.v1.callers) = CALLER_NODE;
   }
-  // Publish a folder or file into a channel whenever it changes. Not for guests.
+  // Publish a folder or file into a channel, or a thread in it, whenever it changes. It makes no channel. Not for
+  // guests.
   rpc CreateSync(CreateSyncRequest) returns (CreateSyncResponse);
   // Stop syncing; what it published stays.
   rpc DeleteSync(DeleteSyncRequest) returns (DeleteSyncResponse);
@@ -57,6 +58,8 @@ message CreateSyncRequest {
   ChannelRef channel = 4 [(buf.validate.field).required = true];
   // Publish what's there now too, not only changes.
   bool include_existing = 6;
+  // A thread in that channel, by its first post: it posts there as replies.
+  optional PostRef in_thread = 7;
 }
 message CreateSyncResponse {
   Sync sync = 1;

@@ -288,7 +288,7 @@ message ShareFileRequest {
   // Before MB-822: a thread to post it in, or an old channel and a title to start one.
   reserved 3, 5;
   reserved "thread", "title";
-  // The channel to post it in.
+  // The channel to post it in. ShareFile makes none: CreateChannel first for a new topic.
   ChannelRef channel = 4;
   // What to say with it.
   string text = 6 [(pointman.v1.text) = TEXT_KIND_MARKDOWN];
@@ -305,6 +305,8 @@ message ShareFileRequest {
   optional string into = 11 [(buf.validate.field).string.max_len = 512];
   // How long to wait for it to be posted (or to land), at most 5 minutes: 60 s unless you say.
   optional google.protobuf.Duration wait = 12 [(buf.validate.field).duration = {gte: {}, lte: {seconds: 300}}];
+  // A thread in that channel, by its first post: it's posted as a reply there.
+  optional PostRef in_thread = 13;
 }
 
 message ShareFileResponse {
