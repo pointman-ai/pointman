@@ -11,17 +11,14 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Query, Response
 
-from .. import board
 from .. import db as core_db
 from .. import project_files as files
 from .. import project_sources
 from .. import projects as pj
-from .. import refs as refs_
 from .common import ApiError, Workspace, conn, iso, not_found, workspace
 from .conversations import actor
 from .items import item_row, writer
-from .models import (ConnectedProject, ConnectProject, ProjectFileApplied, ProjectFileIn, ProjectFileOut,
-                     ProjectChannelsOut)
+from .models import ConnectedProject, ConnectProject, ProjectFileApplied, ProjectFileIn, ProjectFileOut
 
 router = APIRouter()
 
@@ -151,37 +148,6 @@ def list_projects(archived: bool = Query(False, description="the archived ones i
     (`{extension, open, target}`). The Project pane offers these. `archived`: every archived one instead, each
     with when."""
     return [project_out(x) for x in project_sources.listing(c, w.id, archived)]
-
-
-CHANNELS = 500
-
-
-@router.get("/workspaces/{ws}/projects/{key}/channels", response_model=ProjectChannelsOut, tags=["projects"])
-def project_channels(key: str, w: Workspace = Depends(workspace), p=Depends(actor),
-                     c: sqlite3.Connection = Depends(conn)) -> ProjectChannelsOut:
-    """A project's channels (EXT-70; loupe, thread 17979 [19193]: the trace navigator filters by project): those
-    linked to it or to one of its items (channels.item_id, an item's own among them), and every channel with a post
-    about one of its items, carrying it or naming it (projects.about, MB-618; patchbay, [19201]: most of a project's
-    work is in other channels). As Refs, the latest activity first. Only channels you can read, at most 500. An
-    archived project's too, read by its key."""
-    it = item_row(c, w, key)
-    if it["level"] != "project":
-        raise not_found("project")
-    items = [r[0] for r in c.execute("SELECT id FROM items WHERE workspace_id = ? AND (project_id = ? OR id = ?)",
-                                     (w.id, it["id"], it["id"]))]
-    pairs, args = pj.about(items)
-    ids = [r[0] for r in c.execute(
-        f"""SELECT k.id FROM channels k WHERE k.workspace_id = ? AND {board.visible_sql("k", p.member_id)}
-            AND (k.item_id IN ({",".join("?" * len(items))})
-                 OR k.id IN (SELECT m.channel_id FROM ({pairs}) a JOIN messages m ON m.id = a.post_id
-                             WHERE m.deleted = 0))
-            ORDER BY k.last_post_id DESC NULLS LAST LIMIT ?""",
-        (w.id, *items, *args, CHANNELS))]
-    named = refs_.Refs(c, w.id, p.member_id)
-    for k in ids:
-        named.want_channel(k)
-    named.resolve()
-    return ProjectChannelsOut(channels=[named.channel(k) for k in ids])
 
 
 def _archived(verb: str, key: str, w: Workspace, p, c: sqlite3.Connection) -> ConnectedProject:

@@ -2472,12 +2472,6 @@ class ThemesVersion(BaseModel):
     version: int
 
 
-class ProjectChannelsOut(BaseModel):
-    """A project's channels (EXT-70: the trace navigator's project filter): those linked to it or to one of its
-    items, as Refs, the latest activity first."""
-    channels: list[Ref] = Field(description="kind channel; only channels you can read, at most 500")
-
-
 class ConnectedProject(BaseModel):
     """A project a Project pane can show (MB-376): core's own, or one an extension serves."""
     key: str = Field(examples=["MB", "ALA"])
