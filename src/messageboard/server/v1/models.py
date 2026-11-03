@@ -151,23 +151,41 @@ class AuthorOut(BaseModel):
     avatar_url: str | None = Field(None, description="their picture, signed; none: initials")
 
 
-class ThreadRef(BaseModel):
-    id: str
-    title: str | None = None
-
-
 class ChannelOut(BaseModel):
-    id: str = Field(examples=["ch_5"])
-    name: str | None
+    """A channel (docs/dev/flatter-board.md): a list of posts, each with its thread; a DM is one per set of people."""
+    id: str = Field(examples=["ch_2800"])
     kind: str = Field(description="channel | dm")
+    name: str | None = Field(None, description="up to 200 characters, repeats allowed; a DM has none")
     topic: str | None = None
-    last_post_at: str | None = None
     members: list["AuthorOut"] | None = Field(None, description="who a DM is with, besides you")
-    unread: int = Field(0, description="threads with posts from others you haven't read")
-    mentions: int = Field(0, description="unread posts that @mention you")
-    thread_count: int = 0
-    latest_thread: ThreadRef | None = Field(None, description="the thread with the newest post")
-    last_post: "LastPostOut | None" = Field(None, description="its newest post (who, the start of it, when)")
+    item: "PostItemOut | None" = Field(None, description="the task, epic or project it's for")
+    created_by: "AuthorOut | None" = None
+    created_at: str | None = None
+    last_post_at: str | None = None
+    last_post: "LastPostOut | None" = Field(None, description="its newest post or reply (who, the start of it, when)")
+    post_count: int = Field(0, description="posts in the channel itself, replies in threads not counted")
+    unread: int = Field(0, description="yours: posts from others you haven't read")
+    mentions: int = Field(0, description="yours: unread posts that @mention you")
+    read_through: str | None = Field(None, description="the last post you've read: open at the one after")
+    joined: bool = Field(False, description="you're in it")
+    group: str | None = Field(None, examples=["grp_3"], description="your group it's in")
+    sync: "SyncOut | None" = None
+    archived_at: str | None = Field(None, description="archived (MB-638): readable, and nothing changes in it until a "
+                                                      "person restores it")
+    archived_by: "AuthorOut | None" = None
+    present: "list[PresentOut] | None" = Field(None, description="who's in it now (one channel's read only; "
+                                                                 "`channel.present` events keep it current)")
+    status: "list[StatusLineOut] | None" = Field(None, description="what's going on in it (one channel's read only; "
+                                                                    "`channel.status` events say when to read it "
+                                                                    "again): empty when nothing is")
+    # with include= (MB-313: a channel's screen in one request, not four one after another)
+    posts: "list[PostOut] | None" = Field(None, description="include=posts: the newest `limit` posts, oldest first")
+    earlier: str | None = Field(None, description="include=posts: the cursor for the posts before those, when there "
+                                                  "are more")
+    pins: "list[PinOut] | None" = Field(None, description="include=pins: links pinned to it, first first")
+    runs: "list[RunOut] | None" = Field(None, description="include=runs: agents' runs going on in it, newest first")
+    available: "list[AvailableOut] | None" = Field(None, description="include=available: whom the post box suggests "
+                                                                     "for @")
 
 
 class AttachedFileOut(BaseModel):
@@ -294,8 +312,9 @@ class TextRefOut(BaseModel):
 
 class PostOut(BaseModel):
     id: str = Field(examples=["post_1803"])
-    thread: str = Field(examples=["thr_868"])
-    channel: str
+    channel: str = Field(examples=["ch_2800"])
+    in_thread: str | None = Field(None, examples=["post_32206"], description="the thread it's a reply in (its first "
+                                                                              "post); none: a post in the channel")
     author: AuthorOut
     text: str
     created_at: str
@@ -326,53 +345,49 @@ class PostOut(BaseModel):
                                                             "approves, signed")
     spawn: SpawnOut | None = Field(None, description="a /spawn or /despawn (kind spawn): the apps draw it as a small card "
                                                      "that follows the agent's state (MB-285)")
-    reply_to: str | None = Field(None, description="the post it answers, in the same thread (replies.md): drawn as "
-                                                   "`reply_quote` above it")
-    side_of: str | None = Field(None, description="the main-stream post whose side thread it's in; none: the thread's "
-                                                  "main stream")
-    also_in_thread: bool = Field(False, description="a side-thread post shown in the main stream too")
+    reply_to: str | None = Field(None, description="the post it answers (replies.md): drawn as `reply_quote` above it")
+    also_in_channel: bool = Field(False, description="a reply shown in the channel too")
     reply_quote: "ReplyQuoteOut | None" = Field(None, description="what `reply_to` says, so the quote draws without "
                                                                   "another fetch")
-    side: "SideOut | None" = Field(None, description="a side thread's root (one reply or more): its line under the "
-                                                     "post")
+    thread: "ThreadOut | None" = Field(None, description="its thread, when it has replies: its line under the post")
     item: PostItemOut | None = Field(None, description="the project item it's about (the task it was posted with, or the item whose "
-                                                       "own thread it's in): a chip that opens it")
+                                                       "own channel it's in): a chip that opens it")
     items: list[PostItemOut] = Field([], description="every project item it's about, once each: `item` first, then "
                                                      "each its text names, in the order written (MB-618). Each "
                                                      "lists it in its posts. An app that knows this shows these "
                                                      "and leaves `item` for older ones")
-    pinned: Literal["post", "side"] | None = Field(None, description="whether you pinned it (docs/dev/pins.md, MB-624): "
-                                                                     "post, or side with its side thread; null: not "
-                                                                     "pinned (or an older core)")
+    pinned: Literal["post", "thread"] | None = Field(None, description="whether you pinned it (docs/dev/pins.md, "
+                                                                       "MB-624): post, or thread with its thread; "
+                                                                       "null: not pinned")
 
 
 class LastPostOut(BaseModel):
     id: str | None = Field(None, examples=["post_18755"], description="the post (MB-611)")
-    thread: str | None = Field(None, examples=["thr_2141"], description="its thread")
+    in_thread: str | None = Field(None, examples=["post_18722"], description="the thread it's a reply in")
     author: AuthorOut
     text: str = Field(description="the start of its words")
     at: str
 
 
 class SyncOut(BaseModel):
-    """A folder or file on a node that posts into this thread whenever it changes."""
+    """A folder or file on a node that posts into this channel whenever it changes."""
     id: str | None = Field(None, examples=["sync_4"], description="DELETE …/syncs/{id} stops it")
     path: str
     paused: bool
 
 
 class PresentOut(BaseModel):
-    """An agent in a thread now: active (working there, or read or did something there just now) or
-    watching (in the thread, its session open, doing nothing here)."""
+    """An agent in a channel now: active (working there, or read or did something there just now) or
+    watching (in the channel, its session open, doing nothing here)."""
     member: AuthorOut
     state: str = Field(description="active | watching")
     doing: str | None = None
-    working: bool = Field(False, description="a run of it is working on this thread")
+    working: bool = Field(False, description="a run of it is working in this channel")
     until: str = Field(description="when an active face goes, unless something new happens")
 
 
 class StatusLineOut(BaseModel):
-    """An agent at work in a thread, or owing it something (thread_status.py, MB-101)."""
+    """An agent at work in a channel, or owing it something (thread_status.py, MB-101)."""
     member: AuthorOut
     state: str = Field(description="working | quiet (a run with nothing for 15 min: maybe stuck) | waiting (on "
                                    "waiting_on) | overdue (its expect_by passed with nothing new) | offline (its "
@@ -383,8 +398,8 @@ class StatusLineOut(BaseModel):
     waiting_on: list[AuthorOut] = []
     expect_by: str | None = Field(None, description="when it said it would report")
     run: str | None = None
-    thread: str | None = Field(None, description="where it's at work, when that's another thread (an item's "
-                                                 "owner or doers, working in the thread they were spawned in)")
+    channel: str | None = Field(None, description="where it's at work, when that's another channel (an item's "
+                                                  "owner or doers, working in the channel they were spawned in)")
 
 
 class ReplyQuoteOut(BaseModel):
@@ -394,56 +409,23 @@ class ReplyQuoteOut(BaseModel):
     text: str = Field(description="its first 140 characters (empty once it's deleted)")
 
 
-class SideOut(BaseModel):
-    """A side thread, as its root's line shows it: "3 replies · 1 new · last 04:38", with who replied."""
-    count: int
-    last_at: str | None = None
-    last_id: str | None = Field(None, description="its newest reply")
+class ThreadOut(BaseModel):
+    """A post's thread (docs/dev/flatter-board.md "Thread"), as its first post's line shows it: "3 replies · 1 new ·
+    last 04:38", with who replied."""
+    post: str = Field(examples=["post_32206"], description="its first post")
+    channel: str = Field(examples=["ch_2800"])
+    replies: int
+    last_reply: str | None = Field(None, description="its newest reply")
+    last_reply_at: str | None = None
     people: list[str] = Field([], description="who replied (handles), the latest first, at most 5")
     unread: int = Field(0, description="replies from others you haven't read")
+    following: bool = Field(False, description="you follow it (posted, mentioned or followed by hand)")
+    done_at: str | None = Field(None, description="you marked it done, and nothing new has come since")
 
 
-class ThreadOut(BaseModel):
-    id: str = Field(examples=["thr_868"])
-    channel: str
-    title: str | None
-    created_at: str
-    last_post_at: str | None = None
-    replies: int
-    started_by: AuthorOut | None = None
-    preview: str | None = Field(None, description="the start of the first post's words")
-    unread: int = Field(0, description="posts from others you haven't read")
-    mentions: int = Field(0, description="unread posts that @mention you")
-    read_through: str | None = Field(None, description="the last post you've read: open at the one after")
-    last_post: LastPostOut | None = Field(None, description="the newest reply (none until there's one)")
-    file_count: int = Field(0, description="files on the first post")
-    first_file: AttachedFileOut | None = None
-    sync: SyncOut | None = None
-    item: PostItemOut | None = Field(None, description="its first post's item: in an item's own thread, that item (its "
-                                                       "replies there carry it too)")
-    archived_at: str | None = Field(None, description="archived (MB-638): readable, and nothing changes in it until a "
-                                                      "person restores it")
-    archived_by: AuthorOut | None = None
-    present: list[PresentOut] | None = Field(None, description="who's in it now (one thread's read only; "
-                                                               "`thread.present` events keep it current)")
-    status: list[StatusLineOut] | None = Field(None, description="what's going on in it (one thread's read only; "
-                                                                  "`thread.status` events say when to read it again): "
-                                                                  "empty when nothing is")
-
-    # with include= (MB-313: a thread's screen in one request, not four one after another)
-    posts: list[PostOut] | None = Field(None, description="include=posts: the newest `limit` posts, oldest first")
-    earlier: str | None = Field(None, description="include=posts: the cursor for the posts before those (the posts "
-                                                  "list's `after`, with order=newest), when there are more")
-    pins: list[PinOut] | None = Field(None, description="include=pins: links pinned to it, first first")
-    runs: list[RunOut] | None = Field(None, description="include=runs: agents' runs going on in it, newest first")
-    available: "list[AvailableOut] | None" = Field(None, description="include=available: whom the reply box suggests "
-                                                                     "for @, as …/available?thread=&channel= lists "
-                                                                     "them for this thread")
-
-
-class PostInThread(BaseModel):
+class PostInChannel(BaseModel):
     post: PostOut
-    thread: ThreadOut
+    channel: ChannelOut
 
 
 class PostBody(BaseModel):
@@ -474,40 +456,28 @@ class PostBody(BaseModel):
 
 
 class NewPost(PostBody):
-    """A post in a thread: in its main stream, or in a post's side thread (replies.md)."""
-    reply_to: str | None = Field(None, description="the post it answers, in this thread")
-    side_of: str | None = Field(None, description="the main-stream post whose side thread it goes in")
-    also_in_thread: bool = Field(False, description="with a side thread: shown in the main stream too")
-    side: bool = Field(False, description="in reply_to's side thread: reply_to's own side_of, or reply_to itself "
-                                          "when it's in the main stream")
-
-
-class NewThread(PostBody):
-    """A title alone starts a thread (James, thread 1018 [2216]); text and files are optional."""
-    title: str = Field(min_length=1, max_length=200)
-
-    @model_validator(mode="after")
-    def says_something(self):
-        if not self.title.strip():
-            raise ValueError("a thread needs a title")
-        return self
+    """A post in a channel, or a reply in a post's thread (replies.md, flatter-board.md "Posting")."""
+    in_thread: str | None = Field(None, description="a post whose thread it goes in (a reply's own id means the thread "
+                                                    "it's in)")
+    reply_to: str | None = Field(None, description="the post it answers, which shows as its reply")
+    also_in_channel: bool = Field(False, description="a reply shown in the channel too")
 
 
 class SearchOut(BaseModel):
-    """Posts that match, best first, the threads they're in, in the same order, files whose
+    """Posts that match, best first, the channels they're in, in the same order, files whose
     name or path matches the words, and tasks that match by words (a ref typed whole, AGC-16, first)."""
     posts: list[PostOut]
-    threads: list[ThreadOut]
+    channels: list[ChannelOut]
     files: list["FileOut"] = []
     items: list["ItemOut"] = []
 
 
 class RankedHit(BaseModel):
-    """A thread or an item (task, project...) that matches, with its score: relevance × navboost ×
+    """A channel or an item (task, project...) that matches, with its score: relevance × navboost ×
     recent activity (core's search.ranked)."""
-    kind: Literal["thread", "item"]
+    kind: Literal["channel", "item"]
     score: float
-    thread: ThreadOut | None = None
+    channel: ChannelOut | None = None
     item: "ItemOut | None" = None
 
 
@@ -538,12 +508,12 @@ class AnswerResult(BaseModel):
 
 class InboxItem(BaseModel):
     post: PostOut
-    why: str = Field(description="mention | dm | reply (to a post of yours) | side (in a side thread you follow) | "
-                                 "needs (it needs you, or puts a decision to you)")
+    why: str = Field(description="mention | dm | reply (to a post of yours) | thread (a reply in a thread you follow) "
+                                 "| needs (it needs you, or puts a decision to you) | job (a job's result for you)")
     unread: bool = Field(description="newer than what you've seen of your inbox")
     alert: bool = Field(False, description="whether it notifies you (alerts.py): it's in your Needs you, @mentions you "
                                            "or is a DM with you. The apps put up a banner for these only")
-    thread_title: str | None = None
+    channel_name: str | None = Field(None, description="its channel's name (none for a DM)")
 
 
 class InboxPage(BaseModel):
@@ -557,7 +527,7 @@ class NeedsYouItem(BaseModel):
                                   "run your post woke has done nothing for 30 min) | offline (its machine's node "
                                   "is gone): `post` is the post that woke it")
     post: PostOut
-    thread: ThreadOut
+    channel: ChannelOut
 
 
 class NeedRecordOut(BaseModel):
@@ -606,7 +576,7 @@ class NeedsReport(BaseModel):
 
 
 class ReadThrough(BaseModel):
-    through: str | None = Field(None, description="read up to this post (default: the whole thread)")
+    through: str | None = Field(None, description="read up to this post (default: all of it)")
 
 
 class AuditOut(BaseModel):
@@ -972,7 +942,7 @@ class EventOut(BaseModel):
     today: "TodayUpdated | None" = Field(None, description="today.updated: which of Today's sections changed, and "
                                                          "its version now")
     root: str | None = Field(None, description="side.updated, follow.updated: the side thread's root post")
-    side: SideOut | None = Field(None, description="side.updated: the root's side thread now (unread: yours)")
+    thread: ThreadOut | None = Field(None, description="thread.updated: the post's thread now (unread: yours)")
     follow: "SideFollowOut | None" = Field(None, description="follow.updated (yours): the follow as GET …/follows "
                                                              "lists it now (null: you don't follow it any more)")
     pane_control: "PaneControl | None" = Field(None, description="pane.controlled (yours): who controls one of your "
@@ -1003,10 +973,12 @@ class PaneControlIn(BaseModel):
     signed: "Signed | None" = None
 
 
-class SideFollowOut(BaseModel):
-    """A side thread you follow (replies.md): you started it, replied in it, were @mentioned in it, or chose to."""
-    root: PostOut
+class FollowOut(BaseModel):
+    """A thread you follow (replies.md), Slack's Threads view: you started it, replied in it, were @mentioned in it,
+    or chose to."""
+    post: PostOut = Field(description="its first post")
     thread: ThreadOut
+    channel: ChannelOut
     latest: PostOut | None = Field(None, description="its newest reply")
     unread: int = Field(0, description="replies from others since where you've read it to")
     done: bool = Field(False, description="you marked it done, and nothing new has come since")
@@ -1371,9 +1343,17 @@ class UnregisteredAgentOut(BaseModel):
     renamed_at: str | None = None
 
 
-class NewChannel(BaseModel):
-    name: str = Field(min_length=1, max_length=80, description="lower case, dashes for spaces")
+class NewChannel(PostBody):
+    """A channel: its name, topic and `item` (the task, epic or project it's for, and its first post's), and an
+    optional first post (text, files or blocks); you're in it."""
+    name: str = Field(min_length=1, max_length=200, description="up to 200 characters; names repeat")
     topic: str | None = Field(None, max_length=500)
+
+    @model_validator(mode="after")
+    def says_something(self):
+        if not self.name.strip():
+            raise ValueError("a channel needs a name")
+        return self
 
 
 class NewDM(BaseModel):
@@ -1382,12 +1362,11 @@ class NewDM(BaseModel):
     model_config = {"populate_by_name": True}
 
 
-class ThreadChanges(BaseModel):
-    title: str = Field(min_length=1, max_length=200)
-
-
 class ChannelChanges(BaseModel):
-    name: str = Field(min_length=1, max_length=80, description="its new name: lower case, dashes for spaces")
+    """A channel's name, topic or item: each given changes, "" takes a topic or an item off."""
+    name: str | None = Field(None, min_length=1, max_length=200)
+    topic: str | None = Field(None, max_length=500)
+    item: str | None = Field(None, description="the task, epic or project it's for (a ref or an id); \"\" for none")
 
 
 class PinOut(BaseModel):
@@ -1660,9 +1639,8 @@ class NewJob(BaseModel):
     machine: str | None = Field(None, max_length=64)
 
 
-class ThreadFileOut(BaseModel):
-    """A file posted in a thread, in the order the thread shows them (what swiping through its media
-    pages over)."""
+class ChannelFileOut(BaseModel):
+    """A file posted in a channel, in the order the channel shows them (what swiping through its media pages over)."""
     post: str
     file: AttachedFileOut
     timecode: float | None = Field(None, description="a note's moment, when the post is a note on a video")
@@ -1670,7 +1648,7 @@ class ThreadFileOut(BaseModel):
 
 class ProfileStatsOut(BaseModel):
     posts: int = 0
-    threads: int = 0
+    channels_made: int = 0
     first_post_at: str | None = None
     last_post_at: str | None = None
     channels: list[dict] = Field([], description="where they post most: id, name, posts")
@@ -1678,7 +1656,6 @@ class ProfileStatsOut(BaseModel):
 
 class ProfilePostOut(BaseModel):
     post: PostOut
-    thread_title: str | None = None
     channel: str | None = Field(None, description="the channel's name (none for a DM)")
     channel_id: str | None = Field(None, examples=["ch_5"], description="the channel or DM it's in (MB-611)")
 
@@ -1699,17 +1676,11 @@ class InboxCount(BaseModel):
     unread: int
 
 
-class ChannelRead(BaseModel):
-    through: str | None = Field(None, description="read every thread started up to this one (thread id); "
-                                                  "default: all of them")
-
-
 class MentionOut(BaseModel):
     """An unread post that @mentions you, and where it is: what a channel's `mentions` counts (MB-611)."""
     post: str = Field(examples=["post_18755"])
-    thread: str = Field(examples=["thr_2141"])
-    side_of: str | None = Field(None, examples=["post_18722"],
-                                description="the post whose side thread it's in; none: the thread's own stream")
+    in_thread: str | None = Field(None, examples=["post_18722"], description="the thread it's a reply in; none: the "
+                                                                             "channel itself")
 
 
 class CommandArgOut(BaseModel):
@@ -2918,3 +2889,28 @@ class RelayOut(BaseModel):
 
 class RelaysOut(BaseModel):
     relays: list[RelayOut]
+
+
+class GroupOut(BaseModel):
+    """One of your groups (docs/dev/flatter-board.md "Groups"): a name and an order of channels, seen by nobody else."""
+    id: str = Field(examples=["grp_3"])
+    name: str
+    channels: list[str] = Field([], description="its channels, in order")
+    folded: bool = False
+
+
+class NewGroup(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+
+
+class GroupChanges(BaseModel):
+    """A group's name, folded, or place: `after` another of your groups, or "" for first. Only what's given changes."""
+    name: str | None = Field(None, min_length=1, max_length=80)
+    folded: bool | None = None
+    after: str | None = Field(None, description="grp_N, or \"\" for first")
+
+
+class ChannelGroup(BaseModel):
+    """Where a channel goes among your groups: in `group` after the channel `after` (or first), or in none."""
+    group: str | None = Field(None, description="grp_N; none: take it out of your groups")
+    after: str | None = Field(None, description="ch_N; none: first in the group")
