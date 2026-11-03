@@ -45,7 +45,7 @@ INSERT INTO members (id, handle, name, kind, created_at) VALUES
     (4, 'gone', 'Gone', 'agent', 1);
 UPDATE members SET despawned_at = 2 WHERE id = 4;
 INSERT INTO workspace_members (workspace_id, member_id, role, joined_at)
-    SELECT 1, id, CASE WHEN id = 1 THEN 'owner' ELSE 'member' END, 1 FROM members;
+    SELECT 1, id, CASE WHEN id = 1 THEN 'owner' ELSE 'member' END, 1 FROM members ON CONFLICT DO NOTHING;
 INSERT INTO channels (id, name, kind, created_at, workspace_id) VALUES
     (5, 'board-eng', 'channel', 1, 1), (6, 'pm-wake', 'channel', 1, 1), (7, 'old', 'channel', 1, 1);
 UPDATE channels SET deleted_at = 50, deleted_by = 1 WHERE id = 7;

@@ -116,11 +116,12 @@ def unlisted_sql() -> tuple[str, tuple]:
             (*sessions.OPEN, db.now() - UNUSED_DAYS * 86400))
 
 
-def available_members(conn, viewer_id: int, thread_id: int | None = None,
+def available_members(conn, viewer_id: int, in_thread: int | None = None,
                       channel_id: int | None = None) -> list[dict]:
     """Everyone but you and robots (EXT-83: @board, the machines' nodes, extensions' own accounts, which hear
     nothing), for choosing whom to @mention, best first by `score`
-    (agentrank.py): having posted in this thread, then in this channel, how much you and everyone mention
+    (agentrank.py): having posted in this conversation (in_thread's thread, else the channel), then in this
+    channel, how much you and everyone mention
     and answer them, how recently they posted, and whether they'd answer now ("working": a woken session
     is on something; "live": used the board in the last few minutes; "wakes": core wakes it when
     mentioned, waking.wakeable). Each row is the member plus status, active, last_in_thread,
@@ -143,19 +144,14 @@ def available_members(conn, viewer_id: int, thread_id: int | None = None,
     # one's newest post there; ids follow time, and MAX(id) by author is as quick as SQLite's bare
     # column beside MAX() was, on both databases)
     public = conn.execute(
-        """SELECT m.author_id, m.created_at AS at, m.channel_id, c.name AS channel,
-                  COALESCE(m.thread_id, m.id) AS thread_id, t.title, t.deleted AS thread_deleted
+        """SELECT m.author_id, m.created_at AS at, m.channel_id, c.name AS channel
            FROM messages m JOIN channels c ON c.id = m.channel_id
-           LEFT JOIN messages t ON t.id = COALESCE(m.thread_id, m.id)
            WHERE m.id IN (SELECT MAX(x.id) FROM messages x JOIN channels y ON y.id = x.channel_id
-                          WHERE x.deleted = 0 AND y.kind = 'channel' AND y.deleted_at IS NULL
+                          WHERE x.deleted = 0 AND y.kind = 'channel' AND y.archived_at IS NULL
                           GROUP BY x.author_id)""").fetchall()
-    last_public = {r["author_id"]: {k: r[k] for k in r.keys() if k != "thread_deleted"} for r in public}
-    # whether that thread's first post is deleted, beside it: what a typed answer's Linked needs to take the thread
-    # (answer.py)
-    thread_gone = {r["author_id"]: r["thread_deleted"] for r in public}
-    in_thread = last_posts("(id = ? OR thread_id = ?)", (thread_id, thread_id)) if thread_id else {}
+    last_public = {r["author_id"]: dict(r) for r in public}
     in_channel = last_posts("channel_id = ?", (channel_id,)) if channel_id else {}
+    here = last_posts("(id = ? OR in_thread = ?)", (in_thread, in_thread)) if in_thread else in_channel
     anywhere = last_posts("1 = 1", ())
     out = []
     for m in members(conn, listed=True):
@@ -188,13 +184,12 @@ def available_members(conn, viewer_id: int, thread_id: int | None = None,
         out.append({**dict(m), "status": status, "active": m["kind"] == "agent" and status is not None,
                     "registered": m["kind"] == "agent" and m["handle"] in registered,
                     "activity": working.get(m["id"]), "limited": limited.get(m["id"]),
-                    "last_in_thread": in_thread.get(m["id"]), "last_in_channel": in_channel.get(m["id"]),
-                    "last_active": max(seen) if seen else None, "last_post": last_public.get(m["id"]),
-                    "last_thread_deleted": thread_gone.get(m["id"])})
+                    "last_in_thread": here.get(m["id"]), "last_in_channel": in_channel.get(m["id"]),
+                    "last_active": max(seen) if seen else None, "last_post": last_public.get(m["id"])})
     from .audit import workspace_of
     ws = channel(conn, channel_id)["workspace_id"] if channel_id else workspace_of(conn, viewer_id)
     score = agentrank.scorer(conn, viewer_id, ws, now)
-    turn, channel_turn = agentrank.turns(in_thread), agentrank.turns(in_channel)
+    turn, channel_turn = agentrank.turns(here), agentrank.turns(in_channel)
     for c in out:
         c["score"] = round(score({**c, "turn": turn.get(c["id"]), "channel_turn": channel_turn.get(c["id"]),
                                   "last_post_at": anywhere.get(c["id"])}), 3)
@@ -691,12 +686,14 @@ def rename(conn, member_id: int, handle: str, name: str | None = None) -> tuple[
                      (new, display, db.now(), member_id))
         mention = re.compile(rf"(?<![\w@/.])@{re.escape(old)}(?![a-z0-9_-])", re.IGNORECASE)
         like = f"%@{db.like_escape(old)}%"
-        for r in conn.execute(f"SELECT id, body, title FROM messages WHERE {db.contains('body')} OR {db.contains('title')}",
-                              (like, like)).fetchall():
+        for r in conn.execute(f"SELECT id, body FROM messages WHERE {db.contains('body')}", (like,)).fetchall():
             body = mention.sub(f"@{new}", r["body"] or "")
-            title = mention.sub(f"@{new}", r["title"]) if r["title"] else r["title"]
-            if body != (r["body"] or "") or title != r["title"]:
-                conn.execute("UPDATE messages SET body = ?, title = ? WHERE id = ?", (body, title, r["id"]))
+            if body != (r["body"] or ""):
+                conn.execute("UPDATE messages SET body = ? WHERE id = ?", (body, r["id"]))
+        for r in conn.execute(f"SELECT id, name FROM channels WHERE {db.contains('name')}", (like,)).fetchall():
+            name = mention.sub(f"@{new}", r["name"] or "")
+            if name != (r["name"] or ""):
+                conn.execute("UPDATE channels SET name = ? WHERE id = ?", (name, r["id"]))
         from ..typed import blockrows   # (it imports this module) a post's words are in its text blocks too
         blockrows.renamed(conn, mention, new, like)
         if woken_on:
@@ -732,27 +729,26 @@ def has_own_description(m) -> bool:
 
 def member_posts(conn, member_id: int, viewer_id: int, *, before: int | None = None, limit: int = 30) -> list:
     """A member's posts that the viewer can see (channels, and DMs the viewer is in), newest first."""
-    return conn.execute("""SELECT m.* FROM messages m JOIN channels c ON c.id = m.channel_id
-                           WHERE m.author_id = :who AND m.deleted = 0 AND c.deleted_at IS NULL
-                             AND (CAST(:before AS BIGINT) IS NULL OR m.id < :before)
-                             AND (c.kind = 'channel'
-                                  OR c.id IN (SELECT channel_id FROM channel_members WHERE member_id = :me))
-                           ORDER BY m.id DESC LIMIT :limit""",
-                        {"who": member_id, "me": viewer_id, "before": before, "limit": limit}).fetchall()
+    return conn.execute(f"""SELECT m.* FROM messages m JOIN channels c ON c.id = m.channel_id
+                            WHERE m.author_id = :who AND m.deleted = 0 AND {visible_sql("c", viewer_id)}
+                              AND (CAST(:before AS BIGINT) IS NULL OR m.id < :before)
+                            ORDER BY m.id DESC LIMIT :limit""",
+                        {"who": member_id, "before": before, "limit": limit}).fetchall()
 
 
 def profile_stats(conn, member_id: int, viewer_id: int) -> dict:
-    """What a profile shows about someone's activity the viewer can see: posts, threads started,
-    first and last post, and the channels they post in most."""
-    visible = """FROM messages m JOIN channels c ON c.id = m.channel_id
-                 WHERE m.author_id = :who AND m.deleted = 0 AND c.deleted_at IS NULL
-                   AND (c.kind = 'channel' OR c.id IN (SELECT channel_id FROM channel_members WHERE member_id = :me))"""
-    args = {"who": member_id, "me": viewer_id}
-    r = conn.execute(f"""SELECT COUNT(*) AS posts, SUM(CASE WHEN m.thread_id IS NULL THEN 1 ELSE 0 END) AS threads,
-                                MIN(m.created_at) AS first, MAX(m.created_at) AS last {visible}""", args).fetchone()
+    """What a profile shows about someone's activity the viewer can see: posts, channels made, first and last
+    post, and the channels they post in most."""
+    visible = f"""FROM messages m JOIN channels c ON c.id = m.channel_id
+                  WHERE m.author_id = :who AND m.deleted = 0 AND {visible_sql("c", viewer_id)}"""
+    args = {"who": member_id}
+    r = conn.execute(f"""SELECT COUNT(*) AS posts, MIN(m.created_at) AS first, MAX(m.created_at) AS last {visible}""",
+                     args).fetchone()
+    made = conn.execute(f"""SELECT COUNT(*) FROM channels c WHERE c.created_by = :who AND c.kind = 'channel'
+                            AND {visible_sql("c", viewer_id)}""", args).fetchone()[0]
     top = conn.execute(f"""SELECT c.id, c.name, COUNT(*) AS n {visible} AND c.kind = 'channel'
                            GROUP BY c.id ORDER BY n DESC LIMIT 5""", args).fetchall()
-    return {"posts": r["posts"], "threads": r["threads"] or 0, "first_post_at": r["first"], "last_post_at": r["last"],
+    return {"posts": r["posts"], "channels_made": made, "first_post_at": r["first"], "last_post_at": r["last"],
             "channels": [{"id": t["id"], "name": t["name"], "posts": t["n"]} for t in top]}
 
 
@@ -835,7 +831,7 @@ def edit(conn, message_id: int, member_id: int, body: str, *, admin: bool = Fals
     m = message(conn, message_id)
     if m["author_id"] != member_id and not admin:
         raise BoardError("you can only edit your own messages")
-    writable(conn, m["thread_id"] or m["id"])
+    writable(conn, m["channel_id"])
     if not blocks:
         from ..typed import blockrows   # (it imports this module)
         blockrows.reworded(conn, message_id, body)
@@ -913,7 +909,7 @@ def delete(conn, message_id: int, member_id: int, *, admin: bool = False) -> Non
     m = message(conn, message_id)
     if m["author_id"] != member_id and not admin:
         raise BoardError("you can only delete your own messages")
-    writable(conn, m["thread_id"] or m["id"])
+    writable(conn, m["channel_id"])
     # who deleted whose post and when, not its words (MB-647; pointman.ai/privacy): they leave its edits' rows too
     _audit(conn, member_id, "post.delete", m, {"author": m["author_id"]})
     conn.execute("""UPDATE audit SET detail = NULLIF((detail::jsonb - 'was')::text, '{}')
@@ -969,7 +965,7 @@ def toggle_reaction(conn, message_id: int, member_id: int, emoji: str) -> bool:
     if not emoji or len(emoji) > 16:
         raise BoardError("pick one emoji")
     m = message(conn, message_id)
-    writable(conn, m["thread_id"] or m["id"])
+    writable(conn, m["channel_id"])
     if conn.execute("DELETE FROM reactions WHERE message_id = ? AND member_id = ? AND emoji = ?",
                     (message_id, member_id, emoji)).rowcount:
         return False

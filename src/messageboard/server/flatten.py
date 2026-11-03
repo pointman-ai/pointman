@@ -360,6 +360,8 @@ def _rows(x, moved: dict) -> None:
     x("DROP INDEX IF EXISTS agent_runs_thread")
     x("DROP INDEX IF EXISTS memories_thread")
     x("ALTER TABLE github_watches ADD COLUMN in_thread bigint REFERENCES messages(id)")
+    # a sync posted in its thread, which is its channel now: it posts in the channel itself
+    x("ALTER TABLE syncs ADD COLUMN in_thread bigint REFERENCES messages(id)")
     # repos a channel followed: an old channel each, and none today (Questions 2, MB-826)
     moved["github_follows_dropped"] = x("DELETE FROM github_follows").rowcount
     for tbl, col in CHANNEL_KEYS:
