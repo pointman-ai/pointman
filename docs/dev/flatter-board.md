@@ -46,8 +46,9 @@ first post stays a post.
 | `sync` | a folder or file that posts into it | the thread's |
 | `archived_at`, `archived_by` | read-only until a person restores it (MB-638) | the thread's |
 
-**Names repeat.** "Planning" is a channel in several old channels today (five). At the switchover, a name more
-than one channel shares gets its old channel's name after it: "Planning · pm-wake", "Planning · board-eng". That
+**Names repeat.** "Planning" is a channel in several old channels today (five). At the switchover, every channel
+whose name another channel shares gets its old channel's name after it, the first one too: "Planning · pm-wake",
+"Planning · board-eng". The apps show names as stored, with no display rules (loupe, [33102]). That
 happens once, in the data, so the model has no field for where a channel came from, and anyone may rename it later.
 Lists, Browse, the quick switcher and link cards show a second line: the channel's item, else its topic, else its
 last post's time. A person tells them apart by the group
@@ -234,7 +235,8 @@ its values**. Every column holding an old channel's id is dropped, after its row
 | `thread_reads` | into `channel_members.last_read`, then dropped |
 | `side_follows` | renamed `thread_follows`, values kept |
 | `thread_presence`, `thread_pins`, `thread_status`, `note_threads` | renamed `channel_*`, `thread_id` → `channel_id` |
-| `syncs`, `agent_runs`, `secrets`, `calls`, `github_watches`, `unheard`, `memories`, `run_events`, `items` | `thread_id` → `channel_id` with the same values; the old `channel_id` dropped. `items.thread_id` becomes the item's channel's `item_id` |
+| `syncs`, `agent_runs`, `secrets`, `calls`, `unheard`, `memories`, `run_events`, `items` | `thread_id` → `channel_id` with the same values; the old `channel_id` dropped. `items.thread_id` becomes the item's channel's `item_id` |
+| `github_watches` | `thread_id` → `channel_id`, plus `in_thread`: the post whose thread the watch was asked in. The CI result is a reply there, or a post in the channel when it was asked in the channel itself (patchbay, [33104]). Live watches end within 6 h, so none are moved |
 | `questions`, `terminals`, `permission_requests` | `thread` → `channel_id`; the old `channel_id` dropped |
 | `github_follows` | `channel_id` points at a new channel (Questions 2). It's empty today, so nothing moves (MB-826) |
 | `events` | emptied at the switchover, with the id sequence kept, so an app's next long poll starts clean |
