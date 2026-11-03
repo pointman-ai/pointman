@@ -34,7 +34,8 @@ KINDS = {k.replace(".", "_"): k for k in (
     "approval.created", "approval.updated", "layout.updated", "pane.controlled", "config.updated", "themes.updated",
     "device.updated", "call.started", "call.updated", "call.ended", "run.events")}
 assert set(KINDS) == PAYLOADS, "every /v1 kind has its payload in events.proto, and no other"
-WITH_POST = ("post_created", "post_edited", "reaction_changed", "question_updated", "permission_updated")
+WITH_POST = ("post_created", "post_edited", "reaction_changed", "question_updated", "permission_updated",
+             "channel_created")   # (a channel made with its first post: that post)
 ITEMS = ("item_created", "item_updated", "item_moved")
 PROJECTS = ("project_updated", "project_archived", "project_restored")
 

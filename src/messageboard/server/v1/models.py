@@ -851,7 +851,8 @@ class UploadOut(BaseModel):
 
 
 class EventOut(BaseModel):
-    """Something that happened. `post` is the post as it is now (for new posts, edits and reactions)."""
+    """Something that happened. `post` is the post as it is now (for new posts, edits and reactions, and a
+    channel.created's first post when the channel was made with one)."""
     cursor: str = Field(examples=["evt_90210"], description="pass back as `after` to continue from here")
     type: str = Field(examples=["post.created"],
                       description="channel.created | channel.updated | channel.archived | channel.restored (a channel "

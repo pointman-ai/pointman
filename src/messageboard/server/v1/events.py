@@ -30,7 +30,7 @@ router = APIRouter()
 GAP_AFTER = 5000      # (runs' progress makes many events: an hour away mustn't mean a reload)
 MAX_KINDS = 32        # in `except` and in `batch`
 POSTS = {"post.created", "post.edited", "reaction.changed", "question.updated", "permission.updated"}
-COUNTED = {"post.created", "post.deleted", "channel.read"}       # they change your badges
+COUNTED = {"post.created", "post.deleted", "channel.read", "channel.created"}       # they change your badges
 MEMBERS = ("member.created", "member.updated")
 # a channel made, changed, archived, restored or joined (channel.members: its subject who): `channel_info` it now
 CHANNELS = ("channel.created", "channel.updated", "channel.archived", "channel.restored", "channel.members")
@@ -106,7 +106,15 @@ def read(c: sqlite3.Connection, ctx, member_id: int, workspace_ids: list[int], a
 def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
            token_id: int | None = None) -> list[EventOut]:
     """In one query each for the posts and the read marks, however many events."""
-    ids = list({r["subject"] for r in rows if r["kind"] in POSTS})
+    # channel.created: the first post made with the channel (CreateChannel's), the post.created written in the same
+    # transaction. Events rows are never updated, so their xmin is the transaction that wrote them, and one write
+    # transaction runs at a time (db.transaction), without savepoints
+    made = [r["id"] for r in rows if r["kind"] == "channel.created"]
+    firsts_made = {r[0]: r[1] for r in c.execute(
+        f"""SELECT e.id, MIN(p.subject) FROM events e JOIN events p ON p.channel_id = e.channel_id
+                AND p.kind = 'post.created' AND p.xmin = e.xmin
+            WHERE e.id IN ({','.join('?' * len(made))}) GROUP BY e.id""", made)} if made else {}
+    ids = list({r["subject"] for r in rows if r["kind"] in POSTS} | set(firsts_made.values()))
     posts = {}
     if ids:
         found = c.execute(f"SELECT * FROM messages WHERE id IN ({','.join('?' * len(ids))}) AND deleted = 0",
@@ -232,7 +240,8 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
         projects = {ws: [project_out(p) for p in project_sources.listing(c, ws)] for ws in spaces}
     out = []
     for r in rows:
-        post = posts.get(r["subject"]) if r["kind"] in POSTS else None
+        post = posts.get(r["subject"]) if r["kind"] in POSTS else \
+            posts.get(firsts_made.get(r["id"])) if r["kind"] == "channel.created" else None
         ch = counted.get(r["id"])
         counts = EventCounts(unread=badges[ch][0], mentions=badges[ch][1], inbox=inbox,
                              needs_you=waiting.get(r["workspace_id"], 0)) if ch in badges else None
