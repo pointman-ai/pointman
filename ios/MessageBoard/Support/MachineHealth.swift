@@ -143,13 +143,18 @@ struct AllGoodRow: View {
 struct MachineRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let agent: AgentStatus
+    /// the machine's node that reports its keep-awake status, for the awake mark beside the name (MB-782)
+    var awakeNode: NodeInfo? = nil
 
     var body: some View {
         HStack(spacing: Space.m) {
             Circle().fill(agent.online ? Tone.done : Tone.needsYou).frame(width: 9, height: 9)
                 .accessibilityLabel(agent.online ? "online" : "offline")
             VStack(alignment: .leading, spacing: 2) {
-                Text(agent.info.hostname ?? agent.name).font(.mono(.body)).fontWeight(.semibold)
+                HStack(spacing: Space.xs) {
+                    Text(agent.info.hostname ?? agent.name).font(.mono(.body)).fontWeight(.semibold)
+                    if agent.online { AwakeMark(status: awakeNode?.awake, settings: awakeNode?.settings?.keepAwake, size: 12) }
+                }
                 Text(line).font(.caption).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                 if typeSize.isAccessibilitySize { disk }    // the largest sizes: under, not beside
             }

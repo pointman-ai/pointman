@@ -47,7 +47,7 @@ final class SettingsPagesTests: XCTestCase {
         XCTAssertEqual(vignette.0, .appearance)
         XCTAssertEqual(vignette.1, "appearance.vignette")
         XCTAssertEqual(open("messageboard://settings")?.0, .general)
-        XCTAssertEqual(open("pointman://settings/machines")?.0, .security)
+        XCTAssertEqual(open("pointman://settings/machines")?.0, .machines)
         XCTAssertEqual(open("pointman://settings/devices")?.0, .account)
         XCTAssertNil(open("pointman://settings/nowhere"))
         XCTAssertNil(open("https://james.pointman.network/settings/appearance"))

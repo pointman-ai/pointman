@@ -62,6 +62,12 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/Machines.swift
         group: Shared
+      - path: ../ios/MessageBoard/Support/KeepAwake.swift
+        group: Shared
+      - path: ../ios/MessageBoard/Support/KeepAwakeModel.swift
+        group: Shared
+      - path: ../ios/MessageBoard/Support/KeepAwakeFixtures.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/SpawnCard.swift
       - path: ../ios/MessageBoard/Support/Commands.swift
         group: Shared
