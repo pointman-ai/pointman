@@ -28,7 +28,7 @@ def run(c, who, text, channel: int | None = None):
     """RunCommand: the line's command (after its /) and the rest of it, and the channel it's run in, as `pointman
     spawn` sends it."""
     name, _, args = text.removeprefix("/").partition(" ")
-    return c.post(f"{BASE}/commands/{name}:run", json={"args": args, **({"channel": f"ch_{channel}"} if channel else {})},
+    return c.post(f"{BASE}/commands/{name}:run", json={"args": args, **({"channel": {"id": f"ch_{channel}"}} if channel else {})},
                   headers=who)
 
 

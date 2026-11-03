@@ -146,8 +146,8 @@ def test_no_new_name_is_shaped_like_an_id(conn):
         admin.upsert_member(conn, "thr_42")
     with pytest.raises(spawning.SpawnError, match="looks like an id"):
         spawning.spawn(conn, james, "task_412", None, channel_id=1)
-    with pytest.raises(board.BoardError, match="#general_2 looks like an id"):
-        board.create_channel(conn, "general_2", None, james)
+    with pytest.raises(board.BoardError, match="general_2 looks like an id"):
+        board.create_channel(conn, 1, "general_2", james)
     with pytest.raises(board.BoardError, match="looks like an id"):
         vault.store(conn, name="secret_9", member_id=james, machine="mac-m4", grant=[], hours=None, note="",
                     channel_id=None, text="")

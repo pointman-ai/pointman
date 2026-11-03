@@ -413,8 +413,8 @@
     },
     {
       "name": "channels",
-      "usage": "/channels list [flags] · /channels browse [flags] · /channels get <channel> [flags] · /channels create <name> [flags] · /channels update <channel> [flags] · /channels archive <channel> · /channels restore <channel> · /channels join <channel> · /channels leave <channel>",
-      "summary": "channels: list, browse, get, create, update, archive, restore, join, leave",
+      "usage": "/channels list [flags] · /channels browse [flags] · /channels get <channel> [flags] · /channels create <name> [flags] · /channels update <channel> [flags] · /channels archive <channel> · /channels restore <channel> · /channels join <channel> · /channels leave <channel> · /channels move <channel> [flags]",
+      "summary": "channels: list, browse, get, create, update, archive, restore, join, leave, move",
       "verbs": [
         "list",
         "browse",
@@ -424,7 +424,8 @@
         "archive",
         "restore",
         "join",
-        "leave"
+        "leave",
+        "move"
       ],
       "channel": false,
       "typed": true
@@ -468,16 +469,6 @@
         "create",
         "update",
         "delete"
-      ],
-      "channel": false,
-      "typed": true
-    },
-    {
-      "name": "channel-groups",
-      "usage": "/channel-groups set --channel <channel id> [flags]",
-      "summary": "Your own groups of channels, seen by nobody else",
-      "verbs": [
-        "set"
       ],
       "channel": false,
       "typed": true

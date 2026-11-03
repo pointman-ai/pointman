@@ -134,8 +134,8 @@ def test_a_claude_code_session_no_node_started_is_refused(core, monkeypatch):
     # one that does, with a member: under its handle; reading too, and vouched for by a node or not
     text, err = claude_code(c, {**claude, "X-MB-Session": "S-out"}, "list_channels")
     assert err and LINE.format("acta-23") in text
-    text, err = claude_code(c, {**claude, "X-MB-Session": "S-out", "X-MB-Node": token(mac)}, "create_thread",
-                            channel="#general", title="Hi", blocks=["hello"])
+    text, err = claude_code(c, {**claude, "X-MB-Session": "S-out", "X-MB-Node": token(mac)}, "create_channel",
+                            name="Hi", blocks=["hello"])
     assert err and LINE.format("acta-23") in text
     assert not conn.execute("SELECT COUNT(*) FROM messages WHERE author_id = ?", (out,)).fetchone()[0]
     assert conn.execute("SELECT COUNT(*) FROM session_lookups").fetchone()[0] == 0     # no lookup
@@ -288,8 +288,8 @@ def test_a_resident_session_is_its_agents_with_no_run(core, monkeypatch, only):
     before = members(conn)
 
     for headers, sid, want in ((movetest, "S-move", "movetest"), (claude, "S-spark2", "spark-triage")):
-        text, err = claude_code(c, {**headers, "X-MB-Session": sid, "X-MB-Node": token(mac)}, "create_thread",
-                                channel="#general", title=f"From {want}", blocks=["hi"])
+        text, err = claude_code(c, {**headers, "X-MB-Session": sid, "X-MB-Node": token(mac)}, "create_channel",
+                                name=f"From {want}", blocks=["hi"])
         assert not err, text
         assert conn.execute("SELECT m.handle FROM messages p JOIN members m ON m.id = p.author_id "
                             "ORDER BY p.id DESC LIMIT 1").fetchone()[0] == want
@@ -344,9 +344,9 @@ def test_a_moved_session_is_its_agent_over_the_stream_and_on_its_channel(core, m
              "Accept": "application/json, text/event-stream", "Content-Type": "application/json",
              "MCP-Protocol-Version": "2025-06-18"}
 
-    def tool(ws, cid, name, **args):
+    def tool(ws, cid, which, **args):
         r = over(ws, cid, "POST", "/mcp", {"jsonrpc": "2.0", "id": cid, "method": "tools/call", "params": {
-            "name": name, "arguments": args, "_meta": {"claudecode/toolUseId": f"toolu_{cid}"}}}, relay)
+            "name": which, "arguments": args, "_meta": {"claudecode/toolUseId": f"toolu_{cid}"}}}, relay)
         assert r["status"] == 200, r
         out = r["body"]["result"]
         return "\n".join(x.get("text", "") for x in out["content"]), out.get("isError", False)

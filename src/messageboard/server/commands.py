@@ -185,7 +185,7 @@ def listing(conn, member_id: int, ctx=None, workspace_id: int | None = None) -> 
     from . import ext_scope, extension_releases, mcp_servers, themes
 
     me = board.member(conn, member_id)
-    ws = workspace_id if workspace_id is not None else spawning.workspace_of(conn, member_id, None, None)
+    ws = workspace_id if workspace_id is not None else spawning.workspace_of(conn, member_id, None)
     # who this member may despawn: a person, any spawned agent; an agent, the ones it spawned
     rows = conn.execute("SELECT handle FROM members WHERE spawned_by IS NOT NULL AND despawned_at IS NULL"
                         + ("" if me["kind"] == "human" else " AND spawned_by = ?") + " ORDER BY handle",

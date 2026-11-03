@@ -577,7 +577,7 @@ def test_a_non_owners_spawn_asks_the_owners(world):
         conn.close()
     assert spawn_card(w, mid)["meta"]["spawn"]["setup"]["for"] == ["@james", "@kim"]
     # and `pointman spawn` says whose card it waits on
-    r = w.c.post(f"{V1}/commands/spawn:run", json={"args": "ux6 --profile loupe", "channel": f"ch_{w.ch}"},
+    r = w.c.post(f"{V1}/commands/spawn:run", json={"args": "ux6 --profile loupe", "channel": {"id": f"ch_{w.ch}"}},
                  headers=w.james)    # RunCommand
     assert r.status_code == 200, r.text
     said = r.json()
