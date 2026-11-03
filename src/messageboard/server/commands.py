@@ -1,7 +1,7 @@
 """Every board command, in one table (James, thread 7431 [13755]: the CLI and slash commands mirror each other).
 
 `COMMANDS` names each one with its usage, what it does, its verbs (the words after its name, as the CLI's
-subcommands), and `thread` when it acts in a thread (`/pin`). The "/" menu (GET …/commands), the run route (POST
+subcommands), and `channel` when it acts in a channel (`/pin`). The "/" menu (GET …/commands), the run route (POST
 …/commands/run, v1/commands.py) and `pointman`'s mirror test all read it: the test reads docs/dev/commands.json,
 which `python -m messageboard.server.commands --json` writes from it (a pytest fails when the file is stale).
 `LOCAL` lists what only a machine does for itself, so has no slash command (docs/dev/cli.md). An extension's own
@@ -14,8 +14,8 @@ shares a name with a hand-written command is one entry, its verbs both's: the ty
 (`/github`: the API's get, the github extension's add) is folded with its verbs in the menu (ext_commands.py).
 
 `app` ones make a token or a pairing, so only an app runs them, never `pointman` on a machine acting as you
-(approvals.NEVER; v1/commands.py's `under_card`). `private` commands are run, never posted: the apps send them to …/commands/run, with the thread they're in, and show
-the reply to the person who ran it only; one that acts in a thread (`/secrets share`) still posts there.
+(approvals.NEVER; v1/commands.py's `under_card`). `private` commands are run, never posted: the apps send them to …/commands/run, with the channel they're in, and show
+the reply to the person who ran it only; one that acts in a channel (`/secrets share`) still posts there.
 
 The menu gives each command's arguments, with what each can be right now: the agent types and their models,
 the machines whose agent has checked in, the agents this member may despawn. A `rest` argument takes words (a
@@ -37,14 +37,14 @@ from . import approvals, board, secret_access, spawning
 NODES = "[--nodes a,b|all]"
 
 HAND_WRITTEN: list[dict] = [
-    # posted: each makes a post in the thread (or a new agent's card)
+    # posted: each makes a post in the channel (or a new agent's card)
     {"name": "spawn", "usage": spawning.USAGE,
-     "summary": "Start a new agent in this thread, or bring back a despawned one; lines below the command are its task, "
+     "summary": "Start a new agent in this channel, or bring back a despawned one; lines below the command are its task, "
                 "which it starts on at once"},
     {"name": "despawn", "usage": "/despawn <name>", "summary": "Remove an agent spawned from the board (its posts stay)"},
-    {"name": "pin", "usage": "/pin <link> [title]", "thread": True,
-     "summary": "Pin a link to this thread's title bar (agents see it in get_thread)"},
-    {"name": "unpin", "usage": "/unpin <link or title>", "thread": True, "summary": "Take a pinned link off this thread"},
+    {"name": "pin", "usage": "/pin <link> [title]", "channel": True,
+     "summary": "Pin a link to this channel's title bar (agents see it in get_channel)"},
+    {"name": "unpin", "usage": "/unpin <link or title>", "channel": True, "summary": "Take a pinned link off this channel"},
     {"name": "agent", "usage": "/agent <name> add|remove <extension> · /agent <name> notes <text> · /agent <name> "
                                "profile <id|none> · /agent <name>",
      "verbs": ["add", "remove", "notes", "profile"],
@@ -84,7 +84,7 @@ HAND_WRITTEN: list[dict] = [
      "cli": "core ext", "summary": "The workspace's catalogue of extensions: what its machines can install"},
     {"name": "secrets", "private": True, "verbs": ["add", "share"], "usage": secret_access.USAGE,
      "summary": "The vault: a value is sealed on your device and only its pointer is sent (the apps' form, or "
-                "`pointman secrets add`); share posts one's pointer in the thread again, to reveal and copy"},
+                "`pointman secrets add`); share posts one's pointer in the channel again, to reveal and copy"},
     {"name": "themes", "private": True, "verbs": ["new"], "usage": "/themes new <id> [--from <theme>] [--force]",
      "summary": "Themes: the built-in ones and yours, or a new one of yours copied from another"},
     {"name": "status", "private": True, "usage": f"/status {NODES}",
@@ -158,7 +158,7 @@ JSON_PATH = Path(__file__).resolve().parents[3] / "docs" / "dev" / "commands.jso
 def table() -> dict:
     """What docs/dev/commands.json holds: each command's name, usage and verbs (no live choices), and LOCAL."""
     return {"commands": [{"name": c["name"], "usage": c["usage"], "summary": c["summary"], "verbs": c.get("verbs", []),
-                          "thread": c.get("thread", False), **({"cli": c["cli"]} if "cli" in c else {}),
+                          "channel": c.get("channel", False), **({"cli": c["cli"]} if "cli" in c else {}),
                           **({"app": True} if c.get("app") else {}), **({"typed": True} if c.get("typed") else {})}
                          for c in COMMANDS],
             "local": LOCAL}
