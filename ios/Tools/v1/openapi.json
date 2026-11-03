@@ -3215,6 +3215,22 @@
     },
     "type": "object"
    },
+   "CheckSignInRequest": {
+    "properties": {
+     "hash": {
+      "description": "The go link's last part: the sign-in's state, hashed (SHA-256, lowercase hex).",
+      "type": "string"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/WorkspaceRef"
+     }
+    },
+    "type": "object"
+   },
+   "CheckSignInResponse": {
+    "description": "It's yours and waiting: open it.",
+    "type": "object"
+   },
    "ClearNeedRecordRequest": {
     "properties": {
      "id": {
@@ -37999,6 +38015,47 @@
      }
     },
     "summary": "The code the sign-in page showed. Core keeps it in memory for 5 minutes, for that machine's node only, which turns it into the value and stores it.",
+    "tags": [
+     "SignInService"
+    ]
+   }
+  },
+  "/v1/workspaces/{workspace.id}/signIns:check": {
+   "post": {
+    "operationId": "checkSignIn",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CheckSignInRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CheckSignInResponse"
+        }
+       }
+      },
+      "description": "CheckSignInResponse"
+     }
+    },
+    "summary": "Whether a sign-in's go link (<board>/oauth/go/<hash>) is one of your own waiting sign-ins (MB-832), which the app asks before it opens one in its sign-in window. One 404 for any other: unknown, ended, or someone else's, which it never names.",
     "tags": [
      "SignInService"
     ]

@@ -253,6 +253,27 @@ def test_a_go_link_sends_browsers_only_to_https_or_this_machine():
         assert not oauth.provider_link(bad), bad
 
 
+def test_the_app_opens_only_its_own_waiting_mcp_go_links(node):
+    # MB-832: an MCP sign-in's go link is James's own while it waits (his agents' too, by person_of); one 404 otherwise
+    import hashlib
+
+    conn = db.connect(node["data"] / "board.db")
+    james = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+    oauth.register(conn, state="w" * 20, extension="sheep", machine="studio", person_id=james, started_by=None,
+                   url="https://up.example/oauth/authorize?state=" + "w" * 20)
+    conn.close()
+    c, h = node["c"], hashlib.sha256(("w" * 20).encode()).hexdigest()
+    node["pump"].__exit__(None, None, None)
+    make_token(node["data"], "ana", "member", "human")
+    james_app, ana = app_token(node["data"], "james", "iPhone"), app_token(node["data"], "ana", "iPad")
+    check = lambda who: c.post(f"{WS}/signIns:check", json={"hash": h}, headers=who)  # noqa: E731
+    assert check(james_app).status_code == 200
+    assert check(ana).status_code == 404 and "james" not in check(ana).text
+    assert c.get(f"/oauth/go/{h}", follow_redirects=False).headers["location"].startswith("https://up.example/")
+    finish_token(callback(c, state="w" * 20, code="c0de"))
+    assert check(james_app).status_code == 404                     # used: it isn't waiting any more
+
+
 def test_only_a_node_asks_whose_a_session_is(node):
     c = node["c"]
     assert c.post("/api/agent/oauth/person", headers=node["mac"],

@@ -216,6 +216,18 @@ class FinishSignInResponse(_message.Message):
     sign_in: _secrets_pb2.SignIn
     def __init__(self, sign_in: _Optional[_Union[_secrets_pb2.SignIn, _Mapping]] = ...) -> None: ...
 
+class CheckSignInRequest(_message.Message):
+    __slots__ = ("workspace", "hash")
+    WORKSPACE_FIELD_NUMBER: _ClassVar[int]
+    HASH_FIELD_NUMBER: _ClassVar[int]
+    workspace: _refs_pb2.WorkspaceRef
+    hash: str
+    def __init__(self, workspace: _Optional[_Union[_refs_pb2.WorkspaceRef, _Mapping]] = ..., hash: _Optional[str] = ...) -> None: ...
+
+class CheckSignInResponse(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
 class ShareSecretRequest(_message.Message):
     __slots__ = ("workspace", "path", "to", "keys", "thread", "channel", "title", "text", "expires_in", "wait")
     WORKSPACE_FIELD_NUMBER: _ClassVar[int]

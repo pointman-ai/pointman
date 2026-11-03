@@ -141,6 +141,13 @@ def page(conn, h: str) -> str | None:
     return got[0] if r is not None and r["used_at"] is None and r["expires_at"] >= db.now() else None
 
 
+def waiting_for(conn, h: str, member_id: int) -> bool:
+    """Whether a go link's hash is an MCP sign-in of this person's (its `person_id`: an agent's are its person's) that
+    waits for its page (MB-832)."""
+    r = conn.execute("SELECT person_id FROM oauth_states WHERE state_hash = ?", (h,)).fetchone()
+    return r is not None and r["person_id"] == member_id and page(conn, h) is not None
+
+
 def came_back(conn, state: str, code: str, iss: str | None = None) -> dict:
     """The provider sent a browser back: the state is used once, and its code is held for the sign-in's person to
     finish (finishes.py). Returns what the page says: the extension, machine, person and the token for that browser."""

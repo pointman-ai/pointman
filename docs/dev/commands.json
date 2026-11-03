@@ -566,13 +566,14 @@
     },
     {
       "name": "sign-ins",
-      "usage": "/sign-ins create --extension <extension id> [flags] · /sign-ins get --sign-in <sign in id> · /sign-ins answer --sign-in <sign in id> --code <text> · /sign-ins finish --token <text>",
-      "summary": "sign-ins: create, get, answer, finish",
+      "usage": "/sign-ins create --extension <extension id> [flags] · /sign-ins get --sign-in <sign in id> · /sign-ins answer --sign-in <sign in id> --code <text> · /sign-ins finish --token <text> · /sign-ins check --hash <text>",
+      "summary": "sign-ins: create, get, answer, finish, check",
       "verbs": [
         "create",
         "get",
         "answer",
-        "finish"
+        "finish",
+        "check"
       ],
       "thread": false,
       "typed": true

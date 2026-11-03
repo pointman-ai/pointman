@@ -256,9 +256,22 @@ enum SignInWindow {
         var errorDescription: String? { words }
     }
 
+    /// Core says the go link isn't one of your own waiting sign-ins (MB-832), so nothing opens.
+    struct NotYours: LocalizedError {
+        var errorDescription: String? { SignInWindow.cantOpen }
+    }
+
+    static let cantOpen = "You can't open this sign-in link. It may be someone else's, or used, or expired. "
+        + "Start your own sign-in from Pointman."
+
     /// Opens it in the sign-in window and finishes it as you once it comes back: the sign-in as core answers, or nil when
     /// you closed the window. Throws with what to say when it didn't work.
     static func run(_ url: URL, session: WebAuthenticationSession, model: AppModel) async throws -> ExtensionSignIn.State? {
+        // someone else's go link would show you a real consent page for their sign-in: core says first (MB-832)
+        guard let api = model.api, let ws = try await model.workspaceID(BoardV1(api)) else {
+            throw Refused(words: "Sign in to your board in this app first, then start the sign-in again.")
+        }
+        guard try await BoardV1(api).checkSignIn(hash: url.lastPathComponent, in: ws) else { throw NotYours() }
         let back: URL
         do {
             back = try await session.authenticate(using: url, callbackURLScheme: "pointman")
@@ -270,20 +283,23 @@ enum SignInWindow {
         guard let token = FinishSignInLink.token(in: back) else {
             throw Refused(words: "The sign-in didn't finish. Start it again from Pointman.")
         }
-        guard let api = model.api, let ws = try await model.workspaceID(BoardV1(api)) else {
-            throw Refused(words: "Sign in to your board in this app first, then start the sign-in again.")
-        }
         return try await ExtensionSignIn.finish(token: token, api: api, ws: ws)
     }
 
-    /// A sign-in opened from a link (a post, the health fix, a pane): run, and what to say about it in the app's notice.
-    static func notice(_ url: URL, session: WebAuthenticationSession, model: AppModel) async -> String? {
+    /// A sign-in opened from a link (a post, the health fix, a pane): run, and say how it went in the app's notice, or,
+    /// when it wasn't yours to open, with one Close (signInRefusal).
+    static func open(_ url: URL, session: WebAuthenticationSession, model: AppModel) async {
         do {
-            guard let s = try await run(url, session: session, model: model) else { return nil }
-            if s.state == "failed" { return s.error ?? "Couldn't finish this sign-in. Start it again from Pointman." }
-            return s.item.map { "Signed in (\($0))" } ?? "Signed in"
+            guard let s = try await run(url, session: session, model: model) else { return }   // closed: nothing
+            if s.state == "failed" {
+                model.notice = s.error ?? "Couldn't finish this sign-in. Start it again from Pointman."
+            } else {
+                model.notice = s.item.map { "Signed in (\($0))" } ?? "Signed in"
+            }
+        } catch is NotYours {
+            model.signInRefusal = cantOpen
         } catch {
-            return LoadFailure(error).message
+            model.notice = LoadFailure(error).message
         }
     }
 }

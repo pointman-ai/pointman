@@ -27,7 +27,7 @@ struct MainWindow: View {
         guard let self, let nav = self.nav, let model = self.model else { return .systemAction }
         // a sign-in page opens in the system's sign-in window, never a panel, and finishes here as you (MB-820)
         if let session = self.webSession, SignInWindow.isSignIn(url, board: model.api?.baseURL) {
-            Task { if let said = await SignInWindow.notice(url, session: session, model: model) { model.notice = said } }
+            Task { await SignInWindow.open(url, session: session, model: model) }
             return .handled
         }
         if FinishSignInLink.matches(url) {               // one written in a post: not this app's sign-in
@@ -42,7 +42,6 @@ private struct MainWindowContent: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
     @State private var pairing: PairingRequest?
-    @State private var notOurs = false             // a finish link that didn't come back to this app's sign-in (MB-820)
 
     var body: some View {
         Group {
@@ -60,7 +59,7 @@ private struct MainWindowContent: View {
             if let link = AppModel.parsePairing(url.absoluteString) {
                 pairing = link
             } else if FinishSignInLink.matches(url) {     // from Messages, Mail, Safari: refused (MB-820)
-                notOurs = true
+                model.signInRefusal = FinishSignInLink.notFromPointman
             } else {
                 _ = nav.handle(url, links: (model.config ?? AppConfig()).linksOpen)
             }
@@ -72,7 +71,10 @@ private struct MainWindowContent: View {
             nav.terminalLink = { [weak model, weak nav] id in if let model { nav?.show(terminal: id, in: model) } }
         }
         .sheet(item: $pairing) { request in ConfirmPairingView(request: request) }
-        .alert(FinishSignInLink.notFromPointman, isPresented: $notOurs) { Button("Close", role: .cancel) {} }
+        .alert(model.signInRefusal ?? "", isPresented: Binding(get: { model.signInRefusal != nil },
+                                                              set: { if !$0 { model.signInRefusal = nil } })) {
+            Button("Close", role: .cancel) {}
+        }
         .turnsOnTheNode()                                 // the download's node, on at launch (ThisMacSection)
         .offersUpdates()                                  // a newer download build, once it's quiet (MB-548)
         .switchesWorkspaceFromLinks()                     // pointman://workspace/<name>, once signed in

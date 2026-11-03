@@ -193,6 +193,18 @@ def page(conn, h: str) -> str | None:
     return got[3]
 
 
+def waiting_for(conn, h: str, member_id: int, workspace_id: int) -> bool:
+    """Whether a go link's hash is a sign-in of this person's, in this workspace, that waits for its page (MB-832):
+    its starter's."""
+    with _lock:
+        got = _states.get(h)
+    if got is None:
+        return False
+    s = row(conn, got[0])
+    return s is not None and s["member_id"] == member_id and s["workspace_id"] == workspace_id and \
+        page(conn, h) is not None
+
+
 def came_back(conn, state_: str, code: str, error: str | None = None) -> dict | None:
     """The provider sent a browser back to /oauth/callback (inside the caller's transaction): None if the state isn't a
     sign-in's (it may be an MCP server's, oauth.py). Else it's taken, once, and its code is held for the sign-in's

@@ -736,6 +736,8 @@ struct SignInSection: View {
         defer { finishing = false }
         do {
             if let s = try await SignInWindow.run(url, session: webSession, model: model) { show(s) }   // closed: as it was
+        } catch is SignInWindow.NotYours {
+            problem = SignInWindow.cantOpen                                    // not yours, or not waiting (MB-832)
         } catch let refused as SignInWindow.Refused {
             problem = "\(site) didn't sign you in: \(refused.words)"          // the provider's words, or the callback's
         } catch {

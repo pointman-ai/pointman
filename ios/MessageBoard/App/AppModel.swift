@@ -351,6 +351,8 @@ final class AppModel {
 
     /// "Moved to james.pointman.network" after following the board to its new address.
     var notice: String?
+    /// why a sign-in link didn't open or finish here (MB-820, MB-832): shown with one Close
+    var signInRefusal: String?
     /// each side thread's root's poster, by root, as the side thread loaded it: its name before its thread has loaded
     var sideRoots: [Int: String] = [:]
     /// the newest agent.updated's agent, as core has it now: an open profile takes it (its voice picked on another device)

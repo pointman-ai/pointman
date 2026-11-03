@@ -337,3 +337,32 @@ def test_a_finish_token_works_once_and_not_after_10_minutes(monkeypatch):
     monkeypatch.setattr(finishes, "time", SimpleNamespace(time=lambda: now + finishes.FINISH_SECONDS + 1))
     assert finishes.take(late) is None
     assert finishes.take("") is None and finishes.take("x" * 32) is None
+
+
+def check_go_link(c, who, h: str):
+    return c.post(f"{BASE}/signIns:check", json={"hash": h}, headers=who)          # CheckSignIn
+
+
+def test_the_app_opens_only_its_own_waiting_go_links(env):  # noqa: F811
+    # MB-832 (shipwright, thread 32338 [32640]): someone else's go link would show you a real consent page for their
+    # sign-in, so the app asks core first. One 404 for anything but your own waiting sign-in, never saying whose.
+    c, mac = env["client"], env["mac"]
+    conn, app = setup(env)
+    make_token(env["data"], "ana", "member", "human")
+    ana = app_token(env["data"], "ana", "ana-iphone")
+    state = "g" * 32
+    h = hashlib.sha256(state.encode()).hexdigest()
+    start(c, app, "google", ["studio"], form="account", label="work")
+    finish(c, mac, claim(c, mac, "credential.sign_in"),
+           {"url": "https://board.example/oauth/go/" + h, "item": "google.work", "state": state,
+            "provider_url": "https://accounts.google.com/o/oauth2/v2/auth?state=" + state})
+    mine = check_go_link(c, app, h)
+    assert (mine.status_code, mine.json()) == (200, {})
+    theirs, unknown = check_go_link(c, ana, h), check_go_link(c, app, "0" * 64)
+    assert theirs.status_code == unknown.status_code == 404 and theirs.json() == unknown.json()
+    assert "james" not in theirs.text and "google" not in theirs.text
+    assert check_go_link(c, env["scene"], h).status_code in (401, 403)     # an agent isn't an app's person
+    assert check_go_link(c, app, "G" * 64).status_code == 422               # a hash is 64 lowercase hex
+    # once it has come back it isn't waiting any more, for James either
+    finish_token(callback(c, state=state, code="c0de"))
+    assert check_go_link(c, app, h).status_code == 404

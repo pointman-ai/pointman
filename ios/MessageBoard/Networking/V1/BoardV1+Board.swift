@@ -916,6 +916,16 @@ extension BoardV1 {
         }
     }
 
+    /// Whether a go link's hash is one of your own waiting sign-ins (MB-832): false for core's one 404 (someone else's,
+    /// used, expired or unknown, never said which).
+    func checkSignIn(hash: String, in ws: String) async throws -> Bool {
+        switch try await client.checkSignIn(path: .init(workspace_id: ws), body: .json(.init(hash: hash))) {
+        case .ok: return true
+        case .undocumented(404, _): return false
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
     // MARK: you
 
     /// Changes your name, handle or description: only what's given. You as you are now.

@@ -212,6 +212,11 @@ def AnswerSignIn(req: secrets_service_pb2.AnswerSignInRequest, x: Call):
     return secrets_service_pb2.AnswerSignInResponse(sign_in=sign_in_pb(q))
 
 
+def CheckSignIn(req: secrets_service_pb2.CheckSignInRequest, x: Call):
+    v1_sec.check_sign_in(req.hash, w=x.w, p=x.p, c=x.c)
+    return secrets_service_pb2.CheckSignInResponse()
+
+
 async def FinishSignIn(req: secrets_service_pb2.FinishSignInRequest, x: Call):
     """Its node's job, once it's done or for oauth.CALLBACK_WAIT seconds, as the callback page used to wait (MB-820)."""
     rid, sid = v1_sec.finish_sign_in(req.token, w=x.w, p=x.p, c=x.c)
@@ -510,4 +515,4 @@ IMPLS = {**{f"SecretService.{fn.__name__}": fn
             for fn in (ListSecrets, GetSecret, UpdateSecret, RevokeSecret, RevealSecret, AskSecret, ShareSecret,
                        StoreSecret, SaveSecret, UseSecret)},
          **{f"SecretVersionService.{fn.__name__}": fn for fn in (CreateSecretVersion, SealSecretVersion)},
-         **{f"SignInService.{fn.__name__}": fn for fn in (GetSignIn, AnswerSignIn, FinishSignIn)}}
+         **{f"SignInService.{fn.__name__}": fn for fn in (GetSignIn, AnswerSignIn, FinishSignIn, CheckSignIn)}}

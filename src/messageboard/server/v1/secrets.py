@@ -620,6 +620,16 @@ def finish_sign_in(token: str, w: Workspace, p, c: sqlite3.Connection) -> tuple[
     return rid, sid
 
 
+def check_sign_in(h: str, w: Workspace, p, c: sqlite3.Connection) -> None:
+    """A go link the app is about to open (MB-832): one of the caller's own waiting sign-ins, else one 404 that never
+    says whose or why, so a hash tells nobody whose sign-in it is."""
+    if p.token_kind != "app" or p.kind != "human":
+        raise ApiError(403, "forbidden", "a person opens a sign-in in the Pointman app")
+    if not (sign_ins.waiting_for(c, h, p.member_id, w.id) or oauth.waiting_for(c, h, p.member_id)):
+        raise ApiError(404, "not_found", "You can't open this sign-in link. It may be someone else's, or used, or "
+                                         "expired. Start your own sign-in from Pointman.")
+
+
 def finished_sign_in(c: sqlite3.Connection, rid: int, sid: int | None) -> ExtensionSignInOut:
     """Where a finished sign-in is: an account's from its jobs; an MCP server's from its node's job alone."""
     if sid is not None:

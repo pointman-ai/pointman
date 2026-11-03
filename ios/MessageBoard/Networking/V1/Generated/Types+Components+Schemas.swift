@@ -5788,6 +5788,35 @@ extension Components {
                 case linked
             }
         }
+        /// - Remark: Generated from `#/components/schemas/CheckSignInRequest`.
+        internal struct CheckSignInRequest: Codable, Hashable, Sendable {
+            /// The go link's last part: the sign-in's state, hashed (SHA-256, lowercase hex).
+            ///
+            /// - Remark: Generated from `#/components/schemas/CheckSignInRequest/hash`.
+            internal var hash: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/CheckSignInRequest/workspace`.
+            internal var workspace: Components.Schemas.WorkspaceRef?
+            /// Creates a new `CheckSignInRequest`.
+            ///
+            /// - Parameters:
+            ///   - hash: The go link's last part: the sign-in's state, hashed (SHA-256, lowercase hex).
+            ///   - workspace:
+            internal init(
+                hash: Swift.String? = nil,
+                workspace: Components.Schemas.WorkspaceRef? = nil
+            ) {
+                self.hash = hash
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case hash
+                case workspace
+            }
+        }
+        /// It's yours and waiting: open it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/CheckSignInResponse`.
+        internal typealias CheckSignInResponse = OpenAPIRuntime.OpenAPIObjectContainer
         /// - Remark: Generated from `#/components/schemas/ClearNeedRecordRequest`.
         internal struct ClearNeedRecordRequest: Codable, Hashable, Sendable {
             /// One of your ids (deploy): it and every one under it. Empty: all of yours.
