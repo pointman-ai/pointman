@@ -274,8 +274,8 @@ enum ListKeys {
         case "list.first": move(.first)
         case "list.last": move(.last)
         case "list.reply" where picked: if let act { act() } else { nav.replyFocus = true }
-        case "list.open_mention" where picked:
-            if let mention { mention() } else if let act { act() } else { nav.replyFocus = true }
+        case "list.open_mention" where picked:      // a row with its own act (Needs you, an approval): nothing, as before
+            if let mention { mention() } else if act == nil { nav.replyFocus = true } else { return .ignored }
         case "list.select_post" where picked: if act == nil { nav.postsFocus = true }   // its newest post (PostKeys.swift)
         case "list.to_sidebar": NotificationCenter.default.post(name: .keyAction, object: "focus.sidebar")
         case "list.done" where picked && done != nil: done?()

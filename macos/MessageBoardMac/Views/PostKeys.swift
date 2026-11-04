@@ -98,13 +98,15 @@ enum PostItems {
     /// secrets), or a chart's caption; none for a card that says it all (a spawn, an extension's answer, a question).
     @MainActor static func words(of m: Message, model: AppModel?) -> [AttributedString] {
         guard !m.deleted, m.spawn == nil, m.extensionAnswer == nil else { return [] }
-        func linked(_ text: String) -> AttributedString {
-            MessageText.attributed(text, attachments: m.attachments, channel: m.channelId, model: model)
+        // the body's parts with the post's time, as PostBody draws them (its UTC times are links); a chart's caption, drawn
+        // outside PostBody, without
+        func linked(_ text: String, posted: Date? = nil) -> AttributedString {
+            MessageText.attributed(text, attachments: m.attachments, channel: m.channelId, model: model, posted: posted)
         }
         if m.chart != nil { return m.chartCaption.map { [linked($0)] } ?? [] }
         guard !m.body.isEmpty, m.question == nil else { return [] }
         var out: [AttributedString] = []
-        for case .text(let text) in PostSegments.split(m.body) where !SecretPointers.has(text) { out.append(linked(text)) }
+        for case .text(let text) in PostSegments.split(m.body) where !SecretPointers.has(text) { out.append(linked(text, posted: m.date)) }
         return out
     }
 

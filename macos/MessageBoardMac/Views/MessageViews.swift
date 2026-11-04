@@ -87,9 +87,11 @@ struct MessageText: View {
                                thread: { model?.knownThread($0) })
     }
 
-    /// `text` as a post draws it, its words only (PostItems).
-    @MainActor static func attributed(_ text: String, attachments: [Attachment], channel: Int?, model: AppModel?) -> AttributedString {
-        made(text, attachments: attachments, channel: channel, model: model).text
+    /// `text` as a post draws it, its words only (PostItems). `posted`: as PostBody gives the row its post's time, so its
+    /// UTC times are the same links, and the memo the row's entry (cairn, PR 85).
+    @MainActor static func attributed(_ text: String, attachments: [Attachment], channel: Int?, model: AppModel?,
+                                      posted: Date? = nil) -> AttributedString {
+        made(text, attachments: attachments, channel: channel, model: model, posted: posted).text
     }
 
     /// `thread` gives a thread the app has loaded and `here` the post's channel, for its links (BoardLinks).

@@ -1706,6 +1706,15 @@ final class PostItemsTests: XCTestCase {
         XCTAssertEqual(files[7].label, "3 more files")
     }
 
+    /// A UTC time in its words is a link as the row draws it (MB-690), so h/l ring it too: its words are read with the
+    /// post's time, as PostBody gives the row (cairn, PR 85).
+    @MainActor func testItsUTCTimesAreRingedAsTheRowLinksThem() throws {
+        let m = try post(["body": "the apps release ships at 03:51 UTC, then the checks", "items": [], "links": []])
+        let items = PostItems.of(m, threadTask: nil, words: PostItems.words(of: m, model: nil))
+        XCTAssertTrue(items.contains { $0.kind == .words && $0.url?.scheme == "pointman" && $0.url?.host() == "time" },
+                      "\(items.map(\.id))")
+    }
+
     @MainActor func testLAndHGoRoundAndSayWhereTheyAre() throws {
         let m = try post()
         let items = PostItems.of(m, threadTask: nil, words: words(m))
