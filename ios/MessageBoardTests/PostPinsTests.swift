@@ -405,8 +405,9 @@ final class PostPinsTests: XCTestCase {
         XCTAssertEqual(PostPin.byActivity(try Self.pins([Self.pin(1), Self.pin(2)])).map(\.post), [1, 2], "a tie keeps core's order")
     }
 
-    /// The Inbox's two tabs on the iPhone or iPad (MB-849), by day and by night: For you with Asked of you's orange group
-    /// on top (no red), and Pinned by newest activity with "2 new". PNGs as the others (PINS_RENDER_DIR).
+    /// The Inbox's two tabs on the iPhone or iPad (MB-849), by day and by night, at the default size and at AX3: For you with
+    /// Asked of you's orange group on top (no red), and Pinned by newest activity with "2 new". PNGs as the others
+    /// (PINS_RENDER_DIR): …-pins-inbox-asked-light.png, …-pins-inbox-pinned-ax3-dark.png.
     func testRenderTheInboxsAskedOfYouAndPinned() async throws {
         Directory.shared.learn(channels: try renderModel().channels)       // the asks' channel, #board-eng
         let asks = try ["Run /gcal add work when you're at the Mac.", "@james is a 140 W charger on mac-m4 today?"].enumerated().map { i, text in
@@ -420,11 +421,14 @@ final class PostPinsTests: XCTestCase {
                                            active: "2026-11-04T03:50:00Z", unread: 2),
                                   Self.pin(18966, gone: true)])
         for pinned in [false, true] {
-            try await shoot(pinned ? "inbox-pinned" : "inbox-asked") { model in
-                model.keepAsked(asks)
-                model.pins.took(pins, whole: true)
-                model.tab = .inbox
-            } root: { AnyView(NavigationStack { InboxView(pinned: pinned) }) }
+            for size in [DynamicTypeSize.large, .accessibility3] {
+                let name = (pinned ? "inbox-pinned" : "inbox-asked") + (size == .large ? "" : "-ax3")
+                try await shoot(name) { model in
+                    model.keepAsked(asks)
+                    model.pins.took(pins, whole: true)
+                    model.tab = .inbox
+                } root: { AnyView(NavigationStack { InboxView(pinned: pinned) }.dynamicTypeSize(size)) }
+            }
         }
     }
 
