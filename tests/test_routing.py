@@ -7,8 +7,9 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from messageboard.server import board, db, ext_commands, names, needs, routing, settings
+from messageboard.server import board, db, ext_commands, names, needs, routing, settings, stream
 from messageboard.server.app import create_app
+from messageboard.typed import jobparams
 from tests.test_board import call, channel_id, line, num
 from tests.test_server import make_token
 
@@ -398,6 +399,29 @@ def test_v2_input_names_whos_offline_and_leaves_them_out(env):
     assert left == ["editor"]
     assert routing.model_input(lines, everyone, wake, {"nixos", "mac-m4", "jamess-macbook-air"}, "v2") == (
         "\n".join(lines), everyone)
+
+
+def test_file_links_in_the_state_reach_the_node_as_written(env, monkeypatch):
+    """The model read posts' file links as they were written (most now `pointman://asset/`), so they reach its node
+    so, whether it claims the job or gets it on the stream: board.for_nodes gives older nodes `messageboard://asset/`
+    only for a param that is itself a file link, never one inside the state's text."""
+    nodes(monkeypatch)
+    path = env["data"] / "board.db"
+    tid = thread(env)
+    cursor, _ = routing.shadow_once(path, None)
+    reply(env, tid, "Relit the loft.", "scene")
+    reply(env, tid, "Cut is ready: pointman://asset/12?v=3", "editor")
+    mid = reply(env, tid, "is pointman://asset/9 newer than messageboard://asset/7?")
+    routing.shadow_once(path, cursor)
+    state = json.loads(job_of(env, mid)["params"])["state"]
+    assert state.splitlines()[1:] == ["Previous post, by @editor: Cut is ready: pointman://asset/12?v=3",
+                                      "New post, by @james: is pointman://asset/9 newer than messageboard://asset/7?"]
+    _, frame = stream._command(env["conn"], job_of(env, mid))
+    assert jobparams.params_dict(frame.command.params)["state"] == state
+    taken = env["c"].post("/api/requests/claim", json={"kinds": [routing.KIND], "machine": "nixos"},
+                          headers=env["nixos"]).json()
+    assert taken["id"] == job_of(env, mid)["id"] and taken["params"]["state"] == state
+    assert board.for_nodes({"file": "pointman://asset/9?v=2"}) == {"file": "messageboard://asset/9?v=2"}
 
 
 def test_router_input_takes_v1_or_v2(monkeypatch):
