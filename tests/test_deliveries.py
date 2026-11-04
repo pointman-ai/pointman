@@ -3,7 +3,11 @@
 an asset version, held on the machines when it came directly, and a post naming the receiving agent. The nodes are
 faked by PATCHing their jobs, as a node's token does."""
 
+import gzip
 import hashlib
+import json
+import threading
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -416,6 +420,7 @@ def test_share_file_to_an_agent_is_a_delivery_from_the_callers_machine(core):
         assert (one["kind"], one["machine"], one["created_by"]) == ("file.offer", "studio", "scene")
         assert one["params"]["path"] == "~/renders/C0028.mov"
         assert one["params"]["delivery"]["post"] == {"thread_id": tid}
+        assert one["params"]["delivery"]["by"] == "scene"     # whose own folders studio's node may send from too
         assert "followed_until" not in one["params"]          # it didn't wait, so a failure is posted
         text, err = call(c, scene, "share_file", path="~/renders/C0029.mov", to_agent="editor", thread=f"thr_{tid}",
                          wait="1s")
@@ -498,3 +503,136 @@ def test_a_delivery_to_a_machine_names_nobody_and_one_within_a_machine_is_local(
     assert post["body"] == "→ studio:/home/j/Pointman/Inbox/x.mov · 10 bytes · local, 900 MB/s"
     assert conn.execute("SELECT held_on FROM blobs WHERE sha256 = ?", ("d4" * 32,)).fetchone()[0] == [
         {"machine": "studio", "path": "/home/j/Pointman/Inbox/x.mov"}, {"machine": "studio", "path": SENT}]
+
+
+# ---------------------------------------------------------------- shared into a thread from the caller's machine (MB-873)
+
+ROOT = "/Users/j/Documents/youtube"                 # the Mac's watched folder, as its node says it (file_index.root)
+OWN = "/home/j/agents/scene/out/ssapi-12.html"      # a file in scene's own folder on studio, its machine
+
+
+def watching(conn, root: str = ROOT) -> None:
+    """The Mac's node has said which folder it watches."""
+    conn.execute("INSERT INTO file_index (member_id, updated_at, root, data) "
+                 "VALUES ((SELECT id FROM members WHERE handle = 'mac'), ?, ?, ?)",
+                 (db.now(), root, gzip.compress(json.dumps({"files": []}).encode())))
+
+
+def waiting(c, headers, **args) -> tuple[threading.Thread, dict]:
+    """share_file called in the background, as an agent waiting on its post; its answer in `got` once joined."""
+    got = {}
+    th = threading.Thread(target=lambda: got.setdefault("said", call(c, headers, "share_file", **args)), daemon=True)
+    th.start()
+    return th, got
+
+
+def job_of(conn) -> dict:
+    """The newest delivery job, once there is one (a share in the background makes it)."""
+    deadline = time.monotonic() + 10
+    while not (made := jobs(conn)) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert made, "no job"
+    return made[-1]
+
+
+def test_share_file_under_the_watched_folder_is_still_the_macs_publish(core):
+    """MB-873: a file under the Mac's watched folder, by its full path, as ~/Documents/youtube/… or relative to it, is
+    the Mac's to post with its proxies, as before: a `publish` job, and nothing from the caller's machine."""
+    c, conn, studio, scene, tid = (core[k] for k in ("c", "conn", "studio", "scene", "tid"))
+    watching(conn)
+    with node(c, studio, STUDIO):
+        for path in (f"{ROOT}/ssapi/page.html", "~/Documents/youtube/ssapi/page.html", "ssapi/page.html",
+                     f"{ROOT}/x/../ssapi/page.html", "x/../ssapi/page.html"):
+            text, err = call(c, scene, "share_file", path=path, thread=f"thr_{tid}", wait="0")
+            assert not err, (path, text)
+    published = [db.loads(r[0]) for r in conn.execute("SELECT params FROM requests WHERE kind = 'publish' ORDER BY id")]
+    assert [(p["path"], p["thread_id"]) for p in published] == [("ssapi/page.html", tid)] * 5
+    assert jobs(conn) == []
+
+
+def test_share_file_from_the_callers_own_folder_goes_from_its_machine_and_is_posted_as_it(core):
+    """MB-873 (sheepglm's four refused shares, thread 19090): any other file, by its full path, goes as it is from the
+    caller's own machine: one file.upload job on studio (scene's), by scene, whose node sends only from its own folders
+    and scene's own there. Once it's up, core records shared/scene/<name> and posts it in the thread as scene, with
+    what it said and its link, and share_file, waiting, answers with that post: no publish, no fetch. Into a channel
+    with no title, the new thread is the file's name."""
+    c, conn, studio, james, tid, scene = (core[k] for k in ("c", "conn", "studio", "james", "tid", "scene"))
+    watching(conn)
+    data = b"<html>SSAPI-12, the night's plan</html>"
+    sha = hashlib.sha256(data).hexdigest()
+    figma = {"url": "https://www.figma.com/file/abc", "label": "Open in Figma"}
+    with node(c, studio, STUDIO) as s:
+        th, got = waiting(c, scene, path=OWN, thread=f"thr_{tid}", text="SSAPI-12's page", link=figma["url"],
+                          wait="30s")
+        up = job_of(conn)
+        assert (up["kind"], up["machine"], up["created_by"]) == ("file.upload", "studio", "scene")
+        assert {k: v for k, v in up["params"].items() if k != "followed_until"} == {"path": OWN, "delivery": {
+            "by": "scene", "path": OWN, "post": {"thread_id": tid, "text": "SSAPI-12's page", "link": figma}}}
+        assert up["params"]["followed_until"] > db.now()        # waited on: a failure now is the tool's to say
+        cmd = command(s)
+        assert (cmd["id"], cmd["kind"], cmd["params"]["delivery"]["by"]) == (up["id"], "file.upload", "scene")
+        assert upload(c, studio, data, "text/html") == sha     # files.rs upload, as push does
+        finish(c, studio, up["id"], sha256=sha, size=len(data), seconds=0.2)
+        th.join(30)
+        text, err = got["said"]
+
+        (up,) = jobs(conn)
+        landed = up["result"]["delivered"]
+        assert not err and line(text, "post") == f"post_{landed['message_id']}", text
+        post = message(c, james, landed["message_id"])
+        assert (post["body"], post["thread_id"], post["author"]["handle"]) == ("SSAPI-12's page", tid, "scene")
+        assert [a["asset"]["id"] for a in post["attachments"]] == [landed["asset_id"]]
+        asset = c.get(f"/api/assets/{landed['asset_id']}", headers=james).json()
+        assert (asset["path"], asset["kind"], asset["project"]["slug"]) == ("shared/scene/ssapi-12.html", "other",
+                                                                            "shared")
+        (v,) = asset["versions"]
+        assert (v["id"], v["published_by"], v["source"]["host"], v["source"]["path"]) == \
+            (landed["version_id"], "scene", "studio", OWN)
+        assert v["meta"]["link"] == figma
+        assert c.get(v["files"][0]["url"]).content == data          # on the board, not held on a machine
+        assert conn.execute("SELECT COUNT(*) FROM requests WHERE kind IN ('publish', 'file.fetch', 'file.offer')"
+                            ).fetchone()[0] == 0
+
+        text, err = call(c, scene, "share_file", path=OWN, channel="#general", wait="0")
+        assert not err and line(text, "job") == f"job_{jobs(conn)[-1]['id']}", text
+        assert jobs(conn)[-1]["params"]["delivery"]["post"] == {"channel_id": core["general"],
+                                                                "title": "ssapi-12.html"}
+
+
+def test_a_file_outside_both_its_node_refuses_is_said_by_the_tool_or_posted_once_nobody_waits(core):
+    """MB-873: a file outside both the machine's folders and the agent's own is its node's to refuse, in full paths:
+    while share_file waits on it, the tool says so and nothing is posted; once nothing waits, one line in the thread,
+    as the sender, naming nobody."""
+    c, conn, studio, james, tid, scene = (core[k] for k in ("c", "conn", "studio", "james", "tid", "scene"))
+    refusal = ("/etc/hosts is outside the folders this machine sends from (and @scene's own): "
+               f"/home/j/agents/scene, {ROOT}")
+    watching(conn)
+    with node(c, studio, STUDIO):
+        th, got = waiting(c, scene, path="/etc/hosts", thread=f"thr_{tid}", wait="30s")
+        finish(c, studio, job_of(conn)["id"], "failed", refusal)
+        th.join(30)
+        text, err = got["said"]
+        assert err and f"studio couldn't share hosts: {refusal}" in text, text
+
+        text, err = call(c, scene, "share_file", path="/etc/hosts", thread=f"thr_{tid}", wait="0")
+        assert not err and line(text, "job") == f"job_{jobs(conn)[-1]['id']}", text
+        finish(c, studio, jobs(conn)[-1]["id"], "failed", refusal)
+    assert posted(c, james, tid) == [f"couldn't share hosts from studio: {refusal}"]
+    assert conn.execute("SELECT COUNT(*) FROM assets").fetchone()[0] == 0
+
+
+def test_a_path_outside_the_watched_folder_that_isnt_a_full_one_is_refused_naming_full_paths(core):
+    """MB-873: a relative path that leaves the watched folder, or a ~/… one elsewhere (an OpenCode agent's ~ is a home
+    of its own), is refused before anything is queued, and the error names full paths, never one under ~."""
+    c, conn, studio, scene, tid = (core[k] for k in ("c", "conn", "studio", "scene", "tid"))
+    watching(conn)
+    with node(c, studio, STUDIO):
+        text, err = call(c, scene, "share_file", path="../renders/x.png", thread=f"thr_{tid}", wait="0")
+        assert err and (f"../renders/x.png is /Users/j/Documents/renders/x.png, outside the Mac's watched folder "
+                        f"({ROOT}): share a file under there, or any of yours on your machine by its full path (/…)"
+                        ) in text, text
+        text, err = call(c, scene, "share_file", path="~/notes/x.png", thread=f"thr_{tid}", wait="0")
+        assert err and "~/notes/x.png: give its full path (/…)" in text and f"({ROOT})" in text, text
+        assert "~/Documents" not in text
+    assert jobs(conn) == []
+    assert conn.execute("SELECT COUNT(*) FROM requests WHERE kind = 'publish'").fetchone()[0] == 0
