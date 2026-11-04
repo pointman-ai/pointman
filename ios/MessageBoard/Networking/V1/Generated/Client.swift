@@ -4072,6 +4072,68 @@ internal struct Client: APIProtocol {
             }
         )
     }
+    /// What's been asked of you, oldest first: agents' questions and requests that @mention you, and posts that name you (needs), that you haven't answered in their thread or cleared (ClearNeedsYou). Lower than Needs you.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/asked`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/asked/get(listAsked)`.
+    internal func listAsked(_ input: Operations.ListAsked.Input) async throws -> Operations.ListAsked.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.ListAsked.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/v1/workspaces/{}/asked",
+                    parameters: [
+                        input.path.workspace_id
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .get
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                return (request, nil)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.ListAsked.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.ListAskedResponse.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
     /// Everyone at work now, busiest first: each running run, and each open session nobody woke.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/at-work`.
@@ -14699,7 +14761,7 @@ internal struct Client: APIProtocol {
             }
         )
     }
-    /// What's waiting on you, newest first: decisions for you, agents' questions and requests you haven't answered, and runs your posts woke that are stuck.
+    /// What's waiting on you, newest first: decisions for you, cards that ask you (a permission, a secret to add), and runs your posts woke that are stuck. Questions and requests are ListAsked's.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/needsYou`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/needsYou/get(listNeedsYou)`.
@@ -14761,7 +14823,7 @@ internal struct Client: APIProtocol {
             }
         )
     }
-    /// Take a post off Needs you: you dealt with it somewhere else, or you're taking it off without acting.
+    /// Take a post off Needs you or Asked of you: you dealt with it somewhere else, or you're taking it off without acting.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/needsYou:clear`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/needsYou:clear/post(clearNeedsYou)`.
