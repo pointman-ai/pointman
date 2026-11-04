@@ -96,6 +96,19 @@ final class JumpToLatestTests: XCTestCase {
         XCTAssertFalse(s.shows([5, 6]))
     }
 
+    /// Only a change of spot wakes the view (velocity, PR 83): scrolling far from the end is one spot, and posts that come
+    /// while you stay at the end change it, so they're seen.
+    func testSpotsChangeOnlyAtTheirEdges() {
+        XCTAssertEqual(LatestState.Spot(fromEnd: 400, height: 9000), LatestState.Spot(fromEnd: 2000, height: 9100))
+        XCTAssertEqual(LatestState.Spot(fromEnd: 20, height: 9000), .near)
+        XCTAssertNotEqual(LatestState.Spot(fromEnd: 0, height: 9000), LatestState.Spot(fromEnd: 0, height: 9140))
+        var s = LatestState()
+        s.loaded(newest: 5)
+        s.scrolled(to: LatestState.Spot(fromEnd: 0, height: 9000), newest: 5)
+        s.scrolled(to: LatestState.Spot(fromEnd: 0, height: 9140), newest: 6)    // yours, the end held
+        XCTAssertEqual(s.unseen([5, 6]), 0)
+    }
+
     func testFarFromTheEndShowsThePlainButton() {
         var s = LatestState()
         s.loaded(newest: 5)

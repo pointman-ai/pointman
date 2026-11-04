@@ -261,14 +261,29 @@ struct LatestState: Equatable {
     var seenThrough: Int?
 
     /// Within this many points of the end, the plain button stays away.
-    static let near: CGFloat = 120
+    static let nearWithin: CGFloat = 120
     /// Within this many points of the end, the newest post is in view: seen.
-    static let end: CGFloat = 8
+    static let seenWithin: CGFloat = 8
 
-    /// The scroll view moved, or its posts grew: `fromEnd` is how far the end is below the view.
+    /// Where the view is against the end: at it (with the posts' height, so posts that come while it stays there count),
+    /// near it, or far from it. Only a change of these wakes the view, not each frame of a scroll (velocity, PR 83).
+    enum Spot: Equatable {
+        case end(height: CGFloat), near, far
+
+        init(fromEnd: CGFloat, height: CGFloat) {
+            self = fromEnd < LatestState.seenWithin ? .end(height: height.rounded()) : fromEnd < LatestState.nearWithin ? .near : .far
+        }
+    }
+
+    /// The scroll view moved, or its posts grew.
+    mutating func scrolled(to spot: Spot, newest: Int?) {
+        atBottom = spot != .far
+        if case .end = spot { seenThrough = newest }
+    }
+
+    /// The same, from how far the end is below the view.
     mutating func scrolled(fromEnd: CGFloat, newest: Int?) {
-        atBottom = fromEnd < Self.near
-        if fromEnd < Self.end { seenThrough = newest }
+        scrolled(to: Spot(fromEnd: fromEnd, height: 0), newest: newest)
     }
 
     /// The scroll view moved to, or away from, the very end.
@@ -312,12 +327,12 @@ private struct JumpToLatest: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onScrollGeometryChange(for: CGFloat.self) { g in
+            .onScrollGeometryChange(for: LatestState.Spot.self) { g in
                 // the visible rect, not containerSize: on the iPhone the container leaves out the reply box
                 // and tab bar under it, so at the very bottom the old sum said 267 pt to go
-                (g.contentSize.height + g.contentInsets.bottom - g.visibleRect.maxY).rounded()
-            } action: { _, fromEnd in
-                withAnimation(.snappy(duration: 0.2)) { state.scrolled(fromEnd: fromEnd, newest: ids.last) }
+                LatestState.Spot(fromEnd: g.contentSize.height + g.contentInsets.bottom - g.visibleRect.maxY, height: g.contentSize.height)
+            } action: { _, spot in
+                withAnimation(.snappy(duration: 0.2)) { state.scrolled(to: spot, newest: ids.last) }
             }
             .onChange(of: ids.last, initial: true) { _, newest in state.loaded(newest: newest) }
             .onScrollGeometryChange(for: Bool.self) { g in g.containerSize.height > 160 } action: { _, now in room = now }
