@@ -455,8 +455,14 @@ struct InboxListView: View {
     @State private var loaded = false
     /// your pinned posts and side threads, in place of what's for you (MB-849: Pinned took Followed's place; the side
     /// threads you follow still send their replies to For you): P, or the switch on top
-    @State private var pinned = false
+    @State private var pinned: Bool
     @FocusState private var listFocused: Bool
+
+    /// `pinned`: open on the Pinned tab (renders)
+    init(asked: Binding<Bool>? = nil, pinned: Bool = false) {
+        self.asked = asked
+        _pinned = State(initialValue: pinned)
+    }
 
     /// your pins, newest activity first (the Pinned panel's list, in another order)
     private var pins: [PostPin] { PostPin.byActivity(model.pins.list ?? []) }
@@ -524,7 +530,7 @@ struct InboxListView: View {
         .focused($listFocused)
         .environment(\.listHasKeys, listFocused)
         .onKeyPress(phases: [.down, .repeat]) { press in
-            if pinned, let done = pinKeys(press, pins) { return done }   // the Pinned panel's keys, then the list's
+            if pinned, let result = pinKeys(press, pins) { return result }   // the Pinned panel's keys, then the list's
             var done: (() -> Void)?                                     // E clears an asked one
             if let ask = askedOfYou.first(where: { $0.id == selection }) { done = { model.needs(.complete, .post(ask.id)) } }
             return ListKeys.press(press, nav, picked: selection != nil, move: move, done: done,

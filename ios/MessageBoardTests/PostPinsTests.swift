@@ -9,13 +9,16 @@ import XCTest
 /// from your other devices, a deleted post's pin, and the links.
 @MainActor
 final class PostPinsTests: XCTestCase {
-    /// One of core's pins (PostPin): post `post` by @loupe in UI/UX (thr_649, #board-eng); `gone`, deleted since.
+    /// One of core's pins (PostPin): post `post` by @loupe in UI/UX (thr_649, #board-eng); `gone`, deleted since; `active`
+    /// and `unread`, its newest activity and its side thread's new replies (MB-849).
     nonisolated static func pin(_ post: Int, side: Bool = false, at: String = "2026-10-24T06:40:00Z", text: String = "Ship it on Friday",
-                                gone: Bool = false) -> [String: Any] {
+                                gone: Bool = false, active: String? = nil, unread: Int = 0) -> [String: Any] {
         var p: [String: Any] = ["post": Typed.id("post", post), "thread": Typed.id("thr", 649), "channel": Typed.id("ch", 3),
                                 "pinnedAt": at, "author": Typed.id("mem", 4)]
         if side { p["side"] = true }                       // protobuf's JSON leaves a false and an empty text out
         if gone { p["missing"] = true } else { p["excerpt"] = text }
+        if let active { p["activeAt"] = active }
+        if unread > 0 { p["unread"] = unread }
         return p
     }
 
@@ -356,7 +359,7 @@ final class PostPinsTests: XCTestCase {
         return model
     }
 
-    private func shoot(_ name: String, _ setUp: (AppModel) -> Void) async throws {
+    private func shoot(_ name: String, _ setUp: (AppModel) -> Void, root: () -> AnyView = { AnyView(MainTabs()) }) async throws {
         guard let dir = ProcessInfo.processInfo.environment["PINS_RENDER_DIR"].map({ URL(fileURLWithPath: $0) }) else {
             throw XCTSkip("PINS_RENDER_DIR not set")
         }
@@ -371,7 +374,7 @@ final class PostPinsTests: XCTestCase {
             let window = UIWindow(windowScene: scene)
             window.windowLevel = .alert + 1
             window.overrideUserInterfaceStyle = style
-            window.rootViewController = UIHostingController(rootView: MainTabs().environment(model).environment(tiles))
+            window.rootViewController = UIHostingController(rootView: root().environment(model).environment(tiles))
             window.makeKeyAndVisible()
             try await Task.sleep(for: .seconds(2))
             let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
@@ -382,6 +385,46 @@ final class PostPinsTests: XCTestCase {
             let url = dir.appendingPathComponent("\(device)-pins-\(name)-\(look).png")
             try XCTUnwrap(image.pngData()).write(to: url)
             print("render:", url.path)
+        }
+    }
+
+    /// The Inbox's Pinned tab (MB-849): newest activity first, then the newest pin; "N new" from core's unread; what it
+    /// is, where and when on its line. A core before it: by when they were pinned, none new.
+    func testTheInboxsPinnedTabGoesByActivity() throws {
+        let pins = try Self.pins([Self.pin(1, at: "2026-11-04T01:00:00Z", active: "2026-11-04T01:00:00Z"),
+                                  Self.pin(2, side: true, at: "2026-11-03T09:00:00Z", active: "2026-11-04T03:50:00Z", unread: 2),
+                                  Self.pin(3, at: "2026-11-03T08:00:00Z")])
+        XCTAssertEqual(pins.map(\.unread), [0, 2, 0])
+        XCTAssertEqual(PostPin.byActivity(pins).map(\.post), [2, 1, 3], "the side thread with new replies first")
+        XCTAssertEqual(pins[1].title, "UI/UX", "its thread's title")
+        XCTAssertTrue(pins[1].meta.hasPrefix("side thread · #board-eng · "), pins[1].meta)
+        XCTAssertTrue(pins[0].meta.hasPrefix("post · #board-eng · "), pins[0].meta)
+        XCTAssertTrue(pins[1].spokenInInbox.hasPrefix("UI/UX, 2 new, pinned side thread by "), pins[1].spokenInInbox)
+        let older = try Self.pins([Self.pin(1, at: "2026-11-03T01:00:00Z"), Self.pin(2, at: "2026-11-04T01:00:00Z")])
+        XCTAssertEqual(PostPin.byActivity(older).map(\.post), [2, 1], "no activity from core: when they were pinned")
+        XCTAssertEqual(PostPin.byActivity(try Self.pins([Self.pin(1), Self.pin(2)])).map(\.post), [1, 2], "a tie keeps core's order")
+    }
+
+    /// The Inbox's two tabs on the iPhone or iPad (MB-849), by day and by night: For you with Asked of you's orange group
+    /// on top (no red), and Pinned by newest activity with "2 new". PNGs as the others (PINS_RENDER_DIR).
+    func testRenderTheInboxsAskedOfYouAndPinned() async throws {
+        Directory.shared.learn(channels: try renderModel().channels)       // the asks' channel, #board-eng
+        let asks = try ["Run /gcal add work when you're at the Mac.", "@james is a 140 W charger on mac-m4 today?"].enumerated().map { i, text in
+            try XCTUnwrap(V1Models.asked(BoardV1.decode(Components.Schemas.AskedItem.self, from: Typed.json([
+                "kind": i == 0 ? "KIND_REQUEST" : "KIND_QUESTION",
+                "post": Typed.post(900 + i, thread: 649, author: 4, text: text, at: i == 0 ? "2026-11-04T01:50:00Z" : "2026-11-03T22:50:00Z")])),
+                linked: Linked(BoardV1.decode(Components.Schemas.Linked.self, from: Typed.json(Self.linked)))))
+        }
+        let pins = try Self.pins([Self.pin(19422, at: "2026-11-04T01:00:00Z", text: "nov04-b release", active: "2026-11-04T02:50:00Z"),
+                                  Self.pin(19387, side: true, at: "2026-11-03T09:00:00Z", text: "new posts never move the view",
+                                           active: "2026-11-04T03:50:00Z", unread: 2),
+                                  Self.pin(18966, gone: true)])
+        for pinned in [false, true] {
+            try await shoot(pinned ? "inbox-pinned" : "inbox-asked") { model in
+                model.keepAsked(asks)
+                model.pins.took(pins, whole: true)
+                model.tab = .inbox
+            } root: { AnyView(NavigationStack { InboxView(pinned: pinned) }) }
         }
     }
 
