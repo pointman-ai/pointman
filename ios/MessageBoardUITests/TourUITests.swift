@@ -38,14 +38,13 @@ final class TourUITests: XCTestCase {
     }
 
     private func tab(_ app: XCUIApplication, _ name: String) {
+        // the iPhone's tab bar is a TabBar; the iPad's tabs are plain buttons, at accessibility text sizes too
+        // (iPadOS 18 puts them in a top bar that XCUITest doesn't list under tabBars)
         if phone {
             let b = app.tabBars.buttons[name]
             XCTAssertTrue(b.waitForExistence(timeout: 15), name)
             b.tap()
         } else {
-            // at large text with two tiles the sidebar steps aside: its button brings it back
-            let show = app.buttons["Show Sidebar"].firstMatch
-            if show.waitForExistence(timeout: 2) { show.tap(); sleep(1) }
             let b = app.buttons[name].firstMatch.exists ? app.buttons[name].firstMatch : app.staticTexts[name].firstMatch
             XCTAssertTrue(b.waitForExistence(timeout: 15), name)
             b.tap()
@@ -297,11 +296,15 @@ final class TourUITests: XCTestCase {
             app.buttons["send"].tap()
             sleep(2)
             shot(app, "07-sent")
-            box.tap()
-            box.typeText("/")
+            // a fresh query: at accessibility sizes the old composer's query has timed out after Send, and the send
+            // sometimes doesn't finish at all (MB-850)
+            let again = (app.textFields["composer"].exists ? app.textFields["composer"] : app.textViews["composer"]).firstMatch
+            XCTAssertTrue(again.waitForExistence(timeout: 15), "the composer after sending")
+            again.tap()
+            again.typeText("/")
             sleep(2)
             shot(app, "08-commands")
-            box.typeText(XCUIKeyboardKey.delete.rawValue)
+            again.typeText(XCUIKeyboardKey.delete.rawValue)
         }
 
         XCUIDevice.shared.orientation = .landscapeLeft
