@@ -332,7 +332,11 @@ def _answer(result) -> tuple[dict | None, str | None]:
     return {"p_reply": float(p), "scores": {str(k): float(v) for k, v in scores.items()},
             "ms": number("ms"), "load_ms": number("load_ms"),
             "model": text("model", 40), "weights": text("weights_sha256", 12), "device": text("device", 12),
-            "threads": result["threads"] if isinstance(result.get("threads"), int) else None}, None
+            "threads": result["threads"] if isinstance(result.get("threads"), int) else None,
+            # whose descriptions the model read: its own training text for agents it lists, core's for the rest
+            "desc_source": {k: v for k, v in result["desc_source"].items()
+                            if k in ("model", "core") and isinstance(v, int) and not isinstance(v, bool)}
+            if isinstance(result.get("desc_source"), dict) else None}, None
 
 
 def settle(conn, job) -> None:
@@ -359,12 +363,11 @@ def settle(conn, job) -> None:
         conn.execute("""UPDATE routing_log SET p_reply = ?, gate_says = CAST(? AS BIGINT) <> 0, pick = ?, backup = ?,
                             pick_online = CAST(? AS BIGINT) <> 0,
                             scores = ?, combined = ?, model = ?, weights = ?, device = ?, threads = ?, model_ms = ?,
-                            load_ms = ?, total_ms = ? WHERE message_id = ?""",
+                            load_ms = ?, total_ms = ?, desc_source = ? WHERE message_id = ?""",
                      (answer["p_reply"], d["says"], json.dumps(d["pick"]), d["backup"], d["pick_online"],
                       json.dumps(answer["scores"]), json.dumps(d["combined"]), answer["model"], answer["weights"],
                       answer["device"], answer["threads"], answer["ms"], answer["load_ms"],
-                      (job["updated_at"] - posted) * 1000,
-                      row["message_id"]))
+                      (job["updated_at"] - posted) * 1000, db.dumps(answer["desc_source"]), row["message_id"]))
     conn.execute("UPDATE requests SET params = ? WHERE id = ?",
                  (db.dumps({"post": f"post_{row['message_id']}"}), job["id"]))
 
@@ -435,7 +438,8 @@ def report(conn, limit: int = 100) -> list[dict]:
                     "backup": r["backup"], "pick_online": r["pick_online"], "model": r["model"],
                     "weights": r["weights"], "device": r["device"], "threads": r["threads"],
                     "scores": json.loads(r["scores"] or "{}"), "candidates": json.loads(r["candidates"]),
-                    "model_ms": r["model_ms"], "load_ms": r["load_ms"], "total_ms": r["total_ms"], "error": r["error"],
+                    "model_ms": r["model_ms"], "load_ms": r["load_ms"], "total_ms": r["total_ms"],
+                    "desc_source": db.loads(r["desc_source"]), "error": r["error"],
                     "answered": answered})
     return out
 

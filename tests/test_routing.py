@@ -201,13 +201,14 @@ def test_a_post_goes_to_its_node_and_p1_decides_when_it_answers(env, monkeypatch
     assert routing.shadow_once(path, cursor)[1] == 0        # asked once
 
     # the model's top is scene, but the combiner weighs editor's being the last to post: P1 picks editor
-    answer(env, job["id"], p_reply=0.9, scores={"scene": 0.8, "editor": 0.3})
+    answer(env, job["id"], p_reply=0.9, scores={"scene": 0.8, "editor": 0.3}, desc_source={"model": 1, "core": 1})
     row = logged(env, mid)
     assert row["wakes"] == ["editor"] and row["case"] == "several agents" and row["input"] == "v1"
     assert row["gate_says"] is True and row["pick"] == ["editor"] and row["pick_online"] is True and not row["backup"]
     assert (row["node"], row["model"], row["weights"], row["device"], row["model_ms"]) == (
         "nixos", "jev-v1", "0123456789ab", "cuda", 23.5)
     assert row["total_ms"] > 0 and row["load_ms"] == 0 and row["error"] is None
+    assert row["desc_source"] == {"model": 1, "core": 1}       # whose descriptions the node's model read
     assert json.loads(job_of(env, mid)["params"]) == {"post": f"post_{mid}"}    # its state, quoting the post, is gone
     counts = env["c"].get("/api/admin/routing", headers=env["admin"]).json()["counts"]
     assert counts["judged"] == 1 and counts["v1_vs_today"]["same"] == 1 and counts["nodes"] == ["nixos"]
