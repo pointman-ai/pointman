@@ -79,11 +79,30 @@ final class JumpToLatestTests: XCTestCase {
         }
     }
 
-    func testPostsArrivingAtTheBottomAreSeen() {
+    /// MB-854 (James, thread 649 [34401]): a post arriving while you're at the end lands below without moving the view,
+    /// so it's new, and the button shows with its count, until the end is in view.
+    func testPostsArrivingAtTheBottomCountUntilTheEndIsInView() {
         var s = LatestState()
         s.loaded(newest: 5)
-        s.loaded(newest: 6)                           // you're at the bottom, so you saw it
+        s.scrolled(fromEnd: 0, newest: 5)
+        s.loaded(newest: 6)                           // lands below where you're reading
+        XCTAssertEqual(s.unseen([5, 6]), 1)
+        XCTAssertTrue(s.shows([5, 6]))
+        s.scrolled(fromEnd: 60, newest: 6)            // it's below the view: near the end, but not seen
+        XCTAssertTrue(s.atBottom)
+        XCTAssertEqual(s.unseen([5, 6]), 1)
+        s.scrolled(fromEnd: 0, newest: 6)             // scrolled down to it
         XCTAssertEqual(s.unseen([5, 6]), 0)
+        XCTAssertFalse(s.shows([5, 6]))
+    }
+
+    func testFarFromTheEndShowsThePlainButton() {
+        var s = LatestState()
+        s.loaded(newest: 5)
+        s.scrolled(fromEnd: 400, newest: 5)
+        XCTAssertFalse(s.atBottom)
+        XCTAssertEqual(s.unseen([5]), 0)
+        XCTAssertTrue(s.shows([5]))
     }
 }
 

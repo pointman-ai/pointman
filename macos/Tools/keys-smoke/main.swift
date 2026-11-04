@@ -361,13 +361,29 @@ func events(_ spec: String, window: NSWindow) -> [NSEvent] {
     window.setContentSize(size)
     await settle(1.5)
     ends.append(await step("wider"))
-    model.arrived[300] = [decode(Message.self, ["id": 460, "channel_id": 3, "thread_id": 300, "author": member(5, "configurate", "Configurate"),
-                                                "body": mixed(160) + "\n\n" + mixed(161), "kind": "message", "meta": [:], "created_at": now - 30,
-                                                "deleted": false, "reply_count": 0, "attachments": [], "attachment_count": 0, "reactions": [],
-                                                "mentions": []])]
+    // a new post from someone else lands below and the view stays where it was (MB-854, James, thread 649 [34401]: "my
+    // current scroll position should never change"): before, it followed it down. Your own goes to it.
+    func arrives(_ id: Int, from author: [String: Any], _ body: String) {
+        model.arrived[300] = [decode(Message.self, ["id": id, "channel_id": 3, "thread_id": 300, "author": author, "body": body,
+                                                    "kind": "message", "meta": [:], "created_at": now - 30, "deleted": false,
+                                                    "reply_count": 0, "attachments": [], "attachment_count": 0, "reactions": [],
+                                                    "mentions": []])]
+    }
+    let top = threadScroll()?.contentView.bounds.minY ?? 0
+    arrives(460, from: member(5, "configurate", "Configurate"), mixed(160) + "\n\n" + mixed(161))
     await settle(1.5)
-    ends.append(await step("a new post"))
-    check("a long thread of mixed posts opens at its newest post, twice, stays there as the window resizes, and a new post comes into view",
+    let other = await step("someone else's post")
+    let moved = (threadScroll()?.contentView.bounds.minY ?? 0) - top
+    if let dir = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"], let image = capture(window),
+       let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) {
+        try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("mac-new-post-below.png"))    // the ↓ 1 new post button
+    }
+    check("a new post from someone else lands below, the view where it was (MB-854)", abs(moved) <= 2 && other.end > 40,
+          "moved \(Int(moved)) pt; \(other.name): its end \(Int(other.end)) pt below the view")
+    arrives(461, from: james, "**Mine** " + sentence(12))
+    await settle(1.5)
+    ends.append(await step("your own post"))
+    check("a long thread of mixed posts opens at its newest post, twice, stays there as the window resizes, and your own new post comes into view",
           ends.allSatisfy { abs($0.end) <= 4 && !$0.fits }, "points above the end: " + ends.map { "\($0.name) \(Int($0.end))" }.joined(separator: ", "))
 
     // VEL-17: the thread opens at its end (its scroll view's anchor for the first frame). In October that anchor left a thread

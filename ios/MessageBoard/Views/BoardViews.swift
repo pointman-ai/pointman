@@ -673,6 +673,9 @@ struct ThreadView: View {
     @State private var arrived: Set<Int> = []
     @State private var atBottom = true
     @State private var sent = 0
+    /// the newest post of core's first answer (nil before it): until you scroll, the end is held while its posts are
+    /// drawn, and a post newer than it from someone else lets go (holdsEnd)
+    @State private var heldThrough: Int?
     @State private var readUpTo = 0
     /// where you'd read up to when the thread opened: the first post after it, and how many came after
     @State private var firstUnread: Int?
@@ -750,8 +753,10 @@ struct ThreadView: View {
                 Task { try? await Task.sleep(for: .seconds(1)); keyboardAtBottom = false }   // it's up by then
             }
             .keepsNewestInViewOnOpen(posts: lead == nil ? posts : [], focus: focus, firstUnread: firstUnread, proxy: proxy)   // a task card opens at its top
-            .onChange(of: posts.last?.id) { old, _ in         // at the bottom, follow new posts down
-                guard old != nil, atBottom else { return }
+            // at the bottom, follow your own post down. Someone else's never moves the view (MB-854, James, thread 649
+            // [34401]: "my current scroll position should never change"): it lands below, and Jump to Latest counts it
+            .onChange(of: posts.last?.id) { old, _ in
+                guard old != nil, atBottom, posts.last?.author?.id == model.me?.id else { return }
                 withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo("bottom", anchor: .bottom) }
             }
             .sensoryFeedback(.impact(weight: .light), trigger: sent)
@@ -914,6 +919,16 @@ struct ThreadView: View {
             }
     }
 
+    /// Whether the end stays in view as the posts grow (the scroll view's .sizeChanges anchor): your own post newest, or
+    /// the thread opening at its end and not scrolled yet with nothing newer from anyone else. Worked out from the posts in
+    /// the same update, so a post from someone else lets go before it's laid out, not an update after.
+    private var holdsEnd: Bool {
+        guard focus == nil, lead == nil else { return false }
+        guard let last = posts.last else { return true }
+        if last.author?.id == model.me?.id { return true }
+        return firstUnread == nil && !scrolled && last.id <= (heldThrough ?? .max)
+    }
+
     /// The post a jump asked for, once it's loaded (it can be further back than the newest page), and the ask.
     private var landingLoaded: JumpLanding {
         guard let post = landing.post, posts.contains(where: { $0.id == post }) else { return JumpLanding(ask: landing.ask) }
@@ -952,7 +967,11 @@ struct ThreadView: View {
                     .onDisappear { endShown = false }
             }
         }
-        .defaultScrollAnchor(focus == nil && lead == nil ? .bottom : .top)
+        .defaultScrollAnchor(focus == nil && lead == nil ? .bottom : .top, for: .initialOffset)
+        .defaultScrollAnchor(focus == nil && lead == nil ? .bottom : .top, for: .alignment)
+        // at the end, a .bottom anchor keeps it there as the content grows: a new post from someone else moved what you
+        // were reading up (MB-854), so it holds only as it opens and for your own post
+        .defaultScrollAnchor(holdsEnd ? .bottom : .top, for: .sizeChanges)
         .scrollPosition($position)
         // earlier posts put in above leave the ones on screen where they were (MB-200, ThreadScroll)
         .onScrollGeometryChange(for: ThreadScroll.Seen.self) { g in
@@ -1088,6 +1107,7 @@ struct ThreadView: View {
             if opening {
                 firstUnread = ReadPlace.firstUnread(in: page.posts, unread: t.thread.unread, me: model.me?.id)
                 newCount = t.thread.unread
+                heldThrough = page.posts.last?.id    // what came since the cache is part of opening it (holdsEnd)
             }
             if t.thread != thread { thread = t.thread }
             model.archives.saw([t.thread])
