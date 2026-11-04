@@ -16,7 +16,7 @@ from tests.test_server import make_token
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     monkeypatch.setenv("MB_STORAGE", "local")
-    for name in ("ROUTER_NODES", "ROUTER_APP_NODES", "ROUTER_INPUT"):
+    for name in ("ROUTER_NODES", "ROUTER_APP_NODES", "ROUTER_INPUT", "ROUTER_BACKUPS"):
         monkeypatch.delenv(f"MB_{name}", raising=False)
         monkeypatch.delenv(f"POINTMAN_{name}", raising=False)
     data = tmp_path / "server"
@@ -41,7 +41,9 @@ def env(tmp_path, monkeypatch):
 
 
 def nodes(monkeypatch, online=("nixos", "mac-m4"), router=("nixos",)):
-    """Which machines are on, and which of them run the router extension."""
+    """Which machines are on, and which of them run the router extension; posts from the apps go to mac-m4, else nixos
+    (as James's server sets it: core's default is none)."""
+    monkeypatch.setenv("MB_ROUTER_APP_NODES", "mac-m4,nixos")
     monkeypatch.setattr(needs, "online_machines", lambda conn: set(online))
     monkeypatch.setattr(ext_commands, "machines_running", lambda conn, ext: list(router) if ext == "router" else [])
 
@@ -239,7 +241,7 @@ def test_where_a_post_is_judged_and_why_not(env, monkeypatch):
     tid = thread(env)                                       # (its first post is before the shadow starts)
     cursor, _ = routing.shadow_once(path, None)
     scene = reply(env, tid, "Relit the loft.", "scene")
-    from_app = reply(env, tid, "and the rim?")                                      # mac-m4 first, by default
+    from_app = reply(env, tid, "and the rim?")                                      # mac-m4 first, as set
     from_nixos = side_reply(env, tid, scene, "softer", machine="nixos")             # its own machine, which hasn't
     cursor, _ = routing.shadow_once(path, cursor)
     assert job_of(env, from_app)["machine"] == "mac-m4"
@@ -304,6 +306,47 @@ def test_a_node_that_took_the_job_gets_time_for_a_cold_load(env, monkeypatch):
     assert row["error"] is None and row["p_reply"] == 0.9 and row["load_ms"] == 119804.3
 
 
+def test_a_backup_from_outside_the_thread_on_a_machine_thats_on(env, monkeypatch):
+    """James's backup rule (JEV-38): the agent closest to the work on a machine that's on, even outside the thread (he
+    sent a Spark PR review to irohnix on nixos). While a post's agent is offline, its node also scores
+    MB_ROUTER_BACKUPS's agents whose machine is on, and the backup is the online agent it scores highest."""
+    conn = env["conn"]
+    for handle, description, on in (("irohnix", "General coding on nixos", "nixos"),
+                                    ("boardsmith", "Pointman's core", "mac-m4")):
+        make_token(env["data"], handle, "member", "agent")
+        conn.execute("UPDATE members SET wake = 1, description = ?, wake_machine_id = ? WHERE handle = ?",
+                     (description, names.machine_number(conn, on), handle))
+    monkeypatch.setenv("MB_ROUTER_BACKUPS", "boardsmith, irohnix,editor")
+    nodes(monkeypatch, online=("nixos",))                   # mac-m4 is off: scene's machine, and boardsmith's
+    path = env["data"] / "board.db"
+    loft, solo = thread(env), thread(env, "Rim light")
+    cursor, _ = routing.shadow_once(path, None)
+    reply(env, loft, "Cut is ready.", "editor")
+    reply(env, loft, "Relit the loft.", "scene")
+    several = reply(env, loft, "brighter?")                 # scene and editor: a pick among several
+    reply(env, solo, "Rim's at 40%.", "scene")
+    one = reply(env, solo, "warmer?")                       # scene alone: the rule picks, the router still runs
+    routing.shadow_once(path, cursor)
+    params = {mid: json.loads(job_of(env, mid)["params"]) for mid in (several, one)}
+    # boardsmith's machine is off, and editor is a candidate already
+    assert list(params[several]["candidates"]) == ["editor", "scene", "irohnix"] and params[several]["need_router"]
+    assert list(params[one]["candidates"]) == ["scene", "irohnix", "editor"] and params[one]["need_router"]
+    # the combiner picks among the thread's agents only; the backup is the online agent scored highest
+    answer(env, job_of(env, several)["id"], p_reply=0.9, scores={"scene": 0.9, "editor": 0.2, "irohnix": 0.6})
+    answer(env, job_of(env, one)["id"], p_reply=0.9, scores={"scene": 0.7, "irohnix": 0.3, "editor": 0.5})
+    row = logged(env, several)
+    assert row["pick"] == ["scene"] and row["pick_online"] is False and row["backup"] == "irohnix"
+    assert set(row["combined"]) == {"scene", "editor"}
+    row = logged(env, one)
+    assert row["pick"] == ["scene"] and row["backup"] == "editor"
+    # with every agent it's meant for online, no one is added
+    nodes(monkeypatch, online=("nixos", "mac-m4"))
+    cursor, _ = routing.shadow_once(path, cursor)
+    later = reply(env, loft, "and the rim?")
+    routing.shadow_once(path, cursor)
+    assert list(json.loads(job_of(env, later)["params"])["candidates"]) == ["editor", "scene"]
+
+
 def test_v2_input_names_whos_offline_and_leaves_them_out(env):
     wake = routing.wakeable(env["conn"])
     lines = ["Thread “Loft” in #general.", "New post, by @james: hi"]
@@ -339,6 +382,10 @@ def test_p1_by_case():
     assert d("several agents", ["a"], ["a", "b"], 0.9, {})["pick"] == ["a"]               # no scores: the rule
     off = d("one agent", ["a"], ["a", "b"], 0.9, {}, on={"b"})
     assert off["pick_online"] is False and off["backup"] == "b"
+    # the backup by the model's score: c, an added backup the combiner never sees, over b, a candidate it does
+    off = routing.decide("several agents", ["a"], ["a", "b"], {"a": FEATS, "b": FEATS}, 0.9,
+                         {"a": 0.9, "b": 0.3, "c": 0.5}, {"b", "c"}, ["c"])
+    assert off["pick"] == ["a"] and off["backup"] == "c" and set(off["combined"]) == {"a", "b"}
 
 
 def test_p1s_combiner_as_the_bench_fitted_it():

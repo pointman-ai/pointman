@@ -12,7 +12,9 @@ answers (`settle`), pipeline P1 (routing_p1.json, `decide`) makes the decision:
 - the rule's pick stands where it's near-certain (continuation, one agent);
 - among several agents, a logistic combiner of the model's score and the rule's signals picks one;
 - with no agent in the thread yet, the model's top score among the channel's agents picks one.
-If a picked agent's machine is off, the backup is the best-ranked candidate whose machine is on.
+If a picked agent's machine is off, the backup is the online agent the model scores highest: among the candidates, and
+the backup agents of MB_ROUTER_BACKUPS (`backups`), which the node also scores whenever a candidate's machine is off
+(James's backup rule, JEV-38: the agent closest to the work on a machine that's on, even outside the thread).
 
 routing_log keeps, for each post, today's wakes (`woken`: everyone it really wakes now) beside v1's decision, which node
 judged it and how long it took. Nothing logged here changes who wakes. `report` reads it back.
@@ -47,7 +49,8 @@ BY = "routing"              # who asks for those jobs: core itself, so they're n
 WAIT = 120                  # seconds for a node to take a post's job; then it's cancelled and the post's row says so
 RUN_WAIT = 600              # seconds for an answer once a node has taken it: a cold model load (the Air's took 120 s)
                             # is what the shadow times, so it's waited for; a node that drops it gets it again when back
-APP_NODES = "mac-m4,nixos"  # MB_ROUTER_APP_NODES's default: where posts from the apps are judged, the first that's on
+APP_NODES = ""              # MB_ROUTER_APP_NODES's default: where posts from the apps are judged, the first that's on
+BACKUPS = ""                # MB_ROUTER_BACKUPS's default: agents the backup can be beyond the post's candidates
 INPUTS = ("v1", "v2")       # MB_ROUTER_INPUT: what the model reads (model_input)
 P1 = json.loads(Path(__file__).with_name("routing_p1.json").read_text(encoding="utf-8"))
 
@@ -224,6 +227,16 @@ def app_nodes() -> list[str]:
     return [x.strip() for x in (env("ROUTER_APP_NODES", APP_NODES) or "").split(",") if x.strip()]
 
 
+def backups(meant: list[str], candidates: list[str], wake: dict[str, dict], online: set[str]) -> list[str]:
+    """The backup agents a post's node scores beside its candidates: none while every agent it's meant for (`meant`:
+    its candidates and the rule's) is on a machine that's on, as no backup is needed; else MB_ROUTER_BACKUPS's agents
+    (in its order) that a post can wake, that aren't candidates already, and whose machine is on."""
+    if all(machine_of(wake.get(h)) in online | {None} for h in meant):
+        return []
+    named = dict.fromkeys(x.strip().lstrip("@") for x in (env("ROUTER_BACKUPS", BACKUPS) or "").split(",") if x.strip())
+    return [h for h in named if h in wake and h not in candidates and machine_of(wake[h]) in online]
+
+
 def node_for(conn, machine: str | None) -> tuple[str | None, str | None]:
     """Where a post is judged: (the machine, None), or (None, why it isn't). Its own machine if that's on and runs the
     router; one from the apps (no machine) on the first of MB_ROUTER_APP_NODES that is, or nowhere when that's empty."""
@@ -253,10 +266,13 @@ def ask(conn, message_id: int) -> int | None:
     wake = wakeable(conn)
     b = bench_plan(conn, m, p["candidates"], wake)
     version = input_version()
-    state, candidates = model_input(b["lines"], p["candidates"], wake, needs.online_machines(conn), version)
+    online = needs.online_machines(conn)
+    state, candidates = model_input(b["lines"], p["candidates"], wake, online, version)
+    extra = backups([*p["candidates"], *b["rules"]], p["candidates"], wake, online)
+    labels = [*candidates, *extra]
     node, why = node_for(conn, m["machine"])
     workspace = conn.execute("SELECT workspace_id FROM channels WHERE id = ?", (m["channel_id"],)).fetchone()[0]
-    signals = {"rules": b["rules"], "feats": b["feats"], "candidates": candidates}
+    signals = {"rules": b["rules"], "feats": b["feats"], "candidates": candidates, "backups": extra}
     today = woken(conn, m, p, wake)
     t = db.now()
     with db.transaction(conn):
@@ -268,9 +284,11 @@ def ask(conn, message_id: int) -> int | None:
                          json.dumps(today), b["case"], version, json.dumps(signals), node,
                          why)).fetchone() is None or node is None:
             return None
+        # the router runs where it picks, and wherever backups are added, so the backup is ranked by its scores
         params = {"post": f"post_{message_id}", "state": state,
-                  "candidates": {h: describe(wake[h]) for h in candidates},
-                  "need_router": b["case"] in ("several agents", "no agent yet") and len(candidates) >= 2,
+                  "candidates": {h: describe(wake[h]) for h in labels},
+                  "need_router": (b["case"] in ("several agents", "no agent yet") and len(candidates) >= 2)
+                                 or (bool(extra) and len(labels) >= 2),
                   "cutoff": P1["cutoff"]}
         rid = conn.execute("""INSERT INTO requests (kind, params, created_by, machine_id, workspace_id, created_at,
                                                     updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id""",
@@ -288,10 +306,11 @@ def combine(score: float, top: bool, f: dict) -> float:
 
 
 def decide(case: str, rules: list[str], candidates: list[str], feats: dict, p_reply: float, scores: dict[str, float],
-           up: set[str]) -> dict:
+           up: set[str], backups: list[str] = ()) -> dict:
     """P1 for one post: whether anyone answers (`says`), whom it wakes (`pick`, none when the gate says no one), and,
-    when a pick's machine is off (not in `up`), the backup: the best-ranked candidate whose machine is on (by the
-    combiner where it ran, else the model's score, else how recently they posted)."""
+    when a pick's machine is off (not in `up`), the backup: of the candidates and `backups` whose machine is on, the
+    one the model scores highest (else the candidate who posted most recently). Only candidates are picked, and only
+    they go through the combiner: it reads their thread's signals, which `backups` have none of."""
     says = p_reply >= P1["cutoff"]
     scored = {h: scores[h] for h in candidates if h in scores}
     combined: dict[str, float] = {}
@@ -310,8 +329,8 @@ def decide(case: str, rules: list[str], candidates: list[str], feats: dict, p_re
     off = [h for h in pick if h not in up]
     backup = None
     if off:
-        by = combined or scored or {h: feats[h]["recency"] for h in candidates}
-        options = [h for h in candidates if h in up and h not in pick]
+        options = [h for h in dict.fromkeys([*candidates, *backups]) if h in up and h not in pick]
+        by = {h: scores[h] for h in options if h in scores} or {h: feats[h]["recency"] for h in options if h in feats}
         backup = max(options, key=lambda h: by.get(h, -1.0)) if options else None
     return {"says": says, "pick": pick, "backup": backup, "pick_online": not off,
             "combined": {h: round(v, 4) for h, v in combined.items()}}
@@ -357,10 +376,11 @@ def settle(conn, job) -> None:
     else:
         signals = db.loads(row["signals"], {}) or {}
         wake, online = wakeable(conn), needs.online_machines(conn)
-        up = {h for h in {*signals["candidates"], *signals["rules"]}       # a continuation's may not be candidates
+        extra = signals.get("backups") or []                                # (none in a row asked before JEV-38)
+        up = {h for h in {*signals["candidates"], *signals["rules"], *extra}  # a continuation's may not be candidates
               if h in wake and machine_of(wake[h]) in online | {None}}
         d = decide(row["rule_case"], signals["rules"], signals["candidates"], signals["feats"], answer["p_reply"],
-                   answer["scores"], up)
+                   answer["scores"], up, extra)
         posted = conn.execute("SELECT created_at FROM messages WHERE id = ?", (row["message_id"],)).fetchone()[0]
         conn.execute("""UPDATE routing_log SET p_reply = ?, gate_says = CAST(? AS BIGINT) <> 0, pick = ?, backup = ?,
                             pick_online = CAST(? AS BIGINT) <> 0,
