@@ -553,9 +553,10 @@ class InboxPage(BaseModel):
 
 
 class NeedsYouItem(BaseModel):
-    kind: str = Field(description="decision | question | request (an agent asking you to do something) | stuck (a "
-                                  "run your post woke has done nothing for 30 min) | offline (its machine's node "
-                                  "is gone): `post` is the post that woke it")
+    kind: str = Field(description="Needs you's: decision (or a card that asks you) | stuck (a run your post woke "
+                                  "has done nothing for 30 min) | offline (its machine's node is gone): `post` is "
+                                  "the post that woke it. Asked of you's (MB-849): question | request (an agent "
+                                  "asking you to do something, or a post that names you)")
     post: PostOut
     thread: ThreadOut
 
@@ -969,6 +970,8 @@ class EventOut(BaseModel):
     needs_records: "list[NeedRecordOut] | None" = Field(None, description="needs_you.changed (yours): the records "
                                                                          "waiting on you now, as GET …/needs-you/records "
                                                                          "lists them")
+    asked: "list[NeedsYouItem] | None" = Field(None, description="needs_you.changed (yours): what's asked of you "
+                                                                "now, as ListAsked lists it (MB-849)")
     today: "TodayUpdated | None" = Field(None, description="today.updated: which of Today's sections changed, and "
                                                          "its version now")
     root: str | None = Field(None, description="side.updated, follow.updated: the side thread's root post")
@@ -1411,6 +1414,8 @@ class PostPinOut(BaseModel):
     pinned_at: str
     author: "Ref"
     excerpt: str = Field(description="the post's text on one line, at most 200 characters; empty once it's deleted")
+    active_at: str = Field(description="its side thread's newest reply, else the post's own time (MB-849)")
+    unread: int = Field(0, description="replies by others in its side thread past where you've read it to")
 
 
 class NoteOut(BaseModel):

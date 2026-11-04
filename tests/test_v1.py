@@ -291,9 +291,9 @@ def test_needs_you_done_keeps_why(env):
         t = new_thread(c, james, name, "go")
         asks[name] = new_post(c, scene, t["id"], f"@james {name}, ok?")["id"]
 
-    def waiting():
+    def waiting():     # asked of him: questions are Asked of you's (MB-849), cleared the same way
         return {n["post"]["id"]
-                for n in ok(c.get("/v1/workspaces/ws_1/needsYou", headers=james)).get("items", [])}
+                for n in ok(c.get("/v1/workspaces/ws_1/asked", headers=james)).get("items", [])}
 
     def done(post, **reason):
         return c.post("/v1/workspaces/ws_1/needsYou:clear", json={"post": {"id": post}, **reason}, headers=james)
@@ -746,9 +746,11 @@ def test_events_carry_your_badges(env):
     made = next(e for e in page["events"] if "threadCreated" in e)["threadCreated"]
     listed = next(ch for ch in ok(c.get("/v1/workspaces/ws_1/channels", headers=james))["channels"]
                   if ch["id"] == general)
-    waiting = len(ok(c.get("/v1/workspaces/ws_1/needsYou", headers=james)).get("items", []))     # scene asked him
-    assert made["counts"] == {"unread": listed["unread"], "mentions": listed["mentions"], "inbox": 1,
-                              "needsYou": waiting} and waiting == 1
+    # scene asked him: a question is asked of him, not a badge (MB-849), so needsYou is 0 (left out)
+    waiting = len(ok(c.get("/v1/workspaces/ws_1/needsYou", headers=james)).get("items", []))
+    asked = len(ok(c.get("/v1/workspaces/ws_1/asked", headers=james)).get("items", []))
+    assert made["counts"] == {"unread": listed["unread"], "mentions": listed["mentions"], "inbox": 1} \
+        and (waiting, asked) == (0, 1)
     assert made["counts"]["unread"] == 1 and made["counts"]["mentions"] == 1
     # scene's own view of the same event: nothing new for scene
     theirs = ok(c.get(events, params={"after": start}, headers=scene))["events"]
@@ -2362,7 +2364,8 @@ def test_an_agent_asks_for_a_secret_and_a_person_adds_it(env):
                     "secret": {"name": "GRAFANA_API_KEY", "why": "to read the dashboards"}}
     assert "@james" in text_of(ask) and "GRAFANA_API_KEY" in text_of(ask)
     needs = lambda: ok(c.get("/v1/workspaces/ws_1/needsYou", headers=james)).get("items", [])  # noqa: E731
-    assert ("KIND_REQUEST", ask["id"]) in [(x["kind"], x["post"]["id"]) for x in needs()]
+    # a card an agent is blocked on: Needs you's, as a decision, never Asked of you's (MB-849)
+    assert ("KIND_DECISION", ask["id"]) in [(x["kind"], x["post"]["id"]) for x in needs()]
     # the name must match, and only an open request
     r = c.post("/v1/workspaces/ws_1/secrets/OTHER/versions", json={"request": {"id": ask["id"]}}, headers=app)
     assert r.status_code == 400 and "GRAFANA_API_KEY" in r.json()["error"]["message"]

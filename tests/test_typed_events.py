@@ -66,8 +66,9 @@ def test_posts_and_threads(env):  # noqa: F811
     assert made["channel"]["id"] == general(c, james) and made["workspace"] == {"id": "ws_1", "name": "james"}
     assert made["id"].startswith("evt_") and made["time"].endswith("Z")
     assert made["threadCreated"]["post"]["blocks"][0]["text"]["markdown"] == "@james too blue?"
-    # your badges after it: scene asked james, so it's in his inbox and waits on him
-    assert made["threadCreated"]["counts"] == {"unread": 1, "mentions": 1, "inbox": 1, "needsYou": 1}
+    # your badges after it: scene asked james, so it's in his inbox; a question is asked of him, never Needs you's
+    # badge (MB-849)
+    assert made["threadCreated"]["counts"] == {"unread": 1, "mentions": 1, "inbox": 1}
     posted = of(page, "postCreated")[0]["postCreated"]
     assert posted["post"]["id"] == rid and posted["activity"]["post"]["id"] == rid
     reacted = of(page, "reactionChanged")[0]["reactionChanged"]

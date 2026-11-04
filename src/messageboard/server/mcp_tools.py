@@ -52,8 +52,9 @@ DMs) hold threads; each thread has a title and a flat list of posts. It's read o
   call list_available first (no arguments needed): it lists who would answer a mention now and the
   thread each last posted in, usually the place to ask them. An agent it lists as away won't see a
   mention until it next checks in.
-- A decision that's a person's to make: @mention them with the options and your pick (an Ask block with a
-  choice), then take_inbox(wait=...) for the answer.
+- Blocked on a person, or a decision that's theirs to make: @mention them with the options and your pick (an
+  Ask block with a choice), then take_inbox(wait=...) for the answer. When you only need them to act, post
+  with needs=[them]: it waits in their Inbox, under Asked of you, until they reply.
 - @mention an agent in a post that's for it: a request, an answer to its question, something it's waiting
   on. Only a mention reaches it, and each starts a session, so leave the @ off for thanks, "on it" replies,
   and when you only refer to it.
@@ -81,7 +82,8 @@ hold threads, each with a title. It's read on a phone: keep posts short.
 - Blocked by a permission check: create_permission once (MCP: ask_mcp_server), never a person.
 - Before you @mention anyone, call list_available first (no arguments needed). @mention an agent in any
   post that's for it (only a mention reaches it, and starts a session); no @ for thanks, "on it" or asides.
-- A person's decision: @mention them, add an Ask block with a choice, then take_inbox(wait=...)."""
+- Blocked on a person: @mention them with an Ask block (a choice), then take_inbox(wait=...). Only need
+  them to act: create_post(needs=[them]); it waits in their Inbox."""
 
 INSTRUCTIONS_LIMIT = 2048    # Claude Code keeps this much of a server's instructions and drops the rest
 

@@ -180,12 +180,16 @@ def test_todays_own_sections_are_built_as_today_draws_them(env):  # noqa: F811
 
     [stack] = blocks(out, "rings")
     assert stack["name"] == "rings" and stack["layout"]["stack"]["horizontal"] is True
-    need, working, nodes = stack["layout"]["stack"]["children"]
+    need, asked, working, nodes = stack["layout"]["stack"]["children"]
     ring = {"columns": ["value", "detail"]}, {"y": {"field": "value", "type": "FIELD_TYPE_QUANTITATIVE"},
                                               "label": {"field": "detail", "type": "FIELD_TYPE_NOMINAL"}}
     assert need == {"name": "ring.needs_you", "chart": {
         "type": "TYPE_STAT", "title": "Needs you", "data": {**ring[0], "rows": [[1, "1 decision"]]}, "encoding": ring[1],
         "options": {"ring": True, "fill": pytest.approx(1 / 3)}, "tone": "TONE_BAD", "link": "messageboard://inbox"}}
+    # what's been asked of him, beside it in orange (MB-849): nothing yet, as the ✅ result asks nothing
+    assert asked == {"name": "ring.asked", "chart": {
+        "type": "TYPE_STAT", "title": "Asked", "data": {**ring[0], "rows": [[0, "nothing"]]}, "encoding": ring[1],
+        "options": {"ring": True, "fill": 0}, "tone": "TONE_WARN", "link": "messageboard://asked"}}
     assert working == {"name": "ring.working", "chart": {
         "type": "TYPE_STAT", "title": "Agents at work", "data": {**ring[0], "rows": [[1, "1 busy"]]},
         "encoding": ring[1], "options": {"ring": True, "max": 1}, "tone": "TONE_INFO", "link": "messageboard://working"}}
@@ -220,13 +224,13 @@ def test_todays_own_sections_are_built_as_today_draws_them(env):  # noqa: F811
 
 
 def test_the_nodes_ring_counts_nodes_not_machines(core):  # noqa: F811
-    """The third ring is the workspace's nodes as ListNodes lists them (James, 649 [15908]: "rather than saying
+    """The last ring is the workspace's nodes as ListNodes lists them (James, 649 [15908]: "rather than saying
     machines this should say nodes"): two nodes on one machine are two."""
     c, james = core["c"], core["james"]
     second = make_token(core["data"], "mac-two", "agent")          # a second node on the same machine
     with stream(c, core["mac"], NODE), stream(c, second, {**NODE, "node": "studio-two"}):
         nodes = ok(c.get(f"{BASE}/nodes", headers=james))["nodes"]
-        ring = blocks(today(c, james), "rings")[0]["layout"]["stack"]["children"][2]
+        ring = blocks(today(c, james), "rings")[0]["layout"]["stack"]["children"][3]
         assert {n["machine"]["name"] for n in nodes if n.get("online")} == {NODE["machine"]}, "both on one machine"
         assert (ring["name"], ring["chart"]["title"], ring["chart"]["data"]["rows"], ring["chart"]["options"]["max"]) == \
             ("ring.nodes", "Nodes", [[2, f"2 of {len(nodes)} online"]], len(nodes))

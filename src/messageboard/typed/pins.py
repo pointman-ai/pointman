@@ -17,7 +17,8 @@ def pin_pb(o) -> conversations_pb2.PostPin:
     return conversations_pb2.PostPin(post=refs_pb2.PostRef(id=o.post.id), thread=refs_pb2.ThreadRef(id=o.thread.id),
                                      channel=refs_pb2.ChannelRef(id=o.channel.id), side=o.side,
                                      pinned_at=convert.stamp(o.pinned_at), author=refs_pb2.MemberRef(id=o.author.id),
-                                     excerpt=o.excerpt, missing=o.post.state == "missing")
+                                     excerpt=o.excerpt, missing=o.post.state == "missing",
+                                     active_at=convert.stamp(o.active_at), unread=o.unread)
 
 
 def ListPostPins(req: ps.ListPostPinsRequest, x: Call) -> ps.ListPostPinsResponse:

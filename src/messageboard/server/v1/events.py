@@ -22,8 +22,8 @@ from .. import board, decisions, replies
 from .. import needs as needs_records
 from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, workspace
-from .conversations import (actor, follows_out, list_channels, needs_you_items, posts_out, present_out, side_out,
-                            status_out, threads_out)
+from .conversations import (actor, follows_out, list_channels, posts_out, present_out, side_out,
+                            status_out, threads_out, waiting_items)
 from .models import EventCounts, EventOut, EventPage, PaneControl, ThemesVersion, TodayUpdated
 from .needs import records_out
 
@@ -184,7 +184,8 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
     counted = {r["id"]: r["channel_id"] or channel_of(c, r["subject"]) for r in rows if r["kind"] in COUNTED}
     badges = board.channel_counts(c, member_id, [ch for ch in set(counted.values()) if ch])
     inbox = board.inbox_count(c, member_id) if counted else 0
-    waiting = {ws: len(found) for ws, found in decisions.by_workspace(c, member_id).items()} if counted else {}
+    # Needs you's count alone: what's asked of you isn't a badge (MB-849)
+    waiting = {ws: len(found[0]) for ws, found in decisions.by_workspace(c, member_id).items()} if counted else {}
     layouts = {}        # the reader's device's layout in each workspace a layout.updated is for (only its own reach it)
     spaces = list({r["workspace_id"] for r in rows if r["kind"] == "layout.updated"})
     if spaces:
@@ -209,8 +210,10 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
     for ws in {r["workspace_id"] for r in rows if r["kind"] in MEMBERS}:
         who = list({r["subject"] for r in rows if r["kind"] in MEMBERS and r["workspace_id"] == ws})
         members |= {(ws, i): m for i, m in members_by_id(c, ctx, ws, who).items()}
-    needs = {ws: needs_you_items(c, ctx, member_id, ws)      # the reader's, for a needs_you.changed (only theirs reach them)
+    waits = {ws: waiting_items(c, ctx, member_id, ws)       # the reader's, for a needs_you.changed (only theirs reach them)
              for ws in {r["workspace_id"] for r in rows if r["kind"] == "needs_you.changed"}}
+    needs = {ws: found[0] for ws, found in waits.items()}
+    asks = {ws: found[1] for ws, found in waits.items()}
     records = {ws: records_out(c, ws, needs_records.for_member(c, member_id, ws)) for ws in needs}
     extensions = {}     # each extension.updated's extension and how it changed (extension_changes)
     if changes := list({r["subject"] for r in rows if r["kind"] == "extension.updated"}):
@@ -302,6 +305,7 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
                                                                                    "approval.updated") else None,
                             needs_you=needs.get(r["workspace_id"]) if r["kind"] == "needs_you.changed" else None,
                             needs_records=records.get(r["workspace_id"]) if r["kind"] == "needs_you.changed" else None,
+                            asked=asks.get(r["workspace_id"]) if r["kind"] == "needs_you.changed" else None,
                             today=TodayUpdated(sections=[s for s, bit in TODAY_BITS.items() if r["subject"] & bit],
                                                version=r["id"]) if r["kind"] == "today.updated" else None,
                             root=encode("post", r["subject"]) if r["kind"] in ("side.updated", "follow.updated")

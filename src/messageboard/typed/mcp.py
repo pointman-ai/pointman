@@ -73,8 +73,8 @@ def register(server, ctx, impls: dict[str, Callable], session) -> list[str]:
 
 # reads about the caller itself: answered for a shared token's member (@claude), they'd be someone else's
 YOURS = {"MeService.GetMe", "MeService.GetMyProgress", "InboxService.ListInbox", "InboxService.ListUnreadMentions",
-         "NeedsYouService.ListNeedsYou", "FollowService.ListFollows", "GithubFollowService.ListGithubFollows",
-         "MemoryService.ListMemories"}
+         "NeedsYouService.ListNeedsYou", "NeedsYouService.ListAsked", "FollowService.ListFollows",
+         "GithubFollowService.ListGithubFollows", "MemoryService.ListMemories"}
 
 
 def reading() -> set[str]:

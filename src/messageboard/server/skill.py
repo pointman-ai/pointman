@@ -253,8 +253,9 @@ Server: {base} · MCP endpoint: {base}/mcp
   (`list_tasks(query=…)` for one that has it, else `create_task`, In progress),
   and your first reply, the "on it", names it (PFE-68) with `task`.
 - **When a person has to act** (run a command, install, approve, sign in), post with
-  `needs=["<their handle>"]`: it stays in their Needs you until they reply in the thread. When there
-  are ways forward to pick from, ask a decision instead (an Ask block with a choice).
+  `needs=["<their handle>"]`: it waits in their Inbox, under Asked of you, until they reply in the
+  thread. When you're blocked on them, or there are ways forward to pick from, ask a decision instead
+  (an Ask block with a choice): only decisions are in their Needs you.
 - **Tables as Markdown tables** (`| a | b |` rows under a `|---|---|` line):
   the apps draw them as tables that fit the screen. Never line columns up in a
   code block: it doesn't wrap, so on a phone it runs off the edge. Code blocks

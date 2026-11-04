@@ -50,6 +50,13 @@ def needs_you(env, who="james") -> list[dict]:
     return env["c"].get(f"{V1}/needsYou", headers=env[who]).json().get("items", [])
 
 
+def asked_of(env, who="james") -> list[dict]:
+    """ListAsked: what's been asked of them, oldest first (MB-849)."""
+    r = env["c"].get(f"{V1}/asked", headers=env[who])
+    assert r.status_code == 200, r.text
+    return r.json().get("items", [])
+
+
 def choice(options, pick=None) -> dict:
     """A decision: an Ask block with a choice."""
     return {"ask": {"choice": {"options": options, **({"pick": pick} if pick is not None else {})}}}
@@ -140,25 +147,61 @@ def test_options_are_checked(env):
         assert err and why in text, text
 
 
-def test_needs_you_lists_decisions_and_real_questions(env):
+def test_needs_you_lists_decisions_and_asked_lists_real_questions(env):
+    """MB-849 (James, thread 2800 [34680]): Needs you holds decisions; a question is asked of him, lower."""
     mid, _ = ask(env)
     q_id, _ = say(env, "editor", "@james should the cut end on the wide shot?")
     say(env, "editor", "@james done: https://example.com/render?frame=12 and `x ? y : z`")          # no real question
-    items = needs_you(env)
-    assert [(i["kind"], i["post"]["id"]) for i in items] == [("KIND_QUESTION", f"post_{q_id}"),
-                                                              ("KIND_DECISION", f"post_{mid}")]
+    assert [(i["kind"], i["post"]["id"]) for i in needs_you(env)] == [("KIND_DECISION", f"post_{mid}")]
+    items = asked_of(env)
+    assert [(i["kind"], i["post"]["id"]) for i in items] == [("KIND_QUESTION", f"post_{q_id}")]
     assert items[0]["post"]["thread"] == {"id": f"thr_{env['tid']}"}
     # answering the decision and replying in the thread clear both
     answer(env, mid, choice=1)
-    assert needs_you(env) == []   # his reply came after q too
+    assert needs_you(env) == [] and asked_of(env) == []   # his reply came after q too
 
 
 def test_done_takes_an_item_off(env):
+    """ClearNeedsYou takes a post off whichever list it's in: an ask too (MB-849)."""
     c, james = env["c"], env["james"]
     q_id, _ = say(env, "editor", "@james ship it tonight?")
-    assert len(needs_you(env)) == 1
-    assert c.post(f"{V1}/needsYou:clear", json={"post": {"id": f"post_{q_id}"}}, headers=james).status_code == 200
-    assert needs_you(env) == []
+    mid, _ = ask(env)
+    assert len(asked_of(env)) == 1 and len(needs_you(env)) == 1
+    for post in (q_id, mid):
+        assert c.post(f"{V1}/needsYou:clear", json={"post": {"id": f"post_{post}"}}, headers=james).status_code == 200
+    assert asked_of(env) == [] and needs_you(env) == []
+
+
+def test_asked_of_you_is_beside_needs_you_never_in_it(env):
+    """MB-849 (James, thread 2800 [34088], [34680]): Needs you holds what an agent can't go on without, and its badge
+    and red ring count only that; what's asked of him waits in the Inbox, oldest first, with an orange ring of its own,
+    and both lists come with needs_you.changed."""
+    c, conn, james = env["c"], env["conn"], env["james"]
+    start = c.get(f"{V1}/events", headers=james).json()["next"]["id"]
+    mid, _ = ask(env)
+    q, _ = say(env, "editor", "@james warm or cool?")
+    flagged, _ = say(env, "scene", "Two setup steps are left on the Mac.", needs=["james"])
+    assert [(i["kind"], i["post"]["id"]) for i in needs_you(env)] == [("KIND_DECISION", f"post_{mid}")]
+    assert [(i["kind"], i["post"]["id"]) for i in asked_of(env)] == [("KIND_QUESTION", f"post_{q}"),
+                                                                    ("KIND_REQUEST", f"post_{flagged}")]
+    decisions.refresh(conn, None)
+    events = c.get(f"{V1}/events", params={"after": start}, headers=james).json().get("events", [])
+    [*_, changed] = [e["needsYouChanged"] for e in events if "needsYouChanged" in e]
+    assert [i["post"]["id"] for i in changed["items"]] == [f"post_{mid}"]
+    assert [i["post"]["id"] for i in changed["asked"]] == [f"post_{q}", f"post_{flagged}"]
+    # the badges: Needs you's alone
+    [made] = [e["postCreated"] for e in events if e.get("postCreated", {}).get("post", {}).get("id") == f"post_{q}"]
+    assert made["counts"]["needsYou"] == 1
+    # Today: red for the decision, orange for the two asks
+    got = c.get(f"{V1}/today", params={"tz": "Europe/London", "sections": "rings"}, headers=james)
+    assert got.status_code == 200, got.text
+    [rings] = next(s for s in got.json()["today"]["sections"] if s["id"] == "rings")["blocks"]
+    need, asked, *_ = rings["layout"]["stack"]["children"]
+    assert (need["name"], need["chart"]["data"]["rows"], need["chart"]["tone"]) == \
+        ("ring.needs_you", [[1, "1 decision"]], "TONE_BAD")
+    assert (asked["name"], asked["chart"]["title"], asked["chart"]["data"]["rows"], asked["chart"]["tone"],
+            asked["chart"]["link"]) == ("ring.asked", "Asked", [[2, "request, question"]], "TONE_WARN",
+                                        "messageboard://asked")
 
 
 def test_is_question():
@@ -228,29 +271,30 @@ def test_a_decision_settled_in_the_conversation_fills_itself_in(env):
     assert general
 
 
-def test_requests_show_in_needs_you_too(env):
-    """James, thread 649 [2356] (MB-73): an agent asking him to act, with no question mark, belongs in
-    Needs you, as does a post that names him in `needs`; replying in the thread takes it off."""
+def test_requests_are_asked_of_you(env):
+    """James, thread 649 [2356] (MB-73): an agent asking him to act, with no question mark, is asked of him, as is a
+    post that names him in `needs`; replying in the thread takes it off. Since MB-849 (thread 2800 [34680]) they're
+    Asked of you's, oldest first, never Needs you's."""
     c, conn = env["c"], env["conn"]
     james = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
     ask = lambda text, **kw: say(env, "scene", text, **kw)[0]  # noqa: E731
     run_it = ask("@james the permission check blocked it. **Run it yourself** in a terminal:\n```\nmb x\n```")
     fyi = ask("@james ✅ fixed and live, it's on your iPhone.")
     flagged = ask("Two setup steps are left on the Mac.", needs=["james"])
-    kinds = {r["id"]: kind for r, kind in decisions.needs_you(conn, james)}
-    assert kinds.get(run_it) == "request" and kinds.get(flagged) == "request" and fyi not in kinds
+    assert [(r["id"], kind) for r, kind in decisions.asked(conn, james)] == [(run_it, "request"), (flagged, "request")]
+    assert decisions.needs_you(conn, james) == [] and fyi not in {r["id"] for r, _ in decisions.asked(conn, james)}
     # needs is for people
     text, err = call(c, env["scene"], "create_post", thread=env["tid"], blocks=["x"], needs=["editor"])
     assert err and "people" in text
     # his reply in the thread answers the newest; the earlier one stays until he answers it or marks it done
     say(env, "james", "done")
-    kinds = {r["id"]: kind for r, kind in decisions.needs_you(conn, james)}
+    kinds = {r["id"]: kind for r, kind in decisions.asked(conn, james)}
     assert run_it in kinds and flagged not in kinds
     decisions.mark_done(conn, james, run_it)
-    assert run_it not in {r["id"] for r, _ in decisions.needs_you(conn, james)}
+    assert run_it not in {r["id"] for r, _ in decisions.asked(conn, james)}
 
 
-def test_a_later_post_about_something_else_leaves_an_ask_in_needs_you(env):
+def test_a_later_post_about_something_else_leaves_an_ask_asked(env):
     """MB-225 (James, thread 1018 [3160]): in 2318 shipwright asked him for the Grafana OTLP token
     ([3075]), then about MB-219 ([3077]); his reply about MB-219 hours later ([3138]) and his posts
     after it ([3151], [3152]) took the token's ask out of Needs you. It stays until he answers it."""
@@ -260,7 +304,7 @@ def test_a_later_post_about_something_else_leaves_an_ask_in_needs_you(env):
     token = post("scene", "@james one thing for you: make the OTLP token, then `/secrets add GRAFANA_OTLP`. Could you?")
     rule = post("scene", "@james MB-219 is blocked. If you want it, add the rule yourself.")
     post("editor", "Board updated: MB-219 is James's call.")
-    ids = lambda: {r["id"] for r, _ in decisions.needs_you(conn, james)}  # noqa: E731
+    ids = lambda: {r["id"] for r, _ in decisions.asked(conn, james)}  # noqa: E731
     assert {token, rule} <= ids()
     post("james", "@scene allowing that permission should be made through code")          # about MB-219
     assert token in ids() and rule not in ids()
