@@ -593,7 +593,7 @@ def test_share_file_from_the_callers_own_folder_goes_from_its_machine_and_is_pos
         assert conn.execute("SELECT COUNT(*) FROM requests WHERE kind IN ('publish', 'file.fetch', 'file.offer')"
                             ).fetchone()[0] == 0
 
-        text, err = call(c, scene, "share_file", path=OWN, channel=f"ch_{core['general']}", wait="0")
+        text, err = call(c, scene, "share_file", path=OWN, channel="#general", wait="0")
         assert not err and line(text, "job") == f"job_{jobs(conn)[-1]['id']}", text
         assert jobs(conn)[-1]["params"]["delivery"]["post"] == {"channel_id": core["general"],
                                                                 "title": "ssapi-12.html"}
