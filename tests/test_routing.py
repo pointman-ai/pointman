@@ -336,7 +336,8 @@ def test_a_backup_from_outside_the_thread_on_a_machine_thats_on(env, monkeypatch
     answer(env, job_of(env, one)["id"], p_reply=0.9, scores={"scene": 0.7, "irohnix": 0.3, "editor": 0.5})
     row = logged(env, several)
     assert row["pick"] == ["scene"] and row["pick_online"] is False and row["backup"] == "irohnix"
-    assert set(row["combined"]) == {"scene", "editor"}
+    combined = conn.execute("SELECT combined FROM routing_log WHERE message_id = ?", (several,)).fetchone()[0]
+    assert set(json.loads(combined)) == {"scene", "editor"}
     row = logged(env, one)
     assert row["pick"] == ["scene"] and row["backup"] == "editor"
     # with every agent it's meant for online, no one is added
