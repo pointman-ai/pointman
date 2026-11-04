@@ -9,8 +9,6 @@ import XCTest
 final class TourUITests: XCTestCase {
     private var env: [String: String] { ProcessInfo.processInfo.environment }
     private var phone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
-    /// TOUR_TEXT names an accessibility size: the iPad is one column with the tab bar, as MainTabs.usesStack decides
-    private var accessibilityText: Bool { (env["TOUR_TEXT"] ?? "").contains("Accessibility") }
 
     /// Each test from an empty saved layout, not another's tiles (loupe, thread 9921 [13138]).
     override func setUp() {
@@ -38,8 +36,9 @@ final class TourUITests: XCTestCase {
     }
 
     private func tab(_ app: XCUIApplication, _ name: String) {
-        // the iPhone's tabs; the iPad has them too at accessibility text sizes (GTM-27), where it's one column
-        if phone || accessibilityText {
+        // the iPhone's tab bar is a TabBar; the iPad's tabs are plain buttons, at accessibility text sizes too
+        // (iPadOS 18 puts them in a top bar that XCUITest doesn't list under tabBars)
+        if phone {
             let b = app.tabBars.buttons[name]
             XCTAssertTrue(b.waitForExistence(timeout: 15), name)
             b.tap()
