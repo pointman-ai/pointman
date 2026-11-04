@@ -2,16 +2,18 @@
 //! node over iroh when the two can reach each other (fileoffer.rs) and through core when they can't, as jobs core
 //! chains: `file.offer` → `file.fetch`, else `file.upload` → `file.fetch` (PFE-18, thread 13661).
 //!
-//! - **`file.offer`** (the sender's node): the file, under `root` or a `[deliveries] send` folder, hashed while it
-//!   holds still and offered on the node's iroh endpoint. Its result says where: `{sha256, size, name, mime, rel,
-//!   path, offer: {iroh, relay, addrs, key}}`, `offer` null when iroh is off here.
+//! - **`file.offer`** (the sender's node): the file, under `root` or a `[deliveries] send` folder, or one of the
+//!   sending agent's own here (`delivery.by`'s folder, private home and scratch, as this node's own records have
+//!   them: MB-873), hashed while it holds still and offered on the node's iroh endpoint. Its result says where:
+//!   `{sha256, size, name, mime, rel, path, offer: {iroh, relay, addrs, key}}`, `offer` null when iroh is off here.
 //! - **`file.fetch`** (the receiver's): the file in [`CHUNK`]s, [`LANES`] connections of [`EACH`] streams at once
 //!   from the sender's node (or [`HTTP_RANGES`] range requests on core's link, `url`), each written where it goes
 //!   in `<inbox>/.pointman/<sha256>.part`. The chunks that have landed are listed beside it (`<sha256>.json`, once
 //!   their bytes are synced), so a drop, a restarted node, or the relay after a direct try, carries on from there.
 //!   It's hashed in order as it comes, checked against the sha256 once it's all in, and put in
 //!   `<inbox>/<into>/<name>`, never over another file.
-//! - **`file.upload`** (the sender's, the relay): the file up to core as push sends it (files.rs).
+//! - **`file.upload`** (the sender's, the relay, or a file an agent shares into a thread): the file up to core as
+//!   push sends it (files.rs), from the same folders as an offer.
 //!
 //! A failed fetch says whether the relay could still bring it: `result.relay` is false when it's this node that
 //! can't take it (no room, a name or folder it won't write), and core sends it no other way.
@@ -40,7 +42,7 @@ use crate::proto::Command;
 use crate::stream::Stream;
 use crate::terminals::Terminals;
 use crate::types::pointman::v1::{
-    file_fetch_result::Via, FileFetchParams, FileFetchResult, FileOffer, FileOfferParams, FileOfferResult,
+    file_fetch_result::Via, Delivery, FileFetchParams, FileFetchResult, FileOffer, FileOfferParams, FileOfferResult,
     FileUploadParams, FileUploadResult,
 };
 
@@ -140,10 +142,56 @@ fn refused(kind: &str) -> Value {
     }
 }
 
+/// The agent a delivery's (or a share's) job is by, as core names it: whose own folders it may send from too.
+fn by(delivery: Option<&Delivery>) -> Option<&str> {
+    delivery.and_then(|d| d.by.as_option()).map(|m| m.name.as_str()).filter(|h| crate::sessions::valid_handle(h))
+}
+
+/// The file `path` names, if it's under one of `send` (agent.toml's `root` and `[deliveries] send`) or, for a job by
+/// agent `by`, one of that agent's own folders here as `own` has them (its folder, private home and scratch: MB-873).
+/// Nothing else. `~` is this machine's home; a refusal names full paths only, as an agent's `~` may be a home of its
+/// own (an OpenCode agent's).
+fn sendable_from(path: &str, send: &[PathBuf], own: Option<&OwnFolders>, by: Option<&str>) -> Result<PathBuf, Failure> {
+    let given = Some(path).filter(|p| !p.trim().is_empty()).ok_or_else(|| here("no path"))?;
+    let mut folders: Vec<PathBuf> = send.to_vec();
+    if let (Some(own), Some(by)) = (own, by) {
+        folders.extend(own(by));
+    }
+    let mut roots: Vec<PathBuf> = folders.iter().filter_map(|r| r.canonicalize().ok()).collect();
+    roots.sort();
+    roots.dedup();
+    if roots.is_empty() {
+        return Err(here("this machine sends from no folder: agent.toml has no `root` (or [deliveries] send)"));
+    }
+    let given = config::expand(Path::new(given));
+    if !given.is_absolute() {
+        return Err(here(format!("{}: give its full path (/…)", given.display())));
+    }
+    let real = given.canonicalize().map_err(|_| here(format!("{}: no such file", given.display())))?;
+    if !real.is_file() {
+        return Err(here(format!("{} isn't a file", given.display())));
+    }
+    if !roots.iter().any(|r| real.starts_with(r)) {
+        // which folders it may, so the sender can move the file there (loupe, thread 649 [18070]; MB-593)
+        let may: Vec<String> = roots.iter().map(|r| r.display().to_string()).collect();
+        let whose = by.filter(|_| own.is_some()).map(|h| format!(" (and @{h}'s own)")).unwrap_or_default();
+        return Err(here(format!(
+            "{} is outside the folders this machine sends from{whose}: {}",
+            given.display(),
+            may.join(", ")
+        )));
+    }
+    Ok(real)
+}
+
 /// The way a fetch came (direct, local, relay, already), as FileFetchResult's word.
 fn via(word: &str) -> Option<buffa::EnumValue<Via>> {
     Via::from_proto_name(&format!("VIA_{}", word.to_uppercase())).map(Into::into)
 }
+
+/// An agent's own folders on this machine, by its handle, as this node's own records have them (MB-873): its folder,
+/// its private home and its scratch (the waker's [`crate::wakes::Waker::own_folders`]). Never a folder a job names.
+pub type OwnFolders = Arc<dyn Fn(&str) -> Vec<PathBuf> + Send + Sync>;
 
 pub struct Options {
     pub stream: Arc<Stream>,
@@ -153,6 +201,8 @@ pub struct Options {
     /// Core's base URL, for its signed links.
     pub server: String,
     pub config: config::Deliveries,
+    /// Whose own folders a job by an agent (its `delivery.by`) may send from too; None: only `config`'s.
+    pub own: Option<OwnFolders>,
 }
 
 pub struct Deliveries {
@@ -184,19 +234,14 @@ impl Deliveries {
         }
     }
 
-    /// The file `path` names, if it's under a folder this node sends from.
-    fn sendable(&self, path: &str) -> Result<PathBuf, Failure> {
-        let given = Some(path).filter(|p| !p.trim().is_empty()).ok_or_else(|| here("no path"))?;
-        let roots: Vec<PathBuf> = self.opts.config.send.iter().filter_map(|r| r.canonicalize().ok()).collect();
-        if roots.is_empty() {
-            return Err(here("this machine sends from no folder: agent.toml has no `root` (or [deliveries] send)"));
-        }
-        files::inside(&config::expand(Path::new(given)), &roots).map_err(|e| here(format!("{e:#}")))
+    /// The file `path` names, if it's under a folder this node sends from, or one of agent `by`'s own here.
+    fn sendable(&self, path: &str, by: Option<&str>) -> Result<PathBuf, Failure> {
+        sendable_from(path, &self.opts.config.send, self.opts.own.as_ref(), by)
     }
 
     async fn offer(&self, params: &Value, saying: &Saying) -> Result<(String, Value), Failure> {
         let p: FileOfferParams = read(params)?;
-        let real = self.sendable(&p.path)?;
+        let real = self.sendable(&p.path, by(p.delivery.as_option()))?;
         let name = name_of(&real);
         let before = std::fs::metadata(&real).map_err(|e| here(format!("{}: {e}", real.display())))?;
         let size = before.len();
@@ -244,7 +289,7 @@ impl Deliveries {
 
     async fn upload(&self, params: &Value, saying: &Saying) -> Result<(String, Value), Failure> {
         let p: FileUploadParams = read(params)?;
-        let real = self.sendable(&p.path)?;
+        let real = self.sendable(&p.path, by(p.delivery.as_option()))?;
         let name = name_of(&real);
         let size = std::fs::metadata(&real).map(|m| m.len()).map_err(|e| here(format!("{}: {e}", real.display())))?;
         let started = Instant::now();
@@ -1648,5 +1693,85 @@ mod tests {
         }
         assert_eq!(gb(12_000_000_000), "12.0 GB");
         assert_eq!(gb(48 << 20), "50 MB");
+    }
+
+    /// MB-873: what a delivery's or a share's job sends from. Under `root` (the watched folder) or a send folder, for
+    /// any job; under the asking agent's own folders (its folder and private home, as this node's records have them)
+    /// for that agent's jobs alone; nothing outside them, a link or `..` that leads out included; and a path that
+    /// isn't a full one is refused. A refusal names the folders by their full paths, never `~`.
+    #[cfg(unix)]
+    #[test]
+    fn a_job_sends_from_the_machines_folders_and_its_agents_own_only() {
+        use crate::types::pointman::v1::MemberRef;
+        let d = Scratch::new("sendable");
+        let base = d.0.canonicalize().unwrap();
+        let (root, repo, home, elsewhere) = (
+            base.join("youtube"),
+            base.join("repos/sheepglm"),
+            base.join("homes/opencode/sheepglm"),
+            base.join("elsewhere"),
+        );
+        for dir in [&root, &repo, &home, &elsewhere] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        for f in [root.join("cut.mov"), repo.join("ssapi-12.html"), home.join("notes.md"), elsewhere.join("key.txt")] {
+            std::fs::write(&f, "x").unwrap();
+        }
+        let (r, h) = (repo.clone(), home.clone());
+        let own: OwnFolders =
+            Arc::new(move |who: &str| if who == "sheepglm" { vec![r.clone(), h.clone()] } else { vec![] });
+        let send = vec![root.clone()];
+        let from = |p: &Path, by: Option<&str>| sendable_from(&p.to_string_lossy(), &send, Some(&own), by);
+
+        // under the watched folder: any job's
+        for by in [None, Some("sheepglm"), Some("scene")] {
+            assert_eq!(from(&root.join("cut.mov"), by).unwrap(), root.join("cut.mov"), "{by:?}");
+        }
+        // under the agent's own folder and its private home: its own jobs'
+        assert_eq!(from(&repo.join("ssapi-12.html"), Some("sheepglm")).unwrap(), repo.join("ssapi-12.html"));
+        assert_eq!(from(&home.join("notes.md"), Some("sheepglm")).unwrap(), home.join("notes.md"));
+        for by in [None, Some("scene")] {
+            let no = from(&repo.join("ssapi-12.html"), by).unwrap_err();
+            assert!(no.message.contains(" is outside the folders this machine sends from") && !no.relay, "{no:?}");
+        }
+        // outside both: refused, naming every folder it may send from in full
+        let no = from(&elsewhere.join("key.txt"), Some("sheepglm")).unwrap_err();
+        let want = format!(
+            "{} is outside the folders this machine sends from (and @sheepglm's own): {}, {}, {}",
+            elsewhere.join("key.txt").display(),
+            home.display(),
+            repo.display(),
+            root.display()
+        );
+        assert_eq!((no.message.as_str(), no.relay), (want.as_str(), false));
+        assert!(!no.message.contains('~'));
+        // a link in its folder that leads out, and a `..`, are followed first
+        std::os::unix::fs::symlink(elsewhere.join("key.txt"), repo.join("link.txt")).unwrap();
+        assert!(from(&repo.join("link.txt"), Some("sheepglm")).unwrap_err().message.contains(" is outside "));
+        assert!(from(&repo.join("../../elsewhere/key.txt"), Some("sheepglm"))
+            .unwrap_err()
+            .message
+            .contains(" is outside "));
+        // a relative path: refused, whoever's job it is
+        let no = sendable_from("renders/cut.mov", &send, Some(&own), Some("sheepglm")).unwrap_err();
+        assert_eq!(no.message, "renders/cut.mov: give its full path (/…)");
+        // no folder at all: neither the machine's nor the agent's
+        assert!(sendable_from(&repo.join("ssapi-12.html").to_string_lossy(), &[], Some(&own), Some("scene"))
+            .unwrap_err()
+            .message
+            .contains("sends from no folder"));
+        assert!(sendable_from(&repo.join("ssapi-12.html").to_string_lossy(), &[], Some(&own), Some("sheepglm")).is_ok());
+
+        // whose job it is: the delivery's `by`, a handle the node runs, else nobody's
+        let of = |name: &str| Delivery {
+            by: Some(MemberRef { name: name.into(), ..Default::default() }).into(),
+            ..Default::default()
+        };
+        assert_eq!(by(Some(&of("sheepglm"))), Some("sheepglm"));
+        for bad in ["../x", "", "a/b", "Sheep"] {
+            assert_eq!(by(Some(&of(bad))), None, "{bad:?}");
+        }
+        assert_eq!(by(Some(&Delivery::default())), None);
+        assert_eq!(by(None), None);
     }
 }

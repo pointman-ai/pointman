@@ -1466,6 +1466,40 @@ impl Waker {
             .collect()
     }
 
+    /// An agent's own folders on this machine, as this node's own records have them, never as a job names them
+    /// (MB-873): wake.toml's folder for it, the folder its latest session here started in and its resident one's
+    /// (wakes.json), its private home (`<state>/homes/<client>/<agent>`: an OpenCode agent's HOME) and its Claude Code
+    /// scratch folder (`<claude_tmp>/<project>/<session id>`, footprint.rs). What a delivery or a share by it may
+    /// send from here, besides the machine's own folders. None for a handle this node has no record of.
+    pub fn own_folders(&self, handle: &str, wake_toml: &Path, claude_tmp: &Path) -> Vec<PathBuf> {
+        if !sessions::valid_handle(handle) {
+            return vec![];
+        }
+        let mut out: Vec<PathBuf> = crate::cli::setup::load_wake(wake_toml, &crate::config::home())
+            .ok()
+            .and_then(|w| w.agent(handle).map(|a| a.dir.clone()))
+            .into_iter()
+            .collect();
+        if let Some(last) = self.latest.lock().unwrap().get(handle) {
+            out.push(PathBuf::from(&last.folder));
+        }
+        if let Some(l) = self.launched.lock().unwrap().get(handle) {
+            out.push(PathBuf::from(&l.folder));
+        }
+        for client in std::fs::read_dir(self.opts.state_dir.join("homes")).into_iter().flatten().flatten() {
+            let home = client.path().join(handle);
+            if home.is_dir() {
+                out.push(home);
+            }
+        }
+        let session = self.known.lock().unwrap().get(handle).cloned();
+        out.extend(session.and_then(|id| crate::footprint::scratch_of(claude_tmp, &id)));
+        out.retain(|p| p.is_absolute());
+        out.sort();
+        out.dedup();
+        out
+    }
+
     /// An agent's session started here: the id it was woken with, its client, the thread it was woken for (0:
     /// none, which keeps the one before) and its folder.
     fn started(&self, handle: &str, session_id: &str, client: &str, thread: u64, folder: &Path) {
@@ -3671,6 +3705,39 @@ mod tests {
             vault: None,
         };
         Waker::new(opts, sessions, stream)
+    }
+
+    /// MB-873: an agent's own folders, which a delivery or a share by it may send from, are this node's records of
+    /// it: wake.toml's folder for it, the folder its latest session here started in, its private home and its Claude
+    /// Code scratch. Never another agent's, and none for a handle the node has no record of or doesn't run.
+    #[tokio::test]
+    async fn an_agents_own_folders_are_the_nodes_records_of_it() {
+        let d = scratch("own-folders");
+        let (repo, other, home) = (d.join("repos/sheepglm"), d.join("repos/scene"), d.join("homes/opencode/sheepglm"));
+        let (tmp, session) = (d.join("claude-tmp"), "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c");
+        let scratchpad = tmp.join("-Users-j-repos-sheepglm").join(session);
+        for dir in [&repo, &other, &home, &scratchpad] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let wake_toml = d.join("wake.toml");
+        let maestro = d.join("maestro");
+        std::fs::write(
+            &wake_toml,
+            format!("[[agents]]\nhandle = \"maestro\"\ndir = {:?}\n", maestro.to_string_lossy()),
+        )
+        .unwrap();
+        let w = waker_in(&d);
+        assert_eq!(w.own_folders("sheepglm", &wake_toml, &tmp), [home.clone()], "its home alone, before it's run here");
+        w.started("sheepglm", session, "opencode", 19090, &repo);
+        w.started("scene", "57eb8719-716c-59cb-ae63-4d9fcda6ba0a", "claude", 0, &other);
+        let mut want = vec![home.clone(), repo.clone(), scratchpad.clone()];
+        want.sort();
+        assert_eq!(w.own_folders("sheepglm", &wake_toml, &tmp), want);
+        assert_eq!(w.own_folders("scene", &wake_toml, &tmp), [other.clone()]);
+        assert_eq!(w.own_folders("maestro", &wake_toml, &tmp), [maestro.clone()]);
+        assert!(w.own_folders("nobody", &wake_toml, &tmp).is_empty());
+        assert!(w.own_folders("../sheepglm", &wake_toml, &tmp).is_empty());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// The fixtures' agent.* jobs, through their messages: the wake as parse_wake reads it (core's live answer too);

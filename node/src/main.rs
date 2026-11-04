@@ -1643,6 +1643,13 @@ async fn run(a: RunArgs) -> Result<()> {
         files: files::Files::new(stream.clone(), Some(token.clone()), server.clone()),
         server: server.clone(),
         config: deliveries_config,
+        // a job by an agent may send from its own folders here too, as the waker has them (MB-873)
+        own: Some({
+            let (w, wake_toml, claude_tmp) = (waker.clone(), cli::setup::wake_path(), footprint::claude_tmp());
+            let own: deliveries::OwnFolders =
+                std::sync::Arc::new(move |h: &str| w.own_folders(h, &wake_toml, &claude_tmp));
+            own
+        }),
     });
     // a secret shown on a person's device, signed there (reveal.rs)
     let reveals = reveal::Reveals::new(reveal::Options {

@@ -1356,14 +1356,18 @@ class RenderJoinResult(_message.Message):
 class Delivery(_message.Message):
     __slots__ = ("to", "to_machine", "into", "post", "caption", "by", "path", "first_job", "file")
     class Post(_message.Message):
-        __slots__ = ("thread", "channel", "title")
+        __slots__ = ("thread", "channel", "title", "text", "link")
         THREAD_FIELD_NUMBER: _ClassVar[int]
         CHANNEL_FIELD_NUMBER: _ClassVar[int]
         TITLE_FIELD_NUMBER: _ClassVar[int]
+        TEXT_FIELD_NUMBER: _ClassVar[int]
+        LINK_FIELD_NUMBER: _ClassVar[int]
         thread: _refs_pb2.ThreadRef
         channel: _refs_pb2.ChannelRef
         title: str
-        def __init__(self, thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., title: _Optional[str] = ...) -> None: ...
+        text: str
+        link: PublishParams.Link
+        def __init__(self, thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., title: _Optional[str] = ..., text: _Optional[str] = ..., link: _Optional[_Union[PublishParams.Link, _Mapping]] = ...) -> None: ...
     TO_FIELD_NUMBER: _ClassVar[int]
     TO_MACHINE_FIELD_NUMBER: _ClassVar[int]
     INTO_FIELD_NUMBER: _ClassVar[int]
@@ -1524,26 +1528,30 @@ class FileFetchResult(_message.Message):
     def __init__(self, path: _Optional[str] = ..., size: _Optional[int] = ..., sha256: _Optional[str] = ..., via: _Optional[_Union[FileFetchResult.Via, str]] = ..., seconds: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., mb_s: _Optional[float] = ..., fetched: _Optional[int] = ..., ranges: _Optional[int] = ..., drops: _Optional[int] = ..., way: _Optional[str] = ..., relay: _Optional[bool] = ..., delivered: _Optional[_Union[FileFetchResult.Delivered, _Mapping]] = ..., next: _Optional[_Union[_refs_pb2.JobRef, _Mapping]] = ...) -> None: ...
 
 class FileUploadParams(_message.Message):
-    __slots__ = ("path", "sha256", "delivery")
+    __slots__ = ("path", "sha256", "delivery", "followed_until")
     PATH_FIELD_NUMBER: _ClassVar[int]
     SHA256_FIELD_NUMBER: _ClassVar[int]
     DELIVERY_FIELD_NUMBER: _ClassVar[int]
+    FOLLOWED_UNTIL_FIELD_NUMBER: _ClassVar[int]
     path: str
     sha256: str
     delivery: Delivery
-    def __init__(self, path: _Optional[str] = ..., sha256: _Optional[str] = ..., delivery: _Optional[_Union[Delivery, _Mapping]] = ...) -> None: ...
+    followed_until: _timestamp_pb2.Timestamp
+    def __init__(self, path: _Optional[str] = ..., sha256: _Optional[str] = ..., delivery: _Optional[_Union[Delivery, _Mapping]] = ..., followed_until: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class FileUploadResult(_message.Message):
-    __slots__ = ("sha256", "size", "seconds", "relay")
+    __slots__ = ("sha256", "size", "seconds", "relay", "delivered")
     SHA256_FIELD_NUMBER: _ClassVar[int]
     SIZE_FIELD_NUMBER: _ClassVar[int]
     SECONDS_FIELD_NUMBER: _ClassVar[int]
     RELAY_FIELD_NUMBER: _ClassVar[int]
+    DELIVERED_FIELD_NUMBER: _ClassVar[int]
     sha256: str
     size: int
     seconds: _duration_pb2.Duration
     relay: bool
-    def __init__(self, sha256: _Optional[str] = ..., size: _Optional[int] = ..., seconds: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., relay: _Optional[bool] = ...) -> None: ...
+    delivered: FileFetchResult.Delivered
+    def __init__(self, sha256: _Optional[str] = ..., size: _Optional[int] = ..., seconds: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., relay: _Optional[bool] = ..., delivered: _Optional[_Union[FileFetchResult.Delivered, _Mapping]] = ...) -> None: ...
 
 class CallStartParams(_message.Message):
     __slots__ = ("call", "workspace", "thread", "agents", "started_by", "wait_for_people")
