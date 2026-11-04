@@ -207,6 +207,9 @@ private struct FollowsNewest: ViewModifier {
     @MainActor private func settle() async {
         defer { settling = nil }
         for gap in [50, 100, 200, 400, 800] {
+            // a settle cancelled before it ran (someone else's post, after the change of size it was made for) mustn't
+            // scroll even once (cairn, PR 83)
+            guard !Task.isCancelled, following else { return }
             proxy.scrollTo(bottomID, anchor: .bottom)
             try? await Task.sleep(for: .milliseconds(gap))
             guard !Task.isCancelled, following, !moving else { return }

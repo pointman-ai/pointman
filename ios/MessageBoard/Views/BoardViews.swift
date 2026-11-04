@@ -756,7 +756,7 @@ struct ThreadView: View {
             // at the bottom, follow your own post down. Someone else's never moves the view (MB-854, James, thread 649
             // [34401]: "my current scroll position should never change"): it lands below, and Jump to Latest counts it
             .onChange(of: posts.last?.id) { old, _ in
-                guard old != nil, atBottom, posts.last?.author?.id == model.me?.id else { return }
+                guard old != nil, atBottom, newestMine else { return }
                 withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo("bottom", anchor: .bottom) }
             }
             .sensoryFeedback(.impact(weight: .light), trigger: sent)
@@ -925,9 +925,12 @@ struct ThreadView: View {
     private var holdsEnd: Bool {
         guard focus == nil, lead == nil else { return false }
         guard let last = posts.last else { return true }
-        if last.author?.id == model.me?.id { return true }
+        if newestMine { return atBottom }               // only at the end: up the thread, what's below changing moves nothing
         return firstUnread == nil && !scrolled && last.id <= (heldThrough ?? .max)
     }
+
+    /// The newest post is yours (not before you're known: nil is no one).
+    private var newestMine: Bool { model.me != nil && posts.last?.author?.id == model.me?.id }
 
     /// The post a jump asked for, once it's loaded (it can be further back than the newest page), and the ask.
     private var landingLoaded: JumpLanding {

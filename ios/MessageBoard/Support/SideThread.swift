@@ -405,7 +405,7 @@ struct SideThreadView: View {
                 model.settleOutbox(thread, with: posts.suffix(8))
                 // to the newest as it opens, and to your own reply; someone else's never moves where you're reading
                 // (MB-854, James, thread 649 [34401]): Jump to Latest counts it. A jump's post stays in view.
-                guard landing.post == nil, old == nil || posts.last?.author?.id == model.me?.id else { return }
+                guard landing.post == nil, old == nil || (model.me != nil && posts.last?.author?.id == model.me?.id) else { return }
                 withAnimation { proxy.scrollTo("bottom") }
             }
             .task(id: landingLoaded) {           // a jump: to its post once it's loaded, centred, then marked

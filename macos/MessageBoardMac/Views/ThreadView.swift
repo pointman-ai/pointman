@@ -263,7 +263,7 @@ struct ThreadView: View {
                 }
             }
             .jumpToLatest(posts: posts, proxy: proxy)
-            .followsNewest($following, newest: posts.last?.id, mine: posts.last?.author?.id == model.me?.id,
+            .followsNewest($following, newest: posts.last?.id, mine: model.me != nil && posts.last?.author?.id == model.me?.id,
                           opening: !opened, proxy: proxy)
             .onChange(of: firstUnread) { _, now in if now != nil, focus == nil { following = false } }   // it opens there
             .onChange(of: selected) { _, now in if landed != nil, now != landed { unland() } }   // you picked another
