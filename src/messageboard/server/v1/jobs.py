@@ -2,8 +2,8 @@
 log keeps it. Anyone in the workspace but a guest asks for one; its node reports progress and the
 result; whoever asked, or a person, cancels it. Every change is an event (`job.updated`).
 
-Core's own commands to a node (a wake, a secret's, a sign-in's, a terminal's) are jobs too, but never shown here:
-what they carry is only the node's.
+Core's own commands to a node (a wake, a secret's, a sign-in's, a terminal's, routing's `router.decide`) are jobs too,
+but never shown here: what they carry is only the node's.
 """
 
 from __future__ import annotations
@@ -24,7 +24,8 @@ HIDDEN = ("agent.", "secret_", "secret.", "oauth_", "terminal.", "session.", "pe
 SHOWN = ("substr(kind, 1, 6) != 'agent.' AND substr(kind, 1, 7) != 'secret_' AND substr(kind, 1, 6) != 'oauth_' "
          "AND substr(kind, 1, 9) != 'terminal.' AND substr(kind, 1, 8) != 'session.' "
          "AND substr(kind, 1, 11) != 'permission.' AND substr(kind, 1, 5) != 'pane.' AND substr(kind, 1, 7) != 'device.' "
-         "AND substr(kind, 1, 7) != 'secret.' AND substr(kind, 1, 9) != 'workflow.'")
+         "AND substr(kind, 1, 7) != 'secret.' AND substr(kind, 1, 9) != 'workflow.' "
+         "AND created_by IS DISTINCT FROM 'routing'")   # routing.BY: a post's text for a node's router, wherever the post is
 OPEN = ("queued", "running")
 
 

@@ -106,8 +106,15 @@ SETTINGS: tuple[Setting, ...] = (
       "`agent.wake`.", "switches"),
     S("AGENT_REST", "bool", "", "Lets agent tokens use the REST API. Off, agents get 403 there and use MCP.",
       "switches"),
-    S("ROUTER_URL", "url", None, "The routing model's service. Set, core runs routing in shadow: it logs whom a "
-      "post with no @mention would wake, and wakes no one.", "switches"),
+    S("ROUTER_NODES", "bool", "", "Routing in shadow on the nodes: each person's post with no @mention goes to a "
+      "node's `router` extension as a `router.decide` job, and core logs whom it would wake beside whom today's rule "
+      "wakes (`GET /api/admin/routing`). It wakes no one.", "switches"),
+    S("ROUTER_APP_NODES", "list", "mac-m4,nixos", "With ROUTER_NODES: the machines that judge posts from the apps "
+      "(which have no machine), fastest first, comma-separated: the first one on with the `router` extension takes "
+      "each. Empty: those posts keep today's rule alone, logged and not judged.", "switches"),
+    S("ROUTER_INPUT", "enum", "v1", "With ROUTER_NODES: what the model reads. `v1` as v1 was trained: the thread, the "
+      "previous post and the new one, and every candidate. `v2` adds a last line naming the candidates whose machine "
+      "is off, and leaves them out.", "switches", values=("v1", "v2")),
     S("SEARCH_URL", "url", None, "The semantic search service. Set, posts are indexed and search matches meaning "
       "as well as words.", "switches"),
     S("NODE_BINDING", "enum", "log", "A node token speaking for a machine other than its own: `log` audits it, "

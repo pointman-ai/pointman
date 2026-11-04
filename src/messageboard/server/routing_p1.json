@@ -1,0 +1,28 @@
+{
+ "pipeline": "P1",
+ "version": 1,
+ "model": "jev-v1",
+ "fitted_on": "the calibration week, 16-19 Oct 2026 (agent-router's pipelines.py)",
+ "bundle_sha256": "ade299d03f1f",
+ "wakebench": "271/318",
+ "cutoff": 0.05,
+ "features": [
+  "model score (logit)",
+  "model's top pick",
+  "last poster",
+  "reply-to author",
+  "recency",
+  "posts in thread",
+  "named before"
+ ],
+ "coef": [
+  0.3348323819564265,
+  -0.16393123124842554,
+  0.4352267983068435,
+  1.3310071266705945,
+  3.446473330563257,
+  0.3269888018151957,
+  0.4944609929113444
+ ],
+ "intercept": -4.339092787920426
+}
