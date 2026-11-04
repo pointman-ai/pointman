@@ -165,7 +165,8 @@ struct KeyPicker: View {
                     }
                 }
             } }
-            .frame(maxWidth: 320)
+            // wider at accessibility sizes, where 320 pt left a title ~170 pt beside the number and icon and broke "Terminal" (GTM-27)
+            .frame(maxWidth: typeSize.isAccessibilitySize ? 640 : 320)
         }
         .onAppear {
             if focusWhen { focused = true }
