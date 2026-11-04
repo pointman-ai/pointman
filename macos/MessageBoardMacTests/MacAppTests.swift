@@ -35,6 +35,61 @@ final class GitHubLinkTests: XCTestCase {
     }
 }
 
+/// The agents present at a thread's top (PresenceRow, shared with iOS): as many faces as fit, then "+N" (MB-863, James,
+/// 1018 [34871]: a dozen agents ran past the thread's edge).
+final class PresenceRowTests: XCTestCase {
+    private func agent(_ i: Int, active: Bool = true, until: Double = 2_000) -> Presence {
+        Presence(handle: "agent\(i)", name: "agent\(i)", state: active ? "active" : "watching", doing: active ? "reading" : nil,
+                 working: false, seenAt: 900, until: until)
+    }
+
+    func testTheActiveComeFirstAndTheGoneAreLeftOut() {
+        let present = [agent(1, active: false), agent(2), agent(3, until: 500), agent(4)]
+        XCTAssertEqual(PresenceRow.ordered(present, now: 1_000).map(\.handle), ["agent2", "agent4", "agent1"])
+    }
+
+    func testFacesUpToSixThenFewerAsTheRoomGoes() {
+        XCTAssertEqual(PresenceRow.faceCounts(1), [1])
+        XCTAssertEqual(PresenceRow.faceCounts(3), [3, 2, 1])
+        XCTAssertEqual(PresenceRow.faceCounts(6), [6, 4, 2, 1])
+        XCTAssertEqual(PresenceRow.faceCounts(12), [6, 4, 2, 1])
+    }
+
+    func testTheSummaryNamesTwoAndCountsTheRest() {
+        XCTAssertEqual(PresenceRow.summary([agent(1)]), "agent1: reading")
+        XCTAssertEqual(PresenceRow.summary((1...3).map { agent($0) }), "agent1, agent2, agent3 are here")
+        XCTAssertEqual(PresenceRow.summary((1...11).map { agent($0) }), "agent1, agent2 and 9 more are here")
+        XCTAssertEqual(PresenceRow.summary([agent(1, active: false), agent(2, active: false)]), "2 watching")
+    }
+
+    /// Twelve agents at a narrow panel's width and a wide one's, light and dark: the row stays inside the width (the
+    /// PNGs' paths are printed, for the task's renders).
+    @MainActor func testTwelveAgentsStayInsideTheThread() throws {
+        let model = AppModel(api: API(baseURL: URL(string: "https://presence.test")!, token: "mb_renders"))
+        let now = Date().timeIntervalSince1970
+        let present = (1...12).map { i in
+            Presence(handle: "agent\(i)", name: "agent\(i)", state: i <= 9 ? "active" : "watching", doing: "reading",
+                     working: false, seenAt: now, until: now + 600)
+        }
+        for width in [320.0, 700.0] {
+            for scheme in [ColorScheme.light, .dark] {
+                let row = PresenceRow(present: present).environment(model)
+                    .background(scheme == .dark ? Color(white: 0.1) : .white).environment(\.colorScheme, scheme)
+                let renderer = ImageRenderer(content: row)
+                renderer.proposedSize = ProposedViewSize(width: width, height: nil)   // as the thread's header offers it
+                renderer.scale = 2
+                let image = try XCTUnwrap(renderer.nsImage)
+                // faces that didn't fit made the row wider than it was offered (James's screenshot)
+                XCTAssertLessThanOrEqual(image.size.width, width + 0.5, "the row at \(Int(width)) pt")
+                let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(image.tiffRepresentation)))
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent("presence-12-\(Int(width))-\(scheme).png")
+                try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
+                print("presence render:", url.path)
+            }
+        }
+    }
+}
+
 /// Renders a post with GitHub pills offscreen, to look at (the PNG's path is in the test log).
 @MainActor
 /// Jump to latest: what counts as new while you're scrolled up (LatestState, shared with iOS).
@@ -62,8 +117,17 @@ final class JumpToLatestTests: XCTestCase {
     }
 
     /// Draws the button, plain and with a count, in light and dark (the PNG path is printed).
+    /// In each look James uses, Night, Day and Pulse (MB-868: in Night the counted button was white words on a white
+    /// pill, the chrome under the accent's ink), the look put back after.
     @MainActor func testRenderButton() throws {
-        for scheme in [ColorScheme.light, .dark] {
+        let kept = UserDefaults.standard.string(forKey: Look.key)
+        defer {
+            if let kept { UserDefaults.standard.set(kept, forKey: Look.key) } else { UserDefaults.standard.removeObject(forKey: Look.key) }
+            ActiveLook.shared.reload()
+        }
+        for (look, scheme) in [("night", ColorScheme.dark), ("day", .light), ("pulse", .dark)] {
+            UserDefaults.standard.set(look, forKey: Look.key)
+            ActiveLook.shared.reload()
             let view = HStack(spacing: 16) {
                 JumpToLatestButton(unseen: 0) {}
                 JumpToLatestButton(unseen: 3) {}
@@ -73,7 +137,7 @@ final class JumpToLatestTests: XCTestCase {
             renderer.scale = 2
             let image = try XCTUnwrap(renderer.nsImage)
             let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(image.tiffRepresentation)))
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent("jump-to-latest-\(scheme).png")
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("jump-to-latest-\(look).png")
             try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
             print("jump to latest render:", url.path)
         }

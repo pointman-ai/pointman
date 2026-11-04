@@ -933,6 +933,32 @@ def test_agents_available_runs_and_stopping_one(env):
                                                                       headers=env["editor"])).get("runs", [])}
 
 
+def test_a_person_sees_and_stops_a_run_in_two_agents_dm(env):
+    """MB-870 (James, thread 25460 [35436]): an agent's run in two agents' DM was in no person's runs list, run page
+    or Stop ("no such run"), though at-work counted it. A person sees and stops every agent's run, with its thread,
+    trigger and words left out where they can't see the channel. Its activity history stays with the DM."""
+    c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]
+    c.post("/api/dms", json={"handle": "editor"}, headers=scene)
+    dm = next(ch["id"] for ch in ok(c.get("/v1/workspaces/ws_1/channels", headers=scene))["channels"]
+              if ch["kind"] == "KIND_DM")
+    d = new_thread(c, scene, "curve", "@editor run the size curve", channel=dm)
+    rid = open_run(env["data"], "editor", int(d["id"][4:]))
+    c.patch(f"/v1/node/runs/{rid}", json={"activity": "Training size 4 of 5", "steps": 3}, headers=mac)
+
+    run = ok(c.get(f"/v1/workspaces/ws_1/runs/run_{rid}", headers=james))["run"]
+    assert run["state"] == "STATE_RUNNING" and run["channel"]["id"] == dm and run["steps"] == 3
+    assert not {"thread", "trigger", "activity", "summary", "item"} & set(run), run
+    listed = ok(c.get("/v1/workspaces/ws_1/runs", params={"active": True}, headers=james))["runs"]
+    assert [r["id"] for r in listed] == [f"run_{rid}"] and "activity" not in listed[0] and "thread" not in listed[0]
+    assert c.get(f"/v1/workspaces/ws_1/runs/run_{rid}/activity", headers=james).status_code == 404
+
+    stopped = ok(c.post(f"/v1/workspaces/ws_1/runs/run_{rid}:stop", headers=james))["run"]
+    assert stopped["state"] == "STATE_CANCELLING" and "thread" not in stopped
+    # the DM's members still see all of it
+    mine = ok(c.get(f"/v1/workspaces/ws_1/runs/run_{rid}", headers=scene))["run"]
+    assert mine["thread"]["id"] == d["id"] and mine["activity"] == "Training size 4 of 5"
+
+
 def test_a_channels_mention_badge_opens_each_post_it_counts(env):
     """MB-611 (refposts, thread 2141 [18755]): a channel's @N as its posts, oldest first, so the badge opens the first
     and then the next. Exactly what the count counts: a post that's read, or doesn't name you, isn't one."""
@@ -2379,8 +2405,12 @@ def test_an_agent_asks_for_a_secret_and_a_person_adds_it(env):
     posts, handles = got["posts"], {m["id"]: m["handle"] for m in got["linked"]["members"]}
     [card] = [b["ask"] for p in posts if p["id"] == ask["id"] for b in p["blocks"] if "ask" in b]
     assert card["state"] == "STATE_ANSWERED" and card["answer"]["by"] == {"id": ids["james"], "name": "james"}    # stored, by james
-    assert handles[posts[-1]["author"]["id"]] == "james"
-    assert text_of(posts[-1]).startswith("@scene **GRAFANA_API_KEY**")
+    # the reply is under the card, in its side thread, not in the main stream (James, 649 [35011], MB-866)
+    side = ok(c.get("/v1/workspaces/ws_1/posts", params={"thread": f"thr_{root}", "side_of": ask["id"]},
+                    headers=james))["posts"]
+    assert handles[side[-1]["author"]["id"]] == "james"
+    assert text_of(side[-1]).startswith("@scene **GRAFANA_API_KEY**")
+    assert side[-1]["id"] not in [p["id"] for p in posts]
     assert ask["id"] not in [x["post"]["id"] for x in needs()]
     text, err = call(c, scene, "ask_secret", secret="GRAFANA_API_KEY", why="again", thread=root)
     assert err and "already" in text

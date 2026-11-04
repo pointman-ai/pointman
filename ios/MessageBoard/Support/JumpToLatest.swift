@@ -369,7 +369,9 @@ struct JumpToLatestButton: View {
             .padding(.horizontal, unseen > 0 ? 14 : 10).padding(.vertical, 9)
             .foregroundStyle(unseen > 0 ? AnyShapeStyle(Tone.ink) : AnyShapeStyle(.primary))
             .background {
-                if unseen > 0 { Capsule().fill(Color.accentColor) } else { Capsule().fill(.regularMaterial) }
+                // the accent with its own ink: Color.accentColor is the chrome since MB-803, Night's white, and Tone.ink on
+                // it was white on white (MB-868, cairn, 28894 [35087])
+                if unseen > 0 { Capsule().fill(Tone.new) } else { Capsule().fill(.regularMaterial) }
             }
             .overlay(Capsule().strokeBorder(.primary.opacity(unseen > 0 ? 0 : 0.12)))
             .shadow(color: .black.opacity(0.15), radius: 6, y: 2)

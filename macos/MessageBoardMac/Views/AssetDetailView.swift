@@ -589,7 +589,7 @@ struct NoteRow: View {
                     }
                     if let pinIndex {
                         Text("\(pinIndex)").font(.caption2.bold()).foregroundStyle(Tone.ink)
-                            .frame(width: 18, height: 18).background(Color.accentColor, in: Circle())
+                            .frame(width: 18, height: 18).background(Tone.new, in: Circle())   // ink's own fill (MB-868)
                     }
                     if let otherVersion { Text("v\(otherVersion)").font(.caption2).foregroundStyle(.secondary) }
                     Spacer()

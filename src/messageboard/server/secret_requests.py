@@ -126,9 +126,11 @@ def answered(conn, secret, by: int) -> int | None:
     who = board.member(conn, by)["handle"]
     req.update(status="stored", stored_by=who, version=secret["version"])
     conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), post_id))
+    # under the card, in its side thread (its own when it's in the main stream; James, 649 [35011], MB-866)
+    under = {} if m["deleted"] else {"reply_to": post_id, "side_of": m["side_of"] or m["id"]}
     return board.post(conn, m["channel_id"], by,
                       f"@{req['by']} **{req['name']}** is in the vault for you: save_secret or use_secret it "
-                      "by name.", thread_id=m["thread_id"] or m["id"])
+                      "by name.", thread_id=m["thread_id"] or m["id"], **under)
 
 
 def out(meta: dict) -> dict | None:
