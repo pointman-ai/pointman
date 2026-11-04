@@ -59,12 +59,19 @@ import SwiftUI
             return (201, TypedJSON.data(["post": postOut(1780), "linked": linked]))
         }
         if method == "GET", path.contains("/follows") { return (200, Data("{}".utf8)) }
+        // who the reply box's @ list offers here (its candidates come from core, not from the app's directory)
+        if method == "GET", path.contains("/available") {
+            return (200, TypedJSON.data(["available": [["member": TypedJSON.id("mem", 6)], ["member": TypedJSON.id("mem", 9)]],
+                                         "linked": linked]))
+        }
         if method == "PATCH", path.hasSuffix("/readState") { return (200, Data("{}".utf8)) }
         return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
     })
     _ = try? await model.workspaceID(BoardV1(api))
     nav.placeOf = { [weak model] in await model?.place(of: $0, thread: $1) }      // as the app's window sets it
-    Directory.shared.learn(members: [decode(Member.self, member(6, "loupe", "Loupe"))])  // @loupe in a post is someone
+    // @loupe and @james in a post are someone (each links its profile, so the ring has it): learn() replaces the whole
+    // directory, so the run's members go in with loupe, or @james in 1701 is plain words (1018 [36229])
+    Directory.shared.learn(members: model.members + [decode(Member.self, member(6, "loupe", "Loupe"))])
     model.adoptConfig(AppConfig(version: 980, values: [AppConfig.vimKey: .bool(false)]))   // Return sends
     model.threadCache[170] = nil
     copyToOwnPasteboard()
@@ -192,7 +199,7 @@ import SwiftUI
     nav.replyFocus = true
     await until(2) { typing() }
     let draft = textView(window)?.string ?? "-"
-    await type(" @ja")
+    await type(" @lo")                                       // someone else: the list leaves you out
     await press("escape", window: window)
     await settle(0.4)
     let stillTyping = typing()
@@ -245,7 +252,7 @@ import SwiftUI
     await until(5) { bodies.withLock { $0.contains { $0.contains("quoted") } } }
     let quote = bodies.withLock { $0.first { $0.contains("quoted") } } ?? ""
     check("navkeys: ⇧↩ on a post answers it in the thread itself, its quote over the reply box",
-          quote.contains(#""replyTo":{"value":"post_1702"}"#) && !quote.contains("sideOf"), "body \(quote); \(said())")
+          quote.contains(#""replyTo":{"id":"post_1702"}"#) && !quote.contains("sideOf"), "body \(quote); \(said())")
     window.makeFirstResponder(nil)
 
     // 5. h/l ring the post's items: its face, its chips (the task, the page), then what its words name, round to the face; ↩
@@ -302,6 +309,7 @@ import SwiftUI
     model.notice = nil
     nav.sidebar = sidebarBefore
     nav.show(thread: 100)
+    Directory.shared.learn(members: model.members)                // as the sets after this one had it
     window.makeFirstResponder(nil)
     await settle(0.6)
 }
