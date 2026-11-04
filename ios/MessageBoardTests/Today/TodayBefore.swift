@@ -169,9 +169,9 @@ enum DoneEntryBefore: Identifiable, Equatable {
     }
 }
 
-/// Today's three rings, each a button to what it counts.
+/// Today's three rings, each a button to what it counts (four while waiting since MB-849: Asked).
 enum TodayRingKindBefore {
-    case needsYou, working, machines
+    case needsYou, asked, working, machines
 }
 
 /// Today's page, without its scrolling (so renders can draw it).
@@ -209,6 +209,14 @@ struct TodayContentBefore: View {
                           tone: Tone.needsYou, title: "Needs you", detail: state.needsDetail)
             }
             .accessibilityHint("Opens Inbox")
+            // A deliberate change to this frozen copy (MB-849): while nothing's known, Today waits with core's four
+            // rings, Asked second, so the row doesn't jump when the page lands. Loaded days keep their three here.
+            if !loaded {
+                Button { ring(.asked) } label: {
+                    TodayRingBefore(value: 0, fill: 0, tone: Tone.warm, title: "Asked", detail: "nothing")
+                }
+                .accessibilityHint("Opens what's asked of you, in Inbox")
+            }
             Button { ring(.working) } label: {
                 TodayRingBefore(value: state.busy, of: state.agentsToday > 0 ? state.agentsToday : nil,
                           fill: state.agentsToday > 0 ? Double(state.busy) / Double(state.agentsToday) : 0,
