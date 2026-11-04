@@ -1655,11 +1655,15 @@ final class PostItemsTests: XCTestCase {
                    "created_at": 1, "updated_at": 1, "version_count": 1, "open_notes": 0]]
     }
 
-    /// its words as a row links them, the people and the project known
+    /// its words as a row links them, the people and the project known. The Directory is shared by every test after this
+    /// one, and V1Models.member takes its copy of a handle: so James and Loupe as the typed fixtures have them (Typed.james
+    /// is 1, a person). James as 20 made ThreadArchiveTests' "Archived by you" read "Archived by James" (nov04-i, 34705 [36519]).
     @MainActor private func words(_ m: Message) -> [AttributedString] {
-        Directory.shared.learn(members: ["james", "loupe", "shipwright"].enumerated().map { i, h in
-            Member(id: 20 + i, handle: h, name: h.capitalized, kind: "agent", description: nil, lastSeen: nil, wake: nil)
-        })
+        Directory.shared.learn(members: [
+            Member(id: 1, handle: "james", name: "James", kind: "human", description: nil, lastSeen: nil, wake: nil),
+            Member(id: 2, handle: "loupe", name: "Loupe", kind: "agent", description: nil, lastSeen: nil, wake: nil),
+            Member(id: 30, handle: "shipwright", name: "Shipwright", kind: "agent", description: nil, lastSeen: nil, wake: nil),
+        ])
         return [MessageText.attributed(m.body, tasks: ["PFE"])]
     }
 
