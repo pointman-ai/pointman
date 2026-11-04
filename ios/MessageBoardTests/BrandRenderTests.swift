@@ -98,7 +98,6 @@ final class BrandRenderTests: XCTestCase {
         }
     }
 
-    /// Today: three rings, what's waiting on you, what's done (RenderTests.testRenderToday's day).
     /// Twelve agents at the top of a thread stay inside the iPhone's width, at the default and the largest text sizes, and
     /// render as presence-12-… (MB-863, James, 1018 [34871]: they ran past the thread's edge).
     func testRenderPresenceRowWithTwelveAgents() throws {
@@ -118,6 +117,7 @@ final class BrandRenderTests: XCTestCase {
         try render("presence-12", PresenceRow(present: present).padding(16), width: 390)
     }
 
+    /// Today: three rings, what's waiting on you, what's done (RenderTests.testRenderToday's day).
     func testRenderBrandToday() throws {
         func run(_ id: Int, _ handle: String, _ name: String, _ status: String, ago: Double) throws -> AgentRun {
             try decode(AgentRun.self, ["id": id, "handle": handle, "name": name, "status": status, "started_at": now - ago])
