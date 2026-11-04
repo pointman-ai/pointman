@@ -104,14 +104,14 @@ def test_ask_answer_and_only_the_asker_wakes(env):
     assert again.status_code == 400 and "already answered" in again.text
 
 
-def test_a_card_is_answered_where_it_sits(env):
-    """A tap answers in the card's side thread when it's in one, and in the main stream when it isn't, replying to
-    the card either way (James, thread 1018 [18209]; MB-601)."""
+def test_a_card_is_answered_in_its_side_thread(env):
+    """A tap answers in the card's side thread, replying to it: the side thread it's in, or its own when it's in the
+    main stream, never the main stream (James, thread 1018 [18209], MB-601; 649 [35011], MB-866)."""
     c, conn, james = env["c"], env["conn"], env["james"]
     main, _ = ask(env)
     r = num(answer(env, main, choice=1).json()["reply"]["id"])
     row = conn.execute("SELECT reply_to, side_of FROM messages WHERE id = ?", (r,)).fetchone()
-    assert (row["reply_to"], row["side_of"]) == (main, None)
+    assert (row["reply_to"], row["side_of"]) == (main, main)
 
     root, _ = say(env, "editor", "Two cuts are ready.")
     side, said = ask(env, reply_to=root, side=True)
