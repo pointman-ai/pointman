@@ -158,8 +158,9 @@ def test_a_request_becomes_a_card_an_owner_approves_signed_and_the_node_adds(cor
         finish(node, cmd, "done", f"added `{RULE}` to permissions.allow in {FILE} on studio, approved on iPhone")
         e = event(app, "permission.updated")["event"]["permissionUpdated"]
         assert e["permission"]["state"] == "STATE_ADDED" and "approved on iPhone" in e["permission"]["result"]
-    reply = posts(core)[-1]
+    reply = posts(core, side_of=card["id"])[-1]                     # under the card, not in the main stream (MB-866)
     assert reply["author"] == "james" and reply["mentions"] == ["scene"] and "added" in reply["text"]
+    assert reply["id"] not in [p["id"] for p in posts(core)]
     assert permission(core, perm)["state"] == "STATE_ADDED"
     approved = rows(core, "SELECT action, target, detail FROM audit WHERE action LIKE 'permission.%'")
     assert [(a["action"], a["target"]) for a in approved] == [("permission.approved", perm["id"])]
@@ -219,7 +220,8 @@ def test_an_approval_for_a_machine_whose_node_is_away_goes_to_it_when_it_is_back
     does)."""
     c, james = core["c"], core["james"]
     k, fp = a_device(core)
-    perm = ok(ask(core), 201)["permission"]
+    made = ok(ask(core), 201)
+    perm, card = made["permission"], made["post"]                   # its card, where the answer goes (MB-866)
     url = f"{NEXT}/permissions/{perm['id']}:approve"
     signed = sign(k, fp, **payload(signs(perm)))
     r = c.post(url, headers=james, json={"signed": signed})
