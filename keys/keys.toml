@@ -633,6 +633,13 @@ doc = "Put the cursor in the selected thread's reply box (i: start typing, as in
 on = ["mac"]
 
 [[action]]
+id = "list.open_mention"
+name = "Open the Mention"
+keys = ["shift+enter"]
+doc = "On a thread whose row shows @N, open its next mention of you you haven't seen, as clicking @N does; on any other row, as Enter"
+on = ["mac"]
+
+[[action]]
 id = "list.select_post"
 name = "Into Its Posts"
 keys = ["l", "right"]

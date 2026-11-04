@@ -8,6 +8,7 @@ import SwiftUI
 struct ThreadListView: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
+    @Environment(\.openURL) private var openURL
     let channelId: Int
 
     @State private var channel: Channel?
@@ -63,8 +64,15 @@ struct ThreadListView: View {
         .environment(\.listHasKeys, listFocused)
         .keysEdge(.list)
         .onKeyPress(phases: [.down, .repeat]) { press in       // ↑↓ are the list's own
-            let row = listed.first { $0.id == nav.thread }.map { ThreadMenuRow($0) }
-            return ListKeys.press(press, nav, picked: nav.thread != nil, move: move, row: row, model: model)
+            let picked = listed.first { $0.id == nav.thread }
+            let row = picked.map { ThreadMenuRow($0) }
+            // ⇧↩ on a row with @N: what a click on it does, its next mention of you you haven't seen (MB-859)
+            let mention: (() -> Void)? = picked.flatMap { t in
+                t.mentions > 0 ? {
+                    Task { if let url = await model.nextMention(in: t.channelId, thread: t.id) { openURL(url) } }
+                } : nil
+            }
+            return ListKeys.press(press, nav, picked: nav.thread != nil, move: move, row: row, mention: mention, model: model)
         }
         .onChange(of: nav.listFocus, initial: true) { _, back in   // Esc in the reply box, ⌥⌘2
             guard back else { return }
@@ -245,9 +253,12 @@ enum ListKeys {
     /// `followed`: the inbox's switch between what's for you and the side threads you follow.
     /// `row`: the selected row is a thread's, whose ⌘↩ and ⌘⌫ (needs.*) mark its Needs-you posts complete or dismiss
     /// them, and ⇧⌘U (list.mark_read) marks it read, as its menu does (MB-623).
+    /// `mention`: the selected row shows @N, and this opens its next mention of you, as a click on @N does: ⇧↩
+    /// (list.open_mention). On a row without one, ⇧↩ is ↩ (James, 649 [34618], MB-859).
     static func press(_ press: KeyPress, _ nav: Navigator, picked: Bool, move: (Move) -> Void,
                       done: (() -> Void)? = nil, act: (() -> Void)? = nil, deny: (() -> Void)? = nil,
-                      followed: (() -> Void)? = nil, row: ThreadMenuRow? = nil, model: AppModel? = nil) -> KeyPress.Result {
+                      followed: (() -> Void)? = nil, row: ThreadMenuRow? = nil, mention: (() -> Void)? = nil,
+                      model: AppModel? = nil) -> KeyPress.Result {
         if let row, let model, case .act(let id) = Keys.shared.pressed(in: "needs"), let act = NeedsAct(key: id) {
             let needs = model.needsItems(row)
             guard !needs.isEmpty else { return .ignored }
@@ -263,6 +274,8 @@ enum ListKeys {
         case "list.first": move(.first)
         case "list.last": move(.last)
         case "list.reply" where picked: if let act { act() } else { nav.replyFocus = true }
+        case "list.open_mention" where picked:
+            if let mention { mention() } else if let act { act() } else { nav.replyFocus = true }
         case "list.select_post" where picked: if act == nil { nav.postsFocus = true }   // its newest post (PostKeys.swift)
         case "list.to_sidebar": NotificationCenter.default.post(name: .keyAction, object: "focus.sidebar")
         case "list.done" where picked && done != nil: done?()

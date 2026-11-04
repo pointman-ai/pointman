@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 244)
+        XCTAssertEqual(keys.actions.count, 245)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -204,6 +204,8 @@ final class KeysTests: XCTestCase {
             // its box ready), o still replies there; ⇧↩ quotes, as q; h/l ring the post's items (its face, chips, files, then
             // what its words name), ↩ opening the ringed one; ⌥⌘← takes over going back to the list
             "post.open_side": ["enter"], "post.item_next": ["l", "right"], "post.item_previous": ["h", "left"],
+            // a thread's @N from the list (MB-859, James, 649 [34618]): ⇧↩ opens its next mention of you, as a click on @N does
+            "list.open_mention": ["shift+enter"],
             // the selected thread read (MB-623, thread 649 [19299]): ⇧⌘U, as Mail's Mark as Read
             "list.mark_read": ["shift+cmd+u"],
             // pinning the selected post (MB-624, thread 649 [19393]): ⇧P, P being taken by its author's profile; ⌥⇧P with
