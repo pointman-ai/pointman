@@ -21,6 +21,8 @@ workspace). `side` pins it with its side thread, so it opens there.
 | `pinned_at` | when you pinned it. Pinning it again doesn't move it |
 | `author` | who wrote the post, a Ref |
 | `excerpt` | the post's text on one line, at most 200 characters (`…` where it's cut) |
+| `active_at` | its side thread's newest reply, else the post's own time: the Inbox's Pinned sorts by it (MB-849) |
+| `unread` | replies by others in its side thread past where you've read it to: Pinned's "N new" |
 
 - **A post deleted since** stays pinned and listed: `post` is a missing Ref (no `url`), `excerpt` is empty, and the
   apps draw it as "Deleted post". A deleted channel's pins read the same way. Unpinning it still works; pinning it

@@ -104,11 +104,11 @@ def test_needs_you_runs_as_many_statements_for_ten_threads_of_asks_as_for_two(en
             board.post(conn, general, me, "@scene the warm one", thread_id=root)      # answers it
             board.post(conn, general, scene, "@james and the sky, keep it?", thread_id=root)   # still open
 
-    asks(2)
-    few = c.get(f"{W}/needsYou", headers=james)
+    asks(2)        # asked of him: ListAsked's since MB-849, read as Needs you reads them
+    few = c.get(f"{W}/asked", headers=james)
     assert len(few.json()["items"]) == 2
     asks(8)
-    many = c.get(f"{W}/needsYou", headers=james)
+    many = c.get(f"{W}/asked", headers=james)
     assert len(many.json()["items"]) == 10
     count = lambda r: int(re.search(r'desc="(\d+) statements"', r.headers["server-timing"])[1])   # noqa: E731
     assert count(many) == count(few) <= BUDGETS["needs-you, with asks"], (count(few), count(many))

@@ -389,6 +389,7 @@ struct SideThreadView: View {
             .onChange(of: postsFocused) { _, now in if !now { reacting = false } }
             .overlay(alignment: .bottom) { if reacting && postsFocused { ReactKeysHint().padding(.bottom, Space.s) } }
             #endif
+            .jumpToLatest(posts: posts, proxy: proxy)       // above the reply box: the replies that came while you read
             // over its posts, as a thread's title is, and staying put while they scroll, so it's always clear it's a side
             // thread (James, thread 649 [17184])
             .safeAreaInset(edge: .top, spacing: 0) { header }
@@ -400,9 +401,12 @@ struct SideThreadView: View {
                 }
             }
             .environment(\.threadArchived, model.archives.state(of: thread) != nil)
-            .onChange(of: posts.last?.id) { _, _ in
+            .onChange(of: posts.last?.id) { old, _ in
                 model.settleOutbox(thread, with: posts.suffix(8))
-                if landing.post == nil { withAnimation { proxy.scrollTo("bottom") } }     // a jump's post stays in view
+                // to the newest as it opens, and to your own reply; someone else's never moves where you're reading
+                // (MB-854, James, thread 649 [34401]): Jump to Latest counts it. A jump's post stays in view.
+                guard landing.post == nil, old == nil || (model.me != nil && posts.last?.author?.id == model.me?.id) else { return }
+                withAnimation { proxy.scrollTo("bottom") }
             }
             .task(id: landingLoaded) {           // a jump: to its post once it's loaded, centred, then marked
                 guard let post = landingLoaded.post else { return }

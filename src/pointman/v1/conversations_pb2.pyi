@@ -343,7 +343,7 @@ class GithubWatch(_message.Message):
     def __init__(self, id: _Optional[str] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., repo: _Optional[str] = ..., number: _Optional[int] = ..., sha: _Optional[str] = ..., asked_by: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., checked_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class PostPin(_message.Message):
-    __slots__ = ("post", "thread", "channel", "side", "pinned_at", "author", "excerpt", "missing")
+    __slots__ = ("post", "thread", "channel", "side", "pinned_at", "author", "excerpt", "missing", "active_at", "unread")
     POST_FIELD_NUMBER: _ClassVar[int]
     THREAD_FIELD_NUMBER: _ClassVar[int]
     CHANNEL_FIELD_NUMBER: _ClassVar[int]
@@ -352,6 +352,8 @@ class PostPin(_message.Message):
     AUTHOR_FIELD_NUMBER: _ClassVar[int]
     EXCERPT_FIELD_NUMBER: _ClassVar[int]
     MISSING_FIELD_NUMBER: _ClassVar[int]
+    ACTIVE_AT_FIELD_NUMBER: _ClassVar[int]
+    UNREAD_FIELD_NUMBER: _ClassVar[int]
     post: _refs_pb2.PostRef
     thread: _refs_pb2.ThreadRef
     channel: _refs_pb2.ChannelRef
@@ -360,7 +362,9 @@ class PostPin(_message.Message):
     author: _refs_pb2.MemberRef
     excerpt: str
     missing: bool
-    def __init__(self, post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., side: _Optional[bool] = ..., pinned_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., author: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., excerpt: _Optional[str] = ..., missing: _Optional[bool] = ...) -> None: ...
+    active_at: _timestamp_pb2.Timestamp
+    unread: int
+    def __init__(self, post: _Optional[_Union[_refs_pb2.PostRef, _Mapping]] = ..., thread: _Optional[_Union[_refs_pb2.ThreadRef, _Mapping]] = ..., channel: _Optional[_Union[_refs_pb2.ChannelRef, _Mapping]] = ..., side: _Optional[bool] = ..., pinned_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., author: _Optional[_Union[_refs_pb2.MemberRef, _Mapping]] = ..., excerpt: _Optional[str] = ..., missing: _Optional[bool] = ..., active_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., unread: _Optional[int] = ...) -> None: ...
 
 class Decision(_message.Message):
     __slots__ = ("post", "ask")

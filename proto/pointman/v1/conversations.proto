@@ -278,6 +278,9 @@ message PostPin {
   MemberRef author = 6;                    // the post's
   string excerpt = 7;                      // its words on one line, at most 200 characters; empty once it's gone
   bool missing = 8;                        // its post (or its channel) was deleted since
+  // Its side thread's newest reply, else the post's own time: what the Inbox's Pinned sorts by, newest first.
+  google.protobuf.Timestamp active_at = 9;
+  int32 unread = 10;                       // replies by others in its side thread past where you've read it to
 }
 
 // A post's decision: the choice it puts to people, its Ask block. One per post today, so its address is its post's.

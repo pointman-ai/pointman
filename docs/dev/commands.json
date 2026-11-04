@@ -312,7 +312,7 @@
     {
       "name": "needs-you",
       "usage": "/needs-you list · /needs-you clear --post <post id> [flags]",
-      "summary": "What's waiting on you: posts, and records programs and agents report",
+      "summary": "What's waiting on you, and what's been asked of you: posts, and records programs and agents report",
       "verbs": [
         "list",
         "clear"
@@ -321,9 +321,19 @@
       "typed": true
     },
     {
+      "name": "asked",
+      "usage": "/asked list",
+      "summary": "What's waiting on you, and what's been asked of you: posts, and records programs and agents report",
+      "verbs": [
+        "list"
+      ],
+      "thread": false,
+      "typed": true
+    },
+    {
       "name": "need-records",
       "usage": "/need-records list · /need-records acknowledge --record <need record id> [flags] · /need-records dismiss --record <need record id> [flags] · /need-records raise --id <text> --title <text> [flags] · /need-records clear [flags]",
-      "summary": "What's waiting on you: posts, and records programs and agents report",
+      "summary": "What's waiting on you, and what's been asked of you: posts, and records programs and agents report",
       "verbs": [
         "list",
         "acknowledge",

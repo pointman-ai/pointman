@@ -1,13 +1,13 @@
-"""Routing in shadow (routing.py): for a person's post with no @mention, what today's rule wakes, what
-the rules pick and what the model picks, logged side by side; nothing it logs wakes anyone."""
+"""Routing (routing.py): for a person's post with no @mention, whom today's rule wakes; and in shadow on the nodes, the
+router.decide job its node gets, and v1's decision under P1 when the node answers, logged beside today's wakes. Nothing
+the shadow logs wakes anyone."""
 
 import json
 
-import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from messageboard.server import db, routing
+from messageboard.server import board, db, ext_commands, names, needs, routing, settings
 from messageboard.server.app import create_app
 from tests.test_board import call, channel_id, line, num
 from tests.test_server import make_token
@@ -16,21 +16,34 @@ from tests.test_server import make_token
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     monkeypatch.setenv("MB_STORAGE", "local")
-    monkeypatch.delenv("MB_ROUTER_URL", raising=False)
+    for name in ("ROUTER_NODES", "ROUTER_APP_NODES", "ROUTER_INPUT"):
+        monkeypatch.delenv(f"MB_{name}", raising=False)
+        monkeypatch.delenv(f"POINTMAN_{name}", raising=False)
     data = tmp_path / "server"
     c = TestClient(create_app(data))
     c.__enter__()
     james = make_token(data, "james", "member", "human")
     admin = make_token(data, "admin", "admin", "human")
     agents = {h: make_token(data, h, "member", "agent") for h in ("scene", "editor", "spark-voice")}
+    nixos = make_token(data, "nixos", "agent")          # nixos's node
     conn = db.connect(data / "board.db")
-    conn.execute("UPDATE members SET wake = 1, description = ? WHERE handle = 'scene'", ("The Blender virtual set",))
-    conn.execute("UPDATE members SET wake = 1, description = ? WHERE handle = 'editor'", ("Cuts and Resolve timelines",))
-    conn.execute("UPDATE members SET wake = 1, description = ? WHERE handle = 'spark-voice'", ("Spark's voice pipeline",))
+    machine = {m: names.machine_number(conn, m) for m in ("nixos", "mac-m4", "jamess-macbook-air")}
+    for handle, description, on in (("scene", "The Blender virtual set", "mac-m4"),
+                                    ("editor", "Cuts and Resolve timelines", "nixos"),
+                                    ("spark-voice", "Spark's voice pipeline", "jamess-macbook-air")):
+        conn.execute("UPDATE members SET wake = 1, description = ?, wake_machine_id = ? WHERE handle = ?",
+                     (description, machine[on], handle))
     general = channel_id(c, james, "general")
-    yield {"c": c, "james": james, "admin": admin, "agents": agents, "conn": conn, "general": general, "data": data}
+    yield {"c": c, "james": james, "admin": admin, "agents": agents, "nixos": nixos, "conn": conn, "general": general,
+           "data": data}
     conn.close()
     c.__exit__(None, None, None)
+
+
+def nodes(monkeypatch, online=("nixos", "mac-m4"), router=("nixos",)):
+    """Which machines are on, and which of them run the router extension."""
+    monkeypatch.setattr(needs, "online_machines", lambda conn: set(online))
+    monkeypatch.setattr(ext_commands, "machines_running", lambda conn, ext: list(router) if ext == "router" else [])
 
 
 def thread(env, title="Loft", body="Opening post"):
@@ -109,41 +122,212 @@ def test_a_new_thread_chooses_from_the_channels_agents(env):
     assert p["candidates"] == ["spark-voice"]
 
 
-def test_shadow_logs_decisions_and_who_answered(env):
-    seen = []
 
-    def router(request: httpx.Request):
-        body = json.loads(request.content)
-        seen.append(body)
-        return httpx.Response(200, json={"pick": "scene", "scores": {"scene": 0.8, "editor": 0.3}, "ms": 12.5})
 
-    http = httpx.Client(transport=httpx.MockTransport(router))
-    path = env["data"] / "board.db"
-    cursor = routing.shadow_once(path, "http://router", None, http)     # starts at the newest post: no backfill
+# ---------------------------------------------------------------- in shadow on the nodes
+
+def james_id(env):
+    return env["conn"].execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+
+
+def side_reply(env, tid, to, body, machine=None):
+    """James's reply to a post, in its side thread (from a machine, or from the apps: none)."""
+    with db.transaction(env["conn"]):
+        return board.post(env["conn"], env["general"], james_id(env), body, thread_id=tid, reply_to=to, side=True,
+                          machine=machine)
+
+
+def job_of(env, mid):
+    row = env["conn"].execute("SELECT job FROM routing_log WHERE message_id = ?", (mid,)).fetchone()
+    return env["conn"].execute(f"{names.JOBS} WHERE id = ?", (row["job"],)).fetchone() if row and row["job"] else None
+
+
+def logged(env, mid):
+    return next(r for r in env["c"].get("/api/admin/routing", headers=env["admin"]).json()["decisions"]
+                if r["message_id"] == mid)
+
+
+def answer(env, rid, **result):
+    r = env["c"].patch(f"/api/requests/{rid}", headers=env["nixos"], json={"status": "done", "result": {
+        "model": "jev-v1", "weights_sha256": "0123456789ab", "device": "cuda", "threads": 1, "ms": 23.5, "load_ms": 0,
+        **result}})
+    assert r.status_code == 200, r.text
+
+
+def test_v1_reads_the_posts_own_stream_and_today_is_whom_it_wakes(env):
+    """A side-thread reply: today's rule (plan) reads the newest post anywhere in the thread, the bench's plan its own
+    side thread, as v1 was trained; today it wakes the agent it replies to."""
     tid = thread(env)
+    scene = reply(env, tid, "Relit the loft.", "scene")
+    reply(env, tid, "Cut is ready.", "editor")
+    mid = side_reply(env, tid, scene, "warmer please")
+    conn = env["conn"]
+    p = routing.plan(conn, mid)
+    assert p["rules"] == ["editor"] and p["candidates"] == ["scene", "editor"]       # today's rule: unchanged
+    m = conn.execute("SELECT * FROM messages WHERE id = ?", (mid,)).fetchone()
+    b = routing.bench_plan(conn, m, p["candidates"], routing.wakeable(conn))
+    assert b["lines"] == ["Thread “Loft” in #general.", "Previous post, by @scene: Relit the loft.",
+                          "New post, by @james: warmer please"]
+    assert b["case"] == "several agents" and b["rules"] == ["scene"]
+    assert b["feats"]["scene"] == {"last": 1.0, "reply": 1.0, "recency": 1.0, "count": pytest.approx(0.6931, abs=1e-4),
+                                   "named": 0.0}
+    assert b["feats"]["editor"]["recency"] == 0.1 and b["feats"]["editor"]["count"] == 0.0   # not in this stream
+    assert routing.woken(conn, m, p, routing.wakeable(conn)) == ["scene"]
+
+
+def test_a_post_goes_to_its_node_and_p1_decides_when_it_answers(env, monkeypatch):
+    nodes(monkeypatch)
+    path = env["data"] / "board.db"
+    tid = thread(env)
+    cursor, _ = routing.shadow_once(path, None)             # starts at the newest post: no backfill
     reply(env, tid, "Relit the loft.", "scene")
     reply(env, tid, "Cut is ready.", "editor")
-    mid = reply(env, tid, "what's the latest?")
-    reply(env, tid, "Rendering frame 400.", "scene")
-    cursor = routing.shadow_once(path, "http://router", cursor, http)
-    assert cursor >= mid
-    assert len(seen) == 1 and set(seen[0]["labels"]) == {"scene", "editor"}
-    rows = env["c"].get("/api/admin/routing", headers=env["admin"]).json()["decisions"]
-    row = next(r for r in rows if r["message_id"] == mid)
-    assert row["today"] == ["scene", "editor"] and row["rules"] == ["editor"]
-    assert row["model"] == "scene" and row["scores"]["scene"] == 0.8 and row["model_ms"] == 12.5
-    assert row["answered"] == ["scene"] and row["error"] is None
+    mid = reply(env, tid, "what's the latest?")             # from the apps: mac-m4 has no router, so nixos
+    cursor, asked = routing.shadow_once(path, cursor)
+    assert cursor >= mid and asked == 1
+    job = job_of(env, mid)
+    params = json.loads(job["params"])
+    assert (job["kind"], job["machine"], job["created_by"], job["member_id"]) == ("router.decide", "nixos", "routing",
+                                                                                 None)
+    assert params == {"post": f"post_{mid}", "candidates": {"scene": "The Blender virtual set",
+                                                            "editor": "Cuts and Resolve timelines"},
+                      "state": "Thread “Loft” in #general.\nPrevious post, by @editor: Cut is ready.\n"
+                               "New post, by @james: what's the latest?",
+                      "need_router": True, "cutoff": 0.05}
+    # nobody's job list shows it, and a listing gets only which post it's for
+    listed = env["c"].get("/api/requests", headers=env["james"]).json()
+    assert [r["params"] for r in listed if r["id"] == job["id"]] == [{"post": f"post_{mid}"}]
+    assert env["c"].get(f"/v1/workspaces/ws_1/jobs/job_{job['id']}", headers=env["james"]).status_code == 404
+    assert routing.shadow_once(path, cursor)[1] == 0        # asked once
+
+    # the model's top is scene, but the combiner weighs editor's being the last to post: P1 picks editor
+    answer(env, job["id"], p_reply=0.9, scores={"scene": 0.8, "editor": 0.3}, desc_source={"model": 1, "core": 1})
+    row = logged(env, mid)
+    assert row["wakes"] == ["editor"] and row["case"] == "several agents" and row["input"] == "v1"
+    assert row["gate_says"] is True and row["pick"] == ["editor"] and row["pick_online"] is True and not row["backup"]
+    assert (row["node"], row["model"], row["weights"], row["device"], row["model_ms"]) == (
+        "nixos", "jev-v1", "0123456789ab", "cuda", 23.5)
+    assert row["total_ms"] > 0 and row["load_ms"] == 0 and row["error"] is None
+    assert row["desc_source"] == {"model": 1, "core": 1}       # whose descriptions the node's model read
+    assert json.loads(job_of(env, mid)["params"]) == {"post": f"post_{mid}"}    # its state, quoting the post, is gone
+    counts = env["c"].get("/api/admin/routing", headers=env["admin"]).json()["counts"]
+    assert counts["judged"] == 1 and counts["v1_vs_today"]["same"] == 1 and counts["nodes"] == ["nixos"]
     assert env["c"].get("/api/admin/routing", headers=env["james"]).status_code == 403
 
 
-def test_shadow_keeps_logging_when_the_model_is_down(env):
-    http = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(503)))
+def test_the_gate_and_a_pick_whose_machine_is_off(env, monkeypatch):
+    nodes(monkeypatch, online=("nixos",))                   # mac-m4 is off: scene's machine
     path = env["data"] / "board.db"
-    cursor = routing.shadow_once(path, "http://router", None, http)
-    tid = thread(env)
-    reply(env, tid, "Relit the loft.", "scene")
+    tid = thread(env)                                       # (its first post is before the shadow starts)
+    cursor, _ = routing.shadow_once(path, None)
     reply(env, tid, "Cut is ready.", "editor")
+    reply(env, tid, "Relit the loft.", "scene")
+    asked = reply(env, tid, "brighter?")
+    thanks = reply(env, tid, "thanks both")
+    routing.shadow_once(path, cursor)
+    answer(env, job_of(env, asked)["id"], p_reply=0.97, scores={"scene": 0.9, "editor": 0.2})
+    answer(env, job_of(env, thanks)["id"], p_reply=0.01, scores={})
+    row = logged(env, asked)
+    assert row["pick"] == ["scene"] and row["pick_online"] is False and row["backup"] == "editor"
+    row = logged(env, thanks)
+    assert row["gate_says"] is False and row["pick"] == [] and row["pick_online"] is True
+
+
+def test_where_a_post_is_judged_and_why_not(env, monkeypatch):
+    nodes(monkeypatch, online=("nixos", "mac-m4"), router=("mac-m4",))
+    path = env["data"] / "board.db"
+    tid = thread(env)                                       # (its first post is before the shadow starts)
+    cursor, _ = routing.shadow_once(path, None)
+    scene = reply(env, tid, "Relit the loft.", "scene")
+    from_app = reply(env, tid, "and the rim?")                                      # mac-m4 first, by default
+    from_nixos = side_reply(env, tid, scene, "softer", machine="nixos")             # its own machine, which hasn't
+    cursor, _ = routing.shadow_once(path, cursor)
+    assert job_of(env, from_app)["machine"] == "mac-m4"
+    assert job_of(env, from_nixos) is None and "nixos isn't on with the router extension" in logged(env, from_nixos)["error"]
+    monkeypatch.setenv("MB_ROUTER_APP_NODES", "")                                    # James's call: today's rule
+    rule_only = reply(env, tid, "one more")
+    routing.shadow_once(path, cursor)
+    row = logged(env, rule_only)
+    assert row["job"] is None and "today's rule alone" in row["error"] and row["wakes"] == ["scene"]
+
+
+def test_a_node_that_doesnt_answer(env, monkeypatch):
+    nodes(monkeypatch)
+    path = env["data"] / "board.db"
+    tid = thread(env)                                       # (its first post is before the shadow starts)
+    cursor, _ = routing.shadow_once(path, None)
+    reply(env, tid, "Relit the loft.", "scene")
     mid = reply(env, tid, "which is newer?")
-    routing.shadow_once(path, "http://router", cursor, http)
-    row = env["conn"].execute("SELECT * FROM routing_log WHERE message_id = ?", (mid,)).fetchone()
-    assert row["model"] is None and "503" in row["error"] and json.loads(row["rules"]) == ["editor"]
+    cursor, _ = routing.shadow_once(path, cursor)
+    rid = job_of(env, mid)["id"]
+    env["conn"].execute("UPDATE requests SET created_at = created_at - ? WHERE id = ?", (routing.WAIT + 1, rid))
+    routing.shadow_once(path, cursor)
+    assert job_of(env, mid)["status"] == "cancelled"
+    row = logged(env, mid)
+    assert row["p_reply"] is None and row["error"] == f"cancelled: no answer in {routing.WAIT} s"
+    answer(env, rid, p_reply=0.9, scores={})                 # too late: it stays as it ended
+    assert logged(env, mid)["error"].startswith("cancelled")
+    # a router that fails says why, its code first; the post keeps today's rule, as every post does
+    failed = reply(env, tid, "and now?")
+    routing.shadow_once(path, cursor)
+    r = env["c"].patch(f"/api/requests/{job_of(env, failed)['id']}", headers=env["nixos"],
+                       json={"status": "failed", "message": "no_weights: no model.safetensors in ~/models/ft-v1"})
+    assert r.status_code == 200, r.text
+    row = logged(env, failed)
+    assert row["error"] == "no_weights: no model.safetensors in ~/models/ft-v1" and row["pick"] is None
+
+
+def test_v2_input_names_whos_offline_and_leaves_them_out(env):
+    wake = routing.wakeable(env["conn"])
+    lines = ["Thread “Loft” in #general.", "New post, by @james: hi"]
+    everyone = ["scene", "editor", "spark-voice"]
+    assert routing.model_input(lines, everyone, wake, {"nixos"}, "v1") == ("\n".join(lines), everyone)
+    state, left = routing.model_input(lines, everyone, wake, {"nixos"}, "v2")
+    assert state.splitlines()[-1] == "Offline now: @scene (mac-m4); @spark-voice (jamess-macbook-air)"
+    assert left == ["editor"]
+    assert routing.model_input(lines, everyone, wake, {"nixos", "mac-m4", "jamess-macbook-air"}, "v2") == (
+        "\n".join(lines), everyone)
+
+
+def test_router_input_takes_v1_or_v2(monkeypatch):
+    monkeypatch.delenv("POINTMAN_ROUTER_INPUT", raising=False)
+    monkeypatch.setenv("MB_ROUTER_INPUT", "v3")
+    with pytest.raises(settings.SettingError, match="MB_ROUTER_INPUT='v3'"):
+        routing.input_version()
+
+
+FEATS = {"last": 0.0, "reply": 0.0, "recency": 0.1, "count": 0.0, "named": 0.0}
+
+
+def test_p1_by_case():
+    up = {"a", "b", "c"}
+    d = lambda case, rules, cands, p, scores, on=up: routing.decide(  # noqa: E731
+        case, rules, cands, {h: FEATS for h in cands}, p, scores, on)
+    assert d("continuation", ["a", "b"], ["c"], 0.9, {})["pick"] == ["a", "b"]
+    assert d("one agent", ["a"], ["a"], 0.9, {})["pick"] == ["a"]
+    assert d("one agent", ["a"], ["a"], 0.049, {})["pick"] == []                          # the gate: below 0.05
+    assert d("no agent yet", [], ["a", "b"], 0.9, {"a": 0.2, "b": 0.7})["pick"] == ["b"]
+    assert d("no agent yet", [], ["a"], 0.9, {})["pick"] == ["a"]
+    assert d("no agent yet", [], [], 0.9, {})["pick"] == []
+    assert d("several agents", ["a"], ["a", "b"], 0.9, {})["pick"] == ["a"]               # no scores: the rule
+    off = d("one agent", ["a"], ["a", "b"], 0.9, {}, on={"b"})
+    assert off["pick_online"] is False and off["backup"] == "b"
+
+
+def test_p1s_combiner_as_the_bench_fitted_it():
+    """A WakeBench post (handles renamed) where the model's top score was wrong and P1 was right: the rule's last
+    poster, k, over the model's top, f."""
+    cands = list("abcdefghijk")
+    scores = dict(zip(cands, [0.0032323566265404224, 0.012679392471909523, 0.044052593410015106, 0.01670680195093155,
+                              0.01167208794504404, 0.6956644058227539, 0.005433360580354929, 0.018193962052464485,
+                              0.0073358891531825066, 0.0022077206522226334, 0.6322472095489502]))
+    recency = [0.09090909090909091, 0.3333333333333333, 0.16666666666666666, 0.1111111111111111, 0.1, 0.5, 0.25, 0.125,
+               0.14285714285714285, 0.2, 1.0]
+    count = [2.1972245773362196, 5.455321115357702, 2.772588722239781, 3.295836866004329, 1.0986122886681098,
+             5.768320995793772, 3.9889840465642745, 1.0986122886681098, 2.0794415416798357, 2.1972245773362196,
+             2.3978952727983707]
+    feats = {h: {"last": float(h == "k"), "reply": 0.0, "recency": recency[i], "count": count[i],
+                 "named": float(h != "i")} for i, h in enumerate(cands)}
+    d = routing.decide("several agents", ["k"], cands, feats, 0.9991470594402315, scores, set(cands))
+    assert d["pick"] == ["k"] and max(d["combined"], key=d["combined"].get) == "k"
+    assert routing.P1["coef"][0] == pytest.approx(0.3348323819564265) and routing.P1["cutoff"] == 0.05

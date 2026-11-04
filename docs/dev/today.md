@@ -72,19 +72,22 @@ Each change sends the event `today.updated` `{sections: ["todos"]}` to your apps
 As todayapps draws them ([7970]), each exactly as Today shows it now:
 
 ```
-rings: stack (h), id "rings", three ring:
+rings: stack (h), id "rings", four ring:
   {id: "ring.needs_you", value: n, fill: min(1, n/3), tone: "bad", title: "Needs you",
-   detail: "decision, question" | "2 decisions, 1 request" | "nothing", link: "messageboard://inbox"}
+   detail: "decision, stuck run" | "2 decisions, 1 stuck run" | "nothing", link: "messageboard://inbox"}
+  {id: "ring.asked", value: n, fill: min(1, n/3), tone: "warn" (the theme's warm), title: "Asked" (MB-849: asks,
+   ListAsked), detail: "request, question" | "3 requests, 1 question" | "nothing",
+   link: "messageboard://asked" (the Inbox's For you, at its Asked of you group)}
   {id: "ring.working", value: busy, of: agents today (left out at 0), fill: busy/of, tone: "info",
    title: "Agents at work", detail: "none right now" | "N busy", link: "messageboard://working"}
   {id: "ring.nodes", value: nodes online, of: all the workspace's nodes (left out at 0), fill: online/all, tone: "good",
    title: "Nodes", detail: "none yet" | "X of Y online", link: "messageboard://machines" (the list of machines and their nodes)}
 needs_you: list, id "needs_you", style "cards", the first 3, or one `empty` when there are none:
   {id: "post_812", title: the thread's title, subtitle: the post's text, avatar: its author, at, icon, tone,
-   badge: "Decision" | "Request" | "Question", context: "#board-eng" | "DM", note: a decision's options,
+   badge: "Decision" | "Stuck" | "Offline", context: "#board-eng" | "DM", note: a decision's options,
    link: "messageboard://thread/40?post=812", swipe: [{id: "done", title: "Done", tone: "good"}]}
-  icon and tone: a decision hand.point.up.left.fill and warn; a request hand.raised.fill and bad;
-  a question questionmark.bubble.fill and bad
+  icon and tone: a decision hand.point.up.left.fill and bad; a stuck run hourglass and bad; an offline one
+  wifi.slash and bad. Questions and requests aren't here: they're Asked of you's (MB-849)
 todos: checklist, id "todos", add {placeholder: "Add a todo"}, reorder true
 done: list, id "done", style "lines", limit 5, all of today's, newest first:
   a result {id: "post_901", title: the post's first line as written, avatar, at, link}
@@ -156,8 +159,9 @@ Any extension's pane can use these too.
   all N" (the app's, no input); and `style`: `rows` (the default, as lists are now), `cards` (Today's Waiting on
   you) or `lines` (Today's Done today).
 
-**Links:** `messageboard://thread/<id>?post=<id>`, `…/message/<id>`, `…/item/<id>`, and three new places:
-`messageboard://inbox`, `…/working` (who's working now) and `…/machines`. `https://` links open as
+**Links:** `messageboard://thread/<id>?post=<id>`, `…/message/<id>`, `…/item/<id>`, and four new places:
+`messageboard://inbox`, `…/asked` (the Inbox's Asked of you, MB-849), `…/working` (who's working now) and
+`…/machines`. `https://` links open as
 `app.links.open` says.
 
 ## Extensions' sections

@@ -25,7 +25,6 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote, urlencode
 
-import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.routing import APIRoute
 from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse,
@@ -797,21 +796,28 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 await asyncio.sleep(extension_releases.POLL_SECONDS)
 
         async def shadow_routing():
-            """Routing in shadow (routing.py), when the router service is set (MB_ROUTER_URL): logs what
-            each person's post with no @mention would wake. Changes nothing."""
-            url = env("ROUTER_URL")
-            if not url:
+            """Routing in shadow on the nodes (routing.py), when MB_ROUTER_NODES is on: each person's post with no
+            @mention goes to a node's router as a job, never waited for while posting, and its answer is logged
+            beside whom the post wakes today (routing.settle, as the node reports it). Changes nothing."""
+            if not settings.on("ROUTER_NODES"):
                 return
-            log.info("routing in shadow, model at %s", url)
+            try:
+                version = routing.input_version()
+            except settings.SettingError:
+                log.exception("routing in shadow: not started")
+                return
+            log.info("routing in shadow on the nodes: %s, input %s, posts from the apps on %s", routing.KIND,
+                     version, ", ".join(routing.app_nodes()) or "none")
             cursor = None
-            with httpx.Client(timeout=60) as http:
-                while not changes.closing:
-                    seen = changes.version
-                    try:
-                        cursor = await asyncio.to_thread(routing.shadow_once, db_path, url, cursor, http)
-                    except Exception:
-                        log.exception("routing (shadow) failed")
-                    await changes.wait(seen, 30)
+            while not changes.closing:
+                seen = changes.version
+                try:
+                    cursor, asked = await asyncio.to_thread(routing.shadow_once, db_path, cursor)
+                    if asked:
+                        await streams.kick_jobs()     # their nodes claim them now, not at the feed's next look
+                except Exception:
+                    log.exception("routing (shadow) failed")
+                await changes.wait(seen, 30)
 
         async def search_indexing():
             """Keep the search service's index current (search.py): send what search_outbox, search_outbox_items
@@ -1250,6 +1256,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             params = {k: v for k, v in params.items() if k in SHOWN_AGENT_PARAMS}
         elif r["kind"] == "oauth_code":
             params = {k: v for k, v in params.items() if k != "state"}     # a sign-in's state: the node's alone
+        elif r["kind"] == routing.KIND and r["created_by"] == routing.BY:
+            params = {k: v for k, v in params.items() if k == "post"}      # its state quotes the post: the node's alone
         result = db.loads(r["result"])
         if r["kind"] in deliveries.KINDS and not (
                 conn is not None and node_binding.is_node(p) and r["machine"] is not None
@@ -2405,6 +2413,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     log.exception("request %s: opening its answer's pane failed", rid)
         elif r["created_by"] == "telemetry" and body.status in ("done", "failed", "cancelled"):
             ext_panels.on_done(conn, row, body.status, body.result)       # an extension's telemetry panel
+        if r["kind"] == routing.KIND and r["created_by"] == routing.BY and body.status in ENDED_JOB \
+                and r["status"] != body.status:
+            with db.transaction(conn):
+                routing.settle(conn, row)         # v1's answer on a post, in shadow: P1 decides, and it's logged
         if r["kind"] == "spawn" and body.status == "failed" and r["status"] != "failed":
             spawning.failed(conn, row, body.message, body.result)
         if r["kind"] == "extension.install" and body.status == "failed" and r["status"] != "failed":
@@ -3185,9 +3197,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.get("/api/admin/routing")
     def admin_routing(limit: int = Query(100, ge=1, le=1000), p: Principal = Depends(admin_only), conn=Depends(get_db)):
-        """Routing in shadow: the latest decisions (today's rule, the rules, the model and its scores)
-        and who actually answered each post (routing.report)."""
-        return {"decisions": routing.report(conn, limit)}
+        """Routing in shadow: the latest decisions (whom each post wakes today, and v1's on its node) and who
+        actually answered each post (routing.report), with v1 counted against today's wakes (routing.counts)."""
+        rows = routing.report(conn, limit)
+        return {"decisions": rows, "counts": routing.counts(rows)}
 
     @app.get("/api/admin/machines")
     def admin_machines(p: Principal = Depends(admin_only), conn=Depends(get_db)):

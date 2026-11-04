@@ -49,7 +49,7 @@ def request(conn, agent_id: int, name: str, why: str, thread_id: int) -> int:
     mid = board.post(conn, root["channel_id"], agent_id, text, thread_id=root["thread_id"] or root["id"])
     meta = db.loads(board.message(conn, mid)["meta"], {}) or {}
     meta["secret_request"] = {"name": name, "why": why, "by": agent["handle"], "status": "open"}
-    meta["needs"] = sorted(o["id"] for o in owners)        # in their Needs you until they reply here
+    meta["needs"] = sorted(o["id"] for o in owners)        # a card: in their Needs you until they reply here
     conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), mid))
     from ..typed import blockrows   # (it imports this module's importers) its Ask block's row
     blockrows.carded(conn, mid, "secret")

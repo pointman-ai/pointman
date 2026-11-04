@@ -79,11 +79,43 @@ final class JumpToLatestTests: XCTestCase {
         }
     }
 
-    func testPostsArrivingAtTheBottomAreSeen() {
+    /// MB-854 (James, thread 649 [34401]): a post arriving while you're at the end lands below without moving the view,
+    /// so it's new, and the button shows with its count, until the end is in view.
+    func testPostsArrivingAtTheBottomCountUntilTheEndIsInView() {
         var s = LatestState()
         s.loaded(newest: 5)
-        s.loaded(newest: 6)                           // you're at the bottom, so you saw it
+        s.scrolled(fromEnd: 0, newest: 5)
+        s.loaded(newest: 6)                           // lands below where you're reading
+        XCTAssertEqual(s.unseen([5, 6]), 1)
+        XCTAssertTrue(s.shows([5, 6]))
+        s.scrolled(fromEnd: 60, newest: 6)            // it's below the view: near the end, but not seen
+        XCTAssertTrue(s.atBottom)
+        XCTAssertEqual(s.unseen([5, 6]), 1)
+        s.scrolled(fromEnd: 0, newest: 6)             // scrolled down to it
         XCTAssertEqual(s.unseen([5, 6]), 0)
+        XCTAssertFalse(s.shows([5, 6]))
+    }
+
+    /// Only a change of spot wakes the view (velocity, PR 83): scrolling far from the end is one spot, and posts that come
+    /// while you stay at the end change it, so they're seen.
+    func testSpotsChangeOnlyAtTheirEdges() {
+        XCTAssertEqual(LatestState.Spot(fromEnd: 400, height: 9000), LatestState.Spot(fromEnd: 2000, height: 9100))
+        XCTAssertEqual(LatestState.Spot(fromEnd: 20, height: 9000), .near)
+        XCTAssertNotEqual(LatestState.Spot(fromEnd: 0, height: 9000), LatestState.Spot(fromEnd: 0, height: 9140))
+        var s = LatestState()
+        s.loaded(newest: 5)
+        s.scrolled(to: LatestState.Spot(fromEnd: 0, height: 9000), newest: 5)
+        s.scrolled(to: LatestState.Spot(fromEnd: 0, height: 9140), newest: 6)    // yours, the end held
+        XCTAssertEqual(s.unseen([5, 6]), 0)
+    }
+
+    func testFarFromTheEndShowsThePlainButton() {
+        var s = LatestState()
+        s.loaded(newest: 5)
+        s.scrolled(fromEnd: 400, newest: 5)
+        XCTAssertFalse(s.atBottom)
+        XCTAssertEqual(s.unseen([5]), 0)
+        XCTAssertTrue(s.shows([5]))
     }
 }
 

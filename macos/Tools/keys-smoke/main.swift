@@ -361,13 +361,29 @@ func events(_ spec: String, window: NSWindow) -> [NSEvent] {
     window.setContentSize(size)
     await settle(1.5)
     ends.append(await step("wider"))
-    model.arrived[300] = [decode(Message.self, ["id": 460, "channel_id": 3, "thread_id": 300, "author": member(5, "configurate", "Configurate"),
-                                                "body": mixed(160) + "\n\n" + mixed(161), "kind": "message", "meta": [:], "created_at": now - 30,
-                                                "deleted": false, "reply_count": 0, "attachments": [], "attachment_count": 0, "reactions": [],
-                                                "mentions": []])]
+    // a new post from someone else lands below and the view stays where it was (MB-854, James, thread 649 [34401]: "my
+    // current scroll position should never change"): before, it followed it down. Your own goes to it.
+    func arrives(_ id: Int, from author: [String: Any], _ body: String) {
+        model.arrived[300] = [decode(Message.self, ["id": id, "channel_id": 3, "thread_id": 300, "author": author, "body": body,
+                                                    "kind": "message", "meta": [:], "created_at": now - 30, "deleted": false,
+                                                    "reply_count": 0, "attachments": [], "attachment_count": 0, "reactions": [],
+                                                    "mentions": []])]
+    }
+    let top = threadScroll()?.contentView.bounds.minY ?? 0
+    arrives(460, from: member(5, "configurate", "Configurate"), mixed(160) + "\n\n" + mixed(161))
     await settle(1.5)
-    ends.append(await step("a new post"))
-    check("a long thread of mixed posts opens at its newest post, twice, stays there as the window resizes, and a new post comes into view",
+    let other = await step("someone else's post")
+    let moved = (threadScroll()?.contentView.bounds.minY ?? 0) - top
+    if let dir = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"], let image = capture(window),
+       let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) {
+        try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("mac-new-post-below.png"))    // the ↓ 1 new post button
+    }
+    check("a new post from someone else lands below, the view where it was (MB-854)", abs(moved) <= 2 && other.end > 40,
+          "moved \(Int(moved)) pt; \(other.name): its end \(Int(other.end)) pt below the view")
+    arrives(461, from: james, "**Mine** " + sentence(12))
+    await settle(1.5)
+    ends.append(await step("your own post"))
+    check("a long thread of mixed posts opens at its newest post, twice, stays there as the window resizes, and your own new post comes into view",
           ends.allSatisfy { abs($0.end) <= 4 && !$0.fits }, "points above the end: " + ends.map { "\($0.name) \(Int($0.end))" }.joined(separator: ", "))
 
     // VEL-17: the thread opens at its end (its scroll view's anchor for the first frame). In October that anchor left a thread
@@ -4274,6 +4290,33 @@ Task { @MainActor in
         let shortThread = await clickOther(after: [])
         check("a click on a decision card's Other… opens its field, not the picture under it, in a thread too short to fill the panel",
               shortThread == "its field", shortThread)
+        // 1f. your own words on a decision card take new lines, as the reply box does (MB-853: ↩ sent the answer before
+        // its second line): ⇧↩ and ⌥↩ break the line at the caret in the open field, and the words are still there to send
+        if shortThread == "its field" {
+            @MainActor func field() -> String { textView(window).flatMap { $0.isFieldEditor ? $0.string : nil } ?? "-" }
+            @MainActor func caret(_ at: Int) {
+                if let box = textView(window), box.isFieldEditor { box.setSelectedRange(NSRange(location: at, length: 0)) }
+            }
+            await settle(0.3)
+            await press("a", "b", window: window)
+            caret(1)
+            await press("shift+enter", window: window)
+            let afterShift = field()
+            caret(0)
+            await press("opt+enter", window: window)
+            let broken = field()
+            check("⇧↩ and ⌥↩ in a decision card's own words start a new line at the caret and don't send", broken == "\na\nb",
+                  "after ⇧↩ \(afterShift.debugDescription), after ⌥↩ \(broken.debugDescription), "
+                  + "editor \(String(describing: textView(window).map { type(of: $0) }))")
+            if let dir = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"], let image = capture(window),
+               let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) {
+                try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("mac-decision-words.png"))
+            }
+            // emptied by keys, as you'd do it, so the field's binding and its kept draft are empty too (a string set on the
+            // editor doesn't reach the binding, and the draft would open this card's field on the next run)
+            if let box = textView(window), box.isFieldEditor { box.setSelectedRange(NSRange(location: 0, length: (box.string as NSString).length)) }
+            await press("delete", window: window)
+        }
         // a 2-post thread: a click on each post's face opens its poster's profile, the top one's and then the lower one's
         var faces: [String] = []
         for (i, who) in [(0, "james"), (1, "configurate")] {

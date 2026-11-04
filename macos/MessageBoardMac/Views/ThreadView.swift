@@ -111,6 +111,8 @@ struct ThreadView: View {
     @State private var stack = 0
     /// the posts' room in the panel, under its title and over the reply box: a short thread fills it (`page`)
     @State private var room: CGFloat = 0
+    /// a moment after core's first answer: from then on a post from someone else never moves the view (MB-854)
+    @State private var opened = false
     /// the newest post core gave (not ones sent from here or drawn from events): a new post's reload
     /// asks only for what's after it; and a tick per run change, for one fetch of the runs after a burst
     @State private var loadedThrough: Int?
@@ -261,7 +263,8 @@ struct ThreadView: View {
                 }
             }
             .jumpToLatest(posts: posts, proxy: proxy)
-            .followsNewest($following, newest: posts.last?.id, proxy: proxy)
+            .followsNewest($following, newest: posts.last?.id, mine: model.me != nil && posts.last?.author?.id == model.me?.id,
+                          opening: !opened, proxy: proxy)
             .onChange(of: firstUnread) { _, now in if now != nil, focus == nil { following = false } }   // it opens there
             .onChange(of: selected) { _, now in if landed != nil, now != landed { unland() } }   // you picked another
             .onChange(of: following) { _, now in if now { keepWindow() } }
@@ -690,6 +693,8 @@ struct ThreadView: View {
     /// post that must show isn't in them (the one you were sent to, the first unread; ThreadPages.swift).
     private func load() async {
         guard let api = model.api else { return }
+        // what came since the cache is part of opening it: it doesn't stop followsNewest (offline too: the cache is all)
+        defer { if !opened { Task { try? await Task.sleep(for: .seconds(1)); opened = true } } }
         do {
             let knownBefore = posts.last?.id   // what came after it while core answered stays (your post, say)
             let runEvents = model.liveRuns[threadId]   // and runs that started or ended meanwhile (LiveRuns)

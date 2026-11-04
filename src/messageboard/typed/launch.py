@@ -79,6 +79,7 @@ def calls(req: svc.GetLaunchRequest) -> dict[int, tuple[str, Message | None]]:
         Launch.PART_PROJECTS: ("ProjectService.ListProjects", projects.ListProjectsRequest(workspace=w, archived=False)),
         Launch.PART_TODAY: ("TodayService.GetToday",
                             today.GetTodayRequest(workspace=w, tz=req.tz) if req.HasField("tz") else None),
+        Launch.PART_ASKED: ("NeedsYouService.ListAsked", attention.ListAskedRequest(workspace=w)),
     }
 
 

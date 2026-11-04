@@ -157,17 +157,19 @@ struct MainTabs: View {
     @State private var cards = PaneCards()
 
     @Environment(\.dynamicTypeSize) private var typeSize
-    /// the window's width, once it's laid out
-    @State private var width: CGFloat?
     /// what More shows: its list or a tab, and the tab it showed last
     @State private var moreNav = MoreNav()
 
-    /// The iPad's three columns (SplitView.swift), unless the window is narrow, or its tiles would be too
-    /// narrow for the text size (TilesView.fit): then the iPhone's tabs and panes, one at a time.
+    /// One column, the iPhone's tabs and panes: a compact window, or accessibility text sizes, where a 240–340 pt
+    /// sidebar can't hold the text (GTM-27). Else the iPad's three columns, with the selected thread kept.
+    static func usesStack(sizeClass: UserInterfaceSizeClass?, typeSize: DynamicTypeSize) -> Bool {
+        sizeClass != .regular || typeSize.isAccessibilitySize
+    }
+
     private var wantsColumns: Bool {
-        guard UIDevice.current.userInterfaceIdiom == .pad, sizeClass == .regular else { return false }
-        guard let width else { return true }
-        return TilesView.fit(tiles.tree, width: width - SplitView.list, typeSize: typeSize)
+        guard UIDevice.current.userInterfaceIdiom == .pad,
+              !Self.usesStack(sizeClass: sizeClass, typeSize: typeSize) else { return false }
+        return true
     }
 
     var body: some View {
@@ -178,7 +180,6 @@ struct MainTabs: View {
                 tabs.terminalAccessory(model)
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onChange(of: wantsColumns, initial: true) { _, on in model.useColumns(on) }
         // panes (MB-290, MB-342): the iPad's tiles or the iPhone's stack, kept as your layout in core
         .onChange(of: model.columns, initial: true) { _, on in
