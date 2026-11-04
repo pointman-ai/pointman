@@ -633,6 +633,13 @@ doc = "Put the cursor in the selected thread's reply box (i: start typing, as in
 on = ["mac"]
 
 [[action]]
+id = "list.open_mention"
+name = "Open the Mention"
+keys = ["shift+enter"]
+doc = "On a thread whose row shows @N, open its next mention of you you haven't seen, as clicking @N does; on any other row, as Enter"
+on = ["mac"]
+
+[[action]]
 id = "list.select_post"
 name = "Into Its Posts"
 keys = ["l", "right"]
@@ -764,17 +771,24 @@ doc = "Delete the selected post, if it's yours (dd, as in Neovim)"
 on = ["mac"]
 
 [[action]]
+id = "post.open_side"
+name = "Open Side Thread"
+keys = ["enter"]
+doc = "Open the selected post's side thread beside the thread, its posts with the keys; with none yet, start one, its reply box ready. In a side thread, reply to the selected post there"
+on = ["mac"]
+
+[[action]]
 id = "post.reply"
 name = "Reply"
-keys = ["o", "enter"]
-doc = "Reply to the selected post in its side thread, beside the thread, starting one if it has none (o: a new line below, as in Neovim)"
+keys = ["o"]
+doc = "Reply to the selected post in its side thread, beside the thread, its reply box ready, starting one if it has none (o: a new line below, as in Neovim)"
 on = ["mac"]
 
 [[action]]
 id = "post.quote"
 name = "Quote in Thread"
-keys = ["q"]
-doc = "Answer the selected post in the thread itself, with its quote above your reply"
+keys = ["shift+enter", "q"]
+doc = "Answer the selected post in the thread itself, with its quote above your reply; in a side thread, answer it there with its quote"
 on = ["mac"]
 
 [[action]]
@@ -872,14 +886,28 @@ on = ["mac"]
 id = "post.to_reply"
 name = "Back to Typing"
 keys = ["i", "escape"]
-doc = "Leave the posts for the reply box (i: start typing); the draft is still there"
+doc = "Leave the posts for the reply box (i: start typing); the draft is still there. With an item ringed (h/l), Esc goes back to the post first"
 on = ["mac"]
 
 [[action]]
 id = "post.to_list"
 name = "Back to the List"
+keys = []
+doc = "Leave the posts for the thread list (⌥⌘← does it too, past the leftmost panel)"
+on = ["mac"]
+
+[[action]]
+id = "post.item_next"
+name = "Next Item in the Post"
+keys = ["l", "right"]
+doc = "Ring the selected post's next item: its author's face, then its chips and files, then the mentions and links in its text. ↩ opens the ringed one as a click does, Esc goes back to the post"
+on = ["mac"]
+
+[[action]]
+id = "post.item_previous"
+name = "Previous Item in the Post"
 keys = ["h", "left"]
-doc = "Leave the posts for the thread list"
+doc = "Ring the selected post's item before, from the last when none is ringed yet"
 on = ["mac"]
 
 [[action]]

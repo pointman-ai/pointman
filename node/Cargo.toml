@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.4.13"    # an ask's countdown with words after its clock is no new question (MB-844)
+version = "0.4.14"    # an agent shares its own files into a thread (MB-873); a wrapped countdown is no new card (MB-862)
 edition = "2021"
 rust-version = "1.91"
 resolver = "3"

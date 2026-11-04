@@ -139,8 +139,10 @@ names that post (`reply_to`) and that side thread (`side=true`), so its answer g
 
 ## The apps
 
-- **A post:** Reply (menu, swipe; on the Mac Return or `o`, `post.reply`) replies in its side thread, or
-  starts one. "Quote in thread" (`q`) answers in the main stream with the quote. React stays on `r`.
+- **A post:** Reply (menu, swipe; on the Mac `o`, `post.reply`) replies in its side thread, or starts one. On the
+  Mac, Return (`post.open_side`) opens its side thread to read, its posts with the keys, or starts one with the box
+  ready when it has none (MB-682); in a side thread it answers the selected reply there. "Quote in thread" (`⇧↩` or
+  `q`) answers in the main stream with the quote; in a side thread, there with its quote. React stays on `r`.
 - **The quote:** a one-line quote above a reply; a tap goes to the post, as a link to it does (below).
 - **A side thread's line:** under its root, "3 replies · 1 new · last 04:38", with who replied.
 - **Opening a side thread:** inside the thread's own panel on the Mac and tile on the iPad, beside the thread

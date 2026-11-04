@@ -73,6 +73,8 @@ struct ThreadView: View {
     @State private var dropping = false
     /// the post picked with the keyboard, while the posts have the keys (PostKeys.swift)
     @State private var selected: Int?
+    /// the item h/l have ringed on it (PostItems, MB-682): its id; nil, the post itself
+    @State private var ringed: String?
     /// a jump here (PostJumps, a quote's click, the post it opened at): the post and the ask, the post it landed on (marked
     /// until you scroll it away, pick another or reply) and its flash, and the last ask whose post wasn't in the main stream
     @State private var landing = JumpLanding()
@@ -165,6 +167,7 @@ struct ThreadView: View {
                                       highlighted: m.id == landed, landed: m.id == landed, pulse: pulse && m.id == landed,
                                       selected: postsFocused && m.id == selected,
                                       reacting: reacting && postsFocused && m.id == selected,
+                                      ring: postsFocused && m.id == selected ? ringed : nil,
                                       threadTask: thread?.task?.id,
                                       onQuote: { id in go(to: id) },
                                       onSide: { openSide(m) },
@@ -286,7 +289,8 @@ struct ThreadView: View {
                 postsFocused = true
                 if let selected { withAnimation(.snappy) { proxy.scrollTo(selected) } }
             }
-            .onChange(of: postsFocused) { _, now in if !now { reacting = false } }
+            .onChange(of: postsFocused) { _, now in if !now { reacting = false; ringed = nil } }
+            .onChange(of: selected) { _, _ in ringed = nil }        // the ring is the picked post's
             .onReceive(NotificationCenter.default.publisher(for: .threadCommand)) { note in   // ⌘J
                 if note.object as? ThreadCommand == .jumpToLatest, nav?.thread == threadId {
                     landing.post = nil                      // a jump still placing itself stops
@@ -315,7 +319,7 @@ struct ThreadView: View {
                                  sending: false, mentions: MentionContext(thread: threadId, channel: thread?.channelId),
                                  onEditLast: {
                                      editing = posts.last { $0.author?.id == model.me?.id && !$0.deleted && !$0.isDailies }
-                                 }, sendsWhileUploading: true) {
+                                 }, onEscape: posts.isEmpty ? nil : { toPostsUnpicked() }, sendsWhileUploading: true) {
                             guard let id = send() else { return }
                             unland()
                             Task {
@@ -831,7 +835,7 @@ struct ThreadView: View {
     }
 
     /// The keys while a post is selected (Slack's): move, react, edit, delete, reply, copy, leave, each
-    /// keys.toml's post.* with yours over them.
+    /// keys.toml's post.* with yours over them; h/l ring its items, ↩ opening the ringed one and Esc letting it go (MB-682).
     private func postKey(_ press: KeyPress, _ proxy: ScrollViewProxy) -> KeyPress.Result {
         let ids = posts.map(\.id)
         guard let m = posts.first(where: { $0.id == selected }) ?? posts.last else { return .ignored }
@@ -839,6 +843,13 @@ struct ThreadView: View {
             reacting = false
             selected = id
             if let id { withAnimation(.snappy(duration: 0.15)) { proxy.scrollTo(id) } }
+            return .handled
+        }
+        if ringed != nil, press.modifiers.isEmpty, press.key == .return || press.key == .escape {
+            // the ring's ↩ and Esc, whatever the post's own keys: open the ringed item as a click would, or back to the post
+            if press.key == .return, let item = items(of: m).first(where: { $0.id == ringed }) { open(item) }
+            else { PostRing.say("Back to the post") }
+            ringed = nil
             return .handled
         }
         let plain = !press.modifiers.contains(.command)                  // menu shortcuts go through
@@ -858,6 +869,7 @@ struct ThreadView: View {
             return plain ? cardKey(press, m) : .ignored
         }
         PostKeys.took(id, in: threadId)
+        if selected == nil, PostKeys.picksFirst(id) { return select(ids.last) }   // none picked (Esc from the box): the newest first
         if PinKeys.press(id, m, model: model) { return .handled }       // ⇧P, ⌥⇧P: pin it (MB-624)
         if ShowInCallKeys.press(id, m, model: model) { return .handled } // C: show it in your call (VOICE-16)
         if FoldKeys.press(id, m, model: model) { return .handled }       // z: open its folded files (MB-685)
@@ -870,14 +882,27 @@ struct ThreadView: View {
         case "post.previous": return select(PostKeys.step(ids, from: selected, by: -1))
         case "post.first": return select(ids.first)
         case "post.last": return select(ids.last)
-        case "post.react": reacting = true
+        case "post.react": reacting = true; ringed = nil
         case "post.edit":
             if mine { editing = m } else { model.notice = "You can only edit your own posts" }
         case "post.delete":
             if mine { deleting = m } else { model.notice = "You can only delete your own posts" }
+        case "post.open_side":                          // ↩: its side thread to read, else one started (MB-682)
+            openSide(m, typing: m.side == nil && m.sideOf == nil)
         case "post.reply": openSide(m)
         case "post.quote":
             if m.sideOf == nil { quoteInThread(m) } else { openSide(m) }
+        case "post.item_next", "post.item_previous":    // h/l: the ring on to its next item, or the one before (MB-682)
+            let all = items(of: m)
+            guard let item = PostItems.step(all, from: ringed, by: id == "post.item_next" ? 1 : -1) else {
+                model.notice = "That post has nothing to open"
+                return .handled
+            }
+            ringed = item.id
+            if item.kind == .words, PostShape.isLong(m.body), !OpenPosts.shared.isOpen(m.id), landed != m.id {
+                withAnimation(.snappy(duration: 0.2)) { OpenPosts.shared.toggle(m.id) }    // its words, shown more
+            }
+            PostRing.say(PostItems.said(item, in: all))
         case "post.follow": Task { await toggleFollow(m) }
         case "post.copy_link":
             Pasteboard.copy(PostActions.link(m))
@@ -968,10 +993,35 @@ struct ThreadView: View {
 
     // MARK: replies (Support/Replies.swift)
 
-    /// A post's side thread, beside the thread, its reply box ready (Reply, Return, the line under a root).
-    private func openSide(_ m: Message) {
+    /// A post's side thread, beside the thread (Reply, Return, the line under a root): `typing`, its reply box ready; else
+    /// its posts with the keys, to read (Return on a post that has one: MB-682).
+    private func openSide(_ m: Message, typing: Bool = true) {
         postsFocused = false
-        SideThreads.open(SideRef(thread: threadId, root: Replies.root(of: m)))
+        SideThreads.open(SideRef(thread: threadId, root: Replies.root(of: m)), typing: typing, reading: !typing)
+    }
+
+    /// Esc in the reply box (MB-682, James, thread 5179 [23634]): the posts take the keys with none picked, the draft kept;
+    /// k or ↑ then picks the newest.
+    private func toPostsUnpicked() {
+        reacting = false
+        selected = nil
+        ringed = nil
+        postsFocused = true
+    }
+
+    /// The selected post's items, as h/l ring them: its face where its row draws one (not under its last by the same person).
+    private func items(of m: Message) -> [PostItem] {
+        let shown = shownPosts(from: start), i = shown.firstIndex { $0.id == m.id }
+        let face = PostEntry.showsHeader(m, after: i.flatMap { $0 > 0 ? shown[$0 - 1] : nil }, firstUnread: firstUnread)
+        return PostItems.of(m, threadTask: thread?.task?.id, face: face, model: model)
+    }
+
+    /// ↩ on a ringed item: what a click on it does (a task's card gives its Posts the keys, as T does).
+    private func open(_ item: PostItem) {
+        if let route = item.route { nav?.open(route); return }
+        guard let url = item.url else { return }
+        if case .item? = AppModel.route(for: url) { nav?.cardKeys = true }
+        openURL(url)
     }
 
     /// Quote in Thread: the reply box answers the post in the main stream, its quote over the box.
@@ -1341,6 +1391,8 @@ private struct ThreadPostRow: View, Equatable {
     let pulse: Bool
     let selected: Bool
     let reacting: Bool
+    /// the item h/l have ringed on it (MB-682)
+    let ring: String?
     /// the task the thread is about: its replies about it leave their chip off
     let threadTask: String?
     let onQuote: (Int) -> Void
@@ -1356,7 +1408,7 @@ private struct ThreadPostRow: View, Equatable {
         a.row.message == b.row.message && a.row.newDay == b.row.newDay && a.row.firstUnread == b.row.firstUnread
             && a.row.showHeader == b.row.showHeader && a.newCount == b.newCount && a.highlighted == b.highlighted
             && a.landed == b.landed && a.pulse == b.pulse && a.selected == b.selected && a.reacting == b.reacting
-            && a.threadTask == b.threadTask && a.happened.map(\.id) == b.happened.map(\.id)
+            && a.ring == b.ring && a.threadTask == b.threadTask && a.happened.map(\.id) == b.happened.map(\.id)
     }
 
     var body: some View {
@@ -1368,7 +1420,7 @@ private struct ThreadPostRow: View, Equatable {
             MessageRow(message: m, showHeader: row.showHeader, highlighted: highlighted, selected: selected,
                        quote: m.replyQuote, onQuote: onQuote, onSide: onSide, onReply: onReply,
                        onQuoteInThread: m.sideOf == nil ? onQuoteInThread : nil,
-                       onReact: onReact, onEdit: onEdit, onDelete: onDelete, threadTask: threadTask)
+                       onReact: onReact, onEdit: onEdit, onDelete: onDelete, threadTask: threadTask, ring: ring)
                 .landedMark(landed && !selected, pulse: pulse)
                 .overlay(alignment: .bottomTrailing) {
                     if reacting { ReactKeysHint().padding(.trailing, 16) }

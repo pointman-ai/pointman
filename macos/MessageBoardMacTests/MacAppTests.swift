@@ -1728,6 +1728,165 @@ final class PostKeysTests: XCTestCase {
     }
 }
 
+/// h/l through a selected post's items (MB-682; James, thread 5179 [23634]: "starting with poster profile icon (enter to
+/// open), any links/tasks, then mentions or other pills in the text itself"): its face, its chips, its files, then what its
+/// words name, each once; round from the last to the first; what VoiceOver says; the ringed link marked alone; and renders.
+final class PostItemsTests: XCTestCase {
+    private let body = "@james its numbers are in: PFE-13 for @loupe, see [the notes](https://example.com/notes) and ask @shipwright"
+
+    private func post(_ extra: [String: Any] = [:]) throws -> Message {
+        var json: [String: Any] = ["id": 1603, "channel_id": 3, "thread_id": 160,
+                                   "author": ["id": 6, "handle": "loupe", "name": "Loupe", "kind": "agent"],
+                                   "body": body, "kind": "message", "meta": [:], "created_at": 1, "deleted": false, "reply_count": 0,
+                                   "attachments": [], "attachment_count": 0, "reactions": [], "mentions": [],
+                                   "items": [["id": "task_12", "ref": "PFE-12", "title": "Ship the relay", "state": "In progress", "category": "active"],
+                                             ["id": "task_13", "ref": "PFE-13", "title": "Relay numbers", "state": "Done", "category": "done"]],
+                                   "links": ["https://example.org/docs/setup"]]
+        json.merge(extra) { _, new in new }
+        return try API.decoder.decode(Message.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+
+    private func file(_ id: Int) -> [String: Any] {
+        ["asset": ["id": id, "path": "renders/shot-\(id).png", "title": "shot-\(id).png", "kind": "image", "project": ["slug": "p", "name": "P"],
+                   "created_at": 1, "updated_at": 1, "version_count": 1, "open_notes": 0]]
+    }
+
+    /// its words as a row links them, the people and the project known. The Directory is shared by every test after this
+    /// one, and V1Models.member takes its copy of a handle: so James and Loupe as the typed fixtures have them (Typed.james
+    /// is 1, a person). James as 20 made ThreadArchiveTests' "Archived by you" read "Archived by James" (nov04-i, 34705 [36519]).
+    @MainActor private func words(_ m: Message) -> [AttributedString] {
+        Directory.shared.learn(members: [
+            Member(id: 1, handle: "james", name: "James", kind: "human", description: nil, lastSeen: nil, wake: nil),
+            Member(id: 2, handle: "loupe", name: "Loupe", kind: "agent", description: nil, lastSeen: nil, wake: nil),
+            Member(id: 30, handle: "shipwright", name: "Shipwright", kind: "agent", description: nil, lastSeen: nil, wake: nil),
+        ])
+        return [MessageText.attributed(m.body, tasks: ["PFE"])]
+    }
+
+    @MainActor func testItsFaceThenChipsThenWhatItsWordsNameEachOnce() throws {
+        let m = try post()
+        let items = PostItems.of(m, threadTask: nil, words: words(m))
+        XCTAssertEqual(items.map(\.id), ["author", "task task_12", "task task_13", "link https://example.org/docs/setup",
+                                         "words pointman://member/james", "words https://example.com/notes",
+                                         "words pointman://member/shipwright"])       // PFE-13 has its chip, @loupe their face
+        XCTAssertEqual(items.map(\.label), ["Loupe's profile", "Task PFE-12, In progress: Ship the relay", "Task PFE-13, Done: Relay numbers",
+                                            "Link: example.org/docs/setup", "@james", "the notes", "@shipwright"])
+        XCTAssertEqual(items[0].url, Ref.member("loupe"))
+        XCTAssertEqual(items[1].url, Ref.item("PFE-12"))
+        XCTAssertEqual(items.map(\.kind), [.author, .chip, .chip, .chip, .words, .words, .words])
+
+        // a reply about its thread's task leaves that chip off, so it isn't ringed either; nor is anything on a deleted post
+        XCTAssertEqual(PostItems.of(m, threadTask: "task_12", words: words(m)).map(\.id).filter { $0.hasPrefix("task") }, ["task task_13"])
+        XCTAssertEqual(PostItems.of(try post(["deleted": true]), threadTask: nil, words: words(m)), [])
+    }
+
+    /// Under the post before it by the same person its row draws no face: the ring starts at its chips, and @ its author in
+    /// its words is ringed then.
+    @MainActor func testNoFaceWhereTheRowDrawsNone() throws {
+        let m = try post()
+        let items = PostItems.of(m, threadTask: nil, face: false, words: words(m))
+        XCTAssertEqual(items.first?.id, "task task_12")
+        XCTAssertTrue(items.contains { $0.id == "words pointman://member/loupe" })
+        XCTAssertFalse(items.contains { $0.kind == .author })
+    }
+
+    /// Its files as the row draws them: one each, at most eight, the eighth "+n" opening them all.
+    @MainActor func testItsFilesAsDrawn() throws {
+        let one = try post(["attachments": [file(700)], "attachment_count": 1, "items": [], "links": []])
+        let single = PostItems.of(one, threadTask: nil, words: [])
+        XCTAssertEqual(single.map(\.id), ["author", "file 700"])
+        XCTAssertEqual(single[1].route, .asset(700, thread: 160))
+        XCTAssertEqual(single[1].label, "File: shot-700.png")
+
+        let many = try post(["attachments": (700..<710).map(file), "attachment_count": 10, "items": [], "links": []])
+        let files = PostItems.of(many, threadTask: nil, words: []).filter { $0.kind == .file }
+        XCTAssertEqual(files.count, 8)
+        XCTAssertEqual(files[6].route, .asset(706, thread: 160))
+        XCTAssertEqual(files[7].route, .message(1603))
+        XCTAssertEqual(files[7].label, "3 more files")
+    }
+
+    /// A UTC time in its words is a link as the row draws it (MB-690), so h/l ring it too: its words are read with the
+    /// post's time, as PostBody gives the row (cairn, PR 85).
+    @MainActor func testItsUTCTimesAreRingedAsTheRowLinksThem() throws {
+        let m = try post(["body": "the apps release ships at 03:51 UTC, then the checks", "items": [], "links": []])
+        let items = PostItems.of(m, threadTask: nil, words: PostItems.words(of: m, model: nil))
+        XCTAssertTrue(items.contains { $0.kind == .words && $0.url?.scheme == "pointman" && $0.url?.host() == "time" },
+                      "\(items.map(\.id))")
+    }
+
+    @MainActor func testLAndHGoRoundAndSayWhereTheyAre() throws {
+        let m = try post()
+        let items = PostItems.of(m, threadTask: nil, words: words(m))
+        XCTAssertEqual(PostItems.step(items, from: nil, by: 1)?.id, "author")             // l from the post: its face
+        XCTAssertEqual(PostItems.step(items, from: nil, by: -1)?.id, items.last?.id)      // h from the post: its last
+        XCTAssertEqual(PostItems.step(items, from: "author", by: 1)?.id, "task task_12")
+        XCTAssertEqual(PostItems.step(items, from: items.last?.id, by: 1)?.id, "author")  // round
+        XCTAssertEqual(PostItems.step(items, from: "author", by: -1)?.id, items.last?.id)
+        XCTAssertEqual(PostItems.step(items, from: "gone", by: 1)?.id, "author")          // edited away: from the start
+        XCTAssertNil(PostItems.step([], from: nil, by: 1))
+        XCTAssertEqual(PostItems.said(items[1], in: items), "Task PFE-12, In progress: Ship the relay, 2 of 7")
+    }
+
+    /// The ringed link alone is marked, in plain text and as a pill (its icon, label and end): its runs are some of the
+    /// links' runs (a link can be laid out as several), never another link's.
+    @MainActor func testOnlyTheRingedLinkIsMarked() {
+        final class Found { var ringed: [CGRect] = []; var links: [CGRect] = [] }
+        struct Recorder: TextRenderer {
+            let found: Found
+            func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
+                for line in layout {
+                    for run in line where run.typographicBounds.rect.width > 0.5 {
+                        if run[LinkRun.self] != nil || run[PillText.Pill.self] != nil { found.links.append(run.typographicBounds.rect) }
+                        if run[ItemRing.self] != nil { found.ringed.append(run.typographicBounds.rect) }
+                        ctx.draw(run)
+                    }
+                }
+            }
+        }
+        func runs(_ text: Text) -> Found {
+            let found = Found()
+            _ = ImageRenderer(content: text.textRenderer(Recorder(found: found)).frame(width: 420)).nsImage
+            return found
+        }
+        /// the ringed runs: some, all of them a link's, and fewer than every link's
+        func onlySome(_ f: Found) -> Bool { !f.ringed.isEmpty && f.ringed.allSatisfy(f.links.contains) && f.ringed.count < f.links.count }
+        let notes = URL(string: "https://example.com/notes")!
+        let plain = MessageText.attributed("see [the notes](https://example.com/notes) and [more](https://example.com/more)")
+        let ringedNotes = runs(LinkText.text(plain, ring: notes))
+        XCTAssertTrue(onlySome(ringedNotes), "ringed \(ringedNotes.ringed), links \(ringedNotes.links)")
+        XCTAssertLessThan(ringedNotes.ringed.map(\.maxX).max() ?? .infinity, ringedNotes.links.map(\.maxX).max() ?? 0)   // not "more"
+        XCTAssertTrue(runs(LinkText.text(plain)).ringed.isEmpty)
+        XCTAssertTrue(runs(LinkText.text(plain, ring: URL(string: "https://example.com/gone")!)).ringed.isEmpty)
+        let pills = MessageText.attributed("fixed in https://github.com/jamescalam/message-board/commit/6ec5d8d, see [notes](https://example.com/notes)")
+        let commit = pills.runs[\.link].compactMap { url, _ in url }.first { $0.host() == "github.com" }!
+        let ringedPill = runs(PillText.text(pills, ring: commit)), ringedLink = runs(PillText.text(pills, ring: notes))
+        XCTAssertTrue(onlySome(ringedPill) && ringedPill.ringed.count >= 3, "\(ringedPill.ringed)")   // the pill's icon, label and end
+        XCTAssertTrue(onlySome(ringedLink) && ringedLink.ringed.count <= ringedLink.links.count - 3, "\(ringedLink.ringed)")
+        XCTAssertGreaterThan(ringedLink.ringed.map(\.minX).min() ?? 0, ringedPill.ringed.map(\.maxX).max() ?? .infinity)   // after the pill
+        XCTAssertTrue(runs(PillText.text(pills)).ringed.isEmpty)
+    }
+
+    /// The ring on its face, a chip, a file and a link in its words, by day and night: post-ring-*-day/-night.png.
+    @MainActor func testRenderTheRing() throws {
+        let model = AppModel()
+        model.me = Member(id: 9, handle: "james", name: "James", kind: "human", description: nil, lastSeen: nil, wake: nil)
+        let m = try post(["attachments": [file(700), file(701)], "attachment_count": 2])
+        _ = words(m)
+        for (name, ring) in [("face", "author"), ("chip", "task task_13"), ("file", "file 701"), ("words", "words https://example.com/notes")] {
+            for (look, scheme) in [("day", ColorScheme.light), ("night", .dark)] {
+                let view = MessageRow(message: m, selected: true, ring: ring)
+                    .padding(.vertical, 8).frame(width: 620).environment(model)
+                    .background(scheme == .dark ? Color.black : Color.white).environment(\.colorScheme, scheme)
+                let renderer = ImageRenderer(content: view)
+                renderer.scale = 2
+                let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
+                logPNG("post-ring-\(name)-\(look)", try XCTUnwrap(rep.representation(using: .png, properties: [:])))
+            }
+        }
+    }
+}
+
 /// Tap-to-content on the Mac against a board (MB_PERF_SERVER, MB_PERF_TOKEN, MB_PERF_THREAD,
 /// MB_PERF_CHANNEL): each screen is put in a window twice, and the app logs "PERF …" (Perf.swift)
 /// when its content is on screen. Also times the per-post text work that scrolling pays for.

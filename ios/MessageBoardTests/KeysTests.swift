@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 242)
+        XCTAssertEqual(keys.actions.count, 246)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -97,8 +97,8 @@ final class KeysTests: XCTestCase {
             "list.first": ["g>g", "home"], "list.last": ["shift+g", "end"], "list.reply": ["enter", "i"],
             "list.select_post": ["l", "right"], "list.to_sidebar": ["h", "left"], "list.search": ["/"],
             "post.next": ["j", "down"], "post.previous": ["k", "up"], "post.first": ["g>g", "home"], "post.last": ["shift+g", "end"],
-            "post.delete": ["d>d", "delete"], "post.reply": ["o", "enter"], "post.copy_text": ["y"], "post.copy_link": ["shift+y"],
-            "post.to_reply": ["i", "escape"], "post.to_list": ["h", "left"], "post.search": ["/"], "post.shortcuts": ["shift+/"],
+            "post.delete": ["d>d", "delete"], "post.reply": ["o"], "post.copy_text": ["y"], "post.copy_link": ["shift+y"],
+            "post.to_reply": ["i", "escape"], "post.to_list": [], "post.search": ["/"], "post.shortcuts": ["shift+/"],
             "files.next": ["l", "right"], "files.previous": ["h", "left"],
             // Neovim's ⌃W window keys beside Ghostty's; ⌘D a new panel where there's room (James, thread 5179 [10150])
             "panels.new": ["cmd+d"], "panels.split_right": ["ctrl+w>v"], "panels.split_down": ["shift+cmd+d", "ctrl+w>s"],
@@ -121,9 +121,9 @@ final class KeysTests: XCTestCase {
             "go.extensions": ["shift+cmd+x"],
             // an approval in Needs you: ↩ approves it (list.reply), ⌫ denies it (thread 10562)
             "list.deny": ["delete"],
-            // replies and side threads (docs/dev/replies.md): ↩ replies in the side thread, Q quotes in the thread, F follows;
+            // replies and side threads (docs/dev/replies.md): ↩ replies in the side thread, ⇧↩ or Q quotes in the thread, F follows;
             // P in the inbox: your pins in place of what's for you (MB-849)
-            "post.quote": ["q"], "post.follow": ["f"], "list.pinned": ["p"],
+            "post.quote": ["shift+enter", "q"], "post.follow": ["f"], "list.pinned": ["p"],
             // from a side thread's panel to the post it's on, in the thread (James, thread 649 [14224]): u for up
             "thread.side_root": ["opt+cmd+u"],
             // a side thread inside its thread's panel to a panel of its own (James, thread 649 [18017]): ⇧⌘O, and ⌃W T as
@@ -203,6 +203,12 @@ final class KeysTests: XCTestCase {
             // calls with no command (VOICE-16, #pm-voice 21420 [21512]): ⇧⌘H starts, joins or leaves, as Slack's huddle key;
             // ⌥⌘3 opens the call you're in, beside ⌥⌘1 and ⌥⌘2's focus keys
             "thread.start_call": ["shift+cmd+h"], "go.call": ["opt+cmd+3"],
+            // James's way through the posts (MB-682, thread 5179 [23634]): ↩ opens a post's side thread to read (or starts one,
+            // its box ready), o still replies there; ⇧↩ quotes, as q; h/l ring the post's items (its face, chips, files, then
+            // what its words name), ↩ opening the ringed one; ⌥⌘← takes over going back to the list
+            "post.open_side": ["enter"], "post.item_next": ["l", "right"], "post.item_previous": ["h", "left"],
+            // a thread's @N from the list (MB-859, James, 649 [34618]): ⇧↩ opens its next mention of you, as a click on @N does
+            "list.open_mention": ["shift+enter"],
             // the selected thread read (MB-623, thread 649 [19299]): ⇧⌘U, as Mail's Mark as Read
             "list.mark_read": ["shift+cmd+u"],
             // pinning the selected post (MB-624, thread 649 [19393]): ⇧P, P being taken by its author's profile; ⌥⇧P with
