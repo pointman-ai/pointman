@@ -375,9 +375,10 @@ def settle(conn, job) -> None:
 
 
 def expire(conn) -> None:
-    """Rows still waiting on their node: settled from a job that ended without its report reaching `settle` (a node
-    that leaves the stream fails its jobs there), or with their job cancelled: one no node took in WAIT, so a node
-    that comes back later doesn't judge old posts, and one taken but not answered in RUN_WAIT."""
+    """Rows still waiting on their node: settled from a job that ended without its report reaching `settle`, or with
+    their job cancelled: one no node took in WAIT, so a node that comes back later doesn't judge old posts, and one
+    taken but not answered in RUN_WAIT. (A node whose stream drops doesn't fail the jobs it took: it's sent them again
+    when it's back, so RUN_WAIT covers a reconnect too.)"""
     for r in conn.execute(f"""{names.JOBS} WHERE id IN (SELECT job FROM routing_log
                                                        WHERE job IS NOT NULL AND p_reply IS NULL AND error IS NULL)"""
                           ).fetchall():
