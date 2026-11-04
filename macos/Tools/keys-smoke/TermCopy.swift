@@ -51,7 +51,9 @@ import AppKit
     let line = await mouse(point(0.2, 0.5), point(9.9, 0.5))
     check("a drag across a terminal panel's text: the clipboard as it was while dragging, the text on it as the mouse comes up",
           view.window === window && view.ghostty != nil && line.during == "kept" && line.after == "hello copy",
-          "in the window \(view.window === window), surface \(view.ghostty != nil), cell \(cell), "
+          // its font is nil only while Ghostty has no surface: "surface false" with a font is a surface nobody heard of
+          "in the window \(view.window === window), surface \(view.ghostty != nil), font \(view.fontSize.map { "\($0)" } ?? "none"), "
+              + "cell \(cell), "
               + "during \(String(describing: line.during)), after \(String(describing: line.after))")
     await settle(0.8)                                                       // past Ghostty's double-click interval
     keep()

@@ -192,18 +192,23 @@ final class TerminalFonts {
     }
 }
 
-/// Ghostty's view for one terminal, and its bytes: the node's in, what's typed out to the session.
-final class MacTerminalView: AppTerminalView {
+/// Ghostty's view for one terminal, and its bytes: the node's in, what's typed out to the session. It is its own
+/// surface's delegate, from the start, so it hears its surface, size, bell and links however it's shown. A panel's
+/// coordinator was, and lost them: the delegate is weak, and SwiftUI's second host for a panel (MB-334) set its own
+/// coordinator and dropped it, so a surface made after that came to nobody and nothing was copied (MB-861).
+final class MacTerminalView: AppTerminalView, TerminalSurfaceGridResizeDelegate, TerminalSurfaceFontSizeDelegate,
+                             TerminalSurfaceBellDelegate, TerminalSurfaceOpenURLDelegate, TerminalSurfaceLifecycleDelegate {
     let bytes: TerminalBytes
     /// its terminal's id
     let session: UUID
-    /// its Ghostty surface, once made (the coordinator hears it): what's selected is read from it
-    weak var ghostty: TerminalSurface?
+    /// its Ghostty surface, once made: what's selected is read from it
+    private(set) weak var ghostty: TerminalSurface?
 
     init(_ session: TerminalSession) {
         bytes = TerminalBytes(session)
         self.session = session.id
         super.init(frame: .zero)
+        delegate = self
         controller = TerminalEngine.controller
         configuration = TerminalSurfaceOptions(backend: .inMemory(bytes.memory), fontSize: TerminalEngine.fontSize)
     }
@@ -236,6 +241,33 @@ final class MacTerminalView: AppTerminalView {
         guard let text = ghostty?.readSelection(), text.contains(where: { !$0.isWhitespace }) else { return }
         copySelectedTextToPasteboard()
     }
+
+    // its surface's delegate
+
+    /// its cell, for a session's pane (the size the node hears comes from Ghostty's IO thread: TerminalBytes)
+    func terminalDidResize(_ size: TerminalGridMetrics) {
+        bytes.measured(size, scale: window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2,
+                       font: fontSize ?? TerminalEngine.fontSize)
+        matchOpacity()
+    }
+
+    /// a new font measures its cell again (a session's pane fitting its font)
+    func terminalDidChangeFontSize(_: Float) { fitToSize() }
+
+    func terminalDidRingBell() { NSSound.beep() }
+
+    func terminalDidRequestOpenURL(_ url: String, kind: TerminalOpenURLKind) {
+        guard let url = URL(string: url) else { return }
+        if ["http", "https"].contains(url.scheme) { NSWorkspace.shared.open(url) }
+        // a board link an agent printed (pointman://machine/mac-m4, …/thread/40): here, as a post's opens (MB-660)
+        else if AppModel.schemes.contains(url.scheme ?? "") {
+            Task { @MainActor in NotificationCenter.default.post(name: .openBoardLink, object: url) }
+        }
+    }
+
+    /// its surface, for copying what the mouse selects (mouseUp)
+    func terminalDidAttachSurface(_ surface: TerminalSurface) { ghostty = surface }
+    func terminalDidDetachSurface() { ghostty = nil }
 }
 
 struct MacTerminalScreen: NSViewRepresentable {
@@ -260,7 +292,6 @@ struct MacTerminalScreen: NSViewRepresentable {
         let tv = MacTerminalViewCache.view(for: session)
         let host = KeptViewHost()
         host.keep(tv)
-        tv.delegate = context.coordinator
         context.coordinator.view = tv
         tv.setFont(fontSize)
         if session.target.takesKeysOnOpen { DispatchQueue.main.async { tv.window?.makeFirstResponder(tv) } }
@@ -275,39 +306,12 @@ struct MacTerminalScreen: NSViewRepresentable {
         tv.setFont(fontSize)
     }
 
-    final class Coordinator: NSObject, TerminalSurfaceGridResizeDelegate, TerminalSurfaceFontSizeDelegate,
-                             TerminalSurfaceBellDelegate, TerminalSurfaceOpenURLDelegate, TerminalSurfaceLifecycleDelegate {
+    /// the kept Ghostty view this host shows (the view hears its own surface: MacTerminalView)
+    final class Coordinator: NSObject {
         let session: TerminalSession
-        /// the kept Ghostty view this host shows
         weak var view: MacTerminalView?
 
         init(session: TerminalSession) { self.session = session }
-
-        /// its cell, for a session's pane (the size the node hears comes from Ghostty's IO thread: TerminalBytes)
-        func terminalDidResize(_ size: TerminalGridMetrics) {
-            guard let view else { return }
-            view.bytes.measured(size, scale: view.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2,
-                                font: view.fontSize ?? TerminalEngine.fontSize)
-            view.matchOpacity()
-        }
-
-        /// a new font measures its cell again (a session's pane fitting its font)
-        func terminalDidChangeFontSize(_ fontSize: Float) { view?.fitToSize() }
-
-        func terminalDidRingBell() { NSSound.beep() }
-
-        func terminalDidRequestOpenURL(_ url: String, kind: TerminalOpenURLKind) {
-            guard let url = URL(string: url) else { return }
-            if ["http", "https"].contains(url.scheme) { NSWorkspace.shared.open(url) }
-            // a board link an agent printed (pointman://machine/mac-m4, …/thread/40): here, as a post's opens (MB-660)
-            else if AppModel.schemes.contains(url.scheme ?? "") {
-                Task { @MainActor in NotificationCenter.default.post(name: .openBoardLink, object: url) }
-            }
-        }
-
-        /// its surface, for copying what the mouse selects (MacTerminalView.mouseUp)
-        func terminalDidAttachSurface(_ surface: TerminalSurface) { view?.ghostty = surface }
-        func terminalDidDetachSurface() { view?.ghostty = nil }
     }
 }
 
