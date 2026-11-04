@@ -35,10 +35,12 @@ import SwiftUI
     }
     let linked: [String: Any] = [
         "members": [TypedJSON.james, TypedJSON.loupe], "threads": [TypedJSON.threadSummary(170, title: "Navigation")],
-        "tasks": [["id": TypedJSON.id("task", 12), "ref": "PFE-12", "title": "Ship the relay",
+        "tasks": [["id": "task_12", "ref": "PFE-12", "title": "Ship the relay",
                    "state": ["name": "In progress", "category": "CATEGORY_ACTIVE"]]]]
     let head = TypedJSON.data([
-        "thread": ["id": TypedJSON.id("thr", 170), "channel": TypedJSON.id("ch", 3), "title": "Navigation", "createdAt": at(170),
+        // ids as strings, as core sends them: {"id": …} here was an object where the thread's id goes, so the thread
+        // never decoded, opened with no posts, and nothing could pick one (11 of 13 failed, 1018 [36138])
+        "thread": ["id": "thr_170", "channel": TypedJSON.id("ch", 3), "title": "Navigation", "createdAt": at(170),
                    "replies": 3, "lastPostAt": at(1703)],
         "posts": (1700...1703).map(postOut),
         "activity": [TypedJSON.side(of: 1701, count: 1, lastAt: at(1711), last: 1711, people: [9])],
