@@ -264,7 +264,7 @@ def test_a_node_that_doesnt_answer(env, monkeypatch):
     routing.shadow_once(path, cursor)
     assert job_of(env, mid)["status"] == "cancelled"
     row = logged(env, mid)
-    assert row["p_reply"] is None and row["error"] == f"cancelled: no answer in {routing.WAIT} s"
+    assert row["p_reply"] is None and row["error"] == f"cancelled: no node took it in {routing.WAIT} s"
     answer(env, rid, p_reply=0.9, scores={})                 # too late: it stays as it ended
     assert logged(env, mid)["error"].startswith("cancelled")
     # a router that fails says why, its code first; the post keeps today's rule, as every post does
@@ -275,6 +275,33 @@ def test_a_node_that_doesnt_answer(env, monkeypatch):
     assert r.status_code == 200, r.text
     row = logged(env, failed)
     assert row["error"] == "no_weights: no model.safetensors in ~/models/ft-v1" and row["pick"] is None
+
+
+def test_a_node_that_took_the_job_gets_time_for_a_cold_load(env, monkeypatch):
+    """The Air's first post after its model unloads took 139 s (job 38356: a 120 s load, then 5 s): a job its node has
+    taken is waited for until RUN_WAIT, and the answer is logged with the time it took; past that, it's cancelled."""
+    nodes(monkeypatch)
+    path = env["data"] / "board.db"
+    tid = thread(env)
+    cursor, _ = routing.shadow_once(path, None)
+    reply(env, tid, "Relit the loft.", "scene")
+    slow, gone = reply(env, tid, "which is newer?"), reply(env, tid, "and the rim?")
+    cursor, _ = routing.shadow_once(path, cursor)
+    for mid in (slow, gone):
+        taken = env["c"].post("/api/requests/claim", json={"kinds": [routing.KIND], "machine": "nixos"},
+                              headers=env["nixos"]).json()
+        assert taken["id"] == job_of(env, mid)["id"]
+    env["conn"].execute("UPDATE requests SET created_at = created_at - ? WHERE id = ?",
+                        (routing.WAIT + 20, job_of(env, slow)["id"]))
+    env["conn"].execute("UPDATE requests SET created_at = created_at - ? WHERE id = ?",
+                        (routing.RUN_WAIT + 1, job_of(env, gone)["id"]))
+    routing.shadow_once(path, cursor)
+    assert job_of(env, slow)["status"] == "running" and logged(env, slow)["error"] is None
+    assert job_of(env, gone)["status"] == "cancelled"
+    assert logged(env, gone)["error"] == f"cancelled: no answer in {routing.RUN_WAIT} s"
+    answer(env, job_of(env, slow)["id"], p_reply=0.9, scores={"scene": 0.8}, load_ms=119804.3, ms=5167.27)
+    row = logged(env, slow)
+    assert row["error"] is None and row["p_reply"] == 0.9 and row["load_ms"] == 119804.3
 
 
 def test_v2_input_names_whos_offline_and_leaves_them_out(env):

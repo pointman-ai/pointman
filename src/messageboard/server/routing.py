@@ -44,7 +44,9 @@ CHANNEL_RECENT = 300        # a thread with no agents yet: candidates are the ag
 KIND = "router.decide"      # the router extension's command on a node (its answer: settle)
 EXTENSION = "router"
 BY = "routing"              # who asks for those jobs: core itself, so they're never listed (v1/jobs.SHOWN) or posted about
-WAIT = 120                  # seconds a node has to answer; then its job is cancelled and the post's row says so
+WAIT = 120                  # seconds for a node to take a post's job; then it's cancelled and the post's row says so
+RUN_WAIT = 600              # seconds for an answer once a node has taken it: a cold model load (the Air's took 120 s)
+                            # is what the shadow times, so it's waited for; a node that drops it gets it again when back
 APP_NODES = "mac-m4,nixos"  # MB_ROUTER_APP_NODES's default: where posts from the apps are judged, the first that's on
 INPUTS = ("v1", "v2")       # MB_ROUTER_INPUT: what the model reads (model_input)
 P1 = json.loads(Path(__file__).with_name("routing_p1.json").read_text(encoding="utf-8"))
@@ -374,18 +376,21 @@ def settle(conn, job) -> None:
 
 def expire(conn) -> None:
     """Rows still waiting on their node: settled from a job that ended without its report reaching `settle` (a node
-    that leaves the stream fails its jobs there), or after WAIT with their job cancelled, so a node that comes back
-    later doesn't judge old posts."""
+    that leaves the stream fails its jobs there), or with their job cancelled: one no node took in WAIT, so a node
+    that comes back later doesn't judge old posts, and one taken but not answered in RUN_WAIT."""
     for r in conn.execute(f"""{names.JOBS} WHERE id IN (SELECT job FROM routing_log
                                                        WHERE job IS NOT NULL AND p_reply IS NULL AND error IS NULL)"""
                           ).fetchall():
-        if r["status"] in ("queued", "running") and db.now() - r["created_at"] < WAIT:
+        wait, why = (RUN_WAIT, "no answer in {} s") if r["status"] == "running" else (WAIT, "no node took it in {} s")
+        if r["status"] in ("queued", "running") and db.now() - r["created_at"] < wait:
             continue
         with db.transaction(conn):
             conn.execute("""UPDATE requests SET status = 'cancelled', message = ?, updated_at = ?
-                            WHERE id = ? AND status IN ('queued', 'running')""",
-                         (f"no answer in {WAIT} s", db.now(), r["id"]))
-            settle(conn, conn.execute(f"{names.JOBS} WHERE id = ?", (r["id"],)).fetchone())
+                            WHERE id = ? AND status IN ('queued', 'running') AND status = ?""",   # (not one just taken)
+                         (why.format(wait), db.now(), r["id"], r["status"]))
+            job = conn.execute(f"{names.JOBS} WHERE id = ?", (r["id"],)).fetchone()
+            if job["status"] not in ("queued", "running"):
+                settle(conn, job)
 
 
 def shadow_once(db_path, cursor: int | None) -> tuple[int, int]:
