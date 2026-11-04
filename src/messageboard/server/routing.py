@@ -25,6 +25,10 @@ and as the next model's data is built. The source of truth is the agent-router e
 (streams from boardlib.skey) for the state and the rule, combine.py's signals() for the case and the combiner's
 features, pipelines.py's route() and decide() for P1. Change those and this together. `plan` and `wakes` stay today's
 rule.
+
+**At most CANDIDATES_MAX candidates (`capped`, JEV-44):** a long thread offers every agent that ever posted in it (127
+in "Fine-tuning Jev", ~10 s a decision), and no training post offered more than 20. The node gets the rule's agents,
+then those whose latest post in the thread is newest, listed in join order, so a list of 20 or fewer is unchanged.
 """
 
 from __future__ import annotations
@@ -42,6 +46,7 @@ log = logging.getLogger("messageboard.routing")
 
 MENTION = re.compile(r"(?<![\w@/.`])@([a-z0-9][a-z0-9_-]*)")
 CHANNEL_RECENT = 300        # a thread with no agents yet: candidates are the agents among the channel's last posts
+CANDIDATES_MAX = 20         # the most agents a node scores for a post: the most any post offered in training (JEV-44)
 
 KIND = "router.decide"      # the router extension's command on a node (its answer: settle)
 EXTENSION = "router"
@@ -132,8 +137,8 @@ def _stream(row) -> int | None:
 
 def bench_plan(conn, m, candidates: list[str], wake: dict[str, dict]) -> dict:
     """What v1 reads for a post `plan` decides, and what P1 decides from, built as the bench built them (the module's
-    docstring names the files): the state's lines, the rule's case and pick, and each candidate's signals for the
-    combiner. `candidates` are `plan`'s."""
+    docstring names the files): the state's lines, the rule's case and pick, the candidates the node scores (`plan`'s,
+    `capped`), and each one's signals for the combiner."""
     root_id = m["thread_id"] or m["id"]
     before = conn.execute("""SELECT m.id, m.body, m.side_of, a.handle, a.kind FROM messages m
                              JOIN members a ON a.id = m.author_id
@@ -148,6 +153,7 @@ def bench_plan(conn, m, candidates: list[str], wake: dict[str, dict]) -> dict:
     if not rules:
         last = next((q["handle"] for q in reversed(stream or before) if q["handle"] in wake), None)
         rules = [last] if last else []
+    candidates = capped(candidates, before, rules)
     case = case or ("no agent yet" if not rules else "one agent" if len(candidates) == 1 else "several agents")
     order = [q["handle"] for q in reversed(stream or before) if q["handle"] in wake]
     recency = {h: i for i, h in enumerate(dict.fromkeys(order))}
@@ -164,7 +170,21 @@ def bench_plan(conn, m, candidates: list[str], wake: dict[str, dict]) -> dict:
     if prev is not None:
         lines.append(f"Previous post, by @{prev['handle']}: {' '.join((prev['body'] or '').split())[:300]}")
     lines.append(f"New post, by @{author}: {' '.join((m['body'] or '').split())[:700]}")
-    return {"case": case, "rules": rules, "feats": feats, "lines": lines}
+    return {"case": case, "rules": rules, "candidates": candidates, "feats": feats, "lines": lines}
+
+
+def capped(candidates: list[str], before, rules: list[str]) -> list[str]:
+    """At most CANDIDATES_MAX of a post's candidates: the rule's agents (a continuation's named ones, however long ago
+    they posted), then those whose latest post in the thread (`before`) is newest; a thread with no agents yet keeps
+    its channel's, newest first as `plan` lists them. They stay in the candidates' order (join order), so a list
+    that fits is exactly as before."""
+    if len(candidates) <= CANDIDATES_MAX:
+        return candidates
+    pool = set(candidates)
+    keep = [h for h in rules if h in pool]
+    ranked = dict.fromkeys([*keep, *(q["handle"] for q in reversed(before) if q["handle"] in pool), *candidates])
+    chosen = set(list(ranked)[:max(CANDIDATES_MAX, len(keep))])
+    return [h for h in candidates if h in chosen]
 
 
 def machine_of(member: dict | None) -> str | None:
@@ -267,8 +287,8 @@ def ask(conn, message_id: int) -> int | None:
     b = bench_plan(conn, m, p["candidates"], wake)
     version = input_version()
     online = needs.online_machines(conn)
-    state, candidates = model_input(b["lines"], p["candidates"], wake, online, version)
-    extra = backups([*p["candidates"], *b["rules"]], p["candidates"], wake, online)
+    state, candidates = model_input(b["lines"], b["candidates"], wake, online, version)
+    extra = backups([*b["candidates"], *b["rules"]], b["candidates"], wake, online)
     labels = [*candidates, *extra]
     node, why = node_for(conn, m["machine"])
     workspace = conn.execute("SELECT workspace_id FROM channels WHERE id = ?", (m["channel_id"],)).fetchone()[0]
@@ -280,7 +300,7 @@ def ask(conn, message_id: int) -> int | None:
                                                     input, signals, node, error)
                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (message_id) DO NOTHING
                            RETURNING message_id""",
-                        (message_id, t, json.dumps(p["today"]), json.dumps(p["rules"]), json.dumps(p["candidates"]),
+                        (message_id, t, json.dumps(p["today"]), json.dumps(p["rules"]), json.dumps(b["candidates"]),
                          json.dumps(today), b["case"], version, json.dumps(signals), node,
                          why)).fetchone() is None or node is None:
             return None
