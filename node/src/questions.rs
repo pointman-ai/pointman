@@ -120,14 +120,20 @@ fn unboxed(line: &str) -> &str {
 
 /// Claude Code's countdown on an unattended ask ("⚠ Claude Code will automatically block this request in 0:33"). It
 /// changes every second, so it's no part of the question: kept in, each tick read as a new one and got its own card
-/// (MB-844, as MB-480).
+/// (MB-844, as MB-480). Its clock can be followed by more words: since early November it reads "… in 1:58, to avoid
+/// holding up an unattended session", and a check for the clock at the line's end missed every tick (37 cards in 85 s,
+/// James, 1018 [34788]).
 fn is_countdown(line: &str) -> bool {
-    let t = line.trim().trim_end_matches('.');
-    let Some((before, clock)) = t.rsplit_once(' ') else { return false };
-    let Some((m, s)) = clock.split_once(':') else { return false };
+    let t = line.trim();
+    if !t.to_lowercase().contains("will automatically") {
+        return false;
+    }
     let digits = |x: &str, n: usize| !x.is_empty() && x.len() <= n && x.chars().all(|c| c.is_ascii_digit());
-    let ticking = digits(m, 3) && s.len() == 2 && digits(s, 2);
-    ticking && before.ends_with(" in") && before.to_lowercase().contains("will automatically")
+    t.match_indices(" in ").any(|(i, _)| {
+        let clock =
+            t[i + 4..].split(|c: char| c.is_whitespace() || matches!(c, ',' | '.' | ';' | ')')).next().unwrap_or("");
+        clock.split_once(':').is_some_and(|(m, s)| digits(m, 3) && s.len() == 2 && digits(s, 2))
+    })
 }
 
 fn indent(line: &str) -> usize {
@@ -797,7 +803,25 @@ Which colour should the button be?
         assert_eq!(a.options.len(), 3);
         // a line that only mentions it isn't one
         assert!(!is_countdown("It will automatically retry in a minute"));
+        assert!(!is_countdown("It will automatically retry in a minute, at 10:30"));
         assert!(is_countdown("  ⚠ Claude Code will automatically block this request in 1:05."));
+    }
+
+    /// Since early November the countdown goes on after its clock ("… in 1:58, to avoid holding up an unattended
+    /// session"): still one ask, one card, whatever it says (James, 1018 [34788]: 37 cards for one ask).
+    #[test]
+    fn the_countdown_with_words_after_its_clock_is_no_part_of_the_question() {
+        let tick = |left: &str| {
+            let line = format!(" ⚠ Claude Code will automatically block this request in {left}, to avoid holding up an unattended session");
+            BASH.replace(" ❯ 1. Yes", &format!("{line}\n ❯ 1. Yes"))
+        };
+        let (a, b) = (read_question(&tick("1:58")), read_question(&tick("0:33")));
+        assert!(a.same(&b), "one ask, whatever the countdown says");
+        assert!(a.same(&read_question(BASH)));
+        assert!(!a.text.contains("automatically"), "{}", a.text);
+        assert!(is_countdown(
+            " ⚠ Claude Code will automatically block this request in 1:29, to avoid holding up an unattended session"
+        ));
     }
 
     /// The fixture's answer, through its message: its signature is checked as signed (no device is pinned here), and
