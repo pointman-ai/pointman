@@ -547,7 +547,7 @@ struct InboxListView: View {
         }
         // the selected one cleared (E, its menu, another device): the selection on to the next
         .onChange(of: askedOfYou.map(\.id)) { old, new in
-            guard let id = selection, !new.contains(id), let i = old.firstIndex(of: id), model.hidesNeeds(.post(id)) else { return }
+            guard !pinned, let id = selection, !new.contains(id), let i = old.firstIndex(of: id) else { return }
             selection = new.isEmpty ? rest.first?.id : new[min(i, new.count - 1)]
         }
         .onChange(of: asked?.wrappedValue == true, initial: true) { _, now in
