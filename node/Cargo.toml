@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.4.12"    # extensions use core's shared OAuth client, an ask's countdown is no new question, marked params bring their board files, keep-awake's one-time move is gone (MB-841, MB-844, MB-817, MB-790)
+version = "0.4.13"    # an ask's countdown with words after its clock is no new question (MB-844)
 edition = "2021"
 rust-version = "1.91"
 resolver = "3"
