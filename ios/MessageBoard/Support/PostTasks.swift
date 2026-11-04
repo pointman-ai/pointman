@@ -56,6 +56,8 @@ enum PostChip: Hashable, Identifiable {
 struct PostChips: View {
     let chips: [PostChip]
     @State private var more = false
+    /// the item h/l have ringed on the Mac's selected post (PostItems, MB-682): a chip's id; one behind "+N" rings "+N"
+    @Environment(\.postItemRing) private var ring
 
     static let most = 4
 
@@ -76,9 +78,10 @@ struct PostChips: View {
 
     private func row(_ fit: Int) -> some View {
         let parts = Self.split(chips, fitting: fit)
+        let shape = RoundedRectangle(cornerRadius: Radius.chip)
         return HStack(spacing: 4) {
-            ForEach(parts.shown) { chip($0) }
-            if !parts.more.isEmpty { moreButton(parts.more) }
+            ForEach(parts.shown) { c in chip(c).itemRing(ring == c.id, shape) }
+            if !parts.more.isEmpty { moreButton(parts.more).itemRing(parts.more.contains { $0.id == ring }, shape) }
         }
         .fixedSize()
     }
@@ -124,6 +127,21 @@ struct PostChips: View {
             .padding(Space.m)
             .frame(minWidth: 220, alignment: .leading)
             .presentationCompactAdaptation(.popover)
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// the item h/l have ringed on the Mac's selected post, as its PostItem.id says it (MB-682): the post's face, chips,
+    /// files and words each ring their own
+    @Entry var postItemRing: String? = nil
+}
+
+extension View {
+    /// The ring round an item h/l have picked on the Mac (MB-682): the theme's accent, just outside it.
+    func itemRing(_ on: Bool, _ shape: some Shape) -> some View {
+        overlay {
+            if on { shape.stroke(Tone.new, lineWidth: 2).padding(-3).allowsHitTesting(false).accessibilityHidden(true) }
         }
     }
 }
