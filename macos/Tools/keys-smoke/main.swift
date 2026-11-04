@@ -4275,16 +4275,31 @@ Task { @MainActor in
         check("a click on a decision card's Other… opens its field, not the picture under it, in a thread too short to fill the panel",
               shortThread == "its field", shortThread)
         // 1f. your own words on a decision card take new lines, as the reply box does (MB-853: ↩ sent the answer before
-        // its second line): ⇧↩ breaks the line at the caret in the open field, and the words are still there to send
+        // its second line): ⇧↩ and ⌥↩ break the line at the caret in the open field, and the words are still there to send
         if shortThread == "its field" {
+            @MainActor func field() -> String { textView(window).flatMap { $0.isFieldEditor ? $0.string : nil } ?? "-" }
+            @MainActor func caret(_ at: Int) {
+                if let box = textView(window), box.isFieldEditor { box.setSelectedRange(NSRange(location: at, length: 0)) }
+            }
             await settle(0.3)
             await press("a", "b", window: window)
-            if let box = textView(window), box.isFieldEditor { box.setSelectedRange(NSRange(location: 1, length: 0)) }
+            caret(1)
             await press("shift+enter", window: window)
-            let words = textView(window).flatMap { $0.isFieldEditor ? $0.string : nil } ?? "-"
-            check("⇧↩ in a decision card's own words starts a new line at the caret and doesn't send", words == "a\nb",
-                  "field \(words.debugDescription), editor \(String(describing: textView(window).map { type(of: $0) }))")
-            if let box = textView(window), box.isFieldEditor { box.string = "" }
+            let afterShift = field()
+            caret(0)
+            await press("opt+enter", window: window)
+            let broken = field()
+            check("⇧↩ and ⌥↩ in a decision card's own words start a new line at the caret and don't send", broken == "\na\nb",
+                  "after ⇧↩ \(afterShift.debugDescription), after ⌥↩ \(broken.debugDescription), "
+                  + "editor \(String(describing: textView(window).map { type(of: $0) }))")
+            if let dir = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"], let image = capture(window),
+               let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) {
+                try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("mac-decision-words.png"))
+            }
+            // emptied by keys, as you'd do it, so the field's binding and its kept draft are empty too (a string set on the
+            // editor doesn't reach the binding, and the draft would open this card's field on the next run)
+            if let box = textView(window), box.isFieldEditor { box.setSelectedRange(NSRange(location: 0, length: (box.string as NSString).length)) }
+            await press("delete", window: window)
         }
         // a 2-post thread: a click on each post's face opens its poster's profile, the top one's and then the lower one's
         var faces: [String] = []
