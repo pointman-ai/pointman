@@ -356,7 +356,8 @@ def settle(conn, job) -> None:
         d = decide(row["rule_case"], signals["rules"], signals["candidates"], signals["feats"], answer["p_reply"],
                    answer["scores"], up)
         posted = conn.execute("SELECT created_at FROM messages WHERE id = ?", (row["message_id"],)).fetchone()[0]
-        conn.execute("""UPDATE routing_log SET p_reply = ?, gate_says = ?, pick = ?, backup = ?, pick_online = ?,
+        conn.execute("""UPDATE routing_log SET p_reply = ?, gate_says = CAST(? AS BIGINT) <> 0, pick = ?, backup = ?,
+                            pick_online = CAST(? AS BIGINT) <> 0,
                             scores = ?, combined = ?, model = ?, weights = ?, device = ?, threads = ?, model_ms = ?,
                             load_ms = ?, total_ms = ? WHERE message_id = ?""",
                      (answer["p_reply"], d["says"], json.dumps(d["pick"]), d["backup"], d["pick_online"],
