@@ -117,9 +117,11 @@ def test_needs_expect_and_waiting_on(env):  # noqa: F811
     assert {k: mine[k] for k in ("needs", "expect", "waiting_on")} == {
         "needs": [number(member(env, "james"))], "expect": "45m", "waiting_on": [number(member(env, "editor"))]}
     assert mine["expect_by"] - mine_at == 2700
-    # in James's Needs you as a request; the thread's status says whom it waits on
+    # asked of James as a request, in his Inbox and not his Needs you (MB-849); the thread's status says whom it
+    # waits on
     assert ("KIND_REQUEST", pid) in [(i["kind"], i["post"]["id"])
-                                     for i in ok(c.get(f"{NEXT}/needsYou", headers=james))["items"]]
+                                     for i in ok(c.get(f"{NEXT}/asked", headers=james))["items"]]
+    assert pid not in [i["post"]["id"] for i in ok(c.get(f"{NEXT}/needsYou", headers=james)).get("items", [])]
     [line] = ok(c.get(f"{NEXT}/threads/{thr}", headers=james))["status"]
     assert (line["member"], line["state"], line["waitingOn"]) == (
         {"id": member(env, "scene"), "name": "scene"}, "STATE_WAITING", [{"id": member(env, "editor"), "name": "editor"}])

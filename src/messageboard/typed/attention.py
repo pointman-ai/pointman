@@ -152,6 +152,15 @@ def ListNeedsYou(req: svc.ListNeedsYouRequest, x: Call) -> svc.ListNeedsYouRespo
     return with_linked(x, out)
 
 
+def ListAsked(req: svc.ListAskedRequest, x: Call) -> svc.ListAskedResponse:
+    got = v1_conv.list_asked(w=x.w, p=x.p, c=x.c, x=x.ctx)
+    posts, activity = posts_pb(x.c, [i.post for i in got])   # each post as ListPosts has it, what's around it beside
+    out = svc.ListAskedResponse(activity=activity)
+    for i, post in zip(got, posts):
+        out.items.append(attention_pb2.AskedItem(kind=enum(attention_pb2.NeedsYouItem.Kind, i.kind), post=post))
+    return with_linked(x, out)
+
+
 def ClearNeedsYou(req: svc.ClearNeedsYouRequest, x: Call) -> svc.ClearNeedsYouResponse:
     reason = "dismissed" if req.reason == svc.ClearNeedsYouRequest.REASON_DISMISSED else "complete"
     v1_conv.done_needs_you(req.post.id, NeedDone(reason=reason), w=x.w, p=x.p, c=x.c)
@@ -322,8 +331,8 @@ def CloseEngagement(req: svc.CloseEngagementRequest, x: Call) -> svc.CloseEngage
 IMPLS = {f"{service}.{fn.__name__}": fn for service, fns in (
     ("InboxService", (ListInbox, TakeInbox, ListUnreadMentions)),
     ("ReadStateService", (UpdateInboxReadState, UpdateThreadReadState, UpdateChannelReadState)),
-    ("NeedsYouService", (ListNeedsYou, ClearNeedsYou, ListNeedRecords, AcknowledgeNeedRecord, DismissNeedRecord,
-                         RaiseNeedRecord, ClearNeedRecord)),
+    ("NeedsYouService", (ListNeedsYou, ClearNeedsYou, ListAsked, ListNeedRecords, AcknowledgeNeedRecord,
+                         DismissNeedRecord, RaiseNeedRecord, ClearNeedRecord)),
     ("FollowService", (ListFollows, CreateFollow, DeleteFollow, CompleteFollow)),
     ("EngagementService", (CreateEngagement, CloseEngagement)),
 ) for fn in fns}

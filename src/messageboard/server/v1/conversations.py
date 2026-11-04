@@ -1068,31 +1068,49 @@ def list_inbox(after: str | None = None, limit: int = Query(50, ge=1, le=200),
 @router.get("/workspaces/{ws}/needs-you", response_model=list[NeedsYouItem], tags=["attention"])
 def list_needs_you(w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn),
                    x=Depends(core)):
-    """What's waiting on you, newest first: decisions for you, and agents' questions you haven't answered."""
+    """What's waiting on you, newest first: decisions for you, cards that ask you, and runs of yours that are
+    stuck. Questions and requests are …/asked's (MB-849)."""
     return needs_you_items(c, x, p.member_id, w.id)
 
 
+def list_asked(w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn),
+               x=Depends(core)):
+    """What's been asked of you, oldest first: agents' questions and requests, and posts that name you (needs), that
+    you haven't answered or cleared (MB-849). Not served itself: ListAsked answers through it."""
+    return waiting_items(c, x, p.member_id, w.id, needs=False)[1]
+
+
 def needs_you_items(c: sqlite3.Connection, x, member_id: int, workspace_id: int) -> list[NeedsYouItem]:
-    """GET …/needs-you's answer, for a needs_you.changed too."""
+    """GET …/needs-you's answer."""
+    return waiting_items(c, x, member_id, workspace_id, asked=False)[0]
+
+
+def waiting_items(c: sqlite3.Connection, x, member_id: int, workspace_id: int, *, needs: bool = True,
+                  asked: bool = True) -> tuple[list[NeedsYouItem], list[NeedsYouItem]]:
+    """(Needs you, Asked of you) in this workspace (decisions.waiting), read together: what a needs_you.changed
+    carries, and Today's rings. A list not asked for comes back empty, its posts unread."""
     read = c.execute("""SELECT id, kind, name, workspace_id,
                               kind = 'channel' OR id IN (SELECT channel_id FROM channel_members WHERE member_id = ?) AS seen
                        FROM channels WHERE workspace_id = ? AND deleted_at IS NULL""", (member_id, workspace_id)).fetchall()
     chans = {r["id"] for r in read}
     answer.channels([r for r in read if r["seen"]])    # those the reader may see, for a typed answer's Linked
-    items = [(r, kind) for r, kind in decisions.needs_you(c, member_id) if r["channel_id"] in chans]
+    parts = [[(r, kind) for r, kind in part if r["channel_id"] in chans] if wanted else []
+             for part, wanted in zip(decisions.waiting(c, member_id), (needs, asked))]
+    items = parts[0] + parts[1]
     posts = posts_out(c, x, member_id, [r for r, _ in items])
     roots = {r["thread_id"] or r["id"] for r, _ in items}
     threads = {int(t.id[4:]): t for t in threads_out(c, x, member_id, c.execute(
         f"SELECT * FROM messages WHERE id IN ({marks(roots)})", list(roots)).fetchall())} if roots else {}
-    return [NeedsYouItem(kind=kind, post=o, thread=threads[r["thread_id"] or r["id"]])
-            for o, (r, kind) in zip(posts, items)]
+    out = [NeedsYouItem(kind=kind, post=o, thread=threads[r["thread_id"] or r["id"]])
+           for o, (r, kind) in zip(posts, items)]
+    return out[:len(parts[0])], out[len(parts[0]):]
 
 
 @router.post("/workspaces/{ws}/needs-you/{post}/done", status_code=204, tags=["attention"])
 def done_needs_you(post: str, body: NeedDone | None = None, w: Workspace = Depends(workspace), p=Depends(actor),
                    c: sqlite3.Connection = Depends(conn)):
-    """Take an item off Needs you: you dealt with it somewhere else (`complete`, the default), or you're taking it
-    off without acting (`dismissed`)."""
+    """Take an item off Needs you or Asked of you: you dealt with it somewhere else (`complete`, the default), or
+    you're taking it off without acting (`dismissed`)."""
     reason = body.reason if body else "complete"
     if reason not in decisions.DONE_REASONS:
         raise ApiError(400, "invalid_request", f"reason: {' or '.join(decisions.DONE_REASONS)}")
