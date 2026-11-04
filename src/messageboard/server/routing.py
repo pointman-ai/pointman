@@ -176,8 +176,8 @@ def bench_plan(conn, m, candidates: list[str], wake: dict[str, dict]) -> dict:
 def capped(candidates: list[str], before, rules: list[str]) -> list[str]:
     """At most CANDIDATES_MAX of a post's candidates: the rule's agents (a continuation's named ones, however long ago
     they posted), then those whose latest post in the thread (`before`) is newest; a thread with no agents yet keeps
-    its channel's, newest first as `plan` lists them. They stay in the candidates' order (join order), as training
-    saw them, so a list that fits is unchanged."""
+    its channel's, newest first as `plan` lists them. They stay in the candidates' order (join order), so a list
+    that fits is exactly as before."""
     if len(candidates) <= CANDIDATES_MAX:
         return candidates
     pool = set(candidates)

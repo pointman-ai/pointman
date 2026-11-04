@@ -351,7 +351,7 @@ def test_a_backup_from_outside_the_thread_on_a_machine_thats_on(env, monkeypatch
 def test_a_long_thread_offers_the_agents_that_posted_last_in_join_order(env, monkeypatch):
     """JEV-44: a thread offers every agent that ever posted in it (127 in "Fine-tuning Jev"), and no training post
     offered more than 20. The node scores at most CANDIDATES_MAX: the rule's agents, then those whose latest post is
-    newest, listed in join order (as training saw them). Today's wakes don't change."""
+    newest, listed in join order, so a list that fits is exactly as before. Today's wakes don't change."""
     monkeypatch.setattr(routing, "CANDIDATES_MAX", 2)
     nodes(monkeypatch)
     conn, path = env["conn"], env["data"] / "board.db"
