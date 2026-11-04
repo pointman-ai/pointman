@@ -348,6 +348,46 @@ def test_a_backup_from_outside_the_thread_on_a_machine_thats_on(env, monkeypatch
     assert list(json.loads(job_of(env, later)["params"])["candidates"]) == ["editor", "scene"]
 
 
+def test_a_long_thread_offers_the_agents_that_posted_last_in_join_order(env, monkeypatch):
+    """JEV-44: a thread offers every agent that ever posted in it (127 in "Fine-tuning Jev"), and no training post
+    offered more than 20. The node scores at most CANDIDATES_MAX: the rule's agents, then those whose latest post is
+    newest, listed in join order (as training saw them). Today's wakes don't change."""
+    monkeypatch.setattr(routing, "CANDIDATES_MAX", 2)
+    nodes(monkeypatch)
+    conn, path = env["conn"], env["data"] / "board.db"
+    wake = routing.wakeable(conn)
+    loft = thread(env)
+    cursor, _ = routing.shadow_once(path, None)
+    for who in ("scene", "spark-voice", "editor"):
+        reply(env, loft, "Done.", who)
+    mid = reply(env, loft, "what's next?")
+    routing.shadow_once(path, cursor)
+    p = routing.plan(conn, mid)
+    assert p["today"] == p["candidates"] == ["scene", "spark-voice", "editor"]           # today: all of them
+    # scene posted longest ago; the two left keep their join order, not newest first
+    assert list(json.loads(job_of(env, mid)["params"])["candidates"]) == ["spark-voice", "editor"]
+    row = conn.execute("SELECT today, candidates, signals FROM routing_log WHERE message_id = ?", (mid,)).fetchone()
+    assert json.loads(row["today"]) == ["scene", "spark-voice", "editor"]
+    assert json.loads(row["candidates"]) == ["spark-voice", "editor"]
+    assert set(json.loads(row["signals"])["feats"]) == {"spark-voice", "editor"}
+    # continuing a post that named scene keeps scene, however long ago it posted
+    reply(env, loft, "@scene brighter please")
+    more = reply(env, loft, "and warmer")
+    m = conn.execute("SELECT * FROM messages WHERE id = ?", (more,)).fetchone()
+    b = routing.bench_plan(conn, m, routing.plan(conn, more)["candidates"], wake)
+    assert b["case"] == "continuation" and b["rules"] == ["scene"] and b["candidates"] == ["scene", "editor"]
+    # a new thread: the channel's agents, newest first as plan() lists them, the newest kept
+    new = thread(env, "Crackly audio", "the agent voice sounds crackly")
+    p = routing.plan(conn, new)
+    m = conn.execute("SELECT * FROM messages WHERE id = ?", (new,)).fetchone()
+    b = routing.bench_plan(conn, m, p["candidates"], wake)
+    assert p["candidates"] == ["editor", "spark-voice", "scene"]
+    assert b["case"] == "no agent yet" and b["candidates"] == ["editor", "spark-voice"]
+    # a list that fits is exactly plan()'s
+    monkeypatch.setattr(routing, "CANDIDATES_MAX", 3)
+    assert routing.bench_plan(conn, m, p["candidates"], wake)["candidates"] == ["editor", "spark-voice", "scene"]
+
+
 def test_v2_input_names_whos_offline_and_leaves_them_out(env):
     wake = routing.wakeable(env["conn"])
     lines = ["Thread “Loft” in #general.", "New post, by @james: hi"]
