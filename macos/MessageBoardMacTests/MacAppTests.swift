@@ -4573,7 +4573,9 @@ final class InboxAskedPinnedRenderTests: XCTestCase {
         func decode<T: Decodable>(_ type: T.Type, _ json: [String: Any]) throws -> T {
             try API.decoder.decode(T.self, from: JSONSerialization.data(withJSONObject: json))
         }
-        let people: [[String: Any]] = [["id": 9, "handle": "james", "name": "James", "kind": "human"],
+        // James is id 1, as the typed fixtures have him: the Directory outlives this class, and later tests (ThreadArchiveTests'
+        // "Archived by you") find him there by handle
+        let people: [[String: Any]] = [["id": 1, "handle": "james", "name": "James", "kind": "human"],
                                        ["id": 4, "handle": "shipwright", "name": "Shipwright", "kind": "agent"],
                                        ["id": 5, "handle": "boardsmith", "name": "Boardsmith", "kind": "agent"]]
         model.members = try people.map { try decode(Member.self, $0) }
