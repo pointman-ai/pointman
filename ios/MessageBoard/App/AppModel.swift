@@ -302,6 +302,12 @@ final class AppModel {
     }
     /// how many posts are waiting on you (needsYouCache's, which views don't watch), for Today's badge
     private(set) var needsPosts = 0
+    /// Asked of you (MB-849): agents' questions and requests that @mention you, and posts that name you, oldest first,
+    /// from GET …/asked, the launch and each needs_you.changed. The top of the Inbox's For you, in orange; lower than
+    /// Needs you, so never on its badge. Nil until it's known.
+    private(set) var asked: [NeedsYouItem]?
+    /// set to show the Inbox's For you at Asked of you (Today's Asked ring): the Inbox goes there, then sets it back
+    var showAsked = false
     /// Today's badge (MB-575; James, thread 649 [17188]): what's in its Waiting on you, while Today shows that section.
     /// Core makes that section (its first three cards) and the Needs you ring from the list GET …/needs-you answers and
     /// needs_you.changed brings (docs/dev/today.md), so this is that list's count, the ring's number, moving with the event.
@@ -939,6 +945,7 @@ final class AppModel {
         let before = inboxUnread
         if let inbox = l.inbox, inbox.unread != inboxUnread { inboxUnread = inbox.unread }
         if let n = l.needsYou { keepNeedsYou(n) }
+        if let a = l.asked { keepAsked(a) }
         prefetchLists(inboxChanged: inboxUnread != before)
         keepBoard()
         if let s = l.status {
@@ -1039,6 +1046,7 @@ final class AppModel {
                     for id in channels.map(\.id) { channelRevs[id] = eventCursor }
                     gaps += 1
                     Task { await loadNeedsRecords() }           // a needs_you.changed may be in the gap
+                    if asked != nil { Task { await loadAsked() } }   // its Asked of you too (MB-849)
                     Task { await loadApprovals() }              // and an approval.created
                     Task { await refreshConfig(force: true) }   // a config.updated may be in the gap
                     Task { await refreshThemes(force: true) }   // and a themes.updated
@@ -1299,6 +1307,7 @@ final class AppModel {
             if let a = e.approval { keepApproval(a) }
         case "needs_you.changed":
             if let records = e.needsRecords { keepNeedsRecords(records) }
+            if let list = e.asked { keepAsked(list) }
             guard let list = e.needsYou else { return true }
             needsYouInEvents = true
             keepNeedsYou(list)
@@ -1391,6 +1400,26 @@ final class AppModel {
     func keepNeedsYou(_ list: [NeedsYouItem]) {
         if list != needsYouCache { needsYouCache = list; needsYouRev += 1 }
         countNeedsYou()
+    }
+
+    /// Asked of you as core sent it (GET …/asked, the launch, or a needs_you.changed).
+    func keepAsked(_ list: [NeedsYouItem]) {
+        if list != asked { asked = list }
+    }
+
+    /// Asked of you from core, once the Inbox is shown (the events keep it after that). A core before MB-849 has no
+    /// such list: nothing's asked apart, so it stays empty.
+    func loadAsked() async {
+        guard let api else { return }
+        let board = boardGeneration
+        do {
+            let list = try await api.asked()
+            guard board == boardGeneration else { return }
+            keepAsked(list)
+        } catch let e as BoardV1.Failure where Self.noRoute(e) {
+            guard board == boardGeneration else { return }
+            keepAsked([])
+        } catch {}
     }
 
     /// The badge: the posts waiting on you, the records, and the approvals, less those marked complete or dismissed here.
@@ -1527,7 +1556,9 @@ final class AppModel {
     /// The post's Needs you item, when it's in your Needs you now (a post's own menu in a thread offers the acts).
     func needsItem(post id: Int) -> NeedsTarget? {
         _ = needsYouRev                                          // redrawn when the list moves (the cache isn't watched)
-        guard needsYouCache?.contains(where: { $0.id == id }) == true, !hidesNeeds(.post(id)) else { return nil }
+        // in Needs you, or in Asked of you (MB-849)
+        guard needsYouCache?.contains(where: { $0.id == id }) == true || asked?.contains(where: { $0.id == id }) == true,
+              !hidesNeeds(.post(id)) else { return nil }
         return .post(id)
     }
 
@@ -1656,15 +1687,6 @@ final class AppModel {
         return read
     }
 
-    /// A followed side thread as its row shows it: none new while it's being marked read here.
-    func shown(_ f: SideFollow) -> SideFollow {
-        guard f.unread > 0, readPending.contains(where: { if case .side(f.root.id, _, _) = $0.target { true } else { false } })
-        else { return f }
-        var read = f
-        read.unread = 0
-        return read
-    }
-
     /// Core's counts for a channel, less what's being marked read here: an event's or a list's, sent before core had it.
     func lessReading(_ c: Channel) -> Channel {
         var out = c
@@ -1786,6 +1808,7 @@ final class AppModel {
         channelCache = [:]
         inboxCache = nil
         needsYouCache = nil
+        asked = nil
         coreRecords = []
         needsRecords = []
         Task { await loadNeedsRecords() }                // asked again now, not when the events next go round

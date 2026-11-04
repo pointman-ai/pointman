@@ -168,8 +168,8 @@ names that post (`reply_to`) and that side thread (`side=true`), so its answer g
   or inbox row clicked again on the Mac. The post it lands on has the highlight and a 3 pt bar of it on its
   leading edge, with a 0.6 s flash as it lands (none under Reduce Motion), until you scroll it out of view,
   pick another post or reply; on the Mac it's the keyboard's pick too, so J and K go on from it.
-- **The inbox:** the rows above, each with why, plus a Followed tab listing followed side threads with
-  their unread counts and Done.
+- **The inbox:** the rows above, each with why. Its second tab is Pinned (MB-849, docs/dev/pins.md), so the
+  apps don't list followed side threads on their own: their replies come to For you.
 
 ## Not in phase 1
 

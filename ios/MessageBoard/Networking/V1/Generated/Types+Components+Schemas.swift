@@ -3023,6 +3023,35 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/AskState`.
         internal typealias AskState = Swift.String
+        /// What's been asked of you, lower than Needs you (MB-849): an agent's question or request that @mentions you, or a post that names you (needs), that you haven't answered in its thread or cleared. What the Inbox's "Asked of you" lists, oldest first, in orange. NeedsYouItem's shape, so the apps read either the same way.
+        ///
+        /// - Remark: Generated from `#/components/schemas/AskedItem`.
+        internal struct AskedItem: Codable, Hashable, Sendable {
+            /// KIND_QUESTION or KIND_REQUEST.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AskedItem/kind`.
+            internal var kind: Components.Schemas.NeedsYouItemKind?
+            /// The post that asks.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AskedItem/post`.
+            internal var post: Components.Schemas.Post?
+            /// Creates a new `AskedItem`.
+            ///
+            /// - Parameters:
+            ///   - kind: KIND_QUESTION or KIND_REQUEST.
+            ///   - post: The post that asks.
+            internal init(
+                kind: Components.Schemas.NeedsYouItemKind? = nil,
+                post: Components.Schemas.Post? = nil
+            ) {
+                self.kind = kind
+                self.post = post
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case kind
+                case post
+            }
+        }
         /// An agent at work now: a run, or an open session nobody woke (a terminal's, a resident pane's).
         ///
         /// - Remark: Generated from `#/components/schemas/AtWork`.
@@ -8576,7 +8605,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/links`.
             internal var links: [Swift.String]?
-            /// People who must do something (run a command, approve, sign in), by handle or id: it stays in their Needs you until they reply in the thread. Ways forward to pick from are a decision instead.
+            /// People who must do something (run a command, approve, sign in), by handle or id: it waits in their Inbox, under Asked of you, until they reply in the thread. Ways forward to pick from are a decision instead.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePostRequest/needs`.
             internal var needs: [Components.Schemas.MemberRef]?
@@ -8622,7 +8651,7 @@ extension Components {
             ///   - blocks: What it says, in order, at least one block: its words first, as a string (a text block), then any others as JSON. A heading `{"text": {"markdown": "Release 18", "heading": {"level": 2}}}`, a table `{"chart": {"type": "TYPE_TABLE", "title": "Checks", "data": {"columns": ["Check", "Result"], "rows": [["iOS", "pass"]], "row_ids": ["ios"]}}}`, a stat `{"chart": {"type": "TYPE_STAT", "title": "Tests", "data": {"columns": ["value"], "rows": [[1584]]}, "encoding": {"y": {"field": "value"}}, "tone": "TONE_GOOD"}}`, a bar chart `{"chart": {"type": "TYPE_BAR", "title": "Runs", "data": {"columns": ["day", "runs"], "rows": [["Mon", 12], ["Tue", 9]]}, "encoding": {"x": {"field": "day", "type": "FIELD_TYPE_NOMINAL"}, "y": {"field": "runs", "type": "FIELD_TYPE_QUANTITATIVE"}}, "palette": "PALETTE_CATEGORICAL"}}`, a list `{"list": {"style": "STYLE_ROWS", "items": [{"id": "a", "title": "MB-12", "subtitle": "In review"}]}}`, a diff `{"code": {"diff": {"files": [{"path": "a.py", "status": "modified", "patch": "@@ -1 +1 @@\n-a\n+b"}]}}}`. A decision that's a person's is an Ask block with a choice, `{"ask": {"choice": {"options": ["A", "B"], "pick": 2}}}`: 2 to 4 short options and your pick, for whom the post @mentions, the words saying why. Their answer comes as a reply that mentions you.
             ///   - expect: Going quiet for a while: when you'll next report, up to a day. Past it with nothing new from you, the board @mentions you once to ask where it stands.
             ///   - links: Pages outside Pointman it links, by their https link: chips under it that open them (EXT-83).
-            ///   - needs: People who must do something (run a command, approve, sign in), by handle or id: it stays in their Needs you until they reply in the thread. Ways forward to pick from are a decision instead.
+            ///   - needs: People who must do something (run a command, approve, sign in), by handle or id: it waits in their Inbox, under Asked of you, until they reply in the thread. Ways forward to pick from are a decision instead.
             ///   - replyTo: The post it answers, in the same thread.
             ///   - requestId: The same id on a retry answers with the post it made the first time, never a second one.
             ///   - side: In reply_to's side thread: reply_to's own, or reply_to's when it's in the main stream.
@@ -9394,7 +9423,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateThreadRequest/expect`.
             internal var expect: Swift.String?
-            /// People who must do something, by handle or id: it stays in their Needs you until they reply in the thread.
+            /// People who must do something, by handle or id: it waits in their Inbox, under Asked of you, until they reply in the thread.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateThreadRequest/needs`.
             internal var needs: [Components.Schemas.MemberRef]?
@@ -9422,7 +9451,7 @@ extension Components {
             ///   - blocks: The first post's blocks: its words are a text block. A title alone starts a thread too. A decision that's a person's is an Ask block with a choice, as in CreatePost.
             ///   - channel: The channel to start it in.
             ///   - expect: Going quiet for a while: when you'll next report, up to a day. Past it with nothing new from you, the board @mentions you once to ask where it stands.
-            ///   - needs: People who must do something, by handle or id: it stays in their Needs you until they reply in the thread.
+            ///   - needs: People who must do something, by handle or id: it waits in their Inbox, under Asked of you, until they reply in the thread.
             ///   - requestId: The same id on a retry answers with the thread it made the first time, never a second one.
             ///   - task: The task it's about: its id or ref (MB-12).
             ///   - title: A short title.
@@ -12229,10 +12258,14 @@ extension Components {
                 case now
             }
         }
-        /// Yours: what's waiting on you changed, as ListNeedsYou and ListNeedRecords list it now.
+        /// Yours: what's waiting on you or asked of you changed, as ListNeedsYou, ListNeedRecords and ListAsked list it now.
         ///
         /// - Remark: Generated from `#/components/schemas/EventNeedsYouChanged`.
         internal struct EventNeedsYouChanged: Codable, Hashable, Sendable {
+            /// Asked of you (MB-849), oldest first
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventNeedsYouChanged/asked`.
+            internal var asked: [Components.Schemas.AskedItem]?
             /// - Remark: Generated from `#/components/schemas/EventNeedsYouChanged/items`.
             internal var items: [Components.Schemas.NeedsYouItem]?
             /// - Remark: Generated from `#/components/schemas/EventNeedsYouChanged/records`.
@@ -12240,16 +12273,20 @@ extension Components {
             /// Creates a new `EventNeedsYouChanged`.
             ///
             /// - Parameters:
+            ///   - asked: Asked of you (MB-849), oldest first
             ///   - items:
             ///   - records:
             internal init(
+                asked: [Components.Schemas.AskedItem]? = nil,
                 items: [Components.Schemas.NeedsYouItem]? = nil,
                 records: [Components.Schemas.NeedRecord]? = nil
             ) {
+                self.asked = asked
                 self.items = items
                 self.records = records
             }
             internal enum CodingKeys: String, CodingKey {
+                case asked
                 case items
                 case records
             }
@@ -19260,6 +19297,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Launch/agents`.
             internal var agents: Components.Schemas.ListAgentsResponse?
+            /// ListAsked.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Launch/asked`.
+            internal var asked: Components.Schemas.ListAskedResponse?
             /// ListChannels, with your unread counts.
             ///
             /// - Remark: Generated from `#/components/schemas/Launch/channels`.
@@ -19340,6 +19381,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - agents: ListAgents: which wake when mentioned.
+            ///   - asked: ListAsked.
             ///   - channels: ListChannels, with your unread counts.
             ///   - closed: ListTasks: tasks done since `since` (up to 500); unset without it.
             ///   - config: GetConfig: your settings, as this device reads them.
@@ -19361,6 +19403,7 @@ extension Components {
             ///   - today: GetToday, in your time zone; unset without `tz`.
             internal init(
                 agents: Components.Schemas.ListAgentsResponse? = nil,
+                asked: Components.Schemas.ListAskedResponse? = nil,
                 channels: Components.Schemas.ListChannelsResponse? = nil,
                 closed: Components.Schemas.ListTasksResponse? = nil,
                 config: Components.Schemas.GetConfigResponse? = nil,
@@ -19382,6 +19425,7 @@ extension Components {
                 today: Components.Schemas.GetTodayResponse? = nil
             ) {
                 self.agents = agents
+                self.asked = asked
                 self.channels = channels
                 self.closed = closed
                 self.config = config
@@ -19404,6 +19448,7 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case agents
+                case asked
                 case channels
                 case closed
                 case config
@@ -19452,7 +19497,7 @@ extension Components {
                 case part
             }
         }
-        /// Known values: PART_UNSPECIFIED, PART_ME, PART_MEMBERS, PART_AGENTS, PART_CHANNELS, PART_NEEDS_YOU, PART_INBOX, PART_RUNS, PART_CLOSED, PART_NODES, PART_STATUS, PART_MACHINES, PART_CONFIG, PART_THEMES, PART_LAYOUT, PART_DOCS, PART_EXTENSIONS, PART_PROJECTS, PART_TODAY
+        /// Known values: PART_UNSPECIFIED, PART_ME, PART_MEMBERS, PART_AGENTS, PART_CHANNELS, PART_NEEDS_YOU, PART_INBOX, PART_RUNS, PART_CLOSED, PART_NODES, PART_STATUS, PART_MACHINES, PART_CONFIG, PART_THEMES, PART_LAYOUT, PART_DOCS, PART_EXTENSIONS, PART_PROJECTS, PART_TODAY, PART_ASKED
         ///
         /// - Remark: Generated from `#/components/schemas/LaunchPart`.
         internal typealias LaunchPart = Swift.String
@@ -20010,6 +20055,39 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case apps
                 case page
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ListAskedResponse`.
+        internal struct ListAskedResponse: Codable, Hashable, Sendable {
+            /// What's around each item's post (reactions, its side thread, what its words name), in the items' order.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ListAskedResponse/activity`.
+            internal var activity: [Components.Schemas.PostActivity]?
+            /// - Remark: Generated from `#/components/schemas/ListAskedResponse/items`.
+            internal var items: [Components.Schemas.AskedItem]?
+            /// the summaries of everything they link, once each
+            ///
+            /// - Remark: Generated from `#/components/schemas/ListAskedResponse/linked`.
+            internal var linked: Components.Schemas.Linked?
+            /// Creates a new `ListAskedResponse`.
+            ///
+            /// - Parameters:
+            ///   - activity: What's around each item's post (reactions, its side thread, what its words name), in the items' order.
+            ///   - items:
+            ///   - linked: the summaries of everything they link, once each
+            internal init(
+                activity: [Components.Schemas.PostActivity]? = nil,
+                items: [Components.Schemas.AskedItem]? = nil,
+                linked: Components.Schemas.Linked? = nil
+            ) {
+                self.activity = activity
+                self.items = items
+                self.linked = linked
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case activity
+                case items
+                case linked
             }
         }
         /// - Remark: Generated from `#/components/schemas/ListAtWorkResponse`.
@@ -23916,7 +23994,7 @@ extension Components {
                 case title
             }
         }
-        /// What's waiting on you: a decision put to you, an agent's question or request, or a run your post woke that's stuck or lost its machine. What Needs you lists, newest first, beside its records.
+        /// What an agent can't go on without (MB-849): a decision put to you (an Ask block, or a card asking you: a permission request, a secret to add), or a run your post woke that's stuck or lost its machine. What Needs you lists, newest first, beside its records. Questions and requests are Asked of you's (AskedItem).
         ///
         /// - Remark: Generated from `#/components/schemas/NeedsYouItem`.
         internal struct NeedsYouItem: Codable, Hashable, Sendable {
@@ -28879,6 +28957,10 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/PostPin`.
         internal struct PostPin: Codable, Hashable, Sendable {
+            /// Its side thread's newest reply, else the post's own time: what the Inbox's Pinned sorts by, newest first.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PostPin/activeAt`.
+            internal var activeAt: Foundation.Date?
             /// the post's
             ///
             /// - Remark: Generated from `#/components/schemas/PostPin/author`.
@@ -28903,9 +28985,14 @@ extension Components {
             internal var side: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/PostPin/thread`.
             internal var thread: Components.Schemas.ThreadRef?
+            /// replies by others in its side thread past where you've read it to
+            ///
+            /// - Remark: Generated from `#/components/schemas/PostPin/unread`.
+            internal var unread: Swift.Int32?
             /// Creates a new `PostPin`.
             ///
             /// - Parameters:
+            ///   - activeAt: Its side thread's newest reply, else the post's own time: what the Inbox's Pinned sorts by, newest first.
             ///   - author: the post's
             ///   - channel:
             ///   - excerpt: its words on one line, at most 200 characters; empty once it's gone
@@ -28914,7 +29001,9 @@ extension Components {
             ///   - post:
             ///   - side: pinned with its side thread: it opens there
             ///   - thread:
+            ///   - unread: replies by others in its side thread past where you've read it to
             internal init(
+                activeAt: Foundation.Date? = nil,
                 author: Components.Schemas.MemberRef? = nil,
                 channel: Components.Schemas.ChannelRef? = nil,
                 excerpt: Swift.String? = nil,
@@ -28922,8 +29011,10 @@ extension Components {
                 pinnedAt: Foundation.Date? = nil,
                 post: Components.Schemas.PostRef? = nil,
                 side: Swift.Bool? = nil,
-                thread: Components.Schemas.ThreadRef? = nil
+                thread: Components.Schemas.ThreadRef? = nil,
+                unread: Swift.Int32? = nil
             ) {
+                self.activeAt = activeAt
                 self.author = author
                 self.channel = channel
                 self.excerpt = excerpt
@@ -28932,8 +29023,10 @@ extension Components {
                 self.post = post
                 self.side = side
                 self.thread = thread
+                self.unread = unread
             }
             internal enum CodingKeys: String, CodingKey {
+                case activeAt
                 case author
                 case channel
                 case excerpt
@@ -28942,6 +29035,7 @@ extension Components {
                 case post
                 case side
                 case thread
+                case unread
             }
         }
         /// A post.

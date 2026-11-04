@@ -4721,3 +4721,78 @@ final class RoutesOpenPanelsTests: XCTestCase {
         }
     }
 }
+
+/// The Inbox's two tabs on the Mac (MB-849), by day and by night, off screen: For you with Asked of you's orange group on
+/// top (never red), the second one picked; and Pinned by newest activity, one with "2 new". PNGs go to the log
+/// (macos/Tools/render-from-log.py): inbox-mac-asked-light, …-pinned-dark.
+@MainActor
+final class InboxAskedPinnedRenderTests: XCTestCase {
+    private func model() throws -> AppModel {
+        let model = AppModel()
+        func decode<T: Decodable>(_ type: T.Type, _ json: [String: Any]) throws -> T {
+            try API.decoder.decode(T.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        // James is id 1, as the typed fixtures have him: the Directory outlives this class, and later tests (ThreadArchiveTests'
+        // "Archived by you") find him there by handle
+        let people: [[String: Any]] = [["id": 1, "handle": "james", "name": "James", "kind": "human"],
+                                       ["id": 4, "handle": "shipwright", "name": "Shipwright", "kind": "agent"],
+                                       ["id": 5, "handle": "boardsmith", "name": "Boardsmith", "kind": "agent"]]
+        model.members = try people.map { try decode(Member.self, $0) }
+        model.me = model.members.first
+        Directory.shared.learn(members: model.members)        // the test host's app may have taught it the real board's
+        let now = Date().timeIntervalSince1970
+        model.channels = try [(3, "board-eng"), (7, "pm-wake")].map { id, name in
+            try decode(Channel.self, ["id": id, "name": name, "kind": "channel", "created_at": now - 86400, "unread": 0,
+                                      "last_read": 0, "mentions": 0, "title": "#\(name)"])
+        }
+        Directory.shared.learn(channels: model.channels)
+        func ask(_ id: Int, _ kind: String, by: Int, in channel: Int, _ title: String, _ text: String, ago: Double) throws -> NeedsYouItem {
+            let who = people.first { $0["id"] as? Int == by }!
+            return try decode(NeedsYouItem.self, [
+                "kind": kind, "thread": ["id": 700 + id, "title": title],
+                "channel": ["id": channel, "name": channel == 3 ? "board-eng" : "pm-wake", "kind": "channel"],
+                "message": ["id": id, "channel_id": channel, "thread_id": 700 + id, "author": who, "body": text, "kind": "message",
+                            "meta": [:], "created_at": now - ago, "deleted": false, "reply_count": 0, "attachments": [],
+                            "attachment_count": 0, "reactions": [], "mentions": ["james"]]])
+        }
+        model.keepAsked([try ask(1, "request", by: 4, in: 7, "Google sign-in", "Run /gcal add work when you're at the Mac.", ago: 7200),
+                         try ask(2, "question", by: 5, in: 3, "mac-m4's charger", "@james is a 140 W charger on mac-m4 today?", ago: 5400)])
+        func pin(_ post: Int, side: Bool, title: String, channel: Int, text: String, active: Double, unread: Int) -> PostPin {
+            var p = PostPin(post: post, thread: 800 + post, channel: channel, side: side, pinnedAt: now - 86400, author: "shipwright",
+                            authorLabel: "@shipwright", excerpt: text, threadTitle: title,
+                            channelName: channel == 3 ? "#board-eng" : "#pm-wake", missing: false)
+            p.activeAt = now - active
+            p.unread = unread
+            return p
+        }
+        model.pins.took([pin(10, side: false, title: "nov04-b release", channel: 7, text: "Release nov04-b: three PRs", active: 3600, unread: 0),
+                         pin(11, side: true, title: "MB-854 · new posts never move the view", channel: 3,
+                             text: "New posts never move the view", active: 240, unread: 2)], whole: true)
+        return model
+    }
+
+    func testTheInboxsTabs() async throws {
+        for pinned in [false, true] {
+            for dark in [false, true] {
+                let model = try model()
+                let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: 440, height: 420), styleMask: [.borderless],
+                                      backing: .buffered, defer: false)
+                window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                let host = NSHostingView(rootView: InboxListView(pinned: pinned)
+                    .environment(model).environment(Navigator())
+                    .paneBackdrop(.sky)
+                    .background(Color(nsColor: .windowBackgroundColor)))
+                window.contentView = host
+                window.orderFront(nil)
+                try await Task.sleep(for: .seconds(2))
+                host.layoutSubtreeIfNeeded()
+                let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: rep)
+                window.orderOut(nil)
+                window.contentView = nil
+                logPNG("inbox-mac-\(pinned ? "pinned" : "asked")-\(dark ? "dark" : "light")",
+                       try XCTUnwrap(rep.representation(using: .png, properties: [:])))
+            }
+        }
+    }
+}

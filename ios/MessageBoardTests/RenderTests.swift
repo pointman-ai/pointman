@@ -232,6 +232,26 @@ final class RenderTests: XCTestCase {
 
     /// Today in both looks (James, 649 [1987]): Automatic's own, Day by day and Night by night (brand v1,
     /// thread 7991), and Night at the largest size.
+    /// Today's four rings as core sends them since MB-849: Needs you in red (decisions and stuck runs), Asked in orange
+    /// (core's warn), then agents at work and nodes. By day and by night, at the default size and AX3.
+    func testRenderTodaysFourRings() throws {
+        func ring(_ id: String, _ value: Int, of: Int? = nil, _ tone: String, _ title: String, _ detail: String, _ link: String) -> JSONValue {
+            var o: [String: JSONValue] = ["id": .string(id), "type": .string("ring"), "value": .number(Double(value)),
+                                          "fill": .number(of.map { Double(value) / Double($0) } ?? min(1, Double(value) / 3)),
+                                          "tone": .string(tone), "title": .string(title), "detail": .string(detail), "link": .string(link)]
+            if let of { o["of"] = .number(Double(of)) }
+            return .object(o)
+        }
+        let rings = JSONValue.array([.object(["id": .string("rings"), "type": .string("stack"), "axis": .string("h"), "children": .array([
+            ring("ring.needs_you", 9, "bad", "Needs you", "9 decisions", "messageboard://inbox"),
+            ring("ring.asked", 20, "warn", "Asked", "17 requests, 3 questions", "messageboard://asked"),
+            ring("ring.working", 2, of: 23, "info", "Agents", "2 busy", "messageboard://working"),
+            ring("ring.nodes", 3, of: 3, "good", "Nodes", "3 of 3 online", "messageboard://machines")])])])
+        let page = TodayPage(day: TodayDay.name(.now), version: 1, sections: [TodaySection(id: "rings", title: nil, blocks: rings)])
+        try render("today-four-rings", TodayContent(page: page, order: ["rings"], loaded: true).background { SkyBackground() },
+                   looks: [(.light, .large), (.dark, .large), (.light, .accessibility3), (.dark, .accessibility3)])
+    }
+
     func testRenderToday() throws {
         func run(_ id: Int, _ handle: String, _ name: String, _ status: String, ago: Double) throws -> AgentRun {
             try decode(AgentRun.self, ["id": id, "handle": handle, "name": name, "status": status, "started_at": now - ago])

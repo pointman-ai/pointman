@@ -221,14 +221,6 @@ extension BoardV1 {
         }
     }
 
-    /// Done with a side thread you follow (it's read, too), until something new comes.
-    func followDone(_ post: String, in ws: String) async throws {
-        switch try await client.completeFollow(path: .init(workspace_id: ws), body: .json(.init(post: .init(post)))) {
-        case .ok: return
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
-        }
-    }
-
     /// The side threads you follow: unread first, then the rest (`unread`: only those with unread replies).
     func follows(in ws: String, unread: Bool = false) async throws -> [SideFollow] {
         switch try await client.listFollows(path: .init(workspace_id: ws), query: .init(unread: unread ? true : nil)) {
@@ -377,6 +369,19 @@ extension BoardV1 {
             let linked = Linked(got.linked)
             let around = V1Models.activities(got.activity)
             return (got.items ?? []).compactMap { V1Models.needsYou($0, linked: linked, activity: around) }
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// What's been asked of you (MB-849), oldest first: agents' questions and requests that @mention you, and posts that
+    /// name you, that you haven't answered in their thread or cleared.
+    func asked(in ws: String) async throws -> [NeedsYouItem] {
+        switch try await client.listAsked(path: .init(workspace_id: ws)) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            let linked = Linked(got.linked)
+            let around = V1Models.activities(got.activity)
+            return (got.items ?? []).compactMap { V1Models.asked($0, linked: linked, activity: around) }
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }

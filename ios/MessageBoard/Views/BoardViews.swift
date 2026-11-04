@@ -1581,46 +1581,65 @@ struct InboxView: View {
     @State private var failure: LoadFailure?
     @State private var loaded = false
     @State private var onScreen = false
-    /// the side threads you follow, in place of what's for you (docs/dev/replies.md)
-    @State private var followed: Bool
+    /// your pinned posts and side threads, in place of what's for you (MB-849: Pinned took Followed's place; the side
+    /// threads you follow still send their replies to For you)
+    @State private var pinned: Bool
 
-    init(followed: Bool = false) { _followed = State(initialValue: followed) }
+    init(pinned: Bool = false) { _pinned = State(initialValue: pinned) }
+
+    /// Asked of you (MB-849): requests and questions, oldest first as core lists them, less those cleared here
+    private var askedOfYou: [NeedsYouItem] { model.shownNeeds(model.asked ?? []) }
 
     var body: some View {
+        ScrollViewReader { proxy in
+            list
+                // Today's Asked ring: For you, at Asked of you's top
+                .onChange(of: model.showAsked, initial: true) { _, now in
+                    guard now else { return }
+                    model.showAsked = false
+                    pinned = false
+                    guard let first = askedOfYou.first?.id else { return }
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(100))       // For you drawn first, if Pinned was showing
+                        withAnimation { proxy.scrollTo(first, anchor: .top) }
+                    }
+                }
+        }
+    }
+
+    private var list: some View {
         List {
-            if followed { followedRows } else { forYou }
+            if pinned { pinnedRows } else { forYou }
         }
         .listStyle(.plain)
         .timesScrolling("inbox")
         .lookSky()
         .overlay {
-            if followed {
-                if model.follows?.isEmpty == true {
-                    ContentUnavailableView("No side threads followed", systemImage: "bubble.left.and.bubble.right",
-                                           description: Text("You follow a side thread when you start one, reply in it or are mentioned there."))
-                } else if model.follows == nil {
-                    LoadingView()
-                }
-            } else if loaded && items.isEmpty && needs.isEmpty && model.needsRecords.isEmpty && model.shownApprovals().isEmpty {
+            if pinned {
+                if model.pins.list?.isEmpty != false { PinnedEmpty() }
+            } else if loaded && items.isEmpty && needs.isEmpty && askedOfYou.isEmpty && model.needsRecords.isEmpty
+                        && model.shownApprovals().isEmpty {
                 ContentUnavailableView("Nothing for you yet", systemImage: "tray",
-                                       description: Text("Mentions, direct messages, replies to you and side threads you follow show up here."))
-            } else if items.isEmpty && needs.isEmpty && model.needsRecords.isEmpty && model.shownApprovals().isEmpty {
+                                       description: Text("What's asked of you, mentions, direct messages, replies to you and side threads you follow show up here."))
+            } else if items.isEmpty && needs.isEmpty && askedOfYou.isEmpty && model.needsRecords.isEmpty && model.shownApprovals().isEmpty {
                 if let failure { LoadFailedView(failure: failure) { await load() } } else if !loaded { LoadingView() }
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
-                Picker("Show", selection: $followed) {
+                Picker("Show", selection: $pinned) {
                     Text("For you").tag(false)
-                    Text(unreadFollows > 0 ? "Followed · \(unreadFollows)" : "Followed").tag(true)
+                    Text("Pinned").tag(true)
                 }
                 .pickerStyle(.segmented).labelsHidden()
                 .padding(.horizontal, 12).padding(.vertical, 6)
-                .accessibilityIdentifier("inbox-followed")
-                if loaded, let failure { StaleBanner(failure: failure) { await load() } }
+                .accessibilityIdentifier("inbox-pinned")
+                if pinned {
+                    if model.pins.list != nil, let failure = model.pins.failure { StaleBanner(failure: failure) { await model.loadPins() } }
+                } else if loaded, let failure { StaleBanner(failure: failure) { await load() } }
             }
         }
-        .task(id: followed) { if followed { await model.loadFollows() } }
+        .task(id: pinned) { if pinned { await model.loadPins() } }
         .navigationTitle("Inbox")
         .toolbar {                                  // the iPad's sidebar has it already
             if !model.columns { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }
@@ -1628,17 +1647,19 @@ struct InboxView: View {
         .refreshable {
             async let records: Void = model.loadNeedsRecords()      // asked for only here: the events bring them
             async let approvals: Void = model.loadApprovals()       // and these
-            async let follows: Void = model.loadFollows()
+            async let pins: Void = model.loadPins()
             await load()
             await records
             await approvals
-            await follows
+            await pins
         }
         // only while on screen: loading marks the inbox seen (a covered inbox would eat new badges). Only
         // the events that can change it, not every page of events (a run's step, someone's status), and no
         // timer: a gap in the events says when to load it whole
         .reload(on: model.inboxRev) { if onScreen { await load() } }
         .onChange(of: model.gaps) { _, _ in if onScreen { Task { await load() } } }
+        // a reply in a pinned side thread: its "N new" (a reply where you follow is an inbox event too)
+        .reload(on: model.boardRev) { if onScreen && pinned { await model.loadPins() } }
         .onAppear {
             onScreen = true
             Perf.start("inbox")
@@ -1652,27 +1673,23 @@ struct InboxView: View {
         .task { await load() }
     }
 
-    private var unreadFollows: Int { (model.follows ?? []).filter { $0.unread > 0 }.count }
-
-    /// The side threads you follow: unread first; a swipe says you're done with one until something new comes.
-    @ViewBuilder private var followedRows: some View {
-        ForEach(model.follows ?? []) { f in
-            let f = model.shown(f)                                // marked read here: at once (MB-623)
-            Button { open(SideRef(thread: f.thread.id, root: f.root.id), focus: f.root.id) } label: { FollowRow(follow: f) }
+    /// Your pins, newest activity first, as the Pinned list has them (MB-849): a tap opens one, a swipe or the long press
+    /// unpins it, with Undo.
+    @ViewBuilder private var pinnedRows: some View {
+        ForEach(PostPin.byActivity(model.pins.list ?? [])) { pin in
+            Button { open(pin) } label: { PinnedInboxRow(pin: pin) }
                 .buttonStyle(.plain)
-                .listRowBackground(Color.clear)
-                .threadMenu(ThreadMenuRow(f)) { FollowRow.refs(f) }      // and what it names (MB-660)
-                .swipeActions(edge: .trailing) {
-                    if !f.done || f.unread > 0 {
-                        Button {
-                            Task {
-                                do { try await model.markDone(f.root.id) }
-                                catch { model.notice = LoadFailure.line("Couldn't mark it done", error) }
-                            }
-                        } label: { Label("Done", systemImage: "checkmark") }
-                        .tint(.green)
-                    }
+                .listRowBackground(model.isOpen(.thread(pin.thread)) ? Tone.highlight.opacity(Fill.chip) : Color.clear)
+                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                    Button { model.unpin(pin) } label: { Label("Unpin", systemImage: "pin.slash") }.tint(.gray)
                 }
+                .contextMenu {
+                    Button { open(pin) } label: { Label(pin.side ? "Open side thread" : "Open post", systemImage: "arrow.up.right") }
+                    Button { model.unpin(pin) } label: { Label("Unpin", systemImage: "pin.slash") }
+                    Section { RefMenuItems(pin.refs) }      // what it names (MB-660)
+                }
+                .accessibilityAction(named: "Unpin") { model.unpin(pin) }
+                .accessibilityIdentifier("pinned-\(pin.post)")
         }
     }
 
@@ -1716,8 +1733,30 @@ struct InboxView: View {
                     .accessibilityIdentifier("needs-you")
             }
         }
+        // what's been asked of you (MB-849): requests and questions, oldest first, in orange, never red; a swipe or a
+        // long press clears one, All done clears them all
+        let asked = askedOfYou
+        if !asked.isEmpty {
+            Section {
+                ForEach(asked) { item in
+                    Button { open(item) } label: { NeedsYouRow(item: item, asked: true) }
+                        .buttonStyle(.plain)
+                        .listRowBackground(AskedRowBackground(open: model.isOpen(.thread(item.thread.id))))
+                        .needsSwipe(.post(item.id))
+                        .contextMenu {
+                            NeedsMenuItems(target: .post(item.id))
+                            Section { RefMenuItems(model.withStates(NeedsYouRow.refs(item))) }     // what it names (MB-660)
+                        }
+                        .accessibilityAction(named: NeedsAct.complete.short) { model.needs(.complete, .post(item.id)) }
+                        .accessibilityIdentifier("asked-\(item.id)")
+                }
+            } header: {
+                AskedHeader(count: asked.count) { model.needs(.complete, asked.map { NeedsTarget.post($0.id) }) }
+            }
+        }
+        let shownAsked = Set(asked.map(\.id))
         Section {
-            ForEach(items) { item in
+            ForEach(shownAsked.isEmpty ? items : items.filter { !shownAsked.contains($0.message.id) }) { item in
                 let item = model.shown(item)                      // marked read here: at once (MB-623)
                 Button { open(item) } label: { InboxRow(item: item, channel: channelTitle(item.message.channelId)) }
                     .buttonStyle(.plain)
@@ -1728,7 +1767,7 @@ struct InboxView: View {
                     .onAppear { if item.id == items.first?.id { Perf.end("inbox", "\(items.count) items") } }
             }
         } header: {
-            if !waiting.isEmpty { Text("Everything else").lineLimit(1).minimumScaleFactor(0.5) }
+            if !waiting.isEmpty || !asked.isEmpty { Text("Everything else").lineLimit(1).minimumScaleFactor(0.5) }
         }
     }
 
@@ -1743,6 +1782,8 @@ struct InboxView: View {
             let page = try await api.inbox()
             if page.items != items { items = page.items }        // the same 100 rows set again drew each one again
             if let n = await waiting, n != needs { needs = n }
+            // Asked of you once, then needs_you.changed keeps it (no live events: asked each time)
+            if model.asked == nil || !model.liveUpdates { await model.loadAsked() }
             model.inboxCache = page
             model.needsYouCache = needs
             model.prefetch(threads: (needs.map(\.thread.id) + page.items.map { $0.threadId ?? $0.message.threadId ?? $0.message.id })
@@ -1765,16 +1806,12 @@ struct InboxView: View {
         model.show(PostJump(thread: threadId(item), post: item.message.id, root: item.message.sideOf), in: .inbox)
     }
 
-    /// A side thread: on the iPad its thread with the side thread in a tile beside it, on the iPhone pushed in on its
-    /// thread.
-    private func open(_ side: SideRef, focus: Int) {
-        let route = Route.thread(side.thread, focus: focus)
-        model.engagements.note(route, .mention)
-        model.open(route, in: .inbox)
-        if model.columns {
-            Task { try? await Task.sleep(for: .milliseconds(100)); NotificationCenter.default.post(name: .openSideThread, object: side) }
-        } else {
-            model.open(.side(side.thread, root: side.root), in: .inbox)
+    /// A pin's post where it is, or a side pin's side thread, as the Pinned list opens it.
+    private func open(_ pin: PostPin) {
+        Task {
+            guard let jump = await model.pinPlace(pin) else { return }
+            model.engagements.note(.thread(jump.thread), .link)
+            model.show(jump, in: .inbox)
         }
     }
 

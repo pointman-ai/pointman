@@ -301,6 +301,11 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/approvals/{approval.id}:deny`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/approvals/{approval.id}:deny/post(denyApproval)`.
     func denyApproval(_ input: Operations.DenyApproval.Input) async throws -> Operations.DenyApproval.Output
+    /// What's been asked of you, oldest first: agents' questions and requests that @mention you, and posts that name you (needs), that you haven't answered in their thread or cleared (ClearNeedsYou). Lower than Needs you.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/asked`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/asked/get(listAsked)`.
+    func listAsked(_ input: Operations.ListAsked.Input) async throws -> Operations.ListAsked.Output
     /// Everyone at work now, busiest first: each running run, and each open session nobody woke.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/at-work`.
@@ -1036,12 +1041,12 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/needRecords:raise`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/needRecords:raise/post(raiseNeedRecord)`.
     func raiseNeedRecord(_ input: Operations.RaiseNeedRecord.Input) async throws -> Operations.RaiseNeedRecord.Output
-    /// What's waiting on you, newest first: decisions for you, agents' questions and requests you haven't answered, and runs your posts woke that are stuck.
+    /// What's waiting on you, newest first: decisions for you, cards that ask you (a permission, a secret to add), and runs your posts woke that are stuck. Questions and requests are ListAsked's.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/needsYou`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/needsYou/get(listNeedsYou)`.
     func listNeedsYou(_ input: Operations.ListNeedsYou.Input) async throws -> Operations.ListNeedsYou.Output
-    /// Take a post off Needs you: you dealt with it somewhere else, or you're taking it off without acting.
+    /// Take a post off Needs you or Asked of you: you dealt with it somewhere else, or you're taking it off without acting.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/needsYou:clear`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/needsYou:clear/post(clearNeedsYou)`.
@@ -2728,6 +2733,19 @@ extension APIProtocol {
             path: path,
             headers: headers,
             body: body
+        ))
+    }
+    /// What's been asked of you, oldest first: agents' questions and requests that @mention you, and posts that name you (needs), that you haven't answered in their thread or cleared (ClearNeedsYou). Lower than Needs you.
+    ///
+    /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/asked`.
+    /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/asked/get(listAsked)`.
+    internal func listAsked(
+        path: Operations.ListAsked.Input.Path,
+        headers: Operations.ListAsked.Input.Headers = .init()
+    ) async throws -> Operations.ListAsked.Output {
+        try await listAsked(Operations.ListAsked.Input(
+            path: path,
+            headers: headers
         ))
     }
     /// Everyone at work now, busiest first: each running run, and each open session nobody woke.
@@ -4889,7 +4907,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// What's waiting on you, newest first: decisions for you, agents' questions and requests you haven't answered, and runs your posts woke that are stuck.
+    /// What's waiting on you, newest first: decisions for you, cards that ask you (a permission, a secret to add), and runs your posts woke that are stuck. Questions and requests are ListAsked's.
     ///
     /// - Remark: HTTP `GET /v1/workspaces/{workspace.id}/needsYou`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/needsYou/get(listNeedsYou)`.
@@ -4902,7 +4920,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Take a post off Needs you: you dealt with it somewhere else, or you're taking it off without acting.
+    /// Take a post off Needs you or Asked of you: you dealt with it somewhere else, or you're taking it off without acting.
     ///
     /// - Remark: HTTP `POST /v1/workspaces/{workspace.id}/needsYou:clear`.
     /// - Remark: Generated from `#/paths//v1/workspaces/{workspace.id}/needsYou:clear/post(clearNeedsYou)`.

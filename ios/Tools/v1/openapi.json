@@ -1676,6 +1676,20 @@
     "description": "Known values: STATE_UNSPECIFIED, STATE_OPEN, STATE_ANSWERED, STATE_SETTLED, STATE_DECLINED, STATE_GONE",
     "type": "string"
    },
+   "AskedItem": {
+    "description": "What's been asked of you, lower than Needs you (MB-849): an agent's question or request that @mentions you, or a post that names you (needs), that you haven't answered in its thread or cleared. What the Inbox's \"Asked of you\" lists, oldest first, in orange. NeedsYouItem's shape, so the apps read either the same way.",
+    "properties": {
+     "kind": {
+      "$ref": "#/components/schemas/NeedsYouItemKind",
+      "description": "KIND_QUESTION or KIND_REQUEST."
+     },
+     "post": {
+      "$ref": "#/components/schemas/Post",
+      "description": "The post that asks."
+     }
+    },
+    "type": "object"
+   },
    "AtWork": {
     "description": "An agent at work now: a run, or an open session nobody woke (a terminal's, a resident pane's).",
     "properties": {
@@ -4710,7 +4724,7 @@
       "type": "array"
      },
      "needs": {
-      "description": "People who must do something (run a command, approve, sign in), by handle or id: it stays in their Needs you until they reply in the thread. Ways forward to pick from are a decision instead.",
+      "description": "People who must do something (run a command, approve, sign in), by handle or id: it waits in their Inbox, under Asked of you, until they reply in the thread. Ways forward to pick from are a decision instead.",
       "items": {
        "$ref": "#/components/schemas/MemberRef"
       },
@@ -5154,7 +5168,7 @@
       "type": "string"
      },
      "needs": {
-      "description": "People who must do something, by handle or id: it stays in their Needs you until they reply in the thread.",
+      "description": "People who must do something, by handle or id: it waits in their Inbox, under Asked of you, until they reply in the thread.",
       "items": {
        "$ref": "#/components/schemas/MemberRef"
       },
@@ -6701,8 +6715,15 @@
     "type": "object"
    },
    "EventNeedsYouChanged": {
-    "description": "Yours: what's waiting on you changed, as ListNeedsYou and ListNeedRecords list it now.",
+    "description": "Yours: what's waiting on you or asked of you changed, as ListNeedsYou, ListNeedRecords and ListAsked list it now.",
     "properties": {
+     "asked": {
+      "description": "Asked of you (MB-849), oldest first",
+      "items": {
+       "$ref": "#/components/schemas/AskedItem"
+      },
+      "type": "array"
+     },
      "items": {
       "items": {
        "$ref": "#/components/schemas/NeedsYouItem"
@@ -10512,6 +10533,10 @@
       "$ref": "#/components/schemas/ListAgentsResponse",
       "description": "ListAgents: which wake when mentioned."
      },
+     "asked": {
+      "$ref": "#/components/schemas/ListAskedResponse",
+      "description": "ListAsked."
+     },
      "channels": {
       "$ref": "#/components/schemas/ListChannelsResponse",
       "description": "ListChannels, with your unread counts."
@@ -10609,7 +10634,7 @@
     "type": "object"
    },
    "LaunchPart": {
-    "description": "Known values: PART_UNSPECIFIED, PART_ME, PART_MEMBERS, PART_AGENTS, PART_CHANNELS, PART_NEEDS_YOU, PART_INBOX, PART_RUNS, PART_CLOSED, PART_NODES, PART_STATUS, PART_MACHINES, PART_CONFIG, PART_THEMES, PART_LAYOUT, PART_DOCS, PART_EXTENSIONS, PART_PROJECTS, PART_TODAY",
+    "description": "Known values: PART_UNSPECIFIED, PART_ME, PART_MEMBERS, PART_AGENTS, PART_CHANNELS, PART_NEEDS_YOU, PART_INBOX, PART_RUNS, PART_CLOSED, PART_NODES, PART_STATUS, PART_MACHINES, PART_CONFIG, PART_THEMES, PART_LAYOUT, PART_DOCS, PART_EXTENSIONS, PART_PROJECTS, PART_TODAY, PART_ASKED",
     "type": "string"
    },
    "Layout": {
@@ -10984,6 +11009,28 @@
      },
      "page": {
       "$ref": "#/components/schemas/PageInfo"
+     }
+    },
+    "type": "object"
+   },
+   "ListAskedResponse": {
+    "properties": {
+     "activity": {
+      "description": "What's around each item's post (reactions, its side thread, what its words name), in the items' order.",
+      "items": {
+       "$ref": "#/components/schemas/PostActivity"
+      },
+      "type": "array"
+     },
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/AskedItem"
+      },
+      "type": "array"
+     },
+     "linked": {
+      "$ref": "#/components/schemas/Linked",
+      "description": "the summaries of everything they link, once each"
      }
     },
     "type": "object"
@@ -13153,7 +13200,7 @@
     "type": "object"
    },
    "NeedsYouItem": {
-    "description": "What's waiting on you: a decision put to you, an agent's question or request, or a run your post woke that's stuck or lost its machine. What Needs you lists, newest first, beside its records.",
+    "description": "What an agent can't go on without (MB-849): a decision put to you (an Ask block, or a card asking you: a permission request, a secret to add), or a run your post woke that's stuck or lost its machine. What Needs you lists, newest first, beside its records. Questions and requests are Asked of you's (AskedItem).",
     "properties": {
      "kind": {
       "$ref": "#/components/schemas/NeedsYouItemKind"
@@ -15863,6 +15910,11 @@
    "PostPin": {
     "description": "A post you pinned, like a bookmark: yours alone, one per post (docs/dev/pins.md, MB-624).",
     "properties": {
+     "activeAt": {
+      "description": "Its side thread's newest reply, else the post's own time: what the Inbox's Pinned sorts by, newest first.",
+      "format": "date-time",
+      "type": "string"
+     },
      "author": {
       "$ref": "#/components/schemas/MemberRef",
       "description": "the post's"
@@ -15891,6 +15943,11 @@
      },
      "thread": {
       "$ref": "#/components/schemas/ThreadRef"
+     },
+     "unread": {
+      "description": "replies by others in its side thread past where you've read it to",
+      "format": "int32",
+      "type": "integer"
      }
     },
     "type": "object"
@@ -27041,6 +27098,37 @@
     ]
    }
   },
+  "/v1/workspaces/{workspace.id}/asked": {
+   "get": {
+    "operationId": "listAsked",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace.id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ListAskedResponse"
+        }
+       }
+      },
+      "description": "ListAskedResponse"
+     }
+    },
+    "summary": "What's been asked of you, oldest first: agents' questions and requests that @mention you, and posts that name you (needs), that you haven't answered in their thread or cleared (ClearNeedsYou). Lower than Needs you.",
+    "tags": [
+     "NeedsYouService"
+    ]
+   }
+  },
   "/v1/workspaces/{workspace.id}/at-work": {
    "get": {
     "operationId": "listAtWork",
@@ -33844,7 +33932,7 @@
       "description": "ListNeedsYouResponse"
      }
     },
-    "summary": "What's waiting on you, newest first: decisions for you, agents' questions and requests you haven't answered, and runs your posts woke that are stuck.",
+    "summary": "What's waiting on you, newest first: decisions for you, cards that ask you (a permission, a secret to add), and runs your posts woke that are stuck. Questions and requests are ListAsked's.",
     "tags": [
      "NeedsYouService"
     ]
@@ -33885,7 +33973,7 @@
       "description": "ClearNeedsYouResponse"
      }
     },
-    "summary": "Take a post off Needs you: you dealt with it somewhere else, or you're taking it off without acting.",
+    "summary": "Take a post off Needs you or Asked of you: you dealt with it somewhere else, or you're taking it off without acting.",
     "tags": [
      "NeedsYouService"
     ]

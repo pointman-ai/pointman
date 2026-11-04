@@ -191,7 +191,7 @@ def test_todays_own_sections_are_built_as_today_draws_them(env):  # noqa: F811
         "type": "TYPE_STAT", "title": "Asked", "data": {**ring[0], "rows": [[0, "nothing"]]}, "encoding": ring[1],
         "options": {"ring": True, "fill": 0}, "tone": "TONE_WARN", "link": "messageboard://asked"}}
     assert working == {"name": "ring.working", "chart": {
-        "type": "TYPE_STAT", "title": "Agents at work", "data": {**ring[0], "rows": [[1, "1 busy"]]},
+        "type": "TYPE_STAT", "title": "Agents", "data": {**ring[0], "rows": [[1, "1 busy"]]},
         "encoding": ring[1], "options": {"ring": True, "max": 1}, "tone": "TONE_INFO", "link": "messageboard://working"}}
     assert nodes == {"name": "ring.nodes", "chart": {
         "type": "TYPE_STAT", "title": "Nodes", "data": {**ring[0], "rows": [[0, "0 of 1 online"]]},

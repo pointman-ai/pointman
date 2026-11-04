@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 245)
+        XCTAssertEqual(keys.actions.count, 246)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -58,6 +58,8 @@ final class KeysTests: XCTestCase {
             "go.jump": ["cmd+k"], "go.inbox": ["cmd+0"], "go.next_unread": ["opt+down"], "go.previous_unread": ["opt+up"],
             "go.search": ["cmd+f"],
             "list.next": ["j"], "list.previous": ["k"], "list.reply": ["enter"], "list.select_post": ["right"], "list.done": ["e"],
+            // Asked of you all at once, in the inbox (MB-849)
+            "list.done_all": ["opt+e"],
             "list.shortcuts": ["shift+/"],
             "post.next": ["down", "j"], "post.previous": ["up", "k"], "post.react": ["r"], "post.edit": ["e"], "post.delete": ["delete"],
             "post.reply": ["enter"], "post.copy_link": ["l"], "post.copy_text": ["c"], "post.to_reply": ["escape"], "post.to_list": ["left"],
@@ -119,8 +121,9 @@ final class KeysTests: XCTestCase {
             "go.extensions": ["shift+cmd+x"],
             // an approval in Needs you: ↩ approves it (list.reply), ⌫ denies it (thread 10562)
             "list.deny": ["delete"],
-            // replies and side threads (docs/dev/replies.md): ↩ replies in the side thread, Q quotes in the thread, F follows
-            "post.quote": ["shift+enter", "q"], "post.follow": ["f"], "list.followed": ["f"],
+            // replies and side threads (docs/dev/replies.md): ↩ replies in the side thread, ⇧↩ or Q quotes in the thread, F follows;
+            // P in the inbox: your pins in place of what's for you (MB-849)
+            "post.quote": ["shift+enter", "q"], "post.follow": ["f"], "list.pinned": ["p"],
             // from a side thread's panel to the post it's on, in the thread (James, thread 649 [14224]): u for up
             "thread.side_root": ["opt+cmd+u"],
             // a side thread inside its thread's panel to a panel of its own (James, thread 649 [18017]): ⇧⌘O, and ⌃W T as

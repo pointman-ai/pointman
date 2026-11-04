@@ -108,6 +108,25 @@ final class LiveEventsTests: XCTestCase {
         XCTAssertFalse(model.boardReloadWaiting, "nothing asked")
     }
 
+    /// Asked of you (MB-849) comes on needs_you.changed beside Needs you's list, oldest first, as Needs you's shape; it's
+    /// lower than Needs you, so never on a badge. An event without it: nothing's asked.
+    func testAskedOfYouComesOnTheEvents() throws {
+        let model = try model()
+        XCTAssertNil(model.asked, "not known yet")
+        let linked = Typed.linked(threads: [Typed.threadSummary(40, channel: 3, title: "Chargers")])
+        let asks: [[String: Any]] = [
+            ["kind": "KIND_REQUEST", "post": Typed.post(810, thread: 40, author: 2, text: "Run /gcal add work", at: "2026-11-04T02:00:00Z")],
+            ["kind": "KIND_QUESTION", "post": Typed.post(812, thread: 40, author: 2, text: "@james a 140 W charger?", at: "2026-11-04T03:00:00Z")]]
+        model.apply([try event("ev_2", "needs_you.changed", ["asked": asks], channel: nil, thread: nil, linked: linked)])
+        XCTAssertEqual(model.asked?.map(\.id), [810, 812], "oldest first, as core sends them")
+        XCTAssertEqual(model.asked?.map(\.label), ["Request", "Question"])
+        XCTAssertEqual(model.badge(.today), 0, "asks aren't Needs you's")
+        XCTAssertEqual(model.badge(.needsYou), 0)
+        XCTAssertEqual(model.needsItem(post: 810), .post(810), "a post's menu offers Mark Complete and Dismiss on an ask")
+        model.apply([try event("ev_3", "needs_you.changed", channel: nil, thread: nil)])
+        XCTAssertEqual(model.asked, [], "answered: none asked")
+    }
+
     /// Today reads its sections again when core says they moved (today.updated), while it's on screen.
     func testTodayUpdatedReadsTodayAgain() async throws {
         let model = try model()

@@ -252,7 +252,7 @@ def rings(d: Day) -> list[dict]:
     from .people import nodes_out
     nodes = nodes_out(d.c, d.x, d.w.id)
     online, every = sum(1 for node in nodes if node.online), len(nodes)
-    working = {"type": "ring", "id": "ring.working", "value": len(busy), "tone": "info", "title": "Agents at work",
+    working = {"type": "ring", "id": "ring.working", "value": len(busy), "tone": "info", "title": "Agents",
                "fill": len(busy) / len(today) if today else 0,
                "detail": f"{len(busy)} busy" if busy else "none right now", "link": "messageboard://working"}
     if today:
