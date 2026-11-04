@@ -21,7 +21,7 @@ struct NeedsYouRowBackground: View {
 }
 
 /// Asked of you's header in the Inbox's For you (MB-849, the design page's): its name and count in orange, its order,
-/// and All Done (⌥E on the Mac), which clears them all with one Undo.
+/// and All done (⌥E on the Mac), which clears them all with one Undo.
 struct AskedHeader: View {
     let count: Int
     var allDone: (() -> Void)? = nil
@@ -36,7 +36,11 @@ struct AskedHeader: View {
                 .accessibilityLabel("Asked of you, \(count), oldest first")
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("asked-of-you")
-            Text("oldest first").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+            // on iOS the section header's own grey, as "Everything else" has (a .secondary in a header greys it twice)
+            Text("oldest first").font(.caption).accessibilityHidden(true)
+                #if os(macOS)
+                .foregroundStyle(.secondary)
+                #endif
             if !typeSize.isAccessibilitySize { Spacer(minLength: Space.s) }
             if let allDone {
                 Button(Self.allDoneTitle, action: allDone)
@@ -52,11 +56,8 @@ struct AskedHeader: View {
         .padding(.vertical, 2)
     }
 
-    #if os(macOS)
-    static let allDoneTitle = "All Done"
-    #else
+    /// sentence case on every device, as a button (the Mac's menu item keeps keys.toml's "All Done")
     static let allDoneTitle = "All done"
-    #endif
 }
 
 /// An Asked of you row's background in a list (MB-849): its orange tint, or the highlight's chip while its thread is open.
