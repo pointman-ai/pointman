@@ -117,8 +117,17 @@ final class JumpToLatestTests: XCTestCase {
     }
 
     /// Draws the button, plain and with a count, in light and dark (the PNG path is printed).
+    /// In each look James uses, Night, Day and Pulse (MB-868: in Night the counted button was white words on a white
+    /// pill, the chrome under the accent's ink), the look put back after.
     @MainActor func testRenderButton() throws {
-        for scheme in [ColorScheme.light, .dark] {
+        let kept = UserDefaults.standard.string(forKey: Look.key)
+        defer {
+            if let kept { UserDefaults.standard.set(kept, forKey: Look.key) } else { UserDefaults.standard.removeObject(forKey: Look.key) }
+            ActiveLook.shared.reload()
+        }
+        for (look, scheme) in [("night", ColorScheme.dark), ("day", .light), ("pulse", .dark)] {
+            UserDefaults.standard.set(look, forKey: Look.key)
+            ActiveLook.shared.reload()
             let view = HStack(spacing: 16) {
                 JumpToLatestButton(unseen: 0) {}
                 JumpToLatestButton(unseen: 3) {}
@@ -128,7 +137,7 @@ final class JumpToLatestTests: XCTestCase {
             renderer.scale = 2
             let image = try XCTUnwrap(renderer.nsImage)
             let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(image.tiffRepresentation)))
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent("jump-to-latest-\(scheme).png")
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("jump-to-latest-\(look).png")
             try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
             print("jump to latest render:", url.path)
         }
