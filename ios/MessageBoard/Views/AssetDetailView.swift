@@ -196,7 +196,7 @@ struct AssetDetailView: View {
                                     Text(Fmt.ago(ver.createdAt)).font(.mono(.caption2))
                                 }
                                 .padding(.horizontal, 10).padding(.vertical, 5)
-                                .background(on ? Color.accentColor : Color.secondary.opacity(0.15), in: Capsule())
+                                .background(on ? Tone.new : Color.secondary.opacity(0.15), in: Capsule())   // ink's own fill (MB-868)
                                 .foregroundStyle(on ? Tone.ink : Color.primary)
                             }
                             .buttonStyle(.plain)
@@ -597,7 +597,7 @@ struct NoteRow: View {
                     }
                     if let pinIndex {
                         Text("\(pinIndex)").font(.caption2.bold()).foregroundStyle(Tone.ink)
-                            .frame(width: 18, height: 18).background(Color.accentColor, in: Circle())
+                            .frame(width: 18, height: 18).background(Tone.new, in: Circle())   // ink's own fill (MB-868)
                     }
                     if let otherVersion {                       // shows the file at that version (MB-660)
                         Button { onVersion() } label: { Text("v\(otherVersion)").font(.caption2).foregroundStyle(Tone.new) }
