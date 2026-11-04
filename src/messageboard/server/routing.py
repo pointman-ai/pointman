@@ -3,32 +3,51 @@
 them; otherwise the last agent to post in the thread. When they find no one, every agent in the
 thread wakes, as before (`wakes`).
 
-For each such post (not a DM: those go to the other member; not a /command), routing_log records,
-side by side, the data for the "who answers" benchmark:
-- today: every agent that has posted in the thread (who woke before the rules);
-- rules: what wakes now;
-- model: GLiNER2.5-Decide's pick from the thread's agents (or the channel's, in a thread with none),
-  by their profile descriptions, with every candidate's score (the router service, deploy/router).
-Nothing logged here changes who wakes. On the board's own history the rules, with the model only
-where they find no one, were right on 97% of posts at 1.0 wake a post, against today's 95% at 2.25
-(bench/routing). The logs are the data to confirm that, fit a threshold for waking a second agent,
-and label for fine-tuning.
+**In shadow on the nodes (MB_ROUTER_NODES, JEV-19):** the fine-tuned router, v1 (one model for both questions),
+judges each such post: should anyone answer it (the gate), and who (the router). Core asks with a `router.decide` job
+(`ask`) for the machine the post was written on, or, for a post from the apps (no machine), the first of
+MB_ROUTER_APP_NODES that's on and runs the `router` extension. Nothing waits for it while posting. When the node
+answers (`settle`), pipeline P1 (routing_p1.json, `decide`) makes the decision:
+- the gate: someone answers when p_reply >= its cutoff;
+- the rule's pick stands where it's near-certain (continuation, one agent);
+- among several agents, a logistic combiner of the model's score and the rule's signals picks one;
+- with no agent in the thread yet, the model's top score among the channel's agents picks one.
+If a picked agent's machine is off, the backup is the best-ranked candidate whose machine is on.
+
+routing_log keeps, for each post, today's wakes (`woken`: everyone it really wakes now) beside v1's decision, which node
+judged it and how long it took. Nothing logged here changes who wakes. `report` reads it back.
+
+**What v1 reads is the bench's plan, not `plan`'s** (`bench_plan`): the previous post is the newest in the post's own
+stream (the main stream, or its side thread with that side thread's root), as v1 was trained and scored on WakeBench,
+and as the next model's data is built. The source of truth is the agent-router experiment: baseline.py's plan()
+(streams from boardlib.skey) for the state and the rule, combine.py's signals() for the case and the combiner's
+features, pipelines.py's route() and decide() for P1. Change those and this together. `plan` and `wakes` stay today's
+rule.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import math
 import re
+from pathlib import Path
 
-import httpx
-
+from ..env import env
 from . import db, names
 
 log = logging.getLogger("messageboard.routing")
 
 MENTION = re.compile(r"(?<![\w@/.`])@([a-z0-9][a-z0-9_-]*)")
 CHANNEL_RECENT = 300        # a thread with no agents yet: candidates are the agents among the channel's last posts
+
+KIND = "router.decide"      # the router extension's command on a node (its answer: settle)
+EXTENSION = "router"
+BY = "routing"              # who asks for those jobs: core itself, so they're never listed (v1/jobs.SHOWN) or posted about
+WAIT = 120                  # seconds a node has to answer; then its job is cancelled and the post's row says so
+APP_NODES = "nixos,mac-m4"  # MB_ROUTER_APP_NODES's default: where posts from the apps are judged, the first that's on
+INPUTS = ("v1", "v2")       # MB_ROUTER_INPUT: what the model reads (model_input)
+P1 = json.loads(Path(__file__).with_name("routing_p1.json").read_text(encoding="utf-8"))
 
 
 def wakeable(conn) -> dict[str, dict]:
@@ -99,49 +118,293 @@ def wakes(conn, message_id: int) -> tuple[str, ...] | None:
     return _DECIDED[message_id]
 
 
-def ask_model(url: str, state: str, labels: dict[str, str], http: httpx.Client) -> tuple[str | None, dict, float]:
-    """The router service's pick, every candidate's score, and how long it took (ms)."""
-    if not labels:
-        return None, {}, 0.0
-    if len(labels) == 1:
-        return next(iter(labels)), {next(iter(labels)): 1.0}, 0.0
-    r = http.post(f"{url.rstrip('/')}/route", json={"text": state, "labels": labels})
-    r.raise_for_status()
-    out = r.json()
-    return out["pick"], out["scores"], out["ms"]
+# ---------------------------------------------------------------- in shadow on the nodes
+
+def _stream(row) -> int | None:
+    """Which stream of its thread a post is in: its side thread's root, or None for the main stream (boardlib.skey)."""
+    return row["side_of"] if row["side_of"] and row["side_of"] != row["id"] else None
 
 
-def shadow_once(db_path, url: str, cursor: int | None, http: httpx.Client) -> int:
-    """Log routing for posts after `cursor` (None: start from the newest post, no backfill); returns
-    the new cursor."""
+def bench_plan(conn, m, candidates: list[str], wake: dict[str, dict]) -> dict:
+    """What v1 reads for a post `plan` decides, and what P1 decides from, built as the bench built them (the module's
+    docstring names the files): the state's lines, the rule's case and pick, and each candidate's signals for the
+    combiner. `candidates` are `plan`'s."""
+    root_id = m["thread_id"] or m["id"]
+    before = conn.execute("""SELECT m.id, m.body, m.side_of, a.handle, a.kind FROM messages m
+                             JOIN members a ON a.id = m.author_id
+                             WHERE (m.id = ? OR m.thread_id = ?) AND m.id < ? AND m.deleted = 0 ORDER BY m.id""",
+                          (root_id, root_id, m["id"])).fetchall()
+    stream = [q for q in before if _stream(q) == _stream(m) or q["id"] == m["side_of"]]
+    prev = stream[-1] if stream else (before[-1] if before else None)
+    rules: list[str] = []
+    if prev is not None and prev["kind"] == "human":           # continuing your post that named agents
+        rules = [h for h in dict.fromkeys(MENTION.findall(prev["body"] or "")) if h in wake]
+    case = "continuation" if rules else None
+    if not rules:
+        last = next((q["handle"] for q in reversed(stream or before) if q["handle"] in wake), None)
+        rules = [last] if last else []
+    case = case or ("no agent yet" if not rules else "one agent" if len(candidates) == 1 else "several agents")
+    order = [q["handle"] for q in reversed(stream or before) if q["handle"] in wake]
+    recency = {h: i for i, h in enumerate(dict.fromkeys(order))}
+    replied = conn.execute("SELECT a.handle FROM messages x JOIN members a ON a.id = x.author_id WHERE x.id = ?",
+                           (m["reply_to"],)).fetchone() if m["reply_to"] else None
+    named = {h for q in before if q["kind"] == "human" for h in MENTION.findall(q["body"] or "")}
+    feats = {h: {"last": float(h in rules), "reply": float(replied is not None and h == replied[0]),
+                 "recency": 1 / (1 + recency.get(h, 9)), "count": math.log1p(order.count(h)),
+                 "named": float(h in named)} for h in candidates}
+    title = conn.execute("SELECT title FROM messages WHERE id = ?", (root_id,)).fetchone()[0] or ""
+    channel = conn.execute("SELECT name FROM channels WHERE id = ?", (m["channel_id"],)).fetchone()[0]
+    author = conn.execute("SELECT handle FROM members WHERE id = ?", (m["author_id"],)).fetchone()[0]
+    lines = [f"Thread “{title}” in #{channel}."]
+    if prev is not None:
+        lines.append(f"Previous post, by @{prev['handle']}: {' '.join((prev['body'] or '').split())[:300]}")
+    lines.append(f"New post, by @{author}: {' '.join((m['body'] or '').split())[:700]}")
+    return {"case": case, "rules": rules, "feats": feats, "lines": lines}
+
+
+def machine_of(member: dict | None) -> str | None:
+    from . import permissions
+
+    return permissions.machine_of(member) if member else None
+
+
+def input_version() -> str:
+    """MB_ROUTER_INPUT, v1 unless it's set: anything else is an error that names it."""
+    from . import settings
+
+    version = env("ROUTER_INPUT", "v1")
+    if version not in INPUTS:
+        raise settings.SettingError(f"{settings.given('ROUTER_INPUT')}={version!r}: it's v1 or v2")
+    return version
+
+
+def model_input(lines: list[str], candidates: list[str], wake: dict[str, dict], online: set[str],
+                version: str) -> tuple[str, list[str]]:
+    """The state the model reads and the candidates it scores. v1: as it was trained, every candidate. v2 (the next
+    model's data): a last line naming the candidates whose machine is off, `Offline now: @a, @b (nixos); @c (mac-m4)`
+    (grouped by machine in the order of each group's first agent), and those agents left out; no line when all are on."""
+    off: dict[str, list[str]] = {}
+    if version == "v2":
+        for h in candidates:
+            machine = machine_of(wake.get(h))
+            if machine and machine not in online:
+                off.setdefault(machine, []).append(h)
+    if not off:
+        return "\n".join(lines), list(candidates)
+    line = "Offline now: " + "; ".join(f"{', '.join('@' + h for h in hs)} ({mc})" for mc, hs in off.items())
+    gone = {h for hs in off.values() for h in hs}
+    return "\n".join([*lines, line]), [h for h in candidates if h not in gone]
+
+
+def woken(conn, m, p: dict, wake: dict[str, dict]) -> list[str]:
+    """Everyone a person's post with no @mention wakes today (board.WAKE_RULES and wake_item): the agent it replies to,
+    the agents following its side thread, those its `needs` names, and for a main-stream post that replies to nothing,
+    the thread's agents `wakes` leaves (its rules', else all of them)."""
+    out: list[str] = []
+    if m["reply_to"]:
+        out += [r[0] for r in conn.execute("SELECT a.handle FROM messages x JOIN members a ON a.id = x.author_id "
+                                           "WHERE x.id = ?", (m["reply_to"],))]
+    if m["side_of"]:
+        out += [r[0] for r in conn.execute("""SELECT a.handle FROM side_follows f JOIN members a ON a.id = f.member_id
+                                              WHERE f.root_id = ? AND f.followed_at <= ? ORDER BY f.followed_at, a.id""",
+                                           (m["side_of"], m["created_at"]))]
+    elif not m["reply_to"]:
+        out += [h for h in p["today"] if not p["rules"] or h in p["rules"]]
+    needs = [i for i in (db.loads(m["meta"], {}) or {}).get("needs") or [] if isinstance(i, int)]
+    if needs:
+        out += [r[0] for r in conn.execute(f"SELECT handle FROM members WHERE id IN ({','.join('?' * len(needs))})",
+                                           needs)]
+    return [h for h in dict.fromkeys(out) if h in wake]
+
+
+def app_nodes() -> list[str]:
+    """MB_ROUTER_APP_NODES: the machines that judge posts from the apps, in order (none: today's rule alone)."""
+    return [x.strip() for x in (env("ROUTER_APP_NODES", APP_NODES) or "").split(",") if x.strip()]
+
+
+def node_for(conn, machine: str | None) -> tuple[str | None, str | None]:
+    """Where a post is judged: (the machine, None), or (None, why it isn't). Its own machine if that's on and runs the
+    router; one from the apps (no machine) on the first of MB_ROUTER_APP_NODES that is, or nowhere when that's empty."""
+    from . import ext_commands, needs
+
+    ready = set(ext_commands.machines_running(conn, EXTENSION)) & needs.online_machines(conn)
+    if machine:
+        return (machine, None) if machine in ready else (None, f"{machine} isn't on with the {EXTENSION} extension")
+    order = app_nodes()
+    if not order:
+        return None, "posts from the apps keep today's rule alone (MB_ROUTER_APP_NODES is empty)"
+    return next(((x, None) for x in order if x in ready),
+                (None, f"none of {', '.join(order)} is on with the {EXTENSION} extension"))
+
+
+def ask(conn, message_id: int) -> int | None:
+    """A post routing decides: its row in routing_log with today's wakes, and its `router.decide` job for the node that
+    judges it. The job's id; None for a post routing doesn't decide, one logged already, or one no node can judge
+    now (its row says why)."""
+    from . import needs
+
+    p = plan(conn, message_id)
+    if p is None:
+        return None
+    m = conn.execute(f"SELECT *, {names.machine_named('messages.machine_id')} FROM messages WHERE id = ?",
+                     (message_id,)).fetchone()
+    wake = wakeable(conn)
+    b = bench_plan(conn, m, p["candidates"], wake)
+    version = input_version()
+    state, candidates = model_input(b["lines"], p["candidates"], wake, needs.online_machines(conn), version)
+    node, why = node_for(conn, m["machine"])
+    workspace = conn.execute("SELECT workspace_id FROM channels WHERE id = ?", (m["channel_id"],)).fetchone()[0]
+    signals = {"rules": b["rules"], "feats": b["feats"], "candidates": candidates}
+    today = woken(conn, m, p, wake)
+    t = db.now()
+    with db.transaction(conn):
+        if conn.execute("""INSERT INTO routing_log (message_id, created_at, today, rules, candidates, wakes, rule_case,
+                                                    input, signals, node, error)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (message_id) DO NOTHING
+                           RETURNING message_id""",
+                        (message_id, t, json.dumps(p["today"]), json.dumps(p["rules"]), json.dumps(p["candidates"]),
+                         json.dumps(today), b["case"], version, json.dumps(signals), node,
+                         why)).fetchone() is None or node is None:
+            return None
+        params = {"post": f"post_{message_id}", "state": state,
+                  "candidates": {h: describe(wake[h]) for h in candidates},
+                  "need_router": b["case"] in ("several agents", "no agent yet") and len(candidates) >= 2,
+                  "cutoff": P1["cutoff"]}
+        rid = conn.execute("""INSERT INTO requests (kind, params, created_by, machine_id, workspace_id, created_at,
+                                                    updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                           (KIND, db.dumps(params), BY, names.known_machine(conn, node), workspace, t, t)).fetchone()[0]
+        conn.execute("UPDATE routing_log SET job = ? WHERE message_id = ?", (rid, message_id))
+    log.info("routing (shadow) [%d]: %s, today wakes %s; asked %s (job %d)", message_id, b["case"], today, node, rid)
+    return rid
+
+
+def combine(score: float, top: bool, f: dict) -> float:
+    """P1's combiner: how likely a candidate is the one to answer, from the model's score and the rule's signals."""
+    s = min(max(score, 1e-6), 1 - 1e-6)
+    x = [math.log(s / (1 - s)), float(top), f["last"], f["reply"], f["recency"], f["count"], f["named"]]
+    return 1 / (1 + math.exp(-(P1["intercept"] + sum(c * v for c, v in zip(P1["coef"], x)))))
+
+
+def decide(case: str, rules: list[str], candidates: list[str], feats: dict, p_reply: float, scores: dict[str, float],
+           up: set[str]) -> dict:
+    """P1 for one post: whether anyone answers (`says`), whom it wakes (`pick`, none when the gate says no one), and,
+    when a pick's machine is off (not in `up`), the backup: the best-ranked candidate whose machine is on (by the
+    combiner where it ran, else the model's score, else how recently they posted)."""
+    says = p_reply >= P1["cutoff"]
+    scored = {h: scores[h] for h in candidates if h in scores}
+    combined: dict[str, float] = {}
+    pick: list[str] = []
+    if says:
+        if case in ("continuation", "one agent"):
+            pick = list(rules)
+        elif case == "several agents" and len(scored) >= 2:
+            top = max(scored, key=scored.get)
+            combined = {h: combine(scored.get(h, 1e-6), h == top, feats[h]) for h in candidates}
+            pick = [max(candidates, key=combined.get)]
+        elif case == "no agent yet":
+            pick = [max(scored, key=scored.get)] if scored else candidates[:1] if len(candidates) == 1 else []
+        else:
+            pick = list(rules)
+    off = [h for h in pick if h not in up]
+    backup = None
+    if off:
+        by = combined or scored or {h: feats[h]["recency"] for h in candidates}
+        options = [h for h in candidates if h in up and h not in pick]
+        backup = max(options, key=lambda h: by.get(h, -1.0)) if options else None
+    return {"says": says, "pick": pick, "backup": backup, "pick_online": not off,
+            "combined": {h: round(v, 4) for h, v in combined.items()}}
+
+
+def _answer(result) -> tuple[dict | None, str | None]:
+    """A node's answer as P1 takes it, or why it can't."""
+    if not isinstance(result, dict):
+        return None, "the node's answer isn't a record"
+    p = result.get("p_reply")
+    if isinstance(p, bool) or not isinstance(p, (int, float)) or not 0 <= p <= 1:
+        return None, f"p_reply {p!r} isn't a number from 0 to 1"
+    scores = result.get("scores") or {}
+    if not isinstance(scores, dict) or any(isinstance(v, bool) or not isinstance(v, (int, float))
+                                           for v in scores.values()):
+        return None, "scores aren't {handle: number}"
+    ms = result.get("ms")
+    text = lambda k, n: str(result[k])[:n] if result.get(k) not in (None, "") else None   # noqa: E731
+    return {"p_reply": float(p), "scores": {str(k): float(v) for k, v in scores.items()},
+            "ms": float(ms) if isinstance(ms, (int, float)) and not isinstance(ms, bool) else None,
+            "model": text("model", 40), "weights": text("weights_sha256", 12), "device": text("device", 12),
+            "threads": result["threads"] if isinstance(result.get("threads"), int) else None}, None
+
+
+def settle(conn, job) -> None:
+    """A `router.decide` job has ended: P1's decision from its answer, or why there's none, in its post's row (once);
+    and the job keeps only which post it was for, as its state quoted the post. Inside the caller's transaction."""
+    from . import needs
+
+    row = conn.execute("SELECT * FROM routing_log WHERE job = ?", (job["id"],)).fetchone()
+    if row is None or row["p_reply"] is not None or row["error"] is not None:
+        return
+    answer, problem = _answer(db.loads(job["result"])) if job["status"] == "done" else \
+        (None, f"{job['status']}: {job['message'] or 'no reason given'}")
+    if answer is None:
+        conn.execute("UPDATE routing_log SET error = ? WHERE message_id = ?", (problem[:300], row["message_id"]))
+    else:
+        signals = db.loads(row["signals"], {}) or {}
+        wake, online = wakeable(conn), needs.online_machines(conn)
+        up = {h for h in {*signals["candidates"], *signals["rules"]}       # a continuation's may not be candidates
+              if h in wake and machine_of(wake[h]) in online | {None}}
+        d = decide(row["rule_case"], signals["rules"], signals["candidates"], signals["feats"], answer["p_reply"],
+                   answer["scores"], up)
+        posted = conn.execute("SELECT created_at FROM messages WHERE id = ?", (row["message_id"],)).fetchone()[0]
+        conn.execute("""UPDATE routing_log SET p_reply = ?, gate_says = ?, pick = ?, backup = ?, pick_online = ?,
+                            scores = ?, combined = ?, model = ?, weights = ?, device = ?, threads = ?, model_ms = ?,
+                            total_ms = ? WHERE message_id = ?""",
+                     (answer["p_reply"], d["says"], json.dumps(d["pick"]), d["backup"], d["pick_online"],
+                      json.dumps(answer["scores"]), json.dumps(d["combined"]), answer["model"], answer["weights"],
+                      answer["device"], answer["threads"], answer["ms"], (job["updated_at"] - posted) * 1000,
+                      row["message_id"]))
+    conn.execute("UPDATE requests SET params = ? WHERE id = ?",
+                 (db.dumps({"post": f"post_{row['message_id']}"}), job["id"]))
+
+
+def expire(conn) -> None:
+    """Rows still waiting on their node: settled from a job that ended without its report reaching `settle` (a node
+    that leaves the stream fails its jobs there), or after WAIT with their job cancelled, so a node that comes back
+    later doesn't judge old posts."""
+    for r in conn.execute(f"""{names.JOBS} WHERE id IN (SELECT job FROM routing_log
+                                                       WHERE job IS NOT NULL AND p_reply IS NULL AND error IS NULL)"""
+                          ).fetchall():
+        if r["status"] in ("queued", "running") and db.now() - r["created_at"] < WAIT:
+            continue
+        with db.transaction(conn):
+            conn.execute("""UPDATE requests SET status = 'cancelled', message = ?, updated_at = ?
+                            WHERE id = ? AND status IN ('queued', 'running')""",
+                         (f"no answer in {WAIT} s", db.now(), r["id"]))
+            settle(conn, conn.execute(f"{names.JOBS} WHERE id = ?", (r["id"],)).fetchone())
+
+
+def shadow_once(db_path, cursor: int | None) -> tuple[int, int]:
+    """Ask for v1's decision on the posts after `cursor` (None: start from the newest post, no backfill), and settle
+    the rows whose node didn't answer: the new cursor, and how many jobs it queued."""
     conn = db.connect(db_path)
     try:
         if cursor is None:
-            cursor = conn.execute("SELECT COALESCE(MAX(id), 0) FROM messages").fetchone()[0]
-            return cursor
+            return conn.execute("SELECT COALESCE(MAX(id), 0) FROM messages").fetchone()[0], 0
+        expire(conn)
+        asked = 0
         for (mid,) in conn.execute("SELECT id FROM messages WHERE id > ? ORDER BY id LIMIT 50", (cursor,)).fetchall():
             cursor = mid
-            p = plan(conn, mid)
-            if p is None:
-                continue
-            pick, scores, ms, error = None, {}, 0.0, None
             try:
-                pick, scores, ms = ask_model(url, p["state"], p["labels"], http)
-            except Exception as e:                      # the service is down or slow: log the rest anyway
-                error = f"{type(e).__name__}: {e}"[:300]
-            conn.execute("""INSERT INTO routing_log (message_id, created_at, today, rules, candidates,
-                            model, scores, model_ms, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                            ON CONFLICT (message_id) DO UPDATE SET created_at = excluded.created_at,
-                                today = excluded.today, rules = excluded.rules, candidates = excluded.candidates,
-                                model = excluded.model, scores = excluded.scores, model_ms = excluded.model_ms,
-                                error = excluded.error""",
-                         (mid, db.now(), json.dumps(p["today"]), json.dumps(p["rules"]), json.dumps(p["candidates"]),
-                          pick, json.dumps(scores), ms, error))
-            log.info("routing (shadow) [%d]: today %s, rules %s, model %s (%.0f ms)%s", mid, p["today"], p["rules"],
-                     pick, ms, f" error {error}" if error else "")
-        return cursor
+                asked += ask(conn, mid) is not None
+            except Exception:  # noqa: BLE001 - one post's failure mustn't stop the shadow for the rest
+                log.exception("routing (shadow) [%d] failed", mid)
+        return cursor, asked
     finally:
         conn.close()
+
+
+# ---------------------------------------------------------------- reading the log
+
+def _list(value) -> list | None:
+    return json.loads(value) if value else None
 
 
 def report(conn, limit: int = 100) -> list[dict]:
@@ -162,8 +425,49 @@ def report(conn, limit: int = 100) -> list[dict]:
             if a["handle"] not in answered:
                 answered.append(a["handle"])
         out.append({"message_id": m["id"], "thread_id": root_id, "at": r["created_at"], "body": (m["body"] or "")[:300],
-                    "today": json.loads(r["today"]), "rules": json.loads(r["rules"]), "model": r["model"],
+                    "today": json.loads(r["today"]), "rules": json.loads(r["rules"]), "wakes": _list(r["wakes"]),
+                    "case": r["rule_case"], "input": r["input"], "node": r["node"], "job": r["job"],
+                    "p_reply": r["p_reply"], "gate_says": r["gate_says"], "pick": _list(r["pick"]),
+                    "backup": r["backup"], "pick_online": r["pick_online"], "model": r["model"],
+                    "weights": r["weights"], "device": r["device"], "threads": r["threads"],
                     "scores": json.loads(r["scores"] or "{}"), "candidates": json.loads(r["candidates"]),
-                    "model_ms": r["model_ms"], "error": r["error"], "answered": answered})
+                    "model_ms": r["model_ms"], "total_ms": r["total_ms"], "error": r["error"], "answered": answered})
     return out
 
+
+def _pct(values: list[float], q: float) -> float | None:
+    values = sorted(values)
+    return round(values[min(len(values) - 1, int(q * len(values)))], 1) if values else None
+
+
+def counts(rows: list[dict]) -> dict:
+    """v1 against today's wakes, over report's rows that v1's shadow logged: how many it judged, how often it wakes
+    the same agents, fewer, others or no one, how many wakes a post each makes, how often each woke an agent that
+    then answered, and how long v1 took (on its node, and from the post to core having the answer)."""
+    shadow = [r for r in rows if r["input"]]
+    judged = [r for r in shadow if r["p_reply"] is not None]
+    same = fewer = other = none = 0
+    for r in judged:
+        pick, today = set(r["pick"] or []), set(r["wakes"] or [])
+        if pick == today:
+            same += 1
+        elif not pick:
+            none += 1
+        elif pick < today:
+            fewer += 1
+        else:
+            other += 1
+    answered = [r for r in judged if r["answered"]]
+    hit = lambda key: sum(bool(set(r[key] or []) & set(r["answered"])) for r in answered)  # noqa: E731
+    return {"posts": len(shadow), "judged": len(judged), "not_judged": len(shadow) - len(judged),
+            "gate_says_no_one": sum(not r["gate_says"] for r in judged),
+            "v1_vs_today": {"same": same, "fewer": fewer, "others": other, "no_one": none},
+            "wakes_a_post": {"today": round(sum(len(r["wakes"] or []) for r in judged) / max(len(judged), 1), 2),
+                             "v1": round(sum(len(r["pick"] or []) for r in judged) / max(len(judged), 1), 2)},
+            "woke_who_answered": {"of": len(answered), "today": hit("wakes"), "v1": hit("pick")},
+            "pick_offline": sum(r["pick_online"] is False for r in judged),
+            "model_ms": {"p50": _pct([r["model_ms"] for r in judged if r["model_ms"] is not None], 0.5),
+                         "p95": _pct([r["model_ms"] for r in judged if r["model_ms"] is not None], 0.95)},
+            "total_ms": {"p50": _pct([r["total_ms"] for r in judged if r["total_ms"] is not None], 0.5),
+                         "p95": _pct([r["total_ms"] for r in judged if r["total_ms"] is not None], 0.95)},
+            "nodes": sorted({r["node"] for r in judged if r["node"]})}

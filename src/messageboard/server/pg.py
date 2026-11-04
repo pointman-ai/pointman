@@ -1228,6 +1228,30 @@ CREATE TABLE IF NOT EXISTS routing_log (
     model_ms double precision,
     error text
 );
+-- routing in shadow on the nodes (routing.py, JEV-19): who the post wakes today, the rule's case, what the model read
+-- (v1, v2) and the bench's signals, the node and its router.decide job, then P1's decision from its answer: the gate's
+-- p_reply and verdict, the pick (a JSON list), the backup when a pick's machine is off, the combiner's scores, the
+-- model, its weights and device, and the time on the node and from the post to core having the answer
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS wakes text;
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS rule_case text;
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS input text;
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS signals text;
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS node text;
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS job bigint;
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS p_reply double precision;
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS gate_says boolean;
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS pick text;
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS backup text;
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS pick_online boolean;
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS combined text;
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS weights text;
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS device text;
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS threads integer;
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS total_ms double precision;
+CREATE INDEX IF NOT EXISTS routing_log_job ON routing_log(job) WHERE job IS NOT NULL;
+-- the October router's rows (GLiNER2.5-Decide over HTTP) kept its pick in `model`: it's in `pick` now, as v1's is
+UPDATE routing_log SET pick = json_build_array(model)::text, model = 'GLiNER2.5-Decide'
+ WHERE input IS NULL AND job IS NULL AND pick IS NULL AND model IS NOT NULL;
 CREATE TABLE IF NOT EXISTS needs_you_done (
     member_id bigint NOT NULL REFERENCES members(id),
     message_id bigint NOT NULL REFERENCES messages(id),
