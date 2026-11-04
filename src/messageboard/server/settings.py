@@ -109,9 +109,9 @@ SETTINGS: tuple[Setting, ...] = (
     S("ROUTER_NODES", "bool", "", "Routing in shadow on the nodes: each person's post with no @mention goes to a "
       "node's `router` extension as a `router.decide` job, and core logs whom it would wake beside whom today's rule "
       "wakes (`GET /api/admin/routing`). It wakes no one.", "switches"),
-    S("ROUTER_APP_NODES", "list", "nixos,mac-m4", "With ROUTER_NODES: the machines that judge posts from the apps "
-      "(which have no machine), comma-separated, the first one on with the `router` extension. Empty: those posts keep "
-      "today's rule alone, logged and not judged.", "switches"),
+    S("ROUTER_APP_NODES", "list", "mac-m4,nixos", "With ROUTER_NODES: the machines that judge posts from the apps "
+      "(which have no machine), fastest first, comma-separated: the first one on with the `router` extension takes "
+      "each. Empty: those posts keep today's rule alone, logged and not judged.", "switches"),
     S("ROUTER_INPUT", "enum", "v1", "With ROUTER_NODES: what the model reads. `v1` as v1 was trained: the thread, the "
       "previous post and the new one, and every candidate. `v2` adds a last line naming the candidates whose machine "
       "is off, and leaves them out.", "switches", values=("v1", "v2")),

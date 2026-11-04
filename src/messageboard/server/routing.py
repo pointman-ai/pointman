@@ -45,7 +45,7 @@ KIND = "router.decide"      # the router extension's command on a node (its answ
 EXTENSION = "router"
 BY = "routing"              # who asks for those jobs: core itself, so they're never listed (v1/jobs.SHOWN) or posted about
 WAIT = 120                  # seconds a node has to answer; then its job is cancelled and the post's row says so
-APP_NODES = "nixos,mac-m4"  # MB_ROUTER_APP_NODES's default: where posts from the apps are judged, the first that's on
+APP_NODES = "mac-m4,nixos"  # MB_ROUTER_APP_NODES's default: where posts from the apps are judged, the first that's on
 INPUTS = ("v1", "v2")       # MB_ROUTER_INPUT: what the model reads (model_input)
 P1 = json.loads(Path(__file__).with_name("routing_p1.json").read_text(encoding="utf-8"))
 
@@ -326,10 +326,11 @@ def _answer(result) -> tuple[dict | None, str | None]:
     if not isinstance(scores, dict) or any(isinstance(v, bool) or not isinstance(v, (int, float))
                                            for v in scores.values()):
         return None, "scores aren't {handle: number}"
-    ms = result.get("ms")
+    number = lambda k: float(result[k]) if isinstance(result.get(k), (int, float)) \
+        and not isinstance(result.get(k), bool) else None  # noqa: E731
     text = lambda k, n: str(result[k])[:n] if result.get(k) not in (None, "") else None   # noqa: E731
     return {"p_reply": float(p), "scores": {str(k): float(v) for k, v in scores.items()},
-            "ms": float(ms) if isinstance(ms, (int, float)) and not isinstance(ms, bool) else None,
+            "ms": number("ms"), "load_ms": number("load_ms"),
             "model": text("model", 40), "weights": text("weights_sha256", 12), "device": text("device", 12),
             "threads": result["threads"] if isinstance(result.get("threads"), int) else None}, None
 
@@ -342,8 +343,9 @@ def settle(conn, job) -> None:
     row = conn.execute("SELECT * FROM routing_log WHERE job = ?", (job["id"],)).fetchone()
     if row is None or row["p_reply"] is not None or row["error"] is not None:
         return
+    # a failure's message as the node gives it: the router's code first (no_weights, bad_params, model_error…)
     answer, problem = _answer(db.loads(job["result"])) if job["status"] == "done" else \
-        (None, f"{job['status']}: {job['message'] or 'no reason given'}")
+        (None, job["message"] or "failed" if job["status"] == "failed" else f"cancelled: {job['message'] or 'by hand'}")
     if answer is None:
         conn.execute("UPDATE routing_log SET error = ? WHERE message_id = ?", (problem[:300], row["message_id"]))
     else:
@@ -356,10 +358,11 @@ def settle(conn, job) -> None:
         posted = conn.execute("SELECT created_at FROM messages WHERE id = ?", (row["message_id"],)).fetchone()[0]
         conn.execute("""UPDATE routing_log SET p_reply = ?, gate_says = ?, pick = ?, backup = ?, pick_online = ?,
                             scores = ?, combined = ?, model = ?, weights = ?, device = ?, threads = ?, model_ms = ?,
-                            total_ms = ? WHERE message_id = ?""",
+                            load_ms = ?, total_ms = ? WHERE message_id = ?""",
                      (answer["p_reply"], d["says"], json.dumps(d["pick"]), d["backup"], d["pick_online"],
                       json.dumps(answer["scores"]), json.dumps(d["combined"]), answer["model"], answer["weights"],
-                      answer["device"], answer["threads"], answer["ms"], (job["updated_at"] - posted) * 1000,
+                      answer["device"], answer["threads"], answer["ms"], answer["load_ms"],
+                      (job["updated_at"] - posted) * 1000,
                       row["message_id"]))
     conn.execute("UPDATE requests SET params = ? WHERE id = ?",
                  (db.dumps({"post": f"post_{row['message_id']}"}), job["id"]))
@@ -431,7 +434,8 @@ def report(conn, limit: int = 100) -> list[dict]:
                     "backup": r["backup"], "pick_online": r["pick_online"], "model": r["model"],
                     "weights": r["weights"], "device": r["device"], "threads": r["threads"],
                     "scores": json.loads(r["scores"] or "{}"), "candidates": json.loads(r["candidates"]),
-                    "model_ms": r["model_ms"], "total_ms": r["total_ms"], "error": r["error"], "answered": answered})
+                    "model_ms": r["model_ms"], "load_ms": r["load_ms"], "total_ms": r["total_ms"], "error": r["error"],
+                    "answered": answered})
     return out
 
 
@@ -466,6 +470,7 @@ def counts(rows: list[dict]) -> dict:
                              "v1": round(sum(len(r["pick"] or []) for r in judged) / max(len(judged), 1), 2)},
             "woke_who_answered": {"of": len(answered), "today": hit("wakes"), "v1": hit("pick")},
             "pick_offline": sum(r["pick_online"] is False for r in judged),
+            "loaded_first": sum(bool(r["load_ms"]) for r in judged),     # the model loaded for that post
             "model_ms": {"p50": _pct([r["model_ms"] for r in judged if r["model_ms"] is not None], 0.5),
                          "p95": _pct([r["model_ms"] for r in judged if r["model_ms"] is not None], 0.95)},
             "total_ms": {"p50": _pct([r["total_ms"] for r in judged if r["total_ms"] is not None], 0.5),

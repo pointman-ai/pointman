@@ -663,7 +663,7 @@ model in core decides which agent should answer it first. That agent can hand it
 - **Core decides, a node judges.** A fine-tuned GLiNER2.5 (v1) answers both questions: should anyone
   reply, and who. It runs in each node's `router` extension, for latency and with no new servers.
   In shadow (`MB_ROUTER_NODES`), core sends each post to the node it was written on as a
-  `router.decide` job, and posts from the apps to `MB_ROUTER_APP_NODES`. It applies pipeline P1
+  `router.decide` job, and posts from the apps to the fastest node that's on (`MB_ROUTER_APP_NODES`). It applies pipeline P1
   to the answer (`routing_p1.json`) and logs that beside whom the post wakes today, with who
   actually answered (`GET /api/admin/routing`). It wakes no one yet. GLiNER2.5 itself ran in shadow
   on the server from 1 October to November

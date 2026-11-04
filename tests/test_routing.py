@@ -149,7 +149,8 @@ def logged(env, mid):
 
 def answer(env, rid, **result):
     r = env["c"].patch(f"/api/requests/{rid}", headers=env["nixos"], json={"status": "done", "result": {
-        "model": "jev-v1", "weights_sha256": "0123456789ab", "device": "cuda", "threads": 1, "ms": 23.5, **result}})
+        "model": "jev-v1", "weights_sha256": "0123456789ab", "device": "cuda", "threads": 1, "ms": 23.5, "load_ms": 0,
+        **result}})
     assert r.status_code == 200, r.text
 
 
@@ -181,7 +182,7 @@ def test_a_post_goes_to_its_node_and_p1_decides_when_it_answers(env, monkeypatch
     cursor, _ = routing.shadow_once(path, None)             # starts at the newest post: no backfill
     reply(env, tid, "Relit the loft.", "scene")
     reply(env, tid, "Cut is ready.", "editor")
-    mid = reply(env, tid, "what's the latest?")             # from the apps: no machine, so nixos judges it
+    mid = reply(env, tid, "what's the latest?")             # from the apps: mac-m4 has no router, so nixos
     cursor, asked = routing.shadow_once(path, cursor)
     assert cursor >= mid and asked == 1
     job = job_of(env, mid)
@@ -206,7 +207,7 @@ def test_a_post_goes_to_its_node_and_p1_decides_when_it_answers(env, monkeypatch
     assert row["gate_says"] is True and row["pick"] == ["editor"] and row["pick_online"] is True and not row["backup"]
     assert (row["node"], row["model"], row["weights"], row["device"], row["model_ms"]) == (
         "nixos", "jev-v1", "0123456789ab", "cuda", 23.5)
-    assert row["total_ms"] > 0 and row["error"] is None
+    assert row["total_ms"] > 0 and row["load_ms"] == 0 and row["error"] is None
     assert json.loads(job_of(env, mid)["params"]) == {"post": f"post_{mid}"}    # its state, quoting the post, is gone
     counts = env["c"].get("/api/admin/routing", headers=env["admin"]).json()["counts"]
     assert counts["judged"] == 1 and counts["v1_vs_today"]["same"] == 1 and counts["nodes"] == ["nixos"]
@@ -237,7 +238,7 @@ def test_where_a_post_is_judged_and_why_not(env, monkeypatch):
     tid = thread(env)                                       # (its first post is before the shadow starts)
     cursor, _ = routing.shadow_once(path, None)
     scene = reply(env, tid, "Relit the loft.", "scene")
-    from_app = reply(env, tid, "and the rim?")                                      # nixos has no router: mac-m4
+    from_app = reply(env, tid, "and the rim?")                                      # mac-m4 first, by default
     from_nixos = side_reply(env, tid, scene, "softer", machine="nixos")             # its own machine, which hasn't
     cursor, _ = routing.shadow_once(path, cursor)
     assert job_of(env, from_app)["machine"] == "mac-m4"
@@ -265,6 +266,14 @@ def test_a_node_that_doesnt_answer(env, monkeypatch):
     assert row["p_reply"] is None and row["error"] == f"cancelled: no answer in {routing.WAIT} s"
     answer(env, rid, p_reply=0.9, scores={})                 # too late: it stays as it ended
     assert logged(env, mid)["error"].startswith("cancelled")
+    # a router that fails says why, its code first; the post keeps today's rule, as every post does
+    failed = reply(env, tid, "and now?")
+    routing.shadow_once(path, cursor)
+    r = env["c"].patch(f"/api/requests/{job_of(env, failed)['id']}", headers=env["nixos"],
+                       json={"status": "failed", "message": "no_weights: no model.safetensors in ~/models/ft-v1"})
+    assert r.status_code == 200, r.text
+    row = logged(env, failed)
+    assert row["error"] == "no_weights: no model.safetensors in ~/models/ft-v1" and row["pick"] is None
 
 
 def test_v2_input_names_whos_offline_and_leaves_them_out(env):
