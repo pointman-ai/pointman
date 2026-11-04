@@ -100,8 +100,10 @@ import SwiftUI
     @MainActor func type(_ text: String) async {
         for c in text { await press(c == " " ? "space" : c == "@" ? "shift+2" : String(c), window: window, gap: 0.05) }
     }
-    /// the thread's posts with the keys (no side thread open), on post `id`: gg, then j down to it
-    @MainActor func onPost(_ id: Int) async {
+    /// the thread's posts with the keys (no side thread open), on the post `n` after the first (1700 + n): gg, then j n times.
+    /// `n`, not the post's id: 0..<(id - 1700) with onPost(3) was a range ending below its start, which stopped the run
+    /// before its first check, so it printed nothing (ipadxl, 1018 [36021])
+    @MainActor func onPost(_ n: Int) async {
         _ = nav.panels.closeSide()
         window.makeFirstResponder(nil)
         nav.closeRoutes()
@@ -110,7 +112,7 @@ import SwiftUI
         nav.postsFocus = true
         await settle(0.5)
         await press("g", "g", window: window, gap: 0.2)
-        for _ in 0..<(id - 1700) { await press("j", window: window, gap: 0.15) }
+        for _ in 0..<n { await press("j", window: window, gap: 0.15) }
         await settle(0.3)
     }
     func said() -> String {
