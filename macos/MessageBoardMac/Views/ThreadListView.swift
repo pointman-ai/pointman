@@ -254,7 +254,8 @@ enum ListKeys {
     /// `row`: the selected row is a thread's, whose ⌘↩ and ⌘⌫ (needs.*) mark its Needs-you posts complete or dismiss
     /// them, and ⇧⌘U (list.mark_read) marks it read, as its menu does (MB-623).
     /// `mention`: the selected row shows @N, and this opens its next mention of you, as a click on @N does: ⇧↩
-    /// (list.open_mention). On a row without one, ⇧↩ is ↩ (James, 649 [34618], MB-859).
+    /// (list.open_mention). On a thread's row without one, ⇧↩ is ↩; on a row with its own `act` (a Needs you record, an
+    /// approval) it does nothing, as before (James, 649 [34618], MB-859).
     static func press(_ press: KeyPress, _ nav: Navigator, picked: Bool, move: (Move) -> Void,
                       done: (() -> Void)? = nil, act: (() -> Void)? = nil, deny: (() -> Void)? = nil,
                       followed: (() -> Void)? = nil, row: ThreadMenuRow? = nil, mention: (() -> Void)? = nil,
