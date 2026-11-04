@@ -78,6 +78,10 @@ enum Fill {
     static let needsEdge = Lit(day: 0.30, night: 0.42)
     /// lit: @you in a post, a chip in Tone.needsYou (its edge at Fill.edge)
     static let mention = Lit(day: 0.12, night: 0.20)
+    /// Asked of you's rows in the Inbox (MB-849), in Tone.warm: lower than Needs you, so a tint, never red
+    static let askedCard = 0.12
+    /// and their edge
+    static let askedEdge = 0.45
     /// the post a jump landed on, as it lands: a flash of the highlight over it (LandedMark)
     static let pulse = 0.28
     /// a chart's grid lines (the Timeline's days, weeks or months)
@@ -219,6 +223,18 @@ struct NeedsYouLit: View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         shape.fill(Tone.needsYou.opacity(Fill.needsCard))
             .overlay(shape.strokeBorder(Tone.needsYou.opacity(Fill.needsEdge)))
+    }
+}
+
+/// An Asked of you row's tint (MB-849, the design page's): Tone.warm at Fill.askedCard with its edge at Fill.askedEdge,
+/// as Needs you's red is NeedsYouLit; orange, so red keeps one meaning.
+struct AskedLit: View {
+    var radius: CGFloat = Radius.control
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        shape.fill(Tone.warm.opacity(Fill.askedCard))
+            .overlay(shape.strokeBorder(Tone.warm.opacity(Fill.askedEdge)))
     }
 }
 

@@ -30,8 +30,9 @@ struct TodayStateBefore: Equatable, Codable {
 
     /// "decision, question", "2 decisions, 1 request", or "nothing"
     var needsDetail: String {
-        let decisions = needs.filter(\.isDecision).count, requests = needs.filter(\.isRequest).count
-        let counts = [(decisions, "decision"), (requests, "request"), (needs.count - decisions - requests, "question")].filter { $0.0 > 0 }
+        // as core words it since MB-849: requests and questions are Asked's ring, so the rest are runs that are stuck
+        let decisions = needs.filter(\.isDecision).count
+        let counts = [(decisions, "decision"), (needs.count - decisions, "stuck run")].filter { $0.0 > 0 }
         if counts.isEmpty { return "nothing" }
         if counts.count > 1 && counts.allSatisfy({ $0.0 == 1 }) { return counts.map(\.1).joined(separator: ", ") }
         return counts.map { Self.count($0.0, $0.1) }.joined(separator: ", ")

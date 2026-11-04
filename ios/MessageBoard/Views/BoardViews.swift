@@ -1564,7 +1564,27 @@ struct InboxView: View {
 
     init(pinned: Bool = false) { _pinned = State(initialValue: pinned) }
 
+    /// Asked of you (MB-849): requests and questions, oldest first as core lists them, less those cleared here
+    private var askedOfYou: [NeedsYouItem] { model.shownNeeds(model.asked ?? []) }
+
     var body: some View {
+        ScrollViewReader { proxy in
+            list
+                // Today's Asked ring: For you, at Asked of you's top
+                .onChange(of: model.showAsked, initial: true) { _, now in
+                    guard now else { return }
+                    model.showAsked = false
+                    pinned = false
+                    guard let first = askedOfYou.first?.id else { return }
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(100))       // For you drawn first, if Pinned was showing
+                        withAnimation { proxy.scrollTo(first, anchor: .top) }
+                    }
+                }
+        }
+    }
+
+    private var list: some View {
         List {
             if pinned { pinnedRows } else { forYou }
         }
@@ -1574,10 +1594,11 @@ struct InboxView: View {
         .overlay {
             if pinned {
                 if model.pins.list?.isEmpty != false { PinnedEmpty() }
-            } else if loaded && items.isEmpty && needs.isEmpty && model.needsRecords.isEmpty && model.shownApprovals().isEmpty {
+            } else if loaded && items.isEmpty && needs.isEmpty && askedOfYou.isEmpty && model.needsRecords.isEmpty
+                        && model.shownApprovals().isEmpty {
                 ContentUnavailableView("Nothing for you yet", systemImage: "tray",
-                                       description: Text("Mentions, direct messages, replies to you and side threads you follow show up here."))
-            } else if items.isEmpty && needs.isEmpty && model.needsRecords.isEmpty && model.shownApprovals().isEmpty {
+                                       description: Text("What's asked of you, mentions, direct messages, replies to you and side threads you follow show up here."))
+            } else if items.isEmpty && needs.isEmpty && askedOfYou.isEmpty && model.needsRecords.isEmpty && model.shownApprovals().isEmpty {
                 if let failure { LoadFailedView(failure: failure) { await load() } } else if !loaded { LoadingView() }
             }
         }
@@ -1689,8 +1710,30 @@ struct InboxView: View {
                     .accessibilityIdentifier("needs-you")
             }
         }
+        // what's been asked of you (MB-849): requests and questions, oldest first, in orange, never red; a swipe or a
+        // long press clears one, All done clears them all
+        let asked = askedOfYou
+        if !asked.isEmpty {
+            Section {
+                ForEach(asked) { item in
+                    Button { open(item) } label: { NeedsYouRow(item: item, asked: true) }
+                        .buttonStyle(.plain)
+                        .listRowBackground(AskedRowBackground(open: model.isOpen(.thread(item.thread.id))))
+                        .needsSwipe(.post(item.id))
+                        .contextMenu {
+                            NeedsMenuItems(target: .post(item.id))
+                            Section { RefMenuItems(model.withStates(NeedsYouRow.refs(item))) }     // what it names (MB-660)
+                        }
+                        .accessibilityAction(named: NeedsAct.complete.short) { model.needs(.complete, .post(item.id)) }
+                        .accessibilityIdentifier("asked-\(item.id)")
+                }
+            } header: {
+                AskedHeader(count: asked.count) { model.needs(.complete, asked.map { NeedsTarget.post($0.id) }) }
+            }
+        }
+        let shownAsked = Set(asked.map(\.id))
         Section {
-            ForEach(items) { item in
+            ForEach(shownAsked.isEmpty ? items : items.filter { !shownAsked.contains($0.message.id) }) { item in
                 let item = model.shown(item)                      // marked read here: at once (MB-623)
                 Button { open(item) } label: { InboxRow(item: item, channel: channelTitle(item.message.channelId)) }
                     .buttonStyle(.plain)
@@ -1701,7 +1744,7 @@ struct InboxView: View {
                     .onAppear { if item.id == items.first?.id { Perf.end("inbox", "\(items.count) items") } }
             }
         } header: {
-            if !waiting.isEmpty { Text("Everything else").lineLimit(1).minimumScaleFactor(0.5) }
+            if !waiting.isEmpty || !asked.isEmpty { Text("Everything else").lineLimit(1).minimumScaleFactor(0.5) }
         }
     }
 
@@ -1716,6 +1759,8 @@ struct InboxView: View {
             let page = try await api.inbox()
             if page.items != items { items = page.items }        // the same 100 rows set again drew each one again
             if let n = await waiting, n != needs { needs = n }
+            // Asked of you once, then needs_you.changed keeps it (no live events: asked each time)
+            if model.asked == nil || !model.liveUpdates { await model.loadAsked() }
             model.inboxCache = page
             model.needsYouCache = needs
             model.prefetch(threads: (needs.map(\.thread.id) + page.items.map { $0.threadId ?? $0.message.threadId ?? $0.message.id })

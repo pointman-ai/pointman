@@ -229,6 +229,11 @@ enum V1Models {
                             channel: ChannelBrief(id: ch, name: c?.name, kind: c?.kind ?? "channel"))
     }
 
+    /// An Asked of you item (MB-849), NeedsYouItem's shape, as the Inbox's orange group draws it: a question or request.
+    static func asked(_ a: Components.Schemas.AskedItem, linked: Linked, activity: [String: Activity] = [:]) -> NeedsYouItem? {
+        needsYou(Components.Schemas.NeedsYouItem(kind: a.kind, post: a.post), linked: linked, activity: activity)
+    }
+
     /// A typed record as Needs you draws it; nil for a state it doesn't show, or a time it can't read.
     static func needRecord(_ r: Components.Schemas.NeedRecord, linked: Linked) -> NeedRecord? {
         guard let id = r.id, let state = BoardV1.word(r.state, "STATE_"), NeedRecord.shown.contains(state),

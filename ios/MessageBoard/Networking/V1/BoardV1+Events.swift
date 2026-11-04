@@ -34,6 +34,8 @@ struct BoardEvent {
     var node: NodeInfo?
     var approval: Approval?
     var needsYou: [NeedsYouItem]?
+    /// needs_you.changed's Asked of you (MB-849), oldest first
+    var asked: [NeedsYouItem]?
     var needsRecords: [NeedRecord]?
     var layout: PaneLayout?
     var config: AppConfig?
@@ -174,9 +176,10 @@ extension BoardEvent {
             move = p.move.flatMap { BoardV1.Move($0, linked: linked) }
             item = p.task.flatMap { BoardV1.Item($0, linked: linked) } ?? p.epic.flatMap { BoardV1.Item($0, linked: linked) }
         }
-        if let p = e.needsYouChanged {   // both lists as they are now: protobuf's JSON leaves an empty one out
+        if let p = e.needsYouChanged {   // the lists as they are now: protobuf's JSON leaves an empty one out
             needsYou = (p.items ?? []).compactMap { V1Models.needsYou($0, linked: linked) }
             needsRecords = (p.records ?? []).compactMap { V1Models.needRecord($0, linked: linked) }
+            asked = (p.asked ?? []).compactMap { V1Models.asked($0, linked: linked) }
         }
         if let p = e.todayUpdated { todaySections = p.sections }
         if let p = e.approvalCreated { approval = p.approval.flatMap { V1Models.approval($0, linked: linked) } }

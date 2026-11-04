@@ -20,6 +20,58 @@ struct NeedsYouRowBackground: View {
     }
 }
 
+/// Asked of you's header in the Inbox's For you (MB-849, the design page's): its name and count in orange, its order,
+/// and All Done (⌥E on the Mac), which clears them all with one Undo.
+struct AskedHeader: View {
+    let count: Int
+    var allDone: (() -> Void)? = nil
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.xs))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Space.s))
+        layout {
+            Text("Asked of you · \(count)").font(.subheadline.weight(.semibold)).foregroundStyle(Tone.warm)
+                .accessibilityLabel("Asked of you, \(count), oldest first")
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("asked-of-you")
+            Text("oldest first").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+            if !typeSize.isAccessibilitySize { Spacer(minLength: Space.s) }
+            if let allDone {
+                Button(Self.allDoneTitle, action: allDone)
+                    .font(.caption.weight(.semibold)).buttonStyle(.borderless).tint(Tone.warm)
+                    .accessibilityHint("Clears every request and question here, with Undo")
+                    #if os(macOS)
+                    .help(Keys.shared.hint("Clear everything in Asked of you", "list.done_all"))
+                    #endif
+                    .accessibilityIdentifier("asked-all-done")
+            }
+        }
+        .textCase(nil)
+        .padding(.vertical, 2)
+    }
+
+    #if os(macOS)
+    static let allDoneTitle = "All Done"
+    #else
+    static let allDoneTitle = "All done"
+    #endif
+}
+
+/// An Asked of you row's background in a list (MB-849): its orange tint, or the highlight's chip while its thread is open.
+struct AskedRowBackground: View {
+    let open: Bool
+
+    var body: some View {
+        if open {
+            Tone.highlight.opacity(Fill.chip)
+        } else {
+            AskedLit(radius: Radius.control).padding(.horizontal, Space.s).padding(.vertical, 2)
+        }
+    }
+}
+
 struct NeedsYouRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     /// who you are: a mention of you in what they said is red, as in the thread (MentionsOfYou)
@@ -55,10 +107,12 @@ struct NeedsYouRow: View {
         self.note = note
     }
 
-    init(item: NeedsYouItem) {
+    /// `asked`: one of Asked of you's (MB-849), in Tone.warm; else Needs you's.
+    init(item: NeedsYouItem, asked: Bool = false) {
         let m = item.message
-        self.init(face: m.author, icon: item.isDecision ? "hand.point.up.left.fill" : item.isRequest ? "hand.raised.fill" : "questionmark.bubble.fill",
-                  tint: Tone.needsYou, label: item.label,          // a decision here waits on you: Needs you's red (brand v2)
+        self.init(face: m.author, icon: item.symbol,
+                  // a decision here waits on you: Needs you's red (brand v2); a request or question, Asked of you's orange
+                  tint: asked ? Tone.warm : Tone.needsYou, label: item.label,
                   context: item.channel.kind == "dm" ? "DM" : item.channel.name.map { "#\($0)" }, channel: item.channel.id,
                   at: m.createdAt,
                   title: item.thread.title ?? "Thread \(item.thread.id)", text: m.body,

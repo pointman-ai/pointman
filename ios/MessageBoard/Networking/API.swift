@@ -106,6 +106,10 @@ struct API {
                 let linked = Linked(n.linked)
                 return (n.items ?? []).compactMap { V1Models.needsYou($0, linked: linked) }
             },
+            asked: got.asked.map { a in
+                let linked = Linked(a.linked)
+                return (a.items ?? []).compactMap { V1Models.asked($0, linked: linked) }
+            },
             runs: got.runs.map { r in
                 let linked = Linked(r.linked)
                 return (r.runs ?? []).compactMap { V1Models.run($0, linked: linked) }
@@ -137,6 +141,8 @@ struct API {
         /// what's arrived since `since`
         var inbox: InboxPage?
         var needsYou: [NeedsYouItem]?
+        /// Asked of you (MB-849), oldest first
+        var asked: [NeedsYouItem]?
         /// every run at work since `since`, the running ones too
         var runs: [AgentRun]?
         /// core and the machines' nodes (`status()`)
@@ -370,7 +376,13 @@ struct API {
         try await v1.needsYou(in: try await ws())
     }
 
-    /// Take something off Needs you: dealt with (complete), or off without acting (dismissed). No reason: complete.
+    /// What's been asked of you (MB-849), oldest first: Needs you's shape, questions and requests only.
+    func asked() async throws -> [NeedsYouItem] {
+        try await v1.asked(in: try await ws())
+    }
+
+    /// Take something off Needs you or Asked of you: dealt with (complete), or off without acting (dismissed). No
+    /// reason: complete.
     func needsYouDone(_ message: Int, reason: NeedsAct? = nil) async throws {
         try await v1.done("post_\(message)", reason: reason, in: try await ws())
     }

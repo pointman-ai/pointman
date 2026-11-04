@@ -650,7 +650,14 @@ on = ["mac"]
 id = "list.done"
 name = "Done"
 keys = ["e"]
-doc = "In Needs you: mark the selected one done, or dismiss a done record or a decided approval"
+doc = "In Needs you: mark the selected one done, or dismiss a done record or a decided approval. In the inbox: clear the selected one from Asked of you"
+on = ["mac"]
+
+[[action]]
+id = "list.done_all"
+name = "All Done"
+keys = ["opt+e"]
+doc = "In the inbox: clear everything in Asked of you at once. It goes at once, with Undo for 5 seconds"
 on = ["mac"]
 
 [[action]]

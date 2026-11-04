@@ -373,6 +373,19 @@ extension BoardV1 {
         }
     }
 
+    /// What's been asked of you (MB-849), oldest first: agents' questions and requests that @mention you, and posts that
+    /// name you, that you haven't answered in their thread or cleared.
+    func asked(in ws: String) async throws -> [NeedsYouItem] {
+        switch try await client.listAsked(path: .init(workspace_id: ws)) {
+        case .ok(let ok):
+            let got = try ok.body.json
+            let linked = Linked(got.linked)
+            let around = V1Models.activities(got.activity)
+            return (got.items ?? []).compactMap { V1Models.asked($0, linked: linked, activity: around) }
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
     /// Takes a post off Needs you: you dealt with it (`complete`), or took it off without acting (`dismissed`). Core
     /// keeps which (MB-616).
     func done(_ post: String, reason: NeedsAct? = nil, in ws: String) async throws {

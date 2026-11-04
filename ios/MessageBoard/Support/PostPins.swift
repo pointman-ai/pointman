@@ -128,6 +128,8 @@ struct PostPin: Identifiable, Hashable, Sendable {
                   threadTitle: linked.thread(p.thread)?.title ?? "",
                   channelName: channel.map { BoardV1.word($0.kind, "KIND_") == "dm" ? "a DM" : "#\($0.name ?? "")" } ?? "",
                   missing: p.missing ?? false)
+        activeAt = BoardV1.seconds(p.activeAt)            // the Inbox's Pinned tab's order and "N new" (MB-849)
+        unread = Int(p.unread ?? 0)
     }
 
     /// The row a pin made here shows until core's comes back: from the post, its thread and channel as the app has them.

@@ -82,6 +82,14 @@ struct ThreadMenuRow: Hashable {
         scope = .post(item.message.id)
     }
 
+    /// an Asked of you row (MB-849): its post, in its thread
+    init(_ item: NeedsYouItem) {
+        thread = item.thread.id
+        read = .thread(item.thread.id, channel: item.channel.id)
+        unread = false
+        scope = .post(item.id)
+    }
+
     /// a search result: unread and archived as its channel's list last had it
     init(_ hit: SearchHit, known: ForumThread?) {
         thread = hit.thread
@@ -98,7 +106,7 @@ extension AppModel {
     /// thread, or the inbox row's own post.
     func needsItems(_ row: ThreadMenuRow) -> [NeedsTarget] {
         _ = needsYouRev                                          // redrawn when the list moves (the cache isn't watched)
-        let posts: [NeedsTarget] = (needsYouCache ?? []).filter { item in
+        let posts: [NeedsTarget] = ((needsYouCache ?? []) + (asked ?? [])).filter { item in   // Asked of you's too (MB-849)
             switch row.scope {
             case .thread: item.thread.id == row.thread
             case .side(let root): item.message.sideOf == root || item.message.id == root

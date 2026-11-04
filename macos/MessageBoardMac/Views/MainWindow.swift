@@ -218,7 +218,10 @@ struct BoardSplitView: View {
                     switch nav.sidebar {
                     case .channel(let id): ThreadListView(channelId: id).id(id)
                     case .today, nil:
-                        TodayView(open: { nav.open($0) }, go: { nav.openList($0 == .needsYou ? .needsYou : .machines) })
+                        TodayView(open: { nav.open($0) }, go: { place in
+                            if place == .asked { model.showAsked = true }       // the Inbox at Asked of you (MB-849)
+                            nav.openList(place == .needsYou ? .needsYou : place == .asked ? .inbox : .machines)
+                        })
                     }
                 }
             }

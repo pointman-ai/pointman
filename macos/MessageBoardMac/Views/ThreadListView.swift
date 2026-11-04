@@ -242,12 +242,14 @@ enum ListKeys {
     /// `picked`: a row is selected; `done`: the list has a Done (Needs you); `act`: the selected row isn't a
     /// thread's (a Needs you record, an approval), so Return does this (its button) and → has no posts to go into;
     /// `deny`: the selected row is an approval, which ⌫ denies. Held down, only J/K go on.
-    /// `pinned`: the inbox's switch between what's for you and your pins (MB-849).
+    /// `pinned`: the inbox's switch between what's for you and your pins (MB-849); `doneAll`: the inbox's ⌥E, which clears
+    /// Asked of you.
     /// `row`: the selected row is a thread's, whose ⌘↩ and ⌘⌫ (needs.*) mark its Needs-you posts complete or dismiss
     /// them, and ⇧⌘U (list.mark_read) marks it read, as its menu does (MB-623).
     static func press(_ press: KeyPress, _ nav: Navigator, picked: Bool, move: (Move) -> Void,
                       done: (() -> Void)? = nil, act: (() -> Void)? = nil, deny: (() -> Void)? = nil,
-                      pinned: (() -> Void)? = nil, row: ThreadMenuRow? = nil, model: AppModel? = nil) -> KeyPress.Result {
+                      pinned: (() -> Void)? = nil, doneAll: (() -> Void)? = nil, row: ThreadMenuRow? = nil,
+                      model: AppModel? = nil) -> KeyPress.Result {
         if let row, let model, case .act(let id) = Keys.shared.pressed(in: "needs"), let act = NeedsAct(key: id) {
             let needs = model.needsItems(row)
             guard !needs.isEmpty else { return .ignored }
@@ -266,6 +268,7 @@ enum ListKeys {
         case "list.select_post" where picked: if act == nil { nav.postsFocus = true }   // its newest post (PostKeys.swift)
         case "list.to_sidebar": NotificationCenter.default.post(name: .keyAction, object: "focus.sidebar")
         case "list.done" where picked && done != nil: done?()
+        case "list.done_all" where doneAll != nil: if press.phase == .down { doneAll?() }
         case "list.deny" where picked && deny != nil: deny?()
         case "list.pinned" where pinned != nil: pinned?()
         case "list.mark_read" where row != nil:
@@ -457,9 +460,17 @@ struct InboxListView: View {
 
     /// your pins, newest activity first (the Pinned panel's list, in another order)
     private var pins: [PostPin] { PostPin.byActivity(model.pins.list ?? []) }
+    /// Asked of you (MB-849): requests and questions, oldest first as core lists them, less those cleared here
+    private var askedOfYou: [NeedsYouItem] { model.shownNeeds(model.asked ?? []) }
+    /// For you's other rows: those in Asked of you show there, not again here
+    private var rest: [InboxItem] {
+        let asked = Set(askedOfYou.map(\.id))
+        return asked.isEmpty ? items : items.filter { !asked.contains($0.message.id) }
+    }
 
     var body: some View {
         let pins = pinned ? self.pins : []
+        let askedOfYou = pinned ? [] : self.askedOfYou, rest = pinned ? [] : self.rest
         List(selection: Binding(get: { selection }, set: {
             if $0 != nil && !pinned && NSApp.currentEvent?.type == .leftMouseDown { nav.replyFocus = true }
             selection = $0
@@ -482,7 +493,22 @@ struct InboxListView: View {
                 if !model.shownApprovals().isEmpty {      // a command asking to act as you: its keys are in Needs you
                     ApprovalCards().listRowSeparator(.hidden).selectionDisabled()
                 }
-                ForEach(items) { item in
+                if !askedOfYou.isEmpty {                  // orange, never red: lower than Needs you (MB-849)
+                    Section {
+                        ForEach(askedOfYou) { item in
+                            NeedsYouRow(item: item, asked: true)
+                                .themedRow(item.id, selection: selection, asked: true, again: { open(item) })
+                                .refTargets("\(item.message.author?.name ?? "Someone")'s \(item.label.lowercased())", NeedsYouRow.refs(item),
+                                            live: selection == item.id)
+                                .threadMenu(ThreadMenuRow(item)) { NeedsYouRow.refs(item) }   // Mark Complete, Dismiss, its thread
+                                .itemProvider { PanelDrag.thread(item.thread.id) }
+                                .accessibilityIdentifier("asked-\(item.id)")
+                        }
+                    } header: {
+                        AskedHeader(count: askedOfYou.count) { allDone(askedOfYou) }
+                    }
+                }
+                ForEach(rest) { item in
                     let item = model.shown(item)              // marked read here: at once (MB-623)
                     let channel = model.channels.first { $0.id == item.message.channelId }?.title ?? ""
                     InboxRow(item: item, channel: channel)
@@ -499,8 +525,24 @@ struct InboxListView: View {
         .environment(\.listHasKeys, listFocused)
         .onKeyPress(phases: [.down, .repeat]) { press in
             if pinned, let done = pinKeys(press, pins) { return done }   // the Pinned panel's keys, then the list's
-            return ListKeys.press(press, nav, picked: selection != nil, move: move,
-                                  pinned: { switchList() }, row: selectedRow, model: model)
+            var done: (() -> Void)?                                     // E clears an asked one
+            if let ask = askedOfYou.first(where: { $0.id == selection }) { done = { model.needs(.complete, .post(ask.id)) } }
+            return ListKeys.press(press, nav, picked: selection != nil, move: move, done: done,
+                                  pinned: { switchList() }, doneAll: askedOfYou.isEmpty ? nil : { allDone(askedOfYou) },
+                                  row: selectedRow, model: model)
+        }
+        // Today's Asked ring: For you, at Asked of you's first
+        .onChange(of: model.showAsked, initial: true) { _, now in
+            guard now else { return }
+            model.showAsked = false
+            pinned = false
+            listFocused = true
+            if let first = self.askedOfYou.first { selection = first.id }
+        }
+        // the selected one cleared (E, its menu, another device): the selection on to the next
+        .onChange(of: askedOfYou.map(\.id)) { old, new in
+            guard let id = selection, !new.contains(id), let i = old.firstIndex(of: id), model.hidesNeeds(.post(id)) else { return }
+            selection = new.isEmpty ? rest.first?.id : new[min(i, new.count - 1)]
         }
         .onChange(of: asked?.wrappedValue == true, initial: true) { _, now in
             guard now else { return }
@@ -515,16 +557,17 @@ struct InboxListView: View {
         }
         .onChange(of: selection) { _, id in
             if pinned { return }                              // a pin opens on ↩ or a click, as in the Pinned panel
+            if let ask = askedOfYou.first(where: { $0.id == id }) { return open(ask) }
             guard let item = items.first(where: { $0.id == id }) else { return }
             open(item)
         }
         .overlay {
             if pinned {
                 if pins.isEmpty { PinnedEmpty() }
-            } else if loaded && items.isEmpty && model.shownApprovals().isEmpty {     // not over an approval's card
+            } else if loaded && items.isEmpty && askedOfYou.isEmpty && model.shownApprovals().isEmpty {   // not over an approval's card
                 ContentUnavailableView("Nothing for you yet", systemImage: "tray",
-                                       description: Text("Mentions, direct messages, replies to you and side threads you follow show up here."))
-            } else if items.isEmpty && model.shownApprovals().isEmpty {
+                                       description: Text("What's asked of you, mentions, direct messages, replies to you and side threads you follow show up here."))
+            } else if items.isEmpty && askedOfYou.isEmpty && model.shownApprovals().isEmpty {
                 if let failure { LoadFailedView(failure: failure) { await load() } } else if !loaded { LoadingView() }
             }
         }
@@ -560,16 +603,28 @@ struct InboxListView: View {
         }
     }
 
-    /// The next item down the list or up it, or an end.
+    /// The next item down the list or up it, or an end: Asked of you's first, then the rest of For you.
     private func move(_ m: ListKeys.Move) {
-        let ids = pinned ? pins.map(\.id) : items.map(\.id)
+        let ids = pinned ? pins.map(\.id) : askedOfYou.map(\.id) + rest.map(\.id)
         if let i = m.index(from: ids.firstIndex { $0 == selection }, count: ids.count) { selection = ids[i] }
     }
 
-    /// the selected row's thread, for its keys (MB-623)
+    /// the selected row's thread, for its keys (MB-623): an asked one's ⌘↩ and ⌘⌫ mark it complete or dismiss it
     private var selectedRow: ThreadMenuRow? {
         if pinned { return nil }
+        if let ask = askedOfYou.first(where: { $0.id == selection }) { return ThreadMenuRow(ask) }
         return items.first { $0.id == selection }.map { ThreadMenuRow(model.shown($0)) }
+    }
+
+    /// ⌥E, or All Done: every one in Asked of you complete, with one Undo.
+    private func allDone(_ list: [NeedsYouItem]) {
+        model.needs(.complete, list.map { NeedsTarget.post($0.id) })
+    }
+
+    /// An asked one's post in its thread (a jump, PostJump), as a Needs you row opens it.
+    private func open(_ item: NeedsYouItem) {
+        model.engagements.note(.thread(item.thread.id), .mention)
+        nav.go(PostJump(thread: item.thread.id, post: item.message.id, root: item.message.sideOf))
     }
 
     /// What's for you, or your pins.
@@ -619,6 +674,7 @@ struct InboxListView: View {
     private func load() async {
         guard let api = model.api else { return }
         if pinned { await model.loadPins() }          // its "N new" with everything else
+        else if model.asked == nil || !model.liveUpdates { await model.loadAsked() }   // then needs_you.changed keeps it
         do {
             let page = try await api.inbox()
             if page.items != items { items = page.items }
