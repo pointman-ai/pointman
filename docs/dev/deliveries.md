@@ -68,8 +68,15 @@ file goes as it is from the caller's own machine onto the board, and is posted i
 **What S sends from, for an agent:** besides `root` and `[deliveries] send`, the job's `delivery.by` looked up in
 S's own records, never a folder core names: the agent's folder in wake.toml, the folder its latest session on S
 started in (wakes.json), its private home (`<state>/homes/<client>/<agent>`), and its Claude Code scratch folder
-(`/tmp/claude-<uid>/<project>/<session id>`). Nothing else. This holds for its deliveries too (`share_file(to=…)`
-sets `by` to the caller).
+(`/tmp/claude-<uid>/<project>/<session id>`). Nothing else, and two rules keep those to its work:
+
+- an own folder that is the machine's home, or holds it (an agent spawned in `~/`), doesn't count: the home's keys
+  and configs never go that way, and such an agent sends from `root` and `[deliveries] send` alone;
+- under an own folder, nothing hidden is sent: no part of the path below it may start with a dot (`.config`,
+  `.ssh`, `.env`, `.git`), as an agent's private home holds its own board token (`.config/opencode/opencode.json`).
+
+This holds for its deliveries too (`share_file(to=…)` sets `by` to the caller). Core and the node ship together:
+a node from before this refuses those uploads (it sends from `root` and `[deliveries] send` only), until its update.
 
 ## The jobs
 

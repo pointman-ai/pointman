@@ -1470,7 +1470,8 @@ impl Waker {
     /// (MB-873): wake.toml's folder for it, the folder its latest session here started in and its resident one's
     /// (wakes.json), its private home (`<state>/homes/<client>/<agent>`: an OpenCode agent's HOME) and its Claude Code
     /// scratch folder (`<claude_tmp>/<project>/<session id>`, footprint.rs). What a delivery or a share by it may
-    /// send from here, besides the machine's own folders. None for a handle this node has no record of.
+    /// send from here, besides the machine's own folders, but for one that is the home or holds it, and anything
+    /// hidden under them (deliveries.rs's `sendable_from`). None for a handle this node has no record of.
     pub fn own_folders(&self, handle: &str, wake_toml: &Path, claude_tmp: &Path) -> Vec<PathBuf> {
         if !sessions::valid_handle(handle) {
             return vec![];

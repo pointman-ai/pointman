@@ -149,18 +149,35 @@ fn by(delivery: Option<&Delivery>) -> Option<&str> {
 
 /// The file `path` names, if it's under one of `send` (agent.toml's `root` and `[deliveries] send`) or, for a job by
 /// agent `by`, one of that agent's own folders here as `own` has them (its folder, private home and scratch: MB-873).
-/// Nothing else. `~` is this machine's home; a refusal names full paths only, as an agent's `~` may be a home of its
-/// own (an OpenCode agent's).
-fn sendable_from(path: &str, send: &[PathBuf], own: Option<&OwnFolders>, by: Option<&str>) -> Result<PathBuf, Failure> {
+/// Nothing else. Two rules keep an agent's own folders to its work:
+/// - one that is the machine's `home`, or holds it, doesn't count (an agent spawned in `~/`): the home's keys and
+///   configs never go that way, and such an agent sends from `send` alone;
+/// - under one, nothing hidden is sent: no part of the path below it may start with a dot (`.config`, `.ssh`, `.env`,
+///   `.git`), as its private home holds its own board token (`.config/opencode/opencode.json`).
+///
+/// `~` is this machine's home; a refusal names full paths only, as an agent's `~` may be a home of its own (an
+/// OpenCode agent's).
+fn sendable_from(
+    path: &str,
+    send: &[PathBuf],
+    own: Option<&OwnFolders>,
+    by: Option<&str>,
+    home: &Path,
+) -> Result<PathBuf, Failure> {
     let given = Some(path).filter(|p| !p.trim().is_empty()).ok_or_else(|| here("no path"))?;
-    let mut folders: Vec<PathBuf> = send.to_vec();
-    if let (Some(own), Some(by)) = (own, by) {
-        folders.extend(own(by));
-    }
-    let mut roots: Vec<PathBuf> = folders.iter().filter_map(|r| r.canonicalize().ok()).collect();
-    roots.sort();
-    roots.dedup();
-    if roots.is_empty() {
+    let real_of = |folders: Vec<PathBuf>| -> Vec<PathBuf> {
+        let mut out: Vec<PathBuf> = folders.iter().filter_map(|r| r.canonicalize().ok()).collect();
+        out.sort();
+        out.dedup();
+        out
+    };
+    let roots = real_of(send.to_vec());
+    let home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
+    let mine: Vec<PathBuf> = match (own, by) {
+        (Some(own), Some(by)) => real_of(own(by)).into_iter().filter(|o| !home.starts_with(o)).collect(),
+        _ => vec![],
+    };
+    if roots.is_empty() && mine.is_empty() {
         return Err(here("this machine sends from no folder: agent.toml has no `root` (or [deliveries] send)"));
     }
     let given = config::expand(Path::new(given));
@@ -171,17 +188,34 @@ fn sendable_from(path: &str, send: &[PathBuf], own: Option<&OwnFolders>, by: Opt
     if !real.is_file() {
         return Err(here(format!("{} isn't a file", given.display())));
     }
-    if !roots.iter().any(|r| real.starts_with(r)) {
-        // which folders it may, so the sender can move the file there (loupe, thread 649 [18070]; MB-593)
-        let may: Vec<String> = roots.iter().map(|r| r.display().to_string()).collect();
-        let whose = by.filter(|_| own.is_some()).map(|h| format!(" (and @{h}'s own)")).unwrap_or_default();
+    if roots.iter().any(|r| real.starts_with(r)) {
+        return Ok(real);
+    }
+    // a part below the folder that starts with a dot: a hidden folder or file
+    let hidden = |o: &PathBuf| {
+        let dotted = |below: &Path| below.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.'));
+        real.strip_prefix(o).map_or(true, dotted)
+    };
+    let under: Vec<&PathBuf> = mine.iter().filter(|o| real.starts_with(o)).collect();
+    if under.iter().copied().any(|o| !hidden(o)) {
+        return Ok(real);
+    }
+    if let Some(o) = under.first() {
         return Err(here(format!(
-            "{} is outside the folders this machine sends from{whose}: {}",
+            "{} is hidden under @{}'s folder {}: nothing under a dot (.config, .ssh, .env, .git) is sent from an \
+             agent's own folders",
             given.display(),
-            may.join(", ")
+            by.unwrap_or_default(),
+            o.display()
         )));
     }
-    Ok(real)
+    // which folders it may, so the sender can move the file there (loupe, thread 649 [18070]; MB-593)
+    let mut may: Vec<&PathBuf> = roots.iter().chain(&mine).collect();
+    may.sort();
+    may.dedup();
+    let may: Vec<String> = may.iter().map(|r| r.display().to_string()).collect();
+    let whose = by.filter(|_| !mine.is_empty()).map(|h| format!(" (and @{h}'s own)")).unwrap_or_default();
+    Err(here(format!("{} is outside the folders this machine sends from{whose}: {}", given.display(), may.join(", "))))
 }
 
 /// The way a fetch came (direct, local, relay, already), as FileFetchResult's word.
@@ -236,7 +270,7 @@ impl Deliveries {
 
     /// The file `path` names, if it's under a folder this node sends from, or one of agent `by`'s own here.
     fn sendable(&self, path: &str, by: Option<&str>) -> Result<PathBuf, Failure> {
-        sendable_from(path, &self.opts.config.send, self.opts.own.as_ref(), by)
+        sendable_from(path, &self.opts.config.send, self.opts.own.as_ref(), by, &config::home())
     }
 
     async fn offer(&self, params: &Value, saying: &Saying) -> Result<(String, Value), Failure> {
@@ -1697,70 +1731,109 @@ mod tests {
 
     /// MB-873: what a delivery's or a share's job sends from. Under `root` (the watched folder) or a send folder, for
     /// any job; under the asking agent's own folders (its folder and private home, as this node's records have them)
-    /// for that agent's jobs alone; nothing outside them, a link or `..` that leads out included; and a path that
-    /// isn't a full one is refused. A refusal names the folders by their full paths, never `~`.
+    /// for that agent's jobs alone, but nothing hidden there (`.env`, `.git/…`, its token in `.config/…`) and never
+    /// through an own folder that is the machine's home or holds it; nothing outside them, a link or `..` that leads
+    /// out included; and a path that isn't a full one is refused. A refusal names folders by full paths, never `~`.
     #[cfg(unix)]
     #[test]
     fn a_job_sends_from_the_machines_folders_and_its_agents_own_only() {
         use crate::types::pointman::v1::MemberRef;
         let d = Scratch::new("sendable");
         let base = d.0.canonicalize().unwrap();
-        let (root, repo, home, elsewhere) = (
-            base.join("youtube"),
-            base.join("repos/sheepglm"),
-            base.join("homes/opencode/sheepglm"),
-            base.join("elsewhere"),
+        let machine = base.join("Users/j"); // the machine's home
+        let (root, repo, private, elsewhere) = (
+            machine.join("Documents/youtube"),
+            machine.join("Documents/repos/sheepglm"),
+            machine.join(".local/state/message-board/homes/opencode/sheepglm"),
+            machine.join("elsewhere"),
         );
-        for dir in [&root, &repo, &home, &elsewhere] {
+        for dir in
+            [&root.join(".cache"), &repo.join(".git"), &repo.join("out"), &private.join(".config/opencode"), &elsewhere]
+        {
             std::fs::create_dir_all(dir).unwrap();
         }
-        for f in [root.join("cut.mov"), repo.join("ssapi-12.html"), home.join("notes.md"), elsewhere.join("key.txt")] {
+        for f in [
+            root.join("cut.mov"),
+            root.join(".cache/cut.mov"),
+            repo.join("out/ssapi-12.html"),
+            repo.join(".env"),
+            repo.join(".git/config"),
+            private.join("notes.md"),
+            private.join(".config/opencode/opencode.json"),
+            elsewhere.join("key.txt"),
+            machine.join("notes.txt"),
+        ] {
             std::fs::write(&f, "x").unwrap();
         }
-        let (r, h) = (repo.clone(), home.clone());
-        let own: OwnFolders =
-            Arc::new(move |who: &str| if who == "sheepglm" { vec![r.clone(), h.clone()] } else { vec![] });
+        let (r, p, m, b) = (repo.clone(), private.clone(), machine.clone(), base.clone());
+        let own: OwnFolders = Arc::new(move |who: &str| match who {
+            "sheepglm" => vec![r.clone(), p.clone()],
+            "wide" => vec![m.clone(), b.clone()], // spawned in ~/, and in a folder that holds it
+            _ => vec![],
+        });
         let send = vec![root.clone()];
-        let from = |p: &Path, by: Option<&str>| sendable_from(&p.to_string_lossy(), &send, Some(&own), by);
+        let from = |f: &Path, by: Option<&str>| sendable_from(&f.to_string_lossy(), &send, Some(&own), by, &machine);
+        let page = repo.join("out/ssapi-12.html");
 
-        // under the watched folder: any job's
-        for by in [None, Some("sheepglm"), Some("scene")] {
+        // under the watched folder: any job's, as before (hidden or not)
+        for by in [None, Some("sheepglm"), Some("scene"), Some("wide")] {
             assert_eq!(from(&root.join("cut.mov"), by).unwrap(), root.join("cut.mov"), "{by:?}");
         }
+        assert!(from(&root.join(".cache/cut.mov"), Some("scene")).is_ok());
         // under the agent's own folder and its private home: its own jobs'
-        assert_eq!(from(&repo.join("ssapi-12.html"), Some("sheepglm")).unwrap(), repo.join("ssapi-12.html"));
-        assert_eq!(from(&home.join("notes.md"), Some("sheepglm")).unwrap(), home.join("notes.md"));
+        assert_eq!(from(&page, Some("sheepglm")).unwrap(), page);
+        assert_eq!(from(&private.join("notes.md"), Some("sheepglm")).unwrap(), private.join("notes.md"));
         for by in [None, Some("scene")] {
-            let no = from(&repo.join("ssapi-12.html"), by).unwrap_err();
+            let no = from(&page, by).unwrap_err();
             assert!(no.message.contains(" is outside the folders this machine sends from") && !no.relay, "{no:?}");
         }
+        // but nothing hidden below them: its .env, its git config, the token in its private home's .config
+        for f in [repo.join(".env"), repo.join(".git/config"), private.join(".config/opencode/opencode.json")] {
+            let no = from(&f, Some("sheepglm")).unwrap_err();
+            assert!(no.message.starts_with(&format!("{} is hidden under @sheepglm's folder ", f.display())), "{no:?}");
+            assert!(no
+                .message
+                .ends_with("nothing under a dot (.config, .ssh, .env, .git) is sent from an agent's own folders"));
+        }
+        // a link to one, followed first
+        std::os::unix::fs::symlink(repo.join(".env"), repo.join("out/env.txt")).unwrap();
+        assert!(from(&repo.join("out/env.txt"), Some("sheepglm")).unwrap_err().message.contains(" is hidden under "));
+        // an own folder that is the machine's home, or holds it, doesn't count: such an agent sends from root alone
+        let no = from(&machine.join("notes.txt"), Some("wide")).unwrap_err();
+        let want = format!(
+            "{} is outside the folders this machine sends from: {}",
+            machine.join("notes.txt").display(),
+            root.display()
+        );
+        assert_eq!((no.message.as_str(), no.relay), (want.as_str(), false));
+        assert!(from(&page, Some("wide")).is_err() && from(&root.join("cut.mov"), Some("wide")).is_ok());
         // outside both: refused, naming every folder it may send from in full
         let no = from(&elsewhere.join("key.txt"), Some("sheepglm")).unwrap_err();
         let want = format!(
             "{} is outside the folders this machine sends from (and @sheepglm's own): {}, {}, {}",
             elsewhere.join("key.txt").display(),
-            home.display(),
+            private.display(),
             repo.display(),
             root.display()
         );
         assert_eq!((no.message.as_str(), no.relay), (want.as_str(), false));
         assert!(!no.message.contains('~'));
         // a link in its folder that leads out, and a `..`, are followed first
-        std::os::unix::fs::symlink(elsewhere.join("key.txt"), repo.join("link.txt")).unwrap();
-        assert!(from(&repo.join("link.txt"), Some("sheepglm")).unwrap_err().message.contains(" is outside "));
-        assert!(from(&repo.join("../../elsewhere/key.txt"), Some("sheepglm"))
+        std::os::unix::fs::symlink(elsewhere.join("key.txt"), repo.join("out/link.txt")).unwrap();
+        assert!(from(&repo.join("out/link.txt"), Some("sheepglm")).unwrap_err().message.contains(" is outside "));
+        assert!(from(&repo.join("../../../elsewhere/key.txt"), Some("sheepglm"))
             .unwrap_err()
             .message
             .contains(" is outside "));
         // a relative path: refused, whoever's job it is
-        let no = sendable_from("renders/cut.mov", &send, Some(&own), Some("sheepglm")).unwrap_err();
+        let no = sendable_from("renders/cut.mov", &send, Some(&own), Some("sheepglm"), &machine).unwrap_err();
         assert_eq!(no.message, "renders/cut.mov: give its full path (/…)");
-        // no folder at all: neither the machine's nor the agent's
-        assert!(sendable_from(&repo.join("ssapi-12.html").to_string_lossy(), &[], Some(&own), Some("scene"))
-            .unwrap_err()
-            .message
-            .contains("sends from no folder"));
-        assert!(sendable_from(&repo.join("ssapi-12.html").to_string_lossy(), &[], Some(&own), Some("sheepglm")).is_ok());
+        // no folder at all: neither the machine's nor the agent's (the home doesn't count)
+        for by in ["scene", "wide"] {
+            let no = sendable_from(&page.to_string_lossy(), &[], Some(&own), Some(by), &machine).unwrap_err();
+            assert!(no.message.contains("sends from no folder"), "{by}: {no:?}");
+        }
+        assert!(sendable_from(&page.to_string_lossy(), &[], Some(&own), Some("sheepglm"), &machine).is_ok());
 
         // whose job it is: the delivery's `by`, a handle the node runs, else nobody's
         let of = |name: &str| Delivery {
