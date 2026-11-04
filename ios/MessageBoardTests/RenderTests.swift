@@ -245,7 +245,7 @@ final class RenderTests: XCTestCase {
         let rings = JSONValue.array([.object(["id": .string("rings"), "type": .string("stack"), "axis": .string("h"), "children": .array([
             ring("ring.needs_you", 9, "bad", "Needs you", "9 decisions", "messageboard://inbox"),
             ring("ring.asked", 20, "warn", "Asked", "17 requests, 3 questions", "messageboard://asked"),
-            ring("ring.working", 2, of: 23, "info", "Agents at work", "2 busy", "messageboard://working"),
+            ring("ring.working", 2, of: 23, "info", "Agents", "2 busy", "messageboard://working"),
             ring("ring.nodes", 3, of: 3, "good", "Nodes", "3 of 3 online", "messageboard://machines")])])])
         let page = TodayPage(day: TodayDay.name(.now), version: 1, sections: [TodaySection(id: "rings", title: nil, blocks: rings)])
         try render("today-four-rings", TodayContent(page: page, order: ["rings"], loaded: true).background { SkyBackground() },

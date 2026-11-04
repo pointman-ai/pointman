@@ -1580,7 +1580,7 @@ final class MessageBoardUITests: XCTestCase {
             any["sidebar-extensions"].tap()
             XCTAssertTrue(any["extensions-manager"].waitForExistence(timeout: 10), "the extensions manager's tile")
             XCTAssertTrue(app.staticTexts["Nothing needs you"].exists, "beside Needs you's")
-            XCTAssertTrue(app.staticTexts["Agents at work"].exists, "Today (its rings) stays in the middle")
+            XCTAssertTrue(app.staticTexts["Agents"].exists, "Today (its rings) stays in the middle")
             shot(app, "default-sidebar-tiles")
         }
         guard UIDevice.current.userInterfaceIdiom == .phone else { return }

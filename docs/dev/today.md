@@ -79,7 +79,8 @@ rings: stack (h), id "rings", four ring:
    ListAsked), detail: "request, question" | "3 requests, 1 question" | "nothing",
    link: "messageboard://asked" (the Inbox's For you, at its Asked of you group)}
   {id: "ring.working", value: busy, of: agents today (left out at 0), fill: busy/of, tone: "info",
-   title: "Agents at work", detail: "none right now" | "N busy", link: "messageboard://working"}
+   title: "Agents" (four across an iPhone: "Agents at work" no longer fit, MB-849; its sheet keeps that title),
+   detail: "none right now" | "N busy", link: "messageboard://working"}
   {id: "ring.nodes", value: nodes online, of: all the workspace's nodes (left out at 0), fill: online/all, tone: "good",
    title: "Nodes", detail: "none yet" | "X of Y online", link: "messageboard://machines" (the list of machines and their nodes)}
 needs_you: list, id "needs_you", style "cards", the first 3, or one `empty` when there are none:

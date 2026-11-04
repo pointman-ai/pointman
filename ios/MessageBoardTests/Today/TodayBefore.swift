@@ -210,7 +210,8 @@ struct TodayContentBefore: View {
             }
             .accessibilityHint("Opens Inbox")
             // A deliberate change to this frozen copy (MB-849): while nothing's known, Today waits with core's four
-            // rings, Asked second, so the row doesn't jump when the page lands. Loaded days keep their three here.
+            // rings, Asked second and "Agents" ("Agents at work" no longer fits four across an iPhone), so the row
+            // doesn't jump when the page lands. Loaded days keep their three here.
             if !loaded {
                 Button { ring(.asked) } label: {
                     TodayRingBefore(value: 0, fill: 0, tone: Tone.warm, title: "Asked", detail: "nothing")
@@ -220,7 +221,7 @@ struct TodayContentBefore: View {
             Button { ring(.working) } label: {
                 TodayRingBefore(value: state.busy, of: state.agentsToday > 0 ? state.agentsToday : nil,
                           fill: state.agentsToday > 0 ? Double(state.busy) / Double(state.agentsToday) : 0,
-                          tone: Tone.working, title: "Agents at work",
+                          tone: Tone.working, title: loaded ? "Agents at work" : "Agents",   // waiting: core's four-ring word (MB-849)
                           detail: state.busy == 0 ? "none right now" : "\(state.busy) busy")
             }
             .accessibilityHint("Shows who's working")
