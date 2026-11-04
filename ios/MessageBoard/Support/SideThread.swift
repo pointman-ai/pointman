@@ -184,10 +184,15 @@ extension Notification.Name {
 enum SideThreads {
     /// The side thread whose reply box takes the keys as it opens (Reply, Return on a post): once.
     @MainActor static var typingIn: Int?
+    /// The side thread whose posts take the keys as it opens, its newest picked (the Mac's Return on a post that has one:
+    /// MB-682, James, thread 5179 [23634]): once.
+    @MainActor static var readingIn: Int?
 
-    /// Opens a side thread beside its thread; `typing` (Reply, Return on a post), with the reply box ready to type in.
-    @MainActor static func open(_ ref: SideRef, typing: Bool = true) {
+    /// Opens a side thread beside its thread; `typing` (Reply, Return on a post), with the reply box ready to type in;
+    /// `reading`, its posts with the keys.
+    @MainActor static func open(_ ref: SideRef, typing: Bool = true, reading: Bool = false) {
         ready(ref, typing: typing)
+        readingIn = reading ? ref.root : nil
         NotificationCenter.default.post(name: .openSideThread, object: ref)
     }
 
@@ -251,6 +256,12 @@ struct SideThreadView: View {
     @State private var deleting: Message?
     @State private var selected: Int?
     @State private var reacting = false
+    #if os(macOS)
+    /// the item h/l have ringed on the selected post (PostItems, MB-682); and its posts to take the keys once they're in,
+    /// opened to read (SideThreads.readingIn)
+    @State private var ringed: String?
+    @State private var readsKeys = false
+    #endif
     @State private var typeTrigger = 0
     /// the posts' room in the panel, over the reply box: a short side thread fills it
     @State private var room: CGFloat = 0
@@ -386,8 +397,18 @@ struct SideThreadView: View {
                 postsFocused = true
                 if let selected { withAnimation(.snappy) { proxy.scrollTo(selected) } }
             }
-            .onChange(of: postsFocused) { _, now in if !now { reacting = false } }
+            .onChange(of: postsFocused) { _, now in if !now { reacting = false; ringed = nil } }
+            .onChange(of: selected) { _, _ in ringed = nil }        // the ring is the picked post's
             .overlay(alignment: .bottom) { if reacting && postsFocused { ReactKeysHint().padding(.bottom, Space.s) } }
+            .task(id: readsKeys && !posts.isEmpty) {     // opened to read: its posts take the keys once drawn, the newest picked
+                guard readsKeys, !posts.isEmpty else { return }
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled else { return }
+                readsKeys = false
+                selected = posts.last?.id
+                postsFocused = true
+                if let selected { withAnimation(.snappy) { proxy.scrollTo(selected) } }
+            }
             #endif
             .jumpToLatest(posts: posts, proxy: proxy)       // above the reply box: the replies that came while you read
             // over its posts, as a thread's title is, and staying put while they scroll, so it's always clear it's a side
@@ -457,9 +478,15 @@ struct SideThreadView: View {
         }
         .onChange(of: ThreadOpens.shared.latest) { _, open in      // opened again while it's open (Reply, its line): its newest
             if let open, open.thread == thread, open.root == root { reopened(open) }
+            #if os(macOS)
+            if SideThreads.readingIn == root { SideThreads.readingIn = nil; readsKeys = true }
+            #endif
         }
         .onDisappear { onTop = false }
         .onAppear {
+            #if os(macOS)
+            if SideThreads.readingIn == root { SideThreads.readingIn = nil; readsKeys = true }
+            #endif
             guard SideThreads.typingIn == root else { return }
             SideThreads.typingIn = nil
             typeTrigger += 1
@@ -575,7 +602,7 @@ struct SideThreadView: View {
             #if os(macOS)
             Composer(text: $text, pending: $pending, placeholder: "Reply in the side thread", sending: false,
                      mentions: MentionContext(thread: thread, channel: model.knownThread(thread)?.channel), side: root,
-                     sendsWhileUploading: true) { sent(proxy) }
+                     onEscape: posts.isEmpty ? nil : { toPostsUnpicked() }, sendsWhileUploading: true) { sent(proxy) }
                 .keepsDraft($text, place: "side-\(root)")
             #else
             Composer(text: $text, pending: $pending, placeholder: "Reply in the side thread",
@@ -600,7 +627,7 @@ struct SideThreadView: View {
             MessageRow(message: m, highlighted: on, selected: postsFocused && m.id == selected, quote: quote,
                        onQuote: { id in jump(to: id, proxy) }, onReply: { answerPost(m) },
                        onReact: { e in Task { await react(m, e) } }, onEdit: { editing = m }, onDelete: { deleting = m },
-                       threadTask: task, sideRoot: m.id == root)
+                       threadTask: task, sideRoot: m.id == root, ring: postsFocused && m.id == selected ? ringed : nil)
                 .landedMark(on && !(postsFocused && m.id == selected), pulse: pulse && on)
             #else
             MessageRow(message: m, inThread: true, highlighted: on, quote: quote, onQuote: { id in jump(to: id, proxy) },
@@ -802,7 +829,8 @@ struct SideThreadView: View {
     }
 
     #if os(macOS)
-    /// The posts' keys (keys.toml's `post.*`), as in the thread: Return answers the selected reply here.
+    /// The posts' keys (keys.toml's `post.*`), as in the thread: Return answers the selected reply here (a side thread has
+    /// none of its own), ⇧↩ with its quote; h/l ring its items (MB-682).
     private func postKey(_ press: KeyPress, _ proxy: ScrollViewProxy) -> KeyPress.Result {
         let ids = posts.map(\.id)
         guard let m = posts.first(where: { $0.id == selected }) ?? posts.last else { return .ignored }
@@ -810,6 +838,13 @@ struct SideThreadView: View {
             reacting = false
             selected = id
             if let id { withAnimation(.snappy(duration: 0.15)) { proxy.scrollTo(id) } }
+            return .handled
+        }
+        if ringed != nil, press.modifiers.isEmpty, press.key == .return || press.key == .escape {
+            // the ring's ↩ and Esc, whatever the post's own keys: open the ringed item as a click would, or back to the post
+            if press.key == .return, let item = items(of: m).first(where: { $0.id == ringed }) { open(item) }
+            else { PostRing.say("Back to the post") }
+            ringed = nil
             return .handled
         }
         let plain = !press.modifiers.contains(.command)
@@ -825,6 +860,7 @@ struct SideThreadView: View {
             if case .hold = outcome { return .handled }
             return .ignored
         }
+        if selected == nil, PostKeys.picksFirst(id) { return select(ids.last) }   // none picked (Esc from the box): the newest first
         if PinKeys.press(id, m, sideRoot: m.id == root, model: model) { return .handled }      // ⇧P, ⌥⇧P (MB-624)
         if ShowInCallKeys.press(id, m, model: model) { return .handled }                       // C (VOICE-16)
         if FoldKeys.press(id, m, model: model) { return .handled }                             // z (MB-685)
@@ -837,11 +873,22 @@ struct SideThreadView: View {
         case "post.previous": return select(PostKeys.step(ids, from: selected, by: -1))
         case "post.first": return select(ids.first)
         case "post.last": return select(ids.last)
-        case "post.react": reacting = true
+        case "post.react": reacting = true; ringed = nil
         case "post.edit": if mine { editing = m } else { model.notice = "You can only edit your own posts" }
         case "post.delete": if mine { deleting = m } else { model.notice = "You can only delete your own posts" }
-        case "post.reply": answerPost(m)
-        case "post.quote": model.notice = "Quote in Thread is on the thread's posts: here, Also post in the thread"
+        case "post.reply", "post.open_side": answerPost(m)        // no side thread of a side thread: ↩ answers it here
+        case "post.quote": answerPost(m)                           // here, with its quote over the box (the root needs none)
+        case "post.item_next", "post.item_previous":    // h/l: the ring on to its next item, or the one before (MB-682)
+            let all = items(of: m)
+            guard let item = PostItems.step(all, from: ringed, by: id == "post.item_next" ? 1 : -1) else {
+                model.notice = "That post has nothing to open"
+                return .handled
+            }
+            ringed = item.id
+            if item.kind == .words, PostShape.isLong(m.body), !OpenPosts.shared.isOpen(m.id), landed != m.id {
+                withAnimation(.snappy(duration: 0.2)) { OpenPosts.shared.toggle(m.id) }    // its words, shown more
+            }
+            PostRing.say(PostItems.said(item, in: all))
         case "post.follow": Task { await toggleFollow() }
         case "post.copy_link":
             Pasteboard.copy(PostActions.link(m))
@@ -877,6 +924,27 @@ struct SideThreadView: View {
         default: return .ignored
         }
         return .handled
+    }
+
+    /// Esc in its reply box (MB-682, James, thread 5179 [23634]): its posts take the keys with none picked, the draft kept.
+    private func toPostsUnpicked() {
+        reacting = false
+        selected = nil
+        ringed = nil
+        postsFocused = true
+    }
+
+    /// A post's items here, as h/l ring them: each row draws its face; a reply about the root's task leaves its chip off.
+    private func items(of m: Message) -> [PostItem] {
+        PostItems.of(m, threadTask: m.id == root ? nil : rootPost?.task?.id, model: model)
+    }
+
+    /// ↩ on a ringed item: what a click on it does (a task's card gives its Posts the keys, as T does).
+    private func open(_ item: PostItem) {
+        if let route = item.route { nav?.open(route); return }
+        guard let url = item.url else { return }
+        if case .item? = AppModel.route(for: url) { nav?.cardKeys = true }
+        openURL(url)
     }
     #endif
 }

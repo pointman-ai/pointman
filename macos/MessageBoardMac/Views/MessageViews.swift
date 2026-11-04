@@ -46,33 +46,52 @@ struct MessageText: View {
     /// false while it's folded (PostBody): selecting text that's cut off misbehaved on the Mac
     var selectable = true
 
+    /// the link h/l have ringed in the selected post (MB-682), when it's in these words
+    @Environment(\.postItemRing) private var ring
+
     /// the projects' keys, for task refs: the loaded projects (so posts draw again when they load), else
     /// the ones kept from last time
-    private var taskKeys: Set<String> {
+    @MainActor private static func taskKeys(_ model: AppModel?) -> Set<String> {
         let loaded = model?.projects.projects.compactMap(\.ref) ?? []
         return loaded.isEmpty ? TaskRefs.keys : Set(loaded)
     }
 
     var body: some View {
-        let made = MacTextMemo.attributed(text, .init(titles: Dictionary(attachments.map { ($0.asset.id, $0.asset.title) },
-                                                                         uniquingKeysWith: { a, _ in a }),
-                                                      me: model?.me?.handle, here: channel,
-                                                      links: model?.linkRules ?? ExtensionLinks.rules, tasks: taskKeys,
-                                                      posted: postedAt, zone: TimeZone.current.identifier),
-                                          thread: { model?.knownThread($0) })
+        let made = Self.made(text, attachments: attachments, channel: channel, model: model, posted: postedAt)
         let attributed = made.text
+        let ringed = ring.flatMap { r in attributed.runs[\.link].lazy.compactMap { url, _ in url }.first { PostItem.words($0) == r } }
         Group {
             if made.pills {       // GitHub links drawn as pills
-                LivePillText(attributed: attributed, selectable: selectable)
+                LivePillText(attributed: attributed, selectable: selectable, ring: ringed)
             } else if selectable {
-                LinkText.text(attributed).textSelection(.enabled)
+                LinkText.text(attributed, ring: ringed).textSelection(.enabled)
             } else {
-                LinkText.text(attributed)
+                LinkText.text(attributed, ring: ringed)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(LinkCursor(active: made.links))
+        .modifier(ItemRingOverlay(on: ringed != nil))
+    }
+
+    /// `text` as a post draws it (MacTextMemo): its files' names, the threads the app knows, the extensions' link rules and
+    /// the projects' keys from `model`. PostItems reads its links the same way (MB-682).
+    @MainActor static func made(_ text: String, attachments: [Attachment], channel: Int?, model: AppModel?,
+                                posted: Date? = nil) -> (text: AttributedString, pills: Bool, links: Bool) {
+        MacTextMemo.attributed(text, .init(titles: Dictionary(attachments.map { ($0.asset.id, $0.asset.title) },
+                                                              uniquingKeysWith: { a, _ in a }),
+                                           me: model?.me?.handle, here: channel,
+                                           links: model?.linkRules ?? ExtensionLinks.rules, tasks: taskKeys(model),
+                                           posted: posted, zone: TimeZone.current.identifier),
+                               thread: { model?.knownThread($0) })
+    }
+
+    /// `text` as a post draws it, its words only (PostItems). `posted`: as PostBody gives the row its post's time, so its
+    /// UTC times are the same links, and the memo the row's entry (cairn, PR 85).
+    @MainActor static func attributed(_ text: String, attachments: [Attachment], channel: Int?, model: AppModel?,
+                                      posted: Date? = nil) -> AttributedString {
+        made(text, attachments: attachments, channel: channel, model: model, posted: posted).text
     }
 
     /// `thread` gives a thread the app has loaded and `here` the post's channel, for its links (BoardLinks).
@@ -208,6 +227,8 @@ struct MessageRow: View {
     var threadTask: String? = nil
     /// the root on top of its own side thread: its menu offers Pin with Side Thread (MB-624)
     var sideRoot = false
+    /// the item h/l have ringed on it, as PostItem.id says it (MB-682): its face, a chip, a file or a link in its words
+    var ring: String? = nil
     @State private var hovering = false
     /// its thread is archived (MB-638): read and copy, pin, follow; no react, reply, edit or delete
     @Environment(\.threadArchived) private var archived
@@ -254,6 +275,7 @@ struct MessageRow: View {
         HStack(alignment: .top, spacing: 10) {
             if showHeader {
                 profileLink { Avatar(member: message.author, size: 34) }
+                    .itemRing(ring == "author", Circle())
             } else {
                 // a ZStack, not a Group: an empty Group drops its frame, and the words then sat under the face at rest
                 // and jumped 44 pt on hover, moving every row below (MB-754)
@@ -335,6 +357,7 @@ struct MessageRow: View {
                     QuietSideLine(side: side, onOpen: onSide)
                 }
             }
+            .environment(\.postItemRing, ring)          // its chips, files and words ring their own
         }
         .frame(maxWidth: Self.column, alignment: .leading)
         // inside what's hovered: on top of the post but outside it, the pointer reaching it "left" the
@@ -639,6 +662,8 @@ struct AttachmentMenu: ViewModifier {
 
 struct AttachmentsView: View {
     @Environment(AppModel.self) private var model: AppModel?
+    /// the file h/l have ringed on the selected post (MB-682): "file <its asset>"
+    @Environment(\.postItemRing) private var ring
     let message: Message
 
     var body: some View {
@@ -653,12 +678,15 @@ struct AttachmentsView: View {
         let atts = message.attachments
         if atts.count == 1, let only = atts.first {
             VStack(alignment: .leading, spacing: Space.s) {
-                if only.shows == "video" || only.fileCard != nil {   // plays in the card, or opens (InlineVideo.swift)
-                    AttachmentCard(attachment: only, playing: message)
-                        .modifier(AttachmentMenu(attachment: only, message: message, withOpen: true))
-                } else {
-                    AttachmentLink(attachment: only, message: message) { AttachmentCard(attachment: only) }
+                Group {
+                    if only.shows == "video" || only.fileCard != nil {   // plays in the card, or opens (InlineVideo.swift)
+                        AttachmentCard(attachment: only, playing: message)
+                            .modifier(AttachmentMenu(attachment: only, message: message, withOpen: true))
+                    } else {
+                        AttachmentLink(attachment: only, message: message) { AttachmentCard(attachment: only) }
+                    }
                 }
+                .itemRing(ring == "file \(only.asset.id)", RoundedRectangle(cornerRadius: 10, style: .continuous))
                 if let link = only.version?.link { WorkLink(url: link.url, label: link.label) }
             }
         } else {
@@ -682,8 +710,17 @@ struct AttachmentsView: View {
     private static let columns = 4
     private static let side: CGFloat = 118
 
-    /// One picture, the last a "+n" for those not shown when there are more than eight.
-    @ViewBuilder private func tile(_ i: Int, of shown: [Attachment]) -> some View {
+    /// One picture, the last a "+n" for those not shown when there are more than eight; ringed inside its edge (the grid's
+    /// corners clip what's outside), while h/l have it.
+    private func tile(_ i: Int, of shown: [Attachment]) -> some View {
+        tileContent(i, of: shown).overlay {
+            if ring == "file \(shown[i].asset.id)" {
+                Rectangle().strokeBorder(Tone.new, lineWidth: 3).allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+    }
+
+    @ViewBuilder private func tileContent(_ i: Int, of shown: [Attachment]) -> some View {
         let att = shown[i]
         let extra = message.attachmentCount - shown.count
         if i == shown.count - 1 && extra > 0 {
@@ -892,6 +929,9 @@ struct Composer: View {
     var side: Int? = nil
     /// ↑ in an empty box: edit your last post here (Slack)
     var onEditLast: (() -> Void)? = nil
+    /// Esc, once the @ list is closed: the posts above take the keys, the draft kept (MB-682, James, thread 5179 [23634]);
+    /// nil, the list beside does (a box with no posts above it)
+    var onEscape: (() -> Void)? = nil
     /// Send while files are still uploading: the caller's outbox waits for them (Outbox.swift)
     var sendsWhileUploading = false
     var onSend: () -> Void
@@ -987,12 +1027,13 @@ struct Composer: View {
                         nav.postsFocus = true
                         return .handled
                     }
-                    .onKeyPress(.escape) {             // the draft stays; the keys go back to the list
+                    .onKeyPress(.escape) {             // the draft stays; the keys go to the posts above, none picked
                         // SwiftUI asks the outer handler first, so the @ list's own Esc never came: it closes first
                         // (vimreply, thread 649 [7078])
                         if picker.cancel(text: &text, shown: picker.suggestions(for: text, members: model.members, me: model.me?.id)) {
                             return .handled
                         }
+                        if let onEscape { onEscape(); return .handled }   // its posts, none picked (MB-682)
                         guard let nav else { return .ignored }
                         focused = false
                         nav.listFocus = true
