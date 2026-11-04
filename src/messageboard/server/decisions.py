@@ -99,6 +99,13 @@ def subject(meta: dict) -> tuple[str, str] | None:
     return None
 
 
+def words(text: str | None) -> str:
+    """Your own words as you wrote them, line breaks kept (MB-853: James's answer stopped at "I think:"): each line's
+    spaces closed up, runs of blank lines down to one, none at either end."""
+    lines = "\n".join(" ".join(line.split()) for line in (text or "").splitlines())
+    return re.sub(r"\n{3,}", "\n\n", lines).strip("\n")
+
+
 def answer(conn, message_id: int, member_id: int, choice: int | None = None, text: str | None = None) -> int:
     """A person's tap, or their own words (inside the caller's transaction): posted as their reply
     in the thread, mentioning the agent that asked; returns its id."""
@@ -114,7 +121,7 @@ def answer(conn, message_id: int, member_id: int, choice: int | None = None, tex
     if member_id not in d["for"]:
         names = ", ".join("@" + board.member(conn, i)["handle"] for i in d["for"])
         raise board.BoardError(f"this decision is for {names}")
-    text = " ".join((text or "").split())
+    text = words(text)
     if choice is None:
         if not text:
             raise board.BoardError("choose an option, or answer in your own words")
@@ -165,7 +172,7 @@ def settle(conn, message_id: int, member_id: int, *, choice: int | None = None, 
             raise board.BoardError(f"choice is an option's number, 1 to {len(d['options'])}")
         settled = d["options"][choice - 1]
     else:
-        settled = " ".join((text or "").split())[:MAX_TEXT]
+        settled = words(text)[:MAX_TEXT]
         if not settled:
             raise board.BoardError("say what was decided: choice=<option number>, or the words")
     d.update(status="settled", answer={"member_id": member_id, "handle": who["handle"], "choice": choice,
