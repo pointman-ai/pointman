@@ -4274,6 +4274,18 @@ Task { @MainActor in
         let shortThread = await clickOther(after: [])
         check("a click on a decision card's Other… opens its field, not the picture under it, in a thread too short to fill the panel",
               shortThread == "its field", shortThread)
+        // 1f. your own words on a decision card take new lines, as the reply box does (MB-853: ↩ sent the answer before
+        // its second line): ⇧↩ breaks the line at the caret in the open field, and the words are still there to send
+        if shortThread == "its field" {
+            await settle(0.3)
+            await press("a", "b", window: window)
+            if let box = textView(window), box.isFieldEditor { box.setSelectedRange(NSRange(location: 1, length: 0)) }
+            await press("shift+enter", window: window)
+            let words = textView(window).flatMap { $0.isFieldEditor ? $0.string : nil } ?? "-"
+            check("⇧↩ in a decision card's own words starts a new line at the caret and doesn't send", words == "a\nb",
+                  "field \(words.debugDescription), editor \(String(describing: textView(window).map { type(of: $0) }))")
+            if let box = textView(window), box.isFieldEditor { box.string = "" }
+        }
         // a 2-post thread: a click on each post's face opens its poster's profile, the top one's and then the lower one's
         var faces: [String] = []
         for (i, who) in [(0, "james"), (1, "configurate")] {

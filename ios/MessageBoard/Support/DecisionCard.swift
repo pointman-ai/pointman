@@ -32,6 +32,13 @@ struct DecisionCard: View {
     /// Your own words: an answer ("Other…"), or what was already decided ("Already decided").
     private enum Writing { case answer, settle }
 
+    /// How tall your own words' field grows before it scrolls: as each app's reply box (MB-853)
+    #if os(macOS)
+    private static let lines = 1...10
+    #else
+    private static let lines = 1...6
+    #endif
+
     /// What a tap sends: an answer or a settling, an option's number or your own words.
     private struct Tap: Equatable {
         let settling: Bool
@@ -217,11 +224,24 @@ struct DecisionCard: View {
     private func yourWords(_ d: Decision) -> some View {
         if let writing {
             HStack(spacing: 8) {
+                // the reply box's keys, so an answer can run to several lines (MB-853: James's stopped at "I think:"):
+                // on the Mac ↩ sends and ⇧↩ or ⌥↩ starts a line where the caret is; on the iPhone and iPad, as their
+                // reply box, Return starts a line and Send sends
                 TextField(writing == .settle ? "What was decided?" : "Your answer", text: $words, axis: .vertical)
-                    .lineLimit(1...4)
+                    .lineLimit(Self.lines)
                     .textFieldStyle(.roundedBorder)
                     .focused($wordsFocused)
+                    #if os(macOS)
                     .onSubmit { send() }
+                    .onKeyPress(.return, phases: .down) { press in
+                        guard press.modifiers.contains(.shift) || press.modifiers.contains(.option),
+                              let editor = NSApp.keyWindow?.firstResponder as? NSTextView, editor.isFieldEditor
+                        else { return .ignored }
+                        editor.insertNewlineIgnoringFieldEditor(nil)
+                        return .handled
+                    }
+                    .help("↩ sends, ⇧↩ starts a new line")
+                    #endif
                 if sending == 0 {
                     MarkLoader().controlSize(.small)
                 } else {

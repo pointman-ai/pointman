@@ -132,6 +132,18 @@ def test_answer_in_your_own_words_and_only_if_its_for_you(env):
     assert answer(env, mid).status_code == 422                   # neither
 
 
+def test_your_own_words_keep_their_line_breaks(env):
+    # MB-853: an answer in several lines reached the thread as one, and the app sent on Return before the second
+    mid, _ = ask(env)
+    r = answer(env, mid, text="  I think:\n- keep the light  as it is\n\n\n\nand  relight later  \n")
+    assert r.status_code == 200, r.text
+    said = "I think:\n- keep the light as it is\n\nand relight later"
+    assert r.json()["ask"]["answer"]["text"] == said
+    assert words(r.json()["reply"]) == f"@scene {said}"
+    assert decisions.words(" one  line ") == "one line"
+    assert decisions.words("\n\n") == ""
+
+
 def test_options_are_checked(env):
     for options, pick, why in (["Only one"], None, "2 to 4"), (["A", "B", "C", "D", "E"], None, "2 to 4"), \
                               (["A", "a"], None, "differ"), (["A", "B"], 3, "1 to 2"), (["A", "x" * 81], None, "short label"):
