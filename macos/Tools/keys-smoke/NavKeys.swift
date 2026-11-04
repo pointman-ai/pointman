@@ -44,6 +44,9 @@ import SwiftUI
                    "replies": 3, "lastPostAt": at(1703)],
         "posts": (1700...1703).map(postOut),
         "activity": [TypedJSON.side(of: 1701, count: 1, lastAt: at(1711), last: 1711, people: [9])],
+        // who to suggest after "@": opening a thread asks for them with it, and the reply box keeps them 5 minutes, so with
+        // none here its @ list was empty and never asked /available (1018 [36256])
+        "available": [["member": TypedJSON.id("mem", 6)], ["member": TypedJSON.id("mem", 9)]],
         "linked": linked])
     BoardV1.answer(api, with: ReplySmokeStub(sent: sent, bodies: bodies) { method, path in
         if path.hasSuffix("/me") { return (200, TypedJSON.data(TypedJSON.me)) }
@@ -117,10 +120,17 @@ import SwiftUI
         window.makeFirstResponder(nil)
         nav.closeRoutes()
         model.notice = nil
-        await settle(0.4)
-        nav.postsFocus = true
-        await settle(0.5)
-        await press("g", "g", window: window, gap: 0.2)
+        // a profile or a card ↩ opened goes first: gg sent while the panels were still closing went nowhere, the pick stayed
+        // on 1701, and j landed on 1702 (1018 [36256])
+        await until(2) { nav.routes.isEmpty && nav.panels.count == 1 }
+        for _ in 0..<3 {                                         // on the first post, checked, before stepping down
+            nav.postsFocus = true
+            await settle(0.5)
+            await press("g", "g", window: window, gap: 0.2)
+            if await pickedLink().hasSuffix("post=1700") { break }
+            window.makeFirstResponder(nil)
+            await settle(0.3)
+        }
         for _ in 0..<n { await press("j", window: window, gap: 0.15) }
         await settle(0.3)
     }
