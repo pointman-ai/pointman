@@ -138,9 +138,10 @@ def answer(conn, message_id: int, member_id: int, choice: int | None = None, tex
             raise board.BoardError(f"choose an option from 1 to {len(d['options'])}")
         answered = d["options"][choice - 1]
         body_text = f"Option {choice}: {answered}"
-    # answering the card where it sits: in its side thread, or the main stream's (James, thread 1018 [18209]; MB-601)
+    # answering the card in its side thread: the one it's in, or its own when it's in the main stream, never the main
+    # stream itself (James, 1018 [18209], MB-601; 649 [35011], MB-866)
     reply = board.post(conn, m["channel_id"], member_id, f"@{d['asker']} {body_text}",
-                       thread_id=m["thread_id"] or m["id"], reply_to=message_id, side_of=m["side_of"],
+                       thread_id=m["thread_id"] or m["id"], reply_to=message_id, side_of=m["side_of"] or m["id"],
                        meta={"answer": {"to": message_id, "choice": choice}})
     d.update(status="answered", answer={"member_id": member_id, "handle": board.member(conn, member_id)["handle"],
                                         "choice": choice, "text": answered, "at": db.now(), "message_id": reply})

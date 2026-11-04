@@ -2379,8 +2379,12 @@ def test_an_agent_asks_for_a_secret_and_a_person_adds_it(env):
     posts, handles = got["posts"], {m["id"]: m["handle"] for m in got["linked"]["members"]}
     [card] = [b["ask"] for p in posts if p["id"] == ask["id"] for b in p["blocks"] if "ask" in b]
     assert card["state"] == "STATE_ANSWERED" and card["answer"]["by"] == {"id": ids["james"], "name": "james"}    # stored, by james
-    assert handles[posts[-1]["author"]["id"]] == "james"
-    assert text_of(posts[-1]).startswith("@scene **GRAFANA_API_KEY**")
+    # the reply is under the card, in its side thread, not in the main stream (James, 649 [35011], MB-866)
+    side = ok(c.get("/v1/workspaces/ws_1/posts", params={"thread": f"thr_{root}", "side_of": ask["id"]},
+                    headers=james))["posts"]
+    assert handles[side[-1]["author"]["id"]] == "james"
+    assert text_of(side[-1]).startswith("@scene **GRAFANA_API_KEY**")
+    assert side[-1]["id"] not in [p["id"] for p in posts]
     assert ask["id"] not in [x["post"]["id"] for x in needs()]
     text, err = call(c, scene, "ask_secret", secret="GRAFANA_API_KEY", why="again", thread=root)
     assert err and "already" in text
