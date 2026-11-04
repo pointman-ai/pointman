@@ -5297,6 +5297,68 @@ Task { @MainActor in
         if nav.panels.zoomed != nil { nav.panels.toggleZoom() }
         await settle(0.3)
 
+        // in a terminal panel, what the mouse selects is copied as the button comes up (copy on select, as iTerm and
+        // Ghostty; James, thread 649 [10047]; MB-861): a drag across a line, a double-click on a word. A click, a drag over
+        // blank cells and a selection made by keys (⌘A, as the Edit menu sends it) leave the clipboard as it was. The mouse
+        // goes to the terminal's own view, as to a post's text above, and the copies to the smoke's own pasteboard.
+        let termShell = TerminalSession(.shell(on: "mac-m4", in: nil))
+        model.terminals.append(termShell)
+        nav.panels.placeTerminal(termShell.id.uuidString)
+        let termView = MacTerminalViewCache.view(for: termShell)
+        termView.bytes.memory.receive(Data("hello copy\r\nsecond line\r\n".utf8))
+        await settle(1.5)
+        let termCell = termView.bytes.cell(at: termView.fontSize ?? TerminalEngine.fontSize)
+        /// a point in the terminal, `col` and `row` in cells from its top left
+        @MainActor func termPoint(_ col: CGFloat, _ row: CGFloat) -> NSPoint {
+            termView.convert(NSPoint(x: col * termCell.width, y: termView.bounds.height - row * termCell.height), to: nil)
+        }
+        /// a press at `from`, drags to `to` (none: a click), and the release, as AppKit hands them to the view; what the
+        /// pasteboard held just before the release, and after it
+        @MainActor func termMouse(_ from: NSPoint, _ to: NSPoint? = nil, clicks: Int = 1) async -> (during: String?, after: String?) {
+            termView.mouseDown(with: mouse(.leftMouseDown, from, clicks))
+            if let to {
+                for i in 1...8 {
+                    let p = NSPoint(x: from.x + (to.x - from.x) * CGFloat(i) / 8, y: from.y + (to.y - from.y) * CGFloat(i) / 8)
+                    termView.mouseDragged(with: mouse(.leftMouseDragged, p, clicks))
+                }
+            }
+            let during = copied.string(forType: .string)
+            termView.mouseUp(with: mouse(.leftMouseUp, to ?? from, clicks))
+            await settle(0.1)
+            return (during, copied.string(forType: .string))
+        }
+        @MainActor func keepClipboard() {
+            copied.clearContents()
+            copied.setString("kept", forType: .string)
+        }
+        keepClipboard()
+        let dragged = await termMouse(termPoint(0.2, 0.5), termPoint(9.9, 0.5))
+        check("a drag across a terminal panel's text: the clipboard as it was while dragging, the text on it as the mouse comes up",
+              termView.window === window && termView.ghostty != nil && dragged.during == "kept" && dragged.after == "hello copy",
+              "in the window \(termView.window === window), surface \(termView.ghostty != nil), cell \(termCell), during \(String(describing: dragged.during)), after \(String(describing: dragged.after))")
+        await settle(0.8)                                                   // past Ghostty's double-click interval
+        keepClipboard()
+        _ = await termMouse(termPoint(7.5, 0.5))
+        let wordCopied = await termMouse(termPoint(7.5, 0.5), clicks: 2).after
+        check("a double-click on a word in a terminal copies the word", wordCopied == "copy", "copied \(String(describing: wordCopied))")
+        await settle(0.8)
+        keepClipboard()
+        let oneClick = await termMouse(termPoint(3.5, 1.5)).after
+        await settle(0.8)
+        let overBlank = await termMouse(termPoint(2.2, 4.5), termPoint(12.5, 5.5)).after
+        await settle(0.8)
+        NSApp.sendAction(#selector(NSResponder.selectAll(_:)), to: termView, from: nil)
+        await settle(0.2)
+        let byKeys = termView.ghostty?.hasSelection() == true
+        check("a click, a drag over blank cells and ⌘A in a terminal leave the clipboard as it was",
+              oneClick == "kept" && overBlank == "kept" && byKeys && copied.string(forType: .string) == "kept",
+              "after the click \(String(describing: oneClick)), the blank drag \(String(describing: overBlank)), ⌘A (selected \(byKeys)) \(String(describing: copied.string(forType: .string)))")
+        if let id = nav.panels.tree.leaves.first(where: { $0.content?.session == termShell.id.uuidString })?.id { nav.panels.close(id) }
+        model.dismissTerminal(termShell)
+        window.makeFirstResponder(nil)
+        nav.listFocus = true
+        await settle(0.5)
+
         // 13. Needs you's records by keys (MB-417; James, 5179 [5994]: nothing needs the mouse): j moves through posts
         // and records alike (a post opens its thread, a record leaves it), ↩ on a record presses its button (a terminal
         // this app didn't open says why it can't show it), and e dismisses a done record only, its seen going to core

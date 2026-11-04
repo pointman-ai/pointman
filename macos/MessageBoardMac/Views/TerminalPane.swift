@@ -197,6 +197,8 @@ final class MacTerminalView: AppTerminalView {
     let bytes: TerminalBytes
     /// its terminal's id
     let session: UUID
+    /// its Ghostty surface, once made (the coordinator hears it): what's selected is read from it
+    weak var ghostty: TerminalSurface?
 
     init(_ session: TerminalSession) {
         bytes = TerminalBytes(session)
@@ -224,6 +226,15 @@ final class MacTerminalView: AppTerminalView {
     override func layout() {
         super.layout()
         matchOpacity()
+    }
+
+    /// Copy on select, as iTerm and Ghostty do (James, thread 649 [10047]): what the mouse selected goes on the
+    /// clipboard as the button comes up, the text ⌘C copies. A click (its press clears the selection), a drag over
+    /// nothing but blanks, and a selection made by keys (⌘A while typing) leave the clipboard as it was.
+    override func mouseUp(with event: NSEvent) {
+        super.mouseUp(with: event)
+        guard let text = ghostty?.readSelection(), text.contains(where: { !$0.isWhitespace }) else { return }
+        copySelectedTextToPasteboard()
     }
 }
 
@@ -265,7 +276,7 @@ struct MacTerminalScreen: NSViewRepresentable {
     }
 
     final class Coordinator: NSObject, TerminalSurfaceGridResizeDelegate, TerminalSurfaceFontSizeDelegate,
-                             TerminalSurfaceBellDelegate, TerminalSurfaceOpenURLDelegate {
+                             TerminalSurfaceBellDelegate, TerminalSurfaceOpenURLDelegate, TerminalSurfaceLifecycleDelegate {
         let session: TerminalSession
         /// the kept Ghostty view this host shows
         weak var view: MacTerminalView?
@@ -293,6 +304,10 @@ struct MacTerminalScreen: NSViewRepresentable {
                 Task { @MainActor in NotificationCenter.default.post(name: .openBoardLink, object: url) }
             }
         }
+
+        /// its surface, for copying what the mouse selects (MacTerminalView.mouseUp)
+        func terminalDidAttachSurface(_ surface: TerminalSurface) { view?.ghostty = surface }
+        func terminalDidDetachSurface() { view?.ghostty = nil }
     }
 }
 
