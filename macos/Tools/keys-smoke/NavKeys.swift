@@ -75,7 +75,7 @@ import SwiftUI
     _ = nav.panels.closeSide()
     let sidebarBefore = nav.sidebar
     nav.sidebar = .channel(3)
-    nav.detailPath = []
+    nav.closeRoutes()
     nav.show(thread: 170)
     window.makeFirstResponder(nil)
     await settle(2.0)
@@ -104,7 +104,7 @@ import SwiftUI
     @MainActor func onPost(_ id: Int) async {
         _ = nav.panels.closeSide()
         window.makeFirstResponder(nil)
-        nav.detailPath = []
+        nav.closeRoutes()
         model.notice = nil
         await settle(0.4)
         nav.postsFocus = true
@@ -115,7 +115,7 @@ import SwiftUI
     }
     func said() -> String {
         "keys in \(nav.keysIn.map { "\($0)" } ?? "a panel"), side \(nav.panels.focusedSide.map { "\($0.root)" } ?? "none"), typing \(typing()), "
-            + "path \(nav.detailPath), said \(PostRing.said.suffix(4)), last key \(PostKeys.last.map { "\($0.thread) \($0.action)" } ?? "-"), "
+            + "routes \(nav.routes), said \(PostRing.said.suffix(4)), last key \(PostKeys.last.map { "\($0.thread) \($0.action)" } ?? "-"), "
             + "notice \(model.notice ?? "-")"
     }
 
@@ -259,15 +259,15 @@ import SwiftUI
                    "@james, 4 of 5", "the sheet, 5 of 5", "Loupe's profile, 1 of 5", "the sheet, 5 of 5"], "said \(rung)")
     await press("h", window: window, gap: 0.8)                 // @james
     await press("enter", window: window)
-    await until(3) { nav.detailPath.last == .profile("james") }
+    await until(3) { nav.lastRoute == .profile("james") }
     await settle(0.8)
     frames.stop()
-    let profile = nav.detailPath.last == .profile("james")
+    let profile = nav.lastRoute == .profile("james")
     await onPost(1)
     await press("l", "l", window: window, gap: 0.4)
     await press("enter", window: window)
-    await until(3) { nav.detailPath.last == .item("PFE-12") }
-    let card = nav.detailPath.last == .item("PFE-12")
+    await until(3) { nav.lastRoute == .item("PFE-12") }
+    let card = nav.lastRoute == .item("PFE-12")
     check("navkeys: ↩ opens the ringed item as a click does: @james's profile, PFE-12's card", profile && card,
           "profile \(profile), card \(card); \(said())")
     nav.cardKeys = false
@@ -287,12 +287,12 @@ import SwiftUI
     await press("l", "l", window: window, gap: 0.5)
     let sideRung = PostRing.said
     await press("enter", window: window)
-    await until(3) { nav.detailPath.last == .profile("loupe") }
+    await until(3) { nav.lastRoute == .profile("loupe") }
     check("navkeys: in a side thread the same: l rings a reply's face, then the mention in its words; ↩ opens it",
-          sideRung == ["James Briggs's profile, 1 of 2", "@loupe, 2 of 2"] && nav.detailPath.last == .profile("loupe"),
+          sideRung == ["James Briggs's profile, 1 of 2", "@loupe, 2 of 2"] && nav.lastRoute == .profile("loupe"),
           "said \(sideRung); \(said())")
 
-    nav.detailPath = []
+    nav.closeRoutes()
     _ = nav.panels.closeSide()
     PostKeys.noting = false
     model.notice = nil
