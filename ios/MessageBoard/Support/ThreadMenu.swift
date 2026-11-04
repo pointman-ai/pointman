@@ -6,7 +6,7 @@ import UIKit
 #endif
 
 // A thread row's menu, everywhere one shows (MB-623; James, thread 649 [19295]: right-clicking "Bug reports" with its @2
-// gave only Copy Link): a channel's threads, the Inbox (what's for you, the side threads you follow) and search results,
+// gave only Copy Link): a channel's threads, the Inbox's For you and search results,
 // on the Mac (right-click, and ⇧⌘U, ⌘↩ and ⌘⌫ on the selected row) and the iPhone and iPad (a long press).
 // - Mark as Read, while it has something unread: its unread and @N go at once, and its channel's badge with them, with
 //   MB-616's Undo for 5 s; then the call (AppModel.markRead).
@@ -80,14 +80,6 @@ struct ThreadMenuRow: Hashable {
         read = .thread(thread, channel: item.message.channelId)
         unread = item.unread
         scope = .post(item.message.id)
-    }
-
-    /// a side thread you follow, as its row shows it
-    init(_ f: SideFollow) {
-        thread = f.thread.id
-        read = .side(root: f.root.id, thread: f.thread.id, through: (f.latest ?? f.root).id)
-        unread = f.unread > 0
-        scope = .side(f.root.id)
     }
 
     /// a search result: unread and archived as its channel's list last had it

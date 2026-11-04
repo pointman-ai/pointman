@@ -242,12 +242,12 @@ enum ListKeys {
     /// `picked`: a row is selected; `done`: the list has a Done (Needs you); `act`: the selected row isn't a
     /// thread's (a Needs you record, an approval), so Return does this (its button) and → has no posts to go into;
     /// `deny`: the selected row is an approval, which ⌫ denies. Held down, only J/K go on.
-    /// `followed`: the inbox's switch between what's for you and the side threads you follow.
+    /// `pinned`: the inbox's switch between what's for you and your pins (MB-849).
     /// `row`: the selected row is a thread's, whose ⌘↩ and ⌘⌫ (needs.*) mark its Needs-you posts complete or dismiss
     /// them, and ⇧⌘U (list.mark_read) marks it read, as its menu does (MB-623).
     static func press(_ press: KeyPress, _ nav: Navigator, picked: Bool, move: (Move) -> Void,
                       done: (() -> Void)? = nil, act: (() -> Void)? = nil, deny: (() -> Void)? = nil,
-                      followed: (() -> Void)? = nil, row: ThreadMenuRow? = nil, model: AppModel? = nil) -> KeyPress.Result {
+                      pinned: (() -> Void)? = nil, row: ThreadMenuRow? = nil, model: AppModel? = nil) -> KeyPress.Result {
         if let row, let model, case .act(let id) = Keys.shared.pressed(in: "needs"), let act = NeedsAct(key: id) {
             let needs = model.needsItems(row)
             guard !needs.isEmpty else { return .ignored }
@@ -267,7 +267,7 @@ enum ListKeys {
         case "list.to_sidebar": NotificationCenter.default.post(name: .keyAction, object: "focus.sidebar")
         case "list.done" where picked && done != nil: done?()
         case "list.deny" where picked && deny != nil: deny?()
-        case "list.followed" where followed != nil: followed?()
+        case "list.pinned" where pinned != nil: pinned?()
         case "list.mark_read" where row != nil:
             guard let row, row.unread, let read = row.read else { return .ignored }
             if press.phase == .down { model?.markRead(read) }
@@ -450,25 +450,33 @@ struct InboxListView: View {
     @State private var selection: Int?
     @State private var failure: LoadFailure?
     @State private var loaded = false
-    /// the side threads you follow, in place of what's for you (docs/dev/replies.md): F, or the switch on top
-    @State private var followed = false
+    /// your pinned posts and side threads, in place of what's for you (MB-849: Pinned took Followed's place; the side
+    /// threads you follow still send their replies to For you): P, or the switch on top
+    @State private var pinned = false
     @FocusState private var listFocused: Bool
 
-    private var follows: [SideFollow] { model.follows ?? [] }
+    /// your pins, newest activity first (the Pinned panel's list, in another order)
+    private var pins: [PostPin] { PostPin.byActivity(model.pins.list ?? []) }
 
     var body: some View {
+        let pins = pinned ? self.pins : []
         List(selection: Binding(get: { selection }, set: {
-            if $0 != nil && NSApp.currentEvent?.type == .leftMouseDown { nav.replyFocus = true }
+            if $0 != nil && !pinned && NSApp.currentEvent?.type == .leftMouseDown { nav.replyFocus = true }
             selection = $0
         })) {
-            if followed {
-                ForEach(follows) { f in
-                    let f = model.shown(f)                    // marked read here: at once (MB-623)
-                    FollowRow(follow: f)
-                        .themedRow(f.id, selection: selection)
-                        .refTargets("Side thread in \(f.thread.title)", FollowRow.refs(f), live: selection == f.id)   // ⌥⌘L (MB-660)
-                        .itemProvider { PanelDrag.thread(f.thread.id) }
-                        .threadMenu(ThreadMenuRow(f)) { FollowRow.refs(f) }      // and what it names (MB-660)
+            if pinned {
+                ForEach(pins) { pin in
+                    PinnedInboxRow(pin: pin)
+                        .themedRow(pin.id, selection: selection, click: { open(pin) })
+                        .refTargets("\(pin.authorName)'s post", pin.refs, live: selection == pin.id)   // ⌥⌘L (MB-660)
+                        .itemProvider { PanelDrag.thread(pin.thread) }
+                        .contextMenu {
+                            Button(pin.side ? "Open Side Thread" : "Open Post") { open(pin) }
+                            Divider()
+                            Button("Unpin") { model.unpin(pin) }
+                            Section { RefMenuItems(pin.refs) }      // what it names (MB-660)
+                        }
+                        .accessibilityIdentifier("pinned-\(pin.post)")
                 }
             } else {
                 if !model.shownApprovals().isEmpty {      // a command asking to act as you: its keys are in Needs you
@@ -489,9 +497,10 @@ struct InboxListView: View {
         .listStyle(.inset)
         .focused($listFocused)
         .environment(\.listHasKeys, listFocused)
-        .onKeyPress(phases: [.down, .repeat]) {
-            ListKeys.press($0, nav, picked: selection != nil, move: move, done: followed ? { done() } : nil,
-                           followed: { switchList() }, row: selectedRow, model: model)
+        .onKeyPress(phases: [.down, .repeat]) { press in
+            if pinned, let done = pinKeys(press, pins) { return done }   // the Pinned panel's keys, then the list's
+            return ListKeys.press(press, nav, picked: selection != nil, move: move,
+                                  pinned: { switchList() }, row: selectedRow, model: model)
         }
         .onChange(of: asked?.wrappedValue == true, initial: true) { _, now in
             guard now else { return }
@@ -499,23 +508,19 @@ struct InboxListView: View {
             listFocused = true
         }
         .windowTitle("Inbox", subtitle: model.inboxUnread > 0 ? "\(model.inboxUnread) new" : "")   // not from a panel
+        // the selected pin unpinned (its key, its menu, another device): the selection on to the next
+        .onChange(of: pins.map(\.id)) { old, new in
+            guard pinned, let id = selection, !new.contains(id), let i = old.firstIndex(of: id) else { return }
+            selection = new.isEmpty ? nil : new[min(i, new.count - 1)]
+        }
         .onChange(of: selection) { _, id in
-            if followed {
-                guard let f = follows.first(where: { $0.id == id }) else { return }
-                show(SideRef(thread: f.thread.id, root: f.root.id))
-                return
-            }
+            if pinned { return }                              // a pin opens on ↩ or a click, as in the Pinned panel
             guard let item = items.first(where: { $0.id == id }) else { return }
             open(item)
         }
         .overlay {
-            if followed {
-                if model.follows?.isEmpty == true {
-                    ContentUnavailableView("No side threads followed", systemImage: "bubble.left.and.bubble.right",
-                                           description: Text("You follow a side thread when you start one, reply in it or are mentioned there."))
-                } else if model.follows == nil {
-                    LoadingView()
-                }
+            if pinned {
+                if pins.isEmpty { PinnedEmpty() }
             } else if loaded && items.isEmpty && model.shownApprovals().isEmpty {     // not over an approval's card
                 ContentUnavailableView("Nothing for you yet", systemImage: "tray",
                                        description: Text("Mentions, direct messages, replies to you and side threads you follow show up here."))
@@ -525,18 +530,21 @@ struct InboxListView: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
-                Picker("Show", selection: Binding(get: { followed }, set: { if $0 != followed { switchList() } })) {
+                Picker("Show", selection: Binding(get: { pinned }, set: { if $0 != pinned { switchList() } })) {
                     Text("For you").tag(false)
-                    Text(unreadFollows > 0 ? "Followed · \(unreadFollows)" : "Followed").tag(true)
+                    Text("Pinned").tag(true)
                 }
                 .pickerStyle(.segmented).labelsHidden()
                 .padding(.horizontal, 12).padding(.vertical, 6)
-                .help(Keys.shared.hint("What's for you, or the side threads you follow", "list.followed"))
-                .accessibilityIdentifier("inbox-followed")
-                if loaded, let failure { StaleBanner(failure: failure) { await load() } }
+                .help(Keys.shared.hint("What's for you, or your pinned posts and side threads", "list.pinned"))
+                .accessibilityIdentifier("inbox-pinned")
+                if pinned {
+                    if model.pins.list != nil, let failure = model.pins.failure { StaleBanner(failure: failure) { await model.loadPins() } }
+                } else if loaded, let failure { StaleBanner(failure: failure) { await load() } }
             }
         }
-        .task(id: followed) { if followed { await model.loadFollows() } }
+        .task(id: pinned) { if pinned { await model.loadPins() } }
+        .onChange(of: model.gaps) { _, _ in if pinned { Task { await model.loadPins() } } }
         .reload(on: model.boardRev) { await load() }                    // at most every 3 s while events come (MB-311)
         .onChange(of: active) { _, now in if now == .key { Task { await load() } } }
         .onReceive(NotificationCenter.default.publisher(for: .refresh)) { _ in Task { await load() } }
@@ -554,22 +562,51 @@ struct InboxListView: View {
 
     /// The next item down the list or up it, or an end.
     private func move(_ m: ListKeys.Move) {
-        let ids = followed ? follows.map(\.id) : items.map(\.id)
+        let ids = pinned ? pins.map(\.id) : items.map(\.id)
         if let i = m.index(from: ids.firstIndex { $0 == selection }, count: ids.count) { selection = ids[i] }
     }
 
-    private var unreadFollows: Int { follows.filter { $0.unread > 0 }.count }
-
     /// the selected row's thread, for its keys (MB-623)
     private var selectedRow: ThreadMenuRow? {
-        if followed { return follows.first { $0.id == selection }.map { ThreadMenuRow(model.shown($0)) } }
+        if pinned { return nil }
         return items.first { $0.id == selection }.map { ThreadMenuRow(model.shown($0)) }
     }
 
-    /// What's for you, or the side threads you follow.
+    /// What's for you, or your pins.
     private func switchList() {
         selection = nil
-        followed.toggle()
+        pinned.toggle()
+    }
+
+    /// In Pinned, the Pinned panel's keys (keys.toml's pinned.*): J/K and ↑↓ move, ↩ or L opens, ⌫ or ⇧P unpins, with
+    /// Undo for 5 s. Nil: not one of them, so the list's go on (P back to For you, H to the sidebar, / and ?).
+    private func pinKeys(_ press: KeyPress, _ pins: [PostPin]) -> KeyPress.Result? {
+        let outcome = Keys.shared.pressed(in: "pinned")
+        if outcome == .hold { return .handled }
+        guard case .act(let id) = outcome else { return nil }
+        if press.phase == .repeat, id != "pinned.next", id != "pinned.previous" { return .handled }
+        let picked = pins.first { $0.id == selection }
+        switch id {
+        case "pinned.next": move(.next)
+        case "pinned.previous": move(.previous)
+        case "pinned.first": move(.first)
+        case "pinned.last": move(.last)
+        case "pinned.open": if let picked { open(picked) } else { return .ignored }
+        case "pinned.unpin": if let picked { model.unpin(picked) } else { return .ignored }
+        default: return nil
+        }
+        return .handled
+    }
+
+    /// A pin's post where it is (a jump, PostJump), or for a side pin its thread at the root with the side thread beside
+    /// it, as the Pinned panel opens it.
+    private func open(_ pin: PostPin) {
+        selection = pin.id
+        Task {
+            guard let jump = await model.pinPlace(pin) else { return }
+            model.engagements.note(.thread(jump.thread), .link)
+            nav.go(jump)
+        }
     }
 
     /// Its post (a jump, PostJump): in a side thread, the thread at its root and the side thread beside it at the post.
@@ -579,23 +616,9 @@ struct InboxListView: View {
         nav.go(PostJump(thread: thread, post: item.message.id, root: item.message.sideOf))
     }
 
-    /// A side thread: its thread at its root, and the side thread beside it.
-    private func show(_ ref: SideRef) {
-        nav.show(thread: ref.thread, focus: ref.root)
-        NotificationCenter.default.post(name: .openSideThread, object: ref)
-    }
-
-    /// E on a followed side thread: done with it until something new comes.
-    private func done() {
-        guard let root = selection else { return }
-        Task {
-            do { try await model.markDone(root) } catch { model.notice = LoadFailure.line("Couldn't mark it done", error) }
-        }
-    }
-
     private func load() async {
         guard let api = model.api else { return }
-        if followed { await model.loadFollows() }
+        if pinned { await model.loadPins() }          // its "N new" with everything else
         do {
             let page = try await api.inbox()
             if page.items != items { items = page.items }

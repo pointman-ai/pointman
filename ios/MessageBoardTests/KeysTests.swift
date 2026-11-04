@@ -119,8 +119,9 @@ final class KeysTests: XCTestCase {
             "go.extensions": ["shift+cmd+x"],
             // an approval in Needs you: ↩ approves it (list.reply), ⌫ denies it (thread 10562)
             "list.deny": ["delete"],
-            // replies and side threads (docs/dev/replies.md): ↩ replies in the side thread, Q quotes in the thread, F follows
-            "post.quote": ["q"], "post.follow": ["f"], "list.followed": ["f"],
+            // replies and side threads (docs/dev/replies.md): ↩ replies in the side thread, Q quotes in the thread, F follows;
+            // P in the inbox: your pins in place of what's for you (MB-849)
+            "post.quote": ["q"], "post.follow": ["f"], "list.pinned": ["p"],
             // from a side thread's panel to the post it's on, in the thread (James, thread 649 [14224]): u for up
             "thread.side_root": ["opt+cmd+u"],
             // a side thread inside its thread's panel to a panel of its own (James, thread 649 [18017]): ⇧⌘O, and ⌃W T as

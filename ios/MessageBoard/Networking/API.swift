@@ -301,10 +301,6 @@ struct API {
         try await v1.follow("post_\(root)", in: try await ws(), on: on)
     }
 
-    func followDone(_ root: Int) async throws {
-        try await v1.followDone("post_\(root)", in: try await ws())
-    }
-
     func follows(unread: Bool = false) async throws -> [SideFollow] {
         try await v1.follows(in: try await ws(), unread: unread)
     }

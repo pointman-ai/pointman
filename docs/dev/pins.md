@@ -77,3 +77,10 @@ or, with none: empty, id "pinned", "Nothing pinned yet."
 
 The apps' own: an inbox pane with `list: "pinned"` (panes.py's `LISTS`), listing `GET …/pins`. It's in the default
 sidebar, before Board (`app.sidebar.items`; loupe, [19421]), so a tab on the iPhone, and `pointman://pinned` opens it.
+
+## The Inbox's Pinned tab
+
+The Inbox's second tab, beside For you (MB-849, in place of Followed): the same pins, by newest activity first
+(`active_at`: its side thread's newest reply, else the post's time), each with "N new" for `unread`, the replies by
+others in its side thread past where you've read it. Its keys on the Mac are the panel's (↩ or L opens, ⌫ or ⇧P
+unpins); P switches between the tabs. On the iPhone and iPad a tap opens it, a swipe or the long press unpins it.

@@ -661,10 +661,10 @@ doc = "Mark the selected thread read, its @mentions too, as Mail's Mark as Read 
 on = ["mac"]
 
 [[action]]
-id = "list.followed"
-name = "Followed"
-keys = ["f"]
-doc = "In the inbox: the side threads you follow, with what's new in each, or back to what's for you"
+id = "list.pinned"
+name = "Pinned"
+keys = ["p"]
+doc = "In the inbox: your pinned posts and side threads, newest activity first, or back to what's for you"
 on = ["mac"]
 
 [[action]]

@@ -1656,15 +1656,6 @@ final class AppModel {
         return read
     }
 
-    /// A followed side thread as its row shows it: none new while it's being marked read here.
-    func shown(_ f: SideFollow) -> SideFollow {
-        guard f.unread > 0, readPending.contains(where: { if case .side(f.root.id, _, _) = $0.target { true } else { false } })
-        else { return f }
-        var read = f
-        read.unread = 0
-        return read
-    }
-
     /// Core's counts for a channel, less what's being marked read here: an event's or a list's, sent before core had it.
     func lessReading(_ c: Channel) -> Channel {
         var out = c
