@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 241)
+        XCTAssertEqual(keys.actions.count, 242)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -58,6 +58,8 @@ final class KeysTests: XCTestCase {
             "go.jump": ["cmd+k"], "go.inbox": ["cmd+0"], "go.next_unread": ["opt+down"], "go.previous_unread": ["opt+up"],
             "go.search": ["cmd+f"],
             "list.next": ["j"], "list.previous": ["k"], "list.reply": ["enter"], "list.select_post": ["right"], "list.done": ["e"],
+            // Asked of you all at once, in the inbox (MB-849)
+            "list.done_all": ["opt+e"],
             "list.shortcuts": ["shift+/"],
             "post.next": ["down", "j"], "post.previous": ["up", "k"], "post.react": ["r"], "post.edit": ["e"], "post.delete": ["delete"],
             "post.reply": ["enter"], "post.copy_link": ["l"], "post.copy_text": ["c"], "post.to_reply": ["escape"], "post.to_list": ["left"],
