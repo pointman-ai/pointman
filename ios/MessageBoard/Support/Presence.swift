@@ -41,11 +41,12 @@ struct PresenceRow: View {
                     .help(p.label)
                 }
                 if here.count > n {
-                    Text("+\(here.count - n)")
+                    Text("+\(here.count - n)")              // a capsule, so it grows with the largest text sizes
                         .font(.caption2.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary)
+                        .padding(.horizontal, 5)
                         .frame(minWidth: 28, minHeight: 28)
-                        .background(Circle().fill(.background))
-                        .overlay(Circle().stroke(.secondary.opacity(0.4), lineWidth: 1))
+                        .background(Capsule().fill(.background))
+                        .overlay(Capsule().stroke(.secondary.opacity(0.4), lineWidth: 1))
                         .help(here.dropFirst(n).map(\.name).joined(separator: ", "))
                 }
             }

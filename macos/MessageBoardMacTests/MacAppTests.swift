@@ -35,8 +35,6 @@ final class GitHubLinkTests: XCTestCase {
     }
 }
 
-/// Renders a post with GitHub pills offscreen, to look at (the PNG's path is in the test log).
-@MainActor
 /// The agents present at a thread's top (PresenceRow, shared with iOS): as many faces as fit, then "+N" (MB-863, James,
 /// 1018 [34871]: a dozen agents ran past the thread's edge).
 final class PresenceRowTests: XCTestCase {
@@ -92,6 +90,8 @@ final class PresenceRowTests: XCTestCase {
     }
 }
 
+/// Renders a post with GitHub pills offscreen, to look at (the PNG's path is in the test log).
+@MainActor
 /// Jump to latest: what counts as new while you're scrolled up (LatestState, shared with iOS).
 final class JumpToLatestTests: XCTestCase {
     func testPostsArrivingWhileScrolledUpCountAsNew() {
