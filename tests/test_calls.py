@@ -356,6 +356,22 @@ def test_a_call_start_its_node_took_and_went_with_isnt_sent_again(core):
         assert next_of(node, "command")["id"] == taken[ended]
 
 
+def test_a_node_back_without_a_call_it_took_isnt_sent_it_again(core):
+    """VOICE-48 (shipwright [37297]): a node back on the stream after a blip that doesn't name a call whose call.start
+    it took lost that frame with the stream. hello ends the call SHUTDOWN and cancels its call.start, so the same
+    connection's replay doesn't send it to host an ended call. One it names (it's starting it) stays, still its job."""
+    lost = start(core, thread(core), machine={"name": "studio"})["id"]
+    starting = start(core, thread(core), machine={"name": "studio"})["id"]
+    taken = {j["params"]["call"]: j["id"] for j in jobs(core, "call.start")}
+    sql(core, "UPDATE requests SET status = 'running', claimed_by = 'mac' WHERE kind = 'call.start'")
+    with stream(core["c"], core["mac"], {**NODE, "calls": [starting]}) as node:
+        assert next_of(node, "command")["id"] == taken[starting]     # replayed: the one it's starting, never the lost
+    got = {x["id"]: x for x in ok(core["c"].get(f"{WS}/calls", headers=core["james"]))["calls"]}
+    assert got[lost]["endReason"] == "END_REASON_SHUTDOWN" and got[starting]["state"] == "STATE_STARTING"
+    status = {j["params"]["call"]: j["status"] for j in jobs(core, "call.start")}
+    assert status == {lost: "cancelled", starting: "running"}
+
+
 def test_show_is_for_members_and_posts_in_the_thread(core):
     c = core["c"]
     call = live(core)

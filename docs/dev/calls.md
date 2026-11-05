@@ -82,7 +82,8 @@ service CallsService {
   `CloseCall` (ERROR, SHUTDOWN, EMPTY), or core itself when the node goes offline for 60 s (SHUTDOWN). When a
   node says hello, core closes any call it hosts that the node no longer reports (SHUTDOWN).
   A SHUTDOWN also cancels a `call.start` its node took but never finished, so a node that took one and went
-  to sleep isn't sent it again when it's back (VOICE-48). Any other end cancels it only while it's queued.
+  to sleep, or lost its frame in a blip, isn't sent it again when it's back (VOICE-48). A node starting one names
+  it in its hello, so hello keeps that call. Any other end cancels it only while it's queued.
 - **The node-only RPCs** (`UpdateCallState`, `AddCaptions`, `CloseCall`) are refused unless the caller is the
   node of the call's `machine`.
 - **The transcript:** the node sends each final caption (`AddCaptions`: speaker, text, at). At the end, core

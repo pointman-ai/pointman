@@ -203,9 +203,11 @@ def end(c, row, reason: str, *, by: int | None = None, detail: str | None = None
     c.execute("UPDATE call_shares SET ended_at = ?, end_reason = 'call_ended' WHERE call_id = ? AND ended_at IS NULL",
               (t, row["id"]))     # (no call.unshare: its node ends them with it)
     if row["start_job"] is not None:
-        # a SHUTDOWN's taken one too: its node took it and went (asleep, VOICE-48), or came back without it, and would
-        # be sent it again as it's back, to host a call that has ended (call_13's call.start came 27 min late). Never
-        # one a node on the stream is starting: stopping it halfway would leave its call hosted with nothing to end it.
+        # a SHUTDOWN's taken one too: its node took it and went (tick: asleep, VOICE-48), or is back and says it hasn't
+        # got it (hello: the frame went with the stream), and would be sent it again as it's back, to host a call that
+        # has ended (call_13's call.start came 27 min late). A node starting one has it in its hello (its start() holds
+        # the call before it asks the engine), so hello keeps that call. Any other end never cancels one a node on the
+        # stream is starting: stopped halfway, its call would stay hosted with nothing to end it.
         taken = "'queued', 'running'" if reason == "shutdown" else "'queued'"
         c.execute(f"""UPDATE requests SET status = 'cancelled', message = ?, updated_at = ?
                       WHERE id = ? AND status IN ({taken})""",
