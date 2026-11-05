@@ -310,11 +310,13 @@ final class CallStartTests: XCTestCase {
         XCTAssertEqual(CallWords.ended(call, model: model), "everyone left")
         call.endReason = "error"
         call.joined = []                                                    // nobody ever in: no machine took it
-        XCTAssertEqual(CallWords.ended(call, model: model), "couldn't start")
+        XCTAssertEqual(CallWords.ended(call, model: model), "couldn't start on mac-m4")
         call.joined = ["james"]
-        XCTAssertEqual(CallWords.ended(call, model: model), "stopped: its machine couldn't keep it")
+        XCTAssertEqual(CallWords.ended(call, model: model), "stopped: mac-m4 couldn't keep it")
         call.endReason = "shutdown"
-        XCTAssertEqual(CallWords.ended(call, model: model), "its machine stopped")
+        XCTAssertEqual(CallWords.ended(call, model: model), "mac-m4 went offline")     // VOICE-48: which machine
+        call.machine = nil
+        XCTAssertEqual(CallWords.ended(call, model: model), "its machine went offline")
     }
 
     func testTheCardIsTheCallsOwnPostAndAShownPostSaysSo() {

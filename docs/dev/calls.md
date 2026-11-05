@@ -75,9 +75,14 @@ service CallsService {
 - **Members come from the node** (cairn [21465]): only `UpdateCallState` changes `members`, when a pane
   attaches or closes and an agent's session joins or leaves, so nobody is listed whose pane never opened.
 - **No node takes it:** a call whose `call.start` job isn't taken within 30 s ends with ERROR.
+- **Its machine is offline** (VOICE-48): a call whose machine's node has been off the stream 30 s or more doesn't
+  start. StartCall answers 503 `unavailable`, naming the machine and since when ("mac-m4 is offline: its node has
+  been off since 01:01 UTC …"), and posts no card. A node gone only seconds may be back: its call waits as above.
 - **Every call ends with a reason** (VOICE-15's second rule): `EndCall` (ENDED, `ended_by`), the node's
   `CloseCall` (ERROR, SHUTDOWN, EMPTY), or core itself when the node goes offline for 60 s (SHUTDOWN). When a
   node says hello, core closes any call it hosts that the node no longer reports (SHUTDOWN).
+  A SHUTDOWN also cancels a `call.start` its node took but never finished, so a node that took one and went
+  to sleep isn't sent it again when it's back (VOICE-48). Any other end cancels it only while it's queued.
 - **The node-only RPCs** (`UpdateCallState`, `AddCaptions`, `CloseCall`) are refused unless the caller is the
   node of the call's `machine`.
 - **The transcript:** the node sends each final caption (`AddCaptions`: speaker, text, at). At the end, core

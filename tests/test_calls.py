@@ -300,6 +300,62 @@ def test_a_node_back_without_a_call_ends_it(core):
     assert ok(core["c"].get(f"{WS}/calls/{kept}", headers=core["james"]))["call"]["state"] == "STATE_LIVE"
 
 
+def test_a_call_on_a_machine_gone_a_while_says_so_and_never_starts(core):
+    """VOICE-48: James's calls while mac-m4 slept on battery ended unseen after 35 s and 81 s. A machine whose node has
+    been off the stream START_WAIT already can't host one: StartCall says which and since when, and leaves nothing."""
+    c, thr, streams = core["c"], thread(core), core["c"].app.state.streams
+    gone = time.time() - 3600
+    streams.gone["studio"] = gone
+    r = c.post(f"{WS}/calls:start", headers=core["james"], json={"thread": {"id": thr}, "machine": {"name": "studio"}})
+    assert r.status_code == 503, r.text
+    err = r.json()["error"]
+    assert err["code"] == "unavailable" and err["field"] == "machine"
+    assert err["message"] == (f"studio is offline: its node has been off since {calls.when(gone)}, so it can't host "
+                              "the call. Start it again once studio is back.")
+    assert sql(core, "SELECT COUNT(*) AS n FROM calls")[0]["n"] == 0 and jobs(core, "call.start") == []
+    # the agents' machine is the call's: cairn's agentbox, not seen since core started only seconds ago, may yet come
+    assert start(core, thr, agents=[{"name": "cairn"}])["machine"]["name"] == "agentbox"
+    # one only just gone may be back in seconds: it waits for it, as before
+    streams.gone["studio"] = time.time() - 5
+    assert start(core, thread(core), machine={"name": "studio"})["state"] == "STATE_STARTING"
+    # and one on the stream now hosts it, however long it was gone before
+    streams.gone["studio"] = gone
+    with stream(c, core["mac"], NODE):
+        assert start(core, thread(core), machine={"name": "studio"})["state"] == "STATE_STARTING"
+
+
+def test_when_says_the_day_only_for_another_day():
+    now = time.time()
+    assert calls.when(now) == time.strftime("%H:%M UTC", time.gmtime(now))
+    before = now - 3 * 86400
+    at = time.gmtime(before)
+    assert calls.when(before) == f"{at.tm_mday} {time.strftime('%b %H:%M', at)} UTC"
+
+
+def test_a_call_start_its_node_took_and_went_with_isnt_sent_again(core):
+    """VOICE-48: call_13's node took its call.start and slept; core ended the call SHUTDOWN, and 27 min later the node,
+    back, was sent it again and hosted a call that had ended. A SHUTDOWN cancels a taken call.start too; any other end
+    leaves one a node is starting alone (stopped halfway, its call would stay hosted)."""
+    asleep = start(core, thread(core), machine={"name": "studio"})["id"]
+    ended = start(core, thread(core), machine={"name": "studio"})["id"]
+    taken = {j["params"]["call"]: j["id"] for j in jobs(core, "call.start")}
+    sql(core, "UPDATE requests SET status = 'running', claimed_by = 'mac' WHERE kind = 'call.start'")
+    ok(core["c"].post(f"{WS}/calls/{ended}:end", headers=core["james"]))
+    conn = db.connect(core["data"] / "board.db")
+    try:
+        conn.execute("UPDATE calls SET started_at = started_at - 61 WHERE id = ?", (int(asleep.removeprefix("call_")),))
+        assert calls.tick(conn, lambda m: time.time() - 61) == 1      # studio's node gone a minute: SHUTDOWN
+    finally:
+        conn.close()
+    got = {x["id"]: x for x in ok(core["c"].get(f"{WS}/calls", headers=core["james"]))["calls"]}
+    assert got[asleep]["endReason"] == "END_REASON_SHUTDOWN" and got[ended]["endReason"] == "END_REASON_ENDED"
+    status = {j["params"]["call"]: j["status"] for j in jobs(core, "call.start")}
+    assert status == {asleep: "cancelled", ended: "running"}
+    # back on the stream, its node is sent what it still has running, never the cancelled one (which came first)
+    with stream(core["c"], core["mac"], NODE) as node:
+        assert next_of(node, "command")["id"] == taken[ended]
+
+
 def test_show_is_for_members_and_posts_in_the_thread(core):
     c = core["c"]
     call = live(core)
