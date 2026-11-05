@@ -126,13 +126,13 @@ enum Uploader {
         }
         defer { try? FileManager.default.removeItem(at: out) }
         upload.progress = 0.15
-        let data = try Data(contentsOf: videoURL, options: .alwaysMapped)   // big clips stay on disk, not in RAM
+        let bytes = try FileBytes(videoURL).count        // read from disk as it goes up, as on the phone (MB-886)
         let size = try await AVURLAsset(url: videoURL).loadTracks(withMediaType: .video).first?.load(.naturalSize)
         let base = (url.lastPathComponent as NSString).deletingPathExtension
         let ext = videoURL.pathExtension.isEmpty ? "mp4" : videoURL.pathExtension
         let name = "\(base).\(ext)"
         let mime = ext.lowercased() == "mov" ? "video/quicktime" : "video/mp4"
-        let sha = try await api.upload(data, mime: mime) { p in Task { @MainActor in upload.progress = 0.15 + p * 0.8 } }
+        let sha = try await api.upload(file: videoURL, mime: mime) { p in Task { @MainActor in upload.progress = 0.15 + p * 0.8 } }
         let thumb = downsample(poster, maxPixel: 640)
         guard let posterData = jpeg(poster, quality: 0.85), let thumb, let thumbData = jpeg(thumb, quality: 0.8)
         else { throw UploadError.unreadable(url.lastPathComponent) }
@@ -140,7 +140,7 @@ enum Uploader {
         let tsha = try await api.upload(thumbData, mime: "image/jpeg")
         upload.progress = 1
         return try await api.createAttachment(name: name, kind: "video", files: [
-            FileBody(role: "video", sha256: sha, name: name, mime: mime, size: data.count,
+            FileBody(role: "video", sha256: sha, name: name, mime: mime, size: bytes,
                      width: size.map { Int(abs($0.width)) }, height: size.map { Int(abs($0.height)) }, duration: duration),
             FileBody(role: "poster", sha256: psha, name: "poster.jpg", mime: "image/jpeg", size: posterData.count,
                      width: poster.width, height: poster.height, duration: nil),
@@ -152,7 +152,7 @@ enum Uploader {
     /// PDFs, text, 3D and anything else: the file as it is, plus a Quick Look thumbnail.
     static func file(_ url: URL, kind: String, type: UTType, api: API, upload: PendingUpload) async throws -> CreatedAttachment {
         let name = url.lastPathComponent
-        guard let data = try? Data(contentsOf: url, options: .alwaysMapped) else { throw UploadError.unreadable(name) }
+        guard let bytes = try? FileBytes(url).count else { throw UploadError.unreadable(name) }
         let mime = type.preferredMIMEType ?? "application/octet-stream"
         let thumb = await quickLookThumbnail(url)
         upload.preview = thumb.map { NSImage(cgImage: $0, size: .zero) }
@@ -161,8 +161,8 @@ enum Uploader {
         case "model": "usdz"
         default: "file"
         }
-        let sha = try await api.upload(data, mime: mime) { p in Task { @MainActor in upload.progress = p * 0.95 } }
-        var files = [FileBody(role: role, sha256: sha, name: name, mime: mime, size: data.count,
+        let sha = try await api.upload(file: url, mime: mime) { p in Task { @MainActor in upload.progress = p * 0.95 } }
+        var files = [FileBody(role: role, sha256: sha, name: name, mime: mime, size: bytes,
                               width: nil, height: nil, duration: nil)]
         if let thumb, let thumbData = jpeg(thumb, quality: 0.8) {
             let tsha = try await api.upload(thumbData, mime: "image/jpeg")
