@@ -317,8 +317,8 @@ def test_an_app_gets_events_live_and_makes_calls(core):
         assert welcome["t"] == "welcome" and welcome["app"] == "iPhone" and welcome["cursor"].startswith("evt_")
         # live: someone posts, the app hears it with the post
         t = new_thread(c, scene, "Loft", "Too blue?")
-        e = events(ws, 1)[0]
-        assert e["t"] == "event" and e["type"] == "thread.created" and said(e) == "Too blue?"
+        e = first(ws, "thread.created")       # core's node check can send a node.updated first
+        assert said(e) == "Too blue?"
         assert e["event"]["thread"] == {"id": t} and e["cursor"].startswith("evt_")
         # calls, with the app's own token: what it may do over HTTPS, nothing more
         ws.send_json({"t": "call", "id": 1, "method": "GET", "path": "/v1/me"})
