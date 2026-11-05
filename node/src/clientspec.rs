@@ -71,6 +71,8 @@ pub enum Protocol {
     ZcodeStream,
     /// OpenCode `run --format json`, with its prompt in argv.
     OpencodeStream,
+    /// Mistral Vibe's headless `--output streaming`, with its prompt in argv and its end in `export.json`.
+    VibeStream,
     /// the Agent Client Protocol: run once the node's ACP host is there (AGC-35)
     Acp,
 }

@@ -15,7 +15,7 @@ def client(**changes):
 
 
 def test_stream_clients_have_explicit_isolated_paths():
-    for protocol in ("grok-stream", "zcode-stream", "opencode-stream"):
+    for protocol in ("grok-stream", "zcode-stream", "opencode-stream", "vibe-stream"):
         c = client(protocol=protocol)
         assert c.run.env["VENDOR_HOME"] == "{home}/.vendor"
         assert c.mcp.key == "mcp.servers"
@@ -41,7 +41,7 @@ def test_home_placeholder_needs_an_isolated_home():
 
 
 def test_streams_require_an_argv_prompt():
-    for protocol in ("grok-stream", "zcode-stream", "opencode-stream"):
+    for protocol in ("grok-stream", "zcode-stream", "opencode-stream", "vibe-stream"):
         with pytest.raises(ValueError):
             client(protocol=protocol, run={"args": [], "prompt": "stdin"})
 
@@ -126,3 +126,33 @@ params={type="object"}
                 source.replace('item="vendor.key"', 'item="vendor.key"\nsign_in=true')):
         with pytest.raises(ManifestError):
             parse(bad)
+
+
+def test_vibe_installs_from_pypi_and_takes_its_key_by_env():
+    c = client(protocol="vibe-stream", install={"from": "pypi", "package": "mistral-vibe"},
+               key={"secret": "vibe.key", "env": "MISTRAL_API_KEY"},
+               run={"args": ["-p", "{prompt}", "--output-dir", "{home}/.vibe/run", "{session}"],
+                    "resume": ["--resume", "{value}"], "env": {"VIBE_HOME": "{home}/.vibe"}},
+               mcp={"via": "config-file", "file": ".vibe/config.toml", "key": "mcp_servers",
+                    "settings": {"enable_auto_update": False}})
+    assert c.install.from_ == "pypi" and c.install.package == "mistral-vibe"
+    assert c.key.env == "MISTRAL_API_KEY"
+    with pytest.raises(ValueError, match="live"):
+        client(protocol="vibe-stream", live=True)
+
+
+@pytest.mark.parametrize("package, ok", [("mistral-vibe", True), ("Mistral_Vibe.cli", True), ("@mistral/vibe", False),
+                                         ("mistral-vibe==3.1.0", False), ("-vibe", False)])
+def test_pypi_package_names_are_pypis_not_npms(package, ok):
+    if ok:
+        assert ClientInstall.model_validate({"from": "pypi", "package": package}).package == package
+    else:
+        with pytest.raises(ValueError, match="PyPI package"):
+            ClientInstall.model_validate({"from": "pypi", "package": package})
+    with pytest.raises(ValueError, match="needs package"):
+        ClientInstall.model_validate({"from": "pypi"})
+
+
+def test_npm_package_names_are_still_checked():
+    with pytest.raises(ValueError, match="npm package"):
+        ClientInstall.model_validate({"from": "npm", "package": "Not An Npm Name"})

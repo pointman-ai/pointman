@@ -46,6 +46,8 @@ pub enum Source {
     Npm { package: &'static str },
     /// a download, `{platform}` in its url for this machine's, checked against the sha-256 given for that platform
     Binary { url: &'static str, sha256: &'static [(&'static str, &'static str)] },
+    /// PyPI's package, installed by the node's own uv as a tool in the node's folder for it (Mistral Vibe's)
+    Pypi { package: &'static str },
 }
 
 /// A coding client: its name (the agent type), npm's package for it (its version's source for health and the
@@ -349,6 +351,7 @@ pub fn source_said(c: &Client) -> String {
         Source::Release { maker, .. } => format!("{maker}'s release build, installed by the node"),
         Source::Npm { .. } => "npm on the node's own Node.js, installed by the node".into(),
         Source::Binary { .. } => "its maker's download, installed by the node".into(),
+        Source::Pypi { .. } => "PyPI with the node's own uv, installed by the node".into(),
     }
 }
 
@@ -473,6 +476,7 @@ fn install_locked(search: &Search, c: &Client, machine: &str) -> Result<String, 
         Source::Release { repo, asset, maker } => release(search, c, (repo, asset, maker), machine),
         Source::Npm { package } => npm(search, c, package, machine),
         Source::Binary { url, sha256 } => download(search, c, url, sha256, machine),
+        Source::Pypi { package } => pypi(search, c, package, machine),
     }?;
     changed();
     Ok(said)
@@ -651,6 +655,44 @@ fn npm(search: &Search, c: &Client, package: &str, machine: &str) -> Result<Stri
     Ok(said(c, machine, before, after, &format!("from npm with the node's own Node.js, in {at}")))
 }
 
+/// The Python a PyPI client's tool runs on: uv's own, never the machine's (Mistral Vibe pins 3.12).
+const PYPI_PYTHON: &str = "3.12";
+
+/// A PyPI package (Mistral Vibe's), with the node's own uv: `uv tool install` into the client's folder, its
+/// environment in `tools/` and its programs linked in `bin/`, on uv's own Python. A person's uv tools and Python
+/// are never touched. Installed again, it's the newest. Its version is what `uv tool list` says.
+fn pypi(search: &Search, c: &Client, package: &str, machine: &str) -> Result<String, String> {
+    let uv = config::find_uv()
+        .ok_or_else(|| format!("{} needs uv, which the node brings, and there's none on {machine}", c.label))?;
+    let uv = uv.to_string_lossy().into_owned();
+    let before = our_version(search, c);
+    let folder = search.dir.join(c.name);
+    let env = [("UV_TOOL_DIR", folder.join("tools")), ("UV_TOOL_BIN_DIR", folder.join("bin"))];
+    let mut argv = vec![uv.clone()];
+    argv.extend(["tool", "install", "--force", "--managed-python", "--python", PYPI_PYTHON].map(String::from));
+    argv.push(format!("{package}@latest"));
+    run_env(&argv, &run_path(None), &env, search, NPM_WAIT)
+        .map_err(|e| format!("`uv tool install {package}` failed on {machine}: {e}"))?;
+    let ours = search.ours(c.name);
+    if !ours.is_file() {
+        return Err(format!(
+            "uv installed {package} on {machine}, but there's no {} to run",
+            tilde(&ours, &search.home)
+        ));
+    }
+    let listed = run_env(&[uv, "tool".into(), "list".into()], &run_path(None), &env, search, ASK).unwrap_or_default();
+    let version = listed.lines().find_map(|l| l.strip_prefix(&format!("{package} v"))).map(str::trim);
+    match version.filter(|v| is_version(v)) {
+        Some(v) => std::fs::write(folder.join(VERSION), v).map_err(|e| format!("its version: {e}"))?,
+        None => {
+            let _ = std::fs::remove_file(folder.join(VERSION));
+        }
+    }
+    let after = our_version(search, c);
+    let at = tilde(&folder, &search.home);
+    Ok(said(c, machine, before, after, &format!("from PyPI with the node's own uv, in {at}")))
+}
+
 /// `pm upgrade` of the node's own copy: its vendor's newest. One the person installed is theirs to update. What to
 /// say.
 pub fn upgrade(search: &Search, name: &str, machine: &str) -> Result<String, String> {
@@ -768,10 +810,22 @@ fn run_path(first: Option<&Path>) -> String {
 /// the node's working folder, whose `.npmrc` npm would read, and which may be gone), its output kept, for at most
 /// `timeout`. Its last lines when it fails.
 fn run(argv: &[String], path: &str, search: &Search, timeout: Duration) -> Result<(), String> {
+    run_env(argv, path, &[], search, timeout).map(|_| ())
+}
+
+/// [`run`] with these in its environment too: what it printed, when it worked.
+fn run_env(
+    argv: &[String],
+    path: &str,
+    env: &[(&str, PathBuf)],
+    search: &Search,
+    timeout: Duration,
+) -> Result<String, String> {
     let (program, args) = argv.split_first().ok_or("nothing to run")?;
     let mut child = start(
         Command::new(program)
             .args(args)
+            .envs(env.iter().map(|(k, v)| (*k, v.as_os_str())))
             .env("PATH", path)
             .env("HOME", &search.home)
             .current_dir(&search.dir)
@@ -805,7 +859,7 @@ fn run(argv: &[String], path: &str, search: &Search, timeout: Duration) -> Resul
     };
     let (out, err) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
     if status.success() {
-        return Ok(());
+        return Ok(out);
     }
     let said = if err.trim().is_empty() { out } else { err };
     let said: Vec<&str> = said.trim().lines().collect();
