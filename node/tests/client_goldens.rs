@@ -153,6 +153,9 @@ impl Case {
         if s.tag == "opencode-wakes" {
             env.push(("XDG_DATA_HOME", dir.path("machine-data")));
         }
+        if s.tag == "vibe-wakes" {
+            env.push(("MISTRAL_API_KEY", PathBuf::from("must-not-reach-vibe")));
+        }
         env.push(("TOY_API_KEY", PathBuf::from("must-not-reach-toy")));
         let pairs: Vec<(&str, &Path)> = env.iter().map(|(k, v)| (*k, v.as_path())).collect();
         let text = |p: PathBuf| p.to_string_lossy().into_owned();
@@ -775,6 +778,85 @@ resume = ["--session", "{value}"]
                 "Check this."
             ])
         );
+    }
+    assert!(c.inputs().is_empty(), "each wake takes its prompt in argv");
+}
+
+/// Patchbay's real Mistral Vibe 3.1.0 captures (5 Nov 2026, mac-m4): a new session told to remember "walnut", then
+/// the same session resumed, recalling it and running `echo hi`. Each ends with the export.json Vibe wrote, its
+/// effective config left out (streams/vibe-source.md).
+#[tokio::test]
+async fn manifest_vibe_runs_once_per_wake_resumes_its_session_and_ends_from_its_export() {
+    let manifest = r#"
+[extension]
+id = "vibe"
+name = "Mistral Vibe"
+version = "0.1.0"
+[client]
+binaries = ["vibe"]
+protocol = "vibe-stream"
+home_env = "HOME"
+api_keys = ["MISTRAL_API_KEY"]
+[client.install]
+from = "pypi"
+package = "vibe-fixture"
+[client.run]
+args = ["-p", "{prompt}", "--output", "streaming", "--output-dir", "{home}/.vibe/run", "--trust", "{session}", "{model}", "{permissions}"]
+resume = ["--resume", "{value}"]
+model = ["--model", "{value}"]
+[client.run.env]
+VIBE_HOME = "{home}/.vibe"
+[client.run.permissions]
+default = ["--agent", "auto-approve"]
+auto = ["--agent", "auto-approve"]
+"#;
+    let mut c = Case::start(Setup {
+        tag: "vibe-wakes",
+        handle: "vibes",
+        allow: "",
+        plan: &["vibe-s1", "vibe-s2"],
+        behaviours: false,
+        codex_home: None,
+        flags: &[],
+        manifests: &[("vibe", manifest, "vibe")],
+    })
+    .await;
+    const SESSION: &str = "d6b3268a-9bcc-754f-d11e-5cac6d663ca2";
+    for (index, how) in ["new", "resume"].into_iter().enumerate() {
+        let run = 940 + index as i64;
+        let mut w = wake("vibes", run, "vibe", &c.work(), (SESSION, how), "Check this.");
+        w["model"] = json!("devstral-2");
+        c.send(120 + index as i64, "agent.wake", w);
+        assert_eq!(c.report(120 + index as i64).await["status"], "done");
+        let reports = c.run_reports(run, async |_: &Case, _| {}).await;
+        let final_report = reports.last().unwrap();
+        assert_eq!(final_report["status"], "done");
+        assert_eq!(final_report["summary"], ["OK", "walnut\nwalnut\nIt printed: hi"][index]);
+        // Vibe's export says each run's own cost (the node rounds to a millionth of a dollar)
+        let cost = final_report["cost_usd"].as_f64().expect("its cost");
+        assert!((cost - [0.0079275, 0.0103911][index]).abs() < 1e-6, "{cost}");
+    }
+    let calls = c.calls();
+    assert_eq!(calls.len(), 2);
+    let out = |call: &Value| {
+        let args = call["args"].as_array().unwrap();
+        let at = args.iter().position(|a| a == "--output-dir").unwrap();
+        args[at + 1].as_str().unwrap().to_string()
+    };
+    for (index, call) in calls.iter().enumerate() {
+        let session: &[&str] = if index == 0 { &[] } else { &["--resume", SESSION] };
+        let dir = out(call);
+        let want: Vec<Value> = ["-p", "Check this.", "--output", "streaming", "--output-dir", dir.as_str(), "--trust"]
+            .into_iter()
+            .chain(session.iter().copied())
+            .chain(["--model", "devstral-2", "--agent", "auto-approve"])
+            .map(|a| json!(a))
+            .collect();
+        assert_eq!(call["args"], json!(want));
+        assert!(dir.ends_with("homes/vibe/vibes/.vibe/run"), "{dir}");
+        assert!(call["env"]["VIBE_HOME"].as_str().unwrap().ends_with("homes/vibe/vibes/.vibe"));
+        // the harness records a key the node took out of the run's environment as null
+        assert_eq!(call["env"].get("MISTRAL_API_KEY"), Some(&Value::Null), "the node's own key never reaches a run");
     }
     assert!(c.inputs().is_empty(), "each wake takes its prompt in argv");
 }

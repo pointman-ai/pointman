@@ -71,6 +71,8 @@ pub enum Protocol {
     ZcodeStream,
     /// OpenCode `run --format json`, with its prompt in argv.
     OpencodeStream,
+    /// Mistral Vibe's headless `--output streaming`, with its prompt in argv and its end in `export.json`.
+    VibeStream,
     /// the Agent Client Protocol: run once the node's ACP host is there (AGC-35)
     Acp,
 }
@@ -392,6 +394,12 @@ pub trait ClientSpec: Sync {
     /// The session a command line of its names: its id, and whether it's new.
     fn session_of(&self, _argv: &[String]) -> Option<(String, bool)> {
         None
+    }
+
+    /// Whether the cost its result says is its run's own (Mistral Vibe's export), not its session's running total
+    /// (Claude Code's `total_cost_usd`).
+    fn cost_per_run(&self) -> bool {
+        false
     }
 
     /// The same command line resuming its session; None when it names none to resume.

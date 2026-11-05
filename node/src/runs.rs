@@ -1546,6 +1546,10 @@ impl Runs {
     /// Its session's running cost as a run begins, from its command line: a new session's (`--session-id`)
     /// is none; a resumed one's is what its last run here left it at; None when that isn't known.
     fn cost_before(&self, spec: &dyn ClientSpec, argv: &[String]) -> Option<f64> {
+        // a run's own cost needs nothing taken off it
+        if spec.cost_per_run() {
+            return Some(0.0);
+        }
         match spec.session_of(argv)? {
             (_, true) => Some(0.0),
             (session, false) => self.session_costs().as_ref().and_then(|c| c.get(&session).copied()),
