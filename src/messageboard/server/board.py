@@ -1650,16 +1650,6 @@ def syncs(conn, *, active_only: bool = False) -> list[dict]:
     return [dict(r) for r in rows]
 
 
-def sync_for(conn, path: str) -> dict | None:
-    """The active sync that covers a file or folder (the most specific one)."""
-    best = None
-    for s in syncs(conn, active_only=True):
-        if path == s["path"] or path.startswith(s["path"] + "/"):
-            if best is None or len(s["path"]) > len(best["path"]):
-                best = s
-    return best
-
-
 def add_sync(conn, path: str, member_id: int, *, channel_id: int, thread_id: int | None = None,
              title: str | None = None, include_existing: bool = False) -> int:
     """Publish a folder or file into a thread whenever it changes. Without a thread, one is
