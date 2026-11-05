@@ -855,7 +855,8 @@ auto = ["--agent", "auto-approve"]
         assert_eq!(call["args"], json!(want));
         assert!(dir.ends_with("homes/vibe/vibes/.vibe/run"), "{dir}");
         assert!(call["env"]["VIBE_HOME"].as_str().unwrap().ends_with("homes/vibe/vibes/.vibe"));
-        assert!(call["env"].get("MISTRAL_API_KEY").is_none(), "no ambient key reaches a run without a vault key");
+        // the harness records a key the node took out of the run's environment as null
+        assert_eq!(call["env"].get("MISTRAL_API_KEY"), Some(&Value::Null), "the node's own key never reaches a run");
     }
     assert!(c.inputs().is_empty(), "each wake takes its prompt in argv");
 }
