@@ -424,10 +424,46 @@ def test_file_links_in_the_state_reach_the_node_as_written(env, monkeypatch):
     assert board.for_nodes({"file": "pointman://asset/9?v=2"}) == {"file": "messageboard://asset/9?v=2"}
 
 
-def test_router_input_takes_v1_or_v2(monkeypatch):
-    monkeypatch.delenv("POINTMAN_ROUTER_INPUT", raising=False)
+def test_v3_input_shows_up_to_ten_earlier_posts_of_the_posts_stream(env, monkeypatch):
+    """v3, the fit model's input: the 10 posts before it in its own stream, oldest first, each cut to 300 characters,
+    the newest as "Previous post", then v2's Offline line (the node drops the oldest until the input fits 512 tokens).
+    v1 and v2 show the previous post alone."""
+    nodes(monkeypatch)
     monkeypatch.setenv("MB_ROUTER_INPUT", "v3")
-    with pytest.raises(settings.SettingError, match="MB_ROUTER_INPUT='v3'"):
+    path = env["data"] / "board.db"
+    tid = thread(env)                                           # the opening post: the first of 12 before it
+    cursor, _ = routing.shadow_once(path, None)
+    who = ("scene", "editor", "spark-voice")
+    bodies = [f"Step {i}." + (" long" * 80 if i == 10 else "") for i in range(11)]
+    posts = [reply(env, tid, body, who[i % 3]) for i, body in enumerate(bodies)]
+    side_reply(env, tid, posts[3], "not in the main stream")
+    mid = reply(env, tid, "what's next?")
+    routing.shadow_once(path, cursor)
+    lines = json.loads(job_of(env, mid)["params"])["state"].splitlines()
+    previous = f"Previous post, by @editor: {bodies[10][:300]}"
+    assert lines == ["Thread “Loft” in #general.",
+                     *(f"Earlier post, by @{who[i % 3]}: Step {i}." for i in range(1, 10)),
+                     previous,
+                     "New post, by @james: what's next?",
+                     "Offline now: @spark-voice (jamess-macbook-air)"]
+    conn = env["conn"]
+    assert conn.execute("SELECT input FROM routing_log WHERE message_id = ?", (mid,)).fetchone()[0] == "v3"
+    m = conn.execute("SELECT * FROM messages WHERE id = ?", (mid,)).fetchone()
+    wake = routing.wakeable(conn)
+    candidates = routing.plan(conn, mid)["candidates"]
+    assert routing.bench_plan(conn, m, candidates, wake)["lines"][1:-1] == [previous]       # v1 and v2
+    # a side thread's reply reads its own stream: the post it hangs off, then the side thread's posts
+    side = side_reply(env, tid, posts[3], "and this one?")
+    m = conn.execute("SELECT * FROM messages WHERE id = ?", (side,)).fetchone()
+    assert routing.bench_plan(conn, m, candidates, wake, 10)["lines"][1:] == [
+        "Earlier post, by @scene: Step 3.", "Previous post, by @james: not in the main stream",
+        "New post, by @james: and this one?"]
+
+
+def test_router_input_takes_v1_v2_or_v3(monkeypatch):
+    monkeypatch.delenv("POINTMAN_ROUTER_INPUT", raising=False)
+    monkeypatch.setenv("MB_ROUTER_INPUT", "v4")
+    with pytest.raises(settings.SettingError, match="MB_ROUTER_INPUT='v4'"):
         routing.input_version()
 
 

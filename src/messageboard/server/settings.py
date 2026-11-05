@@ -118,7 +118,8 @@ SETTINGS: tuple[Setting, ...] = (
       "the backup is one of the post's own candidates.", "switches"),
     S("ROUTER_INPUT", "enum", "v1", "With ROUTER_NODES: what the model reads. `v1` as v1 was trained: the thread, the "
       "previous post and the new one, and every candidate. `v2` adds a last line naming the candidates whose machine "
-      "is off, and leaves them out.", "switches", values=("v1", "v2")),
+      "is off, and leaves them out. `v3` is v2 with up to 10 earlier posts, oldest first; the node drops the oldest "
+      "until the model's input fits.", "switches", values=("v1", "v2", "v3")),
     S("SEARCH_URL", "url", None, "The semantic search service. Set, posts are indexed and search matches meaning "
       "as well as words.", "switches"),
     S("NODE_BINDING", "enum", "log", "A node token speaking for a machine other than its own: `log` audits it, "

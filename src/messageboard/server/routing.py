@@ -24,7 +24,9 @@ stream (the main stream, or its side thread with that side thread's root), as v1
 and as the next model's data is built. The source of truth is the agent-router experiment: baseline.py's plan()
 (streams from boardlib.skey) for the state and the rule, combine.py's signals() for the case and the combiner's
 features, pipelines.py's route() and decide() for P1. Change those and this together. `plan` and `wakes` stay today's
-rule.
+rule. **MB_ROUTER_INPUT=v3** shows up to 10 earlier posts of that stream (baseline.py with ROUTER_CONTEXT=fit), and the
+node drops the oldest while the route input is over 512 tokens (datasize/ctxfit.py's fit()), as the fit model was
+trained (JEV-47).
 
 **At most CANDIDATES_MAX candidates (`capped`, JEV-44):** a long thread offers every agent that ever posted in it (127
 in "Fine-tuning Jev", ~10 s a decision), and no training post offered more than 20. The node gets the rule's agents,
@@ -56,7 +58,8 @@ RUN_WAIT = 600              # seconds for an answer once a node has taken it: a 
                             # is what the shadow times, so it's waited for; a node that drops it gets it again when back
 APP_NODES = ""              # MB_ROUTER_APP_NODES's default: where posts from the apps are judged, the first that's on
 BACKUPS = ""                # MB_ROUTER_BACKUPS's default: agents the backup can be beyond the post's candidates
-INPUTS = ("v1", "v2")       # MB_ROUTER_INPUT: what the model reads (model_input)
+INPUTS = ("v1", "v2", "v3") # MB_ROUTER_INPUT: what the model reads (model_input)
+EARLIER = {"v3": 10}        # the most earlier posts each input shows (bench_plan); the others show the previous one
 P1 = json.loads(Path(__file__).with_name("routing_p1.json").read_text(encoding="utf-8"))
 
 
@@ -135,10 +138,11 @@ def _stream(row) -> int | None:
     return row["side_of"] if row["side_of"] and row["side_of"] != row["id"] else None
 
 
-def bench_plan(conn, m, candidates: list[str], wake: dict[str, dict]) -> dict:
+def bench_plan(conn, m, candidates: list[str], wake: dict[str, dict], earlier: int = 1) -> dict:
     """What v1 reads for a post `plan` decides, and what P1 decides from, built as the bench built them (the module's
     docstring names the files): the state's lines, the rule's case and pick, the candidates the node scores (`plan`'s,
-    `capped`), and each one's signals for the combiner."""
+    `capped`), and each one's signals for the combiner. The state shows the `earlier` posts before it in its stream,
+    oldest first, each cut to 300 characters: the newest as "Previous post", the others as "Earlier post"."""
     root_id = m["thread_id"] or m["id"]
     before = conn.execute("""SELECT m.id, m.body, m.side_of, a.handle, a.kind FROM messages m
                              JOIN members a ON a.id = m.author_id
@@ -167,8 +171,9 @@ def bench_plan(conn, m, candidates: list[str], wake: dict[str, dict]) -> dict:
     channel = conn.execute("SELECT name FROM channels WHERE id = ?", (m["channel_id"],)).fetchone()[0]
     author = conn.execute("SELECT handle FROM members WHERE id = ?", (m["author_id"],)).fetchone()[0]
     lines = [f"Thread “{title}” in #{channel}."]
-    if prev is not None:
-        lines.append(f"Previous post, by @{prev['handle']}: {' '.join((prev['body'] or '').split())[:300]}")
+    for q in (stream or before)[-earlier:] if prev is not None else []:
+        word = "Previous" if q["id"] == prev["id"] else "Earlier"
+        lines.append(f"{word} post, by @{q['handle']}: {' '.join((q['body'] or '').split())[:300]}")
     lines.append(f"New post, by @{author}: {' '.join((m['body'] or '').split())[:700]}")
     return {"case": case, "rules": rules, "candidates": candidates, "feats": feats, "lines": lines}
 
@@ -199,7 +204,7 @@ def input_version() -> str:
 
     version = env("ROUTER_INPUT", "v1")
     if version not in INPUTS:
-        raise settings.SettingError(f"{settings.given('ROUTER_INPUT')}={version!r}: it's v1 or v2")
+        raise settings.SettingError(f"{settings.given('ROUTER_INPUT')}={version!r}: it's v1, v2 or v3")
     return version
 
 
@@ -207,9 +212,11 @@ def model_input(lines: list[str], candidates: list[str], wake: dict[str, dict], 
                 version: str) -> tuple[str, list[str]]:
     """The state the model reads and the candidates it scores. v1: as it was trained, every candidate. v2 (the next
     model's data): a last line naming the candidates whose machine is off, `Offline now: @a, @b (nixos); @c (mac-m4)`
-    (grouped by machine in the order of each group's first agent), and those agents left out; no line when all are on."""
+    (grouped by machine in the order of each group's first agent), and those agents left out; no line when all are on.
+    v3: v2 with up to EARLIER["v3"] earlier posts in `lines` (bench_plan); the node drops the oldest while the route
+    input is over the model's 512 tokens, keeping one."""
     off: dict[str, list[str]] = {}
-    if version == "v2":
+    if version != "v1":
         for h in candidates:
             machine = machine_of(wake.get(h))
             if machine and machine not in online:
@@ -284,8 +291,8 @@ def ask(conn, message_id: int) -> int | None:
     m = conn.execute(f"SELECT *, {names.machine_named('messages.machine_id')} FROM messages WHERE id = ?",
                      (message_id,)).fetchone()
     wake = wakeable(conn)
-    b = bench_plan(conn, m, p["candidates"], wake)
     version = input_version()
+    b = bench_plan(conn, m, p["candidates"], wake, EARLIER.get(version, 1))
     online = needs.online_machines(conn)
     state, candidates = model_input(b["lines"], b["candidates"], wake, online, version)
     extra = backups([*b["candidates"], *b["rules"]], b["candidates"], wake, online)
