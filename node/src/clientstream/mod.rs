@@ -51,18 +51,20 @@ fn keep_with_startup_timeout(
     protocol: Protocol,
     startup_timeout: Duration,
 ) -> i32 {
-    let zcode_pairs = zcode_session_dir(protocol);
-    keep_with_pairing(logs, run, argv, protocol, startup_timeout, zcode_pairs.as_deref())
+    keep_with_environment(logs, run, argv, protocol, startup_timeout, std::env::var_os("POINTMAN_ZCODE_SESSIONS"))
 }
 
-fn zcode_session_dir(protocol: Protocol) -> Option<std::path::PathBuf> {
-    if protocol != Protocol::ZcodeStream {
-        return None;
-    }
-    std::env::var_os("ZCODE_STORAGE_DIR")
-        .map(std::path::PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .map(|p| p.join("pointman-sessions"))
+#[cfg(unix)]
+pub(crate) fn keep_with_environment(
+    logs: &Path,
+    run: i64,
+    argv: &[String],
+    protocol: Protocol,
+    startup_timeout: Duration,
+    pairing_dir: Option<std::ffi::OsString>,
+) -> i32 {
+    let zcode_pairs = if protocol == Protocol::ZcodeStream { pairing_dir.map(std::path::PathBuf::from) } else { None };
+    keep_with_pairing(logs, run, argv, protocol, startup_timeout, zcode_pairs.as_deref())
 }
 
 #[cfg(unix)]
@@ -82,6 +84,11 @@ fn keep_with_pairing(
         let _ = std::fs::write(path("exit"), "1");
         1
     };
+    if protocol == Protocol::ZcodeStream
+        && !zcode_pairs.is_some_and(|dir| dir.is_absolute() && dir.is_dir() && dir.join("woken-session").is_file())
+    {
+        return fail("ZCode needs POINTMAN_ZCODE_SESSIONS naming the pairing folder prepared by the node".into());
+    }
     let Some(program) = argv.first() else { return fail("no command to run".into()) };
     let expected_session = argv
         .iter()
@@ -487,7 +494,13 @@ mod tests {
             ];
             keep_with_pairing(&dir, id, &args, Protocol::ZcodeStream, Duration::from_secs(1), Some(&pairs))
         };
-        let success = vec!["/bin/cat".into(), dir.join("input").to_string_lossy().into_owned()];
+        let success = vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            "cat \"$1\"".into(),
+            "fixture".into(),
+            dir.join("input").to_string_lossy().into_owned(),
+        ];
         assert_eq!(
             keep_with_pairing(&dir, 2, &success, Protocol::ZcodeStream, Duration::from_secs(1), Some(&pairs)),
             0

@@ -30,7 +30,7 @@ DAILIES_CACHE = "the older name of MB_CACHE"
 POINTMAN_ATTACH_TICKET = "set by the Mac app for the `pointman attach` it starts"
 POINTMAN_RUN_START_GRACE = "tests: seconds a run may print nothing at start before it counts as stuck (120)"
 POINTMAN_CODEX_SESSION = "set by the node for a Codex keeper: Pointman's session UUID, mapped to the Codex conversation"
-ZCODE_STORAGE_DIR = "set by the ZCode client manifest to the agent's private storage folder; the keeper uses its absolute path for Pointman's native-session pairings"
+POINTMAN_ZCODE_SESSIONS = "set by the node for a ZCode keeper: the absolute private pairing folder prepared for this wake, independent of ZCode's storage setting"
 MB_RUN_LOGS = "set by the node in each Claude Code run: its runs' logs folder, where `pointman secrets run` notes what it gives the run (as hashes) for its trace to hide (MB-669)"
 POINTMAN_TRACE_RETRY_MS = "tests: the first wait in ms before a run's trace tries core again (1000), doubling each time"
 

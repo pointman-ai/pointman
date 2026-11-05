@@ -37,9 +37,9 @@ pub fn keep_own(dir: &Path, own: &str) -> Result<(), String> {
     write_private(dir, SESSIONS, &json!(pairs[from..]).to_string())
 }
 
-/// After a failed run that ended with no session of the client's: when its `error` names the session it resumed (3.1.0:
+/// After a failed run that ended with no session of the client's: when its `error` names the session it resumed (Vibe 3.1.0 and ZCode:
 /// "Session not found: <id>"), that pair goes, so the next wake for its core session starts a new one rather than
-/// failing the same way. The id decides, not the client's words, which a later the client may change; a missing key, an unknown
+/// failing the same way. The id decides, not the client's words, which a later client version may change; a missing key, an unknown
 /// model or a network failure don't name the session, so they never lose one.
 pub fn forget_lost(dir: &Path, error: &str) -> Result<(), String> {
     let core = std::fs::read_to_string(dir.join(WOKEN)).unwrap_or_default();
@@ -52,7 +52,7 @@ pub fn forget_lost(dir: &Path, error: &str) -> Result<(), String> {
     write_private(dir, SESSIONS, &json!(pairs).to_string())
 }
 
-/// the client's session for core's `core`, if a run kept one.
+/// The client's session for core's `core`, if a run kept one.
 pub fn own_session(dir: &Path, core: &str) -> Option<String> {
     pairs(dir).into_iter().rev().find(|(c, _)| c == core).map(|(_, own)| own)
 }

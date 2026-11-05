@@ -27,6 +27,7 @@ pub fn output_dir(argv: &[String]) -> Option<PathBuf> {
 
 pub use super::sessions::{forget_lost, keep_own, own_session};
 
+/// Prepare this wake's core session and resume its paired Vibe session, if one was kept.
 pub fn woken(argv: &mut Vec<String>, flag: &str, core: &str) -> Result<(), String> {
     let dir = output_dir(argv).ok_or("Vibe needs an absolute --output-dir")?;
     super::sessions::woken(&dir, argv, flag, core)
