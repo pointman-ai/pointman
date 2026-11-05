@@ -2459,6 +2459,11 @@ impl Extensions {
         if label.is_some() && value.is_none() {
             return Err(format!("no vault item {name} sealed for this machine"));
         }
+        // A seal opens to the vault's record, {"kind":"env","vars":{…}}: the client gets the key inside it.
+        let value = value
+            .map(|record| crate::mcp_records::value_of(&name, record.as_bytes()))
+            .transpose()
+            .map_err(|why| format!("the client's vault key {name}: {why}"))?;
         spec.apply_client_key(&home_root, handle, value.as_deref())
             // Never return an adapter error that could include the value it was handed.
             .map_err(|_| "the client's vault key could not be delivered".to_string())
@@ -3593,6 +3598,11 @@ env = "VAULT_FIXTURE_KEY"
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// What a client's key form seals: the vault's record, as the apps make it, not the bare value.
+    fn key_record(name: &str, value: &str) -> Vec<u8> {
+        json!({"kind": "env", "vars": {name: value}}).to_string().into_bytes()
+    }
+
     struct ResidentKey<'a>(&'a crate::clientmanifest::ManifestClient);
 
     impl crate::clientspec::ClientSpec for ResidentKey<'_> {
@@ -3637,7 +3647,10 @@ env = "VAULT_FIXTURE_KEY"
         assert!(error.contains("resident"));
         assert!(rx.try_recv().is_err(), "resident key delivery must fail before reading the vault");
         let key = x.vault.key().unwrap();
-        let sealed = pointman_vault::seal(b"fixture-key-never-in-errors", &key.public_key(), 17, false).unwrap();
+        let record = key_record("vaulttoy.key", "fixture-key-never-in-errors");
+        let sealed = pointman_vault::seal(&record, &key.public_key(), 17, false).unwrap();
+        // Not a record: the run must not start with it, and the error must not hold it.
+        let bare = pointman_vault::seal(b"fixture-key-never-in-errors", &key.public_key(), 17, false).unwrap();
         for (id, spec) in [
             ("vaulttoy", &toy as &dyn crate::clientspec::ClientSpec),
             ("vaultother", &other as &dyn crate::clientspec::ClientSpec),
@@ -3649,6 +3662,7 @@ env = "VAULT_FIXTURE_KEY"
                 (500, json!({"detail": "fixture-key-never-in-errors"}), None),
                 (200, json!({"secret": 17, "sealed": "fixture-key-never-in-errors"}), None),
                 (200, json!({"sealed": sealed}), None),
+                (200, json!({"secret": 17, "sealed": bare}), None),
             ] {
                 let delivery = tokio::time::timeout(Duration::from_secs(2), x.deliver_client_key(spec, "scene", None));
                 let answer = async {
@@ -3692,7 +3706,8 @@ env = "VAULT_FIXTURE_KEY"
         let toy = key_client(&dir, "vaulttoy");
         let x = demo_node(&dir, "/nowhere/python3");
         let mut rx = x.stream.connect_for_test();
-        let sealed = pointman_vault::seal(b"labelled-fixture-key", &x.vault.key().unwrap().public_key(), 17, false).unwrap();
+        let record = key_record("vaulttoy.key.work", "labelled-fixture-key");
+        let sealed = pointman_vault::seal(&record, &x.vault.key().unwrap().public_key(), 17, false).unwrap();
         for (status, body) in [(200, json!({"secret": 17, "sealed": sealed})), (404, json!({"detail": "none"}))] {
             let delivery = tokio::time::timeout(Duration::from_secs(2), x.deliver_client_key(&toy, "labelled", Some("work")));
             let answer = async {
@@ -3731,8 +3746,8 @@ env = "VAULT_FIXTURE_KEY"
         assert!(rx.try_recv().is_err(), "missing home root fails before reading the vault");
         let home_root = dir.join("waker-state");
         x.set_client_home_root(home_root.clone());
-        let sealed =
-            pointman_vault::seal(b"file-fixture-key", &x.vault.key().unwrap().public_key(), 17, false).unwrap();
+        let record = key_record("vaultfile.key", "file-fixture-key");
+        let sealed = pointman_vault::seal(&record, &x.vault.key().unwrap().public_key(), 17, false).unwrap();
         let answer = async {
             let raw = tokio::time::timeout(Duration::from_secs(2), rx.recv()).await.unwrap().unwrap();
             let f = Stream::today_for_test(&raw);

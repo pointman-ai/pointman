@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.4.16"    # A Vibe agent's later wakes resume Vibe's own session for core's, not core's id (AGC-79)
+version = "0.4.17"    # A client's vault key reaches its run as the key, not the vault's whole record (AGC-80)
 edition = "2021"
 rust-version = "1.91"
 resolver = "3"
