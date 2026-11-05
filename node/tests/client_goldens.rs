@@ -786,7 +786,9 @@ resume = ["--session", "{value}"]
 
 /// Patchbay's real Mistral Vibe 3.1.0 captures (5 Nov 2026, mac-m4): a new session told to remember "walnut", then
 /// the same session resumed, recalling it and running `echo hi`. Each ends with the export.json Vibe wrote, its
-/// effective config left out (streams/vibe-source.md).
+/// effective config left out (streams/vibe-source.md). Core names the agent's session itself and Vibe can't take
+/// that name, so the second wake resumes Vibe's own session for it. A third finds that session gone ("Session not
+/// found"), and the fourth starts a new one rather than failing the same way.
 #[tokio::test]
 async fn manifest_vibe_runs_once_per_wake_resumes_its_session_and_ends_from_its_export() {
     let manifest = r#"
@@ -816,37 +818,45 @@ auto = ["--agent", "auto-approve"]
         tag: "vibe-wakes",
         handle: "vibes",
         allow: "",
-        plan: &["vibe-s1", "vibe-s2"],
+        plan: &["vibe-s1", "vibe-s2", "vibe-unsaved", "vibe-s1"],
         behaviours: false,
         codex_home: None,
         flags: &[],
         manifests: &[("vibe", manifest, "vibe")],
     })
     .await;
+    // core's id for the agent's session (waking.py's uuid5), and the one Vibe made for it
+    const CORE: &str = "03f34556-0441-5571-bee2-32bf433ad907";
     const SESSION: &str = "d6b3268a-9bcc-754f-d11e-5cac6d663ca2";
-    for (index, how) in ["new", "resume"].into_iter().enumerate() {
+    for (index, how) in ["new", "resume", "resume", "resume"].into_iter().enumerate() {
         let run = 940 + index as i64;
-        let mut w = wake("vibes", run, "vibe", &c.work(), (SESSION, how), "Check this.");
+        let mut w = wake("vibes", run, "vibe", &c.work(), (CORE, how), "Check this.");
         w["model"] = json!("devstral-2");
         c.send(120 + index as i64, "agent.wake", w);
         assert_eq!(c.report(120 + index as i64).await["status"], "done");
         let reports = c.run_reports(run, async |_: &Case, _| {}).await;
         let final_report = reports.last().unwrap();
+        if index == 2 {
+            assert_eq!(final_report["status"], "failed");
+            assert_eq!(final_report["error"], format!("Session not found: {SESSION}"));
+            continue;
+        }
         assert_eq!(final_report["status"], "done");
-        assert_eq!(final_report["summary"], ["OK", "walnut\nwalnut\nIt printed: hi"][index]);
+        assert_eq!(final_report["summary"], ["OK", "walnut\nwalnut\nIt printed: hi", "", "OK"][index]);
         // Vibe's export says each run's own cost (the node rounds to a millionth of a dollar)
         let cost = final_report["cost_usd"].as_f64().expect("its cost");
-        assert!((cost - [0.0079275, 0.0103911][index]).abs() < 1e-6, "{cost}");
+        assert!((cost - [0.0079275, 0.0103911, 0.0, 0.0079275][index]).abs() < 1e-6, "{cost}");
     }
     let calls = c.calls();
-    assert_eq!(calls.len(), 2);
+    assert_eq!(calls.len(), 4);
     let out = |call: &Value| {
         let args = call["args"].as_array().unwrap();
         let at = args.iter().position(|a| a == "--output-dir").unwrap();
         args[at + 1].as_str().unwrap().to_string()
     };
     for (index, call) in calls.iter().enumerate() {
-        let session: &[&str] = if index == 0 { &[] } else { &["--resume", SESSION] };
+        // never core's id: Vibe's own while it has it, else a new session
+        let session: &[&str] = if matches!(index, 1 | 2) { &["--resume", SESSION] } else { &[] };
         let dir = out(call);
         let want: Vec<Value> = ["-p", "Check this.", "--output", "streaming", "--output-dir", dir.as_str(), "--trust"]
             .into_iter()

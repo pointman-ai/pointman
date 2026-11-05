@@ -201,6 +201,15 @@ fn keep_with_startup_timeout(
                         if result.session.is_some() {
                             session = result.session.clone();
                         }
+                        // Vibe's own session for the core one this run was woken for, for the next wake to resume
+                        // (without it, that wake starts a new session rather than failing)
+                        if let Some(dir) = vibe::output_dir(argv) {
+                            let _ = match &result.session {
+                                Some(own) => vibe::keep_own(&dir, own),
+                                None if result.error && vibe::lost(&result.text) => vibe::forget(&dir),
+                                None => Ok(()),
+                            };
+                        }
                         if result.error && earlier_error.is_none() {
                             earlier_error = Some(result.clone());
                         }
@@ -373,12 +382,7 @@ fn first_stdout_byte(
 /// Where Vibe will write its end (`--output-dir`'s export.json), cleared first so an earlier run's is never read.
 #[cfg(unix)]
 fn vibe_export(argv: &[String]) -> Result<std::path::PathBuf, String> {
-    let dir = argv
-        .windows(2)
-        .find(|pair| pair[0] == "--output-dir")
-        .map(|pair| std::path::PathBuf::from(&pair[1]))
-        .filter(|d| d.is_absolute())
-        .ok_or("Vibe needs an absolute --output-dir for its end (export.json)")?;
+    let dir = vibe::output_dir(argv).ok_or("Vibe needs an absolute --output-dir for its end (export.json)")?;
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
