@@ -2172,7 +2172,7 @@ class AgentSessionOnMachine(Message):
     client: str | None = None
     # What the node resumes it with.
     session_id: str = ""
-    # The thread of its latest wake.
+    # The thread of the latest post it was woken for or had typed into its session.
     thread: ThreadRef | None = None
     # The folder that wake started it in.
     folder: str | None = None

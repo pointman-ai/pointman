@@ -245,14 +245,14 @@ def test_a_post_in_any_thread_goes_into_the_running_run(world):
     first = node.take("agent.wake")["params"]
     reply = post(http, james, ch, "@scene and warmer, please", thread_id=root["id"])
     into = node.take("agent.prompt")["params"]
-    assert into["run_id"] == first["run_id"] and "thread" not in into
+    assert into["run_id"] == first["run_id"] and into["thread"] == root["id"]
     assert f"[{reply['id']}] mention from @james in #general" in into["text"] and f"(thread {root['id']})" in into["text"]
     # out of its inbox, so it won't start another run
     assert kept(data, "SELECT inbox_cursor FROM members WHERE handle = 'scene'") == reply["id"]
     other = post(http, james, ch, "@scene and the barn?")
     also = node.take("agent.prompt")["params"]
     assert also["run_id"] == first["run_id"] and f"[{other['id']}]" in also["text"] \
-        and f"(thread {other['id']})" in also["text"]
+        and f"(thread {other['id']})" in also["text"] and also["thread"] == other["id"]
     node.quiet()
     node.finish(first["run_id"])
     node.quiet()
