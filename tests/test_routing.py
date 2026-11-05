@@ -212,6 +212,7 @@ def test_a_post_goes_to_its_node_and_p1_decides_when_it_answers(env, monkeypatch
         "nixos", "jev-v1", "0123456789ab", "cuda", 23.5)
     assert row["total_ms"] > 0 and row["load_ms"] == 0 and row["error"] is None
     assert row["desc_source"] == {"model": 1, "core": 1}       # whose descriptions the node's model read
+    assert row["earlier"] is None                               # a router before 0.1.3 doesn't say
     assert json.loads(job_of(env, mid)["params"]) == {"post": f"post_{mid}"}    # its state, quoting the post, is gone
     counts = env["c"].get("/api/admin/routing", headers=env["admin"]).json()["counts"]
     assert counts["judged"] == 1 and counts["v1_vs_today"]["same"] == 1 and counts["nodes"] == ["nixos"]
@@ -446,8 +447,11 @@ def test_v3_input_shows_up_to_ten_earlier_posts_of_the_posts_stream(env, monkeyp
                      previous,
                      "New post, by @james: what's next?",
                      "Offline now: @spark-voice (jamess-macbook-air)"]
+    # the node's answer says how many it kept after trimming to the model's input, and the row keeps it
+    answer(env, job_of(env, mid)["id"], p_reply=0.9, scores={"scene": 0.2, "editor": 0.7}, earlier=7)
+    row = logged(env, mid)
+    assert row["input"] == "v3" and row["earlier"] == 7 and row["error"] is None
     conn = env["conn"]
-    assert conn.execute("SELECT input FROM routing_log WHERE message_id = ?", (mid,)).fetchone()[0] == "v3"
     m = conn.execute("SELECT * FROM messages WHERE id = ?", (mid,)).fetchone()
     wake = routing.wakeable(conn)
     candidates = routing.plan(conn, mid)["candidates"]
