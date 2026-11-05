@@ -110,13 +110,6 @@ def _json_text(v) -> str:
     return json.dumps(v, ensure_ascii=False, separators=(",", ":"))
 
 
-def _value(v) -> struct_pb2.Value:
-    out = struct_pb2.Value()
-    json_format.ParseDict(v, out)
-    return out
-
-
-
 
 
 

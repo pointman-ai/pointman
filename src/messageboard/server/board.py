@@ -756,10 +756,6 @@ def set_description(conn, member_id: int, text: str | None) -> None:
     conn.execute("UPDATE members SET description = ? WHERE id = ?", (t or None, member_id))
 
 
-def has_own_description(m) -> bool:
-    return bool(m["description"]) and not AUTO_DESCRIPTION.match(m["description"])
-
-
 def member_posts(conn, member_id: int, viewer_id: int, *, before: int | None = None, limit: int = 30) -> list:
     """A member's posts that the viewer can see (channels, and DMs the viewer is in), newest first."""
     return conn.execute("""SELECT m.* FROM messages m JOIN channels c ON c.id = m.channel_id

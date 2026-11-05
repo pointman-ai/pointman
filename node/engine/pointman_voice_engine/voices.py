@@ -35,5 +35,3 @@ def catalogue() -> list[dict]:
     return [describe(v, g) for v, g in GRADED]
 
 
-def known(voice_id: str) -> bool:
-    return any(v == voice_id for v, _ in GRADED)
