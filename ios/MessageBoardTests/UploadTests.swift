@@ -193,6 +193,23 @@ final class UploadFromDiskTests: XCTestCase {
         XCTAssertNil(upload.restart, "nothing to retry once it's gone")
     }
 
+    /// MB-889: a clip removed while it waits for the encoder skips its export when its turn comes, and the next goes.
+    @MainActor
+    func testARemovedClipSkipsItsTurn() async throws {
+        let line = OneAtATime()
+        final class Ran: @unchecked Sendable { var clips: [Int] = [] }
+        let ran = Ran()
+        let first = Task { @MainActor in try await line.run { try await Task.sleep(for: .milliseconds(100)); ran.clips.append(1) } }
+        try await Task.sleep(for: .milliseconds(10))
+        let second = Task { @MainActor in try await line.run { ran.clips.append(2) } }
+        let third = Task { @MainActor in try await line.run { ran.clips.append(3) } }
+        try await Task.sleep(for: .milliseconds(10))
+        second.cancel()                                   // its chip removed while the first exports
+        _ = await (first.result, second.result, third.result)
+        XCTAssertEqual(ran.clips, [1, 3])
+        if case .success = await second.result { XCTFail("a removed clip's turn throws CancellationError") }
+    }
+
     /// A cancelled upload's hash stops at its next piece rather than reading the rest of a 5 GB file.
     func testACancelledHashStops() async throws {
         _ = try write(20 << 20)

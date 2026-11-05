@@ -154,9 +154,10 @@ final class OneAtATime {
     private var busy = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
 
-    func run<T>(_ work: () async throws -> T) async rethrows -> T {
+    func run<T>(_ work: () async throws -> T) async throws -> T {
         if busy { await withCheckedContinuation { waiting.append($0) } } else { busy = true }
         defer { if waiting.isEmpty { busy = false } else { waiting.removeFirst().resume() } }
+        try Task.checkCancellation()        // removed while it waited (MB-889): it passes its turn on, unexported
         return try await work()
     }
 }
