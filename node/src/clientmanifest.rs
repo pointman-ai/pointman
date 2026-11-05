@@ -915,6 +915,10 @@ impl ClientSpec for ManifestClient {
         self.m.protocol
     }
 
+    fn cost_per_run(&self) -> bool {
+        self.m.protocol == Protocol::VibeStream
+    }
+
     fn traced(&self) -> bool {
         self.m.protocol == Protocol::ClaudeStream
     }

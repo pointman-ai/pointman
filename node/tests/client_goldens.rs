@@ -832,7 +832,9 @@ auto = ["--agent", "auto-approve"]
         let final_report = reports.last().unwrap();
         assert_eq!(final_report["status"], "done");
         assert_eq!(final_report["summary"], ["OK", "walnut\nwalnut\nIt printed: hi"][index]);
-        assert_eq!(final_report["cost_usd"], [0.0079275, 0.0103911][index]);
+        // Vibe's export says each run's own cost (the node rounds to a millionth of a dollar)
+        let cost = final_report["cost_usd"].as_f64().expect("its cost");
+        assert!((cost - [0.0079275, 0.0103911][index]).abs() < 1e-6, "{cost}");
     }
     let calls = c.calls();
     assert_eq!(calls.len(), 2);

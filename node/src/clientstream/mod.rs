@@ -187,7 +187,12 @@ fn keep_with_startup_timeout(
     }
     let mut code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
     // Vibe's end, from the export it wrote as it exited: kept as one line of its own, its config left out.
-    if let Some(export) = export.as_deref().and_then(|p| std::fs::read(p).ok()) {
+    if let Some(export) = export.as_deref().and_then(|p| {
+        let bytes = std::fs::read(p).ok();
+        // read once: it holds Vibe's effective config, its MCP headers too, which the private home has in config.toml
+        let _ = std::fs::remove_file(p);
+        bytes
+    }) {
         match serde_json::from_slice::<Value>(&export) {
             Ok(v) => {
                 let line = vibe::export_line(&v).to_string();
@@ -569,6 +574,7 @@ mod tests {
             out.to_string_lossy().into_owned(),
         ];
         let code = keep(&dir, 1, &argv, Protocol::VibeStream);
+        assert!(!out.join("export.json").exists(), "an export is read once, then gone");
         let log = std::fs::read_to_string(dir.join("run-1.json")).unwrap();
         let result = match events(Protocol::VibeStream, log.lines().last().unwrap()).pop().unwrap() {
             Event::Result(result) => result,

@@ -396,6 +396,12 @@ pub trait ClientSpec: Sync {
         None
     }
 
+    /// Whether the cost its result says is its run's own (Mistral Vibe's export), not its session's running total
+    /// (Claude Code's `total_cost_usd`).
+    fn cost_per_run(&self) -> bool {
+        false
+    }
+
     /// The same command line resuming its session; None when it names none to resume.
     fn resumed(&self, _argv: &[String]) -> Option<Vec<String>> {
         None

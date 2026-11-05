@@ -659,15 +659,26 @@ fn npm(search: &Search, c: &Client, package: &str, machine: &str) -> Result<Stri
 const PYPI_PYTHON: &str = "3.12";
 
 /// A PyPI package (Mistral Vibe's), with the node's own uv: `uv tool install` into the client's folder, its
-/// environment in `tools/` and its programs linked in `bin/`, on uv's own Python. A person's uv tools and Python
-/// are never touched. Installed again, it's the newest. Its version is what `uv tool list` says.
+/// environment in `tools/`, its programs linked in `bin/`, and uv's own Python and cache for it in `python/` and
+/// `cache/`, so removing it takes everything with it. A person's uv tools, Python and cache are never touched.
+/// Installed again, it's the newest. Its version is what `uv tool list` says.
 fn pypi(search: &Search, c: &Client, package: &str, machine: &str) -> Result<String, String> {
     let uv = config::find_uv()
         .ok_or_else(|| format!("{} needs uv, which the node brings, and there's none on {machine}", c.label))?;
+    pypi_with(&uv, search, c, package, machine)
+}
+
+/// [`pypi`] with this uv.
+fn pypi_with(uv: &Path, search: &Search, c: &Client, package: &str, machine: &str) -> Result<String, String> {
     let uv = uv.to_string_lossy().into_owned();
     let before = our_version(search, c);
     let folder = search.dir.join(c.name);
-    let env = [("UV_TOOL_DIR", folder.join("tools")), ("UV_TOOL_BIN_DIR", folder.join("bin"))];
+    let env = [
+        ("UV_TOOL_DIR", folder.join("tools")),
+        ("UV_TOOL_BIN_DIR", folder.join("bin")),
+        ("UV_PYTHON_INSTALL_DIR", folder.join("python")),
+        ("UV_CACHE_DIR", folder.join("cache")),
+    ];
     let mut argv = vec![uv.clone()];
     argv.extend(["tool", "install", "--force", "--managed-python", "--python", PYPI_PYTHON].map(String::from));
     argv.push(format!("{package}@latest"));
@@ -1136,6 +1147,52 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
         std::fs::write(s.home.join("npm/version"), "0.63.0").unwrap();
         assert_eq!(upgrade(&s, "gemini", "nixos").unwrap(), "Gemini CLI 0.62.0 → 0.63.0 on nixos");
         assert_eq!(std::fs::read_dir(s.runtimes()).unwrap().count(), 1, "nothing half-unpacked beside it");
+    }
+
+    #[test]
+    fn a_pypi_client_installs_with_the_node_s_uv_all_of_it_in_its_own_folder() {
+        let s = scratch("pypi");
+        let uv = s.home.join("node-uv/uv");
+        // a stand-in uv: notes how it ran; `tool install` links the program, `tool list` says the version
+        executable(
+            &uv,
+            "#!/bin/sh\nprintf '%s|%s|%s|%s|%s\\n' \"$*\" \"$UV_TOOL_DIR\" \"$UV_TOOL_BIN_DIR\" \"$UV_PYTHON_INSTALL_DIR\" \
+             \"$UV_CACHE_DIR\" >> \"$HOME/uv-calls\"\n\
+             case \"$2\" in\n  install) mkdir -p \"$UV_TOOL_BIN_DIR\" && printf '#!/bin/sh\\n' > \"$UV_TOOL_BIN_DIR/vibe\" \
+             && chmod 755 \"$UV_TOOL_BIN_DIR/vibe\" ;;\n  list) printf 'mistral-vibe v%s\\n- vibe\\n' \"$(cat \"$HOME/uv-version\")\" ;;\nesac\n",
+        );
+        std::fs::write(s.home.join("uv-version"), "3.1.0").unwrap();
+        let c = Client { name: "vibe", npm: "", label: "Mistral Vibe", source: Source::Pypi { package: "mistral-vibe" }, binaries: &["vibe"] };
+        let said = pypi_with(&uv, &s, &c, "mistral-vibe", "studio").unwrap();
+        assert_eq!(
+            said,
+            "Mistral Vibe 3.1.0 installed on studio, from PyPI with the node's own uv, in ~/.local/share/message-board/clients/vibe"
+        );
+        let folder = s.dir.join("vibe");
+        let at = |d: &str| folder.join(d).display().to_string();
+        let calls = read(&s, "uv-calls");
+        let calls: Vec<&str> = calls.lines().collect();
+        assert_eq!(
+            calls[0],
+            format!(
+                "tool install --force --managed-python --python 3.12 mistral-vibe@latest|{}|{}|{}|{}",
+                at("tools"),
+                at("bin"),
+                at("python"),
+                at("cache")
+            )
+        );
+        assert!(calls[1].starts_with("tool list|"));
+        assert!(s.ours("vibe").is_file());
+        assert_eq!(std::fs::read_to_string(folder.join(VERSION)).unwrap(), "3.1.0");
+        assert!(!s.home.join(".local/share/uv").exists() && !s.home.join(".cache/uv").exists(), "the person's uv stays as it was");
+        // installed again, it's the newest
+        std::fs::write(s.home.join("uv-version"), "3.2.0").unwrap();
+        assert_eq!(pypi_with(&uv, &s, &c, "mistral-vibe", "studio").unwrap(), "Mistral Vibe 3.1.0 → 3.2.0 on studio");
+        // a failed install says uv's last words
+        executable(&uv, "#!/bin/sh\necho 'No solution found for mistral-vibe' >&2\nexit 1\n");
+        assert!(pypi_with(&uv, &s, &c, "mistral-vibe", "studio").unwrap_err().contains("No solution found"));
+        let _ = std::fs::remove_dir_all(&s.home);
     }
 
     #[test]
