@@ -61,22 +61,19 @@ pub fn keep_own(dir: &Path, own: &str) -> Result<(), String> {
     write_private(dir, SESSIONS, &json!(pairs[from..]).to_string())
 }
 
-/// After a run that resumed a session Vibe no longer has (3.1.0: "Session not found: <id>"): its pair goes, so the
-/// next wake for that core session starts a new one rather than failing the same way.
-pub fn forget(dir: &Path) -> Result<(), String> {
+/// After a failed run that ended with no session of Vibe's: when its `error` names the session it resumed (3.1.0:
+/// "Session not found: <id>"), that pair goes, so the next wake for its core session starts a new one rather than
+/// failing the same way. The id decides, not Vibe's words, which a later Vibe may change; a missing key, an unknown
+/// model or a network failure don't name the session, so they never lose one.
+pub fn forget_lost(dir: &Path, error: &str) -> Result<(), String> {
     let core = std::fs::read_to_string(dir.join(WOKEN)).unwrap_or_default();
     let mut pairs = pairs(dir);
     let before = pairs.len();
-    pairs.retain(|(c, _)| c != core.trim());
+    pairs.retain(|(c, own)| c != core.trim() || !error.contains(own.as_str()));
     if pairs.len() == before {
         return Ok(());
     }
     write_private(dir, SESSIONS, &json!(pairs).to_string())
-}
-
-/// Whether Vibe's error is that the session it was to resume isn't there.
-pub fn lost(error: &str) -> bool {
-    error.starts_with("Session not found: ")
 }
 
 /// Vibe's session for core's `core`, if a run kept one.
@@ -335,10 +332,14 @@ mod tests {
             own_session(&dir.join("run"), "a2b2c3d4-0000-5000-8000-000000000001").as_deref(),
             Some("bff20bc9-fcb6-1c4a-246b-28d652f28a1b")
         );
-        // Vibe lost the session since: its pair goes, the other stays, and the next resume of it is a new session
-        assert!(lost(&format!("Session not found: {SESSION}")) && !lost("Invalid API key (from env var …)"));
+        // a failed resume whose error doesn't name the session (a missing key, an unknown model) keeps its pair
         woken(&mut argv(&["--resume", core]), "--resume", core).unwrap();
-        forget(&dir.join("run")).unwrap();
+        forget_lost(&dir.join("run"), "Missing MISTRAL_API_KEY environment variable for mistral provider").unwrap();
+        forget_lost(&dir.join("run"), "Model 'nope' not found").unwrap();
+        assert_eq!(own_session(&dir.join("run"), core).as_deref(), Some(SESSION));
+        // Vibe lost the session since, however it words it: its pair goes, the other stays, and the next resume of
+        // it is a new session
+        forget_lost(&dir.join("run"), &format!("Could not load session {SESSION}")).unwrap();
         assert!(own_session(&dir.join("run"), core).is_none());
         assert!(own_session(&dir.join("run"), "a2b2c3d4-0000-5000-8000-000000000001").is_some());
         let mut after = argv(&["--resume", core]);

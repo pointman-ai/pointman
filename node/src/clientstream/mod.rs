@@ -206,7 +206,7 @@ fn keep_with_startup_timeout(
                         if let Some(dir) = vibe::output_dir(argv) {
                             let _ = match &result.session {
                                 Some(own) => vibe::keep_own(&dir, own),
-                                None if result.error && vibe::lost(&result.text) => vibe::forget(&dir),
+                                None if result.error => vibe::forget_lost(&dir, &result.text),
                                 None => Ok(()),
                             };
                         }
