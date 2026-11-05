@@ -14,95 +14,22 @@
 //! before each run, the core session it was woken for ([`woken`]); after it, the keeper pairs that with the session
 //! Vibe's export names ([`keep_own`]). A resume wake resumes Vibe's session; with none kept, it starts a new one.
 
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde_json::{json, Value};
 
 use crate::clientspec::{Event, Outcome};
-
-/// The core session the run in this folder was woken for, for its keeper.
-const WOKEN: &str = "woken-session";
-/// Each core session and Vibe's own for it, `[[core, vibe], …]`, newest last.
-const SESSIONS: &str = "sessions.json";
-/// The pairs kept: an agent's core session changes only when it starts afresh.
-const KEPT: usize = 16;
 
 /// The run's `--output-dir`, where Vibe writes its end and the node pairs its sessions.
 pub fn output_dir(argv: &[String]) -> Option<PathBuf> {
     argv.windows(2).find(|p| p[0] == "--output-dir").map(|p| PathBuf::from(&p[1])).filter(|d| d.is_absolute())
 }
 
-/// Before a run: the core session `core` it was woken for, kept for its keeper, and its `flag` (`--resume`) given
-/// Vibe's own session for that one, or taken out (a new session) when no run kept one.
+pub use super::sessions::{forget_lost, keep_own, own_session};
+
 pub fn woken(argv: &mut Vec<String>, flag: &str, core: &str) -> Result<(), String> {
     let dir = output_dir(argv).ok_or("Vibe needs an absolute --output-dir")?;
-    write_private(&dir, WOKEN, core)?;
-    if let Some(i) = argv.windows(2).position(|p| p[0] == flag && p[1] == core) {
-        match own_session(&dir, core) {
-            Some(own) => argv[i + 1] = own,
-            None => drop(argv.drain(i..i + 2)),
-        }
-    }
-    Ok(())
-}
-
-/// After a run: Vibe's session `own`, paired with the core session the run in `dir` was woken for.
-pub fn keep_own(dir: &Path, own: &str) -> Result<(), String> {
-    let core = std::fs::read_to_string(dir.join(WOKEN)).unwrap_or_default();
-    let core = core.trim();
-    if core.is_empty() || own.is_empty() {
-        return Ok(());
-    }
-    let mut pairs = pairs(dir);
-    pairs.retain(|(c, _)| c != core);
-    pairs.push((core.to_string(), own.to_string()));
-    let from = pairs.len().saturating_sub(KEPT);
-    write_private(dir, SESSIONS, &json!(pairs[from..]).to_string())
-}
-
-/// After a failed run that ended with no session of Vibe's: when its `error` names the session it resumed (3.1.0:
-/// "Session not found: <id>"), that pair goes, so the next wake for its core session starts a new one rather than
-/// failing the same way. The id decides, not Vibe's words, which a later Vibe may change; a missing key, an unknown
-/// model or a network failure don't name the session, so they never lose one.
-pub fn forget_lost(dir: &Path, error: &str) -> Result<(), String> {
-    let core = std::fs::read_to_string(dir.join(WOKEN)).unwrap_or_default();
-    let mut pairs = pairs(dir);
-    let before = pairs.len();
-    pairs.retain(|(c, own)| c != core.trim() || !error.contains(own.as_str()));
-    if pairs.len() == before {
-        return Ok(());
-    }
-    write_private(dir, SESSIONS, &json!(pairs).to_string())
-}
-
-/// Vibe's session for core's `core`, if a run kept one.
-pub fn own_session(dir: &Path, core: &str) -> Option<String> {
-    pairs(dir).into_iter().rev().find(|(c, _)| c == core).map(|(_, own)| own)
-}
-
-fn pairs(dir: &Path) -> Vec<(String, String)> {
-    std::fs::read(dir.join(SESSIONS))
-        .ok()
-        .and_then(|b| serde_json::from_slice::<Vec<(String, String)>>(&b).ok())
-        .unwrap_or_default()
-}
-
-/// `name` in `dir`, owner-only, the folder made owner-only if it isn't there.
-fn write_private(dir: &Path, name: &str, text: &str) -> Result<(), String> {
-    let mut folder = std::fs::DirBuilder::new();
-    folder.recursive(true);
-    let mut file = std::fs::OpenOptions::new();
-    file.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-        folder.mode(0o700);
-        file.mode(0o600);
-    }
-    folder.create(dir).map_err(|e| format!("Vibe's output folder: {e}"))?;
-    let path = dir.join(name);
-    file.open(&path).and_then(|mut f| f.write_all(text.as_bytes())).map_err(|e| format!("{}: {e}", path.display()))
+    super::sessions::woken(&dir, argv, flag, core)
 }
 
 /// The keeper's line for an `export.json`: its end and nothing else.
@@ -350,7 +277,12 @@ mod tests {
             woken(&mut argv(&[]), "--resume", &format!("core-{n}")).unwrap();
             keep_own(&dir.join("run"), &format!("vibe-{n}")).unwrap();
         }
-        assert_eq!(pairs(&dir.join("run")).len(), KEPT);
+        assert_eq!(
+            serde_json::from_slice::<Vec<(String, String)>>(&std::fs::read(dir.join("run/sessions.json")).unwrap())
+                .unwrap()
+                .len(),
+            16
+        );
         assert_eq!(own_session(&dir.join("run"), "core-19").as_deref(), Some("vibe-19"));
         assert!(own_session(&dir.join("run"), core).is_none());
         #[cfg(unix)]

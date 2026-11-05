@@ -705,6 +705,14 @@ impl ManifestClient {
             let flag = given(&run.resume).and_then(|g| g.first()).map_or("--resume", String::as_str);
             crate::clientstream::vibe::woken(&mut argv, flag, &wake.session_id)?;
         }
+        if self.m.protocol == Protocol::ZcodeStream {
+            let dir = home
+                .as_ref()
+                .ok_or("ZCode session pairing requires an isolated home")?
+                .join(".zcode/pointman-sessions");
+            let flag = given(&run.resume).and_then(|g| g.first()).map_or("--resume", String::as_str);
+            crate::clientstream::sessions::woken(&dir, &mut argv, flag, &wake.session_id)?;
+        }
         let mut env: BTreeMap<String, String> =
             run.env.iter().map(|(k, v)| (k.clone(), v.replace("{home}", &home_said))).collect();
         // The declared home always wins over an accidental contradictory run.env entry.
