@@ -184,7 +184,7 @@ enum CallWords {
     /// James's calls while mac-m4 slept said only "its machine stopped")
     @MainActor static func ended(_ call: CallLook, model: AppModel?) -> String {
         let machine = call.machine ?? "its machine"
-        switch call.endReason {
+        return switch call.endReason {
         case "ended": call.endedBy.map { $0 == model?.me?.handle ? "ended by you" : "ended by \(name($0, model: model))" } ?? "ended"
         case "empty": call.personJoined ? "everyone left" : "nobody joined"     // an agent's call nobody came to (VOICE-25)
         case "error": call.joined.isEmpty ? "couldn't start on \(machine)" : "stopped: \(machine) couldn't keep it"
