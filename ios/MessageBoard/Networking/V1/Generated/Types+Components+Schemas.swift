@@ -302,6 +302,8 @@ extension Components {
         internal struct AgentPromptParams: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/AgentPromptParams/agent`.
             internal var agent: Components.Schemas.MemberRef
+            /// After it ends (as agent.wake's).
+            ///
             /// - Remark: Generated from `#/components/schemas/AgentPromptParams/eyes`.
             internal var eyes: Components.Schemas.PostRef?
             /// The person whose post these are (as agent.wake's): the node writes it where the session reads it, as the session's environment can't change after it starts. Unset when no person's did.
@@ -312,7 +314,7 @@ extension Components {
             internal var run: Components.Schemas.RunRef?
             /// - Remark: Generated from `#/components/schemas/AgentPromptParams/text`.
             internal var text: Swift.String?
-            /// After it ends (as agent.wake's).
+            /// The thread of the post that woke it (as agent.wake's): the agent's latest thread on its node from now on.
             ///
             /// - Remark: Generated from `#/components/schemas/AgentPromptParams/thread`.
             internal var thread: Components.Schemas.ThreadRef?
@@ -320,11 +322,11 @@ extension Components {
             ///
             /// - Parameters:
             ///   - agent:
-            ///   - eyes:
+            ///   - eyes: After it ends (as agent.wake's).
             ///   - person: The person whose post these are (as agent.wake's): the node writes it where the session reads it, as the session's environment can't change after it starts. Unset when no person's did.
             ///   - run:
             ///   - text:
-            ///   - thread: After it ends (as agent.wake's).
+            ///   - thread: The thread of the post that woke it (as agent.wake's): the agent's latest thread on its node from now on.
             internal init(
                 agent: Components.Schemas.MemberRef,
                 eyes: Components.Schemas.PostRef? = nil,

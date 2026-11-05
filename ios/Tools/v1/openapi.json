@@ -169,7 +169,8 @@
       "$ref": "#/components/schemas/MemberRef"
      },
      "eyes": {
-      "$ref": "#/components/schemas/PostRef"
+      "$ref": "#/components/schemas/PostRef",
+      "description": "After it ends (as agent.wake's)."
      },
      "person": {
       "$ref": "#/components/schemas/MemberRef",
@@ -183,7 +184,7 @@
      },
      "thread": {
       "$ref": "#/components/schemas/ThreadRef",
-      "description": "After it ends (as agent.wake's)."
+      "description": "The thread of the post that woke it (as agent.wake's): the agent's latest thread on its node from now on."
      }
     },
     "required": [

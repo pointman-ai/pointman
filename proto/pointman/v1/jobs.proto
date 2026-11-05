@@ -363,8 +363,9 @@ message AgentPromptParams {
   optional RunRef run = 1 [(pointman.v1.v1_form) = V1_FORM_NUMBER, (pointman.v1.v1_key) = "run_id"];
   MemberRef agent = 2 [(buf.validate.field).required = true, (pointman.v1.v1_key) = "handle"];
   string text = 3 [(buf.validate.field).string.max_len = 20000];
-  // After it ends (as agent.wake's).
+  // The thread of the post that woke it (as agent.wake's): the agent's latest thread on its node from now on.
   optional ThreadRef thread = 4 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
+  // After it ends (as agent.wake's).
   optional PostRef eyes = 5 [(pointman.v1.v1_form) = V1_FORM_NUMBER];
   // The person whose post these are (as agent.wake's): the node writes it where the session reads it, as the
   // session's environment can't change after it starts. Unset when no person's did.

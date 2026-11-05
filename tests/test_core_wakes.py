@@ -115,7 +115,8 @@ def test_core_wakes_a_resident_agent_through_its_node(core):
         other = c.post(f"/api/channels/{ch}/messages", headers=james,
                        json={"body": "@scene and the barn", "title": "Barn"}).json()
         cmd = command(ws)
-        assert cmd["kind"] == "agent.prompt" and set(cmd["params"]) == {"run_id", "handle", "text", "person"}, queue(core, cmd)
+        assert cmd["kind"] == "agent.prompt" and set(cmd["params"]) == {"run_id", "handle", "text", "thread", "person"}, queue(core, cmd)
+        assert cmd["params"]["thread"] == other["id"], "the open session's latest thread (EXT-131)"
         assert "get_post" in cmd["params"]["text"] and "\n" not in cmd["params"]["text"]
         assert f"[{other['id']}] mention from @james in #general › “Barn” (thread {other['id']})" in cmd["params"]["text"]
         runs = c.get("/api/runs", headers=james).json()

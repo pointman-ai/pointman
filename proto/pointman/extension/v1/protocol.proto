@@ -957,7 +957,7 @@ message AgentSessionOnMachine {
   optional string client = 2;
   // What the node resumes it with.
   string session_id = 3;
-  // The thread of its latest wake.
+  // The thread of the latest post it was woken for or had typed into its session.
   optional pointman.v1.ThreadRef thread = 4;
   // The folder that wake started it in.
   optional string folder = 5;
