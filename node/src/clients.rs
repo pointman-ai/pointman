@@ -673,6 +673,8 @@ fn pypi_with(uv: &Path, search: &Search, c: &Client, package: &str, machine: &st
     let uv = uv.to_string_lossy().into_owned();
     let before = our_version(search, c);
     let folder = search.dir.join(c.name);
+    // uv runs in the clients' folder (as npm does), there before the lock that makes it when called on its own
+    std::fs::create_dir_all(&folder).map_err(|e| format!("making {}: {e}", folder.display()))?;
     let env = [
         ("UV_TOOL_DIR", folder.join("tools")),
         ("UV_TOOL_BIN_DIR", folder.join("bin")),
@@ -1162,7 +1164,13 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
              && chmod 755 \"$UV_TOOL_BIN_DIR/vibe\" ;;\n  list) printf 'mistral-vibe v%s\\n- vibe\\n' \"$(cat \"$HOME/uv-version\")\" ;;\nesac\n",
         );
         std::fs::write(s.home.join("uv-version"), "3.1.0").unwrap();
-        let c = Client { name: "vibe", npm: "", label: "Mistral Vibe", source: Source::Pypi { package: "mistral-vibe" }, binaries: &["vibe"] };
+        let c = Client {
+            name: "vibe",
+            npm: "",
+            label: "Mistral Vibe",
+            source: Source::Pypi { package: "mistral-vibe" },
+            binaries: &["vibe"],
+        };
         let said = pypi_with(&uv, &s, &c, "mistral-vibe", "studio").unwrap();
         assert_eq!(
             said,
@@ -1185,7 +1193,10 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
         assert!(calls[1].starts_with("tool list|"));
         assert!(s.ours("vibe").is_file());
         assert_eq!(std::fs::read_to_string(folder.join(VERSION)).unwrap(), "3.1.0");
-        assert!(!s.home.join(".local/share/uv").exists() && !s.home.join(".cache/uv").exists(), "the person's uv stays as it was");
+        assert!(
+            !s.home.join(".local/share/uv").exists() && !s.home.join(".cache/uv").exists(),
+            "the person's uv stays as it was"
+        );
         // installed again, it's the newest
         std::fs::write(s.home.join("uv-version"), "3.2.0").unwrap();
         assert_eq!(pypi_with(&uv, &s, &c, "mistral-vibe", "studio").unwrap(), "Mistral Vibe 3.1.0 → 3.2.0 on studio");

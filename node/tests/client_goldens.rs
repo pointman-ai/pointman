@@ -859,4 +859,3 @@ auto = ["--agent", "auto-approve"]
     }
     assert!(c.inputs().is_empty(), "each wake takes its prompt in argv");
 }
-
