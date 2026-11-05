@@ -27,6 +27,8 @@
         "GOOGLE_API_KEY": null,
         "GOOGLE_GENAI_USE_VERTEXAI": null,
         "MB_RUN_ID": "501",
+        "MB_RUN_PERSON": "",
+        "MB_RUN_PERSON_FILE": "$DIR/run-person/astra",
         "OPENAI_API_KEY": null,
         "PATH": "$DIR/home/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
         "POINTMAN_CODEX_SESSION": "5d86c3e4-2f6a-4b7c-8d8e-9f0a1b2c3d4e",

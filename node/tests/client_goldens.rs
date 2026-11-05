@@ -36,8 +36,10 @@ const API_KEYS: [&str; 7] = [
     "GOOGLE_GENAI_USE_VERTEXAI",
 ];
 
-/// What a shell or Python sets in its own environment, never the node.
-const NOISE: [&str; 5] = ["_", "PWD", "OLDPWD", "SHLVL", "LC_CTYPE"];
+/// What a shell or Python sets in its own environment, never the node. `/usr/bin/python3` is Xcode's shim on a Mac
+/// without another python3 first in PATH, and it adds the SDK's `SDKROOT`, `CPATH`, `LIBRARY_PATH` and `MANPATH` to
+/// whatever it runs.
+const NOISE: [&str; 9] = ["_", "PWD", "OLDPWD", "SHLVL", "LC_CTYPE", "SDKROOT", "CPATH", "LIBRARY_PATH", "MANPATH"];
 
 fn goldens() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/goldens/clients")
