@@ -1497,13 +1497,22 @@ enum UploadScratch {
         }
     }
 
+    /// A copy and what AVFoundation made beside it: an export cancelled part-way leaves `<its name>.sb-…-otherTracks.mp4`
+    /// next to its output (MB-889).
+    static func remove(_ url: URL) {
+        let fm = FileManager.default
+        for name in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] where name.hasPrefix(url.lastPathComponent) {
+            try? fm.removeItem(at: folder.appendingPathComponent(name))
+        }
+    }
+
     /// The video to upload: the 1080p export, unless it came out no smaller than the original, which then goes as it is
     /// and the export is removed. A compact clip can grow: James's 3.98 GB camera clip came out at 5.03 GB (MB-888).
     static func smaller(export: URL, original: URL) -> URL {
         guard let made = try? FileBytes(export).count, let was = try? FileBytes(original).count, made >= was else {
             return export
         }
-        try? FileManager.default.removeItem(at: export)
+        remove(export)
         return original
     }
 }

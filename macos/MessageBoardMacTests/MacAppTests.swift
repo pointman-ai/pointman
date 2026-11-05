@@ -731,37 +731,72 @@ final class MacAppTests: XCTestCase {
         XCTAssertEqual(upload.progress, stopped, "nothing more sent")
     }
 
-    /// MB-889: a video's chip removed once its export is on disk: the export is gone, and the person's file stays.
-    @MainActor func testRemovingAVideosChipLeavesNoExport() async throws {
-        let api = try api()
+    /// What's in the uploads' scratch folder.
+    private func scratchCopies() -> Set<String> {
+        Set((try? FileManager.default.contentsOfDirectory(atPath: UploadScratch.folder.path)) ?? [])
+    }
+
+    /// A clip that a free atom makes bigger than any export of it, so UploadScratch.smaller keeps the export.
+    private func makePaddedMovie() async throws -> URL {
         let url = try await makeMovie()
-        defer { try? FileManager.default.removeItem(at: url) }
-        // a free atom makes the clip bigger than any export of it, so UploadScratch.smaller keeps the export
         let padding = try FileHandle(forWritingTo: url)
         try padding.seekToEnd()
         let free = 1 << 20
         try padding.write(contentsOf: withUnsafeBytes(of: UInt32(free).bigEndian) { Data($0) } + Data("free".utf8) + Data(count: free - 8))
         try padding.close()
-        func copies() -> Set<String> {
-            Set((try? FileManager.default.contentsOfDirectory(atPath: UploadScratch.folder.path)) ?? [])
-        }
-        let before = copies()
-        var pending: [PendingUpload] = []
-        Uploader.start(url, api: api, into: Binding(get: { pending }, set: { pending = $0 }))
-        let upload = try XCTUnwrap(pending.first)
+        return url
+    }
+
+    /// `upload.cancel()` and the scratch folder back as it was within 5 s, with no result and the person's file untouched.
+    @MainActor private func assertRemovingLeavesNothing(_ upload: PendingUpload, source: URL, before: Set<String>) async throws {
         let work = try XCTUnwrap(upload.task)
-        let deadline = Date().addingTimeInterval(30)
-        while copies() == before, upload.result == nil, upload.error == nil, Date() < deadline {
-            try await Task.sleep(for: .milliseconds(2))
-        }
-        XCTAssertNotEqual(copies(), before, "its export has started")
         upload.cancel()
         let removed = Date()
         await work.value
-        XCTAssertLessThan(Date().timeIntervalSince(removed), 5, "stopped within seconds")
+        while scratchCopies() != before, Date().timeIntervalSince(removed) < 5 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(removed), 5, "stopped and cleaned up within seconds")
         XCTAssertNil(upload.result)
-        XCTAssertEqual(copies(), before, "its export is gone")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), "the person's own file is never touched")
+        XCTAssertEqual(scratchCopies(), before, "nothing of its export is left")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.path), "the person's own file is never touched")
+    }
+
+    /// MB-889: a video's chip removed part-way through its export, once AVFoundation's first file is on disk. A cancelled
+    /// export leaves a side file (`<name>.sb-…-otherTracks.mp4`) that isn't the export itself.
+    @MainActor func testRemovingAVideoMidExportLeavesNothing() async throws {
+        let api = try api()
+        let url = try await makePaddedMovie()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let before = scratchCopies()
+        var pending: [PendingUpload] = []
+        Uploader.start(url, api: api, into: Binding(get: { pending }, set: { pending = $0 }))
+        let upload = try XCTUnwrap(pending.first)
+        let deadline = Date().addingTimeInterval(30)
+        while scratchCopies() == before, upload.result == nil, upload.error == nil, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        XCTAssertNotEqual(scratchCopies(), before, "its export has started")
+        try await assertRemovingLeavesNothing(upload, source: url, before: before)
+    }
+
+    /// MB-889: a video's chip removed with its export made and its upload under way: the export, 5 GB on a long clip, goes.
+    @MainActor func testRemovingAVideoMidUploadLeavesNoExport() async throws {
+        let api = try api()
+        let url = try await makePaddedMovie()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let before = scratchCopies()
+        var pending: [PendingUpload] = []
+        Uploader.start(url, api: api, into: Binding(get: { pending }, set: { pending = $0 }))
+        let upload = try XCTUnwrap(pending.first)
+        let deadline = Date().addingTimeInterval(30)
+        while upload.progress < 0.15, upload.result == nil, upload.error == nil, Date() < deadline {   // 0.15: exported
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        XCTAssertNil(upload.result, "caught before it finished")
+        let made = scratchCopies().subtracting(before)
+        XCTAssertTrue(made.contains { $0.hasSuffix(".mp4") && !$0.contains(".sb-") }, "the export itself is on disk: \(made)")
+        try await assertRemovingLeavesNothing(upload, source: url, before: before)
     }
 
     /// Images come back at the size asked for (the server's WebP renditions), then from memory.

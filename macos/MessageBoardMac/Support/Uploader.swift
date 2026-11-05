@@ -124,7 +124,7 @@ enum Uploader {
 
         // 1080p HEVC keeps uploads reasonable from anywhere
         let out = UploadScratch.file("mp4")     // emptied at launch too, if the app quits before this defer (MB-888)
-        defer { try? FileManager.default.removeItem(at: out) }      // done, failed or cancelled
+        defer { UploadScratch.remove(out) }     // done, failed or cancelled
         var videoURL = url
         if let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHEVC1920x1080) {
             do {
