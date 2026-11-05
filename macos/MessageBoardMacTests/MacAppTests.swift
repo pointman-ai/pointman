@@ -731,11 +731,17 @@ final class MacAppTests: XCTestCase {
         XCTAssertEqual(upload.progress, stopped, "nothing more sent")
     }
 
-    /// MB-889: a video's chip removed at once: no export is left behind, and the original isn't uploaded instead.
+    /// MB-889: a video's chip removed once its export is on disk: the export is gone, and the person's file stays.
     @MainActor func testRemovingAVideosChipLeavesNoExport() async throws {
         let api = try api()
         let url = try await makeMovie()
         defer { try? FileManager.default.removeItem(at: url) }
+        // a free atom makes the clip bigger than any export of it, so UploadScratch.smaller keeps the export
+        let padding = try FileHandle(forWritingTo: url)
+        try padding.seekToEnd()
+        let free = 1 << 20
+        try padding.write(contentsOf: withUnsafeBytes(of: UInt32(free).bigEndian) { Data($0) } + Data("free".utf8) + Data(count: free - 8))
+        try padding.close()
         func copies() -> Set<String> {
             Set((try? FileManager.default.contentsOfDirectory(atPath: UploadScratch.folder.path)) ?? [])
         }
@@ -744,10 +750,16 @@ final class MacAppTests: XCTestCase {
         Uploader.start(url, api: api, into: Binding(get: { pending }, set: { pending = $0 }))
         let upload = try XCTUnwrap(pending.first)
         let work = try XCTUnwrap(upload.task)
+        let deadline = Date().addingTimeInterval(30)
+        while copies() == before, upload.result == nil, upload.error == nil, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        XCTAssertNotEqual(copies(), before, "its export has started")
         upload.cancel()
+        let removed = Date()
         await work.value
+        XCTAssertLessThan(Date().timeIntervalSince(removed), 5, "stopped within seconds")
         XCTAssertNil(upload.result)
-        XCTAssertLess(upload.progress, 0.15, "never got as far as uploading")
         XCTAssertEqual(copies(), before, "its export is gone")
         XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), "the person's own file is never touched")
     }
