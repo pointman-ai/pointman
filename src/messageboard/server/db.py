@@ -119,10 +119,6 @@ def greatest(*exprs: str) -> str:
     return f"GREATEST({', '.join(exprs)})"
 
 
-def least(*exprs: str) -> str:
-    return f"LEAST({', '.join(exprs)})"
-
-
 def group_concat(expr: str, sep: str = ",") -> str:
     """SQL: an aggregate joining the group's values with `sep`."""
     return f"string_agg(CAST({expr} AS TEXT), '{sep}')"

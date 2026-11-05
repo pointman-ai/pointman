@@ -155,16 +155,6 @@ def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
     return "\n".join(lines)
 
 
-def live_prompt(items: list[dict]) -> str:
-    """Posts that arrived in the thread while a woken session works on it, as it's given them."""
-    lines = ["New on the board while you work (already taken from your inbox):", ""]
-    for i in items[:PROMPT_ITEMS]:
-        lines += item_lines(i, [])
-        lines.append("")
-    lines.append("Take them into account as you go; reply in the thread as usual.")
-    return "\n".join(lines)
-
-
 def resident_prompt(items: list[dict]) -> str:
     """New posts for an agent's session, as one short typed line: which posts, from whom, in which
     channel and thread. The session reads them itself (get_post), as it would posts someone points it
