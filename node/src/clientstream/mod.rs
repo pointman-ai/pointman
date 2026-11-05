@@ -451,6 +451,16 @@ fn write_line(out: &mut impl Write, bytes: &[u8]) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
+    /// Supply the pairing state a real ZCode command prepares, without changing the test process's environment.
+    fn fixture_pairing(dir: &Path, argv: &mut Vec<String>, protocol: Protocol) -> Option<std::ffi::OsString> {
+        if protocol != Protocol::ZcodeStream {
+            return None;
+        }
+        let pairs = dir.join("pairs");
+        sessions::woken(&pairs, argv, "--resume", "fixture-core-session").unwrap();
+        Some(pairs.into_os_string())
+    }
+
     #[test]
     fn zcode_pairs_first_turn_resumes_and_recovers_only_a_lost_session() {
         let dir = std::env::temp_dir().join(format!("zcode-pair-{}", std::process::id()));
@@ -581,7 +591,7 @@ mod tests {
                 if protocol == Protocol::OpencodeStream { &serialized[1..] } else { &serialized },
             )
             .unwrap();
-            let argv = vec![
+            let mut argv = vec![
                 "/bin/sh".into(),
                 "-c".into(),
                 script.into(),
@@ -590,7 +600,8 @@ mod tests {
                 "--session".into(),
                 "s1".into(),
             ];
-            assert_eq!(keep_with_startup_timeout(&dir, 1, &argv, protocol, Duration::from_millis(50)), 0);
+            let pairing = fixture_pairing(&dir, &mut argv, protocol);
+            assert_eq!(keep_with_environment(&dir, 1, &argv, protocol, Duration::from_millis(50), pairing), 0);
             let output = std::fs::read_to_string(dir.join("run-1.json")).unwrap();
             assert_eq!(output.lines().next().unwrap(), serialized);
             assert!(
@@ -640,7 +651,8 @@ mod tests {
         if protocol == Protocol::OpencodeStream {
             argv.extend(["--session".into(), "s1".into()]);
         }
-        let code = keep(&dir, 1, &argv, protocol);
+        let pairing = fixture_pairing(&dir, &mut argv, protocol);
+        let code = keep_with_environment(&dir, 1, &argv, protocol, Duration::from_secs(120), pairing);
         let output = std::fs::read_to_string(dir.join("run-1.json")).unwrap();
         let result = match events(protocol, output.lines().last().unwrap()).pop().unwrap() {
             Event::Result(result) => result,
