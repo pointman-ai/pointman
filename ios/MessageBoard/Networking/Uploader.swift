@@ -94,7 +94,7 @@ enum Uploader {
     static func video(_ url: URL, api: API, upload: PendingUpload) async throws -> CreatedAttachment {
         let out = UploadScratch.file("mp4")
         defer {             // the copy and its 1080p one, whatever happens: Retry copies the clip again
-            UploadScratch.remove(out)
+            try? FileManager.default.removeItem(at: out)
             try? FileManager.default.removeItem(at: url)
         }
         let asset = AVURLAsset(url: url)

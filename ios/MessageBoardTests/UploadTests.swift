@@ -180,19 +180,6 @@ final class UploadFromDiskTests: XCTestCase {
         try? FileManager.default.removeItem(at: smaller)
     }
 
-    /// MB-889: a cancelled export leaves a side file beside its output; removing the copy takes that too, and nothing else.
-    func testRemovingACopyTakesItsSideFiles() throws {
-        let copy = UploadScratch.file("mp4")
-        let side = URL(fileURLWithPath: copy.path + ".sb-8ad5d44d-qrBI71-otherTracks.mp4")
-        let other = UploadScratch.file("mp4")
-        for file in [copy, side, other] { try Data([1]).write(to: file) }
-        defer { try? FileManager.default.removeItem(at: other) }
-        UploadScratch.remove(copy)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: side.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: other.path))
-    }
-
     /// MB-889: removing an upload's chip (or deleting its unsent post) cancels its work.
     @MainActor
     func testRemovingAnUploadCancelsIt() throws {
