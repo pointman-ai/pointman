@@ -346,7 +346,7 @@ struct SideThreadView: View {
                         OutgoingRow(post: post, me: model.me,
                                     onRetry: { Task { await deliver(post.id) } },
                                     onEdit: { back(post) },
-                                    onDelete: { _ = model.unqueue(post.id, in: thread) })
+                                    onDelete: { model.discard(post.id, in: thread) })
                     }
                     Color.clear.frame(height: 9).id("bottom")
                 }

@@ -737,6 +737,8 @@ final class PendingUpload: Identifiable {
     var error: String?
     /// starts the upload again from the same file (set by the Uploader)
     @ObservationIgnored var restart: (() -> Void)?
+    /// the upload under way (set by the Uploader), so `cancel` can stop it
+    @ObservationIgnored var task: Task<Void, Never>?
     init(name: String, kind: String) { self.name = name; self.kind = kind }
 
     func retry() {
@@ -744,6 +746,14 @@ final class PendingUpload: Identifiable {
         error = nil
         progress = 0
         restart()
+    }
+
+    /// Its chip was removed, or its unsent post deleted: the export and upload stop, and their copies go. Before,
+    /// a 5 GB video went on exporting and uploading after its chip was gone (MB-889).
+    func cancel() {
+        task?.cancel()
+        task = nil
+        restart = nil
     }
 }
 
@@ -787,7 +797,7 @@ struct Composer: View {
             if !pending.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        ForEach(pending) { p in PendingChip(upload: p) { pending.removeAll { $0.id == p.id } } }
+                        ForEach(pending) { p in PendingChip(upload: p) { p.cancel(); pending.removeAll { $0.id == p.id } } }
                     }
                     .padding(.horizontal, 12)
                 }

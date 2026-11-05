@@ -19,6 +19,8 @@ final class PendingUpload: Identifiable {
     var error: String?
     /// starts the upload again from the same file (set by the Uploader)
     @ObservationIgnored var restart: (() -> Void)?
+    /// the upload under way (set by the Uploader), so `cancel` can stop it
+    @ObservationIgnored var task: Task<Void, Never>?
     init(name: String, kind: String) { self.name = name; self.kind = kind }
 
     func retry() {
@@ -26,6 +28,13 @@ final class PendingUpload: Identifiable {
         error = nil
         progress = 0
         restart()
+    }
+
+    /// Its chip was removed, or its unsent post deleted: the export and upload stop, and the export goes (MB-889).
+    func cancel() {
+        task?.cancel()
+        task = nil
+        restart = nil
     }
 }
 
@@ -47,7 +56,7 @@ enum Uploader {
         let upload = PendingUpload(name: url.lastPathComponent, kind: kind)
         pending.wrappedValue.append(upload)
         upload.restart = {
-            Task {
+            upload.task = Task {
                 let access = url.startAccessingSecurityScopedResource()
                 defer { if access { url.stopAccessingSecurityScopedResource() } }
                 do {
@@ -114,17 +123,18 @@ enum Uploader {
         upload.preview = NSImage(cgImage: poster, size: .zero)
 
         // 1080p HEVC keeps uploads reasonable from anywhere
-        let out = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mp4")
+        let out = UploadScratch.file("mp4")     // emptied at launch too, if the app quits before this defer (MB-888)
+        defer { try? FileManager.default.removeItem(at: out) }      // done, failed or cancelled
         var videoURL = url
         if let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHEVC1920x1080) {
             do {
                 try await export.export(to: out, as: .mp4)
-                videoURL = out
+                videoURL = UploadScratch.smaller(export: out, original: url)
             } catch {
+                try Task.checkCancellation()     // removed (MB-889): not the original instead
                 videoURL = url   // upload the original if the export isn't possible
             }
         }
-        defer { try? FileManager.default.removeItem(at: out) }
         upload.progress = 0.15
         let bytes = try FileBytes(videoURL).count        // read from disk as it goes up, as on the phone (MB-886)
         let size = try await AVURLAsset(url: videoURL).loadTracks(withMediaType: .video).first?.load(.naturalSize)

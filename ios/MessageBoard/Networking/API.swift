@@ -645,7 +645,8 @@ struct API {
         let ok = await withTaskGroup(of: Bool.self) { group -> Bool in
             var queue = parts[...]
             func next() {
-                guard unreadable == nil, let part = queue.popFirst(), let url = URL(string: part.url) else { return }
+                guard unreadable == nil, !Task.isCancelled, let part = queue.popFirst(), let url = URL(string: part.url)
+                else { return }
                 let lower = (part.number - 1) * partSize
                 // only the parts in flight are in memory: twelve of core's parts (8 MiB each, as it chooses them)
                 let body: Data
@@ -678,6 +679,7 @@ struct API {
             return allOK
         }
         if let unreadable { throw unreadable }
+        try Task.checkCancellation()        // cancelled (MB-889): no more rounds
         guard ok, let uid = up.id else { return false }
         // CompleteUpload, as a plain request: core stitches and checks the parts, which can take minutes, longer than
         // the client's transport waits for a write
@@ -1465,8 +1467,45 @@ func sha256Hex(file url: URL) throws -> String {
     let handle = try FileHandle(forReadingFrom: url)
     defer { try? handle.close() }
     var hash = SHA256()
-    while let chunk = try handle.read(upToCount: 8 << 20), !chunk.isEmpty { hash.update(data: chunk) }
+    while let chunk = try handle.read(upToCount: 8 << 20), !chunk.isEmpty {
+        try Task.checkCancellation()        // its upload was cancelled (MB-889): not minutes more of reading
+        hash.update(data: chunk)
+    }
     return hash.finalize().map { String(format: "%02x", $0) }.joined()
+}
+
+/// Where the apps keep the copies they make to upload (a clip out of the photo library, its 1080p export): a folder of
+/// this app's own in the temp folder, emptied at launch. A copy's `defer` can't run when the app quits mid-upload, and
+/// such a copy, 5 GB of a camera clip, stayed in the temp folder (MB-888).
+enum UploadScratch {
+    static var folder: URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(Bundle.main.bundleIdentifier ?? "pointman").uploads", isDirectory: true)
+    }
+
+    /// A new file's place in the folder (made again if iOS or macOS cleared the temp folder meanwhile).
+    static func file(_ ext: String) -> URL {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.appendingPathComponent("\(UUID().uuidString).\(ext)")
+    }
+
+    /// At launch, before anything uploads: whatever is here was left by an app that quit mid-upload.
+    static func sweep() {
+        let fm = FileManager.default
+        for url in (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] {
+            try? fm.removeItem(at: url)
+        }
+    }
+
+    /// The video to upload: the 1080p export, unless it came out no smaller than the original, which then goes as it is
+    /// and the export is removed. A compact clip can grow: James's 3.98 GB camera clip came out at 5.03 GB (MB-888).
+    static func smaller(export: URL, original: URL) -> URL {
+        guard let made = try? FileBytes(export).count, let was = try? FileBytes(original).count, made >= was else {
+            return export
+        }
+        try? FileManager.default.removeItem(at: export)
+        return original
+    }
 }
 
 /// What an upload sends, a range at a time: bytes in memory, or a file on disk (`FileBytes`).

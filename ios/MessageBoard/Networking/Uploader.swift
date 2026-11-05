@@ -10,7 +10,7 @@ struct PickedMovie: Transferable {
     static var transferRepresentation: some TransferRepresentation {
         FileRepresentation(contentType: .movie) { SentTransferredFile($0.url) } importing: { received in
             let ext = received.file.pathExtension.isEmpty ? "mov" : received.file.pathExtension
-            let dest = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).\(ext)")
+            let dest = UploadScratch.file(ext)
             try FileManager.default.copyItem(at: received.file, to: dest)
             return PickedMovie(url: dest)
         }
@@ -31,12 +31,16 @@ enum Uploader {
         let upload = PendingUpload(name: isMovie ? "video.mp4" : "photo.jpg", kind: isMovie ? "video" : "image")
         pending.wrappedValue.append(upload)
         upload.restart = {
-            Task {
+            upload.task = Task {
                 do {
                     if isMovie {
                         let going = KeepGoing("Uploading a video")     // from the copy out of the library to the post
                         defer { going.end() }
                         guard let movie = try await item.loadTransferable(type: PickedMovie.self) else { throw UploadError.unreadable }
+                        if Task.isCancelled {                          // removed while it was copied (MB-889)
+                            try? FileManager.default.removeItem(at: movie.url)
+                            throw CancellationError()
+                        }
                         upload.result = try await video(movie.url, api: api, upload: upload)
                     } else {
                         guard let data = try await item.loadTransferable(type: Data.self) else { throw UploadError.unreadable }
@@ -55,7 +59,7 @@ enum Uploader {
         let upload = PendingUpload(name: "photo.jpg", kind: "image")
         pending.wrappedValue.append(upload)
         upload.restart = {
-            Task {
+            upload.task = Task {
                 do {
                     upload.result = try await image(data, api: api, upload: upload)
                 } catch {
@@ -88,7 +92,7 @@ enum Uploader {
     /// A clip from the library (`url`: the app's own copy, PickedMovie's), as 1080p HEVC with a poster, read from disk
     /// as it goes up (MB-886: James's camera clips, several GB each, were mapped whole and "couldn't be opened").
     static func video(_ url: URL, api: API, upload: PendingUpload) async throws -> CreatedAttachment {
-        let out = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mp4")
+        let out = UploadScratch.file("mp4")
         defer {             // the copy and its 1080p one, whatever happens: Retry copies the clip again
             try? FileManager.default.removeItem(at: out)
             try? FileManager.default.removeItem(at: url)
@@ -108,8 +112,9 @@ enum Uploader {
         if let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHEVC1920x1080) {
             do {
                 try await encoder.run { try await export.export(to: out, as: .mp4) }
-                videoURL = out
+                videoURL = UploadScratch.smaller(export: out, original: url)
             } catch {
+                try Task.checkCancellation()     // removed (MB-889): not the original instead
                 videoURL = url   // the original, then: it goes from disk too
             }
         }

@@ -962,7 +962,7 @@ struct ThreadView: View {
                     OutgoingRow(post: post, me: model.me,
                                 onRetry: { Task { await deliver(post.id) } },
                                 onEdit: { edit(post) },
-                                onDelete: { _ = model.unqueue(post.id, in: threadId) })
+                                onDelete: { model.discard(post.id, in: threadId) })
                         .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 }
                 Color.clear.frame(height: 9).id("bottom")     // the margin below the posts: scrolling to it is the very end
@@ -1507,7 +1507,7 @@ struct NewThreadSheet: View {
                     if !pending.isEmpty {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
-                                ForEach(pending) { p in PendingChip(upload: p) { pending.removeAll { $0.id == p.id } } }
+                                ForEach(pending) { p in PendingChip(upload: p) { p.cancel(); pending.removeAll { $0.id == p.id } } }
                             }
                         }
                     }

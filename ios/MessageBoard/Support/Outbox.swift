@@ -108,6 +108,11 @@ extension AppModel {
         return outbox[thread]?.remove(at: i)
     }
 
+    /// Delete on a post that wasn't sent: it goes, and so do the uploads of its files still on their way (MB-889).
+    func discard(_ id: UUID, in thread: Int) {
+        unqueue(id, in: thread)?.uploads.forEach { $0.cancel() }
+    }
+
     private func setFailed(_ reason: String?, _ id: UUID, in thread: Int) {
         guard let i = outbox[thread]?.firstIndex(where: { $0.id == id }) else { return }
         outbox[thread]?[i].failed = reason

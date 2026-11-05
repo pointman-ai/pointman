@@ -146,6 +146,65 @@ final class UploadFromDiskTests: XCTestCase {
         XCTAssertEqual(Array(last.suffix(4)), [1, 2, 3, 4])
     }
 
+    /// MB-888: an app that quit mid-upload left its 5 GB export in the temp folder; the next launch empties the
+    /// uploads' own folder, and a copy made after it is made where it should be.
+    func testCopiesLeftByAQuitAppGoAtLaunch() throws {
+        let left = UploadScratch.file("mp4")
+        try Data(repeating: 7, count: 1000).write(to: left)
+        let mine = url!           // not one of the uploads' copies: never touched
+        try Data([1]).write(to: mine)
+        UploadScratch.sweep()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: left.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: mine.path))
+        let next = UploadScratch.file("mov")
+        XCTAssertEqual(next.deletingLastPathComponent().standardizedFileURL, UploadScratch.folder.standardizedFileURL)
+        XCTAssertNoThrow(try Data([2]).write(to: next))
+        try? FileManager.default.removeItem(at: next)
+    }
+
+    /// MB-888: a 3.98 GB camera clip's 1080p export came out at 5.03 GB. The smaller of the two goes up, and an
+    /// export not used is removed; the original is never removed.
+    func testTheSmallerOfAClipAndItsExportGoesUp() throws {
+        let original = url!
+        try Data(count: 1000).write(to: original)
+        let bigger = UploadScratch.file("mp4")
+        try Data(count: 1300).write(to: bigger)
+        XCTAssertEqual(UploadScratch.smaller(export: bigger, original: original), original)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: bigger.path), "the export not used is removed")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: original.path))
+
+        let smaller = UploadScratch.file("mp4")
+        try Data(count: 400).write(to: smaller)
+        XCTAssertEqual(UploadScratch.smaller(export: smaller, original: original), smaller)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: smaller.path))
+        try? FileManager.default.removeItem(at: smaller)
+    }
+
+    /// MB-889: removing an upload's chip (or deleting its unsent post) cancels its work.
+    @MainActor
+    func testRemovingAnUploadCancelsIt() throws {
+        let upload = PendingUpload(name: "video.mp4", kind: "video")
+        upload.restart = {}
+        upload.task = Task { try? await Task.sleep(for: .seconds(30)) }
+        let task = try XCTUnwrap(upload.task)
+        upload.cancel()
+        XCTAssertTrue(task.isCancelled)
+        XCTAssertNil(upload.task)
+        XCTAssertNil(upload.restart, "nothing to retry once it's gone")
+    }
+
+    /// A cancelled upload's hash stops at its next piece rather than reading the rest of a 5 GB file.
+    func testACancelledHashStops() async throws {
+        _ = try write(20 << 20)
+        let file = url!
+        let hashing = Task { () -> Error? in
+            withUnsafeCurrentTask { $0?.cancel() }
+            do { _ = try sha256Hex(file: file); return nil } catch { return error }
+        }
+        let stopped = await hashing.value
+        XCTAssertTrue(stopped is CancellationError)
+    }
+
     /// The phone's clips go through the encoder one at a time, in turn, the next after one that failed too.
     @MainActor
     func testExportsRunOneAtATimeInTurn() async throws {
