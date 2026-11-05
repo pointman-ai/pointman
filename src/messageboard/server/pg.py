@@ -1250,6 +1250,7 @@ ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS threads integer;
 ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS total_ms double precision;
 ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS load_ms double precision;    -- loading the model first, apart from model_ms
 ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS desc_source text;   -- {model, core}: whose descriptions it read
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS earlier integer;    -- earlier posts the model read, after the node's trim
 CREATE INDEX IF NOT EXISTS routing_log_job ON routing_log(job) WHERE job IS NOT NULL;
 -- the October router's rows (GLiNER2.5-Decide over HTTP) kept its pick in `model`: it's in `pick` now, as v1's is
 UPDATE routing_log SET pick = json_build_array(model)::text, model = 'GLiNER2.5-Decide'
