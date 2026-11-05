@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.4.15"    # Mistral Vibe runs as a client: vibe-stream, installed from PyPI with the node's own uv (AGC-54)
+version = "0.4.16"    # A Vibe agent's later wakes resume Vibe's own session for core's, not core's id (AGC-79)
 edition = "2021"
 rust-version = "1.91"
 resolver = "3"
