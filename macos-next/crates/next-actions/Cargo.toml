@@ -1,0 +1,10 @@
+[package]
+name = "next-actions"
+description = "keys/keys.toml: every action, its keys, chords and sequences, and yours over them."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui.workspace = true
+toml.workspace = true
