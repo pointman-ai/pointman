@@ -7231,21 +7231,29 @@ extension Components {
             internal var linked: Components.Schemas.Linked?
             /// - Remark: Generated from `#/components/schemas/CreatePostResponse/post`.
             internal var post: Components.Schemas.Post?
+            /// Set when the post was a slash command its handler refused: the post is kept as written, the command didn't run, and this is why (@board says it under the post too). Absent when it ran, or was an ordinary post.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreatePostResponse/refused`.
+            internal var refused: Swift.String?
             /// Creates a new `CreatePostResponse`.
             ///
             /// - Parameters:
             ///   - linked:
             ///   - post:
+            ///   - refused: Set when the post was a slash command its handler refused: the post is kept as written, the command didn't run, and this is why (@board says it under the post too). Absent when it ran, or was an ordinary post.
             internal init(
                 linked: Components.Schemas.Linked? = nil,
-                post: Components.Schemas.Post? = nil
+                post: Components.Schemas.Post? = nil,
+                refused: Swift.String? = nil
             ) {
                 self.linked = linked
                 self.post = post
+                self.refused = refused
             }
             internal enum CodingKeys: String, CodingKey {
                 case linked
                 case post
+                case refused
             }
         }
         /// - Remark: Generated from `#/components/schemas/CreateProjectRequest`.
@@ -8459,6 +8467,12 @@ extension Components {
         internal struct DeliveryPost: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/DeliveryPost/channel`.
             internal var channel: Components.Schemas.ChannelRef?
+            /// - Remark: Generated from `#/components/schemas/DeliveryPost/link`.
+            internal var link: Components.Schemas.PublishParamsLink?
+            /// A file shared into a thread from the sender's own machine (share_file, no `to`): what it says with it, and what the card's button opens.
+            ///
+            /// - Remark: Generated from `#/components/schemas/DeliveryPost/text`.
+            internal var text: Swift.String?
             /// - Remark: Generated from `#/components/schemas/DeliveryPost/thread`.
             internal var thread: Components.Schemas.ThreadRef?
             /// - Remark: Generated from `#/components/schemas/DeliveryPost/title`.
@@ -8467,19 +8481,27 @@ extension Components {
             ///
             /// - Parameters:
             ///   - channel:
+            ///   - link:
+            ///   - text: A file shared into a thread from the sender's own machine (share_file, no `to`): what it says with it, and what the card's button opens.
             ///   - thread:
             ///   - title:
             internal init(
                 channel: Components.Schemas.ChannelRef? = nil,
+                link: Components.Schemas.PublishParamsLink? = nil,
+                text: Swift.String? = nil,
                 thread: Components.Schemas.ThreadRef? = nil,
                 title: Swift.String? = nil
             ) {
                 self.channel = channel
+                self.link = link
+                self.text = text
                 self.thread = thread
                 self.title = title
             }
             internal enum CodingKeys: String, CodingKey {
                 case channel
+                case link
+                case text
                 case thread
                 case title
             }
@@ -12720,12 +12742,16 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/FileTimeline`.
         internal typealias FileTimeline = OpenAPIRuntime.OpenAPIObjectContainer
-        /// file.upload: the sending machine uploads it to core, for a receiver that can't reach it.
+        /// file.upload: the sending machine uploads it to core, for a receiver that can't reach it, or for a file shared into a thread from that machine (then it's the first job, and no fetch follows).
         ///
         /// - Remark: Generated from `#/components/schemas/FileUploadParams`.
         internal struct FileUploadParams: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/FileUploadParams/delivery`.
             internal var delivery: Components.Schemas.Delivery?
+            /// A share's: its sender follows it until then (share_file waits); 0: not followed.
+            ///
+            /// - Remark: Generated from `#/components/schemas/FileUploadParams/followedUntil`.
+            internal var followedUntil: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/FileUploadParams/path`.
             internal var path: Swift.String?
             /// - Remark: Generated from `#/components/schemas/FileUploadParams/sha256`.
@@ -12734,25 +12760,33 @@ extension Components {
             ///
             /// - Parameters:
             ///   - delivery:
+            ///   - followedUntil: A share's: its sender follows it until then (share_file waits); 0: not followed.
             ///   - path:
             ///   - sha256:
             internal init(
                 delivery: Components.Schemas.Delivery? = nil,
+                followedUntil: Foundation.Date? = nil,
                 path: Swift.String? = nil,
                 sha256: Swift.String? = nil
             ) {
                 self.delivery = delivery
+                self.followedUntil = followedUntil
                 self.path = path
                 self.sha256 = sha256
             }
             internal enum CodingKeys: String, CodingKey {
                 case delivery
+                case followedUntil
                 case path
                 case sha256
             }
         }
         /// - Remark: Generated from `#/components/schemas/FileUploadResult`.
         internal struct FileUploadResult: Codable, Hashable, Sendable {
+            /// Core's, once a share's upload is posted: its file, version and post, and where it was on the sending machine.
+            ///
+            /// - Remark: Generated from `#/components/schemas/FileUploadResult/delivered`.
+            internal var delivered: Components.Schemas.FileFetchResultDelivered?
             /// - Remark: Generated from `#/components/schemas/FileUploadResult/relay`.
             internal var relay: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/FileUploadResult/seconds`.
@@ -12764,22 +12798,26 @@ extension Components {
             /// Creates a new `FileUploadResult`.
             ///
             /// - Parameters:
+            ///   - delivered: Core's, once a share's upload is posted: its file, version and post, and where it was on the sending machine.
             ///   - relay:
             ///   - seconds:
             ///   - sha256:
             ///   - size:
             internal init(
+                delivered: Components.Schemas.FileFetchResultDelivered? = nil,
                 relay: Swift.Bool? = nil,
                 seconds: Swift.String? = nil,
                 sha256: Swift.String? = nil,
                 size: Swift.String? = nil
             ) {
+                self.delivered = delivered
                 self.relay = relay
                 self.seconds = seconds
                 self.sha256 = sha256
                 self.size = size
             }
             internal enum CodingKeys: String, CodingKey {
+                case delivered
                 case relay
                 case seconds
                 case sha256

@@ -3244,6 +3244,7 @@
    },
    "CheckSignInResponse": {
     "description": "It's yours and waiting: open it.",
+    "properties": {},
     "type": "object"
    },
    "ClearNeedRecordRequest": {
@@ -4651,11 +4652,11 @@
     "properties": {
      "list": {
       "$ref": "#/components/schemas/PermissionList",
-      "description": "Which list in the machine's settings file; unset: your own session's rule (agents only)."
+      "description": "Which list in the machine's settings file; unset: permissions.allow for a Claude Code rule, autoMode.allow for one in words."
      },
      "machine": {
       "$ref": "#/components/schemas/MachineRef",
-      "description": "With `list`, whose settings: an agent's own machine unless it names one; a person names one."
+      "description": "Whose settings: an agent's own machine unless it names one; a person names one."
      },
      "rule": {
       "description": "A Claude Code permission rule, like Bash(gh pr merge:*); an autoMode list's in words.",
@@ -4686,7 +4687,7 @@
      },
      "permission": {
       "$ref": "#/components/schemas/Permission",
-      "description": "The rule asked for. Your session's has no id or list: it's decided on its card."
+      "description": "The rule asked for."
      },
      "post": {
       "$ref": "#/components/schemas/PostRef",
@@ -4787,6 +4788,10 @@
      },
      "post": {
       "$ref": "#/components/schemas/Post"
+     },
+     "refused": {
+      "description": "Set when the post was a slash command its handler refused: the post is kept as written, the command didn't run, and this is why (@board says it under the post too). Absent when it ran, or was an ordinary post.",
+      "type": "string"
      }
     },
     "type": "object"
@@ -5637,6 +5642,13 @@
     "properties": {
      "channel": {
       "$ref": "#/components/schemas/ChannelRef"
+     },
+     "link": {
+      "$ref": "#/components/schemas/PublishParamsLink"
+     },
+     "text": {
+      "description": "A file shared into a thread from the sender's own machine (share_file, no `to`): what it says with it, and what the card's button opens.",
+      "type": "string"
      },
      "thread": {
       "$ref": "#/components/schemas/ThreadRef"
@@ -8008,10 +8020,15 @@
     "type": "object"
    },
    "FileUploadParams": {
-    "description": "file.upload: the sending machine uploads it to core, for a receiver that can't reach it.",
+    "description": "file.upload: the sending machine uploads it to core, for a receiver that can't reach it, or for a file shared into a thread from that machine (then it's the first job, and no fetch follows).",
     "properties": {
      "delivery": {
       "$ref": "#/components/schemas/Delivery"
+     },
+     "followedUntil": {
+      "description": "A share's: its sender follows it until then (share_file waits); 0: not followed.",
+      "format": "date-time",
+      "type": "string"
      },
      "path": {
       "type": "string"
@@ -8024,6 +8041,10 @@
    },
    "FileUploadResult": {
     "properties": {
+     "delivered": {
+      "$ref": "#/components/schemas/FileFetchResultDelivered",
+      "description": "Core's, once a share's upload is posted: its file, version and post, and where it was on the sending machine."
+     },
      "relay": {
       "type": "boolean"
      },
@@ -18825,7 +18846,7 @@
       "type": "string"
      },
      "path": {
-      "description": "The file. Shared in a thread: under the Mac's watched folder (~/Documents/youtube), absolute or relative to it. Sent to an agent or a machine: on your machine, absolute or ~/….",
+      "description": "The file. Shared in a thread: under the Mac's watched folder, absolute or relative to it; else its full path on your machine (/…: under your folder, your own home or scratch). Sent to an agent or a machine: on your machine, absolute or ~/….",
       "type": "string"
      },
      "text": {
@@ -30590,7 +30611,7 @@
       "description": "ShareFileResponse"
      }
     },
-    "summary": "Share a file (a render, image, video, .blend, HTML page, PDF…) in a thread: from the Mac's watched folder, which makes phone-friendly proxies and posts it with `text` as you (it's posted anyway when ready, if `wait` runs out); or, with `to_agent` or `to_machine`, as it is from your machine straight into their inbox, node to node, posted there mentioning them, which wakes them (with no thread or channel, in your DM with them). Share each revision at the same path: a new version of the same card, whose notes (get_file, list_notes) are what to change. A folder's changes as they come: create_sync.",
+    "summary": "Share a file (a render, image, video, .blend, HTML page, PDF…) in a thread: from the Mac's watched folder, which makes phone-friendly proxies and posts it with `text` as you (it's posted anyway when ready, if `wait` runs out); any other file by its full path, as it is from your own machine (your folder there, your own home or scratch); or, with `to_agent` or `to_machine`, as it is from your machine straight into their inbox, node to node, posted there mentioning them, which wakes them (with no thread or channel, in your DM with them). Share each revision at the same path: a new version of the same card, whose notes (get_file, list_notes) are what to change. A folder's changes as they come: create_sync.",
     "tags": [
      "FileService"
     ]
@@ -34717,7 +34738,7 @@
       "description": "CreatePermissionResponse"
      }
     },
-    "summary": "Ask for a Claude Code permission rule you need when a permission check stops you, like Bash(gh pr merge:*): Bash(cmd:*) for a command with arguments (Bash(cmd) is only `cmd` alone). Name exactly what you need, never a whole tool. A decision for the workspace's owners in the thread: allowed, your session starts again with the rule and their answer wakes you there, so end your turn once you've asked. Never ask a person to change your permissions by hand. With `list`, the rule goes in a machine's ~/.claude/settings.json instead, for every session there: a card an owner approves, signed in their app. The same rule asked again while it's open is that card. Not guests.",
+    "summary": "Ask for the rule a permission check stopped you on, once for that kind of work: it goes in your machine's ~/.claude/settings.json, so every agent there has it. A Claude Code rule like Bash(gh pr merge:*) (Bash(cmd:*) for a command with arguments; Bash(cmd) is only `cmd` alone) goes in permissions.allow; what auto mode refused, in words, in autoMode.allow. Word it for the kind of work, so the next one is covered too (\"merge a PR another agent approved on the board\"), never one PR, file or date, nor a whole tool. A card for the workspace's owners in the thread, approved in their app: once it's added your session starts again with it and their reply wakes you there, so end your turn once you've asked. Never ask a person to change your permissions by hand. The same rule asked again while it's open is that card. Not guests.",
     "tags": [
      "PermissionService"
     ]
