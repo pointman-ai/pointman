@@ -41,6 +41,21 @@ final class UploadTests: XCTestCase {
         XCTAssertEqual(again, [1])
     }
 
+    /// A file goes up from disk, a piece at a time (MB-886), and is stored as the same bytes as it would be from memory.
+    func testFileUploadIsStoredAndVerified() async throws {
+        let data = random(20 << 20 + 3)       // more than one 8 MiB part, and a short last one
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("clip-\(UUID().uuidString).mov")
+        try data.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var progress: [Double] = []
+        let sha = try await api.upload(file: url, mime: "video/quicktime") { progress.append($0) }
+        XCTAssertEqual(sha, sha256Hex(data))
+        XCTAssertEqual(progress.last ?? 0, 1, accuracy: 0.0001)
+        var again: [Double] = []
+        _ = try await api.upload(data, mime: "video/quicktime") { again.append($0) }
+        XCTAssertEqual(again, [1], "core has it: the same bytes")
+    }
+
     func testSmallUploadStillWorks() async throws {
         let data = random(1000)
         let sha = try await api.upload(data, mime: "image/jpeg")
@@ -76,6 +91,163 @@ final class UploadTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(300))      // the last hops land
         XCTAssertGreaterThan(changes.main, 0, "the ring moved")
         XCTAssertEqual(changes.elsewhere, 0, "never off the main thread")
+    }
+}
+
+/// MB-886 (James, thread 38012 [38116]): a camera clip of several GB "couldn't be opened", mapped whole into memory.
+/// Uploads now read files a range at a time; these need no board.
+final class UploadFromDiskTests: XCTestCase {
+    private var url: URL!
+
+    override func setUpWithError() throws {
+        url = FileManager.default.temporaryDirectory.appendingPathComponent("clip-\(UUID().uuidString).mov")
+    }
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    private func write(_ bytes: Int) throws -> Data {
+        var data = Data(count: bytes)
+        data.withUnsafeMutableBytes { _ = SecRandomCopyBytes(kSecRandomDefault, bytes, $0.baseAddress!) }
+        try data.write(to: url)
+        return data
+    }
+
+    func testAFilesHashIsItsBytesHash() throws {
+        let data = try write(20 << 20 + 3)      // the hash reads 8 MiB at a time: two whole reads and a short one
+        XCTAssertEqual(try sha256Hex(file: url), sha256Hex(data))
+        try Data().write(to: url)
+        XCTAssertEqual(try sha256Hex(file: url), sha256Hex(Data()))
+    }
+
+    func testAFileIsReadARangeAtATime() throws {
+        let data = try write(10 << 20 + 5)
+        let bytes = try FileBytes(url)
+        XCTAssertEqual(bytes.count, data.count)
+        XCTAssertEqual(try bytes.read(0..<(8 << 20)), data.subdata(in: 0..<(8 << 20)))
+        XCTAssertEqual(try bytes.read((8 << 20)..<data.count), data.subdata(in: (8 << 20)..<data.count), "the short last part")
+        XCTAssertThrowsError(try bytes.read((10 << 20)..<(11 << 20)), "past its end: never fewer bytes than asked for")
+    }
+
+    /// A 6 GiB file (sparse: no disk used) has a size and pieces from anywhere in it, without being read whole.
+    func testAClipBiggerThanAnAppMayMapIsReadInPieces() throws {
+        FileManager.default.createFile(atPath: url.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: url)
+        let size: UInt64 = 6 << 30
+        try handle.truncate(atOffset: size)
+        try handle.seek(toOffset: size - 4)
+        try handle.write(contentsOf: Data([1, 2, 3, 4]))
+        try handle.close()
+        let bytes = try FileBytes(url)
+        XCTAssertEqual(bytes.count, Int(size))
+        let last = try bytes.read((Int(size) - (8 << 20))..<Int(size))
+        XCTAssertEqual(last.count, 8 << 20)
+        XCTAssertEqual(Array(last.suffix(4)), [1, 2, 3, 4])
+    }
+
+    /// MB-888: an app that quit mid-upload left its 5 GB export in the temp folder; the next launch empties the
+    /// uploads' own folder, and a copy made after it is made where it should be.
+    func testCopiesLeftByAQuitAppGoAtLaunch() throws {
+        let left = UploadScratch.file("mp4")
+        try Data(repeating: 7, count: 1000).write(to: left)
+        let mine = url!           // not one of the uploads' copies: never touched
+        try Data([1]).write(to: mine)
+        UploadScratch.sweep()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: left.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: mine.path))
+        let next = UploadScratch.file("mov")
+        XCTAssertEqual(next.deletingLastPathComponent().standardizedFileURL, UploadScratch.folder.standardizedFileURL)
+        XCTAssertNoThrow(try Data([2]).write(to: next))
+        try? FileManager.default.removeItem(at: next)
+    }
+
+    /// MB-888: a 3.98 GB camera clip's 1080p export came out at 5.03 GB. The smaller of the two goes up, and an
+    /// export not used is removed; the original is never removed.
+    func testTheSmallerOfAClipAndItsExportGoesUp() throws {
+        let original = url!
+        try Data(count: 1000).write(to: original)
+        let bigger = UploadScratch.file("mp4")
+        try Data(count: 1300).write(to: bigger)
+        XCTAssertEqual(UploadScratch.smaller(export: bigger, original: original), original)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: bigger.path), "the export not used is removed")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: original.path))
+
+        let smaller = UploadScratch.file("mp4")
+        try Data(count: 400).write(to: smaller)
+        XCTAssertEqual(UploadScratch.smaller(export: smaller, original: original), smaller)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: smaller.path))
+        try? FileManager.default.removeItem(at: smaller)
+    }
+
+    /// MB-889: removing an upload's chip (or deleting its unsent post) cancels its work.
+    @MainActor
+    func testRemovingAnUploadCancelsIt() throws {
+        let upload = PendingUpload(name: "video.mp4", kind: "video")
+        upload.restart = {}
+        upload.task = Task { try? await Task.sleep(for: .seconds(30)) }
+        let task = try XCTUnwrap(upload.task)
+        upload.cancel()
+        XCTAssertTrue(task.isCancelled)
+        XCTAssertNil(upload.task)
+        XCTAssertNil(upload.restart, "nothing to retry once it's gone")
+    }
+
+    /// MB-889: a clip removed while it waits for the encoder skips its export when its turn comes, and the next goes.
+    @MainActor
+    func testARemovedClipSkipsItsTurn() async throws {
+        let line = OneAtATime()
+        final class Ran: @unchecked Sendable { var clips: [Int] = [] }
+        let ran = Ran()
+        let first = Task { @MainActor in try await line.run { try await Task.sleep(for: .milliseconds(100)); ran.clips.append(1) } }
+        try await Task.sleep(for: .milliseconds(10))
+        let second = Task { @MainActor in try await line.run { ran.clips.append(2) } }
+        let third = Task { @MainActor in try await line.run { ran.clips.append(3) } }
+        try await Task.sleep(for: .milliseconds(10))
+        second.cancel()                                   // its chip removed while the first exports
+        _ = await (first.result, second.result, third.result)
+        XCTAssertEqual(ran.clips, [1, 3])
+        if case .success = await second.result { XCTFail("a removed clip's turn throws CancellationError") }
+    }
+
+    /// A cancelled upload's hash stops at its next piece rather than reading the rest of a 5 GB file.
+    func testACancelledHashStops() async throws {
+        _ = try write(20 << 20)
+        let file = url!
+        let hashing = Task { () -> Error? in
+            withUnsafeCurrentTask { $0?.cancel() }
+            do { _ = try sha256Hex(file: file); return nil } catch { return error }
+        }
+        let stopped = await hashing.value
+        XCTAssertTrue(stopped is CancellationError)
+    }
+
+    /// The phone's clips go through the encoder one at a time, in turn, the next after one that failed too.
+    @MainActor
+    func testExportsRunOneAtATimeInTurn() async throws {
+        let line = OneAtATime()
+        final class Log: @unchecked Sendable { var events: [String] = []; var running = 0, most = 0 }
+        let log = Log()
+        struct Failed: Error {}
+        let clips = (1...3).map { n in
+            Task { @MainActor in
+                try await line.run {
+                    log.running += 1
+                    log.most = max(log.most, log.running)
+                    log.events.append("start \(n)")
+                    try await Task.sleep(for: .milliseconds(50))
+                    log.running -= 1
+                    log.events.append("end \(n)")
+                    if n == 1 { throw Failed() }
+                }
+            }
+        }
+        for clip in clips { _ = await clip.result }
+        XCTAssertEqual(log.most, 1, "never two at once")
+        XCTAssertEqual(log.events.count, 6, "all three ran, the one after the failure too")
+        for i in stride(from: 0, to: log.events.count, by: 2) {      // each ends before the next starts
+            XCTAssertEqual(log.events[i].dropFirst(6), log.events[i + 1].dropFirst(4))
+        }
     }
 }
 

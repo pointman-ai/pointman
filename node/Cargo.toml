@@ -1,6 +1,6 @@
 [package]
 name = "pointman-node"
-version = "0.4.15"    # Mistral Vibe runs as a client: vibe-stream, installed from PyPI with the node's own uv (AGC-54)
+version = "0.4.17"    # A client's vault key reaches its run as the key, not the vault's whole record (AGC-80)
 edition = "2021"
 rust-version = "1.91"
 resolver = "3"

@@ -700,6 +700,11 @@ impl ManifestClient {
                 other => argv.push(other.replace("{home}", &home_said)),
             }
         }
+        // Vibe can't start a session under core's id: a resume is of Vibe's own for it, or a new one
+        if self.m.protocol == Protocol::VibeStream {
+            let flag = given(&run.resume).and_then(|g| g.first()).map_or("--resume", String::as_str);
+            crate::clientstream::vibe::woken(&mut argv, flag, &wake.session_id)?;
+        }
         let mut env: BTreeMap<String, String> =
             run.env.iter().map(|(k, v)| (k.clone(), v.replace("{home}", &home_said))).collect();
         // The declared home always wins over an accidental contradictory run.env entry.
@@ -918,7 +923,6 @@ impl ClientSpec for ManifestClient {
     fn cost_per_run(&self) -> bool {
         self.m.protocol == Protocol::VibeStream
     }
-
     fn traced(&self) -> bool {
         self.m.protocol == Protocol::ClaudeStream
     }
@@ -1349,12 +1353,14 @@ settings = { enable_auto_update = false, enable_update_checks = false }
     fn vibe_runs_a_wake_headless_resumes_its_own_session_and_keeps_its_end_in_its_home() {
         let client = ManifestClient::new(Path::new("/ext"), VIBE).unwrap();
         let state = std::env::temp_dir().join(format!("pointman-vibe-command-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&state);
         let home = state.join("homes/vibe/vibes");
-        let id = "d6b3268a-9bcc-754f-d11e-5cac6d663ca2";
+        // core's id for the agent's session, and the one Vibe made for it
+        let (core, id) = ("03f34556-0441-5571-bee2-32bf433ad907", "d6b3268a-9bcc-754f-d11e-5cac6d663ca2");
         let line = |how: &str, mode: &str| {
             let wake = crate::wakes::parse_wake(&json!({"run_id":1,"handle":"vibes","thread":9,
                 "folder":"/w","client":"vibe","model":"devstral-2","permission_mode":mode,
-                "session":{"id":id,"how":how},"prompt":"Check this."}))
+                "session":{"id":core,"how":how},"prompt":"Check this."}))
             .unwrap();
             client.command_in(
                 &Session {
@@ -1374,12 +1380,13 @@ settings = { enable_auto_update = false, enable_update_checks = false }
         let out = home.join(".vibe/run").to_string_lossy().into_owned();
         let head = ["/bin/vibe", "-p", "Check this.", "--output", "streaming", "--output-dir", &out, "--trust"];
         let new = line("new", "default").unwrap();
-        assert_eq!(new.argv, [&head[..], &["--model", "devstral-2", "--agent", "auto-approve"]].concat());
+        let tail = ["--model", "devstral-2", "--agent", "auto-approve"];
+        assert_eq!(new.argv, [&head[..], &tail].concat());
+        // no run has said Vibe's session for core's yet: a resume starts a new one, never `--resume <core's id>`
+        assert_eq!(line("resume", "auto").unwrap().argv, [&head[..], &tail].concat());
+        crate::clientstream::vibe::keep_own(&home.join(".vibe/run"), id).unwrap();
         let resumed = line("resume", "auto").unwrap();
-        assert_eq!(
-            resumed.argv,
-            [&head[..], &["--resume", id, "--model", "devstral-2", "--agent", "auto-approve"]].concat()
-        );
+        assert_eq!(resumed.argv, [&head[..], &["--resume", id], &tail].concat());
         let env: BTreeMap<_, _> = resumed.env.into_iter().collect();
         assert_eq!(env["HOME"], home.to_string_lossy());
         assert_eq!(env["VIBE_HOME"], home.join(".vibe").to_string_lossy());

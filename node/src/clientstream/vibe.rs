@@ -8,10 +8,102 @@
 //!
 //! Outcomes in vibe-rs 3.1.0: finished, usage_error, config_error, infrastructure_failure, turn_limit, token_limit,
 //! price_limit, deadline, terminated. Error codes are gRPC's words (`resource_exhausted` for a provider's limit).
+//!
+//! Vibe names its own sessions: it has no flag to start one under a given id, and core gives every agent's session
+//! its own (waking.py `start_session`). So the node pairs them in the run's `--output-dir`, in the agent's home:
+//! before each run, the core session it was woken for ([`woken`]); after it, the keeper pairs that with the session
+//! Vibe's export names ([`keep_own`]). A resume wake resumes Vibe's session; with none kept, it starts a new one.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
 use crate::clientspec::{Event, Outcome};
+
+/// The core session the run in this folder was woken for, for its keeper.
+const WOKEN: &str = "woken-session";
+/// Each core session and Vibe's own for it, `[[core, vibe], …]`, newest last.
+const SESSIONS: &str = "sessions.json";
+/// The pairs kept: an agent's core session changes only when it starts afresh.
+const KEPT: usize = 16;
+
+/// The run's `--output-dir`, where Vibe writes its end and the node pairs its sessions.
+pub fn output_dir(argv: &[String]) -> Option<PathBuf> {
+    argv.windows(2).find(|p| p[0] == "--output-dir").map(|p| PathBuf::from(&p[1])).filter(|d| d.is_absolute())
+}
+
+/// Before a run: the core session `core` it was woken for, kept for its keeper, and its `flag` (`--resume`) given
+/// Vibe's own session for that one, or taken out (a new session) when no run kept one.
+pub fn woken(argv: &mut Vec<String>, flag: &str, core: &str) -> Result<(), String> {
+    let dir = output_dir(argv).ok_or("Vibe needs an absolute --output-dir")?;
+    write_private(&dir, WOKEN, core)?;
+    if let Some(i) = argv.windows(2).position(|p| p[0] == flag && p[1] == core) {
+        match own_session(&dir, core) {
+            Some(own) => argv[i + 1] = own,
+            None => drop(argv.drain(i..i + 2)),
+        }
+    }
+    Ok(())
+}
+
+/// After a run: Vibe's session `own`, paired with the core session the run in `dir` was woken for.
+pub fn keep_own(dir: &Path, own: &str) -> Result<(), String> {
+    let core = std::fs::read_to_string(dir.join(WOKEN)).unwrap_or_default();
+    let core = core.trim();
+    if core.is_empty() || own.is_empty() {
+        return Ok(());
+    }
+    let mut pairs = pairs(dir);
+    pairs.retain(|(c, _)| c != core);
+    pairs.push((core.to_string(), own.to_string()));
+    let from = pairs.len().saturating_sub(KEPT);
+    write_private(dir, SESSIONS, &json!(pairs[from..]).to_string())
+}
+
+/// After a failed run that ended with no session of Vibe's: when its `error` names the session it resumed (3.1.0:
+/// "Session not found: <id>"), that pair goes, so the next wake for its core session starts a new one rather than
+/// failing the same way. The id decides, not Vibe's words, which a later Vibe may change; a missing key, an unknown
+/// model or a network failure don't name the session, so they never lose one.
+pub fn forget_lost(dir: &Path, error: &str) -> Result<(), String> {
+    let core = std::fs::read_to_string(dir.join(WOKEN)).unwrap_or_default();
+    let mut pairs = pairs(dir);
+    let before = pairs.len();
+    pairs.retain(|(c, own)| c != core.trim() || !error.contains(own.as_str()));
+    if pairs.len() == before {
+        return Ok(());
+    }
+    write_private(dir, SESSIONS, &json!(pairs).to_string())
+}
+
+/// Vibe's session for core's `core`, if a run kept one.
+pub fn own_session(dir: &Path, core: &str) -> Option<String> {
+    pairs(dir).into_iter().rev().find(|(c, _)| c == core).map(|(_, own)| own)
+}
+
+fn pairs(dir: &Path) -> Vec<(String, String)> {
+    std::fs::read(dir.join(SESSIONS))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Vec<(String, String)>>(&b).ok())
+        .unwrap_or_default()
+}
+
+/// `name` in `dir`, owner-only, the folder made owner-only if it isn't there.
+fn write_private(dir: &Path, name: &str, text: &str) -> Result<(), String> {
+    let mut folder = std::fs::DirBuilder::new();
+    folder.recursive(true);
+    let mut file = std::fs::OpenOptions::new();
+    file.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+        folder.mode(0o700);
+        file.mode(0o600);
+    }
+    folder.create(dir).map_err(|e| format!("Vibe's output folder: {e}"))?;
+    let path = dir.join(name);
+    file.open(&path).and_then(|mut f| f.write_all(text.as_bytes())).map_err(|e| format!("{}: {e}", path.display()))
+}
 
 /// The keeper's line for an `export.json`: its end and nothing else.
 pub fn export_line(export: &Value) -> Value {
@@ -72,7 +164,13 @@ fn export(v: &Value) -> Vec<Event> {
     let text = if !failed {
         String::new()
     } else if let Some(message) = string(&error["message"]) {
-        if message.contains("MISTRAL_API_KEY") {
+        // a key Mistral refused (HTTP 401) isn't a missing one: Vibe says "Invalid API key (from env var …)"
+        if error["code"] == "invalid_api_key" || message.starts_with("Invalid API key") {
+            format!(
+                "Mistral refused the saved API key: add a working one from Mistral Studio's API Keys page with \
+                 /vibe add ({message})"
+            )
+        } else if message.contains("MISTRAL_API_KEY") {
             format!("{message}: add a Mistral API key with /vibe add")
         } else {
             message
@@ -185,6 +283,84 @@ mod tests {
             );
             assert!(matches!(out.as_slice(), [Event::Result(Outcome { error: true, cost: None, .. })]), "{outcome}");
         }
+    }
+
+    #[test]
+    fn a_refused_key_says_mistral_refused_it_not_that_none_was_added() {
+        // Vibe 3.1.0's answer to a key Mistral refuses (captured 5 Nov 2026): config_error, coded invalid_api_key
+        let refused = export_line(&json!({"outcome":"config_error","error":{"message":
+            "Invalid API key (from env var MISTRAL_API_KEY). Please check your API key and try again.",
+            "code":"invalid_api_key"},"session_id":SESSION,"exit_code":1}));
+        let out = events(&refused.to_string());
+        let [Event::Result(Outcome { error: true, text, session, .. })] = out.as_slice() else { panic!("a failure") };
+        assert!(text.starts_with("Mistral refused the saved API key"), "{text}");
+        assert!(text.contains("/vibe add") && !text.contains("add a Mistral API key"), "{text}");
+        assert_eq!(session.as_deref(), Some(SESSION), "a refused key's run still saved its session");
+    }
+
+    #[test]
+    fn a_resume_is_of_vibes_own_session_for_cores_and_none_kept_is_a_new_one() {
+        let dir = std::env::temp_dir().join(format!("pointman-vibe-sessions-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let out = dir.join("run").to_string_lossy().into_owned();
+        let core = "03f34556-0441-5571-bee2-32bf433ad907";
+        let argv = |session: &[&str]| -> Vec<String> {
+            ["vibe", "-p", "Hi.", "--output-dir", out.as_str(), "--trust"]
+                .iter()
+                .chain(session)
+                .chain(&["--agent", "auto-approve"])
+                .map(|s| s.to_string())
+                .collect()
+        };
+        // a resume of core's session with nothing kept for it: Vibe starts a new one, and the run says which it's for
+        let mut first = argv(&["--resume", core]);
+        woken(&mut first, "--resume", core).unwrap();
+        assert_eq!(first, argv(&[]));
+        assert_eq!(std::fs::read_to_string(dir.join("run/woken-session")).unwrap(), core);
+        keep_own(&dir.join("run"), SESSION).unwrap();
+        // the next resumes Vibe's own
+        let mut second = argv(&["--resume", core]);
+        woken(&mut second, "--resume", core).unwrap();
+        assert_eq!(second, argv(&["--resume", SESSION]));
+        // a new core session is a new Vibe one; its pair takes its place beside the old
+        let mut fresh = argv(&[]);
+        woken(&mut fresh, "--resume", "a2b2c3d4-0000-5000-8000-000000000001").unwrap();
+        assert_eq!(fresh, argv(&[]));
+        keep_own(&dir.join("run"), "bff20bc9-fcb6-1c4a-246b-28d652f28a1b").unwrap();
+        assert_eq!(own_session(&dir.join("run"), core).as_deref(), Some(SESSION));
+        assert_eq!(
+            own_session(&dir.join("run"), "a2b2c3d4-0000-5000-8000-000000000001").as_deref(),
+            Some("bff20bc9-fcb6-1c4a-246b-28d652f28a1b")
+        );
+        // a failed resume whose error doesn't name the session (a missing key, an unknown model) keeps its pair
+        woken(&mut argv(&["--resume", core]), "--resume", core).unwrap();
+        forget_lost(&dir.join("run"), "Missing MISTRAL_API_KEY environment variable for mistral provider").unwrap();
+        forget_lost(&dir.join("run"), "Model 'nope' not found").unwrap();
+        assert_eq!(own_session(&dir.join("run"), core).as_deref(), Some(SESSION));
+        // Vibe lost the session since, however it words it: its pair goes, the other stays, and the next resume of
+        // it is a new session
+        forget_lost(&dir.join("run"), &format!("Could not load session {SESSION}")).unwrap();
+        assert!(own_session(&dir.join("run"), core).is_none());
+        assert!(own_session(&dir.join("run"), "a2b2c3d4-0000-5000-8000-000000000001").is_some());
+        let mut after = argv(&["--resume", core]);
+        woken(&mut after, "--resume", core).unwrap();
+        assert_eq!(after, argv(&[]));
+        // only the newest are kept
+        for n in 0..20 {
+            woken(&mut argv(&[]), "--resume", &format!("core-{n}")).unwrap();
+            keep_own(&dir.join("run"), &format!("vibe-{n}")).unwrap();
+        }
+        assert_eq!(pairs(&dir.join("run")).len(), KEPT);
+        assert_eq!(own_session(&dir.join("run"), "core-19").as_deref(), Some("vibe-19"));
+        assert!(own_session(&dir.join("run"), core).is_none());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |p: &str| std::fs::metadata(dir.join(p)).unwrap().permissions().mode() & 0o777;
+            assert_eq!((mode("run"), mode("run/sessions.json"), mode("run/woken-session")), (0o700, 0o600, 0o600));
+        }
+        assert!(woken(&mut vec!["vibe".into(), "--output-dir".into(), "run".into()], "--resume", core).is_err());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

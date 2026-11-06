@@ -543,7 +543,7 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
                 if not _claim(conn, m["id"], items):
                     continue        # its channel took one meanwhile: next look
                 board.advance_inbox(conn, m["id"], through)
-                rid = _queue(conn, "agent.prompt", {"run_id": running["id"], "handle": handle,
+                rid = _queue(conn, "agent.prompt", {"run_id": running["id"], "handle": handle, "thread": _root(woke),
                                                     "text": resident_prompt(items), "person": person_of(woke)},
                              a.get("machine"), m["id"],
                              items[0]["id"])
@@ -600,7 +600,7 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
                 keep_session(conn, handle, session_id)
                 run = create_run(conn, m["id"], trigger, session_id, through, a.get("machine"))
                 kind, params = "agent.prompt", {"run_id": run, "handle": handle, "text": resident_prompt(items),
-                                                "person": person_of(trigger)}
+                                                "thread": root, "person": person_of(trigger)}
             else:
                 # its session grew too long to resume (MB-684): a fresh one, told where what it knew is
                 fresh = outgrown(conn, known)

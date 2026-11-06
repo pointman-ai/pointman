@@ -15,8 +15,8 @@
 //!   doesn't pass refuses the whole wake.
 //! - **One session per agent** (James, thread 1018 [5655]): sessions, runs and the commands are keyed by
 //!   handle. A wake's `thread` is only the post that woke it, for the run's record; `agent.prompt`
-//!   (`{run_id, handle, text}`) goes into the agent's session or run whatever the thread, and
-//!   `agent.stop` is `{handle}`.
+//!   (`{run_id, handle, text, thread}`) goes into the agent's session or run whatever the thread, its `thread` moving
+//!   only what `agents.sessions` says, and `agent.stop` is `{handle}`.
 //! - **Claude Code's hooks:** every Claude session the node starts, resident or a run, has the node's hooks in its
 //!   `--settings` (hooks.rs), so it says itself what it's doing: working, idle, blocked on a permission, a
 //!   question or a sign-in, stopped by a usage limit (status.rs, which knows which agent each session id is from
@@ -954,8 +954,7 @@ struct Kept {
 
 /// What the node last started an agent's session for ([`Waker::agent_sessions`]): its client, the thread of the
 /// wake (0 for none: one moved in with no post waiting) and the folder it runs in ("" from before folders were kept).
-/// A resident session's later posts come as `agent.prompt`, which names no thread, so its thread is the one that
-/// opened it.
+/// A resident session's later posts come as `agent.prompt`, each naming its thread, which moves `thread` (EXT-131).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 struct Latest {
     client: String,
@@ -1516,6 +1515,25 @@ impl Waker {
         }
     }
 
+    /// New posts went into an agent's session or run: their thread is its latest from now on, so what it publishes
+    /// next belongs there (`agents.sessions`; EXT-131). An agent this node hasn't started has no record to move, and
+    /// a prompt from a core that names no thread leaves it.
+    fn note_thread(&self, handle: &str, thread: Option<u64>) {
+        let Some(thread) = thread.filter(|t| *t != 0) else {
+            return;
+        };
+        let moved = match self.latest.lock().unwrap().get_mut(handle) {
+            Some(last) if last.thread != thread => {
+                last.thread = thread;
+                true
+            }
+            _ => false,
+        };
+        if moved {
+            self.keep();
+        }
+    }
+
     pub fn new(opts: Options, sessions: Arc<Sessions>, stream: Arc<Stream>) -> Arc<Self> {
         let logs = run_logs(&opts.state_dir);
         let print = crate::runs::Runs::new(stream.clone(), logs);
@@ -1871,6 +1889,7 @@ impl Waker {
             loop {
                 if let Ok(into) = self.runs.prompt(&wake.handle, &wake.prompt).await {
                     info!("agent.wake: @{}: into run {into}, which was going", wake.handle);
+                    self.note_thread(&wake.handle, Some(wake.thread));
                     self.finish_run(wake.run_id, "done", None);
                     let into_run = RunRef { id: format!("run_{into}"), ..Default::default() };
                     let r = AgentWakeResult {
@@ -2232,6 +2251,8 @@ impl Waker {
     async fn prompt(&self, params: &AgentPromptParams) -> Result<(String, Value), Refused> {
         let handle = Self::handle_of(&params.agent.name)?;
         self.mcp_settled(&handle).await;
+        let thread = params.thread.as_option().and_then(|t| jobs::id_number(&t.id));
+        self.note_thread(&handle, thread.and_then(|t| u64::try_from(t).ok()));
         if let Some(held) = self.held.lock().unwrap().get_mut(&handle) {
             let run = run_number(params.run.as_option());
             let text = params.text.clone();
@@ -3738,6 +3759,45 @@ mod tests {
         assert_eq!(w.own_folders("maestro", &wake_toml, &tmp), [maestro.clone()]);
         assert!(w.own_folders("nobody", &wake_toml, &tmp).is_empty());
         assert!(w.own_folders("../sheepglm", &wake_toml, &tmp).is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// EXT-131: a post typed into an agent's session moves the thread `agents.sessions` says, so a resident session
+    /// opened by a post in one thread and working in another says the other, after a node restart too. A prompt
+    /// naming no thread (a core from before this) leaves it, and one for an agent never started here makes no record.
+    #[tokio::test]
+    async fn a_prompt_moves_its_agents_thread() {
+        fn thread_of(w: &Waker, wake_toml: &Path) -> Option<String> {
+            let sessions = w.agent_sessions(wake_toml);
+            let scene = sessions.into_iter().find(|(h, _)| h == "scene")?.1;
+            scene.thread.as_option().map(|t| t.id.clone())
+        }
+        let prompt = |handle: &str, thread: Option<&str>| {
+            let mut params = crate::jobs::fixture_params("agent.prompt");
+            params["agent"]["name"] = json!(handle);
+            match thread {
+                Some(t) => params["thread"]["id"] = json!(t),
+                None => drop(params.as_object_mut().unwrap().remove("thread")),
+            }
+            Command { id: 7, kind: "agent.prompt".into(), params, machine: None, created_at: None, created_by: None }
+        };
+        let d = scratch("prompt-thread");
+        let wake_toml = d.join("wake.toml");
+        std::fs::write(&wake_toml, format!("[[agents]]\nhandle = \"scene\"\ndir = {:?}\n", d.to_string_lossy()))
+            .unwrap();
+        let w = waker_in(&d);
+        w.started("scene", "6f1c2a1e-8b0d-5c3e-9a4f-2d7e8b9c0a1b", "claude", 37227, &d);
+        assert_eq!(thread_of(&w, &wake_toml).as_deref(), Some("thr_37227"));
+        // waiting for a move, so nothing needs a session to type into
+        w.hold("scene");
+        w.hold("maestro");
+        for (handle, thread) in [("scene", Some("thr_37225")), ("scene", None), ("maestro", Some("thr_37225"))] {
+            let out = w.perform(&prompt(handle, thread)).await;
+            assert_eq!(out.status, "done", "{handle}: {}", out.message);
+        }
+        assert_eq!(thread_of(&w, &wake_toml).as_deref(), Some("thr_37225"));
+        assert!(!w.latest.lock().unwrap().contains_key("maestro"));
+        assert_eq!(thread_of(&waker_in(&d), &wake_toml).as_deref(), Some("thr_37225"), "kept over a restart");
         let _ = std::fs::remove_dir_all(&d);
     }
 
