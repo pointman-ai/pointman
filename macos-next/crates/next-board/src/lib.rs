@@ -108,7 +108,7 @@ impl FixtureBoard {
             dm("ch_11", "airlane", 0, "2026-11-04T10:00:00Z"),
         ];
         let groups = vec![
-            Group { name: "Projects".into(), channels: vec!["ch_2".into(), "ch_3".into()] },
+            Group { name: "Work".into(), channels: vec!["ch_2".into(), "ch_3".into()] },
             Group { name: "Team".into(), channels: vec!["ch_1".into(), "ch_5".into()] },
         ];
         let projects: Vec<Project> = [("project_1", "VEL", "Velocity"), ("project_2", "MB", "Message Board"),

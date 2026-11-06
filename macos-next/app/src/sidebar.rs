@@ -162,7 +162,7 @@ mod tests {
             titles(&r),
             [
                 "Today", "Inbox", "Needs you", "Projects", "Velocity", "Message Board", "Agent clients", "Go to market", "Board",
-                "Projects", "pm-velocity", "pm-pointman", "Team", "general", "random", "releases", "Direct messages",
+                "Work", "pm-velocity", "pm-pointman", "Team", "general", "random", "releases", "Direct messages",
                 "james-briggs", "airlane"
             ]
         );
