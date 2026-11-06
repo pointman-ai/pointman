@@ -230,7 +230,46 @@ impl Board for FixtureBoard {
     }
 
     fn panes(&self) -> Vec<Pane> {
-        vec![from(json!({"id": "pane_1", "open": "board", "title": "Linear", "state": "STATE_OPEN"}))]
+        let items: Vec<Value> = [
+            ("VEL-29", "Rewrite the Mac app on GPUI", "In Progress", "started", "velocity", "high"),
+            ("VEL-30", "Keys and menus", "In Progress", "started", "james", "medium"),
+            ("VEL-31", "Themes and zoom", "Todo", "unstarted", "james", "medium"),
+            ("VEL-32", "Accessibility tree", "Todo", "unstarted", "vel23", "low"),
+            ("VEL-33", "Web and video panes", "Backlog", "backlog", "vel29-risks", "high"),
+            ("VEL-28", "Spike: thread view", "Done", "completed", "vel23", "medium"),
+        ]
+        .iter()
+        .enumerate()
+        .map(|(i, (r, t, state, cat, owner, prio))| {
+            json!({"id": format!("lin_{i}"), "ref": r, "level": "task", "kind": "task", "title": t, "state": state,
+                   "category": cat, "owner": owner, "priority": prio, "rank": format!("a{i}")})
+        })
+        .collect();
+        let linear = json!({"id": "pane_1", "extension": {"id": "linear"}, "open": "board", "title": "Linear", "state": "STATE_OPEN",
+            "format": "PANE_FORMAT_BOARD", "snapshot": {"format": "PANE_FORMAT_BOARD", "title": "Linear", "board": {
+                "project": {"key": "VEL", "title": "Velocity", "leading_tool": "linear"},
+                "states": [{"name": "Backlog", "category": "backlog"}, {"name": "Todo", "category": "unstarted"},
+                           {"name": "In Progress", "category": "started"}, {"name": "Done", "category": "completed"}],
+                "items": items}}});
+        let text = |id: &str, md: &str, level: Option<i32>| {
+            let mut t = json!({"markdown": md});
+            if let Some(l) = level {
+                t["heading"] = json!({"level": l});
+            }
+            json!({"id": id, "text": t})
+        };
+        let github = json!({"id": "pane_2", "extension": {"id": "github"}, "open": "view", "title": "GitHub", "state": "STATE_OPEN",
+            "format": "PANE_FORMAT_BLOCKS", "snapshot": {"format": "PANE_FORMAT_BLOCKS", "title": "GitHub", "blocks": [
+                text("block_71", "Pull requests", Some(1)), text("block_72", "3 open, 1 waiting on your review.", None),
+                text("block_73", "Review requested", Some(2)), text("block_74", "Move the Mac app to GPUI (skeleton)", None)]}});
+        let page = json!({"id": "pane_3", "extension": {"id": "spacesheep"}, "open": "page", "title": "VEL-29 plan", "state": "STATE_OPEN",
+            "format": "PANE_FORMAT_PAGE"});
+        let video = json!({"id": "pane_4", "extension": {"id": "youtube"}, "open": "video", "title": "Demo cut", "state": "STATE_OPEN",
+            "format": "PANE_FORMAT_VIDEO"});
+        let away = json!({"id": "pane_5", "extension": {"id": "rota"}, "open": "board", "title": "Rota", "state": "STATE_AWAY",
+            "format": "PANE_FORMAT_BLOCKS", "snapshot": {"format": "PANE_FORMAT_BLOCKS", "title": "Rota", "asOf": "2026-11-06T18:00:00Z",
+                "blocks": [text("block_81", "Rota: next on call is airlane", None)]}});
+        [linear, github, page, video, away].into_iter().map(from).collect()
     }
 
     fn posts(&self, thread: &str) -> Vec<Post> {
@@ -321,6 +360,16 @@ mod tests {
         assert_eq!(tasks.len(), 4);
         assert_eq!(tasks[0].r#ref, "VEL-29");
         assert_eq!(b.panes()[0].title.as_deref(), Some("Linear"));
+    }
+
+    #[test]
+    fn the_panes_carry_what_they_last_showed() {
+        let panes = FixtureBoard::new().panes();
+        assert_eq!(panes.len(), 5);
+        let board = serde_json::to_value(panes[0].snapshot.as_option().unwrap().board.as_option().unwrap()).unwrap();
+        assert_eq!(board["items"].as_array().unwrap().len(), 6);
+        assert_eq!(panes[1].snapshot.as_option().unwrap().blocks.len(), 4);
+        assert_eq!(panes[4].state, pb::pane::State::STATE_AWAY.into());
     }
 
     #[test]
