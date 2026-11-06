@@ -1718,6 +1718,10 @@ async fn run(a: RunArgs) -> Result<()> {
         status,
         reports: gc_reports,
         sight: Some(sight),
+        note_thread: Some({
+            let waker = waker.clone();
+            std::sync::Arc::new(move |handle: &str, thread: u64| waker.note_thread(handle, Some(thread)))
+        }),
     });
     tokio::spawn(socket::serve(listener, socket_path.clone(), ctx));
 
