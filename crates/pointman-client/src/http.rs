@@ -1,0 +1,265 @@
+//! One /v1 call, blocking (it runs on the runtime's blocking pool): the node CLI's own client (cli/api.rs) as a
+//! library, on ureq with the system's root certificates and ring.
+
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use buffa_descriptor::DynamicMessage;
+use serde_json::{json, Value};
+use ureq::http::{Method, Request};
+use ureq::tls::{Certificate, RootCerts, TlsConfig, TlsProvider};
+
+use crate::doors::{doors, Door, Service};
+use crate::route::{answer, given, in_workspace, route};
+use crate::{Error, Inner};
+
+/// How many times a call is tried, and the wait before the second try (doubled each time).
+const TRIES: u32 = 3;
+const FIRST_WAIT: Duration = Duration::from_secs(2);
+
+fn services() -> &'static [Service] {
+    static DOORS: OnceLock<Vec<Service>> = OnceLock::new();
+    DOORS.get_or_init(|| doors(pointman_types::pool()))
+}
+
+/// A method's door by its name (`ListThreads`), or by `Service.Method`.
+pub fn door_of(method: &str) -> Result<&'static Door, Error> {
+    static BY_NAME: OnceLock<HashMap<&'static str, &'static Door>> = OnceLock::new();
+    let by_name = BY_NAME.get_or_init(|| {
+        services().iter().flat_map(|s| &s.methods).map(|d| (d.method.as_str(), d)).collect()
+    });
+    let found = match method.split_once('.') {
+        Some((service, name)) => {
+            services().iter().filter(|s| s.service == service).flat_map(|s| &s.methods).find(|d| d.method == name)
+        }
+        None => by_name.get(method).copied(),
+    };
+    found.ok_or_else(|| Error::Request(format!("no {method} in the API's descriptors")))
+}
+
+/// The stream's TLS: the system's roots, ring.
+pub(crate) fn stream_tls() -> Result<Arc<rustls::ClientConfig>, Error> {
+    let found = rustls_native_certs::load_native_certs();
+    let mut roots = rustls::RootCertStore::empty();
+    let (added, _) = roots.add_parsable_certificates(found.certs);
+    if added == 0 {
+        return Err(Error::Request("no trusted root certificates on this machine".into()));
+    }
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| Error::Request(e.to_string()))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    Ok(Arc::new(config))
+}
+
+fn tls() -> Result<TlsConfig, Error> {
+    let found = rustls_native_certs::load_native_certs();
+    if found.certs.is_empty() {
+        return Err(Error::Request("no trusted root certificates on this machine".into()));
+    }
+    let roots: Vec<Certificate<'static>> =
+        found.certs.iter().map(|c| Certificate::from_der(c.as_ref()).to_owned()).collect();
+    Ok(TlsConfig::builder()
+        .provider(TlsProvider::Rustls)
+        .root_certs(RootCerts::Specific(Arc::new(roots)))
+        .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .build())
+}
+
+fn agent(inner: &Inner) -> Result<&ureq::Agent, Error> {
+    inner
+        .agent
+        .get_or_init(|| {
+            if !(inner.base.starts_with("https://") || inner.base.starts_with("http://")) {
+                return Err(Error::Request(format!("the server must be an http(s) URL, not {:?}", inner.base)));
+            }
+            let mut config = ureq::Agent::config_builder()
+                .http_status_as_error(false)
+                .timeout_global(Some(Duration::from_secs(60)))
+                .user_agent(concat!("pointman-client/", env!("CARGO_PKG_VERSION")));
+            if inner.base.starts_with("https://") {
+                config = config.tls_config(tls()?);
+            }
+            Ok(config.build().new_agent())
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+/// The text of one request: (status, body). Tried again when it never left (a connection that failed), and a read
+/// also after a 5xx; anything else that was sent is never sent twice by itself.
+fn send(inner: &Inner, method: &str, path: &str, body: Option<&Value>) -> Result<(u16, String), Error> {
+    let agent = agent(inner)?;
+    let url = format!("{}{path}", inner.base);
+    let verb = Method::from_bytes(method.as_bytes()).map_err(|e| Error::Request(format!("{method}: {e}")))?;
+    let bytes = body.map(serde_json::to_vec).transpose().map_err(|e| Error::Request(e.to_string()))?.unwrap_or_default();
+    let mut wait = FIRST_WAIT;
+    for attempt in 1..=TRIES {
+        let mut req = Request::builder()
+            .method(verb.clone())
+            .uri(&url)
+            .header("Authorization", format!("Bearer {}", inner.token));
+        if body.is_some() {
+            req = req.header("Content-Type", "application/json");
+        }
+        let last = attempt == TRIES;
+        let req = req.body(bytes.clone()).map_err(|e| Error::Request(e.to_string()))?;
+        match agent.run(req) {
+            Ok(mut r) => {
+                let status = r.status().as_u16();
+                let text = r.body_mut().with_config().limit(64 << 20).read_to_string().unwrap_or_default();
+                if status >= 500 && verb == Method::GET && !last {
+                    std::thread::sleep(wait);
+                    wait *= 2;
+                    continue;
+                }
+                return Ok((status, text));
+            }
+            Err(e) if !last && (verb == Method::GET || not_sent(&e)) => {
+                std::thread::sleep(wait);
+                wait *= 2;
+            }
+            Err(e) => return Err(Error::Network(format!("can't reach {}: {e}", inner.base))),
+        }
+    }
+    unreachable!("the last try returns")
+}
+
+/// True when the request never left this machine, so trying again can't do anything twice.
+fn not_sent(e: &ureq::Error) -> bool {
+    matches!(e, ureq::Error::ConnectionFailed | ureq::Error::HostNotFound)
+}
+
+/// /v1's `{"error": {"code", "message"}}`, else FastAPI's `detail`, else the text.
+fn status_error(status: u16, text: &str) -> Error {
+    let v: Value = serde_json::from_str(text).unwrap_or(Value::Null);
+    let code = v["error"]["code"].as_str().unwrap_or("").to_string();
+    let message = match (v["error"]["message"].as_str(), &v["detail"]) {
+        (Some(m), _) => m.to_string(),
+        (None, Value::String(s)) => s.clone(),
+        (None, Value::Null) => text.chars().take(300).collect(),
+        (None, d) => d.to_string(),
+    };
+    Error::Status { status, code, message }
+}
+
+/// The caller's workspace: the one given, else the token's person's first (`GetMe`), kept.
+fn workspace(inner: &Inner) -> Result<String, Error> {
+    if let Some(ws) = inner.workspace.lock().unwrap().clone() {
+        return Ok(ws);
+    }
+    let d = door_of("GetMe")?;
+    let (path, query) = route(d, &json!({}), &[]).map_err(|e| Error::Request(e.to_string()))?;
+    let (status, text) = send(inner, &d.http, &format!("{path}{query}"), None)?;
+    if status >= 400 {
+        return Err(status_error(status, &text));
+    }
+    let me: Value = serde_json::from_str(&text).map_err(|e| Error::Decode(format!("GetMe: {e}")))?;
+    let id = me["me"]["workspaces"][0]["id"]
+        .as_str()
+        .ok_or_else(|| Error::Request("this token's person isn't in a workspace".into()))?
+        .to_string();
+    *inner.workspace.lock().unwrap() = Some(id.clone());
+    Ok(id)
+}
+
+/// One method's call: `req` in protobuf's standard JSON, checked against its message; the answer read as its response
+/// message, in the same JSON.
+pub(crate) fn call(inner: &Inner, method: &str, mut req: Value) -> Result<Value, Error> {
+    let d = door_of(method)?;
+    let bad = |e: anyhow::Error| Error::Request(format!("{method}: {e:#}"));
+    if !req.is_object() {
+        return Err(Error::Request(format!("{method}: a request is an object, not {req}")));
+    }
+    if in_workspace(d).map_err(bad)? && req.get("workspace").is_none() {
+        req["workspace"] = json!({"id": workspace(inner)?});
+    }
+    let pool = pointman_types::pool();
+    let idx = pool
+        .message_index(&d.input)
+        .ok_or_else(|| Error::Request(format!("no {} in the API's descriptors", d.input)))?;
+    DynamicMessage::from_json(pool.clone(), idx, &req.to_string())
+        .map_err(|e| Error::Request(format!("{method}: not a {}: {e}", d.input)))?;
+    let (path, query) = route(d, &req, &given(d, &req)).map_err(bad)?;
+    let body = (d.place == "body").then_some(&req);
+    let (status, text) = send(inner, &d.http, &format!("{path}{query}"), body)?;
+    if status >= 400 {
+        return Err(status_error(status, &text));
+    }
+    let out: Value = if text.trim().is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_str(&text).map_err(|e| Error::Decode(format!("{method}: core's answer isn't JSON: {e}")))?
+    };
+    answer(d, &out).map_err(|e| Error::Decode(format!("{method}: {e:#}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn routed(method: &str, req: Value) -> (String, String, bool) {
+        let d = door_of(method).unwrap();
+        let (path, query) = route(d, &req, &given(d, &req)).unwrap();
+        (d.http.clone(), format!("{path}{query}"), d.place == "body")
+    }
+
+    #[test]
+    fn a_method_is_found_by_its_name_or_its_services() {
+        let d = door_of("ListThreads").unwrap();
+        assert_eq!(d.http, "GET");
+        assert!(door_of("ConversationService.ListThreads").is_ok() || door_of("ThreadService.ListThreads").is_ok());
+        assert!(door_of("NoSuchMethod").is_err());
+        assert!(door_of("Nope.ListThreads").is_err());
+    }
+
+    #[test]
+    fn method_names_are_unique_across_services() {
+        let mut seen = std::collections::HashSet::new();
+        for d in services().iter().flat_map(|s| &s.methods) {
+            assert!(seen.insert(&d.method), "{} is in two services", d.method);
+        }
+    }
+
+    #[test]
+    fn reads_go_in_the_path_and_query_and_writes_in_the_body() {
+        let (verb, url, body) = routed("ListThreads", json!({"workspace": {"id": "ws_1"}, "page": {"limit": 50}}));
+        assert_eq!((verb.as_str(), body), ("GET", false));
+        assert!(url.starts_with("/v1/workspaces/ws_1/threads"), "{url}");
+        assert!(url.contains("limit=50"), "{url}");
+        let (verb, url, body) = routed(
+            "CreatePost",
+            json!({"workspace": {"id": "ws_1"}, "thread": {"id": "thr_868"}, "blocks": [{"text": {"markdown": "hi"}}]}),
+        );
+        assert_eq!((verb.as_str(), body), ("POST", true));
+        assert!(url.starts_with("/v1/workspaces/ws_1/") && url.contains("posts"), "{url}");
+        // by a name: the twin, the name in the query
+        let (verb, url, _) = routed("GetTask", json!({"workspace": {"id": "ws_1"}, "task": {"name": "MB-12"}}));
+        assert_eq!(verb, "GET");
+        assert!(url.contains("task=MB-12"), "{url}");
+        let (_, url, _) = routed("GetTask", json!({"workspace": {"id": "ws_1"}, "task": {"id": "task_412"}}));
+        assert!(url.contains("task_412"), "{url}");
+    }
+
+    #[test]
+    fn core_errors_say_what_core_said() {
+        let e = status_error(404, r#"{"error": {"code": "not_found", "message": "no such thread"}}"#);
+        assert_eq!(e, Error::Status { status: 404, code: "not_found".into(), message: "no such thread".into() });
+        let e = status_error(403, r#"{"detail": "agents use MCP"}"#);
+        assert!(matches!(e, Error::Status { ref message, .. } if message == "agents use MCP"));
+        assert!(matches!(status_error(502, "<html>Bad Gateway</html>"), Error::Status { ref message, .. } if message.starts_with("<html>")));
+    }
+
+    #[test]
+    fn a_bad_request_is_refused_before_it_is_sent() {
+        let client = crate::Client::new("http://127.0.0.1:9", "t");
+        let r: Result<Value, Error> =
+            futures::executor::block_on(client.call("ListThreads", &json!({"workspace": {"id": "ws_1"}, "bogus": 1})));
+        assert!(matches!(r, Err(Error::Request(_))), "{r:?}");
+        let r: Result<Value, Error> = futures::executor::block_on(client.call("NoSuchMethod", &json!({})));
+        assert!(matches!(r, Err(Error::Request(_))), "{r:?}");
+    }
+}

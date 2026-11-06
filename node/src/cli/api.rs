@@ -384,27 +384,7 @@ fn json_answer(method: &str, path: &str, text: &str) -> Result<Value> {
     }
 }
 
-/// `?a=1&b=two%20words`: a query, each value percent-encoded (none when there are no pairs).
-pub fn query(pairs: &[(&str, &str)]) -> String {
-    let enc = |s: &str| -> String {
-        s.bytes()
-            .map(|b| match b {
-                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
-                _ => format!("%{b:02X}"),
-            })
-            .collect()
-    };
-    if pairs.is_empty() {
-        return String::new();
-    }
-    let joined: Vec<String> = pairs.iter().map(|(k, v)| format!("{k}={}", enc(v))).collect();
-    format!("?{}", joined.join("&"))
-}
-
-/// A path's part (a handle, a session id), percent-encoded.
-pub fn part(s: &str) -> String {
-    query(&[("x", s)])[3..].to_string()
-}
+pub use pointman_client::route::{part, query};
 
 /// True when `PATHS` has this call, or it's a method's route from the .proto files (typed.rs): the same method, and
 /// each part of the path (without its query) the same or a `{…}`.
