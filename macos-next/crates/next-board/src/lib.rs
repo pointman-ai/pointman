@@ -128,7 +128,7 @@ impl FixtureBoard {
             threads.push((channel.to_string(), from(json!({
                 "id": id, "channel": {"id": channel}, "title": title, "startedBy": {"id": "mem_2", "name": started_by},
                 "createdAt": "2026-10-31T04:16:54Z", "replies": list.len().saturating_sub(1), "preview": preview,
-                "unread": unread, "mentions": mentions, "lastPostAt": format!("{}", last_iso(last)),
+                "unread": unread, "mentions": mentions, "lastPostAt": format!("{}", iso(last)),
             }))));
             posts.push((id.to_string(), list));
         };
@@ -156,7 +156,7 @@ impl Default for FixtureBoard {
     }
 }
 
-fn last_iso(secs: i64) -> String {
+pub fn iso(secs: i64) -> String {
     // days since 1970-01-01 to a civil date (Howard Hinnant's algorithm), enough for a fixture's timestamps
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400);
@@ -265,6 +265,16 @@ impl Board for FixtureBoard {
 }
 
 /// A channel's name as the sidebar says it: its name, or a DM's members.
+/// "2026-11-07 08:10", for a post's header
+pub fn when(secs: i64) -> String {
+    iso(secs)[..16].replace('T', " ")
+}
+
+/// Where a fixture's image files are (fixtures/img/file_<id>.png, as the spike had them).
+pub fn fixture_image(file_id: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/img").join(format!("{file_id}.png"))
+}
+
 pub fn title(c: &Channel) -> String {
     match c.name.as_deref() {
         Some(n) if !n.is_empty() => n.to_string(),
@@ -348,7 +358,8 @@ mod tests {
 
     #[test]
     fn timestamps() {
-        assert_eq!(last_iso(0), "1970-01-01T00:00:00Z");
-        assert_eq!(last_iso(1_793_000_000), "2026-10-26T07:33:20Z");
+        assert_eq!(when(1_793_000_000), "2026-10-26 07:33");
+        assert_eq!(iso(0), "1970-01-01T00:00:00Z");
+        assert_eq!(iso(1_793_000_000), "2026-10-26T07:33:20Z");
     }
 }

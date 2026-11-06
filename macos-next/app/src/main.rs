@@ -1,42 +1,69 @@
-//! Pointman Next. The skeleton: a window, a sidebar of the board's channels, and a screen crate in the middle.
-//! Stage 1 grows this into today's three-column window; screen crates are added to `Root::screen`.
+//! Pointman Next: the Mac app on GPUI, beside the SwiftUI one. The window is root.rs, the sidebar's rows sidebar.rs,
+//! the menu bar menus.rs; keys come from keys/keys.toml (next-actions), themes from themes/*.toml (next-theme).
 
-use gpui::{AnyView, Context, IntoElement, Render, Window, div, prelude::*, rems};
-use next_board::{SharedBoard, title};
-use next_theme::palette;
+mod menus;
+mod root;
+mod sidebar;
+mod thread;
 
-struct Root {
-    board: SharedBoard,
-    screen: AnyView,
-}
+use std::time::Duration;
 
-impl Render for Root {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = palette(cx).clone();
-        let channels = self.board.borrow().channels();
-        div()
-            .flex()
-            .size_full()
-            .child(
-                div()
-                    .w(rems(14.))
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .p_2()
-                    .border_r_1()
-                    .border_color(p.edge)
-                    .children(channels.iter().map(|c| div().px_2().child(title(c)))),
-            )
-            .child(div().flex_1().child(self.screen.clone()))
-    }
-}
+use gpui::{App, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
+use next_theme::settings::Settings;
+
+use crate::root::Root;
 
 fn main() {
-    next_ui::demo::run("Pointman Next", |_window, cx| {
+    Application::new().run(|cx: &mut App| {
+        let settings = Settings::load();
+        let theme = std::env::var("POINTMAN_NEXT_THEME").unwrap_or_else(|_| settings.theme.clone());
+        next_theme::install(cx, &theme);
+        cx.on_action(|_: &menus::Quit, cx| cx.quit());
+        cx.on_action(|_: &menus::About, _| {});
+        let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
         let board = next_board::fixture();
-        let screen = next_example::view(board.clone(), cx);
-        next_ui::a11y::add_screen(cx, &screen);
-        cx.new(|_| Root { board, screen: screen.into() }).into()
+        let window = cx
+            .open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    titlebar: Some(TitlebarOptions { title: Some("Pointman Next".into()), ..Default::default() }),
+                    ..Default::default()
+                },
+                move |window, cx| {
+                    next_ui::a11y::attach(window, cx, "Pointman Next");
+                    let root = cx.new(|cx| Root::new(board, settings, window, cx));
+                    next_ui::a11y::add_screen(cx, &root);
+                    root
+                },
+            )
+            .unwrap();
+        window
+            .update(cx, |root, window, cx| {
+                root.install_menus(cx);
+                window.focus(&root.focus);
+                cx.activate(true);
+            })
+            .unwrap();
+        // every key goes to the window's key monitor first
+        let handle = window;
+        let root = window.entity(cx).unwrap();
+        cx.intercept_keystrokes(move |ev, window, cx| {
+            let ks = ev.keystroke.clone();
+            let handled = root.update(cx, |r, cx| r.on_key(&ks, window, cx));
+            if handled {
+                cx.stop_propagation();
+            }
+        })
+        .detach();
+        // yours, from the settings file
+        cx.spawn(async move |cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+                if handle.update(cx, |root, window, cx| root.check_settings(window, cx)).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
     });
 }

@@ -1,0 +1,822 @@
+//! The window: today's Mac app's three columns (sidebar | a channel's threads | the open thread), the keys, and the
+//! accessibility tree of all of it. One entity draws the columns, so one frame's rects are in one place; the text
+//! input is the only child entity.
+
+use std::cell::Cell;
+use std::collections::HashSet;
+use std::time::Instant;
+
+use gpui::{
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, Keystroke, ListAlignment, ListOffset, ListState,
+    ObjectFit, Render, Window, div, img, list, prelude::*, px, rems,
+};
+use next_actions::{Keys, Outcome, Stroke};
+use next_board::{SharedBoard, Thread};
+use next_theme::settings::Settings;
+use next_theme::{palette, zoom};
+use next_ui::a11y::{self, Fragment, Screen};
+use next_ui::accesskit::{Action as A11yAction, ActionData, ActionRequest, Node, NodeId, Role};
+use next_ui::{Rects, Submitted, TextInput, arect, forget, track};
+
+use crate::menus::Run;
+use crate::sidebar::{self, Place, Row, Tone};
+use crate::thread::{self, Part};
+
+// accessibility node ids: the app shell's, all below 50,000 (screen crates have 100,000 and up)
+pub const A_ROOT: u64 = 1;
+pub const A_SIDE: u64 = 100;
+pub const A_SIDE_ROW: u64 = 200;
+pub const A_THREADS: u64 = 2000;
+pub const A_THREAD_ROW: u64 = 2100;
+pub const A_REPLY: u64 = 9000;
+pub const A_POSTS: u64 = 10_000;
+pub const A_POST_ROW: u64 = 10_100;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Area {
+    Sidebar,
+    List,
+    Thread,
+}
+
+/// A row of the middle column: a thread, or (a project's) a task.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Item {
+    pub thread: Option<String>,
+    pub title: String,
+    pub sub: String,
+    pub unread: i32,
+    pub mentions: i32,
+}
+
+impl Item {
+    fn of(t: &Thread) -> Item {
+        Item { thread: Some(t.id.clone()), title: t.title.clone(), sub: t.preview.clone().unwrap_or_default(), unread: t.unread, mentions: t.mentions }
+    }
+}
+
+pub struct Root {
+    pub board: SharedBoard,
+    pub keys: Keys,
+    pub settings: Settings,
+    pub settings_seen: Option<std::time::SystemTime>,
+    pub folded: HashSet<String>,
+    pub rows: Vec<Row>,
+    pub cursor: usize,
+    pub place: Place,
+    pub items: Vec<Item>,
+    pub item_ix: Option<usize>,
+    pub items_list: ListState,
+    pub posts: Vec<thread::Row>,
+    pub post_ix: Option<usize>,
+    pub post_list: ListState,
+    pub area: Area,
+    pub sidebar_shown: bool,
+    pub zoom: f32,
+    pub reply: Entity<TextInput>,
+    pub rects: Rects,
+    pub focus: FocusHandle,
+    pub status: String,
+    typing: Cell<bool>,
+    applied_zoom: Cell<f32>,
+}
+
+impl Root {
+    pub fn new(board: SharedBoard, settings: Settings, window: &mut Window, cx: &mut Context<Self>) -> Root {
+        let reply = cx.new(|cx| TextInput::new(cx, "Reply…"));
+        cx.subscribe(&reply, |r: &mut Root, _, e: &Submitted, cx| r.send(e.0.clone(), cx)).detach();
+        cx.observe(&reply, |_, _, cx| cx.notify()).detach();
+        let mut keys = Keys::builtin();
+        keys.adopt(&settings.keys);
+        let zoom = settings.zoom;
+        let mut root = Root {
+            board,
+            keys,
+            settings_seen: Settings::mtime(),
+            settings,
+            folded: HashSet::new(),
+            rows: vec![],
+            cursor: 0,
+            place: Place::Today,
+            items: vec![],
+            item_ix: None,
+            items_list: ListState::new(0, ListAlignment::Top, px(300.)),
+            posts: vec![],
+            post_ix: None,
+            post_list: ListState::new(0, ListAlignment::Top, px(400.)),
+            area: Area::Sidebar,
+            sidebar_shown: true,
+            zoom,
+            reply,
+            rects: Rects::default(),
+            focus: cx.focus_handle(),
+            status: String::new(),
+            typing: Cell::new(false),
+            applied_zoom: Cell::new(0.0),
+        };
+        root.refresh_rows();
+        root.open_place(Place::Today);
+        zoom::apply(window, zoom);
+        root.applied_zoom.set(zoom);
+        root
+    }
+
+    // ---- the data the columns show
+
+    pub fn refresh_rows(&mut self) {
+        self.rows = sidebar::rows(&*self.board.borrow(), &self.folded);
+        self.cursor = self.cursor.min(self.rows.len().saturating_sub(1));
+    }
+
+    /// Takes the middle column to a place: its threads (a project's: its tasks), the first one open.
+    pub fn open_place(&mut self, place: Place) {
+        let b = self.board.borrow();
+        self.items = match &place {
+            Place::Today | Place::NeedsYou => b.needs_you().iter().map(Item::of).collect(),
+            Place::Inbox => b.inbox().iter().map(Item::of).collect(),
+            Place::Channel(id) => b.threads(id).iter().map(Item::of).collect(),
+            Place::Project(key) => b
+                .tasks(key)
+                .iter()
+                .map(|t| Item {
+                    thread: None,
+                    title: format!("{}  {}", t.r#ref, t.work.as_option().map(|w| w.title.clone()).unwrap_or_default()),
+                    sub: String::new(),
+                    unread: 0,
+                    mentions: 0,
+                })
+                .collect(),
+        };
+        drop(b);
+        self.place = place;
+        self.items_list.reset(self.items.len());
+        self.item_ix = None;
+        self.posts.clear();
+        self.post_ix = None;
+        self.post_list.reset(0);
+        if let Some(ix) = self.items.iter().position(|i| i.thread.is_some()) {
+            self.open_item(ix);
+        }
+    }
+
+    pub fn open_item(&mut self, ix: usize) {
+        let Some(item) = self.items.get(ix).cloned() else { return };
+        self.item_ix = Some(ix);
+        let Some(id) = item.thread else { return };
+        self.posts = self.board.borrow().posts(&id).iter().map(thread::Row::of).collect();
+        self.post_ix = None;
+        self.post_list.reset(self.posts.len());
+        self.post_list.scroll_to(ListOffset { item_ix: self.posts.len().saturating_sub(1), offset_in_item: px(0.) });
+        if item.unread > 0 || item.mentions > 0 {
+            self.board.borrow_mut().read(&id);
+            if let Some(i) = self.items.get_mut(ix) {
+                i.unread = 0;
+                i.mentions = 0;
+            }
+            self.refresh_rows();
+        }
+    }
+
+    pub fn open_row(&mut self, ix: usize) {
+        match self.rows.get(ix).cloned() {
+            Some(Row::Heading { id, .. }) => {
+                if !self.folded.remove(&id) {
+                    self.folded.insert(id);
+                }
+                self.refresh_rows();
+            }
+            Some(Row::Item { place, .. }) => self.open_place(place),
+            _ => {}
+        }
+    }
+
+    fn open_channel_by_id(&mut self, id: &str) {
+        if let Some(ix) = self.rows.iter().position(|r| r.place() == Some(&Place::Channel(id.into()))) {
+            self.cursor = ix;
+        }
+        self.open_place(Place::Channel(id.into()));
+    }
+
+    fn current_thread(&self) -> Option<String> {
+        self.item_ix.and_then(|i| self.items.get(i)).and_then(|i| i.thread.clone())
+    }
+
+    fn send(&mut self, text: String, cx: &mut Context<Self>) {
+        let Some(id) = self.current_thread() else { return };
+        if let Some(p) = self.board.borrow_mut().reply(&id, &text) {
+            self.posts.push(thread::Row::of(&p));
+            let n = self.posts.len();
+            self.post_list.splice(n - 1..n - 1, 1);
+            self.post_list.scroll_to_reveal_item(n - 1);
+        }
+        cx.notify();
+    }
+
+    // ---- settings
+
+    /// Takes what changed in the settings file: your keys, the theme, the zoom.
+    pub fn check_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let seen = Settings::mtime();
+        if seen == self.settings_seen {
+            return;
+        }
+        self.settings_seen = seen;
+        let s = Settings::load();
+        if s == self.settings {
+            return;
+        }
+        let keys_changed = self.keys.adopt(&s.keys);
+        if s.theme != self.settings.theme {
+            next_theme::install(cx, &s.theme);
+        }
+        if s.zoom != self.zoom {
+            self.set_zoom(s.zoom, window, false);
+        }
+        self.settings = s;
+        if keys_changed {
+            self.install_menus(cx);
+        }
+        cx.notify();
+    }
+
+    pub fn install_menus(&self, cx: &mut App) {
+        let names: Vec<String> = {
+            let b = self.board.borrow();
+            let chans = b.channels();
+            sidebar::channel_order(&self.rows)
+                .iter()
+                .filter_map(|id| chans.iter().find(|c| &c.id == id).map(next_board::title))
+                .collect()
+        };
+        crate::menus::install(cx, &self.keys, &names);
+    }
+
+    fn set_zoom(&mut self, z: f32, window: &mut Window, save: bool) {
+        self.zoom = zoom::snap(z);
+        zoom::apply(window, self.zoom);
+        self.applied_zoom.set(self.zoom);
+        if save {
+            Settings::save_field("zoom", &format!("{}", self.zoom));
+            self.settings.zoom = self.zoom;
+            self.settings_seen = Settings::mtime();
+        }
+    }
+
+    // ---- keys
+
+    /// A key pressed anywhere in the window, before anything else sees it. The same rules as the Swift key monitor
+    /// (PanelKeys.swift): what you type goes on unasked, a sequence waits for its next key, a place's keys (sidebar.*,
+    /// list.*, post.*) are taken only while that place has the keys, never while you type. True: it was ours.
+    pub fn on_key(&mut self, ks: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(stroke) = Stroke::from_gpui(ks) else { return false };
+        let now = Instant::now();
+        let typing = self.reply.focus_handle(cx).is_focused(window);
+        let place = match self.area {
+            Area::Sidebar => "sidebar",
+            Area::List => "list",
+            Area::Thread => "post",
+        };
+        let waiting_place = self.keys.waiting(place, now) && !typing;
+        let waiting_window = self.keys.waiting("window", now);
+        let waiting = waiting_place || waiting_window;
+        let scope = if waiting_window {
+            "window"
+        } else if waiting_place {
+            place
+        } else if stroke.is_command() || stroke.is_function() {
+            "window"
+        } else if typing {
+            return false; // what you type goes on
+        } else {
+            place
+        };
+        match self.keys.feed(&stroke, scope, false, false, now) {
+            Outcome::Pass => false,
+            Outcome::Hold => {
+                self.status = self.keys.pending.as_ref().map(|p| p.steps.iter().map(Stroke::symbol).collect::<Vec<_>>().join(" ")).unwrap_or_default();
+                cx.notify();
+                true
+            }
+            Outcome::Act(id) => {
+                self.status.clear();
+                let done = self.run(&id, window, cx);
+                cx.notify();
+                done || waiting
+            }
+        }
+    }
+
+    /// Does an action of keys.toml's: from its key, or from its menu item. False: nothing here to do (or not built
+    /// yet, which the status line says).
+    pub fn run(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let channels = sidebar::channel_order(&self.rows);
+        let cur_channel = match &self.place {
+            Place::Channel(c) => channels.iter().position(|x| x == c),
+            _ => None,
+        };
+        match id {
+            "view.zoom_in" => zoom::step(1, self.zoom).map(|z| self.set_zoom(z, window, true)).is_some(),
+            "view.zoom_out" => zoom::step(-1, self.zoom).map(|z| self.set_zoom(z, window, true)).is_some(),
+            "view.actual_size" => {
+                self.set_zoom(1.0, window, true);
+                true
+            }
+            "view.sidebar" => {
+                self.sidebar_shown = !self.sidebar_shown;
+                if !self.sidebar_shown && self.area == Area::Sidebar {
+                    self.area = Area::List;
+                }
+                true
+            }
+            "view.refresh" | "view.force_reload" => {
+                self.board.borrow_mut().refresh();
+                self.refresh_rows();
+                let p = self.place.clone();
+                self.open_place(p);
+                true
+            }
+            "go.inbox" => {
+                self.cursor = 1;
+                self.open_place(Place::Inbox);
+                true
+            }
+            "go.next_channel" | "go.previous_channel" => {
+                let by: i32 = if id == "go.next_channel" { 1 } else { -1 };
+                let n = channels.len() as i32;
+                if n == 0 {
+                    return false;
+                }
+                let next = match cur_channel {
+                    Some(i) => (i as i32 + by).rem_euclid(n) as usize,
+                    None => 0,
+                };
+                self.open_channel_by_id(&channels[next]);
+                true
+            }
+            "go.next_thread" | "list.next" | "go.previous_thread" | "list.previous" => {
+                let by: i32 = if id.contains("next") { 1 } else { -1 };
+                self.move_item(by)
+            }
+            "list.first" | "list.last" => {
+                let ix = if id == "list.first" { 0 } else { self.items.len().saturating_sub(1) };
+                self.items.get(ix).is_some() && {
+                    self.open_item(ix);
+                    self.items_list.scroll_to_reveal_item(ix);
+                    true
+                }
+            }
+            "go.next_unread" | "go.previous_unread" => {
+                let by: i32 = if id == "go.next_unread" { 1 } else { -1 };
+                let from = self.item_ix.map_or(-1, |i| i as i32);
+                let n = self.items.len() as i32;
+                (1..=n).map(|k| (from + by * k).rem_euclid(n.max(1)) as usize).find(|i| self.items.get(*i).is_some_and(|t| t.unread > 0)).map(|i| {
+                    self.open_item(i);
+                    self.items_list.scroll_to_reveal_item(i);
+                }).is_some()
+            }
+            "focus.sidebar" | "list.to_sidebar" => {
+                self.sidebar_shown = true;
+                self.area = Area::Sidebar;
+                true
+            }
+            "focus.threads" | "post.to_list" => {
+                self.area = Area::List;
+                true
+            }
+            "thread.reply" | "post.to_reply" | "list.reply" => {
+                self.area = Area::Thread;
+                window.focus(&self.reply.focus_handle(cx));
+                true
+            }
+            "thread.jump_latest" => {
+                self.post_list.scroll_to(ListOffset { item_ix: self.posts.len().saturating_sub(1), offset_in_item: px(0.) });
+                true
+            }
+            "thread.mark_channel_read" | "list.mark_read" => {
+                if let Some(t) = self.current_thread() {
+                    self.board.borrow_mut().read(&t);
+                    self.refresh_rows();
+                    true
+                } else {
+                    false
+                }
+            }
+            "sidebar.next" | "sidebar.previous" => {
+                self.cursor = sidebar::step(&self.rows, self.cursor, if id == "sidebar.next" { 1 } else { -1 });
+                self.open_row_if_item();
+                true
+            }
+            "sidebar.first" | "sidebar.last" => {
+                self.cursor = if id == "sidebar.first" { sidebar::first(&self.rows) } else { sidebar::last(&self.rows) };
+                self.open_row_if_item();
+                true
+            }
+            "sidebar.open" => {
+                self.open_row(self.cursor);
+                self.area = Area::List;
+                true
+            }
+            "sidebar.fold" => {
+                if matches!(self.rows.get(self.cursor), Some(Row::Heading { .. })) {
+                    self.open_row(self.cursor);
+                    true
+                } else {
+                    false
+                }
+            }
+            "post.next" | "post.previous" | "post.first" | "post.last" => {
+                if self.posts.is_empty() {
+                    return false;
+                }
+                let last = self.posts.len() - 1;
+                let ix = match (id, self.post_ix) {
+                    ("post.first", _) => 0,
+                    ("post.last", _) => last,
+                    ("post.next", Some(i)) => (i + 1).min(last),
+                    ("post.previous", Some(i)) => i.saturating_sub(1),
+                    _ => last,
+                };
+                self.post_ix = Some(ix);
+                self.post_list.scroll_to_reveal_item(ix);
+                true
+            }
+            "thread.select_post" => {
+                self.area = Area::Thread;
+                self.post_ix = self.posts.len().checked_sub(1);
+                if let Some(i) = self.post_ix {
+                    self.post_list.scroll_to_reveal_item(i);
+                }
+                self.post_ix.is_some()
+            }
+            other => {
+                let name = self.keys.action(other).map(|a| a.name.clone()).unwrap_or_else(|| other.to_string());
+                self.status = format!("{name}: not built yet");
+                false
+            }
+        }
+    }
+
+    fn open_row_if_item(&mut self) {
+        if matches!(self.rows.get(self.cursor), Some(Row::Item { .. })) {
+            self.open_row(self.cursor);
+        }
+    }
+
+    fn move_item(&mut self, by: i32) -> bool {
+        if self.items.is_empty() {
+            return false;
+        }
+        let n = self.items.len() as i32;
+        let ix = match self.item_ix {
+            Some(i) => (i as i32 + by).clamp(0, n - 1) as usize,
+            None => 0,
+        };
+        self.open_item(ix);
+        self.items_list.scroll_to_reveal_item(ix);
+        true
+    }
+
+    // ---- drawing
+
+    fn sidebar_row(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
+        let p = palette(cx).clone();
+        let row = &self.rows[i];
+        let on_cursor = i == self.cursor && self.area == Area::Sidebar;
+        let current = row.place() == Some(&self.place);
+        let base = div()
+            .id(("side-row", i))
+            .relative()
+            .flex()
+            .items_center()
+            .gap_2()
+            .mx_1()
+            .px_2()
+            .py(rems(0.2))
+            .rounded_md()
+            .cursor_pointer()
+            .when(current, |d| d.bg(p.surface))
+            .when(on_cursor, |d| d.border_1().border_color(p.accent))
+            .child(track(&self.rects, A_SIDE_ROW + i as u64))
+            .on_click(cx.listener(move |r, _, _, cx| {
+                r.cursor = i;
+                r.area = Area::Sidebar;
+                r.open_row(i);
+                cx.notify();
+            }));
+        match row {
+            Row::Label(t) => div().px_3().pt_2().text_xs().text_color(p.dim).child(t.clone()).into_any_element(),
+            Row::Heading { title, folded, count, .. } => base
+                .mt_2()
+                .text_xs()
+                .text_color(p.dim)
+                .child(if *folded { "▸" } else { "▾" })
+                .child(div().flex_1().child(title.to_uppercase()))
+                .when_some(*count, |d, c| d.child(format!("{c}")))
+                .into_any_element(),
+            Row::Item { title, badge, tone, icon, indent, .. } => base
+                .pl(rems(0.5 + 0.9 * *indent as f32))
+                .child(div().w(rems(1.4)).text_color(p.dim).text_xs().child(icon.clone()))
+                .child(div().flex_1().overflow_hidden().whitespace_nowrap().child(title.clone()))
+                .when_some(*badge, |d, n| {
+                    let (bg, fg) = if *tone == Tone::NeedsYou { (p.alert, p.alert_ink) } else { (p.edge, p.text) };
+                    d.child(div().px_1().rounded_full().bg(bg).text_color(fg).text_xs().child(format!("{n}")))
+                })
+                .into_any_element(),
+        }
+    }
+
+    fn item_row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(t) = self.items.get(ix) else { return div().into_any_element() };
+        let p = palette(cx).clone();
+        let on = Some(ix) == self.item_ix;
+        div()
+            .id(("item-row", ix))
+            .relative()
+            .flex()
+            .flex_col()
+            .mx_1()
+            .px_3()
+            .py_2()
+            .rounded_md()
+            .cursor_pointer()
+            .when(on, |d| d.bg(p.surface))
+            .when(on && self.area == Area::List, |d| d.border_1().border_color(p.accent))
+            .child(track(&self.rects, A_THREAD_ROW + ix as u64))
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(div().flex_1().font_weight(if t.unread > 0 { gpui::FontWeight::BOLD } else { gpui::FontWeight::MEDIUM }).child(t.title.clone()))
+                    .when(t.unread > 0, |d| d.child(div().text_color(if t.mentions > 0 { p.alert } else { p.accent }).child("●"))),
+            )
+            .child(div().text_xs().text_color(p.dim).max_h(rems(2.4)).overflow_hidden().child(t.sub.clone()))
+            .on_click(cx.listener(move |r, _, _, cx| {
+                r.area = Area::List;
+                r.open_item(ix);
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    fn post_row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(r) = self.posts.get(ix) else { return div().into_any_element() };
+        let p = palette(cx).clone();
+        let on = self.post_ix == Some(ix);
+        div()
+            .id(("post-row", ix))
+            .relative()
+            .w_full()
+            .p_2()
+            .child(track(&self.rects, A_POST_ROW + ix as u64))
+            .on_click(cx.listener(move |v, _, _, cx| {
+                v.area = Area::Thread;
+                v.post_ix = Some(ix);
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .p_2()
+                    .border_1()
+                    .border_color(if on { p.accent } else { p.edge })
+                    .rounded_md()
+                    .child(div().text_color(p.dim).text_xs().child(format!("@{}  {}", r.author, r.when)))
+                    .children(r.parts.iter().map(|part| match part {
+                        Part::Text(t) => div().child(t.clone()).into_any_element(),
+                        Part::Image(path) => img(path.clone()).w(rems(20.)).h(rems(12.)).object_fit(ObjectFit::Contain).into_any_element(),
+                        Part::Chip(k) => div().text_color(p.dim).child(format!("[{k}]")).into_any_element(),
+                    })),
+            )
+            .into_any_element()
+    }
+}
+
+impl Focusable for Root {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for Root {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.applied_zoom.get() != self.zoom {
+            zoom::apply(window, self.zoom);
+            self.applied_zoom.set(self.zoom);
+        }
+        self.typing.set(self.reply.focus_handle(cx).is_focused(window));
+        forget(&self.rects, A_SIDE..A_POST_ROW + 1_000_000);
+        a11y::request(window, cx);
+        let p = palette(cx).clone();
+        let me = cx.entity();
+        let me2 = cx.entity();
+        let title = self.current_thread().and_then(|_| self.item_ix.and_then(|i| self.items.get(i))).map(|i| i.title.clone());
+        let side_rows: Vec<AnyElement> = (0..self.rows.len()).map(|i| self.sidebar_row(i, cx)).collect();
+
+        let sidebar = div()
+            .relative()
+            .w(rems(15.))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .border_r_1()
+            .border_color(p.edge)
+            .child(track(&self.rects, A_SIDE))
+            .child(div().id("sidebar-scroll").flex_1().overflow_y_scroll().py_2().children(side_rows))
+            .child(
+                div()
+                    .px_3()
+                    .py_1()
+                    .text_xs()
+                    .text_color(p.dim)
+                    .child(if self.status.is_empty() { "Pointman Next".to_string() } else { self.status.clone() }),
+            );
+        let middle = div()
+            .relative()
+            .w(rems(20.))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .border_r_1()
+            .border_color(p.edge)
+            .child(track(&self.rects, A_THREADS))
+            .child(div().px_3().py_2().font_weight(gpui::FontWeight::SEMIBOLD).child(self.place_title()))
+            .child(list(self.items_list.clone(), move |ix, _, cx| me.update(cx, |v, cx| v.item_row(ix, cx))).flex_1().w_full());
+        let detail = div()
+            .relative()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .child(track(&self.rects, A_POSTS))
+            .child(div().px_3().py_2().border_b_1().border_color(p.edge).font_weight(gpui::FontWeight::SEMIBOLD).child(title.unwrap_or_else(|| "No thread open".into())))
+            .child(list(self.post_list.clone(), move |ix, _, cx| me2.update(cx, |v, cx| v.post_row(ix, cx))).flex_1().w_full())
+            .child(div().relative().p_2().border_t_1().border_color(p.edge).child(track(&self.rects, A_REPLY)).child(self.reply.clone()));
+
+        div()
+            .key_context("Root")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|r, a: &Run, window, cx| {
+                r.run(&a.id, window, cx);
+                cx.notify();
+            }))
+            .flex()
+            .size_full()
+            .bg(p.top)
+            .text_color(p.text)
+            .font_family(p.font.family())
+            .text_size(rems(0.875))
+            .when(self.sidebar_shown, |d| d.child(sidebar))
+            .child(middle)
+            .child(detail)
+    }
+}
+
+impl Root {
+    pub fn place_title(&self) -> String {
+        match &self.place {
+            Place::Today => "Today".into(),
+            Place::Inbox => "Inbox".into(),
+            Place::NeedsYou => "Needs you".into(),
+            Place::Project(k) => format!("{k} tasks"),
+            Place::Channel(id) => self
+                .board
+                .borrow()
+                .channels()
+                .iter()
+                .find(|c| &c.id == id)
+                .map(next_board::title)
+                .unwrap_or_default(),
+        }
+    }
+}
+
+impl Screen for Root {
+    fn rects(&self) -> Rects {
+        self.rects.clone()
+    }
+
+    fn fragment(&self, _cx: &App) -> Fragment {
+        let rects = self.rects.borrow();
+        let mut nodes = vec![];
+        let bounds = |id: u64, n: &mut Node| {
+            if let Some(b) = rects.get(&id) {
+                n.set_bounds(arect(*b));
+            }
+        };
+        let visible = |base: u64, len: usize| -> Vec<usize> {
+            let mut v: Vec<usize> = rects.keys().filter(|k| **k >= base && **k < base + 1_000_000).map(|k| (*k - base) as usize).filter(|i| *i < len).collect();
+            v.sort();
+            v
+        };
+        // the sidebar
+        let side = visible(A_SIDE_ROW, self.rows.len());
+        for i in &side {
+            let (role, label) = match &self.rows[*i] {
+                Row::Item { title, badge, .. } => (Role::ListItem, badge.map_or(title.clone(), |n| format!("{title}, {n}"))),
+                Row::Heading { title, folded, .. } => (Role::Button, format!("{title}, {}", if *folded { "folded" } else { "unfolded" })),
+                Row::Label(t) => (Role::Label, t.clone()),
+            };
+            let mut n = Node::new(role);
+            n.set_label(label);
+            if matches!(self.rows[*i], Row::Item { .. } | Row::Heading { .. }) {
+                n.add_action(A11yAction::Click);
+            }
+            n.set_selected(self.rows[*i].place() == Some(&self.place));
+            bounds(A_SIDE_ROW + *i as u64, &mut n);
+            nodes.push((NodeId(A_SIDE_ROW + *i as u64), n));
+        }
+        let mut sidebar = Node::new(Role::List);
+        sidebar.set_label("Sidebar");
+        sidebar.set_children(side.iter().map(|i| NodeId(A_SIDE_ROW + *i as u64)).collect::<Vec<_>>());
+        bounds(A_SIDE, &mut sidebar);
+        nodes.push((NodeId(A_SIDE), sidebar));
+        // the middle column
+        let its = visible(A_THREAD_ROW, self.items.len());
+        for i in &its {
+            let t = &self.items[*i];
+            let mut n = Node::new(Role::ListItem);
+            n.set_label(format!("{}{}", t.title, if t.unread > 0 { format!(", {} unread", t.unread) } else { String::new() }));
+            n.set_description(t.sub.clone());
+            n.set_selected(self.item_ix == Some(*i));
+            n.add_action(A11yAction::Click);
+            bounds(A_THREAD_ROW + *i as u64, &mut n);
+            nodes.push((NodeId(A_THREAD_ROW + *i as u64), n));
+        }
+        let mut threads = Node::new(Role::List);
+        threads.set_label(format!("{}: {} threads", self.place_title(), self.items.len()));
+        threads.set_children(its.iter().map(|i| NodeId(A_THREAD_ROW + *i as u64)).collect::<Vec<_>>());
+        bounds(A_THREADS, &mut threads);
+        nodes.push((NodeId(A_THREADS), threads));
+        // the open thread: its visible posts, and the reply box
+        let ps = visible(A_POST_ROW, self.posts.len());
+        for i in &ps {
+            let mut n = Node::new(Role::ListItem);
+            n.set_label(self.posts[*i].label());
+            n.set_selected(self.post_ix == Some(*i));
+            n.add_action(A11yAction::Click);
+            bounds(A_POST_ROW + *i as u64, &mut n);
+            nodes.push((NodeId(A_POST_ROW + *i as u64), n));
+        }
+        let mut posts = Node::new(Role::List);
+        posts.set_label(format!("{} posts", self.posts.len()));
+        posts.set_children(ps.iter().map(|i| NodeId(A_POST_ROW + *i as u64)).collect::<Vec<_>>());
+        bounds(A_POSTS, &mut posts);
+        nodes.push((NodeId(A_POSTS), posts));
+        let mut reply = Node::new(Role::TextInput);
+        reply.set_label("Reply");
+        reply.set_value(self.reply.read(_cx).value().to_string());
+        reply.add_action(A11yAction::SetValue);
+        reply.add_action(A11yAction::Focus);
+        bounds(A_REPLY, &mut reply);
+        nodes.push((NodeId(A_REPLY), reply));
+        let mut root = Node::new(Role::Group);
+        root.set_label("Pointman Next");
+        let mut kids = vec![];
+        if self.sidebar_shown {
+            kids.push(NodeId(A_SIDE));
+        }
+        kids.extend([NodeId(A_THREADS), NodeId(A_POSTS), NodeId(A_REPLY)]);
+        root.set_children(kids);
+        nodes.push((NodeId(A_ROOT), root));
+        Fragment { root: NodeId(A_ROOT), nodes, focus: self.typing.get().then_some(NodeId(A_REPLY)) }
+    }
+
+    fn act(&mut self, req: &ActionRequest, cx: &mut Context<Self>) -> bool {
+        let id = req.target_node.0;
+        let handled = match (req.action, id) {
+            (A11yAction::Click, i) if (A_SIDE_ROW..A_THREADS).contains(&i) => {
+                let ix = (i - A_SIDE_ROW) as usize;
+                self.cursor = ix;
+                self.area = Area::Sidebar;
+                self.open_row(ix);
+                true
+            }
+            (A11yAction::Click, i) if (A_THREAD_ROW..A_REPLY).contains(&i) => {
+                self.area = Area::List;
+                self.open_item((i - A_THREAD_ROW) as usize);
+                true
+            }
+            (A11yAction::Click, i) if i >= A_POST_ROW => {
+                self.area = Area::Thread;
+                self.post_ix = Some((i - A_POST_ROW) as usize);
+                if let Some(ix) = self.post_ix {
+                    self.post_list.scroll_to_reveal_item(ix);
+                }
+                true
+            }
+            (A11yAction::SetValue, A_REPLY) => {
+                if let Some(ActionData::Value(v)) = &req.data {
+                    self.reply.update(cx, |t, cx| t.set_text(v, cx));
+                }
+                true
+            }
+            _ => false,
+        };
+        if handled {
+            cx.notify();
+        }
+        handled
+    }
+}

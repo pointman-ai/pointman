@@ -1,0 +1,140 @@
+//! The menu bar, built from keys.toml's actions as the SwiftUI app's BoardCommands is (MessageBoardMacApp.swift): each
+//! item is an action, its key is yours (a menu shows the action's first one-press key; a sequence has none).
+//! Choosing an item runs the action by id (`Run`), the same code the key monitor runs.
+
+use gpui::{Action, App, KeyBinding, Menu, MenuItem, SharedString, SystemMenuType};
+use next_actions::Keys;
+
+#[derive(Clone, PartialEq, Debug, Action)]
+#[action(namespace = pointman, no_json)]
+pub struct Run {
+    pub id: SharedString,
+}
+
+gpui::actions!(pointman, [Quit, About]);
+
+/// the menus' items by title: `None` is a divider. The View menu's parts as the Swift app has them.
+pub fn layout(channels: &[String]) -> Vec<(&'static str, Vec<Option<(String, String)>>)> {
+    let it = |name: &str, id: &str| Some((name.to_string(), id.to_string()));
+    let file = vec![
+        it("New Thread", "new.thread"),
+        it("New Channel…", "new.channel"),
+        it("New Direct Message…", "new.dm"),
+        None,
+        it("Choose Voice…", "profile.choose_voice"),
+    ];
+    let thread = vec![
+        it("Reply", "thread.reply"),
+        it("Attach Files…", "thread.attach"),
+        it("Select a Post", "thread.select_post"),
+        it("Edit Your Last Post…", "thread.edit_last"),
+        it("Jump to Latest", "thread.jump_latest"),
+        it("Go to the Side Thread's Post", "thread.side_root"),
+        None,
+        it("Copy Link", "thread.copy_link"),
+        it("Rename Thread…", "thread.rename"),
+        it("Stop the Agent Working Here", "thread.stop_agent"),
+        it("Show or Hide Agents at Work", "thread.status"),
+        None,
+        it("Start a Call…", "thread.start_call"),
+        it("Archive Thread", "thread.archive"),
+        it("Mark Channel Read", "thread.mark_channel_read"),
+    ];
+    let view = vec![
+        it("Refresh", "view.refresh"),
+        it("Force Reload", "view.force_reload"),
+        None,
+        it("Enter Full Screen", "view.full_screen"),
+        None,
+        it("Actual Size", "view.actual_size"),
+        it("Zoom In", "view.zoom_in"),
+        it("Zoom Out", "view.zoom_out"),
+        None,
+        it("Show Terminal", "view.terminal"),
+        it("Let an Agent into the Terminal…", "terminal.let_agent"),
+        it("Take Back the Terminal", "terminal.take_back"),
+        it("Control the Screen", "screen.control"),
+        it("Show or Hide Sidebar", "view.sidebar"),
+    ];
+    let mut go = vec![it("Jump To…", "go.jump"), None, it("Inbox", "go.inbox"), it("Extensions", "go.extensions"), it("Workflows", "go.workflows"), it("Open the Call", "go.call")];
+    for (i, name) in channels.iter().take(9).enumerate() {
+        go.push(Some((name.clone(), format!("go.channel_{}", i + 1))));
+    }
+    go.extend([
+        None,
+        it("Next Unread Thread", "go.next_unread"),
+        it("Previous Unread Thread", "go.previous_unread"),
+        it("Next Thread", "go.next_thread"),
+        it("Previous Thread", "go.previous_thread"),
+        it("Next Channel", "go.next_channel"),
+        it("Previous Channel", "go.previous_channel"),
+        None,
+        it("Focus the Sidebar", "focus.sidebar"),
+        it("Focus the Thread List", "focus.threads"),
+        None,
+        it("Search", "go.search"),
+    ]);
+    let today = vec![it("New Todo", "today.add_todo"), it("Todo History", "today.history")];
+    vec![("File", file), ("Thread", thread), ("View", view), ("Go", go), ("Today", today)]
+}
+
+/// Sets the menu bar and the keys the menus show. Call again when your keys change.
+pub fn install(cx: &mut App, keys: &Keys, channel_names: &[String]) {
+    let mut bindings = vec![];
+    let mut menus = vec![Menu {
+        name: "Pointman Next".into(),
+        items: vec![
+            MenuItem::action("About Pointman Next", About),
+            MenuItem::action("Check for Updates…", Run { id: "app.check_updates".into() }),
+            MenuItem::separator(),
+            MenuItem::os_submenu("Services", SystemMenuType::Services),
+            MenuItem::separator(),
+            MenuItem::action("Quit Pointman Next", Quit),
+        ],
+    }];
+    for (name, items) in layout(channel_names) {
+        let mut out = vec![];
+        for item in items {
+            match item {
+                None => out.push(MenuItem::separator()),
+                Some((title, id)) => {
+                    if keys.action(&id).is_none() {
+                        continue;
+                    }
+                    if let Some(k) = keys.menu_key(&id) {
+                        bindings.push(KeyBinding::new(&k.gpui(), Run { id: id.clone().into() }, None));
+                    }
+                    out.push(MenuItem::action(title, Run { id: id.into() }));
+                }
+            }
+        }
+        menus.push(Menu { name: name.into(), items: out });
+    }
+    cx.clear_key_bindings();
+    next_ui::text_input::bind_keys(cx);
+    bindings.push(KeyBinding::new("cmd-q", Quit, None));
+    cx.bind_keys(bindings);
+    cx.set_menus(menus);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_menu_item_names_an_action_in_keys_toml() {
+        let keys = Keys::builtin();
+        for (menu, items) in layout(&["a".into()]) {
+            for (name, id) in items.into_iter().flatten() {
+                assert!(keys.action(&id).is_some(), "{menu} › {name}: no action {id}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_channel_items_are_the_first_nine() {
+        let names: Vec<String> = (0..12).map(|i| format!("c{i}")).collect();
+        let go = layout(&names).into_iter().find(|m| m.0 == "Go").unwrap().1;
+        assert_eq!(go.iter().flatten().filter(|(_, id)| id.starts_with("go.channel_")).count(), 9);
+    }
+}

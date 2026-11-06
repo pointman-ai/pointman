@@ -1,0 +1,201 @@
+//! The sidebar's rows, as today's Mac app has them (macos/MessageBoardMac/Views/MainWindow.swift, Sidebar): Today,
+//! Inbox, Needs you, then Projects (each project, folding), then Board: your groups (folding) with their channels,
+//! the channels in none, and Direct messages. A pure model: the view draws it, the keys and the accessibility tree
+//! read it.
+
+use std::collections::HashSet;
+
+use next_board::{Board, is_dm, title};
+
+/// Where the sidebar can take the middle column.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Place {
+    Today,
+    Inbox,
+    NeedsYou,
+    /// a project's key
+    Project(String),
+    /// a channel or DM's id
+    Channel(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Plain,
+    /// red: it's waiting on you
+    NeedsYou,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Row {
+    Item { place: Place, title: String, badge: Option<u32>, tone: Tone, icon: String, indent: u8 },
+    /// Projects, Board, a group: folds
+    Heading { id: String, title: String, folded: bool, count: Option<usize> },
+    /// "Direct messages": a label, not a row you can be on
+    Label(String),
+}
+
+impl Row {
+    #[allow(dead_code)]
+    pub fn title(&self) -> &str {
+        match self {
+            Row::Item { title, .. } | Row::Heading { title, .. } | Row::Label(title) => title,
+        }
+    }
+
+    /// whether the keys can be on it
+    pub fn selectable(&self) -> bool {
+        !matches!(self, Row::Label(_))
+    }
+
+    pub fn place(&self) -> Option<&Place> {
+        match self {
+            Row::Item { place, .. } => Some(place),
+            _ => None,
+        }
+    }
+}
+
+/// The rows, top to bottom, for what's folded.
+pub fn rows(board: &dyn Board, folded: &HashSet<String>) -> Vec<Row> {
+    let counts = board.counts();
+    let badge = |n: u32| (n > 0).then_some(n);
+    let mut out = vec![
+        Row::Item { place: Place::Today, title: "Today".into(), badge: badge(counts.today_waiting), tone: Tone::NeedsYou, icon: "☀".into(), indent: 0 },
+        Row::Item { place: Place::Inbox, title: "Inbox".into(), badge: badge(counts.inbox_unread), tone: Tone::Plain, icon: "✉".into(), indent: 0 },
+        Row::Item { place: Place::NeedsYou, title: "Needs you".into(), badge: badge(counts.needs_you), tone: Tone::NeedsYou, icon: "!".into(), indent: 0 },
+    ];
+    let projects = board.projects();
+    if !projects.is_empty() {
+        let f = folded.contains("projects");
+        out.push(Row::Heading { id: "projects".into(), title: "Projects".into(), folded: f, count: None });
+        if !f {
+            for p in &projects {
+                let name = p.work.as_option().map(|w| w.title.clone()).unwrap_or_else(|| p.key.clone());
+                out.push(Row::Item { place: Place::Project(p.key.clone()), title: name, badge: None, tone: Tone::Plain, icon: p.key.clone(), indent: 1 });
+            }
+        }
+    }
+    let f = folded.contains("board");
+    out.push(Row::Heading { id: "board".into(), title: "Board".into(), folded: f, count: None });
+    if !f {
+        let channels = board.channels();
+        let item = |c: &next_board::Channel, indent: u8| Row::Item {
+            place: Place::Channel(c.id.clone()),
+            title: title(c),
+            badge: badge(c.unread.max(0) as u32),
+            tone: if c.mentions > 0 { Tone::NeedsYou } else { Tone::Plain },
+            icon: if is_dm(c) { "@".into() } else { "#".into() },
+            indent,
+        };
+        let mut grouped: HashSet<&str> = HashSet::new();
+        for g in board.groups() {
+            let members: Vec<&next_board::Channel> =
+                g.channels.iter().filter_map(|id| channels.iter().find(|c| &c.id == id)).collect();
+            for m in &members {
+                grouped.insert(&m.id);
+            }
+            let gid = format!("group:{}", g.name);
+            let gf = folded.contains(&gid);
+            out.push(Row::Heading { id: gid, title: g.name.clone(), folded: gf, count: Some(members.len()) });
+            if !gf {
+                out.extend(members.iter().map(|c| item(c, 1)));
+            }
+        }
+        out.extend(channels.iter().filter(|c| !is_dm(c) && !grouped.contains(c.id.as_str())).map(|c| item(c, 0)));
+        let dms: Vec<&next_board::Channel> = channels.iter().filter(|c| is_dm(c)).collect();
+        if !dms.is_empty() {
+            out.push(Row::Label("Direct messages".into()));
+            out.extend(dms.into_iter().map(|c| item(c, 0)));
+        }
+    }
+    out
+}
+
+/// The next selectable row from `from` in a direction (clamped, never off the ends).
+pub fn step(rows: &[Row], from: usize, by: i32) -> usize {
+    let mut i = from as i32;
+    loop {
+        let n = i + by.signum();
+        if n < 0 || n >= rows.len() as i32 {
+            return i as usize;
+        }
+        i = n;
+        if rows[i as usize].selectable() {
+            return i as usize;
+        }
+    }
+}
+
+pub fn first(rows: &[Row]) -> usize {
+    rows.iter().position(Row::selectable).unwrap_or(0)
+}
+
+pub fn last(rows: &[Row]) -> usize {
+    rows.iter().rposition(Row::selectable).unwrap_or(0)
+}
+
+/// The channels in the sidebar's order (your groups first), for ⌘1–9 and next/previous channel.
+pub fn channel_order(rows: &[Row]) -> Vec<String> {
+    rows.iter()
+        .filter_map(|r| match r {
+            Row::Item { place: Place::Channel(id), .. } => Some(id.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use next_board::FixtureBoard;
+
+    fn titles(rows: &[Row]) -> Vec<String> {
+        rows.iter().map(|r| r.title().to_string()).collect()
+    }
+
+    #[test]
+    fn the_rows_are_todays_sidebar() {
+        let b = FixtureBoard::new();
+        let r = rows(&b, &HashSet::new());
+        assert_eq!(
+            titles(&r),
+            [
+                "Today", "Inbox", "Needs you", "Projects", "Velocity", "Message Board", "Agent clients", "Go to market", "Board",
+                "Projects", "pm-velocity", "pm-pointman", "Team", "general", "random", "releases", "Direct messages",
+                "james-briggs", "airlane"
+            ]
+        );
+        assert!(matches!(r[0], Row::Item { badge: Some(_), tone: Tone::NeedsYou, .. }));
+        assert!(!r[17 - 1].selectable() || r[16].selectable() == false);
+    }
+
+    #[test]
+    fn folding_hides_what_is_under() {
+        let b = FixtureBoard::new();
+        let mut folded: HashSet<String> = ["projects".to_string(), "group:Team".to_string()].into();
+        let t = titles(&rows(&b, &folded));
+        assert!(!t.contains(&"Velocity".to_string()) && !t.contains(&"general".to_string()));
+        assert!(t.contains(&"Team".to_string()) && t.contains(&"pm-velocity".to_string()));
+        folded.insert("board".into());
+        assert_eq!(titles(&rows(&b, &folded)).last().unwrap(), "Board");
+    }
+
+    #[test]
+    fn stepping_skips_labels_and_stops_at_the_ends() {
+        let b = FixtureBoard::new();
+        let r = rows(&b, &HashSet::new());
+        let dm = r.iter().position(|x| x.title() == "Direct messages").unwrap();
+        assert_eq!(step(&r, dm - 1, 1), dm + 1);
+        assert_eq!(step(&r, dm + 1, -1), dm - 1);
+        assert_eq!(step(&r, 0, -1), 0);
+        assert_eq!(step(&r, last(&r), 1), last(&r));
+        assert_eq!(first(&r), 0);
+    }
+
+    #[test]
+    fn channel_order_is_groups_first() {
+        let b = FixtureBoard::new();
+        assert_eq!(channel_order(&rows(&b, &HashSet::new())), ["ch_2", "ch_3", "ch_1", "ch_5", "ch_4", "ch_10", "ch_11"]);
+    }
+}
