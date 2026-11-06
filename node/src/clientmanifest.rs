@@ -711,6 +711,17 @@ impl ManifestClient {
         if let Some(key) = &self.m.home_env {
             env.insert(key.clone(), home_said);
         }
+        if self.m.protocol == Protocol::ZcodeStream {
+            let dir = home
+                .as_ref()
+                .filter(|p| p.is_absolute())
+                .ok_or("ZCode session pairing requires an absolute isolated home")?
+                .join(".zcode/pointman-sessions");
+            let flag = given(&run.resume).and_then(|g| g.first()).map_or("--resume", String::as_str);
+            crate::clientstream::sessions::woken(&dir, &mut argv, flag, &wake.session_id)?;
+            // Node-owned: the keeper must pair in the same folder, regardless of the client's storage setting.
+            env.insert("POINTMAN_ZCODE_SESSIONS".into(), dir.to_string_lossy().into_owned());
+        }
         if self.m.protocol == Protocol::OpencodeStream {
             env.extend(opencode::environment(home.as_deref().ok_or("OpenCode requires an isolated HOME")?, data));
         }
@@ -1208,6 +1219,96 @@ mod tests {
 
     fn with(extra: &str) -> Result<Manifest, String> {
         Manifest::parse(&format!("{TOY}{extra}"))
+    }
+
+    #[test]
+    fn zcode_command_and_keeper_share_the_nodes_pairing_folder() {
+        let state = std::env::temp_dir().join(format!("pointman-zcode-command-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&state);
+        std::fs::create_dir_all(&state).unwrap();
+        let core = "03f34556-0441-5571-bee2-32bf433ad907";
+        let own = "sess_00000000-0000-4000-8000-000000000001";
+        let script = format!("printf '%s\\n' '{}'", json!({"type":"result","sessionId":own,"response":"ok"}));
+        let args = serde_json::to_string(&["-c", &script, "fixture", "{session}", "{prompt}"]).unwrap();
+        let base =
+            TOY.replace("protocol = \"text\"", "protocol = \"zcode-stream\"").replace("TOY_HOME", "HOME").replace(
+                "args = [\"-p\", \"{prompt}\", \"{model}\", \"{mcp}\", \"{instructions}\"]",
+                &format!("args = {args}\nresume = [\"--resume\", \"{{value}}\"]"),
+            );
+        for (case, storage) in [("absent", ""), ("moved", "ZCODE_STORAGE_DIR = \"{home}/moved-storage\"\n")] {
+            let text = format!("{base}\n[client.run.env]\n{storage}POINTMAN_ZCODE_SESSIONS = \"/wrong\"\n");
+            let client = ManifestClient::new(Path::new("/ext"), &text).unwrap();
+            let line = || {
+                let wake = crate::wakes::parse_wake(&json!({"run_id":1,"handle":case,"thread":9,
+                    "folder":"/w","client":"toy","permission_mode":"auto",
+                    "session":{"id":core,"how":"resume"},"prompt":"Check this."}))
+                .unwrap();
+                client
+                    .command_in(
+                        &Session {
+                            wake: &wake,
+                            bin: Path::new("/bin/sh"),
+                            state_dir: &state,
+                            servers: &json!({}),
+                            mcp_file: None,
+                            settings: None,
+                            asked: "Check this.",
+                            guidance: "",
+                        },
+                        &state.join("machine-home"),
+                        &state.join("machine-data"),
+                    )
+                    .unwrap()
+            };
+            let first = line();
+            assert!(!first.argv.iter().any(|a| a == "--resume"));
+            let pairing = first.env.iter().find(|(k, _)| k == "POINTMAN_ZCODE_SESSIONS").unwrap().1.clone();
+            assert_ne!(pairing, "/wrong");
+            assert_eq!(
+                crate::clientstream::keep_with_environment(
+                    &state,
+                    1,
+                    &first.argv,
+                    Protocol::ZcodeStream,
+                    Duration::from_secs(1),
+                    Some(pairing.clone().into())
+                ),
+                0
+            );
+            let second = line();
+            assert!(second.argv.windows(2).any(|a| a == ["--resume", own]));
+            assert_eq!(
+                crate::clientstream::keep_with_environment(
+                    &state,
+                    2,
+                    &second.argv,
+                    Protocol::ZcodeStream,
+                    Duration::from_secs(1),
+                    Some(pairing.into())
+                ),
+                0
+            );
+            for (offset, bad) in
+                [None, Some("relative".into()), Some(state.join("missing").into_os_string())].into_iter().enumerate()
+            {
+                let run = 3 + offset as i64;
+                assert_eq!(
+                    crate::clientstream::keep_with_environment(
+                        &state,
+                        run,
+                        &second.argv,
+                        Protocol::ZcodeStream,
+                        Duration::from_secs(1),
+                        bad
+                    ),
+                    1
+                );
+                assert!(std::fs::read_to_string(state.join(format!("run-{run}.json")))
+                    .unwrap()
+                    .contains("ZCode needs POINTMAN_ZCODE_SESSIONS"));
+            }
+        }
+        std::fs::remove_dir_all(state).unwrap();
     }
 
     #[test]

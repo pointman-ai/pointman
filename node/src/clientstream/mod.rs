@@ -12,6 +12,7 @@ use crate::clientspec::{Event, Outcome, Protocol};
 
 pub mod grok;
 pub mod opencode;
+pub mod sessions;
 pub mod vibe;
 pub mod zcode;
 
@@ -50,6 +51,31 @@ fn keep_with_startup_timeout(
     protocol: Protocol,
     startup_timeout: Duration,
 ) -> i32 {
+    keep_with_environment(logs, run, argv, protocol, startup_timeout, std::env::var_os("POINTMAN_ZCODE_SESSIONS"))
+}
+
+#[cfg(unix)]
+pub(crate) fn keep_with_environment(
+    logs: &Path,
+    run: i64,
+    argv: &[String],
+    protocol: Protocol,
+    startup_timeout: Duration,
+    pairing_dir: Option<std::ffi::OsString>,
+) -> i32 {
+    let zcode_pairs = if protocol == Protocol::ZcodeStream { pairing_dir.map(std::path::PathBuf::from) } else { None };
+    keep_with_pairing(logs, run, argv, protocol, startup_timeout, zcode_pairs.as_deref())
+}
+
+#[cfg(unix)]
+fn keep_with_pairing(
+    logs: &Path,
+    run: i64,
+    argv: &[String],
+    protocol: Protocol,
+    startup_timeout: Duration,
+    zcode_pairs: Option<&Path>,
+) -> i32 {
     let path = |ext: &str| logs.join(format!("run-{run}.{ext}"));
     let fail = |why: String| {
         if let Ok(mut out) = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(path("json")) {
@@ -58,6 +84,11 @@ fn keep_with_startup_timeout(
         let _ = std::fs::write(path("exit"), "1");
         1
     };
+    if protocol == Protocol::ZcodeStream
+        && !zcode_pairs.is_some_and(|dir| dir.is_absolute() && dir.is_dir() && dir.join("woken-session").is_file())
+    {
+        return fail("ZCode needs POINTMAN_ZCODE_SESSIONS naming the pairing folder prepared by the node".into());
+    }
     let Some(program) = argv.first() else { return fail("no command to run".into()) };
     let expected_session = argv
         .iter()
@@ -302,6 +333,17 @@ fn keep_with_startup_timeout(
             result.text.push_str(&format!("; {why}"));
         }
     }
+    if let Some(dir) = zcode_pairs {
+        let paired = match result.session.as_deref() {
+            Some(own) => sessions::keep_own(dir, own),
+            None if result.error => sessions::forget_lost(dir, &result.text),
+            None => Ok(()),
+        };
+        if let Err(error) = paired {
+            result.error = true;
+            result.text.push_str(&format!("; keeping ZCode session: {error}"));
+        }
+    }
     // Vendor terminal events remain in the raw log but are not exposed as Result until the process exits.
     let final_line = json!({"type": "pointman.result", "is_error": result.error, "result": result.text,
         "session_id": result.session, "total_cost_usd": result.cost});
@@ -409,6 +451,80 @@ fn write_line(out: &mut impl Write, bytes: &[u8]) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
+    /// Supply the pairing state a real ZCode command prepares, without changing the test process's environment.
+    fn fixture_pairing(dir: &Path, argv: &mut Vec<String>, protocol: Protocol) -> Option<std::ffi::OsString> {
+        if protocol != Protocol::ZcodeStream {
+            return None;
+        }
+        let pairs = dir.join("pairs");
+        sessions::woken(&pairs, argv, "--resume", "fixture-core-session").unwrap();
+        Some(pairs.into_os_string())
+    }
+
+    #[test]
+    fn zcode_pairs_first_turn_resumes_and_recovers_only_a_lost_session() {
+        let dir = std::env::temp_dir().join(format!("zcode-pair-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pairs = dir.join("pairs");
+        let core = "core-session";
+        let own = "sess_00000000-0000-4000-8000-000000000001";
+        let mut argv: Vec<String> = vec!["zcode".into(), "--resume".into(), core.into()];
+        sessions::woken(&pairs, &mut argv, "--resume", core).unwrap();
+        assert_eq!(argv, vec!["zcode"]);
+        // A session.created event alone is enough to retain a saved conversation on a failed turn.
+        let line = json!({"type":"session.created", "sessionId":own});
+        std::fs::write(dir.join("input"), format!("{line}\n")).unwrap();
+        // use an absolute input path; tests needn't change their process working directory
+        let command = vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            "cat \"$1/input\"; exit 1".into(),
+            "fixture".into(),
+            dir.to_string_lossy().into_owned(),
+        ];
+        assert_eq!(
+            keep_with_pairing(&dir, 1, &command, Protocol::ZcodeStream, Duration::from_secs(1), Some(&pairs)),
+            1
+        );
+        assert_eq!(sessions::own_session(&pairs, core).as_deref(), Some(own));
+        let mut second = vec!["zcode".into(), "--resume".into(), core.into()];
+        sessions::woken(&pairs, &mut second, "--resume", core).unwrap();
+        assert_eq!(second[2], own);
+        // A result id also pairs, even if there is no session.created event.
+        std::fs::write(dir.join("input"), format!("{}\n", json!({"type":"result","sessionId":own,"response":"ok"})))
+            .unwrap();
+        let run = |id, error: &str| {
+            let args = vec![
+                "/bin/sh".into(),
+                "-c".into(),
+                "printf '%s\\n' \"$1\" >&2; exit 1".into(),
+                "fixture".into(),
+                error.into(),
+            ];
+            keep_with_pairing(&dir, id, &args, Protocol::ZcodeStream, Duration::from_secs(1), Some(&pairs))
+        };
+        let success = vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            "cat \"$1\"".into(),
+            "fixture".into(),
+            dir.join("input").to_string_lossy().into_owned(),
+        ];
+        assert_eq!(
+            keep_with_pairing(&dir, 2, &success, Protocol::ZcodeStream, Duration::from_secs(1), Some(&pairs)),
+            0
+        );
+        assert_eq!(run(3, "Provider authentication failed"), 1);
+        assert_eq!(sessions::own_session(&pairs, core).as_deref(), Some(own));
+        assert_eq!(run(4, &format!("Session not found: {own}")), 1);
+        assert!(sessions::own_session(&pairs, core).is_none());
+        let mut after = vec!["zcode".into(), "--resume".into(), core.into()];
+        sessions::woken(&pairs, &mut after, "--resume", core).unwrap();
+        assert_eq!(after, vec!["zcode"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn opencode_silent_startup_is_bounded_and_the_process_is_reaped() {
         for (case, before_sleep) in [
@@ -475,7 +591,7 @@ mod tests {
                 if protocol == Protocol::OpencodeStream { &serialized[1..] } else { &serialized },
             )
             .unwrap();
-            let argv = vec![
+            let mut argv = vec![
                 "/bin/sh".into(),
                 "-c".into(),
                 script.into(),
@@ -484,7 +600,8 @@ mod tests {
                 "--session".into(),
                 "s1".into(),
             ];
-            assert_eq!(keep_with_startup_timeout(&dir, 1, &argv, protocol, Duration::from_millis(50)), 0);
+            let pairing = fixture_pairing(&dir, &mut argv, protocol);
+            assert_eq!(keep_with_environment(&dir, 1, &argv, protocol, Duration::from_millis(50), pairing), 0);
             let output = std::fs::read_to_string(dir.join("run-1.json")).unwrap();
             assert_eq!(output.lines().next().unwrap(), serialized);
             assert!(
@@ -534,7 +651,8 @@ mod tests {
         if protocol == Protocol::OpencodeStream {
             argv.extend(["--session".into(), "s1".into()]);
         }
-        let code = keep(&dir, 1, &argv, protocol);
+        let pairing = fixture_pairing(&dir, &mut argv, protocol);
+        let code = keep_with_environment(&dir, 1, &argv, protocol, Duration::from_secs(120), pairing);
         let output = std::fs::read_to_string(dir.join("run-1.json")).unwrap();
         let result = match events(protocol, output.lines().last().unwrap()).pop().unwrap() {
             Event::Result(result) => result,
