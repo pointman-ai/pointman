@@ -3483,7 +3483,6 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "buffa",
- "buffa-build",
  "buffa-descriptor",
  "buffa-types",
  "chacha20poly1305",
@@ -3498,6 +3497,7 @@ dependencies = [
  "jpeg-encoder",
  "libc",
  "p256",
+ "pointman-types",
  "pointman-vault",
  "rand_core 0.6.4",
  "ratatui",
@@ -3522,6 +3522,18 @@ dependencies = [
  "zeroize",
  "zip",
  "zune-jpeg",
+]
+
+[[package]]
+name = "pointman-types"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-build",
+ "buffa-descriptor",
+ "buffa-types",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
