@@ -229,14 +229,6 @@ def run(conn, actor_id: int, text: str, *, thread_id: int | None, asked: dict | 
     return board.post(conn, root["channel_id"], actor_id, body, thread_id=root_id, meta=meta)
 
 
-def nudge(conn, repo: str, sha: str | None, numbers: list[int]) -> int:
-    """A workflow run on repo finished (github.py): check its watches on the next pass."""
-    marks = ",".join("?" * len(numbers)) if numbers else ""
-    return conn.execute(f"""UPDATE github_watches SET due_at = 0 WHERE done_at IS NULL AND LOWER(repo) = LOWER(?)
-                            AND (sha = ?{f' OR number IN ({marks})' if numbers else ''})""",
-                        (repo, sha or "", *numbers)).rowcount
-
-
 def _finish(conn, w, text: str, result: str, notify=None) -> int:
     """The result, in the watch's thread as @github, @mentioning whoever asked; the watch ends.
     notify(member_id, title, body, data): a push to a person's own devices."""

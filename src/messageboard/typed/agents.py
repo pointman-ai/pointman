@@ -57,10 +57,6 @@ def struct(value: dict | None) -> struct_pb2.Struct | None:
     return s
 
 
-def plain(s: struct_pb2.Struct) -> dict:
-    return json_format.MessageToDict(s)
-
-
 def body(model, /, **given):
     """Today's request model for /v1's function, from what the typed request gave: one /v1 refuses is a 422, never a
     500 (the .proto's rules catch most first)."""

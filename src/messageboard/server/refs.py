@@ -279,15 +279,6 @@ class Refs:
         return self.channels.get(cid) or ref("channel", f"ch_{cid}", f"channel {cid}", "", "missing")
 
 
-def milestone(project_key: str | None, mid: int, slug: str) -> dict:
-    return ref("milestone", f"milestone_{mid}", slug, f"pointman://project/{project_key}?milestone={mid}"
-               if project_key else "")
-
-
-def sprint(project_key: str | None, sid: int, name: str) -> dict:
-    return ref("sprint", f"sprint_{sid}", name, f"pointman://project/{project_key}?sprint={sid}" if project_key else "")
-
-
 def label(project_key: str | None, name: str) -> dict:
     return ref("label", f"{project_key}/{name}" if project_key else name, name,
                f"pointman://project/{project_key}?label={quote(name, safe='')}" if project_key else "")
