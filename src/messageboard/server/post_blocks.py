@@ -252,19 +252,3 @@ def _image(conn, file: str, at: str, workspace_id: int) -> None:
     if conn.execute("SELECT 1 FROM assets a JOIN projects p ON p.id = a.project_id WHERE a.id = ? AND p.workspace_id = ?",
                     (int(m.group(1)), workspace_id)).fetchone() is None:
         raise Refused(f"{at}: no {file} here")
-
-
-def summary(blocks) -> str:
-    """What a post's blocks are, for agents reading the thread: `heading, stat ×3, table` (stacks only lay
-    them out)."""
-    counts: dict[str, int] = {}
-    todo = list(reversed(blocks if isinstance(blocks, list) else []))
-    while todo:
-        b = todo.pop()
-        if not isinstance(b, dict):
-            continue
-        if isinstance(b.get("children"), list):
-            todo.extend(reversed(b["children"]))
-        if b.get("type") != "stack":
-            counts[str(b.get("type"))] = counts.get(str(b.get("type")), 0) + 1
-    return ", ".join(k + (f" ×{n}" if n > 1 else "") for k, n in counts.items())

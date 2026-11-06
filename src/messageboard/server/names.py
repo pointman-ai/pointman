@@ -152,11 +152,6 @@ def secret_names(c, ws: int, ids) -> dict[int, str]:
     return _names(c, "secret", ids, ws)
 
 
-def member_ids(c, names) -> dict[str, int]:
-    """{name as given: number}; NotFound for the first that names nobody."""
-    return _ids(c, "member", names)
-
-
 def machine_ids(c, names) -> dict[str, int]:
     return _ids(c, "machine", names)
 
