@@ -330,15 +330,20 @@ impl Updater {
             Ok(Some(r)) if self.running.as_deref().is_some_and(|run| is_newer(&r.build, run)) => State::Out(r),
             Ok(_) => State::UpToDate,
         };
+        self.waiting()
+    }
+
+    /// Whether a build that's out waits to be offered: not while the prompt shows, nor once its prompt was closed.
+    pub fn waiting(&self) -> bool {
         match &self.state {
             State::Out(r) => !self.prompting && self.seen.as_deref() != Some(r.build.as_str()),
             _ => false,
         }
     }
 
-    /// The prompt shows: a build that's out, once it's quiet.
+    /// The prompt shows: a build that's out and waiting, once it's quiet.
     pub fn offer(&mut self) {
-        if matches!(self.state, State::Out(_)) {
+        if self.waiting() {
             self.prompting = true;
         }
     }
@@ -580,6 +585,8 @@ mod tests {
         // four hours on, the same build: not offered again by itself
         let feed = u.begin_by_itself(at("2026-11-07T21:00:00Z")).unwrap();
         assert!(!u.finish(feed.read()), "its prompt was closed: not again");
+        u.offer();
+        assert!(!u.prompting && !u.waiting(), "nor by offer");
         // asked, it shows at once, and says it's out
         u.begin(true, at("2026-11-07T21:05:00Z")).map(|f| u.finish(f.read()));
         assert!(u.prompting && matches!(u.state, State::Out(_)));

@@ -39,6 +39,8 @@ pub mod jump;
 /// Keyboard Shortcuts (⌘/), a sheet over the window
 #[path = "keymap.rs"]
 pub mod keymap;
+#[path = "updates.rs"]
+pub mod updates;
 use panels::Panels;
 
 // accessibility node ids: the app shell's, all below 50,000 (screen crates have 100,000 and up)
@@ -161,6 +163,12 @@ pub struct Root {
     jump_deferred: Option<jump::Item>,
     /// Keyboard Shortcuts' sheet is up (keymap.rs)
     pub keymap: bool,
+    /// checking for a newer Pointman Next, and its prompt (updates.rs)
+    pub updater: next_updates::Updater,
+    /// when the prompt showed: a build that's out waits a moment before ↩ and Esc answer it
+    update_shown: Option<Instant>,
+    /// the last key pressed in the window: a build that's out is offered after a quiet moment
+    pub last_key: Instant,
     /// the node Root last said had the keys (`Screen::focus`): the tree is sent again when they move to another
     a11y_focus: Option<NodeId>,
 }
@@ -247,8 +255,12 @@ impl Root {
             jump: None,
             jump_deferred: None,
             keymap: false,
+            updater: next_updates::Updater::for_launch(env!("CARGO_PKG_VERSION")),
+            update_shown: None,
+            last_key: Instant::now(),
             a11y_focus: None,
         };
+        root.publish_updates(cx);
         root.refresh_rows();
         root.open_place(Place::Today);
         zoom::apply(window, zoom);
@@ -342,6 +354,8 @@ impl Root {
             }
         }
         self.board_version.set(v);
+        // app.mac.updates, as Settings shows it
+        self.publish_updates(cx);
         let tc = self.board.borrow().terminal_config();
         if tc != self.terminal_config {
             Terminals::set_terminal_config(&tc, cx);
@@ -709,6 +723,11 @@ impl Root {
     /// (PanelKeys.swift): what you type goes on unasked, a sequence waits for its next key, a place's keys (sidebar.*,
     /// list.*, post.*) are taken only while that place has the keys, never while you type. True: it was ours.
     pub fn on_key(&mut self, ks: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.last_key = Instant::now();
+        // the updates prompt is over the window: ↩ and Esc are its (⌘ keys go on)
+        if self.updater.prompting && self.update_key(ks, cx) {
+            return true;
+        }
         // Esc while a panel is dragged by its bar: the drag ends, nothing moved
         if ks.key == "escape" && cx.has_active_drag() && self.cancel_panel_drag(window, cx) {
             return true;
@@ -1011,6 +1030,7 @@ impl Root {
             "view.terminal" => self.show_terminal(window, cx),
             "task.references" => self.open_references(window, cx),
             "go.jump" => self.open_jump(window, cx),
+            "app.check_updates" => self.check_updates(window, cx),
             "view.shortcuts" | "list.shortcuts" | "post.shortcuts" => self.open_keymap(window),
             t if t.starts_with("terminal.") => {
                 let (on, other) = (self.place == Place::Terminals, self.shows_view() && self.place != Place::Terminals);
@@ -1441,6 +1461,7 @@ impl Render for Root {
             .children(self.references_element(cx))
             .children(self.jump_element(cx))
             .children(self.keymap_element(window, cx))
+            .children(self.update_element(cx))
             // last: a terminal this frame didn't draw comes off the window
             .children(Terminals::sweep())
     }
@@ -1788,6 +1809,14 @@ impl Screen for Root {
             }
             None => focus,
         };
+        // the updates prompt, over everything, with the focus
+        let focus = match self.update_nodes(&mut nodes) {
+            Some(prompt) => {
+                kids.push(prompt);
+                Some(prompt)
+            }
+            None => focus,
+        };
         root.set_children(kids);
         nodes.push((NodeId(A_ROOT), root));
         Fragment { root: NodeId(A_ROOT), nodes, focus }
@@ -1825,6 +1854,7 @@ impl Screen for Root {
             (A11yAction::Click, i) if (panels::A_PANEL0..panels::A_PANELS_END).contains(&i) => self.panel_click(i),
             (A11yAction::Click, i) if (refs::A_REFS_ROW0..refs::A_REFS_ROW0 + 30).contains(&i) => self.references_click(i),
             (A11yAction::Click, i) if (jump::A_JUMP_ROW0..jump::A_JUMP_ROW0 + 30).contains(&i) => self.jump_click(i),
+            (A11yAction::Click, updates::A_UPDATE_OK) => self.update_click(cx),
             (A11yAction::Click, keymap::A_KEYMAP_DONE) if self.keymap => {
                 self.keymap = false;
                 true
@@ -2292,6 +2322,118 @@ mod tests {
         assert_eq!(root.read_with(cx, |r, _| r.jump_items().first().map(|i| i.title.clone())).as_deref(), Some("Keyboard Shortcuts"));
         assert!(key(&root, cx, "enter"));
         root.read_with(cx, |r, _| assert!(r.keymap && r.jump.is_none(), "Jump To gone, the key map up"));
+    }
+
+    fn updates_root(cx: &mut TestAppContext) -> (Entity<Root>, &mut gpui::VisualTestContext) {
+        cx.update(|cx| {
+            next_theme::install(cx, "night");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            let mut r = Root::new(next_board::fixture(), Settings::default(), window, cx);
+            // a release build: the fixture's list has a newer one of Next's (and a newer one of the Mac app's)
+            r.updater = next_updates::Updater::new(next_updates::Channel::Next, Some("202611061200".into()), "0.0.0", next_updates::Feed::Fixture);
+            r.publish_updates(cx);
+            r
+        });
+        cx.update(|window, cx| {
+            a11y::add_screen(cx, &root);
+            window.focus(&root.read(cx).focus);
+        });
+        (root, cx)
+    }
+
+    fn arm(root: &Entity<Root>, cx: &mut gpui::VisualTestContext) {
+        root.update(cx, |r, _| r.update_shown = Some(Instant::now() - next_updates::ARM_AFTER));
+    }
+
+    /// Check for Updates… (⌃⌘U): the prompt at once, over another sheet, Hide while it checks, then how it ended (Next's
+    /// own build, not the Mac app's newer one); the prompt has the focus; ↩ waits a moment for a build that's out, then
+    /// closes it; Settings › General › Updates says so.
+    #[gpui::test]
+    fn check_for_updates_shows_the_prompt_at_once_and_how_it_ended(cx: &mut TestAppContext) {
+        let (root, cx) = updates_root(cx);
+        let status = |cx: &mut gpui::VisualTestContext| cx.update(|_, cx| cx.global::<next_settings::rows::Updates>().status.clone());
+        assert_eq!(status(cx), "Not checked yet");
+        assert!(key(&root, cx, "cmd-/"), "the key map's sheet up first");
+        assert!(key(&root, cx, "ctrl-cmd-u"), "⌃⌘U");
+        root.read_with(cx, |r, _| {
+            assert!(r.updater.prompting && !r.keymap, "the prompt at once, the other sheet gone");
+            assert!(r.updater.busy());
+            assert_eq!(r.updater.button(), next_updates::Button::Hide);
+        });
+        cx.run_until_parked();
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.updater.title(), "Pointman Next 202611071030 is out", "Next's newest: not the Mac app's 202611071500");
+            assert!(r.updater.prompting, "asked: it shows how it ended");
+        });
+        assert_eq!(status(cx), "202611071030 is out");
+        assert_eq!(ax_focus(cx), (updates::A_UPDATE, Role::AlertDialog), "the prompt has the focus");
+        let ok = cx.update(|window, cx| a11y::nodes(cx, window.window_handle().window_id())).into_iter().find(|(n, _)| n.0 == updates::A_UPDATE_OK);
+        assert!(ok.as_ref().is_some_and(|(_, n)| n.label() == Some("OK") && n.is_disabled()), "OK, not armed yet");
+        root.update(cx, |r, _| r.update_shown = Some(Instant::now()));
+        assert!(key(&root, cx, "enter"), "the prompt's key");
+        assert!(root.read_with(cx, |r, _| r.updater.prompting), "↩ just after it shows does nothing");
+        assert!(key(&root, cx, "j"), "a plain key stops at the prompt");
+        assert!(!root.update(cx, |r, cx| r.update_key(&Keystroke::parse("cmd-k").unwrap(), cx)), "⌘ keys go on to the window");
+        arm(&root, cx);
+        assert!(key(&root, cx, "enter"));
+        root.read_with(cx, |r, _| {
+            assert!(!r.updater.prompting, "↩ is OK: closed");
+            assert_eq!(r.updater.seen.as_deref(), Some("202611071030"), "not offered again by itself");
+        });
+        assert_ne!(ax_focus(cx).0, updates::A_UPDATE);
+    }
+
+    /// A build that's out, found by the check by itself, waits for a quiet moment: not just after a key, not while a
+    /// reply is half typed, not under another sheet; then the prompt shows, Esc waits a moment and then closes it,
+    /// and the next check by itself doesn't offer it again.
+    #[gpui::test]
+    fn updates_a_build_thats_out_waits_for_a_quiet_moment(cx: &mut TestAppContext) {
+        let (root, cx) = updates_root(cx);
+        let quiet = |root: &Entity<Root>, cx: &mut gpui::VisualTestContext| root.update(cx, |r, _| r.last_key = Instant::now() - next_updates::QUIET_FOR);
+        let check = |root: &Entity<Root>, cx: &mut gpui::VisualTestContext| {
+            root.update_in(cx, |r, window, cx| {
+                let feed = r.updater.begin_by_itself(jiff::Timestamp::now()).expect("it checks");
+                r.updates_read(feed.read(), window, cx);
+            })
+        };
+        let offered = |root: &Entity<Root>, cx: &mut gpui::VisualTestContext| root.update_in(cx, |r, window, cx| r.offer_if_quiet(window, cx) && r.updater.prompting);
+        check(&root, cx);
+        assert!(!root.read_with(cx, |r, _| r.updater.prompting), "a key a moment ago (the window's opening): it waits");
+        // a reply half typed
+        root.update(cx, |r, cx| {
+            r.reply.update(cx, |b, cx| {
+                b.set_drafts(next_reply::drafts::Drafts::in_memory()); // not your drafts file
+                b.open(Target::thread("thr_28818"), cx)
+            })
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.simulate_input("hi");
+        assert_eq!(cx.read_entity(&root, |r, cx| r.reply.read(cx).text(cx)), "hi");
+        quiet(&root, cx);
+        assert!(!offered(&root, cx), "a reply half typed: it waits");
+        root.update_in(cx, |r, window, cx| {
+            r.reply.update(cx, |b, cx| b.input().update(cx, |i, cx| i.set_text("", cx)));
+            window.focus(&r.focus);
+        });
+        // another sheet up
+        assert!(key(&root, cx, "cmd-/"));
+        quiet(&root, cx);
+        assert!(!offered(&root, cx), "under the key map: it waits");
+        assert!(key(&root, cx, "escape"));
+        quiet(&root, cx);
+        assert!(offered(&root, cx), "quiet, nothing typed, no sheet: the prompt");
+        assert!(key(&root, cx, "escape"));
+        assert!(root.read_with(cx, |r, _| r.updater.prompting), "Esc just after it shows does nothing");
+        arm(&root, cx);
+        assert!(key(&root, cx, "escape"));
+        assert!(!root.read_with(cx, |r, _| r.updater.prompting), "then Esc closes it");
+        // four hours on, the same build: not again
+        check(&root, cx);
+        quiet(&root, cx);
+        assert!(!offered(&root, cx));
     }
 
     /// Today is the middle column's while it's the place (the Swift app's content column), with the open thread beside it:
