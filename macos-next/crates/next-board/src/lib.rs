@@ -22,8 +22,10 @@ pub use pb::{CreateNoteRequest, File, FilePost, FileSummary, FileVersion, Folder
 
 pub mod files;
 
+pub mod pane_input;
 pub mod terminal_stream;
 pub mod trace_pages;
+pub use pane_input::{PaneAnswer, PaneInput};
 pub use terminal_stream::{TermFrame, TermInput, TerminalStream};
 
 /// What the sidebar's badges say.
@@ -393,6 +395,15 @@ pub trait Board {
     }
     /// an extension's pane (Linear's board here), as the API describes it
     fn panes(&self) -> Vec<Pane>;
+    /// Sends what a person did in a pane's blocks to its extension, as the Swift app does (the stream's `pane` frame
+    /// with `input`); a number to ask `pane_answer` by. Err at once when it can't go (no stream, the pane isn't open).
+    fn pane_input(&mut self, _pane: &str, _input: PaneInput) -> Result<u64, String> {
+        Err("This board can't send what's done in a pane.".into())
+    }
+    /// what came of an input `pane_input` sent: waiting, taken, or refused and why; None for a number it never gave
+    fn pane_answer(&self, _ticket: u64) -> Option<PaneAnswer> {
+        None
+    }
     /// the terminals open on your machines (a shell, an agent's session), newest first; their bytes come on the
     /// stream (`term` frames), not from here
     fn terminals(&self) -> Vec<Terminal> {
@@ -653,6 +664,14 @@ pub struct FixtureBoard {
     pub today_sections: Vec<String>,
     /// this device's `shares` (None: core doesn't list it)
     pub shares_panes: Option<bool>,
+    /// what's been done in panes (`pane_input`), in order: (the pane, the input), as the live board would send them
+    pub pane_inputs: Vec<(String, PaneInput)>,
+    /// how long the fixture's extensions take to answer an input
+    pub pane_delay: std::time::Duration,
+    /// set: they refuse every input sent from now on, saying this
+    pub pane_refuse: Option<String>,
+    /// each input's ticket is its place here + 1: when it went, and the refusal it'll get (None: taken)
+    pane_sent: Vec<(std::time::Instant, Option<String>)>,
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -809,8 +828,62 @@ impl FixtureBoard {
         }
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
             ("thr_30003".to_string(), response_of(BLOCKS))];
-        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), shares_panes: Some(false) }
+        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), shares_panes: Some(false),
+            pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, pane_sent: vec![] }
     }
+
+    /// The inputs answered as taken so far, applied to the panes' content as an extension would: a row ticked, a form's
+    /// values kept as its fields' values. (A tap changes nothing the fixture shows.)
+    fn apply_taken(&self, panes: &mut [Value]) {
+        for (i, (pane, input)) in self.pane_inputs.iter().enumerate() {
+            if self.pane_answer(i as u64 + 1) != Some(PaneAnswer::Taken) {
+                continue;
+            }
+            let Some(blocks) = panes.iter_mut().find(|p| p["id"] == json!(pane)).map(|p| &mut p["snapshot"]["blocks"]) else {
+                continue;
+            };
+            let Some(path) = blocks.as_array().and_then(|b| block_path(b, input.block())) else { continue };
+            let Some(block) = blocks.pointer_mut(&path) else { continue };
+            match input {
+                PaneInput::Check { item, done, .. } => {
+                    for it in block["input"]["checklist"]["items"].as_array_mut().into_iter().flatten() {
+                        if it["id"] == json!(item) {
+                            it["done"] = json!(done);
+                        }
+                    }
+                }
+                PaneInput::Submit { values, .. } => {
+                    for f in block["input"]["form"]["fields"].as_array_mut().into_iter().flatten() {
+                        if let Some(v) = f["id"].as_str().and_then(|id| values.get(id)) {
+                            f["value"] = pane_input::value_text(v).map(Value::String).unwrap_or(Value::Null);
+                        }
+                    }
+                }
+                PaneInput::Tap { .. } => {}
+            }
+        }
+    }
+}
+
+/// Where a block is by its name, among blocks and inside their stacks and tabs (the fixture's JSON), as a JSON
+/// pointer from the blocks array: "/3/layout/stack/children/1".
+fn block_path(blocks: &[Value], name: &str) -> Option<String> {
+    for (i, b) in blocks.iter().enumerate() {
+        if b["name"] == json!(name) {
+            return Some(format!("/{i}"));
+        }
+        if let Some(c) = b.pointer("/layout/stack/children").and_then(Value::as_array) {
+            if let Some(p) = block_path(c, name) {
+                return Some(format!("/{i}/layout/stack/children{p}"));
+            }
+        }
+        for (t, tab) in b.pointer("/layout/tabs/tabs").and_then(Value::as_array).into_iter().flatten().enumerate() {
+            if let Some(p) = tab["children"].as_array().and_then(|c| block_path(c, name)) {
+                return Some(format!("/{i}/layout/tabs/tabs/{t}/children{p}"));
+            }
+        }
+    }
+    None
 }
 
 /// the biggest file the fixture takes, as core's upload limit would refuse one
@@ -1114,7 +1187,27 @@ impl Board for FixtureBoard {
                     {"id": "note", "kind": "KIND_TEXT", "label": "Note"}]}}})),
                 b("token", json!({"input": {"credential": {"form": "github", "title": "Add a GitHub token", "label": "work"}}})),
                 b("crashes", json!({"empty": {"title": "No crashes", "note": "Nothing in the last 24 hours."}}))]}});
-        [linear, github, page, video, away, release].into_iter().map(from).collect()
+        let mut panes = vec![linear, github, page, video, away, release];
+        self.apply_taken(&mut panes);
+        panes.into_iter().map(from).collect()
+    }
+
+    fn pane_input(&mut self, pane: &str, input: PaneInput) -> Result<u64, String> {
+        if !self.panes().iter().any(|p| p.id.as_deref() == Some(pane)) {
+            return Err(format!("There's no pane {pane}."));
+        }
+        self.pane_inputs.push((pane.to_string(), input));
+        self.pane_sent.push((std::time::Instant::now(), self.pane_refuse.clone()));
+        Ok(self.pane_sent.len() as u64)
+    }
+
+    fn pane_answer(&self, ticket: u64) -> Option<PaneAnswer> {
+        let (at, refused) = self.pane_sent.get((ticket as usize).checked_sub(1)?)?;
+        Some(if at.elapsed() < self.pane_delay {
+            PaneAnswer::Waiting
+        } else {
+            refused.clone().map(PaneAnswer::Refused).unwrap_or(PaneAnswer::Taken)
+        })
     }
 
     fn terminals(&self) -> Vec<Terminal> {
@@ -1502,6 +1595,41 @@ mod tests {
         assert_eq!(panes[1].snapshot.as_option().unwrap().blocks.len(), 4);
         assert_eq!(panes[4].state, pb::pane::State::STATE_AWAY);
         assert_eq!(panes[5].snapshot.as_option().unwrap().blocks.len(), 16, "every kind of block, at the end");
+    }
+
+    /// the Release 18 pane's block named `name`, as JSON
+    fn release_block(b: &FixtureBoard, name: &str) -> Value {
+        let blocks = serde_json::to_value(&b.panes()[5].snapshot.as_option().unwrap().blocks).unwrap();
+        blocks.as_array().unwrap().iter().find(|x| x["name"] == json!(name)).cloned().unwrap()
+    }
+
+    #[test]
+    fn a_panes_inputs_are_logged_answered_after_a_moment_and_applied_once_taken() {
+        let mut b = FixtureBoard::new();
+        b.pane_delay = std::time::Duration::from_secs(3600);
+        let tick = PaneInput::Check { block: "todo".into(), item: "s".into(), done: true };
+        let t = b.pane_input("pane_6", tick.clone()).unwrap();
+        assert_eq!(b.pane_inputs, vec![("pane_6".to_string(), tick)], "logged as sent");
+        assert_eq!(b.pane_answer(t), Some(PaneAnswer::Waiting));
+        assert_eq!(release_block(&b, "todo")["input"]["checklist"]["items"][1]["done"], json!(null), "not until it's taken");
+        b.pane_delay = std::time::Duration::ZERO;
+        assert_eq!(b.pane_answer(t), Some(PaneAnswer::Taken));
+        assert_eq!(release_block(&b, "todo")["input"]["checklist"]["items"][1]["done"], json!(true), "the row is ticked now");
+
+        let mut values = serde_json::Map::new();
+        values.insert("channel".into(), json!("stable"));
+        values.insert("notify".into(), json!(false));
+        values.insert("note".into(), json!("ship it"));
+        b.pane_input("pane_6", PaneInput::Submit { block: "form".into(), values }).unwrap();
+        let fields = release_block(&b, "form")["input"]["form"]["fields"].clone();
+        assert_eq!((fields[0]["value"].clone(), fields[1]["value"].clone(), fields[2]["value"].clone()), (json!("stable"), json!("false"), json!("ship it")));
+
+        b.pane_refuse = Some("Release 18 is already out.".into());
+        let t = b.pane_input("pane_6", PaneInput::Check { block: "todo".into(), item: "n".into(), done: false }).unwrap();
+        assert_eq!(b.pane_answer(t), Some(PaneAnswer::Refused("Release 18 is already out.".into())));
+        assert_eq!(release_block(&b, "todo")["input"]["checklist"]["items"][0]["done"], json!(true), "a refused one changes nothing");
+        assert!(b.pane_input("pane_99", PaneInput::Tap { block: "go".into(), value: "ship".into() }).is_err(), "no such pane");
+        assert_eq!(b.pane_answer(99), None);
     }
 
     #[test]
