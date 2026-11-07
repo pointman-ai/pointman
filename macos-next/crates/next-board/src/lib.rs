@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 /// The API's own types (crates/pointman-types: buffa's code for proto/pointman/v1).
 pub use pointman_types as types;
 pub use pointman_types::pb;
-pub use pb::{Channel, ListPostsResponse, Pane, Post, Project, Task, Thread};
+pub use pb::{Channel, Epic, ListPostsResponse, Pane, Post, Project, Sprint, Task, Thread};
 
 /// What the sidebar's badges say.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -51,8 +51,15 @@ pub trait Board {
     fn inbox(&self) -> Vec<Thread>;
     /// Needs you: threads waiting on you
     fn needs_you(&self) -> Vec<Thread>;
-    /// a project's tasks
+    /// a project's tasks (by id or key), in rank order
     fn tasks(&self, project: &str) -> Vec<Task>;
+    /// a project's epics (by id or key), in rank order
+    fn epics(&self, project: &str) -> Vec<Epic>;
+    /// the sprints of a project's team
+    fn sprints(&self, project: &str) -> Vec<Sprint>;
+    /// moves a task to a state of its kind, by the state's name ("In progress"); the task as it is now. The live
+    /// one sends `MoveTask`/`TransitionTask` with the task's revision; the fixture changes its own copy.
+    fn move_task(&mut self, task: &str, state: &str) -> Option<Task>;
     /// an extension's pane (Linear's board here), as the API describes it
     fn panes(&self) -> Vec<Pane>;
     /// a thread's posts, oldest first
@@ -76,6 +83,9 @@ pub struct FixtureBoard {
     projects: Vec<Project>,
     threads: Vec<(String, Thread)>, // (channel id, thread)
     posts: Vec<(String, Vec<Post>)>,
+    tasks: Vec<Task>,
+    epics: Vec<Epic>,
+    sprints: Vec<Sprint>,
     next_post: u64,
 }
 
@@ -85,6 +95,17 @@ fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
 
 const PLANNING: &str = include_str!("../fixtures/planning.json");
 const UPDATES: &str = include_str!("../fixtures/updates.json");
+const VEL_PROJECT: &str = include_str!("../fixtures/vel_project.json");
+
+/// The states a board's columns are, with the category each belongs to (a kind's own names can differ).
+pub const STATES: [(&str, &str); 6] = [
+    ("Triage", "CATEGORY_TRIAGE"),
+    ("Backlog", "CATEGORY_BACKLOG"),
+    ("Todo", "CATEGORY_TODO"),
+    ("In progress", "CATEGORY_ACTIVE"),
+    ("In review", "CATEGORY_REVIEW"),
+    ("Done", "CATEGORY_DONE"),
+];
 
 fn posts_of(text: &str) -> Vec<Post> {
     serde_json::from_str::<ListPostsResponse>(text).expect("posts the API's types read").posts
@@ -116,8 +137,28 @@ impl FixtureBoard {
         let projects: Vec<Project> = [("project_1", "VEL", "Velocity"), ("project_2", "MB", "Message Board"),
             ("project_3", "AGC", "Agent clients"), ("project_4", "GTM", "Go to market")]
             .iter()
-            .map(|(id, key, title)| from(json!({"id": id, "key": key, "work": {"title": title}})))
+            .map(|(id, key, title)| from(json!({"id": id, "key": key, "work": {"title": title,
+                "state": {"kind": "project", "name": "Active", "category": "CATEGORY_ACTIVE"}},
+                "lead": {"name": "velocity"}, "goal": format!("{title}, as the board keeps it."),
+                "progress": {"done": 2, "review": 1, "active": 3, "todo": 2, "backlog": 2}})))
             .collect();
+        let vel: Value = serde_json::from_str(VEL_PROJECT).expect("the VEL fixture is JSON");
+        let list = |k: &str| vel[k].as_array().cloned().unwrap_or_default();
+        let mut tasks: Vec<Task> = list("tasks").into_iter().map(from).collect();
+        for (i, project) in ["MB", "AGC", "GTM"].iter().enumerate() {
+            for (j, (title, state)) in [("Fix the flaky test", "In progress"), ("Write the notes", "Todo"), ("Ship it", "Backlog")]
+                .iter()
+                .enumerate()
+            {
+                let cat = STATES.iter().find(|(n, _)| n == state).map(|s| s.1).unwrap_or_default();
+                tasks.push(from(json!({"id": format!("task_{}", 1900 + i * 10 + j), "ref": format!("{project}-{}", 10 + j),
+                    "project": {"id": format!("project_{}", i + 2), "name": project}, "rank": format!("{j:04}"),
+                    "work": {"title": title, "kind": "task", "state": {"kind": "task", "name": state, "category": cat},
+                             "createdAt": "2026-11-01T09:00:00Z", "revision": 1}})));
+            }
+        }
+        let epics: Vec<Epic> = list("epics").into_iter().map(from).collect();
+        let sprints: Vec<Sprint> = list("sprints").into_iter().map(from).collect();
 
         let mut threads: Vec<(String, Thread)> = vec![];
         let mut posts: Vec<(String, Vec<Post>)> = vec![];
@@ -148,7 +189,14 @@ impl FixtureBoard {
         add("ch_4", "thr_34002", "Release 16", "airlane", 0, 0, synth("airlane", &["Release 16."]));
         add("ch_10", "thr_35001", "Direct", "james-briggs", 2, 1, synth("james-briggs", &["Can you look at the sidebar?", "Thanks."]));
         add("ch_11", "thr_36001", "Direct", "airlane", 0, 0, synth("airlane", &["Build is queued."]));
-        FixtureBoard { channels, groups, projects, threads, posts, next_post: 99_000 }
+        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, next_post: 99_000 }
+    }
+}
+
+impl FixtureBoard {
+    /// a project's key, from its id or key
+    fn key_of(&self, project: &str) -> String {
+        self.projects.iter().find(|p| p.id == project || p.key == project).map(|p| p.key.clone()).unwrap_or_else(|| project.to_string())
     }
 }
 
@@ -222,13 +270,46 @@ impl Board for FixtureBoard {
     }
 
     fn tasks(&self, project: &str) -> Vec<Task> {
-        let key = self.projects.iter().find(|p| p.id == project || p.key == project).map(|p| p.key.clone()).unwrap_or_default();
-        ["Window and sidebar", "Keys and menus", "Themes and zoom", "Accessibility tree"]
-            .iter()
-            .enumerate()
-            .map(|(i, title)| from(json!({"id": format!("task_{}", 1860 + i), "ref": format!("{key}-{}", 29 + i),
-                "project": {"key": key}, "work": {"title": title, "kind": "task"}})))
-            .collect()
+        let key = self.key_of(project);
+        let mut tasks: Vec<Task> = self.tasks.iter().filter(|t| t.project.as_option().is_some_and(|p| p.name == key)).cloned().collect();
+        tasks.sort_by(|a, b| a.rank.cmp(&b.rank));
+        tasks
+    }
+
+    fn epics(&self, project: &str) -> Vec<Epic> {
+        let key = self.key_of(project);
+        self.epics.iter().filter(|e| e.project.as_option().is_some_and(|p| p.name == key)).cloned().collect()
+    }
+
+    fn sprints(&self, project: &str) -> Vec<Sprint> {
+        if self.key_of(project) == "VEL" { self.sprints.clone() } else { vec![] }
+    }
+
+    fn move_task(&mut self, task: &str, state: &str) -> Option<Task> {
+        let (_, category) = STATES.iter().find(|(n, _)| *n == state)?;
+        let at = self.tasks.iter_mut().find(|t| t.id == task || t.r#ref == task)?;
+        let mut v = serde_json::to_value(&*at).ok()?;
+        let work = v.as_object_mut()?.entry("work").or_insert_with(|| json!({}));
+        let w = work.as_object_mut()?;
+        w.insert("state".into(), json!({"kind": "task", "name": state, "category": category}));
+        let now = "2026-11-07T09:00:00Z";
+        match *category {
+            "CATEGORY_DONE" => {
+                w.insert("closedAt".into(), json!(now));
+                w.entry("startedAt").or_insert(json!(now));
+            }
+            "CATEGORY_ACTIVE" | "CATEGORY_REVIEW" => {
+                w.remove("closedAt");
+                w.entry("startedAt").or_insert(json!(now));
+            }
+            _ => {
+                w.remove("closedAt");
+            }
+        }
+        let rev = w.get("revision").and_then(|r| r.as_i64()).unwrap_or(0) + 1;
+        w.insert("revision".into(), json!(rev));
+        *at = from(v);
+        Some(at.clone())
     }
 
     fn panes(&self) -> Vec<Pane> {
@@ -369,8 +450,11 @@ mod tests {
         assert!(b.posts("thr_28818").len() > 50, "the real planning thread");
         assert!(b.posts("thr_17421").len() > 20);
         let tasks = b.tasks("VEL");
-        assert_eq!(tasks.len(), 4);
+        assert_eq!(tasks.len(), 14);
         assert_eq!(tasks[0].r#ref, "VEL-29");
+        assert_eq!(b.epics("project_1").len(), 2);
+        assert_eq!(b.sprints("VEL")[0].name, "Sprint 12");
+        assert_eq!(b.tasks("MB").len(), 3);
         assert_eq!(b.panes()[0].title.as_deref(), Some("Linear"));
     }
 
@@ -405,6 +489,20 @@ mod tests {
         assert_eq!(post_text(&p), "hello");
         assert_eq!(b.posts("thr_30001").len(), n + 1);
         assert!(b.reply("thr_nope", "x").is_none());
+    }
+
+    #[test]
+    fn moving_a_task_changes_its_state_and_dates() {
+        let mut b = FixtureBoard::new();
+        let t = b.move_task("VEL-40", "In progress").unwrap();
+        let w = t.work.as_option().unwrap();
+        assert_eq!(w.state.as_option().unwrap().name, "In progress");
+        assert!(w.started_at.is_set() && !w.closed_at.is_set());
+        let t = b.move_task("task_1840", "Done").unwrap();
+        assert!(t.work.as_option().unwrap().closed_at.is_set());
+        assert_eq!(t.work.as_option().unwrap().revision, 3);
+        assert!(b.move_task("VEL-40", "Nowhere").is_none());
+        assert!(b.move_task("VEL-999", "Done").is_none());
     }
 
     #[test]
