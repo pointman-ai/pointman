@@ -1577,4 +1577,23 @@ mod tests {
         assert!(!v.update(cx, |v, cx| v.act(&req, cx)), "a click on it does nothing");
         assert!(fx.borrow().pane_inputs.is_empty());
     }
+
+    #[gpui::test]
+    fn with_its_machine_away_a_panes_inputs_grey_and_take_nothing(cx: &mut TestAppContext) {
+        let (v, fx, cx) = release(cx);
+        v.update(cx, |v, cx| {
+            let mut p = v.available.last().cloned().unwrap();
+            p.state = pb::pane::State::STATE_AWAY.into();
+            let t = v.tiles.focused;
+            v.tiles.set_content(t, Content::Extension(p));
+            cx.notify();
+        });
+        let all = ctls(&v, cx);
+        let used: Vec<_> = all.iter().filter(|c| c.role != Role::Label).collect();
+        assert!(!used.is_empty() && used.iter().all(|c| c.disabled && !c.clicks), "every control greyed: {all:?}");
+        cx.simulate_keystrokes("tab space");
+        assert_eq!(at(&v, cx), None, "Tab finds nothing to stop on");
+        v.update(cx, |v, cx| v.press(v.tiles.focused, Control::Button { block: "go".into(), button: "ship".into() }, None, cx));
+        assert!(fx.borrow().pane_inputs.is_empty(), "nothing goes to a machine that's away");
+    }
 }
