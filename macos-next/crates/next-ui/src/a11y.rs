@@ -7,9 +7,10 @@
 //! thread list 2000s, posts 10000s; the example crate's are 50000s).
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::{App, Context, Entity, Global, Window};
+use gpui::{App, Context, Entity, Global, Window, WindowId};
 use gpui_a11y::A11y;
 use gpui_a11y::accesskit::{ActionRequest, Node, NodeId, Role, TreeId, TreeInfo, TreeUpdate};
 
@@ -38,11 +39,21 @@ struct Host {
     acts: Vec<Box<dyn Fn(&ActionRequest, &mut App) -> bool>>,
 }
 
-#[derive(Clone)]
-struct HostGlobal(Rc<RefCell<Host>>);
-impl Global for HostGlobal {}
+/// Every window's host, by window; `last` is the one attached most recently, which `add_screen` adds to.
+#[derive(Default)]
+struct Hosts {
+    by_window: HashMap<WindowId, Rc<RefCell<Host>>>,
+    last: Option<WindowId>,
+}
+impl Global for Hosts {}
 
-/// Attaches the tree to this window: once, from the window's open callback. `label` names the window.
+fn host_of(cx: &App, window: WindowId) -> Option<Rc<RefCell<Host>>> {
+    cx.try_global::<Hosts>().and_then(|h| h.by_window.get(&window).cloned())
+}
+
+/// Attaches the tree to this window: once, from the window's open callback, which then calls `add_screen` for each of
+/// its screens. Every window has a host of its own, so a second window (Settings) doesn't take the first one's tree.
+/// `label` names the window.
 pub fn attach(window: &mut Window, cx: &mut App, label: &str) {
     if std::env::var("POINTMAN_NEXT_A11Y").is_ok_and(|v| v == "0") {
         return;
@@ -52,7 +63,13 @@ pub fn attach(window: &mut Window, cx: &mut App, label: &str) {
         let _ = tx.send(r);
     });
     let host = Rc::new(RefCell::new(Host { a11y, label: label.to_string(), fragments: vec![], acts: vec![] }));
-    cx.set_global(HostGlobal(host.clone()));
+    let id = window.window_handle().window_id();
+    if cx.try_global::<Hosts>().is_none() {
+        cx.set_global(Hosts::default());
+    }
+    let hosts = cx.global_mut::<Hosts>();
+    hosts.by_window.insert(id, host.clone());
+    hosts.last = Some(id);
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(std::time::Duration::from_millis(20)).await;
@@ -75,9 +92,10 @@ pub fn attach(window: &mut Window, cx: &mut App, label: &str) {
     .detach();
 }
 
-/// Adds a screen's nodes to the window's tree. Does nothing where no tree is attached.
+/// Adds a screen's nodes to the tree of the window attached last (call it right after `attach`, in the same open
+/// callback). Does nothing where no tree is attached.
 pub fn add_screen<V: Screen>(cx: &mut App, screen: &Entity<V>) {
-    let Some(HostGlobal(host)) = cx.try_global::<HostGlobal>().cloned() else { return };
+    let Some(host) = cx.try_global::<Hosts>().and_then(|h| h.last.and_then(|w| h.by_window.get(&w).cloned())) else { return };
     let weak = screen.downgrade();
     let mut h = host.borrow_mut();
     let w = weak.clone();
@@ -87,7 +105,7 @@ pub fn add_screen<V: Screen>(cx: &mut App, screen: &Entity<V>) {
 
 /// Sends the tree once this frame is laid out. A screen calls it at the end of its render.
 pub fn request<V: 'static>(window: &mut Window, cx: &mut Context<V>) {
-    let Some(HostGlobal(host)) = cx.try_global::<HostGlobal>().cloned() else { return };
+    let Some(host) = host_of(cx, window.window_handle().window_id()) else { return };
     window.on_next_frame(move |window, cx| send(&host, window, cx));
 }
 
