@@ -3932,6 +3932,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "next-updates"
+version = "0.0.0"
+dependencies = [
+ "jiff",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "next-workflows"
 version = "0.0.0"
 dependencies = [
