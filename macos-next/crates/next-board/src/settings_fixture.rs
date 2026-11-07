@@ -44,7 +44,14 @@ pub fn nodes() -> Vec<Node> {
     vec![
         from(json!({"id": "node_1", "name": "mac-m4", "machine": {"id": "machine_1", "name": "mac-m4"},
             "platform": "macos-arm64", "version": "0.4.12", "online": true, "lastSeenAt": "2026-11-07T08:10:00Z",
-            "diskFreeGb": 19.4, "via": "VIA_STREAM",
+            "diskFreeGb": 19.4, "via": "VIA_STREAM", "kinds": ["node_ping", "spawn", "wake", "terminal.open", "resolve_render"],
+            "usage": [
+                {"who": "vel29-term2", "agent": true, "ramMb": 2140.0, "procs": 14, "top": [{"name": "rustc", "mb": 1210.0}, {"name": "claude", "mb": 520.0}], "scratchMb": 4300.0},
+                {"who": "vel29-term2-machines", "agent": true, "ramMb": 1820.0, "procs": 9, "top": [{"name": "rustc", "mb": 990.0}], "scratchMb": 0.0},
+                {"who": "vel29-term2-pinned", "agent": true, "ramMb": 1610.0, "procs": 8, "top": [{"name": "cargo", "mb": 700.0}]},
+                {"who": "velocity", "agent": true, "ramMb": 640.0, "procs": 3, "top": [{"name": "claude", "mb": 480.0}], "scratchMb": 12000.0, "scratchPartial": true},
+                {"who": "airlane", "agent": true, "ramMb": 410.0, "procs": 2},
+                {"who": "james-zsh", "agent": false, "ramMb": 96.0, "procs": 1}],
             "extensions": [{"id": "desktop", "version": "0.9.1", "state": "running"},
                            {"id": "browser", "version": "0.6.0", "state": "running"},
                            {"id": "resolve", "version": "0.12.0", "state": "failed"}],
@@ -54,13 +61,13 @@ pub fn nodes() -> Vec<Node> {
         from(json!({"id": "node_2", "name": "jamess-macbook-air",
             "machine": {"id": "machine_16530", "name": "jamess-macbook-air"},
             "platform": "macos-arm64", "version": "0.4.12", "online": true, "lastSeenAt": "2026-11-07T08:09:00Z",
-            "diskFreeGb": 41.0, "via": "VIA_STREAM",
+            "diskFreeGb": 41.0, "via": "VIA_STREAM", "kinds": ["node_ping", "terminal.open"],
             "extensions": [{"id": "desktop", "version": "0.9.1", "state": "running"}],
             "awake": {"holding": false, "mode": "MODE_OFF", "why": "Off: the Mac decides",
                       "hint": "A closed lid on battery sleeps whatever this says"}})),
         from(json!({"id": "node_3", "name": "nixos", "machine": {"id": "machine_3", "name": "nixos"},
             "platform": "linux-x86_64", "version": "0.4.11", "online": false, "lastSeenAt": "2026-11-06T22:10:00Z",
-            "diskFreeGb": 220.0, "via": "VIA_STREAM",
+            "diskFreeGb": 220.0, "via": "VIA_STREAM", "kinds": ["node_ping", "terminal.open"],
             "extensions": [{"id": "browser", "version": "0.6.0", "state": "off"}]})),
     ]
 }

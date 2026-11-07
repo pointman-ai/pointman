@@ -3785,6 +3785,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "next-machines"
+version = "0.0.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "gpui",
+ "jiff",
+ "next-board",
+ "next-theme",
+ "next-ui",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "next-panes"
 version = "0.0.0"
 dependencies = [
