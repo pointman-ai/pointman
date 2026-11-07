@@ -1,0 +1,17 @@
+[package]
+name = "next-pinned"
+description = "Pinned: your pinned posts and side threads, newest first; open one by keys or a click. Read-only for now."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui.workspace = true
+next-board.workspace = true
+next-theme.workspace = true
+next-actions.workspace = true
+next-posts.workspace = true
+next-ui.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
