@@ -1,0 +1,164 @@
+//! What every post view draws with: the board's answers for the thread, the accessibility rects, the text map a
+//! selection can use, the state a click changes, and the one place events go.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui::{App, Bounds, Pixels};
+use next_board::{Linked, Post, PostActivity, SharedBoard};
+use next_ui::Rects;
+
+/// What a click or a key on a post asks of the screen around it. The app answers them (open a thread, send a
+/// reaction…); `post_view` only draws.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PostEvent {
+    /// a link: a web address, or `pm:<kind>:<id>` for a task, member, thread… (see `md::link_refs`)
+    Open(String),
+    /// an emoji tapped under a post (adds yours, or takes it off)
+    React { post: String, emoji: String },
+    /// the "N replies" line
+    OpenSide(String),
+    /// an option of a decision or a question; from 1
+    Answer { post: String, option: i32 },
+    /// a permission card's Approve (true) or Decline
+    Decide { post: String, approve: bool },
+    /// the quote above a reply: go to the post it answers
+    GoTo(String),
+    /// a file tile: open it
+    OpenFile(String),
+}
+
+/// A run of words on screen, for text selection across blocks (vel29-risks' check 2): which post and block, the
+/// plain words and where they ended up (window points). A selection hit-tests `ctx.text_regions()` and reads the
+/// characters it covers from `text`; this crate doesn't select.
+#[derive(Clone, Debug)]
+pub struct TextRegion {
+    pub post: String,
+    pub block: usize,
+    pub text: String,
+    pub bounds: Bounds<Pixels>,
+}
+
+pub type TextMap = Rc<RefCell<Vec<TextRegion>>>;
+
+/// What a click changes without asking the board: the tab in front, a list shown in full, a table's rows.
+#[derive(Default)]
+pub struct UiState {
+    pub tabs: HashMap<String, String>,
+    pub expanded: HashSet<String>,
+}
+
+pub struct PostCtx {
+    pub board: SharedBoard,
+    /// who you are, as posts say it (your own @mentions are marked)
+    pub me: String,
+    pub thread: String,
+    pub linked: Linked,
+    pub rects: Rects,
+    pub text_map: TextMap,
+    /// post node base id -> its index, for the posts drawn this frame (the accessibility tree reads it)
+    pub seen: Rc<RefCell<HashMap<u64, usize>>>,
+    pub state: RefCell<UiState>,
+    images: RefCell<HashMap<String, Option<Arc<gpui::Image>>>>,
+    pub on_event: Rc<dyn Fn(PostEvent, &mut App)>,
+    /// asks the list to measure post `index` again (its height changed: a tab, "Show all")
+    pub refresh: Rc<dyn Fn(usize, &mut App)>,
+}
+
+impl PostCtx {
+    pub fn new(board: SharedBoard, thread: &str) -> PostCtx {
+        let (me, linked) = {
+            let b = board.borrow();
+            (b.me(), b.linked(thread))
+        };
+        PostCtx {
+            board,
+            me,
+            thread: thread.to_string(),
+            linked,
+            rects: Rects::default(),
+            text_map: TextMap::default(),
+            seen: Rc::default(),
+            state: RefCell::default(),
+            images: RefCell::default(),
+            on_event: Rc::new(|_, _| {}),
+            refresh: Rc::new(|_, _| {}),
+        }
+    }
+
+    /// the words on screen right now, with where they are
+    pub fn text_regions(&self) -> Vec<TextRegion> {
+        self.text_map.borrow().clone()
+    }
+
+    pub fn emit(&self, e: PostEvent, cx: &mut App) {
+        (self.on_event)(e, cx)
+    }
+
+    /// An image the board has, ready to draw; None while it's still coming (asked again at the next draw).
+    pub fn image(&self, file: &str) -> Option<Arc<gpui::Image>> {
+        if let Some(Some(i)) = self.images.borrow().get(file) {
+            return Some(i.clone());
+        }
+        let bytes = self.board.borrow().image(file)?;
+        let format = image_format(&bytes)?;
+        let image = Arc::new(gpui::Image::from_bytes(format, bytes));
+        self.images.borrow_mut().insert(file.to_string(), Some(image.clone()));
+        Some(image)
+    }
+
+    pub fn member_handle(&self, id: &str, name: &str) -> String {
+        self.linked.members.iter().find(|m| m.id == id).map(|m| m.handle.clone()).unwrap_or_else(|| name.to_string())
+    }
+
+    pub fn member_is_agent(&self, id: &str) -> bool {
+        self.linked.members.iter().any(|m| m.id == id && m.kind.to_i32() == 2)
+    }
+
+    pub fn member_is_robot(&self, id: &str) -> bool {
+        self.linked.members.iter().any(|m| m.id == id && m.kind.to_i32() == 3)
+    }
+
+    pub fn file_name(&self, id: &str) -> Option<String> {
+        self.linked.files.iter().find(|f| f.id == id).map(|f| f.name.clone())
+    }
+
+    pub fn file_kind(&self, id: &str) -> Option<String> {
+        self.linked.files.iter().find(|f| f.id == id).map(|f| f.kind.clone())
+    }
+
+    /// the task a ref names, with its title and state
+    pub fn task(&self, name_or_id: &str) -> Option<&next_board::pb::TaskSummary> {
+        self.linked.tasks.iter().find(|t| t.id == name_or_id || t.r#ref == name_or_id)
+    }
+}
+
+pub fn image_format(b: &[u8]) -> Option<gpui::ImageFormat> {
+    use gpui::ImageFormat as F;
+    if b.starts_with(b"\x89PNG") {
+        Some(F::Png)
+    } else if b.starts_with(&[0xFF, 0xD8]) {
+        Some(F::Jpeg)
+    } else if b.starts_with(b"GIF8") {
+        Some(F::Gif)
+    } else if b.len() > 12 && &b[..4] == b"RIFF" && &b[8..12] == b"WEBP" {
+        Some(F::Webp)
+    } else {
+        None
+    }
+}
+
+/// A post with everything drawn around it: what `post_view` takes.
+pub struct PostItem {
+    pub post: Post,
+    pub activity: Option<PostActivity>,
+    /// its place in the thread (the list row; the node ids come from it)
+    pub index: usize,
+    /// the name and face: false under a post by the same person a moment before
+    pub show_header: bool,
+    /// the post it answers, as "name: its first words"
+    pub quote: Option<(String, String)>,
+    pub ctx: Rc<PostCtx>,
+}
