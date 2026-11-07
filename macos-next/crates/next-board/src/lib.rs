@@ -15,7 +15,7 @@ pub mod types {
 }
 /// The API's own types (generated from proto/pointman/v1 by build.rs; later `pointman_types::pb`).
 pub use types::pointman::v1 as pb;
-pub use pb::{Channel, ListPostsResponse, Pane, Post, Project, Task, Thread};
+pub use pb::{Channel, ListPostsResponse, Member, Pane, Post, Project, Task, Thread};
 
 /// What the sidebar's badges say.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -40,6 +40,25 @@ pub fn fixture() -> SharedBoard {
     std::rc::Rc::new(std::cell::RefCell::new(FixtureBoard::new()))
 }
 
+/// A file on a reply (picked, dropped or pasted): what the board needs to upload it. The fixture keeps the names only.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Attachment {
+    pub name: String,
+    pub mime: String,
+    pub bytes: usize,
+}
+
+/// A reply as the box sends it: its words, who it answers, and its files.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Outgoing {
+    pub text: String,
+    /// the post it answers in the thread itself (its quote shows above)
+    pub reply_to: Option<String>,
+    /// the post whose side thread it goes in
+    pub side_of: Option<String>,
+    pub files: Vec<Attachment>,
+}
+
 pub trait Board {
     /// who you are, as posts say it
     fn me(&self) -> String;
@@ -54,6 +73,8 @@ pub trait Board {
     fn inbox(&self) -> Vec<Thread>;
     /// Needs you: threads waiting on you
     fn needs_you(&self) -> Vec<Thread>;
+    /// who can be @mentioned: the workspace's people, agents and robots (you included; the picker leaves you out)
+    fn members(&self) -> Vec<Member>;
     /// a project's tasks
     fn tasks(&self, project: &str) -> Vec<Task>;
     /// an extension's pane (Linear's board here), as the API describes it
@@ -62,6 +83,8 @@ pub trait Board {
     fn posts(&self, thread: &str) -> Vec<Post>;
     /// sends a reply; the post as the board has it
     fn reply(&mut self, thread: &str, text: &str) -> Option<Post>;
+    /// sends a reply with its target and files (the fixture stores the post; a live board uploads the files first)
+    fn send(&mut self, thread: &str, out: Outgoing) -> Option<Post>;
     /// marks a thread read
     fn read(&mut self, thread: &str);
     /// asks the data to reload (a live one asks core; the fixture has nothing to ask)
@@ -72,6 +95,7 @@ pub struct FixtureBoard {
     channels: Vec<Channel>,
     groups: Vec<Group>,
     projects: Vec<Project>,
+    members: Vec<Member>,
     threads: Vec<(String, Thread)>, // (channel id, thread)
     posts: Vec<(String, Vec<Post>)>,
     next_post: u64,
@@ -117,6 +141,22 @@ impl FixtureBoard {
             .map(|(id, key, title)| from(json!({"id": id, "key": key, "work": {"title": title}})))
             .collect();
 
+        let members: Vec<Member> = [
+            ("mem_2", "KIND_PERSON", "james", "James", false),
+            ("mem_3", "KIND_PERSON", "james-briggs", "James Briggs", false),
+            ("mem_20805", "KIND_AGENT", "velocity", "Velocity", true),
+            ("mem_21026", "KIND_AGENT", "vel29-reply", "Vel29 Reply", true),
+            ("mem_21020", "KIND_AGENT", "vel29-posts", "Vel29 Posts", true),
+            ("mem_21", "KIND_AGENT", "vel23", "Vel23", false),
+            ("mem_22", "KIND_AGENT", "airlane", "Airlane", true),
+            ("mem_23", "KIND_AGENT", "agentgone", "Agentgone", false),
+            ("mem_24", "KIND_ROBOT", "spacesheep", "Spacesheep", false),
+            ("mem_25", "KIND_ROBOT", "board", "Board", false),
+        ]
+        .iter()
+        .map(|(id, kind, handle, name, online)| from(json!({"id": id, "kind": kind, "handle": handle, "name": name, "online": online})))
+        .collect();
+
         let mut threads: Vec<(String, Thread)> = vec![];
         let mut posts: Vec<(String, Vec<Post>)> = vec![];
         let mut add = |channel: &str, id: &str, title: &str, started_by: &str, unread: i32, mentions: i32, list: Vec<Post>| {
@@ -146,7 +186,7 @@ impl FixtureBoard {
         add("ch_4", "thr_34002", "Release 16", "airlane", 0, 0, synth("airlane", &["Release 16."]));
         add("ch_10", "thr_35001", "Direct", "james-briggs", 2, 1, synth("james-briggs", &["Can you look at the sidebar?", "Thanks."]));
         add("ch_11", "thr_36001", "Direct", "airlane", 0, 0, synth("airlane", &["Build is queued."]));
-        FixtureBoard { channels, groups, projects, threads, posts, next_post: 99_000 }
+        FixtureBoard { channels, groups, projects, members, threads, posts, next_post: 99_000 }
     }
 }
 
@@ -203,6 +243,10 @@ impl Board for FixtureBoard {
         self.channels.clone()
     }
 
+    fn members(&self) -> Vec<Member> {
+        self.members.clone()
+    }
+
     fn groups(&self) -> Vec<Group> {
         self.groups.clone()
     }
@@ -238,10 +282,25 @@ impl Board for FixtureBoard {
     }
 
     fn reply(&mut self, thread: &str, text: &str) -> Option<Post> {
+        self.send(thread, Outgoing { text: text.into(), ..Default::default() })
+    }
+
+    fn send(&mut self, thread: &str, out: Outgoing) -> Option<Post> {
         self.next_post += 1;
-        let post: Post = from(json!({"id": format!("post_{}", self.next_post), "thread": {"id": thread},
+        let mut text = out.text.clone();
+        for f in &out.files {
+            text += &format!("{}\u{1F4CE} {}", if text.is_empty() { "" } else { "\n" }, f.name);
+        }
+        let mut v = json!({"id": format!("post_{}", self.next_post), "thread": {"id": thread},
             "author": {"id": "mem_2", "name": "james"}, "createdAt": "2026-11-07T09:00:00Z",
-            "blocks": [{"id": format!("block_{}", self.next_post), "text": {"markdown": text}}]}));
+            "blocks": [{"id": format!("block_{}", self.next_post), "text": {"markdown": text}}]});
+        if let Some(p) = &out.reply_to {
+            v["replyTo"] = json!({"id": p});
+        }
+        if let Some(p) = &out.side_of {
+            v["sideOf"] = json!({"id": p});
+        }
+        let post: Post = from(v);
         self.posts.iter_mut().find(|(t, _)| t == thread)?.1.push(post.clone());
         if let Some((_, t)) = self.threads.iter_mut().find(|(_, t)| t.id == thread) {
             t.replies += 1;
@@ -310,6 +369,8 @@ mod tests {
         let dm = b.channels().into_iter().find(is_dm).unwrap();
         assert_eq!(title(&dm), "james-briggs");
         assert_eq!(b.projects().len(), 4);
+        assert_eq!(b.members().len(), 10);
+        assert_eq!(b.members().iter().filter(|m| m.kind.to_i32() == 3).count(), 2);
         assert_eq!(b.projects()[0].key, "VEL");
         assert_eq!(b.projects()[0].work.as_option().unwrap().title, "Velocity");
         let t = b.threads("ch_2");
@@ -344,6 +405,23 @@ mod tests {
         assert_eq!(post_text(&p), "hello");
         assert_eq!(b.posts("thr_30001").len(), n + 1);
         assert!(b.reply("thr_nope", "x").is_none());
+    }
+
+    #[test]
+    fn sending_carries_its_target_and_files() {
+        let mut b = FixtureBoard::new();
+        let to = b.posts("thr_30001")[0].id.clone();
+        let out = Outgoing {
+            text: "see".into(),
+            reply_to: Some(to.clone()),
+            side_of: None,
+            files: vec![Attachment { name: "a.png".into(), mime: "image/png".into(), bytes: 3 }],
+        };
+        let p = b.send("thr_30001", out).unwrap();
+        assert_eq!(post_text(&p), "see\n\u{1F4CE} a.png");
+        assert_eq!(p.reply_to.as_option().map(|r| r.id.clone()), Some(to.clone()));
+        let side = b.send("thr_30001", Outgoing { text: "aside".into(), side_of: Some(to.clone()), ..Default::default() }).unwrap();
+        assert_eq!(side.side_of.as_option().map(|r| r.id.clone()), Some(to));
     }
 
     #[test]

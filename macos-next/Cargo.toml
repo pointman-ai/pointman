@@ -7,6 +7,7 @@
 #   crates/next-actions   keys/keys.toml: every action, its keys, chords; screen crates register their own
 #   crates/next-ui        shared widgets: the text input, the accessibility-tree helpers
 #   crates/next-example   the template for a screen crate: `view(board, cx)` + examples/demo.rs
+#   crates/next-reply     the reply box (composer): completion, drafts, targets, attachments
 #
 # Build every worktree into one folder, so GPUI compiles once:
 #   CARGO_TARGET_DIR=$HOME/lane/target-next sh ~/lane/heavy.sh run <handle> "<job>" -- cargo build
@@ -34,3 +35,4 @@ next-theme = { path = "crates/next-theme" }
 next-actions = { path = "crates/next-actions" }
 next-ui = { path = "crates/next-ui" }
 next-example = { path = "crates/next-example" }
+next-reply = { path = "crates/next-reply" }
