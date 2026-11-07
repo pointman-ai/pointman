@@ -10,6 +10,8 @@
 //!     words on screen, with its post, block, plain text and bounds. This crate doesn't select.
 //!   - `PostEvent`s: what a click asks (open a link, react, open the side thread, answer an ask…); the app
 //!     answers them through `ThreadView::on_event`.
+//!   - h and l on the selected post ring its items one at a time, ↩ opens the ringed one, Esc lets it go (ring.rs,
+//!     `ring_step`, `ring_open`, `ring_off`).
 //!   - an accessibility tree, node ids 100_000-109_999 (post.rs's `A_*`).
 //! Sizes are rems; colours come from `next_theme::palette(cx)`; data comes only from `Board`.
 
@@ -20,6 +22,7 @@ pub mod fold;
 pub mod hover;
 pub mod md;
 pub mod post;
+pub mod ring;
 pub mod status;
 pub mod text;
 
@@ -216,6 +219,7 @@ impl ThreadView {
 
     /// asks the board again
     pub fn reload(&mut self, cx: &mut Context<Self>) {
+        self.ctx.ring.borrow_mut().take();
         self.board.borrow_mut().refresh();
         let id = self.ctx.thread.clone();
         self.load(&id);
@@ -235,7 +239,12 @@ impl ThreadView {
     }
 
     pub fn select(&mut self, ix: Option<usize>, cx: &mut Context<Self>) {
+        let was = self.selected;
         self.selected = ix.filter(|i| *i < self.posts.len());
+        // the ring is the selected post's
+        if self.selected != was {
+            self.ctx.ring.borrow_mut().take();
+        }
         if let Some(i) = self.selected {
             self.list.scroll_to_reveal_item(i);
         }
@@ -262,6 +271,62 @@ impl ThreadView {
 
     pub fn posts(&self) -> &[Post] {
         &self.posts
+    }
+
+    // ---- h and l: the selected post's items (ring.rs)
+
+    /// The selected post's items, as h/l ring them: its face where its row draws one.
+    pub fn ring_items(&self) -> Vec<ring::Item> {
+        let Some(item) = self.selected.and_then(|ix| self.item(ix)) else { return vec![] };
+        ring::items(&item.post, item.show_header, &self.ctx)
+    }
+
+    /// The item h/l have ringed on the selected post, if one is.
+    pub fn ringed(&self) -> Option<ring::Item> {
+        let (post, id) = self.ctx.ring.borrow().clone()?;
+        let selected = self.selected.and_then(|i| self.posts.get(i))?;
+        if selected.id != post {
+            return None;
+        }
+        self.ring_items().into_iter().find(|i| i.id == id)
+    }
+
+    /// l (+1) and h (-1): rings the selected post's next item, or the one before, round from its last to its first and
+    /// back; from none, its first (l) or its last (h). Ok with what's said of it ("Task PFE-12, In progress: Ship the
+    /// relay, 2 of 5"), Err with what to say when it has none.
+    pub fn ring_step(&mut self, by: i32, cx: &mut Context<Self>) -> Result<String, &'static str> {
+        let Some(ix) = self.selected.filter(|i| *i < self.posts.len()) else { return Err("No post is selected") };
+        let all = self.ring_items();
+        let from = self.ringed().map(|i| i.id);
+        let Some(item) = ring::step(&all, from.as_deref(), by).cloned() else { return Err("That post has nothing to open") };
+        let post = self.posts[ix].id.clone();
+        // a link in a long post's folded words: its words shown more, so the ring is on screen
+        if item.kind == ring::Kind::Words && fold::is_long(&self.posts[ix]) && !fold::is_open(cx, &post) {
+            fold::toggle(cx, &post);
+            self.list.splice(ix..ix + 1, 1);
+        }
+        *self.ctx.ring.borrow_mut() = Some((post, item.id.clone()));
+        self.list.scroll_to_reveal_item(ix);
+        cx.notify();
+        Ok(ring::said(&item, &all))
+    }
+
+    /// ↩ with an item ringed: what a click on it asks goes to the app (`on_event`), and the ring goes. False: none is.
+    pub fn ring_open(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(item) = self.ringed() else { return false };
+        self.ring_off(cx);
+        let on = self.ctx.on_event.clone();
+        cx.defer(move |cx| on(item.opens, cx));
+        true
+    }
+
+    /// Esc with an item ringed: back to the post. False: none was.
+    pub fn ring_off(&mut self, cx: &mut Context<Self>) -> bool {
+        let was = self.ctx.ring.borrow_mut().take().is_some();
+        if was {
+            cx.notify();
+        }
+        was
     }
 
     pub fn ctx(&self) -> &Rc<PostCtx> {
@@ -473,6 +538,21 @@ impl Screen for ThreadView {
                 nodes.push((NodeId(fold_node(ix)), k));
                 kids.push(NodeId(fold_node(ix)));
             }
+            // the item h/l have ringed on it: what's said of it, as VoiceOver hears it on the Mac
+            if self.selected == Some(ix)
+                && let Some(item) = self.ringed()
+            {
+                let mut k = Node::new(Role::Link);
+                k.set_label(ring::said(&item, &self.ring_items()));
+                k.set_author_id(ring::RING_ID);
+                k.set_selected(true);
+                k.add_action(A11yAction::Click);
+                if let Some(b) = rects.get(&ring::A_RING) {
+                    k.set_bounds(arect(*b));
+                }
+                nodes.push((NodeId(ring::A_RING), k));
+                kids.push(NodeId(ring::A_RING));
+            }
             n.set_children(kids);
             nodes.push((NodeId(base), n));
             top.push(NodeId(base));
@@ -517,6 +597,9 @@ impl Screen for ThreadView {
         // the status pill, and a long post's Show more: before the posts' ids, whose range they're in
         if id == A_PILL {
             return req.action == A11yAction::Click && self.toggle_status(cx).is_ok();
+        }
+        if id == ring::A_RING {
+            return req.action == A11yAction::Click && self.ring_open(cx);
         }
         if (A_FOLD0..A_FOLD0 + FOLDS as u64).contains(&id) {
             let slot = (id - A_FOLD0) as usize;

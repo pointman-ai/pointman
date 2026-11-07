@@ -491,6 +491,8 @@ impl Root {
         let Some(Panel::Thread(Some(slot))) = self.panels.held.remove(key) else {
             return;
         };
+        // the posts it leaves let their ring (h/l) go
+        self.ring_off(cx);
         let mine = Slot {
             thread: self.current_thread(),
             posts_view: self.posts_view.take(),

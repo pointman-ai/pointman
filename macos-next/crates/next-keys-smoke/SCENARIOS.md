@@ -2,10 +2,10 @@
 
 The SwiftUI app's keys-smoke (`macos/Tools/keys-smoke`) has **83 scenarios**: the 27 numbered sections
 of its default run (`main.swift`) and its 56 `KEYS_SMOKE_ONLY` groups. Each is one or more GPUI tests in
-`src/scenarios.rs` (130 in all), named for it: `sNN_…` for a section, `g_<group>_…` for a group. A scenario Next has part
+`src/scenarios.rs` (131 in all), named for it: `sNN_…` for a section, `g_<group>_…` for a group. A scenario Next has part
 of is split: what Next has is a test, the rest `#[ignore = "needs …"]`.
 
-Status on 2026-11-07 (round 4, s08 by keys, and the rounds since; round 17 took 8 off ignore: Show more, the status pill, ⇧F Show in Finder, the image's zoom, a pane's instructions, a post's machine by ⌥⌘L, a member's Traces kept for and Today's cards by clicks): **73 pass, 0 fail, 57 ignored** on the Mac (`cargo test -p next-keys-smoke`;
+Status on 2026-11-07 (round 4, s08 by keys, and the rounds since; round 17 took 8 off ignore: Show more, the status pill, ⇧F Show in Finder, the image's zoom, a pane's instructions, a post's machine by ⌥⌘L, a member's Traces kept for and Today's cards by clicks; navkeys' main-thread half since: h/l ring a post's items, ⇧↩ and q quote it): **74 pass, 0 fail, 57 ignored** on the Mac (`cargo test -p next-keys-smoke`;
 `-- --include-ignored` runs the ignored ones too, and each fails with what it needs). Round 4 sorted the ignored into
 (a) what Next has and only needs hosting or wiring, and (b) what Next doesn't have yet (below), and made every (a) pass:
 **(a) 10 pass, 0 fail, 0 ignored; (b) 63 ignored.** Round 3 (44 pass, 0 fail, 68 ignored) added the terminal beside the thread (vel29/term2's,
@@ -96,9 +96,10 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | | | | | | `g_clicks_on_todays_cards` | pass: a Waiting on you card and Done today's linked line open their thread on a click on their words and on their padding, Today staying |
 | | | | | | `g_clicks_on_other_cards` | ignored: Needs you's records, search results, task cards |
 | refposts | RefPosts.swift:15 | `shift+2`, `p`, `u`, `t`, `w` | sidebar, posts | @ opens mentions; P U T W open what a post refers to | `g_refposts_mentions_and_post_refs` | ignored: sidebar.mention and post.author, replied_to, task, workflow |
-| navkeys | NavKeys.swift:17 | `opt+cmd+left/right`, `ctrl+w h/l`, `escape`, `h`, `l` | posts, reply box, list, sidebar | the keys move panel → list → sidebar and back; Esc reply → posts | `g_navkeys_columns` | pass |
+| navkeys | NavKeys.swift:17 | `opt+cmd+left/right`, `ctrl+w h/l`, `escape`, `h`, `l`, `enter`, `shift+enter`, `q` | posts, reply box, list, sidebar | the keys move panel → list → sidebar and back; Esc reply → posts | `g_navkeys_columns` | pass |
 | | | | | | `g_navkeys_panels` | pass |
-| | | | | | `g_navkeys_side_threads_and_post_items` | ignored: side threads and post.item_next/previous |
+| | | | | | `g_navkeys_post_items_and_quote` | pass: l rings the Every block thread's first post's 7 items, saying each ("Velocity's profile, 1 of 7", its VEL-29 and VEL-2 chips, its page's, then https://spacesheep.dev, @james and link in its words), round to the face, h back; the ringed one drawn with a ring and in the tree (`post-item-ring`, named as said); ↩ opens it as a click does (@james: "Profiles: not in Pointman Next yet"; VEL-29: its card asked for); Esc lets it go ("Back to the post"), then Esc is the post's again; j leaves the ring behind; ⇧↩ and q answer the selected post, its quote over the reply box |
+| | | | | | `g_navkeys_side_threads` | ignored: side threads (vel29/term2's round 18): ↩ opens a post's side thread or starts one, Esc and k in its box, ↩ the post's again after Esc, l in a side thread |
 | refs | Refs.swift:13 | `opt+cmd+l`, `enter` | list, sidebar, post | ⌥⌘L lists references; ↩ opens one | `g_refs_row_names_its_thread_first` | pass |
 | | | | | | `g_refs_header_names_its_channel_first` | pass |
 | | | | | | `g_refs_typed_words_and_numbers` | pass |
@@ -167,7 +168,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 
 | what's missing | n | what it is | tests |
 |---|---|---|---|
-| Side threads | 6 | side threads, their panel and post links | `g_replies_side_threads`, `g_sidelong_side_thread_paste`, `g_sideinpanel_side_thread_keys`, `g_sideheader_stays_put`, `g_navkeys_side_threads_and_post_items`, `g_jumps_post_links` |
+| Side threads | 6 | side threads, their panel and post links | `g_replies_side_threads`, `g_sidelong_side_thread_paste`, `g_sideinpanel_side_thread_keys`, `g_sideheader_stays_put`, `g_navkeys_side_threads`, `g_jumps_post_links` |
 | Needs you, approvals, Today | 7 | Needs you's records, approvals, Today's badge, the other cards' clicks | `s13_needs_you_records_by_keys`, `s14_approvals_by_keys`, `g_read_approval_card`, `g_needsmenu_complete_and_dismiss`, `g_threadmenu_row_menu_and_keys`, `g_todaybadge_waiting_on_you`, `g_clicks_on_other_cards` |
 | Profiles and task cards | 8 | profiles, task cards, a post's task links | `g_files_profile_panel`, `g_refs_sidebar_you_and_your_profile`, `g_refs_post_tasks_and_author`, `g_refposts_mentions_and_post_refs`, `g_tasks_task_card_from_a_post`, `g_linktask_link_to_task`, `g_refcards_card_references`, `g_profiles_spawn_tab_completion` |
 | Posts | 4 | decision cards' Other…, text selection, the post mark | `s01e_decision_card_other_click`, `s01f_decision_card_own_words_newlines`, `s12_select_and_copy_post_text`, `g_opens_open_marks` |

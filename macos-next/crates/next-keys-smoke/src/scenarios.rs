@@ -1345,6 +1345,101 @@ fn g_navkeys_columns(cx: &mut TestAppContext) {
     assert!(!s.typing() && s.area() == Area::Thread, "Esc in the reply box: back to the posts");
 }
 
+/// navkeys (the main thread's part): with a post selected, l rings its items one at a time, saying each (its author's
+/// face, its chips, then the links and @names in its words), round to the face, and h goes back; the ringed one has a
+/// ring and a node of its own in the tree; ↩ opens it as a click does; Esc lets it go; j moves on and the ring stays
+/// behind; ⇧↩ and q quote the post over the reply box
+#[gpui::test]
+fn g_navkeys_post_items_and_quote(cx: &mut TestAppContext) {
+    use next_posts::ring::RING_ID;
+    let mut s = harness::open(cx);
+    // the Every block thread: its first post, velocity's, about VEL-29 and VEL-2, linking a page, naming @james
+    let channel = s.update(|r, _| {
+        r.open_place(Place::Channel("ch_5".into()));
+        let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("thr_30003")).expect("the Every block thread");
+        r.open_item(ix);
+        r.area = Area::List;
+        Place::Channel("ch_5".into())
+    });
+    s.press("opt+cmd+up g>g");
+    assert_eq!((s.area(), s.read(|r| r.post_ix)), (Area::Thread, Some(0)), "the first post selected");
+    let ring = |s: &mut harness::Smoke| {
+        s.nodes().into_iter().find(|(_, n)| n.author_id() == Some(RING_ID)).map(|(_, n)| {
+            (n.label().unwrap_or_default().to_string(), n.is_selected() == Some(true), n.bounds().is_some_and(|b| b.x1 > b.x0 && b.y1 > b.y0))
+        })
+    };
+    let mut said = vec![];
+    let mut drawn = vec![];
+    for _ in 0..8 {
+        s.press("l");
+        said.push(s.read(|r| r.status.clone()));
+        drawn.push(ring(&mut s));
+    }
+    s.press("h");
+    said.push(s.read(|r| r.status.clone()));
+    assert_eq!(
+        said,
+        [
+            "Velocity's profile, 1 of 7",
+            "Task VEL-29, In progress: Rewrite the Mac app on GPUI, 2 of 7",
+            "Task VEL-2, Done: Mac app is sluggish, 3 of 7",
+            "Link: spacesheep.dev/@james/vel-29-moving-the…, 4 of 7",
+            "https://spacesheep.dev, 5 of 7",
+            "@james, 6 of 7",
+            "link, 7 of 7",
+            "Velocity's profile, 1 of 7",
+            "link, 7 of 7",
+        ],
+        "l rings each item, saying it: the face, the chips, then the words' links and @names in the order written, round to the face; h goes back"
+    );
+    for (i, d) in drawn.iter().enumerate() {
+        assert_eq!(d.as_ref().map(|(l, sel, _)| (l.as_str(), *sel)), Some((said[i].as_str(), true)), "the ringed one in the tree, named as said");
+        assert!(d.as_ref().is_some_and(|(_, _, b)| *b), "and its ring drawn where it is: {}", said[i]);
+    }
+    assert_eq!(s.read(|r| r.post_ix), Some(0), "h and l stay on the post");
+
+    // ↩ opens the ringed one as a click does: @james's profile (not in Next yet, so the status line says so), VEL-29's card
+    // (the fixture's post names it task_1867, its project doesn't have it, so Next waits for it as it does on a click)
+    s.press("h");
+    assert_eq!(s.read(|r| r.status.clone()), "@james, 6 of 7");
+    s.press("enter");
+    assert_eq!(s.read(|r| r.status.clone()), "Profiles: not in Pointman Next yet", "↩ on @james: their profile");
+    assert_eq!(ring(&mut s), None, "and the ring goes");
+    assert_eq!((s.place(), s.area()), (channel.clone(), Area::Thread), "the thread and its posts stay");
+    s.press("l l enter");
+    assert_eq!(s.read(|r| r.status.clone()), "Opening task_1867…", "↩ on VEL-29's chip: its card, as its click asks");
+    assert_eq!((ring(&mut s), s.read(|r| r.post_ix)), (None, Some(0)));
+
+    // Esc lets it go, back to the post, and Esc is the post's again (to the reply box)
+    s.press("l");
+    assert!(ring(&mut s).is_some());
+    s.press("escape");
+    assert_eq!(s.read(|r| r.status.clone()), "Back to the post");
+    assert_eq!((ring(&mut s), s.typing(), s.area(), s.read(|r| r.post_ix)), (None, false, Area::Thread, Some(0)), "Esc: the ring gone, the post still selected");
+    s.press("escape");
+    assert!(s.typing(), "Esc again: the post's own (to the reply box)");
+    s.press("escape");
+    // the ring is the selected post's: j moves on without it, and l on the next starts from its first
+    s.press("g>g l j");
+    assert_eq!((ring(&mut s), s.read(|r| r.post_ix)), (None, Some(1)), "j: the next post, no ring");
+
+    // ⇧↩ and q: the post answered in the thread itself, its quote over the reply box, which has the keys
+    let answers = |s: &mut harness::Smoke| {
+        let reply = s.read(|r| r.reply.clone());
+        s.cx.read_entity(&reply, |b, _| (b.target().reply_to.clone(), b.placeholder()))
+    };
+    s.press("g>g shift+enter");
+    assert!(s.typing(), "⇧↩: the reply box has the keys");
+    assert_eq!(answers(&mut s), (Some("post_70001".into()), "Reply to velocity".into()), "⇧↩ answers the post, its quote over the box");
+    s.type_text("quoted");
+    assert_eq!(s.reply_text(), "quoted", "what's typed is the answer's");
+    s.press("escape");
+    s.press("j q");
+    assert!(s.typing(), "q: the same");
+    let second = s.read(|r| r.board.borrow().posts("thr_30003")[1].id.clone());
+    assert_eq!(answers(&mut s).0, Some(second), "q answers the selected post");
+}
+
 /// tracenav: j and k move the navigator's list; ↩ opens the trace with the keys; Esc gives them back; / searches
 #[gpui::test]
 fn g_tracenav_keys(cx: &mut TestAppContext) {
@@ -2039,8 +2134,9 @@ fn g_media_zoom(cx: &mut TestAppContext) {
 needs! {
     /// sidebar: n makes a group, ⇧J ⇧K move, m moves to a group, r renames, d d deletes, u restores; ⇧⌘X Extensions
     g_sidebar_editing => "needs sidebar editing (sidebar.new_group, move, rename, delete, undo) and Extensions";
-    /// navkeys (the rest): ↩ opens a side thread; ⇧↩ quotes; h l ring a post's items
-    g_navkeys_side_threads_and_post_items => "needs side threads and post.item_next/previous";
+    /// navkeys (the side threads' part): ↩ on a post opens its side thread to read, or starts one; Esc in its reply box
+    /// goes up to its posts; Esc lets a ring go and ↩ is the post's again; in a side thread l rings a reply's items
+    g_navkeys_side_threads => "needs side threads (vel29/term2's round 18)";
     /// drop: Rota dropped on each half of a page panel at 100% and 150%
     g_drop_on_a_page_panel => "needs the page panel (a native web view in a panel) and dropping on it";
     /// media (its video and PDF): a scroll zooms a video's frame at the pointer and a double-click fits it; a PDF
