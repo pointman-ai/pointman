@@ -1797,4 +1797,34 @@ mod tests {
     fn its_actions_are_named() {
         assert!(actions().iter().all(|a| a.id.starts_with("files.")));
     }
+
+    struct Host(Entity<FilesView>);
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(self.0.clone())
+        }
+    }
+
+    #[gpui::test]
+    fn esc_in_the_note_keeps_the_note_and_the_keys_stay_there(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            next_theme::install(cx, "night");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let (host, cx) = cx.add_window_view(|_, cx| Host(view(next_board::fixture(), "thr_30002", cx)));
+        let v = host.read_with(cx, |h, _| h.0.clone());
+        cx.update(|window, cx| window.focus(&v.read(cx).composer.focus_handle(cx)));
+        cx.simulate_input("Brighter");
+        // before the reply box: the screen ignores Esc while you type a note; nothing is cleared, sent or closed
+        cx.simulate_keystrokes("escape");
+        v.read_with(cx, |v, cx| {
+            assert_eq!(v.composer.read(cx).value(), "Brighter");
+            assert_eq!(v.notes().len(), 3, "nothing was sent");
+            assert_eq!(v.file().unwrap().id, "file_9001");
+        });
+        cx.update(|window, cx| assert!(v.read(cx).composer.focus_handle(cx).is_focused(window)));
+        // the screen's keys still don't fire while typing
+        cx.simulate_keystrokes("l");
+        v.read_with(cx, |v, cx| assert_eq!(v.file().unwrap().id, "file_9001", "{}", v.composer.read(cx).value()));
+    }
 }

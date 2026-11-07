@@ -162,3 +162,44 @@ fn its_actions_are_named_and_clash_with_none() {
     assert_eq!(added, vec!["settings.open"]);
     assert!(k.clash(&HashMap::new()).is_none(), "{:?}", k.clash(&HashMap::new()));
 }
+
+/// the view as a test window's root, with the keys the app binds
+struct Host(Entity<SettingsView>);
+impl Render for Host {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        gpui::div().size_full().child(self.0.clone())
+    }
+}
+
+#[gpui::test]
+fn esc_in_the_search_clears_it_then_gives_the_keys_back(cx: &mut TestAppContext) {
+    let file = scratch_file("esc-search");
+    ensure(&file);
+    std::fs::write(&file, "").unwrap();
+    cx.update(|cx| {
+        next_theme::install(cx, "night");
+        next_ui::text_input::bind_keys(cx);
+    });
+    let (host, cx) = cx.add_window_view(|_, cx| Host(view_with(next_board::fixture(), file.clone(), cx)));
+    let v = host.read_with(cx, |h, _| h.0.clone());
+    cx.update(|window, cx| v.update(cx, |v, cx| v.focus_search(window, cx)));
+    cx.simulate_input("dark");
+    v.read_with(cx, |v, cx| {
+        assert_eq!(v.side(), Side::Search);
+        assert_eq!(v.query(cx), "dark");
+        assert!(!v.hits().is_empty());
+    });
+    // Esc with text: clears it, and the keys stay in the field
+    cx.simulate_keystrokes("escape");
+    v.read_with(cx, |v, cx| {
+        assert_eq!(v.query(cx), "");
+        assert_eq!(v.side(), Side::Search);
+    });
+    // Esc on an empty field: the keys go back to the pages
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    v.read_with(cx, |v, _| {
+        assert_eq!(v.side(), Side::Pages);
+    });
+    cx.update(|window, cx| assert!(v.read(cx).focus.is_focused(window), "the list has the keys"));
+}

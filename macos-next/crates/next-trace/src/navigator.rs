@@ -96,6 +96,13 @@ pub fn new(board: SharedBoard, cx: &mut App) -> Entity<NavigatorView> {
             cx.notify();
         })
         .detach();
+        // Esc in the search (the input takes the key itself and says so): clear it, the keys back to the list
+        cx.subscribe(&search, |v: &mut NavigatorView, _, _: &next_ui::text_input::Escaped, cx| {
+            v.set_query("", cx);
+            v.want_focus = Some(v.focus.clone());
+            cx.notify();
+        })
+        .detach();
         let trace = tr::new(board.clone(), None, cx);
         cx.subscribe(&trace, |v: &mut NavigatorView, _, e: &TraceEvent, cx| match e {
             TraceEvent::Leave => {
@@ -759,5 +766,33 @@ mod tests {
         });
         v.update(cx, |v, cx| v.close(cx));
         v.read_with(cx, |v, _| assert!(v.opened().is_none()));
+    }
+
+    struct Host(Entity<NavigatorView>);
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(self.0.clone())
+        }
+    }
+
+    #[gpui::test]
+    fn esc_in_the_search_clears_it_and_gives_the_keys_back(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            next_theme::install(cx, "night");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let (host, cx) = cx.add_window_view(|_, cx| Host(new(next_board::fixture(), cx)));
+        let v = host.read_with(cx, |h, _| h.0.clone());
+        cx.update(|window, cx| window.focus(&v.read(cx).focus));
+        cx.simulate_keystrokes("/");
+        cx.simulate_input("openrouter");
+        v.read_with(cx, |v, _| assert_eq!(v.listed(), ["38611"]));
+        cx.update(|window, cx| assert!(v.read(cx).search.focus_handle(cx).is_focused(window)));
+        cx.simulate_keystrokes("escape");
+        v.read_with(cx, |v, _| assert_eq!(v.listed().len(), 14, "the search is cleared"));
+        cx.update(|window, cx| {
+            assert!(v.read(cx).focus.is_focused(window), "the list has the keys");
+            assert!(!v.read(cx).search.focus_handle(cx).is_focused(window));
+        });
     }
 }

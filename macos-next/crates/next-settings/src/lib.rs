@@ -102,6 +102,8 @@ pub struct SettingsView {
     list: ListState,
     rects: Rects,
     focus: FocusHandle,
+    /// the search let go of the keys: the next render hands them to the pages
+    focus_pages: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -142,6 +144,16 @@ impl SettingsView {
         let subs = vec![
             cx.observe(&search, |v: &mut SettingsView, _, cx| v.searched(cx)),
             cx.subscribe(&search, |v: &mut SettingsView, _, _: &Submitted, cx| v.go_found(cx)),
+            // Esc in the search (the input takes the key itself and says so): clear it, then give the keys back
+            cx.subscribe(&search, |v: &mut SettingsView, _, _: &next_ui::text_input::Escaped, cx| {
+                if v.query(cx).is_empty() {
+                    v.side = Side::Pages;
+                    v.focus_pages = true;
+                } else {
+                    v.set_query("", cx);
+                }
+                cx.notify();
+            }),
         ];
         let settings = Settings::load_from(&file);
         let mut keys = Keys::builtin();
@@ -168,6 +180,7 @@ impl SettingsView {
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             rects: Rects::default(),
             focus: cx.focus_handle(),
+            focus_pages: false,
             _subs: subs,
         };
         v.rebuild(true);
@@ -1131,6 +1144,10 @@ impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(z) = self.zoom_to_apply.take() {
             zoom::apply(window, z);
+        }
+        if self.focus_pages {
+            self.focus_pages = false;
+            window.focus(&self.focus);
         }
         if window.focused(cx).is_none() {
             window.focus(&self.focus);
