@@ -109,14 +109,34 @@ pub enum RowAction {
     Approve,
     /// it can't be opened here: why
     Blocked(String),
+    /// its machine is offline ([`AWAY`]): nothing opens until it's back
+    Away,
 }
 
 /// What a row says while this Mac's device waits to be let in.
 pub const APPROVE: &str = "Approve this Mac in Settings › Devices";
 
-/// What picking a terminal does: shown when this app holds it (`here`) or the board signs nothing; otherwise opened
-/// here, once this Mac's device is in.
-pub fn row_action(here: bool, device: Option<&DeviceState>) -> RowAction {
+/// What a row says while its machine is offline.
+pub const AWAY: &str = "Away";
+
+/// Whether a terminal's machine is offline: the board has a node on it, and none of its nodes there is online. A
+/// machine the board has no node for isn't taken as away (a board that lists no nodes says nothing about them).
+pub fn machine_away(machine: &pb::MachineRef, nodes: &[Node]) -> bool {
+    let on_it = |n: &&Node| {
+        n.machine.as_option().is_some_and(|m| {
+            if !m.id.is_empty() && !machine.id.is_empty() { m.id == machine.id } else { !m.name.is_empty() && m.name == machine.name }
+        })
+    };
+    let mut its = nodes.iter().filter(on_it).peekable();
+    its.peek().is_some() && its.all(|n| !n.online)
+}
+
+/// What picking a terminal does: nothing while its machine is `away`; shown when this app holds it (`here`) or the
+/// board signs nothing; otherwise opened here, once this Mac's device is in.
+pub fn row_action(here: bool, away: bool, device: Option<&DeviceState>) -> RowAction {
+    if away {
+        return RowAction::Away;
+    }
     match device {
         None => RowAction::Show,
         Some(_) if here => RowAction::Show,
@@ -126,9 +146,12 @@ pub fn row_action(here: bool, device: Option<&DeviceState>) -> RowAction {
     }
 }
 
-/// Where a terminal is, for its row on a board that signs: here, or the device that opened it. None on one that
-/// doesn't (the fixture's rows say only their machine).
-pub fn row_state(t: &Terminal, here: bool, device: Option<&DeviceState>) -> Option<String> {
+/// Where a terminal is, for its row: [`AWAY`] while its machine is offline; on a board that signs, here or the device
+/// that opened it. None otherwise (the fixture's rows say only their machine).
+pub fn row_state(t: &Terminal, here: bool, away: bool, device: Option<&DeviceState>) -> Option<String> {
+    if away {
+        return Some(AWAY.into());
+    }
     device?;
     if here {
         return Some("Here".into());
@@ -771,6 +794,9 @@ impl Board for FixtureBoard {
                         "device": {"id": "dev_3", "name": "James's MacBook Pro", "current": true}})),
             from(json!({"id": "term_11", "machine": {"id": "machine_2", "name": "jamess-macbook-air"}, "kind": "KIND_SESSION",
                         "agent": {"id": "mem_20805", "name": "velocity"}, "openedAt": "2026-11-07T07:10:00Z"})),
+            // on nixos, whose node is offline (`nodes()`): its row is Away
+            from(json!({"id": "term_10", "machine": {"id": "machine_3", "name": "nixos"}, "kind": "KIND_SHELL",
+                        "folder": "~/pointman", "openedAt": "2026-11-06T21:30:00Z"})),
         ]
     }
 
@@ -1101,28 +1127,28 @@ mod tests {
         let shell = b.terminals().into_iter().find(|t| t.id == "term_12").unwrap();
         // a board that signs nothing (the fixture): every row shows, as before
         assert_eq!(b.device_state(), None);
-        assert_eq!(row_action(b.holds_terminal("term_12"), b.device_state().as_ref()), RowAction::Show);
-        assert_eq!(row_state(&shell, true, None), None, "the fixture's rows say only their machine");
+        assert_eq!(row_action(b.holds_terminal("term_12"), false, b.device_state().as_ref()), RowAction::Show);
+        assert_eq!(row_state(&shell, true, false, None), None, "the fixture's rows say only their machine");
         // a live board's
         let waiting = DeviceState::Waiting;
-        assert_eq!(row_action(false, Some(&waiting)), RowAction::Approve);
-        assert_eq!(row_action(false, Some(&DeviceState::Registering)), RowAction::Approve);
+        assert_eq!(row_action(false, false, Some(&waiting)), RowAction::Approve);
+        assert_eq!(row_action(false, false, Some(&DeviceState::Registering)), RowAction::Approve);
         assert_eq!(APPROVE, "Approve this Mac in Settings › Devices");
-        assert_eq!(row_action(false, Some(&DeviceState::In)), RowAction::OpenHere);
-        assert_eq!(row_action(true, Some(&waiting)), RowAction::Show, "one this app holds shows, whatever the device");
-        assert_eq!(row_action(false, Some(&DeviceState::Problem("no enclave".into()))), RowAction::Blocked("no enclave".into()));
-        assert_eq!(row_state(&shell, false, Some(&DeviceState::In)).as_deref(), Some("On James's MacBook Pro"));
-        assert_eq!(row_state(&shell, true, Some(&DeviceState::In)).as_deref(), Some("Here"));
+        assert_eq!(row_action(false, false, Some(&DeviceState::In)), RowAction::OpenHere);
+        assert_eq!(row_action(true, false, Some(&waiting)), RowAction::Show, "one this app holds shows, whatever the device");
+        assert_eq!(row_action(false, false, Some(&DeviceState::Problem("no enclave".into()))), RowAction::Blocked("no enclave".into()));
+        assert_eq!(row_state(&shell, false, false, Some(&DeviceState::In)).as_deref(), Some("On James's MacBook Pro"));
+        assert_eq!(row_state(&shell, true, false, Some(&DeviceState::In)).as_deref(), Some("Here"));
         let session = b.terminals().into_iter().find(|t| t.id == "term_11").unwrap();
-        assert_eq!(row_state(&session, false, Some(&DeviceState::In)).as_deref(), Some("Opened elsewhere"));
+        assert_eq!(row_state(&session, false, false, Some(&DeviceState::In)).as_deref(), Some("Opened elsewhere"));
         assert!(b.open_terminal(&shell).is_err(), "the fixture opens nothing");
     }
 
     #[test]
-    fn the_fixture_has_a_shell_and_a_session() {
+    fn the_fixture_has_a_shell_and_a_session_and_a_shell_on_a_machine_thats_away() {
         let b = FixtureBoard::new();
         let t = b.terminals();
-        assert_eq!(t.len(), 2);
+        assert_eq!(t.len(), 3);
         assert!(t[0].kind == pb::terminal::Kind::KIND_SHELL);
         assert_eq!(t[0].machine.name, "mac-m4");
         assert_eq!(t[0].folder.as_deref(), Some("~/vel29"));
@@ -1130,6 +1156,34 @@ mod tests {
         assert!(b.terminal_stream("term_12").is_none(), "the shell has no stream: a local one");
         let s = b.terminal_stream("term_11").expect("the session's canned bytes");
         assert!(matches!(s.frames.try_recv(), Ok(TermFrame::Bytes(_))));
+        assert_eq!((t[2].id.as_str(), t[2].machine.name.as_str()), ("term_10", "nixos"));
+    }
+
+    #[test]
+    fn a_terminal_on_a_machine_thats_offline_is_away_and_opens_nothing() {
+        let b = FixtureBoard::new();
+        let nodes = b.nodes();
+        let rows = b.terminals();
+        let away: Vec<bool> = rows.iter().map(|t| machine_away(&t.machine, &nodes)).collect();
+        assert_eq!(away, [false, false, true], "nixos's node is offline");
+        let nixos = &rows[2];
+        assert_eq!(row_action(true, true, None), RowAction::Away, "even on a board that signs nothing");
+        assert_eq!(row_action(true, true, Some(&DeviceState::In)), RowAction::Away, "even one this app holds");
+        assert_eq!(row_action(false, true, Some(&DeviceState::In)), RowAction::Away);
+        assert_eq!(row_state(nixos, false, true, None).as_deref(), Some(AWAY));
+        assert_eq!(row_state(nixos, false, true, Some(&DeviceState::In)).as_deref(), Some("Away"));
+        // back online: as before
+        let mut back = nodes.clone();
+        back.iter_mut().filter(|n| n.name == "nixos").for_each(|n| n.online = true);
+        assert!(!machine_away(&nixos.machine, &back));
+        // a machine the board has no node for isn't away; nor is one with any node online
+        assert!(!machine_away(&nixos.machine, &[]));
+        let mut two = nodes.clone();
+        two.push(from(json!({"id": "node_9", "name": "nixos-2", "machine": {"id": "machine_3", "name": "nixos"}, "online": true})));
+        assert!(!machine_away(&nixos.machine, &two), "another node on it is online");
+        // a ref with only a name matches by name
+        let by_name: pb::MachineRef = from(json!({"name": "nixos"}));
+        assert!(machine_away(&by_name, &nodes));
     }
 
     #[test]
