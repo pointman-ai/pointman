@@ -63,6 +63,11 @@ mod mac {
             next_terminal::set_settings(s, cx);
         }
 
+        /// your terminal panes' settings (theme, opacity), for every pane's look
+        pub fn set_terminal_config(c: &next_board::TerminalConfig, cx: &mut App) {
+            next_terminal::set_terminal_config(c, cx);
+        }
+
         /// whether a terminal has the keyboard
         pub fn focused(window: &Window, cx: &App) -> bool {
             next_terminal::focused(window, cx).is_some()
@@ -230,6 +235,7 @@ mod elsewhere {
     impl Terminals {
         pub fn register(_: &mut Keys) {}
         pub fn set_settings(_: &Settings, _: &mut App) {}
+        pub fn set_terminal_config(_: &next_board::TerminalConfig, _: &mut App) {}
         pub fn focused(_: &Window, _: &App) -> bool {
             false
         }

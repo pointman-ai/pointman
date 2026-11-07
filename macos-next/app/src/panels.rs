@@ -2326,6 +2326,22 @@ mod tests {
         });
     }
 
+    /// Your terminal panes' settings from the board are the terminals' look from launch: the theme's colours and the
+    /// opacity (Ghostty's background-opacity).
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn the_boards_terminal_settings_are_the_terminals_look(cx: &mut TestAppContext) {
+        let board = next_board::fixture_with(|f| {
+            f.terminal_config.opacity = 0.6;
+            f.terminal_config.theme = "amber".into();
+        });
+        let (_root, cx) = open_on(cx, board);
+        let look = cx.update(|_, cx| next_terminal::look(cx));
+        assert_eq!(look.opacity, 0.6);
+        assert_eq!(look.background, "#0a0600", "amber's terminal, not the day theme's");
+        assert!(next_terminal::engine::config_text(&look).contains("background-opacity = 0.6"), "{}", next_terminal::engine::config_text(&look));
+    }
+
     #[gpui::test]
     fn the_extensions_row_hosts_the_panes_and_their_controls_work_by_keys_and_clicks(cx: &mut TestAppContext) {
         use next_board::PaneInput;

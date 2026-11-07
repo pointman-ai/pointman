@@ -76,6 +76,8 @@ impl Item {
 pub struct Root {
     pub board: SharedBoard,
     pub board_version: Cell<u64>,
+    /// your terminal panes' settings as the terminals have them (the board's `app.panes.terminal.*`)
+    terminal_config: next_board::TerminalConfig,
     settings_window: Option<AnyWindowHandle>,
     window_id: WindowId,
     /// the trace navigator and the telemetry board, made when their sidebar row is first opened
@@ -161,10 +163,13 @@ impl Root {
         Terminals::register(&mut keys);
         keys.adopt(&settings.keys);
         Terminals::set_settings(&settings, cx);
+        let terminal_config = board.borrow().terminal_config();
+        Terminals::set_terminal_config(&terminal_config, cx);
         let zoom = settings.zoom;
         let version = board.borrow().version();
         let mut root = Root {
             board_version: Cell::new(version),
+            terminal_config,
             settings_window: None,
             window_id: window.window_handle().window_id(),
             traces: None,
@@ -307,6 +312,11 @@ impl Root {
             }
         }
         self.board_version.set(v);
+        let tc = self.board.borrow().terminal_config();
+        if tc != self.terminal_config {
+            Terminals::set_terminal_config(&tc, cx);
+            self.terminal_config = tc;
+        }
         self.refresh_rows();
         let open = self.current_thread();
         self.items = self.place_items(&self.place.clone());
