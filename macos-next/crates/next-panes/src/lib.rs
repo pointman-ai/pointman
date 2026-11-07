@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton, Render, Window, div, prelude::*,
-    relative, rems,
+    px, relative, rems,
 };
 use next_actions::Action;
 use next_board::pb::{self, PaneFormat};
@@ -95,6 +95,8 @@ pub struct PanesView {
     at: Option<(TileId, Control)>,
     /// each blocks tile's controls as last drawn, in order: Tab's order and their accessibility nodes
     seen: HashMap<TileId, Rc<RefCell<Vec<Seen>>>>,
+    /// each blocks tile's scroll, so the control the keys are on can be brought into view
+    scrolls: RefCell<HashMap<TileId, gpui::ScrollHandle>>,
     /// a timer asks the board what came of the inputs while any waits
     polling: bool,
     /// the board's version when its panes were last read
@@ -133,6 +135,7 @@ impl PanesView {
             text_basis: HashMap::new(),
             at: None,
             seen: HashMap::new(),
+            scrolls: Default::default(),
             polling: false,
             seen_version: 0,
         }
@@ -410,12 +413,14 @@ impl PanesView {
                     live: !away,
                     vault: &vault,
                 };
+                let scroll = self.scrolls.borrow_mut().entry(id).or_default().clone();
                 let d = blocks::Draw { p: &p, ctx: &self.posts, key: &key, rects: &self.rects, node: A_BLOCK0 + s * blocks::NODES as u64, inputs: &inp };
                 main = main.child(
                     div()
                         .id(("tile-blocks", id as usize))
                         .size_full()
                         .overflow_y_scroll()
+                        .track_scroll(&scroll)
                         .when(away, |d| d.opacity(0.55))
                         .child(blocks::lines(&lines, &d)),
                 );
@@ -595,6 +600,28 @@ impl PanesView {
     }
 
     /// The control the keys are on, as an accessibility node (if it's in the focused tile and has one).
+    /// Scrolls the focused tile's pane so the control the keys are on is in view (it reads the rects of the last frame,
+    /// which a render clears: call it as the keys move, before the next render)
+    fn reveal_at(&self) {
+        let Some(n) = self.at_node() else { return };
+        let Some(r) = self.rects.borrow().get(&n).copied() else { return };
+        let Some(scroll) = self.scrolls.borrow().get(&self.tiles.focused).cloned() else { return };
+        let view = scroll.bounds();
+        if view.size.height <= px(0.) {
+            return;
+        }
+        let margin = px(8.);
+        let dy = if r.bottom() > view.bottom() - margin {
+            view.bottom() - margin - r.bottom()
+        } else if r.top() < view.top() + margin {
+            view.top() + margin - r.top()
+        } else {
+            return;
+        };
+        let o = scroll.offset();
+        scroll.set_offset(gpui::point(o.x, (o.y + dy).min(px(0.))));
+    }
+
     fn at_node(&self) -> Option<u64> {
         let (t, c) = self.at.as_ref().filter(|(t, _)| *t == self.tiles.focused)?;
         let n = self.seen.get(t)?.borrow().iter().position(|x| x.control.as_ref() == Some(c))?;
@@ -809,6 +836,7 @@ impl PanesView {
         } as usize;
         let c = stops[next].clone();
         self.at = Some((tile, c.clone()));
+        self.reveal_at();
         let text_box = match (&c, self.tiles.tile(tile).map(|t| &t.content)) {
             (Control::Field { block, field }, Some(Content::Extension(p))) => {
                 self.texts.get(&tiles::pane_key(p)).and_then(|m| m.get(&(block.clone(), field.clone()))).map(|t| t.0.clone())

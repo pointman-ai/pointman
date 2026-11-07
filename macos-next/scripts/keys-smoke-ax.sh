@@ -89,6 +89,14 @@ if q[0] == "has":
 if q[0] == "ident":
     # a node with this AXIdentifier (native_id) in the tree: a read-only row has one but no ref
     sys.exit(0 if any((n.get("native_id") or {}).get("value") == q[1] for n in walk(tree)) else 1)
+if q[0] == "where":
+    # the node with this identifier and the window root, with their bounds, for a failed click report
+    root = {k: v for k, v in tree.items() if k != "children"}
+    for n in walk(tree):
+        if (n.get("native_id") or {}).get("value") == q[1]:
+            print(json.dumps({"node": {k: v for k, v in n.items() if k != "children"}, "root": root}))
+            sys.exit(0)
+    sys.exit(1)
 if q[0] == "focused":
     for n in walk(tree):
         if "focused" in states(n):
@@ -616,6 +624,7 @@ try:
 except Exception:
     print(t.strip()[:300])
 '))"
+        BOUNDS=--include-bounds snap | { cat > "$work/where.json"; axq where "$1" < "$work/where.json"; axq where pane-pane_6 < "$work/where.json"; axq where pane-credential-token < "$work/where.json"; } | sed 's/^/  where: /'
         return 1
     }
     sleep 0.4
@@ -641,6 +650,9 @@ tab_to() {
 
 g_panes_tap_an_action() {
     to_release_18
+    # Ship sits below the window's fold in the 800 px window (its y is past the window's bottom), and AXPress refuses
+    # a node whose offscreen state is on: Tab to it first, which scrolls the pane to it, as a person would
+    tab_to "Ship"
     click_id "pane-button-go-ship"
     sleep 1
     ok "a click on Ship taps it, and the fixture's extension takes it" has "✓ Done"
