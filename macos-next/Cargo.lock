@@ -3766,6 +3766,7 @@ name = "next-live"
 version = "0.0.0"
 dependencies = [
  "base64 0.22.1",
+ "buffa-types",
  "chacha20poly1305",
  "futures",
  "hkdf",
