@@ -1,0 +1,327 @@
+//! Files on the board: the fixture behind `Board`'s file methods (fixtures/files.json, its bytes in fixtures/media), and
+//! the few readings of the API's file types that every view makes the same way.
+//!
+//! The fixture has two kinds of file: the real ones the Planning and Updates threads attach (as their posts' `linked`
+//! summaries describe them; their pictures are fixtures/img's), and four made for the files screen, posted in
+//! "Spike results": an image with two versions and pinned notes, a video with timed notes, a PDF and a CSV.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use serde_json::json;
+
+use crate::pb::__buffa::oneof::block::Family as F;
+use crate::pb::__buffa::oneof::file::Kind as K;
+use crate::pb::{
+    CreateNoteRequest, File, FilePost, FileSummary, FileVersion, Folder, Linked, ListPostsResponse, ListThreadFilesResponse,
+    Note, Post, Rendition, ThreadFile,
+};
+use crate::{FixtureBoard, from};
+
+const FILES: &str = include_str!("../fixtures/files.json");
+
+/// What a file is, by the name the API's summaries use: image, video, audio, page, model, document, timeline, other.
+pub fn kind_name(f: &File) -> &'static str {
+    match &f.kind {
+        Some(K::Image(_)) => "image",
+        Some(K::Video(_)) => "video",
+        Some(K::Audio(_)) => "audio",
+        Some(K::Page(_)) => "page",
+        Some(K::Model(_)) => "model",
+        Some(K::Document(_)) => "document",
+        Some(K::Timeline(_)) => "timeline",
+        Some(K::Custom(_)) => "custom",
+        Some(K::Other(_)) | None => "other",
+    }
+}
+
+/// The version a post or a link names, else the latest.
+pub fn version<'a>(f: &'a File, id: Option<&str>) -> Option<&'a FileVersion> {
+    id.and_then(|id| f.versions.iter().find(|v| v.id == id)).or_else(|| f.versions.first()).or(f.latest.as_option())
+}
+
+/// What a viewer loads: the first rendition that isn't a thumbnail, a poster or a waveform.
+pub fn main(v: &FileVersion) -> Option<&Rendition> {
+    v.renditions.iter().find(|r| !matches!(r.role.as_str(), "thumb" | "thumbnail" | "poster" | "waveform"))
+}
+
+/// A picture of it: the image itself, else a poster or a thumbnail.
+pub fn picture(v: &FileVersion) -> Option<&Rendition> {
+    v.renditions
+        .iter()
+        .find(|r| r.role == "image")
+        .or_else(|| v.renditions.iter().find(|r| matches!(r.role.as_str(), "poster" | "thumb" | "thumbnail")))
+}
+
+/// What a Files block draws for a file, at a version (the latest when unset).
+pub fn summary(f: &File, version_id: Option<&str>) -> FileSummary {
+    let v = version(f, version_id);
+    let renditions = v.map(|v| serde_json::to_value(&v.renditions).unwrap()).unwrap_or(json!([]));
+    let main = v.and_then(main).map(|r| serde_json::to_value(r).unwrap());
+    from(json!({"id": f.id, "name": f.name, "kind": kind_name(f), "version": v.map(|v| json!({"id": v.id})),
+                "number": v.map(|v| v.number), "main": main, "renditions": renditions}))
+}
+
+/// A file as GetFile has it, from what a post's `linked` says of it: one version, the one it names.
+fn file_of(s: &FileSummary) -> File {
+    let ver = json!({"id": s.version.as_option().map(|v| v.id.clone()).unwrap_or_default(), "number": s.number.unwrap_or(1),
+                     "renditions": serde_json::to_value(&s.renditions).unwrap()});
+    let main = s.main.as_option();
+    let kind = match s.kind.as_str() {
+        "image" => json!({"width": main.and_then(|m| m.width), "height": main.and_then(|m| m.height)}),
+        _ => json!({}),
+    };
+    let kind_key = match s.kind.as_str() {
+        k @ ("image" | "video" | "audio" | "page" | "model" | "document" | "timeline") => k,
+        _ => "other",
+    };
+    from(json!({"id": s.id, "name": s.name, "path": s.name, "project": "board", "versionCount": 1, "latest": ver,
+                "versions": [ver], kind_key: kind}))
+}
+
+#[derive(serde::Deserialize)]
+struct Doc {
+    files: Vec<serde_json::Value>,
+    notes: Vec<serde_json::Value>,
+    posts: HashMap<String, Vec<serde_json::Value>>,
+    folders: Vec<serde_json::Value>,
+}
+
+pub(crate) struct Fixture {
+    files: Vec<File>,
+    notes: Vec<Note>,
+    folders: Vec<Folder>,
+    /// the real threads' files, as their posts' `linked` describes them
+    linked: Vec<FileSummary>,
+    /// where each rendition's bytes are, by sha256
+    media: HashMap<String, PathBuf>,
+    next_note: u64,
+}
+
+fn dir() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+}
+
+impl Fixture {
+    /// The fixture, and the posts it adds to threads (thread id, posts).
+    pub(crate) fn new() -> (Fixture, Vec<(String, Vec<Post>)>) {
+        let doc: Doc = serde_json::from_str(FILES).expect("fixtures/files.json");
+        let files: Vec<File> = doc.files.into_iter().map(from).collect();
+        let notes: Vec<Note> = doc.notes.into_iter().map(from).collect();
+        let folders: Vec<Folder> = doc.folders.into_iter().map(from).collect();
+        let posts = doc.posts.into_iter().map(|(t, ps)| (t, ps.into_iter().map(from).collect())).collect();
+        let mut linked: Vec<FileSummary> = vec![];
+        for text in [crate::PLANNING, crate::UPDATES] {
+            let r: ListPostsResponse = serde_json::from_str(text).expect("posts the API's types read");
+            linked.extend(r.linked.as_option().map(|l| l.files.clone()).unwrap_or_default());
+        }
+        let mut media = HashMap::new();
+        for f in &files {
+            for r in f.versions.iter().flat_map(|v| &v.renditions) {
+                media.insert(r.sha256.clone(), dir().join("fixtures/media").join(&r.name));
+            }
+        }
+        for s in &linked {
+            let img = crate::fixture_image(&s.id);
+            if img.exists() && s.kind == "image" {
+                for r in &s.renditions {
+                    media.insert(r.sha256.clone(), img.clone());
+                }
+            }
+        }
+        (Fixture { files, notes, folders, linked, media, next_note: 800 }, posts)
+    }
+
+    fn summary(&self, id: &str, version: Option<&str>) -> Option<FileSummary> {
+        if let Some(f) = self.files.iter().find(|f| f.id == id) {
+            return Some(summary(f, version));
+        }
+        self.linked.iter().find(|s| s.id == id).cloned()
+    }
+
+    pub(crate) fn file(&self, id: &str) -> Option<File> {
+        let mut f = match self.files.iter().find(|f| f.id == id) {
+            Some(f) => f.clone(),
+            None => file_of(self.linked.iter().find(|s| s.id == id)?),
+        };
+        f.open_notes = self.notes.iter().filter(|n| n.file.as_option().is_some_and(|r| r.id == id) && !n.resolved).count() as i32;
+        if f.latest.as_option().is_none() {
+            if let Some(v) = f.versions.first().cloned() {
+                f.latest = v.into();
+            }
+        }
+        Some(f)
+    }
+
+    pub(crate) fn notes(&self, file: &str) -> Vec<Note> {
+        let mut ns: Vec<Note> = self.notes.iter().filter(|n| n.file.as_option().is_some_and(|r| r.id == file)).cloned().collect();
+        // in time order, those without a timecode last (ListNotes)
+        let at = |n: &Note| n.timecode.as_option().map(|d| d.seconds as f64 + d.nanos as f64 / 1e9);
+        ns.sort_by(|a, b| match (at(a), at(b)) {
+            (Some(x), Some(y)) => x.total_cmp(&y),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => a.created_at.as_option().map(|t| t.seconds).cmp(&b.created_at.as_option().map(|t| t.seconds)),
+        });
+        ns
+    }
+
+    pub(crate) fn add_note(&mut self, me: &str, req: CreateNoteRequest) -> Option<Note> {
+        let file = req.file.as_option()?.id.clone();
+        if self.file(&file).is_none() || req.text.trim().is_empty() {
+            return None;
+        }
+        self.next_note += 1;
+        let tc = req.timecode.as_option().map(|d| format!("{}.{:09}s", d.seconds, d.nanos));
+        let note: Note = from(json!({"id": format!("note_{}", self.next_note), "file": {"id": file},
+            "version": req.version.as_option().map(|v| json!({"id": v.id})), "text": req.text.trim(), "timecode": tc,
+            "x": req.x, "y": req.y, "author": {"id": "mem_2", "name": me}, "createdAt": "2026-11-07T09:00:00Z"}));
+        self.notes.push(note.clone());
+        Some(note)
+    }
+
+    pub(crate) fn resolve_note(&mut self, id: &str, resolved: bool) -> Option<Note> {
+        let n = self.notes.iter_mut().find(|n| n.id == id)?;
+        n.resolved = resolved;
+        Some(n.clone())
+    }
+
+    pub(crate) fn folder(&self, path: &str) -> Option<Folder> {
+        let path = path.trim_matches('/');
+        self.folders.iter().find(|f| f.path == path).cloned()
+    }
+
+    pub(crate) fn media(&self, r: &Rendition) -> Option<PathBuf> {
+        self.media.get(&r.sha256).filter(|p| p.exists()).cloned()
+    }
+}
+
+/// The files a post attaches, in order: (file, the version it pins).
+fn attached(p: &Post) -> impl Iterator<Item = (String, Option<String>)> + '_ {
+    p.blocks.iter().filter_map(|b| match &b.family {
+        Some(F::Files(f)) => Some(f.files.iter()),
+        _ => None,
+    })
+    .flatten()
+    .filter_map(|x| {
+        let file = x.file.as_option()?.id.clone();
+        Some((file, x.version.as_option().map(|v| v.id.clone())))
+    })
+}
+
+impl FixtureBoard {
+    pub(crate) fn fixture_thread_files(&self, thread: &str) -> ListThreadFilesResponse {
+        let mut out: Vec<ThreadFile> = vec![];
+        let mut linked: Vec<FileSummary> = vec![];
+        for p in self.posts.iter().filter(|(t, _)| t == thread).flat_map(|(_, ps)| ps) {
+            for (file, ver) in attached(p) {
+                let Some(s) = self.files.summary(&file, ver.as_deref()) else { continue };
+                let v = s.version.as_option().map(|v| v.id.clone());
+                out.push(from(json!({"post": {"id": p.id}, "file": {"id": file}, "version": v.as_ref().map(|v| json!({"id": v})),
+                                     "number": s.number})));
+                if !linked.iter().any(|l| l.id == s.id && l.version.as_option().map(|v| &v.id) == v.as_ref()) {
+                    linked.push(s);
+                }
+            }
+        }
+        let mut r = ListThreadFilesResponse { thread_files: out, ..Default::default() };
+        r.linked = Linked { files: linked, ..Default::default() }.into();
+        r
+    }
+
+    pub(crate) fn fixture_file_posts(&self, file: &str) -> Vec<FilePost> {
+        let mut out: Vec<(i64, FilePost)> = vec![];
+        for (thread, ps) in &self.posts {
+            let Some((ch, t)) = self.threads.iter().find(|(_, t)| &t.id == thread) else { continue };
+            for p in ps.iter().filter(|p| attached(p).any(|(f, _)| f == file)) {
+                let at = p.created_at.as_option().map(|t| t.seconds).unwrap_or(0);
+                let mut fp: FilePost = from(json!({"thread": {"id": t.id, "title": t.title, "channel": {"id": ch}}}));
+                fp.post = p.clone().into();
+                out.push((at, fp));
+            }
+        }
+        out.sort_by(|a, b| b.0.cmp(&a.0));
+        out.into_iter().map(|(_, p)| p).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Board, FixtureBoard};
+
+    use super::*;
+
+    #[test]
+    fn a_threads_files_come_from_its_posts() {
+        let b = FixtureBoard::new();
+        let r = b.thread_files("thr_30002");
+        let ids: Vec<&str> = r.thread_files.iter().map(|f| f.file.as_option().unwrap().id.as_str()).collect();
+        assert_eq!(ids, ["file_9001", "file_9002", "file_9003", "file_9004", "file_9001"]);
+        assert_eq!(r.thread_files[0].number, Some(2));
+        let linked = r.linked.as_option().unwrap();
+        assert_eq!(linked.files.len(), 4, "one summary per file and version");
+        let updates = b.thread_files("thr_17421");
+        assert_eq!(updates.thread_files.len(), 3);
+        assert_eq!(updates.linked.as_option().unwrap().files[0].kind, "image");
+        assert!(b.thread_files("thr_nope").thread_files.is_empty());
+    }
+
+    #[test]
+    fn a_file_has_its_versions_newest_first_and_its_open_notes() {
+        let b = FixtureBoard::new();
+        let f = b.file("file_9001").unwrap();
+        assert_eq!(kind_name(&f), "image");
+        assert_eq!(f.versions.iter().map(|v| v.number).collect::<Vec<_>>(), [2, 1]);
+        assert_eq!(f.open_notes, 2);
+        assert_eq!(version(&f, Some("ver_9101")).unwrap().number, 1);
+        assert_eq!(version(&f, None).unwrap().number, 2);
+        let v = b.file("file_9002").unwrap();
+        assert_eq!(main(v.versions.first().unwrap()).unwrap().role, "video");
+        assert_eq!(picture(v.versions.first().unwrap()).unwrap().role, "poster");
+        // a real thread's file, from its summary
+        let real = b.file("file_2610").unwrap();
+        assert_eq!(kind_name(&real), "image");
+        assert_eq!(real.latest.as_option().unwrap().number, 1);
+        assert!(b.file("file_1").is_none());
+    }
+
+    #[test]
+    fn notes_in_time_order_then_added_and_resolved() {
+        let mut b = FixtureBoard::new();
+        let ns = b.notes("file_9002");
+        assert_eq!(ns.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), ["note_704", "note_705", "note_706"]);
+        let req: CreateNoteRequest = from(json!({"file": {"id": "file_9002"}, "version": {"id": "ver_9201"}, "text": " At 3s ",
+                                                  "timecode": "3s"}));
+        let n = b.add_note(req).unwrap();
+        assert_eq!(n.text, "At 3s");
+        assert_eq!(n.timecode.as_option().unwrap().seconds, 3);
+        assert_eq!(b.notes("file_9002")[1].id, n.id, "in time order: after 1.5s, before 4s");
+        let open = b.file("file_9002").unwrap().open_notes;
+        b.resolve_note(&n.id, true).unwrap();
+        assert_eq!(b.file("file_9002").unwrap().open_notes, open - 1);
+        let empty: CreateNoteRequest = from(json!({"file": {"id": "file_9002"}, "text": "  "}));
+        assert!(b.add_note(empty).is_none());
+    }
+
+    #[test]
+    fn posts_a_file_is_on_folders_and_bytes() {
+        let b = FixtureBoard::new();
+        let ps = b.file_posts("file_9001");
+        assert_eq!(ps.len(), 2);
+        assert_eq!(ps[0].post.as_option().unwrap().id, "post_50402", "newest first");
+        assert_eq!(ps[0].thread.as_option().unwrap().title, "Spike results");
+        let root = b.folder("").unwrap();
+        assert_eq!(root.root.as_deref(), Some("/Users/james/Pointman"));
+        assert!(root.entries[0].dir);
+        let renders = b.folder("renders/").unwrap();
+        assert_eq!(renders.entries[0].file.as_option().unwrap().id, "file_9001");
+        assert!(b.folder("nope").is_none());
+        let f = b.file("file_9002").unwrap();
+        let mp4 = b.media(main(f.versions.first().unwrap()).unwrap()).unwrap();
+        assert!(mp4.ends_with("demo-cut.mp4") && mp4.exists());
+        let real = b.file("file_2610").unwrap();
+        assert!(b.media(main(real.latest.as_option().unwrap()).unwrap()).is_some(), "fixtures/img's picture");
+        let tgz = b.file("file_3711").unwrap();
+        assert!(b.media(main(tgz.latest.as_option().unwrap()).unwrap()).is_none(), "bytes this Mac hasn't got");
+    }
+}
