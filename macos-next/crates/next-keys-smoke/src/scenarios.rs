@@ -713,11 +713,11 @@ needs! {
     /// newest: a long thread opens at its newest post and stays there through resizes; your own new post comes into view
     g_newest_post_in_sight => "needs the thread view's scroll position to read (newest post in sight)";
     /// drop: Rota dropped on each half of a page panel at 100% and 150%
-    g_drop_on_a_page_panel => "needs panels and the page panel";
+    g_drop_on_a_page_panel => "needs the page panel (a native web view in a panel) and dropping on it";
     /// media: scroll and ⌘= ⌘0 zoom an image or video at the pointer; a PDF's ⌘-scroll
     g_media_zoom => "needs the file viewer's zoom keys (⌘= ⌘0 on an image)";
     /// files: a member link opens their profile in a focused panel; again adds none
-    g_files_profile_panel => "needs profiles and panels";
+    g_files_profile_panel => "needs profiles (a profile panel)";
     /// market: Extensions' search, ↩ I h T ⌫ B; ⇧⌘X opens it; the sidebar's lists open as panels
     g_market_extensions_by_keys => "needs the Extensions marketplace (go.extensions)";
     /// updates: a ready build waits while a reply is half typed; the prompt's Esc and ↩; ⌃⌘U checks
@@ -733,7 +733,7 @@ needs! {
     /// control: ⌃⌘R takes control of a Mac in a screen pane; keys go to it; Esc Esc gives it back
     g_control_screen_pane => "needs the screen pane";
     /// sideinpanel: a side thread inside its thread's panel; ⌥⌘← → move the keys; ⇧⌘O takes it out; ⌘W closes it
-    g_sideinpanel_side_thread_keys => "needs side threads and panels";
+    g_sideinpanel_side_thread_keys => "needs side threads inside a thread's panel";
     /// signinkeep: /github add opens a sign-in form; ↩ opens its page; the code closes both
     g_signinkeep_sign_in_form => "needs the reply box's sign-in form and the page panel";
     /// tracekeep: Settings › Privacy's trace retention by → ←, with a confirm on shorter
@@ -753,7 +753,7 @@ needs! {
     /// pickers: What goes here?'s 4 swaps in the Terminal picker; ↓↓↩ picks a machine; Esc back
     g_pickers_what_goes_here => "needs a terminal in a panel (next-terminal, vel29/term2's): What goes here?'s 4 says so";
     /// opens: an opened thread lands on its newest or first unread post, marked; layouts mark only new posts
-    g_opens_open_marks => "needs panels, saved layouts and the post mark";
+    g_opens_open_marks => "needs saved layouts (the pane area's: vel29/term2) and the post mark";
     /// read: a read approval's card: ↩ approves after the owner's check, Esc closes, ⌫ denies
     g_read_approval_card => "needs approvals (the read card)";
     /// clicks: inbox, Needs you, search results, project and Today cards open on a click on their words
@@ -779,11 +779,11 @@ needs! {
     /// pinned: ⇧P pins, ⌥⇧P pins a side thread's root; the Pinned panel, ↩ opens, ⌫ unpins
     g_pinned_posts => "needs pinned posts (post.pin) and the Pinned panel";
     /// paneldrag: every kind of panel drags onto the thread's half; Esc cancels
-    g_paneldrag_every_panel => "needs panels in the main window";
+    g_paneldrag_every_panel => "needs dragging a panel onto another (the pane area's layout: vel29/term2)";
     /// taskclose: ⌥⌘X closes a task as not needed, ⌥⌘O as a duplicate, ⌥⌘⌫ deletes it
     g_taskclose_close_and_delete => "needs task closing keys on the project board (⌥⌘X ⌥⌘O ⌥⌘⌫)";
     /// termcopy: a drag in a terminal panel copies on mouse-up; a double-click copies a word
-    g_termcopy_copy_on_select => "needs terminal panels";
+    g_termcopy_copy_on_select => "needs a terminal in a panel (next-terminal, vel29/term2's)";
     /// linktask: ⇧T on a post suggests tasks; Esc links none; ↩ links one; the menu unlinks
     g_linktask_link_to_task => "needs Link to Task (post.link_task)";
     /// movetask: ⌥⌘P moves a task to another project, under an epic

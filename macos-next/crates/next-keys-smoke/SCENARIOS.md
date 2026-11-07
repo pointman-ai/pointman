@@ -53,9 +53,9 @@ runs the ignored ones too, and each fails with what it needs). Round 1 was 20 pa
 | | | | | | `s13x_a_new_panel_where_theres_room` | pass |
 | 14 | main.swift:5556 | `j`, `enter`, `delete`, `e` | Needs you | ↩ approves after the owner's check; ⌫ denies; e dismisses | `s14_approvals_by_keys` | ignored: approvals in Needs you |
 | newest | main.swift:270 | none | thread panel | a long thread opens at its newest post and stays there | `g_newest_post_in_sight` | ignored: the thread view's scroll position to read (newest post in sight) |
-| drop | main.swift:649 | `cmd+d`, `cmd+w` | thread + page panel | Rota dropped on a page panel's halves | `g_drop_on_a_page_panel` | ignored: panels and the page panel |
+| drop | main.swift:649 | `cmd+d`, `cmd+w` | thread + page panel | Rota dropped on a page panel's halves | `g_drop_on_a_page_panel` | ignored: the page panel (a native web view in a panel) and dropping on it |
 | media | main.swift:1033 | `cmd+=`, `cmd+0`, scroll | file viewer | zoom an image at the pointer; ⌘= ⌘0 the image only | `g_media_zoom` | ignored: the file viewer's zoom keys (⌘= ⌘0 on an image) |
-| files | PanelRoutes.swift:36 | none | two thread panels | a member link opens a profile panel | `g_files_profile_panel` | ignored: profiles and panels |
+| files | PanelRoutes.swift:36 | none | two thread panels | a member link opens a profile panel | `g_files_profile_panel` | ignored: profiles (a profile panel) |
 | market | main.swift:2106 | `c a m enter`, `i h t / delete b`, `shift+cmd+x` | Extensions search | Extensions by keys; ⇧⌘X; sidebar lists open as panels | `g_market_extensions_by_keys` | ignored: the Extensions marketplace (go.extensions) |
 | updates | Updates.swift:9 | `enter`/`escape` on the prompt, `ctrl+cmd+u` | reply box, prompt | a ready build waits for a half-typed reply | `g_updates_prompt` | ignored: the updates prompt |
 | node | main.swift:2738 | none |  | This Mac's node registers, names, settings | `g_node_this_mac` | ignored: This Mac's node |
@@ -63,7 +63,7 @@ runs the ignored ones too, and each fails with what it needs). Round 1 was 20 pa
 | replies | main.swift:3380 | `k enter`, `i`, `shift+g q`, `f` | posts | ↩ opens a side thread; i types; Q quotes; F follows | `g_replies_side_threads` | ignored: side threads (post.open_side, post.quote, post.follow) |
 | sidelong | SideLong.swift:102 | `enter` | side thread reply box | a long paste posts whole in a side thread | `g_sidelong_side_thread_paste` | ignored: side threads in their own panel |
 | control | Control.swift:77 | `ctrl+cmd+r`, `escape escape` | screen pane | take and give back control of a Mac | `g_control_screen_pane` | ignored: the screen pane |
-| sideinpanel | SideInPanel.swift:16 | `opt+cmd+arrows`, `shift+cmd+o`, `cmd+w` | side thread | a side thread inside its thread's panel | `g_sideinpanel_side_thread_keys` | ignored: side threads and panels |
+| sideinpanel | SideInPanel.swift:16 | `opt+cmd+arrows`, `shift+cmd+o`, `cmd+w` | side thread | a side thread inside its thread's panel | `g_sideinpanel_side_thread_keys` | ignored: side threads inside a thread's panel |
 | signinkeep | SignInKeep.swift:164 | `/github add`, `enter`, `escape` | reply box | the sign-in form outlives its page | `g_signinkeep_sign_in_form` | ignored: the reply box's sign-in form and the page panel |
 | tracekeep | TraceKeep.swift:43 | `right`, `left`, `enter`, `escape` | Settings | trace retention by → ←, confirm when shorter | `g_tracekeep_trace_retention` | ignored: Settings › Privacy & Security's trace retention |
 | awake | AwakeKeys.swift:58 | `2`, `4`, `z`, `enter`, `escape` | Settings › Machines | Keep awake's modes by keys | `g_awake_keep_awake_keys` | ignored: Keep awake's keys (modes, Z) in Settings › Machines |
@@ -75,7 +75,7 @@ runs the ignored ones too, and each fails with what it needs). Round 1 was 20 pa
 | search | SearchTasks.swift:53 | `cmd+f`, `AGC-16 enter`, `cmd+k` | search field | a task ref opens its card; ⌘K puts it first | `g_search_tasks_and_jump` | ignored: search (go.search) and Jump To (go.jump) |
 | jumps | main.swift:3517 | `opt+cmd+u` | posts | a link lands on its post, marked | `g_jumps_post_links` | ignored: post links (pointman://) and thread.side_root |
 | pickers | PickerKeys.swift:10 | `4`, `down down enter`, `2`, `escape` | What goes here? | the Terminal picker by keys | `g_pickers_what_goes_here` | ignored: a terminal in a panel (next-terminal, vel29/term2's): What goes here?'s 4 says so |
-| opens | OpenMarks.swift:16 | `shift+y`, `k`, `g g` | thread list | an opened thread lands on its newest or first unread post | `g_opens_open_marks` | ignored: panels, saved layouts and the post mark |
+| opens | OpenMarks.swift:16 | `shift+y`, `k`, `g g` | thread list | an opened thread lands on its newest or first unread post | `g_opens_open_marks` | ignored: saved layouts (the pane area's: vel29/term2) and the post mark |
 | read | ReadCards.swift:34 | `enter`, `escape`, `delete` | read card | ↩ approves, Esc closes, ⌫ denies | `g_read_approval_card` | ignored: approvals (the read card) |
 | clicks | CardClicks.swift:374 | clicks | lists and cards | a click on a card's words opens it | `g_clicks_on_a_thread_rows_words` | pass |
 | | | | | | `g_clicks_on_other_cards` | ignored: inbox and Needs you panels, search and Today cards |
@@ -95,9 +95,9 @@ runs the ignored ones too, and each fails with what it needs). Round 1 was 20 pa
 | chrome | Chrome.swift:18 | none |  | each theme's chrome colour | `g_chrome_theme_chrome` | ignored: the themes' chrome colours on the window |
 | threadmenu | ThreadRowMenu.swift:65 | `cmd+delete`, `shift+cmd+u`, `cmd+enter` | thread list | a row's menu and its keys | `g_threadmenu_row_menu_and_keys` | ignored: the thread row's menu (needs.dismiss, needs.complete on a row) |
 | pinned | PinnedKeys.swift:38 | `shift+p`, `opt+shift+p`, `enter`, `delete` | posts, Pinned | pin and unpin; the Pinned panel | `g_pinned_posts` | ignored: pinned posts (post.pin) and the Pinned panel |
-| paneldrag | PanelPickup.swift:28 | `escape`, drags | panels | every panel kind drags onto the thread | `g_paneldrag_every_panel` | ignored: panels in the main window |
+| paneldrag | PanelPickup.swift:28 | `escape`, drags | panels | every panel kind drags onto the thread | `g_paneldrag_every_panel` | ignored: dragging a panel onto another (the pane area's layout: vel29/term2) |
 | taskclose | TaskClose.swift:113 | `opt+cmd+x`, `opt+cmd+o`, `opt+cmd+delete` | board card | close as not needed, duplicate; delete | `g_taskclose_close_and_delete` | ignored: task closing keys on the project board (⌥⌘X ⌥⌘O ⌥⌘⌫) |
-| termcopy | TermCopy.swift:11 | mouse | terminal panel | copy on select | `g_termcopy_copy_on_select` | ignored: terminal panels |
+| termcopy | TermCopy.swift:11 | mouse | terminal panel | copy on select | `g_termcopy_copy_on_select` | ignored: a terminal in a panel (next-terminal, vel29/term2's) |
 | linktask | LinkTaskKeys.swift:55 | `shift+t`, `escape`, `enter` | posts | Link to Task by keys | `g_linktask_link_to_task` | ignored: Link to Task (post.link_task) |
 | movetask | MoveTaskKeys.swift:167 | `opt+cmd+p`, `enter` | board card | move a task to another project | `g_movetask_move_to_project` | ignored: Move to Project (⌥⌘P) on the project board |
 | refcards | RefCards.swift:81 | `opt+cmd+l`, `enter` | board card | a card's references | `g_refcards_card_references` | ignored: the references picker (⌥⌘L) on a card |
