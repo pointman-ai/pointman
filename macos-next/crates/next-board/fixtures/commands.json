@@ -3,7 +3,66 @@
   {
    "name": "spawn",
    "usage": "/spawn <name> [client] [machine] [~/folder] [--profile <profile>]",
-   "summary": "Start a new agent in this thread, or bring back a despawned one; lines below the command are its task, which it starts on at once"
+   "summary": "Start a new agent in this thread, or bring back a despawned one; lines below the command are its task, which it starts on at once",
+   "args": [
+    {
+     "name": "name",
+     "hint": "a name for the agent"
+    },
+    {
+     "name": "client",
+     "omittable": true,
+     "choices": [
+      "claude",
+      "claude:opus",
+      "claude:haiku",
+      "codex"
+     ]
+    },
+    {
+     "name": "machine",
+     "omittable": true,
+     "choices": [
+      "mac-m4",
+      "jamess-macbook-air",
+      "nixos"
+     ]
+    },
+    {
+     "name": "folder",
+     "omittable": true,
+     "prefixes": [
+      "~/",
+      "/"
+     ],
+     "choicesBy": {
+      "arg": "machine",
+      "values": {
+       "mac-m4": {
+        "values": [
+         "~/vel29",
+         "~/pointman"
+        ]
+       },
+       "nixos": {
+        "values": [
+         "~/src"
+        ]
+       }
+      }
+     }
+    },
+    {
+     "name": "profile",
+     "omittable": true,
+     "flag": "--profile",
+     "hint": "an agent profile",
+     "choices": [
+      "loupe",
+      "shipwright"
+     ]
+    }
+   ]
   },
   {
    "name": "despawn",
@@ -70,6 +129,30 @@
     },
     {
      "name": "revoke"
+    }
+   ],
+   "args": [
+    {
+     "name": "name",
+     "verbs": [
+      "create",
+      "revoke"
+     ],
+     "hint": "the token's name"
+    },
+    {
+     "name": "role",
+     "omittable": true,
+     "verbs": [
+      "create"
+     ],
+     "choices": [
+      "member",
+      "reader",
+      "projects",
+      "daemon",
+      "admin"
+     ]
     }
    ]
   },

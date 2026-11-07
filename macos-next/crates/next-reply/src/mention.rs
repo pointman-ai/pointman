@@ -6,9 +6,10 @@
 //!
 //! And "/" at the start of a reply: the board's commands (`Board::commands`, core's ListCommands), as the Mac's
 //! `CommandSuggestions` lists them (ios/MessageBoard/Support/Commands.swift): those starting with what's typed, a pick
-//! puts `/name ` in.
+//! puts `/name ` in. After it, what its arguments can be (`Board::command_args`: its verbs, choices and flags), a pick
+//! putting the word in with a space for the next.
 
-use next_board::{Board, Member};
+use next_board::{ArgChoice, Board, Member};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -18,6 +19,8 @@ pub enum Kind {
     Task,
     /// a slash command: `insert` is its name, `name` its summary
     Command,
+    /// what a slash command's argument can be: `insert` the word, `name` what it's for
+    Arg,
 }
 
 /// One line of the list.
@@ -58,7 +61,7 @@ impl Kind {
     /// what goes before the insert in the text
     pub fn prefix(self) -> &'static str {
         match self {
-            Kind::Task => "",
+            Kind::Task | Kind::Arg => "",
             Kind::Command => "/",
             _ => "@",
         }
@@ -80,6 +83,8 @@ pub enum Query {
     Task(String),
     /// the command word after a reply's first "/", lowercased
     Command(String),
+    /// past the command word: the command (lowercased) and the rest of the line, its last word being typed
+    Arg(String, String),
 }
 
 /// The word at the end of the text, if it's one to complete: `@s` (lowercased), or `vel-2` (a project key, a dash,
@@ -93,6 +98,11 @@ pub fn query(text: &str) -> Option<Query> {
     let word = text.rsplit(|c: char| c == ' ' || c == '\n').next()?;
     if let Some(rest) = word.strip_prefix('@') {
         return Some(Query::Mention(rest.to_lowercase()));
+    }
+    if let Some((cmd, args)) = text.strip_prefix('/').and_then(|r| r.split_once(' '))
+        && !text.contains('\n')
+    {
+        return Some(Query::Arg(cmd.to_lowercase(), args.to_string()));
     }
     let (key, digits) = word.split_once('-')?;
     let key_ok = (1..=10).contains(&key.len()) && key.chars().all(|c| c.is_ascii_alphabetic());
@@ -161,11 +171,20 @@ impl Picker {
     /// Who or what to suggest for the text: in this thread, then this board, then those who'd answer now; others once
     /// what's typed matches them. Robots last, apart. A task ref's matches by their refs.
     pub fn suggestions(&self, text: &str) -> Vec<Suggestion> {
+        self.suggestions_with(text, |_, _| vec![])
+    }
+
+    /// `suggestions`, with a slash command's arguments from `args` (the board's `command_args`).
+    pub fn suggestions_with(&self, text: &str, args: impl Fn(&str, &str) -> Vec<ArgChoice>) -> Vec<Suggestion> {
         let q = match query(self.typed.as_deref().unwrap_or(text)) {
             Some(q) if Some(&q) != self.dismissed.as_ref() => q,
             _ => return vec![],
         };
         match q {
+            Query::Arg(cmd, typed) => args(&cmd, &typed)
+                .into_iter()
+                .map(|c| Suggestion { insert: c.value, name: c.hint, kind: Kind::Arg, here: false, active: false })
+                .collect(),
             Query::Task(word) => self.tasks.iter().filter(|t| t.insert.starts_with(&word)).take(8).cloned().collect(),
             // every command that starts so: the list scrolls past a few
             Query::Command(word) => self.commands.iter().filter(|c| c.insert.starts_with(&word)).cloned().collect(),
@@ -369,6 +388,33 @@ mod tests {
         assert_eq!(p.suggestions("@spa").last().map(|s| s.kind), Some(Kind::Robot));
     }
 
+    /// CommandInputTests: once a command is typed, what its arguments can be; a pick puts the word in and a space
+    #[test]
+    fn a_commands_arguments_come_after_it() {
+        let board = next_board::FixtureBoard::new();
+        let mut p = Picker::default();
+        p.load(&board, "thr_28818");
+        let args = |c: &str, t: &str| board.command_args(c, t);
+        let inserts = |s: &[Suggestion]| s.iter().map(|s| s.insert.clone()).collect::<Vec<_>>();
+        let mut text = "/token ".to_string();
+        let shown = p.suggestions_with(&text, args);
+        assert_eq!(inserts(&shown), ["list", "create", "revoke"]);
+        assert_eq!((shown[0].label(), shown[0].kind), ("list".to_string(), Kind::Arg));
+        assert!(p.step(1, &mut text, &shown));
+        assert_eq!(text, "/token create", "↓ shows it in the text");
+        assert!(p.pick(&mut text, &shown));
+        assert_eq!(text, "/token create ", "Return takes it, a space for the next");
+        assert!(p.suggestions_with(&text, args).is_empty(), "a name: nothing to pick from");
+        let mut text = "/token create ci re".to_string();
+        p.text_changed(&text);
+        let shown = p.suggestions_with(&text, args);
+        assert_eq!(inserts(&shown), ["reader"]);
+        assert!(p.pick(&mut text, &shown));
+        assert_eq!(text, "/token create ci reader ");
+        assert!(p.suggestions_with("/token list", args).is_empty(), "typed in full: Return runs it");
+        assert!(p.suggestions("/token ").is_empty(), "without the board's arguments, none");
+    }
+
     /// CommandInputTests: "/" at the start lists the commands, what's typed after it narrows them, a space ends it
     #[test]
     fn slash_lists_the_boards_commands() {
@@ -377,7 +423,9 @@ mod tests {
         p.load(&board, "thr_28818");
         assert_eq!(query("/"), Some(Query::Command("".into())));
         assert_eq!(query("/SP"), Some(Query::Command("sp".into())));
-        assert_eq!(query("/spawn "), None, "past the command word");
+        assert_eq!(query("/spawn "), Some(Query::Arg("spawn".into(), "".into())), "past the command word: its arguments");
+        assert_eq!(query("/Token create c"), Some(Query::Arg("token".into(), "create c".into())));
+        assert_eq!(query("/spawn x @ve"), Some(Query::Mention("ve".into())), "an @name in it is still a name");
         assert_eq!(query("a /sp"), None, "only at the start of a reply");
         assert_eq!(query("/a\nb"), None);
         let all = p.suggestions("/");

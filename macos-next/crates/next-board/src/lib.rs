@@ -111,6 +111,94 @@ pub fn fixture_commands() -> Vec<Command> {
     serde_json::from_str::<pb::ListCommandsResponse>(COMMANDS).expect("commands the API's types read").commands
 }
 
+/// One thing that can come next in a slash command's arguments: a verb, a choice, or a flag, and what it's for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ArgChoice {
+    pub value: String,
+    /// a verb's summary, the argument's hint, or its name
+    pub hint: String,
+}
+
+/// The commands core runs for you only, never posting (MB-224: /member, /token, /machine, /pair): core marks them
+/// `private`, and these are, too, before its list has come. `/secrets share` posts its chip, so it isn't one.
+pub const PRIVATE_COMMANDS: [&str; 4] = ["member", "token", "machine", "pair"];
+
+/// The private command a reply's text is (its name), or None to post it as usual.
+pub fn private_command(text: &str, commands: &[Command]) -> Option<String> {
+    let t = text.trim();
+    let word = t.strip_prefix('/')?.split_whitespace().next()?.to_lowercase();
+    let private = commands.iter().find(|c| c.name == word).is_some_and(|c| c.private) || PRIVATE_COMMANDS.contains(&word.as_str());
+    private.then_some(word)
+}
+
+/// What can be typed next after `/command `, `typed` being the rest of the line so far (its last word the one being
+/// typed), as the Mac's `CommandInput` reads it (ios/MessageBoard/Support/Commands.swift): the command's verbs first;
+/// then the choices of the argument being typed (for an earlier argument's value, when they depend on it: a machine's
+/// folders), or of the flag just typed (`--profile`); and after the first argument, the flags not given yet. Each starts
+/// with what's typed of the word, and the word as typed already isn't offered again. Past an argument that takes the
+/// rest of the line there's nothing to offer.
+pub fn command_args_of(commands: &[Command], command: &str, typed: &str) -> Vec<ArgChoice> {
+    use std::collections::HashMap;
+    let Some(cmd) = commands.iter().find(|c| c.name.eq_ignore_ascii_case(command)) else { return vec![] };
+    let words: Vec<&str> = typed.split(' ').collect();
+    let partial = words.last().copied().unwrap_or("").to_lowercase();
+    let done: Vec<&str> = words[..words.len() - 1].iter().copied().filter(|w| !w.is_empty()).collect();
+    let fits = |v: &str| v.to_lowercase().starts_with(&partial) && v.to_lowercase() != partial;
+    let hint = |a: &pb::command::Arg| a.hint.clone().unwrap_or_else(|| a.name.clone());
+    let choices = |a: &pb::command::Arg, earlier: &HashMap<String, String>| -> Vec<ArgChoice> {
+        let by = a.choices_by.as_option().and_then(|by| earlier.get(&by.arg).and_then(|v| by.values.get(v))).map(|c| c.values.clone());
+        by.unwrap_or_else(|| a.choices.clone()).into_iter().filter(|v| fits(v)).map(|value| ArgChoice { value, hint: hint(a) }).collect()
+    };
+    if !cmd.verbs.is_empty() && done.is_empty() {
+        return cmd.verbs.iter().filter(|v| fits(&v.name)).map(|v| ArgChoice { value: v.name.clone(), hint: v.summary.clone() }).collect();
+    }
+    let verb = if cmd.verbs.is_empty() { None } else { done.first().copied() };
+    // an extension's arguments come only after their verbs
+    let args: Vec<&pb::command::Arg> = cmd
+        .args
+        .iter()
+        .filter(|a| a.verbs.is_empty() || verb.is_some_and(|v| a.verbs.iter().any(|x| x.eq_ignore_ascii_case(v))))
+        .collect();
+    let flag_of = |w: &str| args.iter().copied().find(|a| a.flag.as_deref().is_some_and(|f| f.eq_ignore_ascii_case(w)));
+    // the words given, flags and their values taken out
+    let (mut given, mut flagged, mut earlier) = (vec![], vec![], HashMap::new());
+    let mut i = 0;
+    while i < done.len() {
+        if let Some(a) = flag_of(done[i]) {
+            if i + 1 == done.len() {
+                return choices(a, &earlier); // the word being typed is the flag's value
+            }
+            flagged.push(a.name.clone());
+            earlier.insert(a.name.clone(), done[i + 1].to_string());
+            i += 2;
+            continue;
+        }
+        given.push(done[i]);
+        i += 1;
+    }
+    let positional: Vec<&pb::command::Arg> = args.iter().copied().filter(|a| a.flag.is_none()).collect();
+    // the verb is the first word: one of the arguments when its choices are the verbs, else apart from them
+    let verb_arg = positional.first().is_some_and(|a| cmd.verbs.iter().all(|v| a.choices.iter().any(|c| c.eq_ignore_ascii_case(&v.name))));
+    let skip = usize::from(verb.is_some() && !verb_arg);
+    let given = &given[skip.min(given.len())..];
+    for (a, w) in positional.iter().zip(given) {
+        earlier.insert(a.name.clone(), w.to_string());
+    }
+    let at = given.len();
+    if positional.iter().position(|a| a.rest).is_some_and(|r| at > r) {
+        return vec![];
+    }
+    let mut out = positional.get(at).map(|a| choices(a, &earlier)).unwrap_or_default();
+    if at > 0 || positional.is_empty() {
+        for a in args.iter().filter(|a| !flagged.contains(&a.name)) {
+            if let Some(f) = a.flag.as_deref().filter(|f| fits(f)) {
+                out.push(ArgChoice { value: f.to_string(), hint: hint(a) });
+            }
+        }
+    }
+    out
+}
+
 /// A reply as the box sends it: its words, who it answers, and its files.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Outgoing {
@@ -195,6 +283,16 @@ pub trait Board {
     /// What typing "/" in a reply offers (core's ListCommands); the fixture's few until a board asks core.
     fn commands(&self) -> Vec<Command> {
         fixture_commands()
+    }
+    /// What can come next after `/command ` with `typed` the rest of the line so far: from `commands()`' verbs,
+    /// arguments, choices and flags (`command_args_of`). A board that knows more (a live machine's folders) answers here.
+    fn command_args(&self, command: &str, typed: &str) -> Vec<ArgChoice> {
+        command_args_of(&self.commands(), command, typed)
+    }
+    /// Runs a slash command as you (core's RunCommand: `args` the rest of the line, `thread` where it was typed), and
+    /// its answer, for you only (it can hold a new token: shown once). A private one (/token, /member) never posts.
+    fn run_command(&mut self, command: &str, _args: &str, _thread: Option<&str>) -> Result<String, SendError> {
+        Err(SendError(format!("/{command} can't run on this board yet")))
     }
     /// marks a thread read
     fn read(&mut self, thread: &str);
@@ -336,6 +434,8 @@ pub struct FixtureBoard {
     files: files::Fixture,
     /// the files replies took: (the post, the file, its bytes)
     uploads: Vec<(String, Attachment, Vec<u8>)>,
+    /// the commands run (`run_command`): (its name, the rest of its line, its thread)
+    pub runs: Vec<(String, String, Option<String>)>,
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -492,7 +592,7 @@ impl FixtureBoard {
         }
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
             ("thr_30003".to_string(), response_of(BLOCKS))];
-        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![] }
+        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![] }
     }
 }
 
@@ -779,6 +879,28 @@ impl Board for FixtureBoard {
 
     fn reply(&mut self, thread: &str, text: &str) -> Option<Post> {
         self.send(thread, Outgoing { text: text.into(), ..Default::default() }).ok()
+    }
+
+    /// The fixture's answers: /token and /member from its own members, the rest a line saying it ran.
+    fn run_command(&mut self, command: &str, args: &str, thread: Option<&str>) -> Result<String, SendError> {
+        self.runs.push((command.to_string(), args.to_string(), thread.map(str::to_string)));
+        let words: Vec<&str> = args.split_whitespace().collect();
+        let reply = match (command, words.as_slice()) {
+            ("token", ["create", name, ..]) => {
+                format!("Token **{name}** made. Copy it now: it isn't shown again.\n\n`pm_fixture_{name}_7f3a9c`")
+            }
+            ("token", ["revoke", name, ..]) => format!("Token **{name}** revoked."),
+            ("token", [] | ["list", ..]) => "Tokens: **laptop-cli** (member, last used today), **ci** (daemon, never used).".into(),
+            ("member", [] | ["list", ..]) => {
+                let names: Vec<String> = self.members.iter().map(|m| format!("@{}", m.handle)).collect();
+                format!("{} members: {}", names.len(), names.join(", "))
+            }
+            ("member", ["add", who, ..]) => format!("{who} is a member now."),
+            ("member", ["remove", who, ..]) => format!("{who} is no longer a member."),
+            ("token" | "member", [verb, ..]) => return Err(SendError(format!("/{command} has no {verb}"))),
+            _ => format!("/{command} ran."),
+        };
+        Ok(reply)
     }
 
     fn send(&mut self, thread: &str, out: Outgoing) -> Result<Post, SendError> {
@@ -1261,6 +1383,48 @@ mod tests {
         let schema = b.workflow_schema();
         assert_eq!(schema.nodes.len(), 20);
         assert!(schema.nodes.iter().find(|k| k.kind == "field").unwrap().pure);
+    }
+
+    #[test]
+    fn command_args_offer_verbs_choices_and_flags() {
+        let b = FixtureBoard::new();
+        let values = |cmd: &str, typed: &str| -> Vec<String> { b.command_args(cmd, typed).into_iter().map(|c| c.value).collect() };
+        assert_eq!(values("token", ""), ["list", "create", "revoke"], "the verbs first");
+        assert_eq!(values("token", "cr"), ["create"]);
+        assert!(values("token", "create").is_empty(), "the word as typed isn't offered again");
+        assert!(values("token", "create ci").is_empty(), "a name: nothing to pick from");
+        assert_eq!(values("token", "create ci "), ["member", "reader", "projects", "daemon", "admin"], "that verb's arguments");
+        assert_eq!(values("token", "create ci re"), ["reader"]);
+        assert!(values("token", "revoke ci ").is_empty(), "revoke has no role");
+        assert!(values("spawn", "").is_empty(), "a new agent's name: nothing to pick from");
+        assert_eq!(values("spawn", "scout "), ["claude", "claude:opus", "claude:haiku", "codex", "--profile"], "then flags too");
+        assert_eq!(values("spawn", "scout claude:"), ["claude:opus", "claude:haiku"]);
+        assert_eq!(values("spawn", "scout claude m"), ["mac-m4"]);
+        assert_eq!(values("spawn", "scout claude mac-m4 "), ["~/vel29", "~/pointman", "--profile"], "that machine's folders");
+        assert_eq!(values("spawn", "scout claude nixos ~"), ["~/src"]);
+        assert_eq!(values("spawn", "scout --profile "), ["loupe", "shipwright"], "a flag's value");
+        assert_eq!(values("spawn", "scout --profile loupe "), ["claude", "claude:opus", "claude:haiku", "codex"], "a flag given isn't offered again");
+        assert_eq!(b.command_args("token", "")[0].hint, "", "a verb's summary is its hint");
+        assert_eq!(b.command_args("spawn", "scout claude mac-m4 ~/v")[0].hint, "folder", "else the argument's hint or name");
+        assert!(values("nope", "").is_empty());
+    }
+
+    #[test]
+    fn private_commands_run_and_never_post() {
+        let mut b = FixtureBoard::new();
+        let cmds = b.commands();
+        assert_eq!(private_command("/token create ci", &cmds), Some("token".into()));
+        assert_eq!(private_command("  /MEMBER list\n", &cmds), Some("member".into()));
+        assert_eq!(private_command("/pair", &[]), Some("pair".into()), "known before the list has come");
+        assert_eq!(private_command("/spawn scout", &cmds), None, "posted, as usual");
+        assert_eq!(private_command("hello /token", &cmds), None);
+        let posts = b.posts("thr_28818").len();
+        let reply = b.run_command("token", "create ci", Some("thr_28818")).unwrap();
+        assert!(reply.contains("`pm_fixture_ci_7f3a9c`"), "{reply}");
+        assert!(b.run_command("member", "", None).unwrap().contains("@velocity"));
+        assert_eq!(b.run_command("token", "bogus", None), Err(SendError("/token has no bogus".into())));
+        assert_eq!(b.posts("thr_28818").len(), posts, "nothing posted");
+        assert_eq!(b.runs[0], ("token".into(), "create ci".into(), Some("thr_28818".into())));
     }
 
     #[test]

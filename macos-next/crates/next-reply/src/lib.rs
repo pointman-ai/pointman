@@ -12,7 +12,8 @@
 //!   - an error (a file it can't attach, a reply that didn't go) shows above the box; the words and files stay
 //!
 //! `view(board, cx)` makes the box; `open(target)` points it at a thread. Its accessibility ids are 110_000..120_000,
-//! and its lists' (commands, files, the vim mode, an error) 190_000..200_000.
+//! and its lists' (commands and their arguments, files, the vim mode, an error, a private command's answer)
+//! 190_000..200_000.
 
 pub mod drafts;
 pub mod mention;
@@ -50,6 +51,10 @@ const A_ITEMS_END: u64 = 110_500;
 /// its lists' node ids (190_000..200_000)
 const A_VIM: u64 = 190_001;
 const A_ERROR: u64 = 190_002;
+/// a private command's answer, its Copy and its close
+const A_ANSWER: u64 = 190_003;
+const A_ANSWER_COPY: u64 = 190_004;
+const A_ANSWER_CLOSE: u64 = 190_005;
 const A_COMMANDS: u64 = 190_010;
 const A_COMMAND0: u64 = 190_100;
 const A_CHIPS: u64 = 190_400;
@@ -133,7 +138,29 @@ pub struct ReplyBox {
     vim: Option<Vim>,
     /// what went wrong last: a file it couldn't attach, a reply that didn't go
     error: Option<String>,
+    /// a private command's answer (/token, /member), for you only, above the box until closed
+    answer: Option<Answer>,
     _subs: Vec<Subscription>,
+}
+
+/// What a private command answered: run, never posted.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Answer {
+    /// its name, without the /
+    pub command: String,
+    /// core's reply (Markdown): it can hold a new token, so it's shown once
+    pub reply: String,
+}
+
+impl Answer {
+    /// what Copy takes: its first `code` (the new token or pairing link), else all of it
+    pub fn copyable(&self) -> String {
+        let mut parts = self.reply.split('`');
+        match (parts.next(), parts.next(), parts.next()) {
+            (Some(_), Some(code), Some(_)) if !code.is_empty() && !code.contains('\n') => code.to_string(),
+            _ => self.reply.clone(),
+        }
+    }
 }
 
 /// The box, its drafts kept in a file next to the settings.
@@ -248,6 +275,7 @@ impl ReplyBox {
             focused: false,
             vim: None,
             error: None,
+            answer: None,
             _subs: subs,
         }
     }
@@ -293,6 +321,16 @@ impl ReplyBox {
     /// what went wrong last, shown above the box
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
+    }
+
+    /// a private command's answer, shown above the box
+    pub fn answer(&self) -> Option<&Answer> {
+        self.answer.as_ref()
+    }
+
+    pub fn close_answer(&mut self, cx: &mut Context<Self>) {
+        self.answer = None;
+        cx.notify();
     }
 
     pub fn files(&self) -> &[Pending] {
@@ -379,7 +417,9 @@ impl ReplyBox {
     }
 
     fn refresh_menu(&mut self, text: &str, cx: &mut Context<Self>) {
-        self.shown = self.picker.suggestions(text);
+        let board = self.board.borrow();
+        self.shown = self.picker.suggestions_with(text, |c, t| board.command_args(c, t));
+        drop(board);
         let open = !self.shown.is_empty();
         self.input.update(cx, |t, _| t.set_menu_open(open));
         cx.notify();
@@ -419,9 +459,35 @@ impl ReplyBox {
         !self.text(cx).trim().is_empty() || !self.files().is_empty()
     }
 
-    /// Return, or the arrow: the words and files go to the board, the box empties and its draft goes.
+    /// Return, or the arrow: the words and files go to the board, the box empties and its draft goes. A private command
+    /// (/token, /member) is run instead and never posted: its answer shows above the box, the typed text goes.
     pub fn send(&mut self, cx: &mut Context<Self>) {
         if !self.can_send(cx) || self.target.thread.is_empty() {
+            return;
+        }
+        let text = self.text(cx).trim().to_string();
+        let private = next_board::private_command(&text, &self.board.borrow().commands());
+        if let Some(name) = private {
+            let args = text[1..].trim_start()[name.len()..].trim().to_string();
+            let ran = self.board.borrow_mut().run_command(&name, &args, Some(&self.target.thread));
+            match ran {
+                Ok(reply) => {
+                    self.answer = Some(Answer { command: name, reply });
+                    self.error = None;
+                    if let Some(v) = self.vim.as_mut() {
+                        v.reset();
+                    }
+                    self.vim_keys_to_box(cx);
+                    self.drafts.save("", &self.target.place(), drafts::now());
+                    self.picker.text_changed("");
+                    self.input.update(cx, |t, cx| t.set_text("", cx));
+                    self.shown.clear();
+                    self.input.update(cx, |t, _| t.set_menu_open(false));
+                }
+                // the text stays, to fix and run again
+                Err(e) => self.error = Some(e.0),
+            }
+            cx.notify();
             return;
         }
         let place = self.target.place();
@@ -679,9 +745,55 @@ impl ReplyBox {
         Some(div().relative().flex().flex_row().flex_wrap().gap_2().child(track(&self.rects, A_CHIPS)).children(chips).into_any_element())
     }
 
-    /// the "/" list has its own node ids (190_000s), the @ and task list the box's
+    /// the "/" list (commands, then their arguments) has its own node ids (190_000s), the @ and task list the box's
     fn menu_ids(&self) -> (u64, u64) {
-        if self.shown.first().is_some_and(|s| s.kind == Kind::Command) { (A_COMMANDS, A_COMMAND0) } else { (A_MENU, A_ITEM0) }
+        if self.shown.first().is_some_and(|s| matches!(s.kind, Kind::Command | Kind::Arg)) {
+            (A_COMMANDS, A_COMMAND0)
+        } else {
+            (A_MENU, A_ITEM0)
+        }
+    }
+
+    /// a private command's answer: for you only, with Copy (its token or link) and ×
+    fn answer_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let a = self.answer.clone()?;
+        let p = palette(cx);
+        let small = |id: u64, name: &'static str, label: &'static str| {
+            div().id(name).relative().flex_none().px_1().cursor_pointer().text_color(p.dim).child(track(&self.rects, id)).child(label)
+        };
+        Some(
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .px_3()
+                .py_2()
+                .rounded_md()
+                .border_1()
+                .border_color(p.edge)
+                .bg(p.surface)
+                .child(track(&self.rects, A_ANSWER))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_xs()
+                        .text_color(p.dim)
+                        .child(div().flex_1().child(format!("/{}: only you see this", a.command)))
+                        .child(small(A_ANSWER_COPY, "reply-answer-copy", "Copy").on_click(cx.listener(|v, _, _, cx| v.copy_answer(cx))))
+                        .child(small(A_ANSWER_CLOSE, "reply-answer-close", "\u{00D7}").on_click(cx.listener(|v, _, _, cx| v.close_answer(cx)))),
+                )
+                .child(div().text_sm().child(a.reply.replace("**", "")))
+                .into_any_element(),
+        )
+    }
+
+    fn copy_answer(&mut self, cx: &mut Context<Self>) {
+        if let Some(a) = &self.answer {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(a.copyable()));
+        }
     }
 
     fn error_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -778,6 +890,7 @@ impl Render for ReplyBox {
             .on_drop(cx.listener(|v, paths: &ExternalPaths, _, cx| v.attach_paths(paths.paths(), cx)))
             .child(track(&self.rects, A_BOX))
             .children(self.menu(cx))
+            .children(self.answer_row(cx))
             .children(self.quote_row(cx))
             .children(self.chips(cx))
             .children(self.error_row(cx))
@@ -842,10 +955,28 @@ impl Screen for ReplyBox {
                 add(id, n, &mut Vec::new());
             }
             let mut menu = Node::new(Role::ListBox);
-            menu.set_label(if commands { "Commands" } else { "Suggestions" });
+            let args = self.shown.first().is_some_and(|s| s.kind == Kind::Arg);
+            menu.set_label(if args { "Arguments" } else if commands { "Commands" } else { "Suggestions" });
             menu.set_children(items);
             bounds(&mut menu, menu_id);
             add(menu_id, menu, &mut kids);
+        }
+        if let Some(a) = &self.answer {
+            let mut copy = Node::new(Role::Button);
+            copy.set_label("Copy");
+            copy.add_action(A11yAction::Click);
+            bounds(&mut copy, A_ANSWER_COPY);
+            add(A_ANSWER_COPY, copy, &mut Vec::new());
+            let mut close = Node::new(Role::Button);
+            close.set_label("Close the answer");
+            close.add_action(A11yAction::Click);
+            bounds(&mut close, A_ANSWER_CLOSE);
+            add(A_ANSWER_CLOSE, close, &mut Vec::new());
+            let mut n = Node::new(Role::GenericContainer);
+            n.set_label(format!("/{} answered, for you only: {}", a.command, a.reply.replace("**", "")));
+            n.set_children(vec![NodeId(A_ANSWER_COPY), NodeId(A_ANSWER_CLOSE)]);
+            bounds(&mut n, A_ANSWER);
+            add(A_ANSWER, n, &mut kids);
         }
         if let Some(q) = &self.quote {
             let mut n = Node::new(Role::GenericContainer);
@@ -941,6 +1072,8 @@ impl Screen for ReplyBox {
             (A_INPUT, A11yAction::Focus) => self.focus(cx),
             (A_SEND, A11yAction::Click) => self.send(cx),
             (A_QUOTE_CLEAR, A11yAction::Click) => self.drop_quote(cx),
+            (A_ANSWER_COPY, A11yAction::Click) => self.copy_answer(cx),
+            (A_ANSWER_CLOSE, A11yAction::Click) => self.close_answer(cx),
             (i, A11yAction::Click) if (A_ITEM0..A_ITEMS_END).contains(&i) => self.pick((i - A_ITEM0) as usize, cx),
             (i, A11yAction::Click) if (A_COMMAND0..A_CHIPS).contains(&i) => self.pick((i - A_COMMAND0) as usize, cx),
             (i, A11yAction::Click) if (A_CHIP_CLEAR0..A_END).contains(&i) => {
@@ -1237,6 +1370,60 @@ mod tests {
         cx.simulate_keystrokes("escape");
         assert_eq!(left.get(), 1, "Esc with no list gives the keys back");
         assert_eq!(cx.read_entity(&view, |r, cx| r.text(cx)), "/pi", "the draft kept");
+    }
+
+    #[gpui::test]
+    fn a_commands_arguments_complete_and_a_private_one_runs_without_posting(cx: &mut TestAppContext) {
+        let (view, board, cx) = keyed(cx);
+        let text = |cx: &mut VisualTestContext| cx.read_entity(&view, |r, cx| r.text(cx));
+        let shown = |cx: &mut VisualTestContext| cx.read_entity(&view, |r, _| r.suggestions().iter().map(|s| s.insert.clone()).collect::<Vec<_>>());
+        opened(&view, cx, Target::thread("thr_28818"));
+        cx.simulate_input("/tok");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(text(cx), "/token ");
+        assert_eq!(shown(cx), ["list", "create", "revoke"], "then what its first argument can be");
+        cx.update(|window, cx| window.draw(cx).clear());
+        let f = cx.read_entity(&view, |r, cx| r.fragment(cx));
+        assert_eq!(node(&f, A_COMMANDS).unwrap().label(), Some("Arguments"));
+        assert!(node(&f, A_COMMAND0).unwrap().label().unwrap().starts_with("list"));
+        cx.simulate_keystrokes("down enter");
+        assert_eq!(text(cx), "/token create ", "↓ and Return take one, a space for the next");
+        cx.simulate_input("ci r");
+        assert_eq!(shown(cx), ["reader"]);
+        cx.simulate_keystrokes("escape");
+        assert_eq!(text(cx), "/token create ci r", "Esc closes the list and keeps what's typed");
+        cx.simulate_keystrokes("backspace backspace");
+
+        // Return runs it: nothing posted, the answer above the box for you only, the typed text gone
+        let posts = board.borrow().posts("thr_28818").len();
+        cx.simulate_keystrokes("enter");
+        assert_eq!(board.borrow().posts("thr_28818").len(), posts, "never posted");
+        assert_eq!(board.borrow().runs.last().cloned(), Some(("token".into(), "create ci".into(), Some("thr_28818".into()))));
+        assert_eq!(text(cx), "", "the typed text clears");
+        assert_eq!(cx.read_entity(&view, |r, _| r.drafts.text("thread-thr_28818")), "", "and its draft");
+        let answer = cx.read_entity(&view, |r, _| r.answer().cloned()).expect("its answer");
+        assert_eq!(answer.command, "token");
+        assert!(answer.reply.contains("`pm_fixture_ci_7f3a9c`"), "{}", answer.reply);
+        cx.update(|window, cx| window.draw(cx).clear());
+        let f = cx.read_entity(&view, |r, cx| r.fragment(cx));
+        assert!(node(&f, A_ANSWER).unwrap().label().unwrap().starts_with("/token answered, for you only: Token ci made."));
+        assert_eq!(node(&f, A_ANSWER_COPY).unwrap().label(), Some("Copy"));
+        view.update(cx, |r, cx| r.copy_answer(cx));
+        assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()), Some("pm_fixture_ci_7f3a9c".into()), "Copy takes the token");
+
+        // one it can't run: the error shows and the text stays, to fix
+        cx.simulate_input("/member bogus");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(cx.read_entity(&view, |r, _| r.error().map(str::to_string)), Some("/member has no bogus".into()));
+        assert_eq!(text(cx), "/member bogus");
+        assert_eq!(board.borrow().posts("thr_28818").len(), posts);
+        view.update(cx, |r, cx| r.close_answer(cx));
+        assert!(cx.read_entity(&view, |r, _| r.answer().is_none()));
+        // a command that isn't private posts as it always did
+        cx.simulate_keystrokes("cmd-a backspace");
+        cx.simulate_input("/status");
+        cx.simulate_keystrokes("escape enter");
+        assert_eq!(board.borrow().posts("thr_28818").len(), posts + 1);
     }
 
     #[gpui::test]
