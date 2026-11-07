@@ -322,6 +322,11 @@ impl ReplyBox {
         self.input.update(cx, |t, _| t.set_pass_keys(pass));
     }
 
+    /// Keeps drafts in `drafts` from now on (a test's in memory, rather than the file next to the settings).
+    pub fn set_drafts(&mut self, drafts: Drafts) {
+        self.drafts = drafts;
+    }
+
     /// Where ⌘V finds files copied in Finder (`next_ui::pasteboard::file_paths` in the app): each a chip, nothing typed.
     pub fn set_file_paste(&mut self, read: fn() -> Vec<PathBuf>, cx: &mut Context<Self>) {
         self.input.update(cx, |t, _| t.set_file_paste(Some(read)));

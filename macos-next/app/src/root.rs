@@ -1115,7 +1115,12 @@ mod tests {
         });
         let mode = |cx: &mut gpui::VisualTestContext| cx.read_entity(&root, |r, cx| r.reply.read(cx).vim_mode());
         let text = |cx: &mut gpui::VisualTestContext| cx.read_entity(&root, |r, cx| r.reply.read(cx).text(cx));
-        root.update(cx, |r, cx| r.reply.update(cx, |b, cx| b.open(Target::thread("thr_28818"), cx)));
+        root.update(cx, |r, cx| {
+            r.reply.update(cx, |b, cx| {
+                b.set_drafts(next_reply::drafts::Drafts::in_memory()); // not your drafts file
+                b.open(Target::thread("thr_28818"), cx)
+            })
+        });
         cx.update(|window, cx| window.draw(cx).clear());
         assert_eq!(mode(cx), None, "off, as the settings start");
         cx.simulate_input("hi");
