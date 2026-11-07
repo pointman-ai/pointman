@@ -198,6 +198,8 @@ pub async fn run(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, n: usize
     // scroll fling on the 1,000-post thread: 60 wheel events, one per frame, decaying; each timed to its frame
     let _ = h.update(cx, |r, w, _| w.focus(&r.focus));
     let mut fr = vec![];
+    let mut fr_info: Vec<(usize, usize, Vec<(&'static str, u64)>)> = vec![];
+    let _ = gpui::frame_stats::take_renders();
     let flings: usize = std::env::var("POINTMAN_NEXT_BENCH_FLINGS").ok().and_then(|s| s.parse().ok()).unwrap_or(8);
     for f in 0..flings {
         let sign = if f % 2 == 0 { 1.0 } else { -1.0 };
@@ -207,8 +209,19 @@ pub async fn run(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, n: usize
                 timed(cx, h, move |r, _, cx| r.bench_scroll(-dy, cx))
                 .await,
             );
+            fr_info.push((f, k, gpui::frame_stats::take_renders()));
         }
         settle(cx, 150).await;
+    }
+    {
+        // the worst frames: which frame in which fling, and what ran in it
+        let mut ix: Vec<usize> = (0..fr.len()).collect();
+        ix.sort_by(|a, b| fr[*b].draw.partial_cmp(&fr[*a].draw).unwrap());
+        let worst: Vec<serde_json::Value> = ix.iter().take(8).map(|i| {
+            let (f, k, r) = &fr_info[*i];
+            serde_json::json!({"fling": f, "frame": k, "draw_ms": fr[*i].draw, "wait_ms": fr[*i].wait, "total_ms": fr[*i].total, "ran": r})
+        }).collect();
+        rows.push(serde_json::json!({"name": "slowest scroll frames (draw), with what ran in them", "worst": worst}));
     }
     rows.push(row("scroll fling frames, 1,000 posts", &fr));
     let first_two: Vec<Sample> = fr.iter().enumerate().filter(|(i, _)| i % 60 < 2).map(|(_, x)| *x).collect();

@@ -67,3 +67,8 @@ pub(crate) fn present_done() {
 pub(crate) fn rendered(view: &'static str) {
     RENDERS.with(|r| *r.borrow_mut().entry(view).or_default() += 1);
 }
+
+/// counts one named event (a list item built, say) with the render counts; `take_renders` returns it too
+pub fn count(name: &'static str) {
+    rendered(name)
+}

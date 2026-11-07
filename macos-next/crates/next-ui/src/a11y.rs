@@ -56,6 +56,12 @@ struct Host {
     acts: Vec<(EntityId, Box<dyn Fn(&ActionRequest, &mut App) -> bool>)>,
     /// the screens on screen (set by the window's shell with `show_only`); None: every screen counts as shown
     shown: Option<HashSet<EntityId>>,
+    /// the tree changed (a screen rendered, the shown set moved) since the last send
+    dirty: bool,
+    /// a send is waiting for the next frame
+    pending: bool,
+    /// what the last send saw of the window: size, active, focused handle
+    seen: Option<(gpui::Size<gpui::Pixels>, bool, Option<FocusHandle>)>,
 }
 
 impl Host {
@@ -95,7 +101,7 @@ pub fn attach_untethered(window: &mut Window, cx: &mut App, label: &str) {
 }
 
 fn start(window: &mut Window, cx: &mut App, label: &str, a11y: Option<A11y>, rx: std::sync::mpsc::Receiver<ActionRequest>) {
-    let host = Rc::new(RefCell::new(Host { a11y, label: label.to_string(), fragments: vec![], foci: vec![], handles: vec![], acts: vec![], shown: None }));
+    let host = Rc::new(RefCell::new(Host { a11y, label: label.to_string(), fragments: vec![], foci: vec![], handles: vec![], acts: vec![], shown: None, dirty: true, pending: false, seen: None }));
     let id = window.window_handle().window_id();
     if cx.try_global::<Hosts>().is_none() {
         cx.set_global(Hosts::default());
@@ -184,7 +190,12 @@ fn add_to<V: Screen>(host: &Rc<RefCell<Host>>, screen: &Entity<V>) {
 /// that isn't shown has no nodes. The window's shell calls it every render, with the entity of each screen it draws.
 pub fn show_only(cx: &App, window: WindowId, screens: &[EntityId]) {
     if let Some(host) = host_of(cx, window) {
-        host.borrow_mut().shown = Some(screens.iter().copied().collect());
+        let now: HashSet<EntityId> = screens.iter().copied().collect();
+        let mut h = host.borrow_mut();
+        if h.shown.as_ref() != Some(&now) {
+            h.dirty = true;
+        }
+        h.shown = Some(now);
     }
 }
 
@@ -203,17 +214,49 @@ pub fn focused(cx: &App, window: &Window) -> NodeId {
     build(&h, cx, gpui::size(gpui::px(0.), gpui::px(0.)), Some(window)).1
 }
 
-/// Sends the tree once this frame is laid out. A screen calls it at the end of its render.
+/// Sends the tree once this frame is laid out. A screen calls it at the end of its render: a screen renders only when
+/// its view changed (a notify), so that is the dirty flag.
 pub fn request<V: 'static>(window: &mut Window, cx: &mut Context<V>) {
     let Some(host) = host_of(cx, window.window_handle().window_id()) else { return };
+    host.borrow_mut().dirty = true;
+    schedule(&host, window);
+}
+
+/// For the window's shell, which renders on every frame: sends the tree only if something changed since the last send
+/// (a screen rendered, the shown screens moved, or the window's size, activity or focus did).
+pub fn request_if_changed<V: 'static>(window: &mut Window, cx: &mut Context<V>) {
+    let Some(host) = host_of(cx, window.window_handle().window_id()) else { return };
+    let now = (window.bounds().size, window.is_window_active(), window.focused(cx));
+    {
+        let mut h = host.borrow_mut();
+        if h.seen.as_ref() != Some(&now) {
+            h.dirty = true;
+        }
+    }
+    schedule(&host, window);
+}
+
+fn schedule(host: &Rc<RefCell<Host>>, window: &mut Window) {
+    {
+        let mut h = host.borrow_mut();
+        if !h.dirty || h.pending {
+            return;
+        }
+        h.pending = true;
+    }
+    let host = host.clone();
     window.on_next_frame(move |window, cx| send(&host, window, cx));
 }
 
 fn send(host: &Rc<RefCell<Host>>, window: &mut Window, cx: &mut App) {
-    let h = host.borrow();
+    let mut h = host.borrow_mut();
+    h.pending = false;
+    h.dirty = false;
+    h.seen = Some((window.bounds().size, window.is_window_active(), window.focused(cx)));
+    let h = &*h;
     let Some(a11y) = &h.a11y else { return };
     a11y.set_window_focused(window.is_window_active());
-    let (nodes, focus) = build(&h, cx, window.bounds().size, Some(window));
+    let (nodes, focus) = build(h, cx, window.bounds().size, Some(window));
     a11y.update(TreeUpdate { nodes, tree: Some(TreeInfo::new(NodeId(0))), tree_id: TreeId::ROOT, focus });
 }
 

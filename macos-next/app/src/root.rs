@@ -846,7 +846,6 @@ impl Render for Root {
         let min_side = f32::from(window.rem_size()) * layout::MIN_REMS;
         self.divider_room.set(detail_width.map(|w| (w, min_side)));
         forget(&self.rects, A_SIDE..A_POST_ROW + 1_000_000);
-        a11y::request(window, cx);
         let p = palette(cx).clone();
         let me = cx.entity();
         let title = self.current_thread().and_then(|_| self.item_ix.and_then(|i| self.items.get(i))).map(|i| i.title.clone());
@@ -874,6 +873,7 @@ impl Render for Root {
             }
         }
         a11y::show_only(cx, self.window_id, &shown);
+        a11y::request_if_changed(window, cx);
         let sidebar = div()
             .relative()
             .w(rems(15.))

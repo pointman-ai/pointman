@@ -253,6 +253,7 @@ impl Render for ThreadView {
             .child(
                 div().relative().flex_1().w_full().child(next_ui::track(&self.ctx.rects, A_ROOT)).child(
                 list(self.list.clone(), move |ix, _, cx| {
+                    gpui::frame_stats::count("posts: item built");
                     let Some(item) = me.read(cx).item(ix) else { return div().into_any_element() };
                     let selected = me.read(cx).selected == Some(ix);
                     let el = post_view(&item, cx);
