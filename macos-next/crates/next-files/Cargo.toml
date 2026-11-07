@@ -1,0 +1,30 @@
+[package]
+name = "next-files"
+description = "Files and media: a thread's files and the Mac's folder, a file's page (its viewer, versions and notes); images in GPUI, video, PDFs and other files in Mac views."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui.workspace = true
+gpui-a11y.workspace = true
+next-board.workspace = true
+next-theme.workspace = true
+next-actions.workspace = true
+next-ui.workspace = true
+buffa.workspace = true
+buffa-types.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+raw-window-handle = "0.6"
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = "0.3"
+objc2-av-kit = "0.3"
+objc2-av-foundation = { version = "0.3", features = ["objc2-core-media"] }
+objc2-core-media = "0.3"
+objc2-pdf-kit = "0.3"
+objc2-quick-look-ui = "0.3"
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
