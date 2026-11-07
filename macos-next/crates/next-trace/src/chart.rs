@@ -39,7 +39,7 @@ pub fn form(c: &pb::Chart) -> Form {
 pub fn height(c: &pb::Chart) -> f32 {
     let rows = c.data.as_option().map_or(0, |d| d.rows.len());
     match form(c) {
-        Form::Stat => 4.,
+        Form::Stat => 5.,
         Form::Table => rows.max(2) as f32 * 1.6 + 1.8,
         Form::Ranking => rows.max(3) as f32 * 1.5 + 0.5,
         Form::Columns | Form::Lines => 10.,
@@ -247,7 +247,7 @@ fn stat(p: &Palette, c: &pb::Chart) -> AnyElement {
         .flex_col()
         .gap(rems(0.1))
         .child(div().text_size(rems(1.6)).font_weight(FontWeight::SEMIBOLD).text_color(tone_color(p, c).unwrap_or(p.text)).child(value))
-        .children(label.map(|l| div().text_xs().text_color(p.dim).child(l)))
+        .children(label.map(|l| div().text_xs().text_color(p.dim).truncate().child(l)))
         .when(!beneath.is_empty(), |d| d.child(div().text_xs().text_color(p.dim).truncate().child(beneath.join(" · "))))
         .into_any_element()
 }
@@ -276,7 +276,15 @@ fn table(p: &Palette, c: &pb::Chart) -> AnyElement {
         .flex()
         .flex_col()
         .text_xs()
-        .child(line(d.columns.iter().enumerate().map(|(k, h)| (h.clone(), k > 0)).collect(), true))
+        // a heading lines up as its column's cells do: numbers to the right
+        .child(line(
+            d.columns
+                .iter()
+                .enumerate()
+                .map(|(k, h)| (h.clone(), d.rows.first().and_then(|r| r.values.get(k)).is_some_and(|v| v.as_number().is_some())))
+                .collect(),
+            true,
+        ))
         .children(d.rows.iter().map(|r| line(r.values.iter().map(|v| (words(Some(v), None), v.as_number().is_some())).collect(), false)))
         .into_any_element()
 }
@@ -320,6 +328,8 @@ struct Grid {
     xs: Vec<String>,
     series: Vec<String>,
     values: Vec<Vec<f64>>,
+    /// whether a series has a point at an x (a line leaves a gap where it hasn't)
+    present: Vec<Vec<bool>>,
 }
 
 fn grid(c: &pb::Chart) -> Option<Grid> {
@@ -346,10 +356,12 @@ fn grid(c: &pb::Chart) -> Option<Grid> {
         points.push((a, b, num(cell(r, yi)).unwrap_or(0.)));
     }
     let mut values = vec![vec![0.; series.len()]; xs.len()];
+    let mut present = vec![vec![false; series.len()]; xs.len()];
     for (a, b, v) in points {
         values[a][b] += v;
+        present[a][b] = true;
     }
-    Some(Grid { xs, series, values })
+    Some(Grid { xs, series, values, present })
 }
 
 fn legend(p: &Palette, series: &[String]) -> impl IntoElement {
@@ -410,8 +422,19 @@ fn lines(p: &Palette, c: &pb::Chart) -> AnyElement {
     // each series' points, in x order; a series missing at an x leaves a gap there
     let mut order: Vec<usize> = (0..ts.len()).collect();
     order.sort_by(|a, b| ts[*a].total_cmp(&ts[*b]));
-    let series: Vec<Vec<(f64, f64)>> = (0..g.series.len())
-        .map(|k| order.iter().map(|i| ((ts[*i] - t0) / (t1 - t0).max(1.), g.values[*i][k] / max)).collect())
+    // each series as runs of points it has, so a stretch it's missing from is a gap, not a drop to nothing
+    let series: Vec<Vec<Vec<(f64, f64)>>> = (0..g.series.len())
+        .map(|k| {
+            let mut runs: Vec<Vec<(f64, f64)>> = vec![vec![]];
+            for i in &order {
+                if g.present[*i][k] {
+                    runs.last_mut().unwrap().push(((ts[*i] - t0) / (t1 - t0).max(1.), g.values[*i][k] / max));
+                } else if !runs.last().unwrap().is_empty() {
+                    runs.push(vec![]);
+                }
+            }
+            runs
+        })
         .collect();
     let first = g.xs.iter().zip(&ts).min_by(|a, b| a.1.total_cmp(b.1)).map(|x| day_label(x.0)).unwrap_or_default();
     let last = g.xs.iter().zip(&ts).max_by(|a, b| a.1.total_cmp(b.1)).map(|x| day_label(x.0)).unwrap_or_default();
@@ -435,17 +458,16 @@ fn lines(p: &Palette, c: &pb::Chart) -> AnyElement {
                             window.paint_path(path, grid_color);
                         }
                     }
-                    for (k, pts) in series.iter().enumerate() {
-                        if pts.len() < 2 {
-                            continue;
-                        }
-                        let mut pb = PathBuilder::stroke(px(1.5));
-                        pb.move_to(at(pts[0].0, pts[0].1));
-                        for (x, y) in &pts[1..] {
-                            pb.line_to(at(*x, *y));
-                        }
-                        if let Ok(path) = pb.build() {
-                            window.paint_path(path, cs[k % cs.len()]);
+                    for (k, runs) in series.iter().enumerate() {
+                        for pts in runs.iter().filter(|r| r.len() >= 2) {
+                            let mut pb = PathBuilder::stroke(px(1.5));
+                            pb.move_to(at(pts[0].0, pts[0].1));
+                            for (x, y) in &pts[1..] {
+                                pb.line_to(at(*x, *y));
+                            }
+                            if let Ok(path) = pb.build() {
+                                window.paint_path(path, cs[k % cs.len()]);
+                            }
                         }
                     }
                 })
@@ -504,6 +526,10 @@ mod tests {
         let g = grid(&t.panels.iter().find(|p| p.panel == "tokens_by_day").unwrap().chart).unwrap();
         assert_eq!(g.xs.len(), 7);
         assert!(g.series.contains(&"@cairn".to_string()));
+        // a machine that wasn't seen at a time has no point there
+        let cpu = grid(&t.panels.iter().find(|p| p.panel == "gpu").unwrap().chart).unwrap();
+        let nixos = cpu.series.iter().position(|s| s == "nixos");
+        assert!(nixos.is_none_or(|k| cpu.present.iter().any(|row| !row[k])));
         assert!(summary(&t.panels[0].chart, 3).contains("output tokens"));
     }
 }

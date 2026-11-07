@@ -36,14 +36,17 @@ const A_STATS: u64 = 161_004;
 const A_STAT0: u64 = 161_010;
 const A_ROW0: u64 = 161_100;
 /// rows on screen never come near this many, so a row's node is its index modulo it
-const ROW_SLOTS: u64 = 3_700;
+const ROW_SLOTS: u64 = 1_800;
+/// a foldable row's chevron: its own button, as agent-desktop can't expand a tree item
+const A_CHEVRON0: u64 = 162_900;
+const A_SPANS: u64 = 161_005;
 const A_CARD: u64 = 164_900;
 const A_CARD_CLOSE: u64 = 164_901;
 const A_CARD_CELL0: u64 = 164_910;
 const A_CARD_IO0: u64 = 164_950;
 pub const A_END: u64 = 165_000;
 
-/// the lane width ticks are worked out for: they're placed by fraction, so the header and every lane agree
+/// the lane width ticks are worked out for before the first frame says what it is
 const TICK_WIDTH: f64 = 600.;
 
 /// What the trace tells whoever holds it.
@@ -76,6 +79,8 @@ pub struct TraceView {
     pending: String,
     /// the rows take the keys at the next frame (Enter in the filter)
     want_rows_focus: bool,
+    /// how wide the lanes were last drawn: ticks are worked out for it
+    lane_width: Rc<std::cell::Cell<f64>>,
     _ticker: gpui::Task<()>,
 }
 
@@ -141,6 +146,7 @@ pub fn new(board: SharedBoard, thread: Option<String>, cx: &mut App) -> Entity<T
             pending: String::new(),
             _ticker: ticker,
             want_rows_focus: false,
+            lane_width: Rc::new(std::cell::Cell::new(TICK_WIDTH)),
         };
         if let Some(t) = thread {
             v.show(&t, cx);
@@ -573,7 +579,8 @@ impl TraceView {
         };
         let p = palette(cx).clone();
         let selected = self.selected().as_ref() == Some(&row.id);
-        let look = look(&tree, &row, axis, now, selected);
+        let mut look = look(&tree, &row, axis, now, selected);
+        look.tick_width = self.lane_width.get();
         let node = A_ROW0 + ix as u64 % ROW_SLOTS;
         self.row_nodes.borrow_mut().insert(node, ix);
         let id = row.id.clone();
@@ -588,7 +595,7 @@ impl TraceView {
             .cursor_pointer()
             .when(selected, |d| d.bg(tint(p.accent, 0.12)))
             .child(track(&self.rects, node))
-            .child(self.tree_cell(&p, &look, &row, flip_id, cx))
+            .child(self.tree_cell(&p, &look, &row, ix, flip_id, cx))
             .child(lane(&p, look.clone()))
             .on_click(cx.listener(move |v, _, window, cx| {
                 window.focus(&v.focus);
@@ -604,7 +611,8 @@ impl TraceView {
         div().flex().flex_col().w_full().child(line).children(card.flatten()).into_any_element()
     }
 
-    fn tree_cell(&self, p: &Palette, l: &Look, row: &Row, flip_id: String, cx: &mut Context<Self>) -> impl IntoElement {
+    fn tree_cell(&self, p: &Palette, l: &Look, row: &Row, ix: usize, flip_id: String, cx: &mut Context<Self>) -> impl IntoElement {
+        let chevron_node = A_CHEVRON0 + ix as u64 % ROW_SLOTS;
         let icon_color = match l.kind {
             Some(Kind::Llm) | Some(Kind::Agent) => p.highlight,
             _ if l.error => p.alert,
@@ -631,12 +639,14 @@ impl TraceView {
             .child(
                 div()
                     .id(SharedString::from(format!("fold-{}", row.id)))
+                    .relative()
                     .w(rems(0.8))
                     .flex_none()
                     .text_xs()
                     .text_color(p.dim)
                     .when(row.foldable, |d| {
-                        d.child(if row.open { "▾" } else { "▸" })
+                        d.child(track(&self.rects, chevron_node))
+                            .child(if row.open { "▾" } else { "▸" })
                             .on_click(cx.listener(move |v, _, _, cx| {
                                 cx.stop_propagation();
                                 v.flip(&flip_id, cx);
@@ -889,6 +899,8 @@ pub struct Look {
     pub selected: bool,
     pub axis: Axis,
     pub playhead: Option<f64>,
+    /// the lane width its grid's ticks are worked out for (the header's, so they line up)
+    pub tick_width: f64,
 }
 
 impl Look {
@@ -994,6 +1006,7 @@ pub fn look(tree: &Tree, row: &Row, axis: &Axis, now: f64, selected: bool) -> Lo
         selected,
         axis: axis.clone(),
         playhead: live.then_some(now),
+        tick_width: TICK_WIDTH,
     }
 }
 
@@ -1075,9 +1088,9 @@ fn paint_lane(l: &Look, c: &LaneColors, b: Bounds<Pixels>, window: &mut Window) 
     let (ox, oy) = (f32::from(b.origin.x), f32::from(b.origin.y));
     let rect = |x: f32, y: f32, ww: f32, hh: f32| Bounds::new(point(px(ox + x), px(oy + y)), size(px(ww), px(hh)));
     // the header's ticks: worked out for a 600-point lane and placed by fraction, so they line up with its labels
-    for (_, tx) in l.axis.ticks(TICK_WIDTH, 90., 44.) {
+    for (_, tx) in l.axis.ticks(l.tick_width, 90., 44.) {
         if tx > 0.5 {
-            window.paint_quad(fill(rect((tx / TICK_WIDTH) as f32 * w, 0., 1., h), c.grid));
+            window.paint_quad(fill(rect((tx / l.tick_width) as f32 * w, 0., 1., h), c.grid));
         }
     }
     for brk in &l.axis.breaks {
@@ -1103,7 +1116,8 @@ fn paint_lane(l: &Look, c: &LaneColors, b: Bounds<Pixels>, window: &mut Window) 
         // a folded row's calls, as marks along its bar
         let top = f32::from(bar.origin.y) + 3.;
         let mh = (bar_h - 6.).max(3.);
-        let (bl, br) = (f32::from(bar.origin.x) + 1., f32::from(bar.origin.x + bar.size.width) - 1.);
+        // marks across the bar, in the lane's own coordinates
+        let (bl, br) = (left + 1., left + (right - left).max(2.) - 1.);
         for (s, e, t) in &l.marks {
             let a = (l.axis.x(*s) as f32 * w).max(bl);
             let z = (l.axis.x(*e) as f32 * w).max(a + 1.).min(br);
@@ -1127,7 +1141,8 @@ fn paint_lane(l: &Look, c: &LaneColors, b: Bounds<Pixels>, window: &mut Window) 
 }
 
 /// The axis's times over the bars, and each folded gap marked with how long it was idle.
-fn axis_header(p: &Palette, axis: &Axis) -> impl IntoElement {
+fn axis_header(p: &Palette, axis: &Axis, lane_width: Rc<std::cell::Cell<f64>>) -> impl IntoElement {
+    let tick_width = lane_width.get();
     let ticks_axis = axis.clone();
     let grid = tint(p.text, 0.08);
     let breaks: Vec<(f64, f64, String)> =
@@ -1150,6 +1165,11 @@ fn axis_header(p: &Palette, axis: &Axis) -> impl IntoElement {
                     canvas(|b, _, _| b, move |b, _: Bounds<Pixels>, window, _| {
                         let w = f32::from(b.size.width);
                         let h = f32::from(b.size.height);
+                        // the lanes are as wide as this: the next frame's ticks are worked out for it
+                        if (lane_width.get() - w as f64).abs() > 1. {
+                            lane_width.set(w as f64);
+                            window.refresh();
+                        }
                         for brk in &ticks_axis.breaks {
                             let (a, z) = ticks_axis.place(brk);
                             let r = Bounds::new(point(b.origin.x + px(a as f32 * w), b.origin.y + px(4.)), size(px(((z - a) as f32 * w).max(3.)), px(h - 8.)));
@@ -1160,8 +1180,8 @@ fn axis_header(p: &Palette, axis: &Axis) -> impl IntoElement {
                     .size_full(),
                 )
                 // tick labels where the lanes' grid lines fall
-                .children(axis.ticks(TICK_WIDTH, 90., 44.).into_iter().map(|(ms, x)| {
-                    div().absolute().top_0().bottom_0().flex().items_center().left(relative((x / TICK_WIDTH) as f32)).pl_1().child(model::tick(ms))
+                .children(axis.ticks(tick_width, 90., 44.).into_iter().map(move |(ms, x)| {
+                    div().absolute().top_0().bottom_0().flex().items_center().left(relative((x / tick_width) as f32)).pl_1().child(model::tick(ms))
                 }))
                 .children(breaks.into_iter().filter(|(a, z, _)| z - a > 0.06).map(move |(a, z, words)| {
                     div()
@@ -1217,12 +1237,12 @@ impl Render for TraceView {
         let empty = self.rows.is_empty();
         let filter = self.filter_text.clone();
         root.child(self.header(&p, &tree, now, cx))
-            .child(axis_header(&p, &axis))
+            .child(axis_header(&p, &axis, self.lane_width.clone()))
             .child(div().h(px(1.)).w_full().bg(p.edge))
             .child(
-                list(self.list.clone(), move |ix, _, cx| me.update(cx, |v, cx| v.row(ix, &axis, now, cx)))
-                    .flex_1()
-                    .w_full(),
+                div().relative().flex_1().min_h_0().w_full().child(track(&self.rects, A_SPANS)).child(
+                    list(self.list.clone(), move |ix, _, cx| me.update(cx, |v, cx| v.row(ix, &axis, now, cx))).size_full(),
+                ),
             )
             .when(empty, |d| {
                 d.child(
@@ -1311,6 +1331,16 @@ impl Screen for TraceView {
             if row.foldable {
                 n.set_expanded(row.open);
                 n.add_action(if row.open { A11yAction::Collapse } else { A11yAction::Expand });
+                // its chevron, a button of its own
+                let chevron = A_CHEVRON0 + (node - A_ROW0);
+                if let Some(b) = rects.get(&chevron) {
+                    let mut c = Node::new(Role::Button);
+                    c.set_label(format!("{} {}", if row.open { "Fold" } else { "Unfold" }, l.name));
+                    c.add_action(A11yAction::Click);
+                    c.set_bounds(arect(*b));
+                    nodes.push((NodeId(chevron), c));
+                    n.set_children(vec![NodeId(chevron)]);
+                }
             }
             if let Some(b) = rects.get(&node) {
                 n.set_bounds(arect(*b));
@@ -1319,8 +1349,11 @@ impl Screen for TraceView {
             row_ids.push(NodeId(node));
         }
         list.set_children(row_ids);
-        nodes.push((NodeId(A_ROOT + 5), list));
-        kids.push(NodeId(A_ROOT + 5));
+        if let Some(b) = rects.get(&A_SPANS) {
+            list.set_bounds(arect(*b));
+        }
+        nodes.push((NodeId(A_SPANS), list));
+        kids.push(NodeId(A_SPANS));
         // the card
         if let (Some(card), Some(b)) = (&self.card, rects.get(&A_CARD))
             && let Some(i) = tree.index.get(card)
@@ -1387,6 +1420,12 @@ impl Screen for TraceView {
                     let v = v.to_string();
                     self.set_filter(&v, cx);
                 }
+            }
+            _ if (A_CHEVRON0..A_CHEVRON0 + ROW_SLOTS).contains(&id) && req.action == A11yAction::Click => {
+                let Some(ix) = self.row_nodes.borrow().get(&(A_ROW0 + id - A_CHEVRON0)).copied() else { return false };
+                let Some(row) = self.rows.get(ix).cloned() else { return false };
+                self.selected = Some(row.id.clone());
+                self.flip(&row.id, cx);
             }
             _ if (A_ROW0..A_ROW0 + ROW_SLOTS).contains(&id) => {
                 let Some(ix) = self.row_nodes.borrow().get(&id).copied() else { return false };

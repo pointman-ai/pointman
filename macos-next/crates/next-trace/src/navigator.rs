@@ -451,6 +451,7 @@ impl NavigatorView {
         div()
             .id(("trace-item", line))
             .relative()
+            .w_full()
             .flex()
             .flex_col()
             .gap(rems(0.2))
@@ -508,6 +509,7 @@ pub fn agent_bars(p: &Palette, tree: &Tree) -> AnyElement {
             l.tint = tr::Tint::Error;
         }
         l.slowest = false;
+        l.tick_width = 300.;
         div()
             .flex()
             .items_center()
