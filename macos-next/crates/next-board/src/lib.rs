@@ -758,7 +758,6 @@ impl Board for FixtureBoard {
         self.layout = if panels.is_empty() { None } else { Some(panels) };
     }
 
-    #[test]
     fn thread_files(&self, thread: &str) -> ListThreadFilesResponse {
         self.fixture_thread_files(thread)
     }
