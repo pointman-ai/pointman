@@ -3698,6 +3698,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "next-projects"
+version = "0.0.0"
+dependencies = [
+ "gpui",
+ "gpui-a11y",
+ "next-actions",
+ "next-board",
+ "next-theme",
+ "next-ui",
+]
+
+[[package]]
 name = "next-settings"
 version = "0.0.0"
 dependencies = [
