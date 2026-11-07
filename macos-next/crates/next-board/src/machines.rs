@@ -10,6 +10,33 @@ use serde_json::json;
 
 use crate::{from, pb};
 
+/// This Mac's node as it says itself over its local API (MB-730; the Mac app's LocalNodeFacts): its machine, its
+/// version, and whether its own stream to core is up.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LocalFacts {
+    pub machine: String,
+    pub version: String,
+    pub core_up: bool,
+}
+
+/// `nodes` with this Mac's node as it says itself (Nodes.swift's `with(local:)`): its stream node's row is online while
+/// its stream to core is up (the node says so before core does, and knows better when core thinks it's away), with the
+/// node's own version (none from it: core's). Another machine's, or the Python node's (via http), stays as core has it.
+pub fn with_local(mut nodes: Vec<pb::Node>, local: Option<&LocalFacts>) -> Vec<pb::Node> {
+    let Some(local) = local else { return nodes };
+    for n in &mut nodes {
+        let machine = n.machine.as_option().map(|m| m.name.clone()).filter(|m| !m.is_empty()).unwrap_or_else(|| n.name.clone());
+        if machine != local.machine || n.via != pb::node::Via::VIA_STREAM {
+            continue;
+        }
+        if !local.version.is_empty() {
+            n.version = Some(local.version.clone());
+        }
+        n.online = local.core_up;
+    }
+    nodes
+}
+
 /// What a machine's permission rules came to (`ListPermissionRules {machine}`): its five lists, or why there are none,
 /// as PermissionLists.swift words each answer.
 #[derive(Clone, Debug, PartialEq)]
@@ -160,6 +187,31 @@ fn agent_events() -> Vec<pb::TelemetryEvent> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// LocalNodeTests.swift's testThisMacsRowFollowsItsNode, on core's shapes.
+    #[test]
+    fn this_macs_row_follows_its_node() {
+        let node = |machine: &str, online: bool, version: Option<&str>, via: &str| -> pb::Node {
+            from(json!({"id": "node_1", "name": format!("node-{machine}"), "machine": {"name": machine}, "version": version, "online": online, "via": via}))
+        };
+        let facts = |machine: &str, version: &str, core_up: bool| LocalFacts { machine: machine.into(), version: version.into(), core_up };
+        let list = vec![node("studio", true, Some("0.4.0"), "VIA_STREAM"), node("nixos", true, Some("0.4.0"), "VIA_STREAM")];
+        // its link to core is down: the node says so before core does
+        let down = with_local(list.clone(), Some(&facts("studio", "0.4.4", false)));
+        assert_eq!(down.iter().map(|n| n.online).collect::<Vec<_>>(), [false, true]);
+        assert_eq!(down[0].version.as_deref(), Some("0.4.4"));
+        // core thinks it's away; the node, here, knows better
+        let away = with_local(vec![node("studio", false, Some("0.4.0"), "VIA_STREAM")], Some(&facts("studio", "", true)));
+        assert!(away[0].online);
+        assert_eq!(away[0].version.as_deref(), Some("0.4.0"), "no version from the node leaves core's");
+        // no local node, or another machine's: untouched
+        assert_eq!(with_local(list.clone(), None), list);
+        assert_eq!(with_local(list.clone(), Some(&facts("elsewhere", "9", false))), list);
+        // the Python node (via http) isn't the stream node's row
+        let python = vec![node("studio", true, Some("0.4.0"), "VIA_HTTP")];
+        assert_eq!(with_local(python.clone(), Some(&facts("studio", "9", false))), python);
+        assert!(with_local(vec![], Some(&facts("studio", "9", false))).is_empty());
+    }
 
     #[test]
     fn the_machines_fixture_reads_through_the_api_types() {
