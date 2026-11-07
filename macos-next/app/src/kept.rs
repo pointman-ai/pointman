@@ -137,6 +137,9 @@ pub enum What {
     Traces,
     /// one thread's trace, popped out
     Trace(String),
+    /// a terminal panel: what it opened last, as the Mac app keeps it (its `pane`, PanelLayoutBridge.terminalSpec), or
+    /// none yet. Its `session` is the Mac app's own (a session in that app), so Next neither reads nor writes one.
+    Terminal(Option<Map<String, Value>>),
     /// a panel Next can't show yet, kept as it came: its title
     Kept(String),
 }
@@ -151,6 +154,7 @@ pub fn what(content: Option<&Map<String, Value>>) -> What {
         "project" if c.get("roadmap").and_then(Value::as_bool) != Some(true) => What::Project(s("project").map(str::to_string)),
         "inbox" if s("list") == Some("workflows") => What::Workflows,
         "extensions" if s("listing").is_none() => What::Extensions,
+        "terminal" => What::Terminal(c.get("pane").and_then(Value::as_object).cloned()),
         "pane" => {
             let pane = c.get("pane").and_then(Value::as_object);
             match pane.and_then(|p| p.get("kind")).and_then(Value::as_str) {
@@ -180,6 +184,8 @@ pub fn content(what: &What) -> Option<Map<String, Value>> {
         What::Extensions => json!({"kind": "extensions"}),
         What::Traces => json!({"kind": "pane", "pane": {"kind": "next.traces"}}),
         What::Trace(t) => json!({"kind": "pane", "pane": {"kind": "next.trace", "thread": t}}),
+        What::Terminal(Some(spec)) => json!({"kind": "terminal", "pane": spec}),
+        What::Terminal(None) => json!({"kind": "terminal"}),
     };
     v.as_object().cloned()
 }
@@ -343,7 +349,7 @@ mod tests {
                 What::Thread(Some("thr_28818".into())),
                 What::Project(Some("VEL".into())),
                 What::Workflows,
-                What::Kept("Terminal".into()),
+                What::Terminal(json!({"kind": "terminal", "terminal": {"kind": "shell", "machine": "machine_4", "folder": "~/vel29"}}).as_object().cloned()),
                 What::Empty
             ]
         );

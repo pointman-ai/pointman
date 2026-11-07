@@ -24,7 +24,7 @@ use crate::layout::{self, DividerDrag, Layouts};
 use crate::links;
 use crate::menus::Run;
 use crate::sidebar::{self, Place, Row, Tone};
-use crate::terminals::{Here, Terminals};
+use crate::terminals::{Here, Shown, Terminals};
 use crate::thread;
 
 /// the panels right of the list (a child of this module: it reaches the window's fields)
@@ -945,14 +945,27 @@ impl Root {
             on_screen: self.place == Place::Terminals,
             other_view: self.shows_view() && self.place != Place::Terminals,
             authors,
+            in_panels: self.panel_terminals(cx).0,
         };
         if !Terminals::focused(window, cx) {
             self.panels.typing_before_terminal = self.reply.focus_handle(cx).is_focused(window);
         }
         match self.terminals.show(here, window, cx) {
-            Ok(()) => {
+            Ok(Shown::Keys) => {
                 if !self.shows_view() {
                     self.area = Area::Thread;
+                }
+                true
+            }
+            Ok(Shown::InPanel(id)) => {
+                // its terminal panel takes the keys
+                let tile = self.panels.tiles.leaves().iter().find(|t| match t.content.key().and_then(|k| self.panels.held.get(&k)) {
+                    Some(panels::Panel::Terminal(v, _)) => crate::terminals::panel_shows(v, cx).as_deref() == Some(id.as_str()),
+                    _ => false,
+                }).map(|t| t.id);
+                if let Some(tile) = tile {
+                    self.panels.tiles.focus(tile);
+                    self.enter_panel(false, window, cx);
                 }
                 true
             }
@@ -1090,7 +1103,8 @@ impl Render for Root {
         let posts_view = self.posts_here(cx);
         let beside = if view.is_none() { self.terminals.beside(cx) } else { None };
         let (on_screen, other_view) = (self.place == Place::Terminals, self.shows_view() && self.place != Place::Terminals);
-        if self.terminals.unfocus_hidden(on_screen, other_view, &self.focus, window, cx) && !self.shows_view() {
+        let (_, panel_panes) = self.panel_terminals(cx);
+        if self.terminals.unfocus_hidden(on_screen, other_view, &panel_panes, &self.focus, window, cx) && !self.shows_view() {
             self.area = Area::List;
         }
         // the window's tree has the screens drawn now and no others: Root's own, then the one view or the open thread
@@ -1104,7 +1118,7 @@ impl Render for Root {
             None => {
                 shown.extend(self.posts_view.as_ref().filter(|_| posts_view.is_some()).map(|v| v.entity_id()));
                 shown.push(self.reply.entity_id());
-                shown.extend(self.panel_screens());
+                shown.extend(self.panel_screens(cx));
                 shown.extend(self.terminals.shown_ids(false, false, cx));
             }
         }
@@ -1474,7 +1488,7 @@ impl Screen for Root {
         })
     }
 
-    fn fragment(&self, _cx: &App) -> Fragment {
+    fn fragment(&self, cx: &App) -> Fragment {
         let rects = self.rects.borrow();
         let mut nodes = vec![];
         let bounds = |id: u64, n: &mut Node| {
@@ -1546,7 +1560,7 @@ impl Screen for Root {
             nodes.push((NodeId(A_DIVIDER), n));
         }
         drop(rects);
-        let (panels, focus) = if columns { self.panel_nodes(&mut nodes) } else { (None, None) };
+        let (panels, focus) = if columns { self.panel_nodes(&mut nodes, cx) } else { (None, None) };
         let mut root = Node::new(Role::Group);
         root.set_label("Pointman Next");
         let mut kids = vec![];

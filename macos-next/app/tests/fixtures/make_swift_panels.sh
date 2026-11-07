@@ -40,14 +40,15 @@ cat > "$work/main.swift" <<'EOF'
 import Foundation
 
 func uuid(_ s: String) -> UUID { UUID(uuidString: s)! }
-// the window: thread 28818 on the left (62%); on the right VEL's board over Workflows, then a terminal beside an empty
+// the window: thread 28818 on the left (62%); on the right VEL's board over Workflows, then a terminal (a shell in ~/vel29
+// on mac-m4, as PanelLayoutBridge.terminalSpec keeps it) beside an empty
 // panel; a side thread open in the thread panel, with its keys
 let thread = Panel(id: uuid("11111111-1111-4111-8111-111111111111"), content: .thread(28818))
 let board = Panel(id: uuid("22222222-2222-4222-8222-222222222222"), content: .project("VEL"))
 let flows = Panel(id: uuid("33333333-3333-4333-8333-333333333333"), content: .list(.workflows))
 let term = Panel(id: uuid("44444444-4444-4444-8444-444444444444"),
                  content: PanelContent(kind: .terminal, session: "8C1D2E3F-0000-4000-8000-000000000001",
-                                       pane: PaneLayout.Spec(["kind": .string("terminal"), "machine": .string("mac-m4"), "folder": .string("~/vel29")])))
+                                       pane: PaneLayout.Spec(["kind": .string("terminal"), "terminal": .object(["kind": .string("shell"), "machine": .string("machine_4"), "folder": .string("~/vel29")])])))
 let empty = Panel(id: uuid("55555555-5555-4555-8555-555555555555"), content: nil)
 let tree = PanelNode.split(axis: .h, ratio: 0.62, first: .leaf(thread),
                            second: .split(axis: .v, ratio: 0.4,
