@@ -21,8 +21,13 @@ next-posts.workspace = true
 next-projects.workspace = true
 next-files.workspace = true
 next-workflows.workspace = true
+next-panes.workspace = true
 next-terminal.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+
+[features]
+# the latency bench (bench.rs): POINTMAN_NEXT_BENCH=<out.json> runs it
+bench = []

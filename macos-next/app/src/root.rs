@@ -26,6 +26,13 @@ use crate::sidebar::{self, Place, Row, Tone};
 use crate::terminals::{Here, Terminals};
 use crate::thread;
 
+/// the panels right of the list (a child of this module: it reaches the window's fields)
+#[path = "panels.rs"]
+pub mod panels;
+#[path = "refs.rs"]
+pub mod refs;
+use panels::Panels;
+
 // accessibility node ids: the app shell's, all below 50,000 (screen crates have 100,000 and up)
 pub const A_ROOT: u64 = 1;
 pub const A_SIDE: u64 = 100;
@@ -113,21 +120,21 @@ pub struct Root {
     pub focus: FocusHandle,
     pub status: String,
     applied_zoom: Cell<f32>,
+    /// the panels right of the list (panels.rs)
+    pub panels: Panels,
+    /// a click on a panel's node from the accessibility tree, done on the next draw
+    deferred: Option<u64>,
+    /// Open a Reference… (⌥⌘L) while its picker is up (refs.rs)
+    pub refs: Option<refs::Refs>,
+    /// a click on one of its rows from the accessibility tree, opened on the next draw
+    refs_deferred: Option<refs::Ref>,
 }
 
 impl Root {
     pub fn new(board: SharedBoard, settings: Settings, window: &mut Window, cx: &mut Context<Self>) -> Root {
         let reply = next_reply::view(board.clone(), cx);
-        cx.subscribe(&reply, |r: &mut Root, _, e: &Sent, cx| r.sent(&e.0, cx)).detach();
-        cx.subscribe_in(&reply, window, |r: &mut Root, _, _: &next_reply::Left, window, cx| {
-            // Esc with no list open: the keys go back to the posts, the draft kept
-            r.area = Area::Thread;
-            window.focus(&r.focus);
-            cx.notify();
-        })
-        .detach();
-        cx.observe(&reply, |_, _, cx| cx.notify()).detach();
-        a11y::add_screen_for(cx, window.window_handle().window_id(), &reply);
+        Root::watch_reply(&reply, window.window_handle().window_id(), window, cx);
+        reply.update(cx, |r, cx| r.set_vim(settings.vim, cx));
         let mut keys = Keys::builtin();
         keys.register(next_settings::actions());
         keys.register(next_trace::actions());
@@ -182,12 +189,30 @@ impl Root {
             focus: cx.focus_handle(),
             status: String::new(),
             applied_zoom: Cell::new(0.0),
+            panels: Panels::new(),
+            deferred: None,
+            refs: None,
+            refs_deferred: None,
         };
         root.refresh_rows();
         root.open_place(Place::Today);
         zoom::apply(window, zoom);
         root.applied_zoom.set(zoom);
         root
+    }
+
+    /// A reply box's posts and its Esc reach the window: each thread panel has one.
+    pub(crate) fn watch_reply(reply: &Entity<ReplyBox>, window_id: WindowId, window: &mut Window, cx: &mut Context<Self>) {
+        cx.subscribe(reply, |r: &mut Root, _, e: &Sent, cx| r.sent(&e.0, cx)).detach();
+        cx.subscribe_in(reply, window, |r: &mut Root, _, _: &next_reply::Left, window, cx| {
+            // Esc with no list open: the keys go back to the posts, the draft kept
+            r.area = Area::Thread;
+            window.focus(&r.focus);
+            cx.notify();
+        })
+        .detach();
+        cx.observe(reply, |_, _, cx| cx.notify()).detach();
+        a11y::add_screen_for(cx, window_id, reply);
     }
 
     // ---- the data the columns show
@@ -353,16 +378,30 @@ impl Root {
 
     // ---- settings
 
-    /// Takes what changed in the settings file: your keys, the theme, the zoom.
+    /// Takes what changed in the settings file (Settings writes it, or you do by hand).
     pub fn check_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let seen = Settings::mtime();
         if seen == self.settings_seen {
             return;
         }
         self.settings_seen = seen;
-        let s = Settings::load();
+        self.take_settings(Settings::load(), window, cx);
+    }
+
+    /// What changed in the settings: your keys, the theme, the zoom, the reply box's vim keys (the open box switches,
+    /// its text kept).
+    pub fn take_settings(&mut self, s: Settings, window: &mut Window, cx: &mut Context<Self>) {
         if s == self.settings {
             return;
+        }
+        if s.vim != self.settings.vim {
+            self.reply.update(cx, |r, cx| r.set_vim(s.vim, cx));
+            // the other thread panels' reply boxes too
+            for p in self.panels.held.values() {
+                if let panels::Panel::Thread(Some(slot)) = p {
+                    slot.reply.update(cx, |r, cx| r.set_vim(s.vim, cx));
+                }
+            }
         }
         let keys_changed = self.keys.adopt(&s.keys);
         if s.theme != self.settings.theme {
@@ -445,13 +484,21 @@ impl Root {
     /// (PanelKeys.swift): what you type goes on unasked, a sequence waits for its next key, a place's keys (sidebar.*,
     /// list.*, post.*) are taken only while that place has the keys, never while you type. True: it was ours.
     pub fn on_key(&mut self, ks: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // Esc while a panel is dragged by its bar: the drag ends, nothing moved
+        if ks.key == "escape" && cx.has_active_drag() && self.cancel_panel_drag(window, cx) {
+            return true;
+        }
+        // Open a Reference…'s picker is over the window: its keys first (⌘ keys go on)
+        if self.refs.is_some() && self.references_key(ks, window, cx) {
+            return true;
+        }
         let Some(stroke) = Stroke::from_gpui(ks) else { return false };
         let now = Instant::now();
         // a terminal has the keys: it keeps every key without ⌘ (ctrl+w, ctrl+c are the shell's), as keys.toml says;
         // ⌘ keys and the keys you set yourself still act
         if Terminals::focused(window, cx) {
             let waiting = self.keys.waiting("window", now);
-            return match self.keys.feed(&stroke, "window", false, true, now) {
+            return match self.keys.feed(&stroke, "window", self.panels.count() > 1, true, now) {
                 Outcome::Pass => false,
                 Outcome::Hold => {
                     self.status = self.keys.pending.as_ref().map(|p| p.steps.iter().map(Stroke::symbol).collect::<Vec<_>>().join(" ")).unwrap_or_default();
@@ -476,6 +523,21 @@ impl Root {
         if self.shows_view() && self.area != Area::Sidebar && !stroke.is_command() && !stroke.is_function() && !self.keys.waiting("window", now) {
             return false;
         }
+        let in_panel = self.area == Area::Thread && !self.shows_view() && !self.keys.waiting("window", now);
+        // an empty panel's picker has the keys: its own first (numbers, arrows, ↩, Esc, what's typed), then the window's
+        if in_panel
+            && !typing
+            && self.panels.picking()
+            && let Some(done) = self.picker_key(&stroke, ks, window, cx)
+        {
+            return done;
+        }
+        // a panel's screen (a project, the workflows, the traces) has its own keys: only the window's are ours
+        if in_panel && self.panels.focused_view(cx).is_some() && !stroke.is_command() && !stroke.is_function() {
+            return false;
+        }
+        // the keys that only act with several panels (keys.toml's `several`)
+        let several = self.panels.count() > 1;
         let waiting_place = self.keys.waiting(place, now) && !typing;
         let waiting_window = self.keys.waiting("window", now);
         let waiting = waiting_place || waiting_window;
@@ -490,7 +552,7 @@ impl Root {
         } else {
             place
         };
-        match self.keys.feed(&stroke, scope, false, false, now) {
+        match self.keys.feed(&stroke, scope, several, false, now) {
             Outcome::Pass => false,
             Outcome::Hold => {
                 self.status = self.keys.pending.as_ref().map(|p| p.steps.iter().map(Stroke::symbol).collect::<Vec<_>>().join(" ")).unwrap_or_default();
@@ -551,6 +613,24 @@ impl Root {
             "go.inbox" => {
                 self.cursor = 1;
                 self.open_place(Place::Inbox);
+                true
+            }
+            // ⇧⌘E: to a Workflows panel if one is open, else the Workflows screen, with the keys either way
+            "go.workflows" => {
+                let tile = self.panels.tiles.leaves().iter().map(|t| t.id).find(|t| {
+                    matches!(self.panels.key_of(*t).and_then(|k| self.panels.held.get(&k)), Some(panels::Panel::Workflows(_)))
+                });
+                if let Some(t) = tile.filter(|_| !self.shows_view()) {
+                    self.panels.tiles.focus(t);
+                    self.enter_panel(false, window, cx);
+                    return true;
+                }
+                if let Some(ix) = self.rows.iter().position(|r| r.place() == Some(&Place::Workflows)) {
+                    self.cursor = ix;
+                }
+                self.open_place(Place::Workflows);
+                self.area = Area::List;
+                self.focus_view = true;
                 true
             }
             "go.next_channel" | "go.previous_channel" => {
@@ -656,12 +736,19 @@ impl Root {
                 self.select_in_view(ix, cx);
                 true
             }
+            p if p.starts_with("panels.") => self.run_panels(p, window, cx),
+            "view.full_screen" => {
+                window.toggle_fullscreen();
+                true
+            }
             "view.terminal" => self.show_terminal(window, cx),
+            "task.references" => self.open_references(window, cx),
             t if t.starts_with("terminal.") => {
                 let (on, other) = (self.place == Place::Terminals, self.shows_view() && self.place != Place::Terminals);
                 self.terminals.run(t, on, other, window, cx)
             }
-            "thread.select_post" => {
+            // the list's l and → (Into Its Posts) are the thread's Select Post: its newest post
+            "thread.select_post" | "list.select_post" => {
                 self.area = Area::Thread;
                 self.post_ix = self.posts.len().checked_sub(1);
                 if let Some(i) = self.post_ix {
@@ -711,6 +798,9 @@ impl Root {
             other_view: self.shows_view() && self.place != Place::Terminals,
             authors,
         };
+        if !Terminals::focused(window, cx) {
+            self.panels.typing_before_terminal = self.reply.focus_handle(cx).is_focused(window);
+        }
         match self.terminals.show(here, window, cx) {
             Ok(()) => {
                 if !self.shows_view() {
@@ -799,9 +889,9 @@ impl Root {
                     .when(t.unread > 0, |d| d.child(div().text_color(if t.mentions > 0 { p.alert } else { p.accent }).child("●"))),
             )
             .child(div().text_xs().text_color(p.dim).max_h(rems(2.4)).overflow_hidden().child(t.sub.clone()))
-            .on_click(cx.listener(move |r, _, _, cx| {
+            .on_click(cx.listener(move |r, _, window, cx| {
                 r.area = Area::List;
-                r.open_item(ix);
+                r.open_item_here(ix, window, cx);
                 cx.notify();
             }))
             .into_any_element()
@@ -837,7 +927,12 @@ impl Render for Root {
         let min_side = f32::from(window.rem_size()) * layout::MIN_REMS;
         self.divider_room.set(detail_width.map(|w| (w, min_side)));
         forget(&self.rects, A_SIDE..A_POST_ROW + 1_000_000);
-        a11y::request(window, cx);
+        if let Some(node) = self.deferred.take() {
+            self.panel_act(node, window, cx);
+        }
+        if let Some(r) = self.refs_deferred.take() {
+            self.open_reference(&r, window, cx);
+        }
         let p = palette(cx).clone();
         let me = cx.entity();
         let title = self.current_thread().and_then(|_| self.item_ix.and_then(|i| self.items.get(i))).map(|i| i.title.clone());
@@ -861,10 +956,13 @@ impl Render for Root {
             None => {
                 shown.extend(self.posts_view.as_ref().filter(|_| posts_view.is_some()).map(|v| v.entity_id()));
                 shown.push(self.reply.entity_id());
+                shown.extend(self.panel_screens());
                 shown.extend(self.terminals.shown_ids(false, false, cx));
             }
         }
         a11y::show_only(cx, self.window_id, &shown);
+        self.scope_thread_panels(cx);
+        a11y::request_if_changed(window, cx);
         let sidebar = div()
             .relative()
             .w(rems(15.))
@@ -905,6 +1003,7 @@ impl Render for Root {
             .child(div().px_3().py_2().border_b_1().border_color(p.edge).font_weight(gpui::FontWeight::SEMIBOLD).child(title.unwrap_or_else(|| "No thread open".into())))
             .child(div().relative().flex_1().w_full().min_h_0().when_some(posts_view, |d, v| d.child(v)))
             .child(div().relative().border_t_1().border_color(p.edge).child(self.reply.clone()));
+        let panels = self.panels_element(thread_column.into_any_element(), cx);
         // the terminal beside the thread: on the window's right, as the SwiftUI app's panel; the divider between them
         // drags, and each thread keeps where you left it (layout.rs)
         let share = layout::clamp(self.pane_share(), detail_width, min_side);
@@ -916,7 +1015,7 @@ impl Render for Root {
             .flex_row()
             .min_w_0()
             .child(track(&self.rects, A_DETAIL))
-            .child(thread_column)
+            .child(panels)
             .when_some(beside, |d, t| {
                 let divider = div()
                     .id("pane-divider")
@@ -949,6 +1048,7 @@ impl Render for Root {
         div()
             .key_context("Root")
             .track_focus(&self.focus)
+            .relative()
             .on_action(cx.listener(|r, a: &Run, window, cx| {
                 r.run(&a.id, window, cx);
                 cx.notify();
@@ -962,6 +1062,7 @@ impl Render for Root {
             .when(self.sidebar_shown, |d| d.child(sidebar))
             .when_some(view.clone(), |d, v| d.child(div().relative().flex_1().min_w_0().child(v)))
             .when(view.is_none(), |d| d.child(middle).child(detail))
+            .children(self.references_element(cx))
             // last: a terminal this frame didn't draw comes off the window
             .children(Terminals::sweep())
     }
@@ -1077,7 +1178,22 @@ impl Root {
             self.reply_thread = Some(id.clone());
         }
         self.posts_thread = Some(id);
-        self.posts_view.clone().map(Into::into)
+        // The posts are drawn again only when they change or the window refreshes, so a keystroke in the reply box no longer
+        // draws the thread (VEL-56: typing's draw 12.8 ms to 6.6 ms). POINTMAN_NEXT_CACHE=0 turns it off.
+        static CACHE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let cache = *CACHE.get_or_init(|| !std::env::var("POINTMAN_NEXT_CACHE").is_ok_and(|v| v == "0"));
+        self.posts_view.clone().map(|v| {
+            let v = gpui::AnyView::from(v);
+            if cache { v.cached(gpui::StyleRefinement::default().size_full()) } else { v }
+        })
+    }
+
+    /// the latency bench's wheel: scrolls the open thread's posts
+    #[cfg(feature = "bench")]
+    pub fn bench_scroll(&mut self, dy: f32, cx: &mut Context<Self>) {
+        if let Some(v) = self.posts_view.clone() {
+            v.update(cx, |v, cx| v.scroll_by(px(dy), cx));
+        }
     }
 
     fn select_in_view(&mut self, ix: usize, cx: &mut Context<Self>) {
@@ -1184,6 +1300,8 @@ impl Screen for Root {
             bounds(A_DIVIDER, &mut n);
             nodes.push((NodeId(A_DIVIDER), n));
         }
+        drop(rects);
+        let (panels, focus) = if columns { self.panel_nodes(&mut nodes) } else { (None, None) };
         let mut root = Node::new(Role::Group);
         root.set_label("Pointman Next");
         let mut kids = vec![];
@@ -1193,12 +1311,21 @@ impl Screen for Root {
         if columns {
             kids.push(NodeId(A_THREADS));
         }
+        kids.extend(panels);
         if divider {
             kids.push(NodeId(A_DIVIDER));
         }
+        // Open a Reference…'s picker, over the window: its field has the focus
+        let focus = match self.references_nodes(&mut nodes) {
+            Some((picker, field)) => {
+                kids.push(picker);
+                Some(field)
+            }
+            None => focus,
+        };
         root.set_children(kids);
         nodes.push((NodeId(A_ROOT), root));
-        Fragment { root: NodeId(A_ROOT), nodes, focus: None }
+        Fragment { root: NodeId(A_ROOT), nodes, focus }
     }
 
     fn act(&mut self, req: &ActionRequest, cx: &mut Context<Self>) -> bool {
@@ -1220,11 +1347,14 @@ impl Screen for Root {
                 self.open_row(ix);
                 true
             }
+            (A11yAction::Click, i) if (A_THREAD_ROW..A_REPLY).contains(&i) && self.panels.count() > 1 && self.panels.picking() => self.panel_click(i),
             (A11yAction::Click, i) if (A_THREAD_ROW..A_REPLY).contains(&i) => {
                 self.area = Area::List;
                 self.open_item((i - A_THREAD_ROW) as usize);
                 true
             }
+            (A11yAction::Click, i) if (panels::A_PANEL0..panels::A_PANELS_END).contains(&i) => self.panel_click(i),
+            (A11yAction::Click, i) if (refs::A_REFS_ROW0..refs::A_REFS_ROW0 + 30).contains(&i) => self.references_click(i),
             _ => false,
         };
         if handled {
@@ -1490,6 +1620,48 @@ mod tests {
         assert!(key(&root, cx, "j"), "j is the sidebar's again");
         assert_ne!(root.read_with(cx, |r, _| r.cursor), before);
         assert!(root.read_with(cx, |r, _| r.terminals.beside_pane()).is_some(), "the terminal stays open beside the thread");
+    }
+
+    #[gpui::test]
+    fn the_vim_setting_switches_the_open_reply_box(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            next_theme::install(cx, "day");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(next_board::fixture(), Settings::default(), window, cx)
+        });
+        let mode = |cx: &mut gpui::VisualTestContext| cx.read_entity(&root, |r, cx| r.reply.read(cx).vim_mode());
+        let text = |cx: &mut gpui::VisualTestContext| cx.read_entity(&root, |r, cx| r.reply.read(cx).text(cx));
+        root.update(cx, |r, cx| {
+            r.reply.update(cx, |b, cx| {
+                b.set_drafts(next_reply::drafts::Drafts::in_memory()); // not your drafts file
+                b.open(Target::thread("thr_28818"), cx)
+            })
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert_eq!(mode(cx), None, "off, as the settings start");
+        cx.simulate_input("hi");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(text(cx), "hi");
+
+        // turned on (Settings › General › Vim keys writes the file; check_settings reads it into take_settings)
+        let on = Settings { vim: true, ..Settings::default() };
+        root.update_in(cx, |r, window, cx| r.take_settings(on.clone(), window, cx));
+        assert_eq!(mode(cx), Some(next_reply::vim::Mode::Insert), "the open box has the vim keys, typing");
+        root.update(cx, |r, cx| r.reply.update(cx, |b, cx| b.focus(cx)));
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.simulate_keystrokes("escape");
+        assert_eq!(mode(cx), Some(next_reply::vim::Mode::Normal), "Esc: normal mode, the box keeps the keys");
+        cx.simulate_keystrokes("x");
+        assert_eq!(text(cx), "h", "x in normal mode");
+
+        // and off: letters type again, the text kept
+        root.update_in(cx, |r, window, cx| r.take_settings(Settings::default(), window, cx));
+        assert_eq!(mode(cx), None);
+        cx.simulate_input("o");
+        assert_eq!(text(cx), "ho");
     }
 
     #[gpui::test]

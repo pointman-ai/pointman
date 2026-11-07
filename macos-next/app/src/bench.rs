@@ -1,0 +1,250 @@
+//! The latency bench (VEL-56): `cargo run --release --features bench` with `POINTMAN_NEXT_BENCH=<out.json>` drives each
+//! interaction through the real window, N times, and writes input-to-frame times, split in parts.
+//!
+//! From the vendored gpui's `frame_stats` marks, each sample is: `wait` (the input to the display link's tick that
+//! draws it), `draw` (layout, prepaint and paint: `Window::draw`), `present` (the present call returning: the scene is
+//! handed to the GPU) and `total` (their sum). The screen showing it is up to a vsync later and isn't observable.
+//! (Round 1 stopped at the tick: GPUI runs `on_next_frame` callbacks before it draws, so it timed `wait` alone.)
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use gpui::{AppContext as _,
+    AsyncApp, Context, Focusable, Keystroke, Window, WindowHandle,
+};
+use crate::sidebar::Place;
+
+use crate::root::Root;
+
+/// the process's first moment (main), and the first frame's, in ns since it
+pub static LAUNCH_NS: AtomicU64 = AtomicU64::new(0);
+
+pub fn enabled() -> Option<String> {
+    std::env::var("POINTMAN_NEXT_BENCH").ok().filter(|s| !s.is_empty())
+}
+
+fn pct(v: &[f64], q: f64) -> f64 {
+    let mut s: Vec<f64> = v.iter().copied().filter(|x| x.is_finite()).collect();
+    if s.is_empty() {
+        return f64::NAN;
+    }
+    s.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    s[(((s.len() - 1) as f64) * q).round() as usize]
+}
+
+#[derive(Clone, Copy, Default)]
+struct Sample {
+    wait: f64,
+    draw: f64,
+    present: f64,
+    total: f64,
+}
+
+impl Sample {
+    const LOST: Sample = Sample { wait: f64::NAN, draw: f64::NAN, present: f64::NAN, total: f64::NAN };
+}
+
+fn ms(a: Instant, b: Instant) -> f64 {
+    b.saturating_duration_since(a).as_secs_f64() * 1000.0
+}
+
+fn part(v: &[Sample], f: impl Fn(&Sample) -> f64) -> serde_json::Value {
+    let x: Vec<f64> = v.iter().map(f).collect();
+    serde_json::json!({"p50": pct(&x, 0.5), "p95": pct(&x, 0.95), "max": pct(&x, 1.0)})
+}
+
+fn row(name: &str, v: &[Sample]) -> serde_json::Value {
+    let t: Vec<f64> = v.iter().map(|s| s.total).collect();
+    serde_json::json!({"name": name, "n": v.len(), "p50": pct(&t, 0.5), "p95": pct(&t, 0.95), "max": pct(&t, 1.0),
+        "over16": t.iter().filter(|x| **x > 16.0).count(), "lost": t.iter().filter(|x| !x.is_finite()).count(),
+        "wait": part(v, |s| s.wait), "draw": part(v, |s| s.draw), "present": part(v, |s| s.present)})
+}
+
+/// Waits for the frame after `t0` (its `n` is past `n0`) to be drawn and presented, and splits its time.
+async fn frame_after(cx: &mut AsyncApp, t0: Instant, n0: u64) -> Sample {
+    for _ in 0..1500 {
+        let s = gpui::frame_stats::last();
+        if s.n > n0 {
+            if let (Some(start), Some(drawn), Some(shown)) = (s.start, s.draw_done, s.present_done) {
+                return Sample { wait: ms(t0, start), draw: ms(start, drawn), present: ms(drawn, shown), total: ms(t0, shown) };
+            }
+        }
+        cx.background_executor().timer(Duration::from_millis(1)).await;
+    }
+    Sample::LOST
+}
+
+/// The keystroke goes through the window's key monitor, which updates Root itself: so it can't run inside Root's own update.
+async fn timed_key(cx: &mut AsyncApp, h: WindowHandle<Root>, key: &'static str) -> Sample {
+    let any: gpui::AnyWindowHandle = h.into();
+    let mark = cx.update_window(any, |_, w, cx| {
+        let n0 = gpui::frame_stats::last().n;
+        let t0 = Instant::now();
+        w.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
+        (t0, n0)
+    });
+    match mark {
+        Ok((t0, n0)) => frame_after(cx, t0, n0).await,
+        Err(_) => Sample::LOST,
+    }
+}
+
+/// Runs `act` in the window, and splits the time to the frame it caused.
+async fn timed(cx: &mut AsyncApp, h: WindowHandle<Root>, act: impl FnOnce(&mut Root, &mut Window, &mut Context<Root>)) -> Sample {
+    let mark = h.update(cx, |r, w, cx| {
+        let n0 = gpui::frame_stats::last().n;
+        let t0 = Instant::now();
+        act(r, w, cx);
+        cx.notify();
+        (t0, n0)
+    });
+    match mark {
+        Ok((t0, n0)) => frame_after(cx, t0, n0).await,
+        Err(_) => Sample::LOST,
+    }
+}
+
+async fn settle(cx: &mut AsyncApp, ms: u64) {
+    cx.background_executor().timer(Duration::from_millis(ms)).await;
+}
+
+pub async fn run(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, n: usize) {
+    // POINTMAN_NEXT_BENCH_ONLY=hover: the hover loop alone, POINTMAN_NEXT_BENCH_HOVER_N times (for a profiler)
+    let only_hover = std::env::var("POINTMAN_NEXT_BENCH_ONLY").is_ok_and(|v| v == "hover");
+    let hover_n: usize = std::env::var("POINTMAN_NEXT_BENCH_HOVER_N").ok().and_then(|s| s.parse().ok()).unwrap_or(n);
+    let n_other = if only_hover { 0 } else { n };
+    let mut rows = vec![];
+    settle(cx, 1500).await;
+    let launch = LAUNCH_NS.load(Ordering::Relaxed) as f64 / 1e6;
+    rows.push(serde_json::json!({"name": "cold launch to first frame", "n": 1, "p50": launch, "p95": launch, "max": launch, "over16": 0, "lost": 0}));
+
+    // the thread list positions: Planning (1,000 posts) and a small one, in channel ch_2
+    let _ = h.update(cx, |r, _, _| r.open_place(Place::Channel("ch_2".into())));
+    settle(cx, 500).await;
+    let (big, small) = h
+        .update(cx, |r, _, _| {
+            let ix = |t: &str| r.items.iter().position(|i| i.thread.as_deref() == Some(t));
+            (ix("thr_28818"), ix("thr_30001"))
+        })
+        .unwrap_or((None, None));
+    let (big, small) = (big.expect("Planning in ch_2"), small.expect("a small thread in ch_2"));
+
+    // click a thread until the first frame of its posts
+    let (mut t_small, mut t_big) = (vec![], vec![]);
+    let mut click_renders: std::collections::BTreeMap<&'static str, u64> = Default::default();
+    for _ in 0..n_other {
+        t_small.push(timed(cx, h, move |r, _, _| r.open_item(small)).await);
+        settle(cx, 120).await;
+        let _ = gpui::frame_stats::take_renders();
+        t_big.push(timed(cx, h, move |r, _, _| r.open_item(big)).await);
+        for (v, c) in gpui::frame_stats::take_renders() {
+            *click_renders.entry(v).or_default() += c;
+        }
+        settle(cx, 120).await;
+    }
+    rows.push(serde_json::json!({"name": "per click on the 1,000-post thread: render() calls and post items built", "per_click": click_renders.iter().map(|(v, c)| (*v, *c as f64 / n_other as f64)).collect::<Vec<_>>()}));
+    rows.push(row("thread click, small thread", &t_small));
+    rows.push(row("thread click, 1,000-post thread", &t_big));
+
+    // channel / sidebar switch
+    let mut sw = vec![];
+    for i in 0..n_other {
+        let id = if i % 2 == 0 { "ch_3" } else { "ch_1" };
+        sw.push(timed(cx, h, move |r, _, _| r.open_place(Place::Channel(id.into()))).await);
+        settle(cx, 120).await;
+    }
+    rows.push(row("channel switch", &sw));
+
+    // hover over a post row (the 1,000-post thread open)
+    let _ = h.update(cx, |r, _, _| r.open_place(Place::Channel("ch_2".into())));
+    settle(cx, 300).await;
+    let _ = h.update(cx, |r, _, _| r.open_item(big));
+    settle(cx, 600).await;
+    let mut hv = vec![];
+    for i in 0..hover_n {
+        let y = if i % 2 == 0 { 260.0 } else { 520.0 };
+        hv.push(
+            timed(cx, h, move |_, w, _| {
+                // GPUI's dispatch_event is private: a hover change makes the window refresh, so time that
+                let _ = y;
+                w.refresh();
+            })
+            .await,
+        );
+        settle(cx, 60).await;
+    }
+    rows.push(row("hover (full-window redraw, 1,000-post thread)", &hv));
+    if only_hover {
+        let _ = std::fs::write(&out, serde_json::to_string_pretty(&serde_json::json!({"n": n, "rows": rows})).unwrap());
+        let _ = cx.update(|cx| cx.quit());
+        return;
+    }
+
+    // keystroke to glyph in the reply box
+    let _ = h.update(cx, |r, w, cx| {
+        let f = r.reply.focus_handle(cx);
+        w.focus(&f);
+    });
+    settle(cx, 300).await;
+    let mut ks = vec![];
+    let mut renders: std::collections::BTreeMap<&'static str, u64> = Default::default();
+    let _ = gpui::frame_stats::take_renders();
+    for i in 0..n {
+        let key = ["a", "b", "c", "d", "e", "f", "g", "h"][i % 8];
+        ks.push(timed_key(cx, h, key).await);
+        for (view, count) in gpui::frame_stats::take_renders() {
+            *renders.entry(view).or_default() += count;
+        }
+        settle(cx, 40).await;
+    }
+    rows.push(row("keystroke to glyph, reply box", &ks));
+    let per_key: Vec<(&str, f64)> = renders.iter().map(|(v, c)| (*v, *c as f64 / n as f64)).collect();
+    rows.push(serde_json::json!({"name": "render() calls per keystroke, by view", "per_keystroke": per_key}));
+
+    // scroll fling on the 1,000-post thread: 60 wheel events, one per frame, decaying; each timed to its frame
+    let _ = h.update(cx, |r, w, _| w.focus(&r.focus));
+    let mut fr = vec![];
+    let mut fr_info: Vec<(usize, usize, Vec<(&'static str, u64)>)> = vec![];
+    let _ = gpui::frame_stats::take_renders();
+    let flings: usize = std::env::var("POINTMAN_NEXT_BENCH_FLINGS").ok().and_then(|s| s.parse().ok()).unwrap_or(8);
+    for f in 0..flings {
+        let sign = if f % 2 == 0 { 1.0 } else { -1.0 };
+        for k in 0..60 {
+            let dy = sign * (140.0 * (1.0 - k as f32 / 60.0) + 4.0);
+            fr.push(
+                timed(cx, h, move |r, _, cx| r.bench_scroll(-dy, cx))
+                .await,
+            );
+            fr_info.push((f, k, gpui::frame_stats::take_renders()));
+        }
+        settle(cx, 150).await;
+    }
+    {
+        // the worst frames: which frame in which fling, and what ran in it
+        let mut ix: Vec<usize> = (0..fr.len()).collect();
+        ix.sort_by(|a, b| fr[*b].draw.partial_cmp(&fr[*a].draw).unwrap());
+        let worst: Vec<serde_json::Value> = ix.iter().take(8).map(|i| {
+            let (f, k, r) = &fr_info[*i];
+            serde_json::json!({"fling": f, "frame": k, "draw_ms": fr[*i].draw, "wait_ms": fr[*i].wait, "total_ms": fr[*i].total, "ran": r})
+        }).collect();
+        rows.push(serde_json::json!({"name": "slowest scroll frames (draw), with what ran in them", "worst": worst}));
+    }
+    rows.push(row("scroll fling frames, 1,000 posts", &fr));
+    let first_two: Vec<Sample> = fr.iter().enumerate().filter(|(i, _)| i % 60 < 2).map(|(_, x)| *x).collect();
+    rows.push(row("scroll fling, first 2 frames (150 ms idle before)", &first_two));
+    // the display link stops a second after the last input: the first frame after that
+    let mut idle = vec![];
+    for k in 0..(n / 2).max(10) {
+        settle(cx, 1500).await;
+        let sign = if k % 2 == 0 { 1.0 } else { -1.0 };
+        idle.push(timed(cx, h, move |r, _, cx| r.bench_scroll(sign * 40.0, cx)).await);
+    }
+    rows.push(row("first frame after 1.5 s idle (scroll)", &idle));
+    let spikes: Vec<(usize, f64)> = fr.iter().enumerate().filter(|(_, x)| x.total > 16.0).map(|(i, x)| (i % 60, x.total)).collect();
+    rows.push(serde_json::json!({"name": "scroll spikes (frame in fling, ms)", "spikes": spikes}));
+
+    let json = serde_json::json!({"n": n, "rows": rows, "build": if cfg!(debug_assertions) { "debug" } else { "release" }});
+    let _ = std::fs::write(&out, serde_json::to_string_pretty(&json).unwrap());
+    println!("{}", serde_json::to_string_pretty(&json).unwrap());
+    let _ = cx.update(|cx| cx.quit());
+}

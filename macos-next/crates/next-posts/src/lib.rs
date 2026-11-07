@@ -174,6 +174,12 @@ impl ThreadView {
         cx.notify();
     }
 
+    /// scrolls the posts by `dy` pixels, as a wheel event does (positive: towards older posts)
+    pub fn scroll_by(&mut self, dy: gpui::Pixels, cx: &mut Context<Self>) {
+        self.list.scroll_by(dy);
+        cx.notify();
+    }
+
     pub fn jump_to_latest(&mut self, cx: &mut Context<Self>) {
         if !self.posts.is_empty() {
             self.list.scroll_to_reveal_item(self.posts.len() - 1);
@@ -247,6 +253,7 @@ impl Render for ThreadView {
             .child(
                 div().relative().flex_1().w_full().child(next_ui::track(&self.ctx.rects, A_ROOT)).child(
                 list(self.list.clone(), move |ix, _, cx| {
+                    gpui::frame_stats::count("posts: item built");
                     let Some(item) = me.read(cx).item(ix) else { return div().into_any_element() };
                     let selected = me.read(cx).selected == Some(ix);
                     let el = post_view(&item, cx);

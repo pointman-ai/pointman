@@ -142,6 +142,15 @@ fn ws(id: &str) -> Value {
     json!({"id": id})
 }
 
+/// RunCommand's request: the command's name, the rest of the line, and the thread it was typed in.
+fn run_command_request(command: &str, args: &str, thread: Option<&str>) -> Value {
+    let mut req = json!({"command": command, "args": args});
+    if let Some(t) = thread {
+        req["thread"] = ws(t);
+    }
+    req
+}
+
 /// `{"id": …}` for an id (`thr_1`), `{"name": …}` for a name or key (`VEL`).
 fn reference(text: &str, prefix: &str) -> Value {
     if text.starts_with(prefix) { json!({"id": text}) } else { json!({"name": text}) }
@@ -825,6 +834,24 @@ impl Board for LiveBoard {
         }
     }
 
+    /// Runs a slash command on core (RunCommand) and answers its reply, for you only. Core's refusal comes back as the
+    /// error, so the text stays in the box to fix.
+    fn run_command(&mut self, command: &str, args: &str, thread: Option<&str>) -> Result<String, next_board::SendError> {
+        let done: Result<pb::RunCommandResponse, String> = call(&self.client, "RunCommand", run_command_request(command, args, thread));
+        match done {
+            Ok(r) => {
+                // a command that posted (or a spawn) shows up through the thread's events; ask again in case it's late
+                if r.post.is_set() {
+                    if let Some(t) = thread {
+                        self.shared.want(Want::Posts(t.to_string()));
+                    }
+                }
+                Ok(r.reply)
+            }
+            Err(e) => Err(next_board::SendError(e)),
+        }
+    }
+
     /// Zeroes its counts here at once, and tells core.
     fn read(&mut self, thread: &str) {
         {
@@ -1124,5 +1151,14 @@ mod tests {
         assert!(!away);
         assert_eq!(next_board::row_action(false, away, b.device_state().as_ref()), next_board::RowAction::OpenHere);
         assert_eq!(b.nodes().len(), 1, "updated in place");
+    }
+
+    #[test]
+    fn a_command_goes_to_core_with_its_thread() {
+        assert_eq!(
+            run_command_request("token", "create ci", Some("thr_28818")),
+            json!({"command": "token", "args": "create ci", "thread": {"id": "thr_28818"}})
+        );
+        assert_eq!(run_command_request("member", "", None), json!({"command": "member", "args": ""}));
     }
 }

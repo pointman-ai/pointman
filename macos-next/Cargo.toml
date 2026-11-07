@@ -13,7 +13,7 @@
 #   crates/next-terminal  the terminal pane: Ghostty's own view hosted in a GPUI element (links GhosttyKit)
 #   crates/next-workflows the workflows screens: the list, a workflow's graph and steps, its runs, its trigger's events
 #   crates/next-files     files and media: a thread's files, the Mac's folder, a file's page and viewers
-#   crates/next-reply     the reply box (composer): completion, drafts, targets, attachments
+#   crates/next-reply     the reply box (composer): completion, "/" commands, vim keys, drafts, targets, attachments
 #
 # Build every worktree into one folder, so GPUI compiles once:
 #   CARGO_TARGET_DIR=$HOME/lane/target-next sh ~/lane/heavy.sh run <handle> "<job>" -- cargo build
@@ -59,4 +59,6 @@ next-reply = { path = "crates/next-reply" }
 # xattr 0.2.3 (via gpui -> zed-async-tar) reads libc::ENOATTR, which libc has no value of on Linux; the copy uses
 # ENODATA there (what ENOATTR is on Linux). Drop when zed-async-tar moves to xattr 1.x.
 [patch.crates-io]
+# VEL-56: gpui 0.2.2 with frame_stats.rs (frame start / draw done / present marks, render counts); upstream otherwise
+gpui = { path = "vendor/gpui" }
 xattr = { path = "patches/xattr" }

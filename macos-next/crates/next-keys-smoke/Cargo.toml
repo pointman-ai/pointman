@@ -1,0 +1,28 @@
+[package]
+name = "next-keys-smoke"
+description = "The SwiftUI app's keys-smoke, scenario by scenario, as GPUI tests: real keystrokes into the app's Root over fixtures."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# The app's window is its library (app/src/lib.rs): these tests drive that code over the fixture board.
+[dependencies]
+pointman-next = { path = "../../app" }
+next-panes.workspace = true
+gpui.workspace = true
+gpui-a11y.workspace = true
+next-board.workspace = true
+next-reply.workspace = true
+next-theme.workspace = true
+next-actions.workspace = true
+next-ui.workspace = true
+next-settings.workspace = true
+next-trace.workspace = true
+next-posts.workspace = true
+next-projects.workspace = true
+next-files.workspace = true
+next-workflows.workspace = true
+next-terminal.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

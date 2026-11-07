@@ -570,6 +570,9 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             let current = steps.iter().position(|s| (s - now).abs() < 0.001).unwrap_or(5);
             out.push(Row::stop("general.zoom", Kind::Choice { title: "Zoom".into(), options: zoom_words(), current }));
             out.push(Row::note("Zoom is this Mac's, as View › Zoom In (⌘+) and Zoom Out (⌘−) set it."));
+            out.push(Row::section("Reply box"));
+            out.push(Row::stop("general.vim", Kind::Toggle { title: "Vim keys".into(), on: settings.vim }));
+            out.push(Row::note("Esc for normal mode, i to type again, as in Vim. The open reply box switches at once."));
         }
         Page::Appearance => {
             out.push(Row::section("Theme"));
@@ -691,7 +694,7 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             out.push(Row::note("Its settings, pane layouts and reply drafts. Images and downloaded files aren't kept on this Mac yet. Clearing: not in Pointman Next yet."));
             out.push(Row::section("Settings file"));
             out.push(Row { id: Some("advanced.files".into()), kind: Kind::Info { title: "This Mac's".into(), lines: vec![file.to_string()], badge: None, mono: true } });
-            out.push(Row::note("Theme, zoom, notifications and your keys. The app takes a change made by hand within a couple of seconds."));
+            out.push(Row::note("Theme, zoom, notifications, vim keys and your keys. The app takes a change made by hand within a couple of seconds."));
             out.push(Row::section("About"));
             out.push(Row::info(Some("advanced.about".into()), "Pointman Next", vec![format!("Version {}", env!("CARGO_PKG_VERSION")), "The Mac app on GPUI".into()], None));
         }

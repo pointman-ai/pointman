@@ -1,0 +1,369 @@
+//! Open a Reference… (⌥⌘L, keys.toml's `task.references`; the Mac app's RefSelection and KeyPicker): the references of
+//! what has the keys, in a picker over the window. Type to find one, ↑↓ (⌃N ⌃P) and ↩, or a row's number with nothing
+//! typed; Esc closes it and gives the keys back.
+//!
+//! What it lists, as the Mac app does: a thread-list row names its thread, then its channel; the open thread's header
+//! (the posts with none selected, or the reply box) names its channel. A selected post's references (its author, its
+//! machine, its tasks) and the sidebar's (you, from its foot) need profiles, Machines and task cards, which Next doesn't
+//! have yet: there the status says so and no picker opens.
+//!
+//! A child module of root.rs, so it reaches the window's own fields.
+
+use gpui::{AnyElement, Context, Focusable, Window, div, prelude::*, rems};
+use next_theme::palette;
+use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
+use next_ui::track;
+
+use super::{Area, Root};
+
+/// the picker's node ids: 60_000 to 60_999
+pub const A_REFS: u64 = 60_000;
+pub const A_REFS_FIELD: u64 = 60_001;
+/// its rows: A_REFS_ROW0 + the row's place (up to 30)
+pub const A_REFS_ROW0: u64 = 60_010;
+
+/// What a reference opens.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Target {
+    Thread(String),
+    Channel(String),
+}
+
+/// One reference: its words, and what it opens.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ref {
+    pub title: String,
+    pub target: Target,
+}
+
+impl Ref {
+    pub fn kind(&self) -> &'static str {
+        match self.target {
+            Target::Thread(_) => "Thread",
+            Target::Channel(_) => "Channel",
+        }
+    }
+}
+
+/// Where the references come from (the Mac app's RefSelection levels).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Level {
+    /// a thread-list row
+    Row,
+    /// the open thread's header
+    Header,
+}
+
+/// The picker while it's up: whose references, what's typed, the row it's on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Refs {
+    pub title: String,
+    pub level: Level,
+    pub targets: Vec<Ref>,
+    pub query: String,
+    pub at: usize,
+    /// the reply box had the keys: Esc gives them back to it
+    pub typing: bool,
+}
+
+impl Refs {
+    /// The rows for what's typed: (the row's number, the reference), its words matching each typed word.
+    pub fn rows(&self) -> Vec<(usize, &Ref)> {
+        let words: Vec<String> = self.query.split_whitespace().map(str::to_lowercase).collect();
+        self.targets
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| {
+                let hay = format!("{} {}", r.title, r.kind()).to_lowercase();
+                words.iter().all(|w| hay.contains(w.as_str()))
+            })
+            .map(|(i, r)| (i + 1, r))
+            .collect()
+    }
+}
+
+impl Root {
+    /// The references of what has the keys now. Err: why there are none Next can open.
+    pub fn references(&self, window: &Window, cx: &gpui::App) -> Result<Refs, String> {
+        let typing = self.reply.focus_handle(cx).is_focused(window);
+        let none = || "Nothing with the keys names a thread or a channel".to_string();
+        if self.shows_view() {
+            return Err(none());
+        }
+        match self.area {
+            Area::Sidebar => Err("The sidebar's references (you, from its foot) need profiles, which Next doesn't have yet".into()),
+            Area::List => {
+                let thread = self.current_thread().ok_or_else(none)?;
+                let title = self.thread_title(&thread).unwrap_or_else(|| thread.clone());
+                let mut targets = vec![Ref { title: title.clone(), target: Target::Thread(thread.clone()) }];
+                targets.extend(self.channel_ref(&thread));
+                Ok(Refs { title, level: Level::Row, targets, query: String::new(), at: 0, typing })
+            }
+            Area::Thread => {
+                if self.panels.picking() || self.panels.focused_view(cx).is_some() {
+                    return Err(none());
+                }
+                if self.post_ix.is_some() && !typing {
+                    return Err("A post's references (its author, its machine, its tasks) need profiles, Machines and task cards, which Next doesn't have yet".into());
+                }
+                let thread = self.current_thread().ok_or_else(none)?;
+                let title = self.thread_title(&thread).unwrap_or_else(|| thread.clone());
+                let targets: Vec<Ref> = self.channel_ref(&thread).into_iter().collect();
+                if targets.is_empty() {
+                    return Err(none());
+                }
+                Ok(Refs { title, level: Level::Header, targets, query: String::new(), at: 0, typing })
+            }
+        }
+    }
+
+    /// The channel a thread is in, as a reference.
+    fn channel_ref(&self, thread: &str) -> Option<Ref> {
+        let b = self.board.borrow();
+        let c = b.channels().iter().find(|c| b.threads(&c.id).iter().any(|t| t.id == thread))?.clone();
+        Some(Ref { title: format!("#{}", next_board::title(&c)), target: Target::Channel(c.id.clone()) })
+    }
+
+    /// ⌥⌘L: the picker for what has the keys, its field with them; else the status says why not.
+    pub(super) fn open_references(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        match self.references(window, cx) {
+            Ok(refs) => {
+                self.refs = Some(refs);
+                window.focus(&self.focus);
+                self.status.clear();
+                true
+            }
+            Err(why) => {
+                self.status = why;
+                false
+            }
+        }
+    }
+
+    /// Closes the picker; the keys go back where they were (the reply box, if it had them).
+    pub fn close_references(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(r) = self.refs.take()
+            && r.typing
+        {
+            self.reply.update(cx, |b, cx| b.focus(cx));
+            return;
+        }
+        window.focus(&self.focus);
+    }
+
+    /// Opens a reference: a thread where it is, with the keys in its posts; a channel with no thread open, the keys in
+    /// its list.
+    pub fn open_reference(&mut self, r: &Ref, window: &mut Window, cx: &mut Context<Self>) {
+        self.refs = None;
+        match &r.target {
+            Target::Thread(id) => {
+                match self.items.iter().position(|i| i.thread.as_deref() == Some(id.as_str())) {
+                    Some(ix) => self.open_item(ix),
+                    None => self.open_thread_by_id(id),
+                }
+                self.area = Area::Thread;
+            }
+            Target::Channel(id) => {
+                self.open_channel_by_id(id);
+                self.item_ix = None;
+                self.posts.clear();
+                self.post_ix = None;
+                self.post_list.reset(0);
+                self.area = Area::List;
+            }
+        }
+        window.focus(&self.focus);
+        cx.notify();
+    }
+
+    /// A key while the picker is up: all of them are its (it's over the window), but ⌘ keys go on to the window.
+    pub(super) fn references_key(&mut self, ks: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(mut refs) = self.refs.clone() else { return false };
+        let plain = ks.modifiers.number_of_modifiers() == 0 || (ks.modifiers.shift && ks.modifiers.number_of_modifiers() == 1);
+        let ctrl_only = ks.modifiers.control && ks.modifiers.number_of_modifiers() == 1;
+        let rows: Vec<(usize, Ref)> = refs.rows().into_iter().map(|(n, r)| (n, r.clone())).collect();
+        let n = rows.len().max(1);
+        match ks.key.as_str() {
+            "down" if plain => refs.at = (refs.at + 1) % n,
+            "n" if ctrl_only => refs.at = (refs.at + 1) % n,
+            "up" if plain => refs.at = (refs.at + n - 1) % n,
+            "p" if ctrl_only => refs.at = (refs.at + n - 1) % n,
+            "enter" if plain => {
+                if let Some((_, r)) = rows.get(refs.at) {
+                    self.open_reference(r, window, cx);
+                }
+                return true;
+            }
+            "escape" if plain => {
+                self.close_references(window, cx);
+                cx.notify();
+                return true;
+            }
+            "backspace" if plain => {
+                refs.query.pop();
+                refs.at = 0;
+            }
+            _ if plain => {
+                let typed = ks.key_char.clone().unwrap_or_else(|| match ks.key.chars().count() {
+                    1 if ks.modifiers.shift => ks.key.to_uppercase(),
+                    1 => ks.key.clone(),
+                    _ => String::new(),
+                });
+                // a digit with nothing typed picks that row
+                if refs.query.is_empty()
+                    && let Some(d) = typed.parse::<usize>().ok().filter(|d| (1..=9).contains(d))
+                {
+                    if let Some((_, r)) = rows.iter().find(|(num, _)| *num == d) {
+                        self.open_reference(&r.clone(), window, cx);
+                    }
+                    return true;
+                }
+                if typed.is_empty() || typed.chars().any(char::is_control) {
+                    return true;
+                }
+                refs.query.push_str(&typed);
+                refs.at = 0;
+            }
+            // ⌘ keys are the window's
+            _ if ks.modifiers.platform => return false,
+            _ => return true,
+        }
+        self.refs = Some(refs);
+        cx.notify();
+        true
+    }
+
+    /// The picker over the window, while it's up.
+    pub(super) fn references_element(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let refs = self.refs.as_ref()?;
+        let p = palette(cx).clone();
+        let rows = refs.rows();
+        let list = rows.iter().enumerate().map(|(pos, (num, r))| {
+            let on = pos == refs.at;
+            let r = (*r).clone();
+            div()
+                .id(("ref-row", pos))
+                .relative()
+                .flex()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .cursor_pointer()
+                .when(on, |d| d.bg(p.surface))
+                .child(track(&self.rects, A_REFS_ROW0 + pos as u64))
+                .child(div().w(rems(1.2)).text_color(p.dim).child(num.to_string()))
+                .child(div().flex_1().overflow_hidden().whitespace_nowrap().child(r.title.clone()))
+                .child(div().text_xs().text_color(p.dim).child(r.kind()))
+                .on_click(cx.listener(move |root, _, window, cx| root.open_reference(&r, window, cx)))
+        });
+        let field = div()
+            .relative()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .border_1()
+            .border_color(p.accent)
+            .child(track(&self.rects, A_REFS_FIELD))
+            .child(if refs.query.is_empty() {
+                div().text_color(p.dim).child("Type to find a reference")
+            } else {
+                div().child(refs.query.clone())
+            });
+        let sheet = div()
+            .relative()
+            .w(rems(28.))
+            .mt(rems(4.))
+            .p_3()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .rounded_lg()
+            .border_1()
+            .border_color(p.edge)
+            .bg(p.top)
+            .shadow_lg()
+            .child(track(&self.rects, A_REFS))
+            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(format!("Open a Reference: {}", refs.title)))
+            .child(field)
+            .children(list)
+            .when(rows.is_empty(), |d| d.child(div().text_color(p.dim).child("No reference has those words")));
+        Some(div().absolute().top_0().left_0().size_full().flex().justify_center().child(sheet).into_any_element())
+    }
+
+    /// The picker's nodes, while it's up: a dialog named for whose references they are, its field (with the focus) and
+    /// its rows.
+    pub(super) fn references_nodes(&self, nodes: &mut Vec<(NodeId, Node)>) -> Option<(NodeId, NodeId)> {
+        let refs = self.refs.as_ref()?;
+        let rects = self.rects.borrow();
+        let mut kids = vec![];
+        let mut field = Node::new(Role::SearchInput);
+        field.set_label("Find a reference");
+        field.set_value(refs.query.clone());
+        if let Some(b) = rects.get(&A_REFS_FIELD) {
+            field.set_bounds(next_ui::arect(*b));
+        }
+        nodes.push((NodeId(A_REFS_FIELD), field));
+        kids.push(NodeId(A_REFS_FIELD));
+        for (pos, (num, r)) in refs.rows().into_iter().enumerate().take(30) {
+            let id = A_REFS_ROW0 + pos as u64;
+            let mut row = Node::new(Role::ListItem);
+            row.set_label(format!("{num} {}, {}", r.title, r.kind()));
+            row.set_selected(pos == refs.at);
+            row.add_action(A11yAction::Click);
+            if let Some(b) = rects.get(&id) {
+                row.set_bounds(next_ui::arect(*b));
+            }
+            nodes.push((NodeId(id), row));
+            kids.push(NodeId(id));
+        }
+        let mut dialog = Node::new(Role::Dialog);
+        dialog.set_label(format!("Open a Reference: {}", refs.title));
+        if let Some(b) = rects.get(&A_REFS) {
+            dialog.set_bounds(next_ui::arect(*b));
+        }
+        dialog.set_children(kids);
+        nodes.push((NodeId(A_REFS), dialog));
+        Some((NodeId(A_REFS), NodeId(A_REFS_FIELD)))
+    }
+
+    /// A click from the tree on one of the picker's rows: true if it was one.
+    pub(super) fn references_click(&mut self, node: u64) -> bool {
+        let Some(refs) = self.refs.as_ref() else { return false };
+        if !(A_REFS_ROW0..A_REFS_ROW0 + 30).contains(&node) {
+            return false;
+        }
+        let Some(r) = refs.rows().get((node - A_REFS_ROW0) as usize).map(|(_, r)| (*r).clone()) else { return false };
+        // opening moves the keys: it waits for the window (the next frame), as a panel's act does
+        self.refs_deferred = Some(r);
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn refs(query: &str) -> Refs {
+        Refs {
+            title: "Relay".into(),
+            level: Level::Row,
+            targets: vec![
+                Ref { title: "Relay".into(), target: Target::Thread("thr_160".into()) },
+                Ref { title: "#planning".into(), target: Target::Channel("ch_3".into()) },
+            ],
+            query: query.into(),
+            at: 0,
+            typing: false,
+        }
+    }
+
+    #[test]
+    fn the_rows_find_by_what_is_typed_and_keep_their_numbers() {
+        let titles = |q: &str| refs(q).rows().into_iter().map(|(n, r)| (n, r.title.clone())).collect::<Vec<_>>();
+        assert_eq!(titles(""), [(1, "Relay".to_string()), (2, "#planning".to_string())]);
+        assert_eq!(titles("plan"), [(2, "#planning".to_string())], "its number stays 2");
+        assert_eq!(titles("channel"), [(2, "#planning".to_string())], "its kind is found too");
+        assert!(titles("nothing").is_empty());
+    }
+}

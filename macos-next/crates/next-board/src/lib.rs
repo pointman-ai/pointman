@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 /// The API's own types (crates/pointman-types: buffa's code for proto/pointman/v1).
 pub use pointman_types as types;
 pub use pointman_types::pb;
-pub use pb::{Channel, Device, Epic, Extension, Linked, ListPostsResponse, Machine, Member, Node, Pane, Post, PostActivity, Project, Sprint, StatusLine, Task, Terminal, Thread};
+pub use pb::{Channel, Command, Device, Epic, Extension, Linked, ListPostsResponse, Machine, Member, Node, Pane, Post, PostActivity, Project, Sprint, StatusLine, Task, Terminal, Thread};
 
 mod settings_fixture;
 pub use pb::{GetWorkflowResponse, Workflow, WorkflowEvent, WorkflowGraph, WorkflowLayout, WorkflowRun, WorkflowSchema};
@@ -56,16 +56,158 @@ pub struct Connection {
 /// What views hold: one board, shared on the main thread.
 pub type SharedBoard = std::rc::Rc<std::cell::RefCell<dyn Board>>;
 
+/// The fixture with `thread` (the Planning thread) at `n` posts: the latency bench's board.
+pub fn bench_fixture(n: usize) -> SharedBoard {
+    let mut b = FixtureBoard::new();
+    b.inflate("thr_28818", n);
+    std::rc::Rc::new(std::cell::RefCell::new(b))
+}
+
 pub fn fixture() -> SharedBoard {
     std::rc::Rc::new(std::cell::RefCell::new(FixtureBoard::new()))
 }
 
-/// A file on a reply (picked, dropped or pasted): what the board needs to upload it. The fixture keeps the names only.
+/// A file on a reply (picked, dropped or pasted): what the board needs to upload it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Attachment {
     pub name: String,
     pub mime: String,
     pub bytes: usize,
+    /// where its bytes are, read when it's sent
+    pub source: Source,
+}
+
+/// Where an attachment's bytes come from: a file on disk (dropped, pasted or picked; read at send), or bytes in hand
+/// (a pasted image).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Source {
+    Path(std::path::PathBuf),
+    Bytes(std::sync::Arc<[u8]>),
+}
+
+impl Attachment {
+    /// its bytes, now: a file read from disk (it may have gone since it was attached)
+    pub fn read(&self) -> Result<Vec<u8>, String> {
+        match &self.source {
+            Source::Bytes(b) => Ok(b.to_vec()),
+            Source::Path(p) => std::fs::read(p).map_err(|e| format!("couldn't read {}: {}", self.name, io_reason(&e))),
+        }
+    }
+}
+
+/// an IO error in a few plain words
+pub fn io_reason(e: &std::io::Error) -> String {
+    use std::io::ErrorKind as K;
+    match e.kind() {
+        K::NotFound => "it's gone".into(),
+        K::PermissionDenied => "no permission to read it".into(),
+        _ => e.to_string(),
+    }
+}
+
+/// Why a reply didn't go: shown under the box, which keeps the words and files.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SendError(pub String);
+
+impl std::fmt::Display for SendError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+const COMMANDS: &str = include_str!("../fixtures/commands.json");
+
+/// core's commands as docs/dev/commands.json has them (a few): what "/" offers until a board asks core's own
+pub fn fixture_commands() -> Vec<Command> {
+    serde_json::from_str::<pb::ListCommandsResponse>(COMMANDS).expect("commands the API's types read").commands
+}
+
+/// One thing that can come next in a slash command's arguments: a verb, a choice, or a flag, and what it's for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ArgChoice {
+    pub value: String,
+    /// a verb's summary, the argument's hint, or its name
+    pub hint: String,
+}
+
+/// The commands core runs for you only, never posting (MB-224: /member, /token, /machine, /pair): core marks them
+/// `private`, and these are, too, before its list has come. `/secrets share` posts its chip, so it isn't one.
+pub const PRIVATE_COMMANDS: [&str; 4] = ["member", "token", "machine", "pair"];
+
+/// The private command a reply's text is (its name), or None to post it as usual.
+pub fn private_command(text: &str, commands: &[Command]) -> Option<String> {
+    let t = text.trim();
+    let word = t.strip_prefix('/')?.split_whitespace().next()?.to_lowercase();
+    let private = commands.iter().find(|c| c.name == word).is_some_and(|c| c.private) || PRIVATE_COMMANDS.contains(&word.as_str());
+    private.then_some(word)
+}
+
+/// What can be typed next after `/command `, `typed` being the rest of the line so far (its last word the one being
+/// typed), as the Mac's `CommandInput` reads it (ios/MessageBoard/Support/Commands.swift): the command's verbs first;
+/// then the choices of the argument being typed (for an earlier argument's value, when they depend on it: a machine's
+/// folders), or of the flag just typed (`--profile`); and after the first argument, the flags not given yet. Each starts
+/// with what's typed of the word, and the word as typed already isn't offered again. Past an argument that takes the
+/// rest of the line there's nothing to offer.
+pub fn command_args_of(commands: &[Command], command: &str, typed: &str) -> Vec<ArgChoice> {
+    use std::collections::HashMap;
+    let Some(cmd) = commands.iter().find(|c| c.name.eq_ignore_ascii_case(command)) else { return vec![] };
+    let words: Vec<&str> = typed.split(' ').collect();
+    let partial = words.last().copied().unwrap_or("").to_lowercase();
+    let done: Vec<&str> = words[..words.len() - 1].iter().copied().filter(|w| !w.is_empty()).collect();
+    let fits = |v: &str| v.to_lowercase().starts_with(&partial) && v.to_lowercase() != partial;
+    let hint = |a: &pb::command::Arg| a.hint.clone().unwrap_or_else(|| a.name.clone());
+    let choices = |a: &pb::command::Arg, earlier: &HashMap<String, String>| -> Vec<ArgChoice> {
+        let by = a.choices_by.as_option().and_then(|by| earlier.get(&by.arg).and_then(|v| by.values.get(v))).map(|c| c.values.clone());
+        by.unwrap_or_else(|| a.choices.clone()).into_iter().filter(|v| fits(v)).map(|value| ArgChoice { value, hint: hint(a) }).collect()
+    };
+    if !cmd.verbs.is_empty() && done.is_empty() {
+        return cmd.verbs.iter().filter(|v| fits(&v.name)).map(|v| ArgChoice { value: v.name.clone(), hint: v.summary.clone() }).collect();
+    }
+    let verb = if cmd.verbs.is_empty() { None } else { done.first().copied() };
+    // an extension's arguments come only after their verbs
+    let args: Vec<&pb::command::Arg> = cmd
+        .args
+        .iter()
+        .filter(|a| a.verbs.is_empty() || verb.is_some_and(|v| a.verbs.iter().any(|x| x.eq_ignore_ascii_case(v))))
+        .collect();
+    let flag_of = |w: &str| args.iter().copied().find(|a| a.flag.as_deref().is_some_and(|f| f.eq_ignore_ascii_case(w)));
+    // the words given, flags and their values taken out
+    let (mut given, mut flagged, mut earlier) = (vec![], vec![], HashMap::new());
+    let mut i = 0;
+    while i < done.len() {
+        if let Some(a) = flag_of(done[i]) {
+            if i + 1 == done.len() {
+                return choices(a, &earlier); // the word being typed is the flag's value
+            }
+            flagged.push(a.name.clone());
+            earlier.insert(a.name.clone(), done[i + 1].to_string());
+            i += 2;
+            continue;
+        }
+        given.push(done[i]);
+        i += 1;
+    }
+    let positional: Vec<&pb::command::Arg> = args.iter().copied().filter(|a| a.flag.is_none()).collect();
+    // the verb is the first word: one of the arguments when its choices are the verbs, else apart from them
+    let verb_arg = positional.first().is_some_and(|a| cmd.verbs.iter().all(|v| a.choices.iter().any(|c| c.eq_ignore_ascii_case(&v.name))));
+    let skip = usize::from(verb.is_some() && !verb_arg);
+    let given = &given[skip.min(given.len())..];
+    for (a, w) in positional.iter().zip(given) {
+        earlier.insert(a.name.clone(), w.to_string());
+    }
+    let at = given.len();
+    if positional.iter().position(|a| a.rest).is_some_and(|r| at > r) {
+        return vec![];
+    }
+    let mut out = positional.get(at).map(|a| choices(a, &earlier)).unwrap_or_default();
+    if at > 0 || positional.is_empty() {
+        for a in args.iter().filter(|a| !flagged.contains(&a.name)) {
+            if let Some(f) = a.flag.as_deref().filter(|f| fits(f)) {
+                out.push(ArgChoice { value: f.to_string(), hint: hint(a) });
+            }
+        }
+    }
+    out
 }
 
 /// A reply as the box sends it: its words, who it answers, and its files.
@@ -265,9 +407,27 @@ pub trait Board {
     }
     /// sends a reply; the post as the board has it
     fn reply(&mut self, thread: &str, text: &str) -> Option<Post>;
-    /// sends a reply with its target and files (the fixture stores the post; a live board uploads the files first)
-    fn send(&mut self, thread: &str, out: Outgoing) -> Option<Post> {
-        self.reply(thread, &out.text)
+    /// Sends a reply with its target and files (the fixture stores the post and the files' bytes; a live board uploads
+    /// the files first). A board that can't take files says so rather than posting the words without them.
+    fn send(&mut self, thread: &str, out: Outgoing) -> Result<Post, SendError> {
+        if !out.files.is_empty() {
+            return Err(SendError("this board can't take files yet".into()));
+        }
+        self.reply(thread, &out.text).ok_or_else(|| SendError("the board didn't take it".into()))
+    }
+    /// What typing "/" in a reply offers (core's ListCommands); the fixture's few until a board asks core.
+    fn commands(&self) -> Vec<Command> {
+        fixture_commands()
+    }
+    /// What can come next after `/command ` with `typed` the rest of the line so far: from `commands()`' verbs,
+    /// arguments, choices and flags (`command_args_of`). A board that knows more (a live machine's folders) answers here.
+    fn command_args(&self, command: &str, typed: &str) -> Vec<ArgChoice> {
+        command_args_of(&self.commands(), command, typed)
+    }
+    /// Runs a slash command as you (core's RunCommand: `args` the rest of the line, `thread` where it was typed), and
+    /// its answer, for you only (it can hold a new token: shown once). A private one (/token, /member) never posts.
+    fn run_command(&mut self, command: &str, _args: &str, _thread: Option<&str>) -> Result<String, SendError> {
+        Err(SendError(format!("/{command} can't run on this board yet")))
     }
     /// marks a thread read
     fn read(&mut self, thread: &str);
@@ -423,6 +583,10 @@ pub struct FixtureBoard {
     /// when the fixture was made: its live trace is live from then
     made: i64,
     files: files::Fixture,
+    /// the files replies took: (the post, the file, its bytes)
+    uploads: Vec<(String, Attachment, Vec<u8>)>,
+    /// the commands run (`run_command`): (its name, the rest of its line, its thread)
+    pub runs: Vec<(String, String, Option<String>)>,
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -579,11 +743,37 @@ impl FixtureBoard {
         }
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
             ("thr_30003".to_string(), response_of(BLOCKS))];
-        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members }
+        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![] }
     }
 }
 
+/// the biggest file the fixture takes, as core's upload limit would refuse one
+pub const FIXTURE_MOST: usize = 100 << 20;
+
 impl FixtureBoard {
+    /// Bench fixture: makes `thread` hold `n` posts (its own, repeated with fresh ids), for the latency bench.
+    pub fn inflate(&mut self, thread: &str, n: usize) {
+        let Some((_, posts)) = self.posts.iter_mut().find(|(t, _)| t == thread) else { return };
+        let base = posts.clone();
+        if base.is_empty() {
+            return;
+        }
+        let mut out = Vec::with_capacity(n);
+        for i in 0..n {
+            let mut p = base[i % base.len()].clone();
+            p.id = format!("post_b{i}");
+            p.reply_to = Default::default();
+            p.side_of = Default::default();
+            out.push(p);
+        }
+        *posts = out;
+    }
+
+    /// the files replies have taken, with the post each went with and its bytes
+    pub fn uploads(&self) -> &[(String, Attachment, Vec<u8>)] {
+        &self.uploads
+    }
+
     /// a project's key, from its id or key
     fn key_of(&self, project: &str) -> String {
         self.projects.iter().find(|p| p.id == project || p.key == project).map(|p| p.key.clone()).unwrap_or_else(|| project.to_string())
@@ -866,10 +1056,44 @@ impl Board for FixtureBoard {
     }
 
     fn reply(&mut self, thread: &str, text: &str) -> Option<Post> {
-        self.send(thread, Outgoing { text: text.into(), ..Default::default() })
+        self.send(thread, Outgoing { text: text.into(), ..Default::default() }).ok()
     }
 
-    fn send(&mut self, thread: &str, out: Outgoing) -> Option<Post> {
+    /// The fixture's answers: /token and /member from its own members, the rest a line saying it ran.
+    fn run_command(&mut self, command: &str, args: &str, thread: Option<&str>) -> Result<String, SendError> {
+        self.runs.push((command.to_string(), args.to_string(), thread.map(str::to_string)));
+        let words: Vec<&str> = args.split_whitespace().collect();
+        let reply = match (command, words.as_slice()) {
+            ("token", ["create", name, ..]) => {
+                format!("Token **{name}** made. Copy it now: it isn't shown again.\n\n`pm_fixture_{name}_7f3a9c`")
+            }
+            ("token", ["revoke", name, ..]) => format!("Token **{name}** revoked."),
+            ("token", [] | ["list", ..]) => "Tokens: **laptop-cli** (member, last used today), **ci** (daemon, never used).".into(),
+            ("member", [] | ["list", ..]) => {
+                let names: Vec<String> = self.members.iter().map(|m| format!("@{}", m.handle)).collect();
+                format!("{} members: {}", names.len(), names.join(", "))
+            }
+            ("member", ["add", who, ..]) => format!("{who} is a member now."),
+            ("member", ["remove", who, ..]) => format!("{who} is no longer a member."),
+            ("token" | "member", [verb, ..]) => return Err(SendError(format!("/{command} has no {verb}"))),
+            _ => format!("/{command} ran."),
+        };
+        Ok(reply)
+    }
+
+    fn send(&mut self, thread: &str, out: Outgoing) -> Result<Post, SendError> {
+        if !self.posts.iter().any(|(t, _)| t == thread) {
+            return Err(SendError(format!("no thread {thread}")));
+        }
+        // every file read before anything posts: one that's gone stops the reply, as a failed upload would
+        let mut read = vec![];
+        for f in &out.files {
+            let bytes = f.read().map_err(SendError)?;
+            if bytes.len() > FIXTURE_MOST {
+                return Err(SendError(format!("{} is too big to upload", f.name)));
+            }
+            read.push((f.clone(), bytes));
+        }
         self.next_post += 1;
         let mut text = out.text.clone();
         for f in &out.files {
@@ -885,11 +1109,14 @@ impl Board for FixtureBoard {
             v["sideOf"] = json!({"id": p});
         }
         let post: Post = from(v);
-        self.posts.iter_mut().find(|(t, _)| t == thread)?.1.push(post.clone());
+        if let Some((_, list)) = self.posts.iter_mut().find(|(t, _)| t == thread) {
+            list.push(post.clone());
+        }
         if let Some((_, t)) = self.threads.iter_mut().find(|(_, t)| t.id == thread) {
             t.replies += 1;
         }
-        Some(post)
+        self.uploads.extend(read.into_iter().map(|(f, b)| (post.id.clone(), f, b)));
+        Ok(post)
     }
 
     fn profile(&self) -> Option<Member> {
@@ -1253,6 +1480,41 @@ mod tests {
     }
 
     #[test]
+    fn the_commands_read_through_the_api_types() {
+        let b = FixtureBoard::new();
+        let cmds = b.commands();
+        assert!(cmds.len() >= 10, "{}", cmds.len());
+        let spawn = cmds.iter().find(|c| c.name == "spawn").unwrap();
+        assert!(spawn.usage.starts_with("/spawn <name>") && !spawn.summary.is_empty());
+        assert!(cmds.iter().find(|c| c.name == "token").unwrap().private, "run for you, never posted");
+        assert_eq!(cmds.iter().find(|c| c.name == "agent").unwrap().verbs[0].name, "add");
+    }
+
+    #[test]
+    fn a_reply_stores_its_files_and_a_gone_one_stops_it() {
+        let mut b = FixtureBoard::new();
+        let dir = std::env::temp_dir().join(format!("next-board-send-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let on_disk = dir.join("notes.txt");
+        std::fs::write(&on_disk, b"hello").unwrap();
+        let file = |name: &str, source: Source, bytes: usize| Attachment { name: name.into(), mime: "text/plain".into(), bytes, source };
+        let pasted = file("pasted.png", Source::Bytes(std::sync::Arc::from(&[1u8, 2, 3][..])), 3);
+        let n = b.posts("thr_30001").len();
+        let out = Outgoing { text: "two files".into(), files: vec![file("notes.txt", Source::Path(on_disk.clone()), 5), pasted], ..Default::default() };
+        let post = b.send("thr_30001", out).unwrap();
+        assert_eq!(b.posts("thr_30001").len(), n + 1);
+        let up: Vec<_> = b.uploads().iter().map(|(p, f, bytes)| (p.as_str(), f.name.as_str(), bytes.clone())).collect();
+        assert_eq!(up, [(post.id.as_str(), "notes.txt", b"hello".to_vec()), (post.id.as_str(), "pasted.png", vec![1, 2, 3])]);
+        // a file gone since it was attached: nothing posts, and the error names it
+        let gone = Outgoing { text: "x".into(), files: vec![file("gone.txt", Source::Path(dir.join("gone.txt")), 1)], ..Default::default() };
+        assert_eq!(b.send("thr_30001", gone).unwrap_err().0, "couldn't read gone.txt: it's gone");
+        assert_eq!(b.posts("thr_30001").len(), n + 1);
+        assert_eq!(b.uploads().len(), 2);
+        assert!(b.send("thr_nope", Outgoing { text: "x".into(), ..Default::default() }).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn moving_a_task_changes_its_state_and_dates() {
         let mut b = FixtureBoard::new();
         let t = b.move_task("VEL-40", "In progress").unwrap();
@@ -1401,6 +1663,48 @@ mod tests {
     }
 
     #[test]
+    fn command_args_offer_verbs_choices_and_flags() {
+        let b = FixtureBoard::new();
+        let values = |cmd: &str, typed: &str| -> Vec<String> { b.command_args(cmd, typed).into_iter().map(|c| c.value).collect() };
+        assert_eq!(values("token", ""), ["list", "create", "revoke"], "the verbs first");
+        assert_eq!(values("token", "cr"), ["create"]);
+        assert!(values("token", "create").is_empty(), "the word as typed isn't offered again");
+        assert!(values("token", "create ci").is_empty(), "a name: nothing to pick from");
+        assert_eq!(values("token", "create ci "), ["member", "reader", "projects", "daemon", "admin"], "that verb's arguments");
+        assert_eq!(values("token", "create ci re"), ["reader"]);
+        assert!(values("token", "revoke ci ").is_empty(), "revoke has no role");
+        assert!(values("spawn", "").is_empty(), "a new agent's name: nothing to pick from");
+        assert_eq!(values("spawn", "scout "), ["claude", "claude:opus", "claude:haiku", "codex", "--profile"], "then flags too");
+        assert_eq!(values("spawn", "scout claude:"), ["claude:opus", "claude:haiku"]);
+        assert_eq!(values("spawn", "scout claude m"), ["mac-m4"]);
+        assert_eq!(values("spawn", "scout claude mac-m4 "), ["~/vel29", "~/pointman", "--profile"], "that machine's folders");
+        assert_eq!(values("spawn", "scout claude nixos ~"), ["~/src"]);
+        assert_eq!(values("spawn", "scout --profile "), ["loupe", "shipwright"], "a flag's value");
+        assert_eq!(values("spawn", "scout --profile loupe "), ["claude", "claude:opus", "claude:haiku", "codex"], "a flag given isn't offered again");
+        assert_eq!(b.command_args("token", "")[0].hint, "", "a verb's summary is its hint");
+        assert_eq!(b.command_args("spawn", "scout claude mac-m4 ~/v")[0].hint, "folder", "else the argument's hint or name");
+        assert!(values("nope", "").is_empty());
+    }
+
+    #[test]
+    fn private_commands_run_and_never_post() {
+        let mut b = FixtureBoard::new();
+        let cmds = b.commands();
+        assert_eq!(private_command("/token create ci", &cmds), Some("token".into()));
+        assert_eq!(private_command("  /MEMBER list\n", &cmds), Some("member".into()));
+        assert_eq!(private_command("/pair", &[]), Some("pair".into()), "known before the list has come");
+        assert_eq!(private_command("/spawn scout", &cmds), None, "posted, as usual");
+        assert_eq!(private_command("hello /token", &cmds), None);
+        let posts = b.posts("thr_28818").len();
+        let reply = b.run_command("token", "create ci", Some("thr_28818")).unwrap();
+        assert!(reply.contains("`pm_fixture_ci_7f3a9c`"), "{reply}");
+        assert!(b.run_command("member", "", None).unwrap().contains("@velocity"));
+        assert_eq!(b.run_command("token", "bogus", None), Err(SendError("/token has no bogus".into())));
+        assert_eq!(b.posts("thr_28818").len(), posts, "nothing posted");
+        assert_eq!(b.runs[0], ("token".into(), "create ci".into(), Some("thr_28818".into())));
+    }
+
+    #[test]
     fn sending_carries_its_target_and_files() {
         let mut b = FixtureBoard::new();
         let to = b.posts("thr_30001")[0].id.clone();
@@ -1408,7 +1712,7 @@ mod tests {
             text: "see".into(),
             reply_to: Some(to.clone()),
             side_of: None,
-            files: vec![Attachment { name: "a.png".into(), mime: "image/png".into(), bytes: 3 }],
+            files: vec![Attachment { name: "a.png".into(), mime: "image/png".into(), bytes: 3, source: Source::Bytes(std::sync::Arc::from(&[1u8, 2, 3][..])) }],
         };
         let p = b.send("thr_30001", out).unwrap();
         assert_eq!(post_text(&p), "see\n\u{1F4CE} a.png");
