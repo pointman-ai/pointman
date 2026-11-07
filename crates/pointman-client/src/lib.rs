@@ -95,6 +95,7 @@ impl Client {
     /// [`Client::events`] with terminals' frames on the same connection: each `term` and `termCtl` core relays comes as
     /// a [`Heard::Frame`], in order with the events, and [`Upstream::send`] sends the app's own up it. Core relays a
     /// terminal's frames to the streams of the token that opened it (docs/dev/stream.md, "Terminals on the stream").
+    /// A pane's `pane` and `paneCtl` come the same way (core sends them to every app of the pane's person).
     pub fn stream(
         &self,
         since: Option<String>,

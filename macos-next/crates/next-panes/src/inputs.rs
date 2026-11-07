@@ -1,0 +1,571 @@
+//! A blocks pane's inputs, as the Swift app's PaneBlocksView has them: buttons (PaneActions), a checklist's ticks
+//! (PaneChecklist), a form (PaneForm), and a credential, shown here read-only (its name and kind: PaneCredential's form
+//! isn't in Next). What's done goes to the pane's extension through `Board::pane_input`, as Swift's `pane.input`.
+//! What shows early (a tick, a form's typing) stays until the answer or the content says otherwise: a refusal takes a
+//! tick back and says why under its block; a form keeps its typing to fix.
+//!
+//! Each control is drawn with its place in `Seen`, the tile's list of controls in drawing order: Tab's order, and
+//! the accessibility node each gets. The view (lib.rs) does what a control does (`PanesView::press`).
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use gpui::{AnyElement, App, Entity, FontWeight, IntoElement, Rgba, SharedString, Window, div, prelude::*, rems};
+use next_board::pb;
+use next_board::{PaneAnswer, PaneInput};
+use next_posts::text::with_alpha;
+use next_theme::Palette;
+use next_ui::accesskit::Role;
+use next_ui::{Rects, TextInput, track};
+use serde_json::{Map, Value, json};
+
+use crate::content::{Kind, Line};
+
+type Field = pb::input::form::Field;
+type FieldKind = pb::input::form::field::Kind;
+
+/// a tile's controls get accessibility nodes up to this many
+pub const MAX: usize = 100;
+
+/// A control in a blocks pane, by the ids it's made of, so it stays the same one when the content comes anew.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Control {
+    /// an `actions` button
+    Button { block: String, button: String },
+    /// a button's `confirm` answered: go ahead, or not
+    Confirm { block: String, button: String, yes: bool },
+    /// a checklist row's tick
+    Check { block: String, item: String },
+    /// a form's field
+    Field { block: String, field: String },
+    /// a form's Submit
+    Submit { block: String },
+}
+
+impl Control {
+    pub fn block(&self) -> &str {
+        match self {
+            Control::Button { block, .. }
+            | Control::Confirm { block, .. }
+            | Control::Check { block, .. }
+            | Control::Field { block, .. }
+            | Control::Submit { block } => block,
+        }
+    }
+}
+
+/// A block's last input and what came of it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sent {
+    pub ticket: u64,
+    pub input: PaneInput,
+    pub answer: PaneAnswer,
+}
+
+/// What's been done in one pane's inputs.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PaneState {
+    /// each block's last input
+    pub sent: HashMap<String, Sent>,
+    /// ticks shown before the extension's answer, by (block, item): what shows, and the row's `done` it was made on
+    pub ticks: HashMap<(String, String), (bool, bool)>,
+    /// a form's toggles and choices as changed here, by (block, field); its text is in its box (`TextInput`)
+    pub values: HashMap<(String, String), String>,
+    /// the button whose `confirm` is being asked: (block, button)
+    pub confirming: Option<(String, String)>,
+}
+
+impl PaneState {
+    pub fn waiting(&self) -> bool {
+        self.sent.values().any(|s| s.answer == PaneAnswer::Waiting)
+    }
+
+    pub fn busy(&self, block: &str) -> bool {
+        self.sent.get(block).is_some_and(|s| s.answer == PaneAnswer::Waiting)
+    }
+
+    /// A row's tick as shown: one made here, until the content's row moves from what it was made on; else the content's.
+    pub fn done(&self, block: &str, item: &pb::input::checklist::Item) -> bool {
+        match self.ticks.get(&(block.to_string(), item.id.clone())) {
+            Some((shown, basis)) if *basis == item.done => *shown,
+            _ => item.done,
+        }
+    }
+
+    /// A row ticked or unticked here: shown at once; the input that sends it.
+    pub fn tick(&mut self, block: &str, item: &pb::input::checklist::Item) -> PaneInput {
+        let now = !self.done(block, item);
+        self.ticks.insert((block.to_string(), item.id.clone()), (now, item.done));
+        PaneInput::Check { block: block.to_string(), item: item.id.clone(), done: now }
+    }
+
+    /// An input went (or couldn't: `Err`, said as a refusal).
+    pub fn sent(&mut self, input: PaneInput, ticket: Result<u64, String>) {
+        let block = input.block().to_string();
+        let (ticket, answer) = match ticket {
+            Ok(t) => (t, PaneAnswer::Waiting),
+            Err(why) => (0, PaneAnswer::Refused(why)),
+        };
+        if matches!(answer, PaneAnswer::Refused(_)) {
+            self.take_back(&block);
+        }
+        self.sent.insert(block, Sent { ticket, input, answer });
+    }
+
+    /// What came of a block's input. A refusal takes back the block's ticks; a form taken starts again from the
+    /// content (its typing goes: true, so the view empties its boxes), as Swift's PaneForm does.
+    pub fn answered(&mut self, block: &str, answer: PaneAnswer) -> bool {
+        let Some(s) = self.sent.get_mut(block) else { return false };
+        s.answer = answer.clone();
+        match answer {
+            PaneAnswer::Refused(_) => {
+                self.take_back(block);
+                false
+            }
+            PaneAnswer::Taken if matches!(s.input, PaneInput::Submit { .. }) => {
+                self.values.retain(|(b, _), _| b != block);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn take_back(&mut self, block: &str) {
+        self.ticks.retain(|(b, _), _| b != block);
+    }
+
+    /// A toggle or a choice as it shows: changed here, else the field's own value.
+    pub fn value(&self, block: &str, f: &Field) -> Option<String> {
+        self.values.get(&(block.to_string(), f.id.clone())).cloned().or_else(|| f.value.clone().filter(|v| !v.is_empty()))
+    }
+}
+
+/// A form's values by field id, as Swift's PaneForm sends them: text as typed; a choice's or vault item's name, null
+/// with none; true or false; a number, null if it isn't one. `text` gives a text or number field's typing.
+pub fn form_values(block: &str, form: &pb::input::Form, state: &PaneState, text: impl Fn(&str) -> String) -> Map<String, Value> {
+    let mut out = Map::new();
+    for f in &form.fields {
+        let v = match f.kind.as_known() {
+            Some(FieldKind::KIND_TOGGLE) => json!(state.value(block, f).as_deref() == Some("true")),
+            Some(FieldKind::KIND_SELECT) | Some(FieldKind::KIND_SECRET_REF) => state.value(block, f).map(Value::String).unwrap_or(Value::Null),
+            Some(FieldKind::KIND_NUMBER) => number(&text(&f.id)).unwrap_or(Value::Null),
+            _ => Value::String(text(&f.id)),
+        };
+        out.insert(f.id.clone(), v);
+    }
+    out
+}
+
+/// "3" as 3, "2.5" as 2.5; None for what isn't a number
+fn number(s: &str) -> Option<Value> {
+    let n: f64 = s.trim().parse().ok().filter(|n: &f64| n.is_finite())?;
+    Some(if n.fract() == 0.0 && n.abs() < 1e15 { json!(n as i64) } else { json!(n) })
+}
+
+/// Whether a form can go: every number field holds a number or nothing (Swift's `fits`).
+pub fn fits(form: &pb::input::Form, text: impl Fn(&str) -> String) -> bool {
+    form.fields.iter().all(|f| f.kind.as_known() != Some(FieldKind::KIND_NUMBER) || { let t = text(&f.id); t.trim().is_empty() || number(&t).is_some() })
+}
+
+/// whether a field is typed into (text or number), not picked or switched
+pub fn typed(f: &Field) -> bool {
+    !matches!(f.kind.as_known(), Some(FieldKind::KIND_TOGGLE) | Some(FieldKind::KIND_SELECT) | Some(FieldKind::KIND_SECRET_REF))
+}
+
+/// A field's choices: its own, else (a secret-ref with none) the vault's names.
+pub fn choices<'a>(f: &'a Field, vault: &'a [String]) -> &'a [String] {
+    if f.choices.is_empty() && f.kind.as_known() == Some(FieldKind::KIND_SECRET_REF) { vault } else { &f.choices }
+}
+
+/// The choice `by` steps from `now` (none: the first, or the last going back).
+pub fn step_choice(choices: &[String], now: Option<&str>, by: i32) -> Option<String> {
+    if choices.is_empty() {
+        return None;
+    }
+    let n = choices.len() as i32;
+    let at = match now.and_then(|v| choices.iter().position(|c| c == v)) {
+        Some(i) => (i as i32 + by).rem_euclid(n),
+        None if by < 0 => n - 1,
+        None => 0,
+    };
+    Some(choices[at as usize].clone())
+}
+
+/// Every input block in a pane's lines, in stacks and every tab too: (its block name, the input).
+pub fn each_input<'a>(lines: &'a [Line], out: &mut Vec<(&'a str, &'a pb::Input)>) {
+    for l in lines {
+        match l {
+            Line::Input(_, i, name) => out.push((name.as_str(), i)),
+            Line::Stack { children, .. } => each_input(children, out),
+            Line::Tabs { tabs, .. } => {
+                for t in tabs {
+                    each_input(&t.lines, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// One control as drawn: for Tab (`control` set and not `disabled`) and for a screen reader.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Seen {
+    /// None: there to read, not to use (a credential)
+    pub control: Option<Control>,
+    pub role: Role,
+    pub label: String,
+    pub value: Option<String>,
+    pub toggled: Option<bool>,
+    pub disabled: bool,
+}
+
+/// What a pane's inputs are drawn with, beside `blocks::Draw`.
+pub struct InputDraw<'a> {
+    pub state: &'a PaneState,
+    /// the control the keys are on, if it's in this tile
+    pub at: Option<&'a Control>,
+    /// this pane's text and number boxes, by (block, field), each with its text as the view last read it
+    pub texts: &'a HashMap<(String, String), (Entity<TextInput>, String)>,
+    /// this tile's controls, filled as they're drawn
+    pub seen: &'a RefCell<Vec<Seen>>,
+    pub rects: &'a Rects,
+    /// the first control's accessibility node; the rest follow, up to `MAX`
+    pub node: u64,
+    /// a control clicked
+    pub act: Rc<dyn Fn(Control, &mut Window, &mut App)>,
+    /// false while the pane's machine is away: drawn, but nothing can be used
+    pub live: bool,
+    /// the vault's item names, for a secret-ref field that names none of its own
+    pub vault: &'a [String],
+}
+
+impl InputDraw<'_> {
+    /// Notes a control drawn; its node's bounds come from the element `track` gives.
+    fn put(&self, s: Seen) -> Option<AnyElement> {
+        let mut seen = self.seen.borrow_mut();
+        let n = seen.len();
+        seen.push(s);
+        (n < MAX).then(|| track(self.rects, self.node + n as u64).into_any_element())
+    }
+
+    fn on(&self, c: &Control) -> bool {
+        self.at == Some(c)
+    }
+
+    fn click(&self, c: Control) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
+        let act = self.act.clone();
+        move |_, window, cx| act(c.clone(), window, cx)
+    }
+}
+
+fn button(p: &Palette, id: SharedString, label: String, color: Rgba, on: bool, enabled: bool) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .relative()
+        .px(rems(0.7))
+        .py(rems(0.35))
+        .rounded(rems(0.5))
+        .border_1()
+        .border_color(if on { p.accent } else { with_alpha(color, 0.6) })
+        .when(on, |d| d.bg(with_alpha(p.accent, 0.14)))
+        .when(!on, |d| d.bg(p.surface))
+        .text_color(color)
+        .text_size(rems(0.8125))
+        .when(!enabled, |d| d.opacity(0.55))
+        .when(enabled, |d| d.cursor_pointer())
+        .child(label)
+}
+
+/// the line under a block, what came of its last input: its words and colour
+fn answer_words(p: &Palette, kind: Kind, sent: Option<&Sent>) -> Option<(String, Rgba)> {
+    let s = sent?;
+    Some(match (&s.answer, kind) {
+        (PaneAnswer::Waiting, Kind::Actions) => ("Working…".to_string(), p.dim),
+        (PaneAnswer::Waiting, Kind::Form) => ("Sending…".to_string(), p.dim),
+        (PaneAnswer::Taken, Kind::Actions) => ("✓ Done".to_string(), p.done),
+        (PaneAnswer::Taken, Kind::Form) => ("✓ Sent".to_string(), p.done),
+        (PaneAnswer::Refused(why), _) => (format!("⚠ {why}"), p.alert),
+        _ => return None,
+    })
+}
+
+/// One input block, as it can be used here (or greyed, its machine away).
+pub fn draw(kind: Kind, i: &pb::Input, block: &str, p: &Palette, key: &SharedString, d: &InputDraw) -> AnyElement {
+    use pb::__buffa::oneof::input::Kind as K;
+    let body = match &i.kind {
+        Some(K::Actions(a)) => actions(a, block, p, key, d),
+        Some(K::Checklist(c)) => checklist(c, block, p, key, d),
+        Some(K::Form(f)) => form(f, block, p, key, d),
+        Some(K::Credential(c)) => credential(c, p, key, d),
+        None => div().into_any_element(),
+    };
+    // what came of it, said under the block (and to a screen reader, as a status)
+    let answer = answer_words(p, kind, d.state.sent.get(block)).map(|(text, color)| {
+        let node = d.put(Seen { control: None, role: Role::Status, label: text.clone(), value: None, toggled: None, disabled: true });
+        div().id(SharedString::from(format!("{key}-answer"))).relative().text_xs().text_color(color).children(node).child(text)
+    });
+    div().flex().flex_col().gap(rems(0.3)).child(body).children(answer).into_any_element()
+}
+
+/// Buttons: a tap sends `tap` with the button's id, after its `confirm` is answered. While it's out, the buttons wait.
+fn actions(a: &pb::input::Actions, block: &str, p: &Palette, key: &SharedString, d: &InputDraw) -> AnyElement {
+    let busy = d.state.busy(block);
+    let tapped = d.state.sent.get(block).and_then(|s| match &s.input {
+        PaneInput::Tap { value, .. } => Some(value.clone()),
+        _ => None,
+    });
+    let mut row = div().flex().flex_wrap().gap(rems(0.5));
+    for b in &a.buttons {
+        let c = Control::Button { block: block.into(), button: b.id.clone() };
+        let enabled = d.live && !busy;
+        let label = if busy && tapped.as_deref() == Some(b.id.as_str()) { format!("{}…", b.title) } else { b.title.clone() };
+        let color = if b.tone.to_i32() == 0 { p.accent } else { next_posts::blocks::tone_color(p, b.tone.to_i32()) };
+        let node = d.put(Seen { control: Some(c.clone()), role: Role::Button, label: b.title.clone(), value: None, toggled: None, disabled: !enabled });
+        row = row.child(
+            button(p, SharedString::from(format!("{key}-btn-{}", b.id)), label, color, d.on(&c), enabled)
+                .children(node)
+                .when(enabled, |e| e.on_click(d.click(c.clone()))),
+        );
+    }
+    let mut col = div().flex().flex_col().gap(rems(0.4)).child(row);
+    if let Some((_, asked)) = d.state.confirming.as_ref().filter(|(b, _)| b == block) {
+        if let Some(b) = a.buttons.iter().find(|b| &b.id == asked) {
+            let mut ask = div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(rems(0.5))
+                .p(rems(0.5))
+                .rounded(rems(0.5))
+                .bg(with_alpha(p.warm, 0.12))
+                .child(div().text_sm().child(b.confirm.clone().unwrap_or_default()));
+            for (yes, label, color) in [(true, b.title.clone(), if b.tone.to_i32() == 4 { p.alert } else { p.accent }), (false, "Cancel".to_string(), p.text)] {
+                let c = Control::Confirm { block: block.into(), button: b.id.clone(), yes };
+                let node = d.put(Seen { control: Some(c.clone()), role: Role::Button, label: if yes { label.clone() } else { format!("Cancel {}", b.title) }, value: None, toggled: None, disabled: false });
+                ask = ask.child(
+                    button(p, SharedString::from(format!("{key}-ask-{yes}")), label, color, d.on(&c), true).children(node).on_click(d.click(c.clone())),
+                );
+            }
+            col = col.child(ask);
+        }
+    }
+    col.into_any_element()
+}
+
+/// Rows with a tick: a click or Space ticks it at once and sends `check` or `uncheck`; a refusal takes it back.
+fn checklist(c: &pb::input::Checklist, block: &str, p: &Palette, key: &SharedString, d: &InputDraw) -> AnyElement {
+    let mut col = div().flex().flex_col().gap(rems(0.25));
+    for it in &c.items {
+        let ctl = Control::Check { block: block.into(), item: it.id.clone() };
+        let done = d.state.done(block, it);
+        let node = d.put(Seen { control: Some(ctl.clone()), role: Role::CheckBox, label: it.text.clone(), value: None, toggled: Some(done), disabled: !d.live });
+        let on = d.on(&ctl);
+        col = col.child(
+            div()
+                .id(SharedString::from(format!("{key}-check-{}", it.id)))
+                .relative()
+                .flex()
+                .items_center()
+                .gap(rems(0.5))
+                .px(rems(0.3))
+                .rounded(rems(0.4))
+                .text_sm()
+                .when(on, |e| e.bg(with_alpha(p.accent, 0.14)))
+                .when(d.live, |e| e.cursor_pointer().on_click(d.click(ctl.clone())))
+                .when(!d.live, |e| e.opacity(0.55))
+                .children(node)
+                .child(div().flex_none().text_color(if done { p.done } else { p.dim }).child(if done { "☑" } else { "☐" }))
+                .child(div().flex_1().min_w_0().when(done, |e| e.text_color(p.dim).line_through()).child(it.text.clone())),
+        );
+    }
+    if c.add {
+        // adding a row isn't Next's yet: its field shows where it goes
+        col = col.child(div().px(rems(0.3)).text_sm().text_color(p.dim).opacity(0.7).child(format!("＋ {}", c.placeholder.clone().unwrap_or_else(|| "Add…".into()))));
+    }
+    col.into_any_element()
+}
+
+/// A form: text and numbers typed in next-ui's box, a toggle switched, a choice stepped through; Submit (or ↩ in a
+/// box) sends `submit` with every field's value. A secret-ref names a vault item, never a secret.
+fn form(f: &pb::input::Form, block: &str, p: &Palette, key: &SharedString, d: &InputDraw) -> AnyElement {
+    let busy = d.state.busy(block);
+    let text = |id: &str| d.texts.get(&(block.to_string(), id.to_string())).map(|t| t.1.clone()).unwrap_or_default();
+    let mut col = div().flex().flex_col().gap(rems(0.5)).p(rems(0.75)).rounded(rems(0.6)).bg(p.surface).border_1().border_color(p.edge);
+    for x in &f.fields {
+        let c = Control::Field { block: block.into(), field: x.id.clone() };
+        let label = if x.label.is_empty() { x.id.clone() } else { x.label.clone() };
+        let on = d.on(&c);
+        let caption = div().text_xs().text_color(p.dim).child(label.clone());
+        let id = SharedString::from(format!("{key}-field-{}", x.id));
+        let el: AnyElement = match x.kind.as_known() {
+            Some(FieldKind::KIND_TOGGLE) => {
+                let yes = d.state.value(block, x).as_deref() == Some("true");
+                let node = d.put(Seen { control: Some(c.clone()), role: Role::CheckBox, label: label.clone(), value: None, toggled: Some(yes), disabled: !d.live });
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(rems(0.5))
+                    .text_sm()
+                    .child(div().flex_1().child(label.clone()))
+                    .child(button(p, id, if yes { "On".into() } else { "Off".into() }, if yes { p.done } else { p.dim }, on, d.live).children(node).when(d.live, |e| e.on_click(d.click(c.clone()))))
+                    .into_any_element()
+            }
+            Some(FieldKind::KIND_SELECT) | Some(FieldKind::KIND_SECRET_REF) => {
+                let secret = x.kind.as_known() == Some(FieldKind::KIND_SECRET_REF);
+                let shown = d.state.value(block, x);
+                let node = d.put(Seen { control: Some(c.clone()), role: Role::ComboBox, label: label.clone(), value: shown.clone(), toggled: None, disabled: !d.live });
+                let words = format!("{}{} ▾", if secret { "🔑 " } else { "" }, shown.clone().unwrap_or_else(|| "Choose…".into()));
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(rems(0.15))
+                    .child(caption)
+                    .child(div().flex().child(button(p, id, words, if shown.is_some() { p.text } else { p.dim }, on, d.live).children(node).when(d.live, |e| e.on_click(d.click(c.clone())))))
+                    .into_any_element()
+            }
+            _ => {
+                let typed = text(&x.id);
+                let node = d.put(Seen { control: Some(c.clone()), role: Role::TextInput, label: label.clone(), value: Some(typed.clone()), toggled: None, disabled: !d.live });
+                let wrong = x.kind.as_known() == Some(FieldKind::KIND_NUMBER) && !typed.trim().is_empty() && number(&typed).is_none();
+                let boxed = div()
+                    .id(id)
+                    .relative()
+                    .px(rems(0.5))
+                    .py(rems(0.2))
+                    .rounded(rems(0.4))
+                    .border_1()
+                    .border_color(if on { p.accent } else { p.edge })
+                    .text_size(rems(0.8125))
+                    .children(node)
+                    .when(!d.live, |e| e.opacity(0.55))
+                    .children(d.live.then(|| d.texts.get(&(block.to_string(), x.id.clone())).map(|t| t.0.clone())).flatten())
+                    .when(!d.live, |e| e.child(x.value.clone().unwrap_or_default()))
+                    .when(d.live, |e| {
+                        let act = d.act.clone();
+                        let c = c.clone();
+                        e.on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| act(c.clone(), window, cx))
+                    });
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(rems(0.15))
+                    .child(caption)
+                    .child(boxed)
+                    .when(wrong, |e| e.child(div().text_xs().text_color(p.alert).child("A number")))
+                    .into_any_element()
+            }
+        };
+        col = col.child(el);
+    }
+    let c = Control::Submit { block: block.into() };
+    let ok = fits(f, text);
+    let enabled = d.live && !busy && ok;
+    let title = if f.submit.is_empty() { "Submit".to_string() } else { f.submit.clone() };
+    let node = d.put(Seen { control: Some(c.clone()), role: Role::Button, label: title.clone(), value: None, toggled: None, disabled: !enabled });
+    let label = if busy { "Sending…".to_string() } else { title };
+    col.child(
+        div().flex().justify_end().child(
+            button(p, SharedString::from(format!("{key}-submit")), label, p.accent, d.on(&c), enabled)
+                .font_weight(FontWeight::SEMIBOLD)
+                .children(node)
+                .when(enabled, |e| e.on_click(d.click(c.clone()))),
+        ),
+    )
+    .into_any_element()
+}
+
+/// A credential: its name and kind only. Its form (a value sealed on the device) isn't Next's, so nothing here takes
+/// one, and no value is ever shown.
+fn credential(c: &pb::input::Credential, p: &Palette, key: &SharedString, d: &InputDraw) -> AnyElement {
+    let name = if c.title.is_empty() { format!("Add a {} credential", c.form) } else { c.title.clone() };
+    let kind = format!("{} credential", c.form);
+    let node = d.put(Seen { control: None, role: Role::Label, label: format!("{name}. {kind}"), value: None, toggled: None, disabled: true });
+    div()
+        .id(SharedString::from(format!("{key}-credential")))
+        .relative()
+        .flex()
+        .items_center()
+        .gap(rems(0.5))
+        .children(node)
+        .child(div().flex_none().child("🔑"))
+        .child(div().flex().flex_col().child(div().text_sm().child(name)).child(div().text_xs().text_color(p.dim).child(kind)))
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(id: &str, done: bool) -> pb::input::checklist::Item {
+        serde_json::from_value(json!({"id": id, "text": id, "done": done})).unwrap()
+    }
+
+    #[test]
+    fn a_tick_shows_at_once_and_a_refusal_takes_it_back() {
+        let mut s = PaneState::default();
+        let it = item("s", false);
+        let input = s.tick("todo", &it);
+        assert_eq!(input, PaneInput::Check { block: "todo".into(), item: "s".into(), done: true });
+        assert!(s.done("todo", &it), "ticked before any answer");
+        s.sent(input, Ok(7));
+        assert!(s.waiting());
+        s.answered("todo", PaneAnswer::Refused("No.".into()));
+        assert!(!s.done("todo", &it), "taken back");
+        assert!(!s.waiting());
+        // taken, then the content's row moves: the content's own shows from then
+        let input = s.tick("todo", &it);
+        s.sent(input, Ok(8));
+        s.answered("todo", PaneAnswer::Taken);
+        assert!(s.done("todo", &it), "kept while the content still says what it said");
+        assert!(s.done("todo", &item("s", true)), "the content agrees");
+        // can't go at all: taken back at once
+        let input = s.tick("todo", &it);
+        s.sent(input, Err("No stream.".into()));
+        assert!(!s.done("todo", &it));
+        assert_eq!(s.sent["todo"].answer, PaneAnswer::Refused("No stream.".into()));
+    }
+
+    fn release_form() -> pb::input::Form {
+        serde_json::from_value(json!({"submit": "Save", "fields": [
+            {"id": "channel", "kind": "KIND_SELECT", "label": "Channel", "choices": ["beta", "stable"], "value": "beta"},
+            {"id": "notify", "kind": "KIND_TOGGLE", "label": "Tell testers", "value": "true"},
+            {"id": "note", "kind": "KIND_TEXT", "label": "Note"},
+            {"id": "count", "kind": "KIND_NUMBER", "label": "Testers"},
+            {"id": "key", "kind": "KIND_SECRET_REF", "label": "Key"}]})).unwrap()
+    }
+
+    #[test]
+    fn a_forms_values_are_what_swifts_paneform_sends() {
+        let f = release_form();
+        let mut s = PaneState::default();
+        let typed = |id: &str| match id { "note" => "ship it".to_string(), "count" => " 12 ".to_string(), _ => String::new() };
+        let v = form_values("form", &f, &s, typed);
+        assert_eq!(Value::Object(v), json!({"channel": "beta", "notify": true, "note": "ship it", "count": 12, "key": null}));
+        s.values.insert(("form".into(), "notify".into()), "false".into());
+        s.values.insert(("form".into(), "key".into()), "github.work".into());
+        let v = form_values("form", &f, &s, |id: &str| if id == "count" { "2.5".into() } else { String::new() });
+        assert_eq!(Value::Object(v), json!({"channel": "beta", "notify": false, "note": "", "count": 2.5, "key": "github.work"}));
+        assert!(fits(&f, |_: &str| String::new()), "an empty number is fine");
+        assert!(!fits(&f, |id: &str| if id == "count" { "twelve".into() } else { String::new() }), "a number field that isn't one");
+        // taken: the toggles and choices start again from the content
+        s.sent(PaneInput::Submit { block: "form".into(), values: Map::new() }, Ok(1));
+        assert!(s.answered("form", PaneAnswer::Taken), "the boxes empty too");
+        assert!(s.values.is_empty());
+    }
+
+    #[test]
+    fn a_choice_steps_round_and_a_secret_ref_with_none_offers_the_vault() {
+        let c = vec!["beta".to_string(), "stable".to_string()];
+        assert_eq!(step_choice(&c, Some("beta"), 1).as_deref(), Some("stable"));
+        assert_eq!(step_choice(&c, Some("stable"), 1).as_deref(), Some("beta"));
+        assert_eq!(step_choice(&c, None, 1).as_deref(), Some("beta"));
+        assert_eq!(step_choice(&c, None, -1).as_deref(), Some("stable"));
+        assert_eq!(step_choice(&[], None, 1), None);
+        let f = release_form();
+        let vault = vec!["github.work".to_string()];
+        assert_eq!(choices(&f.fields[4], &vault), vault.as_slice());
+        assert_eq!(choices(&f.fields[0], &vault), c.as_slice());
+        assert!(typed(&f.fields[2]) && typed(&f.fields[3]) && !typed(&f.fields[1]));
+    }
+}

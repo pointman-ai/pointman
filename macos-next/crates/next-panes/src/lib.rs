@@ -4,6 +4,8 @@
 //!   - `tiles.rs`: the tree itself (splits, focus, swap, move, resize, zoom, reopen), no GPUI, tested.
 //!   - `content.rs`: a `Pane`'s snapshot as plain data to draw (a board's cards, blocks' lines).
 //!   - `blocks.rs`: a blocks pane's lines as elements: next-trace's charts, next-posts' lists, files and code.
+//!   - `inputs.rs`: its buttons, checklists and forms, which send to the pane's extension (`Board::pane_input`), and a
+//!     credential, read-only.
 //!   - `slot.rs`: where a native view (web, video) goes, and what its owner must do (`NativeHost`). Not built here.
 //!   - this file: the view, its actions and its accessibility tree (node ids 130_000 to 139_999).
 //!
@@ -11,26 +13,30 @@
 
 pub mod blocks;
 pub mod content;
+pub mod inputs;
 pub mod slot;
 pub mod tiles;
 
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, MouseButton, Render, Window, div, prelude::*, relative,
-    rems,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton, Render, Window, div, prelude::*,
+    relative, rems,
 };
 use next_actions::Action;
-use next_board::pb::PaneFormat;
-use next_board::{Pane, SharedBoard};
+use next_board::pb::{self, PaneFormat};
+use next_board::{Pane, PaneAnswer, PaneInput, SharedBoard};
 use next_posts::PostCtx;
 use next_theme::palette;
 use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
-use next_ui::{Rects, arect, forget, track};
+use next_ui::{Rects, Submitted, TextInput, arect, forget, track};
 
-use content::Body;
+use content::{Body, Line};
+use inputs::{Control, PaneState, Seen};
 use slot::SharedHost;
 use tiles::{Axis, Content, Dir, Node as TreeNode, Tile, TileId, Tiles};
 
@@ -49,7 +55,8 @@ const T_LEFT: u64 = 2;
 const T_RIGHT: u64 = 3;
 const T_ZOOM: u64 = 4;
 const T_SLOT: u64 = 6;
-/// a tile's cards: 132_000 + 100 a place + the card's number
+/// a tile's cards: 132_000 + 100 a place + the card's number; a blocks tile's controls (inputs.rs) in the same 100, as
+/// a tile is a board or blocks, never both
 const A_CARD0: u64 = 132_000;
 /// a blocks tile's top-level blocks: 138_000 + 30 a place + the block's number (below 139_800)
 const A_BLOCK0: u64 = 138_000;
@@ -78,6 +85,20 @@ pub struct PanesView {
     available: Vec<Pane>,
     /// what next-posts' drawers draw a blocks pane's lists and files with; its tabs and "Show all" redraw this view
     posts: Rc<PostCtx>,
+    /// what's been done in each pane's inputs, by the pane's key
+    inputs: HashMap<String, PaneState>,
+    /// each pane's text and number boxes, by its key then (block, field): the box, its text as last read, and the
+    /// field's value it was last set from
+    texts: HashMap<String, HashMap<(String, String), (Entity<TextInput>, String)>>,
+    text_basis: HashMap<(String, String, String), Option<String>>,
+    /// the control the keys are on: its tile and which
+    at: Option<(TileId, Control)>,
+    /// each blocks tile's controls as last drawn, in order: Tab's order and their accessibility nodes
+    seen: HashMap<TileId, Rc<RefCell<Vec<Seen>>>>,
+    /// a timer asks the board what came of the inputs while any waits
+    polling: bool,
+    /// the board's version when its panes were last read
+    seen_version: u64,
 }
 
 /// The pane area: Linear's pane open first (the fixture's first), the rest in the bar to open.
@@ -107,6 +128,13 @@ impl PanesView {
             placed: HashSet::new(),
             available,
             posts: Rc::new(posts),
+            inputs: HashMap::new(),
+            texts: HashMap::new(),
+            text_basis: HashMap::new(),
+            at: None,
+            seen: HashMap::new(),
+            polling: false,
+            seen_version: 0,
         }
     }
 }
@@ -362,7 +390,25 @@ impl PanesView {
                 let _ = key;
             }
             Some((key, Body::Blocks(lines), away)) => {
-                let d = blocks::Draw { p: &p, ctx: &self.posts, key: &key, rects: &self.rects, node: A_BLOCK0 + s * blocks::NODES as u64 };
+                let none_state = PaneState::default();
+                let none_texts = HashMap::new();
+                let seen = self.seen.get(&id).cloned().unwrap_or_default();
+                let weak = cx.entity().downgrade();
+                let vault: Vec<String> = self.board.borrow().secrets().into_iter().map(|s| s.name).collect();
+                let inp = inputs::InputDraw {
+                    state: self.inputs.get(&key).unwrap_or(&none_state),
+                    at: self.at.as_ref().filter(|(t, _)| *t == id).map(|(_, c)| c),
+                    texts: self.texts.get(&key).unwrap_or(&none_texts),
+                    seen: &seen,
+                    rects: &self.rects,
+                    node: A_CARD0 + s * 100,
+                    act: Rc::new(move |c, window, cx| {
+                        let _ = weak.update(cx, |v, cx| v.press(id, c, Some(window), cx));
+                    }),
+                    live: !away,
+                    vault: &vault,
+                };
+                let d = blocks::Draw { p: &p, ctx: &self.posts, key: &key, rects: &self.rects, node: A_BLOCK0 + s * blocks::NODES as u64, inputs: &inp };
                 main = main.child(
                     div()
                         .id(("tile-blocks", id as usize))
@@ -467,6 +513,390 @@ impl PanesView {
     }
 }
 
+/// how often the view asks the board what came of an input, while one waits
+const POLL: Duration = Duration::from_millis(150);
+
+// ---- a blocks pane's inputs (inputs.rs draws them; here, what they do)
+impl PanesView {
+    /// Before drawing: the panes anew if the board has changed, each blocks tile's controls list emptied for the
+    /// draw to fill, and a box for each text or number field, set from the field's value when that moves.
+    fn prepare_inputs(&mut self, cx: &mut Context<Self>) {
+        let v = self.board.borrow().version();
+        if v != self.seen_version {
+            self.seen_version = v;
+            self.refresh_content();
+        }
+        let leaves: Vec<(TileId, Pane)> = self
+            .tiles
+            .leaves()
+            .iter()
+            .filter_map(|t| match &t.content {
+                Content::Extension(p) => Some((t.id, p.clone())),
+                _ => None,
+            })
+            .collect();
+        self.seen.retain(|id, _| leaves.iter().any(|(t, _)| t == id));
+        for (tile, pane) in leaves {
+            let Body::Blocks(lines) = content::body(&pane) else { continue };
+            self.seen.entry(tile).or_default().borrow_mut().clear();
+            let key = tiles::pane_key(&pane);
+            for (block, f) in forms(&lines) {
+                for x in f.fields.iter().filter(|x| inputs::typed(x)) {
+                    let k = (block.clone(), x.id.clone());
+                    let basis = (key.clone(), block.clone(), x.id.clone());
+                    let value = x.value.clone().filter(|v| !v.is_empty());
+                    let text_box = match self.texts.get(&key).and_then(|m| m.get(&k)) {
+                        Some((e, _)) => e.clone(),
+                        None => {
+                            let label = if x.label.is_empty() { x.id.clone() } else { x.label.clone() };
+                            // one line; ↩ sends the form (multiline's Submitted keeps the text, as a form must)
+                            let e = cx.new(|cx| TextInput::multiline(cx, &label, 1));
+                            let (pk, b) = (key.clone(), block.clone());
+                            cx.subscribe(&e, move |v, _, _: &Submitted, cx| v.submit(&pk, &b, cx)).detach();
+                            cx.subscribe(&e, |_, _, _: &next_ui::text_input::Changed, cx| cx.notify()).detach();
+                            self.texts.entry(key.clone()).or_default().insert(k.clone(), (e.clone(), String::new()));
+                            e
+                        }
+                    };
+                    // the field's value moved (or the box is new): it starts from it, as Swift's form drops its typing
+                    if self.text_basis.get(&basis) != Some(&value) {
+                        text_box.update(cx, |t, cx| t.set_text(value.as_deref().unwrap_or(""), cx));
+                        self.text_basis.insert(basis, value);
+                    }
+                    let now = text_box.read(cx).value().to_string();
+                    if let Some(slot) = self.texts.get_mut(&key).and_then(|m| m.get_mut(&k)) {
+                        slot.1 = now;
+                    }
+                }
+            }
+        }
+    }
+
+    /// The board's panes anew, and each open tile's pane with them (its content as the extension sent it last).
+    fn refresh_content(&mut self) {
+        self.available = self.board.borrow().panes();
+        let fresh: Vec<(TileId, Pane)> = self
+            .tiles
+            .leaves()
+            .iter()
+            .filter_map(|t| match &t.content {
+                Content::Extension(p) => {
+                    let id = p.id.as_ref()?;
+                    self.available.iter().find(|a| a.id.as_ref() == Some(id)).filter(|a| *a != p).map(|a| (t.id, a.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        for (t, p) in fresh {
+            self.tiles.set_content(t, Content::Extension(p));
+        }
+    }
+
+    /// The control the keys are on, as an accessibility node (if it's in the focused tile and has one).
+    fn at_node(&self) -> Option<u64> {
+        let (t, c) = self.at.as_ref().filter(|(t, _)| *t == self.tiles.focused)?;
+        let n = self.seen.get(t)?.borrow().iter().position(|x| x.control.as_ref() == Some(c))?;
+        (n < inputs::MAX).then(|| A_CARD0 + place(*t) * 100 + n as u64)
+    }
+
+    /// Does what a control does, clicked or with Space or ↩ on it: a button taps (asking its `confirm` first), a row
+    /// ticks, a toggle switches, a choice steps on, a text box takes the keys, Submit sends.
+    pub fn press(&mut self, tile: TileId, c: Control, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        use pb::__buffa::oneof::input::Kind as K;
+        let Some(Content::Extension(pane)) = self.tiles.tile(tile).map(|t| t.content.clone()) else { return };
+        if content::is_away(&pane) {
+            return;
+        }
+        let Body::Blocks(lines) = content::body(&pane) else { return };
+        let key = tiles::pane_key(&pane);
+        let mut found = vec![];
+        inputs::each_input(&lines, &mut found);
+        let Some(input) = found.iter().find(|(b, _)| *b == c.block()).map(|(_, i)| (*i).clone()) else { return };
+        self.tiles.focus(tile);
+        self.at = Some((tile, c.clone()));
+        let mut text_box = None;
+        match (&c, &input.kind) {
+            (Control::Button { block, button }, Some(K::Actions(a))) => {
+                let st = self.inputs.entry(key.clone()).or_default();
+                let Some(b) = a.buttons.iter().find(|b| &b.id == button) else { return };
+                if st.busy(block) {
+                    return;
+                }
+                let asking = (block.clone(), button.clone());
+                if b.confirm.as_deref().is_some_and(|q| !q.is_empty()) && st.confirming.as_ref() != Some(&asking) {
+                    st.confirming = Some(asking);
+                    self.at = Some((tile, Control::Confirm { block: block.clone(), button: button.clone(), yes: true }));
+                } else {
+                    st.confirming = None;
+                    self.send(&key, &pane, PaneInput::Tap { block: block.clone(), value: button.clone() }, cx);
+                }
+            }
+            (Control::Confirm { block, button, yes }, Some(K::Actions(_))) => {
+                self.inputs.entry(key.clone()).or_default().confirming = None;
+                self.at = Some((tile, Control::Button { block: block.clone(), button: button.clone() }));
+                if *yes {
+                    self.send(&key, &pane, PaneInput::Tap { block: block.clone(), value: button.clone() }, cx);
+                }
+            }
+            (Control::Check { block, item }, Some(K::Checklist(list))) => {
+                let Some(it) = list.items.iter().find(|i| &i.id == item) else { return };
+                let st = self.inputs.entry(key.clone()).or_default();
+                if st.busy(block) {
+                    return; // one at a time per block, so a refusal is about the tick that's out
+                }
+                let tick = st.tick(block, it);
+                self.send(&key, &pane, tick, cx);
+            }
+            (Control::Field { block, field }, Some(K::Form(f))) => {
+                let Some(x) = f.fields.iter().find(|x| &x.id == field) else { return };
+                if inputs::typed(x) {
+                    text_box = self.texts.get(&key).and_then(|m| m.get(&(block.clone(), field.clone()))).map(|t| t.0.clone());
+                } else {
+                    self.change(&key, block, x, 1);
+                }
+            }
+            (Control::Submit { block }, Some(K::Form(_))) => self.submit(&key, block, cx),
+            _ => {}
+        }
+        if let Some(w) = window {
+            match text_box {
+                Some(e) => {
+                    let h = e.read(cx).focus_handle(cx);
+                    w.focus(&h);
+                }
+                None => w.focus(&self.focus),
+            }
+        }
+        cx.notify();
+    }
+
+    /// A toggle switched, or a choice stepped by `by` (a secret-ref with no choices of its own: the vault's names).
+    fn change(&mut self, key: &str, block: &str, x: &pb::input::form::Field, by: i32) {
+        let vault: Vec<String> = self.board.borrow().secrets().into_iter().map(|s| s.name).collect();
+        let st = self.inputs.entry(key.to_string()).or_default();
+        let now = st.value(block, x);
+        let next = if x.kind.as_known() == Some(pb::input::form::field::Kind::KIND_TOGGLE) {
+            Some(if now.as_deref() == Some("true") { "false" } else { "true" }.to_string())
+        } else {
+            inputs::step_choice(inputs::choices(x, &vault), now.as_deref(), by)
+        };
+        if let Some(v) = next {
+            st.values.insert((block.to_string(), x.id.clone()), v);
+        }
+    }
+
+    /// Sends an input to the pane's extension; what came of it is asked for until it's in.
+    fn send(&mut self, key: &str, pane: &Pane, input: PaneInput, cx: &mut Context<Self>) {
+        let r = match pane.id.as_deref() {
+            Some(id) => self.board.borrow_mut().pane_input(id, input.clone()),
+            None => Err("This pane has no id to send to.".to_string()),
+        };
+        let ok = r.is_ok();
+        self.inputs.entry(key.to_string()).or_default().sent(input, r);
+        if ok {
+            self.watch(cx);
+        }
+    }
+
+    /// Sends a form: every field's value, unless a number field isn't one or the last is still out.
+    fn submit(&mut self, key: &str, block: &str, cx: &mut Context<Self>) {
+        let Some(pane) = self.tiles.leaves().iter().find_map(|t| match &t.content {
+            Content::Extension(p) if tiles::pane_key(p) == key => Some(p.clone()),
+            _ => None,
+        }) else {
+            return;
+        };
+        if content::is_away(&pane) {
+            return;
+        }
+        let Body::Blocks(lines) = content::body(&pane) else { return };
+        let Some((_, f)) = forms(&lines).into_iter().find(|(b, _)| b == block) else { return };
+        let typed: HashMap<String, String> = self
+            .texts
+            .get(key)
+            .map(|m| m.iter().filter(|((b, _), _)| b == block).map(|((_, id), (e, _))| (id.clone(), e.read(cx).value().to_string())).collect())
+            .unwrap_or_default();
+        let text = |id: &str| typed.get(id).cloned().unwrap_or_default();
+        let st = self.inputs.entry(key.to_string()).or_default();
+        if st.busy(block) || !inputs::fits(&f, text) {
+            return;
+        }
+        let values = inputs::form_values(block, &f, st, text);
+        self.send(key, &pane, PaneInput::Submit { block: block.to_string(), values }, cx);
+        cx.notify();
+    }
+
+    /// Asks the board what came of each input still out; the panes anew once any answer is in.
+    fn poll(&mut self, cx: &mut Context<Self>) -> bool {
+        let mut moved = false;
+        let mut emptied: Vec<(String, String)> = vec![];
+        {
+            let board = self.board.borrow();
+            for (key, st) in self.inputs.iter_mut() {
+                let out: Vec<(String, u64)> =
+                    st.sent.iter().filter(|(_, s)| s.answer == PaneAnswer::Waiting).map(|(b, s)| (b.clone(), s.ticket)).collect();
+                for (block, ticket) in out {
+                    let answer = match board.pane_answer(ticket) {
+                        Some(PaneAnswer::Waiting) => continue,
+                        Some(a) => a,
+                        None => PaneAnswer::Refused("The board doesn't know that input.".into()),
+                    };
+                    moved = true;
+                    if st.answered(&block, answer) {
+                        emptied.push((key.clone(), block));
+                    }
+                }
+            }
+        }
+        // a form taken: its boxes start again from the content
+        for (key, block) in emptied {
+            self.text_basis.retain(|(k, b, _), _| !(k == &key && b == &block));
+        }
+        let v = self.board.borrow().version();
+        if moved || v != self.seen_version {
+            self.seen_version = v;
+            self.refresh_content();
+            cx.notify();
+        }
+        self.inputs.values().any(|s| s.waiting())
+    }
+
+    /// Starts asking for answers, if it isn't already.
+    fn watch(&mut self, cx: &mut Context<Self>) {
+        if self.polling {
+            return;
+        }
+        self.polling = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(POLL).await;
+                let more = this
+                    .update(cx, |v, cx| {
+                        let more = v.poll(cx);
+                        v.polling = more;
+                        more
+                    })
+                    .unwrap_or(false);
+                if !more {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// whether one of the panes' text boxes has the keys
+    fn typing(&self, window: &Window, cx: &App) -> bool {
+        self.texts.values().flat_map(|m| m.values()).any(|(e, _)| e.read(cx).focus_handle(cx).is_focused(window))
+    }
+
+    /// Tab and ⇧Tab: on to the next control in the focused tile (round), a text box taking the keys.
+    fn step(&mut self, by: i32, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let tile = self.tiles.focused;
+        let Some(seen) = self.seen.get(&tile) else { return false };
+        let stops: Vec<Control> = seen.borrow().iter().filter(|s| !s.disabled).filter_map(|s| s.control.clone()).collect();
+        if stops.is_empty() {
+            return false;
+        }
+        let n = stops.len() as i32;
+        let now = self.at.as_ref().filter(|(t, _)| *t == tile).and_then(|(_, c)| stops.iter().position(|x| x == c));
+        let next = match now {
+            Some(i) => (i as i32 + by).rem_euclid(n),
+            None if by < 0 => n - 1,
+            None => 0,
+        } as usize;
+        let c = stops[next].clone();
+        self.at = Some((tile, c.clone()));
+        let text_box = match (&c, self.tiles.tile(tile).map(|t| &t.content)) {
+            (Control::Field { block, field }, Some(Content::Extension(p))) => {
+                self.texts.get(&tiles::pane_key(p)).and_then(|m| m.get(&(block.clone(), field.clone()))).map(|t| t.0.clone())
+            }
+            _ => None,
+        };
+        match text_box {
+            Some(e) => {
+                let h = e.read(cx).focus_handle(cx);
+                window.focus(&h);
+            }
+            None => window.focus(&self.focus),
+        }
+        true
+    }
+
+    /// ← and → on a choice: the one before or after (a toggle switches).
+    fn change_at(&mut self, by: i32) -> bool {
+        let Some((tile, Control::Field { block, field })) = self.at.clone() else { return false };
+        let Some(Content::Extension(pane)) = self.tiles.tile(tile).map(|t| t.content.clone()) else { return false };
+        if content::is_away(&pane) {
+            return false;
+        }
+        let Body::Blocks(lines) = content::body(&pane) else { return false };
+        let Some(x) = forms(&lines).into_iter().find(|(b, _)| *b == block).and_then(|(_, f)| f.fields.into_iter().find(|x| x.id == field)) else {
+            return false;
+        };
+        if inputs::typed(&x) {
+            return false;
+        }
+        self.change(&tiles::pane_key(&pane), &block, &x, by);
+        true
+    }
+
+    /// Esc: a button's question goes unanswered, else the keys leave the controls for the pane.
+    fn escape(&mut self, window: &mut Window) -> bool {
+        let Some((tile, c)) = self.at.clone() else { return false };
+        if let Control::Confirm { block, button, .. } = &c {
+            if let Some(Content::Extension(p)) = self.tiles.tile(tile).map(|t| &t.content) {
+                self.inputs.entry(tiles::pane_key(p)).or_default().confirming = None;
+            }
+            self.at = Some((tile, Control::Button { block: block.clone(), button: button.clone() }));
+        } else {
+            self.at = None;
+        }
+        window.focus(&self.focus);
+        true
+    }
+
+    fn key_down(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let ks = &e.keystroke;
+        let m = ks.modifiers;
+        if m.platform || m.control || m.alt || m.function {
+            return; // the app's keys
+        }
+        let typing = self.typing(window, cx);
+        let done = match ks.key.as_str() {
+            "tab" => self.step(if m.shift { -1 } else { 1 }, window, cx),
+            "space" | "enter" if !typing => match self.at.clone() {
+                Some((t, c)) => {
+                    self.press(t, c, Some(window), cx);
+                    true
+                }
+                None => false,
+            },
+            "left" | "right" if !typing => self.change_at(if ks.key == "left" { -1 } else { 1 }),
+            "escape" => self.escape(window),
+            _ => false,
+        };
+        if done {
+            cx.stop_propagation();
+            cx.notify();
+        }
+    }
+}
+
+/// a pane's forms, in stacks and every tab too: (the block's name, the form)
+fn forms(lines: &[Line]) -> Vec<(String, pb::input::Form)> {
+    use pb::__buffa::oneof::input::Kind as K;
+    let mut found = vec![];
+    inputs::each_input(lines, &mut found);
+    found
+        .into_iter()
+        .filter_map(|(b, i)| match &i.kind {
+            Some(K::Form(f)) => Some((b.to_string(), (**f).clone())),
+            _ => None,
+        })
+        .collect()
+}
+
 fn dir(f: impl FnOnce()) -> bool {
     f();
     true
@@ -482,6 +912,7 @@ impl Render for PanesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         forget(&self.rects, A_ROOT..A_END);
         a11y::request(window, cx);
+        self.prepare_inputs(cx);
         let mut shown = HashSet::new();
         let area = match self.tiles.zoomed.and_then(|z| self.tiles.tile(z).cloned()) {
             Some(t) => self.tile(&t, &mut shown, cx),
@@ -503,6 +934,7 @@ impl Render for PanesView {
             .flex_col()
             .size_full()
             .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key_down))
             .child(track(&self.rects, A_ROOT))
             .child(self.bar(cx))
             .child(div().flex_1().min_h_0().p_1().child(area))
@@ -514,7 +946,13 @@ impl Screen for PanesView {
         self.rects.clone()
     }
 
-    fn focus(&self, window: &Window, _cx: &App) -> Option<NodeId> {
+    fn focus(&self, window: &Window, cx: &App) -> Option<NodeId> {
+        // on a control (a box of its own has the keys while it's typed in): that control's node
+        if self.focus.contains_focused(window, cx) {
+            if let Some(n) = self.at_node() {
+                return Some(NodeId(n));
+            }
+        }
         self.focus.is_focused(window).then_some(NodeId(A_TILE0 + place(self.tiles.focused) * 10 + T_TILE))
     }
 
@@ -560,10 +998,35 @@ impl Screen for PanesView {
             if let Some(n) = put(&mut nodes, base + T_SLOT, Role::GenericContainer, format!("{title}: native view"), false) {
                 kids.push(n);
             }
-            let mut c = 0;
-            while let Some(n) = put(&mut nodes, A_CARD0 + s * 100 + c, Role::ListItem, String::new(), false) {
-                kids.push(n);
-                c += 1;
+            let blocks_tile = matches!(&t.content, Content::Extension(p) if matches!(content::body(p), Body::Blocks(_)));
+            if blocks_tile {
+                // its controls, each a node of its own (inputs.rs)
+                for (n, sn) in self.seen.get(&t.id).map(|v| v.borrow().clone()).unwrap_or_default().into_iter().take(inputs::MAX).enumerate() {
+                    let id = A_CARD0 + s * 100 + n as u64;
+                    let Some(b) = rects.get(&id) else { continue };
+                    let mut node = Node::new(sn.role);
+                    node.set_label(sn.label);
+                    if let Some(v) = sn.value {
+                        node.set_value(v);
+                    }
+                    if let Some(on) = sn.toggled {
+                        node.set_toggled(if on { accesskit::Toggled::True } else { accesskit::Toggled::False });
+                    }
+                    if sn.disabled {
+                        node.set_disabled();
+                    } else if sn.control.is_some() {
+                        node.add_action(A11yAction::Click);
+                    }
+                    node.set_bounds(arect(*b));
+                    nodes.push((NodeId(id), node));
+                    kids.push(NodeId(id));
+                }
+            } else {
+                let mut c = 0;
+                while let Some(n) = put(&mut nodes, A_CARD0 + s * 100 + c, Role::ListItem, String::new(), false) {
+                    kids.push(n);
+                    c += 1;
+                }
             }
             if let Content::Extension(p) = &t.content {
                 if let Body::Blocks(lines) = content::body(p) {
@@ -621,6 +1084,15 @@ impl Screen for PanesView {
         }
         if (A_OPEN0..A_OPEN0 + 30).contains(&id) {
             return self.open_nth((id - A_OPEN0) as usize, cx).is_some();
+        }
+        if (A_CARD0..A_BLOCK0).contains(&id) {
+            // a blocks tile's control: what a click on it does
+            let (s, n) = ((id - A_CARD0) / 100, ((id - A_CARD0) % 100) as usize);
+            let Some(tile) = self.tile_with_place(s) else { return false };
+            let c = self.seen.get(&tile).and_then(|v| v.borrow().get(n).filter(|x| !x.disabled).and_then(|x| x.control.clone()));
+            let Some(c) = c else { return false };
+            self.press(tile, c, None, cx);
+            return true;
         }
         if (A_TILE0..A_CARD0).contains(&id) {
             let (s, k) = ((id - A_TILE0) / 10, (id - A_TILE0) % 10);
@@ -873,5 +1345,255 @@ mod tests {
             assert_ne!(got, NodeId(0));
             assert_eq!(got, want);
         });
+    }
+
+    // ---- inputs (inputs.rs): each kind used with the keys and through its accessibility node
+
+    /// One control's node as a screen reader has it.
+    #[derive(Clone, Debug, PartialEq)]
+    struct Ctl {
+        role: Role,
+        label: String,
+        toggled: Option<bool>,
+        disabled: bool,
+        clicks: bool,
+        value: Option<String>,
+    }
+
+    /// Release 18 (every kind) alone and zoomed, on a fixture whose extension doesn't answer until told; the keys in
+    /// the panes.
+    fn release(cx: &mut TestAppContext) -> (Entity<PanesView>, Rc<RefCell<next_board::FixtureBoard>>, &mut gpui::VisualTestContext) {
+        cx.update(|cx| {
+            next_theme::install(cx, "night");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let fx = Rc::new(RefCell::new(next_board::FixtureBoard::new()));
+        fx.borrow_mut().pane_delay = Duration::from_secs(3600);
+        let board: SharedBoard = fx.clone();
+        let (v, cx) = cx.add_window_view(|_, cx| PanesView::new(board, cx));
+        let last = v.read_with(cx, |v, _| v.available.len() - 1);
+        v.update(cx, |v, cx| {
+            v.tiles.close(None);
+            v.open_nth(last, cx);
+            v.run("panels.zoom", cx);
+        });
+        draw(&v, cx);
+        cx.update(|window, cx| window.focus(&v.focus_handle(cx)));
+        (v, fx, cx)
+    }
+
+    /// the focused tile's control nodes, in order
+    fn ctls(v: &Entity<PanesView>, cx: &mut gpui::VisualTestContext) -> Vec<Ctl> {
+        draw(v, cx);
+        let (frag, base) = v.read_with(cx, |v, cx| (v.fragment(cx), A_CARD0 + place(v.tiles.focused) * 100));
+        let mut out: Vec<(u64, Ctl)> = frag
+            .nodes
+            .iter()
+            .filter(|(i, _)| (base..base + 100).contains(&i.0))
+            .map(|(i, n)| {
+                (i.0, Ctl {
+                    role: n.role(),
+                    label: n.label().unwrap_or_default().to_string(),
+                    toggled: n.toggled().map(|t| t == accesskit::Toggled::True),
+                    disabled: n.is_disabled(),
+                    clicks: n.supports_action(A11yAction::Click),
+                    value: n.value().map(str::to_string),
+                })
+            })
+            .collect();
+        out.sort_by_key(|(i, _)| *i);
+        out.into_iter().map(|(_, c)| c).collect()
+    }
+
+    fn ctl(all: &[Ctl], label: &str) -> Ctl {
+        all.iter().find(|c| c.label == label).cloned().unwrap_or_else(|| panic!("no control {label}: {all:?}"))
+    }
+
+    /// the extension answers now, and the view's timer asks
+    fn answer(fx: &Rc<RefCell<next_board::FixtureBoard>>, cx: &mut gpui::VisualTestContext) {
+        fx.borrow_mut().pane_delay = Duration::ZERO;
+        cx.executor().advance_clock(POLL * 2);
+        cx.run_until_parked();
+    }
+
+    fn at(v: &Entity<PanesView>, cx: &mut gpui::VisualTestContext) -> Option<Control> {
+        v.read_with(cx, |v, _| v.at.clone().map(|(_, c)| c))
+    }
+
+    /// Tab until the keys are on `c` (at most 20 presses)
+    fn tab_to(v: &Entity<PanesView>, c: Control, cx: &mut gpui::VisualTestContext) {
+        for _ in 0..20 {
+            if at(v, cx).as_ref() == Some(&c) {
+                return;
+            }
+            cx.simulate_keystrokes("tab");
+            draw(v, cx);
+        }
+        panic!("Tab never reached {c:?}");
+    }
+
+    #[gpui::test]
+    fn a_button_taps_with_the_keys_waits_then_says_what_came_of_it(cx: &mut TestAppContext) {
+        let (v, fx, cx) = release(cx);
+        let all = ctls(&v, cx);
+        let ship = ctl(&all, "Ship");
+        assert_eq!((ship.role, ship.disabled, ship.clicks), (Role::Button, false, true), "a button that can be used");
+        tab_to(&v, Control::Button { block: "go".into(), button: "ship".into() }, cx);
+        let (want, got) = cx.update(|window, cx| (v.read(cx).at_node(), v.read(cx).focus(window, cx)));
+        assert_eq!(got.map(|n| n.0), want, "a screen reader's focus is on the button the keys are on");
+        assert!(want.is_some());
+        cx.simulate_keystrokes("enter");
+        assert_eq!(fx.borrow().pane_inputs, vec![("pane_6".to_string(), PaneInput::Tap { block: "go".into(), value: "ship".into() })], "logged once");
+        let all = ctls(&v, cx);
+        assert!(ctl(&all, "Ship").disabled && ctl(&all, "Hold").disabled, "the buttons wait while it's out: {all:?}");
+        assert_eq!(ctl(&all, "Working…").role, Role::Status);
+        cx.simulate_keystrokes("enter");
+        assert_eq!(fx.borrow().pane_inputs.len(), 1, "not sent twice while it's out");
+        answer(&fx, cx);
+        let all = ctls(&v, cx);
+        assert!(!ctl(&all, "Ship").disabled, "usable again");
+        assert_eq!(ctl(&all, "✓ Done").role, Role::Status, "what came of it, under the block");
+    }
+
+    #[gpui::test]
+    fn a_buttons_confirm_is_asked_first_esc_drops_it_and_a_refusal_says_why(cx: &mut TestAppContext) {
+        let (v, fx, cx) = release(cx);
+        tab_to(&v, Control::Button { block: "go".into(), button: "hold".into() }, cx);
+        cx.simulate_keystrokes("space");
+        let all = ctls(&v, cx);
+        assert!(all.iter().any(|c| c.label == "Cancel Hold"), "its question, with Hold and Cancel: {all:?}");
+        assert_eq!(at(&v, cx), Some(Control::Confirm { block: "go".into(), button: "hold".into(), yes: true }), "the keys on its answer");
+        assert!(fx.borrow().pane_inputs.is_empty(), "nothing sent before it's answered");
+        cx.simulate_keystrokes("escape");
+        assert!(!ctls(&v, cx).iter().any(|c| c.label == "Cancel Hold"), "Esc: no question");
+        assert!(fx.borrow().pane_inputs.is_empty());
+        // asked again and answered through the accessibility tree, with the extension refusing
+        fx.borrow_mut().pane_refuse = Some("Release 18 is already out.".into());
+        cx.simulate_keystrokes("enter");
+        let yes = v.read_with(cx, |v, _| {
+            let t = v.tiles.focused;
+            let n = v.seen[&t].borrow().iter().position(|s| s.control == Some(Control::Confirm { block: "go".into(), button: "hold".into(), yes: true })).unwrap();
+            A_CARD0 + place(t) * 100 + n as u64
+        });
+        let req = accesskit::ActionRequest { action: A11yAction::Click, target_node: NodeId(yes), target_tree: accesskit::TreeId::ROOT, data: None };
+        assert!(v.update(cx, |v, cx| v.act(&req, cx)));
+        assert_eq!(fx.borrow().pane_inputs, vec![("pane_6".to_string(), PaneInput::Tap { block: "go".into(), value: "hold".into() })]);
+        answer(&fx, cx);
+        assert_eq!(ctl(&ctls(&v, cx), "⚠ Release 18 is already out.").role, Role::Status, "the refusal, under the block");
+    }
+
+    #[gpui::test]
+    fn a_tick_shows_at_once_goes_as_check_and_a_refusal_takes_it_back(cx: &mut TestAppContext) {
+        let (v, fx, cx) = release(cx);
+        let all = ctls(&v, cx);
+        assert_eq!(ctl(&all, "Screenshots").role, Role::CheckBox);
+        assert_eq!(ctl(&all, "Screenshots").toggled, Some(false));
+        assert_eq!(ctl(&all, "Release notes").toggled, Some(true));
+        cx.simulate_keystrokes("tab");
+        assert_eq!(at(&v, cx), Some(Control::Check { block: "todo".into(), item: "n".into() }), "the first control in the pane");
+        cx.simulate_keystrokes("tab space");
+        assert_eq!(ctl(&ctls(&v, cx), "Screenshots").toggled, Some(true), "ticked before any answer");
+        assert_eq!(fx.borrow().pane_inputs, vec![("pane_6".to_string(), PaneInput::Check { block: "todo".into(), item: "s".into(), done: true })]);
+        answer(&fx, cx);
+        assert_eq!(ctl(&ctls(&v, cx), "Screenshots").toggled, Some(true), "taken: the content says so now");
+        // refused: back as it was, and why
+        fx.borrow_mut().pane_delay = Duration::from_secs(3600);
+        fx.borrow_mut().pane_refuse = Some("Notes are locked.".into());
+        cx.simulate_keystrokes("shift-tab space");
+        assert_eq!(ctl(&ctls(&v, cx), "Release notes").toggled, Some(false), "unticked at once");
+        assert_eq!(fx.borrow().pane_inputs[1].1, PaneInput::Check { block: "todo".into(), item: "n".into(), done: false }, "as uncheck");
+        answer(&fx, cx);
+        let all = ctls(&v, cx);
+        assert_eq!(ctl(&all, "Release notes").toggled, Some(true), "taken back: {all:?}");
+        assert_eq!(ctl(&all, "⚠ Notes are locked.").role, Role::Status);
+    }
+
+    #[gpui::test]
+    fn a_form_takes_typing_tab_moves_through_it_and_return_sends_it(cx: &mut TestAppContext) {
+        let (v, fx, cx) = release(cx);
+        let all = ctls(&v, cx);
+        assert_eq!((ctl(&all, "Channel").role, ctl(&all, "Channel").value.as_deref()), (Role::ComboBox, Some("beta")));
+        assert_eq!((ctl(&all, "Tell testers").role, ctl(&all, "Tell testers").toggled), (Role::CheckBox, Some(true)));
+        assert_eq!(ctl(&all, "Note").role, Role::TextInput);
+        assert_eq!(ctl(&all, "Save").role, Role::Button);
+        // a choice steps with →, a toggle switches with Space
+        tab_to(&v, Control::Field { block: "form".into(), field: "channel".into() }, cx);
+        cx.simulate_keystrokes("right");
+        assert_eq!(ctl(&ctls(&v, cx), "Channel").value.as_deref(), Some("stable"));
+        cx.simulate_keystrokes("tab space");
+        assert_eq!(ctl(&ctls(&v, cx), "Tell testers").toggled, Some(false));
+        // Tab into the note: its box has the keys, and what's typed goes in it
+        cx.simulate_keystrokes("tab");
+        assert_eq!(at(&v, cx), Some(Control::Field { block: "form".into(), field: "note".into() }));
+        assert!(cx.update(|window, cx| v.read(cx).typing(window, cx)), "the note's box has the keys");
+        cx.simulate_input("ship it");
+        assert_eq!(ctl(&ctls(&v, cx), "Note").value.as_deref(), Some("ship it"));
+        // Tab from inside the box moves on to Save, and Return there sends
+        cx.simulate_keystrokes("tab");
+        assert_eq!(at(&v, cx), Some(Control::Submit { block: "form".into() }), "Tab leaves the box");
+        assert!(!cx.update(|window, cx| v.read(cx).typing(window, cx)));
+        cx.simulate_keystrokes("enter");
+        let mut values = serde_json::Map::new();
+        values.insert("channel".into(), serde_json::json!("stable"));
+        values.insert("notify".into(), serde_json::json!(false));
+        values.insert("note".into(), serde_json::json!("ship it"));
+        assert_eq!(fx.borrow().pane_inputs, vec![("pane_6".to_string(), PaneInput::Submit { block: "form".into(), values })]);
+        let all = ctls(&v, cx);
+        assert!(ctl(&all, "Save").disabled, "Save waits while it's out");
+        assert!(all.iter().any(|c| c.label == "Sending…"));
+        answer(&fx, cx);
+        let all = ctls(&v, cx);
+        assert_eq!(ctl(&all, "✓ Sent").role, Role::Status);
+        assert_eq!(ctl(&all, "Note").value.as_deref(), Some("ship it"), "the box starts again from the field's value the extension kept");
+        // ↩ in the box sends the form too
+        tab_to(&v, Control::Field { block: "form".into(), field: "note".into() }, cx);
+        cx.simulate_input(", now");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(fx.borrow().pane_inputs.len(), 2, "↩ in a box sends its form");
+        let PaneInput::Submit { values, .. } = &fx.borrow().pane_inputs[1].1 else { panic!() };
+        assert_eq!(values["note"], serde_json::json!("ship it, now"));
+    }
+
+    #[gpui::test]
+    fn a_credential_shows_its_name_and_kind_only_and_takes_nothing(cx: &mut TestAppContext) {
+        let (v, fx, cx) = release(cx);
+        let all = ctls(&v, cx);
+        let cred = ctl(&all, "Add a GitHub token. github credential");
+        assert_eq!((cred.role, cred.clicks, cred.value.clone()), (Role::Label, false, None), "read-only, no value");
+        assert!(!all.iter().any(|c| c.role == Role::TextInput && c.label.to_lowercase().contains("github")), "no box for a value");
+        // Tab goes round every control and never stops on it
+        let mut stops = vec![];
+        for _ in 0..12 {
+            cx.simulate_keystrokes("tab");
+            stops.push(at(&v, cx).unwrap());
+        }
+        assert!(stops.iter().all(|c| c.block() != "token"), "{stops:?}");
+        let distinct: HashSet<_> = stops[..8].iter().cloned().collect();
+        assert_eq!(distinct.len(), 8, "2 rows, 2 buttons, 3 fields and Save: {stops:?}");
+        assert_eq!(stops[0], stops[8], "then round to the first again");
+        let n = v.read_with(cx, |v, _| v.seen[&v.tiles.focused].borrow().iter().position(|s| s.label.starts_with("Add a GitHub")).unwrap());
+        let id = v.read_with(cx, |v, _| A_CARD0 + place(v.tiles.focused) * 100 + n as u64);
+        let req = accesskit::ActionRequest { action: A11yAction::Click, target_node: NodeId(id), target_tree: accesskit::TreeId::ROOT, data: None };
+        assert!(!v.update(cx, |v, cx| v.act(&req, cx)), "a click on it does nothing");
+        assert!(fx.borrow().pane_inputs.is_empty());
+    }
+
+    #[gpui::test]
+    fn with_its_machine_away_a_panes_inputs_grey_and_take_nothing(cx: &mut TestAppContext) {
+        let (v, fx, cx) = release(cx);
+        v.update(cx, |v, cx| {
+            let mut p = v.available.last().cloned().unwrap();
+            p.state = pb::pane::State::STATE_AWAY.into();
+            let t = v.tiles.focused;
+            v.tiles.set_content(t, Content::Extension(p));
+            cx.notify();
+        });
+        let all = ctls(&v, cx);
+        let used: Vec<_> = all.iter().filter(|c| c.role != Role::Label).collect();
+        assert!(!used.is_empty() && used.iter().all(|c| c.disabled && !c.clicks), "every control greyed: {all:?}");
+        cx.simulate_keystrokes("tab space");
+        assert_eq!(at(&v, cx), None, "Tab finds nothing to stop on");
+        v.update(cx, |v, cx| v.press(v.tiles.focused, Control::Button { block: "go".into(), button: "ship".into() }, None, cx));
+        assert!(fx.borrow().pane_inputs.is_empty(), "nothing goes to a machine that's away");
     }
 }

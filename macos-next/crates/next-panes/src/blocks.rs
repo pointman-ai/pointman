@@ -1,7 +1,7 @@
 //! A blocks pane's lines as elements (content.rs says what each is). Tables and charts are next-trace's, as the
 //! telemetry board draws them; a stat and a meter next-posts' (a post's look); lists, timelines, images, code and
 //! diffs next-posts' drawers. A ring, a stack, tabs, an empty block and the inputs are drawn here, as the Swift app's
-//! PaneBlocksView does. Inputs are drawn disabled: the board has no way to send a pane's input yet.
+//! PaneBlocksView does. The inputs are inputs.rs's.
 
 use std::rc::Rc;
 
@@ -14,6 +14,7 @@ use next_theme::Palette;
 use next_ui::{Rects, track};
 
 use crate::content::{Kind, Line, Tab};
+use crate::inputs::{self, InputDraw};
 
 /// next-posts' drawers track a file tile at this + 15..19 in the pane's own `PostCtx` rects (not this view's
 /// accessibility tree); inside next-panes' node range all the same.
@@ -29,6 +30,8 @@ pub struct Draw<'a> {
     pub key: &'a str,
     pub rects: &'a Rects,
     pub node: u64,
+    /// what the pane's inputs need: their state, the control the keys are on, where a click goes
+    pub inputs: &'a InputDraw<'a>,
 }
 
 impl Draw<'_> {
@@ -80,7 +83,7 @@ fn line(l: &Line, d: &Draw, ix: usize) -> AnyElement {
             el.into_any_element()
         }
         Line::Tabs { tabs, selected } => tabs_view(tabs, selected.as_deref(), d, &key, ix),
-        Line::Input(kind, i) => input(*kind, i, p, &key),
+        Line::Input(kind, i, name) => inputs::draw(*kind, i, name, p, &key, d.inputs),
         Line::Empty { title, note } => div()
             .flex()
             .flex_col()
@@ -233,115 +236,4 @@ fn tabs_view(tabs: &[Tab], selected: Option<&str>, d: &Draw, key: &SharedString,
         }
     }
     div().flex().flex_col().gap(rems(0.5)).child(head).child(body).into_any_element()
-}
-
-// ---- inputs, drawn disabled
-
-fn disabled_button(p: &Palette, label: String, color: Rgba) -> gpui::Div {
-    div()
-        .px(rems(0.7))
-        .py(rems(0.35))
-        .rounded(rems(0.5))
-        .border_1()
-        .border_color(with_alpha(color, 0.6))
-        .text_color(color)
-        .text_size(rems(0.8125))
-        .opacity(0.55)
-        .bg(p.surface)
-        .child(label)
-}
-
-fn field_box(p: &Palette, text: String, placeholder: bool) -> gpui::Div {
-    div()
-        .px(rems(0.5))
-        .py(rems(0.3))
-        .rounded(rems(0.4))
-        .border_1()
-        .border_color(p.edge)
-        .text_size(rems(0.8125))
-        .when(placeholder, |d| d.text_color(p.dim))
-        .opacity(0.7)
-        .child(text)
-}
-
-fn input(kind: Kind, i: &pb::Input, p: &Palette, key: &SharedString) -> AnyElement {
-    use pb::__buffa::oneof::input::Kind as K;
-    use pb::input::form::field::Kind as F;
-    let body = match &i.kind {
-        Some(K::Actions(a)) => div()
-            .flex()
-            .flex_wrap()
-            .gap(rems(0.5))
-            .children(a.buttons.iter().map(|b| disabled_button(p, b.title.clone(), tone(p, b.tone.to_i32()))))
-            .into_any_element(),
-        Some(K::Checklist(c)) => div()
-            .flex()
-            .flex_col()
-            .gap(rems(0.25))
-            .children(c.items.iter().map(|it| {
-                div()
-                    .flex()
-                    .gap(rems(0.5))
-                    .text_sm()
-                    .child(div().flex_none().text_color(if it.done { p.done } else { p.dim }).child(if it.done { "☑" } else { "☐" }))
-                    .child(div().flex_1().min_w_0().when(it.done, |d| d.text_color(p.dim).line_through()).child(it.text.clone()))
-            }))
-            .when(c.add, |d| d.child(field_box(p, c.placeholder.clone().unwrap_or_else(|| "Add…".into()), true)))
-            .into_any_element(),
-        Some(K::Form(f)) => div()
-            .flex()
-            .flex_col()
-            .gap(rems(0.5))
-            .children(f.fields.iter().map(|x| {
-                let label = if x.label.is_empty() { x.id.clone() } else { x.label.clone() };
-                let value = x.value.clone().filter(|v| !v.is_empty());
-                match x.kind.as_known() {
-                    Some(F::KIND_TOGGLE) => {
-                        let on = value.as_deref() == Some("true");
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(rems(0.5))
-                            .text_sm()
-                            .child(div().flex_1().child(label.clone()))
-                            .child(field_box(p, if on { "On" } else { "Off" }.into(), !on))
-                    }
-                    Some(F::KIND_SELECT) => div().flex().flex_col().gap(rems(0.15)).child(div().text_xs().text_color(p.dim).child(label.clone())).child(
-                        field_box(p, format!("{} ▾", value.clone().unwrap_or_else(|| "Choose…".into())), value.is_none()),
-                    ),
-                    Some(F::KIND_SECRET_REF) => div().flex().flex_col().gap(rems(0.15)).child(div().text_xs().text_color(p.dim).child(label.clone())).child(
-                        field_box(p, format!("🔑 {}", value.clone().unwrap_or_else(|| "a vault item".into())), value.is_none()),
-                    ),
-                    _ => div()
-                        .flex()
-                        .flex_col()
-                        .gap(rems(0.15))
-                        .child(div().text_xs().text_color(p.dim).child(label.clone()))
-                        .child(field_box(p, value.clone().unwrap_or_else(|| label.clone()), value.is_none())),
-                }
-            }))
-            .child(div().flex().child(disabled_button(p, if f.submit.is_empty() { "Submit".into() } else { f.submit.clone() }, p.accent)))
-            .into_any_element(),
-        Some(K::Credential(c)) => div()
-            .flex()
-            .flex_col()
-            .gap(rems(0.3))
-            .child(div().flex().child(disabled_button(p, if c.title.is_empty() { "Add a credential".into() } else { c.title.clone() }, p.accent)))
-            .when(!c.label.is_empty(), |d| d.child(div().text_xs().text_color(p.dim).child(c.label.clone())))
-            .into_any_element(),
-        None => div().into_any_element(),
-    };
-    div()
-        .id(key.clone())
-        .flex()
-        .flex_col()
-        .gap(rems(0.3))
-        .child(body)
-        .child(div().text_xs().text_color(p.dim).child(format!("{} here can't be used yet", match kind {
-            Kind::Actions => "Buttons",
-            Kind::Checklist => "A checklist",
-            Kind::Form => "A form",
-            _ => "A credential",
-        })))
-        .into_any_element()
 }
