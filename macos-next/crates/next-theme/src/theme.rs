@@ -29,6 +29,19 @@ pub struct Palette {
     /// text, and quieter text
     pub text: Rgba,
     pub dim: Rgba,
+    /// the theme's terminal colours (`[terminal]`); None: today's dark terminal
+    pub terminal: Option<TerminalColors>,
+}
+
+/// A theme's terminals: Ghostty's background, text, cursor, selection and the 16 ANSI colours (none: Ghostty's own).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TerminalColors {
+    pub background: Rgba,
+    pub foreground: Rgba,
+    pub cursor: Rgba,
+    /// may be see-through: it's drawn over `background`
+    pub selection: Rgba,
+    pub palette: Vec<Rgba>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -115,6 +128,21 @@ impl Palette {
         let bottom = stop(stops.len().saturating_sub(1))?;
         let text = if dark { rgba(0xFFFFFFF2) } else { rgba(0x000000E6) };
         let accent = c("hues", "accent")?;
+        let terminal = match v.get("terminal") {
+            None => None,
+            Some(t) => Some(TerminalColors {
+                background: c("terminal", "background")?,
+                foreground: c("terminal", "foreground")?,
+                cursor: c("terminal", "cursor")?,
+                selection: c("terminal", "selection")?,
+                palette: t
+                    .get("palette")
+                    .and_then(|p| p.as_array())
+                    .map(|a| a.iter().filter_map(|x| x.as_str()).map(|x| color(x, dark)).collect::<Result<Vec<_>, _>>())
+                    .transpose()?
+                    .unwrap_or_default(),
+            }),
+        };
         Ok(Palette {
             id,
             name,
@@ -134,6 +162,7 @@ impl Palette {
             alert_ink: get("hues", "alert_ink").map_or(Ok(rgba(0xFFFFFFFF)), |t| color(t, dark))?,
             dim: Rgba { a: 0.6, ..over(top, text) },
             text,
+            terminal,
         })
     }
 }
@@ -196,6 +225,15 @@ mod tests {
         assert_eq!(color("#FFFFFF0F", true).unwrap(), rgba(0xFFFFFF0F));
         assert!(color("system.mint", false).is_ok());
         assert!(color("nope", false).is_err());
+    }
+
+    #[test]
+    fn a_themes_terminal_colours() {
+        let amber = named("amber").unwrap().terminal.expect("amber has a [terminal]");
+        assert_eq!(amber.background, rgba(0x0A0600FF));
+        assert_eq!(amber.selection, rgba(0xFFB00040));
+        assert_eq!(amber.palette.len(), 16);
+        assert!(named("night").unwrap().terminal.is_none(), "night has today's dark terminal");
     }
 
     #[test]

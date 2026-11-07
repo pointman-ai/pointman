@@ -7,8 +7,9 @@ use std::collections::HashSet;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, Bounds, Context, Entity, FocusHandle, Focusable, IntoElement, Keystroke, ListAlignment, ListOffset, ListState,
-    Render, TitlebarOptions, Window, WindowBounds, WindowId, WindowOptions, div, list, prelude::*, px, rems, size,
+    AnyElement, AnyWindowHandle, App, Bounds, Context, DragMoveEvent, Entity, FocusHandle, Focusable, IntoElement, Keystroke, ListAlignment,
+    ListOffset, ListState, Render, TitlebarOptions, Window, WindowBounds, WindowId, WindowOptions, div, list, prelude::*, px, relative, rems,
+    size,
 };
 use next_actions::{Keys, Outcome, Stroke};
 use next_board::{SharedBoard, Thread};
@@ -19,8 +20,10 @@ use next_ui::accesskit::{Action as A11yAction, ActionRequest, Node, NodeId, Role
 use next_reply::{ReplyBox, Sent, Target};
 use next_ui::{Rects, arect, forget, track};
 
+use crate::layout::{self, DividerDrag, Layouts};
 use crate::menus::Run;
 use crate::sidebar::{self, Place, Row, Tone};
+use crate::terminals::{Here, Terminals};
 use crate::thread;
 
 /// the panels right of the list (a child of this module: it reaches the window's fields)
@@ -35,6 +38,10 @@ pub const A_SIDE_ROW: u64 = 200;
 pub const A_THREADS: u64 = 2000;
 pub const A_THREAD_ROW: u64 = 2100;
 pub const A_REPLY: u64 = 9000;
+/// the open thread's column with the pane beside it, the pane, and the divider between them (layout.rs)
+pub const A_DETAIL: u64 = 9400;
+pub const A_BESIDE: u64 = 9450;
+pub const A_DIVIDER: u64 = 9500;
 pub const A_POSTS: u64 = 10_000;
 pub const A_POST_ROW: u64 = 10_100;
 
@@ -72,6 +79,12 @@ pub struct Root {
     projects: Option<Entity<next_projects::ProjectsView>>,
     files: Option<Entity<next_files::FilesView>>,
     workflows: Option<Entity<next_workflows::WorkflowsView>>,
+    /// the Terminals screen and the terminal beside the open thread (terminals.rs)
+    pub terminals: Terminals,
+    /// how much of the column the pane beside each thread takes (layout.rs); in memory unless main loads the file
+    pub layouts: Layouts,
+    /// the column's width and the narrowest a side may be, as last drawn (px), for the divider's keys
+    divider_room: Cell<Option<(f32, f32)>>,
     /// the thread that was open last, for Files to show
     last_thread: Option<String>,
     /// the thread the Files view is on
@@ -123,7 +136,9 @@ impl Root {
         keys.register(next_files::actions());
         keys.register(next_workflows::actions());
         keys.register(next_reply::actions());
+        Terminals::register(&mut keys);
         keys.adopt(&settings.keys);
+        Terminals::set_settings(&settings, cx);
         let zoom = settings.zoom;
         let version = board.borrow().version();
         let mut root = Root {
@@ -135,6 +150,9 @@ impl Root {
             projects: None,
             files: None,
             workflows: None,
+            terminals: Terminals::default(),
+            layouts: Layouts::default(),
+            divider_room: Cell::new(None),
             last_thread: None,
             files_thread: None,
             focus_view: false,
@@ -201,7 +219,7 @@ impl Root {
         match place {
             Place::Today | Place::NeedsYou => b.needs_you().iter().map(Item::of).collect(),
             Place::Inbox => b.inbox().iter().map(Item::of).collect(),
-            Place::Traces | Place::Telemetry | Place::Projects | Place::Files | Place::Workflows => vec![],
+            Place::Traces | Place::Telemetry | Place::Projects | Place::Files | Place::Workflows | Place::Terminals => vec![],
             Place::Channel(id) => b.threads(id).iter().map(Item::of).collect(),
             Place::Project(key) => b
                 .tasks(key)
@@ -316,6 +334,26 @@ impl Root {
         self.item_ix.and_then(|i| self.items.get(i)).and_then(|i| i.thread.clone())
     }
 
+    /// The pane's share of the open thread's column: where you left its divider, else half.
+    pub fn pane_share(&self) -> f32 {
+        self.current_thread().map_or(layout::PANE_SHARE, |t| self.layouts.pane(&t))
+    }
+
+    /// The divider moved (a drag): the open thread keeps it. Written to the file when the drag is over.
+    fn move_divider(&mut self, share: f32, cx: &mut Context<Self>) {
+        if let Some(t) = self.current_thread() {
+            self.layouts.set_pane(&t, share);
+            cx.notify();
+        }
+    }
+
+    /// The divider's keys from the accessibility tree: a step of the column, kept to the minimums, written at once.
+    fn step_divider(&mut self, by: f32, cx: &mut Context<Self>) {
+        let share = layout::clamp(self.pane_share() + by, self.divider_room.get().map(|r| r.0), self.divider_room.get().map_or(0., |r| r.1));
+        self.move_divider(share, cx);
+        self.layouts.save();
+    }
+
     /// The reply box sent a post (it's on the board): shows it at the end of the open thread.
     fn sent(&mut self, p: &next_board::Post, cx: &mut Context<Self>) {
         if self.current_thread().as_deref() != Some(p.thread.as_option().map(|t| t.id.as_str()).unwrap_or_default()) {
@@ -349,6 +387,7 @@ impl Root {
         if s.zoom != self.zoom {
             self.set_zoom(s.zoom, window, false);
         }
+        Terminals::set_settings(&s, cx);
         self.settings = s;
         if keys_changed {
             self.install_menus(cx);
@@ -424,6 +463,25 @@ impl Root {
     pub fn on_key(&mut self, ks: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(stroke) = Stroke::from_gpui(ks) else { return false };
         let now = Instant::now();
+        // a terminal has the keys: it keeps every key without ⌘ (ctrl+w, ctrl+c are the shell's), as keys.toml says;
+        // ⌘ keys and the keys you set yourself still act
+        if Terminals::focused(window, cx) {
+            let waiting = self.keys.waiting("window", now);
+            return match self.keys.feed(&stroke, "window", self.panels.count() > 1, true, now) {
+                Outcome::Pass => false,
+                Outcome::Hold => {
+                    self.status = self.keys.pending.as_ref().map(|p| p.steps.iter().map(Stroke::symbol).collect::<Vec<_>>().join(" ")).unwrap_or_default();
+                    cx.notify();
+                    true
+                }
+                Outcome::Act(id) => {
+                    self.status.clear();
+                    let done = self.run(&id, window, cx);
+                    cx.notify();
+                    done || waiting
+                }
+            };
+        }
         let typing = self.reply.focus_handle(cx).is_focused(window);
         let place = match self.area {
             Area::Sidebar => "sidebar",
@@ -487,6 +545,15 @@ impl Root {
             Place::Channel(c) => channels.iter().position(|x| x == c),
             _ => None,
         };
+        // with a terminal focused, zoom is its text's (keys.toml), and the keys move to where they're going
+        if Terminals::focused(window, cx) {
+            if let Some(done) = Terminals::run_focused(id, window, cx) {
+                return done;
+            }
+            if matches!(id, "focus.sidebar" | "list.to_sidebar" | "focus.threads" | "post.to_list" | "thread.select_post" | "go.inbox") {
+                window.focus(&self.focus);
+            }
+        }
         match id {
             "view.zoom_in" => zoom::step(1, self.zoom).map(|z| self.set_zoom(z, window, true)).is_some(),
             "view.zoom_out" => zoom::step(-1, self.zoom).map(|z| self.set_zoom(z, window, true)).is_some(),
@@ -621,6 +688,11 @@ impl Root {
                 true
             }
             p if p.starts_with("panels.") => self.run_panels(p, window, cx),
+            "view.terminal" => self.show_terminal(window, cx),
+            t if t.starts_with("terminal.") => {
+                let (on, other) = (self.place == Place::Terminals, self.shows_view() && self.place != Place::Terminals);
+                self.terminals.run(t, on, other, window, cx)
+            }
             "thread.select_post" => {
                 self.area = Area::Thread;
                 self.post_ix = self.posts.len().checked_sub(1);
@@ -656,6 +728,33 @@ impl Root {
         self.open_item(ix);
         self.items_list.scroll_to_reveal_item(ix);
         true
+    }
+
+    /// Show Terminal (⌃`): a terminal takes the keys (terminals.rs says which).
+    fn show_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let authors = {
+            let b = self.board.borrow();
+            self.current_thread().map(|id| b.posts(&id).iter().filter_map(|p| p.author.as_option().map(|a| a.name.clone())).collect()).unwrap_or_default()
+        };
+        let here = Here {
+            board: &self.board,
+            window: self.window_id,
+            on_screen: self.place == Place::Terminals,
+            other_view: self.shows_view() && self.place != Place::Terminals,
+            authors,
+        };
+        match self.terminals.show(here, window, cx) {
+            Ok(()) => {
+                if !self.shows_view() {
+                    self.area = Area::Thread;
+                }
+                true
+            }
+            Err(why) => {
+                self.status = why;
+                false
+            }
+        }
     }
 
     // ---- drawing
@@ -741,6 +840,15 @@ impl Root {
     }
 }
 
+/// A divider's drag draws nothing of its own: the columns move instead.
+struct NoPreview;
+
+impl Render for NoPreview {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        gpui::Empty
+    }
+}
+
 impl Focusable for Root {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -753,6 +861,13 @@ impl Render for Root {
             zoom::apply(window, self.zoom);
             self.applied_zoom.set(self.zoom);
         }
+        // a drag on the divider is over: what it left is written once
+        if self.layouts.is_dirty() && !cx.has_active_drag() {
+            self.layouts.save();
+        }
+        let detail_width = self.rects.borrow().get(&A_DETAIL).map(|b| f32::from(b.size.width));
+        let min_side = f32::from(window.rem_size()) * layout::MIN_REMS;
+        self.divider_room.set(detail_width.map(|w| (w, min_side)));
         forget(&self.rects, A_SIDE..A_POST_ROW + 1_000_000);
         if let Some(node) = self.deferred.take() {
             self.panel_act(node, window, cx);
@@ -765,14 +880,24 @@ impl Render for Root {
 
         let view = self.view_here(window, cx);
         let posts_view = self.posts_here(cx);
+        let beside = if view.is_none() { self.terminals.beside(cx) } else { None };
+        let (on_screen, other_view) = (self.place == Place::Terminals, self.shows_view() && self.place != Place::Terminals);
+        if self.terminals.unfocus_hidden(on_screen, other_view, &self.focus, window, cx) && !self.shows_view() {
+            self.area = Area::List;
+        }
         // the window's tree has the screens drawn now and no others: Root's own, then the one view or the open thread
         let mut shown = vec![me.entity_id()];
         match &view {
-            Some(v) => shown.push(v.entity_id()),
+            Some(v) => {
+                shown.push(v.entity_id());
+                // the Terminals screen's terminal is a screen of its own
+                shown.extend(self.terminals.shown_ids(on_screen, other_view, cx));
+            }
             None => {
                 shown.extend(self.posts_view.as_ref().filter(|_| posts_view.is_some()).map(|v| v.entity_id()));
                 shown.push(self.reply.entity_id());
                 shown.extend(self.panel_screens());
+                shown.extend(self.terminals.shown_ids(false, false, cx));
             }
         }
         a11y::show_only(cx, self.window_id, &shown);
@@ -805,17 +930,58 @@ impl Render for Root {
             .child(track(&self.rects, A_THREADS))
             .child(div().px_3().py_2().font_weight(gpui::FontWeight::SEMIBOLD).child(self.place_title()))
             .child(list(self.items_list.clone(), move |ix, _, cx| me.update(cx, |v, cx| v.item_row(ix, cx))).flex_1().w_full());
-        let detail = div()
+        let thread_column = div()
             .relative()
             .flex_1()
             .flex()
             .flex_col()
             .min_w_0()
+            .when(beside.is_some(), |d| d.min_w(rems(20.)))
             .child(track(&self.rects, A_POSTS))
             .child(div().px_3().py_2().border_b_1().border_color(p.edge).font_weight(gpui::FontWeight::SEMIBOLD).child(title.unwrap_or_else(|| "No thread open".into())))
             .child(div().relative().flex_1().w_full().min_h_0().when_some(posts_view, |d, v| d.child(v)))
             .child(div().relative().border_t_1().border_color(p.edge).child(self.reply.clone()));
-        let detail = self.panels_element(detail.into_any_element(), cx);
+        let panels = self.panels_element(thread_column.into_any_element(), cx);
+        // the terminal beside the thread: on the window's right, as the SwiftUI app's panel; the divider between them
+        // drags, and each thread keeps where you left it (layout.rs)
+        let share = layout::clamp(self.pane_share(), detail_width, min_side);
+        let detail = div()
+            .id("detail")
+            .relative()
+            .flex_1()
+            .flex()
+            .flex_row()
+            .min_w_0()
+            .child(track(&self.rects, A_DETAIL))
+            .child(panels)
+            .when_some(beside, |d, t| {
+                let divider = div()
+                    .id("pane-divider")
+                    .relative()
+                    .flex_none()
+                    .w(rems(layout::DIVIDER_REMS))
+                    .h_full()
+                    .cursor_col_resize()
+                    .child(track(&self.rects, A_DIVIDER))
+                    .child(div().absolute().top_0().bottom_0().left(rems(layout::DIVIDER_REMS / 2.)).w(px(1.)).bg(p.edge))
+                    .on_drag(DividerDrag, |_, _, _, cx| cx.new(|_| NoPreview));
+                d.on_drag_move(cx.listener(|r, e: &DragMoveEvent<DividerDrag>, window, cx| {
+                    let (x, w) = (f32::from(e.event.position.x - e.bounds.origin.x), f32::from(e.bounds.size.width));
+                    r.move_divider(layout::share_at(x, w, f32::from(window.rem_size()) * layout::MIN_REMS), cx);
+                }))
+                .child(divider)
+                .child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .w(relative(share))
+                        .min_w(rems(layout::MIN_REMS))
+                        .flex()
+                        .p(rems(0.5))
+                        .child(track(&self.rects, A_BESIDE))
+                        .child(t),
+                )
+            });
 
         div()
             .key_context("Root")
@@ -833,13 +999,15 @@ impl Render for Root {
             .when(self.sidebar_shown, |d| d.child(sidebar))
             .when_some(view.clone(), |d, v| d.child(div().relative().flex_1().min_w_0().child(v)))
             .when(view.is_none(), |d| d.child(middle).child(detail))
+            // last: a terminal this frame didn't draw comes off the window
+            .children(Terminals::sweep())
     }
 }
 
 impl Root {
     /// whether the middle and right columns are one trace or telemetry view
     fn shows_view(&self) -> bool {
-        matches!(self.place, Place::Traces | Place::Telemetry | Place::Projects | Place::Files | Place::Workflows)
+        matches!(self.place, Place::Traces | Place::Telemetry | Place::Projects | Place::Files | Place::Workflows | Place::Terminals)
     }
 
     /// The trace navigator or the telemetry board for the place, made the first time it's wanted and given to the
@@ -898,6 +1066,7 @@ impl Root {
                 let v = self.files.clone()?;
                 (v.clone().into(), v.focus_handle(cx))
             }
+            Place::Terminals => self.terminals.screen(&self.board, id, cx),
             Place::Workflows => {
                 if self.workflows.is_none() {
                     let v = next_workflows::view(self.board.clone(), cx);
@@ -948,6 +1117,14 @@ impl Root {
         self.posts_view.clone().map(Into::into)
     }
 
+    /// the latency bench's wheel: scrolls the open thread's posts
+    #[cfg(feature = "bench")]
+    pub fn bench_scroll(&mut self, dy: f32, cx: &mut Context<Self>) {
+        if let Some(v) = self.posts_view.clone() {
+            v.update(cx, |v, cx| v.scroll_by(px(dy), cx));
+        }
+    }
+
     fn select_in_view(&mut self, ix: usize, cx: &mut Context<Self>) {
         if let Some(v) = self.posts_view.clone() {
             v.update(cx, |v, cx| v.select(Some(ix), cx));
@@ -964,6 +1141,7 @@ impl Root {
             Place::Projects => "Projects".into(),
             Place::Files => "Files".into(),
             Place::Workflows => "Workflows".into(),
+            Place::Terminals => "Terminals".into(),
             Place::Project(k) => format!("{k} tasks"),
             Place::Channel(id) => self
                 .board
@@ -1037,6 +1215,20 @@ impl Screen for Root {
         if columns {
             nodes.push((NodeId(A_THREADS), threads));
         }
+        // the divider beside the open thread, while a pane is there: how much of the column the pane takes
+        let divider = columns && rects.contains_key(&A_DIVIDER);
+        if divider {
+            let mut n = Node::new(Role::Splitter);
+            n.set_label("Divider between the thread and the terminal");
+            n.set_numeric_value((self.pane_share() as f64 * 100.).round());
+            n.set_min_numeric_value(0.);
+            n.set_max_numeric_value(100.);
+            n.set_numeric_value_step(layout::STEP as f64 * 100.);
+            n.add_action(A11yAction::Increment);
+            n.add_action(A11yAction::Decrement);
+            bounds(A_DIVIDER, &mut n);
+            nodes.push((NodeId(A_DIVIDER), n));
+        }
         drop(rects);
         let (panels, focus) = if columns { self.panel_nodes(&mut nodes) } else { (None, None) };
         let mut root = Node::new(Role::Group);
@@ -1049,6 +1241,9 @@ impl Screen for Root {
             kids.push(NodeId(A_THREADS));
         }
         kids.extend(panels);
+        if divider {
+            kids.push(NodeId(A_DIVIDER));
+        }
         root.set_children(kids);
         nodes.push((NodeId(A_ROOT), root));
         Fragment { root: NodeId(A_ROOT), nodes, focus }
@@ -1057,6 +1252,15 @@ impl Screen for Root {
     fn act(&mut self, req: &ActionRequest, cx: &mut Context<Self>) -> bool {
         let id = req.target_node.0;
         let handled = match (req.action, id) {
+            // the pane gets wider (increment) or narrower
+            (A11yAction::Increment, A_DIVIDER) => {
+                self.step_divider(layout::STEP, cx);
+                true
+            }
+            (A11yAction::Decrement, A_DIVIDER) => {
+                self.step_divider(-layout::STEP, cx);
+                true
+            }
             (A11yAction::Click, i) if (A_SIDE_ROW..A_THREADS).contains(&i) => {
                 let ix = (i - A_SIDE_ROW) as usize;
                 self.cursor = ix;
@@ -1083,7 +1287,7 @@ impl Screen for Root {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::TestAppContext;
+    use gpui::{Keystroke, TestAppContext};
 
     fn ids(cx: &mut gpui::VisualTestContext, window: gpui::WindowId) -> Vec<u64> {
         cx.update(|_, cx| a11y::nodes(cx, window).iter().map(|(id, _)| id.0).collect())
@@ -1134,6 +1338,208 @@ mod tests {
         root.update(cx, |r, _| r.open_place(Place::Channel(channel.clone())));
         cx.update(|window, cx| window.draw(cx).clear());
         assert!(ids(cx, window).iter().any(in_posts));
+    }
+
+    fn key(root: &Entity<Root>, cx: &mut gpui::VisualTestContext, k: &str) -> bool {
+        let ks = Keystroke::parse(k).unwrap();
+        cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&ks, window, cx)))
+    }
+
+    /// The divider between the thread and the terminal beside it: dragged, each side keeps 20 rems; each thread keeps
+    /// where you left it, in the layouts file once the drag is over, and has it again when it opens.
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn the_divider_drags_within_the_minimums_and_each_thread_keeps_its_own(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, MouseButton, point};
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let file = std::env::temp_dir().join(format!("next-layouts-root-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        let f = file.clone();
+        let (root, cx) = cx.add_window_view(move |window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            let mut r = Root::new(next_board::fixture(), Settings::default(), window, cx);
+            r.layouts = Layouts::load_from(&f);
+            r
+        });
+        cx.simulate_resize(size(px(1600.), px(900.)));
+        cx.update(|_, cx| a11y::add_screen(cx, &root));
+        let window = cx.update(|window, _| window.window_handle().window_id());
+        let open = |root: &Entity<Root>, cx: &mut gpui::VisualTestContext, thread: &str| {
+            root.update(cx, |r, _| {
+                r.open_place(Place::Channel("ch_2".into()));
+                let ix = r.items.iter().position(|i| i.thread.as_deref() == Some(thread)).expect("the thread");
+                r.open_item(ix);
+                r.area = Area::List;
+            });
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.update(|window, cx| window.draw(cx).clear());
+        };
+        open(&root, cx, "thr_28818");
+        assert!(root.read_with(cx, |r, _| r.rects.borrow().get(&A_DIVIDER).is_none()), "no divider with nothing beside the thread");
+        assert!(key(&root, cx, "ctrl-`"), "Show Terminal");
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.update(|window, cx| window.draw(cx).clear());
+        let rect = |cx: &mut gpui::VisualTestContext, id: u64| root.read_with(cx, |r, _| r.rects.borrow().get(&id).copied()).unwrap_or_else(|| panic!("{id} drawn"));
+        let w = |b: Bounds<gpui::Pixels>| f32::from(b.size.width);
+        let detail = rect(cx, A_DETAIL);
+        let min = cx.update(|window, _| f32::from(window.rem_size())) * layout::MIN_REMS;
+        assert!(w(detail) > 2. * min + 100., "room to drag: {} px", w(detail));
+        assert!((w(rect(cx, A_BESIDE)) - w(detail) / 2.).abs() < 2., "half each to start");
+
+        let drag = |cx: &mut gpui::VisualTestContext, to: f32| {
+            let d = rect(cx, A_DIVIDER).center();
+            let none = Modifiers::default();
+            cx.simulate_mouse_down(d, MouseButton::Left, none);
+            cx.simulate_mouse_move(point(d.x - px(8.), d.y), Some(MouseButton::Left), none);
+            cx.simulate_mouse_move(point(px(to), d.y), Some(MouseButton::Left), none);
+            cx.simulate_mouse_up(point(px(to), d.y), MouseButton::Left, none);
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.update(|window, cx| window.draw(cx).clear());
+        };
+        // far left: the thread keeps its 20 rems
+        drag(cx, f32::from(detail.left()) + 5.);
+        let share = root.read_with(cx, |r, _| r.pane_share());
+        assert!((share - (w(detail) - min) / w(detail)).abs() < 1e-4, "share {share}");
+        assert!((w(rect(cx, A_POSTS)) - min).abs() < 2., "the thread at its narrowest: {} px", w(rect(cx, A_POSTS)));
+        // far right: the terminal keeps its 20 rems
+        drag(cx, f32::from(detail.right()) - 5.);
+        assert!((w(rect(cx, A_BESIDE)) - min).abs() < 2., "the terminal at its narrowest: {} px", w(rect(cx, A_BESIDE)));
+        // somewhere between: it's what this thread keeps, written once the drag is over
+        drag(cx, f32::from(detail.left()) + w(detail) * 0.6);
+        let planning = root.read_with(cx, |r, _| r.pane_share());
+        assert!((planning - 0.4).abs() < 0.01, "share {planning}");
+        assert!(!root.read_with(cx, |r, _| r.layouts.is_dirty()), "saved when the drag ended");
+        assert!((Layouts::load_from(&file).pane("thr_28818") - planning).abs() < 0.001, "in the file");
+
+        // another thread: half, as nothing was left there; back: where it was
+        open(&root, cx, "thr_17421");
+        assert_eq!(root.read_with(cx, |r, _| r.pane_share()), layout::PANE_SHARE);
+        assert!((w(rect(cx, A_BESIDE)) - w(detail) / 2.).abs() < 2., "the terminal stays beside it, half the column");
+        open(&root, cx, "thr_28818");
+        assert!((w(rect(cx, A_BESIDE)) - planning * w(detail)).abs() < 2., "Planning's divider where it was left");
+
+        // the divider is in the tree: a splitter with the terminal's share, and a step from its keys
+        let node = cx.update(|_, cx| a11y::nodes(cx, window).into_iter().find(|(id, _)| id.0 == A_DIVIDER)).expect("the divider's node");
+        assert_eq!(node.1.role(), Role::Splitter);
+        assert_eq!(node.1.numeric_value(), Some(40.));
+        let req = ActionRequest { action: A11yAction::Decrement, target_tree: next_ui::accesskit::TreeId::ROOT, target_node: NodeId(A_DIVIDER), data: None };
+        cx.update(|_, cx| root.update(cx, |r, cx| r.act(&req, cx)));
+        assert!((root.read_with(cx, |r, _| r.pane_share()) - (planning - layout::STEP)).abs() < 1e-4);
+        assert!((Layouts::load_from(&file).pane("thr_28818") - (planning - layout::STEP)).abs() < 0.001, "a step is written at once");
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn the_terminals_screen_fills_the_window_and_is_in_the_tree_only_while_open(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(next_board::fixture(), Settings::default(), window, cx)
+        });
+        cx.update(|_, cx| a11y::add_screen(cx, &root));
+        let window = cx.update(|window, _| window.window_handle().window_id());
+        let has = |ids: &[u64], r: std::ops::Range<u64>| ids.iter().any(|id| r.contains(id));
+        let (pane, screen) = (140_000..141_000, 141_000..142_000);
+
+        // the sidebar's row
+        let row = root.read_with(cx, |r, _| r.rows.iter().position(|x| x.place() == Some(&Place::Terminals))).expect("a Terminals row");
+        root.update(cx, |r, _| {
+            r.cursor = row;
+            r.area = Area::Sidebar;
+        });
+        assert!(key(&root, cx, "l"), "l (sidebar.open) on the row opens it");
+        cx.update(|window, cx| window.draw(cx).clear());
+        let open = ids(cx, window);
+        assert!(has(&open, screen.clone()), "the Terminals screen's nodes");
+        assert!(has(&open, pane.clone()), "its terminal's nodes");
+        assert!(!open.contains(&A_THREADS) && !has(&open, 110_000..120_000), "no thread list, no reply box");
+        let names: Vec<String> = cx.update(|_, cx| a11y::nodes(cx, window)).into_iter().filter(|(id, _)| id.0 == 140_002).filter_map(|(_, n)| n.label().map(str::to_string)).collect();
+        assert_eq!(names, ["Terminal: ~/vel29 on mac-m4"], "the terminal is a node with a name");
+        // the list has the keys: ↓ picks the agent's session, ↩ gives it the keyboard
+        cx.simulate_keystrokes("down");
+        cx.update(|window, cx| window.draw(cx).clear());
+        let picked = root.read_with(cx, |r, cx| r.terminals.shown_ids(true, false, cx));
+        assert_eq!(picked.len(), 1);
+        cx.simulate_keystrokes("enter");
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert!(cx.update(|window, cx| Terminals::focused(window, cx)), "↩ gives the terminal the keys");
+        assert_eq!(cx.update(|window, cx| a11y::focused(cx, window)).0, 140_002, "the tree's focus is the terminal");
+
+        // another full-window screen: none of the terminal's nodes
+        root.update(cx, |r, _| r.open_place(Place::Files));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let files = ids(cx, window);
+        assert!(!has(&files, pane) && !has(&files, screen), "no terminal nodes with Files open");
+        assert!(!cx.update(|window, cx| Terminals::focused(window, cx)), "a terminal that isn't drawn doesn't keep the keys");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn the_terminal_beside_a_thread_takes_the_keys_and_gives_them_back(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let channel = board
+            .borrow()
+            .channels()
+            .iter()
+            .find(|c| board.borrow().threads(&c.id).iter().any(|t| t.id == "thr_28818"))
+            .map(|c| c.id.clone())
+            .expect("the planning thread's channel");
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(board, Settings::default(), window, cx)
+        });
+        cx.update(|_, cx| a11y::add_screen(cx, &root));
+        let window = cx.update(|window, _| window.window_handle().window_id());
+        root.update(cx, |r, _| {
+            r.open_place(Place::Channel(channel.clone()));
+            let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("thr_28818")).expect("the thread");
+            r.open_item(ix);
+            r.area = Area::List;
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert!(!ids(cx, window).iter().any(|id| (140_000..141_000).contains(id)), "no terminal until it's asked for");
+
+        // Show Terminal (⌃`): velocity posts in the thread, so their session opens beside it, with the keys
+        assert!(key(&root, cx, "ctrl-`"));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let pane = root.read_with(cx, |r, _| r.terminals.beside_pane()).expect("a terminal beside the thread");
+        pane.read_with(cx, |p, _| {
+            assert_eq!(p.id(), "term_11");
+            assert!(p.streamed(), "its bytes are the board's stream");
+            let canned: usize = next_board::terminal_stream::CANNED_SESSION.iter().map(|c| c.len()).sum();
+            assert_eq!(p.bytes_in(), canned, "the canned session, all of it");
+            assert!(String::from_utf8_lossy(&p.received()).contains("vel29-composer"));
+        });
+        assert!(cx.update(|window, cx| Terminals::focused(window, cx)), "the terminal has the keyboard");
+        let open = ids(cx, window);
+        assert!(open.iter().any(|id| (140_000..141_000).contains(id)), "the terminal is in the tree");
+        assert!(open.iter().any(|id| (100_000..110_000).contains(id)), "beside the thread's posts");
+
+        // a terminal keeps every key without ⌘: none of them are the window's
+        for k in ["j", "g", "ctrl-w", "ctrl-c", "escape", "ctrl-`", "shift-g"] {
+            assert!(!key(&root, cx, k), "{k} goes to the terminal");
+        }
+        assert!(root.read_with(cx, |r, _| r.sidebar_shown));
+        // ⌘ keys are still the window's
+        assert!(key(&root, cx, "cmd-b"), "⌘B is the window's");
+        assert!(!root.read_with(cx, |r, _| r.sidebar_shown), "⌘B hid the sidebar");
+        assert!(key(&root, cx, "cmd-b"));
+        // ⌘= with the terminal focused zooms its text, not the window
+        let zoom = root.read_with(cx, |r, _| r.zoom);
+        key(&root, cx, "cmd-=");
+        assert_eq!(root.read_with(cx, |r, _| r.zoom), zoom, "the window's zoom stays");
+        assert_eq!(pane.read_with(cx, |p, _| p.stats.last_action.clone()).as_deref(), Some("terminal.font_bigger"));
+
+        // the keys go back: Focus the Sidebar takes them, and the sidebar's own keys work again
+        cx.update(|window, cx| root.update(cx, |r, cx| r.run("focus.sidebar", window, cx)));
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert!(!cx.update(|window, cx| Terminals::focused(window, cx)), "the terminal gave the keys back");
+        let before = root.read_with(cx, |r, _| r.cursor);
+        assert!(key(&root, cx, "j"), "j is the sidebar's again");
+        assert_ne!(root.read_with(cx, |r, _| r.cursor), before);
+        assert!(root.read_with(cx, |r, _| r.terminals.beside_pane()).is_some(), "the terminal stays open beside the thread");
     }
 
     #[gpui::test]

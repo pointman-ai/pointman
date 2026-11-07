@@ -22,6 +22,9 @@ pub use pb::{CreateNoteRequest, File, FilePost, FileSummary, FileVersion, Folder
 
 pub mod files;
 
+pub mod terminal_stream;
+pub use terminal_stream::{TermFrame, TermInput, TerminalStream};
+
 /// What the sidebar's badges say.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Counts {
@@ -51,6 +54,13 @@ pub struct Connection {
 
 /// What views hold: one board, shared on the main thread.
 pub type SharedBoard = std::rc::Rc<std::cell::RefCell<dyn Board>>;
+
+/// The fixture with `thread` (the Planning thread) at `n` posts: the latency bench's board.
+pub fn bench_fixture(n: usize) -> SharedBoard {
+    let mut b = FixtureBoard::new();
+    b.inflate("thr_28818", n);
+    std::rc::Rc::new(std::cell::RefCell::new(b))
+}
 
 pub fn fixture() -> SharedBoard {
     std::rc::Rc::new(std::cell::RefCell::new(FixtureBoard::new()))
@@ -114,6 +124,11 @@ pub trait Board {
     /// stream (`term` frames), not from here
     fn terminals(&self) -> Vec<Terminal> {
         Vec::new()
+    }
+    /// a terminal's bytes (the stream's `term` frames for it) and where what you type in it goes; None: the board has
+    /// no stream for it (not open, or a board that doesn't carry terminals yet)
+    fn terminal_stream(&self, _id: &str) -> Option<TerminalStream> {
+        None
     }
     /// a thread's posts, oldest first
     fn posts(&self, thread: &str) -> Vec<Post>;
@@ -440,6 +455,24 @@ impl FixtureBoard {
 }
 
 impl FixtureBoard {
+    /// Bench fixture: makes `thread` hold `n` posts (its own, repeated with fresh ids), for the latency bench.
+    pub fn inflate(&mut self, thread: &str, n: usize) {
+        let Some((_, posts)) = self.posts.iter_mut().find(|(t, _)| t == thread) else { return };
+        let base = posts.clone();
+        if base.is_empty() {
+            return;
+        }
+        let mut out = Vec::with_capacity(n);
+        for i in 0..n {
+            let mut p = base[i % base.len()].clone();
+            p.id = format!("post_b{i}");
+            p.reply_to = Default::default();
+            p.side_of = Default::default();
+            out.push(p);
+        }
+        *posts = out;
+    }
+
     /// a project's key, from its id or key
     fn key_of(&self, project: &str) -> String {
         self.projects.iter().find(|p| p.id == project || p.key == project).map(|p| p.key.clone()).unwrap_or_else(|| project.to_string())
@@ -679,6 +712,12 @@ impl Board for FixtureBoard {
             from(json!({"id": "term_11", "machine": {"id": "machine_2", "name": "jamess-macbook-air"}, "kind": "KIND_SESSION",
                         "agent": {"id": "mem_20805", "name": "velocity"}, "openedAt": "2026-11-07T07:10:00Z"})),
         ]
+    }
+
+    /// the session's canned bytes (an agent's Claude Code, then your typing echoed); the shell has none, so a pane
+    /// runs it on a local shell
+    fn terminal_stream(&self, id: &str) -> Option<TerminalStream> {
+        (id == "term_11").then(|| terminal_stream::canned().0)
     }
 
     fn posts(&self, thread: &str) -> Vec<Post> {
@@ -1005,6 +1044,9 @@ mod tests {
         assert_eq!(t[0].machine.name, "mac-m4");
         assert_eq!(t[0].folder.as_deref(), Some("~/vel29"));
         assert_eq!(t[1].agent.as_option().map(|a| a.name.as_str()), Some("velocity"));
+        assert!(b.terminal_stream("term_12").is_none(), "the shell has no stream: a local one");
+        let s = b.terminal_stream("term_11").expect("the session's canned bytes");
+        assert!(matches!(s.frames.try_recv(), Ok(TermFrame::Bytes(_))));
     }
 
     #[test]

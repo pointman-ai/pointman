@@ -13,11 +13,32 @@ pub struct Settings {
     pub zoom: f32,
     pub notifications: bool,
     pub keys: HashMap<String, Vec<String>>,
+    /// `[terminal]`: the terminals' font (a family name; none: Ghostty's own, JetBrains Mono) and its size in points
+    pub terminal_font: Option<String>,
+    pub terminal_font_size: f32,
+    /// `[terminal] option_as_meta`: which ⌥ sends Meta (Esc first: ⌥e is Esc e) rather than composing (⌥e e is é):
+    /// "both" unless you say, as the SwiftUI app has it; "left" or "right" for one side, "none" to compose with both
+    /// (Ghostty's macos-option-as-alt)
+    pub terminal_option_as_meta: String,
 }
+
+/// the terminals' font size unless you set one: the SwiftUI app's
+pub const TERMINAL_FONT_SIZE: f32 = 13.0;
+
+/// ⌥ is Meta on both sides unless you say: the SwiftUI app's terminal
+pub const TERMINAL_OPTION_AS_META: &str = "both";
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: "automatic".into(), zoom: 1.0, notifications: true, keys: HashMap::new() }
+        Settings {
+            theme: "automatic".into(),
+            zoom: 1.0,
+            notifications: true,
+            keys: HashMap::new(),
+            terminal_font: None,
+            terminal_font_size: TERMINAL_FONT_SIZE,
+            terminal_option_as_meta: TERMINAL_OPTION_AS_META.into(),
+        }
     }
 }
 
@@ -62,6 +83,17 @@ impl Settings {
         }
         if let Some(k) = v.get("keys") {
             flatten("", k, &mut s.keys);
+        }
+        if let Some(t) = v.get("terminal") {
+            s.terminal_font = t.get("font").and_then(|f| f.as_str()).map(str::trim).filter(|f| !f.is_empty()).map(str::to_string);
+            if let Some(z) = t.get("font_size").and_then(|z| z.as_float().or_else(|| z.as_integer().map(|i| i as f64))) {
+                s.terminal_font_size = (z as f32).clamp(6.0, 48.0);
+            }
+            match t.get("option_as_meta") {
+                Some(toml::Value::Boolean(b)) => s.terminal_option_as_meta = if *b { "both" } else { "none" }.into(),
+                Some(toml::Value::String(m)) if ["none", "left", "right", "both"].contains(&m.as_str()) => s.terminal_option_as_meta = m.clone(),
+                _ => {}
+            }
         }
         s
     }
@@ -183,6 +215,19 @@ mod tests {
         assert_eq!(s.keys["go.inbox"], vec!["opt+cmd+9"]);
         assert_eq!(s.keys["go.search"], vec!["cmd+f"]);
         assert_eq!(s.keys["thread.reply"], vec!["cmd+r"]);
+    }
+
+    #[test]
+    fn the_terminals_font_and_option_key() {
+        let d = Settings::parse("");
+        assert_eq!((d.terminal_font.as_deref(), d.terminal_font_size, d.terminal_option_as_meta.as_str()), (None, 13.0, "both"), "⌥ is Meta unless you say, as in the SwiftUI app");
+        let s = Settings::parse("theme = \"day\"\n[terminal]\nfont = \"SF Mono\"\nfont_size = 15\noption_as_meta = \"left\"\n");
+        assert_eq!((s.terminal_font.as_deref(), s.terminal_font_size, s.terminal_option_as_meta.as_str()), (Some("SF Mono"), 15.0, "left"));
+        assert_eq!(Settings::parse("[terminal]\nfont_size = 400\noption_as_meta = true").terminal_font_size, 48.0);
+        assert_eq!(Settings::parse("[terminal]\noption_as_meta = true").terminal_option_as_meta, "both");
+        assert_eq!(Settings::parse("[terminal]\noption_as_meta = \"none\"").terminal_option_as_meta, "none", "composing is yours to ask for");
+        assert_eq!(Settings::parse("[terminal]\noption_as_meta = false").terminal_option_as_meta, "none");
+        assert_eq!(Settings::parse("[terminal]\noption_as_meta = \"sideways\"").terminal_option_as_meta, "both", "a value it doesn't know: the default");
     }
 
     #[test]

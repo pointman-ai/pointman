@@ -17,33 +17,123 @@ static TICK_QUEUED: AtomicBool = AtomicBool::new(false);
 pub struct Look {
     /// in Ghostty's points: 72 dpi on the Mac, so 13 is the SwiftUI app's
     pub font_size: f32,
+    /// a family; none: Ghostty's own (JetBrains Mono, built in)
+    pub font_family: Option<String>,
     pub background: String,
     pub foreground: String,
     pub cursor: String,
+    /// none: Ghostty's own
+    pub selection: Option<String>,
+    /// the 16 ANSI colours; none: Ghostty's own
+    pub palette: Vec<String>,
+    /// Ghostty's macos-option-as-alt: "true" (⌥ is Meta: ⌥e is Esc e, the SwiftUI app's), "left", "right" or
+    /// "false" (⌥ composes: ⌥e e is é)
+    pub option_as_alt: String,
 }
 
 impl Default for Look {
     fn default() -> Self {
         // today's dark terminal, for a theme with no [terminal] of its own (MB-380)
-        Look { font_size: 13.0, background: "#0e1015".into(), foreground: "#e6e6e6".into(), cursor: "#f5a623".into() }
+        Look {
+            font_size: next_theme::settings::TERMINAL_FONT_SIZE,
+            font_family: None,
+            background: "#0e1015".into(),
+            foreground: "#e6e6e6".into(),
+            cursor: "#f5a623".into(),
+            selection: None,
+            palette: vec![],
+            option_as_alt: option_as_alt(next_theme::settings::TERMINAL_OPTION_AS_META).into(),
+        }
     }
+}
+
+impl Look {
+    /// The theme's terminal colours (its `[terminal]`, else today's dark terminal) with your font, size and ⌥ key.
+    pub fn of(p: &next_theme::Palette, s: &next_theme::settings::Settings) -> Look {
+        let mut look = Look {
+            font_size: s.terminal_font_size,
+            font_family: s.terminal_font.clone(),
+            option_as_alt: option_as_alt(&s.terminal_option_as_meta).into(),
+            ..Look::default()
+        };
+        if let Some(t) = &p.terminal {
+            look.background = hex(t.background);
+            look.foreground = hex(t.foreground);
+            look.cursor = hex(t.cursor);
+            look.selection = Some(hex(over(t.selection, t.background)));
+            look.palette = t.palette.iter().take(16).map(|c| hex(*c)).collect();
+        }
+        look
+    }
+
+    /// the background as GPUI draws it: the slot round the terminal (its inset) is the terminal's own colour
+    pub fn background_rgba(&self) -> gpui::Rgba {
+        let v = u32::from_str_radix(self.background.trim_start_matches('#'), 16).unwrap_or(0x0e1015);
+        gpui::rgba((v << 8) | 0xff)
+    }
+}
+
+/// the settings' `[terminal] option_as_meta` as Ghostty's macos-option-as-alt says it
+fn option_as_alt(meta: &str) -> &'static str {
+    match meta {
+        "both" => "true",
+        "left" => "left",
+        "right" => "right",
+        _ => "false",
+    }
+}
+
+/// "#rrggbb": Ghostty's config takes no alpha
+fn hex(c: gpui::Rgba) -> String {
+    let v = |x: f32| (x.clamp(0., 1.) * 255.).round() as u8;
+    format!("#{:02x}{:02x}{:02x}", v(c.r), v(c.g), v(c.b))
+}
+
+/// a see-through colour as it comes out over another (a theme's selection over its background)
+fn over(top: gpui::Rgba, below: gpui::Rgba) -> gpui::Rgba {
+    let a = top.a;
+    gpui::Rgba { r: top.r * a + below.r * (1. - a), g: top.g * a + below.g * (1. - a), b: top.b * a + below.b * (1. - a), a: 1. }
 }
 
 /// Ghostty's config: the SwiftUI app's (TerminalEngine.base), and only the keys a pane wants Ghostty to keep. Every
 /// other key goes on to the pty; ⌘ keys the app binds never reach here (GPUI takes them first, see host.rs).
 pub fn config_text(look: &Look) -> String {
-    format!(
+    let mut t = format!(
         "font-size = {}\nbackground = {}\nforeground = {}\ncursor-color = {}\ncursor-style = block\n\
          window-padding-x = 0\nwindow-padding-y = 0\nwindow-padding-balance = false\n\
-         macos-option-as-alt = true\nconfirm-close-surface = false\nshell-integration = none\n\
+         macos-option-as-alt = {}\nconfirm-close-surface = false\nshell-integration = none\n\
          term = xterm-256color\nwindow-inherit-working-directory = false\n\
          keybind = clear\n\
          keybind = super+c=copy_to_clipboard\nkeybind = super+v=paste_from_clipboard\n\
          keybind = super+a=select_all\n\
          keybind = shift+page_up=scroll_page_up\nkeybind = shift+page_down=scroll_page_down\n\
          keybind = super+home=scroll_to_top\nkeybind = super+end=scroll_to_bottom\n",
-        look.font_size, look.background, look.foreground, look.cursor
-    )
+        look.font_size, look.background, look.foreground, look.cursor, look.option_as_alt
+    );
+    if let Some(f) = look.font_family.as_ref().filter(|f| !f.contains(['\n', '"'])) {
+        t.push_str(&format!("font-family = \"{f}\"\n"));
+    }
+    if let Some(sel) = &look.selection {
+        t.push_str(&format!("selection-background = {sel}\n"));
+    }
+    for (i, c) in look.palette.iter().enumerate() {
+        t.push_str(&format!("palette = {i}={c}\n"));
+    }
+    t
+}
+
+/// the look Ghostty has now (or will be made with)
+static LOOK: std::sync::Mutex<Option<Look>> = std::sync::Mutex::new(None);
+
+/// Every terminal takes this look, if it isn't the one they have: the app's config, and each surface's.
+pub fn use_look(look: &Look) {
+    let mut now = LOOK.lock().unwrap();
+    if now.as_ref() == Some(look) {
+        return;
+    }
+    *now = Some(look.clone());
+    drop(now);
+    set_look(look);
 }
 
 /// The app, made once (on the main thread).
@@ -54,7 +144,8 @@ pub fn app() -> g::App {
     }
     unsafe {
         g::ghostty_init(0, null_mut());
-        let config = config(&Look::default());
+        let look = LOOK.lock().unwrap().clone().unwrap_or_default();
+        let config = config(&look);
         let rt = g::RuntimeConfig {
             userdata: null_mut(),
             supports_selection_clipboard: false,
@@ -166,5 +257,48 @@ mod tests {
         assert!(t.contains("super+c=copy_to_clipboard"));
         assert!(!t.contains("new_window") && !t.contains("new_tab") && !t.contains("close_surface"));
         assert!(t.contains("font-size = 13\n"));
+        assert!(t.contains("macos-option-as-alt = true\n"), "⌥ is Meta unless you say (⌥e is Esc e), as in the SwiftUI app");
+        assert!(!t.contains("font-family") && !t.contains("palette ="));
+    }
+
+    #[test]
+    fn the_look_is_the_themes_terminal_and_your_font() {
+        let s = next_theme::settings::Settings::parse("[terminal]\nfont = \"SF Mono\"\nfont_size = 15\noption_as_meta = \"left\"\n");
+        let amber = Look::of(&next_theme::theme::named("amber").unwrap(), &s);
+        assert_eq!((amber.background.as_str(), amber.foreground.as_str()), ("#0a0600", "#ffb000"));
+        assert_eq!(amber.palette.len(), 16);
+        // #FFB00040 over #0A0600, rounded as the SwiftUI app's ghosttyHex(over:) does
+        assert_eq!(amber.selection.as_deref(), Some("#473100"));
+        let t = config_text(&amber);
+        assert!(t.contains("font-family = \"SF Mono\"\n") && t.contains("font-size = 15\n"));
+        assert!(t.contains("macos-option-as-alt = left\n") && t.contains("palette = 15=#ffe2a0\n"));
+        let night = Look::of(&next_theme::theme::named("night").unwrap(), &next_theme::settings::Settings::default());
+        assert_eq!(night, Look::default(), "a theme with no [terminal]: today's dark terminal");
+        assert_eq!(night.background_rgba(), gpui::rgb(0x0e1015));
+    }
+
+    /// ⌥ is Meta unless you say, as in the SwiftUI app: Ghostty itself reads macos-option-as-alt = true from the
+    /// config we write, so ⌥e is Esc e (its key translation drops ⌥; host.rs translation_flags). With
+    /// option_as_meta = "none" it reads false, and ⌥e e composes é through the input method. The keys themselves,
+    /// through a window: the demo's self-test (NEXT_TERMINAL_SELFTEST=1, step 6b).
+    #[test]
+    fn option_is_meta_unless_you_say_and_ghostty_reads_it() {
+        use next_theme::settings::Settings;
+        let read = |s: &Settings| {
+            let look = Look::of(&next_theme::theme::named("night").unwrap(), s);
+            unsafe {
+                g::ghostty_init(0, null_mut());
+                let c = config(&look);
+                let mut out: *const c_char = std::ptr::null();
+                let key = "macos-option-as-alt";
+                let got = g::ghostty_config_get(c, &mut out as *mut _ as *mut c_void, key.as_ptr() as *const c_char, key.len());
+                let v = if got { cstr(out) } else { "(none)".into() };
+                g::ghostty_config_free(c);
+                (look.option_as_alt, v)
+            }
+        };
+        assert_eq!(read(&Settings::default()), ("true".into(), "true".into()));
+        assert_eq!(read(&Settings::parse("[terminal]\noption_as_meta = \"none\"\n")), ("false".into(), "false".into()));
+        assert_eq!(read(&Settings::parse("[terminal]\noption_as_meta = \"right\"\n")), ("right".into(), "right".into()));
     }
 }

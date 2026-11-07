@@ -1,9 +1,15 @@
-//! Pointman Next's window as a library: the window (root.rs), the sidebar's rows (sidebar.rs), the menu bar (menus.rs)
-//! and the key monitor. main.rs opens it; next-keys-smoke drives it over the fixture board.
+//! Pointman Next's window as a library: the window (root.rs), the sidebar's rows (sidebar.rs), the menu bar (menus.rs),
+//! the terminals (terminals.rs) and the thread-and-terminal layout (layout.rs), and the key monitor. main.rs opens it;
+//! next-keys-smoke drives it over the fixture board.
 
+/// the latency bench (`--features bench`): main.rs runs it
+#[cfg(feature = "bench")]
+pub mod bench;
+pub mod layout;
 pub mod menus;
 pub mod root;
 pub mod sidebar;
+pub mod terminals;
 pub mod thread;
 
 #[cfg(test)]

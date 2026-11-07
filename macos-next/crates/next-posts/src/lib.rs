@@ -174,6 +174,12 @@ impl ThreadView {
         cx.notify();
     }
 
+    /// scrolls the posts by `dy` pixels, as a wheel event does (positive: towards older posts)
+    pub fn scroll_by(&mut self, dy: gpui::Pixels, cx: &mut Context<Self>) {
+        self.list.scroll_by(dy);
+        cx.notify();
+    }
+
     pub fn jump_to_latest(&mut self, cx: &mut Context<Self>) {
         if !self.posts.is_empty() {
             self.list.scroll_to_reveal_item(self.posts.len() - 1);
