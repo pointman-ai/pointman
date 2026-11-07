@@ -630,6 +630,11 @@ impl Root {
         if ks.key == "escape" && cx.has_active_drag() && self.cancel_panel_drag(window, cx) {
             return true;
         }
+        // Esc while a layout's menu is open (a right-click on its button): the menu closes
+        if ks.key == "escape" && ks.modifiers.number_of_modifiers() == 0 && self.panels.layout_menu.take().is_some() {
+            cx.notify();
+            return true;
+        }
         // Open a Reference…'s picker is over the window: its keys first (⌘ keys go on)
         if self.refs.is_some() && self.references_key(ks, window, cx) {
             return true;
@@ -1621,6 +1626,10 @@ impl Screen for Root {
                 self.area = Area::List;
                 self.open_item((i - A_THREAD_ROW) as usize);
                 true
+            }
+            // a layout's button: its menu (the right-click's)
+            (A11yAction::ShowContextMenu, i) if (panels::A_LAYOUT0..panels::A_LAYOUT0 + 9).contains(&i) => {
+                self.show_layout_menu((i - panels::A_LAYOUT0) as usize, cx)
             }
             (A11yAction::Click, i) if (panels::A_PANEL0..panels::A_PANELS_END).contains(&i) => self.panel_click(i),
             (A11yAction::Click, i) if (refs::A_REFS_ROW0..refs::A_REFS_ROW0 + 30).contains(&i) => self.references_click(i),

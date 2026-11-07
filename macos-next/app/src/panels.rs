@@ -45,6 +45,9 @@ pub const A_LAYOUT_NAME: u64 = 49_911;
 pub const A_LAYOUT_SAVE: u64 = 49_912;
 pub const A_LAYOUT_UPDATE: u64 = 49_913;
 pub const A_LAYOUT_CANCEL: u64 = 49_914;
+/// a layout's menu (a right-click on its button, Swift's contextMenu): Save the Window Here, Delete
+pub const A_LAYOUT_MENU_SAVE: u64 = 49_915;
+pub const A_LAYOUT_MENU_DELETE: u64 = 49_916;
 pub const A_PANELS_END: u64 = 50_000;
 
 pub fn panel_node(tile: TileId, part: u64) -> u64 {
@@ -154,6 +157,8 @@ pub struct Panels {
     pub kept: Vec<u8>,
     /// Save Layout's name field, while it's open (⇧⌘S)
     pub naming: Option<Entity<next_ui::text_input::TextInput>>,
+    /// the layout whose menu is open (a right-click on its button)
+    pub layout_menu: Option<usize>,
     next: u64,
 }
 
@@ -180,6 +185,7 @@ impl Panels {
             store: Store::None,
             kept: vec![],
             naming: None,
+            layout_menu: None,
             next: 2,
         }
     }
@@ -755,7 +761,14 @@ impl Root {
                 .on_click(cx.listener(move |r, _, window, cx| {
                     r.use_layout(i, window, cx);
                     cx.notify();
-                }));
+                }))
+                .on_mouse_down(
+                    gpui::MouseButton::Right,
+                    cx.listener(move |r, _, _, cx| {
+                        r.show_layout_menu(i, cx);
+                    }),
+                )
+                .when(self.panels.layout_menu == Some(i), |d| d.child(self.layout_menu(i, cx)));
             line = line.child(chip);
         }
         let add = button("layout-add", 0, A_LAYOUT_ADD, "+".into(), &self.rects).on_click(cx.listener(|r, _, window, cx| {
@@ -770,6 +783,86 @@ impl Root {
                 None => format!("{} has changes", l.name),
             });
         line.child(add).child(div().flex_1()).children(hint).into_any_element()
+    }
+
+    /// A layout's menu (Swift's contextMenu on its button): Save the Window Here, and Delete while there's another.
+    pub(super) fn show_layout_menu(&mut self, i: usize, cx: &mut Context<Self>) -> bool {
+        if i >= self.panels.layouts.len() {
+            return false;
+        }
+        self.panels.layout_menu = Some(i);
+        cx.notify();
+        true
+    }
+
+    /// Save the Window Here: the layout is the window as it is now, under its own name and number.
+    pub(super) fn save_window_here(&mut self, i: usize, cx: &mut Context<Self>) -> bool {
+        self.panels.layout_menu = None;
+        let Some(name) = self.panels.layouts.get(i).map(|l| l.name.clone()) else { return false };
+        let done = self.save_layout(&name, Some(i), cx);
+        self.keep_panels(cx);
+        cx.notify();
+        done
+    }
+
+    /// Delete: the layout goes (not the last one), and the ones after it move up a number.
+    pub(super) fn delete_layout_here(&mut self, i: usize, cx: &mut Context<Self>) -> bool {
+        self.panels.layout_menu = None;
+        let done = self.delete_layout(i);
+        self.keep_panels(cx);
+        cx.notify();
+        done
+    }
+
+    /// The menu over layout `i`'s button: drawn over everything (a terminal under it too), closed by a click elsewhere.
+    fn layout_menu(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
+        let p = palette(cx).clone();
+        let item = |id: &'static str, node: u64, label: &'static str, rects: &next_ui::Rects| {
+            div()
+                .id(id)
+                .relative()
+                .px_3()
+                .py_1()
+                .rounded_md()
+                .cursor_pointer()
+                .whitespace_nowrap()
+                .hover(|d| d.bg(p.surface))
+                .child(track(rects, node))
+                .child(label)
+        };
+        let menu = div()
+            .id("layout-menu")
+            .absolute()
+            .bottom(rems(1.6))
+            .left_0()
+            .flex()
+            .flex_col()
+            .p_1()
+            .rounded_md()
+            .border_1()
+            .border_color(p.edge)
+            .bg(p.top)
+            .shadow_md()
+            .text_sm()
+            .text_color(p.text)
+            .occlude()
+            .children(crate::terminals::Terminals::cover())
+            .child(item("layout-menu-save", A_LAYOUT_MENU_SAVE, "Save the Window Here", &self.rects).on_click(cx.listener(move |r, _, _, cx| {
+                r.save_window_here(i, cx);
+            })))
+            .when(self.panels.layouts.len() > 1, |d| {
+                d.child(item("layout-menu-delete", A_LAYOUT_MENU_DELETE, "Delete", &self.rects).text_color(p.alert).on_click(cx.listener(
+                    move |r, _, _, cx| {
+                        r.delete_layout_here(i, cx);
+                    },
+                )))
+            })
+            .on_mouse_down_out(cx.listener(|r, _, _, cx| {
+                if r.panels.layout_menu.take().is_some() {
+                    cx.notify();
+                }
+            }));
+        gpui::deferred(menu).with_priority(1).into_any_element()
     }
 
     /// ⇧⌘S (or +): Save Layout's name field, with the keys. Only with several panels, as the line it's in.
@@ -1273,6 +1366,8 @@ impl Root {
                 (A_LAYOUT_UPDATE, Role::Button, format!("Update {}", edited_name.unwrap_or_default())),
                 (A_LAYOUT_CANCEL, Role::Button, "Cancel".to_string()),
                 (A_LAYOUT_SAVE, Role::Button, "Save layout".to_string()),
+                (A_LAYOUT_MENU_SAVE, Role::MenuItem, "Save the Window Here".to_string()),
+                (A_LAYOUT_MENU_DELETE, Role::MenuItem, "Delete".to_string()),
             ])
             .collect();
         for (id, role, label) in parts {
@@ -1280,11 +1375,12 @@ impl Root {
             let mut n = Node::new(role);
             n.set_label(label);
             n.set_bounds(next_ui::arect(*b));
-            if role == Role::Button {
+            if role == Role::Button || role == Role::MenuItem {
                 n.add_action(A11yAction::Click);
             }
             if id >= A_LAYOUT0 && id < A_LAYOUT0 + 9 {
                 n.set_selected(self.panels.current == Some((id - A_LAYOUT0) as usize));
+                n.add_action(A11yAction::ShowContextMenu);
             }
             if id == A_LAYOUT_NAME {
                 n.set_value(self.panels.naming.as_ref().map(|_| String::new()).unwrap_or_default());
@@ -1449,7 +1545,7 @@ impl Root {
     }
 
     pub(super) fn panel_click(&mut self, node: u64) -> bool {
-        if (A_LAYOUT0..A_LAYOUT0 + 9).contains(&node) || (A_LAYOUT_ADD..=A_LAYOUT_CANCEL).contains(&node) {
+        if (A_LAYOUT0..A_LAYOUT0 + 9).contains(&node) || (A_LAYOUT_ADD..=A_LAYOUT_MENU_DELETE).contains(&node) {
             self.deferred = Some(node);
             return true;
         }
@@ -1489,6 +1585,10 @@ impl Root {
             A_LAYOUT_CANCEL => {
                 self.finish_naming(None, None, window, cx);
                 return true;
+            }
+            A_LAYOUT_MENU_SAVE | A_LAYOUT_MENU_DELETE => {
+                let Some(i) = self.panels.layout_menu else { return false };
+                return if node == A_LAYOUT_MENU_SAVE { self.save_window_here(i, cx) } else { self.delete_layout_here(i, cx) };
             }
             _ => {}
         }
@@ -2340,6 +2440,75 @@ mod tests {
         assert_eq!(look.opacity, 0.6);
         assert_eq!(look.background, "#0a0600", "amber's terminal, not the day theme's");
         assert!(next_terminal::engine::config_text(&look).contains("background-opacity = 0.6"), "{}", next_terminal::engine::config_text(&look));
+    }
+
+    /// A right-click on a saved layout's button opens its menu (Swift's contextMenu): Save the Window Here makes it the
+    /// window as it is now, under its own name and number; Delete takes it off, while there's another. Esc or a click
+    /// elsewhere closes it; the accessibility tree opens it too (its button's ShowMenu) and clicks its items.
+    #[gpui::test]
+    fn a_layouts_menu_saves_the_window_there_or_deletes_it(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, MouseButton};
+        use next_ui::accesskit::{ActionRequest, TreeId};
+        let (root, cx) = open(cx);
+        let none = Modifiers::default();
+        let rect = |cx: &mut VisualTestContext, id: u64| root.read_with(cx, |r, _| r.rects.borrow().get(&id).copied());
+        act(&root, cx, "panels.split_right");
+        root.update(cx, |r, cx| assert!(r.save_layout("Review", None, cx)));
+        act(&root, cx, "panels.split_down");
+        draw(cx);
+        let shape = |root: &Entity<Root>, cx: &mut VisualTestContext| root.update(cx, |r, cx| r.saved_panels(cx).tree.shape());
+        let now = shape(&root, cx);
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.panels.layouts.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Chat", "Review"]);
+            assert_ne!(r.panels.layouts[0].tree.shape(), now);
+        });
+
+        // right-click Chat: its menu, with Delete as there's another
+        let chat = rect(cx, A_LAYOUT0).expect("Chat's button").center();
+        cx.simulate_mouse_down(chat, MouseButton::Right, none);
+        cx.simulate_mouse_up(chat, MouseButton::Right, none);
+        draw(cx);
+        root.read_with(cx, |r, _| assert_eq!(r.panels.layout_menu, Some(0)));
+        assert!(rect(cx, A_LAYOUT_MENU_DELETE).is_some(), "Delete, with two layouts");
+        // Save the Window Here: Chat is the window now, still Chat and ⌃1
+        let save = rect(cx, A_LAYOUT_MENU_SAVE).expect("Save the Window Here").center();
+        cx.simulate_click(save, none);
+        draw(cx);
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.panels.layout_menu, None, "the menu closed");
+            assert_eq!((r.panels.layouts[0].name.as_str(), r.panels.layouts[0].tree.shape()), ("Chat", now.clone()));
+            assert_eq!(r.panels.current, Some(0));
+            assert_eq!(r.panels.layouts.len(), 2);
+        });
+        assert!(rect(cx, A_LAYOUT_MENU_SAVE).is_none(), "and isn't drawn");
+
+        // Esc closes it, and so does a click elsewhere
+        cx.simulate_mouse_down(chat, MouseButton::Right, none);
+        draw(cx);
+        assert!(cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&Keystroke::parse("escape").unwrap(), window, cx))));
+        root.read_with(cx, |r, _| assert_eq!(r.panels.layout_menu, None));
+        cx.simulate_mouse_down(chat, MouseButton::Right, none);
+        draw(cx);
+        let away = rect(cx, A_PANELS).unwrap().center();
+        cx.simulate_click(away, none);
+        draw(cx);
+        root.read_with(cx, |r, _| assert_eq!(r.panels.layout_menu, None));
+
+        // from the accessibility tree: Review's menu, then Delete
+        let req = |action, n: u64| ActionRequest { action, target_tree: TreeId::ROOT, target_node: NodeId(n), data: None };
+        root.update(cx, |r, cx| assert!(next_ui::a11y::Screen::act(r, &req(A11yAction::ShowContextMenu, A_LAYOUT0 + 1), cx)));
+        draw(cx);
+        root.read_with(cx, |r, _| assert_eq!(r.panels.layout_menu, Some(1)));
+        root.update(cx, |r, cx| assert!(next_ui::a11y::Screen::act(r, &req(A11yAction::Click, A_LAYOUT_MENU_DELETE), cx)));
+        draw(cx);
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.panels.layouts.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Chat"]);
+            assert_eq!(r.panels.layout_menu, None);
+        });
+        // the last one: no Delete
+        cx.simulate_mouse_down(chat, MouseButton::Right, none);
+        draw(cx);
+        assert!(rect(cx, A_LAYOUT_MENU_SAVE).is_some() && rect(cx, A_LAYOUT_MENU_DELETE).is_none(), "the last layout stays");
     }
 
     #[gpui::test]

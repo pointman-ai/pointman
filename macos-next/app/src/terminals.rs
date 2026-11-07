@@ -181,6 +181,11 @@ mod mac {
             Some(next_terminal::sweep().into_any_element())
         }
 
+        /// For an element drawn over the panels (a menu): a terminal under it is masked out there.
+        pub fn cover() -> Option<AnyElement> {
+            Some(next_terminal::cover().into_any_element())
+        }
+
         #[cfg(test)]
         pub fn beside_pane(&self) -> Option<Entity<TerminalPane>> {
             self.beside.clone()
@@ -264,6 +269,9 @@ mod elsewhere {
             None
         }
         pub fn sweep() -> Option<AnyElement> {
+            None
+        }
+        pub fn cover() -> Option<AnyElement> {
             None
         }
     }
