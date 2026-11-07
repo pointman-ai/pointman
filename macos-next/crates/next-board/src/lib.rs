@@ -26,6 +26,7 @@ pub mod config_writes;
 pub use config_writes::{CONFIG_CONFLICT, CONFIG_REFUSED};
 pub mod controlled;
 pub mod create;
+pub mod file_writes;
 pub mod files;
 pub mod machines;
 pub mod mcp_writes;
@@ -42,6 +43,7 @@ pub use terminal_stream::{TermFrame, TermInput, TerminalStream};
 pub use today::TodayAnswer;
 pub use pins::Pin;
 pub use mcp_writes::McpDraft;
+pub use file_writes::{DELETE_REFUSED, SHARE_REFUSED, ShareTo};
 pub use task_writes::{PlanEnd, Ymd};
 
 /// What the sidebar's badges say.
@@ -940,6 +942,18 @@ pub trait Board {
     /// cache in the background, then refreshes)
     fn media(&self, _rendition: &Rendition) -> Option<std::path::PathBuf> {
         None
+    }
+    /// Files' Delete from Board… (DeleteFile; file_writes.rs): the file, every version and note, gone at once from the
+    /// files lists and from posts' files, then core; the Mac's own file isn't touched. One core turns down is put back,
+    /// and its line ("Couldn't delete it: …") waits in `take_refused`. An Err: nothing changed or sent.
+    fn delete_file(&mut self, _file: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Files' Share to a Thread… (CreatePost, or CreateThread for a new one): the file at `version` (the latest when
+    /// None) with the words, shown at once in that thread, then core. One core turns down is taken back, and its line
+    /// ("Couldn't share it: …") waits in `take_refused`. An Err: nothing changed or sent.
+    fn share_file(&mut self, _file: &str, _version: Option<&str>, _to: ShareTo, _text: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
     }
 }
 
@@ -2144,6 +2158,14 @@ impl Board for FixtureBoard {
 
     fn media(&self, rendition: &Rendition) -> Option<std::path::PathBuf> {
         self.files.media(rendition)
+    }
+
+    fn delete_file(&mut self, file: &str) -> Result<(), String> {
+        self.write_delete_file(file)
+    }
+
+    fn share_file(&mut self, file: &str, version: Option<&str>, to: ShareTo, text: &str) -> Result<(), String> {
+        self.write_share_file(file, version, to, text)
     }
 
     fn read(&mut self, thread: &str) {
