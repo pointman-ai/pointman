@@ -12,7 +12,8 @@ use next_board::{Board, ShareTo, is_dm, title};
 
 /// Delete's question, what it says under it, and its default button (the Mac's words)
 pub const DELETE_ASK: &str = "Delete this from the board?";
-pub const DELETE_WHY: &str = "The files on the Mac aren't touched. If the file changes again it will be published again.";
+pub const DELETE_WHY: &str =
+    "The files on the Mac aren't touched. If the file changes again it will be published again.";
 pub const DELETE_YES: &str = "Delete All Versions";
 
 /// Swift's picker lists a channel's 15 newest threads.

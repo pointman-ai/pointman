@@ -2806,7 +2806,7 @@ impl Screen for FilesView {
         {
             let mut parts = vec![];
             let field = |id: u64, label: &str, input: &Entity<TextInput>, nodes: &mut Vec<(NodeId, Node)>| {
-                let Some(b) = rects.get(&id) else { return None };
+                let b = rects.get(&id)?;
                 let mut n = Node::new(Role::TextInput);
                 n.set_label(label);
                 n.set_value(input.read(cx).value().to_string());
@@ -2829,7 +2829,7 @@ impl Screen for FilesView {
             }
             let mut picks = vec![];
             let radio = |id: u64, label: String, on: bool, nodes: &mut Vec<(NodeId, Node)>| {
-                let Some(b) = rects.get(&id) else { return None };
+                let b = rects.get(&id)?;
                 let mut n = Node::new(Role::RadioButton);
                 n.set_label(label);
                 n.set_selected(on);

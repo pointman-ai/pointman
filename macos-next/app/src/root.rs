@@ -1052,7 +1052,11 @@ impl Root {
         // Files' Share to a Thread… and Delete from Board… (Jump To's actions, a menu's): the open file's
         if matches!(id, "files.share" | "files.delete") {
             match self.files.clone().filter(|_| self.place == Place::Files) {
-                Some(f) => return f.update(cx, |f, cx| f.run(id, cx)),
+                // no file open: the screen's status says so
+                Some(f) => {
+                    f.update(cx, |f, cx| f.run(id, cx));
+                    return true;
+                }
                 None => {
                     self.status = "Open a file in Files first".into();
                     return true;
