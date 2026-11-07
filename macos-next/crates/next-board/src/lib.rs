@@ -15,7 +15,7 @@ pub mod types {
 }
 /// The API's own types (generated from proto/pointman/v1 by build.rs; later `pointman_types::pb`).
 pub use types::pointman::v1 as pb;
-pub use pb::{Channel, Linked, ListPostsResponse, Pane, Post, PostActivity, Project, Task, Thread};
+pub use pb::{Channel, Linked, StatusLine, ListPostsResponse, Pane, Post, PostActivity, Project, Task, Thread};
 
 /// What the sidebar's badges say.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -65,6 +65,8 @@ pub trait Board {
     fn activity(&self, thread: &str) -> Vec<PostActivity>;
     /// the summaries of everything a thread's posts link, once each (ListPosts' `linked`): members, tasks, files…
     fn linked(&self, thread: &str) -> Linked;
+    /// who's at work in a thread, one line each (thread.status): working, quiet, waiting, overdue, offline
+    fn status(&self, thread: &str) -> Vec<StatusLine>;
     /// an image file's bytes (PNG, JPEG, WebP…), once the board has them; a live one starts the download and answers
     /// None until it's in
     fn image(&self, file: &str) -> Option<Vec<u8>>;
@@ -92,6 +94,8 @@ fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
 
 const PLANNING: &str = include_str!("../fixtures/planning.json");
 const UPDATES: &str = include_str!("../fixtures/updates.json");
+/// one of every block a post can hold (made up, in the API's own JSON)
+const BLOCKS: &str = include_str!("../fixtures/blocks.json");
 
 /// the pictures the two threads' image posts name, by file id
 const IMAGES: &[(&str, &[u8])] = &[
@@ -167,12 +171,14 @@ impl FixtureBoard {
         add("ch_3", "thr_31003", "Ideas", "james", 0, 0, synth("james", &["A second app beside today's."]));
         add("ch_1", "thr_32001", "Welcome", "james", 0, 0, synth("james", &["Welcome to the board."]));
         add("ch_1", "thr_32002", "Lunch", "james-briggs", 0, 0, synth("james-briggs", &["Anyone for lunch?"]));
+        add("ch_5", "thr_30003", "Every block", "velocity", 0, 0, posts_of(BLOCKS));
         add("ch_5", "thr_33001", "Links", "james", 0, 0, synth("james", &["https://spacesheep.dev"]));
         add("ch_4", "thr_34001", "Release 17", "airlane", 0, 0, synth("airlane", &["Release 17."]));
         add("ch_4", "thr_34002", "Release 16", "airlane", 0, 0, synth("airlane", &["Release 16."]));
         add("ch_10", "thr_35001", "Direct", "james-briggs", 2, 1, synth("james-briggs", &["Can you look at the sidebar?", "Thanks."]));
         add("ch_11", "thr_36001", "Direct", "airlane", 0, 0, synth("airlane", &["Build is queued."]));
-        let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES))];
+        let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
+            ("thr_30003".to_string(), response_of(BLOCKS))];
         FixtureBoard { channels, groups, projects, threads, posts, context, next_post: 99_000 }
     }
 }
@@ -270,6 +276,21 @@ impl Board for FixtureBoard {
 
     fn linked(&self, thread: &str) -> Linked {
         self.context.iter().find(|(t, _)| t == thread).and_then(|(_, r)| r.linked.as_option().cloned()).unwrap_or_default()
+    }
+
+    fn status(&self, thread: &str) -> Vec<StatusLine> {
+        let line = |name: &str, state: &str, doing: Option<&str>, since: &str, waiting: &[&str]| -> StatusLine {
+            from(json!({"member": {"id": "mem_9", "name": name}, "state": state, "doing": doing, "since": since,
+                        "waitingOn": waiting.iter().map(|w| json!({"id": "mem_2", "name": w})).collect::<Vec<_>>()}))
+        };
+        match thread {
+            "thr_28818" | "thr_30003" => vec![
+                line("vel29-posts", "STATE_WORKING", Some("Writing the chart blocks"), "2026-11-07T08:00:00Z", &[]),
+                line("vel29-risks", "STATE_QUIET", Some("Waiting on a build"), "2026-11-07T07:20:00Z", &[]),
+                line("vel29-client", "STATE_WAITING", None, "2026-11-07T07:50:00Z", &["james"]),
+            ],
+            _ => vec![],
+        }
     }
 
     fn image(&self, file: &str) -> Option<Vec<u8>> {
@@ -370,6 +391,10 @@ mod tests {
         assert!(a.iter().any(|a| a.side.as_option().is_some()), "side threads");
         assert!(!b.linked("thr_28818").members.is_empty());
         assert!(b.activity("thr_30001").is_empty());
+        assert_eq!(b.posts("thr_30003").len(), 11, "every block");
+        assert!(b.activity("thr_30003").len() >= 3);
+        assert_eq!(b.status("thr_28818").len(), 3);
+        assert!(b.status("thr_30001").is_empty());
         assert!(b.image("file_3711").is_some_and(|i| i.starts_with(b"\x89PNG")));
         assert!(b.image("file_1").is_none());
     }
