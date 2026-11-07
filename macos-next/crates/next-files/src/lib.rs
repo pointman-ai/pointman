@@ -14,6 +14,9 @@
 //! zooms in its own view (`native`). An image, a 3D model,
 //! a video or a timeline with versions compares one with another (`compare`): the two pictures, a divider you drag.
 //!
+//! Share to a Thread… posts the open file in a thread with a few words, and Delete from Board… deletes it after asking
+//! (`share`): each written to the board, shown at once, and put back with core's words if core turns it down.
+//!
 //! Keys: keys.toml's files.* (← → or h l step through the thread's files, ⇧F shows the file in Finder) while the screen
 //! has the keys, never while you type a note. Node ids: 180000–189999.
 
@@ -21,6 +24,7 @@ pub mod compare;
 pub mod fmt;
 pub mod local;
 pub mod native;
+pub mod share;
 pub mod zoom;
 
 use std::cell::Cell;
@@ -58,6 +62,8 @@ const A_PREV: u64 = 181_004;
 const A_NEXT: u64 = 181_005;
 const A_COMPARE: u64 = 181_006;
 const A_FINDER: u64 = 181_007;
+pub const A_SHARE: u64 = 181_008;
+pub const A_DELETE: u64 = 181_009;
 const A_VERSION: u64 = 181_010;
 const A_COMPOSER: u64 = 181_100;
 const A_STAMP: u64 = 181_101;
@@ -77,6 +83,23 @@ const A_AFTER: u64 = 182_003;
 const A_HINT: u64 = 182_004;
 const A_BEFORE: u64 = 182_005;
 const A_DONE: u64 = 182_006;
+/// Delete from Board…'s question, its Cancel and its Delete All Versions
+pub const A_ASK: u64 = 182_100;
+pub const A_ASK_CANCEL: u64 = 182_101;
+pub const A_ASK_YES: u64 = 182_102;
+/// Share to a Thread…'s sheet: its channel, its words, a new thread's title, Cancel, Post, New thread, what's wrong,
+/// its keys, the list of threads and each of them
+pub const A_SHEET: u64 = 182_200;
+pub const A_SHEET_CHANNEL: u64 = 182_201;
+pub const A_SHEET_WORDS: u64 = 182_202;
+pub const A_SHEET_TITLE: u64 = 182_203;
+pub const A_SHEET_CANCEL: u64 = 182_204;
+pub const A_SHEET_POST: u64 = 182_205;
+pub const A_SHEET_NEW: u64 = 182_206;
+pub const A_SHEET_PROBLEM: u64 = 182_207;
+pub const A_SHEET_KEYS: u64 = 182_208;
+pub const A_SHEET_THREADS: u64 = 182_210;
+pub const A_SHEET_THREAD0: u64 = 182_220;
 const A_END: u64 = 190_000;
 
 /// the Mac view the open file plays in
@@ -214,6 +237,15 @@ pub struct FilesView {
     pictures_size: Cell<Option<Size<Pixels>>>,
     /// when the screen was made: a scroll's time is from it
     born: Instant,
+    /// Delete from Board…'s question, up for this file: (its id, its name)
+    asking_delete: Option<(String, String)>,
+    /// Share to a Thread…'s sheet while it's up, its words and a new thread's title, and why Post didn't go
+    sharing: Option<share::ShareSheet>,
+    words: Entity<TextInput>,
+    title: Entity<TextInput>,
+    sheet_problem: Option<String>,
+    /// one of the sheet's fields takes the keys at the next render: true its words, false the title
+    focus_field: Option<bool>,
 }
 
 /// The screen, on a thread's files (the first of them open).
@@ -221,6 +253,8 @@ pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView>
     let thread = thread.to_string();
     cx.new(|cx| {
         let composer = cx.new(|cx| TextInput::new(cx, "Add a note…"));
+        let words = cx.new(|cx| TextInput::new(cx, "e.g. @scene can you fix the halo here?"));
+        let title = cx.new(|cx| TextInput::new(cx, "Title"));
         cx.subscribe(&composer, |v: &mut FilesView, _, e: &Submitted, cx| {
             v.add_note(&e.0, cx);
         })
@@ -265,6 +299,12 @@ pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView>
             pictures_box: None,
             pictures_size: Cell::new(None),
             born: Instant::now(),
+            asking_delete: None,
+            sharing: None,
+            words,
+            title,
+            sheet_problem: None,
+            focus_field: None,
         };
         // a playing video's time, for the stamp: drawn again when it moves
         cx.spawn(async move |this, cx| {
@@ -312,6 +352,8 @@ pub fn actions() -> Vec<Action> {
     vec![
         Action::custom("files.copy_link", "Copy Link to the File", &[]),
         Action::custom("files.mac_folder", "Show the Mac's Folder", &[]),
+        Action::custom("files.share", "Share to a Thread…", &[]),
+        Action::custom("files.delete", "Delete from Board…", &[]),
     ]
 }
 
@@ -845,6 +887,198 @@ impl FilesView {
         }
     }
 
+    // ---- share and delete (share.rs)
+
+    /// Delete from Board… (files.delete): its question, for the open file. False: no file open.
+    pub fn ask_delete(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(f) = &self.file else {
+            self.status = "Open a file to delete it".into();
+            cx.notify();
+            return false;
+        };
+        self.asking_delete = Some((f.id.clone(), f.name.clone()));
+        self.sharing = None;
+        self.leave_composer = true; // the question has the keys
+        cx.notify();
+        true
+    }
+
+    /// The file whose question is up, by name.
+    pub fn asking_delete(&self) -> Option<&str> {
+        self.asking_delete.as_ref().map(|(_, n)| n.as_str())
+    }
+
+    /// The question's Cancel (Esc): nothing sent.
+    pub fn cancel_delete(&mut self, cx: &mut Context<Self>) {
+        self.asking_delete = None;
+        cx.notify();
+    }
+
+    /// The question's Delete All Versions (↩): gone at once from the list and the page, the next file open in its place;
+    /// core after (`Board::delete_file`).
+    pub fn confirm_delete(&mut self, cx: &mut Context<Self>) {
+        let Some((id, name)) = self.asking_delete.take() else { return };
+        let done = self.board.borrow_mut().delete_file(&id);
+        match done {
+            Ok(()) => {
+                self.reload(cx);
+                self.status = format!("Deleted {name} from the board");
+            }
+            Err(why) => self.status = format!("{}: {why}", next_board::DELETE_REFUSED),
+        }
+        cx.notify();
+    }
+
+    /// Share to a Thread… (files.share): the sheet, for the open file at the version shown, on the channel of the
+    /// thread you came from. False: no file open.
+    pub fn open_share(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(f) = &self.file else {
+            self.status = "Open a file to share it".into();
+            cx.notify();
+            return false;
+        };
+        // the thread you came from's channel, as the posts the file is on say it; else the newest of theirs
+        let channel_of = |fp: &FilePost| fp.thread.as_option().and_then(|t| t.channel.as_option()).map(|c| c.id.clone());
+        let here = self
+            .posts
+            .iter()
+            .find(|fp| fp.thread.as_option().is_some_and(|t| t.id == self.thread))
+            .and_then(channel_of)
+            .or_else(|| self.posts.first().and_then(channel_of));
+        let version = self.shown_version().map(|v| v.id.clone());
+        let sheet = share::ShareSheet::new(&*self.board.borrow(), &f.id, version.as_deref(), &f.name, here.as_deref());
+        let name = f.name.clone();
+        self.words.update(cx, |t, cx| t.set_text("", cx));
+        self.title.update(cx, |t, cx| t.set_text(&name, cx));
+        self.sharing = Some(sheet);
+        self.asking_delete = None;
+        self.sheet_problem = None;
+        self.focus_field = Some(true);
+        cx.notify();
+        true
+    }
+
+    pub fn sharing(&self) -> Option<&share::ShareSheet> {
+        self.sharing.as_ref()
+    }
+
+    /// The sheet's Cancel (Esc): nothing sent, the keys back to the screen.
+    pub fn cancel_share(&mut self, cx: &mut Context<Self>) {
+        self.sharing = None;
+        self.sheet_problem = None;
+        self.leave_composer = true;
+        cx.notify();
+    }
+
+    /// ↑↓ in the sheet: the thread picked.
+    pub fn share_step(&mut self, by: i32, cx: &mut Context<Self>) {
+        if let Some(s) = self.sharing.as_mut()
+            && s.step_pick(by)
+        {
+            self.sheet_problem = None;
+            // off a new thread its title goes: the words have the keys
+            if s.pick == 1 && by > 0 {
+                self.focus_field = Some(true);
+            }
+            cx.notify();
+        }
+    }
+
+    /// ⌥↑↓ in the sheet: the channel.
+    pub fn share_channel(&mut self, by: i32, cx: &mut Context<Self>) {
+        let board = self.board.clone();
+        if let Some(s) = self.sharing.as_mut()
+            && s.step_channel(by, &*board.borrow())
+        {
+            self.sheet_problem = None;
+            cx.notify();
+        }
+    }
+
+    /// The sheet's Post (↩): to the board (`Board::share_file`), shown in its thread at once; the sheet goes and the
+    /// status says where. What's missing, or the board's refusal, stays on the sheet.
+    pub fn post_share(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(s) = self.sharing.clone() else { return false };
+        let title = self.title.read(cx).value().to_string();
+        let to = match s.target(&title) {
+            Ok(to) => to,
+            Err(why) => {
+                self.sheet_problem = Some(why.into());
+                if s.pick == 0 {
+                    self.focus_field = Some(false);
+                }
+                cx.notify();
+                return false;
+            }
+        };
+        let words = self.words.read(cx).value().to_string();
+        let done = self.board.borrow_mut().share_file(&s.file, s.version.as_deref(), to, &words);
+        if let Err(why) = done {
+            self.sheet_problem = Some(format!("{}: {why}", next_board::SHARE_REFUSED));
+            cx.notify();
+            return false;
+        }
+        self.sharing = None;
+        self.sheet_problem = None;
+        self.leave_composer = true;
+        self.reload(cx);
+        self.status = format!("Shared to {}", s.place(&title));
+        cx.notify();
+        true
+    }
+
+    /// A share or a deletion core turned down, put back already (the app takes it from the board and hands it here):
+    /// says why, and reads the list and the file again.
+    pub fn refused(&mut self, line: String, cx: &mut Context<Self>) {
+        self.reload(cx);
+        self.status = line;
+        cx.notify();
+    }
+
+    /// The list read again after a write: the same row stays selected and open where it's still there, else the one
+    /// now in its place.
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        let was = self.selected().cloned();
+        let at = self.selected;
+        let version = self.version.clone();
+        self.load_items();
+        let same = was.as_ref().and_then(|w| {
+            self.items.iter().position(|i| match (i, w) {
+                (Item::Posted { summary: a, post: p }, Item::Posted { summary: b, post: q }) => a.id == b.id && p == q,
+                (Item::Local { path: a, .. }, Item::Local { path: b, .. }) => a == b,
+                _ => false,
+            })
+        });
+        match (same, at) {
+            (Some(i), _) => {
+                self.selected = Some(i);
+                match self.items[i].clone() {
+                    Item::Posted { summary, .. } => self.open_file(&summary.id, version, cx),
+                    Item::Local { file: Some(id), .. } => self.open_file(&id, version, cx),
+                    _ => self.close_file(),
+                }
+            }
+            (None, Some(at)) if !self.items.is_empty() => self.select(at.min(self.items.len() - 1), cx),
+            _ => {
+                self.selected = None;
+                self.close_file();
+            }
+        }
+        // the posts it's on (a share adds one)
+        if let Some(f) = &self.file {
+            self.posts = self.board.borrow().file_posts(&f.id);
+        }
+    }
+
+    fn close_file(&mut self) {
+        self.file = None;
+        self.version = None;
+        self.notes.clear();
+        self.posts.clear();
+        self.here = None;
+        self.comparing = None;
+    }
+
     // ---- keys
 
     /// Does an action of keys.toml's files.* (from its key, or its menu item), or View › Actual Size, Zoom In or Zoom
@@ -864,6 +1098,8 @@ impl FilesView {
                 self.open_folder("", cx);
                 true
             }
+            "files.share" => self.open_share(cx),
+            "files.delete" => self.ask_delete(cx),
             _ => false,
         }
     }
@@ -885,7 +1121,62 @@ impl FilesView {
         self.here.as_deref()
     }
 
+    /// ⇥ in the sheet: between the words and a new thread's title.
+    fn share_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let new = self.sharing.as_ref().is_some_and(|s| s.pick == 0);
+        let in_words = self.words.focus_handle(cx).is_focused(window);
+        self.focus_field = Some(!(new && in_words));
+        cx.notify();
+    }
+
+    /// ↩ and Esc in one of the sheet's fields: the sheet's (Post, Cancel), before the field has them (its ↩ would
+    /// clear it, or do nothing with no words; its Esc would only leave it). Anywhere else they go on.
+    fn sheet_field_key(&mut self, enter: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let fields = [&self.words, &self.title];
+        if self.sharing.is_none() || !fields.iter().any(|f| f.focus_handle(cx).is_focused(window)) {
+            return;
+        }
+        if fields.iter().any(|f| f.read(cx).is_composing()) {
+            return; // ↩ and Esc are the IME's
+        }
+        if enter {
+            self.post_share(cx);
+        } else {
+            self.cancel_share(cx);
+        }
+        cx.stop_propagation();
+    }
+
     fn on_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let (key, mods) = (e.keystroke.key.as_str(), e.keystroke.modifiers.number_of_modifiers());
+        // Delete's question is modal, as the Mac's dialog: ↩ deletes, Esc cancels, other keys do nothing
+        if self.asking_delete.is_some() {
+            match key {
+                "enter" if mods == 0 => self.confirm_delete(cx),
+                "escape" if mods == 0 => self.cancel_delete(cx),
+                _ => {}
+            }
+            cx.stop_propagation();
+            return;
+        }
+        // so is the share sheet: ↑↓ the thread, ⌥↑↓ the channel, ⇥ the fields, ↩ Post, Esc Cancel; what's typed goes in
+        // the field that has the keys (its ↩ and Esc come by `sheet_field_key`)
+        if self.sharing.is_some() {
+            let alt = e.keystroke.modifiers.alt && mods == 1;
+            let by = if key == "up" { -1 } else { 1 };
+            match key {
+                "up" | "down" if mods == 0 => self.share_step(by, cx),
+                "up" | "down" if alt => self.share_channel(by, cx),
+                "enter" if mods == 0 => {
+                    self.post_share(cx);
+                }
+                "escape" if mods == 0 => self.cancel_share(cx),
+                "tab" if mods == 0 || (e.keystroke.modifiers.shift && mods == 1) => self.share_tab(window, cx),
+                _ => return,
+            }
+            cx.stop_propagation();
+            return;
+        }
         if self.composer.focus_handle(cx).is_focused(window) {
             return; // what you type goes in the note
         }
@@ -1182,18 +1473,29 @@ impl FilesView {
             "video" | "timeline" => {
                 // the page scrolled part-way past the video: a scroll over it goes on scrolling the page
                 native::set_page_scrolled(f32::from(self.page.offset().y) < -2.);
-                boxed(div()).child(native::slot(VIEWER, native::Content::Video(path))).into_any_element()
+                boxed(div()).child(self.slot(native::Content::Video(path))).into_any_element()
             }
             "document" if main_r.is_some_and(|r| r.mime == "application/pdf") => boxed(div())
                 .h(rems(30.))
                 .bg(p.surface)
-                .child(native::slot(VIEWER, native::Content::Pdf(path)))
+                .child(self.slot(native::Content::Pdf(path)))
                 .into_any_element(),
             _ => boxed(div())
                 .bg(p.surface)
-                .child(native::slot(VIEWER, native::Content::QuickLook(path)))
+                .child(self.slot(native::Content::QuickLook(path)))
                 .into_any_element(),
         }
+    }
+
+    /// The Mac view the file plays in; none while a question or the sheet is up, as the Mac's view would sit over it
+    /// (frame_end hides it, and pauses a video).
+    fn slot(&self, content: native::Content) -> AnyElement {
+        if self.modal() { div().size_full().into_any_element() } else { native::slot(VIEWER, content).into_any_element() }
+    }
+
+    /// Delete's question or the share sheet is up: the screen's other keys and clicks wait.
+    pub fn modal(&self) -> bool {
+        self.asking_delete.is_some() || self.sharing.is_some()
     }
 
     fn header(&self, f: &File, cx: &mut Context<Self>) -> AnyElement {
@@ -1274,6 +1576,29 @@ impl FilesView {
                 .child(format!("{at} of {}", self.items.len()))
                 .child(arrow(A_NEXT, "›", 1, cx))
         });
+        // the Mac's More menu's Share and Delete from Board…, as buttons (files.share, files.delete)
+        let act = |id: &'static str, a: u64, label: &'static str, ink: gpui::Rgba| {
+            div()
+                .id(id)
+                .relative()
+                .flex_none()
+                .px_2()
+                .py_0p5()
+                .rounded_md()
+                .text_xs()
+                .cursor_pointer()
+                .text_color(ink)
+                .border_1()
+                .border_color(p.edge)
+                .child(track(&self.rects, a))
+                .child(label)
+        };
+        let share = act("files-share", A_SHARE, "Share…", p.text).on_click(cx.listener(|v, _: &ClickEvent, _, cx| {
+            v.open_share(cx);
+        }));
+        let delete = act("files-delete", A_DELETE, "Delete…", p.alert).on_click(cx.listener(|v, _: &ClickEvent, _, cx| {
+            v.ask_delete(cx);
+        }));
         div()
             .flex()
             .flex_col()
@@ -1317,6 +1642,8 @@ impl FilesView {
                             ),
                     )
                     .children(pager)
+                    .child(share)
+                    .child(delete)
                     .child(
                         div()
                             .px_2()
@@ -1832,6 +2159,202 @@ impl FilesView {
     }
 }
 
+impl FilesView {
+    /// A button of a question or the sheet: the default one (↩) filled.
+    fn modal_button(&self, id: &'static str, a: u64, words: &'static str, fill: Option<(gpui::Rgba, gpui::Rgba)>, p: &next_theme::Palette) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id(id)
+            .relative()
+            .px_3()
+            .py_1()
+            .rounded_md()
+            .cursor_pointer()
+            .text_sm()
+            .font_weight(if fill.is_some() { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+            .bg(fill.map_or(p.edge, |f| f.0))
+            .text_color(fill.map_or(p.text, |f| f.1))
+            .child(track(&self.rects, a))
+            .child(words)
+    }
+
+    /// Over the screen, dimming it: a click beside the card reaches nothing under it.
+    fn modal_el(id: &'static str, card: gpui::Div, p: &next_theme::Palette) -> AnyElement {
+        div()
+            .id(id)
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(gpui::Rgba { a: 0.5, ..p.bottom })
+            .child(card)
+            .into_any_element()
+    }
+
+    fn card(&self, p: &next_theme::Palette, a: u64, width: f32) -> gpui::Div {
+        div()
+            .relative()
+            .w(rems(width))
+            .p_4()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .rounded_lg()
+            .border_1()
+            .border_color(p.edge)
+            .bg(p.top)
+            .shadow_lg()
+            .child(track(&self.rects, a))
+    }
+
+    /// Delete from Board…'s question (the Mac's confirmationDialog): what's deleted, what isn't, Cancel and Delete All
+    /// Versions (↩).
+    fn ask_el(&self, name: &str, p: &next_theme::Palette, cx: &mut Context<Self>) -> AnyElement {
+        let card = self
+            .card(p, A_ASK, 24.)
+            .child(div().font_weight(FontWeight::BOLD).child(share::DELETE_ASK))
+            .child(div().text_sm().truncate().child(name.to_string()))
+            .child(div().text_sm().text_color(p.dim).child(share::DELETE_WHY))
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .pt_2()
+                    .child(
+                        self.modal_button("files-ask-cancel", A_ASK_CANCEL, "Cancel", None, p)
+                            .on_click(cx.listener(|v, _: &ClickEvent, _, cx| v.cancel_delete(cx))),
+                    )
+                    .child(
+                        self.modal_button("files-ask-yes", A_ASK_YES, share::DELETE_YES, Some((p.alert, p.alert_ink)), p)
+                            .on_click(cx.listener(|v, _: &ClickEvent, _, cx| v.confirm_delete(cx))),
+                    ),
+            );
+        Self::modal_el("files-ask", card, p)
+    }
+
+    /// Share to a Thread…'s sheet (ShareToThreadSheet): the words, the channel, New thread (its title) or one of the
+    /// channel's threads, what's wrong, its keys, Cancel and Post (↩).
+    fn sheet_el(&self, s: &share::ShareSheet, p: &next_theme::Palette, cx: &mut Context<Self>) -> AnyElement {
+        let field = |a: u64, input: &Entity<TextInput>| {
+            let input = input.clone();
+            div()
+                .relative()
+                .p_1()
+                .px_2()
+                .rounded_md()
+                .border_1()
+                .border_color(p.edge)
+                .bg(p.surface)
+                .child(track(&self.rects, a))
+                .on_mouse_down(MouseButton::Left, {
+                    let input = input.clone();
+                    move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| window.focus(&input.focus_handle(cx))
+                })
+                .child(input)
+        };
+        let label = |t: &'static str| div().pt_1().text_xs().text_color(p.dim).child(t);
+        let arrow = |id: &'static str, glyph: &'static str, by: i32, cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .px_2()
+                .rounded_md()
+                .cursor_pointer()
+                .border_1()
+                .border_color(p.edge)
+                .child(glyph)
+                .on_click(cx.listener(move |v, _: &ClickEvent, _, cx| v.share_channel(by, cx)))
+        };
+        let channel = div()
+            .relative()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(track(&self.rects, A_SHEET_CHANNEL))
+            .child(arrow("files-sheet-ch-prev", "‹", -1, cx))
+            .child(div().flex_1().truncate().font_weight(FontWeight::SEMIBOLD).child(s.channel_name().to_string()))
+            .child(arrow("files-sheet-ch-next", "›", 1, cx));
+        let row = |id: (&'static str, usize), a: u64, title: String, on: bool, pick: usize, cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .relative()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .py_0p5()
+                .rounded_md()
+                .cursor_pointer()
+                .when(on, |d| d.bg(p.surface).border_1().border_color(p.accent))
+                .child(track(&self.rects, a))
+                .child(div().flex_1().truncate().child(title))
+                .when(on, |d| d.child(div().text_color(p.accent).child("✓")))
+                .on_click(cx.listener(move |v, _: &ClickEvent, _, cx| {
+                    if let Some(s) = v.sharing.as_mut() {
+                        s.pick = pick;
+                        v.sheet_problem = None;
+                        v.focus_field = Some(pick != 0);
+                        cx.notify();
+                    }
+                }))
+        };
+        let mut threads = div().relative().flex().flex_col().gap_0p5().child(track(&self.rects, A_SHEET_THREADS));
+        threads = threads.child(row(("files-sheet-new", 0), A_SHEET_NEW, "New thread".into(), s.pick == 0, 0, cx));
+        if s.pick == 0 {
+            threads = threads.child(field(A_SHEET_TITLE, &self.title));
+        }
+        for (i, (_, t)) in s.threads.iter().enumerate() {
+            threads = threads.child(row(("files-sheet-thread", i), A_SHEET_THREAD0 + i as u64, t.clone(), s.pick == i + 1, i + 1, cx));
+        }
+        if s.threads.is_empty() {
+            threads = threads.child(div().px_2().text_sm().text_color(p.dim).child("No threads in this channel yet"));
+        }
+        let card = self
+            .card(p, A_SHEET, 28.)
+            .child(div().font_weight(FontWeight::BOLD).truncate().child(format!("Share {}", s.name)))
+            .child(label("Say something (optional)"))
+            .child(field(A_SHEET_WORDS, &self.words))
+            .child(label("Channel"))
+            .child(channel)
+            .child(label("Thread"))
+            .child(threads)
+            .children(self.sheet_problem.clone().map(|why| {
+                div().relative().text_sm().text_color(p.alert).child(track(&self.rects, A_SHEET_PROBLEM)).child(why)
+            }))
+            .child(
+                div()
+                    .relative()
+                    .text_xs()
+                    .text_color(p.dim)
+                    .child(track(&self.rects, A_SHEET_KEYS))
+                    .child(SHEET_KEYS),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .pt_2()
+                    .child(
+                        self.modal_button("files-sheet-cancel", A_SHEET_CANCEL, "Cancel", None, p)
+                            .on_click(cx.listener(|v, _: &ClickEvent, _, cx| v.cancel_share(cx))),
+                    )
+                    .child(self.modal_button("files-sheet-post", A_SHEET_POST, "Post", Some((p.accent, p.ink)), p).on_click(
+                        cx.listener(|v, _: &ClickEvent, _, cx| {
+                            v.post_share(cx);
+                        }),
+                    )),
+            );
+        Self::modal_el("files-sheet", card, p)
+    }
+}
+
+/// The sheet's keys, as its foot says them.
+pub const SHEET_KEYS: &str = "↑↓ thread · ⌥↑↓ channel · ⇥ title · ↩ post · Esc cancel";
+
 /// The scrolls and drags on the screen, before anything in it has them (MediaEvents.swift's monitor): a scroll over the
 /// image is its zoom's before it's the page's, and a drag that pans the image or moves the divider follows the pointer
 /// wherever it goes until the button's up.
@@ -1930,6 +2453,10 @@ impl Render for FilesView {
             self.leave_composer = false;
             window.focus(&self.focus);
         }
+        if let Some(words) = self.focus_field.take() {
+            let field = if words || self.sharing.as_ref().is_some_and(|s| s.pick != 0) { &self.words } else { &self.title };
+            window.focus(&field.focus_handle(cx));
+        }
         let p = palette(cx).clone();
         let left = self.left(cx);
         let page = self.page(window, cx);
@@ -1957,10 +2484,12 @@ impl Render for FilesView {
             .track_focus(&self.focus)
             .key_context("Files")
             .on_key_down(cx.listener(Self::on_key))
+            .capture_action(cx.listener(|v, _: &next_ui::text_input::Submit, window, cx| v.sheet_field_key(true, window, cx)))
+            .capture_action(cx.listener(|v, _: &next_ui::text_input::Escape, window, cx| v.sheet_field_key(false, window, cx)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|v, _, window, cx| {
-                    if !v.composer.focus_handle(cx).is_focused(window) {
+                    if ![&v.composer, &v.words, &v.title].iter().any(|t| t.focus_handle(cx).is_focused(window)) {
                         window.focus(&v.focus);
                     }
                 }),
@@ -1971,6 +2500,8 @@ impl Render for FilesView {
             .child(left)
             .child(page)
             .children(status)
+            .children(self.asking_delete.as_ref().map(|(_, name)| self.ask_el(name, &p, cx)))
+            .children(self.sharing.as_ref().map(|s| self.sheet_el(s, &p, cx)))
             .child(native::frame_end())
     }
 }
@@ -1984,6 +2515,15 @@ impl Screen for FilesView {
         if self.composer.focus_handle(cx).is_focused(window) {
             return Some(NodeId(A_COMPOSER));
         }
+        for (id, field) in [(A_SHEET_WORDS, &self.words), (A_SHEET_TITLE, &self.title)] {
+            if self.sharing.is_some() && field.focus_handle(cx).is_focused(window) {
+                return Some(NodeId(id));
+            }
+        }
+        // the question's default button, as an alert's: ↩ presses it
+        if self.asking_delete.is_some() && self.focus.contains_focused(window, cx) {
+            return Some(NodeId(A_ASK_YES));
+        }
         if self.focus.contains_focused(window, cx) {
             return Some(NodeId(self.selected.map_or(A_ROOT, |i| A_ROW + i as u64)));
         }
@@ -1991,7 +2531,11 @@ impl Screen for FilesView {
     }
 
     fn focus_handles(&self, cx: &App) -> Vec<(NodeId, gpui::FocusHandle)> {
-        vec![(NodeId(A_COMPOSER), self.composer.focus_handle(cx))]
+        vec![
+            (NodeId(A_COMPOSER), self.composer.focus_handle(cx)),
+            (NodeId(A_SHEET_WORDS), self.words.focus_handle(cx)),
+            (NodeId(A_SHEET_TITLE), self.title.focus_handle(cx)),
+        ]
     }
 
     fn fragment(&self, cx: &App) -> Fragment {
@@ -2080,6 +2624,11 @@ impl Screen for FilesView {
             }
             if self.here.is_some() && add(A_FINDER, Role::Button, "Show in Finder".into(), true, &mut nodes) {
                 page.push(NodeId(A_FINDER));
+            }
+            for (id, label) in [(A_SHARE, "Share to a Thread…"), (A_DELETE, "Delete from Board…")] {
+                if add(id, Role::Button, label.into(), true, &mut nodes) {
+                    page.push(NodeId(id));
+                }
             }
             if let Some(other) = self.compare_target()
                 && add(A_COMPARE, Role::Button, format!("Compare with v{}", other.number), true, &mut nodes)
@@ -2233,6 +2782,94 @@ impl Screen for FilesView {
             nodes.push((NodeId(A_COMPARING), n));
             kids.push(NodeId(A_COMPARING));
         }
+        // Delete's question: a dialog, its default button the one ↩ presses
+        if let Some((_, name)) = &self.asking_delete
+            && let Some(b) = rects.get(&A_ASK)
+        {
+            let mut buttons = vec![];
+            for (id, label) in [(A_ASK_CANCEL, "Cancel"), (A_ASK_YES, share::DELETE_YES)] {
+                if add(id, Role::Button, label.into(), true, &mut nodes) {
+                    buttons.push(NodeId(id));
+                }
+            }
+            let mut n = Node::new(Role::Dialog);
+            n.set_label(share::DELETE_ASK);
+            n.set_description(format!("{name}. {}", share::DELETE_WHY));
+            n.set_children(buttons);
+            n.set_bounds(arect(*b));
+            nodes.push((NodeId(A_ASK), n));
+            kids.push(NodeId(A_ASK));
+        }
+        // the share sheet: its fields, the channel, the threads to pick from, what's wrong, its keys, Cancel and Post
+        if let Some(s) = &self.sharing
+            && let Some(b) = rects.get(&A_SHEET)
+        {
+            let mut parts = vec![];
+            let field = |id: u64, label: &str, input: &Entity<TextInput>, nodes: &mut Vec<(NodeId, Node)>| {
+                let Some(b) = rects.get(&id) else { return None };
+                let mut n = Node::new(Role::TextInput);
+                n.set_label(label);
+                n.set_value(input.read(cx).value().to_string());
+                n.add_action(A11yAction::SetValue);
+                n.add_action(A11yAction::Focus);
+                n.set_bounds(arect(*b));
+                nodes.push((NodeId(id), n));
+                Some(NodeId(id))
+            };
+            parts.extend(field(A_SHEET_WORDS, "Say something (optional)", &self.words, &mut nodes));
+            if let Some(b) = rects.get(&A_SHEET_CHANNEL) {
+                let mut n = Node::new(Role::Button);
+                n.set_label(format!("Channel: {}", s.channel_name()));
+                for a in [A11yAction::Click, A11yAction::Increment, A11yAction::Decrement] {
+                    n.add_action(a);
+                }
+                n.set_bounds(arect(*b));
+                nodes.push((NodeId(A_SHEET_CHANNEL), n));
+                parts.push(NodeId(A_SHEET_CHANNEL));
+            }
+            let mut picks = vec![];
+            let radio = |id: u64, label: String, on: bool, nodes: &mut Vec<(NodeId, Node)>| {
+                let Some(b) = rects.get(&id) else { return None };
+                let mut n = Node::new(Role::RadioButton);
+                n.set_label(label);
+                n.set_selected(on);
+                n.add_action(A11yAction::Click);
+                n.set_bounds(arect(*b));
+                nodes.push((NodeId(id), n));
+                Some(NodeId(id))
+            };
+            picks.extend(radio(A_SHEET_NEW, "New thread".into(), s.pick == 0, &mut nodes));
+            if s.pick == 0 {
+                picks.extend(field(A_SHEET_TITLE, "Title", &self.title, &mut nodes));
+            }
+            for (i, (_, t)) in s.threads.iter().enumerate() {
+                picks.extend(radio(A_SHEET_THREAD0 + i as u64, t.clone(), s.pick == i + 1, &mut nodes));
+            }
+            if let Some(b) = rects.get(&A_SHEET_THREADS) {
+                let mut n = Node::new(Role::RadioGroup);
+                n.set_label(format!("Thread in {}", s.channel_name()));
+                n.set_children(picks);
+                n.set_bounds(arect(*b));
+                nodes.push((NodeId(A_SHEET_THREADS), n));
+                parts.push(NodeId(A_SHEET_THREADS));
+            }
+            for (id, role, label, click) in [
+                (A_SHEET_PROBLEM, Role::Status, self.sheet_problem.clone().unwrap_or_default(), false),
+                (A_SHEET_KEYS, Role::Label, SHEET_KEYS.to_string(), false),
+                (A_SHEET_CANCEL, Role::Button, "Cancel".to_string(), true),
+                (A_SHEET_POST, Role::Button, "Post".to_string(), true),
+            ] {
+                if add(id, role, label, click, &mut nodes) {
+                    parts.push(NodeId(id));
+                }
+            }
+            let mut n = Node::new(Role::Dialog);
+            n.set_label(format!("Share {}", s.name));
+            n.set_children(parts);
+            n.set_bounds(arect(*b));
+            nodes.push((NodeId(A_SHEET), n));
+            kids.push(NodeId(A_SHEET));
+        }
         if add(A_STATUS, Role::Status, self.status.clone(), false, &mut nodes) {
             kids.push(NodeId(A_STATUS));
         }
@@ -2251,7 +2888,53 @@ impl Screen for FilesView {
         if !(A_ROOT..A_END).contains(&id) {
             return false;
         }
+        // a question or the sheet is up: only theirs, as only their keys work
+        if self.asking_delete.is_some() {
+            match (req.action, id) {
+                (A11yAction::Click, A_ASK_CANCEL) => self.cancel_delete(cx),
+                (A11yAction::Click, A_ASK_YES) => self.confirm_delete(cx),
+                _ => return false,
+            }
+            return true;
+        }
+        if let Some(s) = &self.sharing {
+            let n = s.channels.len();
+            let at = s.channel;
+            match (req.action, id) {
+                (A11yAction::Click, A_SHEET_CANCEL) => self.cancel_share(cx),
+                (A11yAction::Click, A_SHEET_POST) => {
+                    self.post_share(cx);
+                }
+                // a click goes on to the next channel, after the last the first
+                (A11yAction::Click, A_SHEET_CHANNEL) if n > 0 => self.share_channel(if at + 1 < n { 1 } else { -(at as i32) }, cx),
+                (A11yAction::Increment, A_SHEET_CHANNEL) => self.share_channel(1, cx),
+                (A11yAction::Decrement, A_SHEET_CHANNEL) => self.share_channel(-1, cx),
+                (A11yAction::Click, i) if i == A_SHEET_NEW || (A_SHEET_THREAD0..A_SHEET_THREAD0 + share::MOST_THREADS as u64).contains(&i) => {
+                    let pick = if i == A_SHEET_NEW { 0 } else { (i - A_SHEET_THREAD0) as usize + 1 };
+                    if let Some(s) = self.sharing.as_mut()
+                        && pick <= s.threads.len()
+                    {
+                        s.pick = pick;
+                        self.sheet_problem = None;
+                    }
+                }
+                (A11yAction::SetValue, A_SHEET_WORDS | A_SHEET_TITLE) => {
+                    let Some(ActionData::Value(v)) = &req.data else { return false };
+                    let field = if id == A_SHEET_WORDS { &self.words } else { &self.title };
+                    field.update(cx, |t, cx| t.set_text(v, cx));
+                }
+                _ => return false,
+            }
+            cx.notify();
+            return true;
+        }
         match (req.action, id) {
+            (A11yAction::Click, A_SHARE) => {
+                self.open_share(cx);
+            }
+            (A11yAction::Click, A_DELETE) => {
+                self.ask_delete(cx);
+            }
             (A11yAction::Click, A_SRC_THREAD) => self.set_source(Source::Thread, cx),
             (A11yAction::Click, A_SRC_MAC) => self.set_source(Source::Mac, cx),
             (A11yAction::Click, A_UP) => {
@@ -2747,5 +3430,156 @@ mod tests {
             window.draw(cx).clear();
             assert_eq!(next_ui::a11y::focused(cx, window), NodeId(A_ROW), "the selected row");
         });
+    }
+
+    /// The screen on thr_30002's files in a window 1000×600, drawn, with the fixture as itself (its writes and refusals).
+    use next_board::Board;
+
+    fn on_fixture(cx: &mut TestAppContext) -> (Entity<FilesView>, std::rc::Rc<std::cell::RefCell<next_board::FixtureBoard>>, &mut gpui::VisualTestContext) {
+        cx.update(|cx| {
+            next_theme::install(cx, "night");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        let board: SharedBoard = fixture.clone();
+        let (host, cx) = cx.add_window_view(|_, cx| Host(view(board, "thr_30002", cx)));
+        cx.simulate_resize(gpui::size(px(1000.), px(600.)));
+        cx.run_until_parked();
+        let v = host.read_with(cx, |h, _| h.0.clone());
+        cx.update(|window, cx| window.focus(&v.read(cx).focus));
+        cx.run_until_parked();
+        (v, fixture, cx)
+    }
+
+    fn file_ids(v: &Entity<FilesView>, cx: &mut gpui::VisualTestContext) -> Vec<String> {
+        v.read_with(cx, |v, _| {
+            v.items()
+                .iter()
+                .filter_map(|i| match i {
+                    Item::Posted { summary, .. } => Some(summary.id.clone()),
+                    _ => None,
+                })
+                .collect()
+        })
+    }
+
+    fn node(v: &Entity<FilesView>, cx: &mut gpui::VisualTestContext, id: u64) -> Option<Node> {
+        v.read_with(cx, |v, cx| v.fragment(cx).nodes.into_iter().find(|(n, _)| *n == NodeId(id)).map(|(_, n)| n))
+    }
+
+    #[gpui::test]
+    fn delete_asks_first_and_then_the_file_goes_and_the_next_opens(cx: &mut TestAppContext) {
+        let (v, board, cx) = on_fixture(cx);
+        assert_eq!(file_ids(&v, cx), ["file_9001", "file_9002", "file_9003", "file_9004", "file_9001"]);
+        // Esc: nothing sent
+        assert!(v.update(cx, |v, cx| v.run("files.delete", cx)));
+        cx.run_until_parked();
+        assert_eq!(v.read_with(cx, |v, _| v.asking_delete().map(str::to_string)), Some("render.jpg".into()));
+        let ask = node(&v, cx, A_ASK).expect("the question's node");
+        assert_eq!((ask.role(), ask.label()), (Role::Dialog, Some(share::DELETE_ASK)));
+        assert!(ask.description().unwrap().ends_with(share::DELETE_WHY), "{:?}", ask.description());
+        assert_eq!(node(&v, cx, A_ASK_YES).and_then(|n| n.label().map(str::to_string)).as_deref(), Some(share::DELETE_YES));
+        cx.simulate_keystrokes("l"); // the screen's keys wait while it's up
+        assert_eq!(v.read_with(cx, |v, _| v.file().unwrap().id.clone()), "file_9001");
+        cx.simulate_keystrokes("escape");
+        assert!(v.read_with(cx, |v, _| v.asking_delete().is_none()));
+        assert!(board.borrow().acts().is_empty(), "Cancel sends nothing");
+        // ↩: Delete All Versions
+        v.update(cx, |v, cx| v.run("files.delete", cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(board.borrow().acts(), ["DeleteFile file_9001"]);
+        assert_eq!(file_ids(&v, cx), ["file_9002", "file_9003", "file_9004"], "gone from the list at once");
+        v.read_with(cx, |v, _| {
+            assert!(v.asking_delete().is_none());
+            assert_eq!(v.file().unwrap().id, "file_9002", "the next open in its place");
+            assert_eq!(v.status(), "Deleted render.jpg from the board");
+        });
+        // the page's button asks too
+        let delete = rect(&v, cx, A_DELETE).expect("Delete… on the page");
+        cx.simulate_click(delete.center(), gpui::Modifiers::none());
+        assert_eq!(v.read_with(cx, |v, _| v.asking_delete().map(str::to_string)), Some("demo-cut.mp4".into()));
+    }
+
+    #[gpui::test]
+    fn a_deletion_core_turns_down_comes_back_saying_why(cx: &mut TestAppContext) {
+        let (v, board, cx) = on_fixture(cx);
+        board.borrow_mut().refuse_writes(Some("only its uploader or an admin can delete it"));
+        v.update(cx, |v, cx| {
+            v.ask_delete(cx);
+            v.confirm_delete(cx);
+        });
+        assert!(!file_ids(&v, cx).contains(&"file_9001".to_string()), "gone at once");
+        // the app's poll: core's refusal, handed to the screen
+        let lines = board.borrow_mut().take_refused();
+        assert_eq!(lines, ["Couldn't delete it: only its uploader or an admin can delete it"]);
+        v.update(cx, |v, cx| v.refused(lines[0].clone(), cx));
+        assert_eq!(file_ids(&v, cx), ["file_9001", "file_9002", "file_9003", "file_9004", "file_9001"], "back");
+        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), lines[0]);
+    }
+
+    #[gpui::test]
+    fn the_share_sheet_by_keys_posts_the_words_and_the_file_in_the_thread_picked(cx: &mut TestAppContext) {
+        let (v, board, cx) = on_fixture(cx);
+        let threads = board.borrow().threads("ch_2");
+        let channel = next_board::title(&board.borrow().channels().into_iter().find(|c| c.id == "ch_2").unwrap());
+        assert!(v.update(cx, |v, cx| v.run("files.share", cx)));
+        cx.run_until_parked();
+        v.read_with(cx, |v, _| {
+            let s = v.sharing().expect("the sheet");
+            assert_eq!((s.channel_id(), s.pick, s.version.as_deref()), (Some("ch_2"), 0, Some("ver_9102")), "your channel, a new thread, the version shown");
+        });
+        cx.update(|window, cx| assert!(v.read(cx).words.focus_handle(cx).is_focused(window), "the words have the keys"));
+        assert_eq!(node(&v, cx, A_SHEET).and_then(|n| n.label().map(str::to_string)).as_deref(), Some("Share render.jpg"));
+        assert_eq!(node(&v, cx, A_SHEET_TITLE).and_then(|n| n.value().map(str::to_string)).as_deref(), Some("render.jpg"), "a new thread's title, the file's name");
+        cx.simulate_input("Look at the halo");
+        // ↓ ↓ ↑: the channel's first thread; its title field goes
+        cx.simulate_keystrokes("down down up");
+        assert_eq!(v.read_with(cx, |v, _| v.sharing().unwrap().pick), 1);
+        assert!(node(&v, cx, A_SHEET_TITLE).is_none());
+        assert_eq!(node(&v, cx, A_SHEET_THREAD0).map(|n| n.is_selected()), Some(Some(true)));
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let to = &threads[0];
+        assert_eq!(board.borrow().acts(), [format!("CreatePost {} file_9001", to.id)]);
+        let posted = board.borrow().posts(&to.id).last().cloned().unwrap();
+        assert!(next_board::post_text(&posted).starts_with("Look at the halo"), "{}", next_board::post_text(&posted));
+        v.read_with(cx, |v, _| {
+            assert!(v.sharing().is_none(), "the sheet goes");
+            assert_eq!(v.status(), format!("Shared to {} in #{channel}", to.title));
+        });
+    }
+
+    #[gpui::test]
+    fn the_share_sheets_new_thread_needs_a_title_and_esc_sends_nothing(cx: &mut TestAppContext) {
+        let (v, board, cx) = on_fixture(cx);
+        v.update(cx, |v, cx| v.open_share(cx));
+        cx.run_until_parked();
+        // Esc in the words: the sheet goes, nothing sent
+        cx.simulate_keystrokes("escape");
+        assert!(v.read_with(cx, |v, _| v.sharing().is_none()));
+        assert!(board.borrow().acts().is_empty());
+        // ⇥ to the title, emptied: Post says what's missing
+        v.update(cx, |v, cx| v.open_share(cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+        cx.update(|window, cx| assert!(v.read(cx).title.focus_handle(cx).is_focused(window), "⇥: the title"));
+        v.update(cx, |v, cx| v.title.update(cx, |t, cx| t.set_text("", cx)));
+        cx.simulate_keystrokes("enter");
+        assert_eq!(v.read_with(cx, |v, _| v.sheet_problem.clone()).as_deref(), Some("Give the new thread a title"));
+        assert!(board.borrow().acts().is_empty());
+        cx.simulate_input("Renders");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(board.borrow().acts(), ["CreateThread ch_2 file_9001"]);
+        assert_eq!(board.borrow().threads("ch_2")[0].title, "Renders", "first in its channel");
+        // ⌥↓: another channel, its own threads
+        v.update(cx, |v, cx| v.open_share(cx));
+        cx.run_until_parked();
+        let before = v.read_with(cx, |v, _| v.sharing().unwrap().channel);
+        cx.simulate_keystrokes("alt-down");
+        assert_eq!(v.read_with(cx, |v, _| v.sharing().unwrap().channel), before + 1);
     }
 }

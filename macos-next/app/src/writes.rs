@@ -159,6 +159,12 @@ impl Root {
                     let _ = w.update(cx, |v, _, cx| v.refused(line.clone(), cx));
                 }
             }
+            // a file's share or deletion put back: Files says why and reads its list and the file again
+            if let Some(f) = self.files.clone() {
+                for line in refused.iter().filter(|l| l.starts_with(next_board::SHARE_REFUSED) || l.starts_with(next_board::DELETE_REFUSED)) {
+                    f.update(cx, |v, cx| v.refused(line.clone(), cx));
+                }
+            }
             // a pin put back: Undo would undo what's no longer there
             if refused.iter().any(|l| l.starts_with("Couldn't pin") || l.starts_with("Couldn't unpin")) {
                 self.pin_undo = None;
