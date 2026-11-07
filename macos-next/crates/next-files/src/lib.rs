@@ -9,8 +9,9 @@
 //! PDFKit's view, and anything else in Quick Look's, each a Mac view hosted in the window (`native`). A file whose bytes
 //! aren't on this Mac yet shows a card with its name and size.
 //!
-//! An image zooms where it is (MediaZoom.swift, `zoom`): a scroll over it zooms at the pointer, a drag pans once zoomed
-//! in, and View › Actual Size, Zoom In and Zoom Out are its while the screen has the keys (`run`). An image, a 3D model,
+//! An image zooms where it is (MediaZoom.swift, `zoom`): a scroll or a pinch over it zooms at the pointer, a drag pans
+//! once zoomed in, and View › Actual Size, Zoom In and Zoom Out are its while the screen has the keys (`run`); a PDF
+//! zooms in its own view (`native`). An image, a 3D model,
 //! a video or a timeline with versions compares one with another (`compare`): the two pictures, a divider you drag.
 //!
 //! Keys: keys.toml's files.* (← → or h l step through the thread's files, ⇧F shows the file in Finder) while the screen
@@ -271,6 +272,21 @@ pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView>
                         cx.notify();
                     }
                     v.age_status(Instant::now(), cx);
+                });
+                if ok.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        // a pinch over the image zooms it at the pointer (GPUI has no event for it: native reads them)
+        cx.spawn(async move |this, cx| {
+            loop {
+                let pinches = native::pinches().await;
+                let ok = this.update(cx, |v, cx| {
+                    for p in pinches {
+                        v.pinched(p.by, p.at, cx);
+                    }
                 });
                 if ok.is_err() {
                     break;
@@ -709,13 +725,27 @@ impl FilesView {
         pdf && self.comparing.is_none() && native::zoom_key(VIEWER, by)
     }
 
+    /// The point is over what shows of the image: the page cuts off what it has scrolled away.
+    fn over_image(&self, at: Point<Pixels>, b: Bounds<Pixels>) -> bool {
+        b.contains(&at) && self.rects.borrow().get(&A_PAGE).is_some_and(|page| page.contains(&at))
+    }
+
+    /// A pinch at a point in the window: over the image it zooms it there (true), by `1 + by`.
+    pub fn pinched(&mut self, by: f32, at: Point<Pixels>, cx: &mut Context<Self>) -> bool {
+        let Some((fit, bx, b)) = self.image_geometry() else { return false };
+        if !self.over_image(at, b) {
+            return false;
+        }
+        let p = (f32::from(at.x - b.origin.x) - bx.0 / 2., f32::from(at.y - b.origin.y) - bx.1 / 2.);
+        self.set_zoom(self.zoom.zoomed(self.zoom.scale * (1. + by), p, fit, bx), cx);
+        true
+    }
+
     /// A scroll anywhere on the screen, before the page has it: over the image it zooms at the pointer or pans, as its
     /// gesture's first move decides (zoom::ScrollLatch). True: taken, the page doesn't scroll.
     fn scrolled(&mut self, e: &ScrollWheelEvent, cx: &mut Context<Self>) -> bool {
         let Some((fit, bx, b)) = self.image_geometry() else { return false };
-        // over what shows of the image: the page cuts off what it has scrolled away
-        let shows = self.rects.borrow().get(&A_PAGE).is_some_and(|page| page.contains(&e.position));
-        let over = b.contains(&e.position) && shows;
+        let over = self.over_image(e.position, b);
         let (dx, dy, precise) = match e.delta {
             ScrollDelta::Pixels(d) => (f32::from(d.x), f32::from(d.y), true),
             ScrollDelta::Lines(d) => (d.x * 12., d.y * 12., false), // a wheel's click: 12 points
@@ -2451,6 +2481,25 @@ mod tests {
         let b = rect(&v, cx, A_VIEWER).unwrap();
         scroll(cx, b.center(), 15., TouchPhase::Moved, false);
         assert_eq!(v.read_with(cx, |v, _| v.zoom.scale), 1., "still the page's");
+    }
+
+    #[gpui::test]
+    fn a_pinch_over_the_image_zooms_at_the_pointer(cx: &mut TestAppContext) {
+        let (v, cx) = shown(cx);
+        let b = rect(&v, cx, A_VIEWER).unwrap();
+        let at = b.origin + gpui::point(b.size.width * 0.3, b.size.height * 0.6);
+        let before = spot_at(&v, cx, at);
+        assert!(v.update(cx, |v, cx| v.pinched(0.5, at, cx)));
+        assert_eq!(v.read_with(cx, |v, _| v.zoom.scale), 1.5);
+        let after = spot_at(&v, cx, at);
+        assert!((after.0 - before.0).abs() < 1e-3 && (after.1 - before.1).abs() < 1e-3, "{before:?} → {after:?}");
+        // and out, never under fit
+        assert!(v.update(cx, |v, cx| v.pinched(-0.9, at, cx)));
+        assert_eq!(v.read_with(cx, |v, _| v.zoom), zoom::ImageZoom::default());
+        // off the image: not its
+        let title = rect(&v, cx, A_TITLE).unwrap().center();
+        assert!(!v.update(cx, |v, cx| v.pinched(0.5, title, cx)));
+        assert_eq!(v.read_with(cx, |v, _| v.zoom.scale), 1.);
     }
 
     #[gpui::test]

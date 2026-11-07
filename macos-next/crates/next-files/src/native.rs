@@ -9,7 +9,8 @@
 //! A PDF zooms as ZoomingPDFView does (MediaViews.swift): from fit to 12 times it, its pinch too; ⌘-scroll zooms it
 //! at the pointer (a scroll still scrolls its pages), and `zoom_key` is View › Actual Size, Zoom In and Zoom Out. The
 //! scrolls are read from the app's queue before the view has them (an AppKit monitor, as MediaEvents.swift's), each
-//! gesture's use kept to its end (zoom::ScrollLatch).
+//! gesture's use kept to its end (zoom::ScrollLatch). The same monitor reads the window's pinches, which GPUI has no
+//! event for, and hands them on (`pinches`): over an image, the files screen zooms with them.
 //!
 //! One window: `attach(window)` once, when it opens. Elsewhere than a Mac, a slot draws nothing.
 
@@ -113,6 +114,19 @@ pub fn zoom_key(id: &str, by: i32) -> bool {
     imp::zoom_key(id, by)
 }
 
+/// A pinch in the window: how much bigger it makes things (0.1: a tenth), and where, in GPUI's window points (from
+/// the top left).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pinch {
+    pub by: f32,
+    pub at: gpui::Point<gpui::Pixels>,
+}
+
+/// The window's pinches since last asked, once there are some (never, elsewhere than a Mac).
+pub async fn pinches() -> Vec<Pinch> {
+    imp::pinches().await
+}
+
 #[cfg(not(target_os = "macos"))]
 mod imp {
     use super::*;
@@ -134,6 +148,9 @@ mod imp {
     pub fn zoom_key(_: &str, _: i32) -> bool {
         false
     }
+    pub async fn pinches() -> Vec<Pinch> {
+        std::future::pending().await
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -144,7 +161,7 @@ mod imp {
     use objc2::MainThreadMarker;
     use objc2::rc::Retained;
     use objc2::runtime::{AnyObject, ProtocolObject};
-    use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags, NSEventPhase, NSView, NSWorkspace};
+    use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags, NSEventPhase, NSEventType, NSView, NSWorkspace};
     use objc2_av_foundation::AVPlayer;
     use objc2_av_kit::{AVPlayerView, AVPlayerViewControlsStyle};
     use objc2_core_media::CMTime;
@@ -175,6 +192,8 @@ mod imp {
         /// the scrolls over a PDF, from the app's queue, and the gesture's use so far
         static MONITOR: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
         static LATCH: RefCell<zoom::ScrollLatch> = RefCell::new(zoom::ScrollLatch::default());
+        /// the pinches not yet handed on, and who's waiting for them
+        static PINCHES: RefCell<(Vec<Pinch>, Option<std::task::Waker>)> = const { RefCell::new((Vec::new(), None)) };
     }
 
     pub fn set_muted(muted: bool) {
@@ -205,13 +224,64 @@ mod imp {
             if m.borrow().is_some() {
                 return;
             }
-            // nil: taken, the view doesn't scroll
+            // nil: taken, the view doesn't scroll; a pinch goes on as well as being handed on
             let block = RcBlock::new(|e: NonNull<NSEvent>| -> *mut NSEvent {
-                if scrolled(unsafe { e.as_ref() }) { std::ptr::null_mut() } else { e.as_ptr() }
+                let ev = unsafe { e.as_ref() };
+                if ev.r#type() == NSEventType::Magnify {
+                    pinched(ev);
+                    return e.as_ptr();
+                }
+                if scrolled(ev) { std::ptr::null_mut() } else { e.as_ptr() }
             });
-            *m.borrow_mut() =
-                unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::ScrollWheel, &block) };
+            let mask = NSEventMask::ScrollWheel | NSEventMask::Magnify;
+            *m.borrow_mut() = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &block) };
         });
+    }
+
+    /// A pinch in the slots' window, kept for `pinches`, where GPUI reads a scroll (from the content's top left).
+    fn pinched(e: &NSEvent) {
+        let Some(m) = mtm() else { return };
+        let at = PARENT.with(|p| {
+            let p = p.try_borrow().ok()?;
+            let parent = p.as_ref()?;
+            let here = e.window(m).zip(parent.window()).is_some_and(|(a, b)| std::ptr::eq(&*a, &*b));
+            let l = e.locationInWindow();
+            let h = parent.bounds().size.height;
+            here.then(|| gpui::point(gpui::px(l.x as f32), gpui::px((h - l.y) as f32)))
+        });
+        let Some(at) = at else { return };
+        let waiting = PINCHES.with(|p| {
+            let mut p = p.try_borrow_mut().ok()?;
+            p.0.push(Pinch { by: e.magnification() as f32, at });
+            p.1.take()
+        });
+        // woken once it's let go of
+        if let Some(w) = waiting {
+            w.wake();
+        }
+    }
+
+    /// Ready with the pinches kept, once there are some.
+    struct Pinches;
+
+    impl std::future::Future for Pinches {
+        type Output = Vec<Pinch>;
+
+        fn poll(self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<Vec<Pinch>> {
+            PINCHES.with(|p| {
+                let mut p = p.borrow_mut();
+                if p.0.is_empty() {
+                    p.1 = Some(cx.waker().clone());
+                    std::task::Poll::Pending
+                } else {
+                    std::task::Poll::Ready(std::mem::take(&mut p.0))
+                }
+            })
+        }
+    }
+
+    pub async fn pinches() -> Vec<Pinch> {
+        Pinches.await
     }
 
     /// A scroll in the app, before any view has it: over a PDF that shows, ⌘ at its gesture's first move zooms it at
