@@ -6,6 +6,7 @@
 #   crates/next-theme     themes/*.toml as one global (`palette(cx)`), the whole-app zoom, the settings file
 #   crates/next-actions   keys/keys.toml: every action, its keys, chords; screen crates register their own
 #   crates/next-ui        shared widgets: the text input, the accessibility-tree helpers
+#   crates/next-panes     the pane area beside a thread: tiles, open/close/move, extension panes
 #   crates/next-example   the template for a screen crate: `view(board, cx)` + examples/demo.rs
 #
 # Build every worktree into one folder, so GPUI compiles once:
@@ -37,3 +38,4 @@ next-theme = { path = "crates/next-theme" }
 next-actions = { path = "crates/next-actions" }
 next-ui = { path = "crates/next-ui" }
 next-example = { path = "crates/next-example" }
+next-panes = { path = "crates/next-panes" }
