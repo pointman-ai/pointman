@@ -129,10 +129,10 @@ pub(crate) fn keep_awake(shared: &Arc<Shared>, client: &Client, machine: &str, e
         late: Some(late),
         back: Box::new(move |st, e| {
             // its field back as it was, unless it's been changed again since
-            if let Some(n) = st.nodes.iter_mut().find(|n| n.id == id2) {
-                if field(n, &key) == made {
-                    *n = with_field(n, &key, was);
-                }
+            if let Some(n) = st.nodes.iter_mut().find(|n| n.id == id2)
+                && field(n, &key) == made
+            {
+                *n = with_field(n, &key, was);
             }
             let more = st.awake.answered(&m1);
             let phase = awake::with_path(awake::refusal(status(e), &message(e)), &e2);

@@ -209,10 +209,12 @@ pub fn failure_words(path: &str, message: &str) -> String {
     };
     let words: Vec<&str> = message.split(' ').collect();
     for (key, tail) in [("most", "or less"), ("least", "or more")] {
-        if let Some(i) = words.iter().position(|w| *w == key) {
-            if i > 0 && words[i - 1] == "at" && words.get(i + 1).is_some_and(|n| n.parse::<i64>().is_ok()) {
-                return format!("{} must be {}{} {tail}.", label.0, words[i + 1], label.1);
-            }
+        if let Some(i) = words.iter().position(|w| *w == key)
+            && i > 0
+            && words[i - 1] == "at"
+            && words.get(i + 1).is_some_and(|n| n.parse::<i64>().is_ok())
+        {
+            return format!("{} must be {}{} {tail}.", label.0, words[i + 1], label.1);
         }
     }
     format!("Couldn't change “{}”.", label.0)
@@ -352,10 +354,10 @@ pub fn status(n: &Node, now: i64, offset: i64) -> String {
             None => "Asleep is allowed until you turn it back on".into(),
         };
     }
-    if s.mode.as_known() == Some(Mode::MODE_SCHEDULE) {
-        if let Some(u) = s_until {
-            return format!("Sleeps as usual · its schedule starts again {}", when(u, now, offset));
-        }
+    if s.mode.as_known() == Some(Mode::MODE_SCHEDULE)
+        && let Some(u) = s_until
+    {
+        return format!("Sleeps as usual · its schedule starts again {}", when(u, now, offset));
     }
     "Sleeps as usual".into()
 }
@@ -374,10 +376,10 @@ fn by(who: &str, why: Option<&str>) -> String {
 pub fn detail(n: &Node) -> Option<String> {
     let k = settings(n);
     let mut parts = vec![];
-    if let Some(s) = k.session.as_option() {
-        if let Some(who) = s.by.as_option().map(|m| m.name.as_str()).filter(|w| !w.is_empty()) {
-            parts.push(by(who, s.why.as_deref()));
-        }
+    if let Some(s) = k.session.as_option()
+        && let Some(who) = s.by.as_option().map(|m| m.name.as_str()).filter(|w| !w.is_empty())
+    {
+        parts.push(by(who, s.why.as_deref()));
     }
     if let Some(a) = n.awake.as_option().filter(|a| !a.others.is_empty()) {
         parts.push(format!("also held by {}", a.others.join(", ")));
@@ -590,10 +592,10 @@ impl AwakeFixture {
     pub fn take_turned_down(&mut self) -> bool {
         let any = !self.turned_down.is_empty();
         for (machine, was, made, phase) in std::mem::take(&mut self.turned_down).into_iter().rev() {
-            if let Some(nodes) = self.nodes.as_mut() {
-                if let Some(n) = nodes.iter_mut().find(|n| n.id == was.id && **n == made) {
-                    *n = was;
-                }
+            if let Some(nodes) = self.nodes.as_mut()
+                && let Some(n) = nodes.iter_mut().find(|n| n.id == was.id && **n == made)
+            {
+                *n = was;
             }
             self.phases.insert(machine, phase);
         }

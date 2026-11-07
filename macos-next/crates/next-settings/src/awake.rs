@@ -53,18 +53,18 @@ fn button(id: &str, title: impl Into<String>, detail: Option<String>, shortcut: 
 }
 
 fn failure(data: &Data, machine: &str, paths: &[&str], out: &mut Vec<Row>) {
-    if let Phase::Failed { path, message } = phase(data, machine) {
-        if paths.contains(&path.as_str()) {
-            out.push(Row {
-                id: None,
-                kind: Kind::Info {
-                    title: awake::failure_words(path, message),
-                    lines: vec!["Change it again to retry.".into()],
-                    badge: Some(("Not saved".into(), Tone::Alert)),
-                    mono: false,
-                },
-            });
-        }
+    if let Phase::Failed { path, message } = phase(data, machine)
+        && paths.contains(&path.as_str())
+    {
+        out.push(Row {
+            id: None,
+            kind: Kind::Info {
+                title: awake::failure_words(path, message),
+                lines: vec!["Change it again to retry.".into()],
+                badge: Some(("Not saved".into(), Tone::Alert)),
+                mono: false,
+            },
+        });
     }
 }
 
