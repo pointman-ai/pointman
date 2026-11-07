@@ -7,6 +7,11 @@
 //! thread list 2000s, posts 10000s; the example crate's are 50000s). Two screens of one kind in one window (two
 //! thread panels' posts) each get a scope (`set_scope`): the tree has their ids at `k * SCOPE` up, and a request for
 //! one reaches its screen with the screen's own id.
+//!
+//! The tree always has a focused node below the window while a screen is shown: the node a screen says has GPUI's focus,
+//! else the node of a shown screen's input that holds it, else the window's root view (the shell's top node). macOS's
+//! adapter answers AXFocusedUIElement with nothing for the window's own node, and agent-desktop's headless `press` then
+//! has no focused element to deliver keys to.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -32,7 +37,8 @@ pub trait Screen: Sized + 'static {
     fn fragment(&self, cx: &App) -> Fragment;
     /// The node with GPUI's keyboard focus, when it's in this screen: its input when that has the focus, else the
     /// selected row or the screen's own top node while the screen has it. None: the focus isn't here. A fragment's
-    /// own `focus` (state it keeps itself) wins over this.
+    /// own `focus` (state it keeps itself) wins over this. A shell that hands its keys to a screen it hosts may name
+    /// that screen's node, by its id in the tree: a claim counts once every shown screen's nodes are in.
     fn focus(&self, _window: &Window, _cx: &App) -> Option<NodeId> {
         None
     }
@@ -66,6 +72,9 @@ struct Host {
     seen: Option<(gpui::Size<gpui::Pixels>, bool, Option<FocusHandle>)>,
     /// each scoped screen's scope (`set_scope`): its ids in the tree are its own plus `k * SCOPE`
     scopes: HashMap<EntityId, u64>,
+    /// the window's shell (the screen that calls `request_if_changed`: its root view), whose top node has the focus
+    /// when nothing else does
+    shell: Option<EntityId>,
 }
 
 impl Host {
@@ -148,6 +157,7 @@ fn start(window: &mut Window, cx: &mut App, label: &str, a11y: Option<A11y>, rx:
         pending: false,
         seen: None,
         scopes: HashMap::new(),
+        shell: None,
     }));
     let id = window.window_handle().window_id();
     if cx.try_global::<Hosts>().is_none() {
@@ -278,8 +288,8 @@ pub fn nodes(cx: &App, window: WindowId) -> Vec<(NodeId, Node)> {
     build(&h, cx, gpui::size(gpui::px(0.), gpui::px(0.)), None).0
 }
 
-/// The node the window's tree would send as focused now (what `request` sends), for tests: the window's own top
-/// node (0) when no screen has the focus.
+/// The node the window's tree would send as focused now (what `request` sends), for tests. Never the window's own
+/// node (0) while a screen is shown.
 pub fn focused(cx: &App, window: &Window) -> NodeId {
     let Some(host) = host_of(cx, window.window_handle().window_id()) else { return NodeId(0) };
     let h = host.borrow();
@@ -301,6 +311,7 @@ pub fn request_if_changed<V: 'static>(window: &mut Window, cx: &mut Context<V>) 
     let now = (window.bounds().size, window.is_window_active(), window.focused(cx));
     {
         let mut h = host.borrow_mut();
+        h.shell = Some(cx.entity_id());
         // POINTMAN_NEXT_A11Y_EVERY=1: the tree on every frame, as before round 3 (for A/B)
         static EVERY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let every = *EVERY.get_or_init(|| std::env::var("POINTMAN_NEXT_A11Y_EVERY").is_ok_and(|v| v == "1"));
@@ -324,6 +335,7 @@ fn schedule(host: &Rc<RefCell<Host>>, window: &mut Window) {
 }
 
 fn send(host: &Rc<RefCell<Host>>, window: &mut Window, cx: &mut App) {
+    let _s = gpui::frame_stats::span("a11y: tree build + send");
     let mut h = host.borrow_mut();
     h.pending = false;
     h.dirty = false;
@@ -331,14 +343,24 @@ fn send(host: &Rc<RefCell<Host>>, window: &mut Window, cx: &mut App) {
     let h = &*h;
     let Some(a11y) = &h.a11y else { return };
     a11y.set_window_focused(window.is_window_active());
+    let u = update_of(h, cx, window);
+    let _u = gpui::frame_stats::span("a11y: update handed to AppKit bridge");
+    a11y.update(u);
+}
+
+/// The tree as `send` hands it to the adapter: every shown screen's nodes under the window's, and the focused node.
+fn update_of(h: &Host, cx: &App, window: &Window) -> TreeUpdate {
+    let _b = gpui::frame_stats::span("a11y: tree build (fragments)");
     let (nodes, focus) = build(h, cx, window.bounds().size, Some(window));
-    a11y.update(TreeUpdate { nodes, tree: Some(TreeInfo::new(NodeId(0))), tree_id: TreeId::ROOT, focus });
+    TreeUpdate { nodes, tree: Some(TreeInfo::new(NodeId(0))), tree_id: TreeId::ROOT, focus }
 }
 
 fn build(h: &Host, cx: &App, size: gpui::Size<gpui::Pixels>, window: Option<&Window>) -> (Vec<(NodeId, Node)>, NodeId) {
     let mut nodes = vec![];
     let mut roots = vec![];
-    let mut focus = NodeId(0);
+    // each shown screen's top node, and the nodes screens say have the focus, both in the order the screens were added
+    let mut tops = vec![];
+    let mut claims = vec![];
     for (e, f) in &h.fragments {
         if !h.is_shown(*e) {
             continue;
@@ -347,26 +369,47 @@ fn build(h: &Host, cx: &App, size: gpui::Size<gpui::Pixels>, window: Option<&Win
             let k = h.scope_of(*e);
             let f = shift(f, k);
             roots.push(f.root);
-            let has = |id: NodeId, nodes: &[(NodeId, Node)]| nodes.iter().any(|(n, _)| *n == id);
+            tops.push((*e, f.root));
             let own = f.focus.or_else(|| {
                 let w = window?;
                 let (_, of) = h.foci.iter().find(|(id, _)| id == e)?;
                 of(w, cx).map(|id| scoped(k, id))
             });
+            claims.extend(own);
             nodes.extend(f.nodes);
-            if let Some(id) = own
-                && has(id, &nodes)
-            {
-                focus = id;
-            }
         }
     }
+    let has = |id: NodeId| nodes.iter().any(|(n, _)| *n == id);
+    // the last claim whose node is in the tree, else the input GPUI's focus is in, else the window's root view
+    let focus = claims
+        .iter()
+        .rev()
+        .copied()
+        .find(|id| has(*id))
+        .or_else(|| window.and_then(|w| holder(h, cx, w).filter(|id| has(*id))))
+        .or_else(|| h.shell.and_then(|s| tops.iter().find(|(e, _)| *e == s)).or(tops.first()).map(|(_, id)| *id))
+        .unwrap_or(NodeId(0));
     let mut root = Node::new(Role::Window);
     root.set_label(h.label.clone());
     root.set_bounds(arect(gpui::Bounds { origin: gpui::point(gpui::px(0.), gpui::px(0.)), size }));
     root.set_children(roots);
     nodes.push((NodeId(0), root));
     (nodes, focus)
+}
+
+/// The node of a shown screen's input (`focus_handles`) that has GPUI's focus, or failing that, holds it.
+fn holder(h: &Host, cx: &App, window: &Window) -> Option<NodeId> {
+    let handles: Vec<(NodeId, FocusHandle)> = h
+        .handles
+        .iter()
+        .filter(|(e, _)| h.is_shown(*e))
+        .flat_map(|(e, f)| f(cx).into_iter().map(|(n, hd)| (scoped(h.scope_of(*e), n), hd)))
+        .collect();
+    handles
+        .iter()
+        .find(|(_, hd)| hd.is_focused(window))
+        .or_else(|| handles.iter().find(|(_, hd)| hd.contains_focused(window, cx)))
+        .map(|(n, _)| *n)
 }
 
 #[cfg(test)]
@@ -447,5 +490,123 @@ mod tests {
         cx.update(|_, cx| set_scope(cx, window, east.entity_id(), 0));
         let nodes = cx.update(|_, cx| super::nodes(cx, window));
         assert!(!nodes.iter().any(|(n, _)| n.0 >= SCOPE), "no scoped ids left");
+    }
+
+    /// a window's shell: its top node 30, and it calls `request_if_changed` as it renders, as the app's root view does
+    struct Shell;
+
+    impl Render for Shell {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            request_if_changed(window, cx);
+            gpui::Empty
+        }
+    }
+
+    impl Screen for Shell {
+        fn rects(&self) -> Rects {
+            Rects::default()
+        }
+        fn fragment(&self, _: &App) -> Fragment {
+            let mut n = Node::new(Role::Group);
+            n.set_label("Shell");
+            Fragment { root: NodeId(30), nodes: vec![(NodeId(30), n)], focus: None }
+        }
+        fn act(&mut self, _: &ActionRequest, _: &mut Context<Self>) -> bool {
+            false
+        }
+    }
+
+    /// a screen with one input (node 21 in its group 20) that names it in `focus_handles` but never says it has the focus
+    struct Field {
+        handle: FocusHandle,
+    }
+
+    impl Render for Field {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            gpui::Empty
+        }
+    }
+
+    impl Screen for Field {
+        fn rects(&self) -> Rects {
+            Rects::default()
+        }
+        fn fragment(&self, _: &App) -> Fragment {
+            let mut input = Node::new(Role::TextInput);
+            input.set_label("Field");
+            let mut group = Node::new(Role::Group);
+            group.set_children(vec![NodeId(21)]);
+            Fragment { root: NodeId(20), nodes: vec![(NodeId(21), input), (NodeId(20), group)], focus: None }
+        }
+        fn focus_handles(&self, _: &App) -> Vec<(NodeId, FocusHandle)> {
+            vec![(NodeId(21), self.handle.clone())]
+        }
+        fn act(&mut self, _: &ActionRequest, _: &mut Context<Self>) -> bool {
+            false
+        }
+    }
+
+    /// What macOS's adapter answers AXFocusedUIElement with, for this tree in a key window: accesskit_macos's `focus`
+    /// (accesskit_consumer's focused node, if the filter keeps it and it isn't the window). None: no focused element,
+    /// which agent-desktop's headless `press` refuses.
+    fn answered(update: TreeUpdate) -> Option<(u64, Role)> {
+        let tree = accesskit_consumer::Tree::new(update, true);
+        let state = tree.state();
+        let node = state.focus()?;
+        let kept = accesskit_consumer::common_filter(&node) == accesskit_consumer::FilterResult::Include;
+        (kept && node.role() != Role::Window).then(|| ((u128::from(node.id()) >> 64) as u64, node.role()))
+    }
+
+    fn sent(cx: &mut gpui::VisualTestContext) -> TreeUpdate {
+        cx.update(|window, cx| {
+            let host = host_of(cx, window.window_handle().window_id()).expect("the window's host");
+            let h = host.borrow();
+            update_of(&h, cx, window)
+        })
+    }
+
+    #[gpui::test]
+    fn the_tree_always_has_a_focused_node_the_adapter_answers(cx: &mut TestAppContext) {
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            attach_untethered(window, cx, "Focus");
+            Shell
+        });
+        let field = cx.update(|_, cx| cx.new(|cx| Field { handle: cx.focus_handle() }));
+        let rows = cx.update(|_, cx| cx.new(|_| Rows { name: "Rows", got: Rc::new(Cell::new(0)) }));
+        let window = cx.update(|window, _| window.window_handle().window_id());
+        cx.update(|_, cx| {
+            add_screen(cx, &field); // added before the shell, as the app's reply box is
+            add_screen(cx, &shell);
+            show_only(cx, window, &[field.entity_id(), shell.entity_id()]);
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+
+        // nothing has GPUI's focus: the window's root view, the shell (not the screen added first, nor the window)
+        assert_eq!(cx.update(|window, cx| focused(cx, window)), NodeId(30));
+        assert_eq!(answered(sent(cx)), Some((30, Role::Group)), "the adapter answers the shell's node");
+
+        // the field's handle has it, and the field doesn't say so: its node from `focus_handles`
+        cx.update(|window, cx| window.focus(&field.read(cx).handle.clone()));
+        assert_eq!(cx.update(|window, cx| focused(cx, window)), NodeId(21));
+        assert_eq!(answered(sent(cx)), Some((21, Role::TextInput)));
+
+        // a screen that says where its focus is wins over both
+        cx.update(|_, cx| {
+            add_screen(cx, &rows);
+            show_only(cx, window, &[field.entity_id(), shell.entity_id(), rows.entity_id()]);
+        });
+        assert_eq!(answered(sent(cx)), Some((8, Role::ListItem)));
+
+        // a claim of a node that isn't in the tree doesn't count: back to the field
+        cx.update(|_, cx| show_only(cx, window, &[field.entity_id(), shell.entity_id()]));
+        assert_eq!(answered(sent(cx)), Some((21, Role::TextInput)));
+
+        // the window's own node only when no screen is shown at all, and the adapter answers nothing for it
+        cx.update(|window, cx| {
+            window.blur();
+            show_only(cx, window.window_handle().window_id(), &[]);
+        });
+        assert_eq!(cx.update(|window, cx| focused(cx, window)), NodeId(0));
+        assert_eq!(answered(sent(cx)), None, "a window's node is never the adapter's focused element");
     }
 }

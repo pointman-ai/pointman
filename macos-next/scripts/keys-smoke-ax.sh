@@ -114,14 +114,18 @@ snap() {
     fi
 }
 
+# A window's id by its title. The main window is "Pointman Next", or "pointman-next" as agent-desktop 1.0.2 names it
+# (the binary's name): the exact title first, then that spelling.
 window_id() {
     "$AD" list-windows --app "$APP" 2>/dev/null | python3 -I -c '
 import json, sys
 title = sys.argv[1]
+names = [title] + (["pointman-next"] if title == "Pointman Next" else [])
 d = json.load(sys.stdin).get("data") or {}
 ws = d.get("windows") if isinstance(d, dict) else d
-for w in ws or []:
-    if (w.get("title") or "") == title:
+for name in names:
+    w = next((w for w in ws or [] if (w.get("title") or "") == name), None)
+    if w:
         print(w.get("id") or "")
         break
 ' "$1"

@@ -224,6 +224,7 @@ fn panel_kind(s: &mut harness::Smoke, tile: u64) -> &'static str {
         Some(Panel::Project(_)) => "project",
         Some(Panel::Workflows(_)) => "workflows",
         Some(Panel::Traces(_)) => "traces",
+        Some(Panel::Trace(_, _)) => "trace",
     })
 }
 

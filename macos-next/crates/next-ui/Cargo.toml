@@ -18,3 +18,7 @@ accesskit_macos = "0.27"
 objc2 = "0.6"
 objc2-foundation = "0.3"
 objc2-app-kit = "0.3"
+
+[dev-dependencies]
+# the tests read the tree as macOS's adapter does (accesskit_macos's focused element): the version accesskit_macos uses
+accesskit_consumer = "0.39"

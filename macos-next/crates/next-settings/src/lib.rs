@@ -204,6 +204,7 @@ impl SettingsView {
             loop {
                 cx.background_executor().timer(FOLLOW).await;
                 let followed = this.update(cx, |v, cx| {
+                    let _s = gpui::frame_stats::span("Settings: follow (500 ms board re-read)");
                     if v.board.borrow().version() != v.seen {
                         v.read_board();
                         v.rebuild(false);

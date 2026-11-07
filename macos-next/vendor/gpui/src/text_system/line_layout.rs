@@ -584,6 +584,7 @@ impl LineLayoutCache {
         } else {
             crate::frame_stats::count("text: line shaped (CoreText)");
             let text = SharedString::from(text);
+            let _s = crate::frame_stats::span("text: shaped line (CoreText, incl. font fallback)");
             let mut layout = self
                 .platform_text_system
                 .layout_line(&text, font_size, runs);
