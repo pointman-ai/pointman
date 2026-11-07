@@ -35,3 +35,4 @@ next-theme = { path = "crates/next-theme" }
 next-actions = { path = "crates/next-actions" }
 next-ui = { path = "crates/next-ui" }
 next-example = { path = "crates/next-example" }
+next-settings = { path = "crates/next-settings" }
