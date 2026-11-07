@@ -33,7 +33,8 @@ pub use text_input::{Submitted, TextInput};
 /// where elements ended up (window points), by node id
 pub type Rects = Rc<RefCell<HashMap<u64, Bounds<Pixels>>>>;
 
-/// Records where this element ends up. Put it inside a `relative()` element, as a child.
+/// Records where this element ends up. Put it inside a `relative()` element, as a child. It covers the parent's whole
+/// box: its edges, not its content's (an absolute child with `size_full` and no insets starts inside the parent's padding).
 pub fn track(rects: &Rects, id: u64) -> impl IntoElement + use<> {
     let rects = rects.clone();
     canvas(
@@ -43,7 +44,10 @@ pub fn track(rects: &Rects, id: u64) -> impl IntoElement + use<> {
         |_, _, _, _| {},
     )
     .absolute()
-    .size_full()
+    .top(gpui::px(0.))
+    .left(gpui::px(0.))
+    .right(gpui::px(0.))
+    .bottom(gpui::px(0.))
 }
 
 pub fn arect(b: Bounds<Pixels>) -> accesskit::Rect {
