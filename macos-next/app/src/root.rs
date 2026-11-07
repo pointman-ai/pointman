@@ -696,6 +696,15 @@ impl Root {
     /// Does an action of keys.toml's: from its key, or from its menu item. False: nothing here to do (or not built
     /// yet, which the status line says).
     pub fn run(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // with Files' image, PDF or video open and the screen holding the keys, the zoom keys are its own (MediaZoom.swift)
+        if matches!(id, "view.zoom_in" | "view.zoom_out" | "view.actual_size")
+            && self.place == Place::Files
+            && let Some(f) = self.files.clone()
+            && f.read(cx).focus_handle(cx).contains_focused(window, cx)
+            && f.update(cx, |f, cx| f.run(id, cx))
+        {
+            return true;
+        }
         let channels = sidebar::channel_order(&self.rows);
         let cur_channel = match &self.place {
             Place::Channel(c) => channels.iter().position(|x| x == c),
@@ -1537,6 +1546,43 @@ mod tests {
 
     fn ids(cx: &mut gpui::VisualTestContext, window: gpui::WindowId) -> Vec<u64> {
         cx.update(|_, cx| a11y::nodes(cx, window).iter().map(|(id, _)| id.0).collect())
+    }
+
+    #[gpui::test]
+    fn the_zoom_keys_zoom_the_open_image_while_files_has_the_keys_else_the_app(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(next_board::fixture(), next_theme::settings::Settings::default(), window, cx)
+        });
+        cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(900.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+        };
+        // thr_30002's files: an image first
+        root.update(cx, |r, _| {
+            r.open_place(Place::Files);
+            // the thread whose files the screen shows (open_place keeps the one open before)
+            r.last_thread = Some("thr_30002".into());
+        });
+        draw(cx);
+        let files = root.read_with(cx, |r, _| r.files.clone()).expect("the files screen");
+        let app_zoom = root.read_with(cx, |r, _| r.zoom);
+        cx.update(|window, cx| window.focus(&files.focus_handle(cx)));
+        draw(cx);
+        cx.update(|window, cx| assert!(root.update(cx, |r, cx| r.run("view.zoom_in", window, cx))));
+        draw(cx);
+        assert_eq!(files.read_with(cx, |f, _| f.zoom().scale), 1.5, "the image, by half again");
+        assert_eq!(root.read_with(cx, |r, _| r.zoom), app_zoom, "not the app");
+        cx.update(|window, cx| assert!(root.update(cx, |r, cx| r.run("view.actual_size", window, cx))));
+        assert_eq!(files.read_with(cx, |f, _| f.zoom().scale), 1., "back to fit");
+        // the keys elsewhere: the app's zoom
+        cx.update(|window, cx| window.focus(&root.read(cx).focus));
+        cx.update(|window, cx| assert!(root.update(cx, |r, cx| r.run("view.zoom_in", window, cx))));
+        assert!(root.read_with(cx, |r, _| r.zoom) > app_zoom, "the app zooms");
+        assert_eq!(files.read_with(cx, |f, _| f.zoom().scale), 1.);
     }
 
     #[gpui::test]
