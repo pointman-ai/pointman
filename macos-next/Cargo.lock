@@ -3843,6 +3843,7 @@ dependencies = [
  "next-board",
  "next-theme",
  "next-ui",
+ "serde_json",
 ]
 
 [[package]]

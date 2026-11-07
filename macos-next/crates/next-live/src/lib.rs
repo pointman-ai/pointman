@@ -6,7 +6,9 @@
 //! `futures::executor::block_on`'d on these two threads.
 
 pub mod open;
+mod settings;
 pub mod terminal;
+mod traces;
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -38,6 +40,10 @@ enum Want {
     Nodes,
     /// this Mac's device as core has it now (ListDevices)
     Device,
+    /// the workspace's own settings: its trace_days (GetWorkspace)
+    Workspace,
+    /// the vault's items by name (ListSecrets)
+    Secrets,
     Stop,
 }
 
@@ -64,6 +70,10 @@ struct State {
     loaded: bool,
     error: Option<String>,
     asked: BTreeSet<Want>,
+    /// how many days the workspace keeps agents' runs' words, 0 for good; None until core has said
+    trace_days: Option<i32>,
+    /// the vault's items: names, kinds, notes, expiry (never a value)
+    secrets: Vec<pb::Secret>,
 }
 
 struct Shared {
@@ -85,6 +95,9 @@ struct Shared {
     /// a machine key waiting for the person to compare, and where their answer goes
     key_check: Mutex<Option<(KeyCheck, Sender<bool>)>>,
     open_problem: Mutex<Option<String>>,
+    /// threads' traces, and what their loader is asked for (traces.rs)
+    traces: Mutex<traces::Traces>,
+    trace_asks: Mutex<Sender<traces::Ask>>,
 }
 
 impl Shared {
@@ -156,6 +169,7 @@ impl LiveBoard {
     pub fn with_client(client: Client) -> LiveBoard {
         let (tx, rx) = channel();
         let (events, up) = client.stream(None);
+        let (trace_tx, trace_rx) = channel();
         let shared = Arc::new(Shared {
             state: Mutex::new(State::default()),
             version: AtomicU64::new(1),
@@ -169,10 +183,14 @@ impl LiveBoard {
             trust: Mutex::new(None),
             key_check: Mutex::new(None),
             open_problem: Mutex::new(None),
+            traces: Mutex::default(),
+            trace_asks: Mutex::new(trace_tx),
         });
         shared.want(Want::Everything);
         let (s, c) = (shared.clone(), client.clone());
         std::thread::Builder::new().name("live-loader".into()).spawn(move || load_loop(s, c, rx)).unwrap();
+        let (s, c) = (shared.clone(), client.clone());
+        std::thread::Builder::new().name("live-traces".into()).spawn(move || traces::load_loop(s, c, trace_rx)).unwrap();
         let s = shared.clone();
         std::thread::Builder::new().name("live-events".into()).spawn(move || follow_events(s, events)).unwrap();
         LiveBoard { shared, client }
@@ -385,12 +403,20 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
             if shared.key.lock().unwrap().is_some() {
                 let _ = device_of(shared, client);
             }
+            // Settings' (a refusal there isn't the board's either)
+            for w in [Want::Workspace, Want::Secrets] {
+                if let Err(e) = serve(shared, client, &w) {
+                    eprintln!("pointman-next: {w:?}: {e}");
+                }
+            }
             shared.state.lock().unwrap().loaded = true;
             Ok(())
         }
         Want::Terminals => terminals_of(shared, client),
         Want::Nodes => nodes_of(shared, client),
         Want::Device => device_of(shared, client),
+        Want::Workspace => settings::workspace_of(shared, client),
+        Want::Secrets => settings::secrets_of(shared, client),
         Want::Lists => lists(shared, client),
         Want::Threads(c) => threads(shared, client, c),
         Want::Posts(t) => posts_of(shared, client, t),
@@ -503,7 +529,10 @@ fn follow_events(
             Ok(Heard::Event(event)) => apply(&shared, event),
             Ok(Heard::Frame(frame)) => route(&shared, frame),
             // behind, or reconnected: what's cached may be stale
-            Err(pointman_client::Error::Gap(_)) => shared.want(Want::Everything),
+            Err(pointman_client::Error::Gap(_)) => {
+                shared.want(Want::Everything);
+                traces::rehold(&shared);
+            }
             Err(pointman_client::Error::Refused(m)) => {
                 shared.state.lock().unwrap().error = Some(m);
                 shared.changed();
@@ -513,6 +542,7 @@ fn follow_events(
                 shared.state.lock().unwrap().error = Some(e.to_string());
                 shared.changed();
                 shared.want(Want::Lists); // (the next success clears it, and what was missed comes with it)
+                traces::rehold(&shared); // (it reconnects, and core has forgotten what it held)
             }
         }
     }
@@ -546,6 +576,12 @@ fn apply(shared: &Shared, event: pb::Event) {
     match event.payload {
         // one of your devices changed: this Mac's may have been let in
         Some(P::DeviceUpdated(_)) => shared.want(Want::Device),
+        // a held trace's run did more, or one started or ended: its newest page again
+        Some(P::RunEvents(_)) => traces::heard(shared, Some(thread.as_str()).filter(|t| !t.is_empty())),
+        Some(P::RunUpdated(r)) => {
+            let of = r.run.as_option().and_then(|run| run.thread.as_option()).map(|t| t.id.clone()).filter(|t| !t.is_empty());
+            traces::heard(shared, of.as_deref().or(Some(thread.as_str()).filter(|t| !t.is_empty())));
+        }
         // a node came or went: its machine's terminals are Away or back
         Some(P::NodeUpdated(n)) => match n.now.into_option() {
             Some(now) => {
@@ -845,6 +881,23 @@ impl Board for LiveBoard {
 
     fn refresh(&mut self) {
         self.shared.want(Want::Everything);
+        traces::refresh(&self.shared);
+    }
+
+    fn trace(&self, thread: &str) -> Option<pb::WaterfallView> {
+        traces::newest(&self.shared, thread)
+    }
+
+    fn trace_before(&self, thread: &str, until_ms: i64) -> next_board::TracePage {
+        traces::before(&self.shared, thread, until_ms)
+    }
+
+    fn trace_days(&self) -> Option<i32> {
+        self.shared.state.lock().unwrap().trace_days
+    }
+
+    fn secrets(&self) -> Vec<pb::Secret> {
+        self.shared.state.lock().unwrap().secrets.clone()
     }
 }
 

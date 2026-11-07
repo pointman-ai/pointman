@@ -115,17 +115,22 @@ pub const ITEMS: &[Item] = &[
     item("account.this-device", "This device", Account, "fingerprint key secure enclave"),
     item("account.devices", "Devices", Account, "let in remove trust iphone ipad mac waiting"),
     item("account.sign-ins", "Apps signed in as you", Account, "sign-ins tokens cli pointman sign out lost phone"),
+    item("general.links", "Open web links in", General, "browser pane safari app.links.open"),
     item("general.notifications", "Notifications", General, "banners alerts mentions dms replies badge notify"),
     item("general.zoom", "Zoom", General, "size bigger smaller actual size text scale"),
     item("general.vim", "Vim keys", General, "vim reply box compose normal insert visual mode modal editing compose.vim"),
     item("appearance.theme", "Theme", Appearance, "look automatic dark light colours colors night day dusk aurora"),
     item("keys.actions", "Keyboard shortcuts", Keys, "keys bindings shortcuts rebind hotkeys record app.keys"),
+    item("terminals.list", "Your terminals", Terminals, "terminals open shells sessions machines devices away approve here"),
     item("terminals.app", "Terminal settings", Terminals, "ghostty terminal theme opacity on exit"),
     item("agents.extensions", "Extensions", Agents, "integrations plugins mcp servers tools connectors github linear clients sign in nodes"),
     item("agents.profiles", "Agent profiles", Agents, "profile spawn agents packaged marketplace"),
     item("machines.list", "Keep awake", Machines, "machines nodes awake sleep online version disk sessions node.toml caffeinate"),
     item("security.machines", "Machine keys", Security, "machines approve fingerprint nodes keys secrets"),
+    item("security.vault", "Vault", Security, "secrets passwords tokens api keys revoke"),
+    item("security.traces", "Traces kept for", Security, "workspace agents runs records words logs retention delete days year forever privacy trace_days"),
     item("advanced.connection", "Connection", Advanced, "server version live updates polling core"),
+    item("advanced.storage", "Storage", Advanced, "cache clear images offline downloaded space disk size folder"),
     item("advanced.files", "Settings file", Advanced, "settings.toml config file path keys theme zoom"),
     item("advanced.about", "About Pointman Next", Advanced, "version build gpui"),
 ];
@@ -192,6 +197,13 @@ mod tests {
         assert!(ids("keys").contains(&"keys.actions"), "a dotted word: app.keys");
         assert!(ids("awake").contains(&"machines.list"));
         assert_eq!(ids("machine keys")[0], "security.machines");
+        assert_eq!(ids("vault"), vec!["security.vault"]);
+        assert!(ids("secrets").contains(&"security.vault"));
+        assert_eq!(ids("retention"), vec!["security.traces"]);
+        assert_eq!(ids("trace_days"), vec!["security.traces"]);
+        assert_eq!(ids("cache"), vec!["advanced.storage"]);
+        assert_eq!(ids("browser"), vec!["general.links"]);
+        assert_eq!(ids("your terminals")[0], "terminals.list");
         assert!(ids("").is_empty());
         assert!(ids("zzzz").is_empty());
     }

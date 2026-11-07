@@ -468,6 +468,16 @@ pub trait Board {
     fn extensions(&self) -> Vec<Extension> {
         vec![]
     }
+    /// how many days core keeps agents' runs' words, 0 for good (`GetWorkspace`'s `workspace.trace_days`); None: not
+    /// loaded yet
+    fn trace_days(&self) -> Option<i32> {
+        None
+    }
+    /// the vault's items by name, with their kind, note and expiry (`ListSecrets`): never a value, which core doesn't
+    /// have
+    fn secrets(&self) -> Vec<pb::Secret> {
+        vec![]
+    }
 
     // Traces and telemetry (next-trace). Defaults say "nothing yet", so a board that hasn't these still builds.
 
@@ -1137,6 +1147,14 @@ impl Board for FixtureBoard {
         settings_fixture::extensions()
     }
 
+    fn trace_days(&self) -> Option<i32> {
+        Some(settings_fixture::TRACE_DAYS)
+    }
+
+    fn secrets(&self) -> Vec<pb::Secret> {
+        settings_fixture::secrets()
+    }
+
     fn trace(&self, thread: &str) -> Option<pb::WaterfallView> {
         if thread == "thr_28818" {
             // live, as if its last span had just happened: `started` moves to the fixture's making
@@ -1534,6 +1552,36 @@ mod tests {
         assert_eq!(resolve.nodes[0].state.as_deref(), Some("failed"));
         assert_eq!(resolve.nodes[0].machine.as_option().unwrap().name, "mac-m4");
         assert!(ext.iter().any(|e| e.kind == pb::extension::Kind::KIND_PROFILE));
+    }
+
+    #[test]
+    fn the_workspaces_trace_days_and_the_vaults_names_read_through_the_api_types() {
+        let b = FixtureBoard::new();
+        assert_eq!(b.trace_days(), Some(90));
+        let vault = b.secrets();
+        assert_eq!(vault.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["GRAFANA_API_KEY", "rota.work", "YOUTUBE_OAUTH", "NEW_TOKEN"]);
+        assert_eq!(vault[1].kind, pb::secret::Kind::KIND_ENV);
+        assert_eq!(vault[1].keys, ["ROTA_USER", "ROTA_PASSWORD"]);
+        assert!(vault[2].expired && vault[2].expires_at.is_set());
+        assert_eq!(vault[0].log[0].detail.as_deref(), Some("curl -H @grafana.hdr https://grafana.example/api"));
+        // a board that hasn't them: not loaded, none
+        struct Bare;
+        impl Board for Bare {
+            fn me(&self) -> String { String::new() }
+            fn counts(&self) -> Counts { Counts::default() }
+            fn projects(&self) -> Vec<Project> { vec![] }
+            fn channels(&self) -> Vec<Channel> { vec![] }
+            fn groups(&self) -> Vec<Group> { vec![] }
+            fn threads(&self, _: &str) -> Vec<Thread> { vec![] }
+            fn inbox(&self) -> Vec<Thread> { vec![] }
+            fn needs_you(&self) -> Vec<Thread> { vec![] }
+            fn tasks(&self, _: &str) -> Vec<Task> { vec![] }
+            fn panes(&self) -> Vec<Pane> { vec![] }
+            fn posts(&self, _: &str) -> Vec<Post> { vec![] }
+            fn reply(&mut self, _: &str, _: &str) -> Option<Post> { None }
+            fn read(&mut self, _: &str) {}
+        }
+        assert_eq!((Bare.trace_days(), Bare.secrets().len()), (None, 0));
     }
 
     #[test]

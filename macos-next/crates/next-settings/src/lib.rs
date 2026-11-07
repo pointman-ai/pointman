@@ -12,6 +12,7 @@
 
 pub mod pages;
 pub mod rows;
+pub mod storage;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -52,6 +53,9 @@ const A_OPTION0: u64 = 151_000;
 const A_ROW0: u64 = 152_000;
 const A_END: u64 = 160_000;
 
+/// How often it looks at the board's version.
+const FOLLOW: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// Where the keys are: the search field, the list of pages (as one), or the page (its row being `stop`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
@@ -83,6 +87,8 @@ pub struct SettingsView {
     settings: Settings,
     keys: Keys,
     data: Data,
+    /// the board's version when `data` was read: a later one is read again (`follow`)
+    seen: u64,
     page: Page,
     rows: Vec<Row>,
     /// the row the keys are on (a stop), on the page
@@ -159,12 +165,14 @@ impl SettingsView {
         let mut keys = Keys::builtin();
         keys.adopt(&settings.keys);
         let data = Data::of(&*board.borrow());
+        let seen = board.borrow().version();
         let mut v = SettingsView {
             board,
             file,
             settings,
             keys,
             data,
+            seen,
             page: Page::Account,
             rows: vec![],
             stop: None,
@@ -184,7 +192,46 @@ impl SettingsView {
             _subs: subs,
         };
         v.rebuild(true);
+        v.measure(cx);
+        SettingsView::follow(cx);
         v
+    }
+
+    /// Looks at the board's version every half second while the view lives, as the app's window does: a live board's
+    /// answers come after Settings opened (Traces kept for, the vault, your terminals), and show without opening it again.
+    fn follow(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(FOLLOW).await;
+                let followed = this.update(cx, |v, cx| {
+                    if v.board.borrow().version() != v.seen {
+                        v.read_board();
+                        v.rebuild(false);
+                        cx.notify();
+                    }
+                });
+                if followed.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Measures Pointman Next's own folder (the settings file's) on the background executor; Storage's row shows it
+    /// once it's in.
+    fn measure(&mut self, cx: &mut Context<Self>) {
+        let Some(folder) = self.file.parent().map(Path::to_path_buf) else { return };
+        let task = cx.background_spawn(async move { storage::measure(&folder) });
+        cx.spawn(async move |this, cx| {
+            let measured = task.await;
+            let _ = this.update(cx, |v, cx| {
+                v.data.storage = Some(measured);
+                v.rebuild(false);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     // ---- what it shows
@@ -243,9 +290,19 @@ impl SettingsView {
     /// Reads the board and the settings file again (the app's refresh, or a change from outside).
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.board.borrow_mut().refresh();
-        self.data = Data::of(&*self.board.borrow());
+        self.read_board();
         self.reload_settings();
+        self.measure(cx);
         cx.notify();
+    }
+
+    /// What the board has now, keeping what was measured here.
+    fn read_board(&mut self) {
+        let storage = self.data.storage.take();
+        let board = self.board.borrow();
+        self.seen = board.version();
+        self.data = Data::of(&*board);
+        self.data.storage = storage;
     }
 
     fn reload_settings(&mut self) {
