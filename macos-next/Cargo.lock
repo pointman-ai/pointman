@@ -3886,6 +3886,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "next-today"
+version = "0.0.0"
+dependencies = [
+ "gpui",
+ "gpui-a11y",
+ "next-actions",
+ "next-board",
+ "next-panes",
+ "next-posts",
+ "next-theme",
+ "next-ui",
+ "serde_json",
+]
+
+[[package]]
 name = "next-trace"
 version = "0.0.0"
 dependencies = [
