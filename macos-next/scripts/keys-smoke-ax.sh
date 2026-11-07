@@ -10,7 +10,8 @@
 #   AGENT_DESKTOP=path/to/agent-desktop ...             # else the PATH's, else the desktop extension's
 #
 # On the Air, through its lock:  sh ~/lane/heavy.sh run <handle> "keys-smoke-ax" -- macos-next/scripts/keys-smoke-ax.sh
-# It opens a window (each scenario launches its own app, on fixtures, with a scratch settings file), so never on mac-m4.
+# It opens a window (each scenario launches its own app, on fixtures, with a fresh scratch folder for the settings file
+# and what the app keeps beside it, its drafts and layouts), so never on mac-m4.
 # Exits 1 when a check fails, 2 when it can't run.
 set -uo pipefail
 
@@ -44,6 +45,8 @@ fi
 work="$(mktemp -d "${TMPDIR:-/tmp}/keys-smoke-ax.XXXXXX")"
 pid=""
 APP=""
+# the main window's id while its app runs (start_app finds it once)
+MAIN_WIN=""
 passed=0 failed=0 skipped=0
 failures=()
 
@@ -52,8 +55,9 @@ failures=()
 # Reads a snapshot (stdin) for one question; prints the answer, exits 1 when there's none.
 #   selected <name-prefix>   the selected row's name under the node whose name starts with the prefix
 #   has <name-prefix>        whether a node's name starts with it
-#   focused                  the focused node: role, name and value, tab-separated
-#   value <role>             the value of the first node of that role (textfield: the reply box)
+#   focused                  the focused node: role, name and value, tab-separated, on one line (a new line as \n)
+#   value <role>             the value of the first node of that role (textfield: the reply box), as it is: no new
+#                            line added
 #   children <name-prefix>   the names of the node's children, one a line (the panels, in reading order)
 axq() {
     python3 -I -c '
@@ -83,7 +87,7 @@ if q[0] == "has":
 if q[0] == "focused":
     for n in walk(tree):
         if "focused" in states(n):
-            print("\t".join([n.get("role") or "", n.get("name") or "", str(n.get("value") or "")]))
+            print("\t".join([n.get("role") or "", n.get("name") or "", str(n.get("value") or "")]).replace("\n", "\\n"))
             sys.exit(0)
     sys.exit(1)
 if q[0] == "children":
@@ -96,7 +100,7 @@ if q[0] == "children":
 if q[0] == "value":
     for n in walk(tree):
         if (n.get("role") or "").lower() == q[1]:
-            print(n.get("value") or "")
+            sys.stdout.write(str(n.get("value") or ""))
             sys.exit(0)
     sys.exit(1)
 sys.exit(2)
@@ -106,7 +110,11 @@ sys.exit(2)
 # The main window's tree (or another window's, by title), as JSON.
 snap() {
     local title="${1:-Pointman Next}" win
-    win="$(window_id "$title")"
+    if [[ "$title" == "Pointman Next" && -n "$MAIN_WIN" ]]; then
+        win="$MAIN_WIN"
+    else
+        win="$(window_id "$title")"
+    fi
     if [[ -n "$win" ]]; then
         "$AD" snapshot --app "$APP" --window-id "$win" --compact --max-depth 40 2>/dev/null
     else
@@ -114,21 +122,43 @@ snap() {
     fi
 }
 
-# A window's id by its title. The main window is "Pointman Next", or "pointman-next" as agent-desktop 1.0.2 names it
-# (the binary's name): the exact title first, then that spelling.
+# A window's id by its title. agent-desktop's list-windows has the windows' own titles only where the node may record
+# the screen; without that it names every window for the binary ("pointman-next", the main window and Settings alike).
+# So: the window list's title when one matches, else the window whose tree names it (its window node: "Pointman Next",
+# "Settings").
 window_id() {
-    "$AD" list-windows --app "$APP" 2>/dev/null | python3 -I -c '
+    local title="$1" ids w
+    ids="$("$AD" list-windows --app "$APP" 2>/dev/null | python3 -I -c '
 import json, sys
 title = sys.argv[1]
-names = [title] + (["pointman-next"] if title == "Pointman Next" else [])
-d = json.load(sys.stdin).get("data") or {}
-ws = d.get("windows") if isinstance(d, dict) else d
-for name in names:
-    w = next((w for w in ws or [] if (w.get("title") or "") == name), None)
-    if w:
+try:
+    d = json.load(sys.stdin).get("data") or {}
+except Exception:
+    sys.exit(0)
+ws = (d.get("windows") if isinstance(d, dict) else d) or []
+w = next((w for w in ws if (w.get("title") or "") == title), None)
+if w:
+    print("=" + (w.get("id") or ""))
+else:
+    for w in ws:
         print(w.get("id") or "")
-        break
-' "$1"
+' "$title")"
+    if [[ "$ids" == "="* ]]; then
+        echo "${ids#=}"
+        return
+    fi
+    for w in $ids; do
+        if [[ "$("$AD" snapshot --app "$APP" --window-id "$w" --compact --max-depth 1 2>/dev/null | python3 -I -c '
+import json, sys
+try:
+    print(((json.load(sys.stdin).get("data") or {}).get("tree") or {}).get("name") or "")
+except Exception:
+    pass
+')" == "$title" ]]; then
+            echo "$w"
+            return
+        fi
+    done
 }
 
 # keys.toml's spelling, as agent-desktop presses it: "opt+cmd+up" → alt+cmd+up, enter → return; "g>g" is two presses;
@@ -150,7 +180,11 @@ key() {
 # ---- the app, one per scenario
 
 start_app() {
-    env -u POINTMAN_SERVER -u POINTMAN_TOKEN POINTMAN_NEXT_SETTINGS="$work/settings.toml" POINTMAN_NEXT_THEME=night \
+    # a fresh folder each launch: the settings file, and the drafts and layouts the app keeps beside it (a draft left in
+    # the reply box by one scenario would be the next one's, as the app keeps drafts through a quit)
+    rm -rf "$work/state"
+    mkdir -p "$work/state"
+    env -u POINTMAN_SERVER -u POINTMAN_TOKEN POINTMAN_NEXT_SETTINGS="$work/state/settings.toml" POINTMAN_NEXT_THEME=night \
         "$BIN" >>"$work/app.log" 2>&1 &
     pid=$!
     for _ in $(seq 1 60); do
@@ -171,9 +205,12 @@ def walk(o):
 walk(json.load(sys.stdin))
 ' "$pid")"
         fi
-        if [[ -n "$APP" && -n "$(window_id "Pointman Next")" ]]; then
-            sleep 0.8
-            return 0
+        if [[ -n "$APP" ]]; then
+            MAIN_WIN="$(window_id "Pointman Next")"
+            if [[ -n "$MAIN_WIN" ]]; then
+                sleep 0.8
+                return 0
+            fi
         fi
         sleep 0.5
     done
@@ -184,7 +221,8 @@ walk(json.load(sys.stdin))
 stop_app() {
     [[ -n "$pid" ]] && kill "$pid" 2>/dev/null && wait "$pid" 2>/dev/null
     pid=""
-    rm -f "$work/settings.toml"
+    MAIN_WIN=""
+    rm -rf "$work/state"
 }
 
 trap 'stop_app; [[ $failed -eq 0 ]] && rm -rf "$work"' EXIT
@@ -235,6 +273,12 @@ lacks() { ! has "$1"; }
 has_focus() { [[ -n "$(focused)" ]]; }
 has_window() { [[ -n "$(window_id "$1")" ]]; }
 reply_value() { snap | axq value textfield; }
+# the reply box's text is exactly this, its last new lines too (which $(...) alone would drop)
+reply_is() {
+    local v
+    v="$(snap | axq value textfield; printf .)"
+    eq "${v%.}" "$1"
+}
 
 # Opens a channel with at least 4 threads, by ⌥↓ (the next channel) from the sidebar.
 to_a_long_channel() {
@@ -266,26 +310,26 @@ s01_letters_type_in_the_reply_box() {
     key "opt+cmd+r"
     ok "⌥⌘R gives the reply box the keys" starts "$(focused)" "textfield"
     key j k g d y i o h l
-    ok "every letter typed" eq "$(reply_value)" "jkgdyiohl"
+    ok "every letter typed" reply_is "jkgdyiohl"
 }
 
 s01_ctrl_w_then_a_letter_types_the_letter() {
     to_a_long_channel
     key "opt+cmd+r" "ctrl+w" x
-    ok "⌃W then x types x" eq "$(reply_value)" "x"
+    ok "⌃W then x types x" reply_is "x"
 }
 
 s01_shift_enter_and_opt_enter_break_the_line() {
     to_a_long_channel
     key "opt+cmd+r" a "shift+enter" b "opt+enter"
-    ok "⇧↩ and ⌥↩ break the line" eq "$(reply_value)" $'a\nb\n'
+    ok "⇧↩ and ⌥↩ break the line" reply_is $'a\nb\n'
 }
 
 s01b_esc_leaves_the_reply_box() {
     to_a_long_channel
     key "opt+cmd+r" d r a f t escape
     ok "Esc leaves the reply box" ne "$(focused | cut -f1)" "textfield"
-    ok "the draft is kept" eq "$(reply_value)" "draft"
+    ok "the draft is kept" reply_is "draft"
 }
 
 s01d_a_paste_goes_in_whole() {
@@ -311,7 +355,7 @@ s02_enter_on_the_list_replies() {
     to_a_long_channel
     key "opt+cmd+2" enter
     ok "↩ on the list gives the reply box the keys" starts "$(focused)" "textfield"
-    ok "and types nothing" eq "$(reply_value)" ""
+    ok "and types nothing" reply_is ""
 }
 
 s04_cmd_b_hides_and_shows_the_sidebar() {
@@ -473,8 +517,10 @@ for n in walk(d.get("tree") or {}):
 
 s08_two_thread_panels_both_in_the_tree() {
     to_a_long_channel
-    # a thread panel on the right, then the list's next thread in it (the panel with the focus)
-    key "opt+cmd+up" "ctrl+w>v" 1 "ctrl+w>h" "ctrl+w>h" j
+    # a thread panel (1): it holds the window's views, empty, until the list opens a thread in it. ⌃W h from it would
+    # pass the panel on its left, which takes them back, so it moves left first (⌃⇧⌘←); then ⌃W h is the list, and gg j
+    # opens the second thread in it (the GPUI test s08_two_thread_panels_by_keys presses the same)
+    key "opt+cmd+up" "ctrl+w>v" 1 "ctrl+shift+cmd+left" "ctrl+w>h" "g>g" j
     ok "two thread panels" has "Panels: 2"
     local lists
     lists="$(posts_lists)"
