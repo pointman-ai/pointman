@@ -104,7 +104,9 @@ pub fn install(cx: &mut App, keys: &Keys, channel_names: &[String]) {
                         continue;
                     }
                     if let Some(k) = keys.menu_key(&id) {
-                        bindings.push(KeyBinding::new(&k.gpui(), Run { id: id.clone().into() }, None));
+                        // a terminal keeps every key without ⌘ (keys.toml): a menu's ⌃` or ⌃C isn't the menu's there
+                        let context = if k.mods & next_actions::CMD != 0 { None } else { Some("!Terminal") };
+                        bindings.push(KeyBinding::new(&k.gpui(), Run { id: id.clone().into() }, context));
                     }
                     out.push(MenuItem::action(title, Run { id: id.into() }));
                 }

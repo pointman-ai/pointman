@@ -23,12 +23,14 @@ use std::sync::{Arc, Mutex};
 use futures::channel::mpsc::UnboundedSender;
 use gpui::{Bounds, Pixels, px};
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, NSObject};
+use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventPhase, NSPasteboard, NSPasteboardTypeString, NSResponder, NSView};
+use objc2_app_kit::{
+    NSEvent, NSEventModifierFlags, NSEventPhase, NSPasteboard, NSPasteboardTypeString, NSResponder, NSTextInputClient, NSView,
+};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::CGMutablePath;
-use objc2_foundation::NSString;
+use objc2_foundation::{NSArray, NSAttributedString, NSAttributedStringKey, NSNotFound, NSRange, NSString};
 use objc2_quartz_core::{CAShapeLayer, kCAFillRuleEvenOdd};
 
 use crate::engine;
@@ -103,6 +105,28 @@ pub static KEY_EQUIVALENTS_HERE: std::sync::atomic::AtomicUsize = std::sync::ato
 thread_local! {
     /// every live surface, for a new look
     static SURFACES: RefCell<Vec<g::Surface>> = const { RefCell::new(vec![]) };
+    /// every host, for the frame's sweep: one that wasn't placed in a frame is hidden
+    static HOSTS: RefCell<Vec<std::rc::Weak<Host>>> = const { RefCell::new(vec![]) };
+    /// the frame the window is drawing (`sweep` ends one)
+    static FRAME: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Ends a frame of `parent`'s window (GPUI's view): every terminal there that this frame didn't place is hidden, and
+/// gives back the keys, as a pane that isn't drawn isn't there. The window's shell calls it once a frame, last.
+pub fn sweep(parent: &NSView) {
+    let frame = FRAME.with(|f| f.get());
+    let hosts: Vec<std::rc::Rc<Host>> = HOSTS.with(|h| {
+        let mut h = h.borrow_mut();
+        h.retain(|w| w.strong_count() > 0);
+        h.iter().filter_map(|w| w.upgrade()).collect()
+    });
+    for host in hosts {
+        let here = host.gpui_view.borrow().as_ref().is_some_and(|v| std::ptr::eq(&**v as *const NSView, parent as *const NSView));
+        if here && host.drawn.get() != frame {
+            host.hide();
+        }
+    }
+    FRAME.with(|f| f.set(frame + 1));
 }
 
 pub fn each_surface(mut f: impl FnMut(g::Surface)) {
@@ -113,6 +137,11 @@ pub struct TermIvars {
     cb: RefCell<Option<Arc<Callbacks>>>,
     /// where GPUI draws over the terminal, in the clipping view's coordinates: clicks there are GPUI's
     holes: RefCell<Vec<CGRect>>,
+    /// the input method's text, not yet committed: a dead key's accent (⌥e), Japanese before it's converted. Ghostty
+    /// draws it at the cursor (its preedit); nothing goes to the program until it's committed.
+    marked: RefCell<String>,
+    /// while a key down is in AppKit's input method: what it committed (`insertText:`), sent with that key after
+    committed: RefCell<Option<Vec<String>>>,
 }
 
 define_class!(
@@ -155,15 +184,66 @@ define_class!(
             false
         }
 
+        /// As Ghostty's own AppKit view does it: the key goes through AppKit's input method first (`interpretKeyEvents`),
+        /// so a dead key or an IME can mark text and commit it; then Ghostty gets the key, with what was committed as
+        /// its text, or marked as composing so it isn't sent while the input method still has it.
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
+            let s = self.surface();
+            if s.is_null() {
+                return;
+            }
             let action = if unsafe { event.isARepeat() } { g::KEY_REPEAT } else { g::KEY_PRESS };
-            self.key(event, action);
+            let tflags = translation_flags(event, s);
+            let translated = translation_event(event, tflags);
+            let marked_before = self.has_marked();
+            *self.ivars().committed.borrow_mut() = Some(vec![]);
+            unsafe { self.interpretKeyEvents(&NSArray::from_retained_slice(&[translated.clone()])) };
+            let committed = self.ivars().committed.borrow_mut().take().unwrap_or_default();
+            self.sync_preedit(marked_before);
+            if committed.is_empty() {
+                let composing = self.has_marked() || marked_before;
+                let text = unsafe { event_text(&translated, tflags) };
+                self.key(event, tflags, action, text, composing);
+            } else {
+                for text in committed {
+                    self.key(event, tflags, action, Some(text), false);
+                }
+            }
         }
 
         #[unsafe(method(keyUp:))]
         fn key_up(&self, event: &NSEvent) {
-            self.key(event, g::KEY_RELEASE);
+            let s = self.surface();
+            if s.is_null() {
+                return;
+            }
+            let tflags = translation_flags(event, s);
+            self.key(event, tflags, g::KEY_RELEASE, None, false);
+        }
+
+        /// A modifier on its own (⇧, ⌃, ⌥, ⌘, caps lock), pressed or let go: Ghostty encodes it for programs that ask
+        /// for every key (the kitty keyboard protocol). Its side counts: the right ⌥ let go with the left still down
+        /// is a release.
+        #[unsafe(method(flagsChanged:))]
+        fn flags_changed(&self, event: &NSEvent) {
+            let s = self.surface();
+            if s.is_null() || self.has_marked() {
+                return;
+            }
+            let code = unsafe { event.keyCode() };
+            let flags = unsafe { event.modifierFlags() };
+            let Some(action) = modifier_action(code, flags) else { return };
+            let key = g::InputKey {
+                action,
+                mods: mods_of(flags),
+                consumed_mods: 0,
+                keycode: code as u32,
+                text: std::ptr::null(),
+                unshifted_codepoint: 0,
+                composing: false,
+            };
+            unsafe { g::ghostty_surface_key(s, key) };
         }
 
         #[unsafe(method(mouseDown:))]
@@ -248,11 +328,92 @@ define_class!(
             }
         }
     }
+
+    unsafe impl NSObjectProtocol for TermView {}
+
+    /// AppKit's input method talks to the view through this: what it commits, what it's still composing, and where
+    /// to put its candidate window (at the cursor).
+    unsafe impl NSTextInputClient for TermView {
+        #[unsafe(method(insertText:replacementRange:))]
+        unsafe fn insert_text(&self, string: &AnyObject, _replacement: NSRange) {
+            let text = text_of(string);
+            self.unmark();
+            if let Some(acc) = self.ivars().committed.borrow_mut().as_mut() {
+                acc.push(text);
+                return;
+            }
+            // outside a key (the character viewer, dictation): it goes in as typed text
+            let s = self.surface();
+            if !s.is_null() && !text.is_empty() {
+                unsafe { g::ghostty_surface_text(s, text.as_ptr() as *const c_char, text.len()) };
+            }
+        }
+
+        #[unsafe(method(doCommandBySelector:))]
+        unsafe fn do_command(&self, _selector: Sel) {
+            // the key itself goes to Ghostty after (arrows, return, ⌃ keys): nothing here, and no beep
+        }
+
+        #[unsafe(method(setMarkedText:selectedRange:replacementRange:))]
+        unsafe fn set_marked_text(&self, string: &AnyObject, _selected: NSRange, _replacement: NSRange) {
+            *self.ivars().marked.borrow_mut() = text_of(string);
+            // outside a key (picking from the candidate window): Ghostty's preedit follows now
+            if self.ivars().committed.borrow().is_none() {
+                self.sync_preedit(true);
+            }
+        }
+
+        #[unsafe(method(unmarkText))]
+        fn unmark_text(&self) {
+            self.unmark();
+        }
+
+        #[unsafe(method(selectedRange))]
+        fn selected_range(&self) -> NSRange {
+            NSRange::new(NSNotFound as usize, 0)
+        }
+
+        #[unsafe(method(markedRange))]
+        fn marked_range(&self) -> NSRange {
+            let n = self.ivars().marked.borrow().encode_utf16().count();
+            if n == 0 { NSRange::new(NSNotFound as usize, 0) } else { NSRange::new(0, n) }
+        }
+
+        #[unsafe(method(hasMarkedText))]
+        fn has_marked_text(&self) -> bool {
+            self.has_marked()
+        }
+
+        #[unsafe(method_id(attributedSubstringForProposedRange:actualRange:))]
+        unsafe fn attributed_substring(&self, _range: NSRange, _actual: *mut NSRange) -> Option<Retained<NSAttributedString>> {
+            None
+        }
+
+        #[unsafe(method_id(validAttributesForMarkedText))]
+        fn valid_attributes(&self) -> Retained<NSArray<NSAttributedStringKey>> {
+            NSArray::new()
+        }
+
+        #[unsafe(method(firstRectForCharacterRange:actualRange:))]
+        unsafe fn first_rect(&self, _range: NSRange, _actual: *mut NSRange) -> CGRect {
+            self.ime_rect()
+        }
+
+        #[unsafe(method(characterIndexForPoint:))]
+        fn character_index(&self, _point: CGPoint) -> usize {
+            0
+        }
+    }
 );
 
 impl TermView {
     fn new(mtm: MainThreadMarker) -> Retained<Self> {
-        let this = mtm.alloc::<Self>().set_ivars(TermIvars { cb: RefCell::new(None), holes: RefCell::new(vec![]) });
+        let this = mtm.alloc::<Self>().set_ivars(TermIvars {
+            cb: RefCell::new(None),
+            holes: RefCell::new(vec![]),
+            marked: RefCell::new(String::new()),
+            committed: RefCell::new(None),
+        });
         let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: rect(0., 0., 100., 100.)] };
         this
     }
@@ -275,25 +436,68 @@ impl TermView {
         self.send(Event::Focused(on));
     }
 
-    fn key(&self, event: &NSEvent, action: u32) {
+    /// One key to Ghostty: `text` is what it types (none for a release, a function key, or a control character,
+    /// which Ghostty encodes itself); `composing`, the input method still has it.
+    fn key(&self, event: &NSEvent, tflags: NSEventModifierFlags, action: u32, text: Option<String>, composing: bool) {
         let s = self.surface();
         if s.is_null() {
             return;
         }
-        let input = KeyInput::of(event, action, s);
-        let text = CString::new(input.text.clone().unwrap_or_default()).unwrap_or_default();
+        let input = unsafe { KeyInput::of(event, tflags, if action == g::KEY_RELEASE { None } else { text }) };
+        let ctext = CString::new(input.text.clone().unwrap_or_default()).unwrap_or_default();
         let key = g::InputKey {
             action,
             mods: input.mods,
             consumed_mods: input.consumed,
             keycode: input.keycode as u32,
-            text: if input.text.is_some() && action != g::KEY_RELEASE { text.as_ptr() } else { std::ptr::null() },
+            text: if input.text.is_some() { ctext.as_ptr() } else { std::ptr::null() },
             unshifted_codepoint: input.unshifted,
-            composing: false,
+            composing,
         };
         unsafe { g::ghostty_surface_key(s, key) };
-        if action != g::KEY_RELEASE {
+        if action != g::KEY_RELEASE && !composing {
             self.send(Event::Key { keycode: input.keycode, text: input.text.unwrap_or_default(), mods: input.mods });
+        }
+    }
+
+    fn has_marked(&self) -> bool {
+        !self.ivars().marked.borrow().is_empty()
+    }
+
+    fn unmark(&self) {
+        if self.has_marked() {
+            self.ivars().marked.borrow_mut().clear();
+            self.sync_preedit(true);
+        }
+    }
+
+    /// Ghostty's preedit follows the marked text; cleared only when there was some (`clear`).
+    fn sync_preedit(&self, clear: bool) {
+        let s = self.surface();
+        if s.is_null() {
+            return;
+        }
+        let marked = self.ivars().marked.borrow().clone();
+        if !marked.is_empty() {
+            unsafe { g::ghostty_surface_preedit(s, marked.as_ptr() as *const c_char, marked.len()) };
+        } else if clear {
+            unsafe { g::ghostty_surface_preedit(s, std::ptr::null(), 0) };
+        }
+    }
+
+    /// The cursor's cell on screen, for the input method's candidate window.
+    fn ime_rect(&self) -> CGRect {
+        let s = self.surface();
+        let (mut x, mut y, mut w, mut h) = (0.0, 0.0, 0.0, 0.0);
+        if !s.is_null() {
+            unsafe { g::ghostty_surface_ime_point(s, &mut x, &mut y, &mut w, &mut h) };
+        }
+        let height = self.frame().size.height;
+        let in_view = rect(x, height - y, w, h);
+        let in_window = self.convertRect_toView(in_view, None);
+        match self.window() {
+            Some(win) => win.convertRectToScreen(in_window),
+            None => in_window,
         }
     }
 
@@ -339,8 +543,7 @@ impl ClipView {
     }
 }
 
-/// A key as Ghostty takes it: as libghostty-spm's TerminalKeyEventHandler builds it (Ghostty's own AppKit code), less
-/// the input method (no marked text yet).
+/// A key as Ghostty takes it: as Ghostty's own AppKit view builds it (SurfaceView_AppKit, `ghosttyKeyEvent`).
 #[derive(Debug, PartialEq)]
 struct KeyInput {
     keycode: u16,
@@ -351,44 +554,113 @@ struct KeyInput {
 }
 
 impl KeyInput {
-    fn of(event: &NSEvent, action: u32, s: g::Surface) -> KeyInput {
+    /// `text`: what the key types (the input method's, or the event's own); a control character is left to Ghostty.
+    unsafe fn of(event: &NSEvent, tflags: NSEventModifierFlags, text: Option<String>) -> KeyInput {
         unsafe {
-            let flags = event.modifierFlags();
-            let mods = mods_of(flags);
-            // ⌥ as Meta (macos-option-as-alt): Ghostty says which modifiers make the text
-            let tmods = g::ghostty_surface_key_translation_mods(s, mods);
-            let mut tflags = flags;
-            for (bit, f) in [
-                (g::MODS_SHIFT, NSEventModifierFlags::Shift),
-                (g::MODS_CTRL, NSEventModifierFlags::Control),
-                (g::MODS_ALT, NSEventModifierFlags::Option),
-                (g::MODS_SUPER, NSEventModifierFlags::Command),
-            ] {
-                if tmods & bit != 0 {
-                    tflags.insert(f)
-                } else {
-                    tflags.remove(f)
-                }
-            }
-            let chars = |f: NSEventModifierFlags| event.charactersByApplyingModifiers(f).map(|s| s.to_string());
-            let text = if action == g::KEY_RELEASE {
-                None
-            } else {
-                let t = if tflags == flags { event.characters().map(|s| s.to_string()) } else { chars(tflags) };
-                filter_text(t, || {
-                    let mut f = tflags;
-                    f.remove(NSEventModifierFlags::Control);
-                    chars(f)
-                })
-            };
             let mut consumed = tflags;
             consumed.remove(NSEventModifierFlags::Control);
             consumed.remove(NSEventModifierFlags::Command);
-            let unshifted = chars(NSEventModifierFlags::empty()).and_then(|s| s.chars().next()).map(|c| c as u32).unwrap_or(0);
-            KeyInput { keycode: event.keyCode(), mods, consumed: mods_of(consumed), text, unshifted }
+            let unshifted =
+                event.charactersByApplyingModifiers(NSEventModifierFlags::empty()).and_then(|s| s.to_string().chars().next()).map(|c| c as u32).unwrap_or(0);
+            let text = text.filter(|t| t.as_bytes().first().is_some_and(|b| *b >= 0x20));
+            KeyInput { keycode: event.keyCode(), mods: mods_of(event.modifierFlags()), consumed: mods_of(consumed), text, unshifted }
         }
     }
 }
+
+/// The modifiers that make a key's text: ⌥ is Meta when Ghostty's macos-option-as-alt says so for that side, and then
+/// it doesn't compose (⌥e is Esc e, not a dead key).
+fn translation_flags(event: &NSEvent, s: g::Surface) -> NSEventModifierFlags {
+    let flags = unsafe { event.modifierFlags() };
+    let tmods = unsafe { g::ghostty_surface_key_translation_mods(s, mods_of(flags)) };
+    let mut tflags = flags;
+    for (bit, f) in [
+        (g::MODS_SHIFT, NSEventModifierFlags::Shift),
+        (g::MODS_CTRL, NSEventModifierFlags::Control),
+        (g::MODS_ALT, NSEventModifierFlags::Option),
+        (g::MODS_SUPER, NSEventModifierFlags::Command),
+    ] {
+        if tmods & bit != 0 {
+            tflags.insert(f)
+        } else {
+            tflags.remove(f)
+        }
+    }
+    tflags
+}
+
+/// The event the input method sees: the same one when nothing changed (Korean input needs the very event), else one
+/// with the translation's modifiers and characters.
+fn translation_event(event: &NSEvent, tflags: NSEventModifierFlags) -> Retained<NSEvent> {
+    unsafe {
+        if tflags == event.modifierFlags() {
+            return Retained::retain(event as *const NSEvent as *mut NSEvent).unwrap();
+        }
+        let chars = event.charactersByApplyingModifiers(tflags).unwrap_or_default();
+        let plain = event.charactersIgnoringModifiers().unwrap_or_default();
+        NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+            event.r#type(),
+            event.locationInWindow(),
+            tflags,
+            event.timestamp(),
+            event.windowNumber(),
+            None,
+            &chars,
+            &plain,
+            event.isARepeat(),
+            event.keyCode(),
+        )
+        .unwrap_or_else(|| Retained::retain(event as *const NSEvent as *mut NSEvent).unwrap())
+    }
+}
+
+/// A key's own text, with no input method's (Ghostty's `ghosttyCharacters`).
+unsafe fn event_text(event: &NSEvent, tflags: NSEventModifierFlags) -> Option<String> {
+    unsafe {
+        filter_text(event.characters().map(|s| s.to_string()), || {
+            let mut f = tflags;
+            f.remove(NSEventModifierFlags::Control);
+            event.charactersByApplyingModifiers(f).map(|s| s.to_string())
+        })
+    }
+}
+
+/// An NSString or NSAttributedString, as the input method sends either.
+fn text_of(string: &AnyObject) -> String {
+    if let Some(a) = string.downcast_ref::<NSAttributedString>() {
+        return a.string().to_string();
+    }
+    string.downcast_ref::<NSString>().map(|s| s.to_string()).unwrap_or_default()
+}
+
+/// A modifier key's press or release from `flagsChanged:` (none for a key that isn't one): pressed when its own bit is
+/// on and it's this side that's down.
+fn modifier_action(keycode: u16, flags: NSEventModifierFlags) -> Option<u32> {
+    let raw = flags.0;
+    let (bit, side_down) = match keycode {
+        0x39 => (g::MODS_CAPS, true),
+        0x38 => (g::MODS_SHIFT, raw & NX_DEVICELSHIFTKEYMASK != 0),
+        0x3C => (g::MODS_SHIFT, raw & NX_DEVICERSHIFTKEYMASK != 0),
+        0x3B => (g::MODS_CTRL, raw & NX_DEVICELCTLKEYMASK != 0),
+        0x3E => (g::MODS_CTRL, raw & NX_DEVICERCTLKEYMASK != 0),
+        0x3A => (g::MODS_ALT, raw & NX_DEVICELALTKEYMASK != 0),
+        0x3D => (g::MODS_ALT, raw & NX_DEVICERALTKEYMASK != 0),
+        0x37 => (g::MODS_SUPER, raw & NX_DEVICELCMDKEYMASK != 0),
+        0x36 => (g::MODS_SUPER, raw & NX_DEVICERCMDKEYMASK != 0),
+        _ => return None,
+    };
+    Some(if mods_of(flags) & bit != 0 && side_down { g::KEY_PRESS } else { g::KEY_RELEASE })
+}
+
+// IOKit's device-dependent modifier bits (IOLLEvent.h): which side's key is down
+const NX_DEVICELCTLKEYMASK: usize = 0x0000_0001;
+const NX_DEVICELSHIFTKEYMASK: usize = 0x0000_0002;
+const NX_DEVICERSHIFTKEYMASK: usize = 0x0000_0004;
+const NX_DEVICELCMDKEYMASK: usize = 0x0000_0008;
+const NX_DEVICERCMDKEYMASK: usize = 0x0000_0010;
+const NX_DEVICELALTKEYMASK: usize = 0x0000_0020;
+const NX_DEVICERALTKEYMASK: usize = 0x0000_0040;
+const NX_DEVICERCTLKEYMASK: usize = 0x0000_2000;
 
 /// The text a key sends: none for the function keys (macOS gives them private-use characters); a control character
 /// is made printable again (from the key without ctrl) so Ghostty maps the physical key itself.
@@ -421,6 +693,18 @@ pub fn mods_of(f: NSEventModifierFlags) -> u32 {
     }
     if f.contains(NSEventModifierFlags::CapsLock) {
         m |= g::MODS_CAPS;
+    }
+    // the side: Ghostty's macos-option-as-alt = left or right reads it
+    let raw = f.0;
+    for (mask, bit) in [
+        (NX_DEVICERSHIFTKEYMASK, g::MODS_SHIFT_RIGHT),
+        (NX_DEVICERCTLKEYMASK, g::MODS_CTRL_RIGHT),
+        (NX_DEVICERALTKEYMASK, g::MODS_ALT_RIGHT),
+        (NX_DEVICERCMDKEYMASK, g::MODS_SUPER_RIGHT),
+    ] {
+        if raw & mask != 0 {
+            m |= bit;
+        }
     }
     m
 }
@@ -473,10 +757,15 @@ pub struct Host {
     placed: Cell<Option<Placed>>,
     holes: RefCell<Vec<CGRect>>,
     hidden: Cell<bool>,
+    /// the frame it was last placed in (`sweep`)
+    drawn: Cell<u64>,
+    /// the program's bytes that came before the surface was made: written into it when it is
+    pending: Arc<Mutex<Vec<u8>>>,
+    gone: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Host {
-    pub fn new(io: Arc<dyn Io>, tx: UnboundedSender<Event>, font_size: f32) -> Host {
+    pub fn new(io: Arc<dyn Io>, tx: UnboundedSender<Event>, font_size: f32) -> std::rc::Rc<Host> {
         let mtm = MainThreadMarker::new().expect("a terminal is made on the main thread");
         let view = TermView::new(mtm);
         let clip = ClipView::new(mtm);
@@ -488,7 +777,7 @@ impl Host {
         }
         let cb = Arc::new(Callbacks { tx: Mutex::new(tx), surface: Arc::new(AtomicPtr::new(null_mut())) });
         *view.ivars().cb.borrow_mut() = Some(cb.clone());
-        Host {
+        let host = std::rc::Rc::new(Host {
             clip,
             view,
             gpui_view: RefCell::new(None),
@@ -498,7 +787,12 @@ impl Host {
             placed: Cell::new(None),
             holes: RefCell::new(vec![]),
             hidden: Cell::new(true),
-        }
+            drawn: Cell::new(u64::MAX),
+            pending: Arc::new(Mutex::new(vec![])),
+            gone: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        });
+        HOSTS.with(|h| h.borrow_mut().push(std::rc::Rc::downgrade(&host)));
+        host
     }
 
     pub fn surface(&self) -> g::Surface {
@@ -507,7 +801,7 @@ impl Host {
 
     /// The surface's cell, for feeding it bytes from any thread (`feed`).
     pub fn feeder(&self) -> Feeder {
-        Feeder { surface: self.cb.surface.clone() }
+        Feeder { surface: self.cb.surface.clone(), pending: self.pending.clone(), gone: self.gone.clone() }
     }
 
     /// Puts the terminal at `bounds` (window points, top-left), clipped to `clip`, over `gpui_view`. Called from the
@@ -517,6 +811,7 @@ impl Host {
             unsafe { gpui_view.addSubview(&self.clip) };
             *self.gpui_view.borrow_mut() = Some(unsafe { Retained::retain(gpui_view as *const NSView as *mut NSView).unwrap() });
         }
+        self.drawn.set(FRAME.with(|f| f.get()));
         let parent_h = gpui_view.bounds().size.height;
         let scale = gpui_view.window().map(|w| w.backingScaleFactor()).unwrap_or(2.0);
         let now = Placed { bounds, clip, parent_h, scale };
@@ -552,8 +847,11 @@ impl Host {
         }
     }
 
+    /// Takes the terminal off the window: it stops drawing, and if it had the keys, GPUI's view has them again (a
+    /// hidden first responder would still get them).
     pub fn hide(&self) {
         if !self.hidden.get() {
+            self.give_back();
             unsafe { self.clip.setHidden(true) };
             self.hidden.set(true);
             let s = self.surface();
@@ -594,6 +892,11 @@ impl Host {
             g::ghostty_surface_set_size(s, (size.width * scale) as u32, (size.height * scale) as u32);
             let focused = self.view.window().is_some_and(|w| is_responder(&w, &self.view));
             g::ghostty_surface_set_focus(s, focused);
+            // what the program said before there was a surface to say it in
+            let early = std::mem::take(&mut *self.pending.lock().unwrap());
+            if !early.is_empty() {
+                g::ghostty_surface_write_buffer(s, early.as_ptr(), early.len());
+            }
             s
         }
     }
@@ -723,6 +1026,7 @@ impl Host {
 
 impl Drop for Host {
     fn drop(&mut self) {
+        self.gone.store(true, Ordering::Release);
         let s = self.cb.surface.swap(null_mut(), Ordering::AcqRel);
         unsafe {
             self.clip.removeFromSuperview();
@@ -736,21 +1040,34 @@ impl Drop for Host {
     }
 }
 
-/// Feeds a surface the program's bytes from any thread: they're written on the main thread, in order.
+/// Feeds a surface the program's bytes from any thread: they're written on the main thread, in order; kept until
+/// the surface is made (the pane's first paint), and dropped once its host is gone.
 #[derive(Clone)]
 pub struct Feeder {
     surface: Arc<AtomicPtr<c_void>>,
+    pending: Arc<Mutex<Vec<u8>>>,
+    gone: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Feeder {
     pub fn feed(&self, bytes: Vec<u8>) {
-        let s = self.surface.clone();
+        let (s, pending, gone) = (self.surface.clone(), self.pending.clone(), self.gone.clone());
         engine::on_main(move || {
+            if gone.load(Ordering::Acquire) {
+                return;
+            }
             let p = s.load(Ordering::Acquire);
-            if !p.is_null() {
+            if p.is_null() {
+                pending.lock().unwrap().extend_from_slice(&bytes);
+            } else {
                 unsafe { g::ghostty_surface_write_buffer(p, bytes.as_ptr(), bytes.len()) };
             }
         });
+    }
+
+    /// its terminal has closed: nothing more to feed
+    pub fn is_gone(&self) -> bool {
+        self.gone.load(Ordering::Acquire)
     }
 }
 
@@ -864,5 +1181,55 @@ mod tests {
         let f = NSEventModifierFlags::Command | NSEventModifierFlags::Shift;
         assert_eq!(mods_of(f), g::MODS_SUPER | g::MODS_SHIFT);
         assert_eq!(mods_of(NSEventModifierFlags::empty()), 0);
+        // the right ⌥ down: Ghostty hears which side (macos-option-as-alt = left/right)
+        let right_opt = NSEventModifierFlags(NSEventModifierFlags::Option.0 | NX_DEVICERALTKEYMASK);
+        assert_eq!(mods_of(right_opt), g::MODS_ALT | g::MODS_ALT_RIGHT);
+    }
+
+    #[test]
+    fn a_modifier_on_its_own_is_a_press_then_a_release() {
+        let left_shift = NSEventModifierFlags(NSEventModifierFlags::Shift.0 | NX_DEVICELSHIFTKEYMASK);
+        assert_eq!(modifier_action(0x38, left_shift), Some(g::KEY_PRESS));
+        assert_eq!(modifier_action(0x38, NSEventModifierFlags::empty()), Some(g::KEY_RELEASE));
+        // the right ⇧ let go while the left is still down: the right one's release
+        assert_eq!(modifier_action(0x3C, left_shift), Some(g::KEY_RELEASE));
+        let both_opt = NSEventModifierFlags(NSEventModifierFlags::Option.0 | NX_DEVICELALTKEYMASK | NX_DEVICERALTKEYMASK);
+        assert_eq!(modifier_action(0x3D, both_opt), Some(g::KEY_PRESS));
+        let cmd = NSEventModifierFlags(NSEventModifierFlags::Command.0 | NX_DEVICELCMDKEYMASK);
+        assert_eq!(modifier_action(0x37, cmd), Some(g::KEY_PRESS));
+        assert_eq!(modifier_action(0x39, NSEventModifierFlags::CapsLock), Some(g::KEY_PRESS));
+        assert_eq!(modifier_action(0x00, NSEventModifierFlags::Shift), None, "a, not a modifier");
+    }
+
+    /// Registering the class checks its methods against AppKit's (objc2 verifies the encodings in debug builds), with
+    /// no window: the view is an input-method client, and takes modifier-only keys.
+    #[test]
+    fn the_view_is_an_input_method_client() {
+        use objc2::{ClassType, sel};
+        let cls = TermView::class();
+        let proto = objc2::runtime::AnyProtocol::get(c"NSTextInputClient").expect("AppKit's protocol");
+        assert!(cls.conforms_to(proto), "AppKit gives the view an input context only if it conforms");
+        for s in [
+            sel!(insertText:replacementRange:),
+            sel!(setMarkedText:selectedRange:replacementRange:),
+            sel!(unmarkText),
+            sel!(hasMarkedText),
+            sel!(markedRange),
+            sel!(firstRectForCharacterRange:actualRange:),
+            sel!(validAttributesForMarkedText),
+            sel!(doCommandBySelector:),
+            sel!(flagsChanged:),
+            sel!(keyDown:),
+        ] {
+            assert!(cls.instance_method(s).is_some(), "{s:?}");
+        }
+    }
+
+    #[test]
+    fn the_input_methods_text_comes_as_a_string_or_an_attributed_one() {
+        let plain = NSString::from_str("é");
+        assert_eq!(text_of(&plain), "é");
+        let attributed = NSAttributedString::from_nsstring(&NSString::from_str("日本"));
+        assert_eq!(text_of(&attributed), "日本");
     }
 }
