@@ -1,0 +1,26 @@
+[package]
+name = "next-keys-smoke"
+description = "The SwiftUI app's keys-smoke, scenario by scenario, as GPUI tests: real keystrokes into the app's Root over fixtures."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# The app is a binary crate, so its window (root.rs) and the files it needs are compiled in here by path (src/lib.rs):
+# the same code, nothing copied. Its dependencies are the app's.
+[dependencies]
+gpui.workspace = true
+gpui-a11y.workspace = true
+next-board.workspace = true
+next-reply.workspace = true
+next-theme.workspace = true
+next-actions.workspace = true
+next-ui.workspace = true
+next-settings.workspace = true
+next-trace.workspace = true
+next-posts.workspace = true
+next-projects.workspace = true
+next-files.workspace = true
+next-workflows.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

@@ -1,0 +1,457 @@
+#!/bin/bash
+# The keys-smoke over the accessibility tree (VEL-49): Pointman Next on the fixture board, real keys pressed into its process
+# by agent-desktop (headless: `press --app`, which the window's focus forwarder hands to what has GPUI's focus), and each
+# check read back from the window's tree as agent-desktop sees it. The same scenarios, by the same names, as the GPUI tests
+# in crates/next-keys-smoke (SCENARIOS.md): the ones whose result shows in the tree. PASS, FAIL or SKIP a line, then a count.
+#
+#   macos-next/scripts/keys-smoke-ax.sh                 # builds pointman-next, runs every scenario
+#   macos-next/scripts/keys-smoke-ax.sh s02 g_sidebar   # only the scenarios whose names start with these
+#   KEYS_SMOKE_BIN=path/to/pointman-next ...            # a build you have
+#   AGENT_DESKTOP=path/to/agent-desktop ...             # else the PATH's, else the desktop extension's
+#
+# On the Air, through its lock:  sh ~/lane/heavy.sh run <handle> "keys-smoke-ax" -- macos-next/scripts/keys-smoke-ax.sh
+# It opens a window (each scenario launches its own app, on fixtures, with a scratch settings file), so never on mac-m4.
+# Exits 1 when a check fails, 2 when it can't run.
+set -uo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+next="$(cd "$here/.." && pwd)"
+
+# Never on mac-m4: its node name is in the node's config (its host name says nothing of it, "Jamess-MacBook-Pro-7").
+host="$(scutil --get LocalHostName 2>/dev/null || hostname -s)"
+node="$(sed -n 's/^name *= *"\(.*\)"/\1/p' "$HOME/.config/pointman/node.toml" "$HOME/.config/pointman/agent.toml" 2>/dev/null | head -1)"
+if [[ "$node" == "mac-m4" || "$host" == *m4* ]] && [[ "${KEYS_SMOKE_AX_ANYWHERE:-}" != 1 ]]; then
+    echo "keys-smoke-ax: not on ${node:-$host} (it opens windows): run it on the Air" >&2
+    exit 2
+fi
+
+AD="${AGENT_DESKTOP:-}"
+if [[ -z "$AD" ]]; then
+    AD="$(command -v agent-desktop || true)"
+fi
+if [[ -z "$AD" ]]; then
+    AD="$(ls -d "$HOME/Library/Application Support/message-board/agent/extensions/desktop/agent-desktop/"*/agent-desktop 2>/dev/null | sort -V | tail -1)"
+fi
+[[ -x "$AD" ]] || { echo "keys-smoke-ax: no agent-desktop (set AGENT_DESKTOP)" >&2; exit 2; }
+
+BIN="${KEYS_SMOKE_BIN:-}"
+if [[ -z "$BIN" ]]; then
+    (cd "$next" && CARGO_INCREMENTAL=0 cargo build -p pointman-next) || { echo "keys-smoke-ax: the build failed" >&2; exit 2; }
+    BIN="${CARGO_TARGET_DIR:-$next/target}/debug/pointman-next"
+fi
+[[ -x "$BIN" ]] || { echo "keys-smoke-ax: no app at $BIN" >&2; exit 2; }
+
+work="$(mktemp -d "${TMPDIR:-/tmp}/keys-smoke-ax.XXXXXX")"
+pid=""
+APP=""
+passed=0 failed=0 skipped=0
+failures=()
+
+# ---- the tree, read by agent-desktop
+
+# Reads a snapshot (stdin) for one question; prints the answer, exits 1 when there's none.
+#   selected <name-prefix>   the selected row's name under the node whose name starts with the prefix
+#   has <name-prefix>        whether a node's name starts with it
+#   focused                  the focused node: role, name and value, tab-separated
+#   value <role>             the value of the first node of that role (textfield: the reply box)
+axq() {
+    python3 -I -c '
+import json, sys
+q = sys.argv[1:]
+try:
+    data = json.load(sys.stdin).get("data") or {}
+except Exception:
+    sys.exit(1)
+tree = data.get("tree") or {}
+def walk(n):
+    yield n
+    for c in n.get("children") or []:
+        yield from walk(c)
+def states(n):
+    return [s.lower() for s in n.get("states") or []]
+if q[0] == "selected":
+    for n in walk(tree):
+        if (n.get("name") or "").startswith(q[1]):
+            for m in walk(n):
+                if m is not n and "selected" in states(m):
+                    print(m.get("name") or m.get("value") or "")
+                    sys.exit(0)
+    sys.exit(1)
+if q[0] == "has":
+    sys.exit(0 if any((n.get("name") or "").startswith(q[1]) for n in walk(tree)) else 1)
+if q[0] == "focused":
+    for n in walk(tree):
+        if "focused" in states(n):
+            print("\t".join([n.get("role") or "", n.get("name") or "", str(n.get("value") or "")]))
+            sys.exit(0)
+    sys.exit(1)
+if q[0] == "value":
+    for n in walk(tree):
+        if (n.get("role") or "").lower() == q[1]:
+            print(n.get("value") or "")
+            sys.exit(0)
+    sys.exit(1)
+sys.exit(2)
+' "$@"
+}
+
+# The main window's tree (or another window's, by title), as JSON.
+snap() {
+    local title="${1:-Pointman Next}" win
+    win="$(window_id "$title")"
+    if [[ -n "$win" ]]; then
+        "$AD" snapshot --app "$APP" --window-id "$win" --compact --max-depth 40 2>/dev/null
+    else
+        "$AD" snapshot --app "$APP" --compact --max-depth 40 2>/dev/null
+    fi
+}
+
+window_id() {
+    "$AD" list-windows --app "$APP" 2>/dev/null | python3 -I -c '
+import json, sys
+title = sys.argv[1]
+d = json.load(sys.stdin).get("data") or {}
+ws = d.get("windows") if isinstance(d, dict) else d
+for w in ws or []:
+    if (w.get("title") or "") == title:
+        print(w.get("id") or "")
+        break
+' "$1"
+}
+
+# keys.toml's spelling, as agent-desktop presses it: "opt+cmd+up" → alt+cmd+up, enter → return; "g>g" is two presses;
+# several, space-separated
+key() {
+    local spec step
+    for spec in "$@"; do
+        IFS='>' read -ra steps <<<"$spec"
+        for step in "${steps[@]}"; do
+            step="${step//opt/alt}"
+            step="${step//enter/return}"
+            "$AD" press "$step" --app "$APP" >/dev/null 2>&1 || { echo "  (press $step failed)"; }
+            sleep 0.15
+        done
+    done
+    sleep 0.4
+}
+
+# ---- the app, one per scenario
+
+start_app() {
+    env -u POINTMAN_SERVER -u POINTMAN_TOKEN POINTMAN_NEXT_SETTINGS="$work/settings.toml" POINTMAN_NEXT_THEME=night \
+        "$BIN" >>"$work/app.log" 2>&1 &
+    pid=$!
+    for _ in $(seq 1 60); do
+        if [[ -z "$APP" ]]; then
+            APP="$("$AD" list-apps 2>/dev/null | python3 -I -c '
+import json, sys
+pid = int(sys.argv[1])
+def walk(o):
+    if isinstance(o, dict):
+        if o.get("pid") == pid:
+            print(o.get("name") or "")
+            sys.exit(0)
+        for v in o.values():
+            walk(v)
+    elif isinstance(o, list):
+        for v in o:
+            walk(v)
+walk(json.load(sys.stdin))
+' "$pid")"
+        fi
+        if [[ -n "$APP" && -n "$(window_id "Pointman Next")" ]]; then
+            sleep 0.8
+            return 0
+        fi
+        sleep 0.5
+    done
+    echo "keys-smoke-ax: the app's window never showed (log: $work/app.log)" >&2
+    return 1
+}
+
+stop_app() {
+    [[ -n "$pid" ]] && kill "$pid" 2>/dev/null && wait "$pid" 2>/dev/null
+    pid=""
+    rm -f "$work/settings.toml"
+}
+
+trap 'stop_app; [[ $failed -eq 0 ]] && rm -rf "$work"' EXIT
+
+# ---- checks
+
+current=""
+ok() {
+    # ok <what> <test...>: the test's exit status decides
+    local what="$1"
+    shift
+    if "$@"; then
+        echo "PASS $current: $what"
+        passed=$((passed + 1))
+    else
+        echo "FAIL $current: $what"
+        failed=$((failed + 1))
+        failures+=("$current: $what")
+        snap >"$work/$current-$failed.json" 2>/dev/null
+    fi
+}
+skip() {
+    echo "SKIP $current: $1"
+    skipped=$((skipped + 1))
+}
+eq() { [[ "$1" == "$2" ]] || { echo "  got \"$1\", wanted \"$2\""; return 1; }; }
+ne() { [[ "$1" != "$2" ]] || { echo "  still \"$1\""; return 1; }; }
+starts() { [[ "$1" == "$2"* ]] || { echo "  got \"$1\", wanted it to start \"$2\""; return 1; }; }
+
+sidebar_row() { snap | axq selected "Sidebar"; }
+thread_row() { snap | axq selected "$(threads_list)"; }
+# the middle column's list: "<place>: N threads"
+threads_list() { snap | python3 -I -c '
+import json, sys, re
+d = json.load(sys.stdin).get("data") or {}
+def walk(n):
+    yield n
+    for c in n.get("children") or []:
+        yield from walk(c)
+for n in walk(d.get("tree") or {}):
+    if re.search(r": \d+ threads$", n.get("name") or ""):
+        print(n["name"])
+        break
+'; }
+focused() { snap | axq focused; }
+has() { snap | axq has "$1"; }
+lacks() { ! has "$1"; }
+has_focus() { [[ -n "$(focused)" ]]; }
+has_window() { [[ -n "$(window_id "$1")" ]]; }
+reply_value() { snap | axq value textfield; }
+
+# Opens a channel with at least 4 threads, by ⌥↓ (the next channel) from the sidebar.
+to_a_long_channel() {
+    local list n
+    for _ in $(seq 1 12); do
+        key "opt+down"
+        list="$(threads_list)"
+        n="${list##*: }"
+        n="${n%% threads}"
+        [[ "$n" =~ ^[0-9]+$ && "$n" -ge 4 ]] && return 0
+    done
+    return 1
+}
+
+# Puts the sidebar on the row named `title` (gg, then j until it's selected) and opens it with l.
+sidebar_to() {
+    key "g>g"
+    for _ in $(seq 1 12); do
+        [[ "$(sidebar_row)" == "$1"* ]] && { key "l"; return 0; }
+        key "j"
+    done
+    return 1
+}
+
+# ---- the scenarios (crates/next-keys-smoke/src/scenarios.rs has each one's GPUI test, by the same name)
+
+s01_letters_type_in_the_reply_box() {
+    to_a_long_channel
+    key "opt+cmd+r"
+    ok "⌥⌘R gives the reply box the keys" starts "$(focused)" "textfield"
+    key j k g d y i o h l
+    ok "every letter typed" eq "$(reply_value)" "jkgdyiohl"
+}
+
+s01_ctrl_w_then_a_letter_types_the_letter() {
+    to_a_long_channel
+    key "opt+cmd+r" "ctrl+w" x
+    ok "⌃W then x types x" eq "$(reply_value)" "x"
+}
+
+s01_shift_enter_and_opt_enter_break_the_line() {
+    to_a_long_channel
+    key "opt+cmd+r" a "shift+enter" b "opt+enter"
+    ok "⇧↩ and ⌥↩ break the line" eq "$(reply_value)" $'a\nb\n'
+}
+
+s01b_esc_leaves_the_reply_box() {
+    to_a_long_channel
+    key "opt+cmd+r" d r a f t escape
+    ok "Esc leaves the reply box" ne "$(focused | cut -f1)" "textfield"
+    ok "the draft is kept" eq "$(reply_value)" "draft"
+}
+
+s01d_a_paste_goes_in_whole() {
+    skip "a paste needs the clipboard (the GPUI test pastes into the reply box)"
+}
+
+s02_thread_list_keys() {
+    to_a_long_channel || { ok "a channel with 4 threads" false; return; }
+    key "opt+cmd+2" "g>g"
+    local top
+    top="$(thread_row)"
+    key j
+    ok "j moves down a thread" ne "$(thread_row)" "$top"
+    key k k
+    ok "k moves up, to the top" eq "$(thread_row)" "$top"
+    key "shift+g"
+    ok "⇧G goes to the bottom" ne "$(thread_row)" "$top"
+    key "g>g"
+    ok "gg goes to the top" eq "$(thread_row)" "$top"
+}
+
+s02_enter_on_the_list_replies() {
+    to_a_long_channel
+    key "opt+cmd+2" enter
+    ok "↩ on the list gives the reply box the keys" starts "$(focused)" "textfield"
+    ok "and types nothing" eq "$(reply_value)" ""
+}
+
+s04_cmd_b_hides_and_shows_the_sidebar() {
+    key "cmd+b"
+    ok "⌘B hides the sidebar" lacks "Sidebar"
+    key "cmd+b"
+    ok "⌘B shows it again" has "Sidebar"
+}
+
+s11_the_view_menu() {
+    skip "the menu bar's titles are read by the GPUI test (s11_the_view_menu)"
+}
+
+s11_the_view_keys() {
+    skip "the keys' actions are read by the GPUI test (s11_the_view_keys)"
+}
+
+s11_zoom_steps() {
+    skip "the zoom isn't in the tree"
+}
+
+s11_opt_cmd_r_replies_and_shift_cmd_i_is_the_inbox() {
+    to_a_long_channel
+    key "opt+cmd+r"
+    ok "⌥⌘R: the reply box has the keys" starts "$(focused)" "textfield"
+    key escape "shift+cmd+i"
+    ok "⇧⌘I: the inbox" starts "$(threads_list)" "Inbox:"
+}
+
+g_sidebar_keys() {
+    key "g>g"
+    ok "gg: the top" starts "$(sidebar_row)" "Today"
+    key j
+    ok "j moves down and opens Inbox" starts "$(sidebar_row)" "Inbox"
+    ok "the list is the inbox's" starts "$(threads_list)" "Inbox:"
+    key k
+    ok "k moves up" starts "$(sidebar_row)" "Today"
+}
+
+g_navkeys_columns() {
+    to_a_long_channel
+    local channel
+    channel="$(sidebar_row)"
+    key "opt+cmd+2" h l
+    ok "h then l: back in the channel's list" eq "$(sidebar_row)" "$channel"
+    key "opt+cmd+up" escape
+    ok "⌥⌘↑ then Esc: the reply box" starts "$(focused)" "textfield"
+    key escape
+    ok "Esc in the reply box: back to the posts" ne "$(focused | cut -f1)" "textfield"
+}
+
+g_tracenav_keys() {
+    sidebar_to "Traces" || { ok "the Traces row" false; return; }
+    local first
+    first="$(snap | axq selected "Traces: ")"
+    ok "a trace is selected" ne "$first" ""
+    key j
+    ok "j moves the navigator's list" ne "$(snap | axq selected "Traces: ")" "$first"
+    key k
+    ok "k moves back" eq "$(snap | axq selected "Traces: ")" "$first"
+    key /
+    ok "/ searches" starts "$(focused)" "textfield"
+}
+
+g_tracenav_tree_follows_the_keys_into_the_trace() {
+    sidebar_to "Traces" || { ok "the Traces row" false; return; }
+    key enter
+    ok "the tree's focus is in the open trace" has_focus
+}
+
+g_trace_keys() {
+    skip "the open trace's rows are read by the GPUI test (g_trace_keys); the tree has no focus in it (see the tracenav one)"
+}
+
+g_workflows_list_keys() {
+    sidebar_to "Workflows" || { ok "the Workflows row" false; return; }
+    local first
+    first="$(snap | axq selected "Workflows: ")"
+    ok "a workflow is selected" ne "$first" ""
+    key j
+    ok "j moves down" ne "$(snap | axq selected "Workflows: ")" "$first"
+    key k
+    ok "k moves up" eq "$(snap | axq selected "Workflows: ")" "$first"
+}
+
+g_graph_keys() {
+    skip "the graph's steps are read by the GPUI test (g_graph_keys)"
+}
+
+g_projects_board_keys() {
+    skip "the board's cards are read by the GPUI test (g_projects_board_keys)"
+}
+
+g_clicks_on_a_thread_rows_words() {
+    skip "a click on a row's words needs a pointer (headed): the GPUI test clicks"
+}
+
+g_settings_window() {
+    key "cmd+,"
+    sleep 1
+    ok "⌘, opens Settings" has_window "Settings"
+}
+
+g_settings_keys() {
+    local main
+    main="$(sidebar_row)"
+    key "cmd+,"
+    sleep 1
+    local page
+    page="$(snap Settings | axq selected "Settings pages")"
+    key down
+    ok "↓ moves Settings to the next page" ne "$(snap Settings | axq selected "Settings pages")" "$page"
+    key j
+    ok "j in Settings leaves the main window's sidebar where it was" eq "$(sidebar_row)" "$main"
+}
+
+all=(
+    s01_letters_type_in_the_reply_box s01_ctrl_w_then_a_letter_types_the_letter s01_shift_enter_and_opt_enter_break_the_line
+    s01b_esc_leaves_the_reply_box s01d_a_paste_goes_in_whole s02_thread_list_keys s02_enter_on_the_list_replies
+    s04_cmd_b_hides_and_shows_the_sidebar s11_the_view_menu s11_the_view_keys s11_zoom_steps
+    s11_opt_cmd_r_replies_and_shift_cmd_i_is_the_inbox g_sidebar_keys g_navkeys_columns g_tracenav_keys
+    g_tracenav_tree_follows_the_keys_into_the_trace g_trace_keys g_workflows_list_keys g_graph_keys g_projects_board_keys
+    g_clicks_on_a_thread_rows_words g_settings_window g_settings_keys
+)
+
+tree_less=(s01d_a_paste_goes_in_whole s11_the_view_menu s11_the_view_keys s11_zoom_steps g_trace_keys g_graph_keys
+    g_projects_board_keys g_clicks_on_a_thread_rows_words)
+
+for s in "${all[@]}"; do
+    if [[ $# -gt 0 ]]; then
+        wanted=0
+        for p in "$@"; do [[ "$s" == "$p"* ]] && wanted=1; done
+        [[ $wanted == 1 ]] || continue
+    fi
+    current="$s"
+    if [[ "$(type -t "$s")" != function ]]; then
+        skip "no such scenario"
+        continue
+    fi
+    # the ones the tree can't show don't need an app
+    if [[ " ${tree_less[*]} " == *" $s "* ]]; then
+        "$s"
+        continue
+    fi
+    start_app || { failed=$((failed + 1)); failures+=("$s: the app didn't start"); continue; }
+    "$s"
+    stop_app
+done
+
+echo "$passed passed, $failed failed, $skipped skipped (the GPUI tests: cargo test -p next-keys-smoke)"
+if [[ $failed -gt 0 ]]; then
+    printf '  %s\n' "${failures[@]}"
+    echo "snapshots of each failure and the app's log: $work"
+    exit 1
+fi
