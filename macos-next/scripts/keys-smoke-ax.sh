@@ -86,6 +86,9 @@ if q[0] == "selected":
     sys.exit(1)
 if q[0] == "has":
     sys.exit(0 if any((n.get("name") or "").startswith(q[1]) for n in walk(tree)) else 1)
+if q[0] == "ident":
+    # a node with this AXIdentifier (native_id) in the tree: a read-only row has one but no ref
+    sys.exit(0 if any((n.get("native_id") or {}).get("value") == q[1] for n in walk(tree)) else 1)
 if q[0] == "focused":
     for n in walk(tree):
         if "focused" in states(n):
@@ -593,7 +596,8 @@ except Exception:
 print(next((x.get("ref_id") for x in m if x.get("ref_id")), ""))
 '
 }
-has_id() { [[ -n "$(ref_of "$1")" ]]; }
+# a node with the identifier: a control by `find` (it has a ref), else read from the tree (the credential row is text)
+has_id() { [[ -n "$(ref_of "$1")" ]] || snap | axq ident "$1"; }
 
 # Presses the node whose AXIdentifier is $1: a headless click (AXPress), no pointer.
 click_id() {
