@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use gpui::{AnyWindowHandle, App, Context, Entity, EntityId, FocusHandle, Global, Window, WindowId};
+use gpui::{App, Context, Entity, EntityId, FocusHandle, Global, Window, WindowId};
 use gpui_a11y::A11y;
 use gpui_a11y::accesskit::{ActionRequest, Node, NodeId, Role, TreeId, TreeInfo, TreeUpdate};
 
