@@ -14,3 +14,7 @@ next-theme.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 # experiment (POINTMAN_A11Y_FORWARD_FOCUS=1): answer AXFocusedUIElement on GPUI's window class
 accesskit_macos = "0.27"
+# files copied in Finder: NSPasteboard's file URLs (pasteboard.rs)
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = "0.3"

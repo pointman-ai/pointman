@@ -6,12 +6,18 @@
 //!   - `@name` and task-ref (`VEL-2…`) completion from the `Board` (`mention.rs`), ↑ ↓ Tab Return Esc
 //!   - a draft kept per thread, and per side thread (`drafts.rs`), brought back when its box opens
 //!   - targets: the thread itself, a post it answers (its quote above), or a post's side thread (`Target`)
-//!   - files, by drop, paste or the paperclip; the upload is stubbed (the fixture keeps the names)
+//!   - files, by drop, paste or the paperclip: a chip each (name, size, ×), sent with the reply (`Board::send`)
+//!   - "/" at the start: the board's commands (`Board::commands`), ↑ ↓ Return to pick, Esc closes and keeps the text
+//!   - vim keys, while `compose.vim` is on in the settings (`vim.rs`): Esc to normal mode, i a o back to typing
+//!   - an error (a file it can't attach, a reply that didn't go) shows above the box; the words and files stay
 //!
-//! `view(board, cx)` makes the box; `open(target)` points it at a thread. Its accessibility ids are 110_000..120_000.
+//! `view(board, cx)` makes the box; `open(target)` points it at a thread. Its accessibility ids are 110_000..120_000,
+//! and its lists' (commands and their arguments, files, the vim mode, an error, a private command's answer)
+//! 190_000..200_000.
 
 pub mod drafts;
 pub mod mention;
+pub mod vim;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -21,15 +27,16 @@ use gpui::{
     actions, div, prelude::*, px, rems,
 };
 use next_actions::{Action, Keys};
-use next_board::{Attachment, Outgoing, Post, SharedBoard, post_text};
+use next_board::{Attachment, Outgoing, Post, SharedBoard, Source, io_reason, post_text};
 use next_theme::palette;
 use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
-use next_ui::text_input::{Changed, Escaped, MenuKey, PastedImage};
+use next_ui::text_input::{Changed, Escaped, MenuKey, PastedFiles, PastedImage};
+use vim::{Key, Mode, Outcome, Vim};
 use next_ui::{Rects, Submitted, TextInput, arect, forget, track};
 
 use drafts::Drafts;
-use mention::{Picker, Suggestion};
+use mention::{Kind, Picker, Suggestion};
 
 /// this screen's node ids (110_000..120_000)
 const A_BOX: u64 = 110_000;
@@ -40,8 +47,24 @@ const A_QUOTE: u64 = 110_004;
 const A_QUOTE_CLEAR: u64 = 110_005;
 const A_MENU: u64 = 110_010;
 const A_ITEM0: u64 = 110_100;
-const A_CHIP0: u64 = 110_500;
-const A_CHIP_CLEAR0: u64 = 110_600;
+const A_ITEMS_END: u64 = 110_500;
+/// its lists' node ids (190_000..200_000)
+const A_VIM: u64 = 190_001;
+const A_ERROR: u64 = 190_002;
+/// a private command's answer, its Copy and its close
+const A_ANSWER: u64 = 190_003;
+const A_ANSWER_COPY: u64 = 190_004;
+const A_ANSWER_CLOSE: u64 = 190_005;
+const A_COMMANDS: u64 = 190_010;
+const A_COMMAND0: u64 = 190_100;
+const A_CHIPS: u64 = 190_400;
+const A_CHIP0: u64 = 190_500;
+const A_CHIP_CLEAR0: u64 = 190_600;
+const A_END: u64 = 200_000;
+
+fn ours(id: u64) -> bool {
+    (A_BOX..120_000).contains(&id) || (190_000..A_END).contains(&id)
+}
 
 actions!(reply, [Attach, FocusReply]);
 
@@ -111,12 +134,50 @@ pub struct ReplyBox {
     rects: Rects,
     want_focus: bool,
     focused: bool,
+    /// the vim keys, while they're on
+    vim: Option<Vim>,
+    /// what went wrong last: a file it couldn't attach, a reply that didn't go
+    error: Option<String>,
+    /// a private command's answer (/token, /member), for you only, above the box until closed
+    answer: Option<Answer>,
     _subs: Vec<Subscription>,
+}
+
+/// What a private command answered: run, never posted.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Answer {
+    /// its name, without the /
+    pub command: String,
+    /// core's reply (Markdown): it can hold a new token, so it's shown once
+    pub reply: String,
+}
+
+impl Answer {
+    /// what Copy takes: its first `code` (the new token or pairing link), else all of it
+    pub fn copyable(&self) -> String {
+        let mut parts = self.reply.split('`');
+        match (parts.next(), parts.next(), parts.next()) {
+            (Some(_), Some(code), Some(_)) if !code.is_empty() && !code.contains('\n') => code.to_string(),
+            _ => self.reply.clone(),
+        }
+    }
 }
 
 /// The box, its drafts kept in a file next to the settings.
 pub fn view(board: SharedBoard, cx: &mut App) -> Entity<ReplyBox> {
-    view_with(board, Drafts::load(Drafts::default_path()), cx)
+    let v = view_with(board, Drafts::load(Drafts::default_path()), cx);
+    let on = vim_setting(&std::fs::read_to_string(next_theme::settings::path()).unwrap_or_default());
+    v.update(cx, |r, cx| {
+        r.set_vim(on, cx);
+        r.set_file_paste(next_ui::pasteboard::file_paths, cx);
+    });
+    v
+}
+
+/// The settings file's `compose.vim` (`[compose] vim = true`): the vim keys in the box, off unless it's true. The Mac's
+/// `app.compose.vim`, as Next's file names settings without `app.`.
+pub fn vim_setting(settings: &str) -> bool {
+    next_theme::settings::Settings::parse(settings).vim
 }
 
 pub fn view_with(board: SharedBoard, drafts: Drafts, cx: &mut App) -> Entity<ReplyBox> {
@@ -170,6 +231,19 @@ fn mime_of(name: &str) -> &'static str {
     }
 }
 
+/// a file on disk as an attachment, or why it can't be one
+fn attachment(p: &std::path::Path, name: &str) -> Result<Attachment, String> {
+    let meta = std::fs::metadata(p).map_err(|e| io_reason(&e))?;
+    if meta.is_dir() {
+        return Err("it's a folder".into());
+    }
+    if !meta.is_file() {
+        return Err("it isn't a file".into());
+    }
+    std::fs::File::open(p).map_err(|e| io_reason(&e))?;
+    Ok(Attachment { mime: mime_of(name).into(), name: name.into(), bytes: meta.len() as usize, source: Source::Path(p.to_path_buf()) })
+}
+
 fn size_text(bytes: usize) -> String {
     match bytes {
         b if b < 1_000 => format!("{b} B"),
@@ -185,8 +259,9 @@ impl ReplyBox {
             cx.subscribe(&input, |v, _, _: &Changed, cx| v.typed(cx)),
             cx.subscribe(&input, |v, _, e: &MenuKey, cx| v.menu_key(*e, cx)),
             cx.subscribe(&input, |v, _, _: &Submitted, cx| v.send(cx)),
-            cx.subscribe(&input, |_, _, _: &Escaped, cx| cx.emit(Left)),
+            cx.subscribe(&input, |v, _, _: &Escaped, cx| v.escaped(cx)),
             cx.subscribe(&input, |v, _, e: &PastedImage, cx| v.pasted(e, cx)),
+            cx.subscribe(&input, |v, _, e: &PastedFiles, cx| v.attach_paths(&e.0, cx)),
         ];
         ReplyBox {
             board,
@@ -202,6 +277,9 @@ impl ReplyBox {
             rects: Rects::default(),
             want_focus: false,
             focused: false,
+            vim: None,
+            error: None,
+            answer: None,
             _subs: subs,
         }
     }
@@ -220,6 +298,53 @@ impl ReplyBox {
 
     pub fn suggestions(&self) -> &[Suggestion] {
         &self.shown
+    }
+
+    /// the vim keys' mode, while they're on
+    pub fn vim_mode(&self) -> Option<Mode> {
+        self.vim.as_ref().map(|v| v.mode())
+    }
+
+    /// Turns the vim keys on (typing, as the box always starts) or off: `compose.vim` changed.
+    pub fn set_vim(&mut self, on: bool, cx: &mut Context<Self>) {
+        if on != self.vim.is_some() {
+            self.vim = on.then(Vim::default);
+            let at = self.text(cx).len();
+            self.input.update(cx, |t, cx| t.select(at..at, cx));
+            self.vim_keys_to_box(cx);
+            cx.notify();
+        }
+    }
+
+    /// Outside insert mode the vim keys take ⌫ ⌦ and the arrows, which the box would otherwise edit with first.
+    fn vim_keys_to_box(&mut self, cx: &mut Context<Self>) {
+        let pass = self.vim.as_ref().is_some_and(|v| v.mode() != Mode::Insert);
+        self.input.update(cx, |t, _| t.set_pass_keys(pass));
+    }
+
+    /// Keeps drafts in `drafts` from now on (a test's in memory, rather than the file next to the settings).
+    pub fn set_drafts(&mut self, drafts: Drafts) {
+        self.drafts = drafts;
+    }
+
+    /// Where ⌘V finds files copied in Finder (`next_ui::pasteboard::file_paths` in the app): each a chip, nothing typed.
+    pub fn set_file_paste(&mut self, read: fn() -> Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.input.update(cx, |t, _| t.set_file_paste(Some(read)));
+    }
+
+    /// what went wrong last, shown above the box
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    /// a private command's answer, shown above the box
+    pub fn answer(&self) -> Option<&Answer> {
+        self.answer.as_ref()
+    }
+
+    pub fn close_answer(&mut self, cx: &mut Context<Self>) {
+        self.answer = None;
+        cx.notify();
     }
 
     pub fn files(&self) -> &[Pending] {
@@ -268,6 +393,11 @@ impl ReplyBox {
         });
         self.shown.clear();
         self.input.update(cx, |t, _| t.set_menu_open(false));
+        self.error = None;
+        if let Some(v) = self.vim.as_mut() {
+            v.reset();
+        }
+        self.vim_keys_to_box(cx);
         self.want_focus = true;
         cx.notify();
     }
@@ -301,7 +431,9 @@ impl ReplyBox {
     }
 
     fn refresh_menu(&mut self, text: &str, cx: &mut Context<Self>) {
-        self.shown = self.picker.suggestions(text);
+        let board = self.board.borrow();
+        self.shown = self.picker.suggestions_with(text, |c, t| board.command_args(c, t));
+        drop(board);
         let open = !self.shown.is_empty();
         self.input.update(cx, |t, _| t.set_menu_open(open));
         cx.notify();
@@ -341,9 +473,35 @@ impl ReplyBox {
         !self.text(cx).trim().is_empty() || !self.files().is_empty()
     }
 
-    /// Return, or the arrow: the words and files go to the board, the box empties and its draft goes.
+    /// Return, or the arrow: the words and files go to the board, the box empties and its draft goes. A private command
+    /// (/token, /member) is run instead and never posted: its answer shows above the box, the typed text goes.
     pub fn send(&mut self, cx: &mut Context<Self>) {
         if !self.can_send(cx) || self.target.thread.is_empty() {
+            return;
+        }
+        let text = self.text(cx).trim().to_string();
+        let private = next_board::private_command(&text, &self.board.borrow().commands());
+        if let Some(name) = private {
+            let args = text[1..].trim_start()[name.len()..].trim().to_string();
+            let ran = self.board.borrow_mut().run_command(&name, &args, Some(&self.target.thread));
+            match ran {
+                Ok(reply) => {
+                    self.answer = Some(Answer { command: name, reply });
+                    self.error = None;
+                    if let Some(v) = self.vim.as_mut() {
+                        v.reset();
+                    }
+                    self.vim_keys_to_box(cx);
+                    self.drafts.save("", &self.target.place(), drafts::now());
+                    self.picker.text_changed("");
+                    self.input.update(cx, |t, cx| t.set_text("", cx));
+                    self.shown.clear();
+                    self.input.update(cx, |t, _| t.set_menu_open(false));
+                }
+                // the text stays, to fix and run again
+                Err(e) => self.error = Some(e.0),
+            }
+            cx.notify();
             return;
         }
         let place = self.target.place();
@@ -353,7 +511,21 @@ impl ReplyBox {
             side_of: self.target.side_of.clone(),
             files: self.files().iter().map(|p| p.file.clone()).collect(),
         };
-        let Some(post) = self.board.borrow_mut().send(&self.target.thread, out) else { return };
+        // an error keeps everything: the words, the files, the quote
+        let sent = self.board.borrow_mut().send(&self.target.thread, out);
+        let post = match sent {
+            Ok(post) => post,
+            Err(e) => {
+                self.error = Some(e.0);
+                cx.notify();
+                return;
+            }
+        };
+        self.error = None;
+        if let Some(v) = self.vim.as_mut() {
+            v.reset();
+        }
+        self.vim_keys_to_box(cx);
         self.files.remove(&place);
         self.drafts.save("", &place, drafts::now());
         self.picker.text_changed("");
@@ -365,17 +537,19 @@ impl ReplyBox {
         cx.notify();
     }
 
-    /// files dropped on the box, or picked
+    /// Files dropped on the box, or picked: a chip each. One it can't take (gone, a folder, not readable) says why above
+    /// the box; the others are attached and the words stay as they are.
     pub fn attach_paths(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        let mut wrong = vec![];
         for p in paths {
-            let Ok(meta) = std::fs::metadata(p) else { continue };
-            if !meta.is_file() {
-                continue;
+            let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| p.display().to_string());
+            match attachment(p, &name) {
+                Ok(file) => self.add_file(file, cx),
+                Err(why) => wrong.push(format!("couldn't attach {name}: {why}")),
             }
-            let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            let file = Attachment { mime: mime_of(&name).into(), name, bytes: meta.len() as usize };
-            self.add_file(file, cx);
         }
+        self.error = (!wrong.is_empty()).then(|| wrong.join("; "));
+        cx.notify();
     }
 
     fn pasted(&mut self, e: &PastedImage, cx: &mut Context<Self>) {
@@ -387,7 +561,8 @@ impl ReplyBox {
             _ => "png",
         };
         let n = self.files().len() + 1;
-        let file = Attachment { name: format!("pasted-image-{n}.{ext}"), mime: format.mime_type().into(), bytes: e.0.bytes.len() };
+        let bytes = std::sync::Arc::from(e.0.bytes.as_slice());
+        let file = Attachment { name: format!("pasted-image-{n}.{ext}"), mime: format.mime_type().into(), bytes: e.0.bytes.len(), source: Source::Bytes(bytes) };
         self.add_file(file, cx);
     }
 
@@ -402,7 +577,77 @@ impl ReplyBox {
         if let Some(list) = self.files.get_mut(&self.target.place()) {
             list.retain(|p| p.id != id);
         }
+        self.error = None;
         cx.notify();
+    }
+
+    fn buffer(&self, cx: &App) -> vim::Buffer {
+        let t = self.input.read(cx);
+        vim::Buffer { text: t.value().to_string(), selection: t.selection() }
+    }
+
+    /// what the vim keys made of the text and the cursor, into the box (and its draft)
+    fn apply(&mut self, b: vim::Buffer, cx: &mut Context<Self>) {
+        if b.text != self.text(cx) {
+            self.picker.text_changed(&b.text);
+            self.set_text(&b.text, cx);
+        }
+        self.input.update(cx, |t, cx| t.select(b.selection, cx));
+        self.vim_keys_to_box(cx);
+        cx.notify();
+    }
+
+    /// A key, before the box types it: in normal and visual mode the vim keys take letters, digits and the like, and ⌫
+    /// ⌦ ← → ↑ ↓, which the box passes on to them there (`vim_keys_to_box`). ⌘ and ⌃ keys, and the other keys the box
+    /// binds, Esc and Return among them, go on as they did. In insert mode the box types them.
+    fn vim_key(&mut self, e: &gpui::KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let m = &e.keystroke.modifiers;
+        if self.vim.is_none() || m.platform || m.control || m.function || self.input.read(cx).is_composing() {
+            return;
+        }
+        let key = match (e.keystroke.key.as_str(), m.shift || m.alt) {
+            ("backspace", false) => Key::Backspace,
+            ("delete", false) => Key::Delete,
+            ("left", false) => Key::Char('h'),
+            ("right", false) => Key::Char('l'),
+            ("up", false) => Key::Char('k'),
+            ("down", false) => Key::Char('j'),
+            _ => {
+                let mut chars = e.keystroke.key_char.as_deref().unwrap_or("").chars();
+                let (Some(c), None) = (chars.next(), chars.next()) else { return };
+                Key::Char(c)
+            }
+        };
+        let mut b = self.buffer(cx);
+        let Some(vim) = self.vim.as_mut() else { return };
+        match vim.press(key, &mut b) {
+            Outcome::Pass => {}
+            Outcome::Handled => {
+                cx.stop_propagation();
+                self.apply(b, cx);
+            }
+            Outcome::Send => {
+                cx.stop_propagation();
+                self.send(cx);
+            }
+            Outcome::Leave => {
+                cx.stop_propagation();
+                cx.emit(Left);
+            }
+        }
+    }
+
+    /// Esc with no list open: normal mode, with the vim keys on (once more, nothing pending: the keys go back to the
+    /// posts); without them, the keys go back at once. The draft is kept either way.
+    fn escaped(&mut self, cx: &mut Context<Self>) {
+        let mut b = self.buffer(cx);
+        if let Some(vim) = self.vim.as_mut()
+            && vim.press(Key::Escape, &mut b) == Outcome::Handled
+        {
+            self.apply(b, cx);
+            return;
+        }
+        cx.emit(Left);
     }
 
     /// ⌘U and the paperclip: the file picker
@@ -439,6 +684,7 @@ impl ReplyBox {
         }
         let p = palette(cx);
         let hi = self.picker.index().min(self.shown.len() - 1);
+        let (menu_id, item0) = self.menu_ids();
         let rows = self.shown.iter().enumerate().map(|(ix, s)| {
             div()
                 .id(("reply-suggestion", ix))
@@ -451,9 +697,9 @@ impl ReplyBox {
                 .flex_none()
                 .cursor_pointer()
                 .when(ix == hi, |d| d.bg(p.surface))
-                .child(track(&self.rects, A_ITEM0 + ix as u64))
-                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(s.label()))
-                .child(div().text_color(p.dim).child(s.name.clone()))
+                .child(track(&self.rects, item0 + ix as u64))
+                .child(div().flex_none().font_weight(gpui::FontWeight::SEMIBOLD).child(s.label()))
+                .child(div().min_w_0().truncate().text_color(p.dim).child(s.name.clone()))
                 .when(s.is_robot(), |d| d.child(div().text_color(p.dim).text_xs().child("robot: wakes no one")))
                 .on_click(cx.listener(move |v, _, _, cx| v.pick(ix, cx)))
         });
@@ -469,7 +715,7 @@ impl ReplyBox {
                 .border_1()
                 .border_color(p.edge)
                 .bg(p.top)
-                .child(track(&self.rects, A_MENU))
+                .child(track(&self.rects, menu_id))
                 .children(rows)
                 .into_any_element(),
         )
@@ -484,6 +730,7 @@ impl ReplyBox {
         let chips = files.into_iter().enumerate().map(|(ix, f)| {
             let id = f.id;
             div()
+                .id(("reply-chip", ix))
                 .relative()
                 .flex()
                 .items_center()
@@ -509,7 +756,85 @@ impl ReplyBox {
                         .on_click(cx.listener(move |v, _, _, cx| v.remove_file(id, cx))),
                 )
         });
-        Some(div().flex().flex_row().flex_wrap().gap_2().children(chips).into_any_element())
+        Some(div().relative().flex().flex_row().flex_wrap().gap_2().child(track(&self.rects, A_CHIPS)).children(chips).into_any_element())
+    }
+
+    /// the "/" list (commands, then their arguments) has its own node ids (190_000s), the @ and task list the box's
+    fn menu_ids(&self) -> (u64, u64) {
+        if self.shown.first().is_some_and(|s| matches!(s.kind, Kind::Command | Kind::Arg)) {
+            (A_COMMANDS, A_COMMAND0)
+        } else {
+            (A_MENU, A_ITEM0)
+        }
+    }
+
+    /// a private command's answer: for you only, with Copy (its token or link) and ×
+    fn answer_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let a = self.answer.clone()?;
+        let p = palette(cx);
+        let small = |id: u64, name: &'static str, label: &'static str| {
+            div().id(name).relative().flex_none().px_1().cursor_pointer().text_color(p.dim).child(track(&self.rects, id)).child(label)
+        };
+        Some(
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .px_3()
+                .py_2()
+                .rounded_md()
+                .border_1()
+                .border_color(p.edge)
+                .bg(p.surface)
+                .child(track(&self.rects, A_ANSWER))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_xs()
+                        .text_color(p.dim)
+                        .child(div().flex_1().child(format!("/{}: only you see this", a.command)))
+                        .child(small(A_ANSWER_COPY, "reply-answer-copy", "Copy").on_click(cx.listener(|v, _, _, cx| v.copy_answer(cx))))
+                        .child(small(A_ANSWER_CLOSE, "reply-answer-close", "\u{00D7}").on_click(cx.listener(|v, _, _, cx| v.close_answer(cx)))),
+                )
+                .child(div().text_sm().child(a.reply.replace("**", "")))
+                .into_any_element(),
+        )
+    }
+
+    fn copy_answer(&mut self, cx: &mut Context<Self>) {
+        if let Some(a) = &self.answer {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(a.copyable()));
+        }
+    }
+
+    fn error_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let e = self.error.clone()?;
+        let p = palette(cx);
+        Some(div().relative().px_3().text_sm().text_color(p.alert).child(track(&self.rects, A_ERROR)).child(e).into_any_element())
+    }
+
+    /// NORMAL or INSERT, and what's typed of a command not done yet, while the vim keys are on
+    fn vim_badge(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let vim = self.vim.as_ref()?;
+        let p = palette(cx);
+        let mode = vim.mode();
+        Some(
+            div()
+                .relative()
+                .flex()
+                .flex_none()
+                .gap_1()
+                .pb(rems(0.4))
+                .text_xs()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(track(&self.rects, A_VIM))
+                .when(!vim.pending().is_empty(), |d| d.child(div().text_color(p.dim).child(vim.pending().to_string())))
+                .child(div().text_color(if mode == Mode::Insert { p.dim } else { p.accent }).child(mode.label()))
+                .into_any_element(),
+        )
     }
 
     fn quote_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -553,6 +878,7 @@ impl Focusable for ReplyBox {
 impl Render for ReplyBox {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         forget(&self.rects, A_BOX..120_000);
+        forget(&self.rects, 190_000..A_END);
         let handle = self.input.read(cx).focus_handle(cx);
         if std::mem::take(&mut self.want_focus) {
             window.focus(&handle);
@@ -573,12 +899,15 @@ impl Render for ReplyBox {
             .py(rems(0.6))
             .on_action(cx.listener(|v, _: &Attach, window, cx| v.choose(window, cx)))
             .on_action(cx.listener(|v, _: &FocusReply, _, cx| v.focus(cx)))
+            .capture_key_down(cx.listener(Self::vim_key))
             .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(hover))
             .on_drop(cx.listener(|v, paths: &ExternalPaths, _, cx| v.attach_paths(paths.paths(), cx)))
             .child(track(&self.rects, A_BOX))
             .children(self.menu(cx))
+            .children(self.answer_row(cx))
             .children(self.quote_row(cx))
             .children(self.chips(cx))
+            .children(self.error_row(cx))
             .child(
                 div()
                     .flex()
@@ -591,6 +920,7 @@ impl Render for ReplyBox {
                             .on_click(cx.listener(|v, _, window, cx| v.choose(window, cx))),
                     )
                     .child(div().relative().flex_1().child(track(&self.rects, A_INPUT)).child(self.input.clone()))
+                    .children(self.vim_badge(cx))
                     .child(self.button(A_SEND, "\u{2191}", can, cx).when(can, |d| d.on_click(cx.listener(|v, _, _, cx| v.send(cx))))),
             )
             .child(div().h(px(0.)))
@@ -625,11 +955,13 @@ impl Screen for ReplyBox {
         };
 
         if !self.shown.is_empty() {
+            let (menu_id, item0) = self.menu_ids();
+            let commands = menu_id == A_COMMANDS;
             let mut items = vec![];
             for (ix, s) in self.shown.iter().enumerate() {
-                let id = A_ITEM0 + ix as u64;
+                let id = item0 + ix as u64;
                 let mut n = Node::new(Role::ListBoxOption);
-                n.set_label(format!("{} {}", s.label(), s.name));
+                n.set_label(if commands { format!("{}: {}", s.label(), s.name) } else { format!("{} {}", s.label(), s.name) });
                 n.set_selected(ix == self.picker.index().min(self.shown.len() - 1));
                 n.add_action(A11yAction::Click);
                 bounds(&mut n, id);
@@ -637,10 +969,28 @@ impl Screen for ReplyBox {
                 add(id, n, &mut Vec::new());
             }
             let mut menu = Node::new(Role::ListBox);
-            menu.set_label("Suggestions");
+            let args = self.shown.first().is_some_and(|s| s.kind == Kind::Arg);
+            menu.set_label(if args { "Arguments" } else if commands { "Commands" } else { "Suggestions" });
             menu.set_children(items);
-            bounds(&mut menu, A_MENU);
-            add(A_MENU, menu, &mut kids);
+            bounds(&mut menu, menu_id);
+            add(menu_id, menu, &mut kids);
+        }
+        if let Some(a) = &self.answer {
+            let mut copy = Node::new(Role::Button);
+            copy.set_label("Copy");
+            copy.add_action(A11yAction::Click);
+            bounds(&mut copy, A_ANSWER_COPY);
+            add(A_ANSWER_COPY, copy, &mut Vec::new());
+            let mut close = Node::new(Role::Button);
+            close.set_label("Close the answer");
+            close.add_action(A11yAction::Click);
+            bounds(&mut close, A_ANSWER_CLOSE);
+            add(A_ANSWER_CLOSE, close, &mut Vec::new());
+            let mut n = Node::new(Role::GenericContainer);
+            n.set_label(format!("/{} answered, for you only: {}", a.command, a.reply.replace("**", "")));
+            n.set_children(vec![NodeId(A_ANSWER_COPY), NodeId(A_ANSWER_CLOSE)]);
+            bounds(&mut n, A_ANSWER);
+            add(A_ANSWER, n, &mut kids);
         }
         if let Some(q) = &self.quote {
             let mut n = Node::new(Role::GenericContainer);
@@ -653,16 +1003,33 @@ impl Screen for ReplyBox {
             bounds(&mut c, A_QUOTE_CLEAR);
             add(A_QUOTE_CLEAR, c, &mut kids);
         }
-        for (ix, f) in self.files().iter().enumerate() {
-            let mut n = Node::new(Role::GenericContainer);
-            n.set_label(format!("Attached: {} ({})", f.file.name, size_text(f.file.bytes)));
-            bounds(&mut n, A_CHIP0 + ix as u64);
-            add(A_CHIP0 + ix as u64, n, &mut kids);
-            let mut c = Node::new(Role::Button);
-            c.set_label(format!("Remove {}", f.file.name));
-            c.add_action(A11yAction::Click);
-            bounds(&mut c, A_CHIP_CLEAR0 + ix as u64);
-            add(A_CHIP_CLEAR0 + ix as u64, c, &mut kids);
+        if !self.files().is_empty() {
+            // a list of the files, each its name and size, with its remove button inside
+            let mut chips = vec![];
+            for (ix, f) in self.files().iter().enumerate() {
+                let (id, clear) = (A_CHIP0 + ix as u64, A_CHIP_CLEAR0 + ix as u64);
+                let mut c = Node::new(Role::Button);
+                c.set_label(format!("Remove {}", f.file.name));
+                c.add_action(A11yAction::Click);
+                bounds(&mut c, clear);
+                add(clear, c, &mut Vec::new());
+                let mut n = Node::new(Role::ListItem);
+                n.set_label(format!("{}, {}", f.file.name, size_text(f.file.bytes)));
+                n.set_children(vec![NodeId(clear)]);
+                bounds(&mut n, id);
+                add(id, n, &mut chips);
+            }
+            let mut list = Node::new(Role::List);
+            list.set_label("Attached files");
+            list.set_children(chips);
+            bounds(&mut list, A_CHIPS);
+            add(A_CHIPS, list, &mut kids);
+        }
+        if let Some(e) = &self.error {
+            let mut n = Node::new(Role::Label);
+            n.set_label(e.clone());
+            bounds(&mut n, A_ERROR);
+            add(A_ERROR, n, &mut kids);
         }
         let mut attach = Node::new(Role::Button);
         attach.set_label("Attach files");
@@ -677,6 +1044,13 @@ impl Screen for ReplyBox {
         input.add_action(A11yAction::Focus);
         bounds(&mut input, A_INPUT);
         add(A_INPUT, input, &mut kids);
+
+        if let Some(vim) = &self.vim {
+            let mut n = Node::new(Role::Label);
+            n.set_label(format!("Vim mode: {}", vim.mode().label().to_lowercase()));
+            bounds(&mut n, A_VIM);
+            add(A_VIM, n, &mut kids);
+        }
 
         let mut send = Node::new(Role::Button);
         send.set_label("Send");
@@ -698,7 +1072,7 @@ impl Screen for ReplyBox {
 
     fn act(&mut self, req: &accesskit::ActionRequest, cx: &mut Context<Self>) -> bool {
         let id = req.target_node.0;
-        if !(A_BOX..120_000).contains(&id) {
+        if !ours(id) {
             return false;
         }
         match (id, req.action) {
@@ -712,8 +1086,11 @@ impl Screen for ReplyBox {
             (A_INPUT, A11yAction::Focus) => self.focus(cx),
             (A_SEND, A11yAction::Click) => self.send(cx),
             (A_QUOTE_CLEAR, A11yAction::Click) => self.drop_quote(cx),
-            (i, A11yAction::Click) if (A_ITEM0..A_CHIP0).contains(&i) => self.pick((i - A_ITEM0) as usize, cx),
-            (i, A11yAction::Click) if i >= A_CHIP_CLEAR0 => {
+            (A_ANSWER_COPY, A11yAction::Click) => self.copy_answer(cx),
+            (A_ANSWER_CLOSE, A11yAction::Click) => self.close_answer(cx),
+            (i, A11yAction::Click) if (A_ITEM0..A_ITEMS_END).contains(&i) => self.pick((i - A_ITEM0) as usize, cx),
+            (i, A11yAction::Click) if (A_COMMAND0..A_CHIPS).contains(&i) => self.pick((i - A_COMMAND0) as usize, cx),
+            (i, A11yAction::Click) if (A_CHIP_CLEAR0..A_END).contains(&i) => {
                 if let Some(f) = self.files().get((i - A_CHIP_CLEAR0) as usize).map(|f| f.id) {
                     self.remove_file(f, cx);
                 }
@@ -727,9 +1104,9 @@ impl Screen for ReplyBox {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{EntityInputHandler, TestAppContext, WindowHandle};
+    use gpui::{EntityInputHandler, TestAppContext, VisualTestContext, WindowHandle};
     use next_board::{Board, FixtureBoard};
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
     fn setup(cx: &mut TestAppContext) -> (WindowHandle<ReplyBox>, SharedBoard) {
@@ -935,6 +1312,323 @@ mod tests {
         assert_eq!(text(&w, cx), "日本", "the draft kept the committed text");
         press_send(&w, cx);
         assert_eq!(post_text(&board.borrow().posts("thr_30001").pop().unwrap()), "日本");
+    }
+
+    /// The box in a window with the text input's keys bound, typed into through GPUI's own key dispatch.
+    fn keyed(cx: &mut TestAppContext) -> (Entity<ReplyBox>, Rc<RefCell<FixtureBoard>>, &mut VisualTestContext) {
+        cx.update(|cx| {
+            next_theme::install(cx, "night");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let fixture = Rc::new(RefCell::new(FixtureBoard::new()));
+        let board: SharedBoard = fixture.clone();
+        let (view, cx) = cx.add_window_view(move |_, cx| ReplyBox::build(board, Drafts::in_memory(), cx));
+        (view, fixture, cx)
+    }
+
+    /// how many times the box gave the keys back (`Left`)
+    fn lefts(view: &Entity<ReplyBox>, cx: &mut VisualTestContext) -> Rc<Cell<u32>> {
+        let n = Rc::new(Cell::new(0));
+        let m = n.clone();
+        cx.update(|_, cx| cx.subscribe(view, move |_, _: &Left, _| m.set(m.get() + 1)).detach());
+        n
+    }
+
+    fn opened(view: &Entity<ReplyBox>, cx: &mut VisualTestContext, t: Target) {
+        view.update(cx, |r, cx| r.open(t, cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+    }
+
+    fn has_keys(view: &Entity<ReplyBox>, cx: &mut VisualTestContext) -> bool {
+        cx.update(|window, cx| view.read(cx).input.focus_handle(cx).is_focused(window))
+    }
+
+    fn node(f: &Fragment, id: u64) -> Option<&Node> {
+        f.nodes.iter().find(|(n, _)| n.0 == id).map(|(_, n)| n)
+    }
+
+    #[gpui::test]
+    fn slash_opens_the_commands_and_the_keys_pick_one(cx: &mut TestAppContext) {
+        let (view, _, cx) = keyed(cx);
+        let left = lefts(&view, cx);
+        opened(&view, cx, Target::thread("thr_28818"));
+        cx.simulate_input("/");
+        let all = cx.read_entity(&view, |r, _| r.suggestions().to_vec());
+        assert_eq!(all.len(), next_board::fixture_commands().len(), "every command the board has");
+        assert_eq!(all[0].label(), "/spawn");
+        // its list and rows are named nodes in the box's 190_000s
+        let f = cx.read_entity(&view, |r, cx| r.fragment(cx));
+        assert_eq!(node(&f, A_COMMANDS).unwrap().label(), Some("Commands"));
+        let first = node(&f, A_COMMAND0).unwrap();
+        assert_eq!(first.role(), Role::ListBoxOption);
+        assert!(first.label().unwrap().starts_with("/spawn: Start a new agent"), "{:?}", first.label());
+        assert!(node(&f, A_MENU).is_none(), "not the @ list's");
+
+        cx.simulate_input("s");
+        let shown: Vec<String> = cx.read_entity(&view, |r, _| r.suggestions().iter().map(|s| s.insert.clone()).collect());
+        assert_eq!(shown, ["spawn", "status", "secrets", "sign-in"]);
+        cx.simulate_keystrokes("down");
+        assert_eq!(cx.read_entity(&view, |r, cx| r.text(cx)), "/status", "↓ shows the next in the text");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(cx.read_entity(&view, |r, cx| r.text(cx)), "/status ", "Return takes it, a space for its arguments");
+        assert!(cx.read_entity(&view, |r, _| r.suggestions().is_empty()), "and the list closes");
+
+        // Esc twice: the first closes the list and keeps the text and the keys, the second gives the keys back
+        cx.simulate_keystrokes("cmd-a backspace");
+        cx.simulate_input("/pi");
+        assert_eq!(cx.read_entity(&view, |r, _| r.suggestions().len()), 1);
+        cx.simulate_keystrokes("escape");
+        assert!(cx.read_entity(&view, |r, _| r.suggestions().is_empty()));
+        assert_eq!(cx.read_entity(&view, |r, cx| r.text(cx)), "/pi", "the first Esc keeps what was typed");
+        assert!(has_keys(&view, cx) && left.get() == 0, "and the box keeps the keys");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(left.get(), 1, "Esc with no list gives the keys back");
+        assert_eq!(cx.read_entity(&view, |r, cx| r.text(cx)), "/pi", "the draft kept");
+    }
+
+    #[gpui::test]
+    fn a_commands_arguments_complete_and_a_private_one_runs_without_posting(cx: &mut TestAppContext) {
+        let (view, board, cx) = keyed(cx);
+        let text = |cx: &mut VisualTestContext| cx.read_entity(&view, |r, cx| r.text(cx));
+        let shown = |cx: &mut VisualTestContext| cx.read_entity(&view, |r, _| r.suggestions().iter().map(|s| s.insert.clone()).collect::<Vec<_>>());
+        opened(&view, cx, Target::thread("thr_28818"));
+        cx.simulate_input("/tok");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(text(cx), "/token ");
+        assert_eq!(shown(cx), ["list", "create", "revoke"], "then what its first argument can be");
+        cx.update(|window, cx| window.draw(cx).clear());
+        let f = cx.read_entity(&view, |r, cx| r.fragment(cx));
+        assert_eq!(node(&f, A_COMMANDS).unwrap().label(), Some("Arguments"));
+        assert!(node(&f, A_COMMAND0).unwrap().label().unwrap().starts_with("list"));
+        cx.simulate_keystrokes("down enter");
+        assert_eq!(text(cx), "/token create ", "↓ and Return take one, a space for the next");
+        cx.simulate_input("ci r");
+        assert_eq!(shown(cx), ["reader"]);
+        cx.simulate_keystrokes("escape");
+        assert_eq!(text(cx), "/token create ci r", "Esc closes the list and keeps what's typed");
+        cx.simulate_keystrokes("backspace backspace");
+
+        // Return runs it: nothing posted, the answer above the box for you only, the typed text gone
+        let posts = board.borrow().posts("thr_28818").len();
+        cx.simulate_keystrokes("enter");
+        assert_eq!(board.borrow().posts("thr_28818").len(), posts, "never posted");
+        assert_eq!(board.borrow().runs.last().cloned(), Some(("token".into(), "create ci".into(), Some("thr_28818".into()))));
+        assert_eq!(text(cx), "", "the typed text clears");
+        assert_eq!(cx.read_entity(&view, |r, _| r.drafts.text("thread-thr_28818")), "", "and its draft");
+        let answer = cx.read_entity(&view, |r, _| r.answer().cloned()).expect("its answer");
+        assert_eq!(answer.command, "token");
+        assert!(answer.reply.contains("`pm_fixture_ci_7f3a9c`"), "{}", answer.reply);
+        cx.update(|window, cx| window.draw(cx).clear());
+        let f = cx.read_entity(&view, |r, cx| r.fragment(cx));
+        assert!(node(&f, A_ANSWER).unwrap().label().unwrap().starts_with("/token answered, for you only: Token ci made."));
+        assert_eq!(node(&f, A_ANSWER_COPY).unwrap().label(), Some("Copy"));
+        view.update(cx, |r, cx| r.copy_answer(cx));
+        assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()), Some("pm_fixture_ci_7f3a9c".into()), "Copy takes the token");
+
+        // one it can't run: the error shows and the text stays, to fix
+        cx.simulate_input("/member bogus");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(cx.read_entity(&view, |r, _| r.error().map(str::to_string)), Some("/member has no bogus".into()));
+        assert_eq!(text(cx), "/member bogus");
+        assert_eq!(board.borrow().posts("thr_28818").len(), posts);
+        view.update(cx, |r, cx| r.close_answer(cx));
+        assert!(cx.read_entity(&view, |r, _| r.answer().is_none()));
+        // a command that isn't private posts as it always did
+        cx.simulate_keystrokes("cmd-a backspace");
+        cx.simulate_input("/status");
+        cx.simulate_keystrokes("escape enter");
+        assert_eq!(board.borrow().posts("thr_28818").len(), posts + 1);
+    }
+
+    #[gpui::test]
+    fn vim_keys_edit_the_reply_in_normal_mode(cx: &mut TestAppContext) {
+        let (view, board, cx) = keyed(cx);
+        let left = lefts(&view, cx);
+        let text = |cx: &mut VisualTestContext| cx.read_entity(&view, |r, cx| r.text(cx));
+        let mode = |cx: &mut VisualTestContext| cx.read_entity(&view, |r, _| r.vim_mode());
+        // off: Esc gives the keys back at once, and letters type
+        opened(&view, cx, Target::thread("thr_30001"));
+        cx.simulate_input("x");
+        cx.simulate_keystrokes("escape");
+        assert_eq!((left.get(), text(cx), mode(cx)), (1, "x".to_string(), None));
+
+        view.update(cx, |r, cx| r.set_vim(true, cx));
+        opened(&view, cx, Target::thread("thr_30002"));
+        assert_eq!(mode(cx), Some(Mode::Insert), "typing, as the box always starts");
+        cx.simulate_input("hello world");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(mode(cx), Some(Mode::Normal));
+        assert_eq!(cx.read_entity(&view, |r, cx| r.input.read(cx).selection()), 10..11, "a block on the last letter typed");
+        let f = cx.read_entity(&view, |r, cx| r.fragment(cx));
+        assert_eq!(node(&f, A_VIM).unwrap().label(), Some("Vim mode: normal"));
+
+        cx.simulate_keystrokes("b x");
+        assert_eq!(text(cx), "hello orld", "b back a word, x takes its letter");
+        cx.simulate_keystrokes("0 d w");
+        assert_eq!(text(cx), "orld");
+        cx.simulate_keystrokes("a");
+        assert_eq!(mode(cx), Some(Mode::Insert));
+        cx.simulate_input("X");
+        assert_eq!(text(cx), "oXrld", "a types after the cursor's letter");
+        cx.simulate_keystrokes("escape o");
+        cx.simulate_input("next");
+        assert_eq!(text(cx), "oXrld\nnext", "o opens a line below");
+        cx.simulate_keystrokes("escape k d d");
+        assert_eq!(text(cx), "next", "k up a line, dd takes it");
+        cx.simulate_keystrokes("l l h");
+        assert_eq!(cx.read_entity(&view, |r, cx| r.input.read(cx).selection()), 1..2, "hjkl move the block");
+        assert_eq!(cx.read_entity(&view, |r, _| r.drafts.text("thread-thr_30002")), "next", "the draft follows");
+        assert_eq!(left.get(), 1);
+        cx.simulate_keystrokes("escape");
+        assert_eq!(left.get(), 2, "Esc in normal mode, nothing pending: the keys go back");
+        assert_eq!(text(cx), "next");
+
+        // Return in normal mode sends, and the box starts typing again
+        let before = board.borrow().posts("thr_30002").len();
+        cx.simulate_keystrokes("enter");
+        assert_eq!(board.borrow().posts("thr_30002").len(), before + 1);
+        assert_eq!(post_text(board.borrow().posts("thr_30002").last().unwrap()), "next");
+        assert_eq!((text(cx), mode(cx)), (String::new(), Some(Mode::Insert)));
+    }
+
+    #[gpui::test]
+    fn backspace_and_the_arrows_move_in_normal_mode_and_edit_while_typing(cx: &mut TestAppContext) {
+        let (view, _, cx) = keyed(cx);
+        let text = |cx: &mut VisualTestContext| cx.read_entity(&view, |r, cx| r.text(cx));
+        let sel = |cx: &mut VisualTestContext| cx.read_entity(&view, |r, cx| r.input.read(cx).selection());
+        view.update(cx, |r, cx| r.set_vim(true, cx));
+        opened(&view, cx, Target::thread("thr_30003"));
+        cx.simulate_input("one two");
+        cx.simulate_keystrokes("backspace");
+        assert_eq!(text(cx), "one tw", "typing: ⌫ deletes, as it always did");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(sel(cx), 5..6);
+        cx.simulate_keystrokes("backspace backspace");
+        assert_eq!(text(cx), "one tw", "normal mode: ⌫ moves back and deletes nothing");
+        assert_eq!(sel(cx), 3..4);
+        cx.simulate_keystrokes("left");
+        assert_eq!(sel(cx), 2..3, "← is h");
+        cx.simulate_keystrokes("right right");
+        assert_eq!(sel(cx), 4..5, "→ is l");
+        cx.simulate_keystrokes("delete");
+        assert_eq!(text(cx), "one w", "⌦ is x");
+        cx.simulate_keystrokes("0 v e");
+        assert_eq!((sel(cx), cx.read_entity(&view, |r, _| r.vim_mode())), (0..3, Some(Mode::Visual)), "v and a motion select");
+        cx.simulate_keystrokes("d");
+        assert_eq!(text(cx), " w", "d takes what's selected");
+        cx.simulate_keystrokes("o");
+        cx.simulate_input("xy");
+        cx.simulate_keystrokes("escape up");
+        assert_eq!(sel(cx), 1..2, "↑ is k");
+        cx.simulate_keystrokes("down");
+        assert_eq!(sel(cx), 4..5, "↓ is j");
+        cx.simulate_keystrokes("a backspace");
+        assert_eq!(text(cx), " w\nx", "typing again: ⌫ deletes");
+    }
+
+    /// what a Finder copy leaves for ⌘V (the pasteboard reader's stand-in: the real one is next-ui's test)
+    fn finder_copied() -> Vec<PathBuf> {
+        let dir = std::env::temp_dir().join(format!("next-reply-finder-{}", std::process::id()));
+        vec![dir.join("report.pdf"), dir.join("gone.txt")]
+    }
+
+    #[gpui::test]
+    fn files_copied_in_finder_paste_as_chips_not_their_names(cx: &mut TestAppContext) {
+        let (view, _, cx) = keyed(cx);
+        opened(&view, cx, Target::thread("thr_30004"));
+        let pdf = finder_copied()[0].clone();
+        std::fs::create_dir_all(pdf.parent().unwrap()).unwrap();
+        std::fs::write(&pdf, [0u8; 1500]).unwrap();
+        cx.simulate_input("see ");
+        // Finder puts the names on the clipboard as text too: without the reader, ⌘V types them, as before
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("report.pdf\ngone.txt".into()));
+        cx.simulate_keystrokes("cmd-v");
+        assert_eq!(cx.read_entity(&view, |r, cx| r.text(cx)), "see report.pdf\ngone.txt");
+        view.update(cx, |r, cx| {
+            r.input.update(cx, |t, cx| t.set_text("see ", cx));
+            r.set_file_paste(finder_copied, cx);
+        });
+        cx.simulate_keystrokes("cmd-v");
+        assert_eq!(cx.read_entity(&view, |r, cx| r.text(cx)), "see ", "the names aren't typed");
+        let names: Vec<(String, usize)> = cx.read_entity(&view, |r, _| r.files().iter().map(|f| (f.file.name.clone(), f.file.bytes)).collect());
+        assert_eq!(names, [("report.pdf".to_string(), 1500)], "the file that's there is a chip");
+        assert_eq!(cx.read_entity(&view, |r, _| r.error().map(str::to_string)), Some("couldn't attach gone.txt: it's gone".into()));
+        // with no files on it, ⌘V is text again
+        view.update(cx, |r, cx| r.set_file_paste(Vec::new, cx));
+        cx.simulate_keystrokes("cmd-v");
+        assert_eq!(cx.read_entity(&view, |r, cx| r.text(cx)), "see report.pdf\ngone.txt");
+        let _ = std::fs::remove_dir_all(pdf.parent().unwrap());
+    }
+
+    #[gpui::test]
+    fn files_show_as_chips_and_an_error_keeps_the_reply(cx: &mut TestAppContext) {
+        let (view, board, cx) = keyed(cx);
+        opened(&view, cx, Target::thread("thr_30001"));
+        cx.simulate_input("caption");
+        let dir = std::env::temp_dir().join(format!("next-reply-chips-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("shot.png");
+        std::fs::write(&png, [7u8; 2048]).unwrap();
+        // dropped: the file, a folder and one that's gone (what the box's on_drop hands it)
+        view.update(cx, |r, cx| r.attach_paths(&[png.clone(), dir.clone(), dir.join("missing.txt")], cx));
+        let folder = dir.file_name().unwrap().to_string_lossy().to_string();
+        assert_eq!(
+            cx.read_entity(&view, |r, _| r.error().map(str::to_string)),
+            Some(format!("couldn't attach {folder}: it's a folder; couldn't attach missing.txt: it's gone"))
+        );
+        assert_eq!(cx.read_entity(&view, |r, _| r.files().len()), 1);
+        // pasted: an image on the clipboard, ⌘V
+        cx.write_to_clipboard(gpui::ClipboardItem::new_image(&gpui::Image::from_bytes(gpui::ImageFormat::Png, vec![1, 2, 3])));
+        cx.simulate_keystrokes("cmd-v");
+        assert_eq!(cx.read_entity(&view, |r, cx| r.text(cx)), "caption", "the words are as typed");
+        let names: Vec<(String, usize)> = cx.read_entity(&view, |r, _| r.files().iter().map(|f| (f.file.name.clone(), f.file.bytes)).collect());
+        assert_eq!(names, [("shot.png".to_string(), 2048), ("pasted-image-2.png".to_string(), 3)]);
+
+        // chips: a list of named items, each with its remove button, in the box's 190_000s
+        cx.update(|window, cx| window.draw(cx).clear());
+        let f = cx.read_entity(&view, |r, cx| r.fragment(cx));
+        let list = node(&f, A_CHIPS).unwrap();
+        assert_eq!((list.role(), list.label()), (Role::List, Some("Attached files")));
+        assert_eq!(list.children(), [NodeId(A_CHIP0), NodeId(A_CHIP0 + 1)]);
+        let chip = node(&f, A_CHIP0).unwrap();
+        assert_eq!((chip.role(), chip.label()), (Role::ListItem, Some("shot.png, 2 KB")));
+        assert!(chip.bounds().is_some(), "where it's drawn");
+        assert_eq!(chip.children(), [NodeId(A_CHIP_CLEAR0)]);
+        assert_eq!(node(&f, A_CHIP_CLEAR0).unwrap().label(), Some("Remove shot.png"));
+        assert_eq!(node(&f, A_CHIP0 + 1).unwrap().label(), Some("pasted-image-2.png, 3 B"));
+
+        // the file goes before it's sent: the reply doesn't go, and keeps its words and files
+        std::fs::remove_file(&png).unwrap();
+        let before = board.borrow().posts("thr_30001").len();
+        cx.simulate_keystrokes("enter");
+        assert_eq!(board.borrow().posts("thr_30001").len(), before);
+        assert_eq!(cx.read_entity(&view, |r, _| r.error().map(str::to_string)), Some("couldn't read shot.png: it's gone".into()));
+        assert_eq!(cx.read_entity(&view, |r, cx| r.text(cx)), "caption");
+        assert_eq!(cx.read_entity(&view, |r, _| r.files().len()), 2);
+        let f = cx.read_entity(&view, |r, cx| r.fragment(cx));
+        assert_eq!(node(&f, A_ERROR).unwrap().label(), Some("couldn't read shot.png: it's gone"));
+
+        // × on its chip (as agent-desktop clicks it), then Return: it goes, with the pasted image's bytes
+        let click = accesskit::ActionRequest { action: A11yAction::Click, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(A_CHIP_CLEAR0), data: None };
+        view.update(cx, |r, cx| assert!(r.act(&click, cx)));
+        assert_eq!(cx.read_entity(&view, |r, _| (r.files().len(), r.error().is_none())), (1, true));
+        cx.simulate_keystrokes("enter");
+        let sent = board.borrow().posts("thr_30001").pop().unwrap();
+        assert_eq!(post_text(&sent), "caption\n\u{1F4CE} pasted-image-2.png");
+        let up: Vec<(String, String, Vec<u8>)> = board.borrow().uploads().iter().map(|(p, f, b)| (p.clone(), f.name.clone(), b.clone())).collect();
+        assert_eq!(up, [(sent.id.clone(), "pasted-image-2.png".to_string(), vec![1, 2, 3])]);
+        assert_eq!(cx.read_entity(&view, |r, cx| (r.text(cx), r.files().len())), (String::new(), 0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_vim_setting_is_off_unless_true() {
+        assert!(!vim_setting(""));
+        assert!(!vim_setting("theme = \"day\""));
+        assert!(vim_setting("[compose]\nvim = true"));
+        assert!(vim_setting("compose.vim = true\nzoom = 1.25"));
+        assert!(!vim_setting("[compose]\nvim = \"yes\""));
+        assert!(!vim_setting("not toml ["));
     }
 
     #[test]

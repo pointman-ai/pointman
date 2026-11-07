@@ -1,6 +1,6 @@
 [package]
 name = "next-reply"
-description = "The reply box: multi-line input, @mention and task-ref completion, drafts per thread, reply-to and side-thread targets, attachments."
+description = "The reply box: multi-line input, @mention, task-ref and slash-command completion, vim keys, drafts per thread, reply-to and side-thread targets, attachments."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -13,6 +13,7 @@ next-theme.workspace = true
 next-actions.workspace = true
 next-ui.workspace = true
 serde_json.workspace = true
+unicode-segmentation.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
