@@ -81,6 +81,8 @@ pub struct TraceView {
     want_rows_focus: bool,
     /// how wide the lanes were last drawn: ticks are worked out for it
     lane_width: Rc<std::cell::Cell<f64>>,
+    /// a row to scroll to over the next frames, once the list has measured it (a card under it changes its height)
+    reveal: Option<(usize, u8)>,
     _ticker: gpui::Task<()>,
 }
 
@@ -147,6 +149,7 @@ pub fn new(board: SharedBoard, thread: Option<String>, cx: &mut App) -> Entity<T
             _ticker: ticker,
             want_rows_focus: false,
             lane_width: Rc::new(std::cell::Cell::new(TICK_WIDTH)),
+            reveal: None,
         };
         if let Some(t) = thread {
             v.show(&t, cx);
@@ -228,9 +231,16 @@ impl TraceView {
         if let Some(sel) = self.selected()
             && let Some(ix) = self.rows.iter().position(|r| r.id == sel)
         {
-            self.list.scroll_to_reveal_item(ix);
+            self.reveal(ix);
         }
         cx.notify();
+    }
+
+    /// Scrolls to a row now and over the next two frames: a row that just opened or got its card is measured anew
+    /// only when it's next laid out.
+    fn reveal(&mut self, ix: usize) {
+        self.list.scroll_to_reveal_item(ix);
+        self.reveal = Some((ix, 2));
     }
 
     fn now(&self) -> f64 {
@@ -255,7 +265,7 @@ impl TraceView {
             self.card = matches!(row.item, Item::Span(_)).then(|| row.id.clone());
             self.list.splice(0..self.rows.len(), self.rows.len());
         }
-        self.list.scroll_to_reveal_item(ix);
+        self.reveal(ix);
         cx.notify();
     }
 
@@ -318,7 +328,7 @@ impl TraceView {
             Item::Span(_) => {
                 self.card = if self.card.as_ref() == Some(&row.id) { None } else { Some(row.id.clone()) };
                 self.list.splice(0..self.rows.len(), self.rows.len());
-                self.list.scroll_to_reveal_item(ix);
+                self.reveal(ix);
                 cx.notify();
             }
         }
@@ -1212,6 +1222,13 @@ impl Render for TraceView {
         a11y::request(window, cx);
         if std::mem::take(&mut self.want_rows_focus) {
             window.focus(&self.focus);
+        }
+        if let Some((ix, left)) = self.reveal.take() {
+            self.list.scroll_to_reveal_item(ix);
+            if left > 0 {
+                self.reveal = Some((ix, left - 1));
+                cx.notify();
+            }
         }
         let p = palette(cx).clone();
         let root = div()
