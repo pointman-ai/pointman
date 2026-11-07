@@ -29,6 +29,7 @@ buffa-types = { version = "0.9.2", features = ["json"] }
 buffa-descriptor = { version = "0.9.2", features = ["json"] }
 unicode-segmentation = "1"
 toml = "0.8"
+toml_edit = "0.22"
 next-board = { path = "crates/next-board" }
 next-theme = { path = "crates/next-theme" }
 next-actions = { path = "crates/next-actions" }

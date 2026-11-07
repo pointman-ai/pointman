@@ -1,21 +1,23 @@
-//! The app's own settings, a TOML file: `theme` (a theme's id, or "automatic"), `zoom` (a fraction, 0.5-2.0) and
-//! `[keys]`, where an action's id is a list of keys: `go.inbox = ["opt+cmd+9"]` or `"go.inbox" = [...]`.
+//! The app's own settings, a TOML file: `theme` (a theme's id, or "automatic"), `zoom` (a fraction, 0.5-2.0),
+//! `notifications` (banners for mentions, DMs and replies; on unless false) and `[keys]`, where an action's id is a
+//! list of keys: `go.inbox = ["opt+cmd+9"]` or `"go.inbox" = [...]`.
 //! The app looks at the file every couple of seconds and takes what changed, so a remap needs no restart.
 //! Later this is core's `app.toml` through the client; the shape (`app.keys.<id>`) is the same.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub theme: String,
     pub zoom: f32,
+    pub notifications: bool,
     pub keys: HashMap<String, Vec<String>>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: "automatic".into(), zoom: 1.0, keys: HashMap::new() }
+        Settings { theme: "automatic".into(), zoom: 1.0, notifications: true, keys: HashMap::new() }
     }
 }
 
@@ -55,6 +57,9 @@ impl Settings {
         if let Some(z) = v.get("zoom").and_then(|z| z.as_float().or_else(|| z.as_integer().map(|i| i as f64))) {
             s.zoom = crate::zoom::snap(z as f32);
         }
+        if let Some(n) = v.get("notifications").and_then(|n| n.as_bool()) {
+            s.notifications = n;
+        }
         if let Some(k) = v.get("keys") {
             flatten("", k, &mut s.keys);
         }
@@ -62,40 +67,105 @@ impl Settings {
     }
 
     pub fn load() -> Settings {
-        std::fs::read_to_string(path()).map(|t| Settings::parse(&t)).unwrap_or_default()
+        Settings::load_from(&path())
     }
 
-    /// Writes `theme` and `zoom` into the file, keeping everything else in it (your keys, your comments).
+    pub fn load_from(p: &Path) -> Settings {
+        std::fs::read_to_string(p).map(|t| Settings::parse(&t)).unwrap_or_default()
+    }
+
+    /// Writes `theme`, `zoom` or `notifications` into the file, keeping everything else in it (your keys, your
+    /// comments). `value` is TOML: `"day"`, `1.25`, `false`.
     pub fn save_field(key: &str, value: &str) {
-        let p = path();
-        let text = std::fs::read_to_string(&p).unwrap_or_default();
-        let line = format!("{key} = {value}");
-        let mut done = false;
-        let mut out: Vec<String> = vec![];
-        let mut in_table = false;
-        for l in text.lines() {
-            if l.trim_start().starts_with('[') {
-                in_table = true;
-            }
-            let t = l.trim_start();
-            if !in_table && !done && (t.starts_with(&format!("{key} ")) || t.starts_with(&format!("{key}="))) {
-                out.push(line.clone());
-                done = true;
-            } else {
-                out.push(l.to_string());
-            }
-        }
-        if !done {
-            out.insert(0, line);
-        }
-        if let Some(d) = p.parent() {
-            let _ = std::fs::create_dir_all(d);
-        }
-        let _ = std::fs::write(&p, out.join("\n") + "\n");
+        let _ = edit(&path(), |text| Ok(with_field(text, key, value)));
     }
 
     pub fn mtime() -> Option<std::time::SystemTime> {
         std::fs::metadata(path()).and_then(|m| m.modified()).ok()
+    }
+}
+
+/// Changes the settings file at `p` (made if missing) with `change`, which gets its text and gives the new text or
+/// why not. Nothing is written when it says why not.
+pub fn edit(p: &Path, change: impl FnOnce(&str) -> Result<String, String>) -> Result<(), String> {
+    let text = std::fs::read_to_string(p).unwrap_or_default();
+    let new = change(&text)?;
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    std::fs::write(p, new).map_err(|e| format!("{}: {e}", p.display()))
+}
+
+/// `text` with `key = value` among its top lines, everything else as it was.
+pub fn with_field(text: &str, key: &str, value: &str) -> String {
+    let line = format!("{key} = {value}");
+    let mut done = false;
+    let mut out: Vec<String> = vec![];
+    let mut in_table = false;
+    for l in text.lines() {
+        if l.trim_start().starts_with('[') {
+            in_table = true;
+        }
+        let t = l.trim_start();
+        if !in_table && !done && (t.starts_with(&format!("{key} ")) || t.starts_with(&format!("{key}="))) {
+            out.push(line.clone());
+            done = true;
+        } else {
+            out.push(l.to_string());
+        }
+    }
+    if !done {
+        out.insert(0, line);
+    }
+    out.join("\n") + "\n"
+}
+
+/// `text` with your keys for the action `id` in `[keys]`, as `"go.inbox" = ["opt+cmd+9"]` (an empty list: no key at
+/// all), or with none of yours for it (`None`: its own keys again). Wherever the file had it (`go.inbox = …`, or
+/// `inbox` in `[keys.go]`) it goes, so the action is said once; comments and the rest stay. A file that isn't TOML
+/// is left alone: the error says so.
+pub fn with_keys(text: &str, id: &str, keys: Option<&[String]>) -> Result<String, String> {
+    let mut doc: toml_edit::DocumentMut =
+        text.parse().map_err(|e: toml_edit::TomlError| format!("the settings file isn't TOML: {}", e.message()))?;
+    if !doc.contains_key("keys") {
+        if keys.is_none() {
+            return Ok(text.to_string());
+        }
+        doc.insert("keys", toml_edit::table());
+    }
+    let table = doc["keys"].as_table_like_mut().ok_or("keys in the settings file isn't a table")?;
+    table.remove(id);
+    let path: Vec<&str> = id.split('.').collect();
+    remove_path(table, &path);
+    if let Some(list) = keys {
+        let mut a = toml_edit::Array::new();
+        for k in list {
+            a.push(k.as_str());
+        }
+        table.insert(id, toml_edit::value(a));
+    }
+    Ok(doc.to_string())
+}
+
+/// Removes `path` (a dotted id's parts) from `t`, and the tables it leaves empty.
+fn remove_path(t: &mut dyn toml_edit::TableLike, path: &[&str]) {
+    match path {
+        [] => {}
+        [last] => {
+            t.remove(last);
+        }
+        [first, rest @ ..] => {
+            let empty = match t.get_mut(first).and_then(|i| i.as_table_like_mut()) {
+                Some(inner) => {
+                    remove_path(inner, rest);
+                    inner.is_empty()
+                }
+                None => return,
+            };
+            if empty {
+                t.remove(first);
+            }
+        }
     }
 }
 
@@ -113,6 +183,51 @@ mod tests {
         assert_eq!(s.keys["go.inbox"], vec!["opt+cmd+9"]);
         assert_eq!(s.keys["go.search"], vec!["cmd+f"]);
         assert_eq!(s.keys["thread.reply"], vec!["cmd+r"]);
+    }
+
+    #[test]
+    fn notifications_are_on_unless_off() {
+        assert!(Settings::parse("").notifications);
+        assert!(!Settings::parse("notifications = false").notifications);
+        let t = with_field("theme = \"day\"\n", "notifications", "false");
+        assert!(!Settings::parse(&t).notifications);
+        assert_eq!(Settings::parse(&t).theme, "day");
+    }
+
+    #[test]
+    fn your_keys_are_written_once_and_the_rest_kept() {
+        let before = "# mine\ntheme = \"day\"\n\n[keys]\n# inbox\ngo.inbox = [\"opt+cmd+9\"]\n\"go.search\" = [\"cmd+f\"]\n[keys.thread]\nreply = [\"cmd+r\"]\n";
+        let t = with_keys(before, "go.inbox", Some(&["ctrl+cmd+i".to_string()])).unwrap();
+        let s = Settings::parse(&t);
+        assert_eq!(s.keys["go.inbox"], vec!["ctrl+cmd+i"]);
+        assert_eq!(s.keys["go.search"], vec!["cmd+f"]);
+        assert_eq!(s.keys["thread.reply"], vec!["cmd+r"]);
+        assert_eq!(s.theme, "day");
+        assert!(t.contains("# mine"), "{t}");
+        assert_eq!(t.lines().filter(|l| l.contains("inbox") && l.contains('=')).count(), 1, "said once: {t}");
+        // a table's entry, and back to the defaults
+        let t = with_keys(&t, "thread.reply", None).unwrap();
+        assert!(!Settings::parse(&t).keys.contains_key("thread.reply"), "{t}");
+        // none at all
+        let t = with_keys(&t, "go.search", Some(&[])).unwrap();
+        assert_eq!(Settings::parse(&t).keys["go.search"], Vec::<String>::new());
+        // a file without [keys]
+        let t = with_keys("zoom = 1.5\n", "view.sidebar", Some(&["cmd+b".to_string()])).unwrap();
+        assert_eq!(Settings::parse(&t).keys["view.sidebar"], vec!["cmd+b"]);
+        assert_eq!(Settings::parse(&t).zoom, 1.5);
+        assert_eq!(with_keys("zoom = 1.5\n", "view.sidebar", None).unwrap(), "zoom = 1.5\n");
+        assert!(with_keys("not toml [", "go.inbox", None).is_err());
+    }
+
+    #[test]
+    fn edit_writes_only_what_it_may() {
+        let dir = std::env::temp_dir().join(format!("next-theme-edit-{}", std::process::id()));
+        let p = dir.join("settings.toml");
+        edit(&p, |t| Ok(with_field(t, "theme", "\"dusk\""))).unwrap();
+        assert_eq!(Settings::load_from(&p).theme, "dusk");
+        assert!(edit(&p, |_| Err("no".into())).is_err());
+        assert_eq!(Settings::load_from(&p).theme, "dusk");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
