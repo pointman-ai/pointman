@@ -58,10 +58,7 @@ pub fn attach(window: &mut Window, cx: &mut App, label: &str) {
     if std::env::var("POINTMAN_NEXT_A11Y").is_ok_and(|v| v == "0") {
         return;
     }
-    let (tx, rx) = std::sync::mpsc::channel::<ActionRequest>();
-    let a11y = A11y::attach(window, move |r| {
-        let _ = tx.send(r);
-    });
+    let (a11y, rx) = A11y::attach(window);
     let host = Rc::new(RefCell::new(Host { a11y, label: label.to_string(), fragments: vec![], acts: vec![] }));
     let id = window.window_handle().window_id();
     if cx.try_global::<Hosts>().is_none() {
