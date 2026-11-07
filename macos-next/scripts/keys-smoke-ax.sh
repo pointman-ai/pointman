@@ -691,6 +691,26 @@ g_panels_terminal_by_keys() {
     ok "the terminal has the keys" starts "$(focused_name)" "Terminal: "
 }
 
+# 10. Today by keys (main.swift's 10): ⌃⌘N goes to Today with the typing in Add a todo; typed and Return, the fixture's
+# core takes it (todo_5); ⇧⌘Y opens the todos' history, Esc closes it
+lacks_id() { ! has_id "$1"; }
+s10_today_by_keys() {
+    to_a_long_channel
+    key "ctrl+cmd+n"
+    sleep 0.5
+    ok "⌃⌘N goes to Today" starts "$(sidebar_row)" "Today"
+    ok "and puts the typing in Add a todo" starts "$(focused)" "textfield	Add a todo"
+    key m i l k enter
+    sleep 0.5
+    ok "typed and Return: the todo goes to core, which takes it" has_id "pane-check-todos-todo_5"
+    key "shift+cmd+y"
+    sleep 0.5
+    ok "⇧⌘Y opens the todos' history" has_id "todo-history"
+    key escape
+    sleep 0.5
+    ok "Esc closes it" lacks_id "todo-history"
+}
+
 g_panelfocus_one_mark() {
     skip "the one mark is each panel's selected state: the GPUI test reads it (g_panelfocus_one_mark)"
 }
@@ -725,7 +745,7 @@ all=(
     g_tracefocus_trace_panel_keeps_keys g_panelfocus_one_mark s08_two_thread_panels_both_in_the_tree
     g_refs_row_names_its_thread_first g_refs_header_names_its_channel_first
     g_panes_tap_an_action g_panes_submit_a_form g_panes_tab_skips_the_credential g_panels_resize_by_keys
-    g_panels_terminal_by_keys
+    g_panels_terminal_by_keys s10_today_by_keys
 )
 
 tree_less=(s01d_a_paste_goes_in_whole s11_the_view_menu s11_the_view_keys s11_zoom_steps g_trace_keys g_graph_keys

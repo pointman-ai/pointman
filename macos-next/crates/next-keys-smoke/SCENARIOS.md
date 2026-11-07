@@ -48,7 +48,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | 8e | main.swift:4871 | `4` | empty panel's picker | 4 picks Terminal; terminal panels draw their own shells | `s08e_many_terminal_panels` | ignored: terminals as panels of their own (Next's one terminal sits beside the panels, not in a tile) |
 | 8f | main.swift:4905 | clicks | thread panel | an agent's terminal: read-only panel, Take over / Give back | `s08f_agent_terminal_beside_its_thread` | pass (Mac): the agent's session beside its thread, read-only, Take over / Give back |
 | 9 | main.swift:4958 | none |  | a web link opens a page panel or the browser | `s09_links_open_in_a_page_panel` | ignored: the page panel (a native web view in a panel) |
-| 10 | main.swift:4984 | `ctrl+cmd+n`, `shift+cmd+y`, `escape` | nothing | ⌃⌘N to Today's todo field; ⇧⌘Y history | `s10_today_by_keys` | ignored: Today's todos (today.add_todo, today.history) |
+| 10 | main.swift:4984 | `ctrl+cmd+n`, `shift+cmd+y`, `escape` | nothing | ⌃⌘N to Today's todo field; ⇧⌘Y history | `s10_today_by_keys` | pass: Today in the middle column (next-today), the fixture's core takes the todo; Air: keys-smoke-ax.sh |
 | 11 | main.swift:5007 | `cmd+=` `shift+cmd+=` `cmd+-` `cmd+0`, `opt+cmd+r`, `shift+cmd+i` | nothing, reply box, list | View menu items/titles/keys; zoom steps to 200%; ⌥⌘R reply; ⇧⌘I inbox; terminal font | `s11_the_view_menu` | pass |
 | | | | | | `s11_the_view_keys` | pass |
 | | | | | | `s11_zoom_steps` | pass |
@@ -155,13 +155,13 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | `s08d_full_screen_panels` | `view.full_screen` (⌃⌘F) in `Root::run`; the menu had it |
 | `g_clicks_on_inbox_rows` | nothing in the app: the inbox's rows were there |
 
-**(b) Next doesn't have it yet: 63, ignored, each with what it needs.** A screen, or a feature on a screen Next has
+**(b) Next doesn't have it yet: 62, ignored, each with what it needs** (s10, Today by keys, passes since VEL-48). A screen, or a feature on a screen Next has
 (the project board's task keys, the workflow editor's keys).
 
 | what's missing | n | what it is | tests |
 |---|---|---|---|
 | Side threads | 6 | side threads, their panel and post links | `g_replies_side_threads`, `g_sidelong_side_thread_paste`, `g_sideinpanel_side_thread_keys`, `g_sideheader_stays_put`, `g_navkeys_side_threads_and_post_items`, `g_jumps_post_links` |
-| Needs you, approvals, Today | 8 | Needs you's records, approvals, Today's todos and badge | `s10_today_by_keys`, `s13_needs_you_records_by_keys`, `s14_approvals_by_keys`, `g_read_approval_card`, `g_needsmenu_complete_and_dismiss`, `g_threadmenu_row_menu_and_keys`, `g_todaybadge_waiting_on_you`, `g_clicks_on_other_cards` |
+| Needs you, approvals, Today | 7 | Needs you's records, approvals, Today's badge | `s13_needs_you_records_by_keys`, `s14_approvals_by_keys`, `g_read_approval_card`, `g_needsmenu_complete_and_dismiss`, `g_threadmenu_row_menu_and_keys`, `g_todaybadge_waiting_on_you`, `g_clicks_on_other_cards` |
 | Profiles and task cards | 8 | profiles, task cards, Machines, a post's task links | `g_files_profile_panel`, `g_refs_sidebar_you_and_your_profile`, `g_refs_post_author_machine_and_tasks`, `g_refposts_mentions_and_post_refs`, `g_tasks_task_card_from_a_post`, `g_linktask_link_to_task`, `g_refcards_card_references`, `g_profiles_spawn_tab_completion` |
 | Posts | 6 | Show more, decision cards' Other…, text selection, the post mark, Finder | `s01c_show_more_stays_open`, `s01e_decision_card_other_click`, `s01f_decision_card_own_words_newlines`, `s12_select_and_copy_post_text`, `g_finder_show_in_finder`, `g_opens_open_marks` |
 | Sidebar and thread rows | 4 | sidebar editing, archived threads, pinned posts, the status pill | `g_sidebar_editing`, `g_threadarchive_archived_threads`, `g_pinned_posts`, `g_statuspill_status_lines` |
