@@ -5,10 +5,11 @@
 use std::collections::HashMap;
 
 use next_actions::Keys;
-use next_board::{Board, Connection, Device, Extension, Machine, Member, Node, pb};
+use next_board::{Board, Connection, Device, DeviceState, Extension, Machine, Member, Node, RowAction, Terminal, pb};
 use next_theme::settings::Settings;
 
 use crate::pages::Page;
+use crate::storage::Storage;
 
 /// What the pages are made from: one read of the board.
 #[derive(Clone, Debug, Default)]
@@ -21,10 +22,23 @@ pub struct Data {
     pub nodes: Vec<Node>,
     pub machine_keys: Vec<Machine>,
     pub extensions: Vec<Extension>,
+    /// the workspace's Traces kept for, 0 for good; None: not known yet
+    pub trace_days: Option<i32>,
+    /// the vault's items: only their names, kinds, notes and expiry are shown
+    pub secrets: Vec<pb::Secret>,
+    /// your terminals open now, from all your devices
+    pub terminals: Vec<Terminal>,
+    /// the ones this app holds the keys of (shown here)
+    pub held: Vec<String>,
+    /// this Mac's device key as the board knows it (None: a board that signs nothing)
+    pub device_state: Option<DeviceState>,
+    /// Pointman Next's own folder, measured off the main thread; None until it has been
+    pub storage: Option<Storage>,
 }
 
 impl Data {
     pub fn of(board: &dyn Board) -> Data {
+        let terminals = board.terminals();
         Data {
             me: board.me(),
             profile: board.profile(),
@@ -34,6 +48,12 @@ impl Data {
             nodes: board.nodes(),
             machine_keys: board.machine_keys(),
             extensions: board.extensions(),
+            trace_days: board.trace_days(),
+            secrets: board.secrets(),
+            held: terminals.iter().filter(|t| board.holds_terminal(&t.id)).map(|t| t.id.clone()).collect(),
+            terminals,
+            device_state: board.device_state(),
+            storage: None,
         }
     }
 
@@ -400,6 +420,78 @@ fn machine_key_row(m: &Machine, id: String) -> Row {
     Row { id: Some(id), kind: Kind::Info { title: m.name.clone(), lines, badge: Some((badge.0.into(), badge.1)), mono: true } }
 }
 
+/// How long traces are kept, as Settings says it (TraceKeep.words): "90 days", "1 year", "Forever".
+pub fn trace_words(days: i32) -> String {
+    match days {
+        0 => "Forever".into(),
+        1 => "1 day".into(),
+        365 => "1 year".into(),
+        d => format!("{d} days"),
+    }
+}
+
+/// What a vault item holds, in words: its kind, never what's in it.
+fn secret_kind(s: &pb::Secret) -> &'static str {
+    use pb::secret::Kind::*;
+    match s.kind.as_known() {
+        Some(KIND_VALUE) => "A value",
+        Some(KIND_ENV) => "An .env",
+        Some(KIND_FILE) => "A file",
+        _ => "No version ready yet",
+    }
+}
+
+/// A vault item's row: its name, kind, note and expiry, and nothing else of it (who may use it, its machines, versions
+/// and log stay out, and a value is never there to show).
+fn secret_row(s: &pb::Secret, id: String) -> Row {
+    let mut lines = vec![secret_kind(s).to_string()];
+    if let Some(note) = s.note.as_deref().filter(|n| !n.is_empty()) {
+        lines.push(note.to_string());
+    }
+    if let Some(t) = at(s.expires_at.as_option().map(|t| t.seconds)) {
+        lines.push(format!("{} {t}", if s.expired { "Expired" } else { "Expires" }));
+    }
+    let badge = s.expired.then(|| ("Expired".to_string(), Tone::Warm));
+    Row::info(Some(id), &s.name, lines, badge)
+}
+
+/// A terminal as its row says it (the Terminals screen's words): an agent's session, or a shell's folder.
+pub fn terminal_title(t: &Terminal) -> String {
+    if t.kind == pb::terminal::Kind::KIND_SESSION {
+        t.agent.as_option().map(|a| format!("@{}'s session", a.name)).unwrap_or_else(|| "Session".into())
+    } else {
+        t.folder.clone().unwrap_or_else(|| "Shell".into())
+    }
+}
+
+/// A terminal's row: its title, its machine and when it opened, and where it is (`next_board::row_state`: Here, on a
+/// device, Away), with what opening it here waits on.
+fn terminal_row(t: &Terminal, data: &Data, id: String) -> Row {
+    let here = data.held.contains(&t.id);
+    let away = next_board::machine_away(&t.machine, &data.nodes);
+    let mut head = t.machine.name.clone();
+    if let Some(when) = at(t.opened_at.as_option().map(|t| t.seconds)) {
+        head += &format!(" · opened {when}");
+    }
+    let mut lines = vec![head];
+    match next_board::row_action(here, away, data.device_state.as_ref()) {
+        RowAction::Approve => lines.push(next_board::APPROVE.into()),
+        RowAction::Blocked(why) => lines.push(why),
+        _ => {}
+    }
+    let badge = next_board::row_state(t, here, away, data.device_state.as_ref()).map(|s| {
+        let tone = if away {
+            Tone::Alert
+        } else if here {
+            Tone::Good
+        } else {
+            Tone::Plain
+        };
+        (s, tone)
+    });
+    Row::info(Some(id), &terminal_title(t), lines, badge)
+}
+
 /// What a page shows.
 pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &str) -> Vec<Row> {
     let mut out = vec![];
@@ -459,6 +551,14 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             }
         }
         Page::General => {
+            out.push(Row::section("Web links"));
+            out.push(Row::info(
+                Some("general.links".into()),
+                "Open web links in",
+                vec!["A link in a terminal opens in this Mac's browser. A link in a post doesn't open yet.".into()],
+                Some(("Your browser".into(), Tone::Plain)),
+            ));
+            out.push(Row::note("Choosing a pane beside the thread instead: not in Pointman Next yet."));
             out.push(Row::section("Notifications"));
             out.push(Row::stop(
                 "general.notifications",
@@ -511,6 +611,14 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             ));
         }
         Page::Terminals => {
+            out.push(Row::section("Your terminals"));
+            for (i, t) in data.terminals.iter().enumerate() {
+                out.push(terminal_row(t, data, if i == 0 { "terminals.list".to_string() } else { format!("terminals.terminal.{}", t.id) }));
+            }
+            if data.terminals.is_empty() {
+                out.push(Row::info(Some("terminals.list".into()), "None open", vec![], None));
+            }
+            out.push(Row::note("Open on your machines now, from all your devices. The Terminals screen shows one, and opens one like it here."));
             out.push(Row::section("Terminals"));
             out.push(Row::info(Some("terminals.app".into()), "Terminal settings", vec!["Come with the terminal pane: not in Pointman Next yet.".into()], None));
         }
@@ -554,6 +662,18 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
                 out.push(Row::info(Some("security.machines".into()), "None yet", vec![], None));
             }
             out.push(Row::note("Machines whose agents can hold secrets. Approve one only if its fingerprint matches what it shows: `pointman machine fingerprint` on it. Approving: not in Pointman Next yet."));
+            out.push(Row::section("Vault"));
+            for (i, s) in data.secrets.iter().enumerate() {
+                out.push(secret_row(s, if i == 0 { "security.vault".to_string() } else { format!("security.secret.{}", s.name) }));
+            }
+            if data.secrets.is_empty() {
+                out.push(Row::info(Some("security.vault".into()), "Nothing stored yet", vec![], None));
+            }
+            out.push(Row::note("Secrets agents keep by name. They use them without seeing them, on machines you've approved; values never show here. Who can use each, its log and revoking: not in Pointman Next yet."));
+            out.push(Row::section("Workspace"));
+            let kept = data.trace_days.map(trace_words).unwrap_or_else(|| "Not known yet".into());
+            out.push(Row::info(Some("security.traces".into()), "Traces kept for", vec![kept], None));
+            out.push(Row::note("After this long, agents' runs lose their words and logs: prompts, replies, thinking, tool calls and results. Their shape stays: tools, timings, tokens and cost. Changing it: not in Pointman Next yet."));
         }
         Page::Advanced => {
             out.push(Row::section("Connection"));
@@ -563,6 +683,12 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             if let Some(v) = &c.core_version {
                 out.push(Row::info(None, "Core's version", vec![v.clone()], None));
             }
+            out.push(Row::section("Storage"));
+            // what's measured is the settings file's folder: layouts.json and drafts.json sit beside it
+            let size = data.storage.as_ref().map_or_else(|| "Measuring…".to_string(), Storage::words);
+            let folder = file.rsplit_once('/').map_or(file, |(d, _)| d).to_string();
+            out.push(Row { id: Some("advanced.storage".into()), kind: Kind::Info { title: "Pointman Next's own".into(), lines: vec![size, folder], badge: None, mono: false } });
+            out.push(Row::note("Its settings, pane layouts and reply drafts. Images and downloaded files aren't kept on this Mac yet. Clearing: not in Pointman Next yet."));
             out.push(Row::section("Settings file"));
             out.push(Row { id: Some("advanced.files".into()), kind: Kind::Info { title: "This Mac's".into(), lines: vec![file.to_string()], badge: None, mono: true } });
             out.push(Row::note("Theme, zoom, notifications and your keys. The app takes a change made by hand within a couple of seconds."));
@@ -704,6 +830,59 @@ mod tests {
         let m4 = infos.iter().find(|i| i.0 == "mac-m4").unwrap();
         assert!(m4.1.iter().any(|l| l.starts_with("Keep awake: While agents work, awake now")), "{:?}", m4.1);
         assert!(m4.1.iter().any(|l| l.contains("resolve failing")), "{:?}", m4.1);
+    }
+
+    #[test]
+    fn vault_rows_carry_only_names_kinds_notes_and_expiry() {
+        // an item with every field core can send set, each to words of its own
+        let full: pb::Secret = serde_json::from_value(serde_json::json!({
+            "name": "NAME_ONE", "id": "secret_7", "note": "the note", "kind": "KIND_ENV", "keys": ["KEY_WORD"],
+            "createdBy": {"id": "mem_7", "name": "creator-word"}, "createdAt": "2026-10-01T00:00:00Z", "version": 9,
+            "expiresAt": "2026-12-01T10:00:00Z", "expired": false,
+            "access": [{"id": "mem_8", "name": "access-word"}], "machines": [{"id": "machine_8", "name": "machine-word"}],
+            "versions": [{"id": "sec_77", "secret": {"name": "NAME_ONE"}, "version": 9, "storedBy": {"id": "mem_9", "name": "stored-word"},
+                          "machine": {"id": "machine_9", "name": "version-machine-word"}, "at": "2026-10-01T00:00:00Z",
+                          "expiresAt": "2026-12-01T10:00:00Z", "status": "STATUS_READY"}],
+            "log": [{"action": "ACTION_RUN", "version": 9, "by": {"id": "mem_10", "name": "user-word"},
+                     "machine": {"id": "machine_10", "name": "use-machine-word"}, "detail": "detail-word", "at": "2026-11-01T00:00:00Z"}]
+        }))
+        .unwrap();
+        let bare: pb::Secret = serde_json::from_value(serde_json::json!({"name": "NAME_TWO", "kind": "KIND_VALUE"})).unwrap();
+        let data = Data { secrets: vec![full, bare], ..Data::default() };
+        let rows = rows(Page::Security, &data, &Settings::default(), &Keys::builtin(), "/tmp/settings.toml");
+        let vault: Vec<&Row> = rows.iter().filter(|r| r.id.as_deref().is_some_and(|i| i == "security.vault" || i.starts_with("security.secret."))).collect();
+        assert_eq!(vault.len(), 2);
+        assert_eq!(vault[0].id.as_deref(), Some("security.vault"));
+        assert_eq!(vault[1].id.as_deref(), Some("security.secret.NAME_TWO"));
+        let said = |r: &Row| match &r.kind {
+            Kind::Info { title, lines, badge, mono } => {
+                assert!(!mono);
+                let mut all = vec![title.clone()];
+                all.extend(lines.iter().cloned());
+                all.extend(badge.iter().map(|b| b.0.clone()));
+                all
+            }
+            k => panic!("a vault row is something to read, not {k:?}"),
+        };
+        assert_eq!(said(vault[0]), ["NAME_ONE", "An .env", "the note", "Expires 2026-12-01 10:00"]);
+        assert_eq!(said(vault[1]), ["NAME_TWO", "A value"]);
+        let words = format!("{:?}", vault);
+        for never in ["KEY_WORD", "creator", "access-word", "machine-word", "sec_77", "stored-word", "user-word", "detail-word", "secret_7", "9"] {
+            assert!(!words.contains(never), "{never} in {words}");
+        }
+        // none stored: says so, and is still the stop a search lands on
+        let empty = super::rows(Page::Security, &Data::default(), &Settings::default(), &Keys::builtin(), "/tmp/settings.toml");
+        let none = empty.iter().find(|r| r.id.as_deref() == Some("security.vault")).unwrap();
+        assert!(matches!(&none.kind, Kind::Info { title, lines, .. } if title == "Nothing stored yet" && lines.is_empty()));
+        let traces = empty.iter().find(|r| r.id.as_deref() == Some("security.traces")).unwrap();
+        assert!(matches!(&traces.kind, Kind::Info { lines, .. } if lines[0] == "Not known yet"));
+    }
+
+    #[test]
+    fn no_terminals_open_says_so_and_keeps_the_settings_row() {
+        let rows = rows(Page::Terminals, &Data::default(), &Settings::default(), &Keys::builtin(), "/tmp/settings.toml");
+        assert_eq!(ids(&rows), ["terminals.list", "terminals.app"]);
+        assert!(matches!(&rows[1].kind, Kind::Info { title, .. } if title == "None open"));
     }
 
     #[test]

@@ -6,6 +6,7 @@
 //! `futures::executor::block_on`'d on these two threads.
 
 pub mod open;
+mod settings;
 pub mod terminal;
 mod traces;
 
@@ -39,6 +40,10 @@ enum Want {
     Nodes,
     /// this Mac's device as core has it now (ListDevices)
     Device,
+    /// the workspace's own settings: its trace_days (GetWorkspace)
+    Workspace,
+    /// the vault's items by name (ListSecrets)
+    Secrets,
     Stop,
 }
 
@@ -65,6 +70,10 @@ struct State {
     loaded: bool,
     error: Option<String>,
     asked: BTreeSet<Want>,
+    /// how many days the workspace keeps agents' runs' words, 0 for good; None until core has said
+    trace_days: Option<i32>,
+    /// the vault's items: names, kinds, notes, expiry (never a value)
+    secrets: Vec<pb::Secret>,
 }
 
 struct Shared {
@@ -385,12 +394,20 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
             if shared.key.lock().unwrap().is_some() {
                 let _ = device_of(shared, client);
             }
+            // Settings' (a refusal there isn't the board's either)
+            for w in [Want::Workspace, Want::Secrets] {
+                if let Err(e) = serve(shared, client, &w) {
+                    eprintln!("pointman-next: {w:?}: {e}");
+                }
+            }
             shared.state.lock().unwrap().loaded = true;
             Ok(())
         }
         Want::Terminals => terminals_of(shared, client),
         Want::Nodes => nodes_of(shared, client),
         Want::Device => device_of(shared, client),
+        Want::Workspace => settings::workspace_of(shared, client),
+        Want::Secrets => settings::secrets_of(shared, client),
         Want::Lists => lists(shared, client),
         Want::Threads(c) => threads(shared, client, c),
         Want::Posts(t) => posts_of(shared, client, t),
@@ -846,6 +863,14 @@ impl Board for LiveBoard {
 
     fn trace_before(&self, thread: &str, until_ms: i64) -> next_board::TracePage {
         traces::before(&self.shared, thread, until_ms)
+    }
+
+    fn trace_days(&self) -> Option<i32> {
+        self.shared.state.lock().unwrap().trace_days
+    }
+
+    fn secrets(&self) -> Vec<pb::Secret> {
+        self.shared.state.lock().unwrap().secrets.clone()
     }
 }
 

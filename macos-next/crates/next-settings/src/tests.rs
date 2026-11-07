@@ -36,6 +36,8 @@ fn the_keys_go_through_pages_and_into_one(cx: &mut TestAppContext) {
         v.show(Page::General, cx);
         v.enter_page(cx);
         assert_eq!(v.side(), Side::Page);
+        assert_eq!(v.stop_id(), Some("general.links"), "the Mac's first: Open web links in");
+        v.move_stop(1, cx);
         assert_eq!(v.stop_id(), Some("general.notifications"));
         v.move_stop(1, cx);
         assert_eq!(v.stop_id(), Some("general.zoom"));
@@ -53,6 +55,9 @@ fn notifications_zoom_and_theme_go_to_the_file(cx: &mut TestAppContext) {
     v.update(cx, |v, cx| {
         v.show(Page::General, cx);
         v.enter_page(cx);
+        v.activate(None, cx);
+        assert!(v.settings().notifications, "Open web links in is read-only: Return there changes nothing");
+        v.move_stop(1, cx);
         v.activate(None, cx);
         assert!(!v.settings().notifications);
         v.move_stop(1, cx);
@@ -222,4 +227,223 @@ fn the_trees_focus_is_the_search_while_it_has_the_keys(cx: &mut TestAppContext) 
         window.draw(cx).clear();
         assert_eq!(next_ui::a11y::focused(cx, window), NodeId(A_SEARCH));
     });
+}
+
+// ---- the rows ported in VEL-47: one GPUI test each, through the window's accessibility tree
+
+use gpui::VisualTestContext;
+use next_board::{
+    Board, Channel, Counts, DeviceState, FixtureBoard, Group, Pane, Post, Project, SharedBoard, Task, Thread,
+};
+
+/// The view as a test window's root, drawn once.
+fn windowed<'a>(cx: &'a mut TestAppContext, name: &str, board: SharedBoard) -> (Entity<SettingsView>, &'a mut VisualTestContext) {
+    let file = scratch_file(name);
+    ensure(&file);
+    std::fs::write(&file, "").unwrap();
+    cx.update(|cx| {
+        next_theme::install(cx, "night");
+        next_ui::text_input::bind_keys(cx);
+    });
+    let (host, cx) = cx.add_window_view(|_, cx| Host(view_with(board, file.clone(), cx)));
+    let v = host.read_with(cx, |h, _| h.0.clone());
+    cx.run_until_parked();
+    (v, cx)
+}
+
+/// A row's node in the accessibility tree once its page is shown and the keys are on it (so it's drawn): its role
+/// and its label.
+fn row_node(v: &Entity<SettingsView>, cx: &mut VisualTestContext, page: Page, id: &str) -> (Role, String) {
+    v.update(cx, |v, cx| {
+        if v.page() != page {
+            v.show(page, cx);
+        }
+        let ix = stop_of(v, id);
+        v.select(ix, cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear());
+    let ix = v.read_with(cx, |v, _| stop_of(v, id));
+    let f = cx.update(|_, cx| v.read(cx).fragment(cx));
+    let (_, n) = f.nodes.iter().find(|(n, _)| n.0 == A_ROW0 + ix as u64).unwrap_or_else(|| panic!("{id} isn't in the tree"));
+    assert!(f.focus == Some(NodeId(A_ROW0 + ix as u64)), "{id} has the tree's focus");
+    (n.role(), n.label().unwrap_or_default().to_string())
+}
+
+/// A board as a live one behaves: the fixture's, with what core answers later (Traces kept for), this Mac's device,
+/// the terminals this app holds, and a version that goes up when any of it changes.
+struct Later {
+    fixture: FixtureBoard,
+    version: u64,
+    days: Option<i32>,
+    device: Option<DeviceState>,
+    held: Vec<String>,
+}
+
+impl Later {
+    fn new() -> std::rc::Rc<std::cell::RefCell<Later>> {
+        std::rc::Rc::new(std::cell::RefCell::new(Later { fixture: FixtureBoard::new(), version: 1, days: None, device: None, held: vec![] }))
+    }
+}
+
+impl Board for Later {
+    fn me(&self) -> String { self.fixture.me() }
+    fn counts(&self) -> Counts { self.fixture.counts() }
+    fn projects(&self) -> Vec<Project> { self.fixture.projects() }
+    fn channels(&self) -> Vec<Channel> { self.fixture.channels() }
+    fn groups(&self) -> Vec<Group> { self.fixture.groups() }
+    fn threads(&self, c: &str) -> Vec<Thread> { self.fixture.threads(c) }
+    fn inbox(&self) -> Vec<Thread> { self.fixture.inbox() }
+    fn needs_you(&self) -> Vec<Thread> { self.fixture.needs_you() }
+    fn tasks(&self, p: &str) -> Vec<Task> { self.fixture.tasks(p) }
+    fn panes(&self) -> Vec<Pane> { self.fixture.panes() }
+    fn posts(&self, t: &str) -> Vec<Post> { self.fixture.posts(t) }
+    fn reply(&mut self, t: &str, text: &str) -> Option<Post> { self.fixture.reply(t, text) }
+    fn read(&mut self, t: &str) { self.fixture.read(t) }
+    fn version(&self) -> u64 { self.version }
+    fn nodes(&self) -> Vec<next_board::Node> { self.fixture.nodes() }
+    fn terminals(&self) -> Vec<next_board::Terminal> { self.fixture.terminals() }
+    fn device_state(&self) -> Option<DeviceState> { self.device.clone() }
+    fn holds_terminal(&self, id: &str) -> bool { self.held.iter().any(|h| h == id) }
+    fn trace_days(&self) -> Option<i32> { self.days }
+    fn secrets(&self) -> Vec<next_board::pb::Secret> { self.fixture.secrets() }
+}
+
+#[gpui::test]
+fn open_web_links_in_says_what_next_does_with_one(cx: &mut TestAppContext) {
+    let (v, cx) = windowed(cx, "links", next_board::fixture());
+    let (role, label) = row_node(&v, cx, Page::General, "general.links");
+    assert_eq!(role, Role::Label, "read-only");
+    assert_eq!(label, "Open web links in, A link in a terminal opens in this Mac's browser. A link in a post doesn't open yet., Your browser");
+    // search finds it, and lands on it
+    v.update(cx, |v, cx| {
+        v.set_query("browser", cx);
+        assert_eq!(v.hits(), vec!["general.links"]);
+        v.go(pages::search("browser")[0], cx);
+        assert_eq!(v.stop_id(), Some("general.links"));
+    });
+}
+
+#[gpui::test]
+fn traces_kept_for_is_the_workspaces(cx: &mut TestAppContext) {
+    let (v, cx) = windowed(cx, "traces", next_board::fixture());
+    let (role, label) = row_node(&v, cx, Page::Security, "security.traces");
+    assert_eq!(role, Role::Label);
+    assert_eq!(label, "Traces kept for, 90 days");
+    assert_eq!([0, 1, 30, 365, 730].map(rows::trace_words), ["Forever", "1 day", "30 days", "1 year", "730 days"]);
+}
+
+#[gpui::test]
+fn traces_kept_for_shows_once_a_live_board_has_it_without_opening_settings_again(cx: &mut TestAppContext) {
+    let live = Later::new();
+    let (v, cx) = windowed(cx, "traces-later", live.clone());
+    assert_eq!(row_node(&v, cx, Page::Security, "security.traces").1, "Traces kept for, Not known yet");
+    {
+        let mut b = live.borrow_mut();
+        b.days = Some(0);
+        b.version += 1;
+    }
+    // not before it looks again (every half second), then without anything else drawing it
+    assert_eq!(v.read_with(cx, |v, _| v.data.trace_days), None);
+    cx.executor().advance_clock(FOLLOW);
+    cx.run_until_parked();
+    assert_eq!(v.read_with(cx, |v, _| v.data.trace_days), Some(0));
+    assert_eq!(row_node(&v, cx, Page::Security, "security.traces").1, "Traces kept for, Forever", "0 keeps them for good");
+}
+
+#[gpui::test]
+fn storage_is_next_s_own_folder_measured_off_the_main_thread(cx: &mut TestAppContext) {
+    let file = scratch_file("storage");
+    ensure(&file);
+    std::fs::write(&file, vec![b'#'; 1200]).unwrap();
+    std::fs::write(file.with_file_name("layouts.json"), vec![b' '; 800]).unwrap();
+    std::fs::write(file.with_file_name("drafts.json"), vec![b' '; 1000]).unwrap();
+    cx.update(|cx| next_theme::install(cx, "night"));
+    let folder = file.parent().unwrap().display().to_string();
+    let v = cx.update(|cx| view_with(next_board::fixture(), file.clone(), cx));
+    let lines = |v: &SettingsView| match &v.rows().iter().find(|r| r.id.as_deref() == Some("advanced.storage")).unwrap().kind {
+        Kind::Info { lines, .. } => lines.clone(),
+        _ => panic!(),
+    };
+    v.update(cx, |v, cx| {
+        v.show(Page::Advanced, cx);
+        // nothing measured on the main thread: the background executor hasn't run yet
+        assert_eq!(lines(v), ["Measuring…".to_string(), folder.clone()]);
+    });
+    cx.run_until_parked();
+    v.read_with(cx, |v, _| assert_eq!(lines(v), ["3 KB in 3 files".to_string(), folder.clone()]));
+    // and in the tree
+    let (host, cx) = cx.add_window_view(|_, _| Host(v.clone()));
+    let _ = host;
+    let (role, label) = row_node(&v, cx, Page::Advanced, "advanced.storage");
+    assert_eq!(role, Role::Label);
+    assert_eq!(label, format!("Pointman Next's own, 3 KB in 3 files, {folder}"));
+}
+
+#[gpui::test]
+fn the_terminals_page_lists_yours_with_where_each_is(cx: &mut TestAppContext) {
+    // the fixture signs nothing: each row says its machine, and nixos's (offline) is Away
+    let (v, cx) = windowed(cx, "terminals", next_board::fixture());
+    let (role, label) = row_node(&v, cx, Page::Terminals, "terminals.list");
+    assert_eq!(role, Role::Label);
+    assert_eq!(label, "~/vel29, mac-m4 · opened 2026-11-07 08:40");
+    assert_eq!(row_node(&v, cx, Page::Terminals, "terminals.terminal.term_11").1, "@velocity's session, jamess-macbook-air · opened 2026-11-07 07:10");
+    assert_eq!(row_node(&v, cx, Page::Terminals, "terminals.terminal.term_10").1, "~/pointman, nixos · opened 2026-11-06 21:30, Away");
+    // the terminal settings row stays, after them
+    let (_, app) = row_node(&v, cx, Page::Terminals, "terminals.app");
+    assert!(app.starts_with("Terminal settings"), "{app}");
+    v.read_with(cx, |v, _| assert!(stop_of(v, "terminals.app") > stop_of(v, "terminals.terminal.term_10")));
+}
+
+#[gpui::test]
+fn on_a_board_that_signs_a_terminals_row_says_here_elsewhere_or_approve(cx: &mut TestAppContext) {
+    let live = Later::new();
+    {
+        let mut b = live.borrow_mut();
+        b.device = Some(DeviceState::Waiting);
+        b.held = vec!["term_12".into()];
+    }
+    let (v, cx) = windowed(cx, "terminals-live", live.clone());
+    assert_eq!(row_node(&v, cx, Page::Terminals, "terminals.list").1, "~/vel29, mac-m4 · opened 2026-11-07 08:40, Here");
+    assert_eq!(
+        row_node(&v, cx, Page::Terminals, "terminals.terminal.term_11").1,
+        format!("@velocity's session, jamess-macbook-air · opened 2026-11-07 07:10, {}, Opened elsewhere", next_board::APPROVE)
+    );
+    assert_eq!(row_node(&v, cx, Page::Terminals, "terminals.terminal.term_10").1, "~/pointman, nixos · opened 2026-11-06 21:30, Away");
+    // this Mac let in: nothing waits on approving it
+    {
+        let mut b = live.borrow_mut();
+        b.device = Some(DeviceState::In);
+        b.version += 1;
+    }
+    cx.executor().advance_clock(FOLLOW);
+    cx.run_until_parked();
+    assert_eq!(row_node(&v, cx, Page::Terminals, "terminals.terminal.term_11").1, "@velocity's session, jamess-macbook-air · opened 2026-11-07 07:10, Opened elsewhere");
+}
+
+#[gpui::test]
+fn the_vault_lists_names_with_their_kind_note_and_expiry_and_nothing_else(cx: &mut TestAppContext) {
+    let (v, cx) = windowed(cx, "vault", next_board::fixture());
+    let (role, first) = row_node(&v, cx, Page::Security, "security.vault");
+    assert_eq!(role, Role::Label, "read-only: nothing to open or reveal");
+    let labels = [
+        first,
+        row_node(&v, cx, Page::Security, "security.secret.rota.work").1,
+        row_node(&v, cx, Page::Security, "security.secret.YOUTUBE_OAUTH").1,
+        row_node(&v, cx, Page::Security, "security.secret.NEW_TOKEN").1,
+    ];
+    assert_eq!(labels, [
+        "GRAFANA_API_KEY, A value, Grafana Cloud, read only",
+        "rota.work, An .env, The rota's sign-in, for the rota extension, Expires 2026-12-31 23:59",
+        "YOUTUBE_OAUTH, A file, Expired 2026-11-01 00:00, Expired",
+        "NEW_TOKEN, No version ready yet",
+    ]);
+    // what the fixture's items also carry (who may use them, their machines, an .env's variables, versions, uses)
+    // never reaches the tree
+    for l in &labels {
+        for never in ["ROTA_USER", "ROTA_PASSWORD", "velocity", "vel29-trace", "airlane", "mac-m4", "nixos", "jamess-macbook-air",
+            "sec_903", "sec_990", "secret_41", "curl", "~/rota/.env", "grafana.example", "v3", "@"] {
+            assert!(!l.contains(never), "{l:?} has {never:?}");
+        }
+    }
 }
