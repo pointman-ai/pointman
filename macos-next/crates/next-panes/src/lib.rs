@@ -971,17 +971,26 @@ impl Screen for PanesView {
             nodes.push((NodeId(id), n));
             Some(NodeId(id))
         };
+        // each node a script can act on carries an identifier (AXIdentifier) that doesn't move with the tiles: the pane's
+        // id, not its place
+        let ident = |nodes: &mut Vec<(NodeId, Node)>, id: String| {
+            if let Some((_, n)) = nodes.last_mut() {
+                n.set_author_id(id);
+            }
+        };
         for (i, pane) in self.available.iter().enumerate() {
             if let Some(n) = put(&mut nodes, A_OPEN0 + i.min(29) as u64, Role::Button, format!("Open {}", content::title(pane)), true) {
+                ident(&mut nodes, format!("pane-open-{}", tiles::pane_key(pane)));
                 root_children.push(n);
             }
         }
-        for (id, label) in [(A_SPLIT_H, "Split right"), (A_SPLIT_V, "Split down"), (A_REOPEN, "Reopen the closed pane")] {
+        for (id, label, name) in [(A_SPLIT_H, "Split right", "panes-split-right"), (A_SPLIT_V, "Split down", "panes-split-down"), (A_REOPEN, "Reopen the closed pane", "panes-reopen")] {
             if let Some(n) = put(&mut nodes, id, Role::Button, label.into(), true) {
+                ident(&mut nodes, name.into());
                 root_children.push(n);
             }
         }
-        let mut tile_nodes: Vec<(u64, Vec<NodeId>, String, bool)> = vec![];
+        let mut tile_nodes: Vec<(u64, Vec<NodeId>, String, bool, String)> = vec![];
         for t in self.tiles.leaves() {
             let s = place(t.id);
             let base = A_TILE0 + s * 10;
@@ -989,9 +998,14 @@ impl Screen for PanesView {
                 Content::Empty | Content::Host(_) => "New pane".to_string(),
                 Content::Extension(p) => content::title(p),
             };
+            let tile_ident = match &t.content {
+                Content::Extension(p) => tiles::pane_key(p),
+                _ => format!("new-{}", t.id),
+            };
             let mut kids = vec![];
-            for (k, label) in [(T_LEFT, "Move left"), (T_RIGHT, "Move right"), (T_ZOOM, "Zoom"), (T_CLOSE, "Close")] {
+            for (k, label, name) in [(T_LEFT, "Move left", "left"), (T_RIGHT, "Move right", "right"), (T_ZOOM, "Zoom", "zoom"), (T_CLOSE, "Close", "close")] {
                 if let Some(n) = put(&mut nodes, base + k, Role::Button, format!("{label}: {title}"), true) {
+                    ident(&mut nodes, format!("pane-{name}-{tile_ident}"));
                     kids.push(n);
                 }
             }
@@ -1039,12 +1053,13 @@ impl Screen for PanesView {
                     }
                 }
             }
-            tile_nodes.push((base + T_TILE, kids, title, t.id == self.tiles.focused));
+            tile_nodes.push((base + T_TILE, kids, title, t.id == self.tiles.focused, tile_ident));
         }
-        for (id, kids, title, focused) in tile_nodes {
+        for (id, kids, title, focused, tile_ident) in tile_nodes {
             if let Some(b) = rects.get(&id) {
                 let mut n = Node::new(Role::Pane);
                 n.set_label(title);
+                n.set_author_id(format!("pane-{tile_ident}"));
                 n.set_selected(focused);
                 n.add_action(A11yAction::Click);
                 n.set_bounds(arect(*b));
@@ -1610,6 +1625,11 @@ mod tests {
         });
         let moved: HashSet<_> = ids(cx).into_iter().map(|(_, i)| i).collect();
         assert!(want.iter().all(|(_, id)| moved.contains(*id)), "{moved:?}");
+        // the view's own buttons, by the pane's id
+        let frag = v.read_with(cx, |v, cx| v.fragment(cx));
+        for id in ["pane-open-pane_6", "pane-pane_6", "pane-close-pane_6", "pane-zoom-pane_6", "panes-split-right", "panes-reopen"] {
+            assert!(frag.nodes.iter().any(|(_, n)| n.author_id() == Some(id)), "{id}");
+        }
         // the line under a block: Swift's pane-refused- once refused
         v.update(cx, |v, cx| v.press(v.tiles.focused, Control::Button { block: "go".into(), button: "ship".into() }, None, cx));
         assert!(ids(cx).contains(&("Working…".to_string(), "pane-answer-go".to_string())));
