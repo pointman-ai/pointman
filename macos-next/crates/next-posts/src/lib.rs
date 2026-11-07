@@ -235,6 +235,7 @@ impl Render for ThreadView {
                     .child(div().text_size(rems(0.75)).text_color(p.dim).child(format!("{count} posts"))),
             )
             .child(
+                div().relative().flex_1().w_full().child(next_ui::track(&self.ctx.rects, A_ROOT)).child(
                 list(self.list.clone(), move |ix, _, cx| {
                     let Some(item) = me.read(cx).item(ix) else { return div().into_any_element() };
                     let selected = me.read(cx).selected == Some(ix);
@@ -246,8 +247,8 @@ impl Render for ThreadView {
                         el
                     }
                 })
-                .flex_1()
-                .w_full(),
+                .size_full(),
+                ),
             )
             .when(!status.is_empty(), |d| {
                 d.child(div().flex().flex_col().items_center().gap(rems(0.4)).px(rems(1.0)).py(rems(0.5)).children(status))
@@ -289,9 +290,11 @@ impl Screen for ThreadView {
                 let who = post.author.as_option().map(|a| self.ctx.member_handle(&a.id, &a.name)).unwrap_or_default();
                 let at = post.created_at.as_option().map(|t| t.seconds).unwrap_or(0);
                 let words: String = text_of(post).chars().take(80).collect();
-                let mut n = Node::new(Role::Article);
+                let mut n = Node::new(Role::ListItem);
                 n.set_label(format!("{who}, {}: {words}", fmt::time(at, now)));
                 n.add_action(A11yAction::ScrollIntoView);
+                n.add_action(A11yAction::Click);
+                n.add_action(A11yAction::Focus);
                 if let Some((ai, ar)) = anchors.iter().min_by_key(|(i, _)| i.abs_diff(ix)) {
                     let dy = (ix as f64 - *ai as f64) * avg_h;
                     n.set_bounds(accesskit::Rect { x0: ar.x0, x1: ar.x1, y0: ar.y0 + dy, y1: ar.y0 + dy + avg_h });
@@ -303,9 +306,11 @@ impl Screen for ThreadView {
             };
             let who = post.author.as_option().map(|a| self.ctx.member_handle(&a.id, &a.name)).unwrap_or_default();
             let at = post.created_at.as_option().map(|t| t.seconds).unwrap_or(0);
-            let mut n = Node::new(Role::Article);
+            let mut n = Node::new(Role::ListItem);
             n.set_label(format!("{who}, {}: {}", fmt::time(at, now), text_of(post)));
             n.add_action(A11yAction::ScrollIntoView);
+            n.add_action(A11yAction::Click);
+            n.add_action(A11yAction::Focus);
             n.set_selected(self.selected == Some(ix));
             if let Some(b) = rects.get(&base) {
                 n.set_bounds(arect(*b));
@@ -372,13 +377,18 @@ impl Screen for ThreadView {
         let mut list = Node::new(Role::List);
         list.set_label(format!("Posts in {}", self.thread.as_ref().map(|t| t.title.as_str()).unwrap_or("the thread")));
         list.set_children(top);
+        if let Some(b) = rects.get(&A_ROOT) {
+            list.set_bounds(arect(*b));
+        }
         nodes.push((NodeId(A_ROOT), list));
         Fragment { root: NodeId(A_ROOT), nodes, focus: None }
     }
 
     fn act(&mut self, req: &accesskit::ActionRequest, cx: &mut Context<Self>) -> bool {
         let id = req.target_node.0;
-        if req.action == A11yAction::ScrollIntoView {
+        let is_row = id >= A_OFF0 || (A_POST0..A_POST0 + 9_900).contains(&id) && (id - A_POST0) % PER_POST == 0;
+        let row_action = matches!(req.action, A11yAction::ScrollIntoView | A11yAction::Click | A11yAction::Focus);
+        if row_action && is_row {
             let ix = if id >= A_OFF0 {
                 Some((id - A_OFF0) as usize)
             } else {
@@ -387,8 +397,13 @@ impl Screen for ThreadView {
             };
             return match ix.filter(|i| *i < self.posts.len()) {
                 Some(i) => {
-                    self.list.scroll_to_reveal_item(i);
-                    cx.notify();
+                    if req.action == A11yAction::ScrollIntoView {
+                        self.list.scroll_to_reveal_item(i);
+                        cx.notify();
+                    } else {
+                        // a click or focus on a row selects it, which scrolls it into view
+                        self.select(Some(i), cx);
+                    }
                     true
                 }
                 None => false,
@@ -511,11 +526,38 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear());
         view.read_with(cx, |v, cx| {
             let f = v.fragment(cx);
-            let articles = f.nodes.iter().filter(|(_, n)| n.role() == Role::Article).count();
+            let articles = f.nodes.iter().filter(|(_, n)| n.role() == Role::ListItem).count();
             assert_eq!(articles, v.posts().len(), "every post is in the tree");
             let off = f.nodes.iter().filter(|(id, _)| id.0 >= A_OFF0).count();
             assert!(off > 0 && off < v.posts().len(), "some are not drawn: {off}");
         });
+    }
+
+    #[gpui::test]
+    fn a_click_on_an_undrawn_row_selects_it_and_the_list_has_bounds(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let last = view.read_with(cx, |v, cx| {
+            let f = v.fragment(cx);
+            let (_, list) = f.nodes.iter().find(|(id, _)| id.0 == A_ROOT).unwrap();
+            let b = list.bounds().expect("the list has bounds");
+            assert!(b.x1 > b.x0 && b.y1 > b.y0, "not a zero rect: {b:?}");
+            let (id, row) = f.nodes.iter().find(|(id, _)| id.0 >= A_OFF0).expect("some post is undrawn");
+            assert_eq!(row.role(), Role::ListItem);
+            assert!(row.supports_action(A11yAction::Click));
+            (id.0 - A_OFF0) as usize
+        });
+        let req = accesskit::ActionRequest {
+            action: A11yAction::Click,
+            target_tree: accesskit::TreeId::ROOT,
+            target_node: NodeId(A_OFF0 + last as u64),
+            data: None,
+        };
+        let done = view.update(cx, |v, cx| v.act(&req, cx));
+        assert!(done);
+        view.read_with(cx, |v, _| assert_eq!(v.selected, Some(last)));
     }
 
     #[test]
