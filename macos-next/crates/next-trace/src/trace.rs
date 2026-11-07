@@ -55,6 +55,9 @@ pub const A_END: u64 = 165_000;
 const TICK_WIDTH: f64 = 600.;
 /// scrolled up to within this many rows of the top, the trace asks for the page before
 pub const PREFETCH: usize = 8;
+/// narrower than this (points), a row's bar goes under its name, in one column (PaneTraceView.narrowBelow: a phone, a
+/// narrow panel)
+pub const NARROW_BELOW: f32 = 560.;
 
 /// Whether there's older work to ask the board for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,6 +102,9 @@ pub struct TraceView {
     want_rows_focus: bool,
     /// how wide the lanes were last drawn: ticks are worked out for it
     lane_width: Rc<std::cell::Cell<f64>>,
+    /// how wide the whole trace was last drawn (0 before the first frame), and whether it was drawn narrow then
+    width: Rc<std::cell::Cell<f32>>,
+    narrow: bool,
     /// a row to scroll to over the next frames, once the list has measured it (a card under it changes its height)
     reveal: Option<(usize, u8)>,
     /// the older pages put in so far, newest first (`reload` puts them under the newest again)
@@ -201,6 +207,8 @@ pub fn new(board: SharedBoard, thread: Option<String>, cx: &mut App) -> Entity<T
             _ticker: ticker,
             want_rows_focus: false,
             lane_width: Rc::new(std::cell::Cell::new(TICK_WIDTH)),
+            width: Rc::new(std::cell::Cell::new(0.)),
+            narrow: false,
             reveal: None,
             pages: vec![],
             older: Older::Ask,
@@ -422,6 +430,12 @@ impl TraceView {
     }
 
     /// Works the rows out again (what's open or the filter changed), keeping the list's place.
+    /// Narrower than `NARROW_BELOW` when last drawn: one column, each row's bar under its name.
+    pub fn is_narrow(&self) -> bool {
+        let w = self.width.get();
+        w > 0. && w < NARROW_BELOW
+    }
+
     fn relayout(&mut self, cx: &mut Context<Self>) {
         let rows = self.tree.as_ref().map(|t| t.rows(&self.open, &self.filter_text)).unwrap_or_default();
         let old = self.list.item_count();
@@ -766,7 +780,7 @@ impl TraceView {
                     )
                     .child(div().flex_1())
                     .when(!self.pending.is_empty(), |d| d.child(div().text_xs().text_color(p.accent).child(self.pending.clone())))
-                    .child(div().text_xs().text_color(p.dim).child(note)),
+                    .when(!self.narrow, |d| d.child(div().text_xs().text_color(p.dim).child(note))),
             )
     }
 
@@ -792,6 +806,8 @@ impl TraceView {
         let selected = self.selected().as_ref() == Some(&row.id);
         let mut look = look(&tree, &row, axis, now, selected);
         look.tick_width = self.lane_width.get();
+        look.narrow = self.narrow;
+        let narrow = self.narrow;
         let node = A_ROW0 + ix as u64 % ROW_SLOTS;
         self.row_nodes.borrow_mut().insert(node, ix);
         let id = row.id.clone();
@@ -800,14 +816,15 @@ impl TraceView {
             .id(("trace-row", ix))
             .relative()
             .flex()
-            .items_center()
-            .h(rems(2.))
+            // narrow: its name, then its bar under it (PaneTraceView's 50-point rows, the bar 18 high)
+            .when(narrow, |d| d.flex_col().justify_center().gap(px(2.)).h(rems(3.125)))
+            .when(!narrow, |d| d.items_center().h(rems(2.)))
             .w_full()
             .cursor_pointer()
             .when(selected, |d| d.bg(tint(p.accent, 0.12)))
             .child(track(&self.rects, node))
             .child(self.tree_cell(&p, &look, &row, ix, flip_id, cx))
-            .child(lane(&p, look.clone()))
+            .child(if narrow { div().flex().w_full().h(rems(1.125)).flex_none().pl_3().child(lane(&p, look.clone())).into_any_element() } else { lane(&p, look.clone()) })
             .on_click(cx.listener(move |v, _, window, cx| {
                 window.focus(&v.focus);
                 let Some(ix) = v.rows.iter().position(|r| r.id == id) else { return };
@@ -830,16 +847,14 @@ impl TraceView {
             Some(Kind::Run) => p.dim,
             _ => p.accent,
         };
+        let narrow = l.narrow;
         div()
             .flex()
             .items_center()
             .gap(rems(0.35))
-            .w(relative(0.36))
-            .min_w(rems(14.))
-            .max_w(rems(24.))
+            .when(narrow, |d| d.w_full().h(rems(1.625)).pl_3())
+            .when(!narrow, |d| d.w(relative(0.36)).min_w(rems(14.)).max_w(rems(24.)).h_full().pl_2())
             .flex_none()
-            .h_full()
-            .pl_2()
             .pr_2()
             .overflow_hidden()
             .text_sm()
@@ -939,10 +954,11 @@ impl TraceView {
             .flex()
             .flex_col()
             .gap_2()
-            .ml(relative(0.36))
+            // narrow: the panel's width, from the left (PaneTraceView: maxWidth .infinity, leading Space.m)
+            .when(self.narrow, |d| d.ml_3())
+            .when(!self.narrow, |d| d.ml(relative(0.36)).max_w(rems(30.)))
             .mr_3()
             .my_2()
-            .max_w(rems(30.))
             .p_3()
             .rounded_lg()
             .bg(p.surface)
@@ -1112,6 +1128,8 @@ pub struct Look {
     pub playhead: Option<f64>,
     /// the lane width its grid's ticks are worked out for (the header's, so they line up)
     pub tick_width: f64,
+    /// drawn in a narrow trace: the bar under the name, and thinner
+    pub narrow: bool,
 }
 
 impl Look {
@@ -1218,6 +1236,7 @@ pub fn look(tree: &Tree, row: &Row, axis: &Axis, now: f64, selected: bool) -> Lo
         axis: axis.clone(),
         playhead: live.then_some(now),
         tick_width: TICK_WIDTH,
+        narrow: false,
     }
 }
 
@@ -1324,7 +1343,7 @@ fn paint_lane(l: &Look, c: &LaneColors, b: Bounds<Pixels>, window: &mut Window) 
     let x0 = l.axis.x(l.start) as f32 * w;
     let x1 = (l.axis.x(l.end.max(l.start)) as f32 * w).max(x0 + 2.);
     let (left, right) = (x0.max(-4.), x1.min(w + 4.));
-    let bar_h = (h * 0.5).min(16.);
+    let bar_h = if l.narrow { h.min(12.) } else { (h * 0.5).min(16.) };
     let bar = rect(left, (h - bar_h) / 2., (right - left).max(2.), bar_h);
     let radius = px((bar_h / 3.).min(5.));
     if right >= 0. && left <= w {
@@ -1365,7 +1384,7 @@ fn paint_lane(l: &Look, c: &LaneColors, b: Bounds<Pixels>, window: &mut Window) 
 }
 
 /// The axis's times over the bars, and each folded gap marked with how long it was idle.
-fn axis_header(p: &Palette, axis: &Axis, lane_width: Rc<std::cell::Cell<f64>>) -> impl IntoElement {
+fn axis_header(p: &Palette, axis: &Axis, lane_width: Rc<std::cell::Cell<f64>>, narrow: bool) -> impl IntoElement {
     let tick_width = lane_width.get();
     let ticks_axis = axis.clone();
     let grid = tint(p.text, 0.08);
@@ -1378,12 +1397,14 @@ fn axis_header(p: &Palette, axis: &Axis, lane_width: Rc<std::cell::Cell<f64>>) -
         .h(rems(1.75))
         .text_xs()
         .text_color(p.dim)
-        .child(div().w(relative(0.36)).min_w(rems(14.)).max_w(rems(24.)).flex_none().pl_3().font_weight(FontWeight::SEMIBOLD).child("SPAN"))
+        // narrow: no SPAN column, the times as wide as the rows' bars (from Space.m in)
+        .when(!narrow, |d| d.child(div().w(relative(0.36)).min_w(rems(14.)).max_w(rems(24.)).flex_none().pl_3().font_weight(FontWeight::SEMIBOLD).child("SPAN")))
         .child(
             div()
                 .relative()
                 .flex_1()
                 .h_full()
+                .when(narrow, |d| d.ml_3())
                 .mr_3()
                 .child(
                     canvas(|b, _, _| b, move |b, _: Bounds<Pixels>, window, _| {
@@ -1453,7 +1474,17 @@ impl Render for TraceView {
                 cx.notify();
             }
         }
+        let narrow = self.is_narrow();
+        if narrow != self.narrow {
+            // every row's height changes: measure them all again, the row at the top staying at the top
+            self.narrow = narrow;
+            let top = self.list.logical_scroll_top();
+            let n = self.rows.len();
+            self.list.splice(0..n, n);
+            self.list.scroll_to(ListOffset { item_ix: top.item_ix.min(n.saturating_sub(1)), offset_in_item: px(0.) });
+        }
         let p = palette(cx).clone();
+        let width = self.width.clone();
         let root = div()
             .id("trace")
             .key_context("Trace")
@@ -1463,7 +1494,23 @@ impl Render for TraceView {
             .flex()
             .flex_col()
             .size_full()
-            .child(track(&self.rects, A_ROOT));
+            .child(track(&self.rects, A_ROOT))
+            // how wide it is: crossing NARROW_BELOW draws it again, in the other layout
+            .child(
+                canvas(
+                    move |b, window, _| {
+                        let w = f32::from(b.size.width);
+                        let was = width.get();
+                        width.set(w);
+                        if (w > 0. && w < NARROW_BELOW) != (was > 0. && was < NARROW_BELOW) {
+                            window.refresh();
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            );
         let Some(tree) = self.tree.clone() else {
             let words = match &self.thread {
                 Some(t) => format!("No agent work in thread {} yet.", t.trim_start_matches("thr_")),
@@ -1477,7 +1524,7 @@ impl Render for TraceView {
         let empty = self.rows.is_empty();
         let filter = self.filter_text.clone();
         root.child(self.header(&p, &tree, now, cx))
-            .child(axis_header(&p, &axis, self.lane_width.clone()))
+            .child(axis_header(&p, &axis, self.lane_width.clone(), narrow))
             .child(div().h(px(1.)).w_full().bg(p.edge))
             .child(
                 div().relative().flex_1().min_h_0().w_full().child(track(&self.rects, A_SPANS)).child(
@@ -1857,6 +1904,52 @@ mod tests {
             window.draw(cx).clear();
             assert!(v.read(cx).filter.focus_handle(cx).is_focused(window));
             assert_eq!(v.read(cx).filter.read(cx).value(), "openrouter");
+        });
+    }
+
+    #[gpui::test]
+    fn narrower_than_560_points_each_row_s_bar_goes_under_its_name(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let (host, cx) = cx.add_window_view(|_, cx| TraceViewHost(new(next_board::fixture(), Some("thr_28818".into()), cx)));
+        let v = host.read_with(cx, |h, _| h.0.clone());
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            for _ in 0..2 {
+                cx.update(|w, cx| {
+                    w.refresh();
+                    w.draw(cx).clear();
+                });
+                cx.run_until_parked();
+            }
+        };
+        let row_h = |v: &TraceView, ix: usize| f32::from(v.list.bounds_for_item(ix).expect("the row is drawn").size.height);
+        cx.simulate_resize(size(px(1000.), px(700.)));
+        v.update(cx, |v, cx| {
+            open_all(v);
+            v.relayout(cx);
+            v.reveal = None;
+        });
+        draw(cx);
+        let n = v.read_with(cx, |v, _| v.rows().len());
+        assert!(n > 6, "enough rows to scroll: {n}");
+        v.update(cx, |v, _| v.list.scroll_to(ListOffset { item_ix: 3, offset_in_item: px(0.) }));
+        draw(cx);
+        v.read_with(cx, |v, _| {
+            assert!(!v.is_narrow());
+            assert!((row_h(v, 3) - 32.).abs() < 0.5, "a wide row is 32 high: {}", row_h(v, 3));
+        });
+        cx.simulate_resize(size(px(420.), px(700.)));
+        draw(cx);
+        v.read_with(cx, |v, _| {
+            assert!(v.is_narrow(), "420 points is narrow");
+            assert!((row_h(v, 3) - 50.).abs() < 0.5, "a narrow row is 50 high, its bar under its name: {}", row_h(v, 3));
+            assert_eq!(v.list.logical_scroll_top().item_ix, 3, "the row at the top stays at the top");
+        });
+        cx.simulate_resize(size(px(800.), px(700.)));
+        draw(cx);
+        v.read_with(cx, |v, _| {
+            assert!(!v.is_narrow());
+            assert!((row_h(v, 3) - 32.).abs() < 0.5, "wide again: {}", row_h(v, 3));
+            assert_eq!(v.list.logical_scroll_top().item_ix, 3);
         });
     }
 
