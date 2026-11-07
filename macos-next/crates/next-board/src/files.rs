@@ -13,8 +13,8 @@ use serde_json::json;
 use crate::pb::__buffa::oneof::block::Family as F;
 use crate::pb::__buffa::oneof::file::Kind as K;
 use crate::pb::{
-    CreateNoteRequest, File, FilePost, FileSummary, FileVersion, Folder, Linked, ListPostsResponse, ListThreadFilesResponse,
-    Note, Post, Rendition, ThreadFile,
+    CreateNoteRequest, File, FilePost, FileSummary, FileVersion, Folder, Linked, ListPostsResponse,
+    ListThreadFilesResponse, Note, Post, Rendition, ThreadFile,
 };
 use crate::{FixtureBoard, from};
 
@@ -144,24 +144,28 @@ impl Fixture {
             Some(f) => f.clone(),
             None => file_of(self.linked.iter().find(|s| s.id == id)?),
         };
-        f.open_notes = self.notes.iter().filter(|n| n.file.as_option().is_some_and(|r| r.id == id) && !n.resolved).count() as i32;
-        if f.latest.as_option().is_none() {
-            if let Some(v) = f.versions.first().cloned() {
-                f.latest = v.into();
-            }
+        f.open_notes =
+            self.notes.iter().filter(|n| n.file.as_option().is_some_and(|r| r.id == id) && !n.resolved).count() as i32;
+        if f.latest.as_option().is_none()
+            && let Some(v) = f.versions.first().cloned()
+        {
+            f.latest = v.into();
         }
         Some(f)
     }
 
     pub(crate) fn notes(&self, file: &str) -> Vec<Note> {
-        let mut ns: Vec<Note> = self.notes.iter().filter(|n| n.file.as_option().is_some_and(|r| r.id == file)).cloned().collect();
+        let mut ns: Vec<Note> =
+            self.notes.iter().filter(|n| n.file.as_option().is_some_and(|r| r.id == file)).cloned().collect();
         // in time order, those without a timecode last (ListNotes)
         let at = |n: &Note| n.timecode.as_option().map(|d| d.seconds as f64 + d.nanos as f64 / 1e9);
         ns.sort_by(|a, b| match (at(a), at(b)) {
             (Some(x), Some(y)) => x.total_cmp(&y),
             (Some(_), None) => std::cmp::Ordering::Less,
             (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => a.created_at.as_option().map(|t| t.seconds).cmp(&b.created_at.as_option().map(|t| t.seconds)),
+            (None, None) => {
+                a.created_at.as_option().map(|t| t.seconds).cmp(&b.created_at.as_option().map(|t| t.seconds))
+            }
         });
         ns
     }
@@ -198,15 +202,17 @@ impl Fixture {
 
 /// The files a post attaches, in order: (file, the version it pins).
 fn attached(p: &Post) -> impl Iterator<Item = (String, Option<String>)> + '_ {
-    p.blocks.iter().filter_map(|b| match &b.family {
-        Some(F::Files(f)) => Some(f.files.iter()),
-        _ => None,
-    })
-    .flatten()
-    .filter_map(|x| {
-        let file = x.file.as_option()?.id.clone();
-        Some((file, x.version.as_option().map(|v| v.id.clone())))
-    })
+    p.blocks
+        .iter()
+        .filter_map(|b| match &b.family {
+            Some(F::Files(f)) => Some(f.files.iter()),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|x| {
+            let file = x.file.as_option()?.id.clone();
+            Some((file, x.version.as_option().map(|v| v.id.clone())))
+        })
 }
 
 impl FixtureBoard {
@@ -217,8 +223,10 @@ impl FixtureBoard {
             for (file, ver) in attached(p) {
                 let Some(s) = self.files.summary(&file, ver.as_deref()) else { continue };
                 let v = s.version.as_option().map(|v| v.id.clone());
-                out.push(from(json!({"post": {"id": p.id}, "file": {"id": file}, "version": v.as_ref().map(|v| json!({"id": v})),
-                                     "number": s.number})));
+                out.push(from(
+                    json!({"post": {"id": p.id}, "file": {"id": file}, "version": v.as_ref().map(|v| json!({"id": v})),
+                                     "number": s.number}),
+                ));
                 if !linked.iter().any(|l| l.id == s.id && l.version.as_option().map(|v| &v.id) == v.as_ref()) {
                     linked.push(s);
                 }
@@ -240,7 +248,7 @@ impl FixtureBoard {
                 out.push((at, fp));
             }
         }
-        out.sort_by(|a, b| b.0.cmp(&a.0));
+        out.sort_by_key(|p| std::cmp::Reverse(p.0));
         out.into_iter().map(|(_, p)| p).collect()
     }
 }
@@ -290,7 +298,8 @@ mod tests {
         let mut b = FixtureBoard::new();
         let ns = b.notes("file_9002");
         assert_eq!(ns.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), ["note_704", "note_705", "note_706"]);
-        let req: CreateNoteRequest = from(json!({"file": {"id": "file_9002"}, "version": {"id": "ver_9201"}, "text": " At 3s ",
+        let req: CreateNoteRequest =
+            from(json!({"file": {"id": "file_9002"}, "version": {"id": "ver_9201"}, "text": " At 3s ",
                                                   "timecode": "3s"}));
         let n = b.add_note(req).unwrap();
         assert_eq!(n.text, "At 3s");
