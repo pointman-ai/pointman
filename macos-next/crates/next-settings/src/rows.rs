@@ -24,6 +24,8 @@ pub struct Data {
     pub extensions: Vec<Extension>,
     /// the workspace's Traces kept for, 0 for good; None: not known yet
     pub trace_days: Option<i32>,
+    /// whether you change it: the workspace's owner or an admin (false too while that's not known)
+    pub owns_workspace: bool,
     /// your "Open web links in" (`app.links.open`)
     pub links_open: next_board::LinksOpen,
     /// your Today's sections, in order (`app.today.sections`)
@@ -75,6 +77,7 @@ impl Data {
             machine_keys: board.machine_keys(),
             extensions: board.extensions(),
             trace_days: board.trace_days(),
+            owns_workspace: board.owns_workspace() == Some(true),
             secrets: board.secrets(),
             links_open: board.links_open(),
             today_sections: board.today_sections(),
@@ -491,6 +494,44 @@ pub fn trace_words(days: i32) -> String {
     }
 }
 
+/// Traces kept for's choices (TraceKeep.choices): 30 days, 90, a year, for good.
+pub const TRACE_CHOICES: [i32; 4] = [30, 90, 365, 0];
+
+/// Forever is the longest.
+fn trace_length(days: i32) -> i64 {
+    if days == 0 { i64::MAX } else { days as i64 }
+}
+
+/// The choices, shortest first and Forever last, with `days` among them when it isn't one (TraceKeep.choices(with:)).
+pub fn trace_choices(days: i32) -> Vec<i32> {
+    let mut all = TRACE_CHOICES.to_vec();
+    if !all.contains(&days) {
+        all.push(days);
+        all.sort_by_key(|d| trace_length(*d));
+    }
+    all
+}
+
+/// ← and →: the next choice shorter or longer, stopping at either end (TraceKeep.stepped: a held key never sweeps round
+/// into the shortest).
+pub fn trace_stepped(days: i32, by: i32) -> i32 {
+    let all = trace_choices(days);
+    let Some(i) = all.iter().position(|d| *d == days) else { return days };
+    all[(i as i32 + by).clamp(0, all.len() as i32 - 1) as usize]
+}
+
+/// Going from `from` to `to` deletes words: core's hourly prune removes what's older, for good (TraceKeep.shortens).
+pub fn trace_shortens(from: i32, to: i32) -> bool {
+    trace_length(to) < trace_length(from)
+}
+
+/// Asked before a shorter time is sent, the same on every app (TraceKeep.ask, askWhy, askYes).
+pub fn trace_ask(days: i32) -> String {
+    format!("Delete agents' run words older than {}?", trace_words(days).to_lowercase())
+}
+pub const TRACE_ASK_WHY: &str = "Core removes them within the hour, and they can't be brought back. Their shape stays.";
+pub const TRACE_ASK_YES: &str = "Delete Older Words";
+
 /// What a vault item holds, in words: its kind, never what's in it.
 fn secret_kind(s: &pb::Secret) -> &'static str {
     use pb::secret::Kind::*;
@@ -779,9 +820,22 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             }
             out.push(Row::note("Secrets agents keep by name. They use them without seeing them, on machines you've approved; values never show here. Who can use each, its log and revoking: not in Pointman Next yet."));
             out.push(Row::section("Workspace"));
-            let kept = data.trace_days.map(trace_words).unwrap_or_else(|| "Not known yet".into());
-            out.push(Row::info(Some("security.traces".into()), "Traces kept for", vec![kept], None));
-            out.push(Row::note("After this long, agents' runs lose their words and logs: prompts, replies, thinking, tool calls and results. Their shape stays: tools, timings, tokens and cost. Changing it: not in Pointman Next yet."));
+            // the workspace's owners and admins pick it (←→), as Swift's picker; everyone else reads it
+            match data.trace_days {
+                Some(days) if data.owns_workspace => {
+                    let all = trace_choices(days);
+                    let current = all.iter().position(|d| *d == days).unwrap_or_default();
+                    let options = all.into_iter().map(trace_words).collect();
+                    out.push(Row::stop("security.traces", Kind::Choice { title: "Traces kept for".into(), options, current }));
+                }
+                kept => {
+                    let kept = kept.map(trace_words).unwrap_or_else(|| "Not known yet".into());
+                    out.push(Row::info(Some("security.traces".into()), "Traces kept for", vec![kept], None));
+                }
+            }
+            // TraceKeep.footer: to those who can't change it, who can (not before it's known, as Swift's)
+            let who = if data.owns_workspace || data.trace_days.is_none() { "" } else { " The workspace's owners and admins change it." };
+            out.push(Row::note(&format!("After this long, agents' runs lose their words and logs: prompts, replies, thinking, tool calls and results. Their shape stays: tools, timings, tokens and cost.{who}")));
         }
         Page::Advanced => {
             out.push(Row::section("Connection"));

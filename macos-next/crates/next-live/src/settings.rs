@@ -1,7 +1,11 @@
-//! Settings' reads (VEL-47): the workspace's Traces kept for (GetWorkspace's `trace_days`), the vault's items by
-//! name (ListSecrets), where web links open, your terminal panes' settings and whether this Mac checks for updates
-//! (GetConfig's `app.links.open`, `app.panes.terminal.*`, `app.mac.updates`). Read-only: changing them is VEL-46's.
-//! Also where a post is (GetPost), for a link to it.
+//! Settings' reads (VEL-47): the workspace's Traces kept for (GetWorkspace's `trace_days`, and your `role` there),
+//! the vault's items by name (ListSecrets), where web links open, your terminal panes' settings and whether this Mac
+//! checks for updates (GetConfig's `app.links.open`, `app.panes.terminal.*`, `app.mac.updates`). Also where a post is
+//! (GetPost), for a link to it.
+//!
+//! One write (VEL-46): an owner's or admin's Traces kept for (UpdateWorkspace `{changes: {traceDays}}`, as Swift's
+//! `setTraceDays`), shown at once and sent on the writer (writes.rs): one core turns down is put back unless it's been
+//! changed since, and its line waits in `take_refused`.
 //!
 //! The vault is names only. ListSecrets never carries a value (core has none: values are sealed to machines' keys), and
 //! nothing here calls GetSecret, RevealSecret, UseSecret or any other call that opens one.
@@ -10,12 +14,63 @@ use next_board::pb;
 use pointman_client::Client;
 use serde_json::json;
 
+use std::sync::Arc;
+
+use crate::writes::{Job, send, words};
 use crate::{Shared, call};
 
-/// The workspace as core has it now (GetWorkspace): its `trace_days`, 0 for good. The client says which workspace.
+/// The workspace's owners and admins change it (Swift's `TraceKeep.canChange`).
+fn owns(w: &pb::Workspace) -> bool {
+    matches!(w.role.as_known(), Some(pb::member::Role::ROLE_OWNER | pb::member::Role::ROLE_ADMIN))
+}
+
+/// The workspace as core has it now (GetWorkspace): its `trace_days`, 0 for good, and your role in it. The client says
+/// which workspace.
 pub(crate) fn workspace_of(shared: &Shared, client: &Client) -> Result<(), String> {
     let got: pb::GetWorkspaceResponse = call(client, "GetWorkspace", json!({}))?;
-    shared.state.lock().unwrap().trace_days = got.workspace.as_option().and_then(|w| w.trace_days);
+    let mut st = shared.state.lock().unwrap();
+    st.trace_days = got.workspace.as_option().and_then(|w| w.trace_days);
+    st.owns_workspace = got.workspace.as_option().map(owns);
+    Ok(())
+}
+
+/// Traces kept for changed: here at once, then UpdateWorkspace with `traceDays` alone (0, for good, as itself: core
+/// changes only what's given). Core's answer is the workspace as it has it now, unless it's been changed here since.
+pub(crate) fn set_trace_days(shared: &Arc<Shared>, client: &Client, days: i32) -> Result<(), String> {
+    let was = {
+        let mut st = shared.state.lock().unwrap();
+        if st.owns_workspace != Some(true) {
+            return Err(next_board::TRACES_NOT_YOURS.into());
+        }
+        let Some(was) = st.trace_days else { return Err("Traces kept for isn't known yet".into()) };
+        if days < 0 {
+            return Err("Traces are kept a number of days, or for good (0)".into());
+        }
+        if was == days {
+            return Ok(());
+        }
+        st.trace_days = Some(days);
+        was
+    };
+    shared.changed();
+    send(shared, client, Job {
+        method: "UpdateWorkspace",
+        req: json!({"changes": {"traceDays": days}}),
+        late: None,
+        back: Box::new(move |st, e| {
+            (st.trace_days == Some(days)).then(|| {
+                st.trace_days = Some(was);
+                format!("{}: {}", next_board::TRACES_REFUSED, words(e))
+            })
+        }),
+        took: Box::new(move |st, v| {
+            let Ok(r) = serde_json::from_value::<pb::UpdateWorkspaceResponse>(v) else { return };
+            let Some(w) = r.workspace.as_option() else { return };
+            if st.trace_days == Some(days) {
+                st.trace_days = w.trace_days.or(Some(days));
+            }
+        }),
+    });
     Ok(())
 }
 
@@ -161,6 +216,104 @@ mod tests {
         for p in ["/v1/workspaces/ws_1", "/v1/workspaces/ws_1/secrets"] {
             assert!(asked.iter().any(|(_, x)| x.split('?').next() == Some(p)), "{p} asked: {asked:?}");
         }
+    }
+
+    /// A stand-in core with a workspace that keeps traces 90 days, you there as `role`: UpdateWorkspace takes the
+    /// traceDays it's sent (a moment later, to see the change shown before core's answer), and turns 30 down.
+    fn keep_core(role: &'static str) -> (String, next_device::stand_in::Seen) {
+        let days = std::sync::Mutex::new(90);
+        next_device::stand_in::core(move |method, path, body| {
+            let ws = |d: i64| json!({"workspace": {"id": "ws_1", "slug": "jb", "name": "James's", "role": role, "traceDays": d}});
+            match (method, path.split('?').next().unwrap()) {
+                ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                ("GET", "/v1/workspaces/ws_1") => (200, ws(*days.lock().unwrap())),
+                ("PATCH", "/v1/workspaces/ws_1") => {
+                    std::thread::sleep(Duration::from_millis(150));
+                    match body.pointer("/changes/traceDays").and_then(Value::as_i64) {
+                        Some(30) => (422, json!({"error": {"code": "invalid_request", "message": "this plan keeps them 90 days or more"}})),
+                        Some(d) => {
+                            *days.lock().unwrap() = d;
+                            (200, ws(d))
+                        }
+                        None => (400, json!({"error": {"code": "invalid_request", "message": "no changes"}})),
+                    }
+                }
+                _ => (200, json!({})),
+            }
+        })
+    }
+
+    fn patches(seen: &next_device::stand_in::Seen) -> Vec<Value> {
+        seen.lock().unwrap().iter().filter(|(m, _, _)| m == "PATCH").map(|(_, p, b)| json!({"path": p, "body": b})).collect()
+    }
+
+    #[test]
+    fn an_owners_traces_kept_for_shows_at_once_then_goes_to_core_with_swifts_fields() {
+        let (url, seen) = keep_core("ROLE_OWNER");
+        let mut b = LiveBoard::open(&url, "tok");
+        assert_eq!(b.owns_workspace(), None, "not known until core says");
+        until("the first load", || b.loaded());
+        assert_eq!((b.trace_days(), b.owns_workspace()), (Some(90), Some(true)));
+        b.set_trace_days(365).unwrap();
+        assert_eq!(b.trace_days(), Some(365), "at once");
+        until("UpdateWorkspace", || patches(&seen).len() == 1);
+        let sent = &patches(&seen)[0];
+        assert_eq!(sent["path"], json!("/v1/workspaces/ws_1"));
+        assert_eq!(sent["body"]["changes"], json!({"traceDays": 365}), "traceDays alone, as Swift's: {sent}");
+        // 0 (for good) goes as itself, and again as it is sends nothing
+        b.set_trace_days(0).unwrap();
+        b.set_trace_days(0).unwrap();
+        until("the second", || patches(&seen).len() == 2);
+        assert_eq!(patches(&seen)[1]["body"]["changes"], json!({"traceDays": 0}));
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(patches(&seen).len(), 2, "nothing more sent");
+        assert_eq!(b.trace_days(), Some(0));
+        assert!(b.take_refused().is_empty());
+    }
+
+    #[test]
+    fn a_members_traces_kept_for_cant_change_and_nothing_is_sent() {
+        let (url, seen) = keep_core("ROLE_MEMBER");
+        let mut b = LiveBoard::open(&url, "tok");
+        until("the first load", || b.loaded());
+        assert_eq!(b.owns_workspace(), Some(false));
+        assert_eq!(b.set_trace_days(365), Err(next_board::TRACES_NOT_YOURS.into()));
+        assert_eq!(b.trace_days(), Some(90), "nothing changed");
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(patches(&seen).is_empty(), "nothing sent");
+        // an admin changes it, as Swift's canChange
+        let (url, _) = keep_core("ROLE_ADMIN");
+        let b = LiveBoard::open(&url, "tok");
+        until("the first load", || b.loaded());
+        assert_eq!(b.owns_workspace(), Some(true));
+    }
+
+    #[test]
+    fn a_change_core_turns_down_goes_back_saying_why_in_cores_words() {
+        let (url, seen) = keep_core("ROLE_OWNER");
+        let mut b = LiveBoard::open(&url, "tok");
+        until("the first load", || b.loaded());
+        b.set_trace_days(30).unwrap();
+        assert_eq!(b.trace_days(), Some(30), "shown at once");
+        until("put back", || b.trace_days() == Some(90));
+        assert_eq!(patches(&seen)[0]["body"]["changes"], json!({"traceDays": 30}));
+        let lines = b.take_refused();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].starts_with("Couldn't change Traces kept for: ") && lines[0].ends_with("this plan keeps them 90 days or more"), "{lines:?}");
+        assert!(b.take_refused().is_empty(), "said once");
+    }
+
+    #[test]
+    fn a_turned_down_change_changed_again_since_is_left_as_it_is_now() {
+        let (url, seen) = keep_core("ROLE_OWNER");
+        let mut b = LiveBoard::open(&url, "tok");
+        until("the first load", || b.loaded());
+        b.set_trace_days(30).unwrap();
+        b.set_trace_days(365).unwrap();
+        until("both answers", || patches(&seen).len() == 2);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(b.trace_days(), Some(365), "the later change stands");
+        assert!(b.take_refused().is_empty(), "nothing put back, so nothing said");
     }
 
     /// A stand-in core whose GetConfig says `open` for app.links.open (none: not set), and whose GetPost knows

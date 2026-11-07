@@ -42,6 +42,8 @@ pub(crate) enum Back {
     Task { was: Box<Task>, made: Box<Task> },
     /// an epic as it was before a replan, the same way
     Epic { was: Box<Epic>, made: Box<Epic> },
+    /// the workspace's Traces kept for as it was, unless it's been changed since (`now`: what the write made it)
+    TraceDays { was: i32, now: i32 },
 }
 
 /// A pin as it shows at once, before core's answer: from the post as the thread draws it (Swift's `PostPin(m, side:,
@@ -187,6 +189,13 @@ impl FixtureBoard {
                 Back::Epic { was, made } => {
                     if let Some(e) = self.epics.iter_mut().find(|e| **e == *made) {
                         *e = *was;
+                        self.changes += 1;
+                        lines.push(line);
+                    }
+                }
+                Back::TraceDays { was, now } => {
+                    if self.workspace.trace_days == now {
+                        self.workspace.trace_days = was;
                         self.changes += 1;
                         lines.push(line);
                     }
