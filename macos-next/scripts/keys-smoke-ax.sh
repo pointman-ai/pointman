@@ -59,6 +59,8 @@ failures=()
 #   value <role>             the value of the first node of that role (textfield: the reply box), as it is: no new
 #                            line added
 #   children <name-prefix>   the names of the node's children, one a line (the panels, in reading order)
+#   named <name-prefix>      the value of the first node whose name starts with it (a divider's "50 : 50")
+#   widths <name-prefix>     the widths of the node's children named "Panel: …", one a line (a snapshot with bounds)
 axq() {
     python3 -I -c '
 import json, sys
@@ -97,6 +99,28 @@ if q[0] == "children":
                 print(c.get("name") or "")
             sys.exit(0)
     sys.exit(1)
+if q[0] == "named":
+    for n in walk(tree):
+        if (n.get("name") or "").startswith(q[1]):
+            print(str(n.get("value") or ""))
+            sys.exit(0)
+    sys.exit(1)
+if q[0] == "widths":
+    def width(n):
+        b = n.get("bounds") or n.get("frame") or {}
+        if isinstance(b, dict):
+            return b.get("width", b.get("w"))
+        if isinstance(b, list) and len(b) == 4:
+            return b[2]
+        return None
+    for n in walk(tree):
+        if (n.get("name") or "").startswith(q[1]):
+            ws = [width(c) for c in n.get("children") or [] if (c.get("name") or "").startswith("Panel: ")]
+            if not ws or None in ws:
+                sys.exit(1)
+            print("\n".join(str(w) for w in ws))
+            sys.exit(0)
+    sys.exit(1)
 if q[0] == "value":
     for n in walk(tree):
         if (n.get("role") or "").lower() == q[1]:
@@ -116,9 +140,9 @@ snap() {
         win="$(window_id "$title")"
     fi
     if [[ -n "$win" ]]; then
-        "$AD" snapshot --app "$APP" --window-id "$win" --compact --max-depth 40 2>/dev/null
+        "$AD" snapshot --app "$APP" --window-id "$win" --compact --max-depth 40 ${BOUNDS:-} 2>/dev/null
     else
-        "$AD" snapshot --app "$APP" --compact --max-depth 40 2>/dev/null
+        "$AD" snapshot --app "$APP" --compact --max-depth 40 ${BOUNDS:-} 2>/dev/null
     fi
 }
 
@@ -453,10 +477,11 @@ g_clicks_on_a_thread_rows_words() {
     skip "a click on a row's words needs a pointer (headed): the GPUI test clicks"
 }
 
-# ---- panels: the "Panels: N" group holds one "Panel: <what>" group a panel, a picker's field "Find what goes here"
+# ---- panels: the "Panels: N" group holds one "Panel: <what>" group a panel, a picker's field "Find what goes here",
+# then the dividers ("Divider between panels …", their share the value) and the saved layouts' buttons
 
 focused_name() { focused | cut -f2; }
-panels() { snap | axq children "Panels: "; }
+panels() { snap | axq children "Panels: " | grep '^Panel: '; }
 
 s03_ctrl_w_v_and_h_panels() {
     to_a_long_channel
@@ -629,6 +654,32 @@ g_panes_tab_skips_the_credential() {
     ok "then round to the first again" eq "${stops[8]}" "${stops[0]}"
 }
 
+# a divider's share as the tree says it ("45 : 55"), and the first panel's share of the two panels' widths, in percent
+divider_share() { snap | axq named "Divider between panels side by side"; }
+width_share() {
+    BOUNDS=--include-bounds snap | axq widths "Panels: " | python3 -I -c '
+import sys
+w = [float(x) for x in sys.stdin.read().split()]
+print(round(100 * w[0] / (w[0] + w[1])) if len(w) == 2 else "")'
+}
+near() { [[ -n "$1" && $(( $1 - $2 )) -le 2 && $(( $2 - $1 )) -le 2 ]] || { echo "  got \"$1\", wanted $2 (±2)"; return 1; }; }
+
+g_panels_resize_by_keys() {
+    to_a_long_channel
+    key "opt+cmd+up" "ctrl+w>v" 1
+    ok "two panels side by side, the new one with the keys" starts "$(panels | tail -1)" "Panel: Thread"
+    ok "the divider between them says half each" eq "$(divider_share)" "50 : 50"
+    key "ctrl+cmd+left"
+    ok "⌃⌘←: the focused panel's edge moves left a step" eq "$(divider_share)" "45 : 55"
+    ok "and the panels' widths in the tree follow" near "$(width_share)" 45
+    key "ctrl+cmd+right" "ctrl+cmd+right"
+    ok "⌃⌘→ twice: two steps right" eq "$(divider_share)" "55 : 45"
+    ok "the widths too" near "$(width_share)" 55
+    key "ctrl+cmd+="
+    ok "⌃⌘=: an even share again" eq "$(divider_share)" "50 : 50"
+    ok "in the widths" near "$(width_share)" 50
+}
+
 g_panelfocus_one_mark() {
     skip "the one mark is each panel's selected state: the GPUI test reads it (g_panelfocus_one_mark)"
 }
@@ -662,7 +713,7 @@ all=(
     s03_ctrl_w_v_and_h_panels s04_cmd_d_new_panel s08c_empty_panel_moves s08d_picker_numbers
     g_tracefocus_trace_panel_keeps_keys g_panelfocus_one_mark s08_two_thread_panels_both_in_the_tree
     g_refs_row_names_its_thread_first g_refs_header_names_its_channel_first
-    g_panes_tap_an_action g_panes_submit_a_form g_panes_tab_skips_the_credential
+    g_panes_tap_an_action g_panes_submit_a_form g_panes_tab_skips_the_credential g_panels_resize_by_keys
 )
 
 tree_less=(s01d_a_paste_goes_in_whole s11_the_view_menu s11_the_view_keys s11_zoom_steps g_trace_keys g_graph_keys

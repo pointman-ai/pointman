@@ -226,6 +226,7 @@ fn panel_kind(s: &mut harness::Smoke, tile: u64) -> &'static str {
         Some(Panel::Traces(_)) => "traces",
         Some(Panel::Trace(_, _)) => "trace",
         Some(Panel::Panes(_)) => "panes",
+        Some(Panel::Kept(_)) => "kept",
     })
 }
 
@@ -1662,4 +1663,37 @@ fn g_tracefocus_trace_panel_keeps_keys(cx: &mut TestAppContext) {
     s.press("j");
     assert_ne!(s.read(|r| r.post_ix), post, "j moves the thread's posts again");
     assert_eq!(s.selected_id_in(traces), after_j, "and not the traces");
+}
+
+/// panels: ⌃⌘← → resize two panels a step at a time and ⌃⌘= evens them out, as the tree reads back: the divider's share
+/// (its value) and the panels' widths (their bounds)
+#[gpui::test]
+fn g_panels_resize_by_keys(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    in_the_posts(&mut s, 1);
+    s.press("ctrl+w>v");
+    s.press("1");
+    let ps = s.panels();
+    assert_eq!(ps.iter().map(|t| panel_kind(&mut s, *t)).collect::<Vec<_>>(), ["thread", "thread"], "two thread panels side by side");
+    assert_eq!(s.focused_panel(), ps[1], "the new one with the keys");
+    let tree = |s: &mut harness::Smoke| {
+        let nodes = s.nodes();
+        let share = nodes.iter().find(|(id, _)| *id == panels::A_DIVIDER0).and_then(|(_, n)| n.value().map(str::to_string)).expect("the divider's node");
+        let width = |t: u64| nodes.iter().find(|(id, _)| *id == panels::panel_node(t, panels::P_PANEL)).and_then(|(_, n)| n.bounds()).expect("a panel's bounds").width();
+        let (a, b) = (width(ps[0]), width(ps[1]));
+        (share, (100. * a / (a + b)).round() as i32)
+    };
+    let near = |got: (String, i32), share: &str, pct: i32| got.0 == share && (got.1 - pct).abs() <= 2;
+    let t = tree(&mut s);
+    assert!(near(t.clone(), "50 : 50", 50), "half each: {t:?}");
+    s.press("ctrl+cmd+left");
+    let t = tree(&mut s);
+    assert!(near(t.clone(), "45 : 55", 45), "⌃⌘←: the focused panel's edge a step left: {t:?}");
+    s.press("ctrl+cmd+right");
+    s.press("ctrl+cmd+right");
+    let t = tree(&mut s);
+    assert!(near(t.clone(), "55 : 45", 55), "⌃⌘→ twice: two steps right: {t:?}");
+    s.press("ctrl+cmd+=");
+    let t = tree(&mut s);
+    assert!(near(t.clone(), "50 : 50", 50), "⌃⌘=: even again: {t:?}");
 }
