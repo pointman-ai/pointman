@@ -1706,7 +1706,7 @@ mod tests {
             assert_eq!(v.shown_version().unwrap().number, 2, "the version its post attached");
             assert_eq!(v.notes().len(), 3);
             assert_eq!(v.pin_numbers(), [(2, 1)], "v2's one pin; v1's two aren't on it");
-            assert_eq!(v.posts().len(), 2);
+            assert_eq!(v.posts().len(), 3, "two in the spike thread, one in Every block");
         });
         v.update(cx, |v, cx| v.choose_version("ver_9101", cx));
         v.read_with(cx, |v, _| assert_eq!(v.pin_numbers(), [(0, 1), (1, 2)]));
