@@ -79,6 +79,37 @@ pub fn machine_keys() -> Vec<Machine> {
     ]
 }
 
+/// The workspace's Traces kept for: a new workspace's.
+pub const TRACE_DAYS: i32 = 90;
+
+/// The vault, as ListSecrets has it: every field core sends filled (who may use each, its machines, versions and
+/// uses), so Settings is seen to show only names, kinds, notes and expiry. Never a value: core has none.
+pub fn secrets() -> Vec<pb::Secret> {
+    let by = |name: &str| json!({"id": format!("mem_{}", name.len()), "name": name});
+    let on = |name: &str| json!({"id": format!("machine_{}", name.len()), "name": name});
+    vec![
+        from(json!({"name": "GRAFANA_API_KEY", "id": "secret_41", "note": "Grafana Cloud, read only", "kind": "KIND_VALUE",
+            "createdBy": by("james"), "createdAt": "2026-10-02T09:00:00Z", "version": 3, "expired": false,
+            "access": [by("velocity"), by("vel29-trace")], "machines": [on("mac-m4"), on("nixos")],
+            "versions": [{"id": "sec_903", "secret": {"name": "GRAFANA_API_KEY"}, "version": 3, "storedBy": by("james"),
+                          "machine": on("mac-m4"), "at": "2026-11-01T10:00:00Z", "status": "STATUS_READY"}],
+            "log": [{"action": "ACTION_RUN", "version": 3, "by": by("velocity"), "machine": on("mac-m4"),
+                     "detail": "curl -H @grafana.hdr https://grafana.example/api", "at": "2026-11-07T07:55:00Z"}]})),
+        from(json!({"name": "rota.work", "id": "secret_52", "note": "The rota's sign-in, for the rota extension", "kind": "KIND_ENV",
+            "keys": ["ROTA_USER", "ROTA_PASSWORD"], "createdBy": by("airlane"), "createdAt": "2026-10-20T12:00:00Z",
+            "version": 1, "expiresAt": "2026-12-31T23:59:00Z", "expired": false, "access": [by("airlane")],
+            "machines": [on("jamess-macbook-air")],
+            "log": [{"action": "ACTION_SAVED", "version": 1, "by": by("airlane"), "machine": on("jamess-macbook-air"),
+                     "detail": "~/rota/.env", "at": "2026-10-20T12:00:00Z"}]})),
+        from(json!({"name": "YOUTUBE_OAUTH", "id": "secret_60", "kind": "KIND_FILE", "createdBy": by("james"),
+            "createdAt": "2026-09-01T08:00:00Z", "version": 2, "expiresAt": "2026-11-01T00:00:00Z", "expired": true,
+            "access": [by("james")], "machines": [on("mac-m4")]})),
+        from(json!({"name": "NEW_TOKEN", "id": "secret_61", "kind": "KIND_UNSPECIFIED", "createdBy": by("james"),
+            "createdAt": "2026-11-07T08:00:00Z", "access": [by("james")],
+            "versions": [{"id": "sec_990", "secret": {"name": "NEW_TOKEN"}, "version": 1, "status": "STATUS_READING"}]})),
+    ]
+}
+
 pub fn extensions() -> Vec<Extension> {
     let on = |node: &str, machine: &str, state: &str, version: &str| {
         let id = match machine {
