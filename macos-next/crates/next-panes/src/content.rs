@@ -168,9 +168,9 @@ pub enum Line {
     Stack { horizontal: bool, gap: Option<f64>, children: Vec<Line> },
     /// one tab's blocks at a time: `selected`'s, else the first's
     Tabs { tabs: Vec<Tab>, selected: Option<String> },
-    /// a checklist, buttons, a form or a credential: what a person does here goes back to the extension, which
-    /// this view can't send yet (the board has no pane input), so they're drawn disabled
-    Input(Kind, pb::Input),
+    /// a checklist, buttons, a form or a credential, and its block's name (`name`, the id its inputs say they're
+    /// from): what a person does here goes back to the extension (inputs.rs)
+    Input(Kind, pb::Input, String),
     /// nothing to show, and why
     Empty { title: String, note: Option<String> },
     /// a block this pane view doesn't draw, by its family (a pane's own view: a waterfall, traces)
@@ -183,7 +183,7 @@ impl Line {
         Some(match self {
             Line::Heading(..) => Kind::Heading,
             Line::Text(_) => Kind::Text,
-            Line::Chart(k, _) | Line::List(k, _) | Line::Code(k, _) | Line::Input(k, _) => *k,
+            Line::Chart(k, _) | Line::List(k, _) | Line::Code(k, _) | Line::Input(k, ..) => *k,
             Line::Files(_) => Kind::Image,
             Line::Stack { .. } => Kind::Stack,
             Line::Tabs { .. } => Kind::Tabs,
@@ -194,7 +194,7 @@ impl Line {
 }
 
 /// What a screen reader says for a line: its role's name and its words (a chart's `description`, else its title and
-/// points; a list's titles; a disabled input says so).
+/// points; a list's titles; an input's buttons, rows or fields, each also a node of its own: inputs.rs).
 pub fn words(l: &Line) -> (&'static str, String) {
     use pb::__buffa::oneof::{code, input};
     let join = |v: Vec<String>| v.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(". ");
@@ -224,15 +224,15 @@ pub fn words(l: &Line) -> (&'static str, String) {
         Line::Files(f) => ("image", join(f.files.iter().map(|x| x.alt.clone().unwrap_or_else(|| "a file".into())).collect())),
         Line::Stack { children, .. } => ("stack", join(children.iter().map(|c| words(c).1).collect())),
         Line::Tabs { tabs, .. } => ("tabs", format!("Tabs: {}", tabs.iter().map(|t| t.title.as_str()).collect::<Vec<_>>().join(", "))),
-        Line::Input(k, i) => {
+        Line::Input(k, i, _) => {
             let what = match &i.kind {
                 Some(input::Kind::Actions(a)) => a.buttons.iter().map(|b| b.title.clone()).collect::<Vec<_>>().join(", "),
                 Some(input::Kind::Checklist(c)) => c.items.iter().map(|i| format!("{}{}", i.text, if i.done { ", done" } else { "" })).collect::<Vec<_>>().join("; "),
                 Some(input::Kind::Form(f)) => f.fields.iter().map(|f| if f.label.is_empty() { f.id.clone() } else { f.label.clone() }).collect::<Vec<_>>().join(", "),
-                Some(input::Kind::Credential(c)) => c.title.clone(),
+                Some(input::Kind::Credential(c)) => join(vec![c.title.clone(), format!("{} credential", c.form)]),
                 None => String::new(),
             };
-            (k.name(), format!("{what} (can't be used here yet)"))
+            (k.name(), what)
         }
         Line::Empty { title, note } => ("empty", join(vec![title.clone(), note.clone().unwrap_or_default()])),
         Line::Other(kind) => ("other", format!("{kind} block: not drawn here yet")),
@@ -280,10 +280,10 @@ pub fn blocks_view(blocks: &[next_board::types::pointman::v1::Block]) -> Vec<Lin
                 None => Line::Other("layout"),
             },
             Some(Family::Input(i)) => match &i.kind {
-                Some(input::Kind::Checklist(_)) => Line::Input(Kind::Checklist, (**i).clone()),
-                Some(input::Kind::Actions(_)) => Line::Input(Kind::Actions, (**i).clone()),
-                Some(input::Kind::Form(_)) => Line::Input(Kind::Form, (**i).clone()),
-                Some(input::Kind::Credential(_)) => Line::Input(Kind::Credential, (**i).clone()),
+                Some(input::Kind::Checklist(_)) => Line::Input(Kind::Checklist, (**i).clone(), b.name.clone().unwrap_or_default()),
+                Some(input::Kind::Actions(_)) => Line::Input(Kind::Actions, (**i).clone(), b.name.clone().unwrap_or_default()),
+                Some(input::Kind::Form(_)) => Line::Input(Kind::Form, (**i).clone(), b.name.clone().unwrap_or_default()),
+                Some(input::Kind::Credential(_)) => Line::Input(Kind::Credential, (**i).clone(), b.name.clone().unwrap_or_default()),
                 None => Line::Other("input"),
             },
             Some(Family::Empty(e)) => Line::Empty { title: e.title.clone(), note: e.note.clone().filter(|n| !n.is_empty()) },
@@ -495,7 +495,8 @@ mod tests {
         assert!(said[4].1.contains("Mon, 12"), "a chart's points: {}", said[4].1);
         assert_eq!(said[5], ("list", "MB-12 Ship the GPUI app. MB-13 Keys and menus".into()));
         assert_eq!(said[8], ("code", "src/main.rs. 3 lines".into()));
-        assert_eq!(said[12], ("actions", "Ship, Hold (can't be used here yet)".into()));
+        assert_eq!(said[12], ("actions", "Ship, Hold".into()));
+        assert_eq!(said[14], ("credential", "Add a GitHub token. github credential".into()), "its name and kind, nothing else");
     }
 
     #[test]
