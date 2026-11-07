@@ -40,7 +40,9 @@ fn the_keys_go_through_pages_and_into_one(cx: &mut TestAppContext) {
         v.move_stop(1, cx);
         assert_eq!(v.stop_id(), Some("general.zoom"));
         v.move_stop(1, cx);
-        assert_eq!(v.stop_id(), Some("general.zoom"), "the last stays");
+        assert_eq!(v.stop_id(), Some("general.vim"));
+        v.move_stop(1, cx);
+        assert_eq!(v.stop_id(), Some("general.vim"), "the last stays");
         v.back(cx);
         assert_eq!(v.side(), Side::Pages);
         assert_eq!(v.stop_id(), None);
@@ -68,6 +70,32 @@ fn notifications_zoom_and_theme_go_to_the_file(cx: &mut TestAppContext) {
     assert_eq!(s.theme, "day");
     assert!(std::fs::read_to_string(&file).unwrap().contains("# yours"));
     cx.update(|cx| assert_eq!(palette(cx).id, "day"));
+}
+
+#[gpui::test]
+fn the_vim_keys_switch_goes_to_the_file_and_keeps_the_rest(cx: &mut TestAppContext) {
+    let (v, file) = open(cx, "vim", "# yours\nzoom = 1.5\n[keys]\ngo.inbox = [\"opt+cmd+9\"]\n");
+    v.update(cx, |v, cx| {
+        v.show(Page::General, cx);
+        v.enter_page(cx);
+        while v.stop_id() != Some("general.vim") {
+            v.move_stop(1, cx);
+        }
+        assert!(matches!(v.rows()[v.stop.unwrap()].kind, Kind::Toggle { on: false, .. }), "off unless turned on");
+        v.activate(None, cx);
+        assert!(v.settings().vim);
+        assert!(v.settings().notifications, "only its own switch");
+    });
+    let s = Settings::load_from(&file);
+    assert!(s.vim);
+    assert_eq!((s.zoom, s.keys["go.inbox"].clone()), (1.5, vec!["opt+cmd+9".to_string()]));
+    assert!(std::fs::read_to_string(&file).unwrap().contains("# yours"));
+    v.update(cx, |v, cx| v.activate(None, cx));
+    assert!(!Settings::load_from(&file).vim, "and off again");
+    v.update(cx, |v, cx| {
+        v.set_query("vim", cx);
+        assert_eq!(v.hits()[0], "general.vim", "a search finds it");
+    });
 }
 
 #[gpui::test]

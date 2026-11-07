@@ -79,7 +79,7 @@ impl Page {
             "keep-awake" | "awake" | "nodes" => Machines,
             "privacy" | "vault" => Security,
             "extensions" => Agents,
-            "notifications" | "zoom" => General,
+            "notifications" | "zoom" | "vim" | "compose" => General,
             "themes" | "theme" => Appearance,
             _ => return None,
         })
@@ -117,6 +117,7 @@ pub const ITEMS: &[Item] = &[
     item("account.sign-ins", "Apps signed in as you", Account, "sign-ins tokens cli pointman sign out lost phone"),
     item("general.notifications", "Notifications", General, "banners alerts mentions dms replies badge notify"),
     item("general.zoom", "Zoom", General, "size bigger smaller actual size text scale"),
+    item("general.vim", "Vim keys", General, "vim reply box compose normal insert visual mode modal editing compose.vim"),
     item("appearance.theme", "Theme", Appearance, "look automatic dark light colours colors night day dusk aurora"),
     item("keys.actions", "Keyboard shortcuts", Keys, "keys bindings shortcuts rebind hotkeys record app.keys"),
     item("terminals.app", "Terminal settings", Terminals, "ghostty terminal theme opacity on exit"),

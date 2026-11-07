@@ -441,6 +441,8 @@ impl Root {
             Kind::Thread => {
                 let reply = next_reply::view(board, cx);
                 Root::watch_reply(&reply, wid, window, cx);
+                let vim = self.settings.vim;
+                reply.update(cx, |r, cx| r.set_vim(vim, cx));
                 Panel::Thread(Some(Slot { thread: None, posts_view: None, posts_thread: None, reply, reply_thread: None, post_ix: None }))
             }
             Kind::Project => {
