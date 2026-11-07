@@ -4,7 +4,7 @@
 //!   - `pub fn view(board, cx) -> Entity<…>`: the screen, drawing from a `Board` (never from the network).
 //!   - `pub fn actions() -> Vec<Action>`: its own actions, for the menus and the keys (the app registers them).
 //!   - an accessibility tree: `impl Screen`, and `a11y::add_screen(cx, &entity)` once the view exists.
-//!   - `examples/demo.rs`: the screen alone in a window with fixtures (`cargo run -p next-<screen> --example demo`).
+//!   - `examples/demo-example.rs`: the screen alone in a window with fixtures (`cargo run -p next-<screen> --example demo-<screen>`).
 //! Sizes are rems (the whole-app zoom follows); colours come from `next_theme::palette(cx)`; nothing else is global.
 
 use gpui::{

@@ -1,4 +1,4 @@
-//! Settings alone in a window with fixtures: `cargo run -p next-settings --example demo`. Its changes go to a scratch
+//! Settings alone in a window with fixtures: `cargo run -p next-settings --example demo-settings`. Its changes go to a scratch
 //! file, never your settings: `POINTMAN_NEXT_SETTINGS=<file>` picks another.
 fn main() {
     let file = std::env::var("POINTMAN_NEXT_SETTINGS")

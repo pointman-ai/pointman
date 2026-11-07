@@ -1,5 +1,5 @@
 //! Opens one screen alone in a window with the theme, the zoom and an accessibility tree: what every screen crate's
-//! `examples/demo.rs` calls. `POINTMAN_NEXT_THEME=day` and `POINTMAN_NEXT_ZOOM=1.5` pick a theme and zoom.
+//! `examples/demo-<crate>.rs` calls. `POINTMAN_NEXT_THEME=day` and `POINTMAN_NEXT_ZOOM=1.5` pick a theme and zoom.
 
 use gpui::{AnyView, App, Application, Bounds, KeyBinding, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, size};
 

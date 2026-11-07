@@ -7,7 +7,7 @@
 #   crates/next-actions   keys/keys.toml: every action, its keys, chords; screen crates register their own
 #   crates/next-ui        shared widgets: the text input, the accessibility-tree helpers
 #   crates/next-panes     the pane area beside a thread: tiles, open/close/move, extension panes
-#   crates/next-example   the template for a screen crate: `view(board, cx)` + examples/demo.rs
+#   crates/next-example   the template for a screen crate: `view(board, cx)` + examples/demo-example.rs
 #   crates/next-posts     every post block as the Mac app draws it, and the thread view (VEL-29)
 #
 # Build every worktree into one folder, so GPUI compiles once:
@@ -43,6 +43,7 @@ next-example = { path = "crates/next-example" }
 next-panes = { path = "crates/next-panes" }
 next-posts = { path = "crates/next-posts" }
 next-settings = { path = "crates/next-settings" }
+next-trace = { path = "crates/next-trace" }
 
 # xattr 0.2.3 (via gpui -> zed-async-tar) reads libc::ENOATTR, which libc has no value of on Linux; the copy uses
 # ENODATA there (what ENOATTR is on Linux). Drop when zed-async-tar moves to xattr 1.x.

@@ -1,4 +1,4 @@
-//! The screen alone in a window with fixtures: `cargo run -p next-example --example demo`.
+//! The screen alone in a window with fixtures: `cargo run -p next-example --example demo-example`.
 fn main() {
     next_ui::demo::run("Pointman Next: example", |_window, cx| {
         let view = next_example::view(next_board::fixture(), cx);
