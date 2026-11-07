@@ -5,6 +5,7 @@
 //! draw again. Nothing here needs tokio: the client does its own I/O on its own runtime, and its futures are
 //! `futures::executor::block_on`'d on these two threads.
 
+mod config_writes;
 mod create;
 pub mod local;
 pub mod open;
@@ -122,6 +123,9 @@ struct State {
     terminal_config: next_board::TerminalConfig,
     /// your `app.mac.updates` (GetConfig); None until core has said (on, app.toml's default)
     mac_updates: Option<bool>,
+    /// your settings as core last said them (GetConfig, UpdateConfig): the version a change goes at, where each key
+    /// comes from, this device's name; None until core has said
+    config: Option<config_writes::Config>,
     /// who controls a machine's panes from another device, as `pane.controlled` said (the banner's, EXT-60)
     controlled: next_board::controlled::Controlled,
     /// this Mac's device's `shares`, as ListDevices has it; None until it's listed
@@ -553,7 +557,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::Device => device_of(shared, client),
         Want::Workspace => settings::workspace_of(shared, client),
         Want::Secrets => settings::secrets_of(shared, client),
-        Want::Config => settings::config_of(shared, client),
+        Want::Config => config_writes::config_of(shared, client),
         Want::Pins => pins::pins_of(shared, client),
         Want::Follows => writes::follows_of(shared, client),
         Want::PostThread(p) => settings::post_thread_of(shared, client, p),
@@ -1236,6 +1240,10 @@ impl Board for LiveBoard {
 
     fn mac_updates(&self) -> bool {
         self.shared.state.lock().unwrap().mac_updates.unwrap_or(true)
+    }
+
+    fn set_config(&mut self, values: Vec<(String, serde_json::Value)>) -> Result<(), String> {
+        config_writes::set_config(&self.shared, &self.client, values)
     }
 
     fn controlled(&self) -> next_board::controlled::Controlled {

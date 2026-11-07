@@ -21,6 +21,8 @@ pub use pb::{GetWorkflowResponse, Workflow, WorkflowEvent, WorkflowGraph, Workfl
 mod workflows;
 pub use pb::{CreateNoteRequest, File, FilePost, FileSummary, FileVersion, Folder, ListThreadFilesResponse, Note, Rendition};
 
+pub mod config_writes;
+pub use config_writes::{CONFIG_CONFLICT, CONFIG_REFUSED};
 pub mod controlled;
 pub mod create;
 pub mod files;
@@ -813,6 +815,14 @@ pub trait Board {
     fn take_refused(&mut self) -> Vec<String> {
         vec![]
     }
+    /// Changes some of your settings (`UpdateConfig {version, values, on}`, as Swift's `setConfig`): `links_open`,
+    /// `today_sections`, `terminal_config` and `mac_updates` read the new values at once, and core is told after. A
+    /// value of null takes the key off (back to its default). One core turns down is put back unless it's been changed
+    /// since, and its line ("Couldn't save that: …") waits in `take_refused`. An Err: nothing changed or sent (this
+    /// Mac's own setting before core has said its name: `config_writes::NO_DEVICE`).
+    fn set_config(&mut self, _values: Vec<(String, Value)>) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
 
     // Traces and telemetry (next-trace). Defaults say "nothing yet", so a board that hasn't these still builds.
 
@@ -934,6 +944,8 @@ pub struct FixtureBoard {
     pub terminal_config: TerminalConfig,
     /// your `app.mac.updates`
     pub mac_updates: bool,
+    /// this Mac's name as core says it (GetConfig's `device`), whose layer `app.mac.updates` goes on; None: not said
+    pub config_device: Option<String>,
     /// what's been done in panes (`pane_input`), in order: (the pane, the input), as the live board would send them
     pub pane_inputs: Vec<(String, PaneInput)>,
     /// how long the fixture's extensions take to answer an input
@@ -1127,7 +1139,7 @@ impl FixtureBoard {
         }
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
             ("thr_30003".to_string(), response_of(BLOCKS))];
-        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), mac_updates: true,
+        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), mac_updates: true, config_device: Some("mac-m4".into()),
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
             machines: Default::default(), controlled: controlled_from_env(), status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default() }
     }
@@ -1943,6 +1955,10 @@ impl Board for FixtureBoard {
 
     fn mac_updates(&self) -> bool {
         self.mac_updates
+    }
+
+    fn set_config(&mut self, values: Vec<(String, Value)>) -> Result<(), String> {
+        self.write_config(values)
     }
 
     fn controlled(&self) -> controlled::Controlled {
