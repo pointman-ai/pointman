@@ -1,3 +1,7 @@
+//! Mac only: Ghostty is hosted as an NSView. On other platforms this crate is empty, so the workspace builds
+//! and tests there without it (`next-terminal` has no users in the app yet).
+#![cfg(target_os = "macos")]
+
 //! The terminal pane: Ghostty's own view (libghostty, the GhosttyKit the SwiftUI app links) hosted in a GPUI element,
 //! under the pane's header. host.rs has the hosting (placement, focus, ⌘ keys, overlays); engine.rs the one Ghostty
 //! app; pty.rs the demo's local shell; ghostty.rs the C API.
