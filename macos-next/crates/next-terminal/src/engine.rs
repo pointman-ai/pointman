@@ -271,7 +271,11 @@ unsafe extern "C" fn action(_app: g::App, target: g::Target, action: g::Action) 
     unsafe { (*cb).action(&action) }
 }
 
-pub fn cstr(p: *const c_char) -> String {
+/// A C string as Rust's, lossy; empty for null.
+///
+/// # Safety
+/// `p` is null or points to a NUL-terminated string that lives through the call (Ghostty's, in a callback).
+pub unsafe fn cstr(p: *const c_char) -> String {
     if p.is_null() {
         return String::new();
     }

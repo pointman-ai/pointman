@@ -308,7 +308,7 @@ define_class!(
             let to = ToSurface { view: self, s, key: Some((event, tflags, action)) };
             self.ivars().ime.key_down(
                 &to,
-                || unsafe { self.interpretKeyEvents(&NSArray::from_retained_slice(&[translated.clone()])) },
+                || unsafe { self.interpretKeyEvents(&NSArray::from_retained_slice(std::slice::from_ref(&translated))) },
                 || unsafe { event_text(&translated, tflags) },
             );
         }
@@ -349,10 +349,10 @@ define_class!(
 
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &NSEvent) {
-            if let Some(w) = self.window() {
-                if !is_responder(&w, self) {
-                    w.makeFirstResponder(Some(self));
-                }
+            if let Some(w) = self.window()
+                && !is_responder(&w, self)
+            {
+                w.makeFirstResponder(Some(self));
             }
             self.mouse(event, Some((g::MOUSE_PRESS, g::MOUSE_LEFT)));
         }
@@ -362,12 +362,13 @@ define_class!(
             self.mouse(event, Some((g::MOUSE_RELEASE, g::MOUSE_LEFT)));
             // copy on select, as the SwiftUI app does (James, thread 649 [10047])
             let s = self.surface();
-            if !s.is_null() && unsafe { g::ghostty_surface_has_selection(s) } {
-                if let Some(text) = read_selection(s) {
-                    if text.chars().any(|c| !c.is_whitespace()) {
-                        binding(s, "copy_to_clipboard");
-                    }
-                }
+            if !s.is_null()
+                && unsafe { g::ghostty_surface_has_selection(s) }
+                && let Some(text) = read_selection(s)
+                && text.chars().any(|c| !c.is_whitespace())
+            {
+                // SAFETY: the view's own surface, checked not null above
+                unsafe { binding(s, "copy_to_clipboard") };
             }
         }
 
@@ -802,7 +803,11 @@ fn contains(r: &CGRect, p: CGPoint) -> bool {
     p.x >= r.origin.x && p.x < r.origin.x + r.size.width && p.y >= r.origin.y && p.y < r.origin.y + r.size.height
 }
 
-pub fn binding(s: g::Surface, action: &str) -> bool {
+/// Does one of Ghostty's binding actions on the surface (`copy_to_clipboard`…).
+///
+/// # Safety
+/// `s` is a live surface: not null, and not yet freed.
+pub unsafe fn binding(s: g::Surface, action: &str) -> bool {
     unsafe { g::ghostty_surface_binding_action(s, action.as_ptr() as *const c_char, action.len()) }
 }
 
@@ -1076,20 +1081,20 @@ impl Host {
 
     /// The terminal takes the keys: AppKit's first responder (GPUI focused the pane).
     pub fn take_keys(&self) {
-        if let Some(w) = self.view.window() {
-            if !is_responder(&w, &self.view) {
-                w.makeFirstResponder(Some(&self.view));
-            }
+        if let Some(w) = self.view.window()
+            && !is_responder(&w, &self.view)
+        {
+            w.makeFirstResponder(Some(&self.view));
         }
     }
 
     /// GPUI's view takes the keys back, if the terminal has them (GPUI focused something else).
     pub fn give_back(&self) {
         let Some(gv) = self.gpui_view.borrow().clone() else { return };
-        if let Some(w) = self.view.window() {
-            if is_responder(&w, &self.view) {
-                w.makeFirstResponder(Some(&gv));
-            }
+        if let Some(w) = self.view.window()
+            && is_responder(&w, &self.view)
+        {
+            w.makeFirstResponder(Some(&gv));
         }
     }
 
@@ -1100,7 +1105,8 @@ impl Host {
     /// A Ghostty binding action ("copy_to_clipboard", "increase_font_size:1").
     pub fn binding(&self, action: &str) -> bool {
         let s = self.surface();
-        !s.is_null() && binding(s, action)
+        // SAFETY: the view's own surface, not null
+        !s.is_null() && unsafe { binding(s, action) }
     }
 
     pub fn size(&self) -> Option<g::SurfaceSize> {
@@ -1267,7 +1273,8 @@ pub(crate) unsafe extern "C" fn write_clipboard(_userdata: *mut c_void, _kind: u
     }
     let items = unsafe { std::slice::from_raw_parts(contents, n) };
     let text = items.iter().find(|c| {
-        let mime = engine::cstr(c.mime);
+        // SAFETY: Ghostty's contents, alive for this call
+        let mime = unsafe { engine::cstr(c.mime) };
         mime.is_empty() || mime.starts_with("text/plain")
     });
     let Some(c) = text else { return };

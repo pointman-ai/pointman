@@ -74,10 +74,10 @@ pub fn sizes(f: &File) -> Vec<i64> {
             Some(Kind::StringValue(s)) => s.parse().ok(),
             _ => None,
         });
-        if let Some(n) = source.or_else(|| v.renditions.first().map(|r| r.size)) {
-            if !out.contains(&n) {
-                out.push(n);
-            }
+        if let Some(n) = source.or_else(|| v.renditions.first().map(|r| r.size))
+            && !out.contains(&n)
+        {
+            out.push(n);
         }
     }
     out
