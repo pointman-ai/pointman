@@ -2437,7 +2437,7 @@ dependencies = [
 [[package]]
 name = "gpui-a11y"
 version = "0.0.1"
-source = "git+https://github.com/pointman-ai/gpui-a11y?rev=bf4c8c2#bf4c8c231bba4bfd545bb83251b5173df319eacd"
+source = "git+https://github.com/pointman-ai/gpui-a11y?rev=bc49fce#bc49fceee42b89dc63bba8e56fa3b4fe8feaa34c"
 dependencies = [
  "accesskit",
  "accesskit_macos",
