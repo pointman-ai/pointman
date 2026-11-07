@@ -6,10 +6,18 @@
 //! `futures::executor::block_on`'d on these two threads.
 
 pub mod open;
+/// A pane's edits applied the one way core, the node and the Swift app apply them: the node's own file, shared as it is,
+/// with its test of every case in proto/fixtures/panes/edits.json.
+#[path = "../../../../node/src/extensions/pane_edits.rs"]
+mod pane_edits;
 mod panes;
 mod settings;
 pub mod terminal;
 mod traces;
+/// The API's types where the node's files look for them (`crate::types`), for `pane_edits`.
+mod types {
+    pub use pointman_types::*;
+}
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};

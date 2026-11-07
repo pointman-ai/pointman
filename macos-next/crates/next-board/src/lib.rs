@@ -25,7 +25,7 @@ pub mod files;
 pub mod pane_input;
 pub mod terminal_stream;
 pub mod trace_pages;
-pub use pane_input::{PaneAnswer, PaneInput, WAITS};
+pub use pane_input::{PaneAnswer, PaneInput, WAITS, pane_closed};
 pub use terminal_stream::{TermFrame, TermInput, TerminalStream};
 
 /// What the sidebar's badges say.
