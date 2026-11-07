@@ -28,6 +28,12 @@ pub trait Screen: Sized + 'static {
     /// where the screen's tracked elements ended up
     fn rects(&self) -> Rects;
     fn fragment(&self, cx: &App) -> Fragment;
+    /// The node with GPUI's keyboard focus, when it's in this screen: its input when that has the focus, else the
+    /// selected row or the screen's own top node while the screen has it. None: the focus isn't here. A fragment's
+    /// own `focus` (state it keeps itself) wins over this.
+    fn focus(&self, _window: &Window, _cx: &App) -> Option<NodeId> {
+        None
+    }
     /// A click, a set-value or a focus from outside, for `req.target_node`: true if this screen has that node.
     fn act(&mut self, req: &ActionRequest, cx: &mut Context<Self>) -> bool;
 }
@@ -38,6 +44,8 @@ struct Host {
     label: String,
     /// each screen's entity, and how to read its nodes
     fragments: Vec<(EntityId, Box<dyn Fn(&App) -> Option<Fragment>>)>,
+    /// each screen's focused node, as GPUI has it
+    foci: Vec<(EntityId, Box<dyn Fn(&Window, &App) -> Option<NodeId>>)>,
     acts: Vec<(EntityId, Box<dyn Fn(&ActionRequest, &mut App) -> bool>)>,
     /// the screens on screen (set by the window's shell with `show_only`); None: every screen counts as shown
     shown: Option<HashSet<EntityId>>,
@@ -68,6 +76,7 @@ pub fn attach(window: &mut Window, cx: &mut App, label: &str) {
     if std::env::var("POINTMAN_NEXT_A11Y").is_ok_and(|v| v == "0") {
         return;
     }
+    forward_focus_once();
     let (a11y, rx) = A11y::attach(window);
     start(window, cx, label, Some(a11y), rx);
 }
@@ -80,7 +89,7 @@ pub fn attach_untethered(window: &mut Window, cx: &mut App, label: &str) {
 }
 
 fn start(window: &mut Window, cx: &mut App, label: &str, a11y: Option<A11y>, rx: std::sync::mpsc::Receiver<ActionRequest>) {
-    let host = Rc::new(RefCell::new(Host { a11y, label: label.to_string(), fragments: vec![], acts: vec![], shown: None }));
+    let host = Rc::new(RefCell::new(Host { a11y, label: label.to_string(), fragments: vec![], foci: vec![], acts: vec![], shown: None }));
     let id = window.window_handle().window_id();
     if cx.try_global::<Hosts>().is_none() {
         cx.set_global(Hosts::default());
@@ -131,6 +140,8 @@ fn add_to<V: Screen>(host: &Rc<RefCell<Host>>, screen: &Entity<V>) {
     let w = weak.clone();
     let id = screen.entity_id();
     h.fragments.push((id, Box::new(move |cx| w.upgrade().map(|e| e.read(cx).fragment(cx)))));
+    let w = weak.clone();
+    h.foci.push((id, Box::new(move |window, cx| w.upgrade().and_then(|e| e.read(cx).focus(window, cx)))));
     h.acts.push((id, Box::new(move |req, cx| weak.update(cx, |v, cx| v.act(req, cx)).unwrap_or(false))));
 }
 
@@ -146,7 +157,15 @@ pub fn show_only(cx: &App, window: WindowId, screens: &[EntityId]) {
 pub fn nodes(cx: &App, window: WindowId) -> Vec<(NodeId, Node)> {
     let Some(host) = host_of(cx, window) else { return vec![] };
     let h = host.borrow();
-    build(&h, cx, gpui::size(gpui::px(0.), gpui::px(0.))).0
+    build(&h, cx, gpui::size(gpui::px(0.), gpui::px(0.)), None).0
+}
+
+/// The node the window's tree would send as focused now (what `request` sends), for tests: the window's own top
+/// node (0) when no screen has the focus.
+pub fn focused(cx: &App, window: &Window) -> NodeId {
+    let Some(host) = host_of(cx, window.window_handle().window_id()) else { return NodeId(0) };
+    let h = host.borrow();
+    build(&h, cx, gpui::size(gpui::px(0.), gpui::px(0.)), Some(window)).1
 }
 
 /// Sends the tree once this frame is laid out. A screen calls it at the end of its render.
@@ -155,15 +174,33 @@ pub fn request<V: 'static>(window: &mut Window, cx: &mut Context<V>) {
     window.on_next_frame(move |window, cx| send(&host, window, cx));
 }
 
+/// Experiment, for headless key tests: `POINTMAN_A11Y_ASSUME_KEY=1` reports the window as key to accessibility even
+/// when it isn't, so an AXFocusedUIElement query can answer without the app taking the keyboard.
+fn assume_key() -> bool {
+    std::env::var("POINTMAN_A11Y_ASSUME_KEY").is_ok_and(|v| v == "1")
+}
+
+/// Experiment: `POINTMAN_A11Y_FORWARD_FOCUS=1` makes GPUIWindow answer AXFocusedUIElement from its content view (what
+/// accesskit_macos's `add_focus_forwarder_to_window_class` is for), once per process.
+fn forward_focus_once() {
+    #[cfg(target_os = "macos")]
+    {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        if std::env::var("POINTMAN_A11Y_FORWARD_FOCUS").is_ok_and(|v| v == "1") {
+            ONCE.call_once(|| unsafe { accesskit_macos::add_focus_forwarder_to_window_class("GPUIWindow") });
+        }
+    }
+}
+
 fn send(host: &Rc<RefCell<Host>>, window: &mut Window, cx: &mut App) {
     let h = host.borrow();
     let Some(a11y) = &h.a11y else { return };
-    a11y.set_window_focused(window.is_window_active());
-    let (nodes, focus) = build(&h, cx, window.bounds().size);
+    a11y.set_window_focused(window.is_window_active() || assume_key());
+    let (nodes, focus) = build(&h, cx, window.bounds().size, Some(window));
     a11y.update(TreeUpdate { nodes, tree: Some(TreeInfo::new(NodeId(0))), tree_id: TreeId::ROOT, focus });
 }
 
-fn build(h: &Host, cx: &App, size: gpui::Size<gpui::Pixels>) -> (Vec<(NodeId, Node)>, NodeId) {
+fn build(h: &Host, cx: &App, size: gpui::Size<gpui::Pixels>, window: Option<&Window>) -> (Vec<(NodeId, Node)>, NodeId) {
     let mut nodes = vec![];
     let mut roots = vec![];
     let mut focus = NodeId(0);
@@ -173,10 +210,18 @@ fn build(h: &Host, cx: &App, size: gpui::Size<gpui::Pixels>) -> (Vec<(NodeId, No
         }
         if let Some(f) = f(cx) {
             roots.push(f.root);
-            if let Some(id) = f.focus {
+            let has = |id: NodeId, nodes: &[(NodeId, Node)]| nodes.iter().any(|(n, _)| *n == id);
+            let own = f.focus.or_else(|| {
+                let w = window?;
+                let (_, of) = h.foci.iter().find(|(id, _)| id == e)?;
+                of(w, cx)
+            });
+            nodes.extend(f.nodes);
+            if let Some(id) = own
+                && has(id, &nodes)
+            {
                 focus = id;
             }
-            nodes.extend(f.nodes);
         }
     }
     let mut root = Node::new(Role::Window);

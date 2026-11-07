@@ -169,3 +169,18 @@ fn its_tree_names_what_is_on_screen(cx: &mut TestAppContext) {
 fn its_actions_are_named() {
     assert_eq!(actions()[0].id, "workflows.reload");
 }
+
+#[gpui::test]
+fn the_trees_focus_is_the_search_while_it_has_the_keys(cx: &mut TestAppContext) {
+    let (v, cx) = open(cx);
+    cx.update(|window, cx| {
+        next_ui::a11y::attach_untethered(window, cx, "test");
+        next_ui::a11y::add_screen(cx, &v);
+        window.focus(&v.read(cx).search.focus_handle(cx));
+        window.draw(cx).clear();
+        assert_eq!(next_ui::a11y::focused(cx, window), accesskit::NodeId(A_SEARCH));
+        window.focus(&v.read(cx).focus);
+        window.draw(cx).clear();
+        assert_ne!(next_ui::a11y::focused(cx, window), accesskit::NodeId(0), "the list has it");
+    });
+}

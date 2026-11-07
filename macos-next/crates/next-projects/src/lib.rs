@@ -1102,6 +1102,10 @@ impl Screen for ProjectsView {
         self.rects.clone()
     }
 
+    fn focus(&self, window: &Window, _cx: &App) -> Option<NodeId> {
+        self.focus.is_focused(window).then_some(NodeId(A_ROOT))
+    }
+
     fn fragment(&self, _cx: &App) -> Fragment {
         let rects = self.rects.borrow();
         let mut ids: Vec<u64> = self.meta.keys().copied().filter(|id| rects.contains_key(id)).collect();
@@ -1292,5 +1296,26 @@ mod tests {
             assert!((120_000..130_000).contains(&id), "{id}");
         }
         assert_eq!(A_END, 130_000);
+    }
+
+    struct Host(Entity<ProjectsView>);
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            gpui::div().size_full().child(self.0.clone())
+        }
+    }
+
+    #[gpui::test]
+    fn the_trees_focus_is_the_board_while_it_has_the_keys(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let (host, cx) = cx.add_window_view(|_, cx| Host(view(next_board::fixture(), cx)));
+        let v = host.read_with(cx, |h, _| h.0.clone());
+        cx.update(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "test");
+            next_ui::a11y::add_screen(cx, &v);
+            window.focus(&v.read(cx).focus);
+            window.draw(cx).clear();
+            assert_eq!(next_ui::a11y::focused(cx, window), NodeId(A_ROOT));
+        });
     }
 }

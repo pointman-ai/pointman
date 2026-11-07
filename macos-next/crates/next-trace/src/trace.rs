@@ -1281,6 +1281,17 @@ impl Screen for TraceView {
         self.rects.clone()
     }
 
+    fn focus(&self, window: &Window, cx: &App) -> Option<NodeId> {
+        if self.filter.focus_handle(cx).is_focused(window) {
+            return Some(NodeId(A_FILTER));
+        }
+        if self.focus.is_focused(window) {
+            let at = self.selected().and_then(|s| self.rows.iter().position(|r| r.id == s));
+            return Some(NodeId(at.map_or(A_ROOT, |ix| A_ROW0 + ix as u64 % ROW_SLOTS)));
+        }
+        None
+    }
+
     fn fragment(&self, cx: &App) -> Fragment {
         let rects = self.rects.borrow();
         let mut nodes = vec![];
@@ -1565,5 +1576,32 @@ mod tests {
         let agent = tree.roots[0];
         let cells = card_cells(&tree, agent, tree.trace.last(), false);
         assert!(cells.iter().any(|c| c.0 == "Runs"));
+    }
+
+    #[gpui::test]
+    fn the_trees_focus_is_the_input_that_has_it(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            next_theme::install(cx, "night");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let (v, cx) = cx.add_window_view(|_, cx| TraceViewHost(new(next_board::fixture(), Some("thr_28818".into()), cx)));
+        let v = v.read_with(cx, |h, _| h.0.clone());
+        cx.update(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "test");
+            next_ui::a11y::add_screen(cx, &v);
+            window.focus(&v.read(cx).filter.focus_handle(cx));
+            window.draw(cx).clear();
+            assert_eq!(next_ui::a11y::focused(cx, window), NodeId(A_FILTER));
+            window.focus(&v.read(cx).focus);
+            window.draw(cx).clear();
+            assert_eq!(next_ui::a11y::focused(cx, window), NodeId(A_ROW0), "the selected row");
+        });
+    }
+
+    struct TraceViewHost(Entity<TraceView>);
+    impl Render for TraceViewHost {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(self.0.clone())
+        }
     }
 }

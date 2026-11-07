@@ -607,6 +607,17 @@ impl Screen for NavigatorView {
         self.rects.clone()
     }
 
+    fn focus(&self, window: &Window, cx: &App) -> Option<NodeId> {
+        if self.search.focus_handle(cx).is_focused(window) {
+            return Some(NodeId(A_SEARCH));
+        }
+        if self.focus.is_focused(window) {
+            let at = self.selected().and_then(|s| self.shown.iter().position(|i| self.summaries.items[*i].id == s));
+            return Some(NodeId(at.map_or(A_LIST, |p| A_ITEM0 + p as u64)));
+        }
+        None
+    }
+
     fn fragment(&self, cx: &App) -> Fragment {
         let rects = self.rects.borrow();
         let mut nodes: Vec<(NodeId, Node)> = vec![];
@@ -793,6 +804,26 @@ mod tests {
         cx.update(|window, cx| {
             assert!(v.read(cx).focus.is_focused(window), "the list has the keys");
             assert!(!v.read(cx).search.focus_handle(cx).is_focused(window));
+        });
+    }
+
+    #[gpui::test]
+    fn the_trees_focus_is_the_input_that_has_it(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            next_theme::install(cx, "night");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let (host, cx) = cx.add_window_view(|_, cx| Host(new(next_board::fixture(), cx)));
+        let v = host.read_with(cx, |h, _| h.0.clone());
+        cx.update(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "test");
+            next_ui::a11y::add_screen(cx, &v);
+            window.focus(&v.read(cx).search.focus_handle(cx));
+            window.draw(cx).clear();
+            assert_eq!(next_ui::a11y::focused(cx, window), NodeId(A_SEARCH));
+            window.focus(&v.read(cx).focus);
+            window.draw(cx).clear();
+            assert_eq!(next_ui::a11y::focused(cx, window), NodeId(A_ITEM0), "the selected row");
         });
     }
 }

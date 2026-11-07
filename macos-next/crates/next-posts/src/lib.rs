@@ -275,6 +275,13 @@ impl Screen for ThreadView {
         self.ctx.rects.clone()
     }
 
+    fn focus(&self, window: &Window, _cx: &App) -> Option<NodeId> {
+        if self.focus.is_focused(window) {
+            return Some(NodeId(self.selected.map_or(A_ROOT, |ix| A_POST0 + ix as u64 * PER_POST)));
+        }
+        None
+    }
+
     fn fragment(&self, _cx: &App) -> Fragment {
         let rects = self.ctx.rects.borrow();
         let seen = self.ctx.seen.borrow();
@@ -573,5 +580,24 @@ mod tests {
     #[test]
     fn its_actions_are_named() {
         assert_eq!(actions()[0].id, "posts.jump_to_latest");
+    }
+
+    #[gpui::test]
+    fn the_trees_focus_is_the_selected_post_while_the_thread_has_it(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let board = next_board::fixture();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        cx.update(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "test");
+            next_ui::a11y::add_screen(cx, &view);
+            window.draw(cx).clear();
+            assert_eq!(next_ui::a11y::focused(cx, window), NodeId(0), "nothing of ours has the focus");
+        });
+        view.update(cx, |v, cx| v.select(Some(3), cx));
+        cx.update(|window, cx| {
+            window.focus(&view.read(cx).focus);
+            window.draw(cx).clear();
+            assert_eq!(next_ui::a11y::focused(cx, window), NodeId(A_POST0 + 3 * PER_POST));
+        });
     }
 }

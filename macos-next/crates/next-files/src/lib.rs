@@ -1423,6 +1423,16 @@ impl Screen for FilesView {
         self.rects.clone()
     }
 
+    fn focus(&self, window: &Window, cx: &App) -> Option<NodeId> {
+        if self.composer.focus_handle(cx).is_focused(window) {
+            return Some(NodeId(A_COMPOSER));
+        }
+        if self.focus.contains_focused(window, cx) {
+            return Some(NodeId(self.selected.map_or(A_ROOT, |i| A_ROW + i as u64)));
+        }
+        None
+    }
+
     fn fragment(&self, cx: &App) -> Fragment {
         let rects = self.rects.borrow();
         let mut nodes: Vec<(NodeId, Node)> = vec![];
@@ -1826,5 +1836,25 @@ mod tests {
         // the screen's keys still don't fire while typing
         cx.simulate_keystrokes("l");
         v.read_with(cx, |v, cx| assert_eq!(v.file().unwrap().id, "file_9001", "{}", v.composer.read(cx).value()));
+    }
+
+    #[gpui::test]
+    fn the_trees_focus_is_the_input_that_has_it(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            next_theme::install(cx, "night");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let (host, cx) = cx.add_window_view(|_, cx| Host(view(next_board::fixture(), "thr_30002", cx)));
+        let v = host.read_with(cx, |h, _| h.0.clone());
+        cx.update(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "test");
+            next_ui::a11y::add_screen(cx, &v);
+            window.focus(&v.read(cx).composer.focus_handle(cx));
+            window.draw(cx).clear();
+            assert_eq!(next_ui::a11y::focused(cx, window), NodeId(A_COMPOSER));
+            window.focus(&v.read(cx).focus);
+            window.draw(cx).clear();
+            assert_eq!(next_ui::a11y::focused(cx, window), NodeId(A_ROW), "the selected row");
+        });
     }
 }

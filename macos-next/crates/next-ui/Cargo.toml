@@ -10,3 +10,7 @@ gpui.workspace = true
 gpui-a11y.workspace = true
 unicode-segmentation.workspace = true
 next-theme.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# experiment (POINTMAN_A11Y_FORWARD_FOCUS=1): answer AXFocusedUIElement on GPUI's window class
+accesskit_macos = "0.27"

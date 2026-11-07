@@ -1322,6 +1322,19 @@ impl Screen for WorkflowsView {
         self.rects.clone()
     }
 
+    fn focus(&self, window: &Window, cx: &App) -> Option<NodeId> {
+        if self.search.focus_handle(cx).is_focused(window) {
+            return Some(NodeId(A_SEARCH));
+        }
+        if self.focus.is_focused(window) {
+            return Some(NodeId(match self.area {
+                Area::Detail if self.open.is_some() => A_DETAIL,
+                _ => A_ROW + self.cursor as u64,
+            }));
+        }
+        None
+    }
+
     fn fragment(&self, cx: &App) -> Fragment {
         let rects = self.rects.borrow();
         let bounds = |id: u64, n: &mut Node| {

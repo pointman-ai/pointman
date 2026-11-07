@@ -507,6 +507,10 @@ impl Screen for PanesView {
         self.rects.clone()
     }
 
+    fn focus(&self, window: &Window, _cx: &App) -> Option<NodeId> {
+        self.focus.is_focused(window).then_some(NodeId(A_TILE0 + place(self.tiles.focused) * 10 + T_TILE))
+    }
+
     fn fragment(&self, _cx: &App) -> Fragment {
         let rects = self.rects.borrow();
         let mut nodes: Vec<(NodeId, Node)> = vec![];
@@ -780,5 +784,22 @@ mod tests {
         let mut p = pb::Pane::default();
         p.open = "board".into();
         assert_eq!(tiles::pane_key(&p), ":board");
+    }
+
+    #[gpui::test]
+    fn the_trees_focus_is_the_focused_tile_while_the_panes_have_it(cx: &mut TestAppContext) {
+        let (v, cx) = setup(cx);
+        cx.update(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "test");
+            next_ui::a11y::add_screen(cx, &v);
+            window.focus(&v.read(cx).focus);
+        });
+        draw(&v, cx);
+        let want = v.read_with(cx, |v, _| NodeId(A_TILE0 + place(v.tiles.focused) * 10 + T_TILE));
+        cx.update(|window, cx| {
+            let got = next_ui::a11y::focused(cx, window);
+            assert_ne!(got, NodeId(0));
+            assert_eq!(got, want);
+        });
     }
 }

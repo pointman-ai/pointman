@@ -203,3 +203,23 @@ fn esc_in_the_search_clears_it_then_gives_the_keys_back(cx: &mut TestAppContext)
     });
     cx.update(|window, cx| assert!(v.read(cx).focus.is_focused(window), "the list has the keys"));
 }
+
+#[gpui::test]
+fn the_trees_focus_is_the_search_while_it_has_the_keys(cx: &mut TestAppContext) {
+    let file = scratch_file("tree-focus");
+    ensure(&file);
+    std::fs::write(&file, "").unwrap();
+    cx.update(|cx| {
+        next_theme::install(cx, "night");
+        next_ui::text_input::bind_keys(cx);
+    });
+    let (host, cx) = cx.add_window_view(|_, cx| Host(view_with(next_board::fixture(), file.clone(), cx)));
+    let v = host.read_with(cx, |h, _| h.0.clone());
+    cx.update(|window, cx| {
+        next_ui::a11y::attach_untethered(window, cx, "test");
+        next_ui::a11y::add_screen(cx, &v);
+        v.update(cx, |v, cx| v.focus_search(window, cx));
+        window.draw(cx).clear();
+        assert_eq!(next_ui::a11y::focused(cx, window), NodeId(A_SEARCH));
+    });
+}
