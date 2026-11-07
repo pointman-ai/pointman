@@ -72,14 +72,22 @@ pub trait Board {
     fn posts(&self, thread: &str) -> Vec<Post>;
     /// what's around a thread's posts (ListPosts' `activity`): each post's reactions, side thread and the references its
     /// words name. A post with none has no entry.
-    fn activity(&self, thread: &str) -> Vec<PostActivity>;
+    fn activity(&self, _thread: &str) -> Vec<PostActivity> {
+        Vec::new()
+    }
     /// the summaries of everything a thread's posts link, once each (ListPosts' `linked`): members, tasks, files…
-    fn linked(&self, thread: &str) -> Linked;
+    fn linked(&self, _thread: &str) -> Linked {
+        Linked::default()
+    }
     /// who's at work in a thread, one line each (thread.status): working, quiet, waiting, overdue, offline
-    fn status(&self, thread: &str) -> Vec<StatusLine>;
+    fn status(&self, _thread: &str) -> Vec<StatusLine> {
+        Vec::new()
+    }
     /// an image file's bytes (PNG, JPEG, WebP…), once the board has them; a live one starts the download and answers
     /// None until it's in
-    fn image(&self, file: &str) -> Option<Vec<u8>>;
+    fn image(&self, _file: &str) -> Option<Vec<u8>> {
+        None
+    }
     /// sends a reply; the post as the board has it
     fn reply(&mut self, thread: &str, text: &str) -> Option<Post>;
     /// marks a thread read
