@@ -237,6 +237,10 @@ mod imp {
     }
 
     pub fn attach(window: &Window) {
+        // AppKit's views and monitors are the main thread's: a test window (off it, with no platform window) has none
+        if mtm().is_none() {
+            return;
+        }
         if let Ok(h) = HasWindowHandle::window_handle(window)
             && let RawWindowHandle::AppKit(a) = h.as_raw()
         {

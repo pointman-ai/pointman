@@ -1107,6 +1107,7 @@ impl Root {
                 self.select_in_view(ix, cx);
                 true
             }
+            "post.show_in_finder" => self.show_post_in_finder(cx),
             p if p.starts_with("panels.") => self.run_panels(p, window, cx),
             "view.full_screen" => {
                 window.toggle_fullscreen();
@@ -1774,6 +1775,41 @@ impl Root {
             let t = n.read(cx).trace().clone();
             t.update(cx, |t, cx| t.step(by, cx));
         }
+    }
+
+    /// The Files screen, once it's been shown.
+    pub fn files_view(&self) -> Option<Entity<next_files::FilesView>> {
+        self.files.clone()
+    }
+
+    /// ⇧F on the selected post (LocalFiles.swift's show(post:)): the first of its files that's on this Mac, in Finder;
+    /// else the status says why, and nothing opens.
+    fn show_post_in_finder(&mut self, cx: &mut Context<Self>) -> bool {
+        use next_board::pb::__buffa::oneof::block::Family as F;
+        let Some(ix) = self.post_ix else { return false };
+        let Some(post) = self.posts_view.as_ref().and_then(|v| v.read(cx).posts().get(ix).cloned()) else { return false };
+        let files: Vec<String> = post
+            .blocks
+            .iter()
+            .filter_map(|b| match &b.family {
+                Some(F::Files(f)) => Some(f.files.iter().filter_map(|x| x.file.as_option().map(|r| r.id.clone()))),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        for id in &files {
+            let here = {
+                let b = self.board.borrow();
+                b.file(id).and_then(|f| next_files::local::find(&*b, &f))
+            };
+            if let Some(p) = here
+                && next_files::local::reveal(&p)
+            {
+                return true;
+            }
+        }
+        self.status = if files.is_empty() { "That post has no file" } else { "That post's file isn't on this Mac" }.into();
+        true
     }
 
     fn select_in_view(&mut self, ix: usize, cx: &mut Context<Self>) {

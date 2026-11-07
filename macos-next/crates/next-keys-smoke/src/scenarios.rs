@@ -1627,6 +1627,237 @@ fn g_clicks_on_a_thread_rows_words(cx: &mut TestAppContext) {
     assert_eq!(s.read(|r| r.item_ix), Some(2), "the click on its title opened it");
 }
 
+// ---- finder and media: Show in Finder (Finder.swift) and the file viewer's zoom (main.swift's mediaZoomChecks)
+
+/// Opens "Spike results" (thr_30002), whose posts attach the fixture's files, the keys in its list.
+fn spike_results(s: &mut harness::Smoke) -> String {
+    s.update(|r, _| {
+        let ch = r
+            .board
+            .borrow()
+            .channels()
+            .iter()
+            .find(|c| r.board.borrow().threads(&c.id).iter().any(|t| t.id == "thr_30002"))
+            .map(|c| c.id.clone())
+            .expect("Spike results' channel");
+        r.open_place(Place::Channel(ch.clone()));
+        let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("thr_30002")).expect("Spike results");
+        r.open_item(ix);
+        r.area = Area::List;
+        ch
+    })
+}
+
+/// A watched folder of the smoke's own (Finder.swift's): ~ is a scratch `home`, core's root `~/Pointman`. render.jpg is
+/// there with one of its versions' sizes and plan.pdf with another size; demo-cut.mp4 and timings.csv aren't. Finder is
+/// never opened: its reveals are recorded (next_files::local). Returns the folder.
+fn watched_folder(s: &mut harness::Smoke, name: &str) -> std::path::PathBuf {
+    use next_board::Board as _;
+    let home = std::env::temp_dir().join(format!("next-keys-smoke-{name}-{}", std::process::id())).join("home");
+    let _ = std::fs::remove_dir_all(&home);
+    let root = home.join("Pointman");
+    let size = |s: &mut harness::Smoke, id: &str| {
+        let f = s.fixture.borrow().file(id).unwrap_or_else(|| panic!("{id} in the fixture"));
+        (f.path.clone(), next_files::local::sizes(&f)[0] as usize)
+    };
+    let (render, n) = size(s, "file_9001");
+    let (plan, m) = size(s, "file_9003");
+    for (path, len) in [(render, n), (plan, m + 1)] {
+        let p = root.join(path);
+        std::fs::create_dir_all(p.parent().unwrap()).expect("the scratch watched folder");
+        std::fs::write(&p, vec![b'x'; len]).expect("a file in it");
+    }
+    next_files::local::set_home(Some(home));
+    next_files::local::record_reveals();
+    s.fixture.borrow_mut().set_watched_root("~/Pointman");
+    root
+}
+
+/// The Files screen on the open thread's files (its first, render.jpg, open), the keys in it, as l on its sidebar row
+/// leaves them.
+fn files_screen(s: &mut harness::Smoke) -> gpui::Entity<next_files::FilesView> {
+    s.sidebar_to("Files");
+    s.press("l");
+    assert_eq!((s.place(), s.area()), (Place::Files, Area::List), "l: Files, with the keys");
+    let files = s.read(|r| r.files_view()).expect("the Files screen");
+    let name = s.cx.read_entity(&files, |f, _| f.file().map(|f| f.name.clone()));
+    assert_eq!(name.as_deref(), Some("render.jpg"), "the thread's first file open");
+    files
+}
+
+fn labelled(s: &mut harness::Smoke, range: std::ops::Range<u64>, label: &str) -> bool {
+    s.nodes().into_iter().any(|(id, n)| range.contains(&id) && n.label() == Some(label))
+}
+
+/// finder: ⇧F on a post whose file is on this Mac (in the watched folder core says, with one of its sizes) shows it in
+/// Finder; on one whose files aren't (one missing, one there with another size), or with none, the status says so and
+/// nothing opens. On the file's page ⇧F shows it too, beside its Show in Finder; once the file's gone from the Mac, ⇧F
+/// there says so and Show in Finder goes.
+#[gpui::test]
+fn g_finder_show_in_finder(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    let root = watched_folder(&mut s, "finder");
+    let render = root.join("renders/render.jpg");
+    spike_results(&mut s);
+    s.press("l");
+    assert_eq!(s.area(), Area::Thread, "l: into its posts");
+    s.press("g>g");
+    assert_eq!(s.read(|r| r.post_ix), Some(0), "the first post, with no file");
+    s.press("shift+f");
+    assert_eq!(s.read(|r| r.status.clone()), "That post has no file");
+    s.press("j j");
+    s.press("shift+f");
+    assert_eq!(next_files::local::revealed(), [render.clone()], "⇧F on a post whose file is on this Mac shows it in Finder");
+    s.press("j");
+    s.press("shift+f");
+    assert_eq!(
+        s.read(|r| r.status.clone()),
+        "That post's file isn't on this Mac",
+        "its plan.pdf is there with another size, its timings.csv isn't there"
+    );
+    assert_eq!(next_files::local::revealed().len(), 1, "and nothing opens");
+
+    // the file's page: ⇧F there too, beside its Show in Finder
+    let files = files_screen(&mut s);
+    let page = 180_000..190_000;
+    assert!(labelled(&mut s, page.clone(), "Show in Finder"), "its page offers Show in Finder");
+    s.press("shift+f");
+    assert_eq!(next_files::local::revealed(), [render.clone(), render.clone()], "⇧F on the file's page shows it in Finder");
+    // once it's gone from the Mac: says so, and Show in Finder goes
+    std::fs::remove_file(&render).expect("the file gone");
+    s.press("shift+f");
+    let (status, here) = s.cx.read_entity(&files, |f, _| (f.status().to_string(), f.here().is_some()));
+    assert_eq!((status.as_str(), here), ("That file isn't on this Mac", false));
+    assert_eq!(next_files::local::revealed().len(), 2, "nothing more opens");
+    assert!(!labelled(&mut s, page, "Show in Finder"), "and Show in Finder goes");
+    next_files::local::set_home(None);
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+/// A scroll on the trackpad at `at`: its start, `steps` moves of `dy` points (more than 0: towards zooming in), its end.
+fn swipe(s: &mut harness::Smoke, at: gpui::Point<gpui::Pixels>, dy: f32, steps: usize) {
+    use gpui::{ScrollDelta, ScrollWheelEvent, TouchPhase};
+    let event = |dy: f32, phase| ScrollWheelEvent {
+        position: at,
+        delta: ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(dy))),
+        modifiers: gpui::Modifiers::none(),
+        touch_phase: phase,
+    };
+    s.cx.simulate_event(event(0., TouchPhase::Started));
+    for _ in 0..steps {
+        s.cx.simulate_event(event(dy, TouchPhase::Moved));
+    }
+    s.cx.simulate_event(event(0., TouchPhase::Ended));
+    s.draw();
+}
+
+/// A wheel turned `clicks` clicks up the page (zooming in).
+fn wheel(s: &mut harness::Smoke, at: gpui::Point<gpui::Pixels>, clicks: usize) {
+    use gpui::{ScrollDelta, ScrollWheelEvent, TouchPhase};
+    for _ in 0..clicks {
+        s.cx.simulate_event(ScrollWheelEvent {
+            position: at,
+            delta: ScrollDelta::Lines(gpui::point(0., 3.)),
+            modifiers: gpui::Modifiers::none(),
+            touch_phase: TouchPhase::Moved,
+        });
+    }
+    s.draw();
+}
+
+fn double_click(s: &mut harness::Smoke, at: gpui::Point<gpui::Pixels>) {
+    use gpui::{MouseButton, MouseDownEvent, MouseUpEvent};
+    for n in 1..=2 {
+        let modifiers = gpui::Modifiers::none();
+        s.cx.simulate_event(MouseDownEvent { button: MouseButton::Left, position: at, modifiers, click_count: n, first_mouse: false });
+        s.cx.simulate_event(MouseUpEvent { button: MouseButton::Left, position: at, modifiers, click_count: n });
+    }
+    s.draw();
+}
+
+/// media: over a file's image a wheel zooms it at the pointer (the page under it doesn't scroll), at 100%, 150% and 75%
+/// app zoom, and a double-click fits it again; ⌘= zooms the file's image and ⌘0 fits it, the app's zoom untouched; at
+/// fit a scroll the zoom-out way goes to the page, and with the page scrolled one goes to it too, neither zooming; over
+/// a thread's inline image a scroll scrolls the thread, and nothing zooms. (A video's frame and a PDF:
+/// g_media_zoom_video_and_pdf.)
+#[gpui::test]
+fn g_media_zoom(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    s.cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(900.)));
+    let channel = spike_results(&mut s);
+    let files = files_screen(&mut s);
+    let read = |s: &mut harness::Smoke, f: &dyn Fn(&next_files::FilesView) -> f32| s.cx.read_entity(&files, |v, _| f(v));
+    let spot = |s: &mut harness::Smoke, at| s.cx.read_entity(&files, |v, _| v.spot_at(at)).expect("on the image");
+    let near = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 2e-3 && (a.1 - b.1).abs() < 2e-3;
+
+    // a wheel's clicks zoom in at the pointer, 30% across and halfway down; a spot 15% further across moves away. The
+    // window 1050 points wide for each 100% of the app's zoom: the image (16:9) runs edge to edge across its viewer, so
+    // no edge holds it, as Swift's checks choose
+    for z in [1.0_f32, 1.5, 0.75] {
+        s.cx.simulate_resize(gpui::size(gpui::px(1050. * z), gpui::px(900.)));
+        s.settings(&format!("zoom = {z}\n"));
+        assert_eq!(s.read(|r| r.zoom), z, "the window at {}%", z * 100.);
+        let b = s.cx.read_entity(&files, |v, _| v.image_bounds()).expect("the image drawn");
+        let p = b.origin + gpui::point(b.size.width * 0.3, b.size.height * 0.5);
+        let q = b.origin + gpui::point(b.size.width * 0.45, b.size.height * 0.5);
+        let (at_p, at_q, page) = (spot(&mut s, p), spot(&mut s, q), read(&mut s, &|v| f32::from(v.page_offset())));
+        wheel(&mut s, p, 4);
+        let scale = read(&mut s, &|v| v.zoom().scale);
+        assert!(scale > 1.2, "at {}%: four clicks zoom in ({scale})", z * 100.);
+        assert!(near(spot(&mut s, p), at_p), "at {}%: the spot under the pointer stays under it", z * 100.);
+        assert!(!near(spot(&mut s, q), at_q), "at {}%: one beside it moves away", z * 100.);
+        assert_eq!(read(&mut s, &|v| f32::from(v.page_offset())), page, "at {}%: the page under it doesn't scroll", z * 100.);
+        double_click(&mut s, p);
+        assert_eq!(read(&mut s, &|v| v.zoom().scale), 1., "at {}%: a double-click fits it again", z * 100.);
+        assert!(near(spot(&mut s, q), at_q), "at {}%: back where it was", z * 100.);
+    }
+    s.cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(900.)));
+    s.settings("zoom = 1.0\n");
+
+    // ⌘= and ⌘0 are the image's while Files has the keys, and leave the app at 100%
+    s.press("cmd+=");
+    assert_eq!((read(&mut s, &|v| v.zoom().scale), s.read(|r| r.zoom)), (1.5, 1.), "⌘= zooms the file's image, not the app");
+    s.press("cmd+0");
+    assert_eq!((read(&mut s, &|v| v.zoom().scale), s.read(|r| r.zoom)), (1., 1.), "⌘0 fits it, the app's zoom untouched");
+
+    // at fit, fingers up the trackpad (zooming out, which it can't) go to the page, down to the notes
+    let b = s.cx.read_entity(&files, |v, _| v.image_bounds()).unwrap();
+    swipe(&mut s, b.origin + gpui::point(b.size.width * 0.3, b.size.height * 0.5), -25., 6);
+    let page = read(&mut s, &|v| f32::from(v.page_offset()));
+    assert!(page < -2., "at fit a scroll the zoom-out way scrolls the page: {page}");
+    assert_eq!(read(&mut s, &|v| v.zoom().scale), 1., "and the image stays fit");
+    // with the page scrolled, fingers down over the image go to the page too
+    let b = s.cx.read_entity(&files, |v, _| v.image_bounds()).unwrap();
+    swipe(&mut s, b.origin + gpui::point(b.size.width * 0.3, b.size.height * 0.8), 10., 2);
+    let back = read(&mut s, &|v| f32::from(v.page_offset()));
+    assert!(back > page, "with the page scrolled a scroll the zoom-in way scrolls it back: {page} → {back}");
+    assert_eq!(read(&mut s, &|v| v.zoom().scale), 1., "and doesn't zoom");
+
+    // in the thread, a scroll over a post's inline image scrolls the thread; nothing there zooms (a window short enough
+    // for the thread to scroll)
+    s.cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(520.)));
+    s.update(|r, _| {
+        r.open_place(Place::Channel(channel.clone()));
+        let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("thr_30002")).unwrap();
+        r.open_item(ix);
+        r.area = Area::List;
+    });
+    let inline = |s: &mut harness::Smoke| {
+        s.nodes()
+            .into_iter()
+            .filter(|(_, n)| n.role() == Role::Image && matches!(n.label(), Some("render.jpg" | "file_9001")))
+            .filter_map(|(_, n)| n.bounds())
+            .max_by(|a, b| a.y0.total_cmp(&b.y0))
+    };
+    let before = inline(&mut s).expect("the newest post's render.jpg drawn in the thread");
+    let at = gpui::point(gpui::px(((before.x0 + before.x1) / 2.) as f32), gpui::px(((before.y0 + before.y1) / 2.) as f32));
+    swipe(&mut s, at, 20., 2);
+    let after = inline(&mut s).map(|r| r.y0);
+    assert!(after.is_some_and(|y| y > before.y0 + 20.), "the thread scrolled under the pointer: {} → {after:?}", before.y0);
+    assert_eq!((s.read(|r| r.zoom), read(&mut s, &|v| v.zoom().scale)), (1., 1.), "nothing zoomed");
+    assert_eq!(s.place(), Place::Channel(channel), "still the thread");
+}
+
 needs! {
     /// sidebar: n makes a group, ⇧J ⇧K move, m moves to a group, r renames, d d deletes, u restores; ⇧⌘X Extensions
     g_sidebar_editing => "needs sidebar editing (sidebar.new_group, move, rename, delete, undo) and Extensions";
@@ -1634,8 +1865,9 @@ needs! {
     g_navkeys_side_threads_and_post_items => "needs side threads and post.item_next/previous";
     /// drop: Rota dropped on each half of a page panel at 100% and 150%
     g_drop_on_a_page_panel => "needs the page panel (a native web view in a panel) and dropping on it";
-    /// media: scroll and ⌘= ⌘0 zoom an image or video at the pointer; a PDF's ⌘-scroll
-    g_media_zoom => "needs the file viewer's zoom keys (⌘= ⌘0 on an image)";
+    /// media (its video and PDF): a scroll zooms a video's frame at the pointer and a double-click fits it; a PDF
+    /// scrolls, ⌘-scroll zooms it at the pointer up to 12 times its fit, and ⌘0 fits it (the image's half: g_media_zoom)
+    g_media_zoom_video_and_pdf => "needs AVKit's and PDFKit's own views, which a test window can't host (next-files' native: the app zooms them in those views)";
     /// files: a member link opens their profile in a focused panel; again adds none
     g_files_profile_panel => "needs profiles (a profile panel)";
     /// market: Extensions' search, ↩ I h T ⌫ B; ⇧⌘X opens it; the sidebar's lists open as panels
@@ -1682,8 +1914,6 @@ needs! {
     g_refs_sidebar_you_and_your_profile => "needs profiles (you, from the sidebar's foot): ⌥⌘L there says so";
     /// refs (3, 4). ⌥⌘L on a selected post lists its author, machine and tasks; its machine opens Machines, num ↩ PFE-13's card
     g_refs_post_author_machine_and_tasks => "needs profiles, the Machines panel and task cards: ⌥⌘L on a selected post says so";
-    /// finder: ⇧F reveals a post's file in Finder, and from the file page
-    g_finder_show_in_finder => "needs post.show_in_finder (⇧F) on a post";
     /// todaybadge: Today's row shows Needs you's red badge while something waits (no keys)
     g_todaybadge_waiting_on_you => "needs needs_you.changed events and Today's Waiting on you setting";
     /// projects: ⌥⌘1, K and ↩ open a board in the thread's place; cards take keys; T opens a post's task
