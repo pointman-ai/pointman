@@ -2,7 +2,7 @@
 //! pane's lines. Read from the `Pane` the API gives (its `snapshot`), never from the network (docs/dev/panes.md).
 
 use next_board::Pane;
-use next_board::pb::{Pane as PbPane, PaneFormat};
+use next_board::pb::{self, Pane as PbPane, PaneFormat};
 use next_board::types::pointman::v1::__buffa::oneof::block::Family;
 use serde_json::Value;
 
@@ -69,29 +69,227 @@ pub fn board_view(board: &Value) -> BoardView {
     BoardView { project, columns }
 }
 
+/// The kinds a pane's block comes in: the Swift app's `PaneBlock.Kind`, each carried by a family of blocks.proto
+/// (a stat, a meter and a ring are all a stat chart; a timeline is a list's style; an image is files).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Stack,
+    Tabs,
+    Text,
+    Heading,
+    Stat,
+    Meter,
+    Table,
+    List,
+    Ring,
+    Checklist,
+    Chart,
+    Code,
+    Diff,
+    Image,
+    Timeline,
+    Actions,
+    Form,
+    Credential,
+    Empty,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 19] = [
+        Kind::Stack,
+        Kind::Tabs,
+        Kind::Text,
+        Kind::Heading,
+        Kind::Stat,
+        Kind::Meter,
+        Kind::Table,
+        Kind::List,
+        Kind::Ring,
+        Kind::Checklist,
+        Kind::Chart,
+        Kind::Code,
+        Kind::Diff,
+        Kind::Image,
+        Kind::Timeline,
+        Kind::Actions,
+        Kind::Form,
+        Kind::Credential,
+        Kind::Empty,
+    ];
+
+    /// "meter": as the Swift app and docs/dev/panes.md name it
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Stack => "stack",
+            Kind::Tabs => "tabs",
+            Kind::Text => "text",
+            Kind::Heading => "heading",
+            Kind::Stat => "stat",
+            Kind::Meter => "meter",
+            Kind::Table => "table",
+            Kind::List => "list",
+            Kind::Ring => "ring",
+            Kind::Checklist => "checklist",
+            Kind::Chart => "chart",
+            Kind::Code => "code",
+            Kind::Diff => "diff",
+            Kind::Image => "image",
+            Kind::Timeline => "timeline",
+            Kind::Actions => "actions",
+            Kind::Form => "form",
+            Kind::Credential => "credential",
+            Kind::Empty => "empty",
+        }
+    }
+}
+
+/// One tab of a tabs block: its id, its title and its blocks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tab {
+    pub id: String,
+    pub title: String,
+    pub lines: Vec<Line>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Line {
-    /// a title: level 1 to 3
-    Heading(u8, String),
+    /// a title: level 1 to 3, and the quieter line under it
+    Heading(u8, String, Option<String>),
     Text(String),
-    /// a block this pane view doesn't draw yet, by its kind
+    /// a stat, meter, ring, table or chart
+    Chart(Kind, pb::Chart),
+    /// a list's rows, cards or lines, or a timeline
+    List(Kind, pb::List),
+    /// a file's lines, or a diff
+    Code(Kind, pb::Code),
+    /// an image, or a strip of files
+    Files(pb::Files),
+    /// blocks one under another, or side by side
+    Stack { horizontal: bool, gap: Option<f64>, children: Vec<Line> },
+    /// one tab's blocks at a time: `selected`'s, else the first's
+    Tabs { tabs: Vec<Tab>, selected: Option<String> },
+    /// a checklist, buttons, a form or a credential: what a person does here goes back to the extension, which
+    /// this view can't send yet (the board has no pane input), so they're drawn disabled
+    Input(Kind, pb::Input),
+    /// nothing to show, and why
+    Empty { title: String, note: Option<String> },
+    /// a block this pane view doesn't draw, by its family (a pane's own view: a waterfall, traces)
     Other(&'static str),
 }
 
-/// A blocks pane's lines (the text family; the rest, charts, lists, forms, come with the blocks view of the post views).
+impl Line {
+    /// which of the 19 kinds it is; None for a block this view doesn't draw
+    pub fn kind(&self) -> Option<Kind> {
+        Some(match self {
+            Line::Heading(..) => Kind::Heading,
+            Line::Text(_) => Kind::Text,
+            Line::Chart(k, _) | Line::List(k, _) | Line::Code(k, _) | Line::Input(k, _) => *k,
+            Line::Files(_) => Kind::Image,
+            Line::Stack { .. } => Kind::Stack,
+            Line::Tabs { .. } => Kind::Tabs,
+            Line::Empty { .. } => Kind::Empty,
+            Line::Other(_) => return None,
+        })
+    }
+}
+
+/// What a screen reader says for a line: its role's name and its words (a chart's `description`, else its title and
+/// points; a list's titles; a disabled input says so).
+pub fn words(l: &Line) -> (&'static str, String) {
+    use pb::__buffa::oneof::{code, input};
+    let join = |v: Vec<String>| v.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(". ");
+    match l {
+        Line::Heading(_, t, sub) => ("heading", join(vec![t.clone(), sub.clone().unwrap_or_default()])),
+        Line::Text(t) => ("text", t.clone()),
+        Line::Chart(k, c) => {
+            let points = c.description.clone().unwrap_or_else(|| match k {
+                Kind::Stat | Kind::Meter | Kind::Ring => {
+                    let (v, max) = crate::blocks::stat_value(c);
+                    let v = v.map(|v| next_posts::fmt::number(v, None)).unwrap_or_else(|| "–".into());
+                    if max > 0.0 { format!("{v} of {}", next_posts::fmt::number(max, None)) } else { v }
+                }
+                _ => next_trace::chart::summary(c, 12),
+            });
+            (k.name(), join(vec![c.title.clone(), points]))
+        }
+        Line::List(k, l) => (k.name(), join(l.items.iter().map(|i| i.title.clone()).collect())),
+        Line::Code(_, c) => match &c.kind {
+            Some(code::Kind::Source(s)) => {
+                let n = s.text.lines().count();
+                ("code", join(vec![s.path.clone().or(s.language.clone()).unwrap_or_default(), format!("{n} line{}", if n == 1 { "" } else { "s" })]))
+            }
+            Some(code::Kind::Diff(d)) => ("diff", join(d.files.iter().map(|f| format!("{} {}", f.path, f.status)).collect())),
+            None => ("code", String::new()),
+        },
+        Line::Files(f) => ("image", join(f.files.iter().map(|x| x.alt.clone().unwrap_or_else(|| "a file".into())).collect())),
+        Line::Stack { children, .. } => ("stack", join(children.iter().map(|c| words(c).1).collect())),
+        Line::Tabs { tabs, .. } => ("tabs", format!("Tabs: {}", tabs.iter().map(|t| t.title.as_str()).collect::<Vec<_>>().join(", "))),
+        Line::Input(k, i) => {
+            let what = match &i.kind {
+                Some(input::Kind::Actions(a)) => a.buttons.iter().map(|b| b.title.clone()).collect::<Vec<_>>().join(", "),
+                Some(input::Kind::Checklist(c)) => c.items.iter().map(|i| format!("{}{}", i.text, if i.done { ", done" } else { "" })).collect::<Vec<_>>().join("; "),
+                Some(input::Kind::Form(f)) => f.fields.iter().map(|f| if f.label.is_empty() { f.id.clone() } else { f.label.clone() }).collect::<Vec<_>>().join(", "),
+                Some(input::Kind::Credential(c)) => c.title.clone(),
+                None => String::new(),
+            };
+            (k.name(), format!("{what} (can't be used here yet)"))
+        }
+        Line::Empty { title, note } => ("empty", join(vec![title.clone(), note.clone().unwrap_or_default()])),
+        Line::Other(kind) => ("other", format!("{kind} block: not drawn here yet")),
+    }
+}
+
+/// A stat chart is a stat, a meter (against `options.max`) or a ring (`options.ring` as well); a table is the
+/// fallback every renderer draws; the rest are charts.
+pub fn chart_kind(c: &pb::Chart) -> Kind {
+    use pb::chart::Type;
+    match c.r#type.as_known() {
+        Some(Type::TYPE_STAT) => match c.options.as_option().filter(|o| o.max.is_some_and(|m| m > 0.0)) {
+            Some(o) if o.ring => Kind::Ring,
+            Some(_) => Kind::Meter,
+            None => Kind::Stat,
+        },
+        Some(Type::TYPE_TABLE) | Some(Type::TYPE_UNSPECIFIED) | None => Kind::Table,
+        _ => Kind::Chart,
+    }
+}
+
+/// A blocks pane's lines: every family a pane can hold (docs/dev/panes.md), a custom block by its fallback blocks.
 pub fn blocks_view(blocks: &[next_board::types::pointman::v1::Block]) -> Vec<Line> {
+    use pb::__buffa::oneof::{code, input, layout};
     blocks
         .iter()
         .map(|b| match &b.family {
             Some(Family::Text(t)) => match t.heading.as_option() {
-                Some(h) => Line::Heading(h.level.clamp(1, 3) as u8, t.markdown.clone()),
+                Some(h) => Line::Heading(h.level.clamp(1, 3) as u8, t.markdown.clone(), h.subtitle.clone().filter(|s| !s.is_empty())),
                 None => Line::Text(t.markdown.clone()),
             },
-            Some(Family::Chart(_)) => Line::Other("chart"),
-            Some(Family::List(_)) => Line::Other("list"),
-            Some(Family::Files(_)) => Line::Other("files"),
-            Some(Family::Code(_)) => Line::Other("code"),
-            Some(Family::Layout(_)) => Line::Other("layout"),
+            Some(Family::Chart(c)) => Line::Chart(chart_kind(c), (**c).clone()),
+            Some(Family::List(l)) => {
+                let timeline = l.style.as_known() == Some(pb::list::Style::STYLE_TIMELINE);
+                Line::List(if timeline { Kind::Timeline } else { Kind::List }, (**l).clone())
+            }
+            Some(Family::Files(f)) => Line::Files((**f).clone()),
+            Some(Family::Code(c)) => Line::Code(if matches!(c.kind, Some(code::Kind::Diff(_))) { Kind::Diff } else { Kind::Code }, (**c).clone()),
+            Some(Family::Layout(l)) => match &l.kind {
+                Some(layout::Kind::Stack(s)) => Line::Stack { horizontal: s.horizontal, gap: s.gap, children: blocks_view(&s.children) },
+                Some(layout::Kind::Tabs(t)) => Line::Tabs {
+                    tabs: t.tabs.iter().map(|x| Tab { id: x.id.clone(), title: x.title.clone(), lines: blocks_view(&x.children) }).collect(),
+                    selected: t.selected.clone(),
+                },
+                None => Line::Other("layout"),
+            },
+            Some(Family::Input(i)) => match &i.kind {
+                Some(input::Kind::Checklist(_)) => Line::Input(Kind::Checklist, (**i).clone()),
+                Some(input::Kind::Actions(_)) => Line::Input(Kind::Actions, (**i).clone()),
+                Some(input::Kind::Form(_)) => Line::Input(Kind::Form, (**i).clone()),
+                Some(input::Kind::Credential(_)) => Line::Input(Kind::Credential, (**i).clone()),
+                None => Line::Other("input"),
+            },
+            Some(Family::Empty(e)) => Line::Empty { title: e.title.clone(), note: e.note.clone().filter(|n| !n.is_empty()) },
+            Some(Family::Custom(c)) if !c.fallback.is_empty() => Line::Stack { horizontal: false, gap: None, children: blocks_view(&c.fallback) },
+            Some(Family::Custom(_)) => Line::Other("custom"),
+            Some(Family::View(_)) => Line::Other("view"),
             _ => Line::Other("block"),
         })
         .collect()
@@ -181,10 +379,130 @@ mod tests {
     #[test]
     fn each_format_has_its_body() {
         let panes = next_board::fixture().borrow().panes();
-        assert!(matches!(body(&panes[1]), Body::Blocks(l) if l[0] == Line::Heading(1, "Pull requests".into()) && l.len() == 4));
+        assert!(matches!(body(&panes[1]), Body::Blocks(l) if l[0] == Line::Heading(1, "Pull requests".into(), None) && l.len() == 4));
         assert_eq!(body(&panes[2]), Body::Native(PaneFormat::PANE_FORMAT_PAGE));
         assert_eq!(body(&panes[3]), Body::Native(PaneFormat::PANE_FORMAT_VIDEO));
         assert!(is_away(&panes[4]) && matches!(body(&panes[4]), Body::Blocks(_)), "away, drawn from its snapshot");
         assert_eq!(title(&panes[0]), "Linear");
+    }
+
+    /// the fixture's last pane: one of every kind
+    fn release() -> Vec<Line> {
+        let panes = next_board::fixture().borrow().panes();
+        let Body::Blocks(lines) = body(panes.last().unwrap()) else { panic!("a blocks pane") };
+        lines
+    }
+
+    fn kinds(lines: &[Line], out: &mut Vec<Kind>) {
+        for l in lines {
+            out.extend(l.kind());
+            match l {
+                Line::Stack { children, .. } => kinds(children, out),
+                Line::Tabs { tabs, .. } => tabs.iter().for_each(|t| kinds(&t.lines, out)),
+                _ => {}
+            }
+        }
+    }
+
+    fn block(json: serde_json::Value) -> next_board::types::pointman::v1::Block {
+        serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn every_kind_is_drawn_and_none_falls_back() {
+        let lines = release();
+        let mut seen = vec![];
+        kinds(&lines, &mut seen);
+        for k in Kind::ALL {
+            assert!(seen.contains(&k), "{} is in the fixture's pane and drawn", k.name());
+        }
+        assert!(!lines.iter().any(|l| matches!(l, Line::Other(_))), "nothing falls back");
+    }
+
+    #[test]
+    fn text_is_a_heading_with_its_subtitle_or_words() {
+        let lines = release();
+        assert_eq!(lines[0], Line::Heading(1, "Release 18".into(), Some("3 of 4 checks passed".into())));
+        assert_eq!(lines[1], Line::Text("Builds from main at 7cc2d983.".into()));
+    }
+
+    #[test]
+    fn a_stat_chart_is_a_stat_a_meter_or_a_ring_and_the_rest_tables_and_charts() {
+        let lines = release();
+        let Line::Stack { children, .. } = &lines[2] else { panic!("the numbers' stack") };
+        let ks: Vec<_> = children.iter().filter_map(Line::kind).collect();
+        assert_eq!(ks, [Kind::Stat, Kind::Meter, Kind::Ring]);
+        let Line::Chart(_, ring) = &children[2] else { panic!() };
+        assert_eq!(crate::blocks::stat_value(ring), (Some(3.0), 4.0), "3 of 4");
+        assert!(matches!(&lines[3], Line::Chart(Kind::Table, c) if c.title == "Checks"));
+        assert!(matches!(&lines[4], Line::Chart(Kind::Chart, c) if c.title == "Runs"));
+        let no_type = block(serde_json::json!({"chart": {"data": {"columns": ["a"], "rows": [["x"]]}}}));
+        assert!(matches!(blocks_view(&[no_type])[0], Line::Chart(Kind::Table, _)), "no type: a table, the fallback");
+        let max_zero = block(serde_json::json!({"chart": {"type": "TYPE_STAT", "options": {"max": 0.0, "ring": true}}}));
+        assert!(matches!(blocks_view(&[max_zero])[0], Line::Chart(Kind::Stat, _)), "a ring needs a max");
+    }
+
+    #[test]
+    fn a_list_is_rows_or_a_timeline() {
+        let lines = release();
+        assert!(matches!(&lines[5], Line::List(Kind::List, l) if l.items.len() == 2));
+        assert!(matches!(&lines[6], Line::List(Kind::Timeline, l) if l.items[1].title == "Notarised"));
+    }
+
+    #[test]
+    fn files_are_an_image() {
+        let lines = release();
+        let Line::Files(f) = &lines[10] else { panic!("files") };
+        assert_eq!(f.files[0].file.as_option().map(|x| x.id.as_str()), Some("file_3711"));
+        assert_eq!(lines[10].kind(), Some(Kind::Image));
+    }
+
+    #[test]
+    fn code_is_a_source_or_a_diff() {
+        let lines = release();
+        assert!(matches!(&lines[8], Line::Code(Kind::Code, _)));
+        assert!(matches!(&lines[9], Line::Code(Kind::Diff, _)));
+    }
+
+    #[test]
+    fn a_layout_holds_lines_a_stack_and_tabs_and_a_custom_block_its_fallback() {
+        let lines = release();
+        assert!(matches!(&lines[2], Line::Stack { horizontal: true, children, .. } if children.len() == 3));
+        let Line::Tabs { tabs, selected } = &lines[11] else { panic!("tabs") };
+        assert_eq!(selected.as_deref(), Some("notes"));
+        assert_eq!(tabs[1].lines, [Line::Text("build 1842".into())]);
+        let custom = block(serde_json::json!({"custom": {"type": "resolve.timeline", "fallback": [{"text": {"markdown": "3 cuts"}}]}}));
+        assert_eq!(blocks_view(&[custom])[0], Line::Stack { horizontal: false, gap: None, children: vec![Line::Text("3 cuts".into())] });
+        let bare = block(serde_json::json!({"custom": {"type": "resolve.timeline"}}));
+        assert_eq!(blocks_view(&[bare])[0], Line::Other("custom"));
+    }
+
+    #[test]
+    fn inputs_are_a_checklist_buttons_a_form_or_a_credential() {
+        let lines = release();
+        let ks: Vec<_> = [7, 12, 13, 14].iter().map(|i| lines[*i].kind()).collect();
+        assert_eq!(ks, [Some(Kind::Checklist), Some(Kind::Actions), Some(Kind::Form), Some(Kind::Credential)]);
+    }
+
+    #[test]
+    fn each_line_has_words_for_a_screen_reader() {
+        let lines = release();
+        let said: Vec<_> = lines.iter().map(words).collect();
+        assert_eq!(said[0], ("heading", "Release 18. 3 of 4 checks passed".into()));
+        assert_eq!(said[2], ("stack", "Tests. 1,584. Disk. 62 of 100. Checks. 3 of 4".into()));
+        assert_eq!(said[3].0, "table");
+        assert!(said[3].1.starts_with("Checks. iOS, pass; Mac, pass"), "{}", said[3].1);
+        assert!(said[4].1.contains("Mon, 12"), "a chart's points: {}", said[4].1);
+        assert_eq!(said[5], ("list", "MB-12 Ship the GPUI app. MB-13 Keys and menus".into()));
+        assert_eq!(said[8], ("code", "src/main.rs. 3 lines".into()));
+        assert_eq!(said[12], ("actions", "Ship, Hold (can't be used here yet)".into()));
+    }
+
+    #[test]
+    fn empty_is_its_title_and_note() {
+        let lines = release();
+        assert_eq!(lines[15], Line::Empty { title: "No crashes".into(), note: Some("Nothing in the last 24 hours.".into()) });
+        let view = block(serde_json::json!({"view": {"review": {}}}));
+        assert_eq!(blocks_view(&[view])[0], Line::Other("view"), "a pane's own view isn't one of the 19");
     }
 }

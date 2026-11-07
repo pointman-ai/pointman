@@ -3786,7 +3786,9 @@ dependencies = [
  "gpui-a11y",
  "next-actions",
  "next-board",
+ "next-posts",
  "next-theme",
+ "next-trace",
  "next-ui",
  "serde_json",
 ]
