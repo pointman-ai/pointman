@@ -1519,7 +1519,24 @@ impl Board for FixtureBoard {
     }
 
     fn linked(&self, thread: &str) -> Linked {
-        self.context.iter().find(|(t, _)| t == thread).and_then(|(_, r)| r.linked.as_option().cloned()).unwrap_or_default()
+        let mut linked =
+            self.context.iter().find(|(t, _)| t == thread).and_then(|(_, r)| r.linked.as_option().cloned()).unwrap_or_default();
+        // each file its posts show, summed up as core sends them in ListPosts' linked (its name and kind)
+        use pb::__buffa::oneof::block::Family;
+        for post in self.posts(thread) {
+            for b in &post.blocks {
+                let Some(Family::Files(f)) = &b.family else { continue };
+                for id in f.files.iter().filter_map(|x| x.file.as_option().map(|r| r.id.clone())) {
+                    if linked.files.iter().any(|s| s.id == id) {
+                        continue;
+                    }
+                    if let Some(file) = self.files.file(&id) {
+                        linked.files.push(from(json!({"id": id, "name": file.name, "kind": files::kind_name(&file)})));
+                    }
+                }
+            }
+        }
+        linked
     }
 
     fn status(&self, thread: &str) -> Vec<StatusLine> {

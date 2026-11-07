@@ -342,4 +342,14 @@ mod tests {
         let tgz = b.file("file_3711").unwrap();
         assert!(b.media(main(tgz.latest.as_option().unwrap()).unwrap()).is_none(), "bytes this Mac hasn't got");
     }
+
+    /// A thread's posts' files come summed up in its linked, as core sends them: by name and kind, not only their ids.
+    #[test]
+    fn a_threads_files_are_in_its_linked_by_name() {
+        let b = crate::fixture();
+        let linked = b.borrow().linked("thr_30002");
+        let named: Vec<(String, String)> = linked.files.iter().map(|f| (f.name.clone(), f.kind.clone())).collect();
+        assert!(named.contains(&("render.jpg".to_string(), "image".to_string())), "{named:?}");
+        assert!(linked.files.iter().all(|f| !f.name.is_empty()));
+    }
 }

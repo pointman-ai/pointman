@@ -121,8 +121,9 @@ impl PostCtx {
         self.linked.members.iter().any(|m| m.id == id && m.kind.to_i32() == 3)
     }
 
+    /// a file's name: the thread's linked summary of it, else the file as the board has it
     pub fn file_name(&self, id: &str) -> Option<String> {
-        self.linked.files.iter().find(|f| f.id == id).map(|f| f.name.clone())
+        self.linked.files.iter().find(|f| f.id == id).map(|f| f.name.clone()).or_else(|| self.board.borrow().file(id).map(|f| f.name))
     }
 
     pub fn file_kind(&self, id: &str) -> Option<String> {

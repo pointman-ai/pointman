@@ -1880,8 +1880,12 @@ fn g_finder_show_in_finder(cx: &mut TestAppContext) {
     s.press("shift+f");
     assert_eq!(s.read(|r| r.status.clone()), "That post has no file");
     s.press("j j");
+    // its files are named in the tree by their names, not their ids
+    let labels: Vec<String> = s.nodes().into_iter().filter_map(|(_, n)| n.label().map(str::to_string)).collect();
+    assert!(labels.iter().any(|l| l == "render.jpg"), "a post's file named by its name: {labels:?}");
+    assert!(!labels.iter().any(|l| l.starts_with("file_") && l[5..].chars().all(|c| c.is_ascii_digit())), "none by its id: {labels:?}");
     s.press("shift+f");
-    assert_eq!(next_files::local::revealed(), [render.clone()], "⇧F on a post whose file is on this Mac shows it in Finder");
+    assert_eq!(next_files::local::revealed(), std::slice::from_ref(&render), "⇧F on a post whose file is on this Mac shows it in Finder");
     s.press("j");
     s.press("shift+f");
     assert_eq!(

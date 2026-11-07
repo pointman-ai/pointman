@@ -624,7 +624,8 @@ impl ThreadView {
                 for fr in &f.files {
                     if n == i {
                         let id = fr.file.as_option().map(|x| x.id.clone()).unwrap_or_default();
-                        return fr.alt.clone().or_else(|| self.ctx.file_name(&id)).unwrap_or(id);
+                        // its name, never its id (file_9001 says nothing to VoiceOver)
+                        return fr.alt.clone().or_else(|| self.ctx.file_name(&id)).unwrap_or_else(|| "File".into());
                     }
                     n += 1;
                 }
