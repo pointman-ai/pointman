@@ -148,7 +148,7 @@ fn what_each_node_does_and_what_its_agents_use() {
     let m4 = &ms[0];
     assert!(m4.shows_nodes() && m4.takes_terminals());
     assert_eq!(node_title(&m4.nodes[0]), "Stream node · v0.4.12");
-    assert_eq!(node_line(&m4.nodes[0], m4, now()), "pings, starting agents, waking agents, terminal.open, Resolve renders");
+    assert_eq!(node_line(&m4.nodes[0], m4, now()), "pings, starting agents, waking agents, terminal.open, Resolve renders, node.settings.update");
     assert_eq!(node_line(&ms[2].nodes[0], &ms[2], now()), "offline · last seen 10 h ago");
     assert!(!ms[2].takes_terminals(), "its node is offline");
     let py = node(json!({"id": "node_1", "name": "py", "via": "VIA_HTTP", "online": true, "publishing": {}}));
@@ -313,7 +313,7 @@ fn the_fixtures_machines_drawn_with_their_nodes(cx: &mut TestAppContext) {
     assert_eq!(label(&v, cx, machine_node(0, M_ROW)).as_deref(), Some("mac-m4, online"));
     assert_eq!(a11y(&v, cx, machine_node(0, M_ROW)).unwrap().description(), Some("kept awake: 2 agent runs"));
     assert_eq!(label(&v, cx, machine_node(2, M_ROW)).as_deref(), Some("nixos, offline"));
-    assert_eq!(label(&v, cx, machine_node(0, M_NODE0)).as_deref(), Some("Stream node · v0.4.12: pings, starting agents, waking agents, terminal.open, Resolve renders"));
+    assert_eq!(label(&v, cx, machine_node(0, M_NODE0)).as_deref(), Some("Stream node · v0.4.12: pings, starting agents, waking agents, terminal.open, Resolve renders, node.settings.update"), "it takes settings changes (Keep awake): no word of its own, as in Swift");
     let usage = a11y(&v, cx, machine_node(0, M_USAGE)).unwrap();
     assert_eq!((usage.label(), usage.author_id()), (Some("Agents' memory · 6.6 GB in 6 sessions"), Some("usage-mac-m4")));
     // five sessions, then Show all

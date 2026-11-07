@@ -45,7 +45,8 @@ pub fn nodes() -> Vec<Node> {
     vec![
         from(json!({"id": "node_1", "name": "mac-m4", "machine": {"id": "machine_1", "name": "mac-m4"},
             "platform": "macos-arm64", "version": "0.4.12", "online": true, "lastSeenAt": "2026-11-07T08:10:00Z",
-            "diskFreeGb": 19.4, "via": "VIA_STREAM", "kinds": ["node_ping", "spawn", "wake", "terminal.open", "resolve_render"],
+            "diskFreeGb": 19.4, "via": "VIA_STREAM", "kinds": ["node_ping", "spawn", "wake", "terminal.open", "resolve_render", "node.settings.update"],
+            "settings": {"keepAwake": {"mode": "MODE_WORKING"}}, "settingsVersion": "v3",
             "usage": [
                 {"who": "vel29-term2", "agent": true, "ramMb": 2140.0, "procs": 14, "top": [{"name": "rustc", "mb": 1210.0}, {"name": "claude", "mb": 520.0}], "scratchMb": 4300.0},
                 {"who": "vel29-term2-machines", "agent": true, "ramMb": 1820.0, "procs": 9, "top": [{"name": "rustc", "mb": 990.0}], "scratchMb": 0.0},
@@ -62,7 +63,8 @@ pub fn nodes() -> Vec<Node> {
         from(json!({"id": "node_2", "name": "jamess-macbook-air",
             "machine": {"id": "machine_16530", "name": "jamess-macbook-air"},
             "platform": "macos-arm64", "version": "0.4.12", "online": true, "lastSeenAt": "2026-11-07T08:09:00Z",
-            "diskFreeGb": 41.0, "via": "VIA_STREAM", "kinds": ["node_ping", "terminal.open"],
+            "diskFreeGb": 41.0, "via": "VIA_STREAM", "kinds": ["node_ping", "terminal.open", "node.settings.update"],
+            "settings": {"keepAwake": {"mode": "MODE_OFF"}}, "settingsVersion": "v1",
             "extensions": [{"id": "desktop", "version": "0.9.1", "state": "running"}],
             "awake": {"holding": false, "mode": "MODE_OFF", "why": "Off: the Mac decides",
                       "hint": "A closed lid on battery sleeps whatever this says"}})),
@@ -75,7 +77,12 @@ pub fn nodes() -> Vec<Node> {
 
 pub fn machine_keys() -> Vec<Machine> {
     let m = |id: &str, name: &str, state: &str, fp: &str| -> Machine {
-        from(json!({"id": id, "name": name, "state": state, "fingerprint": fp}))
+        let mut k = json!({"id": id, "name": name, "state": state, "fingerprint": fp});
+        // you approved the two Macs' keys: their settings are yours to change (Keep awake)
+        if state == "STATE_APPROVED" {
+            k["approvedBy"] = json!({"id": "mem_1", "name": "james"});
+        }
+        from(k)
     };
     let mut nixos = m("machine_3", "nixos", "STATE_CHANGED", "77AA-1234-BEEF-0042");
     nixos.approved_fingerprint = Some("5A5A-0B0B-C1C1-D2D2".into());

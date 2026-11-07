@@ -44,6 +44,12 @@ pub(crate) enum Back {
     Epic { was: Box<Epic>, made: Box<Epic> },
     /// the workspace's Traces kept for as it was, unless it's been changed since (`now`: what the write made it)
     TraceDays { was: i32, now: i32 },
+    /// your settings' keys as they were (config_writes.rs): (key, was, as the write made it), each put back unless
+    /// changed since
+    Config(Vec<(String, serde_json::Value, serde_json::Value)>),
+    /// an MCP server as it was before a save or a removal (None: not there), unless changed since (`made`: as the write
+    /// left it; mcp_writes.rs)
+    Extension { name: String, was: Option<Box<crate::Extension>>, made: Option<Box<crate::Extension>> },
 }
 
 /// A pin as it shows at once, before core's answer: from the post as the thread draws it (Swift's `PostPin(m, side:,
@@ -193,10 +199,20 @@ impl FixtureBoard {
                         lines.push(line);
                     }
                 }
+                Back::Extension { name, was, made } => {
+                    if self.put_back_extension(&name, was.map(|e| *e), made.map(|e| *e)) {
+                        lines.push(line);
+                    }
+                }
                 Back::TraceDays { was, now } => {
                     if self.workspace.trace_days == now {
                         self.workspace.trace_days = was;
                         self.changes += 1;
+                        lines.push(line);
+                    }
+                }
+                Back::Config(keys) => {
+                    if self.put_config_back(keys) {
                         lines.push(line);
                     }
                 }

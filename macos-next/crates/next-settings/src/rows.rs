@@ -34,6 +34,8 @@ pub struct Data {
     pub shares_panes: Option<bool>,
     /// your terminal panes' settings (`app.panes.terminal.*`)
     pub terminal_config: next_board::TerminalConfig,
+    /// whether this Mac checks for a newer build by itself (`app.mac.updates`)
+    pub mac_updates: bool,
     /// the vault's items: only their names, kinds and expiry are shown (a note is the item's page's, as in Vault.swift)
     pub secrets: Vec<pb::Secret>,
     /// your terminals open now, from all your devices
@@ -46,6 +48,12 @@ pub struct Data {
     pub storage: Option<Storage>,
     /// how Pointman Next checks for a newer build, as the app's updater has it now; None: the app hasn't said
     pub updates: Option<Updates>,
+    /// whether you're the workspace's owner: every machine's settings are yours to change (Keep awake)
+    pub owner: bool,
+    /// each machine's last keep-awake change, by its name, as the board has it
+    pub awake_phases: HashMap<String, next_board::awake::Phase>,
+    /// what Machines has open: kept while the board is read again (awake.rs)
+    pub awake: crate::awake::Here,
 }
 
 /// Settings › General › Updates as the window's updater has them now (next-updates; the Mac app's UpdatesSection). The
@@ -83,11 +91,18 @@ impl Data {
             today_sections: board.today_sections(),
             shares_panes: board.shares_panes(),
             terminal_config: board.terminal_config(),
+            mac_updates: board.mac_updates(),
             held: terminals.iter().filter(|t| board.holds_terminal(&t.id)).map(|t| t.id.clone()).collect(),
             terminals,
             device_state: board.device_state(),
             storage: None,
             updates: None,
+            owner: board.owner_of_workspace() == Some(true),
+            awake_phases: next_board::awake::machines(&board.nodes()).into_iter().map(|m| {
+                let p = board.awake_phase(&m);
+                (m, p)
+            }).collect(),
+            awake: crate::awake::Here { now: next_board::unix_now(), ..Default::default() },
         }
     }
 
@@ -127,10 +142,27 @@ pub enum Kind {
     Toggle { title: String, on: bool },
     /// one of a few: ←→ or a click pick another
     Choice { title: String, options: Vec<String>, current: usize },
+    /// an opacity, 10% to 100%: ←→ by 5% (PaneSettings.swift's OpacityRow)
+    Slider { title: String, value: f64 },
     /// the themes, as a grid of swatches: "automatic" then every theme's id
     Themes { options: Vec<String>, current: usize },
     /// an action and its keys in force
     Key { action: String, name: String, keys: Vec<String>, default: bool, doc: String },
+    /// something Return does: a title, a line under it, the key that does it from anywhere on the page, and a tick
+    /// when it's the one in force (Keep awake's rows and modes)
+    Action { title: String, detail: Option<String>, shortcut: Option<String>, on: bool },
+    /// a text field of a form (an MCP server's): Return types in it (mcp_form.rs)
+    Field { title: String, value: String, placeholder: String, mono: bool },
+    /// a button: Add MCP Server…, a form's Save or Cancel; Return presses it
+    Button { title: String, role: ButtonRole, enabled: bool },
+}
+
+/// How a button looks: the form's default (Add, Save), one that takes something away, or the rest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonRole {
+    Plain,
+    Default,
+    Destructive,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -141,19 +173,19 @@ pub struct Row {
 }
 
 impl Row {
-    fn stop(id: impl Into<String>, kind: Kind) -> Row {
+    pub(crate) fn stop(id: impl Into<String>, kind: Kind) -> Row {
         Row { id: Some(id.into()), kind }
     }
-    fn plain(kind: Kind) -> Row {
+    pub(crate) fn plain(kind: Kind) -> Row {
         Row { id: None, kind }
     }
-    fn section(t: &str) -> Row {
+    pub(crate) fn section(t: &str) -> Row {
         Row::plain(Kind::Section(t.into()))
     }
-    fn note(t: &str) -> Row {
+    pub(crate) fn note(t: &str) -> Row {
         Row::plain(Kind::Note(t.into()))
     }
-    fn info(id: Option<String>, title: &str, lines: Vec<String>, badge: Option<(String, Tone)>) -> Row {
+    pub(crate) fn info(id: Option<String>, title: &str, lines: Vec<String>, badge: Option<(String, Tone)>) -> Row {
         Row { id, kind: Kind::Info { title: title.into(), lines, badge, mono: false } }
     }
 }
@@ -204,6 +236,25 @@ pub fn on_exit_words(on_exit: next_board::OnExit) -> &'static str {
 /// an opacity as the Mac's row says it, a whole percent: "60%"
 pub fn percent(opacity: f64) -> String {
     format!("{:.0}%", opacity * 100.)
+}
+
+/// An opacity `by` 5% steps on, in whole percents, kept to 10–100% (PaneLooks.stepped).
+pub fn opacity_stepped(value: f64, by: i32) -> f64 {
+    (((value + 0.05 * by as f64) * 100.).round() / 100.).clamp(next_board::LEAST_OPACITY, 1.)
+}
+
+/// "Open web links in"'s choices, in the Mac's order and words.
+pub const LINKS_CHOICES: [(next_board::LinksOpen, &str); 2] =
+    [(next_board::LinksOpen::Pane, "A pane beside the thread"), (next_board::LinksOpen::Browser, "Your browser")];
+
+/// The choices ←→ go round, as Swift's `cycled`; the rest stop at either end.
+pub fn wraps(id: &str) -> bool {
+    matches!(id, "general.links" | "terminals.on-exit" | "terminals.theme")
+}
+
+/// A row that opens something (Return, Space or a click): Today's sections' editor.
+pub fn opens(id: &str) -> bool {
+    id == "general.today"
 }
 
 /// The group heading of an action's keys (Keys.swift's groupName).
@@ -412,63 +463,6 @@ fn device_state(d: &Device) -> (String, Tone) {
     }
 }
 
-fn awake_words(n: &Node) -> Option<String> {
-    let a = n.awake.as_option()?;
-    use pb::keep_awake::Mode::*;
-    let mode = match a.mode.as_known() {
-        Some(MODE_OFF) => "Off",
-        Some(MODE_WORKING) => "While agents work",
-        Some(MODE_ALWAYS) => "Always",
-        Some(MODE_SCHEDULE) => "On a schedule",
-        _ => "Not set",
-    };
-    let now = if a.holding { "awake now" } else { "may sleep" };
-    let mut s = format!("Keep awake: {mode}, {now}");
-    if !a.why.is_empty() {
-        s += &format!(" ({})", a.why);
-    }
-    if let Some(b) = &a.blocked {
-        s += &format!(", held back: {b}");
-    }
-    Some(s)
-}
-
-fn node_row(n: &Node, id: String) -> Row {
-    let mut lines = vec![];
-    let mut head = n.platform.clone().unwrap_or_default();
-    if let Some(v) = &n.version {
-        head += &format!("{}node {v}", if head.is_empty() { "" } else { " · " });
-    }
-    if let Some(d) = n.disk_free_gb {
-        head += &format!(" · {d:.0} GB free");
-    }
-    lines.push(head);
-    if let Some(a) = awake_words(n) {
-        lines.push(a);
-    }
-    if let Some(h) = n.awake.as_option().and_then(|a| a.hint.clone()) {
-        lines.push(h);
-    }
-    let running = n.extensions.iter().filter(|e| e.state.as_deref() == Some("running")).count();
-    let failed: Vec<String> = n.extensions.iter().filter(|e| e.state.as_deref() == Some("failed")).map(|e| e.id.clone()).collect();
-    let mut ext = format!("{} extension{} running", running, if running == 1 { "" } else { "s" });
-    if !failed.is_empty() {
-        ext += &format!(", {} failing", list(&failed));
-    }
-    if !n.sessions.is_empty() {
-        let agents: Vec<String> = n.sessions.iter().filter_map(|s| s.agent.as_option().map(|a| format!("@{}", a.name))).collect();
-        ext += &format!(" · {} agent session{}: {}", agents.len(), if agents.len() == 1 { "" } else { "s" }, list(&agents));
-    }
-    lines.push(ext);
-    let badge = if n.online {
-        if failed.is_empty() { ("Online".to_string(), Tone::Good) } else { ("Online, a failure".to_string(), Tone::Warm) }
-    } else {
-        (at(n.last_seen_at.as_option().map(|t| t.seconds)).map(|t| format!("Offline since {t}")).unwrap_or_else(|| "Offline".into()), Tone::Alert)
-    };
-    let name = n.machine.as_option().map(|m| m.name.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| n.name.clone());
-    Row::info(Some(id), &name, lines, Some(badge))
-}
-
 fn machine_key_row(m: &Machine, id: String) -> Row {
     use pb::machine::State::*;
     let mut lines = vec![m.fingerprint.clone()];
@@ -652,19 +646,15 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
         }
         Page::General => {
             out.push(Row::section("Web links"));
-            // the Mac's two choices, in its words; Next has no page pane, so a pane's links open in the browser too
-            let (choice, does) = match data.links_open {
-                next_board::LinksOpen::Browser => ("Your browser", "A link in a post or a terminal opens in this Mac's browser."),
-                next_board::LinksOpen::Pane => (
-                    "A pane beside the thread",
-                    "Pointman Next has no pane for pages yet: a link in a post or a terminal opens in this Mac's browser.",
-                ),
-            };
-            out.push(Row::info(Some("general.links".into()), "Open web links in", vec![does.into()], Some((choice.into(), Tone::Plain))));
-            out.push(Row::note("A link to a thread, a post or a task opens here, in Pointman Next. Changing where web links open: not in Pointman Next yet."));
+            // the Mac's two choices, in its words (←→ go round, as its picker's stop)
+            let current = LINKS_CHOICES.iter().position(|(l, _)| *l == data.links_open).unwrap_or(0);
+            let options = LINKS_CHOICES.iter().map(|(_, w)| w.to_string()).collect();
+            out.push(Row::stop("general.links", Kind::Choice { title: "Open web links in".into(), options, current }));
+            // Next has no page pane, so a pane's links open in the browser too
+            out.push(Row::note("Agents open web pages in a pane to show you, unless they open in your browser. Pointman Next has no pane for pages yet: a link in a post or a terminal opens in this Mac's browser either way."));
             out.push(Row::section("Today"));
             out.push(Row::info(Some("general.today".into()), "Today's sections", vec![], Some((today_summary(&data.today_sections, 4), Tone::Plain))));
-            out.push(Row::note("Today shows these, in this order. Editing them: not in Pointman Next yet."));
+            out.push(Row::note("Today shows these, in this order. Return edits them."));
             out.push(Row::section("Notifications"));
             out.push(Row::stop(
                 "general.notifications",
@@ -690,8 +680,8 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             out.push(Row::note("Esc for normal mode, i to type again, as in Vim. The open reply box switches at once."));
             if let Some(u) = &data.updates {
                 out.push(Row::section("Updates"));
-                let on = if u.automatic { "On" } else { "Off" };
-                out.push(Row::info(Some("general.updates".into()), "Check for updates automatically", vec![], Some((on.into(), Tone::Plain))));
+                // the board's at once, as Swift's toggle reads your config (the updater follows it)
+                out.push(Row::stop("general.updates", Kind::Toggle { title: "Check for updates automatically".into(), on: data.mac_updates }));
                 out.push(Row::info(Some("general.updates.build".into()), "This build", vec![], Some((u.this_build.clone(), Tone::Plain))));
                 out.push(Row::info(
                     Some("general.updates.check".into()),
@@ -699,7 +689,7 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
                     vec!["Check for Updates…, in the Pointman Next menu, checks now.".into()],
                     None,
                 ));
-                out.push(Row::note(&format!("{} Turning the checks off: not in Pointman Next yet.", u.footer)));
+                out.push(Row::note(&u.footer));
             }
         }
         Page::Appearance => {
@@ -750,8 +740,8 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
                 out.push(Row::info(Some("terminals.list".into()), "None open", vec![], None));
             }
             out.push(Row::note("Open on your machines now, from all your devices. The Terminals screen shows one, and opens one like it here."));
-            // the Mac's two sections (TerminalApps.swift's TerminalAppSection, PaneSettings.swift's TerminalSettingsSection),
-            // read-only: changing them is VEL-46's
+            // the Mac's two sections (TerminalApps.swift's TerminalAppSection, PaneSettings.swift's TerminalSettingsSection):
+            // the app's is read-only, your terminal panes' settings change (←→)
             out.push(Row::section("On this Mac"));
             out.push(Row::info(
                 Some("terminals.app".into()),
@@ -764,11 +754,17 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             ));
             out.push(Row::section("Terminal panes"));
             let tc = &data.terminal_config;
-            out.push(Row::info(Some("terminals.on-exit".into()), "When a terminal ends", vec![], Some((on_exit_words(tc.on_exit).into(), Tone::Plain))));
-            out.push(Row::info(Some("terminals.theme".into()), "Terminal theme", vec![], Some((terminal_theme_name(&tc.theme), Tone::Plain))));
-            out.push(Row::info(Some("terminals.opacity".into()), "Terminal opacity", vec![], Some((percent(tc.opacity), Tone::Plain))));
+            let current = next_board::OnExit::ALL.iter().position(|o| *o == tc.on_exit).unwrap_or(0);
+            let options = next_board::OnExit::ALL.iter().map(|o| on_exit_words(*o).to_string()).collect();
+            out.push(Row::stop("terminals.on-exit", Kind::Choice { title: "When a terminal ends".into(), options, current }));
+            let themes = terminal_themes();
+            // one it doesn't offer is drawn as Automatic, so it's picked as that
+            let current = themes.iter().position(|(id, _)| *id == tc.theme).unwrap_or(0);
+            let options = themes.into_iter().map(|(_, name)| name).collect();
+            out.push(Row::stop("terminals.theme", Kind::Choice { title: "Terminal theme".into(), options, current }));
+            out.push(Row::stop("terminals.opacity", Kind::Slider { title: "Terminal opacity".into(), value: tc.opacity }));
             out.push(Row::note(
-                "Below 100%, the theme's backdrop shows behind a terminal's text. These follow you to each of your devices and to ~/.config/pointman/app.toml, unless a group's or a device's file there sets one. Changing them: not in Pointman Next yet.",
+                "Below 100%, the theme's backdrop shows behind a terminal's text. These follow you to each of your devices and to ~/.config/pointman/app.toml, unless a group's or a device's file there sets one.",
             ));
         }
         Page::Agents => {
@@ -776,12 +772,18 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
                 data.extensions.iter().cloned().partition(|e| e.kind == pb::extension::Kind::KIND_PROFILE);
             out.push(Row::section("Extensions"));
             for (i, e) in ordered(&rest).iter().enumerate() {
-                out.push(extension_row(e, (i == 0).then(|| "agents.extensions".to_string())));
+                let id = (i == 0).then(|| "agents.extensions".to_string());
+                // an MCP server as Swift's McpServerRow: Return opens its form, ⌫ removes it (mcp_form.rs)
+                out.push(if next_board::mcp_writes::is_server(e) { crate::mcp_form::server_row(e, id, data) } else { extension_row(e, id) });
             }
             if rest.is_empty() {
                 out.push(Row::info(Some("agents.extensions".into()), "None yet", vec![], None));
             }
-            out.push(Row::note("Anything added to Pointman, MCP servers and the clients agents run on too. Some run on your machines' nodes, some in core. Adding, removing and signing in: not in Pointman Next yet."));
+            // the workspace's owners and admins add MCP servers (Swift's canEditAgents)
+            if data.owns_workspace {
+                out.push(Row::stop(crate::mcp_form::ADD, Kind::Button { title: "Add MCP Server…".into(), role: ButtonRole::Plain, enabled: true }));
+            }
+            out.push(Row::note("Anything added to Pointman, MCP servers and the clients agents run on too. Some run on your machines' nodes, some in core. GitHub's Return shows its accounts and repos. Adding an extension to a machine, removing one, and signing in: not in Pointman Next yet."));
             if !profiles.is_empty() {
                 out.push(Row::section("Agent profiles"));
                 for (i, e) in ordered(&profiles).iter().enumerate() {
@@ -790,18 +792,20 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
                 out.push(Row::note("Agents packaged to share. /spawn <name> --profile <profile> makes an agent from one on a machine it's added to."));
             }
         }
-        Page::Machines => {
-            out.push(Row::section("Machines"));
-            let mut nodes = data.nodes.clone();
-            nodes.sort_by_key(|n| (!n.online, n.name.to_lowercase()));
-            for (i, n) in nodes.iter().enumerate() {
-                out.push(node_row(n, if i == 0 { "machines.list".to_string() } else { format!("machines.node.{}", n.id) }));
+        Page::Machines => match crate::awake::shown(data) {
+            Some(m) => {
+                let several = next_board::awake::machines(&data.nodes).len() > 1;
+                crate::awake::page(data, &m, several, &mut out);
             }
-            if nodes.is_empty() {
-                out.push(Row::info(Some("machines.list".into()), "No machines yet", vec!["`pointman init` on a machine adds its node.".into()], None));
+            None => {
+                out.push(Row::section("Machines"));
+                crate::awake::list(data, &mut out);
+                if data.nodes.is_empty() {
+                    out.push(Row::info(Some("machines.list".into()), "No machine has checked in yet.", vec!["`pointman init` on a machine adds its node.".into()], None));
+                }
+                out.push(Row::note("Each machine's own settings, kept in its node.toml. Changes reach an offline machine when it's back."));
             }
-            out.push(Row::note("The machines whose nodes run your agents and extensions. Keep awake is each node's node.toml: changing it is not in Pointman Next yet."));
-        }
+        },
         Page::Security => {
             out.push(Row::section("Machine keys"));
             for (i, m) in data.machine_keys.iter().enumerate() {
@@ -965,7 +969,7 @@ mod tests {
         let rows = all(Page::General, &s);
         assert!(rows.iter().any(|r| matches!(&r.kind, Kind::Toggle { on: false, .. })));
         let zoom = rows.iter().find_map(|r| match &r.kind {
-            Kind::Choice { options, current, .. } => Some(options[*current].clone()),
+            Kind::Choice { title, options, current } if title == "Zoom" => Some(options[*current].clone()),
             _ => None,
         });
         assert_eq!(zoom.as_deref(), Some("125%"));
@@ -1014,17 +1018,18 @@ mod tests {
     #[test]
     fn machines_online_first_with_keep_awake() {
         let rows = all(Page::Machines, &Settings::default());
-        let infos: Vec<(&String, &Vec<String>)> = rows
+        let infos: Vec<(&String, &Vec<String>, Option<&String>)> = rows
             .iter()
             .filter_map(|r| match &r.kind {
-                Kind::Info { title, lines, .. } => Some((title, lines)),
+                Kind::Info { title, lines, badge, .. } => Some((title, lines, badge.as_ref().map(|b| &b.0))),
                 _ => None,
             })
             .collect();
-        assert_eq!(infos.last().unwrap().0, "nixos");
+        assert_eq!(infos.iter().map(|i| i.0.as_str()).collect::<Vec<_>>(), ["jamess-macbook-air", "mac-m4", "nixos"]);
         let m4 = infos.iter().find(|i| i.0 == "mac-m4").unwrap();
-        assert!(m4.1.iter().any(|l| l.starts_with("Keep awake: While agents work, awake now")), "{:?}", m4.1);
-        assert!(m4.1.iter().any(|l| l.contains("resolve failing")), "{:?}", m4.1);
+        assert_eq!((m4.1[0].as_str(), m4.2.map(String::as_str)), ("Kept awake · 2 agent runs", Some("Awake")));
+        assert_eq!(infos[2].2.map(String::as_str), Some("Offline"));
+        assert_eq!(ids(&rows), ["machines.list", "machines.machine.mac-m4", "machines.machine.nixos"]);
     }
 
     #[test]
@@ -1093,7 +1098,7 @@ mod tests {
             "# On this Mac",
             "In your own app, the terminal opens beside Pointman and stays linked",
             "# Terminal panes",
-            "Below 100%, the theme's backdrop shows behind a terminal's text. These follow you to each of your devices and to ~/.config/pointman/app.toml, unless a group's or a device's file there sets one. Changing them",
+            "Below 100%, the theme's backdrop shows behind a terminal's text. These follow you to each of your devices and to ~/.config/pointman/app.toml, unless a group's or a device's file there sets one.",
         ]);
     }
 

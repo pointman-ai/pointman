@@ -4,15 +4,20 @@
 //!
 //! What it changes is this Mac's own, in next-theme's settings file: the theme, the zoom, notifications and your keys.
 //! What core keeps (devices, machines' keys, extensions) it reads through `Board`, and shows read-only until the board
-//! has a write for each.
+//! has a write for each: your settings kept in core (where web links open, Today's sections, your terminal panes'
+//! settings, this Mac's checks for updates) change through `Board::set_config`, Traces kept for through
+//! `set_trace_days`.
 //!
 //! All of it by keys, as the Mac's: ↑↓ (or j/k) go through the pages, showing each at once; → Tab or Return go into
 //! the page, whose rows are stops (↑↓, Return/Space, ←→, ⌫), and ← or Esc come back. ⌃Tab and ⌃⇧Tab are the next and
 //! previous page from anywhere. / or ⌘F search every setting: ↑↓ through what's found, Return lands on it.
 
+pub mod awake;
+pub mod mcp_form;
 pub mod pages;
 pub mod rows;
 pub mod storage;
+pub mod today_edit;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -45,6 +50,11 @@ const A_RESULTS: u64 = 150_006;
 pub const A_ASK: u64 = 150_007;
 pub const A_ASK_CANCEL: u64 = 150_008;
 pub const A_ASK_YES: u64 = 150_009;
+/// Today's sections' editor (a sheet over the page), its Cancel and Save, and its rows from A_EDIT_ROW0
+pub const A_EDIT: u64 = 150_050;
+pub const A_EDIT_CANCEL: u64 = 150_051;
+pub const A_EDIT_SAVE: u64 = 150_052;
+pub const A_EDIT_ROW0: u64 = 150_060;
 /// + the page's place in `Page::ALL`
 const A_PAGE0: u64 = 150_010;
 /// + a search result's place
@@ -59,6 +69,8 @@ const A_END: u64 = 160_000;
 
 /// How often it looks at the board's version.
 const FOLLOW: std::time::Duration = std::time::Duration::from_millis(500);
+/// An opacity is saved once it rests this long, so held keys are one change (OpacityRow's 400 ms).
+const OPACITY_REST: std::time::Duration = std::time::Duration::from_millis(400);
 
 /// Where the keys are: the search field, the list of pages (as one), or the page (its row being `stop`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,6 +85,21 @@ pub enum Side {
 pub enum SettingsEvent {
     /// Esc with the keys in the sidebar: close Settings
     Close,
+}
+
+/// Today's sections' editor: the list, the row picked (by its id), and why it couldn't save.
+pub struct Editing {
+    pub order: today_edit::TodayOrder,
+    picked: Option<String>,
+    pub problem: Option<String>,
+}
+
+impl Editing {
+    /// the row picked: the one moved to, else the first
+    pub fn current(&self) -> Option<String> {
+        let rows = self.order.rows();
+        rows.iter().find(|r| Some(&r.id) == self.picked.as_ref()).or(rows.first()).map(|r| r.id.clone())
+    }
 }
 
 struct Recording {
@@ -110,12 +137,19 @@ pub struct SettingsView {
     status: Option<String>,
     /// a shorter Traces kept for picked, waiting for its question's answer (Swift's `TraceKeepState.asking`)
     asking: Option<i32>,
+    /// Today's sections' editor, while it's open (EditToday.swift's sheet)
+    editing: Option<Editing>,
+    /// the terminal opacity while it moves, until it's saved (OpacityRow's `moving`); each move bumps `opacity_moves`
+    opacity_moving: Option<f64>,
+    opacity_moves: u64,
     zoom_to_apply: Option<f32>,
     list: ListState,
     rects: Rects,
     focus: FocusHandle,
     /// the search let go of the keys: the next render hands them to the pages
     focus_pages: bool,
+    /// Extensions' MCP server form, GitHub's sheet, a server's removal (mcp_form.rs)
+    mcp: mcp_form::Mcp,
     _subs: Vec<Subscription>,
 }
 
@@ -153,7 +187,8 @@ impl EventEmitter<SettingsEvent> for SettingsView {}
 impl SettingsView {
     fn new(board: SharedBoard, file: PathBuf, cx: &mut Context<Self>) -> SettingsView {
         let search = cx.new(|cx| TextInput::new(cx, "Search settings"));
-        let subs = vec![
+        let (mcp, mcp_subs) = mcp_form::Mcp::new(cx);
+        let mut subs = vec![
             // how the app's updater checks, as it moves on (Settings › General › Updates)
             cx.observe_global::<rows::Updates>(|v: &mut SettingsView, cx| {
                 v.data.updates = cx.try_global::<rows::Updates>().cloned();
@@ -173,6 +208,7 @@ impl SettingsView {
                 cx.notify();
             }),
         ];
+        subs.extend(mcp_subs);
         let settings = Settings::load_from(&file);
         let mut keys = Keys::builtin();
         keys.adopt(&settings.keys);
@@ -198,11 +234,15 @@ impl SettingsView {
             problems: HashMap::new(),
             status: None,
             asking: None,
+            editing: None,
+            opacity_moving: None,
+            opacity_moves: 0,
             zoom_to_apply: None,
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             rects: Rects::default(),
             focus: cx.focus_handle(),
             focus_pages: false,
+            mcp,
             _subs: subs,
         };
         v.rebuild(true);
@@ -294,6 +334,11 @@ impl SettingsView {
         self.status.as_deref()
     }
 
+    /// Today's sections' editor, while it's open
+    pub fn editing(&self) -> Option<&Editing> {
+        self.editing.as_ref()
+    }
+
     fn file_text(&self) -> String {
         self.file.display().to_string().replace(&std::env::var("HOME").unwrap_or_default(), "~")
     }
@@ -301,7 +346,7 @@ impl SettingsView {
     /// Builds the page's rows again from what it has; `fresh`: a new page, from its top.
     fn rebuild(&mut self, fresh: bool) {
         let stop_id = self.stop_id().map(str::to_string);
-        self.rows = rows::rows(self.page, &self.data, &self.settings, &self.keys, &self.file_text());
+        self.rows = self.mcp_rows().unwrap_or_else(|| rows::rows(self.page, &self.data, &self.settings, &self.keys, &self.file_text()));
         if fresh {
             self.list.reset(self.rows.len());
             self.stop = None;
@@ -324,11 +369,21 @@ impl SettingsView {
     /// What the board has now, keeping what was measured here.
     fn read_board(&mut self) {
         let (storage, updates) = (self.data.storage.take(), self.data.updates.take());
+        let here = std::mem::take(&mut self.data.awake);
         let board = self.board.borrow();
         self.seen = board.version();
         self.data = Data::of(&*board);
         self.data.storage = storage;
         self.data.updates = updates;
+        let now = self.data.awake.now;
+        self.data.awake = awake::Here { now, offset: awake::tz_offset(now), ..here };
+        // the opacity shows as it moves until it's saved; the editor follows your order changed elsewhere
+        if let Some(v) = self.opacity_moving {
+            self.data.terminal_config.opacity = v;
+        }
+        if let Some(e) = self.editing.as_mut() {
+            e.order.follow(&self.data.today_sections);
+        }
     }
 
     fn reload_settings(&mut self) {
@@ -346,6 +401,11 @@ impl SettingsView {
     /// Shows a page, the keys in the sidebar.
     pub fn show(&mut self, page: Page, cx: &mut Context<Self>) {
         self.stop_recording();
+        if page != self.page {
+            self.data.awake.open = None;
+            self.data.awake.asking = false;
+        }
+        self.drop_mcp(cx);
         self.page = page;
         self.side = Side::Pages;
         self.rebuild(true);
@@ -413,20 +473,143 @@ impl SettingsView {
     /// Return or Space on the stop: turns a switch, records a key.
     pub fn activate(&mut self, window: Option<&Window>, cx: &mut Context<Self>) {
         let Some(row) = self.stop.and_then(|i| self.rows.get(i)).cloned() else { return };
+        if self.page == Page::Machines {
+            if let Some(id) = row.id.as_deref() {
+                if self.awake_activate(id, cx) {
+                    return;
+                }
+            }
+        }
         match row.kind {
             Kind::Toggle { on, .. } => self.toggle(row.id.as_deref(), !on, cx),
             Kind::Key { action, .. } => self.record(action, false, window, cx),
+            // the MCP server form's and the Extensions page's (mcp_form.rs)
+            Kind::Field { .. } => self.start_typing(row.id.as_deref().unwrap_or_default(), cx),
+            Kind::Button { .. } => self.press_button(row.id.as_deref().unwrap_or_default(), cx),
+            Kind::Info { .. } if row.id.as_deref().is_some_and(rows::opens) => self.open_today(cx),
+            Kind::Info { .. } => {
+                self.open_row(row.id.as_deref().unwrap_or_default(), cx);
+            }
             _ => {}
         }
+    }
+
+    // ---- Machines' Keep awake (awake.rs)
+
+    /// Return on a row of Machines: a machine of the list opens its page; on a page, what the row does. False: not one
+    /// of these.
+    fn awake_activate(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        if awake::shown(&self.data).is_none() {
+            let all = next_board::awake::machines(&self.data.nodes);
+            let m = if id == "machines.list" { all.first().cloned() } else { id.strip_prefix("machines.machine.").map(str::to_string) };
+            let Some(m) = m else { return false };
+            self.data.awake.open = Some(m);
+            self.data.awake.asking = false;
+            self.rebuild(false);
+            self.stop = self.stops().first().copied();
+            self.reveal();
+            cx.notify();
+            return true;
+        }
+        match awake::activate(&self.data, id) {
+            Some(act) => {
+                self.awake_act(act, cx);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The machine page's own keys from any row (1–4, S, Z), ⌫ on a session, and Esc. True: it was the page's.
+    fn awake_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        let Some(machine) = awake::shown(&self.data) else { return false };
+        let several = next_board::awake::machines(&self.data.nodes).len() > 1;
+        match key {
+            "escape" if self.data.awake.asking => self.awake_act(awake::Act::Fold(false), cx),
+            "escape" if several => {
+                // back to the list, the keys on the machine
+                self.data.awake = awake::Here { open: None, asking: false, ..self.data.awake.clone() };
+                self.rebuild(false);
+                let all = next_board::awake::machines(&self.data.nodes);
+                let id = match all.iter().position(|m| *m == machine) {
+                    Some(0) | None => "machines.list".to_string(),
+                    Some(_) => format!("machines.machine.{machine}"),
+                };
+                self.stop = self.rows.iter().position(|r| r.id.as_deref() == Some(&id));
+                self.reveal();
+                cx.notify();
+            }
+            "delete" if self.stop_id() == Some("machines.session") => self.awake_act(awake::Act::Save(next_board::awake::Edit::Session(None)), cx),
+            k => match awake::key(&self.data, k) {
+                Some(act) => self.awake_act(act, cx),
+                None => return false,
+            },
+        }
+        true
+    }
+
+    /// Does what a press on the machine page asked: a change to the board (yours to make only), or the date row.
+    fn awake_act(&mut self, act: awake::Act, cx: &mut Context<Self>) {
+        let Some(machine) = awake::shown(&self.data) else { return };
+        match act {
+            awake::Act::Save(edit) => {
+                if !awake::can_change(&self.data, &machine) {
+                    return;
+                }
+                let ended = matches!(edit, next_board::awake::Edit::Session(None)) && self.stop_id() == Some("machines.session");
+                let from_row = matches!(edit, next_board::awake::Edit::Session(Some(_))) && self.stop_id() == Some("machines.untilrow");
+                self.data.awake.asking &= !from_row;
+                let r = self.board.borrow_mut().keep_awake(&machine, edit);
+                self.status = r.err();
+                self.read_board();
+                self.rebuild(false);
+                if ended || from_row {
+                    // the row went: the keys go on to the one it gave way to (Swift's session → hour, until row → its row)
+                    let to = if ended { "machines.hour" } else { "machines.for" };
+                    self.stop = self.rows.iter().position(|r| r.id.as_deref() == Some(to));
+                }
+            }
+            awake::Act::Fold(open) => {
+                if !awake::can_change(&self.data, &machine) {
+                    return;
+                }
+                self.data.awake.asking = open;
+                if open {
+                    self.data.awake.until = next_quarter(self.data.awake.now + 3600);
+                }
+                self.rebuild(false);
+                let to = if open { "machines.untilrow" } else { "machines.for" };
+                self.stop = self.rows.iter().position(|r| r.id.as_deref() == Some(to));
+                self.side = Side::Page;
+            }
+            awake::Act::Shift(by) => {
+                self.data.awake.until = (self.data.awake.until + by as i64 * 900).max(self.data.awake.now);
+                self.rebuild(false);
+            }
+        }
+        self.reveal();
+        cx.notify();
     }
 
     /// ← or → on the stop: the choice before or after. False: nothing here to change.
     pub fn change(&mut self, by: i32, cx: &mut Context<Self>) -> bool {
         let Some(row) = self.stop.and_then(|i| self.rows.get(i)).cloned() else { return false };
+        if row.id.as_deref() == Some("machines.untilrow") {
+            self.awake_act(awake::Act::Shift(by), cx);
+            return true;
+        }
         match row.kind {
             Kind::Choice { options, current, .. } => {
-                let next = (current as i32 + by).clamp(0, options.len() as i32 - 1) as usize;
-                self.choose(row.id.as_deref(), next, cx);
+                let n = options.len() as i32;
+                let next = if row.id.as_deref().is_some_and(rows::wraps) { (current as i32 + by).rem_euclid(n) } else { (current as i32 + by).clamp(0, n - 1) };
+                self.choose(row.id.as_deref(), next as usize, cx);
+                true
+            }
+            Kind::Slider { value, .. } => {
+                let next = rows::opacity_stepped(value, by);
+                if next != value {
+                    self.set_opacity(next, cx);
+                }
                 true
             }
             Kind::Themes { options, current } => {
@@ -440,14 +623,145 @@ impl SettingsView {
 
     /// A choice's `k`th option picked (←→, a click), by its row's id.
     fn choose(&mut self, id: Option<&str>, k: usize, cx: &mut Context<Self>) {
+        if let Some(edit) = id.and_then(|i| awake::choose(i, k)) {
+            self.awake_act(awake::Act::Save(edit), cx);
+            return;
+        }
         match id {
             Some("security.traces") => {
                 if let Some(new) = self.data.trace_days.and_then(|d| rows::trace_choices(d).get(k).copied()) {
                     self.pick_trace(new, cx);
                 }
             }
+            Some("general.links") => {
+                if let Some((open, _)) = rows::LINKS_CHOICES.get(k).filter(|(o, _)| *o != self.data.links_open) {
+                    self.send_config(next_board::LINKS_KEY, serde_json::json!(open.word()), cx);
+                }
+            }
+            Some("terminals.on-exit") => {
+                if let Some(o) = next_board::OnExit::ALL.get(k).filter(|o| **o != self.data.terminal_config.on_exit) {
+                    self.send_config(next_board::TERMINAL_ON_EXIT_KEY, serde_json::json!(o.word()), cx);
+                }
+            }
+            Some("terminals.theme") => {
+                let themes = rows::terminal_themes();
+                let now = themes.iter().position(|(id, _)| *id == self.data.terminal_config.theme).unwrap_or(0);
+                if let Some((id, _)) = themes.get(k).filter(|_| k != now) {
+                    self.send_config(next_board::TERMINAL_THEME_KEY, serde_json::json!(id), cx);
+                }
+            }
+            Some(id) if id.starts_with("mcp.edit.") => self.mcp_choose(id, k, cx),
             _ => self.set_zoom_step(k, cx),
         }
+    }
+
+    /// One of your settings kept in core (`Board::set_config`): shown at once, core told after. Why it couldn't be
+    /// sent shows under the page, as Swift's notice ("Couldn't save that: …"); one core turns down comes back the same
+    /// way (`refused`). This Mac's own says "for this Mac", as Swift's Updates does.
+    fn send_config(&mut self, key: &str, value: serde_json::Value, cx: &mut Context<Self>) {
+        let r = self.board.borrow_mut().set_config(vec![(key.to_string(), value)]);
+        let line = next_board::config_writes::refused_line(&[key.to_string()]);
+        self.status = r.err().map(|e| format!("{line}: {e}"));
+        self.read_board();
+        self.rebuild(false);
+        cx.notify();
+    }
+
+    /// The terminal opacity moved (←→, the tree): shown at once, and saved once it rests, so held keys are one change.
+    pub fn set_opacity(&mut self, value: f64, cx: &mut Context<Self>) {
+        let value = rows::opacity_stepped(value, 0);
+        self.opacity_moving = Some(value);
+        self.data.terminal_config.opacity = value;
+        self.rebuild(false);
+        self.opacity_moves += 1;
+        let moves = self.opacity_moves;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(OPACITY_REST).await;
+            let _ = this.update(cx, |v, cx| {
+                if v.opacity_moves == moves {
+                    v.save_opacity(cx);
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn save_opacity(&mut self, cx: &mut Context<Self>) {
+        if let Some(v) = self.opacity_moving.take() {
+            self.send_config(next_board::TERMINAL_OPACITY_KEY, serde_json::json!(v), cx);
+        }
+    }
+
+    // ---- Today's sections' editor (EditToday.swift's Mac sheet)
+
+    /// Return on Today's sections: the editor, from your order as it is.
+    pub fn open_today(&mut self, cx: &mut Context<Self>) {
+        self.editing = Some(Editing { order: today_edit::TodayOrder::new(&self.data.today_sections), picked: None, problem: None });
+        cx.notify();
+    }
+
+    /// ↑↓ in the editor: the row before or after, stopping at either end.
+    pub fn edit_step(&mut self, by: i32, cx: &mut Context<Self>) {
+        let Some(e) = self.editing.as_mut() else { return };
+        let rows: Vec<String> = e.order.rows().iter().map(|r| r.id.clone()).collect();
+        let i = e.current().and_then(|c| rows.iter().position(|r| *r == c)).unwrap_or(0) as i32;
+        e.picked = rows.get((i + by).clamp(0, rows.len() as i32 - 1) as usize).cloned();
+        cx.notify();
+    }
+
+    /// ⌥↑↓: the row picked up or down, if it's shown.
+    pub fn edit_move(&mut self, by: i32, cx: &mut Context<Self>) {
+        let Some(e) = self.editing.as_mut() else { return };
+        if let Some(id) = e.current() {
+            e.order.move_by(&id, by);
+            e.picked = Some(id);
+        }
+        cx.notify();
+    }
+
+    /// Space: the row picked hidden or shown, the pick staying on it (`id`: that row, a click's).
+    pub fn edit_toggle(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        let Some(e) = self.editing.as_mut() else { return };
+        if let Some(id) = id.or_else(|| e.current()) {
+            e.order.toggle(&id);
+            e.picked = Some(id);
+        }
+        cx.notify();
+    }
+
+    /// ⌫: the row picked hidden, if it's shown.
+    pub fn edit_hide(&mut self, cx: &mut Context<Self>) {
+        let Some(e) = self.editing.as_mut() else { return };
+        if let Some(id) = e.current().filter(|id| e.order.is_shown(id)) {
+            e.order.hide(&id);
+            e.picked = Some(id);
+        }
+        cx.notify();
+    }
+
+    /// Save (Return): your order to the board, shown at once; nothing changed, it just closes. Why it couldn't be sent
+    /// stays in the editor, as Swift's "Couldn't save: …".
+    pub fn edit_save(&mut self, cx: &mut Context<Self>) {
+        let Some(e) = self.editing.as_mut() else { return };
+        if e.order.changed() {
+            let ids = e.order.ids().to_vec();
+            if let Err(why) = self.board.borrow_mut().set_config(vec![(next_board::TODAY_KEY.into(), serde_json::json!(ids))]) {
+                e.problem = Some(format!("Couldn't save: {why}"));
+                cx.notify();
+                return;
+            }
+        }
+        self.editing = None;
+        self.read_board();
+        self.rebuild(false);
+        cx.notify();
+    }
+
+    /// Cancel (Esc): nothing sent.
+    pub fn edit_cancel(&mut self, cx: &mut Context<Self>) {
+        self.editing = None;
+        cx.notify();
     }
 
     /// Traces kept for picked, by the workspace's owner or an admin (TraceKeepState.pick): a shorter time deletes words,
@@ -504,8 +818,17 @@ impl SettingsView {
 
     /// A switch's row (by its id) turned on or off.
     fn toggle(&mut self, id: Option<&str>, on: bool, cx: &mut Context<Self>) {
+        if let Some(edit) = id.and_then(|i| awake::toggle(i, on)) {
+            self.awake_act(awake::Act::Save(edit), cx);
+            return;
+        }
         match id {
+            Some(id) if id.starts_with("mcp.edit.") => {
+                self.mcp_toggle(id, on, cx);
+            }
             Some("general.vim") => self.set_vim(on, cx),
+            // this Mac's own, on its own layer (Swift's setMacUpdates)
+            Some("general.updates") => self.send_config(next_board::MAC_UPDATES_KEY, serde_json::json!(on), cx),
             _ => self.set_notifications(on, cx),
         }
     }
@@ -705,6 +1028,19 @@ impl SettingsView {
             return true;
         }
         let Some(s) = Stroke::from_gpui(ks) else { return false };
+        if self.editing.is_some() {
+            // the editor is a sheet, as Swift's: its keys, and nothing under it
+            match s.key.as_str() {
+                "up" | "down" if s.mods == 0 => self.edit_step(if s.key == "up" { -1 } else { 1 }, cx),
+                "up" | "down" if s.mods == next_actions::OPT => self.edit_move(if s.key == "up" { -1 } else { 1 }, cx),
+                "space" if s.mods == 0 => self.edit_toggle(None, cx),
+                "delete" if s.mods == 0 => self.edit_hide(cx),
+                "enter" if s.mods == 0 => self.edit_save(cx),
+                "escape" if s.mods == 0 => self.edit_cancel(cx),
+                _ => {}
+            }
+            return true;
+        }
         if self.asking.is_some() {
             // the question is modal, as Swift's alert: ↩ deletes, Esc cancels, other keys do nothing
             match s.key.as_str() {
@@ -713,6 +1049,10 @@ impl SettingsView {
                 _ => {}
             }
             return true;
+        }
+        // the GitHub sheet, a removal's question, the MCP server form and its field (mcp_form.rs)
+        if let Some(handled) = self.mcp_key(&s, window, cx) {
+            return handled;
         }
         let typing = self.search.focus_handle(cx).is_focused(window);
         let ctrl = s.mods == next_actions::CTRL;
@@ -742,6 +1082,9 @@ impl SettingsView {
         }
         let plain = s.mods == 0;
         let shift = s.mods == next_actions::SHIFT;
+        if self.side == Side::Page && plain && self.page == Page::Machines && self.awake_key(&s.key, cx) {
+            return true;
+        }
         match self.side {
             Side::Search | Side::Pages => match s.key.as_str() {
                 "down" | "j" if plain => self.step_page(1, cx),
@@ -981,6 +1324,12 @@ impl SettingsView {
         if self.asking.is_some() {
             return vec![("Return", "delete older words"), ("Esc", "cancel")];
         }
+        if self.editing.is_some() {
+            return vec![("↑↓", "pick"), ("⌥↑↓", "move"), ("Space", "hide or show"), ("Return", "save"), ("Esc", "cancel")];
+        }
+        if let Some(h) = self.mcp_hints() {
+            return h;
+        }
         let here = self.stop.and_then(|i| self.rows.get(i)).map(|r| &r.kind);
         match self.side {
             Side::Search => vec![("↑↓", "results"), ("Return", "go"), ("Esc", "clear")],
@@ -989,8 +1338,15 @@ impl SettingsView {
                     vec![("↑↓", "rows"), ("Return", "record"), ("+", "add"), ("⌫", "none"), ("D", "default"), ("Esc", "back")]
                 }
                 Some(Kind::Toggle { .. }) => vec![("↑↓", "rows"), ("Return", "turn on or off"), ("Esc", "back"), ("⌃Tab", "next page")],
-                Some(Kind::Choice { .. } | Kind::Themes { .. }) => {
+                Some(Kind::Action { .. }) if self.page == Page::Machines => {
+                    vec![("↑↓", "rows"), ("Return", "do it"), ("1–4", "mode"), ("S", "until…"), ("Z", "sleep"), ("Esc", "back")]
+                }
+                Some(Kind::Action { .. }) => vec![("↑↓", "rows"), ("Return", "do it"), ("Esc", "back")],
+                Some(Kind::Choice { .. } | Kind::Themes { .. } | Kind::Slider { .. }) => {
                     vec![("↑↓", "rows"), ("←→", "change"), ("Esc", "back"), ("⌃Tab", "next page")]
+                }
+                Some(Kind::Info { .. }) if self.stop_id().is_some_and(rows::opens) => {
+                    vec![("↑↓", "rows"), ("Return", "edit"), ("Esc", "back"), ("⌃Tab", "next page")]
                 }
                 _ => vec![("↑↓", "rows"), ("Esc", "back"), ("⌃Tab", "next page")],
             },
@@ -999,6 +1355,11 @@ impl SettingsView {
             }
             Side::Pages => vec![("↑↓", "results"), ("Return", "go"), ("Esc", "clear")],
         }
+    }
+
+    /// Where a choice's options' node ids start: each choice on the page has a hundred of its own, in the page's order.
+    fn option_base(&self, ix: usize) -> u64 {
+        A_OPTION0 + 100 * self.rows[..ix.min(self.rows.len())].iter().filter(|r| matches!(r.kind, Kind::Choice { .. })).count() as u64
     }
 
     fn card(&self, ix: usize, p: &Palette) -> gpui::Stateful<gpui::Div> {
@@ -1097,7 +1458,15 @@ impl SettingsView {
                         .child(div().size(rems(0.4375)).rounded_full().bg(c))
                         .child(text)
                 }))
-                .when(row.id.is_some(), |d| d.on_click(cx.listener(move |v, _, _, cx| v.select(ix, cx))))
+                .when(row.id.is_some(), |d| {
+                    let opens = row.id.as_deref().is_some_and(rows::opens);
+                    d.when(opens, |d| d.cursor_pointer()).on_click(cx.listener(move |v, _, window, cx| {
+                        v.select(ix, cx);
+                        if opens {
+                            v.activate(Some(window), cx);
+                        }
+                    }))
+                })
                 .into_any_element(),
             Kind::Toggle { title, on } => self
                 .card(ix, &p)
@@ -1124,7 +1493,9 @@ impl SettingsView {
                     v.toggle(id.as_deref(), !on, cx);
                 }))
                 .into_any_element(),
-            Kind::Choice { title, options, current } => self
+            Kind::Choice { title, options, current } => {
+                let base = self.option_base(ix);
+                self
                 .card(ix, &p)
                 .flex_col()
                 .gap_2()
@@ -1141,7 +1512,7 @@ impl SettingsView {
                         .text_sm()
                         .bg(if on { p.accent } else { p.edge })
                         .text_color(if on { p.ink } else { p.text })
-                        .child(track(&self.rects, A_OPTION0 + k as u64))
+                        .child(track(&self.rects, base + k as u64))
                         .child(o)
                         .on_click(cx.listener(move |v, _, _, cx| {
                             v.select(ix, cx);
@@ -1150,7 +1521,49 @@ impl SettingsView {
                         }))
                 })))
                 .on_click(cx.listener(move |v, _, _, cx| v.select(ix, cx)))
+                .into_any_element()
+            }
+            Kind::Action { title, detail, shortcut, on } => self
+                .card(ix, &p)
+                .items_center()
+                .gap_3()
+                .cursor_pointer()
+                .child(div().flex_none().w(rems(1.0)).text_color(p.done).font_weight(FontWeight::BOLD).child(if on { "✓" } else { "" }))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(rems(0.125))
+                        .child(title)
+                        .children(detail.map(|d| div().text_xs().text_color(p.dim).child(d))),
+                )
+                .children(shortcut.map(|k| div().flex_none().text_xs().font_family("Menlo").text_color(p.dim).child(k)))
+                .on_click(cx.listener(move |v, _, window, cx| {
+                    v.select(ix, cx);
+                    v.activate(Some(window), cx);
+                }))
                 .into_any_element(),
+            Kind::Slider { title, value } => {
+                let fill = ((value - next_board::LEAST_OPACITY) / (1. - next_board::LEAST_OPACITY)).clamp(0., 1.) as f32;
+                self.card(ix, &p)
+                    .items_center()
+                    .gap_3()
+                    .child(div().flex_1().child(title))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(rems(10.))
+                            .h(rems(0.375))
+                            .rounded_full()
+                            .bg(p.edge)
+                            .child(div().h_full().w(gpui::relative(fill)).rounded_full().bg(p.accent)),
+                    )
+                    .child(div().flex_none().w(rems(2.5)).text_right().text_sm().text_color(p.dim).child(rows::percent(value)))
+                    .on_click(cx.listener(move |v, _, _, cx| v.select(ix, cx)))
+                    .into_any_element()
+            }
             Kind::Themes { options, current } => self
                 .card(ix, &p)
                 .flex_wrap()
@@ -1228,6 +1641,8 @@ impl SettingsView {
                     }))
                     .into_any_element()
             }
+            field @ Kind::Field { .. } => self.field_el(ix, field, &p, cx),
+            Kind::Button { title, role, enabled } => self.button_el(ix, title, role, enabled, &p, cx),
         };
         div().px(rems(1.5)).pb(rems(0.25)).child(body).into_any_element()
     }
@@ -1311,6 +1726,7 @@ impl Render for SettingsView {
             self.focus_pages = false;
             window.focus(&self.focus);
         }
+        self.mcp_focus(window, cx);
         if window.focused(cx).is_none() {
             window.focus(&self.focus);
         }
@@ -1324,6 +1740,8 @@ impl Render for SettingsView {
         let hints = self.hints(cx);
         let status = self.status.clone();
         let ask = self.asking.map(|days| self.ask_el(days, &p, cx));
+        let edit = self.editing.is_some().then(|| self.edit_el(&p, cx));
+        let mcp = self.mcp_overlay(&p, cx);
         div()
             .id("settings")
             .key_context("Settings")
@@ -1387,6 +1805,8 @@ impl Render for SettingsView {
                     ),
             )
             .children(ask)
+            .children(edit)
+            .children(mcp)
     }
 }
 
@@ -1437,6 +1857,141 @@ impl SettingsView {
             );
         div()
             .id("trace-ask")
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(tint(p.bottom, 0.5))
+            .child(card)
+            .into_any_element()
+    }
+
+    /// Today's sections' editor (EditToday.swift's Mac sheet): Shown, numbered, then More to add; what couldn't be
+    /// saved under them; its keys, Cancel and Save. Modal: a click beside it reaches nothing under it.
+    fn edit_el(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let Some(e) = self.editing.as_ref() else { return div().into_any_element() };
+        let current = e.current();
+        let shown = e.order.shown();
+        let hidden = e.order.hidden();
+        let row = |k: usize, s: &today_edit::Section, number: Option<usize>| {
+            let on = current.as_deref() == Some(s.id.as_str());
+            let id = s.id.clone();
+            div()
+                .id(("today-edit-row", k))
+                .relative()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .cursor_pointer()
+                .bg(if on { tint(p.accent, 0.22) } else { tint(p.accent, 0.) })
+                .border_1()
+                .border_color(if on { tint(p.accent, 0.6) } else { tint(p.accent, 0.) })
+                .child(track(&self.rects, A_EDIT_ROW0 + k as u64))
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .size(rems(1.125))
+                        .rounded_sm()
+                        .bg(p.edge)
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(if number.is_some() { p.dim } else { p.done })
+                        .child(number.map(|n| n.to_string()).unwrap_or_else(|| "+".into())),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_w_0()
+                        .text_color(if number.is_some() { p.text } else { p.dim })
+                        .child(div().font_weight(if number.is_some() { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).child(s.title.clone()))
+                        .when(!s.detail.is_empty(), |d| d.child(div().text_xs().text_color(p.dim).child(s.detail.clone()))),
+                )
+                .on_click(cx.listener(move |v, ev: &gpui::ClickEvent, _, cx| {
+                    if let Some(e) = v.editing.as_mut() {
+                        e.picked = Some(id.clone());
+                    }
+                    if ev.click_count() >= 2 {
+                        v.edit_toggle(Some(id.clone()), cx);
+                    }
+                    cx.notify();
+                }))
+                .into_any_element()
+        };
+        let heading = |t: &'static str| div().pt_2().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.dim).child(t.to_uppercase());
+        let mut list = div().flex().flex_col().gap(rems(0.125)).child(heading("Shown"));
+        if shown.is_empty() {
+            list = list.child(div().px_2().py_1().text_sm().text_color(p.dim).child("None: Today shows only the date."));
+        }
+        for (k, s) in shown.iter().enumerate() {
+            list = list.child(row(k, s, Some(k + 1)));
+        }
+        if !hidden.is_empty() {
+            list = list.child(heading("More to add"));
+            for (k, s) in hidden.iter().enumerate() {
+                list = list.child(row(shown.len() + k, s, None));
+            }
+        }
+        let mut notes = vec![];
+        if e.order.overtaken() {
+            notes.push(today_edit::OVERTAKEN.to_string());
+        }
+        notes.extend(e.problem.clone());
+        let button = |id: &'static str, a: u64, words: &'static str, default: bool| {
+            div()
+                .id(id)
+                .relative()
+                .px_3()
+                .py_1()
+                .rounded_md()
+                .cursor_pointer()
+                .text_sm()
+                .font_weight(if default { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                .bg(if default { p.accent } else { p.edge })
+                .text_color(if default { p.ink } else { p.text })
+                .child(track(&self.rects, a))
+                .child(words)
+        };
+        let card = div()
+            .relative()
+            .w(rems(30.))
+            .max_h(rems(34.))
+            .p_4()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .rounded_lg()
+            .border_1()
+            .border_color(p.edge)
+            .bg(p.top)
+            .shadow_lg()
+            .child(track(&self.rects, A_EDIT))
+            .child(div().text_lg().font_weight(FontWeight::BOLD).child("Today's sections"))
+            .child(div().text_sm().text_color(p.dim).child("What Today shows, and in what order: app.today.sections, in app.toml too"))
+            .child(div().id("today-edit-list").flex_1().min_h_0().overflow_y_scroll().child(list))
+            .children(notes.into_iter().map(|n| div().text_sm().text_color(p.dim).child(n)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .pt_2()
+                    .child(div().flex_1().text_xs().text_color(p.dim).child("↑↓ pick   ⌥↑↓ move   space hide or show"))
+                    .child(button("today-edit-cancel", A_EDIT_CANCEL, "Cancel", false).on_click(cx.listener(|v, _, _, cx| v.edit_cancel(cx))))
+                    .child(button("today-edit-save", A_EDIT_SAVE, "Save", true).on_click(cx.listener(|v, _, _, cx| v.edit_save(cx)))),
+            );
+        div()
+            .id("today-edit")
             .absolute()
             .top_0()
             .left_0()
@@ -1568,7 +2123,12 @@ impl Screen for SettingsView {
                     n
                 }
                 Kind::Info { title, lines, badge, .. } => {
-                    let mut n = Node::new(Role::Label);
+                    // one that opens something is a button (Today's sections' Edit…)
+                    let opens = row.id.as_deref().is_some_and(rows::opens);
+                    let mut n = Node::new(if opens { Role::Button } else { Role::Label });
+                    if opens {
+                        n.add_action(A11yAction::Click);
+                    }
                     let mut words = vec![title.clone()];
                     words.extend(lines.iter().cloned());
                     if let Some((b, _)) = badge {
@@ -1584,12 +2144,26 @@ impl Screen for SettingsView {
                     n.add_action(A11yAction::Click);
                     n
                 }
+                Kind::Slider { title, value } => {
+                    let mut n = Node::new(Role::Slider);
+                    n.set_label(title.clone());
+                    n.set_value(rows::percent(*value));
+                    n.set_numeric_value((value * 100.).round());
+                    n.set_min_numeric_value(next_board::LEAST_OPACITY * 100.);
+                    n.set_max_numeric_value(100.);
+                    n.set_numeric_value_step(5.);
+                    n.add_action(A11yAction::Increment);
+                    n.add_action(A11yAction::Decrement);
+                    n.add_action(A11yAction::SetValue);
+                    n
+                }
                 Kind::Choice { title, options, current } => {
                     let mut n = Node::new(Role::RadioGroup);
                     n.set_label(title.clone());
                     let mut opts = vec![];
+                    let base = self.option_base(ix);
                     for (k, o) in options.iter().enumerate() {
-                        let oid = A_OPTION0 + k as u64;
+                        let oid = base + k as u64;
                         let mut on = Node::new(Role::RadioButton);
                         on.set_label(o.clone());
                         on.set_toggled(if k == *current { Toggled::True } else { Toggled::False });
@@ -1618,6 +2192,20 @@ impl Screen for SettingsView {
                     n.set_children(opts);
                     n
                 }
+                Kind::Action { title, detail, shortcut, on } => {
+                    let mut n = Node::new(Role::Button);
+                    let mut words = vec![title.clone()];
+                    words.extend(detail.iter().cloned());
+                    if *on {
+                        words.push("in force".into());
+                    }
+                    n.set_label(words.join(", "));
+                    if let Some(k) = shortcut {
+                        n.set_keyboard_shortcut(k.clone());
+                    }
+                    n.add_action(A11yAction::Click);
+                    n
+                }
                 Kind::Key { action, name, keys, .. } => {
                     let mut n = Node::new(Role::Button);
                     let recording = self.recording.as_ref().is_some_and(|r| &r.action == action);
@@ -1633,6 +2221,24 @@ impl Screen for SettingsView {
                     n.set_value(self.keys.keys(action).iter().map(Trigger::text).collect::<Vec<_>>().join(", "));
                     n.add_action(A11yAction::Click);
                     n.add_action(A11yAction::SetValue);
+                    n
+                }
+                Kind::Field { title, value, .. } => {
+                    let mut n = Node::new(Role::TextInput);
+                    n.set_label(title.clone());
+                    n.set_value(value.clone());
+                    n.add_action(A11yAction::Click);
+                    n.add_action(A11yAction::SetValue);
+                    n
+                }
+                Kind::Button { title, enabled, .. } => {
+                    let mut n = Node::new(Role::Button);
+                    n.set_label(title.clone());
+                    if *enabled {
+                        n.add_action(A11yAction::Click);
+                    } else {
+                        n.set_disabled();
+                    }
                     n
                 }
             };
@@ -1671,6 +2277,52 @@ impl Screen for SettingsView {
             // the default button, as an alert's: ↩ presses it
             focus = Some(NodeId(A_ASK_YES));
         }
+        self.mcp_fragment(&mut nodes, &mut kids, &mut focus, &rects);
+
+        if let Some(e) = &self.editing {
+            let current = e.current();
+            let shown = e.order.shown().len();
+            let mut ids = vec![];
+            for (k, s) in e.order.rows().iter().enumerate() {
+                let id = A_EDIT_ROW0 + k as u64;
+                let mut n = Node::new(Role::ListItem);
+                let place = if k < shown { format!("shown, {}", k + 1) } else { "not shown".to_string() };
+                let mut words = vec![s.title.clone()];
+                if !s.detail.is_empty() {
+                    words.push(s.detail.clone());
+                }
+                words.push(place);
+                n.set_label(words.join(", "));
+                n.set_selected(current.as_deref() == Some(s.id.as_str()));
+                n.add_action(A11yAction::Click);
+                bounds(&mut n, &rects, id);
+                nodes.push((NodeId(id), n));
+                ids.push(NodeId(id));
+                if current.as_deref() == Some(s.id.as_str()) {
+                    focus = Some(NodeId(id));
+                }
+            }
+            for (id, words) in [(A_EDIT_CANCEL, "Cancel"), (A_EDIT_SAVE, "Save")] {
+                let mut b = Node::new(Role::Button);
+                b.set_label(words);
+                b.add_action(A11yAction::Click);
+                bounds(&mut b, &rects, id);
+                nodes.push((NodeId(id), b));
+                ids.push(NodeId(id));
+            }
+            let mut edit = Node::new(Role::Dialog);
+            edit.set_label("Today's sections");
+            let mut said = vec!["What Today shows, and in what order".to_string()];
+            if e.order.overtaken() {
+                said.push(today_edit::OVERTAKEN.into());
+            }
+            said.extend(e.problem.clone());
+            edit.set_description(said.join(". "));
+            edit.set_children(ids);
+            bounds(&mut edit, &rects, A_EDIT);
+            nodes.push((NodeId(A_EDIT), edit));
+            kids.push(NodeId(A_EDIT));
+        }
 
         let mut hints = Node::new(Role::Label);
         hints.set_label(self.hints(cx).iter().map(|(k, w)| format!("{k} {w}")).collect::<Vec<_>>().join(", "));
@@ -1695,11 +2347,24 @@ impl Screen for SettingsView {
             Some(ActionData::Value(v)) => Some(v.to_string()),
             _ => None,
         };
+        if let Some(r) = self.mcp_act(id, req.action, cx) {
+            return r;
+        }
         match (id, req.action) {
             (A_ASK_CANCEL, A11yAction::Click) => self.cancel_trace(cx),
             (A_ASK_YES, A11yAction::Click) => self.confirm_trace(cx),
             // while the question is up, nothing under it
             _ if self.asking.is_some() => return false,
+            (A_EDIT_CANCEL, A11yAction::Click) => self.edit_cancel(cx),
+            (A_EDIT_SAVE, A11yAction::Click) => self.edit_save(cx),
+            // a row of the editor: hidden or shown, as a double click
+            (i, A11yAction::Click) if self.editing.is_some() && (A_EDIT_ROW0..A_EDIT_ROW0 + 40).contains(&i) => {
+                let id = self.editing.as_ref().and_then(|e| e.order.rows().get((i - A_EDIT_ROW0) as usize).map(|r| r.id.clone()));
+                let Some(id) = id else { return false };
+                self.edit_toggle(Some(id), cx);
+            }
+            // while the editor is up, nothing under it
+            _ if self.editing.is_some() => return false,
             (A_SEARCH, A11yAction::SetValue) => self.set_query(value.as_deref().unwrap_or(""), cx),
             (A_SEARCH, A11yAction::Focus) => {
                 self.side = Side::Search;
@@ -1723,13 +2388,14 @@ impl Screen for SettingsView {
                 }
             }
             (i, A11yAction::Click) if (A_OPTION0..A_ROW0).contains(&i) => {
-                // the page's choice (one a page: Zoom on General, Traces kept for on Privacy & Security)
-                let ix = self.rows.iter().position(|r| matches!(r.kind, Kind::Choice { .. }));
-                if let Some(ix) = ix {
-                    self.select(ix, cx);
-                }
-                let id = ix.and_then(|ix| self.rows[ix].id.clone());
-                self.choose(id.as_deref(), (i - A_OPTION0) as usize, cx);
+                // the page's nth choice (a hundred ids each, in order), its kth option
+                let (nth, k) = (((i - A_OPTION0) / 100) as usize, ((i - A_OPTION0) % 100) as usize);
+                let Some(ix) = self.rows.iter().enumerate().filter(|(_, r)| matches!(r.kind, Kind::Choice { .. })).map(|(ix, _)| ix).nth(nth) else {
+                    return false;
+                };
+                self.select(ix, cx);
+                let id = self.rows[ix].id.clone();
+                self.choose(id.as_deref(), k, cx);
             }
             (i, action) if i >= A_ROW0 => {
                 let ix = (i - A_ROW0) as usize;
@@ -1739,9 +2405,31 @@ impl Screen for SettingsView {
                         self.select(ix, cx);
                         self.toggle(row.id.as_deref(), !on, cx);
                     }
+                    (Kind::Info { .. }, A11yAction::Click) if row.id.as_deref().is_some_and(rows::opens) => {
+                        self.select(ix, cx);
+                        self.open_today(cx);
+                    }
+                    (Kind::Slider { value, .. }, A11yAction::Increment | A11yAction::Decrement) => {
+                        self.select(ix, cx);
+                        let next = rows::opacity_stepped(value, if action == A11yAction::Increment { 1 } else { -1 });
+                        if next != value {
+                            self.set_opacity(next, cx);
+                        }
+                    }
+                    // "60%", "60" or "0.6"
+                    (Kind::Slider { .. }, A11yAction::SetValue) => {
+                        self.select(ix, cx);
+                        let v = value.unwrap_or_default();
+                        let Ok(n) = v.trim().trim_end_matches('%').trim().parse::<f64>() else { return false };
+                        self.set_opacity(if n > 1. || v.contains('%') { n / 100. } else { n }, cx);
+                    }
                     (Kind::Key { action, .. }, A11yAction::Click) => {
                         self.select(ix, cx);
                         self.record(action, false, None, cx);
+                    }
+                    (Kind::Action { .. }, A11yAction::Click) => {
+                        self.select(ix, cx);
+                        self.activate(None, cx);
                     }
                     // "opt+cmd+9, ctrl+w>h": its keys at once ("" for none, "default" for its own)
                     (Kind::Key { action, .. }, A11yAction::SetValue) => {
@@ -1753,6 +2441,25 @@ impl Screen for SettingsView {
                             Some(v.split(',').map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).collect())
                         };
                         self.set_keys(&action, list, cx);
+                    }
+                    (Kind::Button { .. }, A11yAction::Click) => {
+                        self.select(ix, cx);
+                        self.press_button(row.id.as_deref().unwrap_or_default(), cx);
+                    }
+                    (Kind::Field { .. }, A11yAction::Click) => {
+                        self.select(ix, cx);
+                        self.start_typing(row.id.as_deref().unwrap_or_default(), cx);
+                    }
+                    // a field's words at once
+                    (Kind::Field { .. }, A11yAction::SetValue) => {
+                        self.select(ix, cx);
+                        let id = row.id.clone().unwrap_or_default();
+                        if let Some(f) = self.mcp.form.as_mut() {
+                            f.set(&id, &value.unwrap_or_default());
+                            f.problem = None;
+                        }
+                        self.rebuild(false);
+                        cx.notify();
                     }
                     (_, A11yAction::Click) => self.select(ix, cx),
                     _ => return false,
@@ -1781,3 +2488,8 @@ pub fn ensure(file: &Path) {
 
 #[cfg(test)]
 mod tests;
+
+/// The quarter of an hour at or after `t`: where the date row starts, as Swift's picker does an hour from now.
+fn next_quarter(t: i64) -> i64 {
+    (t + 899) / 900 * 900
+}

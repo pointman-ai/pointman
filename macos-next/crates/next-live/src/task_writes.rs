@@ -183,9 +183,14 @@ pub(crate) fn replan(shared: &Arc<Shared>, client: &Client, item: &str, end: Pla
         None => json!({}),
     };
     let late: crate::writes::Late = Box::new(move |st: &State| {
-        let rev = item_field(st, &id3, "revision").flatten().and_then(|r| r.as_i64()).unwrap_or(0);
         let (method, key) = if epic { ("UpdateEpic", "epic") } else { ("UpdateTask", "task") };
-        Some((method, json!({key: {"id": id3}, "changes": {"work": work}, "updateMask": format!("work.{f}"), "revision": rev})))
+        let mut req = json!({key: {"id": id3}, "changes": {"work": work}, "updateMask": format!("work.{f}")});
+        // Core's revisions start at 1, so 0 would always be stale: with none loaded the write goes without one, which
+        // core takes as "whatever it's at" (the mask still keeps it to this one end).
+        if let Some(rev) = item_field(st, &id3, "revision").flatten().and_then(|r| r.as_i64()).filter(|r| *r > 0) {
+            req["revision"] = json!(rev);
+        }
+        Some((method, req))
     });
     send(shared, client, Job {
         method: "UpdateTask",
@@ -239,12 +244,17 @@ mod tests {
 
     /// A stand-in core with one project and one task (VEL-40, Todo, target 13 Nov, revision 4); each write is answered
     /// as `answer` says, a moment later, with the task as core then has it.
-    fn core(answer: Arc<Mutex<Answer>>) -> (String, next_device::stand_in::Seen) {
-        let rev = Arc::new(AtomicU32::new(4));
+    /// The stand-in core with the task at revision `first` (0: listed without one, as the API's JSON leaves out a 0).
+    fn core_at(answer: Arc<Mutex<Answer>>, first: u32) -> (String, next_device::stand_in::Seen) {
+        let rev = Arc::new(AtomicU32::new(first.max(4)));
         let task = move |rev: u32, state: &str, cat: &str, target: Value| {
-            json!({"id": "task_40", "ref": "VEL-40", "project": {"id": "project_1", "name": "VEL"},
+            let mut t = json!({"id": "task_40", "ref": "VEL-40", "project": {"id": "project_1", "name": "VEL"},
                 "work": {"title": "Ship it", "kind": "task", "state": {"kind": "task", "name": state, "category": cat},
-                         "target": target, "revision": rev}})
+                         "target": target, "revision": rev}});
+            if rev == 0 {
+                t["work"].as_object_mut().unwrap().remove("revision");
+            }
+            t
         };
         next_device::stand_in::core(move |method, path, body| {
             let (route, _) = path.split_once('?').unwrap_or((path, ""));
@@ -252,7 +262,7 @@ mod tests {
             match (method, route) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
                 ("GET", "/v1/workspaces/ws_1/projects") => (200, json!({"projects": [{"id": "project_1", "key": "VEL"}]})),
-                ("GET", "/v1/workspaces/ws_1/tasks") => (200, json!({"tasks": [task(4, "Todo", "CATEGORY_TODO", target)]})),
+                ("GET", "/v1/workspaces/ws_1/tasks") => (200, json!({"tasks": [task(first, "Todo", "CATEGORY_TODO", target)]})),
                 ("GET", "/v1/workspaces/ws_1/epics") => (200, json!({"epics": [{"id": "epic_2", "ref": "VEL-E2", "project": {"id": "project_1", "name": "VEL"},
                     "work": {"title": "Writes", "kind": "epic", "start": {"year": 2026, "month": 11, "day": 2}, "revision": 9}}]})),
                 ("GET", _) => (200, json!({})),
@@ -295,8 +305,12 @@ mod tests {
     }
 
     fn board() -> (LiveBoard, next_device::stand_in::Seen, Arc<Mutex<Answer>>) {
+        board_at(4)
+    }
+
+    fn board_at(first: u32) -> (LiveBoard, next_device::stand_in::Seen, Arc<Mutex<Answer>>) {
         let answer = Arc::new(Mutex::new(Answer::Take));
-        let (url, seen) = core(answer.clone());
+        let (url, seen) = core_at(answer.clone(), first);
         let b = LiveBoard::open(&url, "tok");
         until("the first load", || b.loaded());
         b.tasks("VEL");
@@ -370,6 +384,20 @@ mod tests {
         b.replan("VEL-40", PlanEnd::Target, None).unwrap();
         until("the clear", || writes(&seen).len() == 3);
         assert_eq!(writes(&seen)[2].2, json!({"task": {"id": "task_40"}, "changes": {"work": {}}, "updateMask": "work.target", "revision": 6}));
+        assert!(b.take_refused().is_empty());
+    }
+
+    #[test]
+    fn a_replan_of_a_task_with_no_revision_loaded_goes_without_one() {
+        let (mut b, seen, _) = board_at(0);
+        assert_eq!(revision(&task(&b)), 0, "listed without one");
+        b.replan("VEL-40", PlanEnd::Target, Some((2026, 11, 15))).unwrap();
+        until("core's answer", || revision(&task(&b)) == 5);
+        assert_eq!(writes(&seen)[0].2, json!({"task": {"id": "task_40"}, "changes": {"work": {"target": {"year": 2026, "month": 11, "day": 15}}},
+            "updateMask": "work.target"}), "no revision: core's start at 1, so 0 would always be stale");
+        b.replan("VEL-40", PlanEnd::Target, Some((2026, 11, 16))).unwrap();
+        until("the second", || writes(&seen).len() == 2);
+        assert_eq!(writes(&seen)[1].2["revision"], json!(5), "once core's answer brings one, at it");
         assert!(b.take_refused().is_empty());
     }
 

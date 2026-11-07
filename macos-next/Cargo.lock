@@ -3878,6 +3878,7 @@ dependencies = [
  "buffa",
  "gpui",
  "gpui-a11y",
+ "libc",
  "next-actions",
  "next-board",
  "next-theme",

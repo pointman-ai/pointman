@@ -1,7 +1,7 @@
 //! Settings' reads (VEL-47): the workspace's Traces kept for (GetWorkspace's `trace_days`, and your `role` there),
 //! the vault's items by name (ListSecrets), where web links open, your terminal panes' settings and whether this Mac
-//! checks for updates (GetConfig's `app.links.open`, `app.panes.terminal.*`, `app.mac.updates`). Also where a post is
-//! (GetPost), for a link to it.
+//! checks for updates (GetConfig's `app.links.open`, `app.panes.terminal.*`, `app.mac.updates`: read in
+//! config_writes.rs, which changes them too). Also where a post is (GetPost), for a link to it.
 //!
 //! One write (VEL-46): an owner's or admin's Traces kept for (UpdateWorkspace `{changes: {traceDays}}`, as Swift's
 //! `setTraceDays`), shown at once and sent on the writer (writes.rs): one core turns down is put back unless it's been
@@ -31,6 +31,7 @@ pub(crate) fn workspace_of(shared: &Shared, client: &Client) -> Result<(), Strin
     let mut st = shared.state.lock().unwrap();
     st.trace_days = got.workspace.as_option().and_then(|w| w.trace_days);
     st.owns_workspace = got.workspace.as_option().map(owns);
+    st.owner_of_workspace = got.workspace.as_option().map(|w| w.role.as_known() == Some(pb::member::Role::ROLE_OWNER));
     Ok(())
 }
 
@@ -78,24 +79,6 @@ pub(crate) fn set_trace_days(shared: &Arc<Shared>, client: &Client, days: i32) -
 pub(crate) fn secrets_of(shared: &Shared, client: &Client) -> Result<(), String> {
     let got: pb::ListSecretsResponse = call(client, "ListSecrets", json!({}))?;
     shared.state.lock().unwrap().secrets = got.secrets;
-    Ok(())
-}
-
-/// Your settings as this device has them (GetConfig): where web links open, Today's sections and your terminal panes'
-/// settings. Read as JSON, as a value there is whatever app.toml's setting takes.
-pub(crate) fn config_of(shared: &Shared, client: &Client) -> Result<(), String> {
-    let got: serde_json::Value = call(client, "GetConfig", json!({}))?;
-    let values = got.pointer("/config/values");
-    let open = values.and_then(|v| v.get(next_board::LINKS_KEY)).and_then(|v| v.as_str());
-    let today = next_board::today_from_config(values.and_then(|v| v.get(next_board::TODAY_KEY)));
-    let terminal = values.and_then(|v| v.as_object()).map(next_board::TerminalConfig::from_config).unwrap_or_default();
-    // as the Mac app reads it: a bool, else on
-    let updates = values.and_then(|v| v.get(next_board::MAC_UPDATES_KEY)).and_then(|v| v.as_bool()).unwrap_or(true);
-    let mut st = shared.state.lock().unwrap();
-    st.links_open = next_board::LinksOpen::from_config(open);
-    st.today_sections = Some(today);
-    st.terminal_config = terminal;
-    st.mac_updates = Some(updates);
     Ok(())
 }
 

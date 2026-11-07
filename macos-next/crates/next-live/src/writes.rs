@@ -37,29 +37,48 @@ pub(crate) struct Job {
     pub(crate) took: Took,
 }
 
+/// A write of more than one call (a call per layer, read again and sent again: config_writes.rs), made on the writer in
+/// its turn, the state's lock not held: core's last answer, or the refusal to put it back by.
+pub(crate) type Run = Box<dyn FnOnce(&Shared, &Client) -> Result<Value, String> + Send>;
+
+/// What the writer takes, in order: one call, or a write of its own calls.
+pub(crate) enum Work {
+    Call(Job),
+    Run { run: Run, back: Back, took: Took },
+}
+
 /// The writer: one thread, made with the first write, taking them in order.
-pub(crate) type Writer = std::sync::Mutex<Option<Sender<Job>>>;
+pub(crate) type Writer = std::sync::Mutex<Option<Sender<Work>>>;
 
 pub(crate) fn send(shared: &Arc<Shared>, client: &Client, job: Job) {
+    send_work(shared, client, Work::Call(job));
+}
+
+pub(crate) fn send_work(shared: &Arc<Shared>, client: &Client, work: Work) {
     let mut w = shared.writer.lock().unwrap();
     let tx = w.get_or_insert_with(|| {
-        let (tx, rx) = channel::<Job>();
+        let (tx, rx) = channel::<Work>();
         let (s, c) = (shared.clone(), client.clone());
         std::thread::Builder::new()
             .name("live-writer".into())
             .spawn(move || {
-                while let Ok(job) = rx.recv() {
-                    let ask = match job.late {
-                        Some(late) => late(&s.state.lock().unwrap()),
-                        None => Some((job.method, job.req)),
+                while let Ok(work) = rx.recv() {
+                    let (done, back, took): (Result<Value, String>, Back, Took) = match work {
+                        Work::Call(job) => {
+                            let ask = match job.late {
+                                Some(late) => late(&s.state.lock().unwrap()),
+                                None => Some((job.method, job.req)),
+                            };
+                            let Some((method, req)) = ask else { continue };
+                            (call(&c, method, req), job.back, job.took)
+                        }
+                        Work::Run { run, back, took } => (run(&s, &c), back, took),
                     };
-                    let Some((method, req)) = ask else { continue };
-                    let done: Result<Value, String> = call(&c, method, req);
                     let mut st = s.state.lock().unwrap();
                     match done {
-                        Ok(v) => (job.took)(&mut st, v),
+                        Ok(v) => took(&mut st, v),
                         Err(e) => {
-                            if let Some(line) = (job.back)(&mut st, &e) {
+                            if let Some(line) = back(&mut st, &e) {
                                 st.refused.push(line);
                             }
                         }
@@ -71,7 +90,7 @@ pub(crate) fn send(shared: &Arc<Shared>, client: &Client, job: Job) {
             .unwrap();
         tx
     });
-    let _ = tx.send(job);
+    let _ = tx.send(work);
 }
 
 /// Core's words in a refusal (the client's error, less its status and code where it gives them).
@@ -85,7 +104,7 @@ pub(crate) fn words(e: &str) -> String {
 }
 
 /// A 404 of core's own (not a missing route): the thing isn't there.
-fn not_found(e: &str) -> bool {
+pub(crate) fn not_found(e: &str) -> bool {
     e.contains("not_found") || e.contains("404")
 }
 

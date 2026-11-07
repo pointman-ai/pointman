@@ -5,8 +5,11 @@
 //! draw again. Nothing here needs tokio: the client does its own I/O on its own runtime, and its futures are
 //! `futures::executor::block_on`'d on these two threads.
 
+mod awake;
+mod config_writes;
 mod create;
 pub mod local;
+mod mcp_writes;
 pub mod open;
 /// A pane's edits applied the one way core, the node and the Swift app apply them: the node's own file, shared as it is,
 /// with its test of every case in proto/fixtures/panes/edits.json.
@@ -76,6 +79,8 @@ enum Want {
     Follows,
     /// everyone in the workspace (ListMembers), when first asked for (create.rs)
     Members,
+    /// everything added to the workspace: extensions, MCP servers, clients, profiles (ListExtensions; mcp_writes.rs)
+    Extensions,
     Stop,
 }
 
@@ -112,6 +117,10 @@ struct State {
     trace_days: Option<i32>,
     /// whether you're the workspace's owner or an admin (GetWorkspace's `role`); None until core has said
     owns_workspace: Option<bool>,
+    /// whether you're its owner (a machine's settings are its approver's and the owners'); None until core has said
+    owner_of_workspace: Option<bool>,
+    /// machines' keep-awake changes, as their pages show them (awake.rs)
+    awake: awake::AwakeState,
     /// the vault's items: names, kinds, notes, expiry (never a value)
     secrets: Vec<pb::Secret>,
     /// your `app.links.open` (GetConfig)
@@ -122,6 +131,9 @@ struct State {
     terminal_config: next_board::TerminalConfig,
     /// your `app.mac.updates` (GetConfig); None until core has said (on, app.toml's default)
     mac_updates: Option<bool>,
+    /// your settings as core last said them (GetConfig, UpdateConfig): the version a change goes at, where each key
+    /// comes from, this device's name; None until core has said
+    config: Option<config_writes::Config>,
     /// who controls a machine's panes from another device, as `pane.controlled` said (the banner's, EXT-60)
     controlled: next_board::controlled::Controlled,
     /// this Mac's device's `shares`, as ListDevices has it; None until it's listed
@@ -142,6 +154,8 @@ struct State {
     moves: HashMap<String, String>,
     /// project (as asked) -> its epics (ListEpics)
     epics: HashMap<String, Vec<Epic>>,
+    /// everything added to the workspace (ListExtensions), MCP servers' saves shown at once; None until core has said
+    extensions: Option<Vec<pb::Extension>>,
 }
 
 struct Shared {
@@ -469,7 +483,7 @@ fn terminals_of(shared: &Shared, client: &Client) -> Result<(), String> {
 /// The workspace's nodes (ListNodes): a terminal on a machine none of whose nodes is online is Away.
 fn nodes_of(shared: &Shared, client: &Client) -> Result<(), String> {
     let got: pb::ListNodesResponse = call(client, "ListNodes", json!({"page": {"limit": 200}}))?;
-    shared.state.lock().unwrap().nodes = got.nodes;
+    awake::merge_nodes(&mut shared.state.lock().unwrap(), got.nodes);
     Ok(())
 }
 
@@ -540,7 +554,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
                 let _ = device_of(shared, client);
             }
             // Settings' and your pins (a refusal there isn't the board's either: a core before pins has none)
-            for w in [Want::Workspace, Want::Secrets, Want::Config, Want::Pins, Want::Follows] {
+            for w in [Want::Workspace, Want::Secrets, Want::Config, Want::Pins, Want::Follows, Want::Extensions] {
                 if let Err(e) = serve(shared, client, &w) {
                     eprintln!("pointman-next: {w:?}: {e}");
                 }
@@ -553,7 +567,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::Device => device_of(shared, client),
         Want::Workspace => settings::workspace_of(shared, client),
         Want::Secrets => settings::secrets_of(shared, client),
-        Want::Config => settings::config_of(shared, client),
+        Want::Config => config_writes::config_of(shared, client),
         Want::Pins => pins::pins_of(shared, client),
         Want::Follows => writes::follows_of(shared, client),
         Want::PostThread(p) => settings::post_thread_of(shared, client, p),
@@ -562,6 +576,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::Posts(t) => posts_of(shared, client, t),
         Want::Side(t, root) => sides::side_of(shared, client, t, root),
         Want::Members => create::members_of(shared, client),
+        Want::Extensions => mcp_writes::extensions_of(shared, client),
         Want::Tasks(p) => tasks_of(shared, client, p),
         Want::Epics(p) => task_writes::epics_of(shared, client, p),
         Want::Attention => attention(shared, client),
@@ -719,6 +734,8 @@ fn apply(shared: &Shared, event: pb::Event) {
         Some(P::PinAdded(_) | P::PinRemoved(_)) => shared.want(Want::Pins),
         // a side thread followed or unfollowed, here or on another device
         Some(P::FollowUpdated(f)) => writes::follow_updated(shared, &f),
+        // an extension added, changed, removed, granted, installed or signed in to: the list again
+        Some(P::ExtensionUpdated(_)) => shared.want(Want::Extensions),
         // a pane of yours controlled from a device, or no longer: this Mac's banner, if it names this Mac (EXT-60)
         Some(P::PaneControlled(c)) => {
             shared.state.lock().unwrap().controlled.take(&c, next_board::unix_now());
@@ -734,10 +751,13 @@ fn apply(shared: &Shared, event: pb::Event) {
         Some(P::NodeUpdated(n)) => match n.now.into_option() {
             Some(now) => {
                 let mut st = shared.state.lock().unwrap();
-                match st.nodes.iter_mut().find(|x| x.id == now.id) {
+                let mut fresh = st.nodes.clone();
+                match fresh.iter_mut().find(|x| x.id == now.id) {
                     Some(slot) => *slot = now,
-                    None => st.nodes.push(now),
+                    None => fresh.push(now),
                 }
+                // a keep-awake change out or waiting stays shown (awake.rs)
+                awake::merge_nodes(&mut st, fresh);
                 drop(st);
                 shared.changed();
             }
@@ -1174,6 +1194,18 @@ impl Board for LiveBoard {
         self.shared.state.lock().unwrap().owns_workspace
     }
 
+    fn owner_of_workspace(&self) -> Option<bool> {
+        self.shared.state.lock().unwrap().owner_of_workspace
+    }
+
+    fn keep_awake(&mut self, machine: &str, edit: next_board::awake::Edit) -> Result<(), String> {
+        awake::keep_awake(&self.shared, &self.client, machine, edit)
+    }
+
+    fn awake_phase(&self, machine: &str) -> next_board::awake::Phase {
+        self.shared.state.lock().unwrap().awake.phases.get(machine).cloned().unwrap_or_default()
+    }
+
     fn pins(&self) -> Option<Vec<next_board::Pin>> {
         self.shared.state.lock().unwrap().pins.clone()
     }
@@ -1200,6 +1232,18 @@ impl Board for LiveBoard {
 
     fn stop_control(&mut self, pane: &str) -> Result<(), String> {
         writes::stop(&self.shared, &self.client, pane)
+    }
+
+    fn extensions(&self) -> Vec<pb::Extension> {
+        self.shared.state.lock().unwrap().extensions.clone().unwrap_or_default()
+    }
+
+    fn save_mcp_server(&mut self, draft: next_board::McpDraft, adding: bool) -> Result<(), String> {
+        mcp_writes::save(&self.shared, &self.client, draft, adding)
+    }
+
+    fn remove_mcp_server(&mut self, name: &str) -> Result<(), String> {
+        mcp_writes::remove(&self.shared, &self.client, name)
     }
 
     fn take_refused(&mut self) -> Vec<String> {
@@ -1236,6 +1280,10 @@ impl Board for LiveBoard {
 
     fn mac_updates(&self) -> bool {
         self.shared.state.lock().unwrap().mac_updates.unwrap_or(true)
+    }
+
+    fn set_config(&mut self, values: Vec<(String, serde_json::Value)>) -> Result<(), String> {
+        config_writes::set_config(&self.shared, &self.client, values)
     }
 
     fn controlled(&self) -> next_board::controlled::Controlled {
