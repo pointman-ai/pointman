@@ -301,7 +301,10 @@ pub fn request_if_changed<V: 'static>(window: &mut Window, cx: &mut Context<V>) 
     let now = (window.bounds().size, window.is_window_active(), window.focused(cx));
     {
         let mut h = host.borrow_mut();
-        if h.seen.as_ref() != Some(&now) {
+        // POINTMAN_NEXT_A11Y_EVERY=1: the tree on every frame, as before round 3 (for A/B)
+        static EVERY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let every = *EVERY.get_or_init(|| std::env::var("POINTMAN_NEXT_A11Y_EVERY").is_ok_and(|v| v == "1"));
+        if every || h.seen.as_ref() != Some(&now) {
             h.dirty = true;
         }
     }

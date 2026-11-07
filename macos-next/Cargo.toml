@@ -39,6 +39,7 @@ toml = "0.8"
 pointman-types = { path = "../crates/pointman-types" }
 pointman-client = { path = "../crates/pointman-client" }
 next-live = { path = "crates/next-live" }
+next-device = { path = "crates/next-device" }
 toml_edit = "0.22"
 next-board = { path = "crates/next-board" }
 next-theme = { path = "crates/next-theme" }

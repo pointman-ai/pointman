@@ -97,8 +97,8 @@ pub enum Heard {
     Closed(String),
     /// its node went: the terminal waits for it
     Away,
-    /// its node took it up again, in this epoch
-    Resumed(u32),
+    /// its node took it up again, in this epoch; `screen`: the screen is drawn again whole next (a reattach's)
+    Resumed(u32, bool),
     /// a frame out of turn, or one that doesn't open: the terminal can't go on
     Broken(String),
     /// another terminal's, a frame taken already, or an op that changes nothing here
@@ -111,6 +111,12 @@ fn terminal_frame(f: &Value) -> Option<(&str, &str, &Map<String, Value>)> {
     let body = body.as_object()?;
     let id = body.get("terminal")?.get("id")?.as_str()?;
     Some((id, kind.as_str(), body))
+}
+
+/// The terminal a frame from the stream is for (`{"term": {"terminal": {"id": …}}}`, or a `termCtl`'s), if it's a
+/// terminal's.
+pub fn frame_terminal(f: &Value) -> Option<&str> {
+    terminal_frame(f).map(|(id, _, _)| id)
 }
 
 /// A number as the standard JSON gives it: an int64 is a string, and 0 may be left out.
@@ -180,12 +186,13 @@ impl Reader {
         if let Some(op) = body.get("resumed") {
             return match op.get("epoch").and_then(|e| e.as_u64()).and_then(|e| u32::try_from(e).ok()) {
                 Some(epoch) if epoch > self.epoch => {
+                    let screen = op.get("screen").and_then(|v| v.as_bool()).unwrap_or(false);
                     let new = Sealer::new(&epoch_key(&self.key, epoch));
                     let old = std::mem::replace(&mut self.sealer, new);
                     self.old = Some((old, now + OLD_EPOCH_GRACE));
                     self.epoch = epoch;
                     self.next = 0;
-                    Heard::Resumed(epoch)
+                    Heard::Resumed(epoch, screen)
                 }
                 _ => Heard::Other,
             };
@@ -207,6 +214,9 @@ pub struct Writer {
     opened: bool,
     closed: bool,
     queued: Vec<u8>,
+    /// a reattach is out: until its `resumed` (or this time, for a node that never answers), typing waits and nothing
+    /// is sealed, since the node is moving to a new epoch
+    reattaching: Option<Instant>,
     send: Send,
 }
 
@@ -222,7 +232,34 @@ impl Writer {
             opened: false,
             closed: false,
             queued: vec![],
+            reattaching: None,
             send,
+        }
+    }
+
+    /// Its app is back (a second view of it): the node moves it to its next epoch and draws the screen again
+    /// (terminals.md, "Reattaching"). A plain control, since core holds it while the node is away; it only moves the
+    /// epoch on, so a forged one gives nothing away. Typing waits for the `resumed`, at most until `until`.
+    pub fn reattach(&mut self, until: Instant) {
+        if self.closed {
+            return;
+        }
+        self.reattaching = Some(until);
+        (self.send)(json!({"termCtl": {"terminal": {"id": self.id}, "reattach": {}}}));
+    }
+
+    /// No `resumed` came in time (a node from before reattach): what's typed goes on in this epoch.
+    pub fn tick(&mut self, now: Instant) {
+        if self.reattaching.is_some_and(|until| now >= until) {
+            self.reattaching = None;
+            self.flush();
+        }
+    }
+
+    fn flush(&mut self) {
+        let queued = std::mem::take(&mut self.queued);
+        if !queued.is_empty() {
+            self.keys(&queued);
         }
     }
 
@@ -241,7 +278,7 @@ impl Writer {
         if self.closed {
             return;
         }
-        if !self.opened {
+        if !self.opened || self.reattaching.is_some() {
             let room = MAX_QUEUED.saturating_sub(self.queued.len());
             self.queued.extend_from_slice(&bytes[..bytes.len().min(room)]);
             return;
@@ -261,7 +298,7 @@ impl Writer {
     /// `resize`, `keys` or `close`: sealed in a frame for a signed terminal, where core can't forge it, else as core
     /// relays it.
     pub fn control(&mut self, op: &str, fields: Value) {
-        if self.closed || (self.signed && !self.opened) {
+        if self.closed || (self.signed && !self.opened) || self.reattaching.is_some() {
             return;
         }
         if self.signed {
@@ -278,16 +315,16 @@ impl Writer {
     /// The node said `opened`: what was typed before goes now.
     pub fn opened(&mut self) {
         self.opened = true;
-        let queued = std::mem::take(&mut self.queued);
-        if !queued.is_empty() {
-            self.keys(&queued);
-        }
+        self.flush();
     }
 
     /// The node resumed the terminal: from now on, `epoch`'s key, counting from 0.
     pub fn resume(&mut self, epoch: u32) {
         self.sealer = Sealer::new(&epoch_key(&self.key, epoch));
         self.seq = 0;
+        if self.reattaching.take().is_some() {
+            self.flush();
+        }
     }
 
     /// Closing from here: the node's (sealed, when signed), then core's own, so it records why. Nothing goes after.
@@ -321,47 +358,144 @@ pub fn exit_code(reason: &str) -> i32 {
     reason.rsplit_once('(').and_then(|(_, n)| n.strip_suffix(')')).and_then(|n| n.trim().parse().ok()).unwrap_or(0)
 }
 
-/// One terminal's stream from the frames the app's stream hears for it (`incoming`; anything else in it is skipped),
-/// and `send` for the frames that go up. A frame that breaks it closes the terminal at the node too, and the screen
-/// says why. It ends with `Closed`, or when `incoming` does.
-pub fn stream(id: &str, key: &[u8; 32], epoch: u32, signed: bool, incoming: Receiver<Value>, send: Send) -> TerminalStream {
-    let writer = Arc::new(Mutex::new(Writer::new(id, key, epoch, 0, signed, send)));
-    let mut reader = Reader::new(id, key, epoch);
-    let (tx, rx) = channel();
-    let w = writer.clone();
-    std::thread::Builder::new()
-        .name(format!("live terminal {id}"))
-        .spawn(move || {
-            while let Ok(f) = incoming.recv() {
-                let out = match reader.take(&f, Instant::now()) {
-                    Heard::Bytes(b) => TermFrame::Bytes(b),
-                    Heard::Opened { .. } => {
-                        w.lock().unwrap().opened();
-                        continue;
-                    }
-                    Heard::Resumed(epoch) => {
-                        w.lock().unwrap().resume(epoch);
-                        continue;
-                    }
-                    Heard::Closed(reason) => {
-                        let _ = tx.send(TermFrame::Closed(exit_code(&reason)));
-                        return;
-                    }
-                    Heard::Broken(why) => {
-                        w.lock().unwrap().close(&why);
-                        let _ = tx.send(TermFrame::Bytes(format!("\r\n\x1b[31m{why}\x1b[0m\r\n").into_bytes()));
-                        let _ = tx.send(TermFrame::Closed(-1));
-                        return;
-                    }
-                    Heard::Away | Heard::Other => continue,
-                };
-                if tx.send(out).is_err() {
-                    return;
-                }
+/// How long a reattach waits for its `resumed` before typing goes on in the epoch it has (the SwiftUI app's
+/// reattachWait): a node from before reattach never answers one.
+pub const REATTACH_WAIT: Duration = Duration::from_secs(15);
+/// What a terminal prints before its first view, kept for that view; past this, the view asks for the screen again.
+const MOST_BACKLOG: usize = 256 * 1024;
+/// The emulator's reset, before a screen that's drawn again whole (as the SwiftUI app does on `resumed` with `screen`).
+const RESET: &[u8] = b"\x1bc";
+
+/// Where a terminal's output goes: the view showing it, else kept until its first view.
+struct Out {
+    view: Option<std::sync::mpsc::Sender<TermFrame>>,
+    backlog: Vec<u8>,
+    overflowed: bool,
+    viewed: bool,
+    closed: Option<i32>,
+}
+
+impl Out {
+    fn bytes(&mut self, b: Vec<u8>) {
+        if let Some(v) = &self.view {
+            if v.send(TermFrame::Bytes(b)).is_err() {
+                self.view = None; // its pane went
             }
-        })
-        .expect("a thread for the terminal's frames");
-    TerminalStream { frames: rx, input: Arc::new(Input(writer)) }
+        } else if !self.viewed {
+            if self.backlog.len() + b.len() <= MOST_BACKLOG {
+                self.backlog.extend(b);
+            } else {
+                self.overflowed = true;
+            }
+        }
+    }
+
+    fn close(&mut self, code: i32) {
+        self.closed = Some(code);
+        if let Some(v) = self.view.take() {
+            let _ = v.send(TermFrame::Closed(code));
+        }
+    }
+}
+
+/// One terminal opened from here, for its whole life: one reader of the node's frames and one writer, whatever views
+/// come and go (the SwiftUI app's terminal outlives its views the same way). Its first view gets what it printed
+/// before. A later one (its pane made again, or opened again after Done) **reattaches**: the node moves the terminal
+/// to its next epoch and draws its screen again (terminals.md, "Reattaching"), so the view starts where the terminal
+/// is, on the same terminal and key, with no new open. The view before it hears no more.
+pub struct Hub {
+    writer: Arc<Mutex<Writer>>,
+    out: Arc<Mutex<Out>>,
+    wait: Duration,
+}
+
+impl Hub {
+    /// `incoming`: the frames the app's stream hears for it (anything else in it is skipped); `send`: the frames that
+    /// go up. A frame that breaks it closes the terminal at the node too, and the screen says why.
+    pub fn new(id: &str, key: &[u8; 32], epoch: u32, signed: bool, incoming: Receiver<Value>, send: Send) -> Hub {
+        Hub::with_wait(id, key, epoch, signed, incoming, send, REATTACH_WAIT)
+    }
+
+    /// [`Hub::new`], waiting `wait` for a reattach's `resumed`.
+    pub fn with_wait(id: &str, key: &[u8; 32], epoch: u32, signed: bool, incoming: Receiver<Value>, send: Send, wait: Duration) -> Hub {
+        let writer = Arc::new(Mutex::new(Writer::new(id, key, epoch, 0, signed, send)));
+        let out = Arc::new(Mutex::new(Out { view: None, backlog: vec![], overflowed: false, viewed: false, closed: None }));
+        let mut reader = Reader::new(id, key, epoch);
+        let (w, o) = (writer.clone(), out.clone());
+        std::thread::Builder::new()
+            .name(format!("live terminal {id}"))
+            .spawn(move || {
+                loop {
+                    let f = match incoming.recv_timeout(Duration::from_millis(100)) {
+                        Ok(f) => f,
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                            w.lock().unwrap().tick(Instant::now());
+                            continue;
+                        }
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+                    };
+                    match reader.take(&f, Instant::now()) {
+                        Heard::Bytes(b) => o.lock().unwrap().bytes(b),
+                        Heard::Opened { .. } => w.lock().unwrap().opened(),
+                        Heard::Resumed(epoch, screen) => {
+                            w.lock().unwrap().resume(epoch);
+                            if screen {
+                                o.lock().unwrap().bytes(RESET.to_vec());
+                            }
+                        }
+                        Heard::Closed(reason) => {
+                            o.lock().unwrap().close(exit_code(&reason));
+                            return;
+                        }
+                        Heard::Broken(why) => {
+                            w.lock().unwrap().close(&why);
+                            let mut o = o.lock().unwrap();
+                            o.bytes(format!("\r\n\x1b[31m{why}\x1b[0m\r\n").into_bytes());
+                            o.close(-1);
+                            return;
+                        }
+                        Heard::Away | Heard::Other => {}
+                    }
+                }
+            })
+            .expect("a thread for the terminal's frames");
+        Hub { writer, out, wait }
+    }
+
+    /// A view of it: its bytes from now (the first, from its start too; a later one, its screen drawn again) and
+    /// where what's typed goes. One that's closed says so at once.
+    pub fn view(&self) -> TerminalStream {
+        let (tx, rx) = channel();
+        let input: Arc<dyn TermInput> = Arc::new(Input(self.writer.clone()));
+        let mut out = self.out.lock().unwrap();
+        let first = !out.viewed;
+        out.viewed = true;
+        if let Some(code) = out.closed {
+            // what it printed before it closed is still its first view's
+            let before = std::mem::take(&mut out.backlog);
+            if first && !before.is_empty() {
+                let _ = tx.send(TermFrame::Bytes(before));
+            }
+            let _ = tx.send(TermFrame::Closed(code));
+            return TerminalStream { frames: rx, input };
+        }
+        if first && !out.overflowed {
+            let before = std::mem::take(&mut out.backlog);
+            if !before.is_empty() {
+                let _ = tx.send(TermFrame::Bytes(before));
+            }
+        } else {
+            out.backlog = vec![];
+            self.writer.lock().unwrap().reattach(Instant::now() + self.wait);
+        }
+        out.view = Some(tx);
+        TerminalStream { frames: rx, input }
+    }
+}
+
+/// One view of a terminal that has only one ([`Hub`] for one that's shown again).
+pub fn stream(id: &str, key: &[u8; 32], epoch: u32, signed: bool, incoming: Receiver<Value>, send: Send) -> TerminalStream {
+    Hub::new(id, key, epoch, signed, incoming, send).view()
 }
 
 #[cfg(test)]
@@ -408,7 +542,7 @@ mod tests {
                 Heard::Other, // term_9's
                 text("  Read 977 lines\r\n"),
                 Heard::Away,
-                Heard::Resumed(1),
+                Heard::Resumed(1, true),
                 text("\x1b[2J\x1b[Hback\r\n"),
                 Heard::Other, // epoch 0's straggler, within the grace
                 text("\x1b[32m\u{25cf}\x1b[0m Done\r\n"),
@@ -440,7 +574,7 @@ mod tests {
         assert_eq!(r.take(&by("closed"), now), Heard::Closed("the shell exited (0)".into()));
         assert_eq!(r.take(&by("closed from core"), now), Heard::Closed("gone".into()));
         assert_eq!(r.take(&by("away"), now), Heard::Away);
-        assert_eq!(r.take(&by("resumed"), now), Heard::Resumed(2));
+        assert_eq!(r.take(&by("resumed"), now), Heard::Resumed(2, true));
         assert_eq!(exit_code("the shell exited (3)"), 3);
         assert_eq!(exit_code("idle"), 0);
     }
@@ -523,5 +657,113 @@ mod tests {
         let up = sent.lock().unwrap().clone();
         assert_eq!(up.len(), 1, "typed before opened, sent once it was");
         assert_eq!(Sealer::new(&KEY).open(TO_NODE, 0, up[0]["term"]["data"].as_str().unwrap()).unwrap(), b"ls -la\r");
+    }
+
+    /// The node's frame for term_7, sealed for the app under `epoch`'s key at `seq`.
+    fn node_frame(epoch: u32, seq: u64, text: &str) -> Value {
+        let data = Sealer::new(&epoch_key(&KEY, epoch)).seal(TO_APP, seq, text.as_bytes());
+        let mut term = json!({"terminal": {"id": "term_7"}, "data": data});
+        if seq > 0 {
+            term["seq"] = seq.to_string().into();
+        }
+        json!({ "term": term })
+    }
+
+    fn ctl(op: &str, body: Value) -> Value {
+        json!({"termCtl": {"terminal": {"id": "term_7"}, op: body}})
+    }
+
+    /// What a view shows until it shows `want`.
+    fn until(frames: &Receiver<TermFrame>, want: &str) -> String {
+        let mut got = vec![];
+        while !String::from_utf8_lossy(&got).contains(want) {
+            match frames.recv_timeout(Duration::from_secs(5)) {
+                Ok(TermFrame::Bytes(b)) => got.extend(b),
+                other => panic!("waiting for {want:?}, got {other:?} after {:?}", String::from_utf8_lossy(&got)),
+            }
+        }
+        String::from_utf8(got).unwrap()
+    }
+
+    fn reattaches(sent: &Arc<Mutex<Vec<Value>>>) -> usize {
+        sent.lock().unwrap().iter().filter(|f| f["termCtl"].get("reattach").is_some()).count()
+    }
+
+    #[test]
+    fn a_second_view_reattaches_and_starts_from_the_screen_the_node_draws_again() {
+        let (in_tx, in_rx) = channel();
+        let (send, sent) = collect();
+        let hub = Hub::new("term_7", &KEY, 0, true, in_rx, send);
+        in_tx.send(ctl("opened", json!({"cols": 80, "rows": 24}))).unwrap();
+        in_tx.send(node_frame(0, 0, "before any view\r\n")).unwrap();
+        std::thread::sleep(Duration::from_millis(150));
+        let first = hub.view();
+        until(&first.frames, "before any view");
+        in_tx.send(node_frame(0, 1, "seen by the first\r\n")).unwrap();
+        until(&first.frames, "seen by the first");
+        assert_eq!(reattaches(&sent), 0, "the first view needs no reattach: it has everything");
+
+        // its pane is made again (opened again after Done): the same terminal, no new open
+        let second = hub.view();
+        assert_eq!(reattaches(&sent), 1);
+        assert_eq!(sent.lock().unwrap().last().unwrap(), &json!({"termCtl": {"terminal": {"id": "term_7"}, "reattach": {}}}),
+                   "a plain control: core holds it while the node is away, and it only moves the epoch on");
+        second.input.write(b"ls\r");
+        second.input.resize(100, 30);
+        let before = sent.lock().unwrap().len();
+        assert_eq!(before, 1, "typing and resizing wait while the node moves to its next epoch");
+
+        // the node: resumed in epoch 1 with the screen, then the screen drawn again, counting from 0
+        in_tx.send(ctl("resumed", json!({"epoch": 1, "screen": true}))).unwrap();
+        in_tx.send(node_frame(0, 2, "late from before\r\n")).unwrap(); // in flight under epoch 0: dropped
+        in_tx.send(node_frame(1, 0, "the screen again\r\n")).unwrap();
+        let got = until(&second.frames, "the screen again");
+        assert!(got.starts_with("\x1bc"), "the emulator reset before the screen drawn whole: {got:?}");
+        assert!(!got.contains("seen by the first") && !got.contains("late from before"), "{got:?}");
+        // what was typed went up in epoch 1, from seq 0, tagged as keys
+        let up = sent.lock().unwrap().clone();
+        let typed = up.iter().find(|f| f.get("term").is_some()).expect("the typing, once resumed");
+        assert!(typed["term"].get("seq").is_none(), "seq 0 of the new epoch");
+        let plain = Sealer::new(&epoch_key(&KEY, 1)).open(TO_NODE, 0, typed["term"]["data"].as_str().unwrap()).unwrap();
+        assert_eq!(plain, b"\x00ls\r");
+        // the first view hears no more
+        assert!(matches!(first.frames.recv_timeout(Duration::from_millis(300)), Err(std::sync::mpsc::RecvTimeoutError::Disconnected)));
+    }
+
+    #[test]
+    fn a_reattach_no_node_answers_lets_typing_go_on_in_its_epoch() {
+        let (in_tx, in_rx) = channel();
+        let (send, sent) = collect();
+        let hub = Hub::with_wait("term_7", &KEY, 0, false, in_rx, send, Duration::from_millis(200));
+        in_tx.send(ctl("opened", json!({}))).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        let _first = hub.view();
+        let second = hub.view();
+        second.input.write(b"x");
+        assert_eq!(sent.lock().unwrap().len(), 1, "only the reattach, for now");
+        std::thread::sleep(Duration::from_millis(600));
+        let up = sent.lock().unwrap().clone();
+        assert_eq!(up.len(), 2, "{up:?}");
+        assert_eq!(Sealer::new(&KEY).open(TO_NODE, 0, up[1]["term"]["data"].as_str().unwrap()).unwrap(), b"x",
+                   "a node from before reattach: it goes on in epoch 0");
+    }
+
+    #[test]
+    fn a_view_after_it_closed_hears_so_at_once() {
+        let (in_tx, in_rx) = channel();
+        let (send, sent) = collect();
+        let hub = Hub::new("term_7", &KEY, 0, false, in_rx, send);
+        in_tx.send(ctl("opened", json!({}))).unwrap();
+        in_tx.send(node_frame(0, 0, "bye\r\n")).unwrap();
+        in_tx.send(ctl("closed", json!({"reason": "the shell exited (2)"}))).unwrap();
+        std::thread::sleep(Duration::from_millis(150));
+        // its first view still gets what it printed, then that it closed
+        let v = hub.view();
+        assert!(matches!(v.frames.recv_timeout(Duration::from_secs(1)), Ok(TermFrame::Bytes(ref b)) if b == b"bye\r\n"));
+        assert!(matches!(v.frames.recv_timeout(Duration::from_secs(1)), Ok(TermFrame::Closed(2))));
+        // a later one, only that
+        let again = hub.view();
+        assert!(matches!(again.frames.recv_timeout(Duration::from_secs(1)), Ok(TermFrame::Closed(2))));
+        assert_eq!(reattaches(&sent), 0, "nothing asked of a terminal that's gone");
     }
 }
