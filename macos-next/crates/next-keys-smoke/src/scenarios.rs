@@ -1390,8 +1390,8 @@ needs! {
     g_sideheader_stays_put => "needs side threads in their own panel";
     /// tasks: T on a post opens its task card; ↩ opens the newest post; ⌘I project settings
     g_tasks_task_card_from_a_post => "needs the task card from a post (post.task)";
-    /// search: ⌘F, AGC-16 ↩ opens the task card, ↓ gives the results the keys; ⌘K puts a typed ref first
-    g_search_tasks_and_jump => "needs search (go.search) and Jump To (go.jump)";
+    /// search: ⌘F, AGC-16 ↩ opens the task card, ↓ gives the results the keys (⌘K's half: g_search_jump_to)
+    g_search_tasks_and_jump => "needs search (go.search): Jump To's half passes as g_search_jump_to";
     /// jumps: a post link lands on the post, marked, in other panels and side threads; ⌥⌘U to the side thread's post
     g_jumps_post_links => "needs post links (pointman://) and thread.side_root";
     /// pickers: What goes here?'s 4 swaps in the Terminal picker; ↓↓↩ picks a machine; Esc back
@@ -1718,6 +1718,47 @@ fn g_panels_resize_by_keys(cx: &mut TestAppContext) {
     s.press("ctrl+cmd+=");
     let t = tree(&mut s);
     assert!(near(t.clone(), "50 : 50", 50), "⌃⌘=: even again: {t:?}");
+}
+
+/// search's ⌘K half (SearchTasks.swift's jumpTaskChecks), on what Next has: ⌘K opens Jump To with the keys in its
+/// field; a task's ref typed whole and ↩ open its card (the project board); a channel's name and ↩ open it; a thread's
+/// title and ↩ open it with the keys in its reply box; Esc closes the sheet and gives the keys back to the reply box
+#[gpui::test]
+fn g_search_jump_to(cx: &mut TestAppContext) {
+    use pointman_next::root::jump::{A_JUMP, A_JUMP_FIELD};
+    let mut s = harness::open(cx);
+    let sheet = |s: &mut harness::Smoke| s.nodes().iter().any(|(id, n)| *id == A_JUMP && n.role() == Role::Dialog);
+    s.press("cmd+k");
+    assert!(sheet(&mut s), "⌘K opens Jump To");
+    assert_eq!(s.focused().0, A_JUMP_FIELD, "its field has the keys");
+    for k in ["v", "e", "l", "-", "4", "4"] {
+        s.press(k);
+    }
+    assert_eq!(s.read(|r| r.jump.as_ref().map(|j| j.query.clone())).as_deref(), Some("vel-44"));
+    let first = s.selected_in(pointman_next::root::jump::A_JUMP_ROW0..pointman_next::root::jump::A_JUMP_ROW0 + 30);
+    assert!(first.as_deref().is_some_and(|t| t.starts_with("VEL-44 · ")), "a ref typed whole: its task first, picked: {first:?}");
+    s.press("enter");
+    assert!(!sheet(&mut s), "↩ closes it");
+    assert_eq!(s.place(), Place::Projects, "and opens the task's card on its board");
+    s.press("cmd+k");
+    for k in ["p", "m", "-", "v", "e", "l"] {
+        s.press(k);
+    }
+    s.press("enter");
+    assert!(matches!(s.place(), Place::Channel(c) if c == "ch_2"), "a channel's name and ↩: the channel, {:?}", s.place());
+    // a thread by its title: there, with the keys in its reply box (you jumped there to reply)
+    s.press("cmd+k");
+    for k in ["p", "l", "a", "n", "n", "i", "n", "g"] {
+        s.press(k);
+    }
+    s.press("enter");
+    assert_eq!(s.thread().as_deref(), Some("thr_28818"));
+    assert!(s.typing(), "the reply box has the keys");
+    // the reply box typing: Esc gives the keys back to it
+    s.press("cmd+k");
+    assert!(sheet(&mut s) && !s.typing());
+    s.press("escape");
+    assert!(!sheet(&mut s) && s.typing(), "Esc: the sheet goes, the reply box has the keys again");
 }
 
 /// keys-smoke-ax.sh's g_panels_terminal_by_keys: ⌃W v and 4 make a terminal panel at Open a terminal, with the keys on

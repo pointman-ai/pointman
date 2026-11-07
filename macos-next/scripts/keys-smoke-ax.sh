@@ -711,6 +711,20 @@ s10_today_by_keys() {
     ok "Esc closes it" lacks_id "todo-history"
 }
 
+# search's ⌘K half: Jump To opens with the keys in its field; "planning" ↩ opens the Planning thread with the keys in its
+# reply box (you jumped there to reply); ⌘K then Esc closes it (the GPUI twin also opens a task by its ref)
+g_search_jump_to() {
+    key "cmd+k"
+    ok "⌘K opens Jump To" has_id "jump-sheet"
+    ok "its field has the keys" starts "$(focused_name)" "Jump to a task"
+    key p l a n n i n g enter
+    sleep 0.5
+    ok "planning ↩: the sheet goes" lacks_id "jump-sheet"
+    ok "and the thread's reply box has the keys" starts "$(focused)" "textfield"
+    key escape "cmd+k" escape
+    ok "⌘K, Esc: closed again" lacks_id "jump-sheet"
+}
+
 g_panelfocus_one_mark() {
     skip "the one mark is each panel's selected state: the GPUI test reads it (g_panelfocus_one_mark)"
 }
@@ -745,7 +759,7 @@ all=(
     g_tracefocus_trace_panel_keeps_keys g_panelfocus_one_mark s08_two_thread_panels_both_in_the_tree
     g_refs_row_names_its_thread_first g_refs_header_names_its_channel_first
     g_panes_tap_an_action g_panes_submit_a_form g_panes_tab_skips_the_credential g_panels_resize_by_keys
-    g_panels_terminal_by_keys s10_today_by_keys
+    g_panels_terminal_by_keys s10_today_by_keys g_search_jump_to
 )
 
 tree_less=(s01d_a_paste_goes_in_whole s11_the_view_menu s11_the_view_keys s11_zoom_steps g_trace_keys g_graph_keys

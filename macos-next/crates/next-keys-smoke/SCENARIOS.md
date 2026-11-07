@@ -81,7 +81,8 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | | | | | | `g_settings_github_and_mcp_sheets` | ignored: Settings' GitHub sheet and MCP servers' form |
 | sideheader | SideHeader.swift:13 | none | side thread | its header stays at the panel's top | `g_sideheader_stays_put` | ignored: side threads in their own panel |
 | tasks | main.swift:3210 | `k k t`, `enter`, `cmd+i`, `space` | posts | T opens the post's task card | `g_tasks_task_card_from_a_post` | ignored: the task card from a post (post.task) |
-| search | SearchTasks.swift:53 | `cmd+f`, `AGC-16 enter`, `cmd+k` | search field | a task ref opens its card; ⌘K puts it first | `g_search_tasks_and_jump` | ignored: search (go.search) and Jump To (go.jump) |
+| search | SearchTasks.swift:53 | `cmd+f`, `AGC-16 enter`, `cmd+k` | search field | a task ref opens its card; ⌘K puts it first | `g_search_tasks_and_jump` | ignored: search (go.search) |
+| | | | | | `g_search_jump_to` | pass: ⌘K's half, Jump To (app/src/jump.rs) on what Next has: a ref typed whole first, a channel, Esc back to the reply box; Air: keys-smoke-ax.sh |
 | jumps | main.swift:3517 | `opt+cmd+u` | posts | a link lands on its post, marked | `g_jumps_post_links` | ignored: post links (pointman://) and thread.side_root |
 | pickers | PickerKeys.swift:10 | `4`, `down down enter`, `2`, `escape` | What goes here? | the Terminal picker by keys | `g_pickers_what_goes_here` | ignored: terminals as panels of their own and the Terminal picker (machines) |
 | opens | OpenMarks.swift:16 | `shift+y`, `k`, `g g` | thread list | an opened thread lands on its newest or first unread post | `g_opens_open_marks` | ignored: saved layouts (the pane area's: vel29/term2) and the post mark |
@@ -167,7 +168,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | Sidebar and thread rows | 4 | sidebar editing, archived threads, pinned posts, the status pill | `g_sidebar_editing`, `g_threadarchive_archived_threads`, `g_pinned_posts`, `g_statuspill_status_lines` |
 | Project board | 4 | the Roadmap, closing and moving tasks, archiving projects | `g_projects_board_extras`, `g_taskclose_close_and_delete`, `g_movetask_move_to_project`, `g_archive_projects` |
 | Calls, screen, video | 5 | calls, the screen pane, video panes | `g_call_pane_keys`, `g_share_in_a_call`, `g_calls_start_and_join`, `g_control_screen_pane`, `g_video_panes` |
-| Search, Extensions, updates, node | 4 | search and Jump To, the marketplace, the updates prompt, This Mac's node | `g_search_tasks_and_jump`, `g_market_extensions_by_keys`, `g_updates_prompt`, `g_node_this_mac` |
+| Search, Extensions, updates, node | 4 | search (Jump To's half passes), the marketplace, the updates prompt, This Mac's node | `g_search_tasks_and_jump`, `g_market_extensions_by_keys`, `g_updates_prompt`, `g_node_this_mac` |
 | Window chrome | 4 | panels in the title bar, a window behind others, the themes' chrome | `s08b_panels_in_the_header`, `s08c_title_bar_drag_region`, `s13x_sidebar_look_behind_other_windows`, `g_chrome_theme_chrome` |
 | The page panel | 3 | a native web view in a panel, the reply box's sign-in form | `s09_links_open_in_a_page_panel`, `g_drop_on_a_page_panel`, `g_signinkeep_sign_in_form` |
 | Terminals as panels | 3 | terminals in tiles of their own, copy on select | `s08e_many_terminal_panels`, `g_pickers_what_goes_here`, `g_termcopy_copy_on_select` |

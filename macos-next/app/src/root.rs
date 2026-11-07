@@ -33,6 +33,9 @@ use crate::thread;
 pub mod panels;
 #[path = "refs.rs"]
 pub mod refs;
+/// Jump To… (⌘K), a sheet over the window (a child of this module: it reaches the window's fields)
+#[path = "jump.rs"]
+pub mod jump;
 use panels::Panels;
 
 // accessibility node ids: the app shell's, all below 50,000 (screen crates have 100,000 and up)
@@ -150,6 +153,9 @@ pub struct Root {
     pub refs: Option<refs::Refs>,
     /// a click on one of its rows from the accessibility tree, opened on the next draw
     refs_deferred: Option<refs::Ref>,
+    /// Jump To… (⌘K) while its sheet is up (jump.rs)
+    pub jump: Option<jump::Jump>,
+    jump_deferred: Option<jump::Item>,
     /// the node Root last said had the keys (`Screen::focus`): the tree is sent again when they move to another
     a11y_focus: Option<NodeId>,
 }
@@ -233,6 +239,8 @@ impl Root {
             deferred: None,
             refs: None,
             refs_deferred: None,
+            jump: None,
+            jump_deferred: None,
             a11y_focus: None,
         };
         root.refresh_rows();
@@ -704,6 +712,10 @@ impl Root {
             cx.notify();
             return true;
         }
+        // Jump To's sheet is over the window: its keys first (⌘ keys go on)
+        if self.jump.is_some() && self.jump_key(ks, window, cx) {
+            return true;
+        }
         // Open a Reference…'s picker is over the window: its keys first (⌘ keys go on)
         if self.refs.is_some() && self.references_key(ks, window, cx) {
             return true;
@@ -988,6 +1000,7 @@ impl Root {
             }
             "view.terminal" => self.show_terminal(window, cx),
             "task.references" => self.open_references(window, cx),
+            "go.jump" => self.open_jump(window, cx),
             t if t.starts_with("terminal.") => {
                 let (on, other) = (self.place == Place::Terminals, self.shows_view() && self.place != Place::Terminals);
                 self.terminals.run(t, on, other, window, cx)
@@ -1236,6 +1249,9 @@ impl Render for Root {
         if let Some(node) = self.deferred.take() {
             self.panel_act(node, window, cx);
         }
+        if let Some(item) = self.jump_deferred.take() {
+            self.open_jump_item(&item, window, cx);
+        }
         if let Some(r) = self.refs_deferred.take() {
             self.open_reference(&r, window, cx);
         }
@@ -1412,6 +1428,7 @@ impl Render for Root {
             .when_some(view.clone(), |d, v| d.child(div().relative().flex_1().min_w_0().child(v)))
             .when(view.is_none(), |d| d.child(middle).child(detail))
             .children(self.references_element(cx))
+            .children(self.jump_element(cx))
             // last: a terminal this frame didn't draw comes off the window
             .children(Terminals::sweep())
     }
@@ -1743,6 +1760,14 @@ impl Screen for Root {
             }
             None => focus,
         };
+        // Jump To's sheet, over the window: its field has the focus
+        let focus = match self.jump_nodes(&mut nodes) {
+            Some((sheet, field)) => {
+                kids.push(sheet);
+                Some(field)
+            }
+            None => focus,
+        };
         root.set_children(kids);
         nodes.push((NodeId(A_ROOT), root));
         Fragment { root: NodeId(A_ROOT), nodes, focus }
@@ -1779,6 +1804,7 @@ impl Screen for Root {
             }
             (A11yAction::Click, i) if (panels::A_PANEL0..panels::A_PANELS_END).contains(&i) => self.panel_click(i),
             (A11yAction::Click, i) if (refs::A_REFS_ROW0..refs::A_REFS_ROW0 + 30).contains(&i) => self.references_click(i),
+            (A11yAction::Click, i) if (jump::A_JUMP_ROW0..jump::A_JUMP_ROW0 + 30).contains(&i) => self.jump_click(i),
             _ => false,
         };
         if handled {
