@@ -1041,6 +1041,16 @@ impl Root {
                 self.reply.update(cx, |r, cx| r.focus(cx));
                 true
             }
+            // ⌥⌘S: the open thread's status lines opened from their pill, or folded back into it; with one line or
+            // none, the status line says there's nothing to fold (the Mac's StatusPills, MB-629)
+            "thread.status" => {
+                let Some(t) = self.current_thread() else { return false };
+                let lines = self.board.borrow().status(&t);
+                if !next_posts::status::toggle_pill(cx, &t, &lines) {
+                    self.status = next_posts::status::nothing_to_fold(&lines).into();
+                }
+                true
+            }
             "thread.jump_latest" => {
                 self.post_list.scroll_to(ListOffset { item_ix: self.posts.len().saturating_sub(1), offset_in_item: px(0.) });
                 true
@@ -1767,6 +1777,11 @@ impl Root {
             let t = n.read(cx).trace().clone();
             t.update(cx, |t, cx| t.step(by, cx));
         }
+    }
+
+    /// the open thread's posts view, once one is drawn (what it shows: its text map, its status lines)
+    pub fn posts_view(&self) -> Option<Entity<next_posts::ThreadView>> {
+        self.posts_view.clone()
     }
 
     fn select_in_view(&mut self, ix: usize, cx: &mut Context<Self>) {

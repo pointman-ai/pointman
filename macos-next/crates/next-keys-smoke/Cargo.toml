@@ -32,3 +32,5 @@ gpui = { workspace = true, features = ["test-support"] }
 # every tree a scenario draws goes through macOS's adapter's consumer, as the app's window sends it (the version
 # accesskit_macos uses)
 accesskit_consumer = "0.39"
+# the posts and status lines a scenario brings in, in the API's own JSON (as the fixture's)
+serde_json.workspace = true

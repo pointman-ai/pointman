@@ -3,7 +3,9 @@
 //!
 //!   - `post_view(&PostItem, cx)`: one post as a row (post.rs); its blocks are in blocks.rs, its words in text.rs
 //!     (markdown with @mentions, task refs and links), the working rows under the last post in status.rs.
-//!   - `view(board, cx)` / `ThreadView`: the thread in a GPUI `list`, oldest first, opening at the newest.
+//!   - `view(board, cx)` / `ThreadView`: the thread in a GPUI `list`, oldest first, opening at the newest. A long
+//!     post's words fold after a few lines, with Show more (fold.rs); two or more status lines fold into one pill
+//!     (status.rs), opened and folded by a click or ⌥⌘S (`toggle_status`).
 //!   - `PostCtx::text_regions()`: the hook for text selection across blocks (vel29-risks' check 2): every run of
 //!     words on screen, with its post, block, plain text and bounds. This crate doesn't select.
 //!   - `PostEvent`s: what a click asks (open a link, react, open the side thread, answer an ask…); the app
@@ -14,6 +16,7 @@
 pub mod blocks;
 pub mod ctx;
 pub mod fmt;
+pub mod fold;
 pub mod hover;
 pub mod md;
 pub mod post;
@@ -37,7 +40,7 @@ pub use ctx::{PostCtx, PostEvent, PostItem, TextRegion};
 pub use post::post_view;
 
 use blocks::{OFF_APPROVE, OFF_DECLINE, OFF_FILE, OFF_OPTION, OFF_REACT, OFF_SIDE};
-use post::{A_OFF0, A_POST0, A_ROOT, A_STATUS0, PER_POST};
+use post::{A_FOLD0, A_OFF0, A_PILL, A_POST0, A_ROOT, A_STATUS0, FOLDS, PER_POST, fold_node};
 
 /// A post by the same person within this many seconds of the one before it has no name or face of its own.
 const GROUP_SECONDS: i64 = 5 * 60;
@@ -104,6 +107,9 @@ impl ThreadView {
             let f = h2.borrow().clone();
             f(e, cx)
         });
+        // Show more and the status pill are kept while the app runs, for every view: one opened elsewhere draws here too
+        cx.observe_global::<fold::OpenPosts>(|_, cx| cx.notify()).detach();
+        cx.observe_global::<status::StatusPills>(|_, cx| cx.notify()).detach();
         let mut v = ThreadView {
             board,
             thread: None,
@@ -164,7 +170,23 @@ impl ThreadView {
         self.ctx = Rc::new(self.fresh_ctx(thread));
         drop(s1);
         self.load(thread);
+        self.status_changed(cx);
         cx.notify();
+    }
+
+    /// the thread's status lines as loaded: an open pill whose lines changed folds
+    fn status_changed(&self, cx: &mut Context<Self>) {
+        status::status_changed(cx, &self.ctx.thread, &self.status);
+    }
+
+    /// ⌥⌘S (thread.status): opens the status lines' pill, or folds it again. Err with what to say when there's nothing
+    /// to fold (one line, already in full, or none).
+    pub fn toggle_status(&mut self, cx: &mut Context<Self>) -> Result<(), &'static str> {
+        if status::toggle_pill(cx, &self.ctx.thread, &self.status) {
+            Ok(())
+        } else {
+            Err(status::nothing_to_fold(&self.status))
+        }
     }
 
     fn fresh_ctx(&self, thread: &str) -> PostCtx {
@@ -197,6 +219,7 @@ impl ThreadView {
         self.board.borrow_mut().refresh();
         let id = self.ctx.thread.clone();
         self.load(&id);
+        self.status_changed(cx);
         cx.notify();
     }
 
@@ -206,6 +229,7 @@ impl ThreadView {
         let id = self.ctx.thread.clone();
         let sel = self.selected;
         self.load(&id);
+        self.status_changed(cx);
         self.selected = sel.filter(|i| *i < self.posts.len());
         cx.notify();
     }
@@ -281,7 +305,15 @@ impl Render for ThreadView {
         let me = cx.entity();
         let title = self.thread.as_ref().map(|t| t.title.clone()).unwrap_or_default();
         let count = self.posts.len();
-        let status = status::status_rows(&self.status, &self.ctx, &p);
+        // one line is its row; more fold into the pill, their rows above it while it's open
+        let status = if status::folds(&self.status) {
+            let open = status::pill_open(cx, &self.ctx.thread, &self.status);
+            let mut rows = if open { status::status_rows(&self.status, &self.ctx, &p) } else { vec![] };
+            rows.push(status::pill(&self.status, open, &self.ctx, &p));
+            rows
+        } else {
+            status::status_rows(&self.status, &self.ctx, &p)
+        };
         div()
             .relative()
             .flex()
@@ -338,7 +370,7 @@ impl Screen for ThreadView {
         None
     }
 
-    fn fragment(&self, _cx: &App) -> Fragment {
+    fn fragment(&self, cx: &App) -> Fragment {
         let rects = self.ctx.rects.borrow();
         let seen = self.ctx.seen.borrow();
         let on_screen: std::collections::HashMap<usize, u64> = seen.iter().map(|(b, i)| (*i, *b)).collect();
@@ -431,6 +463,16 @@ impl Screen for ThreadView {
                 nodes.push((NodeId(id), k));
                 kids.push(NodeId(id));
             }
+            // a long post's Show more / Show less (Swift's fold-post)
+            if let Some(b) = rects.get(&fold_node(ix)) {
+                let mut k = Node::new(Role::Button);
+                k.set_label(if fold::is_open(cx, &post.id) { "Show less" } else { "Show more" });
+                k.set_author_id("fold-post");
+                k.add_action(A11yAction::Click);
+                k.set_bounds(arect(*b));
+                nodes.push((NodeId(fold_node(ix)), k));
+                kids.push(NodeId(fold_node(ix)));
+            }
             n.set_children(kids);
             nodes.push((NodeId(base), n));
             top.push(NodeId(base));
@@ -447,6 +489,19 @@ impl Screen for ThreadView {
             nodes.push((NodeId(id), n));
             top.push(NodeId(id));
         }
+        // the pill they fold into: its counts, as VoiceOver reads them (Swift's status-pill)
+        if let Some(b) = rects.get(&A_PILL) {
+            let open = status::pill_open(cx, &self.ctx.thread, &self.status);
+            let mut n = Node::new(Role::Button);
+            n.set_label(status::counts(&self.status).into_iter().map(|(k, c)| k.count(c)).collect::<Vec<_>>().join(", "));
+            n.set_description(if open { "Hides them" } else { "Shows each" });
+            n.set_author_id("status-pill");
+            n.set_expanded(open);
+            n.add_action(A11yAction::Click);
+            n.set_bounds(arect(*b));
+            nodes.push((NodeId(A_PILL), n));
+            top.push(NodeId(A_PILL));
+        }
         let mut list = Node::new(Role::List);
         list.set_label(format!("Posts in {}", self.thread.as_ref().map(|t| t.title.as_str()).unwrap_or("the thread")));
         list.set_children(top);
@@ -459,6 +514,22 @@ impl Screen for ThreadView {
 
     fn act(&mut self, req: &accesskit::ActionRequest, cx: &mut Context<Self>) -> bool {
         let id = req.target_node.0;
+        // the status pill, and a long post's Show more: before the posts' ids, whose range they're in
+        if id == A_PILL {
+            return req.action == A11yAction::Click && self.toggle_status(cx).is_ok();
+        }
+        if (A_FOLD0..A_FOLD0 + FOLDS as u64).contains(&id) {
+            let slot = (id - A_FOLD0) as usize;
+            let ix = self.ctx.seen.borrow().values().copied().find(|i| i % FOLDS == slot);
+            let Some((ix, post)) = ix.and_then(|i| Some((i, self.posts.get(i)?.id.clone()))) else { return false };
+            if req.action != A11yAction::Click {
+                return false;
+            }
+            fold::toggle(cx, &post);
+            self.list.splice(ix..ix + 1, 1);
+            cx.notify();
+            return true;
+        }
         let is_row = id >= A_OFF0 || (A_POST0..A_POST0 + 9_900).contains(&id) && (id - A_POST0) % PER_POST == 0;
         let row_action = matches!(req.action, A11yAction::ScrollIntoView | A11yAction::Click | A11yAction::Focus);
         if row_action && is_row {
@@ -631,6 +702,63 @@ mod tests {
         let done = view.update(cx, |v, cx| v.act(&req, cx));
         assert!(done);
         view.read_with(cx, |v, _| assert_eq!(v.selected, Some(last)));
+    }
+
+    fn click(id: u64) -> accesskit::ActionRequest {
+        accesskit::ActionRequest { action: A11yAction::Click, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(id), data: None }
+    }
+
+    #[gpui::test]
+    fn three_status_lines_fold_into_a_pill_and_a_click_opens_it(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let board = next_board::fixture();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let seen = |view: &Entity<ThreadView>, cx: &mut gpui::VisualTestContext| {
+            view.read_with(cx, |v, cx| {
+                let f = v.fragment(cx);
+                let pill = f.nodes.iter().find(|(id, _)| id.0 == A_PILL).map(|(_, n)| (n.label().unwrap_or_default().to_string(), n.is_expanded()));
+                let rows = f.nodes.iter().filter(|(id, n)| n.role() == Role::Status && (A_STATUS0..A_STATUS0 + 100).contains(&id.0)).count();
+                (pill, rows)
+            })
+        };
+        assert_eq!(seen(&view, cx), (Some(("1 stuck, 1 waiting, 1 working".into(), Some(false))), 0), "one pill, folded");
+        assert!(view.update(cx, |v, cx| v.act(&click(A_PILL), cx)));
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert_eq!(seen(&view, cx), (Some(("1 stuck, 1 waiting, 1 working".into(), Some(true))), 3), "open: their rows above it");
+        assert!(view.update(cx, |v, cx| v.toggle_status(cx)).is_ok());
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert_eq!(seen(&view, cx).1, 0, "folded again");
+    }
+
+    #[gpui::test]
+    fn a_long_post_folds_and_show_more_opens_it(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let board = next_board::fixture();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        // a long post on screen, and its Show more
+        let (fold, post) = view.read_with(cx, |v, cx| {
+            let f = v.fragment(cx);
+            let (id, n) = f.nodes.iter().find(|(id, _)| (A_FOLD0..A_FOLD0 + FOLDS as u64).contains(&id.0)).expect("a long post on screen");
+            assert_eq!(n.label(), Some("Show more"));
+            assert_eq!(n.author_id(), Some("fold-post"));
+            let slot = (id.0 - A_FOLD0) as usize;
+            let ix = v.ctx.seen.borrow().values().copied().find(|i| i % FOLDS == slot).unwrap();
+            (id.0, v.posts[ix].id.clone())
+        });
+        assert!(view.update(cx, |v, cx| v.act(&click(fold), cx)));
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert!(cx.update(|_, cx| fold::is_open(cx, &post)), "opened, by its id");
+        let label = view.read_with(cx, |v, cx| v.fragment(cx).nodes.into_iter().find(|(id, _)| id.0 == fold).and_then(|(_, n)| n.label().map(str::to_string)));
+        assert_eq!(label.as_deref(), Some("Show less"));
+        // another view of the thread (a panel, the thread opened again) shows it open
+        let (again, cx) = cx.add_window_view(|_, cx| ThreadView::new(next_board::fixture(), "thr_28818", cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let labels: Vec<String> = again.read_with(cx, |v, cx| {
+            v.fragment(cx).nodes.into_iter().filter(|(_, n)| n.author_id() == Some("fold-post")).filter_map(|(_, n)| n.label().map(str::to_string)).collect()
+        });
+        assert!(labels.iter().any(|l| l == "Show less"), "{labels:?}");
     }
 
     #[test]

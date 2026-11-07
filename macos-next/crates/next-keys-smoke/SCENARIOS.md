@@ -2,10 +2,10 @@
 
 The SwiftUI app's keys-smoke (`macos/Tools/keys-smoke`) has **83 scenarios**: the 27 numbered sections
 of its default run (`main.swift`) and its 56 `KEYS_SMOKE_ONLY` groups. Each is one or more GPUI tests in
-`src/scenarios.rs` (117 in all), named for it: `sNN_…` for a section, `g_<group>_…` for a group. A scenario Next has part
+`src/scenarios.rs` (126 in all), named for it: `sNN_…` for a section, `g_<group>_…` for a group. A scenario Next has part
 of is split: what Next has is a test, the rest `#[ignore = "needs …"]`.
 
-Status on 2026-11-07 (round 4, and s08 by keys since): **55 pass, 0 fail, 63 ignored** on the Mac (`cargo test -p next-keys-smoke`;
+Status on 2026-11-07 (round 4, and since: s08 by keys, then round 17's Show more and status pill): **67 pass, 0 fail, 59 ignored** on the Mac (`cargo test -p next-keys-smoke`;
 `-- --include-ignored` runs the ignored ones too, and each fails with what it needs). Round 4 sorted the ignored into
 (a) what Next has and only needs hosting or wiring, and (b) what Next doesn't have yet (below), and made every (a) pass:
 **(a) 10 pass, 0 fail, 0 ignored; (b) 63 ignored.** Round 3 (44 pass, 0 fail, 68 ignored) added the terminal beside the thread (vel29/term2's,
@@ -22,7 +22,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | | | | | | `s01_shift_enter_and_opt_enter_break_the_line` | pass |
 | 1b | main.swift:4149, 3102 | `escape`; vim: `b d w u 0 c w y i w p`, `enter` | reply box | vim off: Esc leaves for the posts; vim on: normal mode, edits, ↩ sends | `s01b_esc_leaves_the_reply_box` | pass |
 | | | | | | `s01b_vim_keys_in_the_reply_box` | pass: Esc, the block, b dw u 0 cw yw p, ↩ sends |
-| 1c | main.swift:4224 | none | posts | Show more stays open through an edit, a new post, reopening | `s01c_show_more_stays_open` | ignored: Show more on long posts |
+| 1c | main.swift:4224 | none | posts | Show more stays open through an edit, a new post, reopening | `s01c_show_more_stays_open` | pass: a long post folds after 8 lines (next-posts' fold.rs), its `fold-post` opens it (399 → 900 pt), open through its ask answered, a status line and a post coming in, and the thread opened again; Show less folds it back to 399 |
 | 1d | main.swift:4349 | pastes, `z`, `shift+enter` | reply box | every paste goes in whole, no stall over 3 s | `s01d_a_paste_goes_in_whole` | pass |
 | 1e | main.swift:4297 | clicks | a thread panel | Other… opens its field, not the picture; a face opens the profile | `s01e_decision_card_other_click` | ignored: decision cards' Other… field and profiles |
 | 1f | main.swift:4305 | `shift+enter`, `opt+enter` | decision card's field | ⇧↩ ⌥↩ are new lines, not a send | `s01f_decision_card_own_words_newlines` | ignored: decision cards' Other… field |
@@ -135,7 +135,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | calls | CallStartKeys.swift:66 | `shift+cmd+h`, `opt+cmd+3`, `opt+enter` | thread | start, join, open a call | `g_calls_start_and_join` | ignored: calls (thread.start_call, go.call) |
 | tracenav | TraceNav.swift:11 | `j k enter escape / opt+enter` | trace navigator | move the list; ↩ opens the trace with the keys; Esc back; / searches | `g_tracenav_keys` | pass |
 | | | | | | `g_tracenav_tree_follows_the_keys_into_the_trace` | pass |
-| statuspill | StatusPill.swift:11 | `opt+cmd+s` | thread | status lines as one pill | `g_statuspill_status_lines` | ignored: the thread's status pill (thread.status) |
+| statuspill | StatusPill.swift:11 | `opt+cmd+s` | thread | status lines as one pill | `g_statuspill_status_lines` | pass: one late and two waiting are one `status-pill` ("1 late, 2 waiting"), folded; ⌥⌘S (`thread.status` in `Root::run`) opens it and folds it; open, it stays open leaving the thread and coming back; a line coming in folds it; one line is its row and ⌥⌘S says "Only one line here, already in full" |
 | threadarchive | ArchivedThreads.swift:80 | `ctrl+cmd+e`, `r`, `escape` | list, thread | archive and unarchive threads | `g_threadarchive_archived_threads` | ignored: thread archiving (thread.archive) |
 | video | main.swift:1738 | none | video panes | video panes attach, draw, follow sight | `g_video_panes` | ignored: video panes |
 | panes (Next's own, VEL-47) | PaneBlocksView.swift:847, 915; PaneBlocksView.swift:172 | `ctrl+w>v`, `e x t enter`, a click by identifier, `tab`, `enter` | Extensions panel | a click on an action's button taps it | `g_panes_tap_an_action` | pass |
@@ -158,7 +158,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | `s08d_full_screen_panels` | `view.full_screen` (⌃⌘F) in `Root::run`; the menu had it |
 | `g_clicks_on_inbox_rows` | nothing in the app: the inbox's rows were there |
 
-**(b) Next doesn't have it yet: 61, ignored, each with what it needs** (s10, Today by keys, passes since VEL-48; the updates prompt since round 14). A screen, or a feature on a screen Next has
+**(b) Next doesn't have it yet: 59, ignored, each with what it needs** (s10, Today by keys, passes since VEL-48; the updates prompt since round 14; Show more and the status pill since round 17). A screen, or a feature on a screen Next has
 (the project board's task keys, the workflow editor's keys).
 
 | what's missing | n | what it is | tests |
@@ -166,8 +166,8 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | Side threads | 6 | side threads, their panel and post links | `g_replies_side_threads`, `g_sidelong_side_thread_paste`, `g_sideinpanel_side_thread_keys`, `g_sideheader_stays_put`, `g_navkeys_side_threads_and_post_items`, `g_jumps_post_links` |
 | Needs you, approvals, Today | 7 | Needs you's records, approvals, Today's badge | `s13_needs_you_records_by_keys`, `s14_approvals_by_keys`, `g_read_approval_card`, `g_needsmenu_complete_and_dismiss`, `g_threadmenu_row_menu_and_keys`, `g_todaybadge_waiting_on_you`, `g_clicks_on_other_cards` |
 | Profiles and task cards | 8 | profiles, task cards, Machines, a post's task links | `g_files_profile_panel`, `g_refs_sidebar_you_and_your_profile`, `g_refs_post_author_machine_and_tasks`, `g_refposts_mentions_and_post_refs`, `g_tasks_task_card_from_a_post`, `g_linktask_link_to_task`, `g_refcards_card_references`, `g_profiles_spawn_tab_completion` |
-| Posts | 6 | Show more, decision cards' Other…, text selection, the post mark, Finder | `s01c_show_more_stays_open`, `s01e_decision_card_other_click`, `s01f_decision_card_own_words_newlines`, `s12_select_and_copy_post_text`, `g_finder_show_in_finder`, `g_opens_open_marks` |
-| Sidebar and thread rows | 4 | sidebar editing, archived threads, pinned posts, the status pill | `g_sidebar_editing`, `g_threadarchive_archived_threads`, `g_pinned_posts`, `g_statuspill_status_lines` |
+| Posts | 5 | decision cards' Other…, text selection, the post mark, Finder | `s01e_decision_card_other_click`, `s01f_decision_card_own_words_newlines`, `s12_select_and_copy_post_text`, `g_finder_show_in_finder`, `g_opens_open_marks` |
+| Sidebar and thread rows | 3 | sidebar editing, archived threads, pinned posts | `g_sidebar_editing`, `g_threadarchive_archived_threads`, `g_pinned_posts` |
 | Project board | 4 | the Roadmap, closing and moving tasks, archiving projects | `g_projects_board_extras`, `g_taskclose_close_and_delete`, `g_movetask_move_to_project`, `g_archive_projects` |
 | Calls, screen, video | 5 | calls, the screen pane, video panes | `g_call_pane_keys`, `g_share_in_a_call`, `g_calls_start_and_join`, `g_control_screen_pane`, `g_video_panes` |
 | Search, Extensions, node | 3 | search (Jump To's half passes), the marketplace, This Mac's node | `g_search_tasks_and_jump`, `g_market_extensions_by_keys`, `g_node_this_mac` |

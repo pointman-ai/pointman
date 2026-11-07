@@ -142,9 +142,132 @@ fn s01d_a_paste_goes_in_whole(cx: &mut TestAppContext) {
     assert!(s.reply_text().ends_with('z'), "typing goes on after it");
 }
 
+/// A post in the API's own JSON, by `who`, at the end of `thread` (as the stream would bring it).
+fn post_json(id: &str, thread: &str, who: (&str, &str), blocks: serde_json::Value) -> next_board::Post {
+    serde_json::from_value(serde_json::json!({"id": id, "thread": {"id": thread}, "author": {"id": who.0, "name": who.1},
+        "createdAt": "2026-11-07T09:30:00Z", "blocks": blocks}))
+    .expect("a post")
+}
+
+/// 1c. "Show more" (James, thread 1018 [6780]: a click on it did nothing while the thread changed around it): a long post
+/// opened with Show more stays open with its decision answered (the post edited in place), the agent's status and
+/// next post arriving, and the thread opened again; Show less then folds it. Open, its last step shows and the post is
+/// that much taller; folded again, it's as short as before. Opened as agent-desktop presses it: its `fold-post` button
+#[gpui::test]
+fn s01c_show_more_stays_open(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    s.channel_with_threads(2);
+    s.update(|r, _| r.open_item(0));
+    let thread = s.thread().expect("a thread");
+    let (james, agent) = (("mem_2", "james"), ("mem_20901", "configurate"));
+    let table = "| Provider | Models | Access | Time |\n|---|---|---|---|\n".to_string()
+        + &(1..=6).map(|i| format!("| P{i} | model-{i}a, model-{i}b | key exists | ~10–60 s |")).collect::<Vec<_>>().join("\n");
+    let plan_body = format!("**Plan: Text to Image node**\n\nNote: two providers.\n\n{table}\n\n")
+        + &(1..=8).map(|i| format!("Step {i}: a line about the plan, long enough to take a line of its own in the thread.")).collect::<Vec<_>>().join("\n\n");
+    let ask = |state: &str, answer: serde_json::Value| {
+        serde_json::json!({"id": "block_plan_ask", "ask": {"state": state, "asker": {"id": agent.0, "name": agent.1},
+            "decides": [{"id": james.0, "name": james.1}], "answer": answer,
+            "choice": {"options": ["Qwen-Image", "Z-Image Turbo", "Skip RunPod for now"], "pick": 1}}})
+    };
+    let plan = |state: &str, answer: serde_json::Value| {
+        post_json("post_plan", &thread, agent, serde_json::json!([{"id": "block_plan", "text": {"markdown": plan_body}}, ask(state, answer)]))
+    };
+    let question = serde_json::json!([{"id": "block_q", "text": {"markdown": "Can you plan the image node?"}}]);
+    s.fixture.borrow_mut().arrive(post_json("post_q", &thread, james, question));
+    s.fixture.borrow_mut().arrive(plan("STATE_OPEN", serde_json::Value::Null));
+    s.update(|r, cx| r.sync_board(cx));
+    s.draw();
+
+    // the post's last step on screen (only past the fold), and the post's height, from the tree as VoiceOver has it
+    let shows = |s: &mut harness::Smoke| -> bool {
+        let view = s.read(|r| r.posts_view()).expect("the posts view");
+        s.cx.read_entity(&view, |v, _| v.ctx().text_regions().iter().any(|t| t.post == "post_plan" && t.text.contains("Step 8:")))
+    };
+    let height = |s: &mut harness::Smoke| -> f64 {
+        s.nodes()
+            .into_iter()
+            .find(|(_, n)| n.role() == Role::ListItem && n.label().is_some_and(|l| l.contains("Plan: Text to Image node")))
+            .and_then(|(_, n)| n.bounds())
+            .map_or(-1.0, |b| b.y1 - b.y0)
+    };
+    // the plan's own Show more / Show less (every long post's is `fold-post`, as Swift's): its node, its words
+    let plan_fold = |s: &mut harness::Smoke| -> Option<(u64, String)> {
+        let nodes = s.nodes();
+        let (_, plan) = nodes.iter().find(|(_, n)| n.role() == Role::ListItem && n.label().is_some_and(|l| l.contains("Plan: Text to Image node")))?;
+        let kids: Vec<u64> = plan.children().iter().map(|k| k.0).collect();
+        nodes
+            .iter()
+            .find(|(id, n)| kids.contains(id) && n.author_id() == Some("fold-post"))
+            .map(|(id, n)| (*id, n.label().unwrap_or_default().to_string()))
+    };
+    let fold_label = |s: &mut harness::Smoke| plan_fold(s).map(|f| f.1);
+    // a click on it, as agent-desktop's (AXPress)
+    let press_fold = |s: &mut harness::Smoke| {
+        let (id, _) = plan_fold(s).expect("the plan's Show more");
+        let click = next_ui::accesskit::ActionRequest {
+            action: next_ui::accesskit::Action::Click,
+            target_tree: next_ui::accesskit::TreeId::ROOT,
+            target_node: next_ui::accesskit::NodeId(id),
+            data: None,
+        };
+        s.cx.update(|window, cx| next_ui::a11y::perform(cx, window, click));
+        s.draw();
+    };
+    let folded = height(&mut s);
+    assert!(folded > 0.0, "the long post is drawn");
+    assert!(!shows(&mut s), "folded: its last step isn't shown");
+    assert_eq!(fold_label(&mut s).as_deref(), Some("Show more"));
+
+    press_fold(&mut s);
+    let opened = height(&mut s);
+    assert!(shows(&mut s), "Show more: its last step shows");
+    assert_eq!(fold_label(&mut s).as_deref(), Some("Show less"));
+    let steps = opened - folded;
+    assert!(steps > 150.0, "opening it added its steps: {folded} → {opened}");
+
+    // its decision answered: the post edited in place
+    s.fixture.borrow_mut().edit(plan("STATE_ANSWERED", serde_json::json!({"by": {"id": james.0, "name": james.1}, "choice": 1})));
+    s.update(|r, cx| r.sync_board(cx));
+    s.draw();
+    let after_edit = height(&mut s);
+    assert!(shows(&mut s), "still open after the edit");
+    assert!(after_edit >= opened - 1.0, "and as tall: {opened} → {after_edit}");
+
+    // the agent's status and its next post arriving
+    let working: next_board::StatusLine = serde_json::from_value(serde_json::json!({"member": {"id": agent.0, "name": agent.1},
+        "state": "STATE_WORKING", "doing": "Reading", "since": "2026-11-07T09:30:00Z"}))
+    .unwrap();
+    s.fixture.borrow_mut().set_status(&thread, vec![working]);
+    let next = serde_json::json!([{"id": "block_next", "text": {"markdown": "On it: Qwen-Image."}}]);
+    s.fixture.borrow_mut().arrive(post_json("post_next", &thread, agent, next));
+    s.update(|r, cx| r.sync_board(cx));
+    s.draw();
+    let after_post = height(&mut s);
+    assert!(shows(&mut s), "still open as the agent posts");
+    assert!(after_post >= after_edit - 1.0, "and as tall: {after_edit} → {after_post}");
+
+    // the thread left and opened again
+    s.update(|r, _| r.open_item(1));
+    assert_ne!(s.thread().as_deref(), Some(thread.as_str()), "another thread");
+    s.update(|r, _| r.open_item(0));
+    s.draw();
+    assert_eq!(s.thread().as_deref(), Some(thread.as_str()), "back");
+    // the reopened thread opens at its newest: the plan, two posts up, brought into view to read its height
+    let view = s.read(|r| r.posts_view()).expect("the posts view");
+    let ix = s.cx.read_entity(&view, |v, _| v.posts().iter().position(|p| p.id == "post_plan")).expect("the plan");
+    s.cx.update(|_, cx| view.update(cx, |v, cx| v.select(Some(ix), cx)));
+    s.draw();
+    let after_reopen = height(&mut s);
+    assert!(shows(&mut s), "still open, the thread opened again");
+
+    press_fold(&mut s);
+    let closed = height(&mut s);
+    assert!(!shows(&mut s), "Show less folds it");
+    assert_eq!(fold_label(&mut s).as_deref(), Some("Show more"));
+    assert!((after_reopen - closed - steps).abs() < 40.0, "as short as before: open {after_reopen}, folded {closed}, the steps {steps}");
+}
+
 needs! {
-    /// 1c. Show more opens a long post and stays open through an edit, a new post and reopening
-    s01c_show_more_stays_open => "needs Show more on long posts";
     /// 1e. a click on a decision card's Other… opens its field, not the picture under it; a face opens the profile
     s01e_decision_card_other_click => "needs decision cards' Other… field and profiles";
     /// 1f. own words on a decision card take ⇧↩ and ⌥↩ as new lines
@@ -1614,12 +1737,92 @@ needs! {
     g_share_in_a_call => "needs calls";
     /// calls: the call keys, plus ⇧⌘H's picker, start, join, ⌥⌘3, Esc, ⌥↩
     g_calls_start_and_join => "needs calls (thread.start_call, go.call)";
-    /// statuspill: a thread's status lines as one pill; ⌥⌘S opens and folds it
-    g_statuspill_status_lines => "needs the thread's status pill (thread.status)";
     /// threadarchive: the Archived fold, ⌃⌘E archives and unarchives; R is blocked; the More menu
     g_threadarchive_archived_threads => "needs thread archiving (thread.archive)";
     /// video: video panes attach, draw aspect-fit, follow sight; sound in step; leaving panels closes them (no keys)
     g_video_panes => "needs video panes";
+}
+
+/// A status line in the API's own JSON: `state` one of core's (STATE_OVERDUE…), waiting on `on`.
+fn status_line(name: &str, state: &str, on: &[&str]) -> next_board::StatusLine {
+    serde_json::from_value(serde_json::json!({"member": {"id": format!("mem_{name}"), "name": name}, "state": state,
+        "since": "2026-11-07T09:20:00Z", "expectBy": "2026-11-07T03:30:00Z",
+        "waitingOn": on.iter().map(|w| serde_json::json!({"id": format!("mem_{w}"), "name": w})).collect::<Vec<_>>()}))
+    .expect("a status line")
+}
+
+/// statuspill (StatusPill.swift, MB-629: "when multiple agent actions / stuck / etc are in a single thread they all pile
+/// up making it hard to read"): one late and two waiting are one pill above the reply box, folded; ⌥⌘S (thread.status)
+/// opens it and folds it again; open, it stays open leaving the thread and coming back; a line coming in folds it; one
+/// line is its own row, and ⌥⌘S says there's nothing to fold. Read as VoiceOver has it: the pill's `status-pill`, the
+/// rows' status nodes
+#[gpui::test]
+fn g_statuspill_status_lines(cx: &mut TestAppContext) {
+    use next_posts::status;
+    let mut s = harness::open(cx);
+    s.channel_with_threads(2);
+    s.update(|r, _| r.open_item(0));
+    let thread = s.thread().expect("a thread");
+    let three = vec![
+        status_line("typesinbox", "STATE_OVERDUE", &[]),
+        status_line("loupe", "STATE_WAITING", &["Typesapps"]),
+        status_line("shipwright", "STATE_WAITING", &["Typesstream", "Typesjobs"]),
+    ];
+    s.fixture.borrow_mut().set_status(&thread, three.clone());
+    s.update(|r, cx| r.sync_board(cx));
+    s.draw();
+    let open = |s: &mut harness::Smoke, lines: &[next_board::StatusLine]| s.cx.update(|_, cx| status::pill_open(cx, &thread, lines));
+    // the rows drawn (each a status node), and the pill's words as VoiceOver reads them
+    let rows = |s: &mut harness::Smoke| {
+        s.nodes().iter().filter(|(id, n)| n.role() == Role::Status && (109_000..109_100).contains(&(id % 1_000_000_000))).count()
+    };
+    let pill = |s: &mut harness::Smoke| {
+        let id = node_named(s, "status-pill")?;
+        s.nodes().into_iter().find(|(i, _)| *i == id.0).map(|(_, n)| (n.label().unwrap_or_default().to_string(), n.is_expanded() == Some(true)))
+    };
+    let does = |s: &mut harness::Smoke, key: &str| -> String {
+        let stroke = Stroke::parse(key).expect("a key");
+        s.update(|r, _| match r.keys.feed(&stroke, "window", false, false, Instant::now()) {
+            Outcome::Act(id) => id,
+            _ => "nothing".into(),
+        })
+    };
+
+    // 1. one pill, folded; ⌥⌘S opens it, ⌥⌘S again folds it
+    assert_eq!(status::summary(&three), "1 late · 2 waiting");
+    assert_eq!(does(&mut s, "opt+cmd+s"), "thread.status", "⌥⌘S is Show or Hide Agents at Work");
+    assert_eq!((pill(&mut s), rows(&mut s), open(&mut s, &three)), (Some(("1 late, 2 waiting".into(), false)), 0, false), "one pill, folded");
+    s.press("opt+cmd+s");
+    assert_eq!((pill(&mut s), rows(&mut s), open(&mut s, &three)), (Some(("1 late, 2 waiting".into(), true)), 3, true), "⌥⌘S opens it: their rows");
+    s.press("opt+cmd+s");
+    assert_eq!((rows(&mut s), open(&mut s, &three)), (0, false), "⌥⌘S again folds it");
+
+    // 2. open, it stays open leaving the thread and coming back; a line coming in folds it
+    s.press("opt+cmd+s");
+    s.update(|r, _| r.open_item(1));
+    assert_ne!(s.thread().as_deref(), Some(thread.as_str()), "another thread");
+    s.update(|r, _| r.open_item(0));
+    s.draw();
+    let kept = (open(&mut s, &three), rows(&mut s));
+    assert_eq!(kept, (true, 3), "open, it stays open leaving the thread and coming back");
+    let mut four = three.clone();
+    four.push(status_line("cairn", "STATE_OFFLINE", &[]));
+    s.fixture.borrow_mut().set_status(&thread, four.clone());
+    s.update(|r, cx| r.sync_board(cx));
+    s.draw();
+    assert_eq!((open(&mut s, &three), open(&mut s, &four), rows(&mut s)), (false, false, 0), "a line coming in folds it");
+    assert_eq!(pill(&mut s).map(|p| p.0).as_deref(), Some("1 late, 1 offline, 2 waiting"));
+
+    // 3. one line is its row, with nothing to open: ⌥⌘S says so
+    s.fixture.borrow_mut().set_status(&thread, vec![status_line("loupe", "STATE_WAITING", &["Typesapps"])]);
+    s.update(|r, cx| {
+        r.sync_board(cx);
+        r.status.clear();
+    });
+    s.draw();
+    assert_eq!((pill(&mut s), rows(&mut s)), (None, 1), "one line is its own row");
+    s.press("opt+cmd+s");
+    assert_eq!(s.read(|r| r.status.clone()), "Only one line here, already in full", "⌥⌘S says there's nothing to fold");
 }
 
 // ---- panels: the KEYS_SMOKE_ONLY groups and 13's lead that Next has

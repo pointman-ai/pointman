@@ -3762,6 +3762,7 @@ dependencies = [
  "next-updates",
  "next-workflows",
  "pointman-next",
+ "serde_json",
 ]
 
 [[package]]
