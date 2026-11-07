@@ -93,6 +93,11 @@ pub fn shown(id: &str) -> bool {
     imp::shown(id)
 }
 
+/// New players start muted (a demo checked by an agent on someone's Mac): `POINTMAN_NEXT_MUTE=1` sets it too.
+pub fn set_muted(muted: bool) {
+    imp::set_muted(muted)
+}
+
 /// Shows a file in Finder, selected.
 pub fn reveal(path: &Path) -> bool {
     imp::reveal(path)
@@ -115,6 +120,7 @@ mod imp {
     pub fn reveal(_: &Path) -> bool {
         false
     }
+    pub fn set_muted(_: bool) {}
 }
 
 #[cfg(target_os = "macos")]
@@ -139,6 +145,8 @@ mod imp {
         container: Retained<NSView>,
         child: Retained<NSView>,
         player: Option<Retained<AVPlayer>>,
+        /// a PDF's view: shown from its first page once it has its size (it opens at the bottom of a resized page)
+        pdf: Option<Retained<PDFView>>,
         stamp: u64,
         last: Option<([f32; 4], [f32; 4])>,
     }
@@ -147,6 +155,11 @@ mod imp {
         static PARENT: RefCell<Option<Retained<NSView>>> = const { RefCell::new(None) };
         static SLOTS: RefCell<HashMap<String, Slot>> = RefCell::new(HashMap::new());
         static FRAME: Cell<u64> = const { Cell::new(0) };
+        static MUTED: Cell<bool> = Cell::new(std::env::var("POINTMAN_NEXT_MUTE").is_ok_and(|v| v == "1"));
+    }
+
+    pub fn set_muted(muted: bool) {
+        MUTED.with(|m| m.set(muted));
     }
 
     fn mtm() -> Option<MainThreadMarker> {
@@ -171,24 +184,27 @@ mod imp {
         }
     }
 
-    fn make(content: &Content, m: MainThreadMarker) -> (Retained<NSView>, Option<Retained<AVPlayer>>) {
+    type Made = (Retained<NSView>, Option<Retained<AVPlayer>>, Option<Retained<PDFView>>);
+
+    fn make(content: &Content, m: MainThreadMarker) -> Made {
         let f = rect([0., 0., 100., 100.]);
         match content {
             Content::Video(p) => unsafe {
                 let v = AVPlayerView::initWithFrame(m.alloc(), f);
                 let player = AVPlayer::playerWithURL(&url(p), m);
+                player.setMuted(MUTED.with(|m| m.get()));
                 v.setPlayer(Some(&player));
                 v.setControlsStyle(AVPlayerViewControlsStyle::Floating);
                 v.setShowsFullScreenToggleButton(true);
-                (Retained::into_super(v), Some(player))
+                (Retained::into_super(v), Some(player), None)
             },
             Content::Pdf(p) => unsafe {
                 let v = PDFView::initWithFrame(m.alloc(), f);
                 if let Some(doc) = PDFDocument::initWithURL(m.alloc(), &url(p)) {
                     v.setDocument(Some(&doc));
                 }
-                v.setAutoScales(true);
-                (Retained::into_super(v), None)
+                v.setDisplayMode(objc2_pdf_kit::PDFDisplayMode::SinglePageContinuous);
+                (Retained::into_super(v.clone()), None, Some(v))
             },
             Content::QuickLook(p) => unsafe {
                 let v = QLPreviewView::initWithFrame_style(m.alloc(), f, QLPreviewViewStyle::Normal);
@@ -196,9 +212,9 @@ mod imp {
                     Some(v) => {
                         let u = url(p);
                         v.setPreviewItem(Some(ProtocolObject::from_ref(&*u)));
-                        (Retained::into_super(v), None)
+                        (Retained::into_super(v), None, None)
                     }
-                    None => (NSView::initWithFrame(m.alloc(), f), None),
+                    None => (NSView::initWithFrame(m.alloc(), f), None, None),
                 }
             },
         }
@@ -225,12 +241,12 @@ mod imp {
                     }
                 }
                 let slot = s.entry(id.to_string()).or_insert_with(|| {
-                    let (child, player) = make(content, m);
+                    let (child, player, pdf) = make(content, m);
                     let container = NSView::initWithFrame(m.alloc(), rect([0., 0., 1., 1.]));
                     container.setClipsToBounds(true);
                     container.addSubview(&child);
                     parent.addSubview(&container);
-                    Slot { content: content.clone(), container, child, player, stamp: 0, last: None }
+                    Slot { content: content.clone(), container, child, player, pdf, stamp: 0, last: None }
                 });
                 slot.stamp = frame;
                 let ph = parent.bounds().size.height as f32;
@@ -242,10 +258,22 @@ mod imp {
                     }
                     Some(fr) => {
                         if slot.last != Some(fr) || slot.container.isHidden() {
+                            let first = slot.last.is_none();
+                            let resized = slot.last.is_none_or(|l| l.1[2..] != fr.1[2..]);
                             slot.last = Some(fr);
                             slot.container.setFrame(rect(fr.0));
                             slot.child.setFrame(rect(fr.1));
                             slot.container.setHidden(false);
+                            if let (true, Some(pdf)) = (resized, &slot.pdf) {
+                                // its scale was worked out at the frame it was made with: fit its width again
+                                unsafe {
+                                    pdf.layoutDocumentView();
+                                    pdf.setScaleFactor(pdf.scaleFactorForSizeToFit());
+                                    if first {
+                                        pdf.goToFirstPage(None);
+                                    }
+                                }
+                            }
                         }
                     }
                 }

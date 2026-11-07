@@ -142,8 +142,14 @@ pub struct FilesView {
     page: ScrollHandle,
     rects: Rects,
     focus: FocusHandle,
-    /// the viewer's size last frame: pins are placed from it, and a new size draws again
+    /// where the viewer was last frame (read before this frame forgets it): pins are placed from it
+    viewer_box: Option<gpui::Bounds<Pixels>>,
+    /// the size pins were last placed at: a new one draws again
     viewer_size: Cell<Option<Size<Pixels>>>,
+    /// the player's time last drawn: the stamp's label follows it
+    playhead: Option<f64>,
+    /// the status line as last seen, and since when: it goes after a few seconds
+    status_seen: (String, Option<Instant>),
 }
 
 /// The screen, on a thread's files (the first of them open).
@@ -176,8 +182,29 @@ pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView>
             page: ScrollHandle::new(),
             rects: Rects::default(),
             focus: cx.focus_handle(),
+            viewer_box: None,
             viewer_size: Cell::new(None),
+            playhead: None,
+            status_seen: (String::new(), None),
         };
+        // a playing video's time, for the stamp: drawn again when it moves
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
+                let ok = this.update(cx, |v, cx| {
+                    let t = if v.is_timed() { native::time(VIEWER) } else { None };
+                    if t != v.playhead {
+                        v.playhead = t;
+                        cx.notify();
+                    }
+                    v.age_status(Instant::now(), cx);
+                });
+                if ok.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         v.load_items();
         if !v.items.is_empty() {
             v.select(0, cx);
@@ -223,6 +250,17 @@ impl FilesView {
 
     pub fn status(&self) -> &str {
         &self.status
+    }
+
+    /// The status line goes once it's been up 4 seconds.
+    fn age_status(&mut self, now: Instant, cx: &mut Context<Self>) {
+        if self.status != self.status_seen.0 {
+            self.status_seen = (self.status.clone(), Some(now));
+        } else if !self.status.is_empty() && self.status_seen.1.is_some_and(|at| now.duration_since(at).as_secs_f32() > 4.) {
+            self.status.clear();
+            self.status_seen = (String::new(), None);
+            cx.notify();
+        }
     }
 
     /// Says something in the status line (the app's answer to an event, say).
@@ -731,8 +769,8 @@ impl FilesView {
         match kind {
             "image" => {
                 let (iw, ih) = main_r.map(|r| (r.width.unwrap_or(0) as f32, r.height.unwrap_or(0) as f32)).unwrap_or((0., 0.));
-                let size = self.rects.borrow().get(&A_VIEWER).map(|b| b.size);
-                if size != self.viewer_size.get() {
+                let size = self.viewer_box.map(|b| b.size);
+                if size.is_none() || size != self.viewer_size.get() {
                     // pins sit where the picture is drawn, known once laid out: draw again with it
                     self.viewer_size.set(size);
                     cx.on_next_frame(window, |_, _, cx| cx.notify());
@@ -895,7 +933,7 @@ impl FilesView {
                 .child(label)
                 .on_click(cx.listener(move |v, _: &ClickEvent, _, cx| f(v, cx)))
         };
-        let playhead = native::time(VIEWER).unwrap_or(0.);
+        let playhead = self.playhead.unwrap_or(0.);
         let tools = div()
             .flex()
             .gap_2()
@@ -1184,6 +1222,7 @@ impl FilesView {
             .id("files-page")
             .relative()
             .flex_1()
+            .min_w_0()
             .h_full()
             .overflow_y_scroll()
             .track_scroll(&self.page)
@@ -1194,6 +1233,7 @@ impl FilesView {
                     .flex_col()
                     .gap_4()
                     .p_4()
+                    .w_full()
                     .max_w(rems(70.))
                     .child(self.viewer(&f, window, cx))
                     .child(self.header(&f, cx))
@@ -1268,6 +1308,7 @@ impl Focusable for FilesView {
 
 impl Render for FilesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.viewer_box = self.rects.borrow().get(&A_VIEWER).copied();
         forget(&self.rects, A_ROOT..A_END);
         a11y::request(window, cx);
         let p = palette(cx).clone();
