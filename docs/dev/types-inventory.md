@@ -98,7 +98,7 @@ the 2 lines are messages, which the node and the CLI (one crate) both use as gen
 | Call line | `{id, headers, body}` → `call` to `/mcp` | `SocketCallRequest`, `SocketCallAnswer` |
 | Update line | `{id, update: {kinds, extensions}}` | `SocketUpdateRequest` (`update` is the stream's offer: `Struct` until stream.proto's is merged), `SocketCallAnswer` |
 | Node | node.health, node.extensions, node.fix, node.gc | `SocketNodeHealthAnswer`, `SocketNodeExtensionsAnswer`, `SocketNodeFix*`, `SocketNodeGc*` |
-| Sessions | session.list, .start, .stop, .status, .prompt, session.report | `SocketSession*`, `SocketHandleRequest`, `SocketHookReport` |
+| Sessions | session.list, .start, .stop, .status, .prompt, session.report, session.thread | `SocketSession*`, `SocketHandleRequest`, `SocketHookReport` |
 | Agents | agent.move.check, agent.move, .status, .cancel, agent.restart, .status, .cancel | `SocketAgentMove*`, `SocketAgentRestart*` |
 | Extensions | ext.call, ext.wait | `SocketExtCall*`, `SocketExtWait*` |
 | Approvals | person.ask, person.call | `SocketPersonAsk*`, `SocketPersonCall*` |

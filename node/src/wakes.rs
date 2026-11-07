@@ -744,9 +744,15 @@ pub const CHANNEL: &str = "pointman-agent-channel";
 pub const DEV_CHANNELS: &str = "--dangerously-load-development-channels";
 
 /// The board's channel for a resident session: `pointman channel` as the agent (its own token), so
-/// core attaches it as the agent's member and its posts arrive in the session.
-pub fn channel_server(exe: &Path, board_url: &str, token: &str) -> Value {
-    json!({"type": "stdio", "command": exe, "args": ["channel", "--name", CHANNEL],
+/// core attaches it as the agent's member and its posts arrive in the session. It tells this node each post's
+/// thread (`session.thread`, EXT-131): `--socket` names the node's socket when it isn't the default one, as the
+/// hooks' command does ([`crate::hooks::named_socket`]).
+pub fn channel_server(exe: &Path, socket: Option<&Path>, board_url: &str, token: &str) -> Value {
+    let mut args = vec![json!("channel"), json!("--name"), json!(CHANNEL)];
+    if let Some(socket) = socket {
+        args.extend([json!("--socket"), json!(socket)]);
+    }
+    json!({"type": "stdio", "command": exe, "args": args,
            "env": {"POINTMAN_BOARD_URL": board_url, "POINTMAN_BOARD_TOKEN": token}})
 }
 
@@ -954,7 +960,8 @@ struct Kept {
 
 /// What the node last started an agent's session for ([`Waker::agent_sessions`]): its client, the thread of the
 /// wake (0 for none: one moved in with no post waiting) and the folder it runs in ("" from before folders were kept).
-/// A resident session's later posts come as `agent.prompt`, each naming its thread, which moves `thread` (EXT-131).
+/// A resident session's later posts come as `agent.prompt`, each naming its thread, or through the board's channel,
+/// which tells the node their thread (`session.thread`): either moves `thread` (EXT-131).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 struct Latest {
     client: String,
@@ -1517,10 +1524,11 @@ impl Waker {
 
     /// New posts went into an agent's session or run: their thread is its latest from now on, so what it publishes
     /// next belongs there (`agents.sessions`; EXT-131). An agent this node hasn't started has no record to move, and
-    /// a prompt from a core that names no thread leaves it.
-    fn note_thread(&self, handle: &str, thread: Option<u64>) {
+    /// a prompt from a core that names no thread leaves it. Posts that come through the board's channel, not as a
+    /// prompt, are told here by the channel (`session.thread` on the socket). Whether it moved.
+    pub fn note_thread(&self, handle: &str, thread: Option<u64>) -> bool {
         let Some(thread) = thread.filter(|t| *t != 0) else {
-            return;
+            return false;
         };
         let moved = match self.latest.lock().unwrap().get_mut(handle) {
             Some(last) if last.thread != thread => {
@@ -1532,6 +1540,7 @@ impl Waker {
         if moved {
             self.keep();
         }
+        moved
     }
 
     pub fn new(opts: Options, sessions: Arc<Sessions>, stream: Arc<Stream>) -> Arc<Self> {
@@ -2187,7 +2196,8 @@ impl Waker {
             }
             if wake.resident {
                 // the board's channel, as the agent: in settings' allowedMcpServers with the rest of its own
-                m.insert(CHANNEL.into(), channel_server(&self.opts.relay.exe, &self.opts.board_url, token));
+                let socket = crate::hooks::named_socket(&self.opts.relay.socket);
+                m.insert(CHANNEL.into(), channel_server(&self.opts.relay.exe, socket, &self.opts.board_url, token));
             }
         }
         (config, kept)
@@ -4022,12 +4032,15 @@ mod tests {
         assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(std::fs::metadata(mcp_dir(&d)).unwrap().permissions().mode() & 0o777, 0o700);
         // a resident session's channel: `pointman channel` as the agent, with core's URL
-        let ch = channel_server(Path::new("/bin/pointman"), "https://board.example", "file-token");
+        let ch = channel_server(Path::new("/bin/pointman"), None, "https://board.example", "file-token");
         assert_eq!(
             ch,
             json!({"type": "stdio", "command": "/bin/pointman", "args": ["channel", "--name", "pointman-agent-channel"],
                    "env": {"POINTMAN_BOARD_URL": "https://board.example", "POINTMAN_BOARD_TOKEN": "file-token"}})
         );
+        // a node on a socket of its own names it, so the channel tells that node each post's thread (EXT-131)
+        let ch = channel_server(Path::new("/bin/pointman"), Some(Path::new("/s/node.sock")), "https://b", "t");
+        assert_eq!(ch["args"], json!(["channel", "--name", "pointman-agent-channel", "--socket", "/s/node.sock"]));
         // in the settings' allowedMcpServers with the session's other own servers
         let own = vec!["pointman".to_string(), CHANNEL.to_string()];
         let settings = crate::connectors::settings(&own, &[], Some(&[]), &[], &[]);

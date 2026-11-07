@@ -38,6 +38,9 @@ use serde_json::{json, Value};
 
 use super::super::api::{self, Core};
 use crate::config;
+use crate::socketwire;
+use crate::types::pointman::node::v1::SocketSessionThreadRequest;
+use crate::types::pointman::v1::{MemberRef, ThreadRef};
 
 pub const NAME: &str = "message-board-channel";
 
@@ -536,6 +539,9 @@ pub struct Channel {
     env: fn(&str) -> Option<String>,
     /// This machine's core (agent.toml's server), for a board entry that names none
     here: Option<String>,
+    /// The node's socket, told each post's thread as it goes in (`session.thread`), so the agent's latest thread
+    /// follows its posts, as a prompt's does (EXT-131). None: no node to tell (tests).
+    node: Option<PathBuf>,
 }
 
 impl Channel {
@@ -552,6 +558,7 @@ impl Channel {
             projects: config::home().join(".claude/projects"),
             env: real_env,
             here: super::setup().ok().map(|s| s.server),
+            node: None,
         }
     }
 
@@ -668,6 +675,7 @@ impl Channel {
         let (mut after, mut delay, mut announced): (Option<String>, u64, Option<String>) = (None, 2, None);
         let mut transcript: Option<Transcript> = None;
         let mut out = Outbox::default();
+        let mut told_node: Option<(String, u64)> = None;
         while !self.stop.is_set() {
             let Some(s) = session(pid, &self.registry) else {
                 self.stop.wait(Duration::from_secs(5));
@@ -733,11 +741,33 @@ impl Channel {
                 if let Some(id) = item["id"].as_i64() {
                     out.written.insert(id, Instant::now());
                 }
+                let to = (text(&d["handle"]), text(root(item)).parse::<u64>().unwrap_or(0));
+                if !to.0.is_empty() && to.1 != 0 && told_node.as_ref() != Some(&to) {
+                    self.tell_node(&to.0, to.1);
+                    told_node = Some(to);
+                }
             }
             after = match &d["cursor"] {
                 Value::Null => None,
                 c => Some(text(c)),
             };
+        }
+    }
+
+    /// Tells the node a post from `thread` went into the agent's session (`session.thread`), within a second;
+    /// a node that isn't there, or doesn't know the op yet, only costs a line in the log.
+    fn tell_node(&self, handle: &str, thread: u64) {
+        let Some(socket) = &self.node else { return };
+        let req = SocketSessionThreadRequest {
+            agent: MemberRef { name: handle.into(), ..Default::default() }.into(),
+            thread: ThreadRef { id: format!("thr_{thread}"), ..Default::default() }.into(),
+            ..Default::default()
+        };
+        let line = socketwire::request(Some("session.thread"), Some(&json!(1)), &req).to_json();
+        match crate::hooks::send(socket, &line, Instant::now() + Duration::from_secs(1)) {
+            Ok(answer) if answer.contains("\"error\"") => log(&format!("the node on session.thread: {answer}")),
+            Ok(_) => {}
+            Err(e) => log(&format!("the node on session.thread: {e}")),
         }
     }
 
@@ -793,8 +823,10 @@ fn on_stop_signals(channel: Arc<Channel>) {
 fn on_stop_signals(_channel: Arc<Channel>) {}
 
 /// `pointman channel`: what Claude Code starts. Stdout is the protocol, so logs go to stderr.
-pub fn run(name: &str) -> Result<()> {
-    let channel = Arc::new(Channel::new(name, Box::new(std::io::stdout())));
+pub fn run(name: &str, node: Option<PathBuf>) -> Result<()> {
+    let mut channel = Channel::new(name, Box::new(std::io::stdout()));
+    channel.node = node;
+    let channel = Arc::new(channel);
     on_stop_signals(channel.clone());
     let relay = channel.clone();
     std::thread::spawn(move || relay.start(None));
@@ -1282,6 +1314,58 @@ mod tests {
         o.update(&[], idle, t0 + Duration::from_secs(600));
         assert_eq!(o.told()[2].1, "1");
         assert!(!o.busy());
+    }
+
+    /// A stand-in for the node's socket: answers each line as the node does and keeps it.
+    #[cfg(unix)]
+    fn fake_node(dir: &Path) -> (PathBuf, Arc<Mutex<Vec<String>>>) {
+        let path = dir.join("node.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let lines = seen.clone();
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let Ok(mut conn) = conn else { continue };
+                let mut line = String::new();
+                if std::io::BufReader::new(&conn).read_line(&mut line).is_ok() {
+                    lines.lock().unwrap().push(line.trim().to_string());
+                    let _ = conn.write_all(b"{\"id\": 1, \"ok\": true, \"moved\": true}\n");
+                }
+            }
+        });
+        (path, seen)
+    }
+
+    /// Each post's thread goes to the node as the post goes in (EXT-131): a resident session gets its posts this way,
+    /// never as `agent.prompt`, so this is what moves the agent's latest thread. Once per thread, not per poll.
+    #[cfg(unix)]
+    #[test]
+    fn the_node_hears_each_posts_thread() {
+        let dir = tmp("node");
+        let entry = json!({"pid": 4243, "sessionId": "S1", "name": "message-board-56", "cwd": "/p/mb"});
+        std::fs::write(dir.join("sessions/4243.json"), entry.to_string()).unwrap();
+        let (url, seen) = fake_core();
+        let (node, told) = fake_node(&dir);
+        let (mut c, out) = channel(&dir);
+        c.node = Some(node);
+        let c = Arc::new(c);
+        *c.board.lock().unwrap() = Some((url, "x".into()));
+        let relay = c.clone();
+        let th = std::thread::spawn(move || relay.relay(4243));
+        c.ready.set();
+        until("the node told", || !told.lock().unwrap().is_empty());
+        assert!(out.text().contains("notifications/claude/channel"));
+        let line: Value = serde_json::from_str(&told.lock().unwrap()[0]).unwrap();
+        assert_eq!(
+            (line["op"].as_str(), line["agent"]["name"].as_str(), line["thread"]["id"].as_str()),
+            (Some("session.thread"), Some("message-board-56"), Some("thr_77"))
+        );
+        until("more polls", || seen.lock().unwrap().iter().filter(|l| l.starts_with("GET")).count() >= 3);
+        c.finish();
+        th.join().unwrap();
+        let told = told.lock().unwrap().clone();
+        assert_eq!(told.len(), 1, "{told:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

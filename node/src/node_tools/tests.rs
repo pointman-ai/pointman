@@ -187,6 +187,7 @@ fn node(store: Arc<Store>) -> Ctx {
         status: crate::status::Status::new(None),
         reports: None,
         sight: Some(sight),
+        note_thread: None,
     }
 }
 

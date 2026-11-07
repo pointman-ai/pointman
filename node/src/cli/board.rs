@@ -100,6 +100,8 @@ pub struct ChannelArgs {
     #[arg(long, default_value = channel::NAME, hide_default_value = true,
           help = "the name it has in Claude Code's MCP config (default message-board-channel)")]
     pub name: String,
+    #[arg(long, help = "the node's socket, told each post's thread (default this machine's node)")]
+    pub socket: Option<PathBuf>,
 }
 
 // ---------------------------------------------------------------- agent.toml
@@ -1117,7 +1119,8 @@ fn py_repr(v: &Value) -> String {
 // ---------------------------------------------------------------- channel
 
 pub fn channel(a: ChannelArgs) -> Result<()> {
-    channel::run(&a.name)
+    let socket = a.socket.map(|p| config::expand(&p)).unwrap_or_else(config::default_socket);
+    channel::run(&a.name, Some(socket))
 }
 
 #[cfg(test)]

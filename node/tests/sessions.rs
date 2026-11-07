@@ -648,7 +648,7 @@ async fn core_wakes_resident_agents_through_the_node() {
     assert_eq!(
         mcp["mcpServers"]["pointman-agent-channel"],
         json!({"type": "stdio", "command": env!("CARGO_BIN_EXE_pointman"),
-               "args": ["channel", "--name", "pointman-agent-channel"],
+               "args": ["channel", "--name", "pointman-agent-channel", "--socket", sock],
                "env": {"POINTMAN_BOARD_URL": core.url(), "POINTMAN_BOARD_TOKEN": "scout-tok-0123456789"}})
     );
     let text = says(&scout, "standin: channels loaded: server:pointman-agent-channel").await;
