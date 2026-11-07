@@ -1,7 +1,8 @@
 //! Task writes on core (VEL-46), as the Swift app sends them (ios/MessageBoard/Support/Projects.swift's `move`, `undo`
 //! and `replan`; BoardV1+Projects.swift): a move is `TransitionTask {task, to}` (a column's move names its category, as
 //! Swift's ProjectColumn does), Undo is `UndoMove {move}` with the move core answered it with, and a plan's end is
-//! `UpdateTask {task, changes: {work: {start|target}}, update_mask: "work.start"|"work.target", revision}`. Each shows
+//! `UpdateTask {task, changes: {work: {start|target}}, update_mask: "work.start"|"work.target", revision}` (an epic's,
+//! `UpdateEpic {epic, …}` the same; the live board lists a project's epics with ListEpics, closed ones too). Each shows
 //! here at once, then goes on the writer (writes.rs), in order. One core turns down is put back, unless that field has
 //! been changed again since, and its line waits for the app ("Couldn't move VEL-40: …"; a stale revision's 409 in
 //! Swift's words, `CHANGED_SINCE`). Core's answer brings its copy of the field and the task's revision: a write made
@@ -10,7 +11,9 @@
 use std::sync::Arc;
 
 use next_board::task_writes::{self, CHANGED_SINCE, PlanEnd, Ymd};
-use next_board::{STATES, Task};
+use next_board::{Epic, STATES, Task};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use pointman_client::Client;
 use serde_json::{Value, json};
 
@@ -22,13 +25,13 @@ fn find<'a>(st: &'a mut State, task: &str) -> Option<&'a mut Task> {
     st.tasks.values_mut().flatten().find(|t| t.id == task || t.r#ref == task)
 }
 
-/// A field of a task's work in the API's JSON (`state`, `start`, `revision`…).
-fn field(t: &Task, name: &str) -> Option<Value> {
+/// A field of a task's or an epic's work in the API's JSON (`state`, `start`, `revision`…).
+fn field<T: Serialize>(t: &T, name: &str) -> Option<Value> {
     serde_json::to_value(t).ok()?.pointer(&format!("/work/{name}")).cloned()
 }
 
-/// The task with these fields of its work set (None: cleared).
-fn set(t: &mut Task, fields: &[(&str, Option<Value>)]) {
+/// The task or epic with these fields of its work set (None: cleared).
+fn set<T: Serialize + DeserializeOwned>(t: &mut T, fields: &[(&str, Option<Value>)]) {
     let Ok(mut v) = serde_json::to_value(&*t) else { return };
     let Some(obj) = v.as_object_mut() else { return };
     let work = obj.entry("work").or_insert_with(|| json!({}));
@@ -60,25 +63,47 @@ fn to_word(state: &str) -> String {
         .unwrap_or_else(|| state.to_string())
 }
 
-/// The task core answered with: its revision always; `names` of its work too when they're still as the write left
-/// them (`made`), so a change made meanwhile stays shown.
-fn took(st: &mut State, id: &str, made: &[(&'static str, Option<Value>)], v: &Value) {
-    let Some(core) = v.get("task").and_then(|t| serde_json::from_value::<Task>(t.clone()).ok()) else { return };
-    let Some(t) = find(st, id) else { return };
-    let mut now: Vec<(&str, Option<Value>)> = vec![("revision", field(&core, "revision"))];
-    if made.iter().all(|(k, val)| field(t, k) == *val) {
-        now.extend(made.iter().map(|(k, _)| (*k, field(&core, k))));
+/// The loaded task or epic with this id: a field of its work (Some(None): unset); None, not loaded.
+fn item_field(st: &State, id: &str, name: &str) -> Option<Option<Value>> {
+    if let Some(t) = st.tasks.values().flatten().find(|t| t.id == id) {
+        return Some(field(t, name));
     }
-    set(t, &now);
+    st.epics.values().flatten().find(|e| e.id == id).map(|e| field(e, name))
+}
+
+/// The loaded task or epic with this id, these fields of its work set.
+fn item_set(st: &mut State, id: &str, fields: &[(&str, Option<Value>)]) {
+    if let Some(t) = st.tasks.values_mut().flatten().find(|t| t.id == id) {
+        return set(t, fields);
+    }
+    if let Some(e) = st.epics.values_mut().flatten().find(|e| e.id == id) {
+        set(e, fields);
+    }
+}
+
+/// Whether the item's fields are still as the write left them.
+fn still(st: &State, id: &str, made: &[(&'static str, Option<Value>)]) -> bool {
+    made.iter().all(|(k, val)| item_field(st, id, k).is_some_and(|now| now == *val))
+}
+
+/// The task (or epic) core answered with: its revision always; the write's fields too when they're still as the
+/// write left them (`made`), so a change made meanwhile stays shown.
+fn took(st: &mut State, id: &str, made: &[(&'static str, Option<Value>)], v: &Value) {
+    let Some(core) = v.get("task").or_else(|| v.get("epic")) else { return };
+    let of = |k: &str| core.pointer(&format!("/work/{k}")).cloned();
+    let mut now: Vec<(&str, Option<Value>)> = vec![("revision", of("revision"))];
+    if still(st, id, made) {
+        now.extend(made.iter().map(|(k, _)| (*k, of(k))));
+    }
+    item_set(st, id, &now);
 }
 
 /// Puts the fields back as they were, if they're still as the write left them; whether it did.
 fn put_back(st: &mut State, id: &str, was: &[(&'static str, Option<Value>)], made: &[(&'static str, Option<Value>)]) -> bool {
-    let Some(t) = find(st, id) else { return false };
-    if !made.iter().all(|(k, val)| field(t, k) == *val) {
+    if !still(st, id, made) {
         return false;
     }
-    set(t, was);
+    item_set(st, id, was);
     true
 }
 
@@ -130,20 +155,25 @@ pub(crate) fn move_task(shared: &Arc<Shared>, client: &Client, task: &str, state
     Some(shown)
 }
 
-/// One end of a task's plan to a day: shown at once, core told after at the revision the cache has as it's sent.
+/// One end of a task's or an epic's plan to a day: shown at once, core told after at the revision the cache has as
+/// it's sent.
 pub(crate) fn replan(shared: &Arc<Shared>, client: &Client, item: &str, end: PlanEnd, day: Option<Ymd>) -> Result<(), String> {
     let f = end.field();
-    let (id, r, was, made) = {
-        let mut st = shared.state.lock().unwrap();
-        let Some(t) = find(&mut st, item) else { return Err(next_board::writes::CANT.into()) };
-        let want = day.map(task_writes::date_json);
-        if field(t, f) == want {
-            return Ok(());
-        }
-        let (was, made) = (vec![(f, field(t, f))], vec![(f, want)]);
-        set(t, &made);
-        (t.id.clone(), t.r#ref.clone(), was, made)
+    let want = day.map(task_writes::date_json);
+    let (epic, id, r, was) = {
+        let st = shared.state.lock().unwrap();
+        let found = st.tasks.values().flatten().find(|t| t.id == item || t.r#ref == item).map(|t| (false, t.id.clone(), t.r#ref.clone(), field(t, f)));
+        let found = found.or_else(|| {
+            st.epics.values().flatten().find(|e| e.id == item || e.r#ref == item).map(|e| (true, e.id.clone(), e.r#ref.clone(), field(e, f)))
+        });
+        let Some(found) = found else { return Err(next_board::writes::CANT.into()) };
+        found
     };
+    if was == want {
+        return Ok(());
+    }
+    let (was, made) = (vec![(f, was)], vec![(f, want)]);
+    item_set(&mut shared.state.lock().unwrap(), &id, &made);
     shared.changed();
     let (id1, id2, id3) = (id.clone(), id.clone(), id.clone());
     let made2 = made.clone();
@@ -153,8 +183,9 @@ pub(crate) fn replan(shared: &Arc<Shared>, client: &Client, item: &str, end: Pla
         None => json!({}),
     };
     let late: crate::writes::Late = Box::new(move |st: &State| {
-        let rev = st.tasks.values().flatten().find(|t| t.id == id3).and_then(|t| field(t, "revision")).and_then(|r| r.as_i64()).unwrap_or(0);
-        Some(("UpdateTask", json!({"task": {"id": id3}, "changes": {"work": work}, "updateMask": format!("work.{f}"), "revision": rev})))
+        let rev = item_field(st, &id3, "revision").flatten().and_then(|r| r.as_i64()).unwrap_or(0);
+        let (method, key) = if epic { ("UpdateEpic", "epic") } else { ("UpdateTask", "task") };
+        Some((method, json!({key: {"id": id3}, "changes": {"work": work}, "updateMask": format!("work.{f}"), "revision": rev})))
     });
     send(shared, client, Job {
         method: "UpdateTask",
@@ -166,6 +197,15 @@ pub(crate) fn replan(shared: &Arc<Shared>, client: &Client, item: &str, end: Pla
         }),
         took: Box::new(move |st, v| took(st, &id2, &made2, &v)),
     });
+    Ok(())
+}
+
+/// A project's epics, closed ones too (ListEpics).
+pub(crate) fn epics_of(shared: &Shared, client: &Client, project: &str) -> Result<(), String> {
+    let got: next_board::pb::ListEpicsResponse =
+        crate::call(client, "ListEpics", json!({"project": crate::reference(project, "project_"), "closed": true, "page": {"limit": 200}}))?;
+    let epics: Vec<Epic> = got.epics;
+    shared.state.lock().unwrap().epics.insert(project.to_string(), epics);
     Ok(())
 }
 
@@ -213,6 +253,8 @@ mod tests {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
                 ("GET", "/v1/workspaces/ws_1/projects") => (200, json!({"projects": [{"id": "project_1", "key": "VEL"}]})),
                 ("GET", "/v1/workspaces/ws_1/tasks") => (200, json!({"tasks": [task(4, "Todo", "CATEGORY_TODO", target)]})),
+                ("GET", "/v1/workspaces/ws_1/epics") => (200, json!({"epics": [{"id": "epic_2", "ref": "VEL-E2", "project": {"id": "project_1", "name": "VEL"},
+                    "work": {"title": "Writes", "kind": "epic", "start": {"year": 2026, "month": 11, "day": 2}, "revision": 9}}]})),
                 ("GET", _) => (200, json!({})),
                 _ => {
                     std::thread::sleep(Duration::from_millis(150));
@@ -229,6 +271,10 @@ mod tests {
                     }
                     if route.ends_with(":undo") {
                         return (200, json!({"move": {"id": "move_8"}}));
+                    }
+                    if route.contains("/epics/") {
+                        let st = body.pointer("/changes/work/start").cloned().unwrap_or(Value::Null);
+                        return (200, json!({"epic": {"id": "epic_2", "ref": "VEL-E2", "work": {"start": st, "revision": 10}}}));
                     }
                     let t = body.pointer("/changes/work/target").cloned().unwrap_or(Value::Null);
                     (200, json!({"task": task(r, "Todo", "CATEGORY_TODO", t)}))
@@ -325,6 +371,24 @@ mod tests {
         until("the clear", || writes(&seen).len() == 3);
         assert_eq!(writes(&seen)[2].2, json!({"task": {"id": "task_40"}, "changes": {"work": {}}, "updateMask": "work.target", "revision": 6}));
         assert!(b.take_refused().is_empty());
+    }
+
+    #[test]
+    fn a_projects_epics_load_closed_ones_too_and_an_epics_end_goes_as_update_epic() {
+        let (mut b, seen, _) = board();
+        assert!(b.epics("VEL").is_empty(), "asked for, not here yet");
+        until("the project's epics", || b.epics("VEL").len() == 1);
+        let asked = seen.lock().unwrap().iter().find(|(m, p, _)| m == "GET" && p.starts_with("/v1/workspaces/ws_1/epics")).cloned().unwrap();
+        assert!(asked.1.contains("closed=true"), "closed ones too: {asked:?}");
+        b.replan("VEL-E2", PlanEnd::Start, Some((2026, 11, 4))).unwrap();
+        let start = |b: &LiveBoard| b.epics("VEL")[0].work.as_option().and_then(|w| w.start.as_option()).map(|d| (d.year, d.month, d.day));
+        assert_eq!(start(&b), Some((2026, 11, 4)), "at once");
+        until("core's answer", || b.epics("VEL")[0].work.as_option().map(|w| w.revision) == Some(10));
+        let w = writes(&seen);
+        assert_eq!((w[0].0.as_str(), w[0].1.as_str()), ("PATCH", "/v1/workspaces/ws_1/epics/epic_2"));
+        assert_eq!(w[0].2, json!({"epic": {"id": "epic_2"}, "changes": {"work": {"start": {"year": 2026, "month": 11, "day": 4}}},
+            "updateMask": "work.start", "revision": 9}));
+        assert_eq!(start(&b), Some((2026, 11, 4)), "core's copy, the same day");
     }
 
     #[test]

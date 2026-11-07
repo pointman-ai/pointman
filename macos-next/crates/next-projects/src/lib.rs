@@ -18,13 +18,13 @@ use gpui::{
     prelude::*, relative, rems,
 };
 use next_actions::Action;
-use next_board::{Epic, Project, SharedBoard, Task};
+use next_board::{Epic, PlanEnd, Project, SharedBoard, Task};
 use next_theme::{Palette, palette};
 use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
 use next_ui::{Rects, arect, forget, track};
 
-use gantt::{Cat, Day, Item, Look, Mark, Plan, RowKind, Sprint, Stop, words};
+use gantt::{Cat, Day, End, Item, Look, Mark, Plan, Row, RowKind, Side, Sprint, Stop, Tone, words};
 
 /// this screen's node ids (120_000–129_999)
 const A_ROOT: u64 = 120_000;
@@ -48,6 +48,8 @@ const A_FIELD0: u64 = 122_000;
 const A_MOVE0: u64 = 122_100;
 const A_GROW0: u64 = 123_000;
 const A_SROW0: u64 = 124_000;
+/// a bar's ends on the Timeline, two a row (left, right): drag one, or Increment and Decrement it, to move that end
+const A_GRIP0: u64 = 125_000;
 const A_END: u64 = 130_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,6 +84,8 @@ struct Meta {
     label: String,
     selected: bool,
     click: bool,
+    /// Increment and Decrement: a day later, a day earlier (a bar's end)
+    adjust: bool,
 }
 
 /// A card being dragged to another column.
@@ -108,6 +112,46 @@ struct Moved {
     to: String,
 }
 
+/// One end of a plan moved on the Timeline, so Undo can put it back (Swift's ShownReplan).
+#[derive(Clone, Debug, PartialEq)]
+struct Replanned {
+    item: String,
+    r#ref: String,
+    end: End,
+    from: Option<Day>,
+    to: Option<Day>,
+}
+
+impl Replanned {
+    /// the toast's words: "VEL-37 target moved to Sun 15 Nov"
+    fn text(&self) -> String {
+        let what = if self.end == End::Start { "start" } else { "target" };
+        format!("{} {what} moved to {}", self.r#ref, self.to.map(|d| d.short()).unwrap_or_else(|| "none".into()))
+    }
+}
+
+/// A bar's end held by the pointer: its item and which end. `ProjectsView::grip` has how far it's gone.
+#[derive(Clone)]
+struct Grip {
+    item: String,
+    side: Side,
+}
+
+struct NoPreview;
+
+impl Render for NoPreview {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+fn plan_end(end: End) -> PlanEnd {
+    match end {
+        End::Start => PlanEnd::Start,
+        End::Target => PlanEnd::Target,
+    }
+}
+
 pub struct ProjectsView {
     board: SharedBoard,
     today: Day,
@@ -128,7 +172,13 @@ pub struct ProjectsView {
     origin: Day,
     days: f64,
     moved: Option<Moved>,
+    /// the Timeline's last moved end, with Undo there
+    replanned: Option<Replanned>,
     notice: Option<String>,
+    /// the notice says core turned a write down (put back already)
+    failed: bool,
+    /// a bar's end being dragged: its item, which end, and the days it's moved so far
+    grip: Option<(String, Side, i32)>,
     rects: Rects,
     meta: HashMap<u64, Meta>,
     focus: FocusHandle,
@@ -155,7 +205,10 @@ pub fn view(board: SharedBoard, cx: &mut App) -> Entity<ProjectsView> {
             origin: Day(0),
             days: 35.0,
             moved: None,
+            replanned: None,
             notice: None,
+            failed: false,
+            grip: None,
             rects: Rects::default(),
             meta: HashMap::new(),
             focus: cx.focus_handle(),
@@ -243,11 +296,12 @@ impl ProjectsView {
         }
         let r#ref = t.r#ref.clone();
         let moved = self.board.borrow_mut().move_task(id, cat.title());
+        self.failed = false;
         match moved {
             Some(_) => {
                 self.notice = Some(format!("{} moved to {}", r#ref, cat.title()));
                 self.moved = Some(Moved { task: id.to_string(), r#ref, from, to: cat.title().to_string() });
-                self.load();
+                self.load_items();
             }
             None => self.notice = Some(format!("Couldn't move {}", r#ref)),
         }
@@ -263,13 +317,111 @@ impl ProjectsView {
         }
     }
 
+    /// Undo in the toast: on the Timeline its last moved end (the same write, with the day it had), else the last move
+    /// (core takes it back: UndoMove).
     pub fn undo(&mut self, cx: &mut Context<Self>) {
+        self.failed = false;
+        if self.tab == Tab::Timeline
+            && self.page == Page::Project
+            && let Some(r) = self.replanned.take()
+        {
+            let done = self.board.borrow_mut().replan(&r.item, plan_end(r.end), r.from.map(|d| d.civil()));
+            self.notice = Some(match done {
+                Ok(()) => format!("{} {} is back to {}", r.r#ref, if r.end == End::Start { "start" } else { "target" }, r.from.map(|d| d.short()).unwrap_or_else(|| "none".into())),
+                Err(why) => why,
+            });
+            self.load_items();
+            cx.notify();
+            return;
+        }
         let Some(m) = self.moved.take() else { return };
         // the state it left may be a state of its own kind (its name), or one of the columns
         let back = Cat::COLUMNS.iter().find(|c| c.title() == m.from).map(|c| c.title()).unwrap_or("Backlog");
-        let ok = self.board.borrow_mut().move_task(&m.task, back).is_some();
+        let ok = self.board.borrow_mut().undo_move(&m.task, back).is_some();
         self.notice = Some(if ok { format!("{} is back in {}", m.r#ref, m.from) } else { format!("Couldn't undo {}'s move to {}", m.r#ref, m.to) });
-        self.load();
+        self.load_items();
+        cx.notify();
+    }
+
+    /// A write core turned down, put back already: its line, in core's words, where Undo was (Swift's toast in the
+    /// needs-you tone); what's shown is read again.
+    pub fn refused(&mut self, line: &str, cx: &mut Context<Self>) {
+        self.notice = Some(line.to_string());
+        self.failed = true;
+        self.moved = None;
+        self.replanned = None;
+        if self.page != Page::List {
+            self.load_items();
+        }
+        cx.notify();
+    }
+
+    /// Whether a row's plan can be moved by its ends: a task's, or an epic's own (its start and target, not its
+    /// tasks'), until it's done (Swift's GanttRow.canReplan).
+    fn can_replan(&self, r: &Row) -> bool {
+        if !r.bar.as_ref().is_some_and(|b| b.tone != Tone::Done) {
+            return false;
+        }
+        match r.kind {
+            RowKind::Task => self.items.iter().any(|i| i.id == r.id),
+            RowKind::Epic => self.items.iter().any(|i| i.id == r.id && i.scheduled()),
+            RowKind::Unscheduled => false,
+        }
+    }
+
+    /// Moves a bar's left or right end by some days: whichever of `start` and `target` it is (Swift's GanttRow.shift).
+    /// It shows at once, with Undo; a refusal comes back as `refused`.
+    pub fn shift_end(&mut self, item: &str, side: Side, days: i32, cx: &mut Context<Self>) {
+        if days == 0 {
+            return;
+        }
+        let rows = self.plan().timeline(self.today, self.unscheduled);
+        let Some(r) = rows.iter().find(|r| r.id == item).filter(|r| self.can_replan(r)) else { return };
+        let Some(bar) = r.bar.clone() else { return };
+        let Some(it) = self.items.iter().find(|i| i.id == item) else { return };
+        let end = if side == Side::Left { bar.left_end() } else { bar.right_end() };
+        let from_day = if side == Side::Left { bar.plan_start } else { bar.plan_end.unwrap_or(bar.plan_start) };
+        let to = from_day.adding(days);
+        let was = if end == End::Start { it.start } else { it.target };
+        let r#ref = it.r#ref.clone();
+        let done = self.board.borrow_mut().replan(item, plan_end(end), Some(to.civil()));
+        self.failed = false;
+        match done {
+            Ok(()) => {
+                let shown = Replanned { item: item.to_string(), r#ref, end, from: was, to: Some(to) };
+                self.notice = Some(shown.text());
+                self.replanned = Some(shown);
+            }
+            Err(why) => {
+                self.notice = Some(why);
+                self.failed = true;
+            }
+        }
+        self.load_items();
+        cx.notify();
+    }
+
+    /// The days the held end has moved, from where the pointer is over its row's track (`at`: 0…1 across it).
+    fn drag_to(&mut self, item: &str, side: Side, at: f32, cx: &mut Context<Self>) {
+        let rows = self.plan().timeline(self.today, self.unscheduled);
+        let Some(bar) = rows.iter().find(|r| r.id == item).and_then(|r| r.bar.clone()) else { return };
+        // the left end is the plan's first day's left edge; the right, its last day's right edge
+        let edge = self.origin.adding((at as f64 * self.days).round() as i32);
+        let days = match side {
+            Side::Left => Day::between(bar.plan_start, edge),
+            Side::Right => Day::between(bar.plan_end.unwrap_or(bar.plan_start).adding(1), edge),
+        };
+        if self.grip.as_ref().map(|g| g.2) != Some(days) {
+            self.grip = Some((item.to_string(), side, days));
+            cx.notify();
+        }
+    }
+
+    /// The pointer let go: the held end moves as far as it went.
+    fn drop_grip(&mut self, cx: &mut Context<Self>) {
+        if let Some((item, side, days)) = self.grip.take() {
+            self.shift_end(&item, side, days, cx);
+        }
         cx.notify();
     }
 
@@ -310,13 +462,18 @@ impl ProjectsView {
     }
 
     fn load(&mut self) {
+        self.load_items();
+        self.fit();
+    }
+
+    /// The open project's tasks, epics and sprints, read again (the Timeline's window stays).
+    fn load_items(&mut self) {
         let b = self.board.borrow();
         self.tasks = b.tasks(&self.key);
         self.epics = b.epics(&self.key);
         self.sprints = b.sprints(&self.key).iter().filter_map(model::sprint).collect();
         drop(b);
         self.items = self.epics.iter().map(model::epic_item).chain(self.tasks.iter().map(model::task_item)).collect();
-        self.fit();
     }
 
     /// the Timeline opens fitted to the work
@@ -359,7 +516,7 @@ impl ProjectsView {
     // MARK: drawing
 
     fn node(&mut self, id: u64, role: Role, label: String, selected: bool, click: bool) -> impl IntoElement + use<> {
-        self.meta.insert(id, Meta { role, label: label.into(), selected, click });
+        self.meta.insert(id, Meta { role, label: label.into(), selected, click, adjust: false });
         track(&self.rects, id)
     }
 
@@ -412,6 +569,7 @@ impl ProjectsView {
 
     fn toast(&mut self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let text = self.notice.clone()?;
+        let failed = self.failed;
         let tag = self.node(A_NOTICE, Role::Status, text.clone(), false, false);
         let mut row = div()
             .relative()
@@ -424,8 +582,10 @@ impl ProjectsView {
             .border_t_1()
             .border_color(p.edge)
             .child(tag)
+            .when(failed, |d| d.text_color(p.alert).border_color(p.alert))
             .child(div().flex_1().child(text));
-        if self.moved.is_some() {
+        let replan_undo = self.tab == Tab::Timeline && self.page == Page::Project && self.replanned.is_some();
+        if self.moved.is_some() || replan_undo {
             row = row.child(self.button(A_UNDO, "Undo", false, p, cx, |v, cx| v.undo(cx)));
         }
         Some(row.into_any_element())
@@ -792,8 +952,57 @@ impl ProjectsView {
             let aid = if r.kind == RowKind::Unscheduled { A_UNSCHED } else { A_GROW0 + ix as u64 };
             let tag = self.node(aid, if r.kind == RowKind::Unscheduled { Role::Button } else { Role::ListItem }, label, false, true);
             let mut track_el = div().relative().flex_1().h_full().overflow_hidden();
-            if let Some(m) = r.mark.as_ref().and_then(|m| self.mark_el(m, h, p)) {
+            // a held end: the bar as it would be, drawn while the drag lasts
+            let held = self.grip.clone().filter(|g| g.0 == r.id);
+            let bar_now = match (&held, &r.bar) {
+                (Some((_, side, days)), Some(b)) => Some(b.moved(*side, *days)),
+                _ => r.bar.clone(),
+            };
+            let mark = match (&held, &bar_now) {
+                (Some(_), Some(b)) => Some(b.mark(today, r.mark.as_ref().and_then(|m| m.share))),
+                _ => r.mark.clone(),
+            };
+            if let Some(m) = mark.as_ref().and_then(|m| self.mark_el(m, h, p)) {
                 track_el = track_el.child(m);
+            }
+            if let (true, Some(b)) = (self.can_replan(r), bar_now.as_ref()) {
+                let ends = [
+                    (Side::Left, b.plan_start, b.left_end()),
+                    (Side::Right, b.plan_end.unwrap_or(b.plan_start).adding(1), b.right_end()),
+                ];
+                for (k, (side, edge, end)) in ends.into_iter().enumerate() {
+                    let x = self.frac(edge);
+                    if !(0.0..=1.0).contains(&x) {
+                        continue;
+                    }
+                    let day = if side == Side::Left { edge } else { edge.adding(-1) };
+                    let what = if end == End::Start { "start" } else { "target" };
+                    let who = r.r#ref.clone().unwrap_or_else(|| r.title.clone());
+                    let gid = A_GRIP0 + ix as u64 * 2 + k as u64;
+                    self.meta.insert(gid, Meta { role: Role::Slider, label: format!("{who} {what}, {}", day.short()), selected: held.is_some(), click: false, adjust: true });
+                    let item = r.id.clone();
+                    track_el = track_el.child(
+                        div()
+                            .id(("projects-grip", gid as usize))
+                            .absolute()
+                            .top_0()
+                            .h_full()
+                            .left(relative(x))
+                            .ml(rems(-0.35))
+                            .w(rems(0.7))
+                            .cursor_col_resize()
+                            .when(held.as_ref().is_some_and(|g| g.1 == side), |d| d.child(div().absolute().top_0().h_full().left(rems(0.3)).w(rems(0.1)).bg(p.accent)))
+                            .child(track(&self.rects, gid))
+                            .on_drag(Grip { item, side }, |_, _, _, cx| cx.new(|_| NoPreview)),
+                    );
+                }
+                let id = r.id.clone();
+                track_el = track_el.on_drag_move(cx.listener(move |v, e: &gpui::DragMoveEvent<Grip>, _, cx| {
+                    let Some(g) = e.dragged_item().downcast_ref::<Grip>().filter(|g| g.item == id) else { return };
+                    let at = f32::from(e.event.position.x - e.bounds.origin.x) / f32::from(e.bounds.size.width).max(1.0);
+                    let (item, side) = (g.item.clone(), g.side);
+                    v.drag_to(&item, side, at, cx);
+                }));
             }
             if (0.0..1.0).contains(&today_x) {
                 track_el = track_el.child(div().absolute().top_0().h_full().left(relative(today_x)).w(rems(0.1)).bg(fade(p.accent, 0.8)));
@@ -1075,6 +1284,9 @@ impl Render for ProjectsView {
         forget(&self.rects, A_ROOT..A_END);
         self.meta.clear();
         a11y::request(window, cx);
+        if self.grip.is_some() && !cx.has_active_drag() {
+            self.grip = None;
+        }
         let p = palette(cx).clone();
         let head = self.header(&p, cx);
         let body = match (&self.page, self.tab) {
@@ -1095,6 +1307,7 @@ impl Render for ProjectsView {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|v, e: &KeyDownEvent, _, cx| v.key(e, cx)))
             .on_mouse_down(gpui::MouseButton::Left, cx.listener(|v, _, window, _| window.focus(&v.focus)))
+            .on_drop(cx.listener(|v, _: &Grip, _, cx| v.drop_grip(cx)))
             .child(root)
             .child(head)
             .child(div().flex_1().min_h_0().child(body))
@@ -1126,6 +1339,10 @@ impl Screen for ProjectsView {
             if m.click {
                 n.add_action(A11yAction::Click);
             }
+            if m.adjust {
+                n.add_action(A11yAction::Increment);
+                n.add_action(A11yAction::Decrement);
+            }
             if let Some(b) = rects.get(id) {
                 n.set_bounds(arect(*b));
             }
@@ -1144,7 +1361,24 @@ impl Screen for ProjectsView {
 
     fn act(&mut self, req: &accesskit::ActionRequest, cx: &mut Context<Self>) -> bool {
         let id = req.target_node.0;
-        if !(A_ROOT..A_END).contains(&id) || req.action != A11yAction::Click {
+        if !(A_ROOT..A_END).contains(&id) {
+            return false;
+        }
+        // a bar's end: a day later (Increment) or earlier (Decrement), as Swift's "End a day later"…
+        if (A_GRIP0..A_GRIP0 + 2000).contains(&id) {
+            let days = match req.action {
+                A11yAction::Increment => 1,
+                A11yAction::Decrement => -1,
+                _ => return false,
+            };
+            let rows = self.plan().timeline(self.today, self.unscheduled);
+            let Some(r) = rows.get(((id - A_GRIP0) / 2) as usize) else { return false };
+            let side = if (id - A_GRIP0).is_multiple_of(2) { Side::Left } else { Side::Right };
+            let item = r.id.clone();
+            self.shift_end(&item, side, days, cx);
+            return true;
+        }
+        if req.action != A11yAction::Click {
             return false;
         }
         match id {
@@ -1297,7 +1531,7 @@ mod tests {
 
     #[test]
     fn its_node_ids_stay_in_its_range() {
-        for id in [A_ROOT, A_BACK, A_UNDO, A_PROJ0, A_COL0, A_CARD0 + 999, A_FIELD0, A_MOVE0 + 5, A_GROW0 + 999, A_SROW0 + 999] {
+        for id in [A_ROOT, A_BACK, A_UNDO, A_PROJ0, A_COL0, A_CARD0 + 999, A_FIELD0, A_MOVE0 + 5, A_GROW0 + 999, A_SROW0 + 999, A_GRIP0 + 1999] {
             assert!((120_000..130_000).contains(&id), "{id}");
         }
         assert_eq!(A_END, 130_000);
@@ -1308,6 +1542,143 @@ mod tests {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             gpui::div().size_full().child(self.0.clone())
         }
+    }
+
+    /// A drawn window on the fixture's VEL Timeline, the fixture's board kept to tell it what core says.
+    fn timeline(cx: &mut TestAppContext) -> (Entity<ProjectsView>, std::rc::Rc<std::cell::RefCell<next_board::FixtureBoard>>, &mut gpui::VisualTestContext) {
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        let board: SharedBoard = fixture.clone();
+        let (host, cx) = cx.add_window_view(|_, cx| Host(view(board, cx)));
+        cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(900.)));
+        let v = host.read_with(cx, |h, _| h.0.clone());
+        v.update(cx, |v, cx| {
+            v.today = Day::ymd(2026, 11, 7);
+            v.open_project("VEL", cx);
+            v.set_tab(Tab::Timeline, cx);
+            v.set_stop(Stop::Month, cx);
+            v.go_today(cx);
+        });
+        cx.update(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "test");
+            next_ui::a11y::add_screen(cx, &v);
+            window.draw(cx).clear();
+        });
+        (v, fixture, cx)
+    }
+
+    fn row_of(v: &Entity<ProjectsView>, cx: &mut gpui::VisualTestContext, r: &str) -> usize {
+        v.read_with(cx, |v, _| v.plan().timeline(v.today, v.unscheduled).iter().position(|x| x.r#ref.as_deref() == Some(r)).expect("the row"))
+    }
+
+    fn day_of(t: &Task, end: End) -> Option<Day> {
+        let w = t.work.as_option()?;
+        let d = if end == End::Start { w.start.as_option() } else { w.target.as_option() }?;
+        Some(Day::ymd(d.year, d.month as u32, d.day as u32))
+    }
+
+    fn vel(fixture: &std::rc::Rc<std::cell::RefCell<next_board::FixtureBoard>>, r: &str) -> Task {
+        use next_board::Board;
+        fixture.borrow().tasks("VEL").into_iter().find(|t| t.r#ref == r).unwrap()
+    }
+
+    #[gpui::test]
+    fn a_bars_end_drags_to_a_day_shows_as_it_goes_and_undo_puts_it_back(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, MouseButton, point};
+        let (v, fixture, cx) = timeline(cx);
+        assert_eq!(day_of(&vel(&fixture, "VEL-37"), End::Target), Some(Day::ymd(2026, 11, 13)));
+        let ix = row_of(&v, cx, "VEL-37");
+        let rect = |cx: &mut gpui::VisualTestContext, id: u64| v.read_with(cx, |v, _| v.rects.borrow().get(&id).copied()).unwrap_or_else(|| panic!("{id} drawn"));
+        let grip = rect(cx, A_GRIP0 + ix as u64 * 2 + 1);
+        let label = v.read_with(cx, |v, _| v.meta[&(A_GRIP0 + ix as u64 * 2 + 1)].label.clone());
+        assert_eq!(label, "VEL-37 target, Fri 13 Nov", "its right end is its target");
+        // a day's width on the track: the track is the row less its name
+        let row = rect(cx, A_GROW0 + ix as u64);
+        let days = v.read_with(cx, |v, _| v.days) as f32;
+        let track = f32::from(row.size.width) - 16.0 * 16.0;
+        let day = gpui::px(track / days);
+        let at = grip.center();
+        let none = Modifiers::default();
+        cx.simulate_mouse_down(at, MouseButton::Left, none);
+        cx.simulate_mouse_move(point(at.x + gpui::px(4.), at.y), Some(MouseButton::Left), none);
+        cx.simulate_mouse_move(point(at.x + day * 2.0, at.y + gpui::px(10.)), Some(MouseButton::Left), none);
+        cx.update(|window, cx| window.draw(cx).clear());
+        let held = v.read_with(cx, |v, _| v.grip.clone());
+        assert_eq!(held, Some(("task_1837".to_string(), Side::Right, 2)), "two days on, the pointer off the row's middle");
+        assert_eq!(day_of(&vel(&fixture, "VEL-37"), End::Target), Some(Day::ymd(2026, 11, 13)), "nothing written while it's held");
+        let held_label = v.read_with(cx, |v, _| v.meta[&(A_GRIP0 + ix as u64 * 2 + 1)].label.clone());
+        assert_eq!(held_label, "VEL-37 target, Sun 15 Nov", "the bar drawn as it would be");
+        cx.simulate_mouse_up(point(at.x + day * 2.0, at.y), MouseButton::Left, none);
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert_eq!(day_of(&vel(&fixture, "VEL-37"), End::Target), Some(Day::ymd(2026, 11, 15)), "let go: written");
+        v.read_with(cx, |v, _| {
+            assert!(v.grip.is_none());
+            assert_eq!(v.notice.as_deref(), Some("VEL-37 target moved to Sun 15 Nov"));
+            assert_eq!(v.page_title(), "VEL · Timeline", "a drag doesn't open the task");
+        });
+        assert_eq!(fixture.borrow().acts(), ["UpdateTask VEL-37 work.target=2026-11-15 revision=1"]);
+        v.update(cx, |v, cx| v.undo(cx));
+        assert_eq!(day_of(&vel(&fixture, "VEL-37"), End::Target), Some(Day::ymd(2026, 11, 13)), "Undo: the day it had");
+        assert_eq!(fixture.borrow().acts()[1], "UpdateTask VEL-37 work.target=2026-11-13 revision=2");
+        v.read_with(cx, |v, _| assert_eq!(v.notice.as_deref(), Some("VEL-37 target is back to Fri 13 Nov")));
+    }
+
+    #[gpui::test]
+    fn a_bars_ends_move_a_day_at_a_time_from_the_accessibility_tree(cx: &mut TestAppContext) {
+        let (v, fixture, cx) = timeline(cx);
+        let ix = row_of(&v, cx, "VEL-37");
+        let left = NodeId(A_GRIP0 + ix as u64 * 2);
+        let nodes = cx.update(|window, cx| next_ui::a11y::nodes(cx, window.window_handle().window_id()));
+        let n = nodes.iter().find(|(id, _)| *id == left).map(|(_, n)| n.clone()).expect("the left end is in the tree");
+        assert_eq!(n.label(), Some("VEL-37 start, Fri 6 Nov"));
+        assert!(n.supports_action(A11yAction::Increment) && n.supports_action(A11yAction::Decrement));
+        let ask = |action| accesskit::ActionRequest { action, target_tree: accesskit::TreeId::ROOT, target_node: left, data: None };
+        v.update(cx, |v, cx| assert!(v.act(&ask(A11yAction::Increment), cx)));
+        assert_eq!(day_of(&vel(&fixture, "VEL-37"), End::Start), Some(Day::ymd(2026, 11, 7)), "a day later");
+        v.update(cx, |v, cx| assert!(v.act(&ask(A11yAction::Decrement), cx)));
+        v.update(cx, |v, cx| assert!(v.act(&ask(A11yAction::Decrement), cx)));
+        assert_eq!(day_of(&vel(&fixture, "VEL-37"), End::Start), Some(Day::ymd(2026, 11, 5)), "then two earlier");
+        // a done task's bar has no ends to move
+        let done = row_of(&v, cx, "VEL-29");
+        cx.update(|window, cx| window.draw(cx).clear());
+        let has = v.read_with(cx, |v, _| v.meta.contains_key(&(A_GRIP0 + done as u64 * 2)));
+        assert!(!has, "done: what happened, not a plan");
+    }
+
+    #[gpui::test]
+    fn a_write_core_turns_down_goes_back_and_says_why_where_undo_was(cx: &mut TestAppContext) {
+        use next_board::Board;
+        let (v, fixture, cx) = timeline(cx);
+        fixture.borrow_mut().refuse_writes(Some("not yours to change"));
+        let ix = row_of(&v, cx, "VEL-37");
+        let ask = accesskit::ActionRequest { action: A11yAction::Increment, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(A_GRIP0 + ix as u64 * 2 + 1), data: None };
+        v.update(cx, |v, cx| assert!(v.act(&ask, cx)));
+        assert_eq!(day_of(&vel(&fixture, "VEL-37"), End::Target), Some(Day::ymd(2026, 11, 14)), "shown at once");
+        // the app's next look: what core turned down comes back, put back already
+        let lines = fixture.borrow_mut().take_refused();
+        assert_eq!(lines, ["Couldn't move VEL-37's target: not yours to change"]);
+        v.update(cx, |v, cx| v.refused(&lines[0], cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        v.read_with(cx, |v, _| {
+            assert_eq!(v.notice.as_deref(), Some("Couldn't move VEL-37's target: not yours to change"));
+            assert!(v.failed && v.replanned.is_none(), "nothing to undo");
+            assert!(!v.rects.borrow().contains_key(&A_UNDO), "no Undo by it");
+            let it = v.items.iter().find(|i| i.r#ref == "VEL-37").unwrap();
+            assert_eq!(it.target, Some(Day::ymd(2026, 11, 13)), "the bar is back");
+        });
+        // a move on the board, the same
+        v.update(cx, |v, cx| {
+            v.set_tab(Tab::Board, cx);
+            v.move_to("task_1838", Cat::Active, cx);
+        });
+        let lines = fixture.borrow_mut().take_refused();
+        assert_eq!(lines, ["Couldn't move VEL-38: not yours to change"]);
+        v.update(cx, |v, cx| v.refused(&lines[0], cx));
+        v.read_with(cx, |v, _| {
+            let t = v.tasks().iter().find(|t| t.id == "task_1838").unwrap();
+            assert_eq!(model::task_cat(t), Cat::Todo, "back in its column");
+            assert!(v.moved.is_none());
+        });
     }
 
     #[gpui::test]

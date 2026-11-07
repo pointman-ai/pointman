@@ -33,7 +33,7 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use next_board::{
-    Board, Channel, Counts, DeviceState, Group, KeyCheck, Node, Outgoing, Pane, PaneAnswer, PaneInput, Post, PostActivity, Project, SendError, Task, Terminal,
+    Board, Channel, Counts, DeviceState, Group, KeyCheck, Node, Outgoing, Pane, PaneAnswer, PaneInput, Post, PostActivity, Project, SendError, Task, Terminal, Epic,
     TerminalStream, Thread, pb,
 };
 use next_device::DeviceKey;
@@ -50,6 +50,8 @@ enum Want {
     Threads(String),
     Posts(String),
     Tasks(String),
+    /// a project's epics (task_writes.rs)
+    Epics(String),
     Attention,
     Read(String),
     /// your terminals open now (ListTerminals)
@@ -136,6 +138,8 @@ struct State {
     members: Option<Vec<pb::Member>>,
     /// task id -> the move core answered its last move from here with, for Undo (UndoMove; task_writes.rs)
     moves: HashMap<String, String>,
+    /// project (as asked) -> its epics (ListEpics)
+    epics: HashMap<String, Vec<Epic>>,
 }
 
 struct Shared {
@@ -511,6 +515,10 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
             for p in tasks {
                 tasks_of(shared, client, &p)?;
             }
+            let epics: Vec<String> = shared.state.lock().unwrap().epics.keys().cloned().collect();
+            for p in epics {
+                task_writes::epics_of(shared, client, &p)?;
+            }
             // and the side threads it asked for (one whose root has gone isn't the board's failing)
             let sides: Vec<(String, String)> =
                 shared.state.lock().unwrap().sides.iter().map(|(root, s)| (s.thread.clone(), root.clone())).collect();
@@ -553,6 +561,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::Side(t, root) => sides::side_of(shared, client, t, root),
         Want::Members => create::members_of(shared, client),
         Want::Tasks(p) => tasks_of(shared, client, p),
+        Want::Epics(p) => task_writes::epics_of(shared, client, p),
         Want::Attention => attention(shared, client),
         Want::Read(t) => {
             let _: Value = call(client, "UpdateThreadReadState", json!({"thread": ws(t)}))?;
@@ -856,6 +865,18 @@ impl Board for LiveBoard {
             None => {
                 drop(st);
                 self.shared.want_once(Want::Tasks(project.to_string()));
+                vec![]
+            }
+        }
+    }
+
+    fn epics(&self, project: &str) -> Vec<Epic> {
+        let st = self.shared.state.lock().unwrap();
+        match st.epics.get(project) {
+            Some(e) => e.clone(),
+            None => {
+                drop(st);
+                self.shared.want_once(Want::Epics(project.to_string()));
                 vec![]
             }
         }

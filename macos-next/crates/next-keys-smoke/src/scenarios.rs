@@ -1726,6 +1726,70 @@ fn g_projects_board_keys(cx: &mut TestAppContext) {
     assert_eq!(s.nodes().len(), list, "Esc: back to the list");
 }
 
+/// project writes (VEL-46): ⌘→ moves the picked card a column on and core hears TransitionTask; the toast's Undo is
+/// core's UndoMove; on the Timeline a bar's end moves a day by its node's Increment (Swift's "End a day later") as
+/// UpdateTask at the revision it was read at, with Undo; one core turns down is back at the next poll, saying why in
+/// the toast where Undo was
+#[gpui::test]
+fn g_projects_writes(cx: &mut TestAppContext) {
+    use next_ui::accesskit::{Action, ActionRequest, NodeId, TreeId};
+    let mut s = harness::open(cx);
+    s.sidebar_to("Project boards");
+    s.press("l");
+    s.press("enter");
+    let projects = s.read(|r| r.projects.clone()).expect("Projects is open");
+    assert!(s.cx.update(|_, cx| projects.read(cx).page_title()).starts_with("VEL"), "VEL's board");
+    let press = |s: &mut harness::Smoke, id: u64, action: Action| {
+        let req = ActionRequest { action, target_tree: TreeId::ROOT, target_node: NodeId(id), data: None };
+        s.cx.update(|window, cx| next_ui::a11y::perform(cx, window, req));
+        s.draw();
+    };
+    let label = |s: &mut harness::Smoke, id: u64| s.nodes().into_iter().find(|(i, _)| *i == id).and_then(|(_, n)| n.label().map(str::to_string));
+    let acts = |s: &mut harness::Smoke| s.fixture.borrow().acts().to_vec();
+    // 1. ↓ picks a card, ⌘→ moves it a column on: shown at once, core told
+    s.press("down");
+    let card = s.cx.update(|_, cx| projects.read(cx).task().map(|t| t.r#ref.clone())).expect("a card picked");
+    s.press("cmd+right");
+    let moved = acts(&mut s);
+    assert_eq!(moved.len(), 1, "{moved:?}");
+    assert!(moved[0].starts_with(&format!("TransitionTask {card} to=")), "{moved:?}");
+    let toast = label(&mut s, 120_002).expect("the toast");
+    assert!(toast.starts_with(&format!("{card} moved to ")), "{toast}");
+    // 2. Undo: core takes the move back
+    press(&mut s, 120_003, Action::Click);
+    assert!(acts(&mut s)[1].starts_with(&format!("UndoMove {card} to=")), "{:?}", acts(&mut s));
+    // 3. the Timeline: VEL-37's target a day later, from its node, then Undo
+    press(&mut s, 120_021, Action::Click);
+    s.cx.update(|_, cx| projects.update(cx, |v, cx| v.set_stop(next_projects::gantt::Stop::Month, cx)));
+    s.draw();
+    let grips: Vec<(u64, String)> = s
+        .nodes()
+        .into_iter()
+        .filter(|(i, _)| (125_000..127_000).contains(i))
+        .filter_map(|(i, n)| n.label().map(|l| (i, l.to_string())))
+        .collect();
+    let (target, was) = grips.iter().find(|(_, l)| l.starts_with("VEL-37 target, ")).cloned().unwrap_or_else(|| panic!("VEL-37's target end: {grips:?}"));
+    assert_eq!(was, "VEL-37 target, Fri 13 Nov");
+    press(&mut s, target, Action::Increment);
+    assert_eq!(acts(&mut s)[2], "UpdateTask VEL-37 work.target=2026-11-14 revision=1");
+    assert_eq!(label(&mut s, target).as_deref(), Some("VEL-37 target, Sat 14 Nov"));
+    assert_eq!(label(&mut s, 120_002).as_deref(), Some("VEL-37 target moved to Sat 14 Nov"));
+    press(&mut s, 120_003, Action::Click);
+    assert_eq!(acts(&mut s)[3], "UpdateTask VEL-37 work.target=2026-11-13 revision=2");
+    assert_eq!(label(&mut s, target).as_deref(), Some("VEL-37 target, Fri 13 Nov"));
+    // 4. core turns one down: shown at once, back at the next poll, why where Undo was
+    s.fixture.borrow_mut().refuse_writes(Some("not yours to change"));
+    press(&mut s, target, Action::Decrement);
+    assert_eq!(label(&mut s, target).as_deref(), Some("VEL-37 target, Thu 12 Nov"), "at once");
+    s.update(|r, cx| r.sync_board(cx));
+    s.draw();
+    assert_eq!(label(&mut s, target).as_deref(), Some("VEL-37 target, Fri 13 Nov"), "put back");
+    assert_eq!(label(&mut s, 120_002).as_deref(), Some("Couldn't move VEL-37's target: not yours to change"));
+    assert!(label(&mut s, 120_003).is_none(), "no Undo by it");
+    assert_eq!(s.read(|r| r.status.clone()), "Couldn't move VEL-37's target: not yours to change");
+    s.fixture.borrow_mut().refuse_writes(None);
+}
+
 /// settings: ⌘, opens one Settings window, and again brings that one forward rather than a second
 #[gpui::test]
 fn g_settings_window(cx: &mut TestAppContext) {

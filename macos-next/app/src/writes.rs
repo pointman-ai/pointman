@@ -148,6 +148,10 @@ impl Root {
                 self.sync_banner(cx);
             }
             self.status = last.clone();
+            // a task's move or a plan's end put back: Projects says why where its Undo was, and reads it again
+            if let (Some(p), Some(line)) = (self.projects.clone(), refused.iter().rev().find(|l| l.starts_with("Couldn't move ") || l.starts_with("Couldn't undo "))) {
+                p.update(cx, |v, cx| v.refused(line, cx));
+            }
             // a pin put back: Undo would undo what's no longer there
             if refused.iter().any(|l| l.starts_with("Couldn't pin") || l.starts_with("Couldn't unpin")) {
                 self.pin_undo = None;

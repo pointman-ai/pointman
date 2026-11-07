@@ -104,7 +104,7 @@ pub struct Root {
     /// the trace navigator and the telemetry board, made when their sidebar row is first opened
     traces: Option<Entity<next_trace::NavigatorView>>,
     telemetry: Option<Entity<next_trace::TelemetryView>>,
-    projects: Option<Entity<next_projects::ProjectsView>>,
+    pub projects: Option<Entity<next_projects::ProjectsView>>,
     files: Option<Entity<next_files::FilesView>>,
     workflows: Option<Entity<next_workflows::WorkflowsView>>,
     /// the Terminals screen and the terminal beside the open thread (terminals.rs)
