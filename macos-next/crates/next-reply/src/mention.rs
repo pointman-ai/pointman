@@ -85,10 +85,10 @@ pub enum Query {
 /// The word at the end of the text, if it's one to complete: `@s` (lowercased), or `vel-2` (a project key, a dash,
 /// some digits).
 pub fn query(text: &str) -> Option<Query> {
-    if let Some(rest) = text.strip_prefix('/') {
-        if !rest.contains([' ', '\n']) {
-            return Some(Query::Command(rest.to_lowercase()));
-        }
+    if let Some(rest) = text.strip_prefix('/')
+        && !rest.contains([' ', '\n'])
+    {
+        return Some(Query::Command(rest.to_lowercase()));
     }
     let word = text.rsplit(|c: char| c == ' ' || c == '\n').next()?;
     if let Some(rest) = word.strip_prefix('@') {

@@ -936,9 +936,9 @@ impl Screen for ReplyBox {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{EntityInputHandler, TestAppContext, WindowHandle};
+    use gpui::{EntityInputHandler, TestAppContext, VisualTestContext, WindowHandle};
     use next_board::{Board, FixtureBoard};
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
     fn setup(cx: &mut TestAppContext) -> (WindowHandle<ReplyBox>, SharedBoard) {
@@ -1144,6 +1144,200 @@ mod tests {
         assert_eq!(text(&w, cx), "日本", "the draft kept the committed text");
         press_send(&w, cx);
         assert_eq!(post_text(&board.borrow().posts("thr_30001").pop().unwrap()), "日本");
+    }
+
+    /// The box in a window with the text input's keys bound, typed into through GPUI's own key dispatch.
+    fn keyed(cx: &mut TestAppContext) -> (Entity<ReplyBox>, Rc<RefCell<FixtureBoard>>, &mut VisualTestContext) {
+        cx.update(|cx| {
+            next_theme::install(cx, "night");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let fixture = Rc::new(RefCell::new(FixtureBoard::new()));
+        let board: SharedBoard = fixture.clone();
+        let (view, cx) = cx.add_window_view(move |_, cx| ReplyBox::build(board, Drafts::in_memory(), cx));
+        (view, fixture, cx)
+    }
+
+    /// how many times the box gave the keys back (`Left`)
+    fn lefts(view: &Entity<ReplyBox>, cx: &mut VisualTestContext) -> Rc<Cell<u32>> {
+        let n = Rc::new(Cell::new(0));
+        let m = n.clone();
+        cx.update(|_, cx| cx.subscribe(view, move |_, _: &Left, _| m.set(m.get() + 1)).detach());
+        n
+    }
+
+    fn opened(view: &Entity<ReplyBox>, cx: &mut VisualTestContext, t: Target) {
+        view.update(cx, |r, cx| r.open(t, cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+    }
+
+    fn has_keys(view: &Entity<ReplyBox>, cx: &mut VisualTestContext) -> bool {
+        cx.update(|window, cx| view.read(cx).input.focus_handle(cx).is_focused(window))
+    }
+
+    fn node(f: &Fragment, id: u64) -> Option<&Node> {
+        f.nodes.iter().find(|(n, _)| n.0 == id).map(|(_, n)| n)
+    }
+
+    #[gpui::test]
+    fn slash_opens_the_commands_and_the_keys_pick_one(cx: &mut TestAppContext) {
+        let (view, _, cx) = keyed(cx);
+        let left = lefts(&view, cx);
+        opened(&view, cx, Target::thread("thr_28818"));
+        cx.simulate_input("/");
+        let all = cx.read_entity(&view, |r, _| r.suggestions().to_vec());
+        assert_eq!(all.len(), next_board::fixture_commands().len(), "every command the board has");
+        assert_eq!(all[0].label(), "/spawn");
+        // its list and rows are named nodes in the box's 190_000s
+        let f = cx.read_entity(&view, |r, cx| r.fragment(cx));
+        assert_eq!(node(&f, A_COMMANDS).unwrap().label(), Some("Commands"));
+        let first = node(&f, A_COMMAND0).unwrap();
+        assert_eq!(first.role(), Role::ListBoxOption);
+        assert!(first.label().unwrap().starts_with("/spawn: Start a new agent"), "{:?}", first.label());
+        assert!(node(&f, A_MENU).is_none(), "not the @ list's");
+
+        cx.simulate_input("s");
+        let shown: Vec<String> = cx.read_entity(&view, |r, _| r.suggestions().iter().map(|s| s.insert.clone()).collect());
+        assert_eq!(shown, ["spawn", "status", "secrets", "sign-in"]);
+        cx.simulate_keystrokes("down");
+        assert_eq!(cx.read_entity(&view, |r, cx| r.text(cx)), "/status", "↓ shows the next in the text");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(cx.read_entity(&view, |r, cx| r.text(cx)), "/status ", "Return takes it, a space for its arguments");
+        assert!(cx.read_entity(&view, |r, _| r.suggestions().is_empty()), "and the list closes");
+
+        // Esc twice: the first closes the list and keeps the text and the keys, the second gives the keys back
+        cx.simulate_keystrokes("cmd-a backspace");
+        cx.simulate_input("/pi");
+        assert_eq!(cx.read_entity(&view, |r, _| r.suggestions().len()), 1);
+        cx.simulate_keystrokes("escape");
+        assert!(cx.read_entity(&view, |r, _| r.suggestions().is_empty()));
+        assert_eq!(cx.read_entity(&view, |r, cx| r.text(cx)), "/pi", "the first Esc keeps what was typed");
+        assert!(has_keys(&view, cx) && left.get() == 0, "and the box keeps the keys");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(left.get(), 1, "Esc with no list gives the keys back");
+        assert_eq!(cx.read_entity(&view, |r, cx| r.text(cx)), "/pi", "the draft kept");
+    }
+
+    #[gpui::test]
+    fn vim_keys_edit_the_reply_in_normal_mode(cx: &mut TestAppContext) {
+        let (view, board, cx) = keyed(cx);
+        let left = lefts(&view, cx);
+        let text = |cx: &mut VisualTestContext| cx.read_entity(&view, |r, cx| r.text(cx));
+        let mode = |cx: &mut VisualTestContext| cx.read_entity(&view, |r, _| r.vim_mode());
+        // off: Esc gives the keys back at once, and letters type
+        opened(&view, cx, Target::thread("thr_30001"));
+        cx.simulate_input("x");
+        cx.simulate_keystrokes("escape");
+        assert_eq!((left.get(), text(cx), mode(cx)), (1, "x".to_string(), None));
+
+        view.update(cx, |r, cx| r.set_vim(true, cx));
+        opened(&view, cx, Target::thread("thr_30002"));
+        assert_eq!(mode(cx), Some(Mode::Insert), "typing, as the box always starts");
+        cx.simulate_input("hello world");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(mode(cx), Some(Mode::Normal));
+        assert_eq!(cx.read_entity(&view, |r, cx| r.input.read(cx).selection()), 10..11, "a block on the last letter typed");
+        let f = cx.read_entity(&view, |r, cx| r.fragment(cx));
+        assert_eq!(node(&f, A_VIM).unwrap().label(), Some("Vim mode: normal"));
+
+        cx.simulate_keystrokes("b x");
+        assert_eq!(text(cx), "hello orld", "b back a word, x takes its letter");
+        cx.simulate_keystrokes("0 d w");
+        assert_eq!(text(cx), "orld");
+        cx.simulate_keystrokes("a");
+        assert_eq!(mode(cx), Some(Mode::Insert));
+        cx.simulate_input("X");
+        assert_eq!(text(cx), "oXrld", "a types after the cursor's letter");
+        cx.simulate_keystrokes("escape o");
+        cx.simulate_input("next");
+        assert_eq!(text(cx), "oXrld\nnext", "o opens a line below");
+        cx.simulate_keystrokes("escape k d d");
+        assert_eq!(text(cx), "next", "k up a line, dd takes it");
+        cx.simulate_keystrokes("l l h");
+        assert_eq!(cx.read_entity(&view, |r, cx| r.input.read(cx).selection()), 1..2, "hjkl move the block");
+        assert_eq!(cx.read_entity(&view, |r, _| r.drafts.text("thread-thr_30002")), "next", "the draft follows");
+        assert_eq!(left.get(), 1);
+        cx.simulate_keystrokes("escape");
+        assert_eq!(left.get(), 2, "Esc in normal mode, nothing pending: the keys go back");
+        assert_eq!(text(cx), "next");
+
+        // Return in normal mode sends, and the box starts typing again
+        let before = board.borrow().posts("thr_30002").len();
+        cx.simulate_keystrokes("enter");
+        assert_eq!(board.borrow().posts("thr_30002").len(), before + 1);
+        assert_eq!(post_text(board.borrow().posts("thr_30002").last().unwrap()), "next");
+        assert_eq!((text(cx), mode(cx)), (String::new(), Some(Mode::Insert)));
+    }
+
+    #[gpui::test]
+    fn files_show_as_chips_and_an_error_keeps_the_reply(cx: &mut TestAppContext) {
+        let (view, board, cx) = keyed(cx);
+        opened(&view, cx, Target::thread("thr_30001"));
+        cx.simulate_input("caption");
+        let dir = std::env::temp_dir().join(format!("next-reply-chips-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("shot.png");
+        std::fs::write(&png, [7u8; 2048]).unwrap();
+        // dropped: the file, a folder and one that's gone (what the box's on_drop hands it)
+        view.update(cx, |r, cx| r.attach_paths(&[png.clone(), dir.clone(), dir.join("missing.txt")], cx));
+        let folder = dir.file_name().unwrap().to_string_lossy().to_string();
+        assert_eq!(
+            cx.read_entity(&view, |r, _| r.error().map(str::to_string)),
+            Some(format!("couldn't attach {folder}: it's a folder; couldn't attach missing.txt: it's gone"))
+        );
+        assert_eq!(cx.read_entity(&view, |r, _| r.files().len()), 1);
+        // pasted: an image on the clipboard, ⌘V
+        cx.write_to_clipboard(gpui::ClipboardItem::new_image(&gpui::Image::from_bytes(gpui::ImageFormat::Png, vec![1, 2, 3])));
+        cx.simulate_keystrokes("cmd-v");
+        assert_eq!(cx.read_entity(&view, |r, cx| r.text(cx)), "caption", "the words are as typed");
+        let names: Vec<(String, usize)> = cx.read_entity(&view, |r, _| r.files().iter().map(|f| (f.file.name.clone(), f.file.bytes)).collect());
+        assert_eq!(names, [("shot.png".to_string(), 2048), ("pasted-image-2.png".to_string(), 3)]);
+
+        // chips: a list of named items, each with its remove button, in the box's 190_000s
+        cx.update(|window, cx| window.draw(cx).clear());
+        let f = cx.read_entity(&view, |r, cx| r.fragment(cx));
+        let list = node(&f, A_CHIPS).unwrap();
+        assert_eq!((list.role(), list.label()), (Role::List, Some("Attached files")));
+        assert_eq!(list.children(), [NodeId(A_CHIP0), NodeId(A_CHIP0 + 1)]);
+        let chip = node(&f, A_CHIP0).unwrap();
+        assert_eq!((chip.role(), chip.label()), (Role::ListItem, Some("shot.png, 2 KB")));
+        assert!(chip.bounds().is_some(), "where it's drawn");
+        assert_eq!(chip.children(), [NodeId(A_CHIP_CLEAR0)]);
+        assert_eq!(node(&f, A_CHIP_CLEAR0).unwrap().label(), Some("Remove shot.png"));
+        assert_eq!(node(&f, A_CHIP0 + 1).unwrap().label(), Some("pasted-image-2.png, 3 B"));
+
+        // the file goes before it's sent: the reply doesn't go, and keeps its words and files
+        std::fs::remove_file(&png).unwrap();
+        let before = board.borrow().posts("thr_30001").len();
+        cx.simulate_keystrokes("enter");
+        assert_eq!(board.borrow().posts("thr_30001").len(), before);
+        assert_eq!(cx.read_entity(&view, |r, _| r.error().map(str::to_string)), Some("couldn't read shot.png: it's gone".into()));
+        assert_eq!(cx.read_entity(&view, |r, cx| r.text(cx)), "caption");
+        assert_eq!(cx.read_entity(&view, |r, _| r.files().len()), 2);
+        let f = cx.read_entity(&view, |r, cx| r.fragment(cx));
+        assert_eq!(node(&f, A_ERROR).unwrap().label(), Some("couldn't read shot.png: it's gone"));
+
+        // × on its chip (as agent-desktop clicks it), then Return: it goes, with the pasted image's bytes
+        let click = accesskit::ActionRequest { action: A11yAction::Click, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(A_CHIP_CLEAR0), data: None };
+        view.update(cx, |r, cx| assert!(r.act(&click, cx)));
+        assert_eq!(cx.read_entity(&view, |r, _| (r.files().len(), r.error().is_none())), (1, true));
+        cx.simulate_keystrokes("enter");
+        let sent = board.borrow().posts("thr_30001").pop().unwrap();
+        assert_eq!(post_text(&sent), "caption\n\u{1F4CE} pasted-image-2.png");
+        let up: Vec<(String, String, Vec<u8>)> = board.borrow().uploads().iter().map(|(p, f, b)| (p.clone(), f.name.clone(), b.clone())).collect();
+        assert_eq!(up, [(sent.id.clone(), "pasted-image-2.png".to_string(), vec![1, 2, 3])]);
+        assert_eq!(cx.read_entity(&view, |r, cx| (r.text(cx), r.files().len())), (String::new(), 0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_vim_setting_is_off_unless_true() {
+        assert!(!vim_setting(""));
+        assert!(!vim_setting("theme = \"day\""));
+        assert!(vim_setting("[compose]\nvim = true"));
+        assert!(vim_setting("compose.vim = true\nzoom = 1.25"));
+        assert!(!vim_setting("[compose]\nvim = \"yes\""));
+        assert!(!vim_setting("not toml ["));
     }
 
     #[test]
