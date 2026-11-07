@@ -1,5 +1,6 @@
 //! Settings' reads (VEL-47): the workspace's Traces kept for (GetWorkspace's `trace_days`), the vault's items by
-//! name (ListSecrets) and where web links open (GetConfig's `app.links.open`). Read-only: changing them is VEL-46's.
+//! name (ListSecrets), where web links open and your terminal panes' settings (GetConfig's `app.links.open`,
+//! `app.panes.terminal.*`). Read-only: changing them is VEL-46's.
 //! Also where a post is (GetPost), for a link to it.
 //!
 //! The vault is names only. ListSecrets never carries a value (core has none: values are sealed to machines' keys), and
@@ -25,16 +26,18 @@ pub(crate) fn secrets_of(shared: &Shared, client: &Client) -> Result<(), String>
     Ok(())
 }
 
-/// Your settings as this device has them (GetConfig): where web links open, and Today's sections. Read as JSON, as a
-/// value there is whatever app.toml's setting takes.
+/// Your settings as this device has them (GetConfig): where web links open, Today's sections and your terminal panes'
+/// settings. Read as JSON, as a value there is whatever app.toml's setting takes.
 pub(crate) fn config_of(shared: &Shared, client: &Client) -> Result<(), String> {
     let got: serde_json::Value = call(client, "GetConfig", json!({}))?;
     let values = got.pointer("/config/values");
     let open = values.and_then(|v| v.get(next_board::LINKS_KEY)).and_then(|v| v.as_str());
     let today = next_board::today_from_config(values.and_then(|v| v.get(next_board::TODAY_KEY)));
+    let terminal = values.and_then(|v| v.as_object()).map(next_board::TerminalConfig::from_config).unwrap_or_default();
     let mut st = shared.state.lock().unwrap();
     st.links_open = next_board::LinksOpen::from_config(open);
     st.today_sections = Some(today);
+    st.terminal_config = terminal;
     Ok(())
 }
 
@@ -196,6 +199,38 @@ mod tests {
         until("the first load", || b.loaded());
         assert_eq!(b.links_open(), LinksOpen::Pane);
         assert_eq!(b.today_sections(), next_board::TODAY_DEFAULT);
+    }
+
+    #[test]
+    fn your_terminal_panes_settings_load_with_everything_and_follow_config_updated() {
+        use next_board::{OnExit, TerminalConfig};
+        // core's first answer has them set; once your settings change (config.updated), its next has them as now
+        let answers = std::sync::atomic::AtomicUsize::new(0);
+        let (url, seen) = next_device::stand_in::core(move |method, path, _| match (method, path.split('?').next().unwrap()) {
+            ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+            ("GET", r) if r.ends_with("/config") => {
+                let values = match answers.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                    0 => json!({"app.panes.terminal.on_exit": "retry", "app.panes.terminal.theme": "amber",
+                                "app.panes.terminal.opacity": 0.6, "app.links.open": "browser"}),
+                    _ => json!({"app.panes.terminal.theme": "synthwave", "app.panes.terminal.opacity": 0.05}),
+                };
+                (200, json!({"config": {"version": 3, "values": values}}))
+            }
+            _ => (200, json!({})),
+        });
+        let b = LiveBoard::open(&url, "tok");
+        assert_eq!(b.terminal_config(), TerminalConfig::default(), "app.toml's defaults until core says");
+        until("the first load", || b.loaded());
+        assert_eq!(b.terminal_config(), TerminalConfig { on_exit: OnExit::Retry, theme: "amber".into(), opacity: 0.6 });
+        assert_eq!(b.links_open(), next_board::LinksOpen::Browser, "the same answer as the rest");
+        let configs = |s: &next_device::stand_in::Seen| asked(s).iter().filter(|(_, p)| p.split('?').next().unwrap().ends_with("/config")).count();
+        assert_eq!(configs(&seen), 1, "asked once with everything: no call of its own");
+        // config.updated: asked again, and what's no longer set is its default again
+        let event = serde_json::from_value::<next_board::pb::Event>(json!({"configUpdated": {"config": {"version": 4}}})).unwrap();
+        crate::apply(&b.shared, event);
+        until("GetConfig again", || b.terminal_config().theme == "synthwave");
+        assert_eq!(b.terminal_config(), TerminalConfig { on_exit: OnExit::Close, theme: "synthwave".into(), opacity: next_board::LEAST_OPACITY });
+        assert_eq!(configs(&seen), 2);
     }
 
     #[test]
