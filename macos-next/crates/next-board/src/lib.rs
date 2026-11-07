@@ -15,7 +15,7 @@ pub mod types {
 }
 /// The API's own types (generated from proto/pointman/v1 by build.rs; later `pointman_types::pb`).
 pub use types::pointman::v1 as pb;
-pub use pb::{Channel, ListPostsResponse, Pane, Post, Project, Task, Thread};
+pub use pb::{Channel, ListPostsResponse, Pane, Post, Project, Task, Terminal, Thread};
 
 /// What the sidebar's badges say.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -58,6 +58,9 @@ pub trait Board {
     fn tasks(&self, project: &str) -> Vec<Task>;
     /// an extension's pane (Linear's board here), as the API describes it
     fn panes(&self) -> Vec<Pane>;
+    /// the terminals open on your machines (a shell, an agent's session), newest first; their bytes come on the
+    /// stream (`term` frames), not from here
+    fn terminals(&self) -> Vec<Terminal>;
     /// a thread's posts, oldest first
     fn posts(&self, thread: &str) -> Vec<Post>;
     /// sends a reply; the post as the board has it
@@ -233,6 +236,16 @@ impl Board for FixtureBoard {
         vec![from(json!({"id": "pane_1", "open": "board", "title": "Linear", "state": "STATE_OPEN"}))]
     }
 
+    fn terminals(&self) -> Vec<Terminal> {
+        vec![
+            from(json!({"id": "term_12", "machine": {"id": "machine_4", "name": "mac-m4"}, "kind": "KIND_SHELL",
+                        "folder": "~/vel29", "openedAt": "2026-11-07T08:40:00Z",
+                        "device": {"id": "dev_3", "name": "James's MacBook Pro", "current": true}})),
+            from(json!({"id": "term_11", "machine": {"id": "machine_2", "name": "jamess-macbook-air"}, "kind": "KIND_SESSION",
+                        "agent": {"id": "mem_20805", "name": "velocity"}, "openedAt": "2026-11-07T07:10:00Z"})),
+        ]
+    }
+
     fn posts(&self, thread: &str) -> Vec<Post> {
         self.posts.iter().find(|(t, _)| t == thread).map(|(_, p)| p.clone()).unwrap_or_default()
     }
@@ -331,6 +344,17 @@ mod tests {
         assert_eq!(tasks.len(), 4);
         assert_eq!(tasks[0].r#ref, "VEL-29");
         assert_eq!(b.panes()[0].title.as_deref(), Some("Linear"));
+    }
+
+    #[test]
+    fn the_fixture_has_a_shell_and_a_session() {
+        let b = FixtureBoard::new();
+        let t = b.terminals();
+        assert_eq!(t.len(), 2);
+        assert!(t[0].kind == pb::terminal::Kind::KIND_SHELL);
+        assert_eq!(t[0].machine.name, "mac-m4");
+        assert_eq!(t[0].folder.as_deref(), Some("~/vel29"));
+        assert_eq!(t[1].agent.as_option().map(|a| a.name.as_str()), Some("velocity"));
     }
 
     #[test]
