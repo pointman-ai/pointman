@@ -96,6 +96,18 @@ pub fn attach(window: &mut Window, cx: &mut App, label: &str) {
 /// callback). Does nothing where no tree is attached.
 pub fn add_screen<V: Screen>(cx: &mut App, screen: &Entity<V>) {
     let Some(host) = cx.try_global::<Hosts>().and_then(|h| h.last.and_then(|w| h.by_window.get(&w).cloned())) else { return };
+    add_to(&host, screen);
+}
+
+/// Adds a screen's nodes to a given window's tree: for a screen made after the window opened (a view the window
+/// shows later). `window` is `window.window_handle().window_id()`.
+pub fn add_screen_for<V: Screen>(cx: &mut App, window: WindowId, screen: &Entity<V>) {
+    if let Some(host) = host_of(cx, window) {
+        add_to(&host, screen);
+    }
+}
+
+fn add_to<V: Screen>(host: &Rc<RefCell<Host>>, screen: &Entity<V>) {
     let weak = screen.downgrade();
     let mut h = host.borrow_mut();
     let w = weak.clone();

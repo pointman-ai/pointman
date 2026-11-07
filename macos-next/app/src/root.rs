@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, Bounds, Context, Entity, FocusHandle, Focusable, IntoElement, Keystroke, ListAlignment, ListOffset, ListState,
-    ObjectFit, Render, TitlebarOptions, Window, WindowBounds, WindowOptions, div, img, list, prelude::*, px, rems, size,
+    ObjectFit, Render, TitlebarOptions, Window, WindowBounds, WindowId, WindowOptions, div, img, list, prelude::*, px, rems, size,
 };
 use next_actions::{Keys, Outcome, Stroke};
 use next_board::{SharedBoard, Thread};
@@ -59,6 +59,12 @@ pub struct Root {
     pub board: SharedBoard,
     pub board_version: Cell<u64>,
     settings_window: Option<AnyWindowHandle>,
+    window_id: WindowId,
+    /// the trace navigator and the telemetry board, made when their sidebar row is first opened
+    traces: Option<Entity<next_trace::NavigatorView>>,
+    telemetry: Option<Entity<next_trace::TelemetryView>>,
+    /// a view to give the keyboard to on the next draw
+    focus_view: bool,
     pub keys: Keys,
     pub settings: Settings,
     pub settings_seen: Option<std::time::SystemTime>,
@@ -90,12 +96,17 @@ impl Root {
         cx.observe(&reply, |_, _, cx| cx.notify()).detach();
         let mut keys = Keys::builtin();
         keys.register(next_settings::actions());
+        keys.register(next_trace::actions());
         keys.adopt(&settings.keys);
         let zoom = settings.zoom;
         let version = board.borrow().version();
         let mut root = Root {
             board_version: Cell::new(version),
             settings_window: None,
+            window_id: window.window_handle().window_id(),
+            traces: None,
+            telemetry: None,
+            focus_view: false,
             board,
             keys,
             settings_seen: Settings::mtime(),
@@ -140,6 +151,7 @@ impl Root {
         match place {
             Place::Today | Place::NeedsYou => b.needs_you().iter().map(Item::of).collect(),
             Place::Inbox => b.inbox().iter().map(Item::of).collect(),
+            Place::Traces | Place::Telemetry => vec![],
             Place::Channel(id) => b.threads(id).iter().map(Item::of).collect(),
             Place::Project(key) => b
                 .tasks(key)
@@ -348,6 +360,10 @@ impl Root {
             Area::List => "list",
             Area::Thread => "post",
         };
+        // a trace or telemetry view has its own keys once you're past the sidebar: only the window's are ours
+        if self.shows_view() && self.area != Area::Sidebar && !stroke.is_command() && !stroke.is_function() && !self.keys.waiting("window", now) {
+            return false;
+        }
         let waiting_place = self.keys.waiting(place, now) && !typing;
         let waiting_window = self.keys.waiting("window", now);
         let waiting = waiting_place || waiting_window;
@@ -490,6 +506,8 @@ impl Root {
             "sidebar.open" => {
                 self.open_row(self.cursor);
                 self.area = Area::List;
+                // opening a trace or telemetry row hands it the keyboard on the next draw
+                self.focus_view = self.shows_view();
                 true
             }
             "sidebar.fold" => {
@@ -690,6 +708,7 @@ impl Render for Root {
         let title = self.current_thread().and_then(|_| self.item_ix.and_then(|i| self.items.get(i))).map(|i| i.title.clone());
         let side_rows: Vec<AnyElement> = (0..self.rows.len()).map(|i| self.sidebar_row(i, cx)).collect();
 
+        let view = self.view_here(window, cx);
         let sidebar = div()
             .relative()
             .w(rems(15.))
@@ -744,17 +763,56 @@ impl Render for Root {
             .font_family(p.font.family())
             .text_size(rems(0.875))
             .when(self.sidebar_shown, |d| d.child(sidebar))
-            .child(middle)
-            .child(detail)
+            .when_some(view.clone(), |d, v| d.child(div().relative().flex_1().min_w_0().child(v)))
+            .when(view.is_none(), |d| d.child(middle).child(detail))
     }
 }
 
 impl Root {
+    /// whether the middle and right columns are one trace or telemetry view
+    fn shows_view(&self) -> bool {
+        matches!(self.place, Place::Traces | Place::Telemetry)
+    }
+
+    /// The trace navigator or the telemetry board for the place, made the first time it's wanted and given to the
+    /// window's accessibility tree; gets the keyboard when its row has just been opened.
+    fn view_here(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::AnyView> {
+        let id = self.window_id;
+        let (any, focus) = match self.place {
+            Place::Traces => {
+                if self.traces.is_none() {
+                    let v = next_trace::view(self.board.clone(), cx);
+                    a11y::add_screen_for(cx, id, &v);
+                    self.traces = Some(v);
+                }
+                let v = self.traces.clone()?;
+                (v.clone().into(), v.focus_handle(cx))
+            }
+            Place::Telemetry => {
+                if self.telemetry.is_none() {
+                    let v = next_trace::telemetry_view(self.board.clone(), cx);
+                    a11y::add_screen_for(cx, id, &v);
+                    self.telemetry = Some(v);
+                }
+                let v = self.telemetry.clone()?;
+                (v.clone().into(), v.focus_handle(cx))
+            }
+            _ => return None,
+        };
+        if std::mem::take(&mut self.focus_view) {
+            window.focus(&focus);
+            self.area = Area::List;
+        }
+        Some(any)
+    }
+
     pub fn place_title(&self) -> String {
         match &self.place {
             Place::Today => "Today".into(),
             Place::Inbox => "Inbox".into(),
             Place::NeedsYou => "Needs you".into(),
+            Place::Traces => "Traces".into(),
+            Place::Telemetry => "Telemetry".into(),
             Place::Project(k) => format!("{k} tasks"),
             Place::Channel(id) => self
                 .board

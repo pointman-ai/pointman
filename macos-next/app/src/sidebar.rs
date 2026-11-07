@@ -13,6 +13,10 @@ pub enum Place {
     Today,
     Inbox,
     NeedsYou,
+    /// the trace navigator (agents' work, by thread)
+    Traces,
+    /// the telemetry board
+    Telemetry,
     /// a project's key
     Project(String),
     /// a channel or DM's id
@@ -64,6 +68,8 @@ pub fn rows(board: &dyn Board, folded: &HashSet<String>) -> Vec<Row> {
         Row::Item { place: Place::Today, title: "Today".into(), badge: badge(counts.today_waiting), tone: Tone::NeedsYou, icon: "☀".into(), indent: 0 },
         Row::Item { place: Place::Inbox, title: "Inbox".into(), badge: badge(counts.inbox_unread), tone: Tone::Plain, icon: "✉".into(), indent: 0 },
         Row::Item { place: Place::NeedsYou, title: "Needs you".into(), badge: badge(counts.needs_you), tone: Tone::NeedsYou, icon: "!".into(), indent: 0 },
+        Row::Item { place: Place::Traces, title: "Traces".into(), badge: None, tone: Tone::Plain, icon: "≋".into(), indent: 0 },
+        Row::Item { place: Place::Telemetry, title: "Telemetry".into(), badge: None, tone: Tone::Plain, icon: "▥".into(), indent: 0 },
     ];
     let projects = board.projects();
     if !projects.is_empty() {
@@ -161,13 +167,13 @@ mod tests {
         assert_eq!(
             titles(&r),
             [
-                "Today", "Inbox", "Needs you", "Projects", "Velocity", "Message Board", "Agent clients", "Go to market", "Board",
+                "Today", "Inbox", "Needs you", "Traces", "Telemetry", "Projects", "Velocity", "Message Board", "Agent clients", "Go to market", "Board",
                 "Work", "pm-velocity", "pm-pointman", "Team", "general", "random", "releases", "Direct messages",
                 "james-briggs", "airlane"
             ]
         );
         assert!(matches!(r[0], Row::Item { badge: Some(_), tone: Tone::NeedsYou, .. }));
-        assert!(!r[17 - 1].selectable() || r[16].selectable() == false);
+        assert!(r.iter().all(|x| x.selectable() || matches!(x, Row::Label(_))));
     }
 
     #[test]

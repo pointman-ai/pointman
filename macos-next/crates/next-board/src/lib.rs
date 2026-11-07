@@ -286,7 +286,7 @@ impl FixtureBoard {
             threads.push((channel.to_string(), from(json!({
                 "id": id, "channel": {"id": channel}, "title": title, "startedBy": {"id": "mem_2", "name": started_by},
                 "createdAt": "2026-10-31T04:16:54Z", "replies": list.len().saturating_sub(1), "preview": preview,
-                "unread": unread, "mentions": mentions, "lastPostAt": format!("{}", iso(last)),
+                "unread": unread, "mentions": mentions, "lastPostAt": iso(last),
             }))));
             posts.push((id.to_string(), list));
         };

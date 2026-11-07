@@ -4329,6 +4329,7 @@ dependencies = [
  "next-live",
  "next-settings",
  "next-theme",
+ "next-trace",
  "next-ui",
 ]
 
