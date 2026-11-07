@@ -6,6 +6,7 @@
 
 pub mod a11y;
 pub mod demo;
+pub mod pasteboard;
 pub mod text_input;
 
 use std::cell::RefCell;

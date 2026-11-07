@@ -31,7 +31,7 @@ use next_board::{Attachment, Outgoing, Post, SharedBoard, Source, io_reason, pos
 use next_theme::palette;
 use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
-use next_ui::text_input::{Changed, Escaped, MenuKey, PastedImage};
+use next_ui::text_input::{Changed, Escaped, MenuKey, PastedFiles, PastedImage};
 use vim::{Key, Mode, Outcome, Vim};
 use next_ui::{Rects, Submitted, TextInput, arect, forget, track};
 
@@ -167,7 +167,10 @@ impl Answer {
 pub fn view(board: SharedBoard, cx: &mut App) -> Entity<ReplyBox> {
     let v = view_with(board, Drafts::load(Drafts::default_path()), cx);
     let on = vim_setting(&std::fs::read_to_string(next_theme::settings::path()).unwrap_or_default());
-    v.update(cx, |r, cx| r.set_vim(on, cx));
+    v.update(cx, |r, cx| {
+        r.set_vim(on, cx);
+        r.set_file_paste(next_ui::pasteboard::file_paths, cx);
+    });
     v
 }
 
@@ -258,6 +261,7 @@ impl ReplyBox {
             cx.subscribe(&input, |v, _, _: &Submitted, cx| v.send(cx)),
             cx.subscribe(&input, |v, _, _: &Escaped, cx| v.escaped(cx)),
             cx.subscribe(&input, |v, _, e: &PastedImage, cx| v.pasted(e, cx)),
+            cx.subscribe(&input, |v, _, e: &PastedFiles, cx| v.attach_paths(&e.0, cx)),
         ];
         ReplyBox {
             board,
@@ -316,6 +320,11 @@ impl ReplyBox {
     fn vim_keys_to_box(&mut self, cx: &mut Context<Self>) {
         let pass = self.vim.as_ref().is_some_and(|v| v.mode() != Mode::Insert);
         self.input.update(cx, |t, _| t.set_pass_keys(pass));
+    }
+
+    /// Where ⌘V finds files copied in Finder (`next_ui::pasteboard::file_paths` in the app): each a chip, nothing typed.
+    pub fn set_file_paste(&mut self, read: fn() -> Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.input.update(cx, |t, _| t.set_file_paste(Some(read)));
     }
 
     /// what went wrong last, shown above the box
@@ -1510,6 +1519,40 @@ mod tests {
         assert_eq!(sel(cx), 4..5, "↓ is j");
         cx.simulate_keystrokes("a backspace");
         assert_eq!(text(cx), " w\nx", "typing again: ⌫ deletes");
+    }
+
+    /// what a Finder copy leaves for ⌘V (the pasteboard reader's stand-in: the real one is next-ui's test)
+    fn finder_copied() -> Vec<PathBuf> {
+        let dir = std::env::temp_dir().join(format!("next-reply-finder-{}", std::process::id()));
+        vec![dir.join("report.pdf"), dir.join("gone.txt")]
+    }
+
+    #[gpui::test]
+    fn files_copied_in_finder_paste_as_chips_not_their_names(cx: &mut TestAppContext) {
+        let (view, _, cx) = keyed(cx);
+        opened(&view, cx, Target::thread("thr_30004"));
+        let pdf = finder_copied()[0].clone();
+        std::fs::create_dir_all(pdf.parent().unwrap()).unwrap();
+        std::fs::write(&pdf, [0u8; 1500]).unwrap();
+        cx.simulate_input("see ");
+        // Finder puts the names on the clipboard as text too: without the reader, ⌘V types them, as before
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("report.pdf\ngone.txt".into()));
+        cx.simulate_keystrokes("cmd-v");
+        assert_eq!(cx.read_entity(&view, |r, cx| r.text(cx)), "see report.pdf\ngone.txt");
+        view.update(cx, |r, cx| {
+            r.input.update(cx, |t, cx| t.set_text("see ", cx));
+            r.set_file_paste(finder_copied, cx);
+        });
+        cx.simulate_keystrokes("cmd-v");
+        assert_eq!(cx.read_entity(&view, |r, cx| r.text(cx)), "see ", "the names aren't typed");
+        let names: Vec<(String, usize)> = cx.read_entity(&view, |r, _| r.files().iter().map(|f| (f.file.name.clone(), f.file.bytes)).collect());
+        assert_eq!(names, [("report.pdf".to_string(), 1500)], "the file that's there is a chip");
+        assert_eq!(cx.read_entity(&view, |r, _| r.error().map(str::to_string)), Some("couldn't attach gone.txt: it's gone".into()));
+        // with no files on it, ⌘V is text again
+        view.update(cx, |r, cx| r.set_file_paste(Vec::new, cx));
+        cx.simulate_keystrokes("cmd-v");
+        assert_eq!(cx.read_entity(&view, |r, cx| r.text(cx)), "see report.pdf\ngone.txt");
+        let _ = std::fs::remove_dir_all(pdf.parent().unwrap());
     }
 
     #[gpui::test]

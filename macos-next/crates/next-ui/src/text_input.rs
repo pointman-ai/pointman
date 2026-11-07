@@ -87,6 +87,8 @@ pub struct TextInput {
     menu_open: bool,
     /// ⌫ ⌦ ← → ↑ ↓ don't edit or move here: they go on as key presses (the reply box's vim keys, outside insert mode)
     pass_keys: bool,
+    /// where ⌘V looks for files first (`pasteboard::file_paths`), for a box that takes them
+    file_paste: Option<fn() -> Vec<std::path::PathBuf>>,
 }
 
 /// What a key meant for the open suggestion list.
@@ -103,10 +105,13 @@ pub struct Changed;
 pub struct Escaped;
 /// An image on the clipboard where ⌘V found no text.
 pub struct PastedImage(pub Image);
+/// Files ⌘V found (copied in Finder), in a box that takes them (`set_file_paste`): nothing was typed.
+pub struct PastedFiles(pub Vec<std::path::PathBuf>);
 impl gpui::EventEmitter<MenuKey> for TextInput {}
 impl gpui::EventEmitter<Changed> for TextInput {}
 impl gpui::EventEmitter<Escaped> for TextInput {}
 impl gpui::EventEmitter<PastedImage> for TextInput {}
+impl gpui::EventEmitter<PastedFiles> for TextInput {}
 
 impl TextInput {
     pub fn new(cx: &mut Context<Self>, placeholder: &str) -> Self {
@@ -115,6 +120,7 @@ impl TextInput {
             selected_range: 0..0, selection_reversed: false, marked_range: None,
             layout: vec![], line_height: px(0.), last_bounds: None, is_selecting: false,
             multiline: false, max_lines: 1, scroll_y: px(0.), goal_x: None, menu_open: false, pass_keys: false,
+            file_paste: None,
         }
     }
 
@@ -139,6 +145,12 @@ impl TextInput {
     /// this on in normal and visual mode to have them.
     pub fn set_pass_keys(&mut self, on: bool) {
         self.pass_keys = on;
+    }
+
+    /// ⌘V asks `read` for files first (`pasteboard::file_paths`: those copied in Finder, which also puts their names
+    /// there as text) and says `PastedFiles` when it finds some, typing nothing. None: ⌘V is text and images only.
+    pub fn set_file_paste(&mut self, read: Option<fn() -> Vec<std::path::PathBuf>>) {
+        self.file_paste = read;
     }
 
     pub fn cursor(&self) -> usize {
@@ -372,6 +384,13 @@ impl TextInput {
     }
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(read) = self.file_paste {
+            let files = read();
+            if !files.is_empty() {
+                cx.emit(PastedFiles(files));
+                return;
+            }
+        }
         let Some(item) = cx.read_from_clipboard() else { return };
         if let Some(text) = item.text() {
             let text = if self.multiline { text.replace("\r\n", "\n").replace('\r', "\n") } else { text.replace("\r\n", " ").replace(['\r', '\n'], " ") };
@@ -974,6 +993,7 @@ mod tests {
             selected_range: 0..0, selection_reversed: false, marked_range: None,
             layout: vec![], line_height: px(0.), last_bounds: None, is_selecting: false,
             multiline: false, max_lines: 1, scroll_y: px(0.), goal_x: None, menu_open: false, pass_keys: false,
+            file_paste: None,
         });
         let e = w.root(cx).unwrap();
         (w, e)
