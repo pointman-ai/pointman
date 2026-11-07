@@ -1296,7 +1296,10 @@ impl Root {
                 Some(Panel::Traces(_)) => "Traces".into(),
                 Some(Panel::Trace(_, thread)) => self.trace_title(thread),
                 Some(Panel::Panes(_)) => "Extensions".into(),
-                Some(Panel::Terminal(v, _)) => format!("Terminal: {}", terminals::panel_title(v, cx)),
+                Some(Panel::Terminal(v, _)) => match terminals::panel_shows(v, cx) {
+                    Some(_) => format!("Terminal: {}", terminals::panel_title(v, cx)),
+                    None => "Terminal".into(),
+                },
                 Some(Panel::Kept(c)) => kept::title(c),
             };
             let mut n = Node::new(Role::Group);
@@ -2343,7 +2346,7 @@ mod tests {
         draw(cx);
         let a = terminal_panel(&root, cx);
         cx.update(|window, cx| assert!(a.focus_handle(cx).is_focused(window), "Open a terminal has the keys"));
-        assert!(labels(cx).iter().any(|l| l == "Panel: Terminal: Terminal"), "{:?}", labels(cx));
+        assert!(labels(cx).iter().any(|l| l == "Panel: Terminal"), "{:?}", labels(cx));
         // 1: the shell on mac-m4, with the keys
         cx.simulate_keystrokes("1");
         draw(cx);

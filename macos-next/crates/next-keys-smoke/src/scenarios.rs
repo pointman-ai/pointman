@@ -226,6 +226,7 @@ fn panel_kind(s: &mut harness::Smoke, tile: u64) -> &'static str {
         Some(Panel::Traces(_)) => "traces",
         Some(Panel::Trace(_, _)) => "trace",
         Some(Panel::Panes(_)) => "panes",
+        Some(Panel::Terminal(..)) => "terminal",
         Some(Panel::Kept(_)) => "kept",
     })
 }
@@ -1696,4 +1697,24 @@ fn g_panels_resize_by_keys(cx: &mut TestAppContext) {
     s.press("ctrl+cmd+=");
     let t = tree(&mut s);
     assert!(near(t.clone(), "50 : 50", 50), "⌃⌘=: even again: {t:?}");
+}
+
+/// keys-smoke-ax.sh's g_panels_terminal_by_keys: ⌃W v and 4 make a terminal panel at Open a terminal, with the keys on
+/// its first row; 1 opens the board's first terminal there, and the panel's name in the tree says which
+#[gpui::test]
+fn g_panels_terminal_by_keys(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    in_the_posts(&mut s, 1);
+    s.press("ctrl+w>v");
+    s.press("4");
+    let ps = s.panels();
+    assert_eq!(panel_kind(&mut s, ps[1]), "terminal", "4: Terminal");
+    assert_eq!(s.focused_panel(), ps[1]);
+    let label = |s: &mut harness::Smoke, id: u64| s.nodes().into_iter().find(|(i, _)| *i == id).and_then(|(_, n)| n.label().map(str::to_string));
+    let name = |s: &mut harness::Smoke| label(s, panels::panel_node(ps[1], panels::P_PANEL));
+    assert_eq!(name(&mut s).as_deref(), Some("Panel: Terminal"));
+    let focus = s.focused();
+    assert_eq!(label(&mut s, focus.0).as_deref(), Some("1 ~/vel29, mac-m4"), "Open a terminal has the keys, on its first row");
+    s.press("1");
+    assert_eq!(name(&mut s).as_deref(), Some("Panel: Terminal: ~/vel29 on mac-m4"), "1: the board's first terminal, in the panel");
 }

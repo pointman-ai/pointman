@@ -680,6 +680,17 @@ g_panels_resize_by_keys() {
     ok "in the widths" near "$(width_share)" 50
 }
 
+g_panels_terminal_by_keys() {
+    to_a_long_channel
+    key "opt+cmd+up" "ctrl+w>v" 4
+    ok "4: a terminal panel, at Open a terminal" eq "$(panels | tail -1)" "Panel: Terminal"
+    ok "Open a terminal has the keys, on its first row" starts "$(focused_name)" "1 "
+    key 1
+    sleep 1
+    ok "1: the board's first terminal opens in the panel" starts "$(panels | tail -1)" "Panel: Terminal: "
+    ok "the terminal has the keys" starts "$(focused_name)" "Terminal: "
+}
+
 g_panelfocus_one_mark() {
     skip "the one mark is each panel's selected state: the GPUI test reads it (g_panelfocus_one_mark)"
 }
@@ -714,6 +725,7 @@ all=(
     g_tracefocus_trace_panel_keeps_keys g_panelfocus_one_mark s08_two_thread_panels_both_in_the_tree
     g_refs_row_names_its_thread_first g_refs_header_names_its_channel_first
     g_panes_tap_an_action g_panes_submit_a_form g_panes_tab_skips_the_credential g_panels_resize_by_keys
+    g_panels_terminal_by_keys
 )
 
 tree_less=(s01d_a_paste_goes_in_whole s11_the_view_menu s11_the_view_keys s11_zoom_steps g_trace_keys g_graph_keys
