@@ -293,6 +293,74 @@ fn g_updates_prompt(cx: &mut TestAppContext) {
     assert!(!shown(&mut s) && !s.read(|r| r.updater.prompting), "↩ (OK) closes it");
 }
 
+/// control (the banner, ControlledBanner.swift; the Mac app's keys-smoke Control.swift:230): core's `pane.controlled`
+/// for this Mac opens the banner's window, its words as the Mac app's, without taking the keys from the main window;
+/// another Mac's shows nothing, nor does any where no node is set up; two grants say "(and 1 more)"; Stop is greyed
+/// (it ends a grant on core, a write: VEL-46); core's word that a grant ended takes the banner away.
+#[gpui::test]
+fn g_controlled_banner(cx: &mut TestAppContext) {
+    use next_board::controlled::fixture_grant;
+    use next_ui::a11y::Screen as _;
+    use pointman_next::root::banner::{A_BANNER_STOP, A_BANNER_WORDS, STOP_LATER};
+    let mut s = harness::open(cx);
+    let windows = |s: &mut harness::Smoke| s.cx.update(|_, cx| cx.windows().len());
+    let now = next_board::unix_now();
+    let hear = |s: &mut harness::Smoke, machine: &str, pane: &str, holds: bool| {
+        let mut said = fixture_grant(machine, pane, now + 3600);
+        if !holds {
+            said.until = Default::default(); // core's word that nobody controls it now
+        }
+        s.fixture.borrow_mut().controlled.take(&said, now);
+        s.update(|r, cx| r.sync_board(cx));
+    };
+    s.update(|r, _| r.machine_here = Some("smoke-mac".into()));
+    let keys_before = s.focused();
+
+    // another Mac's: nothing
+    hear(&mut s, "mac-m4", "pane_1", true);
+    assert!(windows(&mut s) == 1 && s.read(|r| r.banner_line.is_none()), "another Mac's grant shows no banner");
+
+    // this Mac's: the banner, its own window, and the keys stay where they were
+    hear(&mut s, "smoke-mac", "pane_31", true);
+    assert_eq!(windows(&mut s), 2, "this Mac's grant opens the banner's window");
+    assert_eq!(s.read(|r| r.banner_line.clone()).as_deref(), Some("James is controlling this Mac from James's iPad"));
+    assert_eq!(s.focused(), keys_before, "the banner doesn't take the keys");
+    let banner = s.read(|r| r.banner).expect("the banner's window");
+    let nodes = s.cx.update(|_, cx| banner.read(cx).map(|b| b.fragment(cx).nodes)).expect("the banner's view");
+    let node = |id: u64| nodes.iter().find(|(n, _)| n.0 == id).map(|(_, n)| n.clone()).expect("a banner node");
+    assert_eq!(node(A_BANNER_WORDS).label(), Some("James is controlling this Mac from James's iPad"));
+    let stop = node(A_BANNER_STOP);
+    assert!(stop.is_disabled() && stop.description() == Some(STOP_LATER), "Stop is greyed and says why");
+    assert_eq!(stop.author_id(), Some("controlled-stop"), "the Mac app's identifier");
+    let acted = s.cx.update(|_, cx| {
+        banner.update(cx, |b, _, cx| {
+            let req = next_ui::accesskit::ActionRequest {
+                action: next_ui::accesskit::Action::Click,
+                target_tree: next_ui::accesskit::TreeId::ROOT,
+                target_node: next_ui::accesskit::NodeId(A_BANNER_STOP),
+                data: None,
+            };
+            b.act(&req, cx)
+        })
+    });
+    assert_eq!(acted.ok(), Some(false), "a press on Stop does nothing yet");
+
+    // a second grant here: counted
+    hear(&mut s, "smoke-mac", "pane_40", true);
+    assert_eq!(s.read(|r| r.banner_line.clone()).as_deref(), Some("James is controlling this Mac from James's iPad (and 1 more)"));
+    assert_eq!(windows(&mut s), 2, "still one banner");
+
+    // core says each ended: the banner goes
+    hear(&mut s, "smoke-mac", "pane_31", false);
+    hear(&mut s, "smoke-mac", "pane_40", false);
+    assert!(windows(&mut s) == 1 && s.read(|r| r.banner.is_none()), "ended: the banner's window closes");
+
+    // no node set up here: never, whatever the grant names
+    s.update(|r, _| r.machine_here = None);
+    hear(&mut s, "smoke-mac", "pane_31", true);
+    assert_eq!(windows(&mut s), 1, "no node here: no banner");
+}
+
 // ---- 3 to 8: panels (main.swift:4473)
 
 use pointman_next::root::panels::{self, Panel};

@@ -41,6 +41,9 @@ pub mod jump;
 pub mod keymap;
 #[path = "updates.rs"]
 pub mod updates;
+/// the banner while this Mac is controlled from another device, a window of its own
+#[path = "banner.rs"]
+pub mod banner;
 use panels::Panels;
 
 // accessibility node ids: the app shell's, all below 50,000 (screen crates have 100,000 and up)
@@ -163,6 +166,9 @@ pub struct Root {
     machines_shown: bool,
     /// this Mac's name among your machines (agent.toml's), read once at launch by main; None: no node set up here
     pub machine_here: Option<String>,
+    /// the banner's window while this Mac is controlled from another device (banner.rs), and the line it shows
+    pub banner: Option<gpui::WindowHandle<banner::Banner>>,
+    pub banner_line: Option<String>,
     /// the footer as the board has it: (this Mac's node online, live updates)
     footer: (bool, bool),
     /// Open a Reference… (⌥⌘L) while its picker is up (refs.rs)
@@ -264,6 +270,8 @@ impl Root {
             machines_seen_at: 0,
             machines_shown: false,
             machine_here: None,
+            banner: None,
+            banner_line: None,
             footer: (false, true),
             refs: None,
             refs_deferred: None,
@@ -358,6 +366,8 @@ impl Root {
             cx.notify();
         }
         self.open_wanted_projects(cx);
+        // this Mac's banner, every poll: a grant runs out without a word from core
+        self.sync_banner(cx);
         if let Some((link, since)) = self.pending_link.clone() {
             if since.elapsed() > PENDING_LINK {
                 self.pending_link = None;

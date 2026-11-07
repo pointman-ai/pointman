@@ -797,6 +797,26 @@ g_updates_prompt() {
     ok "⌃⌘U again, then Esc: closed" lacks_id "update-prompt"
 }
 
+# control: the banner (ControlledBanner.swift; the Mac app's Control.swift:230). The app starts with a grant on this Mac
+# (POINTMAN_NEXT_CONTROLLED, set to agent.toml's name for this scenario only): the banner's own window, with the Mac
+# app's words and identifiers, and the keys still in the main window. It shows on screen for the scenario's few seconds.
+# (The GPUI twin: another Mac's shows nothing, two grants, Stop greyed, ended, no node here.)
+banner_says() { snap "This Mac is being controlled" | axq has "$1"; }
+banner_has_id() { snap "This Mac is being controlled" | axq ident "$1"; }
+g_controlled_banner() {
+    if [[ -z "${POINTMAN_NEXT_CONTROLLED:-}" ]]; then
+        skip "no node set up on this Mac (agent.toml has no name): never a banner"
+        return
+    fi
+    sleep 1
+    local bw
+    bw="$(window_id "This Mac is being controlled")"
+    ok "this Mac's grant opens the banner's window" test -n "$bw"
+    ok "saying who, from which device" banner_says "James is controlling this Mac from James's iPad"
+    ok "with Stop, by the Mac app's identifier" banner_has_id controlled-stop
+    ok "and the keys stay in the main window" has_focus
+}
+
 g_panelfocus_one_mark() {
     skip "the one mark is each panel's selected state: the GPUI test reads it (g_panelfocus_one_mark)"
 }
@@ -831,7 +851,7 @@ all=(
     g_tracefocus_trace_panel_keeps_keys g_panelfocus_one_mark s08_two_thread_panels_both_in_the_tree
     g_refs_row_names_its_thread_first g_refs_header_names_its_channel_first
     g_panes_tap_an_action g_panes_submit_a_form g_panes_tab_skips_the_credential g_panels_resize_by_keys
-    g_panels_terminal_by_keys s10_today_by_keys g_search_jump_to g_updates_prompt g_sidebar_panel_rows
+    g_panels_terminal_by_keys s10_today_by_keys g_search_jump_to g_updates_prompt g_sidebar_panel_rows g_controlled_banner
 )
 
 tree_less=(s01d_a_paste_goes_in_whole s11_the_view_menu s11_the_view_keys s11_zoom_steps g_trace_keys g_graph_keys
@@ -854,6 +874,12 @@ for s in "${all[@]}"; do
         continue
     fi
     if [[ "$s" == g_updates_prompt ]]; then export POINTMAN_NEXT_BUILD=202611061200; else unset POINTMAN_NEXT_BUILD; fi
+    # only g_controlled_banner starts with a grant on this Mac, named as its node is (agent.toml's name)
+    unset POINTMAN_NEXT_CONTROLLED
+    if [[ "$s" == g_controlled_banner ]]; then
+        here="$(sed -n 's/^name *= *"\(.*\)".*/\1/p' "$HOME/.config/pointman/agent.toml" 2>/dev/null | head -1)"
+        if [[ -n "$here" ]]; then export POINTMAN_NEXT_CONTROLLED="$here"; fi
+    fi
     start_app || { failed=$((failed + 1)); failures+=("$s: the app didn't start"); continue; }
     "$s"
     stop_app
