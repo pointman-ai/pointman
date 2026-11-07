@@ -3659,6 +3659,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "next-device"
+version = "0.0.0"
+dependencies = [
+ "base64 0.22.1",
+ "futures",
+ "pointman-client",
+ "rand_core 0.6.4",
+ "ring",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "next-example"
 version = "0.0.0"
 dependencies = [
