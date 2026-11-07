@@ -1,6 +1,7 @@
 //! Core's events, followed (docs/dev/stream.md, protocol 2): one WebSocket as an app (`app_hello`, `app_welcome`,
 //! then `event` and `gap` frames), kept open, and opened again after the last event it gave when it drops, as
-//! node/src/stream.rs keeps the node's.
+//! node/src/stream.rs keeps the node's. [`stream`] also hands on a terminal's frames (`term`, `termCtl`), which core
+//! relays to the token's streams without opening them ("Terminals on the stream"), and sends the app's own up.
 
 use std::pin::Pin;
 use std::sync::Arc;
@@ -26,14 +27,54 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const DEFAULT_PING: Duration = Duration::from_secs(20);
 const DEAD_AFTER_PINGS: u32 = 3;
 
+/// What the app's stream hears: core's events, and terminals' frames as they came.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Heard {
+    Event(pb::Event),
+    /// A terminal's frame, `{"term": …}` or `{"termCtl": …}`, as core relayed it: still sealed, for the app to open.
+    Frame(Value),
+}
+
 /// The events as a `futures` stream: what the following task sends. Dropping it ends the task.
-struct Events(mpsc::Receiver<Result<pb::Event, Error>>);
+struct Events(mpsc::Receiver<Result<Heard, Error>>);
 
 impl futures_core::Stream for Events {
     type Item = Result<pb::Event, Error>;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        loop {
+            return match self.0.poll_recv(cx) {
+                Poll::Ready(Some(Ok(Heard::Frame(_)))) => continue,
+                Poll::Ready(Some(Ok(Heard::Event(e)))) => Poll::Ready(Some(Ok(e))),
+                Poll::Ready(Some(Err(e))) => Poll::Ready(Some(Err(e))),
+                Poll::Ready(None) => Poll::Ready(None),
+                Poll::Pending => Poll::Pending,
+            };
+        }
+    }
+}
+
+/// Events and frames, as [`stream`] gives them.
+struct Both(mpsc::Receiver<Result<Heard, Error>>);
+
+impl futures_core::Stream for Both {
+    type Item = Result<Heard, Error>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         self.0.poll_recv(cx)
+    }
+}
+
+/// Where the app's frames go up its stream: each one as it's given, in order. One given while the stream is
+/// reconnecting waits for it, and goes once core has welcomed it again.
+#[derive(Clone)]
+pub struct Upstream(mpsc::UnboundedSender<String>);
+
+impl Upstream {
+    /// Sends `frame` (a Frame in protobuf's standard JSON: `{"term": …}`, `{"termCtl": …}`). False once the stream
+    /// has ended.
+    pub fn send(&self, frame: &Value) -> bool {
+        self.0.send(frame.to_string()).is_ok()
     }
 }
 
@@ -44,8 +85,21 @@ pub(crate) fn follow(
     let (tx, rx) = mpsc::channel(256);
     let url = stream_url(&inner.base);
     let token = inner.token.clone();
-    inner.rt.spawn(async move { run(url, token, since, tx).await });
+    inner.rt.spawn(async move { run(url, token, since, tx, None).await });
     Events(rx)
+}
+
+/// [`follow`], with terminals' frames heard and sent on the same connection.
+pub(crate) fn stream(
+    inner: &Arc<Inner>,
+    since: Option<String>,
+) -> (impl futures_core::Stream<Item = Result<Heard, Error>> + Send + 'static, Upstream) {
+    let (tx, rx) = mpsc::channel(256);
+    let (up, up_rx) = mpsc::unbounded_channel();
+    let url = stream_url(&inner.base);
+    let token = inner.token.clone();
+    inner.rt.spawn(async move { run(url, token, since, tx, Some(up_rx)).await });
+    (Both(rx), Upstream(up))
 }
 
 /// `wss://host/v1/stream` for `https://host`.
@@ -87,14 +141,46 @@ enum Ended {
     Refused(Error),
 }
 
-async fn run(url: String, token: String, since: Option<String>, tx: mpsc::Sender<Result<pb::Event, Error>>) {
+/// The app's frames to send: none for [`follow`]. `pending` is one whose write failed, sent first on the next connection.
+struct Up {
+    rx: mpsc::UnboundedReceiver<String>,
+    pending: Option<String>,
+}
+
+impl Up {
+    /// The next frame to send; never, once every [`Upstream`] is gone.
+    async fn next(up: &mut Option<Up>) -> String {
+        match up {
+            Some(u) => match u.pending.take() {
+                Some(f) => f,
+                None => match u.rx.recv().await {
+                    Some(f) => f,
+                    None => {
+                        *up = None;
+                        std::future::pending().await
+                    }
+                },
+            },
+            None => std::future::pending().await,
+        }
+    }
+}
+
+async fn run(
+    url: String,
+    token: String,
+    since: Option<String>,
+    tx: mpsc::Sender<Result<Heard, Error>>,
+    up: Option<mpsc::UnboundedReceiver<String>>,
+) {
+    let mut up = up.map(|rx| Up { rx, pending: None });
     let mut after = since;
     let mut delay = Duration::from_millis(500);
     // (a failure is told once, not each try)
     let mut told = false;
     let tls = url.starts_with("wss://").then(crate::http::stream_tls);
     loop {
-        match session(&url, &token, &tls, &mut after, &tx, &mut told).await {
+        match session(&url, &token, &tls, &mut after, &tx, &mut told, &mut up).await {
             Ended::Dropped => return,
             Ended::Refused(e) => {
                 let _ = tx.send(Err(e)).await;
@@ -131,8 +217,9 @@ async fn session(
     token: &str,
     tls: &Option<Result<Arc<rustls::ClientConfig>, Error>>,
     after: &mut Option<String>,
-    tx: &mpsc::Sender<Result<pb::Event, Error>>,
+    tx: &mpsc::Sender<Result<Heard, Error>>,
     told: &mut bool,
+    up: &mut Option<Up>,
 ) -> Ended {
     let lost = |welcomed: bool, m: String| Ended::Lost { welcomed, why: Error::Stream(m) };
     let mut req = match url.into_client_request() {
@@ -216,6 +303,7 @@ async fn session(
     let silence = sleep(dead);
     tokio::pin!(silence);
     loop {
+        let frames = up.is_some();
         tokio::select! {
             biased;
             _ = tx.closed() => return Ended::Dropped,
@@ -230,7 +318,7 @@ async fn session(
                                 if !event.id.is_empty() {
                                     *after = Some(event.id.clone());
                                 }
-                                if tx.send(Ok(event)).await.is_err() {
+                                if tx.send(Ok(Heard::Event(event))).await.is_err() {
                                     return Ended::Dropped;
                                 }
                             }
@@ -243,6 +331,13 @@ async fn session(
                                 }
                             }
                             Some(K::Error(e)) => return lost(true, format!("core: {}", e.message)),
+                            // a terminal's frame, as it came, when the app takes them
+                            Some(K::Term(_) | K::TermCtl(_)) if frames => {
+                                let Ok(raw) = serde_json::from_str::<Value>(t.as_str()) else { continue };
+                                if tx.send(Ok(Heard::Frame(raw))).await.is_err() {
+                                    return Ended::Dropped;
+                                }
+                            }
                             _ => {} // a kind this reader doesn't take: skipped
                         }
                     }
@@ -257,6 +352,14 @@ async fn session(
                     Some(Ok(_)) => {} // pings (answered by tungstenite), pongs
                     Some(Err(e)) => return lost(true, format!("reading from core: {e}")),
                     None => return lost(true, "core closed the connection".into()),
+                }
+            }
+            frame = Up::next(up) => {
+                if timeout(dead, sink.send(Message::text(frame.clone()))).await.map_or(true, |r| r.is_err()) {
+                    if let Some(u) = up.as_mut() {
+                        u.pending = Some(frame);
+                    }
+                    return lost(true, "writing to core failed".into());
                 }
             }
             _ = pings.tick() => {
@@ -376,6 +479,80 @@ mod tests {
             }
         });
         (url, hellos)
+    }
+
+    /// A stand-in core for one connection: says `frames`, then reports each text the app sends (its hello first) until
+    /// the app goes.
+    async fn listening_core(frames: Vec<String>) -> (String, mpsc::UnboundedReceiver<Value>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (seen, heard) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            let (sock, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(sock).await.unwrap();
+            for f in frames {
+                ws.send(Message::text(f)).await.unwrap();
+            }
+            while let Some(Ok(m)) = ws.next().await {
+                if let Message::Text(t) = m {
+                    if seen.send(serde_json::from_str(t.as_str()).unwrap()).is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+        (url, heard)
+    }
+
+    /// welcome, an event, the node's `term` and `opened`, the next event, then core's `closed`
+    fn with_a_terminal() -> Vec<String> {
+        let events = typed("event", "core");
+        let ctl = typed("term_ctl", "node");
+        let opened = ctl.iter().find(|f| f.contains("\"opened\"")).unwrap().clone();
+        let gone = typed("term_ctl", "core").into_iter().find(|f| f.contains("\"closed\"")).unwrap();
+        vec![typed("welcome", "core")[1].clone(), events[0].clone(), typed("term", "node")[0].clone(), opened,
+             events[1].clone(), gone]
+    }
+
+    #[test]
+    fn a_terminal_s_frames_come_in_order_with_the_events_as_they_came_and_the_app_s_go_up() {
+        let script = with_a_terminal();
+        let host = crate::Client::new("http://127.0.0.1:1", "tok");
+        let (url, mut heard) = host.inner.rt.block_on(listening_core(script.clone()));
+        let client = crate::Client::new(&url, "tok");
+        let (stream, up) = client.stream(None);
+        let mut stream = Box::pin(stream);
+        // typed before core has welcomed it: it waits for the welcome, and goes after the hello
+        let mine: Value = serde_json::from_str(&typed("term", "app")[0]).unwrap();
+        assert!(up.send(&mine));
+        let mut got = vec![];
+        for _ in 0..5 {
+            let item = client.inner.rt.block_on(async { timeout(Duration::from_secs(20), stream.next()).await });
+            got.push(item.expect("an item in time").unwrap().unwrap());
+        }
+        let ids: Vec<&str> = got.iter().filter_map(|h| if let Heard::Event(e) = h { Some(e.id.as_str()) } else { None }).collect();
+        assert_eq!(ids, ["evt_13", "evt_15"]);
+        let frames: Vec<Value> = got.iter().filter_map(|h| if let Heard::Frame(f) = h { Some(f.clone()) } else { None }).collect();
+        let sent: Vec<Value> = [&script[2], &script[3], &script[5]].iter().map(|t| serde_json::from_str(t).unwrap()).collect();
+        assert_eq!(frames, sent, "as core relayed them, still sealed");
+        assert!(matches!(&got[1], Heard::Frame(f) if f["term"]["seq"] == "41"), "in the stream's order: {got:?}");
+        let hello = host.inner.rt.block_on(async { timeout(Duration::from_secs(20), heard.recv()).await }).unwrap().unwrap();
+        assert!(hello.get("appHello").is_some(), "the hello first: {hello}");
+        let up_frame = host.inner.rt.block_on(async { timeout(Duration::from_secs(20), heard.recv()).await }).unwrap().unwrap();
+        assert_eq!(up_frame, mine);
+    }
+
+    #[test]
+    fn events_alone_skip_a_terminal_s_frames() {
+        let host = crate::Client::new("http://127.0.0.1:1", "tok");
+        let (url, _heard) = host.inner.rt.block_on(listening_core(with_a_terminal()));
+        let client = crate::Client::new(&url, "tok");
+        let mut events = Box::pin(client.events(None));
+        let mut next = || {
+            client.inner.rt.block_on(async { timeout(Duration::from_secs(20), events.next()).await }).expect("in time")
+        };
+        assert_eq!(next().unwrap().unwrap().id, "evt_13");
+        assert_eq!(next().unwrap().unwrap().id, "evt_15");
     }
 
     #[test]

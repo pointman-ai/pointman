@@ -17,6 +17,7 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 pub use error::Error;
+pub use events::{Heard, Upstream};
 pub use pointman_types::pb;
 
 /// A connection's settings and the runtime its I/O runs on. Cheap to clone; its calls and streams end with the last
@@ -89,5 +90,15 @@ impl Client {
         since: Option<String>,
     ) -> impl futures_core::Stream<Item = Result<pb::Event, Error>> + Send + 'static {
         events::follow(&self.inner, since)
+    }
+
+    /// [`Client::events`] with terminals' frames on the same connection: each `term` and `termCtl` core relays comes as
+    /// a [`Heard::Frame`], in order with the events, and [`Upstream::send`] sends the app's own up it. Core relays a
+    /// terminal's frames to the streams of the token that opened it (docs/dev/stream.md, "Terminals on the stream").
+    pub fn stream(
+        &self,
+        since: Option<String>,
+    ) -> (impl futures_core::Stream<Item = Result<Heard, Error>> + Send + 'static, Upstream) {
+        events::stream(&self.inner, since)
     }
 }
