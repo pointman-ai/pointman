@@ -156,6 +156,16 @@ impl ThreadView {
         cx.notify();
     }
 
+    /// shows the open thread again from what the board holds now, keeping the selection (the app has refreshed the
+    /// board already)
+    pub fn reload_quiet(&mut self, cx: &mut Context<Self>) {
+        let id = self.ctx.thread.clone();
+        let sel = self.selected;
+        self.load(&id);
+        self.selected = sel.filter(|i| *i < self.posts.len());
+        cx.notify();
+    }
+
     pub fn select(&mut self, ix: Option<usize>, cx: &mut Context<Self>) {
         self.selected = ix.filter(|i| *i < self.posts.len());
         if let Some(i) = self.selected {

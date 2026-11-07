@@ -65,6 +65,10 @@ pub struct Root {
     telemetry: Option<Entity<next_trace::TelemetryView>>,
     /// a view to give the keyboard to on the next draw
     focus_view: bool,
+    /// next-posts' thread view for the open thread, made when the first thread is drawn
+    posts_view: Option<Entity<next_posts::ThreadView>>,
+    posts_thread: Option<String>,
+    posts_stale: bool,
     pub keys: Keys,
     pub settings: Settings,
     pub settings_seen: Option<std::time::SystemTime>,
@@ -97,6 +101,7 @@ impl Root {
         let mut keys = Keys::builtin();
         keys.register(next_settings::actions());
         keys.register(next_trace::actions());
+        keys.register(next_posts::actions());
         keys.adopt(&settings.keys);
         let zoom = settings.zoom;
         let version = board.borrow().version();
@@ -107,6 +112,9 @@ impl Root {
             traces: None,
             telemetry: None,
             focus_view: false,
+            posts_view: None,
+            posts_thread: None,
+            posts_stale: false,
             board,
             keys,
             settings_seen: Settings::mtime(),
@@ -199,6 +207,7 @@ impl Root {
             self.posts = self.board.borrow().posts(&id).iter().map(thread::Row::of).collect();
             self.post_ix = self.post_ix.filter(|i| *i < self.posts.len());
             self.post_list.reset(self.posts.len());
+            self.posts_stale = true;
             if self.posts.len() > before {
                 self.post_list.scroll_to(ListOffset { item_ix: self.posts.len() - 1, offset_in_item: px(0.) });
             }
@@ -212,6 +221,7 @@ impl Root {
         let Some(id) = item.thread else { return };
         self.posts = self.board.borrow().posts(&id).iter().map(thread::Row::of).collect();
         self.post_ix = None;
+        self.posts_stale = true;
         self.post_list.reset(self.posts.len());
         self.post_list.scroll_to(ListOffset { item_ix: self.posts.len().saturating_sub(1), offset_in_item: px(0.) });
         if item.unread > 0 || item.mentions > 0 {
@@ -255,6 +265,7 @@ impl Root {
             let n = self.posts.len();
             self.post_list.splice(n - 1..n - 1, 1);
             self.post_list.scroll_to_reveal_item(n - 1);
+            self.posts_stale = true;
         }
         cx.notify();
     }
@@ -532,6 +543,7 @@ impl Root {
                 };
                 self.post_ix = Some(ix);
                 self.post_list.scroll_to_reveal_item(ix);
+                self.select_in_view(ix, cx);
                 true
             }
             "thread.select_post" => {
@@ -539,6 +551,7 @@ impl Root {
                 self.post_ix = self.posts.len().checked_sub(1);
                 if let Some(i) = self.post_ix {
                     self.post_list.scroll_to_reveal_item(i);
+                    self.select_in_view(i, cx);
                 }
                 self.post_ix.is_some()
             }
@@ -651,40 +664,6 @@ impl Root {
             }))
             .into_any_element()
     }
-
-    fn post_row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
-        let Some(r) = self.posts.get(ix) else { return div().into_any_element() };
-        let p = palette(cx).clone();
-        let on = self.post_ix == Some(ix);
-        div()
-            .id(("post-row", ix))
-            .relative()
-            .w_full()
-            .p_2()
-            .child(track(&self.rects, A_POST_ROW + ix as u64))
-            .on_click(cx.listener(move |v, _, _, cx| {
-                v.area = Area::Thread;
-                v.post_ix = Some(ix);
-                cx.notify();
-            }))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .p_2()
-                    .border_1()
-                    .border_color(if on { p.accent } else { p.edge })
-                    .rounded_md()
-                    .child(div().text_color(p.dim).text_xs().child(format!("@{}  {}", r.author, r.when)))
-                    .children(r.parts.iter().map(|part| match part {
-                        Part::Text(t) => div().child(t.clone()).into_any_element(),
-                        Part::Image(path) => img(path.clone()).w(rems(20.)).h(rems(12.)).object_fit(ObjectFit::Contain).into_any_element(),
-                        Part::Chip(k) => div().text_color(p.dim).child(format!("[{k}]")).into_any_element(),
-                    })),
-            )
-            .into_any_element()
-    }
 }
 
 impl Focusable for Root {
@@ -704,11 +683,11 @@ impl Render for Root {
         a11y::request(window, cx);
         let p = palette(cx).clone();
         let me = cx.entity();
-        let me2 = cx.entity();
         let title = self.current_thread().and_then(|_| self.item_ix.and_then(|i| self.items.get(i))).map(|i| i.title.clone());
         let side_rows: Vec<AnyElement> = (0..self.rows.len()).map(|i| self.sidebar_row(i, cx)).collect();
 
         let view = self.view_here(window, cx);
+        let posts_view = self.posts_here(cx);
         let sidebar = div()
             .relative()
             .w(rems(15.))
@@ -746,7 +725,7 @@ impl Render for Root {
             .min_w_0()
             .child(track(&self.rects, A_POSTS))
             .child(div().px_3().py_2().border_b_1().border_color(p.edge).font_weight(gpui::FontWeight::SEMIBOLD).child(title.unwrap_or_else(|| "No thread open".into())))
-            .child(list(self.post_list.clone(), move |ix, _, cx| me2.update(cx, |v, cx| v.post_row(ix, cx))).flex_1().w_full())
+            .child(div().relative().flex_1().w_full().min_h_0().when_some(posts_view, |d, v| d.child(v)))
             .child(div().relative().p_2().border_t_1().border_color(p.edge).child(track(&self.rects, A_REPLY)).child(self.reply.clone()));
 
         div()
@@ -804,6 +783,39 @@ impl Root {
             self.area = Area::List;
         }
         Some(any)
+    }
+
+    /// next-posts' thread view for the open thread: made the first time a thread is open, given to the window's
+    /// accessibility tree, and pointed at the thread again when it changes or the board has new posts.
+    fn posts_here(&mut self, cx: &mut Context<Self>) -> Option<gpui::AnyView> {
+        let Some(id) = self.current_thread() else { return self.posts_view.clone().map(Into::into) };
+        let stale = std::mem::take(&mut self.posts_stale);
+        match self.posts_view.clone() {
+            None => {
+                let v = cx.new(|cx| next_posts::ThreadView::new(self.board.clone(), &id, cx));
+                a11y::add_screen_for(cx, self.window_id, &v);
+                self.posts_view = Some(v);
+            }
+            Some(v) if stale || self.posts_thread.as_deref() != Some(&id) => {
+                let same = self.posts_thread.as_deref() == Some(&id);
+                v.update(cx, |v, cx| {
+                    if same {
+                        v.reload_quiet(cx)
+                    } else {
+                        v.open(&id, cx)
+                    }
+                });
+            }
+            Some(_) => {}
+        }
+        self.posts_thread = Some(id);
+        self.posts_view.clone().map(Into::into)
+    }
+
+    fn select_in_view(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if let Some(v) = self.posts_view.clone() {
+            v.update(cx, |v, cx| v.select(Some(ix), cx));
+        }
     }
 
     pub fn place_title(&self) -> String {
@@ -884,20 +896,6 @@ impl Screen for Root {
         bounds(A_THREADS, &mut threads);
         nodes.push((NodeId(A_THREADS), threads));
         // the open thread: its visible posts, and the reply box
-        let ps = visible(A_POST_ROW, self.posts.len());
-        for i in &ps {
-            let mut n = Node::new(Role::ListItem);
-            n.set_label(self.posts[*i].label());
-            n.set_selected(self.post_ix == Some(*i));
-            n.add_action(A11yAction::Click);
-            bounds(A_POST_ROW + *i as u64, &mut n);
-            nodes.push((NodeId(A_POST_ROW + *i as u64), n));
-        }
-        let mut posts = Node::new(Role::List);
-        posts.set_label(format!("{} posts", self.posts.len()));
-        posts.set_children(ps.iter().map(|i| NodeId(A_POST_ROW + *i as u64)).collect::<Vec<_>>());
-        bounds(A_POSTS, &mut posts);
-        nodes.push((NodeId(A_POSTS), posts));
         let mut reply = Node::new(Role::TextInput);
         reply.set_label("Reply");
         reply.set_value(self.reply.read(_cx).value().to_string());
@@ -911,7 +909,7 @@ impl Screen for Root {
         if self.sidebar_shown {
             kids.push(NodeId(A_SIDE));
         }
-        kids.extend([NodeId(A_THREADS), NodeId(A_POSTS), NodeId(A_REPLY)]);
+        kids.extend([NodeId(A_THREADS), NodeId(A_REPLY)]);
         root.set_children(kids);
         nodes.push((NodeId(A_ROOT), root));
         Fragment { root: NodeId(A_ROOT), nodes, focus: self.typing.get().then_some(NodeId(A_REPLY)) }
@@ -930,14 +928,6 @@ impl Screen for Root {
             (A11yAction::Click, i) if (A_THREAD_ROW..A_REPLY).contains(&i) => {
                 self.area = Area::List;
                 self.open_item((i - A_THREAD_ROW) as usize);
-                true
-            }
-            (A11yAction::Click, i) if i >= A_POST_ROW => {
-                self.area = Area::Thread;
-                self.post_ix = Some((i - A_POST_ROW) as usize);
-                if let Some(ix) = self.post_ix {
-                    self.post_list.scroll_to_reveal_item(ix);
-                }
                 true
             }
             (A11yAction::SetValue, A_REPLY) => {
