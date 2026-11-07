@@ -49,7 +49,7 @@ fn phase<'a>(data: &'a Data, machine: &str) -> &'a Phase {
 }
 
 fn button(id: &str, title: impl Into<String>, detail: Option<String>, shortcut: Option<&str>, on: bool) -> Row {
-    Row { id: Some(id.into()), kind: Kind::Button { title: title.into(), detail, shortcut: shortcut.map(str::to_string), on } }
+    Row { id: Some(id.into()), kind: Kind::Action { title: title.into(), detail, shortcut: shortcut.map(str::to_string), on } }
 }
 
 fn failure(data: &Data, machine: &str, paths: &[&str], out: &mut Vec<Row>) {

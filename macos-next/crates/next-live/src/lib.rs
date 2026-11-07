@@ -9,6 +9,7 @@ mod awake;
 mod config_writes;
 mod create;
 pub mod local;
+mod mcp_writes;
 pub mod open;
 /// A pane's edits applied the one way core, the node and the Swift app apply them: the node's own file, shared as it is,
 /// with its test of every case in proto/fixtures/panes/edits.json.
@@ -78,6 +79,8 @@ enum Want {
     Follows,
     /// everyone in the workspace (ListMembers), when first asked for (create.rs)
     Members,
+    /// everything added to the workspace: extensions, MCP servers, clients, profiles (ListExtensions; mcp_writes.rs)
+    Extensions,
     Stop,
 }
 
@@ -151,6 +154,8 @@ struct State {
     moves: HashMap<String, String>,
     /// project (as asked) -> its epics (ListEpics)
     epics: HashMap<String, Vec<Epic>>,
+    /// everything added to the workspace (ListExtensions), MCP servers' saves shown at once; None until core has said
+    extensions: Option<Vec<pb::Extension>>,
 }
 
 struct Shared {
@@ -549,7 +554,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
                 let _ = device_of(shared, client);
             }
             // Settings' and your pins (a refusal there isn't the board's either: a core before pins has none)
-            for w in [Want::Workspace, Want::Secrets, Want::Config, Want::Pins, Want::Follows] {
+            for w in [Want::Workspace, Want::Secrets, Want::Config, Want::Pins, Want::Follows, Want::Extensions] {
                 if let Err(e) = serve(shared, client, &w) {
                     eprintln!("pointman-next: {w:?}: {e}");
                 }
@@ -571,6 +576,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::Posts(t) => posts_of(shared, client, t),
         Want::Side(t, root) => sides::side_of(shared, client, t, root),
         Want::Members => create::members_of(shared, client),
+        Want::Extensions => mcp_writes::extensions_of(shared, client),
         Want::Tasks(p) => tasks_of(shared, client, p),
         Want::Epics(p) => task_writes::epics_of(shared, client, p),
         Want::Attention => attention(shared, client),
@@ -728,6 +734,8 @@ fn apply(shared: &Shared, event: pb::Event) {
         Some(P::PinAdded(_) | P::PinRemoved(_)) => shared.want(Want::Pins),
         // a side thread followed or unfollowed, here or on another device
         Some(P::FollowUpdated(f)) => writes::follow_updated(shared, &f),
+        // an extension added, changed, removed, granted, installed or signed in to: the list again
+        Some(P::ExtensionUpdated(_)) => shared.want(Want::Extensions),
         // a pane of yours controlled from a device, or no longer: this Mac's banner, if it names this Mac (EXT-60)
         Some(P::PaneControlled(c)) => {
             shared.state.lock().unwrap().controlled.take(&c, next_board::unix_now());
@@ -1224,6 +1232,18 @@ impl Board for LiveBoard {
 
     fn stop_control(&mut self, pane: &str) -> Result<(), String> {
         writes::stop(&self.shared, &self.client, pane)
+    }
+
+    fn extensions(&self) -> Vec<pb::Extension> {
+        self.shared.state.lock().unwrap().extensions.clone().unwrap_or_default()
+    }
+
+    fn save_mcp_server(&mut self, draft: next_board::McpDraft, adding: bool) -> Result<(), String> {
+        mcp_writes::save(&self.shared, &self.client, draft, adding)
+    }
+
+    fn remove_mcp_server(&mut self, name: &str) -> Result<(), String> {
+        mcp_writes::remove(&self.shared, &self.client, name)
     }
 
     fn take_refused(&mut self) -> Vec<String> {

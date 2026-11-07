@@ -13,6 +13,7 @@
 //! previous page from anywhere. / or ⌘F search every setting: ↑↓ through what's found, Return lands on it.
 
 pub mod awake;
+pub mod mcp_form;
 pub mod pages;
 pub mod rows;
 pub mod storage;
@@ -147,6 +148,8 @@ pub struct SettingsView {
     focus: FocusHandle,
     /// the search let go of the keys: the next render hands them to the pages
     focus_pages: bool,
+    /// Extensions' MCP server form, GitHub's sheet, a server's removal (mcp_form.rs)
+    mcp: mcp_form::Mcp,
     _subs: Vec<Subscription>,
 }
 
@@ -184,7 +187,8 @@ impl EventEmitter<SettingsEvent> for SettingsView {}
 impl SettingsView {
     fn new(board: SharedBoard, file: PathBuf, cx: &mut Context<Self>) -> SettingsView {
         let search = cx.new(|cx| TextInput::new(cx, "Search settings"));
-        let subs = vec![
+        let (mcp, mcp_subs) = mcp_form::Mcp::new(cx);
+        let mut subs = vec![
             // how the app's updater checks, as it moves on (Settings › General › Updates)
             cx.observe_global::<rows::Updates>(|v: &mut SettingsView, cx| {
                 v.data.updates = cx.try_global::<rows::Updates>().cloned();
@@ -204,6 +208,7 @@ impl SettingsView {
                 cx.notify();
             }),
         ];
+        subs.extend(mcp_subs);
         let settings = Settings::load_from(&file);
         let mut keys = Keys::builtin();
         keys.adopt(&settings.keys);
@@ -237,6 +242,7 @@ impl SettingsView {
             rects: Rects::default(),
             focus: cx.focus_handle(),
             focus_pages: false,
+            mcp,
             _subs: subs,
         };
         v.rebuild(true);
@@ -340,7 +346,7 @@ impl SettingsView {
     /// Builds the page's rows again from what it has; `fresh`: a new page, from its top.
     fn rebuild(&mut self, fresh: bool) {
         let stop_id = self.stop_id().map(str::to_string);
-        self.rows = rows::rows(self.page, &self.data, &self.settings, &self.keys, &self.file_text());
+        self.rows = self.mcp_rows().unwrap_or_else(|| rows::rows(self.page, &self.data, &self.settings, &self.keys, &self.file_text()));
         if fresh {
             self.list.reset(self.rows.len());
             self.stop = None;
@@ -399,6 +405,7 @@ impl SettingsView {
             self.data.awake.open = None;
             self.data.awake.asking = false;
         }
+        self.drop_mcp(cx);
         self.page = page;
         self.side = Side::Pages;
         self.rebuild(true);
@@ -476,7 +483,13 @@ impl SettingsView {
         match row.kind {
             Kind::Toggle { on, .. } => self.toggle(row.id.as_deref(), !on, cx),
             Kind::Key { action, .. } => self.record(action, false, window, cx),
+            // the MCP server form's and the Extensions page's (mcp_form.rs)
+            Kind::Field { .. } => self.start_typing(row.id.as_deref().unwrap_or_default(), cx),
+            Kind::Button { .. } => self.press_button(row.id.as_deref().unwrap_or_default(), cx),
             Kind::Info { .. } if row.id.as_deref().is_some_and(rows::opens) => self.open_today(cx),
+            Kind::Info { .. } => {
+                self.open_row(row.id.as_deref().unwrap_or_default(), cx);
+            }
             _ => {}
         }
     }
@@ -637,6 +650,7 @@ impl SettingsView {
                     self.send_config(next_board::TERMINAL_THEME_KEY, serde_json::json!(id), cx);
                 }
             }
+            Some(id) if id.starts_with("mcp.edit.") => self.mcp_choose(id, k, cx),
             _ => self.set_zoom_step(k, cx),
         }
     }
@@ -809,6 +823,9 @@ impl SettingsView {
             return;
         }
         match id {
+            Some(id) if id.starts_with("mcp.edit.") => {
+                self.mcp_toggle(id, on, cx);
+            }
             Some("general.vim") => self.set_vim(on, cx),
             // this Mac's own, on its own layer (Swift's setMacUpdates)
             Some("general.updates") => self.send_config(next_board::MAC_UPDATES_KEY, serde_json::json!(on), cx),
@@ -1032,6 +1049,10 @@ impl SettingsView {
                 _ => {}
             }
             return true;
+        }
+        // the GitHub sheet, a removal's question, the MCP server form and its field (mcp_form.rs)
+        if let Some(handled) = self.mcp_key(&s, window, cx) {
+            return handled;
         }
         let typing = self.search.focus_handle(cx).is_focused(window);
         let ctrl = s.mods == next_actions::CTRL;
@@ -1306,6 +1327,9 @@ impl SettingsView {
         if self.editing.is_some() {
             return vec![("↑↓", "pick"), ("⌥↑↓", "move"), ("Space", "hide or show"), ("Return", "save"), ("Esc", "cancel")];
         }
+        if let Some(h) = self.mcp_hints() {
+            return h;
+        }
         let here = self.stop.and_then(|i| self.rows.get(i)).map(|r| &r.kind);
         match self.side {
             Side::Search => vec![("↑↓", "results"), ("Return", "go"), ("Esc", "clear")],
@@ -1314,10 +1338,10 @@ impl SettingsView {
                     vec![("↑↓", "rows"), ("Return", "record"), ("+", "add"), ("⌫", "none"), ("D", "default"), ("Esc", "back")]
                 }
                 Some(Kind::Toggle { .. }) => vec![("↑↓", "rows"), ("Return", "turn on or off"), ("Esc", "back"), ("⌃Tab", "next page")],
-                Some(Kind::Button { .. }) if self.page == Page::Machines => {
+                Some(Kind::Action { .. }) if self.page == Page::Machines => {
                     vec![("↑↓", "rows"), ("Return", "do it"), ("1–4", "mode"), ("S", "until…"), ("Z", "sleep"), ("Esc", "back")]
                 }
-                Some(Kind::Button { .. }) => vec![("↑↓", "rows"), ("Return", "do it"), ("Esc", "back")],
+                Some(Kind::Action { .. }) => vec![("↑↓", "rows"), ("Return", "do it"), ("Esc", "back")],
                 Some(Kind::Choice { .. } | Kind::Themes { .. } | Kind::Slider { .. }) => {
                     vec![("↑↓", "rows"), ("←→", "change"), ("Esc", "back"), ("⌃Tab", "next page")]
                 }
@@ -1499,7 +1523,7 @@ impl SettingsView {
                 .on_click(cx.listener(move |v, _, _, cx| v.select(ix, cx)))
                 .into_any_element()
             }
-            Kind::Button { title, detail, shortcut, on } => self
+            Kind::Action { title, detail, shortcut, on } => self
                 .card(ix, &p)
                 .items_center()
                 .gap_3()
@@ -1617,6 +1641,8 @@ impl SettingsView {
                     }))
                     .into_any_element()
             }
+            field @ Kind::Field { .. } => self.field_el(ix, field, &p, cx),
+            Kind::Button { title, role, enabled } => self.button_el(ix, title, role, enabled, &p, cx),
         };
         div().px(rems(1.5)).pb(rems(0.25)).child(body).into_any_element()
     }
@@ -1700,6 +1726,7 @@ impl Render for SettingsView {
             self.focus_pages = false;
             window.focus(&self.focus);
         }
+        self.mcp_focus(window, cx);
         if window.focused(cx).is_none() {
             window.focus(&self.focus);
         }
@@ -1714,6 +1741,7 @@ impl Render for SettingsView {
         let status = self.status.clone();
         let ask = self.asking.map(|days| self.ask_el(days, &p, cx));
         let edit = self.editing.is_some().then(|| self.edit_el(&p, cx));
+        let mcp = self.mcp_overlay(&p, cx);
         div()
             .id("settings")
             .key_context("Settings")
@@ -1778,6 +1806,7 @@ impl Render for SettingsView {
             )
             .children(ask)
             .children(edit)
+            .children(mcp)
     }
 }
 
@@ -2163,7 +2192,7 @@ impl Screen for SettingsView {
                     n.set_children(opts);
                     n
                 }
-                Kind::Button { title, detail, shortcut, on } => {
+                Kind::Action { title, detail, shortcut, on } => {
                     let mut n = Node::new(Role::Button);
                     let mut words = vec![title.clone()];
                     words.extend(detail.iter().cloned());
@@ -2192,6 +2221,24 @@ impl Screen for SettingsView {
                     n.set_value(self.keys.keys(action).iter().map(Trigger::text).collect::<Vec<_>>().join(", "));
                     n.add_action(A11yAction::Click);
                     n.add_action(A11yAction::SetValue);
+                    n
+                }
+                Kind::Field { title, value, .. } => {
+                    let mut n = Node::new(Role::TextInput);
+                    n.set_label(title.clone());
+                    n.set_value(value.clone());
+                    n.add_action(A11yAction::Click);
+                    n.add_action(A11yAction::SetValue);
+                    n
+                }
+                Kind::Button { title, enabled, .. } => {
+                    let mut n = Node::new(Role::Button);
+                    n.set_label(title.clone());
+                    if *enabled {
+                        n.add_action(A11yAction::Click);
+                    } else {
+                        n.set_disabled();
+                    }
                     n
                 }
             };
@@ -2230,6 +2277,7 @@ impl Screen for SettingsView {
             // the default button, as an alert's: ↩ presses it
             focus = Some(NodeId(A_ASK_YES));
         }
+        self.mcp_fragment(&mut nodes, &mut kids, &mut focus, &rects);
 
         if let Some(e) = &self.editing {
             let current = e.current();
@@ -2299,6 +2347,9 @@ impl Screen for SettingsView {
             Some(ActionData::Value(v)) => Some(v.to_string()),
             _ => None,
         };
+        if let Some(r) = self.mcp_act(id, req.action, cx) {
+            return r;
+        }
         match (id, req.action) {
             (A_ASK_CANCEL, A11yAction::Click) => self.cancel_trace(cx),
             (A_ASK_YES, A11yAction::Click) => self.confirm_trace(cx),
@@ -2376,7 +2427,7 @@ impl Screen for SettingsView {
                         self.select(ix, cx);
                         self.record(action, false, None, cx);
                     }
-                    (Kind::Button { .. }, A11yAction::Click) => {
+                    (Kind::Action { .. }, A11yAction::Click) => {
                         self.select(ix, cx);
                         self.activate(None, cx);
                     }
@@ -2390,6 +2441,25 @@ impl Screen for SettingsView {
                             Some(v.split(',').map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).collect())
                         };
                         self.set_keys(&action, list, cx);
+                    }
+                    (Kind::Button { .. }, A11yAction::Click) => {
+                        self.select(ix, cx);
+                        self.press_button(row.id.as_deref().unwrap_or_default(), cx);
+                    }
+                    (Kind::Field { .. }, A11yAction::Click) => {
+                        self.select(ix, cx);
+                        self.start_typing(row.id.as_deref().unwrap_or_default(), cx);
+                    }
+                    // a field's words at once
+                    (Kind::Field { .. }, A11yAction::SetValue) => {
+                        self.select(ix, cx);
+                        let id = row.id.clone().unwrap_or_default();
+                        if let Some(f) = self.mcp.form.as_mut() {
+                            f.set(&id, &value.unwrap_or_default());
+                            f.problem = None;
+                        }
+                        self.rebuild(false);
+                        cx.notify();
                     }
                     (_, A11yAction::Click) => self.select(ix, cx),
                     _ => return false,

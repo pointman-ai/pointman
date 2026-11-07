@@ -28,6 +28,7 @@ pub mod controlled;
 pub mod create;
 pub mod files;
 pub mod machines;
+pub mod mcp_writes;
 
 pub mod pane_input;
 pub mod pins;
@@ -40,6 +41,7 @@ pub use pane_input::{PaneAnswer, PaneInput, WAITS, pane_closed};
 pub use terminal_stream::{TermFrame, TermInput, TerminalStream};
 pub use today::TodayAnswer;
 pub use pins::Pin;
+pub use mcp_writes::McpDraft;
 pub use task_writes::{PlanEnd, Ymd};
 
 /// What the sidebar's badges say.
@@ -829,6 +831,18 @@ pub trait Board {
     fn stop_control(&mut self, _pane: &str) -> Result<(), String> {
         Err(writes::CANT.into())
     }
+    /// Adds an MCP server (`adding`), or changes the one of that name to be as the draft says (CreateMcpServer, or
+    /// UpdateMcpServer with every field; mcp_writes.rs): in `extensions` at once, and core is told after. One core
+    /// turns down is put back, and its line ("Couldn't add git: …") waits in `take_refused`. An Err: something's wrong
+    /// with the draft, not yours to change, or a name that's there already (or isn't, for a change); nothing changed.
+    fn save_mcp_server(&mut self, _draft: McpDraft, _adding: bool) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Removes an MCP server from every machine and agent (DeleteMcpServer): gone from `extensions` at once; one core
+    /// turns down comes back ("Couldn't remove it: …")
+    fn remove_mcp_server(&mut self, _name: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
     /// the lines of writes core turned down since last asked, each put back already ("Couldn't pin it: …")
     fn take_refused(&mut self) -> Vec<String> {
         vec![]
@@ -1003,6 +1017,8 @@ pub struct FixtureBoard {
     pub workspace: FixtureWorkspace,
     /// machines' keep-awake changes (awake.rs)
     pub awake: awake::AwakeFixture,
+    /// everything added to the workspace (ListExtensions), MCP servers' saves and removals applied (mcp_writes.rs)
+    pub extensions: Vec<Extension>,
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -1161,7 +1177,7 @@ impl FixtureBoard {
             ("thr_30003".to_string(), response_of(BLOCKS))];
         FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), mac_updates: true, config_device: Some("mac-m4".into()),
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
-            machines: Default::default(), controlled: controlled_from_env(), status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default() }
+            machines: Default::default(), controlled: controlled_from_env(), status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default(), extensions: settings_fixture::extensions() }
     }
 
     /// The inputs answered as taken so far, applied to the panes' content as an extension would: a row ticked, a form's
@@ -1882,7 +1898,7 @@ impl Board for FixtureBoard {
     }
 
     fn extensions(&self) -> Vec<Extension> {
-        settings_fixture::extensions()
+        self.extensions.clone()
     }
 
     fn trace_days(&self) -> Option<i32> {
@@ -1953,6 +1969,14 @@ impl Board for FixtureBoard {
 
     fn stop_control(&mut self, pane: &str) -> Result<(), String> {
         self.write_stop(pane)
+    }
+
+    fn save_mcp_server(&mut self, draft: McpDraft, adding: bool) -> Result<(), String> {
+        self.write_mcp_server(draft, adding)
+    }
+
+    fn remove_mcp_server(&mut self, name: &str) -> Result<(), String> {
+        self.write_remove_mcp_server(name)
     }
 
     fn take_refused(&mut self) -> Vec<String> {
