@@ -3357,3 +3357,87 @@ fn g_panels_terminal_by_keys(cx: &mut TestAppContext) {
     assert_eq!(name(&mut s).as_deref(), Some("Panel: Terminal: ~/vel29 on mac-m4"), "1: the board's first terminal, in the panel");
 }
 
+
+// ---- sheets (Next's own: Sheets.swift's NewThreadSheet, NewChannelSheet and NewDMSheet, writing to the fixture's core)
+
+/// ⌘N, ⌥⌘N and ⇧⌘N by keys alone, each writing to the board: New Thread in the open channel (letters type in its
+/// fields, never the list's keys; Tab to the text, ↩ breaks its line, ⌘↩ posts and opens the thread); New Channel (↩
+/// with a taken name stays, with core's words and what's typed, then a free one opens the channel); New Direct Message
+/// (what's typed narrows, ↓ picks, ↩ opens the DM). Esc puts a sheet away and gives the keys back to the reply box.
+#[gpui::test]
+fn g_sheets_new_thread_channel_dm(cx: &mut TestAppContext) {
+    use next_board::Board as _;
+    use pointman_next::root::sheets::{A_SHEET, A_SHEET_END, A_SHEET_ERROR, A_SHEET_FIELD0, A_SHEET_ROW0};
+    let mut s = harness::open(cx);
+    let dialog = |s: &mut harness::Smoke| s.nodes().into_iter().find(|(id, n)| *id == A_SHEET && n.role() == Role::Dialog).map(|(_, n)| n.label().unwrap_or_default().to_string());
+    let value = |s: &mut harness::Smoke, id: u64| s.nodes().into_iter().find(|(n, _)| *n == id).and_then(|(_, n)| n.value().map(str::to_string)).unwrap_or_default();
+    let label = |s: &mut harness::Smoke, id: u64| s.nodes().into_iter().find(|(n, _)| *n == id).and_then(|(_, n)| n.label().map(str::to_string));
+    s.update(|r, _| {
+        r.open_place(Place::Channel("ch_3".into()));
+        r.area = Area::List;
+    });
+    let item = s.read(|r| r.item_ix);
+    // New Thread
+    s.press("cmd+n");
+    assert_eq!(dialog(&mut s).as_deref(), Some("New thread"), "⌘N");
+    assert_eq!(s.focused().0, A_SHEET_FIELD0, "the title has the keys");
+    for k in ["j", "k", "shift+r"] {
+        s.press(k);
+    }
+    assert_eq!(value(&mut s, A_SHEET_FIELD0), "jkR", "letters type in the title");
+    assert_eq!(s.read(|r| r.item_ix), item, "no list key acted");
+    s.press("cmd+a");
+    s.type_text("Launch plan");
+    s.press("tab");
+    assert_eq!(s.focused().0, A_SHEET_FIELD0 + 1, "Tab: the text");
+    s.type_text("Who's on it?");
+    s.press("enter");
+    s.type_text("Me.");
+    assert_eq!(value(&mut s, A_SHEET_FIELD0 + 1), "Who's on it?\nMe.", "↩ breaks the line");
+    s.press("cmd+enter");
+    assert_eq!(dialog(&mut s), None, "⌘↩ posts");
+    let made = s.fixture.borrow().threads("ch_3")[0].clone();
+    assert_eq!(made.title, "Launch plan");
+    assert_eq!(next_board::post_text(&s.fixture.borrow().posts(&made.id)[0]), "Who's on it?\nMe.");
+    assert_eq!((s.thread(), s.area()), (Some(made.id.clone()), Area::Thread), "the new thread open, the keys in it");
+    // New Channel: a taken name, then a free one
+    s.press("opt+cmd+n");
+    assert_eq!(dialog(&mut s).as_deref(), Some("New channel"), "⌥⌘N");
+    s.press("enter");
+    assert_eq!(dialog(&mut s).as_deref(), Some("New channel"), "↩ does nothing with no name");
+    s.type_text("General");
+    s.press("enter");
+    assert_eq!(label(&mut s, A_SHEET_ERROR).as_deref(), Some("#general already exists"), "core's words");
+    assert_eq!(value(&mut s, A_SHEET_FIELD0), "General", "what's typed stays");
+    s.press("cmd+a");
+    s.type_text("Look Dev");
+    s.press("tab");
+    s.type_text("Looks for the app");
+    s.press("enter");
+    assert_eq!(dialog(&mut s), None, "made");
+    let channel = s.fixture.borrow().channels().into_iter().find(|c| c.name.as_deref() == Some("look-dev")).expect("look-dev made");
+    assert_eq!(channel.topic.as_deref(), Some("Looks for the app"));
+    assert_eq!((s.place(), s.area()), (Place::Channel(channel.id.clone()), Area::List), "and open");
+    assert_eq!(s.sidebar_row(), "look-dev", "its sidebar row picked");
+    // New Direct Message
+    s.press("shift+cmd+n");
+    assert_eq!(dialog(&mut s).as_deref(), Some("Message someone"), "⇧⌘N");
+    s.type_text("vel");
+    let rows = A_SHEET_ROW0..A_SHEET_END;
+    assert_eq!(s.selected_in(rows.clone()).as_deref(), Some("Velocity, @velocity"), "what's typed narrows, the first picked");
+    s.press("down");
+    assert_eq!(s.selected_in(rows).as_deref(), Some("Vel29 Reply, @vel29-reply"), "↓ picks the next");
+    s.press("enter");
+    assert_eq!(dialog(&mut s), None);
+    let dm = s.fixture.borrow().channels().last().cloned().unwrap();
+    assert_eq!(next_board::title(&dm), "vel29-reply");
+    assert_eq!(s.place(), Place::Channel(dm.id.clone()), "the DM open");
+    // Esc from a sheet opened while typing: the reply box has the keys again
+    s.channel_with_threads(1);
+    s.press("opt+cmd+r");
+    assert!(s.typing());
+    s.press("cmd+n");
+    assert!(dialog(&mut s).is_some() && !s.typing());
+    s.press("escape");
+    assert!(dialog(&mut s).is_none() && s.typing(), "Esc: the sheet goes, the reply box has the keys");
+}

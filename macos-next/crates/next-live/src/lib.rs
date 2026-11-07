@@ -5,6 +5,7 @@
 //! draw again. Nothing here needs tokio: the client does its own I/O on its own runtime, and its futures are
 //! `futures::executor::block_on`'d on these two threads.
 
+mod create;
 pub mod local;
 pub mod open;
 /// A pane's edits applied the one way core, the node and the Swift app apply them: the node's own file, shared as it is,
@@ -70,6 +71,8 @@ enum Want {
     Side(String, String),
     /// the side threads you follow (ListFollows; writes.rs)
     Follows,
+    /// everyone in the workspace (ListMembers), when first asked for (create.rs)
+    Members,
     Stop,
 }
 
@@ -128,6 +131,8 @@ struct State {
     follows: Option<Vec<String>>,
     /// lines for writes core turned down, each put back already (writes.rs), until the app takes them
     refused: Vec<String>,
+    /// everyone in the workspace (ListMembers); None until it's asked for and core has said
+    members: Option<Vec<pb::Member>>,
 }
 
 struct Shared {
@@ -543,6 +548,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::Threads(c) => threads(shared, client, c),
         Want::Posts(t) => posts_of(shared, client, t),
         Want::Side(t, root) => sides::side_of(shared, client, t, root),
+        Want::Members => create::members_of(shared, client),
         Want::Tasks(p) => tasks_of(shared, client, p),
         Want::Attention => attention(shared, client),
         Want::Read(t) => {
@@ -1094,6 +1100,27 @@ impl Board for LiveBoard {
         }
         self.shared.changed();
         self.shared.want(Want::Read(thread.to_string()));
+    }
+
+    /// Read when first asked for (the New Direct Message sheet), then kept.
+    fn members(&self) -> Vec<pb::Member> {
+        let got = self.shared.state.lock().unwrap().members.clone();
+        got.unwrap_or_else(|| {
+            self.shared.want_once(Want::Members);
+            vec![]
+        })
+    }
+
+    fn start_thread(&mut self, channel: &str, title: &str, text: &str) -> Result<Thread, String> {
+        create::start_thread(&self.shared, &self.client, channel, title, text)
+    }
+
+    fn create_channel(&mut self, name: &str, topic: Option<&str>) -> Result<Channel, String> {
+        create::create_channel(&self.shared, &self.client, name, topic)
+    }
+
+    fn open_dm(&mut self, handle: &str) -> Result<Channel, String> {
+        create::open_dm(&self.shared, &self.client, handle)
     }
 
     fn refresh(&mut self) {
