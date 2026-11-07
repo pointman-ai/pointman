@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, Bounds, Context, Entity, FocusHandle, Focusable, IntoElement, Keystroke, ListAlignment, ListOffset, ListState,
-    ObjectFit, Render, TitlebarOptions, Window, WindowBounds, WindowId, WindowOptions, div, img, list, prelude::*, px, rems, size,
+    Render, TitlebarOptions, Window, WindowBounds, WindowId, WindowOptions, div, list, prelude::*, px, rems, size,
 };
 use next_actions::{Keys, Outcome, Stroke};
 use next_board::{SharedBoard, Thread};
@@ -20,7 +20,7 @@ use next_ui::{Rects, Submitted, TextInput, arect, forget, track};
 
 use crate::menus::Run;
 use crate::sidebar::{self, Place, Row, Tone};
-use crate::thread::{self, Part};
+use crate::thread;
 
 // accessibility node ids: the app shell's, all below 50,000 (screen crates have 100,000 and up)
 pub const A_ROOT: u64 = 1;
