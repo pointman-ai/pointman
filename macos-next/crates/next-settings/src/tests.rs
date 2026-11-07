@@ -339,10 +339,14 @@ impl Board for Later {
 
 #[gpui::test]
 fn open_web_links_in_says_what_next_does_with_one(cx: &mut TestAppContext) {
+    // app.toml's default, a pane beside the thread: Next has none, and says where links go instead
     let (v, cx) = windowed(cx, "links", next_board::fixture());
     let (role, label) = row_node(&v, cx, Page::General, "general.links");
     assert_eq!(role, Role::Label, "read-only");
-    assert_eq!(label, "Open web links in, A link in a terminal opens in this Mac's browser. A link in a post doesn't open yet., Your browser");
+    assert_eq!(
+        label,
+        "Open web links in, Pointman Next has no pane for pages yet: a link in a post or a terminal opens in this Mac's browser., A pane beside the thread"
+    );
     // search finds it, and lands on it
     v.update(cx, |v, cx| {
         v.set_query("browser", cx);
@@ -350,6 +354,14 @@ fn open_web_links_in_says_what_next_does_with_one(cx: &mut TestAppContext) {
         v.go(pages::search("browser")[0], cx);
         assert_eq!(v.stop_id(), Some("general.links"));
     });
+}
+
+#[gpui::test]
+fn open_web_links_in_your_browser_is_your_setting(cx: &mut TestAppContext) {
+    let board = next_board::fixture_with(|f| f.links_open = next_board::LinksOpen::Browser);
+    let (v, cx) = windowed(cx, "links-browser", board);
+    let (_, label) = row_node(&v, cx, Page::General, "general.links");
+    assert_eq!(label, "Open web links in, A link in a post or a terminal opens in this Mac's browser., Your browser");
 }
 
 #[gpui::test]
@@ -450,7 +462,7 @@ fn on_a_board_that_signs_a_terminals_row_says_here_elsewhere_or_approve(cx: &mut
 }
 
 #[gpui::test]
-fn the_vault_lists_names_with_their_kind_note_and_expiry_and_nothing_else(cx: &mut TestAppContext) {
+fn the_vault_lists_names_with_their_kind_and_expiry_and_nothing_else(cx: &mut TestAppContext) {
     let (v, cx) = windowed(cx, "vault", next_board::fixture());
     let (role, first) = row_node(&v, cx, Page::Security, "security.vault");
     assert_eq!(role, Role::Label, "read-only: nothing to open or reveal");
@@ -461,8 +473,8 @@ fn the_vault_lists_names_with_their_kind_note_and_expiry_and_nothing_else(cx: &m
         row_node(&v, cx, Page::Security, "security.vault.NEW_TOKEN").1,
     ];
     assert_eq!(labels, [
-        "GRAFANA_API_KEY, A value, Grafana Cloud, read only",
-        "rota.work, An .env, The rota's sign-in, for the rota extension, Expires 2026-12-31 23:59",
+        "GRAFANA_API_KEY, A value",
+        "rota.work, An .env, Expires 2026-12-31 23:59",
         "YOUTUBE_OAUTH, A file, Expired 2026-11-01 00:00, Expired",
         "NEW_TOKEN, No version ready yet",
     ]);
@@ -470,7 +482,7 @@ fn the_vault_lists_names_with_their_kind_note_and_expiry_and_nothing_else(cx: &m
     // never reaches the tree
     for l in &labels {
         for never in ["ROTA_USER", "ROTA_PASSWORD", "velocity", "vel29-trace", "airlane", "mac-m4", "nixos", "jamess-macbook-air",
-            "sec_903", "sec_990", "secret_41", "curl", "~/rota/.env", "grafana.example", "v3", "@"] {
+            "sec_903", "sec_990", "secret_41", "curl", "~/rota/.env", "grafana.example", "v3", "@", "Grafana Cloud", "sign-in"] {
             assert!(!l.contains(never), "{l:?} has {never:?}");
         }
     }

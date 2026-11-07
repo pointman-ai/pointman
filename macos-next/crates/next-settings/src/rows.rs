@@ -24,7 +24,9 @@ pub struct Data {
     pub extensions: Vec<Extension>,
     /// the workspace's Traces kept for, 0 for good; None: not known yet
     pub trace_days: Option<i32>,
-    /// the vault's items: only their names, kinds, notes and expiry are shown
+    /// your "Open web links in" (`app.links.open`)
+    pub links_open: next_board::LinksOpen,
+    /// the vault's items: only their names, kinds and expiry are shown (a note is the item's page's, as in Vault.swift)
     pub secrets: Vec<pb::Secret>,
     /// your terminals open now, from all your devices
     pub terminals: Vec<Terminal>,
@@ -50,6 +52,7 @@ impl Data {
             extensions: board.extensions(),
             trace_days: board.trace_days(),
             secrets: board.secrets(),
+            links_open: board.links_open(),
             held: terminals.iter().filter(|t| board.holds_terminal(&t.id)).map(|t| t.id.clone()).collect(),
             terminals,
             device_state: board.device_state(),
@@ -441,13 +444,11 @@ fn secret_kind(s: &pb::Secret) -> &'static str {
     }
 }
 
-/// A vault item's row: its name, kind, note and expiry, and nothing else of it (who may use it, its machines, versions
-/// and log stay out, and a value is never there to show).
+/// A vault item's row: its name, kind and expiry, and nothing else of it. Its note is on the item's own page, as the
+/// Mac's row (Vault.swift) doesn't show it either; who may use it, its machines, versions and log stay out, and a value
+/// is never there to show.
 fn secret_row(s: &pb::Secret, id: String) -> Row {
     let mut lines = vec![secret_kind(s).to_string()];
-    if let Some(note) = s.note.as_deref().filter(|n| !n.is_empty()) {
-        lines.push(note.to_string());
-    }
     if let Some(t) = at(s.expires_at.as_option().map(|t| t.seconds)) {
         lines.push(format!("{} {t}", if s.expired { "Expired" } else { "Expires" }));
     }
@@ -552,13 +553,16 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
         }
         Page::General => {
             out.push(Row::section("Web links"));
-            out.push(Row::info(
-                Some("general.links".into()),
-                "Open web links in",
-                vec!["A link in a terminal opens in this Mac's browser. A link in a post doesn't open yet.".into()],
-                Some(("Your browser".into(), Tone::Plain)),
-            ));
-            out.push(Row::note("Choosing a pane beside the thread instead: not in Pointman Next yet."));
+            // the Mac's two choices, in its words; Next has no page pane, so a pane's links open in the browser too
+            let (choice, does) = match data.links_open {
+                next_board::LinksOpen::Browser => ("Your browser", "A link in a post or a terminal opens in this Mac's browser."),
+                next_board::LinksOpen::Pane => (
+                    "A pane beside the thread",
+                    "Pointman Next has no pane for pages yet: a link in a post or a terminal opens in this Mac's browser.",
+                ),
+            };
+            out.push(Row::info(Some("general.links".into()), "Open web links in", vec![does.into()], Some((choice.into(), Tone::Plain))));
+            out.push(Row::note("A link to a thread, a post or a task opens here, in Pointman Next. Changing where web links open: not in Pointman Next yet."));
             out.push(Row::section("Notifications"));
             out.push(Row::stop(
                 "general.notifications",
@@ -836,7 +840,7 @@ mod tests {
     }
 
     #[test]
-    fn vault_rows_carry_only_names_kinds_notes_and_expiry() {
+    fn vault_rows_carry_only_names_kinds_and_expiry() {
         // an item with every field core can send set, each to words of its own
         let full: pb::Secret = serde_json::from_value(serde_json::json!({
             "name": "NAME_ONE", "id": "secret_7", "note": "the note", "kind": "KIND_ENV", "keys": ["KEY_WORD"],
@@ -867,10 +871,10 @@ mod tests {
             }
             k => panic!("a vault row is something to read, not {k:?}"),
         };
-        assert_eq!(said(vault[0]), ["NAME_ONE", "An .env", "the note", "Expires 2026-12-01 10:00"]);
+        assert_eq!(said(vault[0]), ["NAME_ONE", "An .env", "Expires 2026-12-01 10:00"], "no note: the Mac's row has none");
         assert_eq!(said(vault[1]), ["NAME_TWO", "A value"]);
         let words = format!("{:?}", vault);
-        for never in ["KEY_WORD", "creator", "access-word", "machine-word", "sec_77", "stored-word", "user-word", "detail-word", "secret_7", "9"] {
+        for never in ["the note", "KEY_WORD", "creator", "access-word", "machine-word", "sec_77", "stored-word", "user-word", "detail-word", "secret_7", "9"] {
             assert!(!words.contains(never), "{never} in {words}");
         }
         // none stored: says so, and is still the stop a search lands on
