@@ -841,6 +841,27 @@ impl Board for LiveBoard {
         panes::answer(&self.shared, ticket)
     }
 
+    fn post_authors(&self, thread: &str) -> Vec<(String, String)> {
+        let st = self.shared.state.lock().unwrap();
+        let mut out: Vec<(String, String)> = vec![];
+        for p in st.posts.get(thread).map(|p| p.as_slice()).unwrap_or(&[]) {
+            if let Some(a) = p.author.as_option() {
+                let k = (a.id.clone(), a.name.clone());
+                if !out.contains(&k) {
+                    out.push(k);
+                }
+            }
+        }
+        out
+    }
+
+    fn post_count(&self, thread: &str) -> usize {
+        match self.shared.state.lock().unwrap().posts.get(thread) {
+            Some(p) => p.len(),
+            None => self.posts(thread).len(),
+        }
+    }
+
     fn posts(&self, thread: &str) -> Vec<Post> {
         let st = self.shared.state.lock().unwrap();
         match st.posts.get(thread) {

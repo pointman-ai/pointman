@@ -160,7 +160,9 @@ impl ThreadView {
 
     /// shows another thread
     pub fn open(&mut self, thread: &str, cx: &mut Context<Self>) {
+        let s1 = gpui::frame_stats::span("open: fresh_ctx");
         self.ctx = Rc::new(self.fresh_ctx(thread));
+        drop(s1);
         self.load(thread);
         cx.notify();
     }
@@ -173,11 +175,18 @@ impl ThreadView {
     }
 
     fn load(&mut self, thread: &str) {
+        let _s = gpui::frame_stats::span("ThreadView::load (board.posts etc.)");
         let b = self.board.borrow();
+        let s1 = gpui::frame_stats::span("load: find the thread (all channels' threads cloned)");
         self.thread = b.channels().iter().flat_map(|c| b.threads(&c.id)).find(|t| t.id == thread);
+        drop(s1);
+        let s1 = gpui::frame_stats::span("load: board.posts");
         self.posts = b.posts(thread);
+        drop(s1);
+        let s1 = gpui::frame_stats::span("load: activity + status");
         self.activity = b.activity(thread);
         self.status = b.status(thread);
+        drop(s1);
         drop(b);
         self.list.reset(self.posts.len());
         self.selected = None;

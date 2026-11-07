@@ -131,6 +131,22 @@ fn stalls(row: &str, v: &[Sample], out: &mut Vec<serde_json::Value>) {
     }
 }
 
+/// Where the time goes in a row's frames: the mean ms per frame of each logged span, from the event log.
+fn breakdown(row: &str, v: &[Sample]) -> serde_json::Value {
+    let mut by: std::collections::BTreeMap<&'static str, f64> = Default::default();
+    let mut n: f64 = 0.0;
+    for s in v {
+        let (Some(t0), Some(end)) = (s.t0, s.end) else { continue };
+        n += 1.0;
+        for e in gpui::frame_stats::events_between(t0, end) {
+            if e.main {
+                *by.entry(e.name).or_default() += ms(e.start.max(t0), e.end.min(end));
+            }
+        }
+    }
+    serde_json::json!({"name": format!("{row}: mean ms per frame by span (main thread)"), "spans": by.iter().map(|(k, t)| (*k, t / n.max(1.0))).collect::<Vec<_>>()})
+}
+
 async fn settle(cx: &mut AsyncApp, ms: u64) {
     cx.background_executor().timer(Duration::from_millis(ms)).await;
 }
@@ -175,6 +191,7 @@ pub async fn run(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, n: usize
     stalls("thread click, small thread", &t_small, &mut stall_log);
     rows.push(row("thread click, 1,000-post thread", &t_big));
     stalls("thread click, 1,000-post thread", &t_big, &mut stall_log);
+    rows.push(breakdown("thread click 1,000", &t_big));
 
     // channel / sidebar switch
     let mut sw = vec![];
@@ -185,6 +202,7 @@ pub async fn run(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, n: usize
     }
     rows.push(row("channel switch", &sw));
     stalls("channel switch", &sw, &mut stall_log);
+    rows.push(breakdown("channel switch", &sw));
 
     // hover over a post row (the 1,000-post thread open)
     let _ = h.update(cx, |r, _, _| r.open_place(Place::Channel("ch_2".into())));
@@ -199,6 +217,7 @@ pub async fn run(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, n: usize
     }
     rows.push(row("hover (pointer moves to another post row, 1,000-post thread)", &hv));
     stalls("hover (pointer moves to another post row, 1,000-post thread)", &hv, &mut stall_log);
+    rows.push(breakdown("hover", &hv));
     // the old proxy: a whole-window refresh, which is what each hover change did before round 4
     let mut hv0 = vec![];
     for _ in 0..hover_n.min(100) {
@@ -231,6 +250,7 @@ pub async fn run(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, n: usize
     }
     rows.push(row("keystroke to glyph, reply box", &ks));
     stalls("keystroke to glyph, reply box", &ks, &mut stall_log);
+    rows.push(breakdown("keystroke", &ks));
     let per_key: Vec<(&str, f64)> = renders.iter().map(|(v, c)| (*v, *c as f64 / n as f64)).collect();
     rows.push(serde_json::json!({"name": "render() calls per keystroke, by view", "per_keystroke": per_key}));
 
@@ -292,6 +312,8 @@ pub async fn run(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, n: usize
     rows.push(serde_json::json!({"name": "per first-frame-after-idle: render() calls and items built", "per_frame": idle_renders.iter().map(|(v, c)| (*v, *c as f64 / nidle)).collect::<Vec<_>>()}));
     rows.push(row("first frame after 1.5 s idle (scroll)", &idle));
     stalls("first frame after 1.5 s idle (scroll)", &idle, &mut stall_log);
+    rows.push(breakdown("idle scroll", &idle));
+    rows.push(breakdown("fling frame", &fr));
     let spikes: Vec<(usize, f64)> = fr.iter().enumerate().filter(|(_, x)| x.total > 16.0).map(|(i, x)| (i % 60, x.total)).collect();
     rows.push(serde_json::json!({"name": "scroll spikes (frame in fling, ms)", "spikes": spikes}));
 

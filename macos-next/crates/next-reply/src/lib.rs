@@ -378,7 +378,8 @@ impl ReplyBox {
             .find(|t| t.id == self.target.thread)
             .map(|t| t.title)
             .unwrap_or_default();
-        let posts = board.posts(&self.target.thread);
+        // the thread's posts are copied only when the box answers one of them (a 1,000-post thread cost 3.7 ms here)
+        let posts = if self.target.reply_to.is_some() || self.target.side_of.is_some() { board.posts(&self.target.thread) } else { vec![] };
         let post_of = |id: &Option<String>| id.as_ref().and_then(|id| posts.iter().find(|p| p.id == *id).cloned());
         let quoted = if self.target.side_of.is_some() { None } else { post_of(&self.target.reply_to) };
         self.quote = quoted.map(|p| Quote {
@@ -389,7 +390,9 @@ impl ReplyBox {
             let who = root.author.as_option().map(|a| a.name.clone()).unwrap_or_default();
             self.title = format!("{who}'s post");
         }
+        let s1 = gpui::frame_stats::span("reply open: picker.load");
         self.picker.load(&*board, &self.target.thread);
+        drop(s1);
         drop(board);
         let draft = self.drafts.text(&self.target.place());
         let ph = self.placeholder();
@@ -883,6 +886,7 @@ impl Focusable for ReplyBox {
 
 impl Render for ReplyBox {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _s = gpui::frame_stats::span("ReplyBox::render");
         forget(&self.rects, A_BOX..120_000);
         forget(&self.rects, 190_000..A_END);
         let handle = self.input.read(cx).focus_handle(cx);

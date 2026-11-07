@@ -18,6 +18,11 @@ pub struct Row {
 }
 
 impl Row {
+    /// a post's place in the count, with nothing drawn from it (the posts view draws the posts themselves)
+    pub fn blank() -> Row {
+        Row { author: String::new(), when: String::new(), parts: vec![] }
+    }
+
     pub fn of(p: &Post) -> Row {
         let mut parts = vec![];
         for b in &p.blocks {

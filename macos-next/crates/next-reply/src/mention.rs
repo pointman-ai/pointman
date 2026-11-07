@@ -137,11 +137,11 @@ impl Picker {
     /// Fills the candidates from the board: members other than you, those who posted in `thread` marked as here.
     pub fn load(&mut self, board: &dyn Board, thread: &str) {
         let me = board.me().to_lowercase();
-        let posts = board.posts(thread);
+        let authors = board.post_authors(thread);
+        let names: Vec<String> = authors.iter().map(|(_, n)| n.to_lowercase()).collect();
         let here = |m: &Member| {
-            posts.iter().any(|p| {
-                p.author.as_option().is_some_and(|a| (!a.id.is_empty() && a.id == m.id) || a.name.to_lowercase() == m.handle.to_lowercase())
-            })
+            let h = m.handle.to_lowercase();
+            authors.iter().zip(&names).any(|((id, _), n)| (!id.is_empty() && *id == m.id) || *n == h)
         };
         self.candidates = board
             .members()
