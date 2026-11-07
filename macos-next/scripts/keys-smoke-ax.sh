@@ -86,6 +86,9 @@ if q[0] == "selected":
     sys.exit(1)
 if q[0] == "has":
     sys.exit(0 if any((n.get("name") or "").startswith(q[1]) for n in walk(tree)) else 1)
+if q[0] == "has_in":
+    # a node whose name has this text in it (a toast saying "VEL-12 moved to Review")
+    sys.exit(0 if any(q[1] in (n.get("name") or "") for n in walk(tree)) else 1)
 if q[0] == "ident":
     # a node with this AXIdentifier (native_id) in the tree: a read-only row has one but no ref
     sys.exit(0 if any((n.get("native_id") or {}).get("value") == q[1] for n in walk(tree)) else 1)
@@ -313,6 +316,7 @@ for n in walk(d.get("tree") or {}):
 '; }
 focused() { snap | axq focused; }
 has() { snap | axq has "$1"; }
+has_in() { snap | axq has_in "$1"; }
 lacks() { ! has "$1"; }
 has_focus() { [[ -n "$(focused)" ]]; }
 has_window() { [[ -n "$(window_id "$1")" ]]; }
@@ -808,17 +812,48 @@ g_updates_prompt() {
 # (POINTMAN_NEXT_CONTROLLED, set to agent.toml's name for this scenario only): the banner's own window, with the Mac
 # app's words and identifiers, and the keys still in the main window. It shows on screen for the scenario's few seconds.
 # (The GPUI twin: another Mac's shows nothing, two grants, Stop greyed, ended, no node here.)
-banner_says() { snap "This Mac is being controlled" | axq has "$1"; }
-banner_has_id() { snap "This Mac is being controlled" | axq ident "$1"; }
+# The banner's window is an AXSystemDialog (status-bar level, on every Space), which agent-desktop's list-windows and
+# snapshot don't show (round 8: the app's window is there, at 424x42 under the menu bar, and System Events reads its
+# tree). So this scenario reads it through System Events: one line a node, "depth|role|title|description|identifier".
+banner_dump() {
+    osascript - "$APP" <<'AS' 2>/dev/null
+on walk(node, depth)
+    set acc to ""
+    tell application "System Events"
+        try
+            set acc to (depth as text) & "|" & (role of node as text) & "|" & (title of node as text) & "|" & (description of node as text) & "|" & (value of attribute "AXIdentifier" of node as text) & linefeed
+        end try
+        if depth < 8 then
+            try
+                repeat with c in (UI elements of node)
+                    set acc to acc & my walk(c, depth + 1)
+                end repeat
+            end try
+        end if
+    end tell
+    return acc
+end walk
+on run argv
+    set acc to ""
+    tell application "System Events" to tell process (item 1 of argv)
+        repeat with w in windows
+            if subrole of w is "AXSystemDialog" then set acc to acc & my walk(w, 0)
+        end repeat
+    end tell
+    return acc
+end run
+AS
+}
+banner_says() { banner_dump | grep -qF "$1"; }
+banner_has_id() { banner_dump | grep -q "|$1\$"; }
+banner_window() { [[ -n "$(banner_dump)" ]]; }
 g_controlled_banner() {
     if [[ -z "${POINTMAN_NEXT_CONTROLLED:-}" ]]; then
         skip "no node set up on this Mac (agent.toml has no name): never a banner"
         return
     fi
     sleep 1
-    local bw
-    bw="$(window_id "This Mac is being controlled")"
-    ok "this Mac's grant opens the banner's window" test -n "$bw"
+    ok "this Mac's grant opens the banner's window" banner_window
     ok "saying who, from which device" banner_says "James is controlling this Mac from James's iPad"
     ok "with Stop, by the Mac app's identifier" banner_has_id controlled-stop
     ok "and the keys stay in the main window" has_focus
@@ -837,6 +872,54 @@ g_instructions_pane_card() {
     ok "the tab brings them back" has_id pane-instructions-done
     click_id pane-instructions-done
     ok "Done takes them off" lacks "Instructions from @board"
+}
+
+# A button by its name (a node with no AXIdentifier, as the Projects toast's Undo), pressed headless.
+click_button() {
+    local win ref
+    win="$(window_id "Pointman Next")"
+    ref="$("$AD" find --app "$APP" ${win:+--window-id "$win"} --role button --name "$1" --exact 2>/dev/null | python3 -I -c '
+import json, sys
+try:
+    m = (json.load(sys.stdin).get("data") or {}).get("matches") or []
+except Exception:
+    m = []
+print(next((x.get("ref_id") for x in m if x.get("ref_id")), ""))
+')"
+    [[ -n "$ref" ]] || { echo "  (no button $1)"; return 1; }
+    "$AD" click "$ref" >/dev/null 2>&1 || { echo "  (click on $1 failed)"; return 1; }
+    sleep 0.4
+}
+
+# pins (PostPins.swift's PinKeys and Undo; the GPUI twin has the act log, ⌥⇧P, a refused pin and the Pinned panel): on the
+# built-in fixture only, the app never talks to a board here. ⇧P pins the selected post, shown at once with Undo in the
+# toast (pins-undo); Undo takes it back and the toast goes.
+g_pinned_posts() {
+    key "cmd+k"
+    key p l a n n i n g enter
+    sleep 0.5
+    key escape "opt+cmd+up" "g>g" j
+    key "shift+p"
+    ok "⇧P pins the selected post: its toast has Undo" has_id pins-undo
+    click_id pins-undo
+    ok "Undo takes it back: the toast goes" lacks_id pins-undo
+    key "shift+p" "shift+p"
+    ok "⇧P again unpins it, with Undo to pin it back" has_id pins-undo
+}
+
+# Projects writes (ProjectBoard.swift's toast, GanttChart.swift's handles; the GPUI twin has the act log, the Timeline's
+# ends and a refusal): on the built-in fixture only. ↓ picks a card, ⌘→ moves it a column on, shown at once with "moved
+# to" and Undo in the toast; Undo puts it back.
+g_projects_writes() {
+    sidebar_to "Project boards" || { ok "the Project boards row" false; return; }
+    key enter
+    sleep 0.5
+    key down "cmd+right"
+    sleep 0.3
+    ok "⌘→ moves the picked card on: the toast says where" has_in "moved to"
+    ok "with an Undo" has "Undo"
+    click_button "Undo"
+    ok "Undo puts it back: the Undo goes" lacks "Undo"
 }
 
 g_panelfocus_one_mark() {
@@ -873,7 +956,7 @@ all=(
     g_tracefocus_trace_panel_keeps_keys g_panelfocus_one_mark s08_two_thread_panels_both_in_the_tree
     g_refs_row_names_its_thread_first g_refs_header_names_its_channel_first
     g_panes_tap_an_action g_panes_submit_a_form g_panes_tab_skips_the_credential g_panels_resize_by_keys
-    g_panels_terminal_by_keys s10_today_by_keys g_search_jump_to g_updates_prompt g_sidebar_panel_rows g_controlled_banner
+    g_panels_terminal_by_keys s10_today_by_keys g_search_jump_to g_updates_prompt g_sidebar_panel_rows g_controlled_banner g_pinned_posts g_projects_writes
     g_instructions_pane_card
 )
 
