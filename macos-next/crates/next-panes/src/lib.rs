@@ -338,13 +338,15 @@ impl PanesView {
             Content::Empty | Content::Host(_) => ("New pane".to_string(), None, None),
             Content::Extension(pane) => {
                 let note = if content::is_away(pane) {
-                    Some("away: as it was")
+                    Some("away: as it was".to_string())
+                } else if let Some(why) = content::closed_words(pane) {
+                    Some(why)
                 } else if content::is_opening(pane) {
-                    Some("opening…")
+                    Some("opening…".to_string())
                 } else {
                     None
                 };
-                (content::title(pane), note, Some((tiles::pane_key(pane), content::body(pane), content::is_away(pane))))
+                (content::title(pane), note, Some((tiles::pane_key(pane), content::body(pane), content::is_still(pane))))
             }
         };
         let header = div()
@@ -604,7 +606,7 @@ impl PanesView {
     pub fn press(&mut self, tile: TileId, c: Control, window: Option<&mut Window>, cx: &mut Context<Self>) {
         use pb::__buffa::oneof::input::Kind as K;
         let Some(Content::Extension(pane)) = self.tiles.tile(tile).map(|t| t.content.clone()) else { return };
-        if content::is_away(&pane) {
+        if content::is_still(&pane) {
             return;
         }
         let Body::Blocks(lines) = content::body(&pane) else { return };
@@ -706,7 +708,7 @@ impl PanesView {
         }) else {
             return;
         };
-        if content::is_away(&pane) {
+        if content::is_still(&pane) {
             return;
         }
         let Body::Blocks(lines) = content::body(&pane) else { return };
@@ -827,7 +829,7 @@ impl PanesView {
     fn change_at(&mut self, by: i32) -> bool {
         let Some((tile, Control::Field { block, field })) = self.at.clone() else { return false };
         let Some(Content::Extension(pane)) = self.tiles.tile(tile).map(|t| t.content.clone()) else { return false };
-        if content::is_away(&pane) {
+        if content::is_still(&pane) {
             return false;
         }
         let Body::Blocks(lines) = content::body(&pane) else { return false };
@@ -971,17 +973,26 @@ impl Screen for PanesView {
             nodes.push((NodeId(id), n));
             Some(NodeId(id))
         };
+        // each node a script can act on carries an identifier (AXIdentifier) that doesn't move with the tiles: the pane's
+        // id, not its place
+        let ident = |nodes: &mut Vec<(NodeId, Node)>, id: String| {
+            if let Some((_, n)) = nodes.last_mut() {
+                n.set_author_id(id);
+            }
+        };
         for (i, pane) in self.available.iter().enumerate() {
             if let Some(n) = put(&mut nodes, A_OPEN0 + i.min(29) as u64, Role::Button, format!("Open {}", content::title(pane)), true) {
+                ident(&mut nodes, format!("pane-open-{}", tiles::pane_key(pane)));
                 root_children.push(n);
             }
         }
-        for (id, label) in [(A_SPLIT_H, "Split right"), (A_SPLIT_V, "Split down"), (A_REOPEN, "Reopen the closed pane")] {
+        for (id, label, name) in [(A_SPLIT_H, "Split right", "panes-split-right"), (A_SPLIT_V, "Split down", "panes-split-down"), (A_REOPEN, "Reopen the closed pane", "panes-reopen")] {
             if let Some(n) = put(&mut nodes, id, Role::Button, label.into(), true) {
+                ident(&mut nodes, name.into());
                 root_children.push(n);
             }
         }
-        let mut tile_nodes: Vec<(u64, Vec<NodeId>, String, bool)> = vec![];
+        let mut tile_nodes: Vec<(u64, Vec<NodeId>, String, bool, String)> = vec![];
         for t in self.tiles.leaves() {
             let s = place(t.id);
             let base = A_TILE0 + s * 10;
@@ -989,9 +1000,14 @@ impl Screen for PanesView {
                 Content::Empty | Content::Host(_) => "New pane".to_string(),
                 Content::Extension(p) => content::title(p),
             };
+            let tile_ident = match &t.content {
+                Content::Extension(p) => tiles::pane_key(p),
+                _ => format!("new-{}", t.id),
+            };
             let mut kids = vec![];
-            for (k, label) in [(T_LEFT, "Move left"), (T_RIGHT, "Move right"), (T_ZOOM, "Zoom"), (T_CLOSE, "Close")] {
+            for (k, label, name) in [(T_LEFT, "Move left", "left"), (T_RIGHT, "Move right", "right"), (T_ZOOM, "Zoom", "zoom"), (T_CLOSE, "Close", "close")] {
                 if let Some(n) = put(&mut nodes, base + k, Role::Button, format!("{label}: {title}"), true) {
+                    ident(&mut nodes, format!("pane-{name}-{tile_ident}"));
                     kids.push(n);
                 }
             }
@@ -1006,6 +1022,7 @@ impl Screen for PanesView {
                     let Some(b) = rects.get(&id) else { continue };
                     let mut node = Node::new(sn.role);
                     node.set_label(sn.label);
+                    node.set_author_id(sn.ident);
                     if let Some(v) = sn.value {
                         node.set_value(v);
                     }
@@ -1038,12 +1055,13 @@ impl Screen for PanesView {
                     }
                 }
             }
-            tile_nodes.push((base + T_TILE, kids, title, t.id == self.tiles.focused));
+            tile_nodes.push((base + T_TILE, kids, title, t.id == self.tiles.focused, tile_ident));
         }
-        for (id, kids, title, focused) in tile_nodes {
+        for (id, kids, title, focused, tile_ident) in tile_nodes {
             if let Some(b) = rects.get(&id) {
                 let mut n = Node::new(Role::Pane);
                 n.set_label(title);
+                n.set_author_id(format!("pane-{tile_ident}"));
                 n.set_selected(focused);
                 n.add_action(A11yAction::Click);
                 n.set_bounds(arect(*b));
@@ -1358,6 +1376,7 @@ mod tests {
         disabled: bool,
         clicks: bool,
         value: Option<String>,
+        ident: String,
     }
 
     /// Release 18 (every kind) alone and zoomed, on a fixture whose extension doesn't answer until told; the keys in
@@ -1398,6 +1417,7 @@ mod tests {
                     disabled: n.is_disabled(),
                     clicks: n.supports_action(A11yAction::Click),
                     value: n.value().map(str::to_string),
+                    ident: n.author_id().unwrap_or_default().to_string(),
                 })
             })
             .collect();
@@ -1576,6 +1596,91 @@ mod tests {
         let req = accesskit::ActionRequest { action: A11yAction::Click, target_node: NodeId(id), target_tree: accesskit::TreeId::ROOT, data: None };
         assert!(!v.update(cx, |v, cx| v.act(&req, cx)), "a click on it does nothing");
         assert!(fx.borrow().pane_inputs.is_empty());
+    }
+
+    #[gpui::test]
+    fn every_control_has_swifts_identifier_whatever_its_place(cx: &mut TestAppContext) {
+        let (v, _fx, cx) = release(cx);
+        let ids = |cx: &mut gpui::VisualTestContext| -> Vec<(String, String)> { ctls(&v, cx).into_iter().map(|c| (c.label, c.ident)).collect() };
+        let all = ids(cx);
+        let want = [
+            ("Release notes", "pane-check-todo-n"),
+            ("Screenshots", "pane-check-todo-s"),
+            ("Ship", "pane-button-go-ship"),
+            ("Hold", "pane-button-go-hold"),
+            ("Channel", "pane-field-form-channel"),
+            ("Tell testers", "pane-field-form-notify"),
+            ("Note", "pane-field-form-note"),
+            ("Save", "pane-submit-form"),
+            ("Add a GitHub token. github credential", "pane-credential-token"),
+        ];
+        for (label, id) in want {
+            assert!(all.contains(&(label.to_string(), id.to_string())), "{label} as {id}: {all:?}");
+        }
+        assert_eq!(all.len(), want.len(), "every control has one, none twice: {all:?}");
+        // the same pane in another tile, at another place: the same identifiers
+        v.update(cx, |v, cx| {
+            v.run("panels.zoom", cx);
+            v.run("panels.split_right", cx);
+            let last = v.available.len() - 1;
+            v.open_nth(last, cx);
+        });
+        let moved: HashSet<_> = ids(cx).into_iter().map(|(_, i)| i).collect();
+        assert!(want.iter().all(|(_, id)| moved.contains(*id)), "{moved:?}");
+        // the view's own buttons, by the pane's id
+        let frag = v.read_with(cx, |v, cx| v.fragment(cx));
+        for id in ["pane-open-pane_6", "pane-pane_6", "pane-close-pane_6", "pane-zoom-pane_6", "panes-split-right", "panes-reopen"] {
+            assert!(frag.nodes.iter().any(|(_, n)| n.author_id() == Some(id)), "{id}");
+        }
+        // the line under a block: Swift's pane-refused- once refused
+        v.update(cx, |v, cx| v.press(v.tiles.focused, Control::Button { block: "go".into(), button: "ship".into() }, None, cx));
+        assert!(ids(cx).contains(&("Working…".to_string(), "pane-answer-go".to_string())));
+    }
+
+    #[gpui::test]
+    fn an_input_never_answered_lapses_quietly_and_only_a_tick_goes_back(cx: &mut TestAppContext) {
+        let (v, fx, cx) = release(cx);
+        fx.borrow_mut().pane_lapse = true;
+        // a button: Working…, then just usable again, nothing said
+        tab_to(&v, Control::Button { block: "go".into(), button: "ship".into() }, cx);
+        cx.simulate_keystrokes("enter");
+        assert!(ctl(&ctls(&v, cx), "Ship").disabled);
+        // a tick: shown at once
+        tab_to(&v, Control::Check { block: "todo".into(), item: "s".into() }, cx);
+        cx.simulate_keystrokes("space");
+        assert_eq!(ctl(&ctls(&v, cx), "Screenshots").toggled, Some(true));
+        // a form: what's typed stays
+        tab_to(&v, Control::Field { block: "form".into(), field: "note".into() }, cx);
+        cx.simulate_input("ship it");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(fx.borrow().pane_inputs.len(), 3, "all three went");
+        assert!(ctl(&ctls(&v, cx), "Save").disabled, "Save waits");
+        answer(&fx, cx);
+        let all = ctls(&v, cx);
+        assert!(!ctl(&all, "Ship").disabled && !ctl(&all, "Save").disabled, "both stop waiting: {all:?}");
+        assert!(all.iter().all(|c| c.role != Role::Status), "and say nothing (no Done, Sent or refusal): {all:?}");
+        assert_eq!(ctl(&all, "Screenshots").toggled, Some(false), "the tick goes back");
+        assert_eq!(ctl(&all, "Note").value.as_deref(), Some("ship it"), "the typing is kept to send again");
+    }
+
+    #[gpui::test]
+    fn a_closed_pane_says_why_in_swifts_words_and_takes_nothing(cx: &mut TestAppContext) {
+        let (v, fx, cx) = release(cx);
+        v.update(cx, |v, cx| {
+            let mut p = v.available.last().cloned().unwrap();
+            p.state = pb::pane::State::STATE_CLOSED.into();
+            p.close_reason = Some("gone".into());
+            assert_eq!(content::closed_words(&p).as_deref(), Some("It closed while this app was away."), "PaneSession.reason's words");
+            let t = v.tiles.focused;
+            v.tiles.set_content(t, Content::Extension(p));
+            cx.notify();
+        });
+        let all = ctls(&v, cx);
+        let used: Vec<_> = all.iter().filter(|c| c.role != Role::Label).collect();
+        assert!(!used.is_empty() && used.iter().all(|c| c.disabled && !c.clicks), "every control greyed: {all:?}");
+        v.update(cx, |v, cx| v.press(v.tiles.focused, Control::Button { block: "go".into(), button: "ship".into() }, None, cx));
+        cx.simulate_keystrokes("tab space");
+        assert!(fx.borrow().pane_inputs.is_empty(), "nothing goes to a closed pane");
     }
 
     #[gpui::test]

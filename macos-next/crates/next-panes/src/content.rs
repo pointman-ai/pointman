@@ -342,6 +342,20 @@ pub fn is_away(p: &Pane) -> bool {
     p.state == next_board::pb::pane::State::STATE_AWAY
 }
 
+pub fn is_closed(p: &Pane) -> bool {
+    p.state == next_board::pb::pane::State::STATE_CLOSED
+}
+
+/// Away or closed: drawn as it was, greyed, taking no input.
+pub fn is_still(p: &Pane) -> bool {
+    is_away(p) || is_closed(p)
+}
+
+/// Why a closed pane closed, in the Swift app's words (PaneSession.reason, the same as an input's refusal says).
+pub fn closed_words(p: &Pane) -> Option<String> {
+    is_closed(p).then(|| next_board::pane_closed(p.close_reason.as_deref()))
+}
+
 pub fn is_opening(p: &Pane) -> bool {
     p.state == next_board::pb::pane::State::STATE_OPENING
 }

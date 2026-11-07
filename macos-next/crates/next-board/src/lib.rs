@@ -25,7 +25,7 @@ pub mod files;
 pub mod pane_input;
 pub mod terminal_stream;
 pub mod trace_pages;
-pub use pane_input::{PaneAnswer, PaneInput};
+pub use pane_input::{PaneAnswer, PaneInput, WAITS, pane_closed};
 pub use terminal_stream::{TermFrame, TermInput, TerminalStream};
 
 /// What the sidebar's badges say.
@@ -396,11 +396,14 @@ pub trait Board {
     /// an extension's pane (Linear's board here), as the API describes it
     fn panes(&self) -> Vec<Pane>;
     /// Sends what a person did in a pane's blocks to its extension, as the Swift app does (the stream's `pane` frame
-    /// with `input`); a number to ask `pane_answer` by. Err at once when it can't go (no stream, the pane isn't open).
+    /// with `input`); a number to ask `pane_answer` by. Err at once when it can't go (no stream, the pane isn't open,
+    /// or that pane's block is still waiting on its last input: one waits per pane and block).
     fn pane_input(&mut self, _pane: &str, _input: PaneInput) -> Result<u64, String> {
         Err("This board can't send what's done in a pane.".into())
     }
-    /// what came of an input `pane_input` sent: waiting, taken, or refused and why; None for a number it never gave
+    /// what came of an input `pane_input` sent: waiting, taken, refused and why, or lapsed (no answer in time); None for
+    /// a number it never gave. Taken only once the content of the input's own block moves: content the node sends on
+    /// its own that leaves that block as it was settles nothing.
     fn pane_answer(&self, _ticket: u64) -> Option<PaneAnswer> {
         None
     }
@@ -687,8 +690,13 @@ pub struct FixtureBoard {
     pub pane_delay: std::time::Duration,
     /// set: they refuse every input sent from now on, saying this
     pub pane_refuse: Option<String>,
-    /// each input's ticket is its place here + 1: when it went, and the refusal it'll get (None: taken)
-    pane_sent: Vec<(std::time::Instant, Option<String>)>,
+    /// set: they never answer inputs sent from now on, so each lapses after `pane_delay`
+    pub pane_lapse: bool,
+    /// each input's ticket is its place here + 1: when it went, and what it'll get
+    pane_sent: Vec<(std::time::Instant, PaneAnswer)>,
+    /// the tickets whose answer has been given (`pane_answer` said other than Waiting): they wait no more, whatever
+    /// `pane_delay` is set to after
+    pane_given: std::cell::RefCell<std::collections::HashSet<u64>>,
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -846,7 +854,7 @@ impl FixtureBoard {
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
             ("thr_30003".to_string(), response_of(BLOCKS))];
         FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), shares_panes: Some(false),
-            pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, pane_sent: vec![] }
+            pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, pane_lapse: false, pane_sent: vec![], pane_given: Default::default() }
     }
 
     /// The inputs answered as taken so far, applied to the panes' content as an extension would: a row ticked, a form's
@@ -1213,18 +1221,30 @@ impl Board for FixtureBoard {
         if !self.panes().iter().any(|p| p.id.as_deref() == Some(pane)) {
             return Err(format!("There's no pane {pane}."));
         }
+        let waits = (1..=self.pane_inputs.len() as u64).any(|t| {
+            let (p, i) = &self.pane_inputs[t as usize - 1];
+            p == pane && i.block() == input.block() && self.pane_answer(t) == Some(PaneAnswer::Waiting)
+        });
+        if waits {
+            return Err(WAITS.into());
+        }
+        let answer = match (&self.pane_refuse, self.pane_lapse) {
+            (Some(why), _) => PaneAnswer::Refused(why.clone()),
+            (None, true) => PaneAnswer::Lapsed,
+            (None, false) => PaneAnswer::Taken,
+        };
         self.pane_inputs.push((pane.to_string(), input));
-        self.pane_sent.push((std::time::Instant::now(), self.pane_refuse.clone()));
+        self.pane_sent.push((std::time::Instant::now(), answer));
         Ok(self.pane_sent.len() as u64)
     }
 
     fn pane_answer(&self, ticket: u64) -> Option<PaneAnswer> {
-        let (at, refused) = self.pane_sent.get((ticket as usize).checked_sub(1)?)?;
-        Some(if at.elapsed() < self.pane_delay {
-            PaneAnswer::Waiting
-        } else {
-            refused.clone().map(PaneAnswer::Refused).unwrap_or(PaneAnswer::Taken)
-        })
+        let (at, answer) = self.pane_sent.get((ticket as usize).checked_sub(1)?)?;
+        if !self.pane_given.borrow().contains(&ticket) && at.elapsed() < self.pane_delay {
+            return Some(PaneAnswer::Waiting);
+        }
+        self.pane_given.borrow_mut().insert(ticket);
+        Some(answer.clone())
     }
 
     fn terminals(&self) -> Vec<Terminal> {
@@ -1664,6 +1684,23 @@ mod tests {
         assert_eq!(release_block(&b, "todo")["input"]["checklist"]["items"][0]["done"], json!(true), "a refused one changes nothing");
         assert!(b.pane_input("pane_99", PaneInput::Tap { block: "go".into(), value: "ship".into() }).is_err(), "no such pane");
         assert_eq!(b.pane_answer(99), None);
+    }
+
+    #[test]
+    fn one_input_waits_per_pane_and_block_and_one_never_answered_lapses() {
+        let mut b = FixtureBoard::new();
+        b.pane_delay = std::time::Duration::from_secs(3600);
+        b.pane_lapse = true;
+        let tap = PaneInput::Tap { block: "go".into(), value: "ship".into() };
+        let t = b.pane_input("pane_6", tap.clone()).unwrap();
+        assert_eq!(b.pane_input("pane_6", tap.clone()), Err(WAITS.to_string()), "its block still waits");
+        let tick = PaneInput::Check { block: "todo".into(), item: "s".into(), done: true };
+        let other = b.pane_input("pane_6", tick).expect("another block of the pane goes");
+        assert_eq!(b.pane_inputs.len(), 2, "the refused one wasn't sent");
+        b.pane_delay = std::time::Duration::ZERO;
+        assert_eq!((b.pane_answer(t), b.pane_answer(other)), (Some(PaneAnswer::Lapsed), Some(PaneAnswer::Lapsed)));
+        assert_eq!(release_block(&b, "todo")["input"]["checklist"]["items"][1]["done"], json!(null), "a lapsed tick isn't applied");
+        assert!(b.pane_input("pane_6", tap).is_ok(), "once lapsed, the block takes another");
     }
 
     #[test]

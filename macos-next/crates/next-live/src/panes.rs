@@ -1,19 +1,22 @@
 //! What's done in a pane's blocks, sent to its extension and answered (`Board::pane_input`, `pane_answer`), as the
-//! Swift app's PaneSession does (docs/dev/panes.md, "Frames"). Each input goes up the stream as a `pane` frame with
-//! that pane's next `seq`; the node's answer comes back through core: the pane's content anew when it took it (`set`,
-//! or an `edit`, after which this asks for the whole content with `resend`), `refused` and why when it didn't, or
-//! `paneCtl closed` when the pane is gone. Core numbers inputs again on their way to the node, so an answer goes to the
-//! pane's oldest waiting input, as Swift's does; no answer in time is a refusal too.
+//! Swift app's PaneSession and PaneBlocksView do (docs/dev/panes.md, "Frames"). Each input goes up the stream as a
+//! `pane` frame with that pane's next `seq`, one at a time per pane and block. The node's answer comes back through
+//! core: the pane's content anew (a `set`, or an `edit`, applied here as PaneEdits.swift applies it; one that can't
+//! apply asks for the whole content with `resend`), `refused` and why, or `paneCtl closed` when the pane is gone.
+//! An input is taken once its own block's content moves, as a checklist's ticks hold in Swift until its items change:
+//! content the node sends on its own that leaves that block as it was settles nothing. Core numbers inputs again on
+//! their way to the node, so a refusal goes to the pane's oldest waiting input, and the node answers in order. No
+//! answer in time: the input lapses.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use next_board::{PaneAnswer, PaneInput, pb};
+use next_board::{PaneAnswer, PaneInput, WAITS, pane_closed, pb};
 use serde_json::{Value, json};
 
-use crate::{Shared, Want};
+use crate::{Shared, Want, pane_edits};
 
 /// How long an input waits for its machine's answer.
 #[cfg(not(test))]
@@ -21,18 +24,17 @@ pub(crate) const ANSWER_WITHIN: Duration = Duration::from_secs(20);
 #[cfg(test)]
 pub(crate) const ANSWER_WITHIN: Duration = Duration::from_millis(1500);
 
-const NO_ANSWER: &str = "No answer from its machine.";
 const NO_STREAM: &str = "Not connected to the board's stream, so it can't go.";
 /// Swift's words for a refusal with no reason
 const NOT_THROUGH: &str = "That didn't go through.";
 
-/// What a pane's node owes this side, in the order this side sent it (the node answers in that order).
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Owed {
-    /// an input's answer: the content anew, or refused
-    Input(u64),
-    /// a `resend`'s `set`, which answers no input
-    Resend,
+/// An input sent, still waiting for what comes of it.
+struct Waiting {
+    ticket: u64,
+    /// the block it's on, by name
+    block: String,
+    /// that block as it was when the input went (None: the pane's content had no such block)
+    before: Option<Value>,
 }
 
 /// The inputs sent from here and what came of them.
@@ -45,7 +47,10 @@ pub(crate) struct Inputs {
     /// each pane's last `seq` heard from its node: an older or repeated frame is dropped, as Swift drops it
     heard: HashMap<String, u64>,
     answers: HashMap<u64, PaneAnswer>,
-    owed: HashMap<String, VecDeque<Owed>>,
+    /// each pane's inputs still waiting, oldest first: one per block
+    waiting: HashMap<String, Vec<Waiting>>,
+    /// the panes asked to `resend` whose whole content hasn't come yet
+    resending: HashSet<String>,
 }
 
 /// A stream frame's whole number: a string in protobuf's JSON, 0 left out.
@@ -57,20 +62,25 @@ fn number(v: &Value) -> Option<u64> {
     }
 }
 
-/// Sends `input` up the stream for `pane`, if the stream is there and the pane is listed open; the ticket to ask by.
+/// Sends `input` up the stream for `pane`, if the stream is there, the pane is listed open, and nothing sent from
+/// that block of it still waits; the ticket to ask by.
 pub(crate) fn send(shared: &Arc<Shared>, pane: &str, input: PaneInput) -> Result<u64, String> {
     if shared.stream_gone.load(Ordering::Relaxed) {
         return Err(NO_STREAM.into());
     }
-    match shared.state.lock().unwrap().panes.iter().find(|p| p.id.as_deref() == Some(pane)) {
-        None => return Err(format!("There's no pane {pane} open here.")),
-        Some(p) if p.state != pb::pane::State::STATE_OPEN => return Err("This pane isn't open now.".into()),
-        Some(_) => {}
-    }
+    // (inputs, then the panes, as a frame heard takes them: what's waiting and what its block was agree)
     let mut guard = shared.inputs.lock().unwrap();
     let ins = &mut *guard;
+    let before = match shared.state.lock().unwrap().panes.iter().find(|p| p.id.as_deref() == Some(pane)) {
+        None => return Err(format!("There's no pane {pane} open here.")),
+        Some(p) if p.state != pb::pane::State::STATE_OPEN => return Err("This pane isn't open now.".into()),
+        Some(p) => block_in(&blocks_of(p), input.block()).cloned(),
+    };
+    if ins.waiting.get(pane).is_some_and(|w| w.iter().any(|w| w.block == input.block())) {
+        return Err(WAITS.into());
+    }
     let seq = ins.seq.get(pane).copied().unwrap_or(0);
-    // (sent while held, so the seqs and what's owed go in the order they went)
+    // (sent while held, so the seqs and what waits go in the order they went)
     if !shared.up.send(&json!({"pane": {"input": input.typed(), "pane": {"id": pane}, "seq": seq.to_string()}})) {
         return Err(NO_STREAM.into());
     }
@@ -78,13 +88,13 @@ pub(crate) fn send(shared: &Arc<Shared>, pane: &str, input: PaneInput) -> Result
     ins.last += 1;
     let ticket = ins.last;
     ins.answers.insert(ticket, PaneAnswer::Waiting);
-    ins.owed.entry(pane.to_string()).or_default().push_back(Owed::Input(ticket));
+    ins.waiting.entry(pane.to_string()).or_default().push(Waiting { ticket, block: input.block().to_string(), before });
     drop(guard);
     let (weak, pane) = (Arc::downgrade(shared), pane.to_string());
     let _ = std::thread::Builder::new().name("live-pane-wait".into()).spawn(move || {
         std::thread::sleep(ANSWER_WITHIN);
         if let Some(shared) = weak.upgrade() {
-            expire(&shared, &pane, ticket);
+            lapse(&shared, &pane, ticket);
         }
     });
     Ok(ticket)
@@ -94,17 +104,14 @@ pub(crate) fn answer(shared: &Shared, ticket: u64) -> Option<PaneAnswer> {
     shared.inputs.lock().unwrap().answers.get(&ticket).cloned()
 }
 
-/// Still waiting when its time is up: refused, and a late answer goes to the next one.
-fn expire(shared: &Shared, pane: &str, ticket: u64) {
+/// Still waiting when its time is up: lapsed, and its block takes another.
+fn lapse(shared: &Shared, pane: &str, ticket: u64) {
     let mut guard = shared.inputs.lock().unwrap();
     let ins = &mut *guard;
-    if ins.answers.get(&ticket) != Some(&PaneAnswer::Waiting) {
-        return;
-    }
-    ins.answers.insert(ticket, PaneAnswer::Refused(NO_ANSWER.into()));
-    if let Some(q) = ins.owed.get_mut(pane) {
-        q.retain(|o| *o != Owed::Input(ticket));
-    }
+    let Some(waiting) = ins.waiting.get_mut(pane) else { return };
+    let Some(i) = waiting.iter().position(|w| w.ticket == ticket) else { return };
+    waiting.remove(i);
+    ins.answers.insert(ticket, PaneAnswer::Lapsed);
     drop(guard);
     shared.changed();
 }
@@ -126,76 +133,131 @@ fn pane_frame(shared: &Shared, f: &Value) {
         return;
     }
     ins.heard.insert(id.to_string(), seq);
-    let q = ins.owed.entry(id.to_string()).or_default();
     if let Some(set) = f.get("set") {
-        // the oldest waiting input's answer, or a resend's
-        if let Some(Owed::Input(t)) = q.pop_front() {
-            ins.answers.insert(t, PaneAnswer::Taken);
+        ins.resending.remove(id);
+        if let Some(blocks) = show(shared, id, |p| with_content(p, set).ok_or_else(|| "its new content doesn't read as blocks or a board".into())) {
+            settle(ins, id, &blocks);
         }
-        drop(guard);
-        show(shared, id, set);
-    } else if f.get("edit").is_some() {
-        // ahead of a resend owed, it's the node's own change, not an answer
-        if let Some(&Owed::Input(t)) = q.front() {
-            q.pop_front();
-            ins.answers.insert(t, PaneAnswer::Taken);
+    } else if let Some(edit) = f.get("edit") {
+        match show(shared, id, |p| edited(p, &edit["edits"])) {
+            Some(blocks) => settle(ins, id, &blocks),
+            // all or none: nothing shows of one that can't apply, and the whole content comes again (Swift's), once
+            None => {
+                if ins.resending.insert(id.to_string()) && !shared.up.send(&json!({"paneCtl": {"pane": {"id": id}, "resend": {}}})) {
+                    ins.resending.remove(id);
+                }
+                return;
+            }
         }
-        // edits aren't applied here: the whole content again, as a `set`, once
-        if !q.contains(&Owed::Resend) && shared.up.send(&json!({"paneCtl": {"pane": {"id": id}, "resend": {}}})) {
-            q.push_back(Owed::Resend);
-        }
-        drop(guard);
     } else if let Some(r) = f.get("refused") {
         let why = r["reason"].as_str().filter(|s| !s.is_empty()).unwrap_or(NOT_THROUGH);
-        if let Some(Some(Owed::Input(t))) = q.iter().position(|o| matches!(o, Owed::Input(_))).map(|i| q.remove(i)) {
-            ins.answers.insert(t, PaneAnswer::Refused(why.into()));
+        if let Some(w) = ins.waiting.get_mut(id).filter(|w| !w.is_empty()).map(|w| w.remove(0)) {
+            ins.answers.insert(w.ticket, PaneAnswer::Refused(why.into()));
         }
-        drop(guard);
     } else {
         return; // a page's file, or an input (not ours to hear)
     }
+    drop(guard);
     shared.changed();
+}
+
+/// Each input waiting on pane `id` whose block isn't as it was when the input went: taken.
+fn settle(ins: &mut Inputs, id: &str, blocks: &Value) {
+    let Inputs { waiting, answers, .. } = ins;
+    let Some(waiting) = waiting.get_mut(id) else { return };
+    waiting.retain(|w| {
+        let moved = block_in(blocks, &w.block) != w.before.as_ref();
+        if moved {
+            answers.insert(w.ticket, PaneAnswer::Taken);
+        }
+        !moved
+    });
+}
+
+/// The block named `name` in a pane's blocks, inside stacks and tabs too, as PaneEdits finds one (names are unique in
+/// a pane).
+fn block_in<'a>(blocks: &'a Value, name: &str) -> Option<&'a Value> {
+    for b in blocks.as_array()? {
+        if b["name"].as_str() == Some(name) {
+            return Some(b);
+        }
+        let layout = &b["layout"];
+        let tabs = layout["tabs"]["tabs"].as_array().into_iter().flatten().map(|t| &t["children"]);
+        if let Some(found) = std::iter::once(&layout["stack"]["children"]).chain(tabs).find_map(|c| block_in(c, name)) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// A pane's blocks as its snapshot holds them now, as JSON.
+fn blocks_of(pane: &pb::Pane) -> Value {
+    pane.snapshot.as_option().and_then(|s| serde_json::to_value(&s.blocks).ok()).unwrap_or_default()
 }
 
 fn ctl_frame(shared: &Shared, f: &Value) {
     let Some(id) = f["pane"]["id"].as_str() else { return };
     if let Some(closed) = f.get("closed") {
-        let reason = closed["reason"].as_str().unwrap_or("");
-        let why = if reason.is_empty() { "This pane closed.".to_string() } else { format!("This pane closed: {reason}.") };
+        let code = closed["reason"].as_str();
+        let why = pane_closed(code);
         let mut guard = shared.inputs.lock().unwrap();
         let ins = &mut *guard;
-        for o in ins.owed.remove(id).unwrap_or_default() {
-            if let Owed::Input(t) = o {
-                ins.answers.insert(t, PaneAnswer::Refused(why.clone()));
-            }
+        for w in ins.waiting.remove(id).unwrap_or_default() {
+            ins.answers.insert(w.ticket, PaneAnswer::Refused(why.clone()));
         }
+        ins.resending.remove(id);
         drop(guard);
         // its node gone: away, to be claimed again (Swift's); else closed. Core's list says which, again.
-        let now = if reason == "node_gone" { pb::pane::State::STATE_AWAY } else { pb::pane::State::STATE_CLOSED };
-        set_state(shared, id, now);
+        let now = if code == Some("node_gone") { pb::pane::State::STATE_AWAY } else { pb::pane::State::STATE_CLOSED };
+        set_state(shared, id, now, code);
         shared.want(Want::Lists);
     } else if f.get("opened").is_some() {
-        set_state(shared, id, pb::pane::State::STATE_OPEN);
+        set_state(shared, id, pb::pane::State::STATE_OPEN, None);
     } else {
         return;
     }
     shared.changed();
 }
 
-fn set_state(shared: &Shared, id: &str, now: pb::pane::State) {
+/// The pane's state now, and the code it closed with (None while it's open).
+fn set_state(shared: &Shared, id: &str, now: pb::pane::State, closed: Option<&str>) {
     if let Some(p) = shared.state.lock().unwrap().panes.iter_mut().find(|p| p.id.as_deref() == Some(id)) {
         p.state = now.into();
+        p.close_reason = closed.map(String::from);
     }
 }
 
-/// The node's content anew (`set`): the pane's snapshot holds it now, and a pane still opening is open.
-fn show(shared: &Shared, id: &str, set: &Value) {
+/// The pane's content as `new` makes it: its snapshot holds it now, and its blocks now come back. None, and nothing
+/// changed, for a pane not listed or content that can't be made.
+fn show(shared: &Shared, id: &str, new: impl FnOnce(&pb::Pane) -> Result<pb::Pane, String>) -> Option<Value> {
     let mut st = shared.state.lock().unwrap();
-    let Some(pane) = st.panes.iter_mut().find(|p| p.id.as_deref() == Some(id)) else { return };
-    match with_content(pane, set) {
-        Some(p) => *pane = p,
-        None => eprintln!("pointman-next: pane {id}'s new content doesn't read as blocks or a board"),
+    let pane = st.panes.iter_mut().find(|p| p.id.as_deref() == Some(id))?;
+    match new(pane) {
+        Ok(p) => {
+            *pane = p;
+            Some(blocks_of(pane))
+        }
+        Err(why) => {
+            eprintln!("pointman-next: pane {id}: {why}");
+            None
+        }
     }
+}
+
+/// `pane` with its content edited by `edits` (PaneEdit, as the frame has them): all or none, why when one can't apply.
+fn edited(pane: &pb::Pane, edits: &Value) -> Result<pb::Pane, String> {
+    let snap = serde_json::to_value(pane.snapshot.as_option().ok_or("no content yet to edit")?).map_err(|e| e.to_string())?;
+    let mut content = json!({});
+    for k in ["blocks", "board"] {
+        if let Some(v) = snap.get(k).filter(|v| !v.is_null()) {
+            content[k] = v.clone();
+        }
+    }
+    let content: pb::PaneContent = serde_json::from_value(content).map_err(|e| format!("its content doesn't read: {e}"))?;
+    let edits: Vec<pb::PaneEdit> = serde_json::from_value(edits.clone()).map_err(|e| format!("its edit doesn't read: {e}"))?;
+    let after = pane_edits::apply(&content, &edits)?;
+    let after = serde_json::to_value(&after).map_err(|e| e.to_string())?;
+    with_content(pane, &after).ok_or_else(|| "its edited content doesn't read as blocks or a board".into())
 }
 
 /// `pane` with `set` (PaneContent: `blocks`, or a `board`) as its snapshot's content.
@@ -206,7 +268,7 @@ fn with_content(pane: &pb::Pane, set: &Value) -> Option<pb::Pane> {
         o.remove("blocks");
         o.remove("board");
     }
-    let format = match set.get("board") {
+    let format = match set.get("board").filter(|b| !b.is_null()) {
         Some(board) => {
             snap["board"] = board.clone();
             "PANE_FORMAT_BOARD"
@@ -242,13 +304,45 @@ mod tests {
     use super::*;
     use crate::LiveBoard;
 
-    /// Release 18's pane, open, with a checklist and a form (pane_6); Linear's, open (pane_7); one still opening (pane_8).
+    /// Release 18's blocks: a heading; a button (go); two checklists (todo, chores); a form; a stack holding a button
+    /// (inner); tabs holding a checklist (deep).
+    fn content() -> Value {
+        json!([
+            {"name": "h", "text": {"markdown": "Release 18"}},
+            {"name": "go", "input": {"actions": {"buttons": [{"id": "ship", "title": "Ship"}]}}},
+            {"name": "todo", "input": {"checklist": {"items": [{"id": "n", "text": "Release notes", "done": true}, {"id": "s", "text": "Screenshots"}]}}},
+            {"name": "chores", "input": {"checklist": {"items": [{"id": "d", "text": "Dishes"}]}}},
+            {"name": "form", "input": {"form": {"fields": [{"id": "note", "kind": "KIND_TEXT", "label": "Note"}]}}},
+            {"name": "s", "layout": {"stack": {"children": [{"name": "inner", "input": {"actions": {"buttons": [{"id": "a", "title": "A"}]}}}]}}},
+            {"name": "t", "layout": {"tabs": {"tabs": [{"id": "x", "title": "X", "children": [
+                {"name": "deep", "input": {"checklist": {"items": [{"id": "z", "text": "Zip"}]}}}]}]}}}
+        ])
+    }
+
+    /// `content()` with what's at `at` (a JSON pointer) now `v`
+    fn with(at: &str, v: Value) -> Value {
+        let mut c = content();
+        *c.pointer_mut(at).unwrap_or_else(|| panic!("{at} in the content")) = v;
+        c
+    }
+
+    /// Release 18's pane, open (pane_6); Linear's, open (pane_7); one still opening (pane_8).
     fn panes() -> Value {
         json!({"panes": [
             {"id": "pane_6", "open": "release", "state": "STATE_OPEN", "format": "PANE_FORMAT_BLOCKS", "title": "Release 18",
-             "snapshot": {"format": "PANE_FORMAT_BLOCKS", "blocks": [{"name": "h", "text": {"markdown": "Release 18"}}]}},
+             "snapshot": {"format": "PANE_FORMAT_BLOCKS", "blocks": content()}},
             {"id": "pane_7", "open": "board", "state": "STATE_OPEN", "title": "Linear"},
             {"id": "pane_8", "open": "board", "state": "STATE_OPENING"}]})
+    }
+
+    /// pane_6's content anew
+    fn set(seq: u64, blocks: Value) -> Value {
+        json!({"pane": {"pane": {"id": "pane_6"}, "seq": seq.to_string(), "set": {"blocks": blocks}}})
+    }
+
+    /// pane_6's content edited
+    fn edit(seq: u64, edits: Value) -> Value {
+        json!({"pane": {"pane": {"id": "pane_6"}, "seq": seq.to_string(), "edit": {"edits": edits}}})
     }
 
     /// A stand-in core on one port: its /v1 routes answer `{}` but ListPanes (`panes()`); its stream welcomes the app
@@ -295,14 +389,26 @@ mod tests {
             Core { url, up, down, listed }
         }
 
-        /// core closes `pane`: listed so from now on, and its apps told why
+        /// core closes `pane`: listed so from now on (away when its node went), and its apps told why
         fn close(&self, pane: &str, closed: Value) {
+            let now = if closed["reason"] == json!("node_gone") { "STATE_AWAY" } else { "STATE_CLOSED" };
             for p in self.listed.lock().unwrap()["panes"].as_array_mut().unwrap() {
                 if p["id"] == json!(pane) {
-                    p["state"] = json!("STATE_CLOSED");
+                    p["state"] = json!(now);
+                    p["closeReason"] = closed["reason"].clone();
                 }
             }
             self.say(json!({"paneCtl": {"pane": {"id": pane}, "closed": closed}}));
+        }
+
+        /// `pane` opens on its node: listed open from now on (a list loaded meanwhile agrees), and its apps told
+        fn opened(&self, pane: &str) {
+            for p in self.listed.lock().unwrap()["panes"].as_array_mut().unwrap() {
+                if p["id"] == json!(pane) {
+                    p["state"] = json!("STATE_OPEN");
+                }
+            }
+            self.say(json!({"paneCtl": {"pane": {"id": pane}, "opened": {}}}));
         }
 
         /// the next pane frame the app sent up (its others, `tracesHeld`, skipped)
@@ -419,8 +525,17 @@ mod tests {
         PaneInput::Tap { block: "go".into(), value: "ship".into() }
     }
 
+    fn tick(block: &str, item: &str) -> PaneInput {
+        PaneInput::Check { block: block.into(), item: item.into(), done: true }
+    }
+
     fn blocks(b: &LiveBoard, pane: usize) -> Value {
         serde_json::to_value(&b.panes()[pane].snapshot.as_option().unwrap().blocks).unwrap()
+    }
+
+    /// the heading pane_6 shows
+    fn heading(b: &LiveBoard) -> Value {
+        blocks(b, 0)[0]["text"]["markdown"].clone()
     }
 
     #[test]
@@ -432,14 +547,14 @@ mod tests {
         values.insert("count".into(), Value::Null);
         let inputs = [
             tap(),
-            PaneInput::Check { block: "todo".into(), item: "s".into(), done: true },
-            PaneInput::Check { block: "todo".into(), item: "n".into(), done: false },
+            tick("todo", "s"),
+            PaneInput::Check { block: "chores".into(), item: "d".into(), done: false },
             PaneInput::Submit { block: "form".into(), values },
         ];
         let tickets: Vec<u64> = inputs.iter().map(|i| b.pane_input("pane_6", i.clone()).unwrap()).collect();
         assert_eq!(core.next_up(), json!({"pane": {"input": {"kind": "tap", "fields": {"block": "go", "value": "ship"}}, "pane": {"id": "pane_6"}, "seq": "0"}}));
         assert_eq!(core.next_up(), json!({"pane": {"input": {"kind": "check", "fields": {"block": "todo", "item": "s"}}, "pane": {"id": "pane_6"}, "seq": "1"}}));
-        assert_eq!(core.next_up(), json!({"pane": {"input": {"kind": "uncheck", "fields": {"block": "todo", "item": "n"}}, "pane": {"id": "pane_6"}, "seq": "2"}}));
+        assert_eq!(core.next_up(), json!({"pane": {"input": {"kind": "uncheck", "fields": {"block": "chores", "item": "d"}}, "pane": {"id": "pane_6"}, "seq": "2"}}));
         assert_eq!(core.next_up(), json!({"pane": {"input": {"kind": "submit", "fields": {"block": "form", "value": {"channel": "beta", "notify": true, "count": null}}}, "pane": {"id": "pane_6"}, "seq": "3"}}));
         // another pane counts its own
         b.pane_input("pane_7", tap()).unwrap();
@@ -449,23 +564,71 @@ mod tests {
     }
 
     #[test]
-    fn a_set_takes_the_oldest_waiting_input_and_its_blocks_show() {
+    fn one_input_waits_per_pane_and_block() {
         let (core, mut b) = open();
         let first = b.pane_input("pane_6", tap()).unwrap();
-        let second = b.pane_input("pane_6", tap()).unwrap();
         core.next_up();
+        assert_eq!(b.pane_input("pane_6", tap()), Err(WAITS.into()), "its block still waits");
+        assert_eq!(b.pane_input("pane_6", PaneInput::Tap { block: "go".into(), value: "hold".into() }), Err(WAITS.into()), "another button of it too");
+        core.nothing_up();
+        // another block of the pane goes, and so does the same block of another pane
+        let todo = b.pane_input("pane_6", tick("todo", "s")).unwrap();
+        assert_eq!(core.next_up()["pane"]["seq"], json!("1"), "the one refused here took no seq");
+        b.pane_input("pane_7", tap()).unwrap();
         core.next_up();
-        let v = b.version();
-        core.say(json!({"pane": {"pane": {"id": "pane_6"}, "seq": "4", "set": {"blocks": [{"name": "h", "text": {"markdown": "Release 18 · shipping"}}]}}}));
+        assert_eq!(b.pane_input("pane_6", tick("todo", "n")), Err(WAITS.into()));
+        // once answered, the block takes another
+        core.say(set(1, with("/1/input/actions/buttons/0/title", json!("Shipping"))));
         until("the answer", || b.pane_answer(first) == Some(PaneAnswer::Taken));
-        assert_eq!(b.pane_answer(second), Some(PaneAnswer::Waiting), "one answer, the oldest's");
-        assert_eq!(blocks(&b, 0), json!([{"name": "h", "text": {"markdown": "Release 18 · shipping"}}]));
+        let again = b.pane_input("pane_6", tap()).unwrap();
+        assert_eq!(core.next_up()["pane"]["seq"], json!("2"));
+        core.say(json!({"pane": {"pane": {"id": "pane_6"}, "seq": "2", "refused": {"reason": "Not yet."}}}));
+        until("the refusal", || b.pane_answer(todo) == Some(PaneAnswer::Refused("Not yet.".into())));
+        assert!(b.pane_input("pane_6", tick("todo", "s")).is_ok(), "refused, it takes another");
+        assert_eq!(b.pane_answer(again), Some(PaneAnswer::Waiting));
+    }
+
+    #[test]
+    fn a_set_settles_only_the_inputs_whose_own_block_moved() {
+        let (core, mut b) = open();
+        let go = b.pane_input("pane_6", tap()).unwrap();
+        let todo = b.pane_input("pane_6", tick("todo", "s")).unwrap();
+        let inner = b.pane_input("pane_6", PaneInput::Tap { block: "inner".into(), value: "a".into() }).unwrap();
+        let deep = b.pane_input("pane_6", tick("deep", "z")).unwrap();
+        for _ in 0..4 {
+            core.next_up();
+        }
+        let waiting = |b: &LiveBoard, t: u64| b.pane_answer(t) == Some(PaneAnswer::Waiting);
+        // the node's own set, which leaves each of those blocks as it was: shown, and nothing settled
+        let v = b.version();
+        core.say(set(4, with("/0/text/markdown", json!("Release 18 · shipping"))));
+        until("the content", || heading(&b) == json!("Release 18 · shipping"));
         assert!(b.version() > v, "the view draws again");
-        // the same frame again (a replay) answers nothing
-        core.say(json!({"pane": {"pane": {"id": "pane_6"}, "seq": "4", "set": {"blocks": []}}}));
-        core.say(json!({"pane": {"pane": {"id": "pane_6"}, "seq": "5", "set": {"blocks": [{"name": "h", "text": {"markdown": "Out"}}]}}}));
-        until("the second answer", || b.pane_answer(second) == Some(PaneAnswer::Taken));
-        assert_eq!(blocks(&b, 0)[0]["text"]["markdown"], json!("Out"));
+        assert!([go, todo, inner, deep].iter().all(|&t| waiting(&b, t)), "the node's own change answers none");
+        // a set that ticks todo's row takes todo's input only
+        core.say(set(5, with("/2/input/checklist/items/1", json!({"id": "s", "text": "Screenshots", "done": true}))));
+        until("todo's", || b.pane_answer(todo) == Some(PaneAnswer::Taken));
+        assert!([go, inner, deep].iter().all(|&t| waiting(&b, t)));
+        assert_eq!(heading(&b), json!("Release 18"), "the whole content, as it came");
+        // a block inside a stack, and inside a tab, is found by its name
+        let mut c = with("/5/layout/stack/children/0/input/actions/buttons/0/title", json!("A again"));
+        c[2]["input"]["checklist"]["items"][1]["done"] = json!(true);
+        core.say(set(6, c.clone()));
+        until("inner's", || b.pane_answer(inner) == Some(PaneAnswer::Taken));
+        assert!(waiting(&b, go) && waiting(&b, deep));
+        c[6]["layout"]["tabs"]["tabs"][0]["children"][0]["input"]["checklist"]["items"][0]["done"] = json!(true);
+        core.say(set(7, c.clone()));
+        until("deep's", || b.pane_answer(deep) == Some(PaneAnswer::Taken));
+        // the same frame again (a replay) answers nothing, though it would have
+        let gone = json!([c[0].clone()]);
+        core.say(set(7, gone.clone()));
+        c[0]["text"]["markdown"] = json!("Release 18 · 8");
+        core.say(set(8, c.clone()));
+        until("the next content", || heading(&b) == json!("Release 18 · 8"));
+        assert!(waiting(&b, go));
+        // its block gone from the content is its block moved
+        core.say(set(9, gone));
+        until("go's", || b.pane_answer(go) == Some(PaneAnswer::Taken));
         // a set for a pane still opening opens it
         core.say(json!({"pane": {"pane": {"id": "pane_8"}, "set": {"blocks": [{"name": "x", "text": {"markdown": "Board"}}]}}}));
         until("pane_8 open", || b.panes()[2].state == pb::pane::State::STATE_OPEN);
@@ -473,33 +636,53 @@ mod tests {
     }
 
     #[test]
-    fn an_edit_takes_it_and_asks_for_the_whole_content_whose_set_answers_nothing() {
+    fn an_edit_is_applied_and_settles_only_the_inputs_whose_own_block_moved() {
         let (core, mut b) = open();
-        let first = b.pane_input("pane_6", tap()).unwrap();
-        core.next_up();
+        let go = b.pane_input("pane_6", tap()).unwrap();
+        let todo = b.pane_input("pane_6", tick("todo", "s")).unwrap();
+        let deep = b.pane_input("pane_6", tick("deep", "z")).unwrap();
+        for _ in 0..3 {
+            core.next_up();
+        }
+        // the node's own edit, of another block: applied, nothing settled, and nothing asked for again
         let v = b.version();
-        core.say(json!({"pane": {"pane": {"id": "pane_6"}, "seq": "1", "edit": {"edits": [{"replace": {"block": {"name": "h", "text": {"markdown": "Done"}}}}]}}}));
-        until("the answer", || b.pane_answer(first) == Some(PaneAnswer::Taken));
-        assert!(b.version() > v);
-        assert_eq!(core.next_up(), json!({"paneCtl": {"pane": {"id": "pane_6"}, "resend": {}}}));
-        // sent after the resend: the resend's set comes first, and isn't its answer
-        let second = b.pane_input("pane_6", tap()).unwrap();
-        core.next_up();
-        // the node's own edit before it had the resend: no second resend
-        core.say(json!({"pane": {"pane": {"id": "pane_6"}, "seq": "2", "edit": {"edits": [{"remove": {"block": "h"}}]}}}));
-        core.say(json!({"pane": {"pane": {"id": "pane_6"}, "seq": "3", "set": {"blocks": [{"name": "h", "text": {"markdown": "Done"}}]}}}));
-        until("the content", || blocks(&b, 0)[0]["text"]["markdown"] == json!("Done"));
+        core.say(edit(1, json!([{"replace": {"block": {"name": "h", "text": {"markdown": "Release 18 · edited"}}}}])));
+        until("the edit", || heading(&b) == json!("Release 18 · edited"));
+        assert!(b.version() > v, "the view draws again");
+        assert_eq!([b.pane_answer(go), b.pane_answer(todo), b.pane_answer(deep)], [Some(PaneAnswer::Waiting), Some(PaneAnswer::Waiting), Some(PaneAnswer::Waiting)]);
         core.nothing_up();
-        assert_eq!(b.pane_answer(second), Some(PaneAnswer::Waiting));
-        core.say(json!({"pane": {"pane": {"id": "pane_6"}, "seq": "4", "refused": {"input": "1", "reason": "Already out."}}}));
-        until("the refusal", || b.pane_answer(second) == Some(PaneAnswer::Refused("Already out.".into())));
+        // an edit that moves todo takes todo's; one that moves a block inside tabs takes deep's
+        core.say(edit(2, json!([{"replace": {"block": {"name": "todo", "input": {"checklist": {"items": [{"id": "n", "text": "Release notes", "done": true}, {"id": "s", "text": "Screenshots", "done": true}]}}}}}])));
+        until("todo's", || b.pane_answer(todo) == Some(PaneAnswer::Taken));
+        core.say(edit(3, json!([{"replace": {"block": {"name": "deep", "input": {"checklist": {"items": [{"id": "z", "text": "Zip", "done": true}]}}}}}])));
+        until("deep's", || b.pane_answer(deep) == Some(PaneAnswer::Taken));
+        assert_eq!(b.pane_answer(go), Some(PaneAnswer::Waiting));
+        // one that can't apply (no block "nope"): nothing of it shows, and the whole content's asked for, once
+        core.say(edit(4, json!([{"replace": {"block": {"name": "go", "text": {"markdown": "gone"}}}}, {"remove": "nope"}])));
+        assert_eq!(core.next_up(), json!({"paneCtl": {"pane": {"id": "pane_6"}, "resend": {}}}));
+        core.say(edit(5, json!([{"remove": "nope"}])));
+        core.nothing_up();
+        assert_eq!(b.pane_answer(go), Some(PaneAnswer::Waiting), "all or none: go wasn't replaced");
+        assert_eq!(blocks(&b, 0)[1]["name"], json!("go"));
+        // the resend's set follows the same rule: go as it was settles nothing
+        let mut now = blocks(&b, 0);
+        now[0]["text"]["markdown"] = json!("Release 18 · whole");
+        core.say(set(6, now.clone()));
+        until("the whole content", || heading(&b) == json!("Release 18 · whole"));
+        assert_eq!(b.pane_answer(go), Some(PaneAnswer::Waiting));
+        // it came, so the next edit that can't apply asks again; a set that moves go takes it
+        core.say(edit(7, json!([{"remove": "nope"}])));
+        assert_eq!(core.next_up(), json!({"paneCtl": {"pane": {"id": "pane_6"}, "resend": {}}}));
+        now[1]["input"]["actions"]["buttons"][0]["title"] = json!("Shipped");
+        core.say(set(8, now));
+        until("go's", || b.pane_answer(go) == Some(PaneAnswer::Taken));
     }
 
     #[test]
     fn a_refusal_goes_to_the_oldest_waiting_input_with_its_reason() {
         let (core, mut b) = open();
         let first = b.pane_input("pane_6", tap()).unwrap();
-        let second = b.pane_input("pane_6", tap()).unwrap();
+        let second = b.pane_input("pane_6", tick("todo", "s")).unwrap();
         let other = b.pane_input("pane_7", tap()).unwrap();
         for _ in 0..3 {
             core.next_up();
@@ -513,14 +696,14 @@ mod tests {
         core.say(json!({"pane": {"pane": {"id": "pane_6"}, "seq": "2", "refused": {"input": "18"}}}));
         until("the second", || b.pane_answer(second) == Some(PaneAnswer::Refused(NOT_THROUGH.into())));
         assert_eq!(b.pane_answer(other), Some(PaneAnswer::Waiting), "another pane's waits on");
-        assert_eq!(blocks(&b, 0)[0]["text"]["markdown"], json!("Release 18"), "a refusal changes nothing shown");
+        assert_eq!(heading(&b), json!("Release 18"), "a refusal changes nothing shown");
     }
 
     #[test]
-    fn a_pane_that_closes_refuses_what_waits_and_takes_no_more() {
+    fn a_pane_that_closes_refuses_what_waits_in_swifts_words() {
         let (core, mut b) = open();
         let first = b.pane_input("pane_6", tap()).unwrap();
-        let second = b.pane_input("pane_6", tap()).unwrap();
+        let second = b.pane_input("pane_6", tick("todo", "s")).unwrap();
         let other = b.pane_input("pane_7", tap()).unwrap();
         for _ in 0..3 {
             core.next_up();
@@ -528,31 +711,51 @@ mod tests {
         let v = b.version();
         // core's answer for a pane it doesn't hold
         core.close("pane_6", json!({"reason": "gone"}));
-        until("the refusals", || b.pane_answer(second) == Some(PaneAnswer::Refused("This pane closed: gone.".into())));
-        assert_eq!(b.pane_answer(first), Some(PaneAnswer::Refused("This pane closed: gone.".into())));
+        let away = "It closed while this app was away.";
+        until("the refusals", || b.pane_answer(second) == Some(PaneAnswer::Refused(away.into())));
+        assert_eq!(b.pane_answer(first), Some(PaneAnswer::Refused(away.into())));
         assert_eq!(b.pane_answer(other), Some(PaneAnswer::Waiting));
         assert!(b.version() > v);
+        assert_eq!((b.panes()[0].state, b.panes()[0].close_reason.as_deref()), (pb::pane::State::STATE_CLOSED.into(), Some("gone")), "the code kept, for the view's words");
         assert_eq!(b.pane_input("pane_6", tap()), Err("This pane isn't open now.".into()));
+        // no reason, and a sentence of the node's own
         core.close("pane_7", json!({}));
-        until("pane_7's", || b.pane_answer(other) == Some(PaneAnswer::Refused("This pane closed.".into())));
+        until("pane_7's", || b.pane_answer(other) == Some(PaneAnswer::Refused("It closed.".into())));
+        core.opened("pane_8");
+        until("pane_8 open", || b.panes()[2].state == pb::pane::State::STATE_OPEN);
+        let t = b.pane_input("pane_8", tap()).unwrap();
+        core.next_up();
+        core.close("pane_8", json!({"reason": "the extension stopped"}));
+        until("pane_8's", || b.pane_answer(t) == Some(PaneAnswer::Refused("The extension stopped.".into())));
     }
 
     #[test]
-    fn no_answer_in_time_is_refused_and_a_late_one_answers_nothing() {
+    fn a_pane_whose_node_went_is_away_and_says_so() {
+        let (core, mut b) = open();
+        let t = b.pane_input("pane_6", tap()).unwrap();
+        core.next_up();
+        core.close("pane_6", json!({"reason": "node_gone"}));
+        until("the refusal", || b.pane_answer(t) == Some(PaneAnswer::Refused("The machine's node went offline.".into())));
+        assert_eq!(b.panes()[0].state, pb::pane::State::STATE_AWAY);
+    }
+
+    #[test]
+    fn no_answer_in_time_lapses_and_a_late_one_answers_nothing() {
         let (core, mut b) = open();
         let t = b.pane_input("pane_6", tap()).unwrap();
         core.next_up();
         let v = b.version();
         std::thread::sleep(ANSWER_WITHIN / 2);
         assert_eq!(b.pane_answer(t), Some(PaneAnswer::Waiting));
-        until("its time to run out", || b.pane_answer(t) == Some(PaneAnswer::Refused(NO_ANSWER.into())));
+        until("its time to run out", || b.pane_answer(t) == Some(PaneAnswer::Lapsed));
         assert!(b.version() > v, "the view draws again");
         let next = b.pane_input("pane_7", tap()).unwrap();
         core.next_up();
-        core.say(json!({"pane": {"pane": {"id": "pane_6"}, "seq": "1", "set": {"blocks": [{"name": "h", "text": {"markdown": "Late"}}]}}}));
-        until("the late content", || blocks(&b, 0)[0]["text"]["markdown"] == json!("Late"));
-        assert_eq!(b.pane_answer(t), Some(PaneAnswer::Refused(NO_ANSWER.into())));
+        core.say(set(1, with("/1/input/actions/buttons/0/title", json!("Late"))));
+        until("the late content", || blocks(&b, 0)[1]["input"]["actions"]["buttons"][0]["title"] == json!("Late"));
+        assert_eq!(b.pane_answer(t), Some(PaneAnswer::Lapsed), "lapsed stays lapsed");
         assert_eq!(b.pane_answer(next), Some(PaneAnswer::Waiting), "another pane's isn't its");
+        assert!(b.pane_input("pane_6", tap()).is_ok(), "lapsed, its block takes another");
         assert_eq!(ANSWER_WITHIN, Duration::from_millis(1500), "(20 s outside tests)");
     }
 
@@ -579,7 +782,23 @@ mod tests {
         assert_eq!(p.state, pb::pane::State::STATE_OPEN);
         let snap = serde_json::to_value(p.snapshot.as_option().unwrap()).unwrap();
         assert_eq!((snap["format"].clone(), snap["board"].clone()), (json!("PANE_FORMAT_BOARD"), board));
+        // a board's items edited by their id
+        let p = edited(&p, &json!([{"putItems": {"items": [{"board": {"id": "ENG-1", "title": "Keeper", "state": "Done"}}]}}])).unwrap();
+        let snap = serde_json::to_value(p.snapshot.as_option().unwrap()).unwrap();
+        assert_eq!(snap["board"]["items"][0]["state"], json!("Done"));
+        assert_eq!(snap["format"], json!("PANE_FORMAT_BOARD"));
         assert_eq!(number(&json!("12")), Some(12));
         assert_eq!(number(&Value::Null), Some(0));
+    }
+
+    #[test]
+    fn a_block_is_found_by_its_name_inside_stacks_and_tabs() {
+        let c = content();
+        assert_eq!(block_in(&c, "go"), Some(&c[1]));
+        assert_eq!(block_in(&c, "inner"), Some(&c[5]["layout"]["stack"]["children"][0]));
+        assert_eq!(block_in(&c, "deep"), Some(&c[6]["layout"]["tabs"]["tabs"][0]["children"][0]));
+        assert_eq!(block_in(&c, "x"), None, "a tab's id isn't a block's name");
+        assert_eq!(block_in(&c, "nope"), None);
+        assert_eq!(block_in(&Value::Null, "go"), None);
     }
 }

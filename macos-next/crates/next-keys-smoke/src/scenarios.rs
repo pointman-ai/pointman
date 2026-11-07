@@ -225,6 +225,8 @@ fn panel_kind(s: &mut harness::Smoke, tile: u64) -> &'static str {
         Some(Panel::Workflows(_)) => "workflows",
         Some(Panel::Traces(_)) => "traces",
         Some(Panel::Trace(_, _)) => "trace",
+        Some(Panel::Panes(_)) => "panes",
+        Some(Panel::Kept(_)) => "kept",
     })
 }
 
@@ -1543,6 +1545,98 @@ fn g_panelfocus_one_mark(cx: &mut TestAppContext) {
     );
 }
 
+// ---- extension panes: the Extensions panel (next-panes) on the fixture's Release 18, its controls found by their
+// identifiers (AXIdentifier: Swift's pane-button-<block>-<button>, pane-submit-<block>, pane-credential-<block>), as
+// keys-smoke-ax.sh finds them with agent-desktop's `find --native-id`
+
+/// the node with this identifier
+fn node_named(s: &mut harness::Smoke, ident: &str) -> Option<next_ui::accesskit::NodeId> {
+    s.nodes().into_iter().find(|(_, n)| n.author_id() == Some(ident)).map(|(id, _)| next_ui::accesskit::NodeId(id))
+}
+
+/// the focused node's identifier
+fn focused_ident(s: &mut harness::Smoke) -> String {
+    let f = s.focused();
+    s.nodes().into_iter().find(|(id, _)| *id == f.0).and_then(|(_, n)| n.author_id().map(str::to_string)).unwrap_or_default()
+}
+
+/// A click, as agent-desktop's (AXPress), on the node with this identifier.
+fn click_named(s: &mut harness::Smoke, ident: &str) {
+    let node = node_named(s, ident).unwrap_or_else(|| panic!("no node {ident}"));
+    let click = next_ui::accesskit::ActionRequest {
+        action: next_ui::accesskit::Action::Click,
+        target_tree: next_ui::accesskit::TreeId::ROOT,
+        target_node: node,
+        data: None,
+    };
+    s.cx.update(|window, cx| next_ui::a11y::perform(cx, window, click));
+    s.draw();
+}
+
+/// ⌃W v, "ext" ↩ in its picker: the Extensions panel; then Release 18 opened by a click on its button.
+fn to_release_18(s: &mut harness::Smoke) {
+    in_the_posts(s, 1);
+    s.press("ctrl+w>v");
+    s.press("e x t enter");
+    let tile = s.focused_panel();
+    assert_eq!(panel_kind(s, tile), "panes", "Extensions, in the new panel");
+    click_named(s, "pane-open-pane_6");
+    assert!(node_named(s, "pane-button-go-ship").is_some(), "Release 18's controls are in the tree");
+}
+
+fn tab_to(s: &mut harness::Smoke, ident: &str) {
+    for _ in 0..12 {
+        if focused_ident(s) == ident {
+            return;
+        }
+        s.press("tab");
+    }
+    panic!("Tab never reached {ident}");
+}
+
+/// panes: a click on an action's button (Ship) taps it: it waits, saying so under the block
+#[gpui::test]
+fn g_panes_tap_an_action(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    to_release_18(&mut s);
+    click_named(&mut s, "pane-button-go-ship");
+    let said = s.nodes().into_iter().find(|(_, n)| n.author_id() == Some("pane-answer-go")).map(|(_, n)| n.label().unwrap_or_default().to_string());
+    assert_eq!(said.as_deref(), Some("Working…"), "sent, and waiting for the extension");
+    let ship = node_named(&mut s, "pane-button-go-ship").unwrap();
+    assert!(s.nodes().into_iter().any(|(id, n)| id == ship.0 && n.is_disabled()), "Ship waits while it's out");
+}
+
+/// panes: Tab to a form's box, typing goes in it, ↩ sends the form
+#[gpui::test]
+fn g_panes_submit_a_form(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    to_release_18(&mut s);
+    tab_to(&mut s, "pane-field-form-note");
+    s.type_text("ship");
+    let note = node_named(&mut s, "pane-field-form-note").unwrap();
+    let value = s.nodes().into_iter().find(|(id, _)| *id == note.0).and_then(|(_, n)| n.value().map(str::to_string));
+    assert_eq!(value.as_deref(), Some("ship"), "typed in the note");
+    s.press("enter");
+    let said = s.nodes().into_iter().find(|(_, n)| n.author_id() == Some("pane-answer-form")).map(|(_, n)| n.label().unwrap_or_default().to_string());
+    assert_eq!(said.as_deref(), Some("Sending…"), "↩ in the box sent the form");
+}
+
+/// panes: Tab goes round a pane's 8 controls and never stops on its credential
+#[gpui::test]
+fn g_panes_tab_skips_the_credential(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    to_release_18(&mut s);
+    assert!(node_named(&mut s, "pane-credential-token").is_some(), "the credential is shown");
+    let mut stops = vec![];
+    for _ in 0..9 {
+        s.press("tab");
+        stops.push(focused_ident(&mut s));
+    }
+    assert!(stops.iter().all(|i| i.starts_with("pane-") && i != "pane-credential-token"), "{stops:?}");
+    assert_eq!(stops[..8].iter().collect::<std::collections::HashSet<_>>().len(), 8, "{stops:?}");
+    assert_eq!(stops[0], stops[8], "and round to the first again: {stops:?}");
+}
+
 /// tracefocus: a trace panel below a thread takes ↓ and j (its list moves, the thread's posts don't); ⌥⌘↑ gives the
 /// keys back to the thread, whose posts take j again
 #[gpui::test]
@@ -1569,4 +1663,37 @@ fn g_tracefocus_trace_panel_keeps_keys(cx: &mut TestAppContext) {
     s.press("j");
     assert_ne!(s.read(|r| r.post_ix), post, "j moves the thread's posts again");
     assert_eq!(s.selected_id_in(traces), after_j, "and not the traces");
+}
+
+/// panels: ⌃⌘← → resize two panels a step at a time and ⌃⌘= evens them out, as the tree reads back: the divider's share
+/// (its value) and the panels' widths (their bounds)
+#[gpui::test]
+fn g_panels_resize_by_keys(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    in_the_posts(&mut s, 1);
+    s.press("ctrl+w>v");
+    s.press("1");
+    let ps = s.panels();
+    assert_eq!(ps.iter().map(|t| panel_kind(&mut s, *t)).collect::<Vec<_>>(), ["thread", "thread"], "two thread panels side by side");
+    assert_eq!(s.focused_panel(), ps[1], "the new one with the keys");
+    let tree = |s: &mut harness::Smoke| {
+        let nodes = s.nodes();
+        let share = nodes.iter().find(|(id, _)| *id == panels::A_DIVIDER0).and_then(|(_, n)| n.value().map(str::to_string)).expect("the divider's node");
+        let width = |t: u64| nodes.iter().find(|(id, _)| *id == panels::panel_node(t, panels::P_PANEL)).and_then(|(_, n)| n.bounds()).expect("a panel's bounds").width();
+        let (a, b) = (width(ps[0]), width(ps[1]));
+        (share, (100. * a / (a + b)).round() as i32)
+    };
+    let near = |got: (String, i32), share: &str, pct: i32| got.0 == share && (got.1 - pct).abs() <= 2;
+    let t = tree(&mut s);
+    assert!(near(t.clone(), "50 : 50", 50), "half each: {t:?}");
+    s.press("ctrl+cmd+left");
+    let t = tree(&mut s);
+    assert!(near(t.clone(), "45 : 55", 45), "⌃⌘←: the focused panel's edge a step left: {t:?}");
+    s.press("ctrl+cmd+right");
+    s.press("ctrl+cmd+right");
+    let t = tree(&mut s);
+    assert!(near(t.clone(), "55 : 45", 55), "⌃⌘→ twice: two steps right: {t:?}");
+    s.press("ctrl+cmd+=");
+    let t = tree(&mut s);
+    assert!(near(t.clone(), "50 : 50", 50), "⌃⌘=: even again: {t:?}");
 }

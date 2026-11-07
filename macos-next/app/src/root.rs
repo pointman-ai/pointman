@@ -295,6 +295,8 @@ impl Root {
     /// column and the open thread's posts, keeping the selection (by thread id) and not marking anything read.
     pub fn sync_board(&mut self, cx: &mut Context<Self>) {
         let _s = gpui::frame_stats::span("Root: sync_board (500 ms poll)");
+        self.keep_panels(cx);
+        self.open_wanted_projects(cx);
         if let Some((link, since)) = self.pending_link.clone() {
             if since.elapsed() > PENDING_LINK {
                 self.pending_link = None;
@@ -632,6 +634,13 @@ impl Root {
         // Open a Reference…'s picker is over the window: its keys first (⌘ keys go on)
         if self.refs.is_some() && self.references_key(ks, window, cx) {
             return true;
+        }
+        // Save Layout's name field has the keys: what's typed, ↩ and Esc are its own (⌘ keys go on)
+        if let Some(f) = &self.panels.naming
+            && f.focus_handle(cx).is_focused(window)
+            && !ks.modifiers.platform
+        {
+            return false;
         }
         let Some(stroke) = Stroke::from_gpui(ks) else { return false };
         let now = Instant::now();

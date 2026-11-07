@@ -6,6 +6,7 @@
 #[cfg(feature = "bench")]
 pub mod bench;
 pub mod columns;
+pub mod kept;
 pub mod layout;
 pub mod links;
 pub mod menus;

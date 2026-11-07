@@ -25,6 +25,10 @@ fn main() {
         let board = if bench_out.is_some() { next_board::bench_fixture(1000) } else { next_live::open_from_env() };
         #[cfg(not(feature = "bench"))]
         let board = next_live::open_from_env();
+        #[cfg(feature = "bench")]
+        let keep = if bench_out.is_some() { pointman_next::kept::Store::None } else { pointman_next::kept::Store::for_launch() };
+        #[cfg(not(feature = "bench"))]
+        let keep = pointman_next::kept::Store::for_launch();
         let window = cx
             .open_window(
                 WindowOptions {
@@ -53,6 +57,8 @@ fn main() {
             .unwrap();
         window
             .update(cx, |root, window, cx| {
+                // the panels as the last launch left them, kept from now on (the Mac app's place and shape); a bench run keeps none
+                root.restore_panels(keep, window, cx);
                 root.install_menus(cx);
                 window.focus(&root.focus);
                 cx.activate(true);

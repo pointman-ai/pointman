@@ -3766,6 +3766,7 @@ name = "next-live"
 version = "0.0.0"
 dependencies = [
  "base64 0.22.1",
+ "buffa-types",
  "chacha20poly1305",
  "futures",
  "hkdf",
@@ -4914,6 +4915,8 @@ dependencies = [
  "next-trace",
  "next-ui",
  "next-workflows",
+ "objc2-foundation 0.3.2",
+ "serde",
  "serde_json",
 ]
 
