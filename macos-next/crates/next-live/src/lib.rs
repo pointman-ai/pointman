@@ -1089,6 +1089,11 @@ impl Board for LiveBoard {
         self.shared.want_once(Want::PostThread(post.to_string()));
         None
     }
+
+    /// GetPost answered, with no thread: gone, or not yours to see
+    fn post_gone(&self, post: &str) -> bool {
+        matches!(self.shared.state.lock().unwrap().post_threads.get(post), Some(None))
+    }
 }
 
 /// The board the app opens: a live one when it knows a server and a token (`POINTMAN_SERVER` and `POINTMAN_TOKEN`),

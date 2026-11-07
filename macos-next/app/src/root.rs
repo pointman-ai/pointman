@@ -573,25 +573,34 @@ impl Root {
                 }
             }
             Link::Thread { thread, post } => {
-                if !self.open_thread_found(&thread) {
+                if !self.show_thread(&thread, cx) {
                     self.status = format!("Couldn't find {} on this board", links::words(link));
                     return true;
                 }
-                if let Some(post) = post {
-                    self.reveal(&thread, &post);
+                if let Some(post) = post
+                    && !self.reveal(&thread, &post)
+                {
+                    return self.not_in_thread(link, &thread, &post, cx);
                 }
             }
             Link::Post(post) => {
                 let Some(thread) = self.board.borrow().post_thread(&post) else {
+                    if self.board.borrow().post_gone(&post) {
+                        self.status = gone_post(&post);
+                        cx.notify();
+                        return true;
+                    }
                     self.pending_link = Some((link.to_string(), Instant::now()));
                     self.status = format!("Opening {}…", links::words(link));
                     return false;
                 };
-                if self.current_thread().as_deref() != Some(thread.as_str()) && !self.open_thread_found(&thread) {
+                if !self.show_thread(&thread, cx) {
                     self.status = format!("Couldn't find {} on this board", links::words(link));
                     return true;
                 }
-                self.reveal(&thread, &post);
+                if !self.reveal(&thread, &post) {
+                    return self.not_in_thread(link, &thread, &post, cx);
+                }
             }
             Link::Task(task) => {
                 let Some(place) = self.task_place(&task) else {
@@ -616,13 +625,61 @@ impl Root {
         true
     }
 
-    /// A link's post in the open thread: selected, with the keys in the posts, once they're drawn.
-    fn reveal(&mut self, thread: &str, post: &str) {
-        let Some(ix) = self.board.borrow().posts(thread).iter().position(|p| p.id == post) else { return };
+    /// A link's post in the open thread: selected, with the keys in the posts, once they're drawn (the posts view
+    /// scrolls to it, its bar on its leading edge). False: the thread's posts as the board has them haven't it.
+    fn reveal(&mut self, thread: &str, post: &str) -> bool {
+        let Some(ix) = self.board.borrow().posts(thread).iter().position(|p| p.id == post) else { return false };
         self.area = Area::Thread;
         self.post_ix = Some(ix);
         self.post_list.scroll_to_reveal_item(ix);
         self.reveal_post = Some(ix);
+        true
+    }
+
+    /// A link's thread on screen, the Mac app's way (PostJumps): the thread panel already showing it gets the focus,
+    /// with the window's views; the open thread stays as it is; else it opens in the window's thread panel. False: no
+    /// channel here has it.
+    fn show_thread(&mut self, thread: &str, cx: &mut Context<Self>) -> bool {
+        let other = self.panels.tiles.leaves().iter().find_map(|t| {
+            let key = t.content.key()?;
+            match self.panels.held.get(&key) {
+                Some(panels::Panel::Thread(Some(slot))) if slot.thread.as_deref() == Some(thread) => Some((t.id, key)),
+                _ => None,
+            }
+        });
+        if self.current_thread().as_deref() == Some(thread) {
+            return true;
+        }
+        if let Some((tile, key)) = other {
+            self.panels.tiles.focus(tile);
+            self.activate(&key, cx);
+            return true;
+        }
+        self.open_thread_found(thread)
+    }
+
+    /// A link's post that isn't in its thread's posts as the board has them (ThreadView.swift's notHere): gone, which
+    /// the status says in the Mac app's words; in another thread, which opens at it; in this one but not its posts (a
+    /// side thread's: not in Pointman Next yet); or not known yet (its posts, or where core says it is, still coming),
+    /// so it waits as a post's thread does (false).
+    fn not_in_thread(&mut self, link: &str, thread: &str, post: &str, cx: &mut Context<Self>) -> bool {
+        let (loaded, at, gone) = {
+            let b = self.board.borrow();
+            (b.post_count(thread) > 0, b.post_thread(post), b.post_gone(post))
+        };
+        match at {
+            _ if gone => self.status = gone_post(post),
+            Some(t) if t != thread => return self.open_link(&format!("pm:post:{post}"), cx),
+            Some(_) if loaded => self.status = format!("Post {} is in a side thread: side threads aren't in Pointman Next yet", number(post)),
+            _ => {
+                self.pending_link = Some((link.to_string(), Instant::now()));
+                self.status = format!("Opening post {}…", number(post));
+                cx.notify();
+                return false;
+            }
+        }
+        cx.notify();
+        true
     }
 
     /// A task by its id or ref: its project's key and its id. A ref names its project (VEL-47 is VEL's), so only
@@ -1060,6 +1117,10 @@ impl Root {
             }
             "thread.jump_latest" => {
                 self.post_list.scroll_to(ListOffset { item_ix: self.posts.len().saturating_sub(1), offset_in_item: px(0.) });
+                // the posts as drawn: the view's own list
+                if let Some(v) = self.posts_view.clone() {
+                    v.update(cx, |v, cx| v.jump_to_latest(cx));
+                }
                 true
             }
             "thread.mark_channel_read" | "list.mark_read" => {
@@ -1737,7 +1798,7 @@ impl Root {
         }
         self.posts_thread = Some(id);
         if let (Some(ix), Some(v)) = (self.reveal_post.take(), self.posts_view.clone()) {
-            v.update(cx, |v, cx| v.select(Some(ix), cx));
+            v.update(cx, |v, cx| v.land(ix, cx));
         }
         // The posts are drawn again only when they change or the window refreshes, so a keystroke in the reply box no longer
         // draws the thread (VEL-56: typing's draw 12.8 ms to 6.6 ms). POINTMAN_NEXT_CACHE=0 turns it off.
@@ -2086,6 +2147,16 @@ impl Screen for Root {
         }
         handled
     }
+}
+
+/// a post's number, as a link writes it (post_5401: 5401)
+fn number(post: &str) -> &str {
+    post.rsplit('_').next().unwrap_or(post)
+}
+
+/// What the status says for a link to a post core hasn't for you, in the Mac app's words (AppModel.place(of:))
+fn gone_post(post: &str) -> String {
+    format!("Post {} isn't there: it was deleted, or isn't yours to see", number(post))
 }
 
 /// Today's own places a ring opens: Needs you's ring the Needs you list, Asked's the Inbox (its Asked of you).

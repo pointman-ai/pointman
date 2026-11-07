@@ -714,6 +714,11 @@ pub trait Board {
     fn post_thread(&self, _post: &str) -> Option<String> {
         None
     }
+    /// whether core has said it hasn't this post for you (GetPost: not found, or not yours to see), so a link to it
+    /// says so rather than waiting for its thread
+    fn post_gone(&self, _post: &str) -> bool {
+        false
+    }
 
     // Pinned (docs/dev/pins.md; next-pinned). Read-only here: pinning and unpinning are VEL-46's.
 
@@ -867,6 +872,8 @@ pub struct FixtureBoard {
     status_lines: std::collections::HashMap<String, Vec<StatusLine>>,
     /// goes up with each change a test makes as the stream would bring it (`set_status`, `arrive`, `edit`): `version()`
     changes: u64,
+    /// posts core answers GetPost for with not found (`post_gone`): a link may name one (`add_jump_threads`)
+    gone: std::collections::HashSet<String>,
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -1025,7 +1032,7 @@ impl FixtureBoard {
             ("thr_30003".to_string(), response_of(BLOCKS))];
         FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), mac_updates: true,
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
-            machines: Default::default(), controlled: controlled_from_env(), status_lines: Default::default(), changes: 0 }
+            machines: Default::default(), controlled: controlled_from_env(), status_lines: Default::default(), changes: 0, gone: Default::default() }
     }
 
     /// The inputs answered as taken so far, applied to the panes' content as an extension would: a row ticked, a form's
@@ -1145,6 +1152,32 @@ impl FixtureBoard {
                 return;
             }
         }
+    }
+
+    /// Two threads for jumps to posts, as the Mac app's keys-smoke has its own core for them (main.swift's
+    /// jumpChecks), in #pm-pointman: "Jumps", thread 5000 of 300 posts (post_5000 its first, post_5299 its newest:
+    /// longer than a page of ListPosts), and "Another thread", 6000 of 30. post_5401 is gone: GetPost says not found
+    /// (`post_gone`).
+    pub fn add_jump_threads(&mut self) {
+        let at = |id: u64| 1_792_300_000 + (id % 1000) as i64 * 60;
+        for (thread, title, n) in [(5000u64, "Jumps", 300u64), (6000, "Another thread", 30)] {
+            let list: Vec<Post> = (thread..thread + n)
+                .map(|id| {
+                    let (who, name) = if id % 2 == 0 { ("mem_2", "james") } else { ("mem_20805", "velocity") };
+                    from(json!({"id": format!("post_{id}"), "thread": {"id": format!("thr_{thread}")},
+                                "author": {"id": who, "name": name}, "createdAt": iso(at(id)),
+                                "blocks": [{"id": format!("block_{id}"), "text": {"markdown": format!("Post {id} of the long thread.")}}]}))
+                })
+                .collect();
+            self.threads.push(("ch_3".into(), from(json!({
+                "id": format!("thr_{thread}"), "channel": {"id": "ch_3"}, "title": title, "startedBy": {"id": "mem_2", "name": "james"},
+                "createdAt": iso(at(thread)), "replies": n - 1, "preview": format!("Post {thread} of the long thread."),
+                "lastPostAt": iso(at(thread + n - 1)),
+            }))));
+            self.posts.push((format!("thr_{thread}"), std::sync::Arc::new(list)));
+        }
+        self.gone.insert("post_5401".into());
+        self.changes += 1;
     }
 
     pub fn uploads(&self) -> &[(String, Attachment, Vec<u8>)] {
@@ -1723,6 +1756,10 @@ impl Board for FixtureBoard {
 
     fn post_thread(&self, post: &str) -> Option<String> {
         self.posts.iter().find(|(_, ps)| ps.iter().any(|p| p.id == post)).map(|(t, _)| t.clone())
+    }
+
+    fn post_gone(&self, post: &str) -> bool {
+        self.gone.contains(post)
     }
 
     fn trace(&self, thread: &str) -> Option<pb::WaterfallView> {

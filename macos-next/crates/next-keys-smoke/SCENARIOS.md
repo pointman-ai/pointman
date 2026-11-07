@@ -2,10 +2,10 @@
 
 The SwiftUI app's keys-smoke (`macos/Tools/keys-smoke`) has **83 scenarios**: the 27 numbered sections
 of its default run (`main.swift`) and its 56 `KEYS_SMOKE_ONLY` groups. Each is one or more GPUI tests in
-`src/scenarios.rs` (130 in all), named for it: `sNN_…` for a section, `g_<group>_…` for a group. A scenario Next has part
+`src/scenarios.rs` (131 in all), named for it: `sNN_…` for a section, `g_<group>_…` for a group. A scenario Next has part
 of is split: what Next has is a test, the rest `#[ignore = "needs …"]`.
 
-Status on 2026-11-07 (round 4, s08 by keys, and the rounds since; round 17 took 8 off ignore: Show more, the status pill, ⇧F Show in Finder, the image's zoom, a pane's instructions, a post's machine by ⌥⌘L, a member's Traces kept for and Today's cards by clicks): **73 pass, 0 fail, 57 ignored** on the Mac (`cargo test -p next-keys-smoke`;
+Status on 2026-11-07 (round 4, s08 by keys, and the rounds since; round 17 took 8 off ignore: Show more, the status pill, ⇧F Show in Finder, the image's zoom, a pane's instructions, a post's machine by ⌥⌘L, a member's Traces kept for and Today's cards by clicks; round 18, jumps' main-thread half): **74 pass, 0 fail, 57 ignored** on the Mac (`cargo test -p next-keys-smoke`;
 `-- --include-ignored` runs the ignored ones too, and each fails with what it needs). Round 4 sorted the ignored into
 (a) what Next has and only needs hosting or wiring, and (b) what Next doesn't have yet (below), and made every (a) pass:
 **(a) 10 pass, 0 fail, 0 ignored; (b) 63 ignored.** Round 3 (44 pass, 0 fail, 68 ignored) added the terminal beside the thread (vel29/term2's,
@@ -87,7 +87,8 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | tasks | main.swift:3210 | `k k t`, `enter`, `cmd+i`, `space` | posts | T opens the post's task card | `g_tasks_task_card_from_a_post` | ignored: the task card from a post (post.task) |
 | search | SearchTasks.swift:53 | `cmd+f`, `AGC-16 enter`, `cmd+k` | search field | a task ref opens its card; ⌘K puts it first | `g_search_tasks_and_jump` | ignored: search (go.search) |
 | | | | | | `g_search_jump_to` | pass: ⌘K's half, Jump To (app/src/jump.rs) on what Next has: a ref typed whole first, a channel, Esc back to the reply box; Air: keys-smoke-ax.sh |
-| jumps | main.swift:3517 | `opt+cmd+u` | posts | a link lands on its post, marked | `g_jumps_post_links` | ignored: post links (pointman://) and thread.side_root |
+| jumps | main.swift:3517 | `cmd+j`, `opt+cmd+u` | posts | a link lands on its post, on screen, marked | `g_jumps_post_links` | pass: pointman:// and messageboard:// links to a post land on it, selected, on screen, its row the bar's 2 px in from the next post's: in the open thread; again after ⌘J; 290 posts back, and forward again over posts not drawn yet; in another panel's thread (that panel focused, none opened); a gone post's line in Swift's words. On next-board's `add_jump_threads` (Swift's own core: 5000 of 300 posts, 6000 of 30, 5401 gone). Next reads a thread whole (next-live's ListPosts, every page), so "further back than the loaded page" is far up a list whose rows aren't drawn yet |
+| | | | | | `g_jumps_side_threads` | ignored: side threads (vel29/term2's round 18): a post in a side thread opens it at the post, its panel named for its post, ⌥⌘U to that post in the thread |
 | pickers | PickerKeys.swift:10 | `4`, `down down enter`, `2`, `escape` | What goes here? | the Terminal picker by keys | `g_pickers_what_goes_here` | ignored: terminals as panels of their own and the Terminal picker (machines) |
 | opens | OpenMarks.swift:16 | `shift+y`, `k`, `g g` | thread list | an opened thread lands on its newest or first unread post | `g_opens_open_marks` | ignored: saved layouts (the pane area's: vel29/term2) and the post mark |
 | read | ReadCards.swift:34 | `enter`, `escape`, `delete` | read card | ↩ approves, Esc closes, ⌫ denies | `g_read_approval_card` | ignored: approvals (the read card) |
@@ -162,12 +163,12 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | `s08d_full_screen_panels` | `view.full_screen` (⌃⌘F) in `Root::run`; the menu had it |
 | `g_clicks_on_inbox_rows` | nothing in the app: the inbox's rows were there |
 
-**(b) Next doesn't have it yet: 57, ignored, each with what it needs** (s10, Today by keys, passes since VEL-48; the updates prompt since round 14; round 17's 8 since then). A screen, or a feature on a screen Next has
+**(b) Next doesn't have it yet: 57, ignored, each with what it needs** (s10, Today by keys, passes since VEL-48; the updates prompt since round 14; round 17's 8 since then; jumps split in round 18, its side threads' half here). A screen, or a feature on a screen Next has
 (the project board's task keys, the workflow editor's keys).
 
 | what's missing | n | what it is | tests |
 |---|---|---|---|
-| Side threads | 6 | side threads, their panel and post links | `g_replies_side_threads`, `g_sidelong_side_thread_paste`, `g_sideinpanel_side_thread_keys`, `g_sideheader_stays_put`, `g_navkeys_side_threads_and_post_items`, `g_jumps_post_links` |
+| Side threads | 6 | side threads, their panel and post links | `g_replies_side_threads`, `g_sidelong_side_thread_paste`, `g_sideinpanel_side_thread_keys`, `g_sideheader_stays_put`, `g_navkeys_side_threads_and_post_items`, `g_jumps_side_threads` |
 | Needs you, approvals, Today | 7 | Needs you's records, approvals, Today's badge, the other cards' clicks | `s13_needs_you_records_by_keys`, `s14_approvals_by_keys`, `g_read_approval_card`, `g_needsmenu_complete_and_dismiss`, `g_threadmenu_row_menu_and_keys`, `g_todaybadge_waiting_on_you`, `g_clicks_on_other_cards` |
 | Profiles and task cards | 8 | profiles, task cards, a post's task links | `g_files_profile_panel`, `g_refs_sidebar_you_and_your_profile`, `g_refs_post_tasks_and_author`, `g_refposts_mentions_and_post_refs`, `g_tasks_task_card_from_a_post`, `g_linktask_link_to_task`, `g_refcards_card_references`, `g_profiles_spawn_tab_completion` |
 | Posts | 4 | decision cards' Other…, text selection, the post mark | `s01e_decision_card_other_click`, `s01f_decision_card_own_words_newlines`, `s12_select_and_copy_post_text`, `g_opens_open_marks` |
