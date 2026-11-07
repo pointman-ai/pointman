@@ -566,14 +566,7 @@ impl SettingsView {
             match s.key.as_str() {
                 "down" if s.mods == 0 => self.found = (self.found + 1).min(self.hits.len().saturating_sub(1)),
                 "up" if s.mods == 0 => self.found = self.found.saturating_sub(1),
-                "escape" if s.mods == 0 => {
-                    if self.query(cx).is_empty() {
-                        self.side = Side::Pages;
-                        window.focus(&self.focus);
-                    } else {
-                        self.set_query("", cx);
-                    }
-                }
+                // Esc is the input's (it says `Escaped`, handled once, where the field is made)
                 _ => return false,
             }
             cx.notify();

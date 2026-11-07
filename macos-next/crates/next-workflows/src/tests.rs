@@ -98,11 +98,15 @@ fn typing_in_the_list_searches(cx: &mut TestAppContext) {
         assert_eq!(v.area, Area::Search);
         assert_eq!(v.shown.len(), 2, "canary, and cve-scan-fix");
     });
+    // Esc clears the search and keeps the keys there; Esc on the empty search gives them back
     cx.simulate_keystrokes("escape");
     v.read_with(cx, |v, _| {
-        assert_eq!(v.area, Area::List);
+        assert_eq!(v.area, Area::Search);
         assert_eq!(v.shown.len(), 14);
     });
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    v.read_with(cx, |v, _| assert_eq!(v.area, Area::List));
     // `/` and then any letter, keys too
     cx.simulate_keystrokes("/ r e l");
     v.read_with(cx, |v, cx| {

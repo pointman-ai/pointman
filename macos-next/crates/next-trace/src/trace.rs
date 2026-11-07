@@ -111,6 +111,16 @@ pub fn new(board: SharedBoard, thread: Option<String>, cx: &mut App) -> Entity<T
             cx.notify();
         })
         .detach();
+        // Esc in the filter (the input takes the key itself and says so): clear it, then the rows get the keys
+        cx.subscribe(&filter, |v: &mut TraceView, _, _: &next_ui::text_input::Escaped, cx| {
+            if v.filter_text.is_empty() {
+                v.want_rows_focus = true;
+            } else {
+                v.set_filter("", cx);
+            }
+            cx.notify();
+        })
+        .detach();
         // a live trace's playhead moves; four times a second is plenty at a trace's pace
         let ticker = cx.spawn(async move |this: gpui::WeakEntity<TraceView>, cx: &mut gpui::AsyncApp| {
             loop {
@@ -407,13 +417,8 @@ impl TraceView {
         let typing = self.filter.focus_handle(cx).is_focused(window);
         let k = &e.keystroke;
         if typing {
-            // the filter has the words; Esc clears it, ↓ goes to the rows
+            // the filter has the words; ↓ goes to the rows (Esc is the input's: see `Escaped`)
             match k.key.as_str() {
-                "escape" => {
-                    self.set_filter("", cx);
-                    window.focus(&self.focus);
-                    cx.stop_propagation();
-                }
                 "down" => {
                     window.focus(&self.focus);
                     self.first_match();

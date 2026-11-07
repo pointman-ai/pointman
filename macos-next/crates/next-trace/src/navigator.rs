@@ -96,10 +96,14 @@ pub fn new(board: SharedBoard, cx: &mut App) -> Entity<NavigatorView> {
             cx.notify();
         })
         .detach();
-        // Esc in the search (the input takes the key itself and says so): clear it, the keys back to the list
+        // Esc in the search (the input takes the key itself and says so): clear it, then the keys back to the list
         cx.subscribe(&search, |v: &mut NavigatorView, _, _: &next_ui::text_input::Escaped, cx| {
-            v.set_query("", cx);
-            v.want_focus = Some(v.focus.clone());
+            // the first Esc clears and keeps the keys here; Esc on an empty field gives them back
+            if v.query.is_empty() {
+                v.want_focus = Some(v.focus.clone());
+            } else {
+                v.set_query("", cx);
+            }
             cx.notify();
         })
         .detach();
@@ -791,7 +795,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn esc_in_the_search_clears_it_and_gives_the_keys_back(cx: &mut TestAppContext) {
+    fn esc_in_the_search_clears_it_then_gives_the_keys_back(cx: &mut TestAppContext) {
         cx.update(|cx| {
             next_theme::install(cx, "night");
             next_ui::text_input::bind_keys(cx);
@@ -804,7 +808,11 @@ mod tests {
         v.read_with(cx, |v, _| assert_eq!(v.listed(), ["38611"]));
         cx.update(|window, cx| assert!(v.read(cx).search.focus_handle(cx).is_focused(window)));
         cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
         v.read_with(cx, |v, _| assert_eq!(v.listed().len(), 14, "the search is cleared"));
+        cx.update(|window, cx| assert!(v.read(cx).search.focus_handle(cx).is_focused(window), "and keeps the keys"));
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
         cx.update(|window, cx| {
             assert!(v.read(cx).focus.is_focused(window), "the list has the keys");
             assert!(!v.read(cx).search.focus_handle(cx).is_focused(window));

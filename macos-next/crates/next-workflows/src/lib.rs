@@ -185,6 +185,8 @@ pub struct WorkflowsView {
     searched: String,
     pub open: Option<Open>,
     pub area: Area,
+    /// the rows take the keys at the next frame (Esc in an empty search)
+    focus_rows: bool,
     /// a line at the foot: a sequence's keys so far, or what isn't built yet
     pub status: String,
     /// now, for "3 h ago": the clock's, or a test's
@@ -210,18 +212,16 @@ pub fn view(board: SharedBoard, cx: &mut App) -> Entity<WorkflowsView> {
             cx.notify();
         })
         .detach();
-        // Esc in the search (the input takes the key itself and says so): clear it, back to the rows
+        // Esc in the search (the input takes the key itself and says so): clear it, then back to the rows
         cx.subscribe(&search, |v: &mut WorkflowsView, _, _: &next_ui::text_input::Escaped, cx| {
+            // the first Esc clears and keeps the keys here; Esc on an empty field gives them back
             if !v.searched.is_empty() {
                 v.set_search("", cx);
+                cx.notify();
+                return;
             }
             v.area = Area::List;
-            let focus = v.focus.clone();
-            cx.defer(move |cx| {
-                if let Some(w) = cx.active_window() {
-                    w.update(cx, |_, window, _| window.focus(&focus)).ok();
-                }
-            });
+            v.focus_rows = true;
             cx.notify();
         })
         .detach();
@@ -238,6 +238,7 @@ pub fn view(board: SharedBoard, cx: &mut App) -> Entity<WorkflowsView> {
             searched: String::new(),
             open: None,
             area: Area::List,
+            focus_rows: false,
             status: String::new(),
             now,
             scroll: ScrollHandle::new(),
@@ -393,10 +394,8 @@ impl WorkflowsView {
         let Some(stroke) = Stroke::from_gpui(ks) else { return false };
         let now = Instant::now();
         if self.area == Area::Search {
-            if stroke.key == "escape" || stroke.key == "down" {
-                if stroke.key == "escape" && !self.searched.is_empty() {
-                    self.set_search("", cx);
-                }
+            // Esc is the input's (it says `Escaped`, handled once, where the field is made)
+            if stroke.key == "down" {
                 self.area = Area::List;
                 window.focus(&self.focus);
                 cx.notify();
@@ -1278,6 +1277,9 @@ fn json_lines(v: &serde_json::Value, p: &Palette) -> AnyElement {
 
 impl Render for WorkflowsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.focus_rows) {
+            window.focus(&self.focus);
+        }
         let seen = self.rects.borrow().get(&A_CANVAS).copied();
         if seen.is_some() {
             self.canvas_px.set(seen);

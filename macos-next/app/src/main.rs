@@ -2,6 +2,8 @@
 //! the menu bar menus.rs; keys come from keys/keys.toml (next-actions), themes from themes/*.toml (next-theme).
 
 mod menus;
+#[cfg(test)]
+mod esc_rule;
 mod root;
 mod sidebar;
 mod thread;
