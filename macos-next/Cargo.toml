@@ -41,3 +41,8 @@ next-ui = { path = "crates/next-ui" }
 next-example = { path = "crates/next-example" }
 next-panes = { path = "crates/next-panes" }
 next-posts = { path = "crates/next-posts" }
+
+# xattr 0.2.3 (via gpui -> zed-async-tar) reads libc::ENOATTR, which libc has no value of on Linux; the copy uses
+# ENODATA there (what ENOATTR is on Linux). Drop when zed-async-tar moves to xattr 1.x.
+[patch.crates-io]
+xattr = { path = "patches/xattr" }
