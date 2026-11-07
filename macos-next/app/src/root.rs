@@ -36,6 +36,9 @@ pub mod refs;
 /// Jump To… (⌘K), a sheet over the window (a child of this module: it reaches the window's fields)
 #[path = "jump.rs"]
 pub mod jump;
+/// Keyboard Shortcuts (⌘/), a sheet over the window
+#[path = "keymap.rs"]
+pub mod keymap;
 use panels::Panels;
 
 // accessibility node ids: the app shell's, all below 50,000 (screen crates have 100,000 and up)
@@ -156,6 +159,8 @@ pub struct Root {
     /// Jump To… (⌘K) while its sheet is up (jump.rs)
     pub jump: Option<jump::Jump>,
     jump_deferred: Option<jump::Item>,
+    /// Keyboard Shortcuts' sheet is up (keymap.rs)
+    pub keymap: bool,
     /// the node Root last said had the keys (`Screen::focus`): the tree is sent again when they move to another
     a11y_focus: Option<NodeId>,
 }
@@ -241,6 +246,7 @@ impl Root {
             refs_deferred: None,
             jump: None,
             jump_deferred: None,
+            keymap: false,
             a11y_focus: None,
         };
         root.refresh_rows();
@@ -712,6 +718,10 @@ impl Root {
             cx.notify();
             return true;
         }
+        // Keyboard Shortcuts' sheet is over the window: Esc and ↩ are its (⌘ keys go on)
+        if self.keymap && self.keymap_key(ks, window, cx) {
+            return true;
+        }
         // Jump To's sheet is over the window: its keys first (⌘ keys go on)
         if self.jump.is_some() && self.jump_key(ks, window, cx) {
             return true;
@@ -1001,6 +1011,7 @@ impl Root {
             "view.terminal" => self.show_terminal(window, cx),
             "task.references" => self.open_references(window, cx),
             "go.jump" => self.open_jump(window, cx),
+            "view.shortcuts" | "list.shortcuts" | "post.shortcuts" => self.open_keymap(window),
             t if t.starts_with("terminal.") => {
                 let (on, other) = (self.place == Place::Terminals, self.shows_view() && self.place != Place::Terminals);
                 self.terminals.run(t, on, other, window, cx)
@@ -1429,6 +1440,7 @@ impl Render for Root {
             .when(view.is_none(), |d| d.child(middle).child(detail))
             .children(self.references_element(cx))
             .children(self.jump_element(cx))
+            .children(self.keymap_element(window, cx))
             // last: a terminal this frame didn't draw comes off the window
             .children(Terminals::sweep())
     }
@@ -1768,6 +1780,14 @@ impl Screen for Root {
             }
             None => focus,
         };
+        // Keyboard Shortcuts' sheet, over the window, with the focus
+        let focus = match self.keymap_nodes(&mut nodes) {
+            Some(sheet) => {
+                kids.push(sheet);
+                Some(sheet)
+            }
+            None => focus,
+        };
         root.set_children(kids);
         nodes.push((NodeId(A_ROOT), root));
         Fragment { root: NodeId(A_ROOT), nodes, focus }
@@ -1805,6 +1825,10 @@ impl Screen for Root {
             (A11yAction::Click, i) if (panels::A_PANEL0..panels::A_PANELS_END).contains(&i) => self.panel_click(i),
             (A11yAction::Click, i) if (refs::A_REFS_ROW0..refs::A_REFS_ROW0 + 30).contains(&i) => self.references_click(i),
             (A11yAction::Click, i) if (jump::A_JUMP_ROW0..jump::A_JUMP_ROW0 + 30).contains(&i) => self.jump_click(i),
+            (A11yAction::Click, keymap::A_KEYMAP_DONE) if self.keymap => {
+                self.keymap = false;
+                true
+            }
             _ => false,
         };
         if handled {
@@ -2228,6 +2252,46 @@ mod tests {
         // and the sidebar alone has them again
         root.update_in(cx, |r, window, cx| r.run("focus.sidebar", window, cx));
         assert_eq!(ax_focus(cx), (A_SIDE, Role::List), "the sidebar after the thread");
+    }
+
+    /// Keyboard Shortcuts: ⌘/ from anywhere and ? in the thread list open the sheet (a dialog in the tree, with the focus);
+    /// Esc closes it; ⌘K's "Keyboard Shortcuts" row opens it too.
+    #[gpui::test]
+    fn the_key_map_opens_by_its_keys_and_from_jump_to(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            next_theme::install(cx, "night");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(next_board::fixture(), Settings::default(), window, cx)
+        });
+        cx.update(|window, cx| {
+            a11y::add_screen(cx, &root);
+            window.focus(&root.read(cx).focus);
+        });
+        let sheet_focused = |cx: &mut gpui::VisualTestContext| ax_focus(cx).0 == keymap::A_KEYMAP;
+        assert!(key(&root, cx, "cmd-/"), "⌘/");
+        assert!(root.read_with(cx, |r, _| r.keymap));
+        assert!(sheet_focused(cx), "the sheet has the focus");
+        assert!(key(&root, cx, "escape"));
+        assert!(!root.read_with(cx, |r, _| r.keymap), "Esc closes it");
+        // ? in the thread list
+        root.update(cx, |r, _| {
+            r.open_place(Place::Inbox);
+            r.area = Area::List;
+        });
+        assert!(key(&root, cx, "shift-/"), "? (⇧/)");
+        assert!(root.read_with(cx, |r, _| r.keymap), "? in the list");
+        assert!(key(&root, cx, "escape"));
+        // from Jump To: "short" ↩
+        assert!(key(&root, cx, "cmd-k"));
+        for k in ["s", "h", "o", "r", "t"] {
+            key(&root, cx, k);
+        }
+        assert_eq!(root.read_with(cx, |r, _| r.jump_items().first().map(|i| i.title.clone())).as_deref(), Some("Keyboard Shortcuts"));
+        assert!(key(&root, cx, "enter"));
+        root.read_with(cx, |r, _| assert!(r.keymap && r.jump.is_none(), "Jump To gone, the key map up"));
     }
 
     /// Today is the middle column's while it's the place (the Swift app's content column), with the open thread beside it:
