@@ -760,16 +760,22 @@ fn g_refs_says_why_where_it_has_none(cx: &mut TestAppContext) {
 
 // ---- 4. ⌘B (main.swift:4489)
 
-/// 4. ⌘B hides the sidebar and shows it again
+/// 4. ⌘B hides the sidebar and shows it again, in the tree too. Every frame's tree goes through macOS's adapter's
+/// consumer (the harness's `draw`): the one after ⌘B made it panic and the app abort, the hidden sidebar's nodes still
+/// sent with nothing listing them.
 #[gpui::test]
 fn s04_cmd_b_hides_and_shows_the_sidebar(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
+    let sidebar = |s: &mut harness::Smoke| s.nodes().iter().any(|(_, n)| n.label() == Some("Sidebar"));
     assert!(s.read(|r| r.sidebar_shown));
+    assert!(sidebar(&mut s), "the sidebar is in the tree");
     s.press("cmd+b");
     assert!(!s.read(|r| r.sidebar_shown), "⌘B hides the sidebar");
+    assert!(!sidebar(&mut s), "and the tree has no sidebar");
     assert_ne!(s.area(), Area::Sidebar, "the keys leave the hidden sidebar");
     s.press("cmd+b");
     assert!(s.read(|r| r.sidebar_shown), "⌘B shows it again");
+    assert!(sidebar(&mut s), "in the tree too");
     assert_eq!(s.place(), Place::Today, "and nothing else moved");
 }
 

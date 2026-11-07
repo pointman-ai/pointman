@@ -30,11 +30,24 @@ fn scratch_settings() {
 pub struct Smoke<'a> {
     pub root: Entity<Root>,
     pub cx: &'a mut VisualTestContext,
+    /// the window's tree as macOS's adapter holds it: every frame's update goes through it, as the app's window sends
+    /// it, so an update the adapter would panic on (and abort the app) fails the scenario
+    tree: Option<accesskit_consumer::Tree>,
     /// one window at a time: the settings file and the reply box's drafts beside it are the process's
     _alone: MutexGuard<'static, ()>,
 }
 
 static ALONE: Mutex<()> = Mutex::new(());
+
+/// The adapter's side of an update (AppKit's notifications): nothing to tell here.
+struct Unheard;
+
+impl accesskit_consumer::TreeChangeHandler for Unheard {
+    fn node_added(&mut self, _: &accesskit_consumer::NodeRef) {}
+    fn node_updated(&mut self, _: &accesskit_consumer::NodeRef, _: &accesskit_consumer::NodeRef) {}
+    fn focus_moved(&mut self, _: Option<&accesskit_consumer::NodeRef>, _: Option<&accesskit_consumer::NodeRef>) {}
+    fn node_removed(&mut self, _: &accesskit_consumer::NodeRef) {}
+}
 
 /// Opens the main window on the fixture board, with the keys where the app starts them (the sidebar, on Today).
 pub fn open(cx: &mut TestAppContext) -> Smoke<'_> {
@@ -58,7 +71,7 @@ pub fn open(cx: &mut TestAppContext) -> Smoke<'_> {
         window.focus(&root.read(cx).focus);
         pointman_next::monitor_keys(root.clone(), window.window_handle().window_id(), cx).detach();
     });
-    let mut s = Smoke { root, cx, _alone: alone };
+    let mut s = Smoke { root, cx, tree: None, _alone: alone };
     s.draw();
     s
 }
@@ -101,6 +114,11 @@ impl Smoke<'_> {
         self.cx.run_until_parked();
         self.cx.update(|window, cx| window.draw(cx).clear());
         self.cx.run_until_parked();
+        let update = self.cx.update(|window, cx| a11y::tree_update(cx, window));
+        match &mut self.tree {
+            Some(tree) => tree.update_and_process_changes(update, &mut Unheard),
+            None => self.tree = Some(accesskit_consumer::Tree::new(update, true)),
+        }
     }
 
     pub fn read<T>(&mut self, f: impl FnOnce(&Root) -> T) -> T {
