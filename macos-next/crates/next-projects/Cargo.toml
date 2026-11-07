@@ -15,3 +15,7 @@ next-ui.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+
+[[example]]
+name = "demo-projects"
+path = "examples/demo.rs"
