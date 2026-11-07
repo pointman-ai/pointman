@@ -146,12 +146,6 @@ fn s02_enter_on_the_list_replies(cx: &mut TestAppContext) {
 needs! {
     /// 2. l on the thread list goes into the thread's posts
     s02_l_goes_into_the_posts => "needs list.select_post (l) in Root::run";
-    /// 5. a terminal with the keys keeps ⌃W and ⌃C, and ⌘D still splits
-    s05_terminal_keeps_ctrl_w_and_ctrl_c => "needs the terminal in the main window";
-    /// 7 (the terminal's part). ⌥H from a terminal moves the keys and isn't typed there; ⌃W stays the shell's
-    s07_your_opt_h_from_a_terminal => "needs a terminal in a panel (next-terminal, vel29/term2's)";
-    /// 8 (the terminal's part). ⌥H from a terminal: typing goes on in the left thread's reply box
-    s08_from_a_terminal_to_the_left_reply_box => "needs a terminal in a panel (next-terminal, vel29/term2's)";
     /// 8b. raised panels in the window's header: buttons clear, a title click selects, no window drag
     s08b_panels_in_the_header => "needs panels raised into the window's title bar (a test window has none)";
     /// 8c. the title bar's drag region leaves out raised panels
@@ -159,9 +153,7 @@ needs! {
     /// 8d. full screen: panels stay under the toolbar
     s08d_full_screen_panels => "needs full screen (view.full_screen)";
     /// 8e. 4 picks Terminal with a terminal panel open; two terminal panels draw their own shells
-    s08e_many_terminal_panels => "needs a terminal in a panel (next-terminal, vel29/term2's)";
-    /// 8f. an agent's terminal from its thread is a read-only panel with Take over / Give back
-    s08f_agent_terminal_panel => "needs a terminal in a panel (next-terminal, vel29/term2's)";
+    s08e_many_terminal_panels => "needs terminals as panels of their own: Next's one terminal sits beside the panels (vel29/term2's), not in a tile, so What goes here?'s 4 can't place one";
     /// 9. app.links.open: a web link opens a page panel beside the thread, or the browser
     s09_links_open_in_a_page_panel => "needs the page panel (a native web view in a panel)";
     /// 10. ⌃⌘N goes to Today and types a todo; ⇧⌘Y opens its history, Esc closes it
@@ -299,6 +291,60 @@ fn s08_typing_goes_with_the_focus(cx: &mut TestAppContext) {
     assert!(s.read(|r| r.post_ix).is_some(), "and its posts take j");
 }
 
+/// 8 (the tree). two thread panels side by side: both threads' posts and both reply boxes are in the tree at once, each
+/// list named for its thread and its posts named, at ids scoped by its panel; a click on the left one's post, from the
+/// tree, selects it in the left panel and nowhere else
+#[gpui::test]
+fn s08_two_thread_panels_both_in_the_tree(cx: &mut TestAppContext) {
+    use next_ui::a11y::{self, SCOPE};
+    use next_ui::accesskit::{Action, ActionRequest, NodeId, Role, TreeId};
+    let mut s = harness::open(cx);
+    in_the_posts(&mut s, 2);
+    let titles = s.read(|r| [r.items[0].title.clone(), r.items[1].title.clone()]);
+    s.press("ctrl+w>v");
+    s.press("1");
+    s.update(|r, _| r.open_item(1));
+    let row = s.panels();
+    assert_eq!(row.iter().map(|t| panel_kind(&mut s, *t)).collect::<Vec<_>>(), ["thread", "thread"]);
+    let scopes = s.read(|r| row.iter().map(|t| r.scope_of(*t)).collect::<Vec<_>>());
+    assert!(scopes.iter().all(|k| *k > 0) && scopes[0] != scopes[1], "a scope each: {scopes:?}");
+
+    let nodes = s.nodes();
+    let node = |id: u64| nodes.iter().find(|(n, _)| *n == id).map(|(_, n)| n.clone());
+    for (k, title) in scopes.iter().zip(&titles) {
+        let list = node(k * SCOPE + 100_000).unwrap_or_else(|| panic!("the posts of {title} at scope {k}"));
+        assert_eq!(list.role(), Role::List);
+        assert_eq!(list.label(), Some(format!("Posts in {title}").as_str()), "the list is named for its thread");
+        assert!(!list.children().is_empty(), "{title} has posts in the tree");
+        for c in list.children() {
+            assert!(c.0 / SCOPE == *k, "its posts are in its scope");
+            assert!(node(c.0).and_then(|n| n.label().map(|l| !l.is_empty())).unwrap_or(false), "each post of {title} has a name");
+        }
+        let input = node(k * SCOPE + 110_001).unwrap_or_else(|| panic!("the reply box of {title}"));
+        assert!(input.label().is_some(), "its reply box's field has a name");
+    }
+    assert!(!nodes.iter().any(|(id, _)| (100_000..120_000).contains(id)), "no thread view left at the window's own ids");
+
+    // a click from the tree on the left panel's first drawn post (one off screen has another id once it's drawn): it's
+    // selected there, and the right one has none selected
+    let drawn = |id: &NodeId| (100_100..109_000).contains(&(id.0 % SCOPE));
+    let first = *node(scopes[0] * SCOPE + 100_000).unwrap().children().iter().find(|c| drawn(c)).expect("a drawn post on the left");
+    let click = ActionRequest { action: Action::Click, target_tree: TreeId::ROOT, target_node: first, data: None };
+    s.cx.update(|window, cx| a11y::perform(cx, window, click));
+    s.draw();
+    let nodes = s.nodes();
+    let selected = |k: u64| nodes.iter().filter(|(id, n)| id / SCOPE == k && n.role() == Role::ListItem && n.is_selected() == Some(true)).map(|(id, _)| NodeId(*id)).collect::<Vec<_>>();
+    assert_eq!(selected(scopes[0]), [first], "the left panel's post is selected");
+    assert!(selected(scopes[1]).is_empty(), "nothing in the right panel");
+
+    // one panel again: the thread is back at the window's own ids
+    s.press("cmd+w");
+    assert_eq!(s.panels().len(), 1);
+    let nodes = s.nodes();
+    assert!(nodes.iter().any(|(id, _)| *id == 100_000), "the posts at 100_000");
+    assert!(!nodes.iter().any(|(id, _)| *id >= SCOPE), "no scoped ids with one panel");
+}
+
 /// 8c (2). an empty panel moves as any other: ⌃⇧⌘← from its picker; a click on its bar's × closes it
 #[gpui::test]
 fn s08c_empty_panel_moves(cx: &mut TestAppContext) {
@@ -337,6 +383,150 @@ fn s08d_picker_numbers(cx: &mut TestAppContext) {
     assert_eq!(s.focused_panel(), again, "the keys back in the empty panel");
     s.press("1");
     assert_eq!(panel_kind(&mut s, again), "thread", "1: Thread");
+}
+
+// ---- 5, 7, 8, 8f, 11: the terminal beside the thread (vel29/term2's: Next's terminal is beside the panels, on the
+// window's right, as the SwiftUI app's terminal panel is beside the thread)
+
+/// Show Terminal (⌃`) in the open thread: the terminal beside it, with the keys.
+#[cfg(target_os = "macos")]
+fn terminal_beside(s: &mut harness::Smoke) -> gpui::Entity<next_terminal::TerminalPane> {
+    s.press("ctrl+`");
+    s.cx.update(|window, cx| next_terminal::focused(window, cx)).expect("⌃`: the terminal beside the thread has the keys")
+}
+
+#[cfg(target_os = "macos")]
+fn terminal_has_keys(s: &mut harness::Smoke) -> bool {
+    s.cx.update(|window, cx| next_terminal::focused(window, cx)).is_some()
+}
+
+/// 5. a terminal with the keys keeps ⌃W and ⌃C, and ⌘D still splits
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn s05_terminal_keeps_ctrl_w_and_ctrl_c(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    in_the_posts(&mut s, 1);
+    terminal_beside(&mut s);
+    let n = s.panels().len();
+    s.press("ctrl+w");
+    assert!(s.read(|r| r.keys.pending.is_none()), "⌃W is the shell's: no ⌃W waits in the window");
+    s.press("v");
+    s.press("ctrl+c");
+    assert_eq!(s.panels().len(), n, "⌃W v opened no panel");
+    assert!(terminal_has_keys(&mut s), "the terminal keeps the keys through ⌃W and ⌃C");
+    s.press("cmd+d");
+    assert_eq!(s.panels().len(), n + 1, "⌘D still opens a panel");
+}
+
+/// 7 (the terminal's part). your ⌥H from the terminal moves the keys to the panel left of it, and isn't the
+/// terminal's; ⌃W stays the shell's
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn s07_your_opt_h_from_a_terminal(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    s.your_keys(OPT_H_L);
+    in_the_posts(&mut s, 1);
+    let thread = s.thread();
+    let pane = terminal_beside(&mut s);
+    s.press("ctrl+w");
+    assert!(terminal_has_keys(&mut s) && s.read(|r| r.keys.pending.is_none()), "⌃W stays the shell's");
+    s.press("escape");
+    let keys_before = s.cx.read_entity(&pane, |p, _| p.stats.keys.len());
+    s.press("opt+h");
+    assert!(!terminal_has_keys(&mut s), "⌥H took the keys from the terminal");
+    assert_eq!((s.area(), s.thread()), (Area::Thread, thread), "to the thread's panel, left of the terminal");
+    assert!(!s.typing(), "its posts, as the keys came from them");
+    assert_eq!(s.cx.read_entity(&pane, |p, _| p.stats.keys.len()), keys_before, "⌥H wasn't the terminal's");
+    s.press("j");
+    assert!(s.read(|r| r.post_ix).is_some(), "the posts take j again");
+}
+
+/// 8 (the terminal's part). two threads side by side, the right one's reply box typing; the terminal takes the keys,
+/// then ⌥H from it: typing goes on in the reply box of the thread left of the terminal
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn s08_from_a_terminal_to_the_left_reply_box(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    s.your_keys(OPT_H_L);
+    in_the_posts(&mut s, 2);
+    s.press("ctrl+w>v");
+    s.press("1");
+    s.update(|r, _| r.open_item(1));
+    let east = s.panels()[1];
+    let east_thread = s.thread();
+    s.press("opt+cmd+r");
+    s.type_text("a");
+    let east_box = s.read(|r| r.reply.entity_id());
+    terminal_beside(&mut s);
+    assert!(!s.typing(), "the terminal has the keys, not the reply box");
+    s.press("opt+h");
+    assert!(!terminal_has_keys(&mut s));
+    assert_eq!((s.focused_panel(), s.thread()), (east, east_thread), "the thread left of the terminal");
+    assert!(s.typing() && s.read(|r| r.reply.entity_id()) == east_box, "its reply box has the keys again");
+    s.type_text("b");
+    assert_eq!(s.reply_text(), "ab", "typing goes on where it was");
+}
+
+/// 8f. an agent's terminal from its thread: velocity posts in Planning, so Show Terminal opens their session beside
+/// it, read-only, with Take over; Take over gives it your keys, Give back takes them away again
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn s08f_agent_terminal_beside_its_thread(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    s.update(|r, _| {
+        let ch = r
+            .board
+            .borrow()
+            .channels()
+            .iter()
+            .find(|c| r.board.borrow().threads(&c.id).iter().any(|t| t.id == "thr_28818"))
+            .map(|c| c.id.clone())
+            .expect("Planning's channel");
+        r.open_place(Place::Channel(ch));
+        let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("thr_28818")).expect("Planning");
+        r.open_item(ix);
+        r.area = Area::List;
+    });
+    let pane = terminal_beside(&mut s);
+    let (kind, on, title) = s.cx.read_entity(&pane, |p, _| (p.kind(), p.keys_on(), p.title()));
+    assert_eq!((kind, on), (next_terminal::Kind::Session, false), "an agent's session, read-only");
+    assert_eq!(title, "@velocity's session");
+    let button = |s: &mut harness::Smoke, name: &str| s.nodes().into_iter().any(|(id, n)| (140_000..150_000).contains(&id) && n.label() == Some(name));
+    assert!(button(&mut s, "Take over") && !button(&mut s, "Give back"), "its header offers Take over");
+    s.with_window(|r, window, cx| r.run("terminal.take_over", window, cx));
+    assert!(s.cx.read_entity(&pane, |p, _| p.keys_on()), "Take over: your keys go to the session");
+    assert!(button(&mut s, "Give back"), "and the header offers Give back");
+    s.with_window(|r, window, cx| r.run("terminal.give_back", window, cx));
+    assert!(!s.cx.read_entity(&pane, |p, _| p.keys_on()), "Give back: read-only again");
+}
+
+/// 11. ⌘= ⌘- ⌘0 in a terminal size its font, not the window
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn s11_terminal_font_zoom(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    in_the_posts(&mut s, 1);
+    let pane = terminal_beside(&mut s);
+    let zoom = s.read(|r| r.zoom);
+    for (k, own) in [("cmd+=", "terminal.font_bigger"), ("cmd+-", "terminal.font_smaller"), ("cmd+0", "terminal.font_reset")] {
+        s.press(k);
+        assert_eq!(s.cx.read_entity(&pane, |p, _| p.stats.last_action.clone()).as_deref(), Some(own), "{k} is the terminal's");
+        assert_eq!(s.read(|r| r.zoom), zoom, "{k}: the window's zoom stays");
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+needs! {
+    /// 5. a terminal with the keys keeps ⌃W and ⌃C, and ⌘D still splits
+    s05_terminal_keeps_ctrl_w_and_ctrl_c => "the terminal is the Mac's (Ghostty's view)";
+    /// 7 (the terminal's part). ⌥H from a terminal moves the keys and isn't typed there; ⌃W stays the shell's
+    s07_your_opt_h_from_a_terminal => "the terminal is the Mac's (Ghostty's view)";
+    /// 8 (the terminal's part). ⌥H from a terminal: typing goes on in the left thread's reply box
+    s08_from_a_terminal_to_the_left_reply_box => "the terminal is the Mac's (Ghostty's view)";
+    /// 8f. an agent's terminal from its thread is read-only with Take over / Give back
+    s08f_agent_terminal_beside_its_thread => "the terminal is the Mac's (Ghostty's view)";
+    /// 11. ⌘= ⌘0 in a terminal size its font, not the app
+    s11_terminal_font_zoom => "the terminal is the Mac's (Ghostty's view)";
 }
 
 // ---- 4. ⌘B (main.swift:4489)
@@ -443,8 +633,6 @@ fn s11_opt_cmd_r_replies_and_shift_cmd_i_is_the_inbox(cx: &mut TestAppContext) {
 }
 
 needs! {
-    /// 11. ⌘= ⌘0 in a terminal size its font, not the app
-    s11_terminal_font_zoom => "needs the terminal in the main window";
     /// 12. text in a post selects with the mouse and copies; y copies the post; a table copies tab-separated
     s12_select_and_copy_post_text => "needs text selection in posts and post.copy_text (y)";
     /// 13. Needs you's records: j through posts and records, ↩ presses a record's button, e keeps or dismisses
@@ -751,7 +939,7 @@ needs! {
     /// jumps: a post link lands on the post, marked, in other panels and side threads; ⌥⌘U to the side thread's post
     g_jumps_post_links => "needs post links (pointman://) and thread.side_root";
     /// pickers: What goes here?'s 4 swaps in the Terminal picker; ↓↓↩ picks a machine; Esc back
-    g_pickers_what_goes_here => "needs a terminal in a panel (next-terminal, vel29/term2's): What goes here?'s 4 says so";
+    g_pickers_what_goes_here => "needs terminals as panels of their own and the Terminal picker (machines): Next's terminal sits beside the panels, so What goes here?'s 4 says so";
     /// opens: an opened thread lands on its newest or first unread post, marked; layouts mark only new posts
     g_opens_open_marks => "needs saved layouts (the pane area's: vel29/term2) and the post mark";
     /// read: a read approval's card: ↩ approves after the owner's check, Esc closes, ⌫ denies
@@ -783,7 +971,7 @@ needs! {
     /// taskclose: ⌥⌘X closes a task as not needed, ⌥⌘O as a duplicate, ⌥⌘⌫ deletes it
     g_taskclose_close_and_delete => "needs task closing keys on the project board (⌥⌘X ⌥⌘O ⌥⌘⌫)";
     /// termcopy: a drag in a terminal panel copies on mouse-up; a double-click copies a word
-    g_termcopy_copy_on_select => "needs a terminal in a panel (next-terminal, vel29/term2's)";
+    g_termcopy_copy_on_select => "needs copy on select in the terminal (next-terminal copies on ⌘C only: no drag or double-click copy)";
     /// linktask: ⇧T on a post suggests tasks; Esc links none; ↩ links one; the menu unlinks
     g_linktask_link_to_task => "needs Link to Task (post.link_task)";
     /// movetask: ⌥⌘P moves a task to another project, under an epic

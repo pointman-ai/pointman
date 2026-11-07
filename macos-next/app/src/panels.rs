@@ -106,6 +106,8 @@ pub struct Panels {
     pub active: Option<String>,
     /// each empty tile's picker, by tile id
     pub pickers: HashMap<TileId, Picker>,
+    /// the reply box had the keys when the terminal beside the panels took them: Focus Left gives them back to it
+    pub typing_before_terminal: bool,
     next: u64,
 }
 
@@ -116,7 +118,7 @@ impl Panels {
         tiles.set_content(tiles.focused, Content::Host("panel:1".into()));
         let mut held = HashMap::new();
         held.insert("panel:1".to_string(), Panel::Thread(None));
-        Panels { tiles, held, active: Some("panel:1".into()), pickers: HashMap::new(), next: 2 }
+        Panels { tiles, held, active: Some("panel:1".into()), pickers: HashMap::new(), typing_before_terminal: false, next: 2 }
     }
 
     pub fn count(&self) -> usize {
@@ -189,6 +191,13 @@ impl Root {
     /// keys.toml's panels.* (and the focus moves that go on past the panels to the list and the sidebar). Whether it
     /// did something.
     pub(super) fn run_panels(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // the terminal beside the panels has the keys: Focus Left gives them to the panel they came from, its reply box
+        // if that had them (the terminal is right of every panel, so Focus Right has nowhere to go)
+        if id == "panels.focus_left" && super::Terminals::focused(window, cx) {
+            let typed = self.panels.typing_before_terminal;
+            self.enter_panel(typed, window, cx);
+            return true;
+        }
         let typing = self.reply.focus_handle(cx).is_focused(window);
         let in_panels = self.area == Area::Thread;
         let done = match id {
@@ -733,7 +742,8 @@ impl Root {
     }
 
     /// The screens the panels show, for the window's accessibility tree: one of each kind (two of a kind would have the
-    /// same node ids), the active thread's own are the window's and counted there.
+    /// same node ids), but every thread panel's posts and reply box, each in its panel's scope (`scope_thread_panels`).
+    /// The active thread's own are the window's and counted there.
     pub(super) fn panel_screens(&self) -> Vec<gpui::EntityId> {
         if self.panels.count() == 1 || self.shows_view() {
             return vec![];
@@ -750,7 +760,12 @@ impl Root {
                 Panel::Project(v) => (1, v.entity_id()),
                 Panel::Workflows(v) => (2, v.entity_id()),
                 Panel::Traces(v) => (3, v.entity_id()),
-                Panel::Thread(_) => continue,
+                Panel::Thread(Some(slot)) => {
+                    out.extend(slot.posts_view.as_ref().map(|v| v.entity_id()));
+                    out.push(slot.reply.entity_id());
+                    continue;
+                }
+                Panel::Thread(None) => continue,
             };
             if !kinds.contains(&kind) {
                 kinds.push(kind);
@@ -758,6 +773,28 @@ impl Root {
             }
         }
         out
+    }
+
+    /// A thread panel's scope in the window's tree: with several panels, each thread panel's posts and reply box are at
+    /// their own ids plus `k * a11y::SCOPE`, k from its tile, so two threads' posts are in the tree at once and a click
+    /// on one reaches its own panel's view. With one panel: 0, the window's ids as always.
+    pub fn scope_of(&self, tile: TileId) -> u64 {
+        if self.panels.count() > 1 && !self.shows_view() { tile % 1000 + 1 } else { 0 }
+    }
+
+    /// Gives every thread panel's posts and reply box its panel's scope (`scope_of`), each render, as the window says
+    /// which screens it shows.
+    pub(super) fn scope_thread_panels(&self, cx: &gpui::App) {
+        let active = self.panels.active_tile().map_or(0, |t| self.scope_of(t));
+        for e in self.posts_view.iter().map(|v| v.entity_id()).chain([self.reply.entity_id()]) {
+            next_ui::a11y::set_scope(cx, self.window_id, e, active);
+        }
+        for t in self.panels.tiles.leaves() {
+            let Some(Panel::Thread(Some(slot))) = self.panels.key_of(t.id).and_then(|k| self.panels.held.get(&k)) else { continue };
+            for e in slot.posts_view.iter().map(|v| v.entity_id()).chain([slot.reply.entity_id()]) {
+                next_ui::a11y::set_scope(cx, self.window_id, e, self.scope_of(t.id));
+            }
+        }
     }
 
     /// The panels' nodes: each panel a group named for what it shows, a picker's field and rows. Its focused node, while

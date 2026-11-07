@@ -3707,6 +3707,7 @@ dependencies = [
  "next-projects",
  "next-reply",
  "next-settings",
+ "next-terminal",
  "next-theme",
  "next-trace",
  "next-ui",

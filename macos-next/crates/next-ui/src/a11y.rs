@@ -4,7 +4,9 @@
 //! laid out (that is when the rects it tracked are known).
 //!
 //! Node ids are the screens' own: give each view a range (the app keeps 0 for the window itself, sidebar 100s,
-//! thread list 2000s, posts 10000s; the example crate's are 50000s).
+//! thread list 2000s, posts 10000s; the example crate's are 50000s). Two screens of one kind in one window (two
+//! thread panels' posts) each get a scope (`set_scope`): the tree has their ids at `k * SCOPE` up, and a request for
+//! one reaches its screen with the screen's own id.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -56,12 +58,45 @@ struct Host {
     acts: Vec<(EntityId, Box<dyn Fn(&ActionRequest, &mut App) -> bool>)>,
     /// the screens on screen (set by the window's shell with `show_only`); None: every screen counts as shown
     shown: Option<HashSet<EntityId>>,
+    /// each scoped screen's scope (`set_scope`): its ids in the tree are its own plus `k * SCOPE`
+    scopes: HashMap<EntityId, u64>,
 }
 
 impl Host {
     fn is_shown(&self, id: EntityId) -> bool {
         self.shown.as_ref().is_none_or(|s| s.contains(&id))
     }
+
+    fn scope_of(&self, id: EntityId) -> u64 {
+        self.scopes.get(&id).copied().unwrap_or(0)
+    }
+}
+
+/// A scope's size: a screen in scope `k` has its node `n` in the tree as `k * SCOPE + n`. Screens' own ids stay under it.
+pub const SCOPE: u64 = 1_000_000_000;
+
+/// A node id as the tree has it, for a screen in scope `k`.
+pub fn scoped(k: u64, id: NodeId) -> NodeId {
+    NodeId(k * SCOPE + id.0)
+}
+
+/// A fragment's ids moved into scope `k`: its nodes, their children, its top node and its focus.
+fn shift(f: Fragment, k: u64) -> Fragment {
+    if k == 0 {
+        return f;
+    }
+    let nodes = f
+        .nodes
+        .into_iter()
+        .map(|(id, mut n)| {
+            let kids: Vec<NodeId> = n.children().iter().map(|c| scoped(k, *c)).collect();
+            if !kids.is_empty() {
+                n.set_children(kids);
+            }
+            (scoped(k, id), n)
+        })
+        .collect();
+    Fragment { root: scoped(k, f.root), nodes, focus: f.focus.map(|id| scoped(k, id)) }
 }
 
 /// Every window's host, by window; `last` is the one attached most recently, which `add_screen` adds to.
@@ -95,7 +130,16 @@ pub fn attach_untethered(window: &mut Window, cx: &mut App, label: &str) {
 }
 
 fn start(window: &mut Window, cx: &mut App, label: &str, a11y: Option<A11y>, rx: std::sync::mpsc::Receiver<ActionRequest>) {
-    let host = Rc::new(RefCell::new(Host { a11y, label: label.to_string(), fragments: vec![], foci: vec![], handles: vec![], acts: vec![], shown: None }));
+    let host = Rc::new(RefCell::new(Host {
+        a11y,
+        label: label.to_string(),
+        fragments: vec![],
+        foci: vec![],
+        handles: vec![],
+        acts: vec![],
+        shown: None,
+        scopes: HashMap::new(),
+    }));
     let id = window.window_handle().window_id();
     if cx.try_global::<Hosts>().is_none() {
         cx.set_global(Hosts::default());
@@ -118,14 +162,21 @@ fn start(window: &mut Window, cx: &mut App, label: &str, a11y: Option<A11y>, rx:
     .detach();
 }
 
-/// Runs one request from outside: focus first (`focus` gives the input its handle), then the screens' `act`.
+/// Runs one request from outside: focus first (`focus` gives the input its handle), then the screens' `act`. A request
+/// for a node in scope `k` goes only to the screens in that scope, with their own id.
 fn dispatch(cx: &mut App, host: &Rc<RefCell<Host>>, req: &ActionRequest, focus: impl FnOnce(&mut App, FocusHandle)) {
     if let Some(handle) = focus_target(cx, host, req) {
         focus(cx, handle);
     }
+    let k = req.target_node.0 / SCOPE;
+    let own = ActionRequest { target_node: NodeId(req.target_node.0 % SCOPE), ..req.clone() };
     let acts = std::mem::take(&mut host.borrow_mut().acts);
     for (e, a) in &acts {
-        if host.borrow().is_shown(*e) && a(req, cx) {
+        let here = {
+            let h = host.borrow();
+            h.is_shown(*e) && h.scope_of(*e) == k
+        };
+        if here && a(&own, cx) {
             break;
         }
     }
@@ -149,7 +200,7 @@ fn focus_target(cx: &App, host: &Rc<RefCell<Host>>, req: &ActionRequest) -> Opti
     h.handles
         .iter()
         .filter(|(e, _)| h.is_shown(*e))
-        .find_map(|(_, f)| f(cx).into_iter().find(|(n, _)| *n == req.target_node).map(|(_, hd)| hd))
+        .find_map(|(e, f)| f(cx).into_iter().find(|(n, _)| scoped(h.scope_of(*e), *n) == req.target_node).map(|(_, hd)| hd))
 }
 
 /// Adds a screen's nodes to the tree of the window attached last (call it right after `attach`, in the same open
@@ -185,6 +236,20 @@ fn add_to<V: Screen>(host: &Rc<RefCell<Host>>, screen: &Entity<V>) {
 pub fn show_only(cx: &App, window: WindowId, screens: &[EntityId]) {
     if let Some(host) = host_of(cx, window) {
         host.borrow_mut().shown = Some(screens.iter().copied().collect());
+    }
+}
+
+/// Puts a screen's nodes in scope `k` of this window's tree (`k * SCOPE` up), or back at its own ids (`k` = 0): for a
+/// second screen of a kind already shown, whose own ids would be the first one's. The window's shell sets it each
+/// render, as it calls `show_only`.
+pub fn set_scope(cx: &App, window: WindowId, screen: EntityId, k: u64) {
+    if let Some(host) = host_of(cx, window) {
+        let mut h = host.borrow_mut();
+        if k == 0 {
+            h.scopes.remove(&screen);
+        } else {
+            h.scopes.insert(screen, k);
+        }
     }
 }
 
@@ -226,12 +291,14 @@ fn build(h: &Host, cx: &App, size: gpui::Size<gpui::Pixels>, window: Option<&Win
             continue;
         }
         if let Some(f) = f(cx) {
+            let k = h.scope_of(*e);
+            let f = shift(f, k);
             roots.push(f.root);
             let has = |id: NodeId, nodes: &[(NodeId, Node)]| nodes.iter().any(|(n, _)| *n == id);
             let own = f.focus.or_else(|| {
                 let w = window?;
                 let (_, of) = h.foci.iter().find(|(id, _)| id == e)?;
-                of(w, cx)
+                of(w, cx).map(|id| scoped(k, id))
             });
             nodes.extend(f.nodes);
             if let Some(id) = own
@@ -247,4 +314,85 @@ fn build(h: &Host, cx: &App, size: gpui::Size<gpui::Pixels>, window: Option<&Win
     root.set_children(roots);
     nodes.push((NodeId(0), root));
     (nodes, focus)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use gpui::{Render, TestAppContext, prelude::*};
+    use gpui_a11y::accesskit::Action;
+
+    use super::*;
+
+    /// a screen with two nodes, 7 (its list) and 8 (a row), and the last id a request reached it with
+    struct Rows {
+        name: &'static str,
+        got: Rc<Cell<u64>>,
+    }
+
+    impl Render for Rows {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            gpui::Empty
+        }
+    }
+
+    impl Screen for Rows {
+        fn rects(&self) -> Rects {
+            Rects::default()
+        }
+        fn fragment(&self, _: &App) -> Fragment {
+            let mut row = Node::new(Role::ListItem);
+            row.set_label(format!("{} row", self.name));
+            let mut list = Node::new(Role::List);
+            list.set_label(self.name);
+            list.set_children(vec![NodeId(8)]);
+            Fragment { root: NodeId(7), nodes: vec![(NodeId(8), row), (NodeId(7), list)], focus: Some(NodeId(8)) }
+        }
+        fn act(&mut self, req: &ActionRequest, _: &mut Context<Self>) -> bool {
+            if req.target_node.0 == 8 {
+                self.got.set(8);
+                return true;
+            }
+            false
+        }
+    }
+
+    #[gpui::test]
+    fn two_screens_of_a_kind_each_in_a_scope(cx: &mut TestAppContext) {
+        let (west_got, east_got) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let (wg, eg) = (west_got.clone(), east_got.clone());
+        let (west, cx) = cx.add_window_view(move |window, cx| {
+            attach_untethered(window, cx, "Two");
+            Rows { name: "West", got: wg }
+        });
+        let east = cx.update(|_, cx| cx.new(|_| Rows { name: "East", got: eg }));
+        let window = cx.update(|window, _| window.window_handle().window_id());
+        cx.update(|_, cx| {
+            add_screen(cx, &west);
+            add_screen(cx, &east);
+            set_scope(cx, window, east.entity_id(), 3);
+        });
+        let nodes = cx.update(|_, cx| super::nodes(cx, window));
+        let label = |id: u64| nodes.iter().find(|(n, _)| n.0 == id).and_then(|(_, n)| n.label().map(str::to_string));
+        assert_eq!(label(7).as_deref(), Some("West"), "the unscoped one at its own ids");
+        assert_eq!(label(3 * SCOPE + 7).as_deref(), Some("East"), "the scoped one at k * SCOPE up");
+        assert_eq!(label(3 * SCOPE + 8).as_deref(), Some("East row"));
+        let east_list = nodes.iter().find(|(n, _)| n.0 == 3 * SCOPE + 7).unwrap();
+        assert_eq!(east_list.1.children(), [NodeId(3 * SCOPE + 8)], "its children moved with it");
+        let window_kids = nodes.iter().find(|(n, _)| n.0 == 0).unwrap().1.children().to_vec();
+        assert_eq!(window_kids, [NodeId(7), NodeId(3 * SCOPE + 7)], "both under the window");
+
+        // a click on the scoped row reaches East with its own id, and not West
+        let click = |id: u64| ActionRequest { action: Action::Click, target_tree: TreeId::ROOT, target_node: NodeId(id), data: None };
+        cx.update(|window, cx| perform(cx, window, click(3 * SCOPE + 8)));
+        assert_eq!((west_got.get(), east_got.get()), (0, 8));
+        cx.update(|window, cx| perform(cx, window, click(8)));
+        assert_eq!(west_got.get(), 8, "the unscoped id is West's");
+
+        // back to its own ids
+        cx.update(|_, cx| set_scope(cx, window, east.entity_id(), 0));
+        let nodes = cx.update(|_, cx| super::nodes(cx, window));
+        assert!(!nodes.iter().any(|(n, _)| n.0 >= SCOPE), "no scoped ids left");
+    }
 }

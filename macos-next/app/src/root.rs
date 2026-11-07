@@ -743,6 +743,9 @@ impl Root {
             other_view: self.shows_view() && self.place != Place::Terminals,
             authors,
         };
+        if !Terminals::focused(window, cx) {
+            self.panels.typing_before_terminal = self.reply.focus_handle(cx).is_focused(window);
+        }
         match self.terminals.show(here, window, cx) {
             Ok(()) => {
                 if !self.shows_view() {
@@ -901,6 +904,7 @@ impl Render for Root {
             }
         }
         a11y::show_only(cx, self.window_id, &shown);
+        self.scope_thread_panels(cx);
         let sidebar = div()
             .relative()
             .w(rems(15.))
