@@ -15,7 +15,9 @@ pub mod types {
 }
 /// The API's own types (generated from proto/pointman/v1 by build.rs; later `pointman_types::pb`).
 pub use types::pointman::v1 as pb;
-pub use pb::{Channel, ListPostsResponse, Pane, Post, Project, Task, Thread};
+pub use pb::{Channel, Device, Extension, ListPostsResponse, Machine, Member, Node, Pane, Post, Project, Task, Thread};
+
+mod settings_fixture;
 
 /// What the sidebar's badges say.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -31,6 +33,17 @@ pub struct Counts {
 pub struct Group {
     pub name: String,
     pub channels: Vec<String>,
+}
+
+/// Where you're signed in, and how it keeps up: Settings › Account's Board row and Advanced › Connection.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Connection {
+    /// the board's address: https://pointman.ai
+    pub board: String,
+    /// live updates on the stream; false: polling
+    pub live: bool,
+    /// core's version, once it has said
+    pub core_version: Option<String>,
 }
 
 /// What views hold: one board, shared on the main thread.
@@ -66,6 +79,36 @@ pub trait Board {
     fn read(&mut self, thread: &str);
     /// asks the data to reload (a live one asks core; the fixture has nothing to ask)
     fn refresh(&mut self) {}
+
+    // Settings' (vel29-settings): read-only for now. A board that hasn't them yet has none.
+    /// you, as the workspace has you: name, handle, role (`GetMe`)
+    fn profile(&self) -> Option<Member> {
+        None
+    }
+    /// the board you're signed in to, and whether it's live
+    fn connection(&self) -> Connection {
+        Connection::default()
+    }
+    /// your devices' keys, this one's `current` (`ListDevices`)
+    fn devices(&self) -> Vec<Device> {
+        vec![]
+    }
+    /// the apps signed in as you (`ListApps`)
+    fn apps(&self) -> Vec<pb::App> {
+        vec![]
+    }
+    /// the workspace's nodes: version, online, keep-awake, extensions (`ListNodes`)
+    fn nodes(&self) -> Vec<Node> {
+        vec![]
+    }
+    /// machines' keys for secrets: approved, waiting, or a new one to approve (`ListMachines`)
+    fn machine_keys(&self) -> Vec<Machine> {
+        vec![]
+    }
+    /// everything added to Pointman: extensions, MCP servers, clients, behaviours, profiles (`ListExtensions`)
+    fn extensions(&self) -> Vec<Extension> {
+        vec![]
+    }
 }
 
 pub struct FixtureBoard {
@@ -249,6 +292,34 @@ impl Board for FixtureBoard {
         Some(post)
     }
 
+    fn profile(&self) -> Option<Member> {
+        Some(settings_fixture::profile())
+    }
+
+    fn connection(&self) -> Connection {
+        settings_fixture::connection()
+    }
+
+    fn devices(&self) -> Vec<Device> {
+        settings_fixture::devices()
+    }
+
+    fn apps(&self) -> Vec<pb::App> {
+        settings_fixture::apps()
+    }
+
+    fn nodes(&self) -> Vec<Node> {
+        settings_fixture::nodes()
+    }
+
+    fn machine_keys(&self) -> Vec<Machine> {
+        settings_fixture::machine_keys()
+    }
+
+    fn extensions(&self) -> Vec<Extension> {
+        settings_fixture::extensions()
+    }
+
     fn read(&mut self, thread: &str) {
         for (c, t) in self.threads.iter_mut() {
             if t.id == thread && (t.unread > 0 || t.mentions > 0) {
@@ -354,6 +425,32 @@ mod tests {
         assert_eq!(post_text(&p), "hello");
         assert_eq!(b.posts("thr_30001").len(), n + 1);
         assert!(b.reply("thr_nope", "x").is_none());
+    }
+
+    #[test]
+    fn settings_data_reads_through_the_api_types() {
+        let b = FixtureBoard::new();
+        let me = b.profile().unwrap();
+        assert_eq!(me.handle, "james");
+        assert_eq!(me.role, pb::member::Role::ROLE_OWNER);
+        assert!(b.connection().live);
+        let devices = b.devices();
+        assert_eq!(devices.len(), 4);
+        assert_eq!(devices.iter().filter(|d| d.current).count(), 1);
+        assert!(devices.iter().any(|d| d.state == pb::device::State::STATE_WAITING));
+        assert_eq!(b.apps().len(), 3);
+        let nodes = b.nodes();
+        assert_eq!(nodes.len(), 3);
+        assert!(nodes[0].awake.as_option().unwrap().holding);
+        assert!(!nodes[2].online);
+        let keys = b.machine_keys();
+        assert!(keys.iter().any(|m| m.state == pb::machine::State::STATE_CHANGED && m.approved_fingerprint.is_some()));
+        let ext = b.extensions();
+        assert!(ext.len() >= 8);
+        let resolve = ext.iter().find(|e| e.id == "resolve").unwrap();
+        assert_eq!(resolve.nodes[0].state.as_deref(), Some("failed"));
+        assert_eq!(resolve.nodes[0].machine.as_option().unwrap().name, "mac-m4");
+        assert!(ext.iter().any(|e| e.kind == pb::extension::Kind::KIND_PROFILE));
     }
 
     #[test]
