@@ -14,6 +14,7 @@ mod pane_edits;
 mod panes;
 mod pins;
 mod settings;
+mod sides;
 pub mod terminal;
 mod traces;
 /// The API's types where the node's files look for them (`crate::types`), for `pane_edits`.
@@ -21,14 +22,17 @@ mod types {
     pub use pointman_types::*;
 }
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::StreamExt;
-use next_board::{Board, Channel, Counts, DeviceState, Group, KeyCheck, Node, Pane, PaneAnswer, PaneInput, Post, Project, Task, Terminal, TerminalStream, Thread, pb};
+use next_board::{
+    Board, Channel, Counts, DeviceState, Group, KeyCheck, Node, Outgoing, Pane, PaneAnswer, PaneInput, Post, PostActivity, Project, SendError, Task, Terminal,
+    TerminalStream, Thread, pb,
+};
 use next_device::DeviceKey;
 use next_device::trust::MachineTrust;
 use pointman_client::{Client, Heard, Upstream};
@@ -61,6 +65,8 @@ enum Want {
     Pins,
     /// the thread a post is in, for a link that names the post alone (GetPost)
     PostThread(String),
+    /// a post's side thread (thread, root): ListPosts with `side_of` (sides.rs)
+    Side(String, String),
     Stop,
 }
 
@@ -74,6 +80,12 @@ struct State {
     /// channel id -> its threads
     threads: HashMap<String, Vec<Thread>>,
     posts: HashMap<String, Arc<Vec<Post>>>,
+    /// thread id -> what's around its main stream's posts (ListPosts' activity): reactions, side threads' lines, refs
+    activity: HashMap<String, Vec<PostActivity>>,
+    /// root post id -> its side thread, once loaded (sides.rs)
+    sides: HashMap<String, sides::Side>,
+    /// the side replies already counted on their root's line, so one that comes twice (sent here, then its event) counts once
+    side_counted: HashSet<String>,
     tasks: HashMap<String, Vec<Task>>,
     /// thread ids, as the inbox and Needs you list them
     inbox: Vec<String>,
@@ -479,6 +491,14 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
             for p in tasks {
                 tasks_of(shared, client, &p)?;
             }
+            // and the side threads it asked for (one whose root has gone isn't the board's failing)
+            let sides: Vec<(String, String)> =
+                shared.state.lock().unwrap().sides.iter().map(|(root, s)| (s.thread.clone(), root.clone())).collect();
+            for (t, root) in sides {
+                if let Err(e) = sides::side_of(shared, client, &t, &root) {
+                    eprintln!("pointman-next: {root}'s side thread: {e}");
+                }
+            }
             // terminals and the device are owners' and a device's app's: a refusal there isn't the board's
             if let Err(e) = terminals_of(shared, client) {
                 eprintln!("pointman-next: your terminals: {e}");
@@ -509,6 +529,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::Lists => lists(shared, client),
         Want::Threads(c) => threads(shared, client, c),
         Want::Posts(t) => posts_of(shared, client, t),
+        Want::Side(t, root) => sides::side_of(shared, client, t, root),
         Want::Tasks(p) => tasks_of(shared, client, p),
         Want::Attention => attention(shared, client),
         Want::Read(t) => {
@@ -539,24 +560,12 @@ fn threads(shared: &Shared, client: &Client, channel: &str) -> Result<(), String
     Ok(())
 }
 
+/// A thread's main stream, oldest first, every page, and what's around its posts (sides::list).
 fn posts_of(shared: &Shared, client: &Client, thread: &str) -> Result<(), String> {
-    let mut all: Vec<Post> = vec![];
-    let mut after: Option<String> = None;
-    // oldest first, every page (a thread of a thousand posts is five calls)
-    for _ in 0..50 {
-        let mut page = json!({"limit": 200});
-        if let Some(a) = &after {
-            page["after"] = json!(a);
-        }
-        let got: pb::ListPostsResponse =
-            call(client, "ListPosts", json!({"thread": ws(thread), "order": "ORDER_OLDEST", "page": page}))?;
-        all.extend(got.posts);
-        match got.page.next.clone() {
-            Some(n) if !n.is_empty() => after = Some(n),
-            _ => break,
-        }
-    }
-    shared.state.lock().unwrap().posts.insert(thread.to_string(), Arc::new(all));
+    let (all, activity) = sides::list(client, thread, None)?;
+    let mut st = shared.state.lock().unwrap();
+    st.posts.insert(thread.to_string(), Arc::new(all));
+    st.activity.insert(thread.to_string(), activity);
     Ok(())
 }
 
@@ -699,14 +708,11 @@ fn apply(shared: &Shared, event: pb::Event) {
             }
             None => shared.want(Want::Nodes),
         },
+        // into the main stream, or its side thread, or both (`also_in_thread`): sides.rs
         Some(P::PostCreated(p)) => {
+            let p = *p;
             if let Some(post) = p.post.into_option() {
-                let mut st = shared.state.lock().unwrap();
-                if let Some(list) = st.posts.get_mut(&post.thread.id) {
-                    if !list.iter().any(|x| x.id == post.id) {
-                        Arc::make_mut(list).push(post);
-                    }
-                }
+                sides::keep(shared, post, p.activity.into_option());
             }
             shared.changed();
             // the threads' counts and order, the channels' badges, the inbox
@@ -716,20 +722,35 @@ fn apply(shared: &Shared, event: pb::Event) {
             shared.want(Want::Lists);
             shared.want(Want::Attention);
         }
+        // in place, wherever it's shown: the main stream, its side thread
         Some(P::PostEdited(p)) => {
-            if let Some(post) = p.post.into_option() {
-                let mut st = shared.state.lock().unwrap();
-                if let Some(slot) =
-                    st.posts.get_mut(&post.thread.id).and_then(|l| Arc::make_mut(l).iter_mut().find(|x| x.id == post.id))
-                {
-                    *slot = post;
-                }
-            }
+            let p = *p;
+            sides::changed(shared, p.post.into_option(), p.activity.into_option());
             shared.changed();
         }
-        Some(P::PostDeleted(_)) => {
-            if !thread.is_empty() && shared.state.lock().unwrap().posts.contains_key(&thread) {
-                shared.want(Want::Posts(thread));
+        Some(P::ReactionChanged(p)) => {
+            let p = *p;
+            sides::changed(shared, None, p.activity.into_option());
+            shared.changed();
+        }
+        // a side thread's line, as core has it now
+        Some(P::SideUpdated(s)) => {
+            if let Some(root) = s.root.as_option().map(|r| r.id.clone()).filter(|r| !r.is_empty()) {
+                sides::side_updated(shared, &thread, &root, s.side.clone().into_option());
+                shared.changed();
+            }
+        }
+        Some(P::PostDeleted(p)) => {
+            let again = {
+                let st = shared.state.lock().unwrap();
+                let mut again = p.post.as_option().map(|d| sides::holding(&st, &d.id)).unwrap_or_default();
+                if !thread.is_empty() && st.posts.contains_key(&thread) {
+                    again.push(Want::Posts(thread));
+                }
+                again
+            };
+            for w in again {
+                shared.want(w);
             }
         }
         Some(P::ThreadCreated(_)) | Some(P::ThreadRead(_)) | Some(P::ThreadStatus(_)) => {
@@ -951,35 +972,68 @@ impl Board for LiveBoard {
         }
     }
 
-    /// Sends it and waits for core's answer (one round trip): the post as core has it, which joins the thread.
-    fn reply(&mut self, thread: &str, text: &str) -> Option<Post> {
-        let req = json!({"thread": ws(thread), "blocks": [{"text": {"markdown": text}}]});
-        let done: Result<pb::CreatePostResponse, String> = call(&self.client, "CreatePost", req);
-        match done {
-            Ok(r) if r.post.is_set() => {
-                let post = r.post.into_option()?;
-                let mut st = self.shared.state.lock().unwrap();
-                let list = Arc::make_mut(st.posts.entry(thread.to_string()).or_default());
-                // (its event may have come first)
-                if !list.iter().any(|p| p.id == post.id) {
-                    list.push(post.clone());
+    /// A post's side thread, from what's loaded; the first time, it's loaded (ListPosts with `side_of`), and meanwhile
+    /// it's the root alone when the main stream has it.
+    fn side_posts(&self, thread: &str, root: &str) -> Vec<Post> {
+        let st = self.shared.state.lock().unwrap();
+        if let Some(side) = st.sides.get(root) {
+            return side.posts.to_vec();
+        }
+        let meanwhile: Vec<Post> = st.posts.get(thread).and_then(|ps| ps.iter().find(|p| p.id == root).cloned()).into_iter().collect();
+        drop(st);
+        self.shared.want_once(Want::Side(thread.to_string(), root.to_string()));
+        meanwhile
+    }
+
+    /// ListPosts' activity for the main stream, with the side threads' loaded here (their replies' reactions and refs).
+    fn activity(&self, thread: &str) -> Vec<PostActivity> {
+        let st = self.shared.state.lock().unwrap();
+        let mut out = st.activity.get(thread).cloned().unwrap_or_default();
+        for side in st.sides.values().filter(|s| s.thread == thread) {
+            for a in &side.activity {
+                let id = a.post.as_option().map(|p| p.id.as_str());
+                if !out.iter().any(|x| x.post.as_option().map(|p| p.id.as_str()) == id) {
+                    out.push(a.clone());
                 }
-                drop(st);
-                self.shared.changed();
-                self.shared.want(Want::Lists);
-                Some(post)
-            }
-            Ok(r) => {
-                self.shared.state.lock().unwrap().error = Some(r.refused.unwrap_or_else(|| "core refused the post".into()));
-                self.shared.changed();
-                None
-            }
-            Err(e) => {
-                self.shared.state.lock().unwrap().error = Some(e);
-                self.shared.changed();
-                None
             }
         }
+        out
+    }
+
+    fn reply(&mut self, thread: &str, text: &str) -> Option<Post> {
+        self.send(thread, Outgoing { text: text.into(), ..Default::default() }).ok()
+    }
+
+    /// Sends it with the post it answers and the side thread it goes in (CreatePost's reply_to and side_of), and waits
+    /// for core's answer (one round trip): the post as core has it, kept where it belongs (sides::keep). Files can't
+    /// go up from here yet.
+    fn send(&mut self, thread: &str, out: Outgoing) -> Result<Post, SendError> {
+        if !out.files.is_empty() {
+            return Err(SendError("this board can't take files yet".into()));
+        }
+        let mut req = json!({"thread": ws(thread), "blocks": [{"text": {"markdown": out.text}}]});
+        if let Some(p) = &out.reply_to {
+            req["replyTo"] = ws(p);
+        }
+        if let Some(p) = &out.side_of {
+            req["sideOf"] = ws(p);
+        }
+        let done: Result<pb::CreatePostResponse, String> = call(&self.client, "CreatePost", req);
+        let why = match done {
+            Ok(r) if r.post.is_set() => {
+                let post = r.post.into_option().expect("set");
+                // (its event may have come first: kept once)
+                sides::keep(&self.shared, post.clone(), None);
+                self.shared.changed();
+                self.shared.want(Want::Lists);
+                return Ok(post);
+            }
+            Ok(r) => r.refused.unwrap_or_else(|| "core refused the post".into()),
+            Err(e) => e,
+        };
+        self.shared.state.lock().unwrap().error = Some(why.clone());
+        self.shared.changed();
+        Err(SendError(why))
     }
 
     /// Runs a slash command on core (RunCommand) and answers its reply, for you only. Core's refusal comes back as the
