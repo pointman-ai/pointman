@@ -16,6 +16,9 @@ pub mod types {
 /// The API's own types (generated from proto/pointman/v1 by build.rs; later `pointman_types::pb`).
 pub use types::pointman::v1 as pb;
 pub use pb::{Channel, ListPostsResponse, Pane, Post, Project, Task, Thread};
+pub use pb::{GetWorkflowResponse, Workflow, WorkflowEvent, WorkflowGraph, WorkflowLayout, WorkflowRun, WorkflowSchema};
+
+mod workflows;
 
 /// What the sidebar's badges say.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -66,6 +69,20 @@ pub trait Board {
     fn read(&mut self, thread: &str);
     /// asks the data to reload (a live one asks core; the fixture has nothing to ask)
     fn refresh(&mut self) {}
+
+    /// the workspace's workflows, not archived ones, by name (ListWorkflows)
+    fn workflows(&self) -> Vec<Workflow>;
+    /// a workflow by its name: its newest revision's file, its graph as core parsed it, and a draft's diff against the
+    /// one that runs (GetWorkflow); None when there's none
+    fn workflow(&self, name: &str) -> Option<GetWorkflowResponse>;
+    /// where its nodes sit on the canvas (GetWorkflowLayout): a node with no place there is laid out by the app
+    fn workflow_layout(&self, name: &str) -> Option<WorkflowLayout>;
+    /// its runs, newest first: the last 50, each with its log, its event and its trace (ListWorkflowRuns)
+    fn workflow_runs(&self, name: &str) -> Vec<WorkflowRun>;
+    /// what its trigger saw, newest first: a week, the last 50, matched or not (ListWorkflowEvents)
+    fn workflow_events(&self, name: &str) -> Vec<WorkflowEvent>;
+    /// every kind of node with its ports, which a graph is drawn from (GetWorkflowSchema)
+    fn workflow_schema(&self) -> WorkflowSchema;
 }
 
 pub struct FixtureBoard {
@@ -77,7 +94,7 @@ pub struct FixtureBoard {
     next_post: u64,
 }
 
-fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
+pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
     serde_json::from_value(v).expect("a fixture the API's types read")
 }
 
@@ -262,6 +279,31 @@ impl Board for FixtureBoard {
             }
         }
     }
+
+    fn workflows(&self) -> Vec<Workflow> {
+        workflows::fixture().workflows.clone()
+    }
+
+    fn workflow(&self, name: &str) -> Option<GetWorkflowResponse> {
+        workflows::fixture().details.get(name).cloned()
+    }
+
+    fn workflow_layout(&self, name: &str) -> Option<WorkflowLayout> {
+        let f = workflows::fixture();
+        f.layouts.get(name).cloned().or_else(|| f.details.contains_key(name).then(WorkflowLayout::default))
+    }
+
+    fn workflow_runs(&self, name: &str) -> Vec<WorkflowRun> {
+        workflows::fixture().runs.get(name).cloned().unwrap_or_default()
+    }
+
+    fn workflow_events(&self, name: &str) -> Vec<WorkflowEvent> {
+        workflows::fixture().events.get(name).cloned().unwrap_or_default()
+    }
+
+    fn workflow_schema(&self) -> WorkflowSchema {
+        workflows::fixture().schema.clone()
+    }
 }
 
 /// A channel's name as the sidebar says it: its name, or a DM's members.
@@ -354,6 +396,51 @@ mod tests {
         assert_eq!(post_text(&p), "hello");
         assert_eq!(b.posts("thr_30001").len(), n + 1);
         assert!(b.reply("thr_nope", "x").is_none());
+    }
+
+    #[test]
+    fn the_workflows_read_through_the_api_types() {
+        use crate::types::pointman::v1::{WorkflowTriggerKind, workflow_run::State};
+        let b = FixtureBoard::new();
+        let all = b.workflows();
+        assert_eq!(all.len(), 14);
+        let cve = all.iter().find(|w| w.name == "cve-scan-fix").unwrap();
+        assert_eq!(cve.trigger.as_known(), Some(WorkflowTriggerKind::WORKFLOW_TRIGGER_KIND_SCHEDULE));
+        assert_eq!(cve.last_run.as_ref().and_then(|s| s.as_known()), Some(State::STATE_FAILED));
+        assert_eq!(cve.switched_on_by.as_option().unwrap().name, "james");
+        let gtm = all.iter().find(|w| w.name == "gtm-traffic-refresh").unwrap();
+        assert_eq!((gtm.revision, gtm.live_revision), (14, Some(13)), "a draft waits");
+        let manual = all.iter().find(|w| w.name == "release-core").unwrap();
+        assert_eq!(manual.manual.as_option().unwrap().inputs.len(), 2);
+
+        let got = b.workflow("cve-scan-fix").unwrap();
+        let graph = got.graph.as_option().unwrap();
+        assert_eq!(graph.nodes.len(), 13);
+        assert_eq!(graph.wires.iter().filter(|w| w.derived).count(), 7);
+        assert!(graph.nodes[1].with.as_option().is_some_and(|w| !w.fields.is_empty()), "a node's literals");
+        assert!(b.workflow("release-apps").is_none(), "a list row only");
+
+        let runs = b.workflow_runs("cve-scan-fix");
+        assert_eq!(runs.len(), 4);
+        assert_eq!(runs[0].state.as_known(), Some(State::STATE_FAILED));
+        assert!(runs[0].error.as_deref().unwrap().contains("mac-m4"));
+        assert_eq!(runs[3].log[2].did.as_deref(), Some("posted post 39568"));
+        let carried = runs[3].wires.iter().find(|w| w.wire.as_option().unwrap().from == "say.post").unwrap();
+        assert!(carried.value.as_option().is_some(), "a data wire's value");
+        assert!(runs[3].wires[0].value.as_option().is_none(), "a run-order wire has none");
+        let waiting = &b.workflow_runs("release-push-checks")[0];
+        assert_eq!(waiting.waiting.as_option().unwrap().step, "checks");
+
+        let events = b.workflow_events("release-push-checks");
+        assert_eq!(events.len(), 5);
+        assert!(!events[0].matched && events[2].matched);
+        assert_eq!(events[2].run.as_option().unwrap().id, "flowrun_421");
+
+        assert_eq!(b.workflow_layout("keys-smoke-daily").unwrap().nodes.len(), 1);
+        assert_eq!(b.workflow_layout("canary").unwrap().nodes.len(), 0, "none placed: the app lays it out");
+        let schema = b.workflow_schema();
+        assert_eq!(schema.nodes.len(), 20);
+        assert!(schema.nodes.iter().find(|k| k.kind == "field").unwrap().pure);
     }
 
     #[test]
