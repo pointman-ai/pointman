@@ -58,4 +58,6 @@ next-reply = { path = "crates/next-reply" }
 # xattr 0.2.3 (via gpui -> zed-async-tar) reads libc::ENOATTR, which libc has no value of on Linux; the copy uses
 # ENODATA there (what ENOATTR is on Linux). Drop when zed-async-tar moves to xattr 1.x.
 [patch.crates-io]
+# VEL-56: gpui 0.2.2 with frame_stats.rs (frame start / draw done / present marks, render counts); upstream otherwise
+gpui = { path = "vendor/gpui" }
 xattr = { path = "patches/xattr" }

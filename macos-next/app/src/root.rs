@@ -1086,7 +1086,14 @@ impl Root {
             self.reply_thread = Some(id.clone());
         }
         self.posts_thread = Some(id);
-        self.posts_view.clone().map(Into::into)
+        // The posts are drawn again only when they change or the window refreshes, so a keystroke in the reply box no longer
+        // draws the thread (VEL-56: typing's draw 12.8 ms to 6.6 ms). POINTMAN_NEXT_CACHE=0 turns it off.
+        static CACHE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let cache = *CACHE.get_or_init(|| !std::env::var("POINTMAN_NEXT_CACHE").is_ok_and(|v| v == "0"));
+        self.posts_view.clone().map(|v| {
+            let v = gpui::AnyView::from(v);
+            if cache { v.cached(gpui::StyleRefinement::default().size_full()) } else { v }
+        })
     }
 
     /// the latency bench's wheel: scrolls the open thread's posts

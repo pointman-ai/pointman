@@ -45,8 +45,11 @@ fn main() {
                 move |window, cx| {
                     next_ui::a11y::attach(window, cx, "Pointman Next");
                     #[cfg(feature = "bench")]
-                    window.on_next_frame(move |_, _| {
-                        bench::LAUNCH_NS.store(started.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed)
+                    // callbacks run at the top of a tick, before it draws: the second hop is after the first frame is presented
+                    window.on_next_frame(move |w, _| {
+                        w.on_next_frame(move |_, _| {
+                            bench::LAUNCH_NS.store(started.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed)
+                        })
                     });
                     let root = cx.new(|cx| {
                         let mut root = Root::new(board, settings, window, cx);
