@@ -34,7 +34,7 @@ impl Render for Root {
 
 fn main() {
     next_ui::demo::run("Pointman Next", |_window, cx| {
-        let board = next_board::fixture();
+        let board = next_live::open_from_env();
         let screen = next_example::view(board.clone(), cx);
         next_ui::a11y::add_screen(cx, &screen);
         cx.new(|_| Root { board, screen: screen.into() }).into()

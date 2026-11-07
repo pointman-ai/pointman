@@ -3555,6 +3555,7 @@ dependencies = [
  "next-board",
  "pointman-client",
  "pointman-types",
+ "serde",
  "serde_json",
 ]
 
@@ -4252,6 +4253,7 @@ dependencies = [
  "next-actions",
  "next-board",
  "next-example",
+ "next-live",
  "next-theme",
  "next-ui",
 ]

@@ -9,6 +9,7 @@ publish.workspace = true
 gpui.workspace = true
 gpui-a11y.workspace = true
 next-board.workspace = true
+next-live.workspace = true
 next-theme.workspace = true
 next-actions.workspace = true
 next-ui.workspace = true
