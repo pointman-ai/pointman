@@ -69,17 +69,13 @@ struct Shared {
     device: Mutex<Option<String>>,
 }
 
-/// A terminal opened from here: its key, and its frames until a pane takes its stream.
+/// A terminal opened from here: its frames go to its hub, which reads them for whichever view shows it.
 struct Live {
-    key: Zeroizing<[u8; 32]>,
-    pending: Vec<Value>,
-    /// the pane's: where its frames go, once it's taken the stream
-    route: Option<Sender<Value>>,
-    /// its stream was given: it's given once, since its frames are read in turn from the first
-    given: bool,
+    incoming: Sender<Value>,
+    hub: terminal::Hub,
 }
 
-/// What's kept of a terminal's frames before a pane takes them, and of terminals not known here yet.
+/// What's kept of the frames for terminals not known here yet (one just opened, its answer still on the way).
 const MOST_PENDING: usize = 1024;
 const MOST_EARLY: usize = 16;
 
@@ -185,8 +181,16 @@ impl LiveBoard {
 
     /// A terminal just opened from here: its key kept, with the frames that came for it before its answer did.
     fn keep_opened(&self, id: &str, key: Zeroizing<[u8; 32]>) {
-        let pending = self.shared.early.lock().unwrap().remove(id).unwrap_or_default();
-        self.shared.terminals.lock().unwrap().insert(id.to_string(), Live { key, pending, route: None, given: false });
+        let (incoming, rx) = channel();
+        for f in self.shared.early.lock().unwrap().remove(id).unwrap_or_default() {
+            let _ = incoming.send(f);
+        }
+        let up = self.up.clone();
+        let send: terminal::Send = Arc::new(move |f: Value| {
+            up.send(&f);
+        });
+        let hub = terminal::Hub::new(id, &key, 0, true, rx, send);
+        self.shared.terminals.lock().unwrap().insert(id.to_string(), Live { incoming, hub });
     }
 
     /// Whether the first load is in.
@@ -408,15 +412,7 @@ fn route(shared: &Shared, frame: Value) {
         }
         return;
     };
-    match &live.route {
-        Some(tx) => {
-            if tx.send(frame).is_err() {
-                live.route = None; // its pane went
-            }
-        }
-        None if !live.given && live.pending.len() < MOST_PENDING => live.pending.push(frame),
-        None => {}
-    }
+    let _ = live.incoming.send(frame);
 }
 
 fn apply(shared: &Shared, event: pb::Event) {
@@ -542,22 +538,11 @@ impl Board for LiveBoard {
     }
 
     /// A terminal opened from here (`open_terminal`): its frames, opened in turn under its key, and what's typed sent
-    /// sealed and tagged, as a signed terminal's are. Given once: its frames are read in turn from its first, so a second
-    /// reader would start out of step. None for one opened elsewhere, whose key this Mac doesn't hold.
+    /// sealed and tagged, as a signed terminal's are. Asked for again (its pane made again), it reattaches: the same
+    /// terminal, its screen drawn again by the node (terminal::Hub). None for one opened elsewhere, whose key this Mac
+    /// doesn't hold.
     fn terminal_stream(&self, id: &str) -> Option<TerminalStream> {
-        let mut terminals = self.shared.terminals.lock().unwrap();
-        let live = terminals.get_mut(id).filter(|l| !l.given)?;
-        let (tx, rx) = channel();
-        for f in live.pending.drain(..) {
-            let _ = tx.send(f);
-        }
-        live.route = Some(tx);
-        live.given = true;
-        let up = self.up.clone();
-        let send: terminal::Send = Arc::new(move |f: Value| {
-            up.send(&f);
-        });
-        Some(terminal::stream(id, &live.key, 0, true, rx, send))
+        self.shared.terminals.lock().unwrap().get(id).map(|live| live.hub.view())
     }
 
     fn device_problem(&self) -> Option<String> {
@@ -692,8 +677,8 @@ mod tests {
             route(&b.shared, f.clone());
         }
         assert!(b.terminal_stream("term_9").is_none(), "opened elsewhere: no key here");
+        std::thread::sleep(Duration::from_millis(300)); // (all of it in, before its pane)
         let s = b.terminal_stream("term_7").expect("opened here");
-        assert!(b.terminal_stream("term_7").is_none(), "given once: a second reader would start out of step");
         let mut screen = vec![];
         let mut code = None;
         while let Ok(f) = s.frames.recv_timeout(Duration::from_secs(5)) {
