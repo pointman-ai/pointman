@@ -85,7 +85,7 @@ pub(crate) fn words(e: &str) -> String {
 }
 
 /// A 404 of core's own (not a missing route): the thing isn't there.
-fn not_found(e: &str) -> bool {
+pub(crate) fn not_found(e: &str) -> bool {
     e.contains("not_found") || e.contains("404")
 }
 

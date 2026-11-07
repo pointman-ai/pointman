@@ -131,6 +131,18 @@ pub enum Kind {
     Themes { options: Vec<String>, current: usize },
     /// an action and its keys in force
     Key { action: String, name: String, keys: Vec<String>, default: bool, doc: String },
+    /// a text field of a form (an MCP server's): Return types in it (mcp_form.rs)
+    Field { title: String, value: String, placeholder: String, mono: bool },
+    /// a button: Add MCP Server…, a form's Save or Cancel; Return presses it
+    Button { title: String, role: ButtonRole, enabled: bool },
+}
+
+/// How a button looks: the form's default (Add, Save), one that takes something away, or the rest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonRole {
+    Plain,
+    Default,
+    Destructive,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -776,12 +788,18 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
                 data.extensions.iter().cloned().partition(|e| e.kind == pb::extension::Kind::KIND_PROFILE);
             out.push(Row::section("Extensions"));
             for (i, e) in ordered(&rest).iter().enumerate() {
-                out.push(extension_row(e, (i == 0).then(|| "agents.extensions".to_string())));
+                let id = (i == 0).then(|| "agents.extensions".to_string());
+                // an MCP server as Swift's McpServerRow: Return opens its form, ⌫ removes it (mcp_form.rs)
+                out.push(if next_board::mcp_writes::is_server(e) { crate::mcp_form::server_row(e, id, data) } else { extension_row(e, id) });
             }
             if rest.is_empty() {
                 out.push(Row::info(Some("agents.extensions".into()), "None yet", vec![], None));
             }
-            out.push(Row::note("Anything added to Pointman, MCP servers and the clients agents run on too. Some run on your machines' nodes, some in core. Adding, removing and signing in: not in Pointman Next yet."));
+            // the workspace's owners and admins add MCP servers (Swift's canEditAgents)
+            if data.owns_workspace {
+                out.push(Row::stop(crate::mcp_form::ADD, Kind::Button { title: "Add MCP Server…".into(), role: ButtonRole::Plain, enabled: true }));
+            }
+            out.push(Row::note("Anything added to Pointman, MCP servers and the clients agents run on too. Some run on your machines' nodes, some in core. GitHub's Return shows its accounts and repos. Adding an extension to a machine, removing one, and signing in: not in Pointman Next yet."));
             if !profiles.is_empty() {
                 out.push(Row::section("Agent profiles"));
                 for (i, e) in ordered(&profiles).iter().enumerate() {

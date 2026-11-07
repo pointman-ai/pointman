@@ -1946,6 +1946,104 @@ fn g_tracekeep_an_owners_changes(cx: &mut TestAppContext) {
     s.fixture.borrow_mut().refuse_writes(None);
 }
 
+/// settings (12b, SettingsKeys.swift:80): MCP servers among Settings › Extensions by keys. → into Agents & Extensions is
+/// GitHub, whose Return opens its sheet and the sheet's Return closes it; ↓ ↓ ↓ through the servers to Add MCP Server…,
+/// Return opens the form on its Name, Return types in it ("git") and Return again goes on to Connects by, → makes it a
+/// command, ↓ is then the Command; Esc cancels back to Add, and Return on a server opens its form, Esc back to it. As
+/// Swift's, an owner's board with GitHub and two servers (its stub's ListExtensions). Next's GitHub row names no links,
+/// so the ↓ Swift takes past GitHub's link first isn't here.
+#[gpui::test]
+fn g_settings_github_and_mcp_sheets(cx: &mut TestAppContext) {
+    use next_settings::Side;
+    use next_settings::mcp_form::{ADD, FIRST};
+    let mut s = harness::open(cx);
+    {
+        let mut f = s.fixture.borrow_mut();
+        f.workspace.role = next_board::pb::member::Role::ROLE_OWNER;
+        f.extensions = [
+            serde_json::json!({"id": "github", "name": "GitHub", "version": "1", "kind": "KIND_EXTENSION", "scope": {"all": true}, "runsIn": "RUNS_IN_CORE", "state": "STATE_AVAILABLE"}),
+            serde_json::json!({"id": "linear", "name": "linear", "version": "1", "kind": "KIND_MCP", "scope": {"all": true}, "runsIn": "RUNS_IN_NODE", "state": "STATE_AVAILABLE",
+                "mcpServer": {"name": {"id": "linear"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.linear.app/mcp"}}),
+            serde_json::json!({"id": "notion", "name": "notion", "version": "1", "kind": "KIND_MCP", "scope": {"machines": [{"name": "mac-m4"}]}, "runsIn": "RUNS_IN_NODE",
+                "state": "STATE_AVAILABLE", "mcpServer": {"name": {"id": "notion"}, "transport": "TRANSPORT_HTTP", "url": "https://mcp.notion.com/mcp", "oauth": true,
+                "scope": {"machines": [{"name": "mac-m4"}]}, "signedIn": [{"name": "mac-m4"}]}}),
+        ]
+        .into_iter()
+        .map(|v| serde_json::from_value(v).unwrap())
+        .collect();
+    }
+    s.press("cmd+,");
+    let handle = s.cx.update(|_, cx| cx.windows().into_iter().nth(1)).expect("the Settings window");
+    let view =
+        s.cx.update(|_, cx| handle.downcast::<next_settings::SettingsView>().and_then(|h| h.entity(cx).ok())).expect("Settings' view");
+    let mut w = VisualTestContext::from_window(handle, s.cx);
+    let settle = |w: &mut VisualTestContext| {
+        w.run_until_parked();
+        w.update(|window, cx| window.draw(cx).clear());
+    };
+    let press = |w: &mut VisualTestContext, keys: &str| {
+        w.simulate_keystrokes(keys);
+        settle(w);
+    };
+    let stop = |w: &mut VisualTestContext| w.update(|_, cx| view.read(cx).stop_id().unwrap_or("nowhere").to_string());
+    let page = |w: &mut VisualTestContext| w.update(|_, cx| format!("{:?}", view.read(cx).page()));
+    settle(&mut w);
+    for _ in 0..10 {
+        if page(&mut w) == "Agents" {
+            break;
+        }
+        press(&mut w, "down");
+    }
+    assert_eq!(page(&mut w), "Agents", "↓ through the pages to Agents & Extensions");
+    // 1. → is GitHub; its Return opens its sheet, the sheet's Return closes it
+    press(&mut w, "right");
+    let github_at = stop(&mut w);
+    press(&mut w, "enter");
+    let sheet = w.update(|_, cx| view.read(cx).github_open());
+    press(&mut w, "enter");
+    let closed = !w.update(|_, cx| view.read(cx).github_open());
+    assert_eq!((github_at.as_str(), sheet, closed), (FIRST, true, true), "→ is GitHub, Return opens its sheet and the sheet's Return closes it");
+    // 2. ↓ ↓ ↓ to Add MCP Server…; Return opens the form on Name, Return types "git", Return goes on, → ↓ is Command
+    let mut at = vec![];
+    for _ in 0..3 {
+        press(&mut w, "down");
+        at.push(stop(&mut w));
+    }
+    press(&mut w, "enter");
+    let form_at = stop(&mut w);
+    press(&mut w, "enter");
+    let typing = w.update(|_, cx| view.read(cx).typing_in().map(str::to_string));
+    press(&mut w, "g i t");
+    let typed = w.update(|_, cx| view.read(cx).mcp_form().map(|f| f.draft.name.clone()));
+    press(&mut w, "enter");
+    let after_name = stop(&mut w);
+    let still_typing = w.update(|_, cx| view.read(cx).typing_in().is_some());
+    press(&mut w, "right");
+    press(&mut w, "down");
+    let after_command = stop(&mut w);
+    assert_eq!(at, ["agents.extension.linear", "agents.extension.notion", ADD], "↓ ↓ ↓ through the servers to Add MCP Server…");
+    assert_eq!(form_at, "mcp.edit.name", "Return opens the form on Name");
+    assert_eq!(typing.as_deref(), Some("mcp.edit.name"), "Return types in it");
+    assert_eq!(typed.as_deref(), Some("git"), "\"git\" typed there");
+    assert_eq!((after_name.as_str(), still_typing), ("mcp.edit.transport", false), "Return goes on to Connects by");
+    assert_eq!(after_command, "mcp.edit.command", "→ makes it a command, ↓ is then the Command");
+    // 3. Esc cancels back to Add; Return on a server opens its form, Esc back to the server
+    press(&mut w, "escape");
+    let cancelled_to = stop(&mut w);
+    press(&mut w, "up");
+    press(&mut w, "enter");
+    let edit_at = stop(&mut w);
+    press(&mut w, "escape");
+    let back_to = stop(&mut w);
+    assert_eq!(
+        (cancelled_to.as_str(), edit_at.as_str(), back_to.as_str()),
+        (ADD, "mcp.edit.transport", "agents.extension.notion"),
+        "Esc cancels the form back to Add MCP Server…; Return on a server opens its form, Esc back to the server"
+    );
+    assert_eq!(w.update(|_, cx| view.read(cx).side()), Side::Page, "the keys still in the page");
+    assert!(s.fixture.borrow().acts().is_empty(), "nothing saved or removed");
+}
+
 /// settings (rows): → into General, ↓ to Zoom, → a step up and ← back, to Notifications (above Zoom in Next) and Space
 /// turns the banners off, each written to the settings file; Esc back to the pages
 #[gpui::test]
@@ -2371,8 +2469,6 @@ needs! {
     g_signinkeep_sign_in_form => "needs the reply box's sign-in form and the page panel";
     /// awake: Settings › Machines › Keep awake: 2 and 4 pick modes, Z sleeps, Esc back
     g_awake_keep_awake_keys => "needs Keep awake's keys (modes, Z) in Settings › Machines";
-    /// settings: the General rows change zoom and notifications by keys; the GitHub sheet; MCP servers' form
-    g_settings_github_and_mcp_sheets => "needs Settings' GitHub sheet and MCP servers' form (Extensions says adding and signing in aren't in Next yet)";
     /// tasks: T on a post opens its task card; ↩ opens the newest post; ⌘I project settings
     g_tasks_task_card_from_a_post => "needs the task card from a post (post.task)";
     /// search: ⌘F, AGC-16 ↩ opens the task card, ↓ gives the results the keys (⌘K's half: g_search_jump_to)

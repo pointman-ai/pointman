@@ -5,7 +5,7 @@ of its default run (`main.swift`) and its 56 `KEYS_SMOKE_ONLY` groups. Each is o
 `src/scenarios.rs` (134 in all), named for it: `sNN_…` for a section, `g_<group>_…` for a group. A scenario Next has part
 of is split: what Next has is a test, the rest `#[ignore = "needs …"]`.
 
-Status on 2026-11-07 (round 4, s08 by keys, and the rounds since; round 17 took 8 off ignore: Show more, the status pill, ⇧F Show in Finder, the image's zoom, a pane's instructions, a post's machine by ⌥⌘L, a member's Traces kept for and Today's cards by clicks; round 18: side threads (inside their thread's panel or in their own, read, answered, kept), h/l ring a post's items, ⇧↩ and q quote it, a link lands on its post; round 19, the first writes: pinning and unpinning with Undo, following a side thread, the banner's Stop, and the New Thread, New Channel and New Direct Message sheets; round 20: a task's move and a Timeline bar's ends, with Undo, and an owner's Traces kept for): **86 pass, 0 fail, 49 ignored** on the Mac (`cargo test -p next-keys-smoke`;
+Status on 2026-11-07 (round 4, s08 by keys, and the rounds since; round 17 took 8 off ignore: Show more, the status pill, ⇧F Show in Finder, the image's zoom, a pane's instructions, a post's machine by ⌥⌘L, a member's Traces kept for and Today's cards by clicks; round 18: side threads (inside their thread's panel or in their own, read, answered, kept), h/l ring a post's items, ⇧↩ and q quote it, a link lands on its post; round 19, the first writes: pinning and unpinning with Undo, following a side thread, the banner's Stop, and the New Thread, New Channel and New Direct Message sheets; round 20: a task's move and a Timeline bar's ends, with Undo, and an owner's Traces kept for; round 21: Settings › Extensions' GitHub sheet and MCP server form): **87 pass, 0 fail, 48 ignored** on the Mac (`cargo test -p next-keys-smoke`;
 `-- --include-ignored` runs the ignored ones too, and each fails with what it needs). Round 4 sorted the ignored into
 (a) what Next has and only needs hosting or wiring, and (b) what Next doesn't have yet (below), and made every (a) pass:
 **(a) 10 pass, 0 fail, 0 ignored; (b) 63 ignored.** Round 3 (44 pass, 0 fail, 68 ignored) added the terminal beside the thread (vel29/term2's,
@@ -83,7 +83,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | settings | SettingsKeys.swift:9 | `down j k up`, `ctrl+tab`, `/`, `escape` | Settings sidebar | pages by arrows and jk; rows; search; sheets | `g_settings_window` | pass |
 | | | | | | `g_settings_keys` | pass |
 | | | | | | `g_settings_rows_by_keys` | pass |
-| | | | | | `g_settings_github_and_mcp_sheets` | ignored: Settings' GitHub sheet and MCP servers' form |
+| | | | | | `g_settings_github_and_mcp_sheets` | pass (12b): → into Agents & Extensions is GitHub, ↩ opens its sheet and the sheet's ↩ closes it; ↓ ↓ ↓ through linear and notion to Add MCP Server…, ↩ opens the form on Name, ↩ types "git", ↩ goes on to Connects by, → makes it a command, ↓ is Command; Esc cancels back to Add; ↩ on notion opens its form on Connects by, Esc back to it. Next's GitHub row names no links, so Swift's ↓ past GitHub's link isn't here; saving and removing write to the board (next-settings' mcp_form tests) |
 | sideheader | SideHeader.swift:13 | none | side thread | its header stays at the panel's top | `g_sideheader_stays_put` | pass: 20 replies; it opens at the newest; its header, Follow in it, at the top of its half at the newest, at its root (g g) and back (G), at 100% and 150% |
 | tasks | main.swift:3210 | `k k t`, `enter`, `cmd+i`, `space` | posts | T opens the post's task card | `g_tasks_task_card_from_a_post` | ignored: the task card from a post (post.task) |
 | search | SearchTasks.swift:53 | `cmd+f`, `AGC-16 enter`, `cmd+k` | search field | a task ref opens its card; ⌘K puts it first | `g_search_tasks_and_jump` | ignored: search (go.search) |
@@ -182,7 +182,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | Window chrome | 4 | panels in the title bar, a window behind others, the themes' chrome | `s08b_panels_in_the_header`, `s08c_title_bar_drag_region`, `s13x_sidebar_look_behind_other_windows`, `g_chrome_theme_chrome` |
 | The page panel | 3 | a native web view in a panel, the reply box's sign-in form | `s09_links_open_in_a_page_panel`, `g_drop_on_a_page_panel`, `g_signinkeep_sign_in_form` |
 | Terminals as panels | 3 | terminals in tiles of their own, copy on select | `s08e_many_terminal_panels`, `g_pickers_what_goes_here`, `g_termcopy_copy_on_select` |
-| Settings pages | 2 | the GitHub and MCP sheets, Keep awake's keys | `g_settings_github_and_mcp_sheets`, `g_awake_keep_awake_keys` |
+| Settings pages | 1 | Keep awake's keys | `g_awake_keep_awake_keys` |
 | Workflows' editor | 2 | the editor's and the graph's own keys (they say not built yet) | `g_workflows_editor_keys`, `g_graph_go_workflows_and_graph_extras` |
 | Other | 2 | a video's and a PDF's zoom (AVKit's and PDFKit's views: a test window has none), the voice picker | `g_media_zoom_video_and_pdf`, `g_voice_picker` |
 
