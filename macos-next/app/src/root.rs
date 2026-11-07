@@ -611,6 +611,24 @@ impl Root {
                 self.open_place(Place::Inbox);
                 true
             }
+            // ⇧⌘E: to a Workflows panel if one is open, else the Workflows screen, with the keys either way
+            "go.workflows" => {
+                let tile = self.panels.tiles.leaves().iter().map(|t| t.id).find(|t| {
+                    matches!(self.panels.key_of(*t).and_then(|k| self.panels.held.get(&k)), Some(panels::Panel::Workflows(_)))
+                });
+                if let Some(t) = tile.filter(|_| !self.shows_view()) {
+                    self.panels.tiles.focus(t);
+                    self.enter_panel(false, window, cx);
+                    return true;
+                }
+                if let Some(ix) = self.rows.iter().position(|r| r.place() == Some(&Place::Workflows)) {
+                    self.cursor = ix;
+                }
+                self.open_place(Place::Workflows);
+                self.area = Area::List;
+                self.focus_view = true;
+                true
+            }
             "go.next_channel" | "go.previous_channel" => {
                 let by: i32 = if id == "go.next_channel" { 1 } else { -1 };
                 let n = channels.len() as i32;
@@ -721,7 +739,8 @@ impl Root {
                 let (on, other) = (self.place == Place::Terminals, self.shows_view() && self.place != Place::Terminals);
                 self.terminals.run(t, on, other, window, cx)
             }
-            "thread.select_post" => {
+            // the list's l and → (Into Its Posts) are the thread's Select Post: its newest post
+            "thread.select_post" | "list.select_post" => {
                 self.area = Area::Thread;
                 self.post_ix = self.posts.len().checked_sub(1);
                 if let Some(i) = self.post_ix {
