@@ -163,6 +163,12 @@ impl Answer {
     }
 }
 
+/// A private command's answer as the thread draws Markdown (bold, lists, code, links), not as plain text.
+fn answer_markdown(reply: &str, p: &next_theme::Palette, board: SharedBoard, thread: &str) -> AnyElement {
+    let ctx = std::rc::Rc::new(next_posts::PostCtx::new(board, thread));
+    next_posts::text::markdown(reply, &[], p, &ctx, "answer", 0, None)
+}
+
 /// The box, its drafts kept in a file next to the settings.
 pub fn view(board: SharedBoard, cx: &mut App) -> Entity<ReplyBox> {
     let v = view_with(board, Drafts::load(Drafts::default_path()), cx);
@@ -799,7 +805,7 @@ impl ReplyBox {
                         .child(small(A_ANSWER_COPY, "reply-answer-copy", "Copy").on_click(cx.listener(|v, _, _, cx| v.copy_answer(cx))))
                         .child(small(A_ANSWER_CLOSE, "reply-answer-close", "\u{00D7}").on_click(cx.listener(|v, _, _, cx| v.close_answer(cx)))),
                 )
-                .child(div().text_sm().child(a.reply.replace("**", "")))
+                .child(div().text_sm().child(answer_markdown(&a.reply, &p, self.board.clone(), &self.target.thread)))
                 .into_any_element(),
         )
     }
