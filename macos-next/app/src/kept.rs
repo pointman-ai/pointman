@@ -255,6 +255,21 @@ pub enum Store {
 }
 
 impl Store {
+    /// Where a launch keeps its panels: `POINTMAN_NEXT_PANELS` (a file); else, for a launch given its own settings file
+    /// (`POINTMAN_NEXT_SETTINGS`: keys-smoke-ax's fresh folder each launch), `panels.json` beside it, as its drafts and
+    /// layouts are; else the app's UserDefaults, the Mac app's place.
+    pub fn for_launch() -> Store {
+        Store::from_env(std::env::var("POINTMAN_NEXT_PANELS").ok(), std::env::var("POINTMAN_NEXT_SETTINGS").ok())
+    }
+
+    fn from_env(panels: Option<String>, settings: Option<String>) -> Store {
+        match (panels.filter(|p| !p.is_empty()), settings.filter(|s| !s.is_empty())) {
+            (Some(p), _) => Store::File(PathBuf::from(p)),
+            (None, Some(s)) => Store::File(PathBuf::from(s).with_file_name("panels.json")),
+            (None, None) => Store::Defaults(KEY.into()),
+        }
+    }
+
     pub fn read(&self) -> Option<Vec<u8>> {
         match self {
             Store::None => None,
@@ -382,6 +397,13 @@ mod tests {
         assert!("89AB".contains(a.chars().nth(19).unwrap()), "RFC 4122 variant: {a}");
         assert!(a.chars().all(|c| c == '-' || c.is_ascii_digit() || c.is_ascii_uppercase()), "upper case: {a}");
         assert_ne!(a, new_id());
+    }
+
+    #[test]
+    fn a_launch_with_its_own_settings_keeps_its_panels_beside_them() {
+        assert_eq!(Store::from_env(None, None), Store::Defaults(KEY.into()), "the Mac app's place");
+        assert_eq!(Store::from_env(None, Some("/tmp/k/state/settings.toml".into())), Store::File("/tmp/k/state/panels.json".into()));
+        assert_eq!(Store::from_env(Some("/tmp/p.json".into()), Some("/tmp/k/settings.toml".into())), Store::File("/tmp/p.json".into()));
     }
 
     #[cfg(target_os = "macos")]
