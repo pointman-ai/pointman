@@ -6,6 +6,7 @@
 //! `futures::executor::block_on`'d on these two threads.
 
 pub mod open;
+mod panes;
 mod settings;
 pub mod terminal;
 mod traces;
@@ -17,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::StreamExt;
-use next_board::{Board, Channel, Counts, DeviceState, Group, KeyCheck, Node, Pane, Post, Project, Task, Terminal, TerminalStream, Thread, pb};
+use next_board::{Board, Channel, Counts, DeviceState, Group, KeyCheck, Node, Pane, PaneAnswer, PaneInput, Post, Project, Task, Terminal, TerminalStream, Thread, pb};
 use next_device::DeviceKey;
 use next_device::trust::MachineTrust;
 use pointman_client::{Client, Heard, Upstream};
@@ -110,6 +111,10 @@ struct Shared {
     /// threads' traces, and what their loader is asked for (traces.rs)
     traces: Mutex<traces::Traces>,
     trace_asks: Mutex<Sender<traces::Ask>>,
+    /// what's been done in panes from here, and what came of it (panes.rs)
+    inputs: Mutex<panes::Inputs>,
+    /// the stream ended for good (core turned it down): nothing more goes up it
+    stream_gone: AtomicBool,
 }
 
 impl Shared {
@@ -197,6 +202,8 @@ impl LiveBoard {
             open_problem: Mutex::new(None),
             traces: Mutex::default(),
             trace_asks: Mutex::new(trace_tx),
+            inputs: Mutex::default(),
+            stream_gone: AtomicBool::new(false),
         });
         shared.want(Want::Everything);
         let (s, c) = (shared.clone(), client.clone());
@@ -551,6 +558,7 @@ fn follow_events(
             }
             Err(pointman_client::Error::Refused(m)) => {
                 shared.state.lock().unwrap().error = Some(m);
+                shared.stream_gone.store(true, Ordering::Relaxed);
                 shared.changed();
                 return;
             }
@@ -562,11 +570,16 @@ fn follow_events(
             }
         }
     }
+    shared.stream_gone.store(true, Ordering::Relaxed);
 }
 
 /// A terminal's frame to the pane showing it, or kept until one does; a frame for a terminal not known here yet is kept a
-/// little while (one just opened, its answer still on the way).
+/// little while (one just opened, its answer still on the way). A pane's answers what was done in it (panes.rs).
 fn route(shared: &Shared, frame: Value) {
+    if frame.get("pane").is_some() || frame.get("paneCtl").is_some() {
+        panes::heard(shared, &frame);
+        return;
+    }
     let Some(id) = terminal::frame_terminal(&frame).map(str::to_string) else { return };
     if frame["termCtl"].get("closed").is_some() {
         shared.want(Want::Terminals);
@@ -807,6 +820,15 @@ impl Board for LiveBoard {
 
     fn panes(&self) -> Vec<Pane> {
         self.shared.state.lock().unwrap().panes.clone()
+    }
+
+    /// Up the stream as the Swift app sends it; the node's answer comes back on it (panes.rs), its content into `panes`.
+    fn pane_input(&mut self, pane: &str, input: PaneInput) -> Result<u64, String> {
+        panes::send(&self.shared, pane, input)
+    }
+
+    fn pane_answer(&self, ticket: u64) -> Option<PaneAnswer> {
+        panes::answer(&self.shared, ticket)
     }
 
     fn posts(&self, thread: &str) -> Vec<Post> {

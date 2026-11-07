@@ -1,7 +1,8 @@
 //! Core's events, followed (docs/dev/stream.md, protocol 2): one WebSocket as an app (`app_hello`, `app_welcome`,
 //! then `event` and `gap` frames), kept open, and opened again after the last event it gave when it drops, as
 //! node/src/stream.rs keeps the node's. [`stream`] also hands on a terminal's frames (`term`, `termCtl`), which core
-//! relays to the token's streams without opening them ("Terminals on the stream"), and sends the app's own up.
+//! relays to the token's streams without opening them ("Terminals on the stream"), and a pane's (`pane`, `paneCtl`,
+//! docs/dev/panes.md "Frames"), and sends the app's own up.
 
 use std::pin::Pin;
 use std::sync::Arc;
@@ -32,6 +33,7 @@ const DEAD_AFTER_PINGS: u32 = 3;
 pub enum Heard {
     Event(pb::Event),
     /// A terminal's frame, `{"term": …}` or `{"termCtl": …}`, as core relayed it: still sealed, for the app to open.
+    /// Or a pane's, `{"pane": …}` or `{"paneCtl": …}`, as it came.
     Frame(Value),
 }
 
@@ -71,8 +73,8 @@ impl futures_core::Stream for Both {
 pub struct Upstream(mpsc::UnboundedSender<String>);
 
 impl Upstream {
-    /// Sends `frame` (a Frame in protobuf's standard JSON: `{"term": …}`, `{"termCtl": …}`). False once the stream
-    /// has ended.
+    /// Sends `frame` (a Frame in protobuf's standard JSON: `{"term": …}`, `{"termCtl": …}`, `{"pane": …}`). False once
+    /// the stream has ended.
     pub fn send(&self, frame: &Value) -> bool {
         self.0.send(frame.to_string()).is_ok()
     }
@@ -331,8 +333,8 @@ async fn session(
                                 }
                             }
                             Some(K::Error(e)) => return lost(true, format!("core: {}", e.message)),
-                            // a terminal's frame, as it came, when the app takes them
-                            Some(K::Term(_) | K::TermCtl(_)) if frames => {
+                            // a terminal's or a pane's frame, as it came, when the app takes them
+                            Some(K::Term(_) | K::TermCtl(_) | K::Pane(_) | K::PaneCtl(_)) if frames => {
                                 let Ok(raw) = serde_json::from_str::<Value>(t.as_str()) else { continue };
                                 if tx.send(Ok(Heard::Frame(raw))).await.is_err() {
                                     return Ended::Dropped;
@@ -553,6 +555,42 @@ mod tests {
         };
         assert_eq!(next().unwrap().unwrap().id, "evt_13");
         assert_eq!(next().unwrap().unwrap().id, "evt_15");
+    }
+
+    #[test]
+    fn a_pane_s_frames_come_as_they_came_and_events_alone_skip_them() {
+        let events = typed("event", "core");
+        let set = typed("pane", "node")[0].clone();
+        let refused = typed("pane", "node").into_iter().find(|f| f.contains("\"refused\"")).unwrap();
+        let gone = typed("pane_ctl", "core").into_iter().find(|f| f.contains("\"closed\"")).unwrap();
+        let script = vec![typed("welcome", "core")[1].clone(), set.clone(), events[0].clone(), refused.clone(), gone.clone()];
+        let host = crate::Client::new("http://127.0.0.1:1", "tok");
+        let (url, mut heard) = host.inner.rt.block_on(listening_core(script.clone()));
+        let client = crate::Client::new(&url, "tok");
+        let (stream, up) = client.stream(None);
+        let mut stream = Box::pin(stream);
+        let tap: Value = serde_json::from_str(&typed("pane", "app")[0]).unwrap();
+        assert!(up.send(&tap));
+        let mut got = vec![];
+        for _ in 0..4 {
+            let item = client.inner.rt.block_on(async { timeout(Duration::from_secs(20), stream.next()).await });
+            got.push(item.expect("an item in time").unwrap().unwrap());
+        }
+        let raw = |t: &String| Heard::Frame(serde_json::from_str(t).unwrap());
+        assert_eq!(got[0], raw(&set), "as core relayed it");
+        assert!(matches!(&got[1], Heard::Event(e) if e.id == "evt_13"), "in the stream's order: {got:?}");
+        assert_eq!((&got[2], &got[3]), (&raw(&refused), &raw(&gone)));
+        let hello = host.inner.rt.block_on(async { timeout(Duration::from_secs(20), heard.recv()).await }).unwrap().unwrap();
+        assert!(hello.get("appHello").is_some());
+        let up_frame = host.inner.rt.block_on(async { timeout(Duration::from_secs(20), heard.recv()).await }).unwrap().unwrap();
+        assert_eq!(up_frame, tap, "the app's input goes up as given");
+
+        // the node's own use (events alone) hears the event and nothing of the pane
+        let (url, _heard) = host.inner.rt.block_on(listening_core(script));
+        let client = crate::Client::new(&url, "tok");
+        let mut events = Box::pin(client.events(None));
+        let first = client.inner.rt.block_on(async { timeout(Duration::from_secs(20), events.next()).await }).expect("in time");
+        assert_eq!(first.unwrap().unwrap().id, "evt_13");
     }
 
     #[test]

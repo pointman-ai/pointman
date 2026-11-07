@@ -16,4 +16,14 @@ against a real core, on a test board, before the move. Tick it here with the dat
 | Shows a terminal again | `termCtl reattach` → `resumed {screen}` | the screen as it is now; typing held up to 15 s meanwhile | |
 | Settings' read-only rows | `GetWorkspace` (`trace_days`), `ListSecrets` | 0 days is "for good"; ListSecrets never carries a value | |
 | Says whether this Mac shares its panes | `ListDevices`: this device's `shares` (left out: off), again on `device.updated` | core writes `shares` on a desktop device; the row stays hidden until the device is listed | |
+| Sends what's done in a pane | `pane {input: {kind, fields}, pane: {id}, seq}` up the app stream, as PaneSession.swift sends it: `tap`, `check`, `uncheck`, `submit`; `seq` a string, counted per pane from 0. Only for a pane ListPanes has `STATE_OPEN`, and not once core has turned the stream down | core renumbers it and the node gets it; `check`/`uncheck` are dropped by core today (below) | |
+| Hears what came of it | the pane's next `set` or `edit` is the oldest waiting input's answer, taken; `refused {input, reason}` refuses it with the reason (core renumbers seq, so it's matched by order, as Swift does); `paneCtl closed` refuses every waiting one ("This pane closed: …"); nothing in 20 s refuses it ("No answer from its machine.") | a real node answers each input once, in order; an input that worked but changed nothing gets no answer, so it shows as refused after 20 s | |
+| Keeps a pane's content from the stream | `set` replaces its snapshot's blocks (or board); after an `edit`, `paneCtl {pane, resend: {}}`, whose `set` answers no input. Edits aren't applied here | the node answers `resend` with the whole content; a `set` the node sends of its own while an input waits would be taken as that input's answer | |
 | Keeps panes in step through core (not built) | `GetLayout`, `SaveLayout`, `layout.updated`, `UpdateDevice {shares}` | waits for a real core: Next keeps its panels' layout per thread on this Mac (`layouts.json`) and changes nothing in core. Build it against a real core, as LayoutSync.swift does | |
+
+## Found against core
+
+- **Core's `INPUTS` has no `check` or `uncheck`** (src/messageboard/server/panes.py), though docs/dev/panes.md says a
+  `checklist` sends them. Core's `frame` drops an app's input whose kind isn't listed, so a checklist tick from any
+  app (Swift's too, and Next's) never reaches the node, and Next shows it refused after 20 s with no answer. It works
+  once core adds both kinds.
