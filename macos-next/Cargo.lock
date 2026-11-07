@@ -3604,11 +3604,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "next-settings"
+version = "0.0.0"
+dependencies = [
+ "buffa",
+ "gpui",
+ "gpui-a11y",
+ "next-actions",
+ "next-board",
+ "next-theme",
+ "next-ui",
+]
+
+[[package]]
 name = "next-theme"
 version = "0.0.0"
 dependencies = [
  "gpui",
  "toml 0.8.23",
+ "toml_edit 0.22.27",
 ]
 
 [[package]]
@@ -4298,6 +4312,7 @@ dependencies = [
  "next-board",
  "next-example",
  "next-live",
+ "next-settings",
  "next-theme",
  "next-ui",
 ]
