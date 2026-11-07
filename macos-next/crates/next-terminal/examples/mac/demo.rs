@@ -192,6 +192,7 @@ mod selftest {
     use objc2::MainThreadMarker;
     use objc2::rc::Retained;
     use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSView, NSWindow};
+    use objc2_core_graphics::{CGEvent, CGEventFlags, CGEventSource, CGEventSourceStateID};
     use objc2_foundation::{NSPoint, NSString};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use std::sync::atomic::Ordering;
@@ -264,22 +265,40 @@ mod selftest {
         /// A key, as NSApplication routes one for its key window: the window's key equivalents (GPUI's view answers
         /// for its keymap), then the main menu's, then the first responder's keyDown:. Returns who took it.
         fn key(&self, chars: &str, plain: &str, code: u16, flags: NSEventModifierFlags) -> &'static str {
+            let who = self.route(&self.event(NSEventType::KeyDown, chars, plain, code, flags));
+            self.win.sendEvent(&self.event(NSEventType::KeyUp, chars, plain, code, flags));
+            who
+        }
+
+        /// A key as the keyboard makes it (a CGEvent, never posted): AppKit works its characters out from the layout,
+        /// with a dead key before it, as for a real key. `key`'s are fixed: AppKit's input method sees no dead key in
+        /// its ⌥e (it commits "", not ´), and its e after one stays e.
+        fn real_key(&self, code: u16, flags: CGEventFlags) -> &'static str {
+            let ev = |down: bool| {
+                let source = CGEventSource::new(CGEventSourceStateID::Private);
+                let e = CGEvent::new_keyboard_event(source.as_deref(), code, down).unwrap();
+                CGEvent::set_flags(Some(&e), flags);
+                NSEvent::eventWithCGEvent(&e).unwrap()
+            };
+            let who = self.route(&ev(true));
+            self.win.sendEvent(&ev(false));
+            who
+        }
+
+        fn route(&self, down: &NSEvent) -> &'static str {
             let app = NSApplication::sharedApplication(MainThreadMarker::new().unwrap());
             // the text input context AppKit activates for the key window (GPUI types through it)
             if let Some(ctx) = self.win.firstResponder().and_then(|r| r.downcast::<NSView>().ok()).and_then(|v| v.inputContext()) {
                 ctx.activate();
             }
-            let down = self.event(NSEventType::KeyDown, chars, plain, code, flags);
-            let who = if self.win.performKeyEquivalent(&down) {
+            if self.win.performKeyEquivalent(down) {
                 "window's key equivalents"
-            } else if app.mainMenu().is_some_and(|m| m.performKeyEquivalent(&down)) {
+            } else if app.mainMenu().is_some_and(|m| m.performKeyEquivalent(down)) {
                 "main menu"
             } else {
-                self.win.sendEvent(&down);
+                self.win.sendEvent(down);
                 "first responder"
-            };
-            self.win.sendEvent(&self.event(NSEventType::KeyUp, chars, plain, code, flags));
-            who
+            }
         }
 
         /// the menu bar alone, as if the key went by the window
@@ -409,7 +428,8 @@ mod selftest {
         c.check("⌃C goes to the shell", got == b"\x03" && pings(cx) == p0, format!("taken by the {who}, pty got {got:?}"));
 
         // 6b. ⌥ is Meta unless you say (the SwiftUI app's): ⌥e is Esc e. With option_as_meta = "none" it composes
-        // through the input method: ⌥e marks ´, then e commits é. (A US or ABC layout: ⌥e is its dead key.)
+        // through the input method: ⌥e marks ´, then e commits é. (A US or ABC layout: ⌥e is its dead key.) Those two
+        // are keys as the keyboard makes them, so the input method sees the dead key.
         let w0 = written(cx).len();
         let who = ns.key("", "e", 14, NSEventModifierFlags::Option);
         wait(300).await;
@@ -422,8 +442,8 @@ mod selftest {
         });
         wait(300).await;
         let w0 = written(cx).len();
-        let who = ns.key("", "e", 14, NSEventModifierFlags::Option);
-        ns.key("e", "e", 14, NSEventModifierFlags::empty());
+        let who = ns.real_key(14, CGEventFlags::MaskAlternate);
+        ns.real_key(14, CGEventFlags::empty());
         wait(300).await;
         let got = String::from_utf8_lossy(&written(cx)[w0..]).into_owned();
         c.check("with option_as_meta = \"none\", ⌥e e is é", got == "é", format!("taken by the {who}, pty got {got:?}"));
@@ -472,17 +492,25 @@ mod selftest {
         let in_overlay = ns.click(f32::from(o.origin.x) + 40., f32::from(o.bottom()) - 22.);
         let beside = ns.click(f32::from(s.right()) - 40., f32::from(s.bottom()) - 40.);
         wait(200).await;
-        let holes = cx.update(|cx| pane.read(cx).host().unwrap().holes()).unwrap();
+        let (holes, visible) = cx.update(|cx| {
+            let h = pane.read(cx).host().unwrap().clone();
+            (h.holes_in_window(), h.visible().unwrap())
+        }).unwrap();
         let clicks = cx.update(|cx| root.read(cx).overlay_clicks).unwrap();
-        // where the hole should be: the overlay, in the clipping view's coordinates (AppKit's, bottom-left)
-        let f = |p: Pixels| f32::from(p) as f64;
-        // (the overlay's rect is its padding box; the cover adds its 1-point border all round)
-        let want = (f(o.origin.x) - f(s.origin.x) - 1., f(s.bottom()) - f(o.bottom()) - 1., f(o.size.width) + 2., f(o.size.height) + 2.);
-        let one = holes.len() == 1 && [holes[0].0 - want.0, holes[0].1 - want.1, holes[0].2 - want.2, holes[0].3 - want.3].iter().all(|d| d.abs() < 1.5);
+        // where the hole should be, in window points: the overlay's part over the terminal. The overlay's rect is its
+        // padding box, and the cover adds its 1-point border all round; the terminal is inset in its slot
+        // (next_terminal::INSET), so an overlay over the slot's edge is cut there (the slot is GPUI's own).
+        let cover = Bounds::from_corners(point(o.left() - px(1.), o.top() - px(1.)), point(o.right() + px(1.), o.bottom() + px(1.)));
+        let want = cover.intersect(&visible);
+        let near = |a: Bounds<Pixels>| {
+            [a.origin.x - want.origin.x, a.origin.y - want.origin.y, a.size.width - want.size.width, a.size.height - want.size.height].iter().all(|d| f32::from(*d).abs() < 1.5)
+        };
+        let one = holes.len() == 1 && near(holes[0]);
+        // GPUI's view is AccessKit's subclass of it once the window has an accessibility tree: AccessKitSubclassOfGPUIView
         c.check(
             "a GPUI overlay masks the terminal out under it, and takes its clicks",
             one && in_overlay.ends_with("GPUIView") && clicks == clicks0 + 1 && beside == "PointmanNextTerminalView",
-            format!("holes {holes:?} (the overlay is {want:?}), click in overlay hit {in_overlay} (overlay clicks {clicks0}→{clicks}), click beside it hit {beside}"),
+            format!("holes {holes:?} (the overlay over the terminal is {want:?}, the terminal {visible:?}), click in overlay hit {in_overlay} (overlay clicks {clicks0}→{clicks}), click beside it hit {beside}"),
         );
         if std::env::var("NEXT_TERMINAL_HOLD").is_ok() {
             // in front for a still, without making the app active: the keyboard stays where it was
