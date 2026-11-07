@@ -86,74 +86,30 @@ fn remove(client: &Client, fingerprint: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{Read, Write};
-    use std::net::TcpListener;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     use super::*;
-    use crate::stand_in::StandIn;
-
-    type Seen = Arc<Mutex<Vec<(String, String, Value)>>>;
+    use crate::stand_in::{self, Seen, StandIn};
 
     /// A stand-in core for the device routes. CreateDevice refuses a device without its `label` as core does (422:
     /// /v1's NewDevice wants a name of at least one character) and gives back the key's fingerprint.
     fn core() -> (String, Seen) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        let seen: Seen = Arc::default();
-        let log = seen.clone();
-        std::thread::spawn(move || {
-            for conn in listener.incoming() {
-                let Ok(mut conn) = conn else { continue };
-                let mut buf = vec![];
-                let mut chunk = [0u8; 4096];
-                let (head, mut body) = loop {
-                    let n = conn.read(&mut chunk).unwrap_or(0);
-                    if n == 0 {
-                        break (String::new(), vec![]);
+        stand_in::core(|method, path, req| match (method, path.split('?').next().unwrap()) {
+            ("POST", "/v1/me/devices") => {
+                let d = &req["device"];
+                match d["label"].as_str().filter(|l| !l.is_empty()) {
+                    None => (422, json!({"error": {"code": "invalid_request", "message": "name: String should have at least 1 character"}})),
+                    Some(_) => {
+                        let raw = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, d["key"].as_str().unwrap()).unwrap();
+                        (201, json!({"device": {"id": "dev_9", "label": d["label"], "kind": d["kind"],
+                                                "fingerprint": crate::fingerprint(&raw), "state": "STATE_WAITING"}}))
                     }
-                    buf.extend_from_slice(&chunk[..n]);
-                    if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                        break (String::from_utf8_lossy(&buf[..i]).to_string(), buf[i + 4..].to_vec());
-                    }
-                };
-                let want: usize = head
-                    .lines()
-                    .find_map(|l| l.to_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse().unwrap_or(0)))
-                    .unwrap_or(0);
-                while body.len() < want {
-                    let n = conn.read(&mut chunk).unwrap_or(0);
-                    if n == 0 {
-                        break;
-                    }
-                    body.extend_from_slice(&chunk[..n]);
                 }
-                let mut line = head.lines().next().unwrap_or("").split(' ');
-                let (method, path) = (line.next().unwrap_or("").to_string(), line.next().unwrap_or("").to_string());
-                let req: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-                log.lock().unwrap().push((method.clone(), path.clone(), req.clone()));
-                let (status, out) = match (method.as_str(), path.split('?').next().unwrap()) {
-                    ("POST", "/v1/me/devices") => {
-                        let d = &req["device"];
-                        match d["label"].as_str().filter(|l| !l.is_empty()) {
-                            None => ("422 Unprocessable Entity", json!({"error": {"code": "invalid_request",
-                                     "message": "name: String should have at least 1 character"}})),
-                            Some(_) => {
-                                let raw = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, d["key"].as_str().unwrap()).unwrap();
-                                ("201 Created", json!({"device": {"id": "dev_9", "label": d["label"], "kind": d["kind"],
-                                    "fingerprint": crate::fingerprint(&raw), "state": "STATE_WAITING"}}))
-                            }
-                        }
-                    }
-                    ("GET", "/v1/me/devices") => ("200 OK", json!({"devices": [{"id": "dev_3", "fingerprint": "AAAA-BBBB-CCCC-DDDD"}]})),
-                    ("DELETE", _) => ("200 OK", json!({})),
-                    _ => ("404 Not Found", json!({"error": {"code": "not_found", "message": "no such route"}})),
-                };
-                let out = out.to_string();
-                let _ = write!(conn, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}", out.len());
             }
-        });
-        (url, seen)
+            ("GET", "/v1/me/devices") => (200, json!({"devices": [{"id": "dev_3", "fingerprint": "AAAA-BBBB-CCCC-DDDD"}]})),
+            ("DELETE", _) => (200, json!({})),
+            _ => (404, json!({"error": {"code": "not_found", "message": "no such route"}})),
+        })
     }
 
     fn mark_file(name: &str) -> std::path::PathBuf {

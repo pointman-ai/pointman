@@ -5,6 +5,7 @@
 //! draw again. Nothing here needs tokio: the client does its own I/O on its own runtime, and its futures are
 //! `futures::executor::block_on`'d on these two threads.
 
+pub mod open;
 pub mod terminal;
 
 use std::collections::{BTreeSet, HashMap};

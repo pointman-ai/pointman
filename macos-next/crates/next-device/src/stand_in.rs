@@ -1,5 +1,12 @@
 //! A software P-256 key in the enclave's place, for tests (here and in the crates that sign with one): never in the
-//! app, as the SwiftUI app's stand-in is a simulator's debug build's alone. And the check the node makes.
+//! app, as the SwiftUI app's stand-in is a simulator's debug build's alone. The check the node makes. And a stand-in
+//! core: a plain HTTP server that answers each request as a test says, and keeps what it was asked.
+
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::sync::{Arc, Mutex};
+
+use serde_json::Value;
 
 use ring::rand::SystemRandom;
 use ring::signature::{ECDSA_P256_SHA256_FIXED, ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair, UnparsedPublicKey};
@@ -18,6 +25,11 @@ impl StandIn {
         let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).expect("a P-256 key");
         let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng).expect("its own PKCS#8");
         StandIn { pair, rng }
+    }
+
+    /// Its public half, X9.63.
+    pub fn public_key_bytes(&self) -> Vec<u8> {
+        self.pair.public_key().as_ref().to_vec()
     }
 
     /// A known key (a test vector's): its scalar and its X9.63 public half.
@@ -49,4 +61,55 @@ impl Signer for StandIn {
 /// Whether `signature` (raw r ‖ s) is `public`'s (X9.63) over `data`, as the node checks it.
 pub fn verify(public: &[u8], data: &[u8], signature: &[u8]) -> bool {
     UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, public).verify(data, signature).is_ok()
+}
+
+/// What a stand-in core was asked: method, path (with its query) and the body as JSON (null when none).
+pub type Seen = Arc<Mutex<Vec<(String, String, Value)>>>;
+
+/// A stand-in core at the URL it gives: `answer(method, path, body)` is the status and the JSON to send back.
+pub fn core(answer: impl Fn(&str, &str, &Value) -> (u16, Value) + Send + 'static) -> (String, Seen) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let seen: Seen = Arc::default();
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for conn in listener.incoming() {
+            let Ok(mut conn) = conn else { continue };
+            let mut buf = vec![];
+            let mut chunk = [0u8; 4096];
+            let (head, mut body) = loop {
+                let n = conn.read(&mut chunk).unwrap_or(0);
+                if n == 0 {
+                    break (String::new(), vec![]);
+                }
+                buf.extend_from_slice(&chunk[..n]);
+                if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break (String::from_utf8_lossy(&buf[..i]).to_string(), buf[i + 4..].to_vec());
+                }
+            };
+            let want: usize = head
+                .lines()
+                .find_map(|l| l.to_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse().unwrap_or(0)))
+                .unwrap_or(0);
+            while body.len() < want {
+                let n = conn.read(&mut chunk).unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                body.extend_from_slice(&chunk[..n]);
+            }
+            let mut line = head.lines().next().unwrap_or("").split(' ');
+            let (method, path) = (line.next().unwrap_or("").to_string(), line.next().unwrap_or("").to_string());
+            let req: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+            log.lock().unwrap().push((method.clone(), path.clone(), req.clone()));
+            let (status, out) = answer(&method, &path, &req);
+            let out = out.to_string();
+            let _ = write!(
+                conn,
+                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}",
+                out.len()
+            );
+        }
+    });
+    (url, seen)
 }
