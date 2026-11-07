@@ -21,7 +21,10 @@ use next_theme::palette;
 use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
 use next_ui::track;
 
+use serde_json::{Map, Value};
+
 use super::{Area, Root};
+use crate::kept::{self, SAxis, SNode, SPanel, Saved, SavedLayout, Store, What};
 
 /// the panels' node ids: 40_000 to 49_999. A panel's: 40_100 + 40 a place (its tile id mod 200) + one of these
 pub const A_PANELS: u64 = 40_000;
@@ -33,6 +36,14 @@ pub const P_FIELD: u64 = 2;
 pub const P_ROW0: u64 = 10;
 /// the dividers between panels: A_DIVIDER0 + the split's place in the tree (its order, depth first), up to 89
 pub const A_DIVIDER0: u64 = 40_010;
+/// the saved layouts' line under several panels: each layout's button (A_LAYOUT0 + its index), Save Layout's +, its name
+/// field and buttons
+pub const A_LAYOUT0: u64 = 49_900;
+pub const A_LAYOUT_ADD: u64 = 49_910;
+pub const A_LAYOUT_NAME: u64 = 49_911;
+pub const A_LAYOUT_SAVE: u64 = 49_912;
+pub const A_LAYOUT_UPDATE: u64 = 49_913;
+pub const A_LAYOUT_CANCEL: u64 = 49_914;
 pub const A_PANELS_END: u64 = 50_000;
 
 pub fn panel_node(tile: TileId, part: u64) -> u64 {
@@ -99,6 +110,9 @@ pub enum Panel {
     Trace(Entity<next_trace::TraceView>, String),
     /// the panes extensions have open (Extensions): the fixture's, or the live board's as its stream brings them
     Panes(Entity<next_panes::PanesView>),
+    /// a panel the Mac app left that Next can't show yet (a terminal, a file, a page…): kept as it came, so saving the
+    /// window doesn't lose it
+    Kept(Map<String, Value>),
 }
 
 /// An empty panel's picker: what's typed in its field, and the row it's on.
@@ -122,6 +136,20 @@ pub struct Panels {
     pub drop_at: Option<(TileId, Zone)>,
     /// while a divider is dragged: its split's path from the root and the first side's share, shown in a pill
     pub dragging: Option<(Vec<bool>, f32)>,
+    /// each panel's id as the Mac app keeps it (a UUID), by its tile: given when it's first kept, and kept with it
+    pub ids: HashMap<TileId, String>,
+    /// the saved layouts (⌃1–9) and the one in use, as Panels.swift keeps them
+    pub layouts: Vec<SavedLayout>,
+    pub current: Option<usize>,
+    /// side threads open inside panels, as the Mac app left them (Next opens none there yet)
+    pub sides: Option<Value>,
+    /// a Project panel's project from a kept layout, by its panel's key, until its board has loaded and opens it
+    pub wants: HashMap<String, String>,
+    /// where the panels are kept, and what was written there last
+    pub store: Store,
+    pub kept: Vec<u8>,
+    /// Save Layout's name field, while it's open (⇧⌘S)
+    pub naming: Option<Entity<next_ui::text_input::TextInput>>,
     next: u64,
 }
 
@@ -132,7 +160,24 @@ impl Panels {
         tiles.set_content(tiles.focused, Content::Host("panel:1".into()));
         let mut held = HashMap::new();
         held.insert("panel:1".to_string(), Panel::Thread(None));
-        Panels { tiles, held, active: Some("panel:1".into()), pickers: HashMap::new(), typing_before_terminal: false, drop_at: None, dragging: None, next: 2 }
+        Panels {
+            tiles,
+            held,
+            active: Some("panel:1".into()),
+            pickers: HashMap::new(),
+            typing_before_terminal: false,
+            drop_at: None,
+            dragging: None,
+            ids: HashMap::new(),
+            layouts: vec![kept::chat()],
+            current: Some(0),
+            sides: None,
+            wants: HashMap::new(),
+            store: Store::None,
+            kept: vec![],
+            naming: None,
+            next: 2,
+        }
     }
 
     pub fn count(&self) -> usize {
@@ -170,7 +215,7 @@ impl Panels {
             Panel::Traces(v) => Some(v.focus_handle(cx)),
             Panel::Trace(v, _) => Some(v.focus_handle(cx)),
             Panel::Panes(v) => Some(v.focus_handle(cx)),
-            Panel::Thread(_) => None,
+            Panel::Thread(_) | Panel::Kept(_) => None,
         }
     }
 
@@ -289,6 +334,11 @@ impl Root {
             "panels.swap_right" => self.swap(Dir::Right),
             "panels.swap_up" => self.swap(Dir::Up),
             "panels.swap_down" => self.swap(Dir::Down),
+            "panels.save_layout" => return self.start_naming(window, cx),
+            l if l.starts_with("panels.layout_") => match l["panels.layout_".len()..].parse::<usize>() {
+                Ok(n @ 1..=9) => self.use_layout(n - 1, window, cx),
+                _ => false,
+            },
             _ => return false,
         };
         if done {
@@ -439,18 +489,8 @@ impl Root {
         cx.notify();
     }
 
-    /// Fills the focused empty panel with a picker row's kind. False, with the status saying why, for one Next can't
-    /// show yet.
-    pub fn pick(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let tile = self.panels.tiles.focused;
-        if !self.panels.picking() {
-            return false;
-        }
-        if let Some((_, title, Some(why))) = ROWS.iter().find(|(k, _, _)| *k == kind) {
-            self.status = format!("{title}: {why}");
-            return false;
-        }
-        let key = self.panels.fresh_key();
+    /// A new panel of a picker row's kind, with its own views: none for a kind Next can't show yet.
+    pub(super) fn make_panel(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) -> Option<Panel> {
         let board = self.board.clone();
         let wid = self.window_id;
         let panel = match kind {
@@ -482,8 +522,24 @@ impl Root {
                 next_ui::a11y::add_screen_for(cx, wid, &v);
                 Panel::Panes(v)
             }
-            _ => return false,
+            _ => return None,
         };
+        Some(panel)
+    }
+
+    /// Fills the focused empty panel with a picker row's kind. False, with the status saying why, for one Next can't
+    /// show yet.
+    pub fn pick(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let tile = self.panels.tiles.focused;
+        if !self.panels.picking() {
+            return false;
+        }
+        if let Some((_, title, Some(why))) = ROWS.iter().find(|(k, _, _)| *k == kind) {
+            self.status = format!("{title}: {why}");
+            return false;
+        }
+        let Some(panel) = self.make_panel(kind, window, cx) else { return false };
+        let key = self.panels.fresh_key();
         self.panels.held.insert(key.clone(), panel);
         self.panels.tiles.set_content(tile, Content::Host(key.clone()));
         self.panels.pickers.remove(&tile);
@@ -613,7 +669,140 @@ impl Root {
                 self.node(&root, &mut vec![], &mut 0, &mut thread, cx)
             }
         };
-        div().relative().flex_1().min_w_0().h_full().flex().p(rems(0.25)).bg(p.top).child(track(&self.rects, A_PANELS)).child(tree).into_any_element()
+        let line = self.layouts_line(cx);
+        div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .p(rems(0.25))
+            .bg(p.top)
+            .child(div().relative().flex_1().min_h_0().flex().child(track(&self.rects, A_PANELS)).child(tree))
+            .child(line)
+            .into_any_element()
+    }
+
+    /// The key that does `id` now, as its symbols (⇧⌘S), if one does.
+    fn key_symbol(&self, id: &str) -> Option<String> {
+        self.keys.keys(id).first().map(|t| t.symbol())
+    }
+
+    /// Under several panels (Swift's PanelStatusLine): the saved layouts, each with its number and name (⌃1–9; an amber
+    /// dot on the one in use when the window has drifted from it), + to save this one, and what saves the changes. While
+    /// Save Layout's name field is open, it's that instead: a name, then Save as ⌃N (or Update, over the one in use).
+    fn layouts_line(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = palette(cx).clone();
+        let edited = self.layout_edited(cx);
+        let button = |id: &'static str, n: usize, node: u64, label: String, rects: &next_ui::Rects| {
+            div()
+                .id((id, n))
+                .relative()
+                .flex()
+                .items_center()
+                .gap_1()
+                .px_2()
+                .h(rems(1.4))
+                .rounded_md()
+                .cursor_pointer()
+                .whitespace_nowrap()
+                .hover(|d| d.bg(p.surface))
+                .child(track(rects, node))
+                .child(label)
+        };
+        let line = div().flex().flex_none().items_center().gap_1().h(rems(1.9)).px_1().text_xs().text_color(p.dim);
+        if let Some(field) = self.panels.naming.clone() {
+            let full = self.panels.layouts.len() >= kept::MOST_LAYOUTS;
+            let n = self.panels.layouts.len() + 1;
+            let save = if full {
+                "Nine saved already".to_string()
+            } else {
+                self.key_symbol(&format!("panels.layout_{n}")).map_or("Save".into(), |k| format!("Save as {k}"))
+            };
+            let update = self.panels.current.and_then(|c| self.panels.layouts.get(c)).map(|l| (format!("Update {}", l.name), self.panels.current));
+            return line
+                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.text).child("Save layout"))
+                .child(div().relative().w(rems(14.)).child(track(&self.rects, A_LAYOUT_NAME)).child(field.clone()))
+                .when_some(update, |d, (label, at)| {
+                    d.child(button("layout-update", 0, A_LAYOUT_UPDATE, label, &self.rects).on_click(cx.listener(move |r, _, window, cx| {
+                        let name = at.and_then(|c| r.panels.layouts.get(c)).map(|l| l.name.clone()).unwrap_or_default();
+                        r.finish_naming(Some(name), at, window, cx);
+                    })))
+                })
+                .child(div().flex_1())
+                .child(button("layout-cancel", 0, A_LAYOUT_CANCEL, "Cancel".into(), &self.rects).on_click(cx.listener(|r, _, window, cx| r.finish_naming(None, None, window, cx))))
+                .child(button("layout-save", 0, A_LAYOUT_SAVE, save, &self.rects).text_color(if full { p.dim } else { p.accent }).on_click(cx.listener(
+                    move |r, _, window, cx| {
+                        let name = r.panels.naming.as_ref().map(|f| f.read(cx).value().to_string()).unwrap_or_default();
+                        r.finish_naming(Some(name), None, window, cx);
+                    },
+                )))
+                .into_any_element();
+        }
+        let mut line = line;
+        for (i, l) in self.panels.layouts.iter().enumerate() {
+            let on = self.panels.current == Some(i);
+            let chip = button("layout", i, A_LAYOUT0 + i as u64, format!("{} {}", i + 1, l.name), &self.rects)
+                .when(on, |d| d.bg(p.surface).text_color(p.text).font_weight(gpui::FontWeight::SEMIBOLD))
+                .when(on && edited, |d| d.child(div().size(rems(0.4)).rounded_full().bg(p.warm)))
+                .on_click(cx.listener(move |r, _, window, cx| {
+                    r.use_layout(i, window, cx);
+                    cx.notify();
+                }));
+            line = line.child(chip);
+        }
+        let add = button("layout-add", 0, A_LAYOUT_ADD, "+".into(), &self.rects).on_click(cx.listener(|r, _, window, cx| {
+            r.start_naming(window, cx);
+            cx.notify();
+        }));
+        let hint = (edited)
+            .then(|| self.panels.current.and_then(|c| self.panels.layouts.get(c)))
+            .flatten()
+            .map(|l| match self.key_symbol("panels.save_layout") {
+                Some(k) => format!("{} has changes · {k} saves them", l.name),
+                None => format!("{} has changes", l.name),
+            });
+        line.child(add).child(div().flex_1()).children(hint).into_any_element()
+    }
+
+    /// ⇧⌘S (or +): Save Layout's name field, with the keys. Only with several panels, as the line it's in.
+    pub(super) fn start_naming(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.panels.count() < 2 {
+            return false;
+        }
+        let field = match self.panels.naming.clone() {
+            Some(f) => f,
+            None => {
+                let f = cx.new(|cx| next_ui::text_input::TextInput::new(cx, "Name"));
+                cx.subscribe_in(&f, window, |r: &mut Root, f, e: &next_ui::text_input::Submitted, window, cx| {
+                    let _ = f;
+                    r.finish_naming(Some(e.0.clone()), None, window, cx);
+                })
+                .detach();
+                cx.subscribe_in(&f, window, |r: &mut Root, _, _: &next_ui::text_input::Escaped, window, cx| r.finish_naming(None, None, window, cx))
+                    .detach();
+                self.panels.naming = Some(f.clone());
+                f
+            }
+        };
+        window.focus(&field.focus_handle(cx));
+        cx.notify();
+        true
+    }
+
+    /// Save Layout's name given (`replacing`: over that layout) or the field closed (None): it's kept at once. A name
+    /// with nothing in it, or a tenth layout, keeps the field open.
+    pub(super) fn finish_naming(&mut self, name: Option<String>, replacing: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(n) = name
+            && !self.save_layout(&n, replacing, cx)
+        {
+            return;
+        }
+        self.panels.naming = None;
+        self.keep_panels(cx);
+        self.enter_panel(false, window, cx);
+        cx.notify();
     }
 
     /// A split's two sides and the divider between them (Swift's PanelDivider): drag it to share the room differently, the
@@ -741,6 +930,22 @@ impl Root {
             Some(Panel::Traces(v)) => ("Traces".into(), v.clone().into_any_element()),
             Some(Panel::Trace(v, thread)) => (self.trace_title(thread), v.clone().into_any_element()),
             Some(Panel::Panes(v)) => ("Extensions".into(), v.clone().into_any_element()),
+            Some(Panel::Kept(c)) => {
+                let title = kept::title(c);
+                let body = div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_1()
+                    .p_4()
+                    .text_sm()
+                    .text_color(p.dim)
+                    .child(format!("{title}: not in Pointman Next yet"))
+                    .child(div().text_xs().child("Kept as the Mac app left it."));
+                (title, body.into_any_element())
+            }
         };
         let bar = div()
             .id(("panel-bar", id as usize))
@@ -917,6 +1122,7 @@ impl Root {
                 Panel::Traces(v) => (3, v.entity_id()),
                 Panel::Trace(v, _) => (4, v.entity_id()),
                 Panel::Panes(v) => (5, v.entity_id()),
+                Panel::Kept(_) => continue,
                 Panel::Thread(Some(slot)) => {
                     out.extend(slot.posts_view.as_ref().map(|v| v.entity_id()));
                     out.push(slot.reply.entity_id());
@@ -976,6 +1182,7 @@ impl Root {
                 Some(Panel::Traces(_)) => "Traces".into(),
                 Some(Panel::Trace(_, thread)) => self.trace_title(thread),
                 Some(Panel::Panes(_)) => "Extensions".into(),
+                Some(Panel::Kept(c)) => kept::title(c),
             };
             let mut n = Node::new(Role::Group);
             n.set_label(format!("Panel: {title}"));
@@ -1022,6 +1229,47 @@ impl Root {
             nodes.push((NodeId(panel_node(id, P_PANEL)), n));
             kids.push(NodeId(panel_node(id, P_PANEL)));
         }
+        // the dividers, each with its split's share
+        for (ix, (axis, ratio)) in self.splits().into_iter().enumerate() {
+            let did = A_DIVIDER0 + ix as u64;
+            let Some(b) = rects.get(&did) else { continue };
+            let mut d = Node::new(Role::Splitter);
+            let a = (ratio * 100.).round() as i32;
+            d.set_label(if axis == Axis::H { "Divider between panels side by side" } else { "Divider between panels one above another" });
+            d.set_value(format!("{a} : {}", 100 - a));
+            d.set_bounds(next_ui::arect(*b));
+            nodes.push((NodeId(did), d));
+            kids.push(NodeId(did));
+        }
+        // the saved layouts' line
+        let edited_name = self.panels.current.and_then(|c| self.panels.layouts.get(c)).map(|l| l.name.clone());
+        let parts: Vec<(u64, Role, String)> = (0..self.panels.layouts.len())
+            .map(|i| (A_LAYOUT0 + i as u64, Role::Button, format!("Layout {}: {}", i + 1, self.panels.layouts[i].name)))
+            .chain([
+                (A_LAYOUT_ADD, Role::Button, "Save this layout".to_string()),
+                (A_LAYOUT_NAME, Role::TextInput, "Layout name".to_string()),
+                (A_LAYOUT_UPDATE, Role::Button, format!("Update {}", edited_name.unwrap_or_default())),
+                (A_LAYOUT_CANCEL, Role::Button, "Cancel".to_string()),
+                (A_LAYOUT_SAVE, Role::Button, "Save layout".to_string()),
+            ])
+            .collect();
+        for (id, role, label) in parts {
+            let Some(b) = rects.get(&id) else { continue };
+            let mut n = Node::new(role);
+            n.set_label(label);
+            n.set_bounds(next_ui::arect(*b));
+            if role == Role::Button {
+                n.add_action(A11yAction::Click);
+            }
+            if id >= A_LAYOUT0 && id < A_LAYOUT0 + 9 {
+                n.set_selected(self.panels.current == Some((id - A_LAYOUT0) as usize));
+            }
+            if id == A_LAYOUT_NAME {
+                n.set_value(self.panels.naming.as_ref().map(|_| String::new()).unwrap_or_default());
+            }
+            nodes.push((NodeId(id), n));
+            kids.push(NodeId(id));
+        }
         let mut all = Node::new(Role::Group);
         all.set_label(format!("Panels: {}", self.panels.count()));
         if let Some(b) = rects.get(&A_PANELS) {
@@ -1061,9 +1309,20 @@ impl Root {
         let axis = self.room_for_new();
         let tile = self.panels.tiles.split(axis);
         let key = self.panels.fresh_key();
+        let panel = self.trace_panel(thread, window, cx);
+        self.panels.held.insert(key.clone(), panel);
+        self.panels.tiles.set_content(tile, Content::Host(key));
+        self.panels.pickers.remove(&tile);
+        self.status.clear();
+        self.enter_panel(false, window, cx);
+        cx.notify();
+    }
+
+    /// One thread's trace in a panel of its own (popped out, or kept so): Esc with nothing of its own to close gives the
+    /// keys back to the window.
+    fn trace_panel(&mut self, thread: String, window: &mut Window, cx: &mut Context<Self>) -> Panel {
         let v = next_trace::trace_view(self.board.clone(), &thread, cx);
         next_ui::a11y::add_screen_for(cx, self.window_id, &v);
-        // Esc with nothing of its own to close: the keys go back to the window
         cx.subscribe_in(&v, window, |r: &mut Root, _, e: &next_trace::trace::TraceEvent, window, cx| match e {
             next_trace::trace::TraceEvent::Leave => {
                 r.area = Area::Thread;
@@ -1072,12 +1331,7 @@ impl Root {
             }
         })
         .detach();
-        self.panels.held.insert(key.clone(), Panel::Trace(v, thread));
-        self.panels.tiles.set_content(tile, Content::Host(key));
-        self.panels.pickers.remove(&tile);
-        self.status.clear();
-        self.enter_panel(false, window, cx);
-        cx.notify();
+        Panel::Trace(v, thread)
     }
 
     pub(super) fn thread_title(&self, id: &str) -> Option<String> {
@@ -1087,7 +1341,27 @@ impl Root {
 
     /// A click from the accessibility tree on a panel's ✕ or a picker's row: done on the next draw, which has the window
     /// (the keys move with it).
+    /// Each split's axis and share, in the order the dividers are drawn (depth first).
+    pub fn splits(&self) -> Vec<(Axis, f32)> {
+        fn walk(n: &TreeNode, out: &mut Vec<(Axis, f32)>) {
+            if let TreeNode::Split { axis, ratio, a, b } = n {
+                out.push((*axis, *ratio));
+                walk(a, out);
+                walk(b, out);
+            }
+        }
+        let mut out = vec![];
+        if self.panels.tiles.zoomed.is_none() {
+            walk(&self.panels.tiles.root, &mut out);
+        }
+        out
+    }
+
     pub(super) fn panel_click(&mut self, node: u64) -> bool {
+        if (A_LAYOUT0..A_LAYOUT0 + 9).contains(&node) || (A_LAYOUT_ADD..=A_LAYOUT_CANCEL).contains(&node) {
+            self.deferred = Some(node);
+            return true;
+        }
         if (super::A_THREAD_ROW..super::A_REPLY).contains(&node) {
             // a thread row, while an empty panel has the focus: it goes there
             self.area = Area::List;
@@ -1107,6 +1381,26 @@ impl Root {
             self.open_item_here((node - super::A_THREAD_ROW) as usize, window, cx);
             return true;
         }
+        match node {
+            n if (A_LAYOUT0..A_LAYOUT0 + 9).contains(&n) => return self.use_layout((n - A_LAYOUT0) as usize, window, cx),
+            A_LAYOUT_ADD => return self.start_naming(window, cx),
+            A_LAYOUT_SAVE => {
+                let name = self.panels.naming.as_ref().map(|f| f.read(cx).value().to_string()).unwrap_or_default();
+                self.finish_naming(Some(name), None, window, cx);
+                return true;
+            }
+            A_LAYOUT_UPDATE => {
+                let at = self.panels.current;
+                let name = at.and_then(|c| self.panels.layouts.get(c)).map(|l| l.name.clone());
+                self.finish_naming(name, at, window, cx);
+                return true;
+            }
+            A_LAYOUT_CANCEL => {
+                self.finish_naming(None, None, window, cx);
+                return true;
+            }
+            _ => {}
+        }
         if !(A_PANEL0..A_PANELS_END).contains(&node) {
             return false;
         }
@@ -1122,6 +1416,307 @@ impl Root {
                 self.pick(kind, window, cx)
             }
             _ => false,
+        }
+    }
+}
+
+// ---- kept between launches, and the saved layouts (Panels.swift's Saved and SavedLayout, in its shape: kept.rs)
+
+impl Root {
+    /// What a panel holds, as the Mac app keeps it (none: an empty panel).
+    fn panel_content(&self, t: &Tile, cx: &gpui::App) -> Option<Map<String, Value>> {
+        let key = t.content.key()?;
+        let what = match self.panels.held.get(&key)? {
+            Panel::Thread(None) => What::Thread(self.current_thread()),
+            Panel::Thread(Some(slot)) => What::Thread(slot.thread.clone()),
+            Panel::Project(v) => What::Project(v.read(cx).open_key().map(str::to_string).or_else(|| self.panels.wants.get(&key).cloned())),
+            Panel::Workflows(_) => What::Workflows,
+            Panel::Traces(_) => What::Traces,
+            Panel::Trace(_, thread) => What::Trace(thread.clone()),
+            Panel::Panes(_) => What::Extensions,
+            Panel::Kept(c) => return Some(c.clone()),
+        };
+        kept::content(&what)
+    }
+
+    fn kept_node(&self, n: &TreeNode, cx: &gpui::App) -> SNode {
+        match n {
+            TreeNode::Leaf(t) => SNode::Leaf { panel: SPanel { id: self.panels.ids.get(&t.id).cloned().unwrap_or_default(), content: self.panel_content(t, cx) } },
+            TreeNode::Split { axis, ratio, a, b } => SNode::Split {
+                axis: if *axis == Axis::H { SAxis::H } else { SAxis::V },
+                // a share to four places: what a person can drag to (f32 as f64 would write 0.6200000047683716)
+                ratio: (f64::from(*ratio) * 10_000.).round() / 10_000.,
+                first: Box::new(self.kept_node(a, cx)),
+                second: Box::new(self.kept_node(b, cx)),
+            },
+        }
+    }
+
+    /// The window's panels as the Mac app keeps them: its tree (each panel with its id, given now if it has none yet), the
+    /// focused panel, the saved layouts and the one in use.
+    pub fn saved_panels(&mut self, cx: &gpui::App) -> Saved {
+        for t in self.panels.tiles.leaves().iter().map(|t| t.id).collect::<Vec<_>>() {
+            self.panels.ids.entry(t).or_insert_with(kept::new_id);
+        }
+        let tree = self.kept_node(&self.panels.tiles.root, cx);
+        let focused = self.panels.ids.get(&self.panels.tiles.focused).cloned().unwrap_or_default();
+        Saved { tree, focused, layouts: self.panels.layouts.clone(), current: self.panels.current, sides: self.panels.sides.clone() }
+    }
+
+    /// Writes the panels where they're kept if they've changed since they were last (each change, as Swift's persist(),
+    /// on the window's 500 ms tick; not while something's dragged, so a divider is written once, where it's let go).
+    pub fn keep_panels(&mut self, cx: &gpui::App) {
+        if self.panels.store == Store::None || cx.has_active_drag() {
+            return;
+        }
+        let bytes = self.saved_panels(cx).bytes();
+        if bytes != self.panels.kept {
+            self.panels.store.write(&bytes);
+            self.panels.kept = bytes;
+        }
+    }
+
+    /// As the window opens: the panels as they were kept (the last launch's, Next's or the Mac app's), and kept there from
+    /// now on.
+    pub fn restore_panels(&mut self, store: Store, window: &mut Window, cx: &mut Context<Self>) {
+        let saved = store.read().and_then(|b| Saved::read(&b));
+        self.panels.store = store;
+        let Some(saved) = saved else { return };
+        self.panels.layouts = saved.layouts.clone();
+        self.panels.current = saved.current;
+        self.panels.sides = saved.sides.clone();
+        self.show_tree(&saved.tree, &saved.focused, None, window, cx);
+        self.panels.kept = self.saved_panels(cx).bytes();
+    }
+
+    /// ⌃1–9: a saved layout. Its panels come back as they were saved, the focus on its first thread panel; a panel saved
+    /// empty (Chat's one) keeps the thread you were on.
+    pub fn use_layout(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(layout) = self.panels.layouts.get(i).cloned() else { return false };
+        let leaves = layout.tree.leaves();
+        let focused = leaves
+            .iter()
+            .find(|p| p.content.as_ref().and_then(|c| c.get("kind")).and_then(Value::as_str) == Some("thread"))
+            .or(leaves.first())
+            .map(|p| p.id.clone())
+            .unwrap_or_default();
+        let was = self.current_thread();
+        self.panels.current = Some(i);
+        self.show_tree(&layout.tree, &focused, was, window, cx);
+        self.enter_panel(false, window, cx);
+        true
+    }
+
+    /// ⇧⌘S: the window as it is, under `name`, in the next free slot or (`replacing`) over one; it's the one in use.
+    pub fn save_layout(&mut self, name: &str, replacing: Option<usize>, cx: &gpui::App) -> bool {
+        let name = name.trim();
+        if name.is_empty() {
+            return false;
+        }
+        let layout = SavedLayout { id: kept::new_id(), name: name.to_string(), tree: self.saved_panels(cx).tree };
+        match replacing.filter(|i| *i < self.panels.layouts.len()) {
+            Some(i) => {
+                self.panels.layouts[i] = layout;
+                self.panels.current = Some(i);
+            }
+            None if self.panels.layouts.len() < kept::MOST_LAYOUTS => {
+                self.panels.layouts.push(layout);
+                self.panels.current = Some(self.panels.layouts.len() - 1);
+            }
+            None => return false,
+        }
+        true
+    }
+
+    /// A saved layout deleted (the last one stays).
+    pub fn delete_layout(&mut self, i: usize) -> bool {
+        if i >= self.panels.layouts.len() || self.panels.layouts.len() < 2 {
+            return false;
+        }
+        self.panels.layouts.remove(i);
+        self.panels.current = match self.panels.current {
+            Some(c) if c == i => None,
+            Some(c) if c > i => Some(c - 1),
+            c => c,
+        };
+        true
+    }
+
+    /// The window has drifted from the saved layout it's on (an amber dot on its name): Swift's `edited`, by shape.
+    pub fn layout_edited(&mut self, cx: &gpui::App) -> bool {
+        let Some(c) = self.panels.current.and_then(|c| self.panels.layouts.get(c)).map(|l| l.tree.shape()) else { return false };
+        c != self.saved_panels(cx).tree.shape()
+    }
+
+    /// Puts `tree` in the window in place of its panels: each panel made fresh for what it holds, keeping its id, the focus
+    /// on `focused`'s. The focused thread panel (else the first) takes the window's own posts and reply box and opens its
+    /// thread; `was`, the thread you were on, goes into the focused panel if it was saved empty.
+    fn show_tree(&mut self, tree: &SNode, focused: &str, was: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let focused_is_open = tree.leaves().iter().find(|p| p.id == focused).map(|p| kept::what(p.content.as_ref()));
+        let fill = match (&was, &focused_is_open) {
+            (Some(t), Some(What::Empty | What::Thread(None))) => Some(t.clone()),
+            _ => None,
+        };
+        // the thread panel that takes the window's views
+        let whats: Vec<(String, What)> = tree.leaves().iter().map(|p| (p.id.clone(), kept::what(p.content.as_ref()))).collect();
+        let active_id = whats
+            .iter()
+            .find(|(id, w)| id == focused && (matches!(w, What::Thread(_)) || fill.is_some()))
+            .or_else(|| whats.iter().find(|(_, w)| matches!(w, What::Thread(_))))
+            .map(|(id, _)| id.clone());
+        let mut panels = Panels::new();
+        panels.tiles = Tiles::new();
+        panels.held.clear();
+        panels.active = None;
+        panels.next = 0;
+        let (store, kept_bytes) = (std::mem::take(&mut self.panels.store), std::mem::take(&mut self.panels.kept));
+        panels.layouts = std::mem::take(&mut self.panels.layouts);
+        panels.current = self.panels.current;
+        panels.sides = self.panels.sides.take();
+        panels.store = store;
+        panels.kept = kept_bytes;
+        let mut tile = 0;
+        let mut focus = None;
+        let mut active_thread = None;
+        let root = self.kept_tree(tree, focused, &fill, active_id.as_deref(), &mut panels, &mut tile, &mut focus, &mut active_thread, window, cx);
+        panels.tiles = Tiles::from_root(root, focus);
+        self.panels = panels;
+        // the active panel's thread in the window's own views (none: they're emptied)
+        match active_thread.flatten() {
+            Some(t) => {
+                if !self.open_thread_found(&t) {
+                    if let Some(n) = kept::thread_number(&t) {
+                        self.pending_link = Some((format!("pointman://thread/{n}"), std::time::Instant::now()));
+                    }
+                }
+            }
+            None if self.panels.active.is_some() => {
+                self.item_ix = None;
+                self.posts.clear();
+                self.post_ix = None;
+                self.post_list.reset(0);
+            }
+            None => {}
+        }
+        cx.notify();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn kept_tree(
+        &mut self,
+        n: &SNode,
+        focused: &str,
+        fill: &Option<String>,
+        active: Option<&str>,
+        panels: &mut Panels,
+        tile: &mut TileId,
+        focus: &mut Option<TileId>,
+        active_thread: &mut Option<Option<String>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> TreeNode {
+        match n {
+            SNode::Split { axis, ratio, first, second } => TreeNode::Split {
+                axis: if *axis == SAxis::H { Axis::H } else { Axis::V },
+                ratio: (*ratio as f32).clamp(0.15, 0.85),
+                a: Box::new(self.kept_tree(first, focused, fill, active, panels, tile, focus, active_thread, window, cx)),
+                b: Box::new(self.kept_tree(second, focused, fill, active, panels, tile, focus, active_thread, window, cx)),
+            },
+            SNode::Leaf { panel } => {
+                *tile += 1;
+                let id = *tile;
+                panels.ids.insert(id, panel.id.clone());
+                if panel.id == focused {
+                    *focus = Some(id);
+                }
+                let mut what = kept::what(panel.content.as_ref());
+                if panel.id == focused && fill.is_some() {
+                    what = What::Thread(fill.clone());
+                }
+                panels.next += 1;
+                let key = format!("panel:{}", panels.next);
+                let made = match &what {
+                    What::Empty => None,
+                    What::Thread(t) if active == Some(panel.id.as_str()) => {
+                        *active_thread = Some(t.clone());
+                        panels.active = Some(key.clone());
+                        Some(Panel::Thread(None))
+                    }
+                    What::Thread(t) => Some(Panel::Thread(Some(self.kept_slot(t.clone(), window, cx)))),
+                    What::Project(p) => {
+                        let made = self.make_panel(Kind::Project, window, cx);
+                        if let (Some(Panel::Project(v)), Some(p)) = (&made, p) {
+                            v.update(cx, |v, cx| v.open_project(p, cx));
+                            if v.read(cx).open_key().is_none() {
+                                // its board hasn't loaded yet: it opens when it has (sync_board)
+                                panels.wants.insert(key.clone(), p.clone());
+                            }
+                        }
+                        made
+                    }
+                    What::Workflows => self.make_panel(Kind::Workflows, window, cx),
+                    What::Extensions => self.make_panel(Kind::Extensions, window, cx),
+                    What::Traces => self.make_panel(Kind::Traces, window, cx),
+                    What::Trace(t) => Some(self.trace_panel(t.clone(), window, cx)),
+                    What::Kept(_) => panel.content.clone().map(Panel::Kept),
+                };
+                let content = match made {
+                    Some(p) => {
+                        panels.held.insert(key.clone(), p);
+                        Content::Host(key)
+                    }
+                    None => {
+                        panels.pickers.insert(id, Picker::default());
+                        Content::Empty
+                    }
+                };
+                TreeNode::Leaf(Tile { id, content })
+            }
+        }
+    }
+
+    /// A thread panel's own posts and reply box, on `thread`, for a panel that isn't the window's.
+    fn kept_slot(&mut self, thread: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Slot {
+        let reply = next_reply::view(self.board.clone(), cx);
+        Root::watch_reply(&reply, self.window_id, window, cx);
+        let vim = self.settings.vim;
+        reply.update(cx, |r, cx| r.set_vim(vim, cx));
+        let posts_view = thread.as_ref().map(|t| {
+            let v = cx.new(|cx| next_posts::ThreadView::new(self.board.clone(), t, cx));
+            next_ui::a11y::add_screen_for(cx, self.window_id, &v);
+            let root = cx.weak_entity();
+            v.update(cx, |v, _| {
+                v.on_event(move |e, cx| {
+                    if let next_posts::ctx::PostEvent::Open(link) = e {
+                        let _ = root.update(cx, |r, cx| r.open_link(&link, cx));
+                    }
+                })
+            });
+            reply.update(cx, |r, cx| r.open_quiet(next_reply::Target::thread(t), cx));
+            v
+        });
+        Slot { posts_thread: thread.clone(), reply_thread: thread.clone(), thread, posts_view, reply, post_ix: None }
+    }
+
+    /// A kept Project panel whose board has loaded since: it opens the project it was on.
+    pub(super) fn open_wanted_projects(&mut self, cx: &mut Context<Self>) {
+        if self.panels.wants.is_empty() {
+            return;
+        }
+        let wants: Vec<(String, String)> = self.panels.wants.iter().map(|(k, p)| (k.clone(), p.clone())).collect();
+        for (key, project) in wants {
+            match self.panels.held.get(&key) {
+                Some(Panel::Project(v)) => {
+                    let v = v.clone();
+                    v.update(cx, |v, cx| v.open_project(&project, cx));
+                    if v.read(cx).open_key().is_some() {
+                        self.panels.wants.remove(&key);
+                    }
+                }
+                _ => {
+                    self.panels.wants.remove(&key);
+                }
+            }
         }
     }
 }
@@ -1234,6 +1829,183 @@ mod tests {
         cx.simulate_event(gpui::MouseUpEvent { button: MouseButton::Left, position: c, modifiers: none, click_count: 2 });
         draw(cx);
         assert!((ratio(cx, &[]) - 1. / 3.).abs() < 1e-6 && (ratio(cx, &[true]) - 0.5).abs() < 1e-6, "even: {} {}", ratio(cx, &[]), ratio(cx, &[true]));
+    }
+
+    fn temp(name: &str) -> std::path::PathBuf {
+        let f = std::env::temp_dir().join(format!("next-panels-{name}-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&f);
+        f
+    }
+
+    fn json(b: &[u8]) -> serde_json::Value {
+        serde_json::from_slice(b).expect("json")
+    }
+
+    /// The Mac app's window, as it kept it (written by its own types: tests/fixtures/make_swift_panels.sh), opens in Next
+    /// as it was: the same panels in the same places and sizes, each with its id, the focus on the same one, a terminal
+    /// panel kept as it came. Kept again with nothing changed, it's what Swift wrote, field for field; a divider dragged is
+    /// written once it's let go, and a window opened from that has it.
+    #[gpui::test]
+    fn a_window_the_mac_app_kept_opens_as_it_was_and_is_kept_in_its_shape(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, MouseButton, point};
+        const SWIFT: &[u8] = include_bytes!("../tests/fixtures/swift_panels.json");
+        let file = temp("swift");
+        std::fs::write(&file, SWIFT).unwrap();
+        let (root, cx) = open(cx);
+        cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(900.)));
+        let f = file.clone();
+        cx.update(|window, cx| root.update(cx, |r, cx| r.restore_panels(Store::File(f), window, cx)));
+        draw(cx);
+        root.update(cx, |r, cx| {
+            assert_eq!(r.panels.count(), 5);
+            let s = r.saved_panels(cx);
+            assert_eq!(s.tree.shape(), "h62(thread,v40(v50(project,inbox),h30(terminal,·)))", "the same panels, places and sizes");
+            assert_eq!(json(&s.bytes()), json(SWIFT), "kept again, it's what Swift wrote");
+            assert_eq!(r.current_thread().as_deref(), Some("thr_28818"), "the thread panel has the window's views, on its thread");
+            assert_eq!(r.panels.ids.get(&r.panels.tiles.focused).map(String::as_str), Some("22222222-2222-4222-8222-222222222222"));
+            match r.panels.focused_panel() {
+                Some(Panel::Project(v)) => assert_eq!(v.read(cx).open_key(), Some("VEL"), "the focused panel: VEL's board"),
+                _ => panic!("the focused panel is the project's"),
+            }
+            let kinds: Vec<&str> = r
+                .panels
+                .tiles
+                .leaves()
+                .iter()
+                .map(|t| match t.content.key().and_then(|k| r.panels.held.get(&k)) {
+                    None => "empty",
+                    Some(Panel::Thread(None)) => "thread",
+                    Some(Panel::Project(_)) => "project",
+                    Some(Panel::Workflows(_)) => "workflows",
+                    Some(Panel::Kept(c)) => if kept::title(c) == "Terminal" { "kept terminal" } else { "kept" },
+                    Some(_) => "other",
+                })
+                .collect();
+            assert_eq!(kinds, ["thread", "project", "workflows", "kept terminal", "empty"]);
+            assert_eq!(r.panels.layouts.len(), 2);
+            assert_eq!(r.panels.current, Some(1));
+        });
+        assert_eq!(std::fs::read(&file).unwrap(), SWIFT, "nothing written while nothing changed");
+        cx.update(|_, cx| root.update(cx, |r, cx| r.keep_panels(cx)));
+        assert_eq!(std::fs::read(&file).unwrap(), SWIFT, "still nothing");
+        root.read_with(cx, |r, _| assert!(r.rects.borrow().get(&panel_node(4, P_PANEL)).is_some(), "the terminal's panel is drawn"));
+
+        // the root's divider dragged to 50%: written once it's let go
+        let rect = |cx: &mut VisualTestContext, id: u64| root.read_with(cx, |r, _| r.rects.borrow().get(&id).copied()).unwrap_or_else(|| panic!("{id} drawn"));
+        let (d, whole) = (rect(cx, A_DIVIDER0).center(), rect(cx, A_PANELS));
+        let none = Modifiers::default();
+        let half = point(whole.origin.x + whole.size.width * 0.5, d.y);
+        cx.simulate_mouse_down(d, MouseButton::Left, none);
+        cx.simulate_mouse_move(point(d.x - gpui::px(6.), d.y), Some(MouseButton::Left), none);
+        cx.simulate_mouse_move(half, Some(MouseButton::Left), none);
+        draw(cx);
+        cx.update(|_, cx| root.update(cx, |r, cx| r.keep_panels(cx)));
+        assert_eq!(std::fs::read(&file).unwrap(), SWIFT, "not while it's held");
+        cx.simulate_mouse_up(half, MouseButton::Left, none);
+        draw(cx);
+        cx.update(|_, cx| root.update(cx, |r, cx| r.sync_board(cx)));
+        let written = Saved::read(&std::fs::read(&file).unwrap()).expect("Swift's shape still");
+        assert_eq!(written.tree.shape(), "h50(thread,v40(v50(project,inbox),h30(terminal,·)))");
+        assert_eq!(written.sides, Saved::read(SWIFT).unwrap().sides, "the side thread Next doesn't open, kept");
+        // and another window opened from it has it
+        let (again, cx2) = cx.add_window_view(|window, cx| Root::new(next_board::fixture(), Settings::default(), window, cx));
+        let f = file.clone();
+        cx2.update(|window, cx| again.update(cx, |r, cx| r.restore_panels(Store::File(f), window, cx)));
+        cx2.update(|_, cx| again.update(cx, |r, cx| assert_eq!(r.saved_panels(cx), written)));
+        // NEXT_PANELS_OUT=<folder>: what Next wrote, for make_swift_panels.sh <file> to read with Swift's decoder
+        if let Ok(out) = std::env::var("NEXT_PANELS_OUT") {
+            let _ = std::fs::copy(&file, std::path::Path::new(&out).join("next_kept.json"));
+        }
+        let _ = std::fs::remove_file(&file);
+    }
+
+    /// Saved layouts (Panels.swift's): ⇧⌘S names the window as it is and it's the one in use (Save as ⌃2); ⌃1 is Chat, one
+    /// panel keeping the thread you were on; ⌃2 brings the panels back as they were saved. Drifting from it puts a dot on
+    /// its name until Update; Esc closes the field with nothing saved; the last layout can't be deleted.
+    #[gpui::test]
+    fn save_layout_names_the_window_and_ctrl_digits_bring_them_back(cx: &mut TestAppContext) {
+        let file = temp("layouts");
+        let (root, cx) = open(cx);
+        cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(900.)));
+        let f = file.clone();
+        cx.update(|window, cx| root.update(cx, |r, cx| r.restore_panels(Store::File(f), window, cx)));
+        let was = thread(&root, cx).expect("a thread open");
+        act(&root, cx, "panels.save_layout");
+        assert!(root.read_with(cx, |r, _| r.panels.naming.is_none()), "one panel: no layouts line, so no field");
+        act(&root, cx, "panels.split_right");
+        cx.update(|window, cx| root.update(cx, |r, cx| assert!(r.pick(Kind::Workflows, window, cx))));
+        draw(cx);
+        root.read_with(cx, |r, _| {
+            let rects = r.rects.borrow();
+            assert!(rects.get(&A_LAYOUT0).is_some() && rects.get(&A_LAYOUT_ADD).is_some(), "several panels: the layouts' line");
+        });
+        act(&root, cx, "panels.save_layout");
+        let focused_field = cx.update(|window, cx| root.read(cx).panels.naming.as_ref().map(|f| f.focus_handle(cx).is_focused(window)));
+        assert_eq!(focused_field, Some(true), "Save Layout's field, with the keys");
+        root.read_with(cx, |r, _| assert!(r.rects.borrow().get(&A_LAYOUT_SAVE).is_some()));
+        cx.simulate_input("Two up");
+        cx.simulate_keystrokes("enter");
+        draw(cx);
+        root.update(cx, |r, cx| {
+            assert!(r.panels.naming.is_none(), "closed once it's saved");
+            assert_eq!(r.panels.layouts.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Chat", "Two up"]);
+            assert_eq!(r.panels.current, Some(1));
+            assert!(!r.layout_edited(cx));
+        });
+        let kept = Saved::read(&std::fs::read(&file).expect("kept at once")).unwrap();
+        assert_eq!(kept.layouts[1].tree.shape(), "h50(thread,inbox)");
+
+        act(&root, cx, "panels.layout_1");
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.panels.count(), 1, "Chat: one panel");
+            assert_eq!(r.panels.current, Some(0));
+        });
+        assert_eq!(thread(&root, cx), Some(was.clone()), "the thread you were on, in Chat's empty panel");
+        act(&root, cx, "panels.layout_2");
+        root.update(cx, |r, cx| {
+            assert_eq!(r.panels.count(), 2);
+            assert_eq!(r.saved_panels(cx).tree.shape(), "h50(thread,inbox)");
+            assert!(r.panels.tiles.leaves().iter().any(|t| matches!(t.content.key().and_then(|k| r.panels.held.get(&k)), Some(Panel::Workflows(_)))));
+            assert_eq!(r.panels.ids.values().cloned().collect::<std::collections::BTreeSet<_>>(),
+                       kept.layouts[1].tree.leaves().iter().map(|p| p.id.clone()).collect(), "each panel with the id it was saved with");
+        });
+        assert_eq!(thread(&root, cx), Some(was.clone()));
+        assert!(!act_done(&root, cx, "panels.layout_7"), "no seventh layout");
+
+        // drifting: a dot until Update
+        act(&root, cx, "panels.resize_right");
+        assert!(root.update(cx, |r, cx| r.layout_edited(cx)), "resized: changed since it was saved");
+        cx.update(|window, cx| root.update(cx, |r, cx| r.finish_naming(Some("Two up".into()), Some(1), window, cx)));
+        root.update(cx, |r, cx| {
+            assert!(!r.layout_edited(cx), "updated");
+            assert_eq!(r.panels.layouts.len(), 2, "over the one in use, not another");
+        });
+        // Esc: nothing saved
+        act(&root, cx, "panels.save_layout");
+        cx.simulate_input("Nope");
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        root.read_with(cx, |r, _| {
+            assert!(r.panels.naming.is_none());
+            assert_eq!(r.panels.layouts.len(), 2);
+        });
+        // deleting: the one in use goes; the last stays
+        root.update(cx, |r, _| {
+            assert!(r.delete_layout(1));
+            assert_eq!(r.panels.current, None);
+            assert!(!r.delete_layout(0), "the last layout stays");
+        });
+        cx.update(|_, cx| root.update(cx, |r, cx| r.keep_panels(cx)));
+        if let Ok(out) = std::env::var("NEXT_PANELS_OUT") {
+            let _ = std::fs::copy(&file, std::path::Path::new(&out).join("next_layouts.json"));
+        }
+        let _ = std::fs::remove_file(&file);
+    }
+
+    fn act_done(root: &Entity<Root>, cx: &mut VisualTestContext, id: &str) -> bool {
+        let done = cx.update(|window, cx| root.update(cx, |r, cx| r.run(id, window, cx)));
+        draw(cx);
+        done
     }
 
     #[gpui::test]

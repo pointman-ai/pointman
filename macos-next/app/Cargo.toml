@@ -24,6 +24,10 @@ next-workflows.workspace = true
 next-panes.workspace = true
 next-terminal.workspace = true
 serde_json.workspace = true
+serde.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-foundation = "0.3"
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

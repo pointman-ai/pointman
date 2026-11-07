@@ -53,6 +53,8 @@ fn main() {
             .unwrap();
         window
             .update(cx, |root, window, cx| {
+                // the panels as the last launch left them, kept from now on (the Mac app's place and shape)
+                root.restore_panels(pointman_next::kept::Store::Defaults(pointman_next::kept::KEY.into()), window, cx);
                 root.install_menus(cx);
                 window.focus(&root.focus);
                 cx.activate(true);

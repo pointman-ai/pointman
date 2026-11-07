@@ -186,6 +186,11 @@ fn task_key(t: &Task) -> String {
 impl ProjectsView {
     // MARK: what the actions do
 
+    /// The project whose board is open (its key); none on the projects list.
+    pub fn open_key(&self) -> Option<&str> {
+        (!matches!(self.page, Page::List) && !self.key.is_empty()).then_some(self.key.as_str())
+    }
+
     /// Opens a project's board (by key or id).
     pub fn open_project(&mut self, key: &str, cx: &mut Context<Self>) {
         let Some(p) = self.projects.iter().find(|p| p.key == key || p.id == key) else { return };
