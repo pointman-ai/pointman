@@ -19,6 +19,7 @@ use std::cell::Cell;
 use std::path::PathBuf;
 use std::time::Instant;
 
+use buffa_types::google::protobuf::__buffa::oneof::value::Kind as ValueKind;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement,
     KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, Pixels, Render, ScrollHandle, Size, Window, div, img,
@@ -27,7 +28,6 @@ use gpui::{
 use next_actions::{Action, Keys, Outcome, Stroke};
 use next_board::files::{kind_name, main, version};
 use next_board::{CreateNoteRequest, File, FilePost, FileSummary, Folder, Note, Rendition, SharedBoard, post_text};
-use buffa_types::google::protobuf::__buffa::oneof::value::Kind as ValueKind;
 use next_theme::palette;
 use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, ActionData, Node, NodeId, Role};
@@ -75,10 +75,24 @@ pub enum Source {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
     /// a thread's file at the version its post attached
-    Posted { summary: FileSummary, post: String },
-    Dir { name: String, path: String, count: i32, size: i64 },
+    Posted {
+        summary: Box<FileSummary>,
+        post: String,
+    },
+    Dir {
+        name: String,
+        path: String,
+        count: i32,
+        size: i64,
+    },
     /// in the watched folder; `file` once it's on the board
-    Local { name: String, path: String, kind: String, size: i64, file: Option<String> },
+    Local {
+        name: String,
+        path: String,
+        kind: String,
+        size: i64,
+        file: Option<String>,
+    },
 }
 
 impl Item {
@@ -256,7 +270,9 @@ impl FilesView {
     fn age_status(&mut self, now: Instant, cx: &mut Context<Self>) {
         if self.status != self.status_seen.0 {
             self.status_seen = (self.status.clone(), Some(now));
-        } else if !self.status.is_empty() && self.status_seen.1.is_some_and(|at| now.duration_since(at).as_secs_f32() > 4.) {
+        } else if !self.status.is_empty()
+            && self.status_seen.1.is_some_and(|at| now.duration_since(at).as_secs_f32() > 4.)
+        {
             self.status.clear();
             self.status_seen = (String::new(), None);
             cx.notify();
@@ -287,9 +303,14 @@ impl FilesView {
                         let ver = tf.version.as_option().map(|v| v.id.clone());
                         let s = linked
                             .iter()
-                            .find(|s| &s.id == id && (ver.is_none() || s.version.as_option().map(|v| v.id.clone()) == ver))
+                            .find(|s| {
+                                &s.id == id && (ver.is_none() || s.version.as_option().map(|v| v.id.clone()) == ver)
+                            })
                             .or_else(|| linked.iter().find(|s| &s.id == id))?;
-                        Some(Item::Posted { summary: s.clone(), post: tf.post.as_option().map(|p| p.id.clone()).unwrap_or_default() })
+                        Some(Item::Posted {
+                            summary: Box::new(s.clone()),
+                            post: tf.post.as_option().map(|p| p.id.clone()).unwrap_or_default(),
+                        })
                     })
                     .collect()
             }
@@ -300,7 +321,12 @@ impl FilesView {
                     .flat_map(|f| f.entries.iter())
                     .map(|e| {
                         if e.dir {
-                            Item::Dir { name: e.name.clone(), path: e.path.clone(), count: e.count.unwrap_or(0), size: e.size }
+                            Item::Dir {
+                                name: e.name.clone(),
+                                path: e.path.clone(),
+                                count: e.count.unwrap_or(0),
+                                size: e.size,
+                            }
                         } else {
                             Item::Local {
                                 name: e.name.clone(),
@@ -473,11 +499,11 @@ impl FilesView {
     pub fn toggle_note(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(n) = self.notes.get(ix) else { return };
         let (id, resolved) = (n.id.clone(), !n.resolved);
-        if self.board.borrow_mut().resolve_note(&id, resolved).is_some() {
-            if let Some(f) = self.file.as_ref().map(|f| f.id.clone()) {
-                self.notes = self.board.borrow().notes(&f);
-                self.file = self.board.borrow().file(&f);
-            }
+        if self.board.borrow_mut().resolve_note(&id, resolved).is_some()
+            && let Some(f) = self.file.as_ref().map(|f| f.id.clone())
+        {
+            self.notes = self.board.borrow().notes(&f);
+            self.file = self.board.borrow().file(&f);
         }
         cx.notify();
     }
@@ -498,7 +524,9 @@ impl FilesView {
         self.notes
             .iter()
             .enumerate()
-            .filter(|(_, note)| note.x.is_some() && note.y.is_some() && note.version.as_option().is_some_and(|r| r.id == v.id))
+            .filter(|(_, note)| {
+                note.x.is_some() && note.y.is_some() && note.version.as_option().is_some_and(|r| r.id == v.id)
+            })
             .map(|(i, _)| {
                 n += 1;
                 (i, n)
@@ -556,10 +584,10 @@ impl FilesView {
             return; // what you type goes in the note
         }
         let Some(stroke) = Stroke::from_gpui(&e.keystroke) else { return };
-        if let Outcome::Act(id) = self.keys.feed(&stroke, "files", false, false, Instant::now()) {
-            if self.run(&id, cx) {
-                cx.stop_propagation();
-            }
+        if let Outcome::Act(id) = self.keys.feed(&stroke, "files", false, false, Instant::now())
+            && self.run(&id, cx)
+        {
+            cx.stop_propagation();
         }
     }
 
@@ -574,11 +602,9 @@ impl FilesView {
         let item = &self.items[ix];
         let on = self.selected == Some(ix);
         let thumb = match item {
-            Item::Posted { summary, .. } => summary
-                .renditions
-                .iter()
-                .find(|r| r.role == "image" || r.role == "poster")
-                .and_then(|r| self.media(r)),
+            Item::Posted { summary, .. } => {
+                summary.renditions.iter().find(|r| r.role == "image" || r.role == "poster").and_then(|r| self.media(r))
+            }
             _ => None,
         };
         let badge = div()
@@ -650,7 +676,11 @@ impl FilesView {
                     }
                 }))
         };
-        let thread_n = if self.source == Source::Thread { format!("In this thread ({})", self.items.len()) } else { "In this thread".into() };
+        let thread_n = if self.source == Source::Thread {
+            format!("In this thread ({})", self.items.len())
+        } else {
+            "In this thread".into()
+        };
         let tabs = div()
             .flex()
             .gap_1()
@@ -768,7 +798,8 @@ impl FilesView {
         };
         match kind {
             "image" => {
-                let (iw, ih) = main_r.map(|r| (r.width.unwrap_or(0) as f32, r.height.unwrap_or(0) as f32)).unwrap_or((0., 0.));
+                let (iw, ih) =
+                    main_r.map(|r| (r.width.unwrap_or(0) as f32, r.height.unwrap_or(0) as f32)).unwrap_or((0., 0.));
                 let size = self.viewer_box.map(|b| b.size);
                 if size.is_none() || size != self.viewer_size.get() {
                     // pins sit where the picture is drawn, known once laid out: draw again with it
@@ -781,7 +812,13 @@ impl FilesView {
                     for (ix, n) in self.pin_numbers() {
                         let note = &self.notes[ix];
                         let (x, y) = (note.x.unwrap_or(0.) as f32, note.y.unwrap_or(0.) as f32);
-                        pins.push(pin(fx + x * fw, fy + y * fh, &n.to_string(), if note.resolved { p.done } else { p.accent }, p.ink));
+                        pins.push(pin(
+                            fx + x * fw,
+                            fy + y * fh,
+                            &n.to_string(),
+                            if note.resolved { p.done } else { p.accent },
+                            p.ink,
+                        ));
                     }
                     if let Some((x, y)) = self.pending_pin {
                         pins.push(pin(fx + x as f32 * fw, fy + y as f32 * fh, "+", p.warm, p.ink));
@@ -808,11 +845,18 @@ impl FilesView {
                     )
                     .into_any_element()
             }
-            "video" | "timeline" => boxed(div()).child(native::slot(VIEWER, native::Content::Video(path))).into_any_element(),
-            "document" if main_r.is_some_and(|r| r.mime == "application/pdf") => {
-                boxed(div()).h(rems(30.)).bg(p.surface).child(native::slot(VIEWER, native::Content::Pdf(path))).into_any_element()
+            "video" | "timeline" => {
+                boxed(div()).child(native::slot(VIEWER, native::Content::Video(path))).into_any_element()
             }
-            _ => boxed(div()).bg(p.surface).child(native::slot(VIEWER, native::Content::QuickLook(path))).into_any_element(),
+            "document" if main_r.is_some_and(|r| r.mime == "application/pdf") => boxed(div())
+                .h(rems(30.))
+                .bg(p.surface)
+                .child(native::slot(VIEWER, native::Content::Pdf(path)))
+                .into_any_element(),
+            _ => boxed(div())
+                .bg(p.surface)
+                .child(native::slot(VIEWER, native::Content::QuickLook(path)))
+                .into_any_element(),
         }
     }
 
@@ -917,7 +961,11 @@ impl FilesView {
         let image = self.is_image();
         let shown = self.shown_version().map(|v| v.id.clone());
         let pins: std::collections::HashMap<usize, u32> = self.pin_numbers().into_iter().collect();
-        let button = |id: u64, label: String, on: bool, cx: &mut Context<Self>, f: fn(&mut FilesView, &mut Context<FilesView>)| {
+        let button = |id: u64,
+                      label: String,
+                      on: bool,
+                      cx: &mut Context<Self>,
+                      f: fn(&mut FilesView, &mut Context<FilesView>)| {
             div()
                 .id(("files-btn", id as usize))
                 .relative()
@@ -962,9 +1010,11 @@ impl FilesView {
             .iter()
             .enumerate()
             .map(|(i, n)| {
-                let other = n.version.as_option().filter(|r| Some(&r.id) != shown.as_ref()).and_then(|r| {
-                    f.versions.iter().find(|v| v.id == r.id).map(|v| format!("v{}", v.number))
-                });
+                let other = n
+                    .version
+                    .as_option()
+                    .filter(|r| Some(&r.id) != shown.as_ref())
+                    .and_then(|r| f.versions.iter().find(|v| v.id == r.id).map(|v| format!("v{}", v.number)));
                 let sync = if n.synced_at.as_option().is_some() {
                     match n.sync_info.as_option().and_then(|s| s.fields.get("marker")).and_then(|m| match &m.kind {
                         Some(ValueKind::StringValue(s)) => Some(s.as_str()),
@@ -1026,7 +1076,9 @@ impl FilesView {
                                                 .text_color(p.accent)
                                                 .child(track(&self.rects, A_SEEK + i as u64))
                                                 .child(fmt::timecode(t))
-                                                .on_click(cx.listener(move |v, _: &ClickEvent, _, cx| v.seek_note(i, cx))),
+                                                .on_click(
+                                                    cx.listener(move |v, _: &ClickEvent, _, cx| v.seek_note(i, cx)),
+                                                ),
                                         )
                                     })
                                     .when_some(pins.get(&i), |d, n| {
@@ -1055,7 +1107,10 @@ impl FilesView {
                                     .text_color(p.dim)
                                     .child(format!("{author} · {when}"))
                                     .when_some(discussion, |d, post| {
-                                        let thread = self.posts.iter().find(|fp| fp.post.as_option().is_some_and(|x| x.id == post))
+                                        let thread = self
+                                            .posts
+                                            .iter()
+                                            .find(|fp| fp.post.as_option().is_some_and(|x| x.id == post))
                                             .and_then(|fp| fp.thread.as_option().map(|t| t.id.clone()))
                                             .unwrap_or_default();
                                         d.child(
@@ -1065,7 +1120,10 @@ impl FilesView {
                                                 .text_color(p.accent)
                                                 .child("Discussion")
                                                 .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                                                    cx.emit(FilesEvent::OpenPost { thread: thread.clone(), post: post.clone() });
+                                                    cx.emit(FilesEvent::OpenPost {
+                                                        thread: thread.clone(),
+                                                        post: post.clone(),
+                                                    });
                                                 })),
                                         )
                                     }),
@@ -1089,7 +1147,8 @@ impl FilesView {
                     .child(div().font_weight(FontWeight::SEMIBOLD).child("Notes"))
                     .when(open > 0, |d| d.child(div().text_xs().text_color(p.dim).child(format!("{open} open"))))
                     .when(kind_name(f) == "timeline", |d| {
-                        d.child(div().flex_1()).child(div().text_xs().text_color(p.dim).child("Become markers in Resolve"))
+                        d.child(div().flex_1())
+                            .child(div().text_xs().text_color(p.dim).child("Become markers in Resolve"))
                     }),
             )
             .child(
@@ -1200,7 +1259,11 @@ impl FilesView {
             .child(track(&self.rects, A_DETAILS))
             .child(div().font_weight(FontWeight::SEMIBOLD).mb_1().child("Details"))
             .children(rows.into_iter().map(|(k, v)| {
-                div().flex().gap_3().child(div().w(rems(8.)).flex_none().text_color(p.dim).child(k)).child(div().child(v))
+                div()
+                    .flex()
+                    .gap_3()
+                    .child(div().w(rems(8.)).flex_none().text_color(p.dim).child(k))
+                    .child(div().child(v))
             }))
             .into_any_element()
     }
@@ -1338,11 +1401,14 @@ impl Render for FilesView {
             .track_focus(&self.focus)
             .key_context("Files")
             .on_key_down(cx.listener(Self::on_key))
-            .on_mouse_down(MouseButton::Left, cx.listener(|v, _, window, cx| {
-                if !v.composer.focus_handle(cx).is_focused(window) {
-                    window.focus(&v.focus);
-                }
-            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|v, _, window, cx| {
+                    if !v.composer.focus_handle(cx).is_focused(window) {
+                        window.focus(&v.focus);
+                    }
+                }),
+            )
             .child(native::frame_start())
             .child(track(&self.rects, A_ROOT))
             .child(left)
@@ -1399,7 +1465,9 @@ impl Screen for FilesView {
             let mut list = Node::new(Role::List);
             list.set_label(match self.source {
                 Source::Thread => format!("Files in the thread ({})", self.items.len()),
-                Source::Mac => format!("The Mac's folder: {}", if self.folder_path.is_empty() { "/" } else { &self.folder_path }),
+                Source::Mac => {
+                    format!("The Mac's folder: {}", if self.folder_path.is_empty() { "/" } else { &self.folder_path })
+                }
             });
             list.set_children(rows);
             list.set_bounds(arect(*b));
@@ -1423,7 +1491,12 @@ impl Screen for FilesView {
                 (A_TITLE, Role::Heading, format!("{} · {}", f.name, f.path), false),
                 (A_PREV, Role::Button, "Previous file".into(), true),
                 (A_NEXT, Role::Button, "Next file".into(), true),
-                (A_CAPTION, Role::Paragraph, self.shown_version().and_then(|v| v.caption.clone()).unwrap_or_default(), false),
+                (
+                    A_CAPTION,
+                    Role::Paragraph,
+                    self.shown_version().and_then(|v| v.caption.clone()).unwrap_or_default(),
+                    false,
+                ),
             ] {
                 if add(id, role, label, click, &mut nodes) {
                     page.push(NodeId(id));
@@ -1467,7 +1540,8 @@ impl Screen for FilesView {
             for (i, n) in self.notes.iter().enumerate() {
                 let id = A_NOTE + i as u64;
                 let Some(b) = rects.get(&id) else { continue };
-                let tc = n.timecode.as_option().map(|d| format!("at {} ", fmt::timecode(fmt::secs(d)))).unwrap_or_default();
+                let tc =
+                    n.timecode.as_option().map(|d| format!("at {} ", fmt::timecode(fmt::secs(d)))).unwrap_or_default();
                 let pin = pins.get(&i).map(|k| format!("pin {k} ")).unwrap_or_default();
                 let mut node = Node::new(Role::ListItem);
                 node.set_label(format!(
@@ -1584,11 +1658,15 @@ impl Screen for FilesView {
             }
             (A11yAction::Click, i) if (A_ROW..A_PAGE).contains(&i) => self.select((i - A_ROW) as usize, cx),
             (A11yAction::Click, i) if (A_VERSION..A_COMPOSER).contains(&i) => {
-                if let Some(v) = self.file.as_ref().and_then(|f| f.versions.get((i - A_VERSION) as usize)).map(|v| v.id.clone()) {
+                if let Some(v) =
+                    self.file.as_ref().and_then(|f| f.versions.get((i - A_VERSION) as usize)).map(|v| v.id.clone())
+                {
                     self.choose_version(&v, cx);
                 }
             }
-            (A11yAction::Click, i) if (A_RESOLVE..A_SEEK).contains(&i) => self.toggle_note((i - A_RESOLVE) as usize, cx),
+            (A11yAction::Click, i) if (A_RESOLVE..A_SEEK).contains(&i) => {
+                self.toggle_note((i - A_RESOLVE) as usize, cx)
+            }
             (A11yAction::Click, i) if (A_SEEK..A_POSTS).contains(&i) => self.seek_note((i - A_SEEK) as usize, cx),
             (A11yAction::Click, i) if (A_POST..A_DETAILS).contains(&i) => {
                 if let Some(fp) = self.posts.get((i - A_POST) as usize) {

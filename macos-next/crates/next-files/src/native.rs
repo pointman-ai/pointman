@@ -175,12 +175,12 @@ mod imp {
     }
 
     pub fn attach(window: &Window) {
-        if let Ok(h) = HasWindowHandle::window_handle(window) {
-            if let RawWindowHandle::AppKit(a) = h.as_raw() {
-                // SAFETY: GPUI's window handle is its content NSView, alive as long as the window
-                let v: Option<Retained<NSView>> = unsafe { Retained::retain(a.ns_view.as_ptr() as *mut NSView) };
-                PARENT.with(|p| *p.borrow_mut() = v);
-            }
+        if let Ok(h) = HasWindowHandle::window_handle(window)
+            && let RawWindowHandle::AppKit(a) = h.as_raw()
+        {
+            // SAFETY: GPUI's window handle is its content NSView, alive as long as the window
+            let v: Option<Retained<NSView>> = unsafe { Retained::retain(a.ns_view.as_ptr() as *mut NSView) };
+            PARENT.with(|p| *p.borrow_mut() = v);
         }
     }
 
@@ -235,10 +235,10 @@ mod imp {
             let Some(parent) = p.as_ref() else { return };
             SLOTS.with(|s| {
                 let mut s = s.borrow_mut();
-                if s.get(id).is_some_and(|sl| sl.content != *content) {
-                    if let Some(old) = s.remove(id) {
-                        remove(&old);
-                    }
+                if s.get(id).is_some_and(|sl| sl.content != *content)
+                    && let Some(old) = s.remove(id)
+                {
+                    remove(&old);
                 }
                 let slot = s.entry(id.to_string()).or_insert_with(|| {
                     let (child, player, pdf) = make(content, m);
@@ -300,7 +300,8 @@ mod imp {
     }
 
     pub fn time(id: &str) -> Option<f64> {
-        SLOTS.with(|s| s.borrow().get(id)?.player.as_ref().map(|p| unsafe { p.currentTime().seconds() }))
+        SLOTS
+            .with(|s| s.borrow().get(id)?.player.as_ref().map(|p| unsafe { p.currentTime().seconds() }))
             .filter(|t| t.is_finite())
     }
 
