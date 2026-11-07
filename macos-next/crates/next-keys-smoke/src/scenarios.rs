@@ -399,6 +399,54 @@ fn s08_two_thread_panels_both_in_the_tree(cx: &mut TestAppContext) {
     assert!(!nodes.iter().any(|(id, _)| *id >= SCOPE), "no scoped ids with one panel");
 }
 
+/// paneldrag: every kind of panel (an empty one, a thread, Project, Workflows, Traces), opened right of the thread and
+/// picked up by its bar, lands on the thread's left half; Esc mid-drag leaves the panels as they were
+#[gpui::test]
+fn g_paneldrag_every_panel(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, point, px};
+    let mut s = harness::open(cx);
+    in_the_posts(&mut s, 1);
+    let kinds = |s: &mut harness::Smoke| s.panels().into_iter().map(|t| panel_kind(s, t)).collect::<Vec<_>>();
+    let rect = |s: &mut harness::Smoke, t: u64| {
+        s.read(|r| r.rects.borrow().get(&panels::panel_node(t, panels::P_PANEL)).copied()).expect("the panel is drawn")
+    };
+    // from the middle of the dragged panel's bar to the left edge of the thread's
+    let drag = |s: &mut harness::Smoke, moved: u64, onto: u64, esc: bool| {
+        let (m, o) = (rect(s, moved), rect(s, onto));
+        let from = point(m.center().x, m.top() + px(8.));
+        let to = point(o.left() + px(12.), o.center().y);
+        let none = Modifiers::default();
+        s.cx.simulate_mouse_down(from, MouseButton::Left, none);
+        s.cx.simulate_mouse_move(point(from.x - px(10.), from.y + px(2.)), Some(MouseButton::Left), none);
+        s.draw();
+        s.cx.simulate_mouse_move(to, Some(MouseButton::Left), none);
+        s.draw();
+        if esc {
+            s.press("escape");
+        }
+        s.cx.simulate_mouse_up(to, MouseButton::Left, none);
+        s.draw();
+    };
+    for (pick, kind) in [("", "picker"), ("1", "thread"), ("2", "project"), ("w o r k enter", "workflows"), ("t r a enter", "traces")] {
+        s.press("ctrl+w>v");
+        if !pick.is_empty() {
+            s.press(pick);
+        }
+        let row = s.panels();
+        assert_eq!(kinds(&mut s), ["thread", kind], "{kind} opened right of the thread");
+        drag(&mut s, row[1], row[0], false);
+        assert_eq!(kinds(&mut s), [kind, "thread"], "{kind}, dragged by its bar, landed on the thread's left");
+        assert_eq!(s.read(|r| r.panels.drop_at), None);
+        s.update(|r, _| r.panels.tiles.focus(row[1]));
+        s.press("cmd+w");
+        assert_eq!(kinds(&mut s), ["thread"], "{kind} closed");
+    }
+    s.press("ctrl+w>v");
+    let row = s.panels();
+    drag(&mut s, row[1], row[0], true);
+    assert_eq!(kinds(&mut s), ["thread", "picker"], "Esc mid-drag: nothing moved");
+}
+
 /// 8c (2). an empty panel moves as any other: ⌃⇧⌘← from its picker; a click on its bar's × closes it
 #[gpui::test]
 fn s08c_empty_panel_moves(cx: &mut TestAppContext) {
@@ -778,6 +826,30 @@ fn s11_zoom_steps(cx: &mut TestAppContext) {
     assert_eq!(s.read(|r| r.zoom), 1.0, "⌘0 is Actual Size");
 }
 
+/// the lead of the last checks (clicks at a zoom). at 150% a click on a thread row's words opens it, and one on a
+/// sidebar row opens its place: what's drawn and what's clicked agree
+#[gpui::test]
+fn s13x_clicks_at_150(cx: &mut TestAppContext) {
+    use pointman_next::root::{A_SIDE_ROW, A_THREAD_ROW};
+    let mut s = harness::open(cx);
+    s.settings("zoom = 1.5\n");
+    assert_eq!(s.read(|r| r.zoom), 1.5, "the window at 150%");
+    s.channel_with_threads(3);
+    let rect = |s: &mut harness::Smoke, id: u64| s.read(|r| r.rects.borrow().get(&id).copied());
+    let row = rect(&mut s, A_THREAD_ROW + 2).expect("the third thread row is drawn");
+    s.cx.simulate_click(row.center(), gpui::Modifiers::none());
+    s.draw();
+    assert_eq!(s.read(|r| r.item_ix), Some(2), "a click on the third row's words opened it");
+    let here = s.place();
+    let (ix, place) = s
+        .read(|r| r.rows.iter().enumerate().find_map(|(i, x)| x.place().filter(|p| matches!(p, Place::Channel(_)) && **p != here).map(|p| (i, p.clone()))))
+        .expect("another channel in the sidebar");
+    let side = rect(&mut s, A_SIDE_ROW + ix as u64).expect("its sidebar row is drawn");
+    s.cx.simulate_click(side.center(), gpui::Modifiers::none());
+    s.draw();
+    assert_eq!(s.place(), place, "a click on a sidebar row opened its channel");
+}
+
 /// 11. ⌥⌘R goes to the reply box from the list; ⇧⌘I opens the inbox
 #[gpui::test]
 fn s11_opt_cmd_r_replies_and_shift_cmd_i_is_the_inbox(cx: &mut TestAppContext) {
@@ -795,8 +867,8 @@ needs! {
     s12_select_and_copy_post_text => "needs text selection in posts and post.copy_text (y)";
     /// 13. Needs you's records: j through posts and records, ↩ presses a record's button, e keeps or dismisses
     s13_needs_you_records_by_keys => "needs Needs you's records (need records, needs.complete, list.done)";
-    /// the lead of the last checks (the rest): the sidebar's look behind other windows, clicks at a zoom
-    s13x_sidebar_look_and_zoomed_clicks => "needs the sidebar's look in a window behind others, and clicks at 150%";
+    /// the lead of the last checks (the rest): the sidebar's look in a window behind others
+    s13x_sidebar_look_behind_other_windows => "needs a window behind others and its look read from a frame (a test window is always in front): the Air's";
     /// 14. an approval: j onto its card, ↩ approves after the owner's check, ⌫ denies, e dismisses a decided one
     s14_approvals_by_keys => "needs approvals in Needs you";
 }
@@ -1258,8 +1330,6 @@ needs! {
     g_threadmenu_row_menu_and_keys => "needs the thread row's menu (needs.dismiss, needs.complete on a row)";
     /// pinned: ⇧P pins, ⌥⇧P pins a side thread's root; the Pinned panel, ↩ opens, ⌫ unpins
     g_pinned_posts => "needs pinned posts (post.pin) and the Pinned panel";
-    /// paneldrag: every kind of panel drags onto the thread's half; Esc cancels
-    g_paneldrag_every_panel => "needs dragging a panel onto another (the pane area's layout: vel29/term2)";
     /// taskclose: ⌥⌘X closes a task as not needed, ⌥⌘O as a duplicate, ⌥⌘⌫ deletes it
     g_taskclose_close_and_delete => "needs task closing keys on the project board (⌥⌘X ⌥⌘O ⌥⌘⌫)";
     /// termcopy: a drag in a terminal panel copies on mouse-up; a double-click copies a word
