@@ -6,6 +6,7 @@ mod bench;
 mod menus;
 #[cfg(test)]
 mod esc_rule;
+mod layout;
 mod root;
 mod sidebar;
 mod terminals;
@@ -47,7 +48,11 @@ fn main() {
                     window.on_next_frame(move |_, _| {
                         bench::LAUNCH_NS.store(started.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed)
                     });
-                    let root = cx.new(|cx| Root::new(board, settings, window, cx));
+                    let root = cx.new(|cx| {
+                        let mut root = Root::new(board, settings, window, cx);
+                        root.layouts = layout::Layouts::load_from(&layout::path());
+                        root
+                    });
                     next_ui::a11y::add_screen(cx, &root);
                     root
                 },

@@ -5,6 +5,8 @@
 //! draw again. Nothing here needs tokio: the client does its own I/O on its own runtime, and its futures are
 //! `futures::executor::block_on`'d on these two threads.
 
+pub mod terminal;
+
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};

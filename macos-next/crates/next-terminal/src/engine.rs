@@ -26,7 +26,8 @@ pub struct Look {
     pub selection: Option<String>,
     /// the 16 ANSI colours; none: Ghostty's own
     pub palette: Vec<String>,
-    /// Ghostty's macos-option-as-alt: "false" (⌥ composes: ⌥e e is é), "true", "left" or "right"
+    /// Ghostty's macos-option-as-alt: "true" (⌥ is Meta: ⌥e is Esc e, the SwiftUI app's), "left", "right" or
+    /// "false" (⌥ composes: ⌥e e is é)
     pub option_as_alt: String,
 }
 
@@ -41,7 +42,7 @@ impl Default for Look {
             cursor: "#f5a623".into(),
             selection: None,
             palette: vec![],
-            option_as_alt: "false".into(),
+            option_as_alt: option_as_alt(next_theme::settings::TERMINAL_OPTION_AS_META).into(),
         }
     }
 }
@@ -52,13 +53,7 @@ impl Look {
         let mut look = Look {
             font_size: s.terminal_font_size,
             font_family: s.terminal_font.clone(),
-            option_as_alt: match s.terminal_option_as_meta.as_str() {
-                "both" => "true",
-                "left" => "left",
-                "right" => "right",
-                _ => "false",
-            }
-            .into(),
+            option_as_alt: option_as_alt(&s.terminal_option_as_meta).into(),
             ..Look::default()
         };
         if let Some(t) = &p.terminal {
@@ -75,6 +70,16 @@ impl Look {
     pub fn background_rgba(&self) -> gpui::Rgba {
         let v = u32::from_str_radix(self.background.trim_start_matches('#'), 16).unwrap_or(0x0e1015);
         gpui::rgba((v << 8) | 0xff)
+    }
+}
+
+/// the settings' `[terminal] option_as_meta` as Ghostty's macos-option-as-alt says it
+fn option_as_alt(meta: &str) -> &'static str {
+    match meta {
+        "both" => "true",
+        "left" => "left",
+        "right" => "right",
+        _ => "false",
     }
 }
 
@@ -252,7 +257,7 @@ mod tests {
         assert!(t.contains("super+c=copy_to_clipboard"));
         assert!(!t.contains("new_window") && !t.contains("new_tab") && !t.contains("close_surface"));
         assert!(t.contains("font-size = 13\n"));
-        assert!(t.contains("macos-option-as-alt = false\n"), "⌥ composes unless you say: ⌥e e is é");
+        assert!(t.contains("macos-option-as-alt = true\n"), "⌥ is Meta unless you say (⌥e is Esc e), as in the SwiftUI app");
         assert!(!t.contains("font-family") && !t.contains("palette ="));
     }
 
@@ -270,5 +275,30 @@ mod tests {
         let night = Look::of(&next_theme::theme::named("night").unwrap(), &next_theme::settings::Settings::default());
         assert_eq!(night, Look::default(), "a theme with no [terminal]: today's dark terminal");
         assert_eq!(night.background_rgba(), gpui::rgb(0x0e1015));
+    }
+
+    /// ⌥ is Meta unless you say, as in the SwiftUI app: Ghostty itself reads macos-option-as-alt = true from the
+    /// config we write, so ⌥e is Esc e (its key translation drops ⌥; host.rs translation_flags). With
+    /// option_as_meta = "none" it reads false, and ⌥e e composes é through the input method. The keys themselves,
+    /// through a window: the demo's self-test (NEXT_TERMINAL_SELFTEST=1, step 6b).
+    #[test]
+    fn option_is_meta_unless_you_say_and_ghostty_reads_it() {
+        use next_theme::settings::Settings;
+        let read = |s: &Settings| {
+            let look = Look::of(&next_theme::theme::named("night").unwrap(), s);
+            unsafe {
+                g::ghostty_init(0, null_mut());
+                let c = config(&look);
+                let mut out: *const c_char = std::ptr::null();
+                let key = "macos-option-as-alt";
+                let got = g::ghostty_config_get(c, &mut out as *mut _ as *mut c_void, key.as_ptr() as *const c_char, key.len());
+                let v = if got { cstr(out) } else { "(none)".into() };
+                g::ghostty_config_free(c);
+                (look.option_as_alt, v)
+            }
+        };
+        assert_eq!(read(&Settings::default()), ("true".into(), "true".into()));
+        assert_eq!(read(&Settings::parse("[terminal]\noption_as_meta = \"none\"\n")), ("false".into(), "false".into()));
+        assert_eq!(read(&Settings::parse("[terminal]\noption_as_meta = \"right\"\n")), ("right".into(), "right".into()));
     }
 }

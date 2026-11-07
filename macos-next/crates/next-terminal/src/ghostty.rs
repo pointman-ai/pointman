@@ -247,6 +247,8 @@ unsafe extern "C" {
     pub fn ghostty_config_load_file(c: Config, path: *const c_char);
     pub fn ghostty_config_finalize(c: Config);
     pub fn ghostty_config_diagnostics_count(c: Config) -> u32;
+    /// a config key's value into `out` (an enum's: its name, `*const c_char`); false when it has none
+    pub fn ghostty_config_get(c: Config, out: *mut c_void, key: *const c_char, len: usize) -> bool;
     pub fn ghostty_app_new(rt: *const RuntimeConfig, c: Config) -> App;
     pub fn ghostty_app_free(a: App);
     pub fn ghostty_app_tick(a: App);
