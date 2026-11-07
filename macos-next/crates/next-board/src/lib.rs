@@ -23,12 +23,14 @@ pub use pb::{CreateNoteRequest, File, FilePost, FileSummary, FileVersion, Folder
 pub mod files;
 
 pub mod pane_input;
+pub mod pins;
 pub mod terminal_stream;
 pub mod today;
 pub mod trace_pages;
 pub use pane_input::{PaneAnswer, PaneInput, WAITS, pane_closed};
 pub use terminal_stream::{TermFrame, TermInput, TerminalStream};
 pub use today::TodayAnswer;
+pub use pins::Pin;
 
 /// What the sidebar's badges say.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -673,6 +675,14 @@ pub trait Board {
         None
     }
 
+    // Pinned (docs/dev/pins.md; next-pinned). Read-only here: pinning and unpinning are VEL-46's.
+
+    /// your pinned posts and side threads, the newest pin first (`ListPostPins`, kept current by `pin.added` and
+    /// `pin.removed`); None until they're read
+    fn pins(&self) -> Option<Vec<Pin>> {
+        None
+    }
+
     // Traces and telemetry (next-trace). Defaults say "nothing yet", so a board that hasn't these still builds.
 
     /// a thread's agent work as a waterfall (`GetTrace {thread}`); none when agents haven't worked in it. It's the
@@ -804,6 +814,8 @@ pub struct FixtureBoard {
     /// the tickets whose answer has been given (`pane_answer` said other than Waiting): they wait no more, whatever
     /// `pane_delay` is set to after
     pane_given: std::cell::RefCell<std::collections::HashSet<u64>>,
+    /// your pins, the newest first (fixtures/pins.json); None: not read yet
+    pub pins: Option<Vec<Pin>>,
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -961,7 +973,7 @@ impl FixtureBoard {
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
             ("thr_30003".to_string(), response_of(BLOCKS))];
         FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(),
-            pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, pane_lapse: false, pane_sent: vec![], pane_given: Default::default() }
+            pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()) }
     }
 
     /// The inputs answered as taken so far, applied to the panes' content as an extension would: a row ticked, a form's
@@ -1547,6 +1559,10 @@ impl Board for FixtureBoard {
 
     fn shares_panes(&self) -> Option<bool> {
         self.shares_panes
+    }
+
+    fn pins(&self) -> Option<Vec<Pin>> {
+        self.pins.clone()
     }
 
     fn today(&self) -> Option<today::Today> {
