@@ -480,10 +480,80 @@ fn the_terminals_page_lists_yours_with_where_each_is(cx: &mut TestAppContext) {
     assert_eq!(label, "~/vel29, mac-m4 · opened 2026-11-07 08:40");
     assert_eq!(row_node(&v, cx, Page::Terminals, "terminals.terminal.term_11").1, "@velocity's session, jamess-macbook-air · opened 2026-11-07 07:10");
     assert_eq!(row_node(&v, cx, Page::Terminals, "terminals.terminal.term_10").1, "~/pointman, nixos · opened 2026-11-06 21:30, Away");
-    // the terminal settings row stays, after them
+    // the terminal settings come after them, in the Mac's order
     let (_, app) = row_node(&v, cx, Page::Terminals, "terminals.app");
-    assert!(app.starts_with("Terminal settings"), "{app}");
-    v.read_with(cx, |v, _| assert!(stop_of(v, "terminals.app") > stop_of(v, "terminals.terminal.term_10")));
+    assert!(app.starts_with("Open terminals in"), "{app}");
+    v.read_with(cx, |v, _| {
+        let order = ["terminals.terminal.term_10", "terminals.app", "terminals.on-exit", "terminals.theme", "terminals.opacity"].map(|id| stop_of(v, id));
+        assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
+    });
+}
+
+#[gpui::test]
+fn open_terminals_in_is_pointman_s_own_pane(cx: &mut TestAppContext) {
+    let (v, cx) = windowed(cx, "terminal-app", next_board::fixture());
+    let (role, label) = row_node(&v, cx, Page::Terminals, "terminals.app");
+    assert_eq!(role, Role::Label, "read-only");
+    assert_eq!(label, "Open terminals in, Terminals open in Pointman Next's own pane. Your own app isn't in Pointman Next yet., Pointman");
+    v.update(cx, |v, cx| {
+        v.set_query("iterm", cx);
+        assert_eq!(v.hits(), vec!["terminals.app"]);
+        v.go(pages::search("iterm")[0], cx);
+        assert_eq!(v.stop_id(), Some("terminals.app"));
+    });
+}
+
+#[gpui::test]
+fn when_a_terminal_ends_is_your_setting(cx: &mut TestAppContext) {
+    let (v, cx) = windowed(cx, "terminal-on-exit", next_board::fixture());
+    let (role, label) = row_node(&v, cx, Page::Terminals, "terminals.on-exit");
+    assert_eq!(role, Role::Label, "read-only");
+    assert_eq!(label, "When a terminal ends, Close its pane", "app.toml's default");
+    v.update(cx, |v, cx| {
+        v.set_query("retry", cx);
+        assert_eq!(v.hits(), vec!["terminals.on-exit"]);
+        v.go(pages::search("retry")[0], cx);
+        assert_eq!(v.stop_id(), Some("terminals.on-exit"));
+    });
+    let board = next_board::fixture_with(|f| f.terminal_config.on_exit = next_board::OnExit::Retry);
+    let (v, cx) = windowed(cx, "terminal-on-exit-retry", board);
+    assert_eq!(row_node(&v, cx, Page::Terminals, "terminals.on-exit").1, "When a terminal ends, Back to Open a terminal");
+}
+
+#[gpui::test]
+fn terminal_theme_is_its_name_and_one_it_doesnt_offer_is_automatic(cx: &mut TestAppContext) {
+    let (v, cx) = windowed(cx, "terminal-theme", next_board::fixture());
+    let (role, label) = row_node(&v, cx, Page::Terminals, "terminals.theme");
+    assert_eq!(role, Role::Label, "read-only");
+    assert_eq!(label, "Terminal theme, Automatic", "app.toml's default");
+    v.update(cx, |v, cx| {
+        v.set_query("app.panes.terminal.theme", cx);
+        assert_eq!(v.hits(), vec!["terminals.theme"]);
+    });
+    let board = next_board::fixture_with(|f| f.terminal_config.theme = "amber".into());
+    let (v, cx) = windowed(cx, "terminal-theme-amber", board);
+    assert_eq!(row_node(&v, cx, Page::Terminals, "terminals.theme").1, "Terminal theme, Amber");
+    // one from a newer app, or a theme with no terminal colours of its own: drawn as Automatic, so said as it
+    for id in ["a-theme-from-later", "night"] {
+        let board = next_board::fixture_with(|f| f.terminal_config.theme = id.into());
+        let (v, cx) = windowed(cx, &format!("terminal-theme-{id}"), board);
+        assert_eq!(row_node(&v, cx, Page::Terminals, "terminals.theme").1, "Terminal theme, Automatic", "{id}");
+    }
+}
+
+#[gpui::test]
+fn terminal_opacity_is_a_percent(cx: &mut TestAppContext) {
+    let (v, cx) = windowed(cx, "terminal-opacity", next_board::fixture());
+    let (role, label) = row_node(&v, cx, Page::Terminals, "terminals.opacity");
+    assert_eq!(role, Role::Label, "read-only");
+    assert_eq!(label, "Terminal opacity, 100%", "solid: app.toml's default");
+    v.update(cx, |v, cx| {
+        v.set_query("see-through", cx);
+        assert_eq!(v.hits(), vec!["terminals.opacity"]);
+    });
+    let board = next_board::fixture_with(|f| f.terminal_config.opacity = 0.6);
+    let (v, cx) = windowed(cx, "terminal-opacity-60", board);
+    assert_eq!(row_node(&v, cx, Page::Terminals, "terminals.opacity").1, "Terminal opacity, 60%");
 }
 
 #[gpui::test]

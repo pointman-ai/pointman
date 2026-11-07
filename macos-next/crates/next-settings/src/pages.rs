@@ -124,7 +124,11 @@ pub const ITEMS: &[Item] = &[
     item("appearance.theme", "Theme", Appearance, "look automatic dark light colours colors night day dusk aurora"),
     item("keys.actions", "Keyboard shortcuts", Keys, "keys bindings shortcuts rebind hotkeys record app.keys"),
     item("terminals.list", "Your terminals", Terminals, "terminals open shells sessions machines devices away approve here"),
-    item("terminals.app", "Terminal settings", Terminals, "ghostty terminal theme opacity on exit"),
+    // the Mac's four (SettingsPages.swift), with its titles and words
+    item("terminals.app", "Open terminals in", Terminals, "ghostty iterm wezterm kitty terminal app attach"),
+    item("terminals.on-exit", "When a terminal ends", Terminals, "exit close retry app.panes.terminal.on_exit"),
+    item("terminals.theme", "Terminal theme", Terminals, "colours colors terminal app.panes.terminal.theme"),
+    item("terminals.opacity", "Terminal opacity", Terminals, "transparent see-through app.panes.terminal.opacity"),
     item("agents.extensions", "Extensions", Agents, "integrations plugins mcp servers tools connectors github linear clients sign in nodes"),
     item("agents.profiles", "Agent profiles", Agents, "profile spawn agents packaged marketplace"),
     item("machines.list", "Keep awake", Machines, "machines nodes awake sleep online version disk sessions node.toml caffeinate"),
@@ -206,6 +210,13 @@ mod tests {
         assert_eq!(ids("cache"), vec!["advanced.storage"]);
         assert_eq!(ids("browser"), vec!["general.links"]);
         assert_eq!(ids("your terminals")[0], "terminals.list");
+        // the terminal settings, as the Mac's search finds them
+        assert_eq!(ids("iterm"), vec!["terminals.app"]);
+        assert_eq!(ids("retry"), vec!["terminals.on-exit"]);
+        assert_eq!(ids("terminal theme")[0], "terminals.theme");
+        assert_eq!(ids("app.panes.terminal.theme"), vec!["terminals.theme"]);
+        assert_eq!(ids("see-through"), vec!["terminals.opacity"]);
+        assert_eq!(ids("terminal opacity")[0], "terminals.opacity");
         assert!(ids("").is_empty());
         assert!(ids("zzzz").is_empty());
     }

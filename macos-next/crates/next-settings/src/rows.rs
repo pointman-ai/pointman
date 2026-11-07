@@ -30,6 +30,8 @@ pub struct Data {
     pub today_sections: Vec<String>,
     /// whether this Mac's device shares its panes; None while core doesn't list it (the row isn't shown, as Swift's)
     pub shares_panes: Option<bool>,
+    /// your terminal panes' settings (`app.panes.terminal.*`)
+    pub terminal_config: next_board::TerminalConfig,
     /// the vault's items: only their names, kinds and expiry are shown (a note is the item's page's, as in Vault.swift)
     pub secrets: Vec<pb::Secret>,
     /// your terminals open now, from all your devices
@@ -59,6 +61,7 @@ impl Data {
             links_open: board.links_open(),
             today_sections: board.today_sections(),
             shares_panes: board.shares_panes(),
+            terminal_config: board.terminal_config(),
             held: terminals.iter().filter(|t| board.holds_terminal(&t.id)).map(|t| t.id.clone()).collect(),
             terminals,
             device_state: board.device_state(),
@@ -149,6 +152,36 @@ pub fn theme_name(id: &str) -> String {
         return "Automatic".into();
     }
     next_theme::theme::named(id).map(|p| p.name).unwrap_or_else(|| id.to_string())
+}
+
+/// The terminal themes Settings › Terminals offers, as (id, name): Automatic, then each theme with terminal colours of
+/// its own, by name (PaneSettings.swift's PaneLooks.terminalThemes).
+pub fn terminal_themes() -> Vec<(String, String)> {
+    let mut own: Vec<(String, String)> =
+        next_theme::theme::all().into_iter().filter(|p| p.terminal.is_some()).map(|p| (p.id, p.name)).collect();
+    own.sort_by(|a, b| (a.1.to_lowercase(), &a.0).cmp(&(b.1.to_lowercase(), &b.0)));
+    std::iter::once((next_board::TERMINAL_THEME_AUTO.to_string(), "Automatic".to_string())).chain(own).collect()
+}
+
+/// `app.panes.terminal.theme` as its row says it: the theme's name, or Automatic for one it doesn't offer (Swift draws
+/// an id it doesn't know as Automatic, so it shows it as that)
+pub fn terminal_theme_name(id: &str) -> String {
+    let themes = terminal_themes();
+    let found = themes.iter().find(|(t, _)| t == id).or_else(|| themes.first());
+    found.map(|(_, name)| name.clone()).unwrap_or_default()
+}
+
+/// `app.panes.terminal.on_exit` in the Mac's words
+pub fn on_exit_words(on_exit: next_board::OnExit) -> &'static str {
+    match on_exit {
+        next_board::OnExit::Close => "Close its pane",
+        next_board::OnExit::Retry => "Back to Open a terminal",
+    }
+}
+
+/// an opacity as the Mac's row says it, a whole percent: "60%"
+pub fn percent(opacity: f64) -> String {
+    format!("{:.0}%", opacity * 100.)
 }
 
 /// The group heading of an action's keys (Keys.swift's groupName).
@@ -644,8 +677,26 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
                 out.push(Row::info(Some("terminals.list".into()), "None open", vec![], None));
             }
             out.push(Row::note("Open on your machines now, from all your devices. The Terminals screen shows one, and opens one like it here."));
-            out.push(Row::section("Terminals"));
-            out.push(Row::info(Some("terminals.app".into()), "Terminal settings", vec!["Come with the terminal pane: not in Pointman Next yet.".into()], None));
+            // the Mac's two sections (TerminalApps.swift's TerminalAppSection, PaneSettings.swift's TerminalSettingsSection),
+            // read-only: changing them is VEL-46's
+            out.push(Row::section("On this Mac"));
+            out.push(Row::info(
+                Some("terminals.app".into()),
+                "Open terminals in",
+                vec!["Terminals open in Pointman Next's own pane. Your own app isn't in Pointman Next yet.".into()],
+                Some(("Pointman".into(), Tone::Plain)),
+            ));
+            out.push(Row::note(
+                "In your own app, the terminal opens beside Pointman and stays linked: its pane shows where it is, and closing either closes both. It needs `pointman attach` on this Mac.",
+            ));
+            out.push(Row::section("Terminal panes"));
+            let tc = &data.terminal_config;
+            out.push(Row::info(Some("terminals.on-exit".into()), "When a terminal ends", vec![], Some((on_exit_words(tc.on_exit).into(), Tone::Plain))));
+            out.push(Row::info(Some("terminals.theme".into()), "Terminal theme", vec![], Some((terminal_theme_name(&tc.theme), Tone::Plain))));
+            out.push(Row::info(Some("terminals.opacity".into()), "Terminal opacity", vec![], Some((percent(tc.opacity), Tone::Plain))));
+            out.push(Row::note(
+                "Below 100%, the theme's backdrop shows behind a terminal's text. These follow you to each of your devices and to ~/.config/pointman/app.toml, unless a group's or a device's file there sets one. Changing them: not in Pointman Next yet.",
+            ));
         }
         Page::Agents => {
             let (profiles, rest): (Vec<Extension>, Vec<Extension>) =
@@ -937,10 +988,50 @@ mod tests {
     }
 
     #[test]
-    fn no_terminals_open_says_so_and_keeps_the_settings_row() {
+    fn no_terminals_open_says_so_and_keeps_the_settings_rows() {
         let rows = rows(Page::Terminals, &Data::default(), &Settings::default(), &Keys::builtin(), "/tmp/settings.toml");
-        assert_eq!(ids(&rows), ["terminals.list", "terminals.app"]);
+        assert_eq!(ids(&rows), ["terminals.list", "terminals.app", "terminals.on-exit", "terminals.theme", "terminals.opacity"]);
         assert!(matches!(&rows[1].kind, Kind::Info { title, .. } if title == "None open"));
+        // the Mac's sections, its headings and its footers, in its order
+        let words: Vec<String> = rows
+            .iter()
+            .filter_map(|r| match &r.kind {
+                Kind::Section(t) => Some(format!("# {t}")),
+                Kind::Note(t) => Some(t.split(':').next().unwrap().to_string()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(words, [
+            "# Your terminals",
+            "Open on your machines now, from all your devices. The Terminals screen shows one, and opens one like it here.",
+            "# On this Mac",
+            "In your own app, the terminal opens beside Pointman and stays linked",
+            "# Terminal panes",
+            "Below 100%, the theme's backdrop shows behind a terminal's text. These follow you to each of your devices and to ~/.config/pointman/app.toml, unless a group's or a device's file there sets one. Changing them",
+        ]);
+    }
+
+    #[test]
+    fn the_terminal_themes_are_the_macs_choices_and_one_it_doesnt_offer_is_automatic() {
+        let themes = terminal_themes();
+        assert_eq!(themes[0], ("auto".to_string(), "Automatic".to_string()), "Automatic first");
+        // every theme with a [terminal] of its own, by name, and none without
+        let names: Vec<&str> = themes[1..].iter().map(|(_, n)| n.as_str()).collect();
+        let mut sorted = names.clone();
+        sorted.sort_by_key(|n| n.to_lowercase());
+        assert_eq!(names, sorted, "by name");
+        for (id, _) in &themes[1..] {
+            assert!(next_theme::theme::named(id).unwrap().terminal.is_some(), "{id} has terminal colours");
+        }
+        assert!(themes.iter().any(|(id, name)| id == "amber" && name == "Amber"));
+        assert!(!themes.iter().any(|(id, _)| id == "night" || id == "day"), "no [terminal]: not a choice");
+        assert_eq!(themes.len(), 1 + next_theme::theme::all().iter().filter(|p| p.terminal.is_some()).count());
+        assert_eq!(terminal_theme_name("amber"), "Amber");
+        assert_eq!(terminal_theme_name("auto"), "Automatic");
+        assert_eq!(terminal_theme_name("nope"), "Automatic", "one it doesn't know");
+        assert_eq!(terminal_theme_name("night"), "Automatic", "one it doesn't offer");
+        assert_eq!((percent(1.), percent(0.6), percent(0.1), percent(0.555)), ("100%".into(), "60%".into(), "10%".into(), "56%".into()));
+        assert_eq!((on_exit_words(next_board::OnExit::Close), on_exit_words(next_board::OnExit::Retry)), ("Close its pane", "Back to Open a terminal"));
     }
 
     #[test]
