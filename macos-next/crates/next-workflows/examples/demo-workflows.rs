@@ -1,4 +1,4 @@
-//! The workflows screens alone in a window with fixtures: `cargo run -p next-workflows --example demo`.
+//! The workflows screens alone in a window with fixtures: `cargo run -p next-workflows --example demo-workflows`.
 use gpui::Focusable;
 
 fn main() {
