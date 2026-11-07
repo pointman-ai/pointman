@@ -2,10 +2,10 @@
 
 The SwiftUI app's keys-smoke (`macos/Tools/keys-smoke`) has **83 scenarios**: the 27 numbered sections
 of its default run (`main.swift`) and its 56 `KEYS_SMOKE_ONLY` groups. Each is one or more GPUI tests in
-`src/scenarios.rs` (133 in all), named for it: `sNN_…` for a section, `g_<group>_…` for a group. A scenario Next has part
+`src/scenarios.rs` (134 in all), named for it: `sNN_…` for a section, `g_<group>_…` for a group. A scenario Next has part
 of is split: what Next has is a test, the rest `#[ignore = "needs …"]`.
 
-Status on 2026-11-07 (round 4, s08 by keys, and the rounds since; round 17 took 8 off ignore: Show more, the status pill, ⇧F Show in Finder, the image's zoom, a pane's instructions, a post's machine by ⌥⌘L, a member's Traces kept for and Today's cards by clicks; round 18: side threads (inside their thread's panel or in their own, read, answered, kept), h/l ring a post's items, ⇧↩ and q quote it, a link lands on its post): **81 pass, 0 fail, 52 ignored** on the Mac (`cargo test -p next-keys-smoke`;
+Status on 2026-11-07 (round 4, s08 by keys, and the rounds since; round 17 took 8 off ignore: Show more, the status pill, ⇧F Show in Finder, the image's zoom, a pane's instructions, a post's machine by ⌥⌘L, a member's Traces kept for and Today's cards by clicks; round 18: side threads (inside their thread's panel or in their own, read, answered, kept), h/l ring a post's items, ⇧↩ and q quote it, a link lands on its post; round 19: the New Thread, New Channel and New Direct Message sheets): **82 pass, 0 fail, 52 ignored** on the Mac (`cargo test -p next-keys-smoke`;
 `-- --include-ignored` runs the ignored ones too, and each fails with what it needs). Round 4 sorted the ignored into
 (a) what Next has and only needs hosting or wiring, and (b) what Next doesn't have yet (below), and made every (a) pass:
 **(a) 10 pass, 0 fail, 0 ignored; (b) 63 ignored.** Round 3 (44 pass, 0 fail, 68 ignored) added the terminal beside the thread (vel29/term2's,
@@ -148,6 +148,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | panes (Next's own, VEL-47) | PaneBlocksView.swift:847, 915; PaneBlocksView.swift:172 | `ctrl+w>v`, `e x t enter`, a click by identifier, `tab`, `enter` | Extensions panel | a click on an action's button taps it | `g_panes_tap_an_action` | pass |
 | | | | | Tab to a form's box, type, ↩ sends the form | `g_panes_submit_a_form` | pass |
 | | | | | Tab goes round a pane's controls and never stops on its credential | `g_panes_tab_skips_the_credential` | pass |
+| sheets (Next's own) | Sheets.swift:5, 132, 172 | `cmd+n`, `opt+cmd+n`, `shift+cmd+n`, `tab`, `enter`, `cmd+enter`, `down`, `escape` | list, reply box | New Thread, New Channel and New Direct Message by keys, each writing to the board | `g_sheets_new_thread_channel_dm` | pass: ⌘N in the open channel, letters type in its fields (never the list's keys), Tab to the text, ↩ breaks its line, ⌘↩ posts and opens the thread; ⌥⌘N's ↩ with a taken name stays with core's words (`#general already exists`) and what's typed, a free one opens the channel; ⇧⌘N narrows as you type, ↓ picks, ↩ opens the DM; Esc gives the keys back to the reply box. On the fixture's core (next-board's create.rs) |
 
 ## The ignored, sorted
 

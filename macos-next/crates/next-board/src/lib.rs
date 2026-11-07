@@ -21,6 +21,7 @@ mod workflows;
 pub use pb::{CreateNoteRequest, File, FilePost, FileSummary, FileVersion, Folder, ListThreadFilesResponse, Note, Rendition};
 
 pub mod controlled;
+pub mod create;
 pub mod files;
 pub mod machines;
 
@@ -594,6 +595,19 @@ pub trait Board {
     }
     /// marks a thread read
     fn read(&mut self, thread: &str);
+    /// Starts a thread in `channel` with its first post (CreateThread; `text` may be empty): the thread, or the error
+    /// line in core's words (create.rs).
+    fn start_thread(&mut self, _channel: &str, _title: &str, _text: &str) -> Result<Thread, String> {
+        Err("this board can't start threads yet".into())
+    }
+    /// Makes a channel (CreateChannel): the channel, or the error line in core's words (a name that's taken).
+    fn create_channel(&mut self, _name: &str, _topic: Option<&str>) -> Result<Channel, String> {
+        Err("this board can't make channels yet".into())
+    }
+    /// The DM with someone, by handle (OpenDm): the one you have, else a new one; or the error line in core's words.
+    fn open_dm(&mut self, _handle: &str) -> Result<Channel, String> {
+        Err("this board can't open DMs yet".into())
+    }
     /// asks the data to reload (a live one asks core; the fixture has nothing to ask)
     fn refresh(&mut self) {}
     /// Goes up whenever what the methods give has changed (a live board's cache filling), so a view can draw again;
@@ -887,6 +901,10 @@ pub struct FixtureBoard {
     sides: Vec<(String, String, Vec<Post>)>,
     /// posts core answers GetPost for with not found (`post_gone`): a link may name one (`add_jump_threads`)
     gone: std::collections::HashSet<String>,
+    /// the threads and channels made here so far (create.rs): the next one's id
+    next_made: u64,
+    /// set: making a thread, a channel or a DM is refused from now on, saying this (create.rs)
+    pub create_refuse: Option<String>,
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -1045,7 +1063,7 @@ impl FixtureBoard {
             ("thr_30003".to_string(), response_of(BLOCKS))];
         FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), mac_updates: true,
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
-            machines: Default::default(), controlled: controlled_from_env(), status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![] }
+            machines: Default::default(), controlled: controlled_from_env(), status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], next_made: 0, create_refuse: None }
     }
 
     /// The inputs answered as taken so far, applied to the panes' content as an extension would: a row ticked, a form's
@@ -1972,6 +1990,18 @@ impl Board for FixtureBoard {
                 }
             }
         }
+    }
+
+    fn start_thread(&mut self, channel: &str, title: &str, text: &str) -> Result<Thread, String> {
+        self.make_thread(channel, title, text)
+    }
+
+    fn create_channel(&mut self, name: &str, topic: Option<&str>) -> Result<Channel, String> {
+        self.make_channel(name, topic)
+    }
+
+    fn open_dm(&mut self, handle: &str) -> Result<Channel, String> {
+        self.dm_with(handle)
     }
 
     fn workflows(&self) -> Vec<Workflow> {

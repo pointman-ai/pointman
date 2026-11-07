@@ -39,6 +39,9 @@ pub mod jump;
 /// Keyboard Shortcuts (⌘/), a sheet over the window
 #[path = "keymap.rs"]
 pub mod keymap;
+/// New Thread, New Channel, New Direct Message (⌘N ⌥⌘N ⇧⌘N), sheets over the window that write to the board
+#[path = "sheets.rs"]
+pub mod sheets;
 #[path = "updates.rs"]
 pub mod updates;
 /// the banner while this Mac is controlled from another device, a window of its own
@@ -180,6 +183,8 @@ pub struct Root {
     /// Jump To… (⌘K) while its sheet is up (jump.rs)
     pub jump: Option<jump::Jump>,
     jump_deferred: Option<jump::Item>,
+    /// New Thread, New Channel or New Direct Message while its sheet is up (sheets.rs)
+    pub sheet: Option<sheets::Sheet>,
     /// Keyboard Shortcuts' sheet is up (keymap.rs)
     pub keymap: bool,
     /// checking for a newer Pointman Next, and its prompt (updates.rs)
@@ -280,6 +285,7 @@ impl Root {
             side_wanted: None,
             jump: None,
             jump_deferred: None,
+            sheet: None,
             keymap: false,
             updater: next_updates::Updater::for_launch(env!("CARGO_PKG_VERSION")),
             update_shown: None,
@@ -876,6 +882,10 @@ impl Root {
         if self.keymap && self.keymap_key(ks, window, cx) {
             return true;
         }
+        // a New sheet is over the window: every key is its or its field's
+        if let Some(done) = self.sheet_key(ks, window, cx) {
+            return done;
+        }
         // Jump To's sheet is over the window: its keys first (⌘ keys go on)
         if self.jump.is_some() && self.jump_key(ks, window, cx) {
             return true;
@@ -1263,6 +1273,7 @@ impl Root {
             "view.terminal" => self.show_terminal(window, cx),
             "task.references" => self.open_references(window, cx),
             "go.jump" => self.open_jump(window, cx),
+            "new.thread" | "new.channel" | "new.dm" => self.open_sheet(sheets::Kind::of(id).expect("a new.* action"), window, cx),
             "app.check_updates" => self.check_updates(window, cx),
             "view.shortcuts" | "list.shortcuts" | "post.shortcuts" => self.open_keymap(window),
             t if t.starts_with("terminal.") => {
@@ -1562,6 +1573,7 @@ impl Render for Root {
         if let Some(item) = self.jump_deferred.take() {
             self.open_jump_item(&item, window, cx);
         }
+        self.sheet_deferred(window, cx);
         if let Some(r) = self.refs_deferred.take() {
             self.open_reference(&r, window, cx);
         }
@@ -1742,6 +1754,7 @@ impl Render for Root {
             .when(view.is_none(), |d| d.child(middle).child(detail))
             .children(self.references_element(cx))
             .children(self.jump_element(cx))
+            .children(self.sheet_element(cx))
             .children(self.keymap_element(window, cx))
             .children(self.update_element(cx))
             // last: a terminal this frame didn't draw comes off the window
@@ -2180,6 +2193,14 @@ impl Screen for Root {
             }
             None => focus,
         };
+        // a New sheet, over the window: its field with the keys has the focus
+        let focus = match self.sheet_nodes(&mut nodes, cx) {
+            Some((sheet, field)) => {
+                kids.push(sheet);
+                Some(field)
+            }
+            None => focus,
+        };
         // Keyboard Shortcuts' sheet, over the window, with the focus
         let focus = match self.keymap_nodes(&mut nodes) {
             Some(sheet) => {
@@ -2244,6 +2265,7 @@ impl Screen for Root {
             (A11yAction::Click, i) if (panels::sides::A_SIDES..panels::sides::A_SIDES_END).contains(&i) => self.side_click(i),
             (A11yAction::Click, i) if (refs::A_REFS_ROW0..refs::A_REFS_ROW0 + 30).contains(&i) => self.references_click(i),
             (A11yAction::Click, i) if (jump::A_JUMP_ROW0..jump::A_JUMP_ROW0 + 30).contains(&i) => self.jump_click(i),
+            (_, i) if (sheets::A_SHEET..sheets::A_SHEET_END).contains(&i) => self.sheet_act(req, cx),
             (A11yAction::Click, updates::A_UPDATE_OK) => self.update_click(cx),
             (A11yAction::Click, keymap::A_KEYMAP_DONE) if self.keymap => {
                 self.keymap = false;
