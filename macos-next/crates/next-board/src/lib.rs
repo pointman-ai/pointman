@@ -54,12 +54,18 @@ pub trait Board {
     /// a project's tasks (by id or key), in rank order
     fn tasks(&self, project: &str) -> Vec<Task>;
     /// a project's epics (by id or key), in rank order
-    fn epics(&self, project: &str) -> Vec<Epic>;
+    fn epics(&self, _project: &str) -> Vec<Epic> {
+        Vec::new()
+    }
     /// the sprints of a project's team
-    fn sprints(&self, project: &str) -> Vec<Sprint>;
+    fn sprints(&self, _project: &str) -> Vec<Sprint> {
+        Vec::new()
+    }
     /// moves a task to a state of its kind, by the state's name ("In progress"); the task as it is now. The live
     /// one sends `MoveTask`/`TransitionTask` with the task's revision; the fixture changes its own copy.
-    fn move_task(&mut self, task: &str, state: &str) -> Option<Task>;
+    fn move_task(&mut self, _task: &str, _state: &str) -> Option<Task> {
+        None
+    }
     /// an extension's pane (Linear's board here), as the API describes it
     fn panes(&self) -> Vec<Pane>;
     /// a thread's posts, oldest first

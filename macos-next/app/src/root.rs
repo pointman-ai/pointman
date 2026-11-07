@@ -57,6 +57,7 @@ impl Item {
 
 pub struct Root {
     pub board: SharedBoard,
+    pub board_version: Cell<u64>,
     pub keys: Keys,
     pub settings: Settings,
     pub settings_seen: Option<std::time::SystemTime>,
@@ -90,6 +91,7 @@ impl Root {
         keys.adopt(&settings.keys);
         let zoom = settings.zoom;
         let mut root = Root {
+            board_version: Cell::new(board.borrow().version()),
             board,
             keys,
             settings_seen: Settings::mtime(),
@@ -128,10 +130,10 @@ impl Root {
         self.cursor = self.cursor.min(self.rows.len().saturating_sub(1));
     }
 
-    /// Takes the middle column to a place: its threads (a project's: its tasks), the first one open.
-    pub fn open_place(&mut self, place: Place) {
+    /// The middle column's rows for a place: its threads (a project's: its tasks).
+    fn place_items(&self, place: &Place) -> Vec<Item> {
         let b = self.board.borrow();
-        self.items = match &place {
+        match place {
             Place::Today | Place::NeedsYou => b.needs_you().iter().map(Item::of).collect(),
             Place::Inbox => b.inbox().iter().map(Item::of).collect(),
             Place::Channel(id) => b.threads(id).iter().map(Item::of).collect(),
@@ -146,8 +148,12 @@ impl Root {
                     mentions: 0,
                 })
                 .collect(),
-        };
-        drop(b);
+        }
+    }
+
+    /// Takes the middle column to a place: its threads (a project's: its tasks), the first one open.
+    pub fn open_place(&mut self, place: Place) {
+        self.items = self.place_items(&place);
         self.place = place;
         self.items_list.reset(self.items.len());
         self.item_ix = None;
@@ -157,6 +163,31 @@ impl Root {
         if let Some(ix) = self.items.iter().position(|i| i.thread.is_some()) {
             self.open_item(ix);
         }
+    }
+
+    /// Polled about every 500 ms: when the board's `version()` has moved, rebuilds the sidebar rows, the middle
+    /// column and the open thread's posts, keeping the selection (by thread id) and not marking anything read.
+    pub fn sync_board(&mut self, cx: &mut Context<Self>) {
+        let v = self.board.borrow().version();
+        if v == self.board_version.get() {
+            return;
+        }
+        self.board_version.set(v);
+        self.refresh_rows();
+        let open = self.current_thread();
+        self.items = self.place_items(&self.place.clone());
+        self.items_list.reset(self.items.len());
+        self.item_ix = open.as_ref().and_then(|id| self.items.iter().position(|i| i.thread.as_ref() == Some(id)));
+        if let Some(id) = open {
+            let before = self.posts.len();
+            self.posts = self.board.borrow().posts(&id).iter().map(thread::Row::of).collect();
+            self.post_ix = self.post_ix.filter(|i| *i < self.posts.len());
+            self.post_list.reset(self.posts.len());
+            if self.posts.len() > before {
+                self.post_list.scroll_to(ListOffset { item_ix: self.posts.len() - 1, offset_in_item: px(0.) });
+            }
+        }
+        cx.notify();
     }
 
     pub fn open_item(&mut self, ix: usize) {

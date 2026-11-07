@@ -55,6 +55,16 @@ fn main() {
             }
         })
         .detach();
+        // a live board changes by itself: look at its version twice a second
+        cx.spawn(async move |cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(500)).await;
+                if handle.update(cx, |root, _, cx| root.sync_board(cx)).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
         // yours, from the settings file
         cx.spawn(async move |cx| {
             loop {
