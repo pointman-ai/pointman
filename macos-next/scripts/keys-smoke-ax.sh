@@ -922,6 +922,71 @@ g_projects_writes() {
     ok "Undo puts it back: the Undo goes" lacks "Undo"
 }
 
+# Traces kept for (TraceKeep.swift; the GPUI twin has the act log, 0 sent as itself, Return deleting and a refusal): the
+# built-in fixture's profile is the workspace's owner, and nothing here reaches a board. ⌘, then ↓ to Privacy & Security,
+# → into it, ↓ to the row; → moves it on to a year, ← back to shorter asks first (words are deleted), Esc cancels.
+settings_focused() { snap Settings | axq focused; }
+g_tracekeep_an_owners_changes() {
+    key "cmd+,"
+    sleep 1
+    local n
+    for n in $(seq 1 12); do
+        [[ "$(snap Settings | axq selected "Settings pages")" == "Privacy & Security"* ]] && break
+        key down
+    done
+    ok "↓ reaches Privacy & Security" starts "$(snap Settings | axq selected "Settings pages")" "Privacy & Security"
+    key right
+    for n in $(seq 1 25); do
+        [[ "$(settings_focused)" == *"Traces kept for"* ]] && break
+        key down
+    done
+    ok "↓ to Traces kept for" has_in_settings "Traces kept for"
+    local before after
+    before="$(settings_focused)"
+    key right
+    sleep 0.4
+    after="$(settings_focused)"
+    ok "→ moves it on (an owner's row, written to the fixture)" ne "$after" "$before"
+    key left
+    sleep 0.4
+    ok "← back to shorter asks first" has_in_settings "Delete agents' run words older than"
+    key escape
+    sleep 0.4
+    ok "Esc cancels: the question goes" lacks_in_settings "Delete agents' run words older than"
+}
+has_in_settings() { snap Settings | axq has_in "$1"; }
+lacks_in_settings() { ! has_in_settings "$1"; }
+
+# New thread, channel and Message someone (Sheets.swift; the GPUI twin has the posted text, a taken name's error, the
+# narrowing of names and Esc to the reply box): on the built-in fixture. ⌘N opens New thread with the title having the
+# keys, Esc closes; ⌥⌘N New channel; ⇧⌘N Message someone, typing narrows its names.
+g_sheets_new_thread_channel_dm() {
+    key "cmd+n"
+    sleep 0.4
+    ok "⌘N opens New thread" has_id new-sheet
+    ok "its title has the keys" starts "$(focused)" "textfield"
+    key j k
+    ok "letters type in the title: the list didn't act" has_id new-sheet
+    key escape
+    sleep 0.4
+    ok "Esc closes it" lacks_id new-sheet
+    key "opt+cmd+n"
+    sleep 0.4
+    ok "⌥⌘N opens New channel" has_in "New channel"
+    key escape
+    sleep 0.4
+    key "shift+cmd+n"
+    sleep 0.4
+    ok "⇧⌘N opens Message someone" has_in "Message someone"
+    key v e l
+    sleep 0.4
+    ok "typing narrows the names" has_in "@velocity"
+    key escape
+    sleep 0.4
+    ok "Esc closes it" lacks_in "Message someone"
+}
+lacks_in() { ! has_in "$1"; }
+
 g_panelfocus_one_mark() {
     skip "the one mark is each panel's selected state: the GPUI test reads it (g_panelfocus_one_mark)"
 }
@@ -956,7 +1021,7 @@ all=(
     g_tracefocus_trace_panel_keeps_keys g_panelfocus_one_mark s08_two_thread_panels_both_in_the_tree
     g_refs_row_names_its_thread_first g_refs_header_names_its_channel_first
     g_panes_tap_an_action g_panes_submit_a_form g_panes_tab_skips_the_credential g_panels_resize_by_keys
-    g_panels_terminal_by_keys s10_today_by_keys g_search_jump_to g_updates_prompt g_sidebar_panel_rows g_controlled_banner g_pinned_posts g_projects_writes
+    g_panels_terminal_by_keys s10_today_by_keys g_search_jump_to g_updates_prompt g_sidebar_panel_rows g_controlled_banner g_pinned_posts g_projects_writes g_tracekeep_an_owners_changes g_sheets_new_thread_channel_dm
     g_instructions_pane_card
 )
 
