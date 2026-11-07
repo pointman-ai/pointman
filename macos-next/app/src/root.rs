@@ -362,6 +362,12 @@ impl Root {
             self.terminal_config = tc;
         }
         self.today.update(cx, |t, cx| t.reload(cx));
+        // Pinned panels read the board's pins again
+        for p in self.panels.held.values() {
+            if let panels::Panel::Pinned(v) = p {
+                v.update(cx, |v, cx| v.reload(cx));
+            }
+        }
         self.refresh_rows();
         let open = self.current_thread();
         self.items = self.place_items(&self.place.clone());

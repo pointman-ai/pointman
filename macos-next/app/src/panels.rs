@@ -88,7 +88,7 @@ pub const ROWS: [(Kind, &str, Option<&str>); 14] = [
     (Kind::NeedsYou, "Needs you", Some("not in Next yet")),
     (Kind::Machines, "Machines", Some("not in Next yet")),
     (Kind::Usage, "Usage", Some("not in Next yet")),
-    (Kind::Pinned, "Pinned", Some("not in Next yet")),
+    (Kind::Pinned, "Pinned", None),
     (Kind::Workflows, "Workflows", None),
     (Kind::Extensions, "Extensions", None),
     (Kind::Traces, "Traces", None),
@@ -117,6 +117,8 @@ pub enum Panel {
     /// a terminal (TerminalPanel.swift): one of the board's, or Open a terminal; and what a layout said it held, kept as
     /// it came until it opens another
     Terminal(Entity<TerminalPanel>, Option<Map<String, Value>>),
+    /// your pinned posts and side threads (PinnedListView.swift), read-only
+    Pinned(Entity<next_pinned::PinnedView>),
     /// a panel the Mac app left that Next can't show yet (a terminal, a file, a page…): kept as it came, so saving the
     /// window doesn't lose it
     Kept(Map<String, Value>),
@@ -226,6 +228,7 @@ impl Panels {
             Panel::Trace(v, _) => Some(v.focus_handle(cx)),
             Panel::Panes(v) => Some(v.focus_handle(cx)),
             Panel::Terminal(v, _) => Some(v.focus_handle(cx)),
+            Panel::Pinned(v) => Some(v.focus_handle(cx)),
             Panel::Thread(_) | Panel::Kept(_) => None,
         }
     }
@@ -438,6 +441,11 @@ impl Root {
             window.focus(&self.focus);
             return;
         };
+        // Pinned: the keys on its selected pin, else the newest (PinnedListView's `asked`)
+        if let Some(Panel::Pinned(v)) = self.panels.held.get(&key) {
+            v.update(cx, |v, cx| v.take_keys(window, cx));
+            return;
+        }
         if let Some(handle) = self.panels.focused_view(cx) {
             window.focus(&handle);
             return;
@@ -534,6 +542,13 @@ impl Root {
                 Panel::Panes(v)
             }
             Kind::Terminal => return self.terminal_panel(None, window, cx),
+            Kind::Pinned => {
+                let v = next_pinned::view(board, cx);
+                v.update(cx, |v, _| v.adopt_keys(&self.settings.keys));
+                next_ui::a11y::add_screen_for(cx, wid, &v);
+                Root::watch_pinned(&v, window, cx);
+                Panel::Pinned(v)
+            }
             _ => return None,
         };
         Some(panel)
@@ -1030,6 +1045,7 @@ impl Root {
             Some(Panel::Trace(v, thread)) => (self.trace_title(thread), v.clone().into_any_element()),
             Some(Panel::Panes(v)) => ("Extensions".into(), v.clone().into_any_element()),
             Some(Panel::Terminal(v, _)) => (terminals::panel_title(v, cx), v.clone().into_any_element()),
+            Some(Panel::Pinned(v)) => ("Pinned".into(), v.clone().into_any_element()),
             Some(Panel::Kept(c)) => {
                 let title = kept::title(c);
                 let body = div()
@@ -1222,6 +1238,7 @@ impl Root {
                 Panel::Traces(v) => (3, v.entity_id()),
                 Panel::Trace(v, _) => (4, v.entity_id()),
                 Panel::Panes(v) => (5, v.entity_id()),
+                Panel::Pinned(v) => (6, v.entity_id()),
                 // each terminal panel and its terminal, in its panel's scope (`scope_thread_panels`)
                 Panel::Terminal(v, _) => {
                     out.push(v.entity_id());
@@ -1296,6 +1313,7 @@ impl Root {
                 Some(Panel::Traces(_)) => "Traces".into(),
                 Some(Panel::Trace(_, thread)) => self.trace_title(thread),
                 Some(Panel::Panes(_)) => "Extensions".into(),
+                Some(Panel::Pinned(_)) => "Pinned".into(),
                 Some(Panel::Terminal(v, _)) => match terminals::panel_shows(v, cx) {
                     Some(_) => format!("Terminal: {}", terminals::panel_title(v, cx)),
                     None => "Terminal".into(),
@@ -1408,6 +1426,30 @@ impl Root {
     }
 
     /// Keeps an eye on a trace navigator: ⌥↩ (or its button) pops its trace out into a panel here.
+    /// A pin opened in a Pinned panel: its post, in its thread in the window's thread panel. A side pin's side thread
+    /// isn't in Pointman Next yet: its root post, in its thread, and the status says so.
+    pub(super) fn watch_pinned(v: &Entity<next_pinned::PinnedView>, window: &mut Window, cx: &mut Context<Self>) {
+        cx.subscribe_in(v, window, |r: &mut Root, _, e: &next_pinned::PinnedEvent, _, cx| {
+            let next_pinned::PinnedEvent::Open { thread, post, side } = e;
+            r.open_pin(thread, post, *side, cx);
+        })
+        .detach();
+    }
+
+    pub fn open_pin(&mut self, thread: &str, post: &str, side: bool, cx: &mut Context<Self>) {
+        self.status.clear();
+        if !self.open_thread_found(thread) {
+            self.status = "Couldn't find that pin's thread on this board".into();
+        } else {
+            // a deleted post's pin: its thread, at its start
+            self.reveal(thread, post);
+            if side {
+                self.status = "Side threads aren't in Pointman Next yet: its post, in its thread".into();
+            }
+        }
+        cx.notify();
+    }
+
     pub(super) fn watch_navigator(v: &Entity<next_trace::NavigatorView>, window: &mut Window, cx: &mut Context<Self>) {
         cx.subscribe_in(v, window, |r: &mut Root, _, e: &next_trace::NavigatorEvent, window, cx| {
             let next_trace::NavigatorEvent::PopOut(thread) = e;
@@ -1628,6 +1670,7 @@ impl Root {
             Panel::Traces(_) => What::Traces,
             Panel::Trace(_, thread) => What::Trace(thread.clone()),
             Panel::Panes(_) => What::Extensions,
+            Panel::Pinned(_) => What::Pinned,
             Panel::Terminal(v, came) => {
                 let spec = terminals::panel_spec(v, cx);
                 // as the layout had it (the Mac app's session too) while it's on the same terminal
@@ -1858,6 +1901,7 @@ impl Root {
                     }
                     What::Workflows => self.make_panel(Kind::Workflows, window, cx),
                     What::Extensions => self.make_panel(Kind::Extensions, window, cx),
+                    What::Pinned => self.make_panel(Kind::Pinned, window, cx),
                     What::Traces => self.make_panel(Kind::Traces, window, cx),
                     What::Trace(t) => Some(self.trace_panel(t.clone(), window, cx)),
                     What::Terminal(_) => self.terminal_panel(panel.content.clone(), window, cx),
@@ -2512,6 +2556,48 @@ mod tests {
         cx.simulate_mouse_down(chat, MouseButton::Right, none);
         draw(cx);
         assert!(rect(cx, A_LAYOUT_MENU_SAVE).is_some() && rect(cx, A_LAYOUT_MENU_DELETE).is_none(), "the last layout stays");
+    }
+
+    /// What goes here?'s Pinned (the Mac app's Inbox panel on its Pinned list): your pins, newest first, with the keys;
+    /// ↩ opens a pin's post in its thread (a side pin's root post, saying side threads aren't here yet); j and ↩ the
+    /// next; the panel is kept as the Mac app keeps it.
+    #[gpui::test]
+    fn the_pinned_row_lists_your_pins_and_opens_them_by_keys(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        act(&root, cx, "panels.split_right");
+        for k in ["p", "i", "n", "n", "e", "d", "enter"] {
+            cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&Keystroke::parse(k).unwrap(), window, cx)));
+        }
+        draw(cx);
+        let pinned = root.read_with(cx, |r, _| match r.panels.focused_panel() {
+            Some(Panel::Pinned(v)) => v.clone(),
+            _ => panic!("a Pinned panel"),
+        });
+        cx.update(|window, cx| assert!(pinned.focus_handle(cx).is_focused(window), "the panel has the keys"));
+        let window = root.read_with(cx, |r, _| r.window_id);
+        let named = cx.update(|_, cx| next_ui::a11y::nodes(cx, window).iter().any(|(_, n)| n.label() == Some("Panel: Pinned")));
+        assert!(named, "the panel is named in the window's tree");
+        assert_eq!(pinned.read_with(cx, |v, _| v.pins().first().map(|p| p.post.clone())).as_deref(), Some("post_37436"), "the newest pin first");
+        cx.simulate_keystrokes("enter");
+        draw(cx);
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.current_thread().as_deref(), Some("thr_28818"));
+            let at = r.post_ix.and_then(|i| r.board.borrow().posts("thr_28818").get(i).map(|p| p.id.clone()));
+            assert_eq!(at.as_deref(), Some("post_37436"), "its post, selected");
+            assert!(r.status.contains("Side threads aren't in Pointman Next yet"), "{}", r.status);
+        });
+        // back to the panel: j, ↩ opens the next, not a side pin
+        cx.update(|window, cx| pinned.update(cx, |v, cx| v.take_keys(window, cx)));
+        cx.simulate_keystrokes("j enter");
+        draw(cx);
+        root.read_with(cx, |r, _| {
+            let at = r.post_ix.and_then(|i| r.board.borrow().posts("thr_28818").get(i).map(|p| p.id.clone()));
+            assert_eq!(at.as_deref(), Some("post_30065"));
+            assert!(r.status.is_empty(), "{}", r.status);
+        });
+        // kept as the Mac app keeps it
+        let kept = root.read_with(cx, |r, cx| r.panels.tiles.leaves().iter().find_map(|t| r.panel_content(t, cx).filter(|c| c.get("list").is_some())));
+        assert_eq!(kept.map(serde_json::Value::Object), Some(serde_json::json!({"kind": "inbox", "list": "pinned"})));
     }
 
     #[gpui::test]

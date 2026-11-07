@@ -131,6 +131,8 @@ pub enum What {
     /// a Project panel on this project's board (its key), or asking which
     Project(Option<String>),
     Workflows,
+    /// your pinned posts and side threads (an Inbox panel on its Pinned list)
+    Pinned,
     /// the panes extensions have open (Next's Extensions row)
     Extensions,
     /// Next's traces navigator
@@ -153,6 +155,7 @@ pub fn what(content: Option<&Map<String, Value>>) -> What {
         "thread" if c.get("root").is_none_or(Value::is_null) => What::Thread(n("thread").map(|t| format!("thr_{t}"))),
         "project" if c.get("roadmap").and_then(Value::as_bool) != Some(true) => What::Project(s("project").map(str::to_string)),
         "inbox" if s("list") == Some("workflows") => What::Workflows,
+        "inbox" if s("list") == Some("pinned") => What::Pinned,
         "extensions" if s("listing").is_none() => What::Extensions,
         "terminal" => What::Terminal(c.get("pane").and_then(Value::as_object).cloned()),
         "pane" => {
@@ -181,6 +184,7 @@ pub fn content(what: &What) -> Option<Map<String, Value>> {
         What::Project(Some(k)) => json!({"kind": "project", "project": k}),
         What::Project(None) => json!({"kind": "project"}),
         What::Workflows => json!({"kind": "inbox", "list": "workflows"}),
+        What::Pinned => json!({"kind": "inbox", "list": "pinned"}),
         What::Extensions => json!({"kind": "extensions"}),
         What::Traces => json!({"kind": "pane", "pane": {"kind": "next.traces"}}),
         What::Trace(t) => json!({"kind": "pane", "pane": {"kind": "next.trace", "thread": t}}),
@@ -371,6 +375,8 @@ mod tests {
         assert_eq!(s(What::Thread(None)), json!({"kind": "thread"}));
         assert_eq!(s(What::Project(Some("VEL".into()))), json!({"kind": "project", "project": "VEL"}));
         assert_eq!(s(What::Workflows), json!({"kind": "inbox", "list": "workflows"}));
+        assert_eq!(s(What::Pinned), json!({"kind": "inbox", "list": "pinned"}));
+        assert_eq!(what(json!({"kind": "inbox", "list": "pinned"}).as_object()), What::Pinned, "the Mac app's Pinned panel");
         assert_eq!(s(What::Extensions), json!({"kind": "extensions"}));
         for w in [What::Thread(Some("thr_40".into())), What::Project(None), What::Workflows, What::Extensions, What::Traces, What::Trace("thr_7".into())] {
             assert_eq!(what(content(&w).as_ref()), w, "{w:?} reads back as it was");

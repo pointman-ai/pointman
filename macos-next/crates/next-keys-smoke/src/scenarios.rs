@@ -308,6 +308,7 @@ fn panel_kind(s: &mut harness::Smoke, tile: u64) -> &'static str {
         Some(Panel::Trace(_, _)) => "trace",
         Some(Panel::Panes(_)) => "panes",
         Some(Panel::Terminal(..)) => "terminal",
+        Some(Panel::Pinned(_)) => "pinned",
         Some(Panel::Kept(_)) => "kept",
     })
 }
@@ -1481,7 +1482,7 @@ needs! {
     /// threadmenu: a thread row's menu; ⌘⌫, ⇧⌘U, ⌘↩ on the selected row
     g_threadmenu_row_menu_and_keys => "needs the thread row's menu (needs.dismiss, needs.complete on a row)";
     /// pinned: ⇧P pins, ⌥⇧P pins a side thread's root; the Pinned panel, ↩ opens, ⌫ unpins
-    g_pinned_posts => "needs pinned posts (post.pin) and the Pinned panel";
+    g_pinned_posts => "needs pinning and unpinning (post.pin ⇧P, pinned.unpin ⌫: writes, VEL-46); the Pinned panel itself is in (the app's the_pinned_row_lists_your_pins_and_opens_them_by_keys)";
     /// taskclose: ⌥⌘X closes a task as not needed, ⌥⌘O as a duplicate, ⌥⌘⌫ deletes it
     g_taskclose_close_and_delete => "needs task closing keys on the project board (⌥⌘X ⌥⌘O ⌥⌘⌫)";
     /// termcopy: a drag in a terminal panel copies on mouse-up; a double-click copies a word

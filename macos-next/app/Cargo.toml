@@ -25,6 +25,7 @@ next-today.workspace = true
 next-panes.workspace = true
 next-terminal.workspace = true
 next-updates.workspace = true
+next-pinned.workspace = true
 jiff = "0.2"
 serde_json.workspace = true
 serde.workspace = true
