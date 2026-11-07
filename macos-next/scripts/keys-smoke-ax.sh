@@ -454,6 +454,54 @@ g_tracefocus_trace_panel_keeps_keys() {
     ok "⌥⌘↑ then j: the thread's posts move, not the traces" eq "$(snap | axq selected "Traces: ")" "$moved"
 }
 
+# the names of the thread views' post lists in the tree ("Posts in <thread>"), one a line
+posts_lists() { snap | python3 -I -c '
+import json, sys
+d = json.load(sys.stdin).get("data") or {}
+def walk(n):
+    yield n
+    for c in n.get("children") or []:
+        yield from walk(c)
+for n in walk(d.get("tree") or {}):
+    if (n.get("name") or "").startswith("Posts in "):
+        print(n["name"])
+'; }
+
+s08_two_thread_panels_both_in_the_tree() {
+    to_a_long_channel
+    # a thread panel on the right, then the list's next thread in it (the panel with the focus)
+    key "opt+cmd+up" "ctrl+w>v" 1 "ctrl+w>h" "ctrl+w>h" j
+    ok "two thread panels" has "Panels: 2"
+    local lists
+    lists="$(posts_lists)"
+    ok "both threads' posts are in the tree" eq "$(printf '%s\n' "$lists" | grep -c .)" 2
+    ok "each list named for its own thread" eq "$(printf '%s\n' "$lists" | sort -u | grep -c .)" 2
+}
+
+g_refs_row_names_its_thread_first() {
+    to_a_long_channel
+    key "opt+cmd+right" "g>g" "opt+cmd+l"
+    ok "⌥⌘L on a thread-list row: Open a Reference" has "Open a Reference: "
+    ok "its field has the keys" eq "$(focused_name)" "Find a reference"
+    ok "its thread first" starts "$(snap | axq children "Open a Reference: " | sed -n 2p)" "1 "
+    ok "  (a thread)" eq "$(snap | axq children "Open a Reference: " | sed -n 2p | sed 's/.*, //')" "Thread"
+    key enter
+    ok "↩ closes it" lacks "Open a Reference: "
+    ok "and the thread stays open" ne "$(thread_row)" ""
+}
+
+g_refs_header_names_its_channel_first() {
+    to_a_long_channel
+    key "opt+cmd+r" "opt+cmd+l"
+    ok "⌥⌘L from the reply box: the thread's header" has "Open a Reference: "
+    ok "its channel first" starts "$(snap | axq children "Open a Reference: " | sed -n 2p)" "1 #"
+    key escape
+    ok "Esc gives the reply box the keys back" eq "$(focused | cut -f1)" "textfield"
+    key "opt+cmd+l" enter
+    ok "↩ opens the channel" lacks "Open a Reference: "
+    ok "with no thread open" eq "$(thread_row)" ""
+}
+
 g_panelfocus_one_mark() {
     skip "the one mark is each panel's selected state: the GPUI test reads it (g_panelfocus_one_mark)"
 }
@@ -485,7 +533,8 @@ all=(
     g_tracenav_tree_follows_the_keys_into_the_trace g_trace_keys g_workflows_list_keys g_graph_keys g_projects_board_keys
     g_clicks_on_a_thread_rows_words g_settings_window g_settings_keys
     s03_ctrl_w_v_and_h_panels s04_cmd_d_new_panel s08c_empty_panel_moves s08d_picker_numbers
-    g_tracefocus_trace_panel_keeps_keys g_panelfocus_one_mark
+    g_tracefocus_trace_panel_keeps_keys g_panelfocus_one_mark s08_two_thread_panels_both_in_the_tree
+    g_refs_row_names_its_thread_first g_refs_header_names_its_channel_first
 )
 
 tree_less=(s01d_a_paste_goes_in_whole s11_the_view_menu s11_the_view_keys s11_zoom_steps g_trace_keys g_graph_keys

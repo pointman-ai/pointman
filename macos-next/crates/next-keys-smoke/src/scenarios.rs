@@ -529,6 +529,110 @@ needs! {
     s11_terminal_font_zoom => "the terminal is the Mac's (Ghostty's view)";
 }
 
+// ---- refs: Open a Reference… (⌥⌘L), its thread and channel parts (Refs.swift)
+
+/// refs (1). ⌥⌘L on a thread-list row lists what it names, its thread first, then its channel; the picker's field has
+/// the keys and the tree's focus; ↩ opens the thread, the keys in its posts
+#[gpui::test]
+fn g_refs_row_names_its_thread_first(cx: &mut TestAppContext) {
+    use pointman_next::root::refs::{A_REFS, A_REFS_FIELD, A_REFS_ROW0, Level, Target};
+    let mut s = harness::open(cx);
+    s.channel_with_threads(2);
+    s.press("g g");
+    let row_thread = s.thread().expect("the row's thread is open");
+    assert_eq!(s.area(), Area::List);
+    s.press("opt+cmd+l");
+    let refs = s.read(|r| r.refs.clone()).expect("⌥⌘L: the picker is up");
+    assert_eq!(refs.level, Level::Row);
+    assert_eq!(refs.targets[0].target, Target::Thread(row_thread.clone()), "its thread first");
+    assert!(matches!(refs.targets.get(1).map(|t| &t.target), Some(Target::Channel(_))), "then its channel");
+    // the tree: a dialog named for the row, its field with the focus, its rows named
+    let nodes = s.nodes();
+    let label = |id: u64| nodes.iter().find(|(n, _)| *n == id).and_then(|(_, n)| n.label().map(str::to_string));
+    assert_eq!(label(A_REFS), Some(format!("Open a Reference: {}", refs.title)));
+    assert_eq!(s.focused().0, A_REFS_FIELD, "its field has the keys");
+    assert_eq!(label(A_REFS_ROW0), Some(format!("1 {}, Thread", refs.targets[0].title)));
+    // keys in the picker aren't the list's: j is typed, ⌫ takes it back
+    let item = s.read(|r| r.item_ix);
+    s.press("j");
+    assert_eq!((s.read(|r| r.refs.as_ref().map(|x| x.query.clone())), s.read(|r| r.item_ix)), (Some("j".to_string()), item), "j is typed in its field");
+    s.press("backspace");
+    s.press("enter");
+    assert!(s.read(|r| r.refs.is_none()), "↩ closed the picker");
+    assert_eq!((s.thread(), s.area()), (Some(row_thread), Area::Thread), "and opened its thread, the keys in its posts");
+}
+
+/// refs (5). no post selected, the reply box with the keys: ⌥⌘L lists the thread's header, its channel first; Esc gives
+/// the keys back to the reply box; ↩ opens the channel, no thread open, the keys in its list
+#[gpui::test]
+fn g_refs_header_names_its_channel_first(cx: &mut TestAppContext) {
+    use pointman_next::root::refs::{Level, Target};
+    let mut s = harness::open(cx);
+    let channel = s.channel_with_threads(2);
+    s.update(|r, _| r.open_item(1));
+    s.press("opt+cmd+r");
+    assert!(s.typing());
+    s.press("opt+cmd+l");
+    let refs = s.read(|r| r.refs.clone()).expect("⌥⌘L from the reply box: the picker is up");
+    assert_eq!(refs.level, Level::Header);
+    assert_eq!(refs.targets[0].target, Target::Channel(channel.clone()), "the header's channel first");
+    assert!(!s.typing(), "the picker has the keys, not the reply box");
+    s.press("escape");
+    assert!(s.read(|r| r.refs.is_none()) && s.typing(), "Esc: the reply box has the keys again");
+    s.press("opt+cmd+l");
+    s.press("enter");
+    assert!(s.read(|r| r.refs.is_none()), "↩ closed the picker");
+    assert_eq!((s.place(), s.thread(), s.area()), (Place::Channel(channel), None, Area::List), "the channel, no thread open, the keys in its list");
+}
+
+/// refs (typing and numbers). typed words find a reference by its words or kind, its number kept; a number with
+/// nothing typed opens that row
+#[gpui::test]
+fn g_refs_typed_words_and_numbers(cx: &mut TestAppContext) {
+    use pointman_next::root::refs::Target;
+    let mut s = harness::open(cx);
+    let channel = s.channel_with_threads(2);
+    s.press("g g");
+    s.press("opt+cmd+l");
+    s.press("c h a n");
+    let rows = s.read(|r| r.refs.as_ref().map(|x| x.rows().into_iter().map(|(n, t)| (n, t.target.clone())).collect::<Vec<_>>()));
+    assert_eq!(rows, Some(vec![(2, Target::Channel(channel.clone()))]), "chan finds the channel, still number 2");
+    s.press("escape");
+    s.press("opt+cmd+l");
+    s.press("2");
+    assert_eq!((s.place(), s.thread()), (Place::Channel(channel.clone()), None), "2 with nothing typed opened the channel");
+
+    // a click from the tree on a row opens it too (agent-desktop's way in)
+    s.press("g g");
+    s.press("opt+cmd+l");
+    let click = next_ui::accesskit::ActionRequest {
+        action: next_ui::accesskit::Action::Click,
+        target_tree: next_ui::accesskit::TreeId::ROOT,
+        target_node: next_ui::accesskit::NodeId(pointman_next::root::refs::A_REFS_ROW0 + 1),
+        data: None,
+    };
+    s.cx.update(|window, cx| next_ui::a11y::perform(cx, window, click));
+    s.draw();
+    assert!(s.read(|r| r.refs.is_none()), "the click closed the picker");
+    assert_eq!((s.place(), s.thread()), (Place::Channel(channel), None), "and opened row 2, the channel");
+}
+
+/// refs (the rest). a selected post's and the sidebar's references need what Next doesn't have: no picker, the status
+/// says why
+#[gpui::test]
+fn g_refs_says_why_where_it_has_none(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    s.press("opt+cmd+l");
+    assert!(s.read(|r| r.refs.is_none()), "the sidebar: no picker");
+    assert!(s.read(|r| r.status.contains("profiles")), "the status says why: {}", s.read(|r| r.status.clone()));
+    in_the_posts(&mut s, 1);
+    s.press("j");
+    assert!(s.read(|r| r.post_ix).is_some());
+    s.press("opt+cmd+l");
+    assert!(s.read(|r| r.refs.is_none()), "a selected post: no picker");
+    assert!(s.read(|r| r.status.contains("task cards")), "the status says why: {}", s.read(|r| r.status.clone()));
+}
+
 // ---- 4. ⌘B (main.swift:4489)
 
 /// 4. ⌘B hides the sidebar and shows it again
@@ -948,8 +1052,10 @@ needs! {
     g_clicks_on_other_cards => "needs inbox and Needs you panels, search and Today cards";
     /// refposts: @ on a channel row opens its next mention; P the author, U the post answered, T task, W workflow
     g_refposts_mentions_and_post_refs => "needs sidebar.mention and post.author, replied_to, task, workflow";
-    /// refs: ⌥⌘L lists what has the keys' references; ↩ opens a thread, profile, Machines or task
-    g_refs_references_picker => "needs the references picker (⌥⌘L)";
+    /// refs (2). ⌥⌘L in the sidebar lists its row's references and you; typing you and ↩ opens your profile
+    g_refs_sidebar_you_and_your_profile => "needs profiles (you, from the sidebar's foot): ⌥⌘L there says so";
+    /// refs (3, 4). ⌥⌘L on a selected post lists its author, machine and tasks; its machine opens Machines, num ↩ PFE-13's card
+    g_refs_post_author_machine_and_tasks => "needs profiles, the Machines panel and task cards: ⌥⌘L on a selected post says so";
     /// finder: ⇧F reveals a post's file in Finder, and from the file page
     g_finder_show_in_finder => "needs post.show_in_finder (⇧F) on a post";
     /// todaybadge: Today's row shows Needs you's red badge while something waits (no keys)
@@ -977,7 +1083,7 @@ needs! {
     /// movetask: ⌥⌘P moves a task to another project, under an epic
     g_movetask_move_to_project => "needs Move to Project (⌥⌘P) on the project board";
     /// refcards: ⌥⌘L on a board's card lists its references; ↩ opens a task or a profile
-    g_refcards_card_references => "needs the references picker (⌥⌘L) on a card";
+    g_refcards_card_references => "needs a card's references on the project board (what a task needs, is under, its people): task cards and profiles";
     /// graph: a workflow's graph by keys: hjkl, gg G, ↩ details, o d wires, f fits, [ ] passes, v values
     g_graph_go_workflows_and_graph_extras => "needs go.workflows (⇧⌘E) in Root, and the graph's Test pass, draft diff and reject";
     /// workflows: ⇧⌘E opens Workflows; ⌃⌘↩ dry run; ⌃⌘O and ⌘↩ the summary; Space; d d deletes

@@ -2,12 +2,15 @@
 
 The SwiftUI app's keys-smoke (`macos/Tools/keys-smoke`) has **83 scenarios**: the 27 numbered sections
 of its default run (`main.swift`) and its 56 `KEYS_SMOKE_ONLY` groups. Each is one or more GPUI tests in
-`src/scenarios.rs` (106 in all), named for it: `sNN_…` for a section, `g_<group>_…` for a group. A scenario Next has part
+`src/scenarios.rs` (112 in all), named for it: `sNN_…` for a section, `g_<group>_…` for a group. A scenario Next has part
 of is split: what Next has is a test, the rest `#[ignore = "needs …"]`.
 
-Status on 2026-11-07 (round 2): **34 pass, 0 fail, 72 ignored** (`cargo test -p next-keys-smoke`; `-- --include-ignored`
-runs the ignored ones too, and each fails with what it needs). Round 1 was 20 pass, 3 fail, 79 ignored: the 3 are fixed
-(below), and panels with their What goes here? picker are in the main window (`app/src/panels.rs`).
+Status on 2026-11-07 (round 3): **44 pass, 0 fail, 68 ignored** (`cargo test -p next-keys-smoke`; `-- --include-ignored`
+runs the ignored ones too, and each fails with what it needs). Round 3 adds the terminal beside the thread (vel29/term2's,
+merged): 5, 7 and 8's terminal parts, 8f and 11's terminal zoom run on the Mac (ignored elsewhere: Ghostty's view is the
+Mac's); each thread panel's posts and reply box in the tree at once, scoped by its panel (`s08_two_thread_panels_both_in_the_tree`);
+and Open a Reference… (⌥⌘L, `app/src/refs.rs`), its thread and channel parts. Round 2 was 34 pass, 0 fail, 72 ignored;
+round 1, 20 pass, 3 fail, 79 ignored.
 `macos-next/scripts/keys-smoke-ax.sh` runs the ones whose result shows in the accessibility tree through agent-desktop.
 
 | Swift scenario | Swift source | keys | focus starts | what must happen | Next test | status |
@@ -27,26 +30,27 @@ runs the ignored ones too, and each fails with what it needs). Round 1 was 20 pa
 | 3 | main.swift:4473 | `ctrl+w v`, `ctrl+w h` | a panel | ⌃W v adds a panel, ⌃W h moves left | `s03_ctrl_w_v_and_h_panels` | pass |
 | 4 | main.swift:4489 | `cmd+b` ×2, `cmd+d` | a panel | ⌘B hides and shows the sidebar; ⌘D opens a panel | `s04_cmd_b_hides_and_shows_the_sidebar` | pass |
 | | | | | | `s04_cmd_d_new_panel` | pass |
-| 5 | main.swift:4519 | `ctrl+w`, `ctrl+c`, `cmd+d` | terminal | the terminal keeps ⌃W ⌃C; ⌘D still splits | `s05_terminal_keeps_ctrl_w_and_ctrl_c` | ignored: the terminal in the main window |
+| 5 | main.swift:4519 | `ctrl+w`, `ctrl+c`, `cmd+d` | terminal | the terminal keeps ⌃W ⌃C; ⌘D still splits | `s05_terminal_keeps_ctrl_w_and_ctrl_c` | pass (Mac) |
 | 6 | main.swift:4542 | `cmd+e`, `cmd+d` | a panel | your key for New Panel (⌘E) works, ⌘D no longer | `s06_your_key_for_new_panel` | pass |
 | 7 | main.swift:4563 | `opt+h`, `opt+l`, `ctrl+w` | panel, reply box, terminal | ⌥H ⌥L from config.updated move the keys | `s07_your_opt_h_opt_l_move_the_keys` | pass |
-| | | | | | `s07_your_opt_h_from_a_terminal` | ignored: a terminal in a panel (next-terminal, vel29/term2's) |
+| | | | | | `s07_your_opt_h_from_a_terminal` | pass (Mac): the terminal beside the panels; ⌥H gives the keys to the panel left of it |
 | 8 | main.swift:4605 | `opt+h` ×3 | right thread's reply box | ⌥H lands in the left thread, reply box to reply box | `s08_typing_goes_with_the_focus` | pass |
-| | | | | | `s08_from_a_terminal_to_the_left_reply_box` | ignored: a terminal in a panel (next-terminal, vel29/term2's) |
+| | | | | | `s08_from_a_terminal_to_the_left_reply_box` | pass (Mac) |
+| | | | two thread panels | both threads' posts and reply boxes in the tree, each named, scoped by its panel; a tree click reaches its own panel | `s08_two_thread_panels_both_in_the_tree` | pass |
 | 8b | main.swift:4638 | `escape`, drags | header | panels in the header; title click selects; no window drag | `s08b_panels_in_the_header` | ignored: panels raised into the window's title bar (a test window has none) |
 | 8c | main.swift:4732 | none |  | the title bar's drag region leaves out raised panels | `s08c_title_bar_drag_region` | ignored: panels raised into the window's title bar (a test window has none) |
 | 8d | main.swift:4753 | none |  | full screen: panels under the toolbar | `s08d_full_screen_panels` | ignored: full screen (view.full_screen) |
 | 8c (2) | main.swift:4794 | `ctrl+shift+cmd+left` | empty panel's picker | the empty panel moves; × closes it | `s08c_empty_panel_moves` | pass |
 | 8d (2) | main.swift:4830 | `2`, `1` | picker | a picker's numbers pick its rows | `s08d_picker_numbers` | pass |
-| 8e | main.swift:4871 | `4` | empty panel's picker | 4 picks Terminal; terminal panels draw their own shells | `s08e_many_terminal_panels` | ignored: a terminal in a panel (next-terminal, vel29/term2's) |
-| 8f | main.swift:4905 | clicks | thread panel | an agent's terminal: read-only panel, Take over / Give back | `s08f_agent_terminal_panel` | ignored: a terminal in a panel (next-terminal, vel29/term2's) |
+| 8e | main.swift:4871 | `4` | empty panel's picker | 4 picks Terminal; terminal panels draw their own shells | `s08e_many_terminal_panels` | ignored: terminals as panels of their own (Next's one terminal sits beside the panels, not in a tile) |
+| 8f | main.swift:4905 | clicks | thread panel | an agent's terminal: read-only panel, Take over / Give back | `s08f_agent_terminal_beside_its_thread` | pass (Mac): the agent's session beside its thread, read-only, Take over / Give back |
 | 9 | main.swift:4958 | none |  | a web link opens a page panel or the browser | `s09_links_open_in_a_page_panel` | ignored: the page panel (a native web view in a panel) |
 | 10 | main.swift:4984 | `ctrl+cmd+n`, `shift+cmd+y`, `escape` | nothing | ⌃⌘N to Today's todo field; ⇧⌘Y history | `s10_today_by_keys` | ignored: Today's todos (today.add_todo, today.history) |
 | 11 | main.swift:5007 | `cmd+=` `shift+cmd+=` `cmd+-` `cmd+0`, `opt+cmd+r`, `shift+cmd+i` | nothing, reply box, list | View menu items/titles/keys; zoom steps to 200%; ⌥⌘R reply; ⇧⌘I inbox; terminal font | `s11_the_view_menu` | pass |
 | | | | | | `s11_the_view_keys` | pass |
 | | | | | | `s11_zoom_steps` | pass |
 | | | | | | `s11_opt_cmd_r_replies_and_shift_cmd_i_is_the_inbox` | pass |
-| | | | | | `s11_terminal_font_zoom` | ignored: the terminal in the main window |
+| | | | | | `s11_terminal_font_zoom` | pass (Mac) |
 | 12 | main.swift:5223 | `y`, mouse | post text | select and copy text, tables, code; y copies the post | `s12_select_and_copy_post_text` | ignored: text selection in posts and post.copy_text (y) |
 | 13 | main.swift:5355 | `j`, `e`, `enter` | Needs you | ↩ presses a record's button; e keeps or dismisses | `s13_needs_you_records_by_keys` | ignored: Needs you's records (need records, needs.complete, list.done) |
 | 13x | main.swift:5416 | clicks |  | sidebar look; a new panel where there's room; zoomed clicks | `s13x_sidebar_look_and_zoomed_clicks` | ignored: the sidebar's look in a window behind others, and clicks at 150% |
@@ -74,7 +78,7 @@ runs the ignored ones too, and each fails with what it needs). Round 1 was 20 pa
 | tasks | main.swift:3210 | `k k t`, `enter`, `cmd+i`, `space` | posts | T opens the post's task card | `g_tasks_task_card_from_a_post` | ignored: the task card from a post (post.task) |
 | search | SearchTasks.swift:53 | `cmd+f`, `AGC-16 enter`, `cmd+k` | search field | a task ref opens its card; ⌘K puts it first | `g_search_tasks_and_jump` | ignored: search (go.search) and Jump To (go.jump) |
 | jumps | main.swift:3517 | `opt+cmd+u` | posts | a link lands on its post, marked | `g_jumps_post_links` | ignored: post links (pointman://) and thread.side_root |
-| pickers | PickerKeys.swift:10 | `4`, `down down enter`, `2`, `escape` | What goes here? | the Terminal picker by keys | `g_pickers_what_goes_here` | ignored: a terminal in a panel (next-terminal, vel29/term2's): What goes here?'s 4 says so |
+| pickers | PickerKeys.swift:10 | `4`, `down down enter`, `2`, `escape` | What goes here? | the Terminal picker by keys | `g_pickers_what_goes_here` | ignored: terminals as panels of their own and the Terminal picker (machines) |
 | opens | OpenMarks.swift:16 | `shift+y`, `k`, `g g` | thread list | an opened thread lands on its newest or first unread post | `g_opens_open_marks` | ignored: saved layouts (the pane area's: vel29/term2) and the post mark |
 | read | ReadCards.swift:34 | `enter`, `escape`, `delete` | read card | ↩ approves, Esc closes, ⌫ denies | `g_read_approval_card` | ignored: approvals (the read card) |
 | clicks | CardClicks.swift:374 | clicks | lists and cards | a click on a card's words opens it | `g_clicks_on_a_thread_rows_words` | pass |
@@ -83,7 +87,12 @@ runs the ignored ones too, and each fails with what it needs). Round 1 was 20 pa
 | navkeys | NavKeys.swift:17 | `opt+cmd+left/right`, `ctrl+w h/l`, `escape`, `h`, `l` | posts, reply box, list, sidebar | the keys move panel → list → sidebar and back; Esc reply → posts | `g_navkeys_columns` | pass |
 | | | | | | `g_navkeys_panels` | pass |
 | | | | | | `g_navkeys_side_threads_and_post_items` | ignored: side threads and post.item_next/previous |
-| refs | Refs.swift:13 | `opt+cmd+l`, `enter` | list, sidebar, post | ⌥⌘L lists references; ↩ opens one | `g_refs_references_picker` | ignored: the references picker (⌥⌘L) |
+| refs | Refs.swift:13 | `opt+cmd+l`, `enter` | list, sidebar, post | ⌥⌘L lists references; ↩ opens one | `g_refs_row_names_its_thread_first` | pass |
+| | | | | | `g_refs_header_names_its_channel_first` | pass |
+| | | | | | `g_refs_typed_words_and_numbers` | pass |
+| | | | | | `g_refs_says_why_where_it_has_none` | pass |
+| | | | | | `g_refs_sidebar_you_and_your_profile` | ignored: profiles |
+| | | | | | `g_refs_post_author_machine_and_tasks` | ignored: profiles, the Machines panel, task cards |
 | finder | Finder.swift:33 | `shift+f` | posts, file page | ⇧F reveals the file in Finder | `g_finder_show_in_finder` | ignored: post.show_in_finder (⇧F) on a post |
 | sidebar | main.swift:789 | `g g j k f`, `n r m u`, `d d`, `shift+j/k`, `opt+cmd+1` | sidebar | move, fold, group, rename, delete, restore; ⌥⌘1 | `g_sidebar_keys` | pass |
 | | | | | | `g_sidebar_editing` | ignored: sidebar editing (sidebar.new_group, move, rename, delete, undo) and Extensions |
@@ -97,10 +106,10 @@ runs the ignored ones too, and each fails with what it needs). Round 1 was 20 pa
 | pinned | PinnedKeys.swift:38 | `shift+p`, `opt+shift+p`, `enter`, `delete` | posts, Pinned | pin and unpin; the Pinned panel | `g_pinned_posts` | ignored: pinned posts (post.pin) and the Pinned panel |
 | paneldrag | PanelPickup.swift:28 | `escape`, drags | panels | every panel kind drags onto the thread | `g_paneldrag_every_panel` | ignored: dragging a panel onto another (the pane area's layout: vel29/term2) |
 | taskclose | TaskClose.swift:113 | `opt+cmd+x`, `opt+cmd+o`, `opt+cmd+delete` | board card | close as not needed, duplicate; delete | `g_taskclose_close_and_delete` | ignored: task closing keys on the project board (⌥⌘X ⌥⌘O ⌥⌘⌫) |
-| termcopy | TermCopy.swift:11 | mouse | terminal panel | copy on select | `g_termcopy_copy_on_select` | ignored: a terminal in a panel (next-terminal, vel29/term2's) |
+| termcopy | TermCopy.swift:11 | mouse | terminal panel | copy on select | `g_termcopy_copy_on_select` | ignored: copy on select in the terminal (next-terminal copies on ⌘C only) |
 | linktask | LinkTaskKeys.swift:55 | `shift+t`, `escape`, `enter` | posts | Link to Task by keys | `g_linktask_link_to_task` | ignored: Link to Task (post.link_task) |
 | movetask | MoveTaskKeys.swift:167 | `opt+cmd+p`, `enter` | board card | move a task to another project | `g_movetask_move_to_project` | ignored: Move to Project (⌥⌘P) on the project board |
-| refcards | RefCards.swift:81 | `opt+cmd+l`, `enter` | board card | a card's references | `g_refcards_card_references` | ignored: the references picker (⌥⌘L) on a card |
+| refcards | RefCards.swift:81 | `opt+cmd+l`, `enter` | board card | a card's references | `g_refcards_card_references` | ignored: a card's references on the project board (task cards, profiles) |
 | panelfocus | PanelFocus.swift:9 | `opt+h`, `opt+l` | trace panel | one mark, where the keys are | `g_panelfocus_one_mark` | pass |
 | tracefocus | TraceFocus.swift:12 | `k`, `down`, `j`, `opt+cmd+up` | trace panel | a trace panel keeps j and ↓ | `g_tracefocus_trace_panel_keeps_keys` | pass |
 | trace | Trace.swift:11 | `j k l h enter escape z / shift+h` | trace | move, fold, open a span's card, filter | `g_trace_keys` | pass |
@@ -136,9 +145,23 @@ was. ⌘D and ⌃W v/s open one; it asks What goes here? (type to find, ↑↓ �
 Workflows and Traces go in a panel now; Terminal, Rota, Inbox's lists, Extensions, File and Artifact say why not. The
 focused thread panel's posts and reply box are the window's, so the keys and the list work on it.
 
-Not here: dragging a divider and saving a layout (the pane area's: vel29/term2), a terminal in a panel, the page panel,
-side threads in a panel. A second thread panel's posts aren't in the accessibility tree while another thread panel has
-the keys: two thread views would have the same node ids.
+With several panels, every thread panel's posts and reply box are in the accessibility tree at once, each at its own
+ids plus its panel's scope (`k * next_ui::a11y::SCOPE`, k from the tile: `Root::scope_of`); a request for a scoped
+node reaches that panel's view with the view's own id. With one panel the ids are the window's, as before.
+
+The terminal (vel29/term2's) sits beside the panels, on the window's right: ⌃` opens it, and your Focus Left (⌥H)
+gives the keys back to the panel they came from, its reply box if that had them.
+
+Not here: terminals as panels of their own (What goes here?'s Terminal), the page panel, side threads in a panel.
+
+## Open a Reference… (⌥⌘L)
+
+`app/src/refs.rs`: a picker over the window with the references of what has the keys. A thread-list row names its
+thread, then its channel; the open thread's header (no post selected, or the reply box with the keys) names its channel.
+Type to find (words or kind, rows keep their numbers), ↑↓ ⌃N ⌃P and ↩, a number with nothing typed, Esc (the keys go
+back, to the reply box if it had them). In the tree: a dialog "Open a Reference: <title>", its field with the focus,
+its rows clickable. A selected post's references and the sidebar's need profiles, Machines and task cards: there the
+status says so and no picker opens.
 
 ## Running them
 

@@ -29,6 +29,8 @@ use crate::thread;
 /// the panels right of the list (a child of this module: it reaches the window's fields)
 #[path = "panels.rs"]
 pub mod panels;
+#[path = "refs.rs"]
+pub mod refs;
 use panels::Panels;
 
 // accessibility node ids: the app shell's, all below 50,000 (screen crates have 100,000 and up)
@@ -122,6 +124,10 @@ pub struct Root {
     pub panels: Panels,
     /// a click on a panel's node from the accessibility tree, done on the next draw
     deferred: Option<u64>,
+    /// Open a Reference… (⌥⌘L) while its picker is up (refs.rs)
+    pub refs: Option<refs::Refs>,
+    /// a click on one of its rows from the accessibility tree, opened on the next draw
+    refs_deferred: Option<refs::Ref>,
 }
 
 impl Root {
@@ -184,6 +190,8 @@ impl Root {
             applied_zoom: Cell::new(0.0),
             panels: Panels::new(),
             deferred: None,
+            refs: None,
+            refs_deferred: None,
         };
         root.refresh_rows();
         root.open_place(Place::Today);
@@ -461,6 +469,10 @@ impl Root {
     /// (PanelKeys.swift): what you type goes on unasked, a sequence waits for its next key, a place's keys (sidebar.*,
     /// list.*, post.*) are taken only while that place has the keys, never while you type. True: it was ours.
     pub fn on_key(&mut self, ks: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // Open a Reference…'s picker is over the window: its keys first (⌘ keys go on)
+        if self.refs.is_some() && self.references_key(ks, window, cx) {
+            return true;
+        }
         let Some(stroke) = Stroke::from_gpui(ks) else { return false };
         let now = Instant::now();
         // a terminal has the keys: it keeps every key without ⌘ (ctrl+w, ctrl+c are the shell's), as keys.toml says;
@@ -689,6 +701,7 @@ impl Root {
             }
             p if p.starts_with("panels.") => self.run_panels(p, window, cx),
             "view.terminal" => self.show_terminal(window, cx),
+            "task.references" => self.open_references(window, cx),
             t if t.starts_with("terminal.") => {
                 let (on, other) = (self.place == Place::Terminals, self.shows_view() && self.place != Place::Terminals);
                 self.terminals.run(t, on, other, window, cx)
@@ -875,6 +888,9 @@ impl Render for Root {
         if let Some(node) = self.deferred.take() {
             self.panel_act(node, window, cx);
         }
+        if let Some(r) = self.refs_deferred.take() {
+            self.open_reference(&r, window, cx);
+        }
         a11y::request(window, cx);
         let p = palette(cx).clone();
         let me = cx.entity();
@@ -990,6 +1006,7 @@ impl Render for Root {
         div()
             .key_context("Root")
             .track_focus(&self.focus)
+            .relative()
             .on_action(cx.listener(|r, a: &Run, window, cx| {
                 r.run(&a.id, window, cx);
                 cx.notify();
@@ -1003,6 +1020,7 @@ impl Render for Root {
             .when(self.sidebar_shown, |d| d.child(sidebar))
             .when_some(view.clone(), |d, v| d.child(div().relative().flex_1().min_w_0().child(v)))
             .when(view.is_none(), |d| d.child(middle).child(detail))
+            .children(self.references_element(cx))
             // last: a terminal this frame didn't draw comes off the window
             .children(Terminals::sweep())
     }
@@ -1248,6 +1266,14 @@ impl Screen for Root {
         if divider {
             kids.push(NodeId(A_DIVIDER));
         }
+        // Open a Reference…'s picker, over the window: its field has the focus
+        let focus = match self.references_nodes(&mut nodes) {
+            Some((picker, field)) => {
+                kids.push(picker);
+                Some(field)
+            }
+            None => focus,
+        };
         root.set_children(kids);
         nodes.push((NodeId(A_ROOT), root));
         Fragment { root: NodeId(A_ROOT), nodes, focus }
@@ -1279,6 +1305,7 @@ impl Screen for Root {
                 true
             }
             (A11yAction::Click, i) if (panels::A_PANEL0..panels::A_PANELS_END).contains(&i) => self.panel_click(i),
+            (A11yAction::Click, i) if (refs::A_REFS_ROW0..refs::A_REFS_ROW0 + 30).contains(&i) => self.references_click(i),
             _ => false,
         };
         if handled {
