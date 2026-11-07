@@ -1,5 +1,5 @@
-//! The app's window over the fixture board, as main.rs opens it: the key monitor first (`Root::on_key` through
-//! `intercept_keystrokes`), then the window's own actions. Keys are pressed with keys.toml's spelling.
+//! The app's window over the fixture board, as main.rs opens it: the key monitor first (`pointman_next::monitor_keys`,
+//! the main window's keys to `Root::on_key`), then the window's own actions. Keys are pressed with keys.toml's spelling.
 
 use std::sync::{Mutex, MutexGuard, Once};
 
@@ -56,14 +56,7 @@ pub fn open(cx: &mut TestAppContext) -> Smoke<'_> {
         a11y::add_screen(cx, &root);
         root.update(cx, |r, cx| r.install_menus(cx));
         window.focus(&root.read(cx).focus);
-        let monitor = root.clone();
-        cx.intercept_keystrokes(move |ev, window, cx| {
-            let ks = ev.keystroke.clone();
-            if monitor.update(cx, |r, cx| r.on_key(&ks, window, cx)) {
-                cx.stop_propagation();
-            }
-        })
-        .detach();
+        pointman_next::monitor_keys(root.clone(), window.window_handle().window_id(), cx).detach();
     });
     let mut s = Smoke { root, cx, _alone: alone };
     s.draw();

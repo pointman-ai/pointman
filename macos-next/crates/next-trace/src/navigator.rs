@@ -619,11 +619,19 @@ impl Screen for NavigatorView {
             let at = self.selected().and_then(|s| self.shown.iter().position(|i| self.summaries.items[*i].id == s));
             return Some(NodeId(at.map_or(A_LIST, |p| A_ITEM0 + p as u64)));
         }
+        // the open trace has the keys: its own answer (its filter, or its selected row)
+        if self.opened.is_some() {
+            return self.trace.read(cx).focus(window, cx);
+        }
         None
     }
 
     fn focus_handles(&self, cx: &App) -> Vec<(NodeId, gpui::FocusHandle)> {
-        vec![(NodeId(A_SEARCH), self.search.focus_handle(cx))]
+        let mut v = vec![(NodeId(A_SEARCH), self.search.focus_handle(cx))];
+        if self.opened.is_some() {
+            v.extend(self.trace.read(cx).focus_handles(cx));
+        }
+        v
     }
 
     fn fragment(&self, cx: &App) -> Fragment {

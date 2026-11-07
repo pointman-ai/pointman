@@ -1,19 +1,13 @@
-//! Pointman Next: the Mac app on GPUI, beside the SwiftUI one. The window is root.rs, the sidebar's rows sidebar.rs,
-//! the menu bar menus.rs; keys come from keys/keys.toml (next-actions), themes from themes/*.toml (next-theme).
-
-mod menus;
-#[cfg(test)]
-mod esc_rule;
-mod root;
-mod sidebar;
-mod thread;
+//! Pointman Next: the Mac app on GPUI, beside the SwiftUI one. This opens the window; the window itself is the library
+//! (lib.rs): root.rs, the sidebar's rows sidebar.rs, the menu bar menus.rs. Keys come from keys/keys.toml (next-actions),
+//! themes from themes/*.toml (next-theme).
 
 use std::time::Duration;
 
 use gpui::{App, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
 use next_theme::settings::Settings;
 
-use crate::root::Root;
+use pointman_next::{menus, root::Root};
 
 fn main() {
     Application::new().run(|cx: &mut App| {
@@ -46,17 +40,10 @@ fn main() {
                 cx.activate(true);
             })
             .unwrap();
-        // every key goes to the window's key monitor first
+        // every key in this window goes to its key monitor first
         let handle = window;
         let root = window.entity(cx).unwrap();
-        cx.intercept_keystrokes(move |ev, window, cx| {
-            let ks = ev.keystroke.clone();
-            let handled = root.update(cx, |r, cx| r.on_key(&ks, window, cx));
-            if handled {
-                cx.stop_propagation();
-            }
-        })
-        .detach();
+        pointman_next::monitor_keys(root, window.window_id(), cx).detach();
         // a live board changes by itself: look at its version twice a second
         cx.spawn(async move |cx| {
             loop {

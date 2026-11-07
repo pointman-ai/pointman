@@ -6,19 +6,10 @@
 //! what's missing: `cargo test -p next-keys-smoke -- --include-ignored` runs those too, and they fail with what's
 //! missing. `SCENARIOS.md` lists every scenario: its key, where the focus starts, what must happen.
 //!
-//! The app is a binary crate: its window and the modules it uses are compiled in here from app/src by path, so these
-//! tests drive the app's own code. A module the window starts to use goes on this list too.
+//! The app's window is the app's library (`pointman_next`, app/src/lib.rs): its modules are re-exported here so the
+//! scenarios name them as the app does (`crate::root`, `crate::sidebar`).
 
-#![allow(dead_code)]
-
-#[path = "../../../app/src/menus.rs"]
-mod menus;
-#[path = "../../../app/src/root.rs"]
-mod root;
-#[path = "../../../app/src/sidebar.rs"]
-mod sidebar;
-#[path = "../../../app/src/thread.rs"]
-mod thread;
+pub use pointman_next::{menus, root, sidebar, thread};
 
 #[cfg(test)]
 mod harness;

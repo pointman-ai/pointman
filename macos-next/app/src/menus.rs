@@ -41,10 +41,10 @@ pub fn layout(channels: &[String]) -> Vec<(&'static str, Vec<Option<(String, Str
         it("Mark Channel Read", "thread.mark_channel_read"),
     ];
     let view = vec![
-        it("Refresh", "view.refresh"),
+        it("Reload", "view.refresh"),
         it("Force Reload", "view.force_reload"),
         None,
-        it("Enter Full Screen", "view.full_screen"),
+        it("Toggle Full Screen", "view.full_screen"),
         None,
         it("Actual Size", "view.actual_size"),
         it("Zoom In", "view.zoom_in"),

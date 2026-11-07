@@ -5,9 +5,9 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
-# The app is a binary crate, so its window (root.rs) and the files it needs are compiled in here by path (src/lib.rs):
-# the same code, nothing copied. Its dependencies are the app's.
+# The app's window is its library (app/src/lib.rs): these tests drive that code over the fixture board.
 [dependencies]
+pointman-next = { path = "../../app" }
 gpui.workspace = true
 gpui-a11y.workspace = true
 next-board.workspace = true
