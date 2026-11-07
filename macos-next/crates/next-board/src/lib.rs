@@ -527,6 +527,12 @@ pub trait Board {
     fn posts_shared(&self, thread: &str) -> std::sync::Arc<Vec<Post>> {
         std::sync::Arc::new(self.posts(thread))
     }
+    /// A post's side thread: the post first, then its replies, oldest first (ListPosts with `side_of`: core's side
+    /// thread, its replies never in the main stream unless sent `also_in_thread`). A live board loads it the first time
+    /// it's asked and answers what it has meanwhile (the post alone, or nothing), its version going up once it's in.
+    fn side_posts(&self, _thread: &str, _root: &str) -> Vec<Post> {
+        Vec::new()
+    }
     /// who wrote a thread's posts, each author once as (id, name): without copying the posts where a board can say
     fn post_authors(&self, thread: &str) -> Vec<(String, String)> {
         let mut out: Vec<(String, String)> = vec![];
