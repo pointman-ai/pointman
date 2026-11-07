@@ -134,6 +134,9 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | statuspill | StatusPill.swift:11 | `opt+cmd+s` | thread | status lines as one pill | `g_statuspill_status_lines` | ignored: the thread's status pill (thread.status) |
 | threadarchive | ArchivedThreads.swift:80 | `ctrl+cmd+e`, `r`, `escape` | list, thread | archive and unarchive threads | `g_threadarchive_archived_threads` | ignored: thread archiving (thread.archive) |
 | video | main.swift:1738 | none | video panes | video panes attach, draw, follow sight | `g_video_panes` | ignored: video panes |
+| panes (Next's own, VEL-47) | PaneBlocksView.swift:847, 915; PaneBlocksView.swift:172 | `ctrl+w>v`, `e x t enter`, a click by identifier, `tab`, `enter` | Extensions panel | a click on an action's button taps it | `g_panes_tap_an_action` | pass |
+| | | | | Tab to a form's box, type, ↩ sends the form | `g_panes_submit_a_form` | pass |
+| | | | | Tab goes round a pane's controls and never stops on its credential | `g_panes_tab_skips_the_credential` | pass |
 
 ## The ignored, sorted
 
@@ -187,7 +190,10 @@ Off the Mac, the 5 terminal tests (5, 7, 8, 8f, 11's zoom) are ignored too: Ghos
 
 The column right of the thread list is a tree of panels (next-panes' tile tree). With one panel it's the window as it
 was. ⌘D and ⌃W v/s open one; it asks What goes here? (type to find, ↑↓ ↩, a row's number, Esc). Thread, Project,
-Workflows and Traces go in a panel now; Terminal, Rota, Inbox's lists, Extensions, File and Artifact say why not. The
+Workflows, Traces and Extensions go in a panel now; Terminal, Rota, Inbox's lists, File and Artifact say why not.
+Extensions is the panes your extensions have open (next-panes' view), not the Mac app's extensions manager; every
+control in a pane has an identifier (AXIdentifier), Swift's where it has one (`pane-button-go-ship`,
+`pane-submit-form`, `pane-credential-token`), which keys-smoke-ax.sh finds with agent-desktop's `find --native-id`. The
 focused thread panel's posts and reply box are the window's, so the keys and the list work on it.
 
 With several panels, every thread panel's posts and reply box are in the accessibility tree at once, each at its own

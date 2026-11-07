@@ -506,6 +506,83 @@ g_refs_header_names_its_channel_first() {
     ok "with no thread open" eq "$(thread_row)" ""
 }
 
+# ---- extension panes: the Extensions panel (next-panes) on the fixture's Release 18 pane, its controls found by their
+# identifiers (AXIdentifier, Swift's: pane-button-<block>-<button>, pane-field-<block>-<field>, pane-credential-<block>)
+
+# The ref of the node whose AXIdentifier is $1, from agent-desktop's find; empty when there's none.
+ref_of() {
+    local win
+    win="$(window_id "Pointman Next")"
+    "$AD" find --app "$APP" ${win:+--window-id "$win"} --native-id "$1" 2>/dev/null | python3 -I -c '
+import json, sys
+try:
+    m = (json.load(sys.stdin).get("data") or {}).get("matches") or []
+except Exception:
+    m = []
+print(next((x.get("ref_id") for x in m if x.get("ref_id")), ""))
+'
+}
+has_id() { [[ -n "$(ref_of "$1")" ]]; }
+
+# Presses the node whose AXIdentifier is $1: a headless click (AXPress), no pointer.
+click_id() {
+    local ref
+    ref="$(ref_of "$1")"
+    [[ -n "$ref" ]] || { echo "  (no node $1)"; return 1; }
+    "$AD" click "$ref" >/dev/null 2>&1 || { echo "  (click on $1 failed)"; return 1; }
+    sleep 0.4
+}
+
+# ⌃W v, then "ext" ↩ in its picker: the Extensions panel; Release 18 opened by a click on its button.
+to_release_18() {
+    to_a_long_channel
+    key "opt+cmd+up" "ctrl+w>v" e x t enter
+    ok "Extensions, in the new panel" eq "$(panels | tail -1)" "Panel: Extensions"
+    click_id "pane-open-pane_6"
+    ok "Release 18 opens, its controls in the tree" has_id "pane-button-go-ship"
+}
+
+# Tab until the focused node is named $1 (at most 12 presses).
+tab_to() {
+    for _ in $(seq 1 12); do
+        [[ "$(focused_name)" == "$1" ]] && return 0
+        key tab
+    done
+    return 1
+}
+
+g_panes_tap_an_action() {
+    to_release_18
+    click_id "pane-button-go-ship"
+    sleep 1
+    ok "a click on Ship taps it, and the fixture's extension takes it" has "✓ Done"
+}
+
+g_panes_submit_a_form() {
+    to_release_18
+    tab_to "Note"
+    ok "Tab reaches the form's note" eq "$(focused_name)" "Note"
+    key s h i p
+    ok "what's typed goes in it" eq "$(focused | cut -f3)" "ship"
+    key enter
+    sleep 1
+    ok "↩ in the box sends the form, and it's taken" has "✓ Sent"
+}
+
+g_panes_tab_skips_the_credential() {
+    to_release_18
+    ok "the credential is shown" has_id "pane-credential-token"
+    local stops=() n
+    for _ in $(seq 1 9); do
+        key tab
+        stops+=("$(focused_name)")
+    done
+    n="$(printf '%s\n' "${stops[@]:0:8}" | sort -u | grep -c .)"
+    ok "Tab never stops on the credential" eq "$(printf '%s\n' "${stops[@]}" | grep -c "GitHub token")" 0
+    ok "it stops on the pane's 8 controls" eq "$n" 8
+    ok "then round to the first again" eq "${stops[8]}" "${stops[0]}"
+}
+
 g_panelfocus_one_mark() {
     skip "the one mark is each panel's selected state: the GPUI test reads it (g_panelfocus_one_mark)"
 }
@@ -539,6 +616,7 @@ all=(
     s03_ctrl_w_v_and_h_panels s04_cmd_d_new_panel s08c_empty_panel_moves s08d_picker_numbers
     g_tracefocus_trace_panel_keeps_keys g_panelfocus_one_mark s08_two_thread_panels_both_in_the_tree
     g_refs_row_names_its_thread_first g_refs_header_names_its_channel_first
+    g_panes_tap_an_action g_panes_submit_a_form g_panes_tab_skips_the_credential
 )
 
 tree_less=(s01d_a_paste_goes_in_whole s11_the_view_menu s11_the_view_keys s11_zoom_steps g_trace_keys g_graph_keys
