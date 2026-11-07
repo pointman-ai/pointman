@@ -1043,7 +1043,53 @@ impl Board for FixtureBoard {
         let away = json!({"id": "pane_5", "extension": {"id": "rota"}, "open": "board", "title": "Rota", "state": "STATE_AWAY",
             "format": "PANE_FORMAT_BLOCKS", "snapshot": {"format": "PANE_FORMAT_BLOCKS", "title": "Rota", "asOf": "2026-11-06T18:00:00Z",
                 "blocks": [text("block_81", "Rota: next on call is airlane", None)]}});
-        [linear, github, page, video, away].into_iter().map(from).collect()
+        // every kind a blocks pane can hold (the Swift app's 19), as a release extension's pane might send them
+        let b = |name: &str, family: Value| {
+            let mut v = family;
+            v["name"] = json!(name);
+            v
+        };
+        let stat = |title: &str, value: f64, options: Value, tone: &str| {
+            json!({"chart": {"type": "TYPE_STAT", "title": title, "tone": tone, "options": options,
+                             "data": {"columns": ["value"], "rows": [[value]]}}})
+        };
+        let release = json!({"id": "pane_6", "extension": {"id": "release"}, "open": "release", "title": "Release 18", "state": "STATE_OPEN",
+            "format": "PANE_FORMAT_BLOCKS", "snapshot": {"format": "PANE_FORMAT_BLOCKS", "title": "Release 18", "blocks": [
+                b("h", json!({"text": {"markdown": "Release 18", "heading": {"level": 1, "subtitle": "3 of 4 checks passed"}}})),
+                b("about", json!({"text": {"markdown": "Builds from main at 7cc2d983."}})),
+                b("numbers", json!({"layout": {"stack": {"horizontal": true, "children": [
+                    b("tests", stat("Tests", 1584.0, json!({}), "TONE_GOOD")),
+                    b("disk", stat("Disk", 62.0, json!({"max": 100.0}), "TONE_WARN")),
+                    b("checks", stat("Checks", 3.0, json!({"max": 4.0, "ring": true}), "TONE_UNSPECIFIED"))]}}})),
+                b("table", json!({"chart": {"type": "TYPE_TABLE", "title": "Checks", "data": {"columns": ["Check", "Result"],
+                    "rows": [["iOS", "pass"], ["Mac", "pass"], ["Android", "fail"]], "rowIds": ["ios", "mac", "android"]}}})),
+                b("runs", json!({"chart": {"type": "TYPE_BAR", "title": "Runs", "data": {"columns": ["day", "runs"],
+                    "rows": [["Mon", 12], ["Tue", 9], ["Wed", 14]]},
+                    "encoding": {"x": {"field": "day", "type": "FIELD_TYPE_NOMINAL"}, "y": {"field": "runs", "type": "FIELD_TYPE_QUANTITATIVE"}}}})),
+                b("prs", json!({"list": {"style": "STYLE_ROWS", "items": [
+                    {"id": "a", "title": "MB-12 Ship the GPUI app", "subtitle": "In review", "badge": "review"},
+                    {"id": "b", "title": "MB-13 Keys and menus", "subtitle": "Merged"}]}})),
+                b("log", json!({"list": {"style": "STYLE_TIMELINE", "items": [
+                    {"id": "t1", "title": "Tagged v18", "at": "2026-11-07T09:00:00Z"},
+                    {"id": "t2", "title": "Notarised", "at": "2026-11-07T09:20:00Z", "tone": "TONE_GOOD"}]}})),
+                b("todo", json!({"input": {"checklist": {"items": [{"id": "n", "text": "Release notes", "done": true},
+                    {"id": "s", "text": "Screenshots"}], "add": true, "placeholder": "Add a step"}}})),
+                b("code", json!({"code": {"source": {"text": "fn main() {\n    ship();\n}", "language": "rust", "path": "src/main.rs", "firstLine": 1}}})),
+                b("diff", json!({"code": {"diff": {"files": [{"path": "Cargo.toml", "status": "modified", "additions": 1, "deletions": 1,
+                    "patch": "@@ -1 +1 @@\n-version = \"17.0.0\"\n+version = \"18.0.0\""}]}}})),
+                b("shot", json!({"files": {"files": [{"file": {"id": "file_3711"}, "alt": "The release window"}]}})),
+                b("tabs", json!({"layout": {"tabs": {"selected": "notes", "tabs": [
+                    {"id": "notes", "title": "Notes", "children": [b("notes_text", json!({"text": {"markdown": "Faster start-up."}}))]},
+                    {"id": "raw", "title": "Raw", "children": [b("raw_text", json!({"text": {"markdown": "build 1842"}}))]}]}}})),
+                b("go", json!({"input": {"actions": {"buttons": [{"id": "ship", "title": "Ship", "tone": "TONE_GOOD"},
+                    {"id": "hold", "title": "Hold", "tone": "TONE_BAD", "confirm": "Hold the release?"}]}}})),
+                b("form", json!({"input": {"form": {"submit": "Save", "fields": [
+                    {"id": "channel", "kind": "KIND_SELECT", "label": "Channel", "choices": ["beta", "stable"], "value": "beta"},
+                    {"id": "notify", "kind": "KIND_TOGGLE", "label": "Tell testers", "value": "true"},
+                    {"id": "note", "kind": "KIND_TEXT", "label": "Note"}]}}})),
+                b("token", json!({"input": {"credential": {"form": "github", "title": "Add a GitHub token", "label": "work"}}})),
+                b("crashes", json!({"empty": {"title": "No crashes", "note": "Nothing in the last 24 hours."}}))]}});
+        [linear, github, page, video, away, release].into_iter().map(from).collect()
     }
 
     fn terminals(&self) -> Vec<Terminal> {
@@ -1417,11 +1463,12 @@ mod tests {
     #[test]
     fn the_panes_carry_what_they_last_showed() {
         let panes = FixtureBoard::new().panes();
-        assert_eq!(panes.len(), 5);
+        assert_eq!(panes.len(), 6);
         let board = serde_json::to_value(panes[0].snapshot.as_option().unwrap().board.as_option().unwrap()).unwrap();
         assert_eq!(board["items"].as_array().unwrap().len(), 6);
         assert_eq!(panes[1].snapshot.as_option().unwrap().blocks.len(), 4);
         assert_eq!(panes[4].state, pb::pane::State::STATE_AWAY);
+        assert_eq!(panes[5].snapshot.as_option().unwrap().blocks.len(), 16, "every kind of block, at the end");
     }
 
     #[test]

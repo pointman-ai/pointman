@@ -32,7 +32,7 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
     let (ctx, post) = (&item.ctx, &item.post);
     let base = base_of(item.index);
     ctx.seen.borrow_mut().insert(base, item.index);
-    let bx = Bx { ctx, p: &p, post, base, index: item.index };
+    let bx = Bx { ctx, p: &p, post: &post.id, base, index: item.index };
     let now = fmt::now();
     let at = post.created_at.as_option().map(|t| t.seconds).unwrap_or(0);
     let author = post.author.as_option();
