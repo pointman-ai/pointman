@@ -243,6 +243,28 @@ pub fn title(c: &Map<String, Value>) -> String {
     }
 }
 
+/// A pane's instructions (FLOW-4; docs/dev/panes.md, "Pane state, both ways"; PaneInstructions.swift): text a
+/// workflow's panel step puts on top of the pane it opens, in the layout entry's `pane` spec with `opened_by: "board"`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Instructions {
+    /// as written, at most core's most (`MOST_INSTRUCTIONS` characters)
+    pub text: String,
+    /// who opened the pane with them (`opened_by`): `board` for a workflow's panel step
+    pub by: Option<String>,
+}
+
+/// the most of a pane's instructions core keeps, in characters (PaneInstructions.most)
+pub const MOST_INSTRUCTIONS: usize = 4000;
+
+/// A panel's `pane` spec's instructions, if it has some that aren't only spaces (PaneInstructions.init).
+pub fn instructions(pane: &Map<String, Value>) -> Option<Instructions> {
+    let text = pane.get("instructions").and_then(Value::as_str).filter(|t| !t.trim().is_empty())?;
+    Some(Instructions {
+        text: text.chars().take(MOST_INSTRUCTIONS).collect(),
+        by: pane.get("opened_by").and_then(Value::as_str).map(str::to_string),
+    })
+}
+
 /// A new panel's or layout's id: a version 4 UUID, upper case as Swift's `uuidString` writes it.
 pub fn new_id() -> String {
     use std::hash::{BuildHasher, Hasher};
@@ -377,6 +399,19 @@ mod tests {
 
     /// written by the Mac app's own types and JSONEncoder (tests/fixtures/make_swift_panels.sh)
     const SWIFT: &[u8] = include_bytes!("../tests/fixtures/swift_panels.json");
+
+    /// PaneInstructions.init: the text and who opened the pane, none for spaces, cut to core's most
+    #[test]
+    fn a_panes_instructions_are_its_specs_text_and_who_opened_it() {
+        let spec = |v: Value| v.as_object().cloned().unwrap();
+        let i = instructions(&spec(json!({"kind": "thread", "thread": "thr_120", "opened_by": "board", "instructions": "Ship what's green."})));
+        assert_eq!(i, Some(Instructions { text: "Ship what's green.".into(), by: Some("board".into()) }));
+        assert_eq!(instructions(&spec(json!({"instructions": " \n "}))), None, "only spaces: none");
+        assert_eq!(instructions(&spec(json!({"opened_by": "board"}))), None);
+        let long = "é".repeat(MOST_INSTRUCTIONS + 10);
+        let cut = instructions(&spec(json!({"instructions": long}))).unwrap();
+        assert_eq!((cut.text.chars().count(), cut.by), (MOST_INSTRUCTIONS, None), "cut by characters, not bytes");
+    }
 
     #[test]
     fn a_layout_the_swift_app_wrote_reads_whole() {

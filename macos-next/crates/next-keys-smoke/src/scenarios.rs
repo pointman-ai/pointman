@@ -1604,8 +1604,6 @@ needs! {
     g_graph_go_workflows_and_graph_extras => "needs the graph's Test pass, draft diff and reject";
     /// workflows: ⇧⌘E opens Workflows; ⌃⌘↩ dry run; ⌃⌘O and ⌘↩ the summary; Space; d d deletes
     g_workflows_editor_keys => "needs the workflow editor's keys (toggle, test, delete, save, run_test say not built yet)";
-    /// instructions: a pane's instructions card; Esc hides it; ⌘↩ marks it done
-    g_instructions_pane_card => "needs panes' instructions cards";
     /// voice: an agent's voice picker: ↑↓ jk, Space plays, ⌥← ⌥→ speed, ↩ saves, ⌥⌘V from a profile
     g_voice_picker => "needs the voice picker";
     /// call: a call's pane: M mutes, H raises a hand; F and ↩ force-invite; ⌥⇧⌘H ends
@@ -1731,6 +1729,128 @@ fn g_panelfocus_one_mark(cx: &mut TestAppContext) {
         [(vec![], Area::List), (vec![0], Area::Thread), (vec![1], Area::Thread), (vec![2], Area::Thread)],
         "⌥L: back the same way"
     );
+}
+
+// ---- instructions (Instructions.swift, FLOW-4): a workflow's panel step opens a thread for you with `instructions` and
+// `opened_by: "board"`, and the card shows over that panel
+
+/// The right panel's layout entry as it would be saved: its `pane` spec.
+fn saved_pane(s: &mut harness::Smoke, tile: u64) -> serde_json::Map<String, serde_json::Value> {
+    s.update(|r, cx| {
+        let saved = r.saved_panels(cx);
+        let id = r.panels.ids.get(&tile).cloned().expect("the panel's id");
+        let leaves = saved.tree.leaves();
+        let panel = leaves.iter().find(|p| p.id == id).expect("the panel in the saved tree");
+        panel.content.as_ref().and_then(|c| c.get("pane")).and_then(|p| p.as_object()).cloned().unwrap_or_default()
+    })
+}
+
+/// instructions. two panels, the workflow's thread with its instructions having the keys: the card shows them, from
+/// @board; another panel's Esc leaves them; Esc with its panel's keys puts them away (kept in the layout); in its reply
+/// box Esc is the box's and ⌘↩ is Done (they leave the next save, the thread and @board stay); new ones show again and
+/// ⌘↩ with the panel's keys is Done; a 4,000-character text is cut to core's most; Hide, the tab and Done by clicks
+#[gpui::test]
+fn g_instructions_pane_card(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    in_the_posts(&mut s, 2);
+    s.press("ctrl+w>v");
+    s.press("1");
+    s.update(|r, _| r.open_item(1));
+    let (left, right) = match s.panels()[..] {
+        [l, r] => (l, r),
+        ref p => panic!("two panels: {p:?}"),
+    };
+    assert_eq!(s.focused_panel(), right, "the workflow's panel has the keys");
+    let thread = s.thread().expect("the right panel's thread");
+    let number = thread.trim_start_matches("thr_").parse::<i64>().expect("a thread number");
+    let spec = |words: &str| {
+        serde_json::json!({"kind": "thread", "thread": number,
+            "pane": {"kind": "thread", "thread": thread, "opened_by": "board", "instructions": words}})
+        .as_object()
+        .cloned()
+    };
+    let text = "Check what's waiting to ship. Ship what's green; ask me in the thread about anything red.";
+    let set = |s: &mut harness::Smoke, c| {
+        s.with_window(|r, window, cx| r.set_panel_content(right, c, window, cx));
+        s.draw();
+    };
+    let shown = |s: &mut harness::Smoke| s.update(|r, cx| r.shown_instructions(right, cx));
+    let in_layout = |s: &mut harness::Smoke| saved_pane(s, right).get("instructions").and_then(|v| v.as_str()).map(str::to_string);
+    set(&mut s, spec(text));
+    let i = shown(&mut s).expect("the card shows");
+    assert_eq!((i.text.as_str(), i.by.as_deref()), (text, Some("board")), "its text, from @board");
+    assert_eq!(s.thread().as_deref(), Some(thread.as_str()), "on the workflow's thread");
+    let card = node_named(&mut s, "pane-instructions").expect("the card in the tree, as the Mac app names it");
+    let label = s.nodes().into_iter().find(|(id, _)| *id == card.0).and_then(|(_, n)| n.label().map(str::to_string));
+    assert_eq!(label.as_deref(), Some("Instructions from @board"));
+    let words = node_named(&mut s, "pane-instructions-text").expect("its text");
+    let said = s.nodes().into_iter().find(|(id, _)| *id == words.0).and_then(|(_, n)| n.label().map(str::to_string));
+    assert_eq!(said.as_deref(), Some(text), "as written");
+    assert!(node_named(&mut s, "pane-instructions-done").is_some() && node_named(&mut s, "pane-instructions-hide").is_some());
+
+    // another panel's keys: Esc isn't the card's
+    s.with_window(|r, window, cx| {
+        r.panels.tiles.focus(left);
+        r.enter_panel(false, window, cx);
+    });
+    s.press("escape");
+    let others_left = shown(&mut s).is_some();
+    s.with_window(|r, window, cx| {
+        r.panels.tiles.focus(right);
+        r.enter_panel(false, window, cx);
+    });
+    assert!(others_left, "another panel's Esc leaves them");
+    assert!(!s.typing() && s.area() == Area::Thread, "the right panel has the keys, nothing typing");
+
+    // Esc with its panel's keys: put away, still in the layout
+    s.press("escape");
+    assert!(shown(&mut s).is_none(), "Esc puts them away");
+    assert_eq!(in_layout(&mut s).as_deref(), Some(text), "kept in the layout");
+    assert!(node_named(&mut s, "pane-instructions-show").is_some() && node_named(&mut s, "pane-instructions").is_none(), "a tab shows them again");
+    click_named(&mut s, "pane-instructions-show");
+    s.draw();
+    assert!(shown(&mut s).is_some(), "the tab brings them back");
+
+    // typing in its reply box: Esc is the box's, ⌘↩ is Done
+    s.press("opt+cmd+r");
+    assert!(s.typing(), "its reply box has the keys");
+    s.press("escape");
+    let box_kept_esc = shown(&mut s).is_some();
+    if !s.typing() {
+        s.press("opt+cmd+r");
+    }
+    assert!(box_kept_esc, "Esc in the reply box stays the box's");
+    s.press("cmd+enter");
+    assert!(shown(&mut s).is_none() && s.update(|r, cx| r.instructions_of(right, cx)).is_none(), "⌘↩ there is Done");
+    let pane = saved_pane(&mut s, right);
+    assert!(!pane.contains_key("instructions"), "they leave the next save: {pane:?}");
+    assert_eq!(pane.get("opened_by").and_then(|v| v.as_str()), Some("board"), "who opened it stays");
+    assert_eq!(pane.get("thread").and_then(|v| v.as_str()), Some(thread.as_str()), "and its thread");
+    assert_eq!(s.reply_text(), "", "nothing was sent or typed");
+
+    // new instructions on the same pane show again; ⌘↩ with the panel's keys is Done
+    set(&mut s, spec("Ship 1.43 too."));
+    assert_eq!(shown(&mut s).map(|i| i.text).as_deref(), Some("Ship 1.43 too."), "new ones show again");
+    s.with_window(|r, window, cx| r.enter_panel(false, window, cx));
+    assert!(!s.typing());
+    s.press("cmd+enter");
+    assert!(s.update(|r, cx| r.instructions_of(right, cx)).is_none(), "⌘↩ with the panel's keys is Done");
+
+    // a text past core's most is cut to it
+    let long = (0..60).map(|n| format!("Step {}: check the build, its notes and its screenshots before it ships.", n + 1)).collect::<Vec<_>>().join("\n");
+    assert!(long.chars().count() > pointman_next::kept::MOST_INSTRUCTIONS);
+    set(&mut s, spec(&long));
+    assert_eq!(shown(&mut s).map(|i| i.text.chars().count()), Some(pointman_next::kept::MOST_INSTRUCTIONS), "cut to core's most");
+
+    // by clicks, as agent-desktop presses them: Hide, then Done
+    click_named(&mut s, "pane-instructions-hide");
+    s.draw();
+    assert!(shown(&mut s).is_none() && in_layout(&mut s).is_some(), "Hide puts them away");
+    click_named(&mut s, "pane-instructions-show");
+    s.draw();
+    click_named(&mut s, "pane-instructions-done");
+    s.draw();
+    assert!(in_layout(&mut s).is_none(), "Done takes them off");
 }
 
 // ---- extension panes: the Extensions panel (next-panes) on the fixture's Release 18, its controls found by their

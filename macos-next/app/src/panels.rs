@@ -33,6 +33,12 @@ pub const A_PANEL0: u64 = 40_100;
 pub const P_PANEL: u64 = 0;
 pub const P_CLOSE: u64 = 1;
 pub const P_FIELD: u64 = 2;
+/// a workflow's instructions on top of the panel (FLOW-4): the card, its text, Done, Hide, and the tab that shows them again
+pub const P_INSTR: u64 = 3;
+pub const P_INSTR_TEXT: u64 = 4;
+pub const P_INSTR_DONE: u64 = 5;
+pub const P_INSTR_HIDE: u64 = 6;
+pub const P_INSTR_SHOW: u64 = 7;
 /// a picker's rows: P_ROW0 + its number (up to 30)
 pub const P_ROW0: u64 = 10;
 /// the dividers between panels: A_DIVIDER0 + the split's place in the tree (its order, depth first), up to 89
@@ -154,6 +160,12 @@ pub struct Panels {
     pub current: Option<usize>,
     /// side threads open inside panels, as the Mac app left them (Next opens none there yet)
     pub sides: Option<Value>,
+    /// a thread or Project panel's `pane` spec as its layout gave it (who opened it, its state, a workflow's
+    /// instructions), by its panel's key, with what the panel was on: kept in the layout while it's still on that
+    pub specs: HashMap<String, (What, Map<String, Value>)>,
+    /// instructions put away (Hide, Esc), by panel id: the text that was, so others coming show again. This Mac's alone,
+    /// never the layout's (PaneInstructionsHidden)
+    pub hidden: HashMap<String, String>,
     /// a Project panel's project from a kept layout, by its panel's key, until its board has loaded and opens it
     pub wants: HashMap<String, String>,
     /// where the panels are kept, and what was written there last
@@ -185,6 +197,8 @@ impl Panels {
             layouts: vec![kept::chat()],
             current: Some(0),
             sides: None,
+            specs: HashMap::new(),
+            hidden: HashMap::new(),
             wants: HashMap::new(),
             store: Store::None,
             kept: vec![],
@@ -1119,7 +1133,7 @@ impl Root {
             .bg(p.top)
             .child(track(&self.rects, panel_node(id, P_PANEL)))
             .child(bar)
-            .child(div().relative().flex_1().min_h_0().flex().child(body))
+            .child(div().relative().flex_1().min_h_0().flex().child(body).children(self.instructions_element(id, cx)))
             // a panel dragged by its bar lands beside this one, on the side the pointer is nearest
             .on_drag_move(cx.listener(move |r, e: &gpui::DragMoveEvent<PanelDrag>, _, cx| {
                 let (b, at) = (e.bounds, e.event.position);
@@ -1306,7 +1320,7 @@ impl Root {
     /// The panels' nodes: each panel a group named for what it shows, a picker's field and rows. Its focused node, while
     /// a picker has the keys.
     pub(super) fn panel_nodes(&self, nodes: &mut Vec<(NodeId, Node)>, cx: &gpui::App) -> (Option<NodeId>, Option<NodeId>) {
-        if self.panels.count() == 1 && self.panels.active_tile().is_some() {
+        if self.panels.count() == 1 && self.panels.active_tile().is_some() && self.instructions_of(self.panels.tiles.focused, cx).is_none() {
             return (None, None);
         }
         let rects = self.rects.borrow();
@@ -1346,6 +1360,7 @@ impl Root {
                 nodes.push((NodeId(panel_node(id, P_CLOSE)), x));
                 inner.push(NodeId(panel_node(id, P_CLOSE)));
             }
+            self.instructions_nodes(id, nodes, &mut inner, cx);
             if key.is_none() {
                 let picker = self.panels.pickers.get(&id).cloned().unwrap_or_default();
                 if let Some(f) = rects.get(&panel_node(id, P_FIELD)) {
@@ -1744,6 +1759,9 @@ impl Root {
         let Some(tile) = self.panels.tiles.leaves().iter().map(|t| t.id).find(|t| t % 200 == place) else { return false };
         match part {
             P_CLOSE => self.close_panel(Some(tile), window, cx),
+            P_INSTR_DONE => self.instructions_done(tile, cx),
+            P_INSTR_HIDE => self.instructions_hide(tile, cx),
+            P_INSTR_SHOW => self.instructions_show(tile),
             p if p >= P_ROW0 => {
                 let query = self.panels.pickers.get(&tile).map(|p| p.query.clone()).unwrap_or_default();
                 let Some((_, kind, _, _)) = Panels::rows(&query).into_iter().nth((p - P_ROW0) as usize) else { return false };
@@ -1751,6 +1769,254 @@ impl Root {
                 self.pick(kind, window, cx)
             }
             _ => false,
+        }
+    }
+}
+
+// ---- a workflow's instructions on top of a panel (FLOW-4; PaneInstructions.swift, PanelKeys.swift's instructions)
+
+impl Root {
+    /// What a thread or Project panel is on, as its layout entry would say (the kinds whose `pane` spec Next keeps).
+    fn spec_what(&self, key: &str, cx: &gpui::App) -> Option<What> {
+        match self.panels.held.get(key)? {
+            Panel::Thread(None) => Some(What::Thread(self.current_thread())),
+            Panel::Thread(Some(slot)) => Some(What::Thread(slot.thread.clone())),
+            Panel::Project(v) => {
+                Some(What::Project(v.read(cx).open_key().map(str::to_string).or_else(|| self.panels.wants.get(key).cloned())))
+            }
+            _ => None,
+        }
+    }
+
+    /// The panel's `pane` spec as its layout gave it, while it's still on what it was then.
+    fn panel_spec(&self, key: &str, what: &What) -> Option<&Map<String, Value>> {
+        self.panels.specs.get(key).filter(|(w, _)| w == what).map(|(_, s)| s)
+    }
+
+    /// The panel's instructions, in its layout entry: shown or put away.
+    pub fn instructions_of(&self, tile: TileId, cx: &gpui::App) -> Option<kept::Instructions> {
+        let key = self.panels.key_of(tile)?;
+        let what = self.spec_what(&key, cx)?;
+        kept::instructions(self.panel_spec(&key, &what)?)
+    }
+
+    /// The panel's instructions while they show (not put away): PaneInstructionsHidden.shown.
+    pub fn shown_instructions(&self, tile: TileId, cx: &gpui::App) -> Option<kept::Instructions> {
+        let i = self.instructions_of(tile, cx)?;
+        let hidden = self.panels.ids.get(&tile).and_then(|id| self.panels.hidden.get(id));
+        (hidden != Some(&i.text)).then_some(i)
+    }
+
+    /// Done: the instructions leave the panel's spec, so the next layout save leaves them out (who opened it stays).
+    pub fn instructions_done(&mut self, tile: TileId, cx: &gpui::App) -> bool {
+        let Some(key) = self.panels.key_of(tile) else { return false };
+        let Some(what) = self.spec_what(&key, cx) else { return false };
+        let Some((w, spec)) = self.panels.specs.get_mut(&key) else { return false };
+        if *w != what || spec.remove("instructions").is_none() {
+            return false;
+        }
+        if let Some(id) = self.panels.ids.get(&tile) {
+            self.panels.hidden.remove(id);
+        }
+        true
+    }
+
+    /// Hide: put away on this Mac, kept in the layout; Instructions at the panel's top shows them again.
+    pub fn instructions_hide(&mut self, tile: TileId, cx: &gpui::App) -> bool {
+        let Some(i) = self.shown_instructions(tile, cx) else { return false };
+        let id = self.panels.ids.entry(tile).or_insert_with(kept::new_id).clone();
+        self.panels.hidden.insert(id, i.text);
+        true
+    }
+
+    /// The tab at the panel's top: the instructions put away show again.
+    pub fn instructions_show(&mut self, tile: TileId) -> bool {
+        self.panels.ids.get(&tile).and_then(|id| self.panels.hidden.remove(id)).is_some()
+    }
+
+    /// A panel's content as a layout says it (PanelContent's fields, a `pane` spec with them): what core's layout sync
+    /// gives a panel (VEL-44), and a workflow's panel step with its instructions. On the same thread or project it
+    /// only takes the spec; else the window opens again from its kept shape with this panel's content in place.
+    pub fn set_panel_content(&mut self, tile: TileId, content: Option<Map<String, Value>>, window: &mut Window, cx: &mut Context<Self>) {
+        let came = kept::what(content.as_ref());
+        if let Some(key) = self.panels.key_of(tile)
+            && self.spec_what(&key, cx).as_ref() == Some(&came)
+        {
+            match content.as_ref().and_then(|c| c.get("pane")).and_then(Value::as_object) {
+                Some(pane) => self.panels.specs.insert(key, (came, pane.clone())),
+                None => self.panels.specs.remove(&key),
+            };
+            cx.notify();
+            return;
+        }
+        fn put(n: &mut SNode, id: &str, content: &Option<Map<String, Value>>) {
+            match n {
+                SNode::Leaf { panel } if panel.id == id => panel.content = content.clone(),
+                SNode::Leaf { .. } => {}
+                SNode::Split { first, second, .. } => {
+                    put(first, id, content);
+                    put(second, id, content);
+                }
+            }
+        }
+        let mut saved = self.saved_panels(cx);
+        let Some(id) = self.panels.ids.get(&tile).cloned() else { return };
+        put(&mut saved.tree, &id, &content);
+        self.show_tree(&saved.tree, &saved.focused, None, window, cx);
+    }
+
+    /// The focused panel's instructions take Esc (Hide) and ⌘↩ (Done) while that panel has the keys, not the sidebar
+    /// or the list. Typing there, Esc stays the reply box's; ⌘↩ never types, so it's Done there too. None: not theirs.
+    pub(super) fn instructions_key(&mut self, stroke: &Stroke, window: &mut Window, cx: &mut Context<Self>) -> Option<bool> {
+        let now = std::time::Instant::now();
+        if self.area != Area::Thread || self.shows_view() || self.keys.waiting("window", now) || self.keys.waiting("post", now) {
+            return None;
+        }
+        let tile = self.panels.tiles.focused;
+        self.shown_instructions(tile, cx)?;
+        let typing = self.reply.focus_handle(cx).is_focused(window) || terminals::Terminals::focused(window, cx);
+        if typing && stroke.mods & next_actions::CMD == 0 {
+            return None;
+        }
+        match self.keys.feed(stroke, "instructions", false, false, now) {
+            next_actions::Outcome::Act(id) => {
+                let done = self.run(&id, window, cx);
+                cx.notify();
+                Some(done)
+            }
+            next_actions::Outcome::Hold => Some(true),
+            next_actions::Outcome::Pass => None,
+        }
+    }
+
+    /// The card over the panel's top (PaneInstructionsCard): who put it there, the text as written (no Markdown, no
+    /// links), Done and Hide with their keys; under half the panel, scrolling past that. Put away: a tab that brings it
+    /// back.
+    fn instructions_element(&self, tile: TileId, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let i = self.instructions_of(tile, cx)?;
+        let p = palette(cx).clone();
+        let over = div().absolute().top_0().left_0().right_0().px_3().pt_2().flex().flex_col();
+        if self.shown_instructions(tile, cx).is_none() {
+            let tab = div()
+                .id(("instructions-show", tile as usize))
+                .relative()
+                .px_2()
+                .rounded_md()
+                .border_1()
+                .border_color(p.accent)
+                .bg(p.surface)
+                .text_xs()
+                .cursor_pointer()
+                .child(track(&self.rects, panel_node(tile, P_INSTR_SHOW)))
+                .child("⚡ Instructions")
+                .on_click(cx.listener(move |r, _, _, cx| {
+                    r.instructions_show(tile);
+                    cx.notify();
+                }));
+            return Some(over.items_end().child(tab).into_any_element());
+        }
+        let height = self.rects.borrow().get(&panel_node(tile, P_PANEL)).map(|b| f32::from(b.size.height)).unwrap_or(600.);
+        let cap = (height * 0.4).clamp(66., 360.);
+        let key = |id: &str| self.keys.keys(id).first().map(|t| t.symbol()).unwrap_or_default();
+        let button = |label: &str, keys: String, prominent: bool, part: u64| {
+            div()
+                .id(("instructions-button", (tile * 10 + part) as usize))
+                .relative()
+                .flex()
+                .items_center()
+                .gap_1()
+                .px_3()
+                .py_1()
+                .rounded_full()
+                .cursor_pointer()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(if prominent { p.ink } else { p.accent })
+                .bg(if prominent { p.accent } else { p.top })
+                .child(track(&self.rects, panel_node(tile, part)))
+                .child(label.to_string())
+                .when(!keys.is_empty(), |d| d.child(div().text_xs().px_1().rounded_full().border_1().border_color(p.edge).child(keys)))
+        };
+        let done = button("Done", key("instructions.done"), true, P_INSTR_DONE).on_click(cx.listener(move |r, _, _, cx| {
+            r.instructions_done(tile, cx);
+            cx.notify();
+        }));
+        let hide = button("Hide", key("instructions.hide"), false, P_INSTR_HIDE).on_click(cx.listener(move |r, _, _, cx| {
+            r.instructions_hide(tile, cx);
+            cx.notify();
+        }));
+        let card = div()
+            .relative()
+            .max_w(gpui::px(680.))
+            .p_3()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .rounded_lg()
+            .border_1()
+            .border_color(p.accent)
+            .bg(p.surface)
+            .shadow_md()
+            .child(track(&self.rects, panel_node(tile, P_INSTR)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .text_sm()
+                    .child(div().text_color(p.warm).child("⚡"))
+                    .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child("Instructions"))
+                    .children(i.by.as_ref().map(|by| div().text_xs().text_color(p.dim).child(format!("· from @{by}")))),
+            )
+            .child(
+                div()
+                    .id(("instructions-text", tile as usize))
+                    .relative()
+                    .max_h(gpui::px(cap))
+                    .overflow_y_scroll()
+                    .text_sm()
+                    .child(track(&self.rects, panel_node(tile, P_INSTR_TEXT)))
+                    .child(i.text.clone()),
+            )
+            .child(div().flex().gap_2().child(done).child(hide));
+        Some(over.child(card).into_any_element())
+    }
+
+    /// The card's nodes in the tree, with the Mac app's identifiers (pane-instructions, -text, -done, -hide, -show).
+    fn instructions_nodes(&self, tile: TileId, nodes: &mut Vec<(NodeId, Node)>, inner: &mut Vec<NodeId>, cx: &gpui::App) {
+        let Some(i) = self.instructions_of(tile, cx) else { return };
+        let rects = self.rects.borrow();
+        let shown = self.shown_instructions(tile, cx).is_some();
+        let mut part = |part: u64, role: Role, label: String, ident: &str, click: bool| -> Option<NodeId> {
+            let b = rects.get(&panel_node(tile, part))?;
+            let mut n = Node::new(role);
+            n.set_label(label);
+            n.set_author_id(ident);
+            n.set_bounds(next_ui::arect(*b));
+            if click {
+                n.add_action(A11yAction::Click);
+            }
+            let id = NodeId(panel_node(tile, part));
+            nodes.push((id, n));
+            Some(id)
+        };
+        if !shown {
+            inner.extend(part(P_INSTR_SHOW, Role::Button, "Show the instructions".into(), "pane-instructions-show", true));
+            return;
+        }
+        let by = i.by.as_ref().map(|b| format!(" from @{b}")).unwrap_or_default();
+        let kids: Vec<NodeId> = [
+            part(P_INSTR_TEXT, Role::Label, i.text.clone(), "pane-instructions-text", false),
+            part(P_INSTR_DONE, Role::Button, "Done".into(), "pane-instructions-done", true),
+            part(P_INSTR_HIDE, Role::Button, "Hide".into(), "pane-instructions-hide", true),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if let Some(card) = part(P_INSTR, Role::Group, format!("Instructions{by}"), "pane-instructions", false) {
+            if let Some((_, n)) = nodes.iter_mut().find(|(id, _)| *id == card) {
+                n.set_children(kids);
+            }
+            inner.push(card);
         }
     }
 }
@@ -1781,7 +2047,12 @@ impl Root {
             }
             Panel::Kept(c) => return Some(c.clone()),
         };
-        kept::content(&what)
+        let mut c = kept::content(&what)?;
+        // who opened it, its state and a workflow's instructions, while it's on what its layout gave it
+        if let Some(spec) = self.panel_spec(&key, &what) {
+            c.insert("pane".into(), Value::Object(spec.clone()));
+        }
+        Some(c)
     }
 
     fn kept_node(&self, n: &TreeNode, cx: &gpui::App) -> SNode {
@@ -1919,6 +2190,7 @@ impl Root {
         panels.layouts = std::mem::take(&mut self.panels.layouts);
         panels.current = self.panels.current;
         panels.sides = self.panels.sides.take();
+        panels.hidden = std::mem::take(&mut self.panels.hidden);
         panels.store = store;
         panels.kept = kept_bytes;
         let mut tile = 0;
@@ -1976,6 +2248,12 @@ impl Root {
                     *focus = Some(id);
                 }
                 let mut what = kept::what(panel.content.as_ref());
+                // a thread or Project panel's spec, kept with what it was on (a thread filled in below isn't)
+                if let (What::Thread(_) | What::Project(_), Some(pane)) =
+                    (&what, panel.content.as_ref().and_then(|c| c.get("pane")).and_then(Value::as_object))
+                {
+                    panels.specs.insert(format!("panel:{}", panels.next + 1), (what.clone(), pane.clone()));
+                }
                 if panel.id == focused && fill.is_some() {
                     what = What::Thread(fill.clone());
                 }
@@ -2194,6 +2472,61 @@ mod tests {
     /// as it was: the same panels in the same places and sizes, each with its id, the focus on the same one, its terminal
     /// panel offering to open its shell again. Kept again with nothing changed, it's what Swift wrote, field for field; a divider dragged is
     /// written once it's let go, and a window opened from that has it.
+    /// A thread panel's `pane` spec (who opened it, its state, a workflow's instructions) is kept as it came while the
+    /// panel stays on its thread: the card shows from a kept window, Hide keeps them in the layout, Done drops only them,
+    /// and the spec goes once the panel's on another thread.
+    #[gpui::test]
+    fn a_kept_panels_instructions_show_and_its_spec_is_kept_while_its_on_that_thread(cx: &mut TestAppContext) {
+        let kept = serde_json::json!({
+            "tree": {"split": {"axis": "h", "ratio": 0.5,
+                "first": {"leaf": {"_0": {"id": "A1111111-1111-4111-8111-111111111111", "content": {"kind": "thread"}}}},
+                "second": {"leaf": {"_0": {"id": "B2222222-2222-4222-8222-222222222222", "content": {"kind": "thread", "thread": 28818,
+                    "pane": {"kind": "thread", "thread": "thr_28818", "opened_by": "board", "state": {"post": 3},
+                             "instructions": "Ship what's green."}}}}}}},
+            "focused": "B2222222-2222-4222-8222-222222222222",
+            "layouts": [{"id": "C3333333-3333-4333-8333-333333333333", "name": "Chat",
+                         "tree": {"leaf": {"_0": {"id": "D4444444-4444-4444-8444-444444444444"}}}}],
+            "current": 0
+        });
+        let file = temp("instructions");
+        std::fs::write(&file, serde_json::to_vec(&kept).unwrap()).unwrap();
+        let (root, cx) = open(cx);
+        let f = file.clone();
+        cx.update(|window, cx| root.update(cx, |r, cx| r.restore_panels(Store::File(f), window, cx)));
+        draw(cx);
+        let right = root.read_with(cx, |r, _| r.panels.tiles.leaves()[1].id);
+        let pane = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.update(cx, |r, cx| {
+                let s = r.saved_panels(cx);
+                s.tree.leaves()[1].content.as_ref().and_then(|c| c.get("pane").cloned())
+            })
+        };
+        root.update(cx, |r, cx| {
+            let i = r.shown_instructions(right, cx).expect("the kept panel's instructions show");
+            assert_eq!((i.text.as_str(), i.by.as_deref()), ("Ship what's green.", Some("board")));
+            assert_eq!(json(&r.saved_panels(cx).bytes()), kept, "kept again as it came");
+            assert!(r.instructions_hide(right, cx) && r.shown_instructions(right, cx).is_none());
+            assert_eq!(json(&r.saved_panels(cx).bytes()), kept, "put away on this Mac only: the layout keeps them");
+            assert!(r.instructions_done(right, cx));
+        });
+        assert_eq!(
+            pane(&root, cx),
+            Some(serde_json::json!({"kind": "thread", "thread": "thr_28818", "opened_by": "board", "state": {"post": 3}})),
+            "Done drops only the instructions"
+        );
+        // on another thread, the panel's spec is the old thread's: it's left out
+        root.update(cx, |r, cx| {
+            let board = r.board.borrow();
+            let other = board.channels().iter().find_map(|c| board.threads(&c.id).iter().map(|t| t.id.clone()).find(|t| t != "thr_28818")).unwrap();
+            drop(board);
+            assert!(r.open_thread_found(&other), "another thread in the active panel");
+            cx.notify();
+        });
+        draw(cx);
+        assert_eq!(pane(&root, cx), None, "a spec goes with the thread it came on");
+        std::fs::remove_file(file).ok();
+    }
+
     #[gpui::test]
     fn a_window_the_mac_app_kept_opens_as_it_was_and_is_kept_in_its_shape(cx: &mut TestAppContext) {
         use gpui::{Modifiers, MouseButton, point};

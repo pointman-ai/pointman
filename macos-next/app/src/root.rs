@@ -825,6 +825,10 @@ impl Root {
         }
         let Some(stroke) = Stroke::from_gpui(ks) else { return false };
         let now = Instant::now();
+        // the focused panel's instructions (FLOW-4): Esc puts them away, ⌘↩ is Done, while that panel has the keys
+        if let Some(done) = self.instructions_key(&stroke, window, cx) {
+            return done;
+        }
         // a terminal has the keys: it keeps every key without ⌘ (ctrl+w, ctrl+c are the shell's), as keys.toml says;
         // ⌘ keys and the keys you set yourself still act
         if Terminals::focused(window, cx) {
@@ -938,6 +942,9 @@ impl Root {
             }
         }
         match id {
+            // the focused panel's instructions (FLOW-4): Done, or put away on this Mac
+            "instructions.done" => self.instructions_done(self.panels.tiles.focused, cx),
+            "instructions.hide" => self.instructions_hide(self.panels.tiles.focused, cx),
             "view.zoom_in" => zoom::step(1, self.zoom).map(|z| self.set_zoom(z, window, true)).is_some(),
             "view.zoom_out" => zoom::step(-1, self.zoom).map(|z| self.set_zoom(z, window, true)).is_some(),
             "view.actual_size" => {
