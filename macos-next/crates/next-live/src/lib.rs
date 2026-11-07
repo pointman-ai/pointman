@@ -93,6 +93,8 @@ struct State {
     today_sections: Option<Vec<String>>,
     /// your `app.panes.terminal.*` (GetConfig); app.toml's defaults until core has said
     terminal_config: next_board::TerminalConfig,
+    /// your `app.mac.updates` (GetConfig); None until core has said (on, app.toml's default)
+    mac_updates: Option<bool>,
     /// this Mac's device's `shares`, as ListDevices has it; None until it's listed
     shares_panes: Option<bool>,
     /// post id -> its thread, as GetPost said; None: core didn't give one (gone, not yours), so it isn't asked again
@@ -981,6 +983,10 @@ impl Board for LiveBoard {
 
     fn terminal_config(&self) -> next_board::TerminalConfig {
         self.shared.state.lock().unwrap().terminal_config.clone()
+    }
+
+    fn mac_updates(&self) -> bool {
+        self.shared.state.lock().unwrap().mac_updates.unwrap_or(true)
     }
 
     fn shares_panes(&self) -> Option<bool> {

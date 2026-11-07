@@ -246,6 +246,8 @@ pub enum LinksOpen {
 pub const LINKS_KEY: &str = "app.links.open";
 /// your Today's sections, in order (GetConfig's `app.today.sections`)
 pub const TODAY_KEY: &str = "app.today.sections";
+/// whether this Mac checks for a newer build by itself (settings/app.toml; MB-548): Pointman for Mac's, and Next's
+pub const MAC_UPDATES_KEY: &str = "app.mac.updates";
 /// Today's sections when you haven't said (TodayPage.defaultOrder)
 pub const TODAY_DEFAULT: [&str; 4] = ["rings", "needs_you", "todos", "done"];
 
@@ -637,6 +639,11 @@ pub trait Board {
     fn terminal_config(&self) -> TerminalConfig {
         TerminalConfig::default()
     }
+    /// whether this Mac checks for a newer build by itself (`GetConfig`'s `app.mac.updates`); on until it's loaded, as
+    /// app.toml's default
+    fn mac_updates(&self) -> bool {
+        true
+    }
     /// whether this device shares its panes with your other devices that share (its `Device.shares`, unset: no);
     /// None while core doesn't list this device
     fn shares_panes(&self) -> Option<bool> {
@@ -791,6 +798,8 @@ pub struct FixtureBoard {
     pub shares_panes: Option<bool>,
     /// your `app.panes.terminal.*`
     pub terminal_config: TerminalConfig,
+    /// your `app.mac.updates`
+    pub mac_updates: bool,
     /// what's been done in panes (`pane_input`), in order: (the pane, the input), as the live board would send them
     pub pane_inputs: Vec<(String, PaneInput)>,
     /// how long the fixture's extensions take to answer an input
@@ -960,7 +969,7 @@ impl FixtureBoard {
         }
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
             ("thr_30003".to_string(), response_of(BLOCKS))];
-        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(),
+        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), mac_updates: true,
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, pane_lapse: false, pane_sent: vec![], pane_given: Default::default() }
     }
 
@@ -1577,6 +1586,10 @@ impl Board for FixtureBoard {
         self.terminal_config.clone()
     }
 
+    fn mac_updates(&self) -> bool {
+        self.mac_updates
+    }
+
     fn post_thread(&self, post: &str) -> Option<String> {
         self.posts.iter().find(|(_, ps)| ps.iter().any(|p| p.id == post)).map(|(t, _)| t.clone())
     }
@@ -2081,6 +2094,8 @@ mod tests {
         assert_eq!(fixture().borrow().terminal_config(), TerminalConfig::default());
         let retry = fixture_with(|f| f.terminal_config.on_exit = OnExit::Retry);
         assert_eq!(retry.borrow().terminal_config().on_exit, OnExit::Retry);
+        assert!(fixture().borrow().mac_updates(), "app.mac.updates is on unless you turn it off");
+        assert!(!fixture_with(|f| f.mac_updates = false).borrow().mac_updates());
     }
 
     #[test]
