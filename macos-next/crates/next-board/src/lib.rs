@@ -1022,13 +1022,20 @@ fn block_path(blocks: &[Value], name: &str) -> Option<String> {
 pub const FIXTURE_MOST: usize = 100 << 20;
 
 impl FixtureBoard {
-    /// A thread's newest post as Today's card says it: (its id, its author, its first line).
-    fn last_post(&self, thread: &str) -> Option<(String, String, String)> {
+    /// A thread's newest post as Today's card says it: (its id, its author, its first line, where it is).
+    fn last_post(&self, thread: &str) -> Option<(String, String, String, String)> {
         let (_, posts) = self.posts.iter().find(|(t, _)| t == thread)?;
         let p = posts.last()?;
         let text = serde_json::to_value(p).ok().and_then(|v| v["blocks"].as_array().and_then(|b| b.iter().find_map(|b| b["text"]["markdown"].as_str().map(str::to_string)))).unwrap_or_default();
         let author = serde_json::to_value(p).ok().and_then(|v| v["author"]["handle"].as_str().or(v["author"]["name"].as_str()).map(str::to_string)).unwrap_or_default();
-        Some((p.id.clone(), author, text.lines().next().unwrap_or_default().to_string()))
+        // where it is, as a card says it: #its-channel, or DM
+        let channel = self.threads.iter().find(|(_, t)| t.id == thread).and_then(|(c, _)| self.channels.iter().find(|x| &x.id == c));
+        let context = match channel {
+            Some(c) if c.kind.as_known() == Some(pb::channel::Kind::KIND_DM) => "DM".to_string(),
+            Some(c) => format!("#{}", c.name.clone().unwrap_or_default().to_lowercase()),
+            None => String::new(),
+        };
+        Some((p.id.clone(), author, text.lines().next().unwrap_or_default().to_string(), context))
     }
 
     /// Bench fixture: makes `thread` hold `n` posts (its own, repeated with fresh ids), for the latency bench.
@@ -1548,7 +1555,7 @@ impl Board for FixtureBoard {
 
     fn today_input(&mut self, section: &str, block: &str, input: today::TodayInput) -> Result<u64, String> {
         let needs = self.needs_you();
-        let last: Vec<(String, Option<(String, String, String)>)> = needs.iter().map(|t| (t.id.clone(), self.last_post(&t.id))).collect();
+        let last: Vec<(String, Option<(String, String, String, String)>)> = needs.iter().map(|t| (t.id.clone(), self.last_post(&t.id))).collect();
         let lookup = move |t: &str| last.iter().find(|(id, _)| id == t).and_then(|(_, p)| p.clone());
         let id = section.to_string();
         Ok(self.today.send(section, block, input, |f| f.section(&id, &needs, &lookup)))

@@ -266,7 +266,7 @@ impl TodayFixture {
     }
 
     /// One of core's sections, as it is now; None for an id core hasn't.
-    pub fn section(&self, id: &str, needs_you: &[Thread], last_post: &dyn Fn(&str) -> Option<(String, String, String)>) -> Option<TodaySection> {
+    pub fn section(&self, id: &str, needs_you: &[Thread], last_post: &dyn Fn(&str) -> Option<(String, String, String, String)>) -> Option<TodaySection> {
         let cards: Vec<&Thread> = needs_you.iter().filter(|t| !self.dismissed.iter().any(|d| last_post(&t.id).is_some_and(|p| &p.0 == d))).collect();
         let v = match id {
             "rings" => {
@@ -284,10 +284,10 @@ impl TodayFixture {
                     .iter()
                     .take(3)
                     .filter_map(|t| {
-                        let (post, author, text) = last_post(&t.id)?;
+                        let (post, author, text, context) = last_post(&t.id)?;
                         let num = |s: &str| s.rsplit('_').next().unwrap_or(s).to_string();
                         Some(json!({"id": post, "title": t.title, "subtitle": text, "who": {"name": author},
-                            "icon": "hand.point.up.left.fill", "tone": "TONE_BAD", "badge": "Decision", "context": "#planning",
+                            "icon": "hand.point.up.left.fill", "tone": "TONE_BAD", "badge": "Decision", "context": context,
                             "link": format!("messageboard://thread/{}?post={}", num(&t.id), num(&post)),
                             "swipe": [{"id": "done", "title": "Done", "tone": "TONE_GOOD"}]}))
                     })
@@ -320,7 +320,7 @@ impl TodayFixture {
     }
 
     /// Today in `order` (your app.today.sections), core's sections only.
-    pub fn page(&self, order: &[String], needs_you: &[Thread], last_post: &dyn Fn(&str) -> Option<(String, String, String)>) -> Today {
+    pub fn page(&self, order: &[String], needs_you: &[Thread], last_post: &dyn Fn(&str) -> Option<(String, String, String, String)>) -> Today {
         let sections: Vec<TodaySection> = order.iter().filter_map(|id| self.section(id, needs_you, last_post)).collect();
         let mut page: Today = from(json!({"day": date(FIXTURE_DAY)}));
         page.sections = sections;
@@ -466,7 +466,7 @@ const PAST: [((i32, i32, i32), &[(&str, bool)]); 3] = [
 mod tests {
     use super::*;
 
-    fn none(_: &str) -> Option<(String, String, String)> {
+    fn none(_: &str) -> Option<(String, String, String, String)> {
         None
     }
 

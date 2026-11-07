@@ -178,6 +178,11 @@ fn done_on_a_card_goes_to_core(cx: &mut TestAppContext) {
     };
     let before = cards(&v, cx);
     assert_eq!(before.len(), 2);
+    let contexts = v.read_with(cx, |v, _| {
+        let j = serde_json::to_value(v.shown().unwrap().sections.iter().find(|s| s.id == "needs_you").unwrap()).unwrap();
+        j["blocks"][0]["list"]["items"].as_array().unwrap().iter().map(|i| i["context"].as_str().unwrap_or_default().to_string()).collect::<Vec<_>>()
+    });
+    assert_eq!(contexts, ["#pm-velocity", "DM"], "where each is: a channel, or a DM");
     v.update(cx, |v, cx| v.send("needs_you", "needs_you", today::swipe(&before[0], "done"), cx));
     assert_eq!(sent(&fb), [format!("needs_you/needs_you swipe {} done", before[0])]);
     assert_eq!(cards(&v, cx), [before[1].clone()], "gone at once");
