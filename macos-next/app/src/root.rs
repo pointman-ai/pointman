@@ -41,6 +41,9 @@ pub mod jump;
 pub mod keymap;
 #[path = "updates.rs"]
 pub mod updates;
+/// the banner while this Mac is controlled from another device, a window of its own
+#[path = "banner.rs"]
+pub mod banner;
 use panels::Panels;
 
 // accessibility node ids: the app shell's, all below 50,000 (screen crates have 100,000 and up)
@@ -48,6 +51,9 @@ pub const A_ROOT: u64 = 1;
 /// how long a link waits for the board to find what it names
 const PENDING_LINK: std::time::Duration = std::time::Duration::from_secs(10);
 pub const A_SIDE: u64 = 100;
+/// the sidebar's footer: Mac online or offline (opens Machines once this Mac's node is set up), and live updates off
+pub const A_SIDE_MAC: u64 = 150;
+pub const A_SIDE_LIVE: u64 = 151;
 pub const A_SIDE_ROW: u64 = 200;
 pub const A_THREADS: u64 = 2000;
 pub const A_THREAD_ROW: u64 = 2100;
@@ -154,6 +160,17 @@ pub struct Root {
     pub panels: Panels,
     /// a click on a panel's node from the accessibility tree, done on the next draw
     deferred: Option<u64>,
+    /// when you last looked at Machines (seconds since 1970): its panel shown or gone, as the Mac app's `sawMachines`
+    pub machines_seen_at: i64,
+    /// whether a Machines panel was in the window at the last look
+    machines_shown: bool,
+    /// this Mac's name among your machines (agent.toml's), read once at launch by main; None: no node set up here
+    pub machine_here: Option<String>,
+    /// the banner's window while this Mac is controlled from another device (banner.rs), and the line it shows
+    pub banner: Option<gpui::WindowHandle<banner::Banner>>,
+    pub banner_line: Option<String>,
+    /// the footer as the board has it: (this Mac's node online, live updates)
+    footer: (bool, bool),
     /// Open a Reference… (⌥⌘L) while its picker is up (refs.rs)
     pub refs: Option<refs::Refs>,
     /// a click on one of its rows from the accessibility tree, opened on the next draw
@@ -250,6 +267,12 @@ impl Root {
             applied_zoom: Cell::new(0.0),
             panels: Panels::new(),
             deferred: None,
+            machines_seen_at: 0,
+            machines_shown: false,
+            machine_here: None,
+            banner: None,
+            banner_line: None,
+            footer: (false, true),
             refs: None,
             refs_deferred: None,
             jump: None,
@@ -285,7 +308,10 @@ impl Root {
     // ---- the data the columns show
 
     pub fn refresh_rows(&mut self) {
-        self.rows = sidebar::rows(&*self.board.borrow(), &self.folded);
+        let machines = next_machines::badge_of(&self.board, self.machines_seen_at) as u32;
+        self.rows = sidebar::rows(&*self.board.borrow(), &self.folded, machines);
+        let b = self.board.borrow();
+        self.footer = (sidebar::mac_online(&b.nodes(), self.machine_here.as_deref()), b.connection().live);
         self.cursor = self.cursor.min(self.rows.len().saturating_sub(1));
     }
 
@@ -336,7 +362,12 @@ impl Root {
     pub fn sync_board(&mut self, cx: &mut Context<Self>) {
         let _s = gpui::frame_stats::span("Root: sync_board (500 ms poll)");
         self.keep_panels(cx);
+        if self.note_machines_seen() {
+            cx.notify();
+        }
         self.open_wanted_projects(cx);
+        // this Mac's banner, every poll: a grant runs out without a word from core
+        self.sync_banner(cx);
         if let Some((link, since)) = self.pending_link.clone() {
             if since.elapsed() > PENDING_LINK {
                 self.pending_link = None;
@@ -422,6 +453,29 @@ impl Root {
             Some(Row::Item { place, .. }) => self.open_place(place),
             _ => {}
         }
+    }
+
+    /// A row picked by ↩ or a click: a panel row (Pinned, Machines) opens its panel with the keys; else as `open_row`.
+    pub fn open_row_in(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        match self.rows.get(ix).and_then(Row::panel) {
+            Some(which) => self.open_side_panel(which, window, cx),
+            None => self.open_row(ix),
+        }
+    }
+
+    /// The Mac app's `sawMachines`: a Machines panel shown or gone marks Machines seen, so its failed runs stop
+    /// counting in the sidebar's red. Kept beside the panels.
+    pub(crate) fn note_machines_seen(&mut self) -> bool {
+        let shown = self.panels.held.values().any(|p| matches!(p, panels::Panel::Machines(_)))
+            && self.panels.tiles.leaves().iter().any(|t| matches!(t.content.key().and_then(|k| self.panels.held.get(&k)), Some(panels::Panel::Machines(_))));
+        if shown == self.machines_shown {
+            return false;
+        }
+        self.machines_shown = shown;
+        self.machines_seen_at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        self.panels.store.set_seen_at(self.machines_seen_at);
+        self.refresh_rows();
+        true
     }
 
     fn open_channel_by_id(&mut self, id: &str) {
@@ -771,6 +825,10 @@ impl Root {
         }
         let Some(stroke) = Stroke::from_gpui(ks) else { return false };
         let now = Instant::now();
+        // the focused panel's instructions (FLOW-4): Esc puts them away, ⌘↩ is Done, while that panel has the keys
+        if let Some(done) = self.instructions_key(&stroke, window, cx) {
+            return done;
+        }
         // a terminal has the keys: it keeps every key without ⌘ (ctrl+w, ctrl+c are the shell's), as keys.toml says;
         // ⌘ keys and the keys you set yourself still act
         if Terminals::focused(window, cx) {
@@ -830,6 +888,18 @@ impl Root {
             place
         };
         match self.keys.feed(&stroke, scope, several, false, now) {
+            // Return in the sidebar (the Mac app's sidebarKey): a heading folds or unfolds, else as sidebar.open (a panel
+            // row's panel, a place's list)
+            Outcome::Pass if scope == "sidebar" && ks.key == "enter" && ks.modifiers.number_of_modifiers() == 0 => {
+                let done = if matches!(self.rows.get(self.cursor), Some(Row::Heading { .. })) {
+                    self.open_row(self.cursor);
+                    true
+                } else {
+                    self.run("sidebar.open", window, cx)
+                };
+                cx.notify();
+                done
+            }
             Outcome::Pass => false,
             Outcome::Hold => {
                 self.status = self.keys.pending.as_ref().map(|p| p.steps.iter().map(Stroke::symbol).collect::<Vec<_>>().join(" ")).unwrap_or_default();
@@ -872,6 +942,9 @@ impl Root {
             }
         }
         match id {
+            // the focused panel's instructions (FLOW-4): Done, or put away on this Mac
+            "instructions.done" => self.instructions_done(self.panels.tiles.focused, cx),
+            "instructions.hide" => self.instructions_hide(self.panels.tiles.focused, cx),
             "view.zoom_in" => zoom::step(1, self.zoom).map(|z| self.set_zoom(z, window, true)).is_some(),
             "view.zoom_out" => zoom::step(-1, self.zoom).map(|z| self.set_zoom(z, window, true)).is_some(),
             "view.actual_size" => {
@@ -975,6 +1048,16 @@ impl Root {
                 self.reply.update(cx, |r, cx| r.focus(cx));
                 true
             }
+            // ⌥⌘S: the open thread's status lines opened from their pill, or folded back into it; with one line or
+            // none, the status line says there's nothing to fold (the Mac's StatusPills, MB-629)
+            "thread.status" => {
+                let Some(t) = self.current_thread() else { return false };
+                let lines = self.board.borrow().status(&t);
+                if !next_posts::status::toggle_pill(cx, &t, &lines) {
+                    self.status = next_posts::status::nothing_to_fold(&lines).into();
+                }
+                true
+            }
             "thread.jump_latest" => {
                 self.post_list.scroll_to(ListOffset { item_ix: self.posts.len().saturating_sub(1), offset_in_item: px(0.) });
                 true
@@ -996,6 +1079,10 @@ impl Root {
             "sidebar.first" | "sidebar.last" => {
                 self.cursor = if id == "sidebar.first" { sidebar::first(&self.rows) } else { sidebar::last(&self.rows) };
                 self.open_row_if_item();
+                true
+            }
+            "sidebar.open" if matches!(self.rows.get(self.cursor), Some(Row::Panel { .. })) => {
+                self.open_row_in(self.cursor, window, cx);
                 true
             }
             "sidebar.open" => {
@@ -1030,6 +1117,7 @@ impl Root {
                 self.select_in_view(ix, cx);
                 true
             }
+            "post.show_in_finder" => self.show_post_in_finder(cx),
             p if p.starts_with("panels.") => self.run_panels(p, window, cx),
             "view.full_screen" => {
                 window.toggle_fullscreen();
@@ -1127,6 +1215,19 @@ impl Root {
 
     // ---- drawing
 
+    /// A row that goes somewhere (a place, or a panel): its icon, its title and its count.
+    #[allow(clippy::too_many_arguments)]
+    fn side_item(base: gpui::Stateful<gpui::Div>, p: &next_theme::Palette, title: &str, badge: Option<u32>, tone: Tone, icon: &str, indent: u8) -> AnyElement {
+        base.pl(rems(0.5 + 0.9 * indent as f32))
+            .child(div().w(rems(1.4)).text_color(p.dim).text_xs().child(icon.to_string()))
+            .child(div().flex_1().overflow_hidden().whitespace_nowrap().child(title.to_string()))
+            .when_some(badge, |d, n| {
+                let (bg, fg) = if tone == Tone::NeedsYou { (p.alert, p.alert_ink) } else { (p.edge, p.text) };
+                d.child(div().px_1().rounded_full().bg(bg).text_color(fg).text_xs().child(format!("{n}")))
+            })
+            .into_any_element()
+    }
+
     fn sidebar_row(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
         let row = &self.rows[i];
@@ -1146,10 +1247,10 @@ impl Root {
             .when(current, |d| d.bg(p.surface))
             .when(on_cursor, |d| d.border_1().border_color(p.accent))
             .child(track(&self.rects, A_SIDE_ROW + i as u64))
-            .on_click(cx.listener(move |r, _, _, cx| {
+            .on_click(cx.listener(move |r, _, window, cx| {
                 r.cursor = i;
                 r.area = Area::Sidebar;
-                r.open_row(i);
+                r.open_row_in(i, window, cx);
                 cx.notify();
             }));
         match row {
@@ -1162,16 +1263,41 @@ impl Root {
                 .child(div().flex_1().child(title.to_uppercase()))
                 .when_some(*count, |d, c| d.child(format!("{c}")))
                 .into_any_element(),
-            Row::Item { title, badge, tone, icon, indent, .. } => base
-                .pl(rems(0.5 + 0.9 * *indent as f32))
-                .child(div().w(rems(1.4)).text_color(p.dim).text_xs().child(icon.clone()))
-                .child(div().flex_1().overflow_hidden().whitespace_nowrap().child(title.clone()))
-                .when_some(*badge, |d, n| {
-                    let (bg, fg) = if *tone == Tone::NeedsYou { (p.alert, p.alert_ink) } else { (p.edge, p.text) };
-                    d.child(div().px_1().rounded_full().bg(bg).text_color(fg).text_xs().child(format!("{n}")))
-                })
-                .into_any_element(),
+            Row::Item { title, badge, tone, icon, indent, .. } => Self::side_item(base, &p, title, *badge, *tone, icon, *indent),
+            Row::Panel { title, badge, tone, icon, .. } => Self::side_item(base, &p, title, *badge, *tone, icon, 0),
         }
+    }
+
+    /// The Mac app's MacStatusFooter: whether this Mac's node is online, as a link to it in Machines once it's set up here;
+    /// and a sign while live updates are off (refreshing every few seconds). Its avatar (your profile) waits for profiles.
+    fn footer_element(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = palette(cx).clone();
+        let (online, live) = self.footer;
+        let mac = div()
+            .id("side-mac")
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(track(&self.rects, A_SIDE_MAC))
+            .child(div().size(rems(0.45)).rounded_full().bg(if online { p.done } else { p.edge }))
+            .child(if online { "Mac online" } else { "Mac offline" })
+            .when(self.machine_here.is_some(), |d| {
+                d.cursor_pointer().on_click(cx.listener(|r, _, window, cx| {
+                    r.open_side_panel(sidebar::SidePanel::Machines, window, cx);
+                }))
+            });
+        div()
+            .px_3()
+            .pt_1()
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_xs()
+            .text_color(p.dim)
+            .child(mac)
+            .child(div().flex_1())
+            .when(!live, |d| d.child(div().child(track(&self.rects, A_SIDE_LIVE)).child("⚡︎̸")))
+            .into_any_element()
     }
 
     /// the sidebar's element (the `Column` view draws it)
@@ -1188,6 +1314,7 @@ impl Root {
             .border_color(p.edge)
             .child(track(&self.rects, A_SIDE))
             .child(div().id("sidebar-scroll").flex_1().overflow_y_scroll().py_2().children(side_rows))
+            .child(self.footer_element(cx))
             .child(
                 div()
                     .px_3()
@@ -1360,7 +1487,7 @@ impl Render for Root {
         };
         let side_sig = sig(&|h| {
             use std::hash::Hasher;
-            h.write(format!("{:?}|{}|{:?}|{:?}|{}", self.rows, self.cursor, self.area == Area::Sidebar, self.place, self.status).as_bytes())
+            h.write(format!("{:?}|{}|{:?}|{:?}|{}|{:?}|{:?}", self.rows, self.cursor, self.area == Area::Sidebar, self.place, self.status, self.footer, self.machine_here).as_bytes())
         });
         let mid_sig = sig(&|h| {
             use std::hash::Hasher;
@@ -1660,6 +1787,46 @@ impl Root {
         }
     }
 
+    /// The Files screen, once it's been shown.
+    pub fn files_view(&self) -> Option<Entity<next_files::FilesView>> {
+        self.files.clone()
+    }
+
+    /// ⇧F on the selected post (LocalFiles.swift's show(post:)): the first of its files that's on this Mac, in Finder;
+    /// else the status says why, and nothing opens.
+    fn show_post_in_finder(&mut self, cx: &mut Context<Self>) -> bool {
+        use next_board::pb::__buffa::oneof::block::Family as F;
+        let Some(ix) = self.post_ix else { return false };
+        let Some(post) = self.posts_view.as_ref().and_then(|v| v.read(cx).posts().get(ix).cloned()) else { return false };
+        let files: Vec<String> = post
+            .blocks
+            .iter()
+            .filter_map(|b| match &b.family {
+                Some(F::Files(f)) => Some(f.files.iter().filter_map(|x| x.file.as_option().map(|r| r.id.clone()))),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        for id in &files {
+            let here = {
+                let b = self.board.borrow();
+                b.file(id).and_then(|f| next_files::local::find(&*b, &f))
+            };
+            if let Some(p) = here
+                && next_files::local::reveal(&p)
+            {
+                return true;
+            }
+        }
+        self.status = if files.is_empty() { "That post has no file" } else { "That post's file isn't on this Mac" }.into();
+        true
+    }
+
+    /// the open thread's posts view, once one is drawn (what it shows: its text map, its status lines)
+    pub fn posts_view(&self) -> Option<Entity<next_posts::ThreadView>> {
+        self.posts_view.clone()
+    }
+
     fn select_in_view(&mut self, ix: usize, cx: &mut Context<Self>) {
         if let Some(v) = self.posts_view.clone() {
             v.update(cx, |v, cx| v.select(Some(ix), cx));
@@ -1726,24 +1893,55 @@ impl Screen for Root {
         };
         // the sidebar, while it's shown (⌘B)
         let side = if self.sidebar_shown { visible(A_SIDE_ROW, self.rows.len()) } else { vec![] };
+        let pointed = self.area == Area::Sidebar && matches!(self.rows.get(self.cursor), Some(Row::Panel { .. }));
         for i in &side {
             let (role, label) = match &self.rows[*i] {
-                Row::Item { title, badge, .. } => (Role::ListItem, badge.map_or(title.clone(), |n| format!("{title}, {n}"))),
+                Row::Item { title, badge, .. } | Row::Panel { title, badge, .. } => (Role::ListItem, badge.map_or(title.clone(), |n| format!("{title}, {n}"))),
                 Row::Heading { title, folded, .. } => (Role::Button, format!("{title}, {}", if *folded { "folded" } else { "unfolded" })),
                 Row::Label(t) => (Role::Label, t.clone()),
             };
             let mut n = Node::new(role);
             n.set_label(label);
-            if matches!(self.rows[*i], Row::Item { .. } | Row::Heading { .. }) {
+            if matches!(self.rows[*i], Row::Item { .. } | Row::Panel { .. } | Row::Heading { .. }) {
                 n.add_action(A11yAction::Click);
             }
-            n.set_selected(self.rows[*i].place() == Some(&self.place));
+            // the row the keys are on when it's a panel row (Pinned, Machines: pointed at, not opened), else the open place's
+            n.set_selected(if pointed { *i == self.cursor } else { self.rows[*i].place() == Some(&self.place) });
             bounds(A_SIDE_ROW + *i as u64, &mut n);
             nodes.push((NodeId(A_SIDE_ROW + *i as u64), n));
         }
         let mut sidebar = Node::new(Role::List);
         sidebar.set_label("Sidebar");
-        sidebar.set_children(side.iter().map(|i| NodeId(A_SIDE_ROW + *i as u64)).collect::<Vec<_>>());
+        let mut kids: Vec<NodeId> = side.iter().map(|i| NodeId(A_SIDE_ROW + *i as u64)).collect();
+        if self.sidebar_shown {
+            // the footer: Mac online or offline (a button to Machines once this Mac's node is set up), live updates off
+            let (online, live) = self.footer;
+            let words = if online { "Mac online" } else { "Mac offline" };
+            let mut mac = match &self.machine_here {
+                Some(m) => {
+                    let mut n = Node::new(Role::Button);
+                    n.set_label(format!("{words}: {m} in Machines"));
+                    n.add_action(A11yAction::Click);
+                    n
+                }
+                None => {
+                    let mut n = Node::new(Role::Label);
+                    n.set_label(words);
+                    n
+                }
+            };
+            bounds(A_SIDE_MAC, &mut mac);
+            nodes.push((NodeId(A_SIDE_MAC), mac));
+            kids.push(NodeId(A_SIDE_MAC));
+            if !live {
+                let mut n = Node::new(Role::Label);
+                n.set_label("Live updates unavailable: refreshing every few seconds");
+                bounds(A_SIDE_LIVE, &mut n);
+                nodes.push((NodeId(A_SIDE_LIVE), n));
+                kids.push(NodeId(A_SIDE_LIVE));
+            }
+        }
+        sidebar.set_children(kids);
         bounds(A_SIDE, &mut sidebar);
         if self.sidebar_shown {
             nodes.push((NodeId(A_SIDE), sidebar));
@@ -1846,11 +2044,21 @@ impl Screen for Root {
                 self.step_divider(-layout::STEP, cx);
                 true
             }
+            (A11yAction::Click, A_SIDE_MAC) if self.machine_here.is_some() => {
+                // Machines opens on the next draw, where there's a window
+                self.deferred = Some(A_SIDE_MAC);
+                true
+            }
             (A11yAction::Click, i) if (A_SIDE_ROW..A_THREADS).contains(&i) => {
                 let ix = (i - A_SIDE_ROW) as usize;
                 self.cursor = ix;
                 self.area = Area::Sidebar;
-                self.open_row(ix);
+                if matches!(self.rows.get(ix), Some(Row::Panel { .. })) {
+                    // its panel opens on the next draw, where there's a window
+                    self.deferred = Some(i);
+                } else {
+                    self.open_row(ix);
+                }
                 true
             }
             (A11yAction::Click, i) if (A_THREAD_ROW..A_REPLY).contains(&i) && self.panels.count() > 1 && self.panels.picking() => self.panel_click(i),

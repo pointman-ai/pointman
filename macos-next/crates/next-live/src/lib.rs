@@ -5,6 +5,7 @@
 //! draw again. Nothing here needs tokio: the client does its own I/O on its own runtime, and its futures are
 //! `futures::executor::block_on`'d on these two threads.
 
+pub mod local;
 pub mod open;
 /// A pane's edits applied the one way core, the node and the Swift app apply them: the node's own file, shared as it is,
 /// with its test of every case in proto/fixtures/panes/edits.json.
@@ -98,6 +99,8 @@ struct State {
     terminal_config: next_board::TerminalConfig,
     /// your `app.mac.updates` (GetConfig); None until core has said (on, app.toml's default)
     mac_updates: Option<bool>,
+    /// who controls a machine's panes from another device, as `pane.controlled` said (the banner's, EXT-60)
+    controlled: next_board::controlled::Controlled,
     /// this Mac's device's `shares`, as ListDevices has it; None until it's listed
     shares_panes: Option<bool>,
     /// post id -> its thread, as GetPost said; None: core didn't give one (gone, not yours), so it isn't asked again
@@ -132,6 +135,10 @@ struct Shared {
     inputs: Mutex<panes::Inputs>,
     /// the stream ended for good (core turned it down): nothing more goes up it
     stream_gone: AtomicBool,
+    /// this Mac's node as it says itself (local.rs), while the app is attached to it
+    local: Mutex<Option<next_board::machines::LocalFacts>>,
+    /// the session with it, once the workspace is known
+    local_node: Mutex<Option<local::LocalNode>>,
 }
 
 impl Shared {
@@ -221,6 +228,8 @@ impl LiveBoard {
             trace_asks: Mutex::new(trace_tx),
             inputs: Mutex::default(),
             stream_gone: AtomicBool::new(false),
+            local: Mutex::new(None),
+            local_node: Mutex::new(None),
         });
         shared.want(Want::Everything);
         let (s, c) = (shared.clone(), client.clone());
@@ -249,6 +258,44 @@ impl LiveBoard {
                         eprintln!("pointman-next: this Mac's device key: {why}");
                         *shared.device.lock().unwrap() = Some(DeviceState::Problem(why));
                         shared.changed();
+                    }
+                }
+            })
+            .unwrap();
+    }
+
+    /// This Mac's node over its local API (MB-730; local.rs), as the Mac app's attachToNode: attached once the
+    /// workspace is known (GetMe), signed with this Mac's device key, its state on This Mac's row in `nodes()` at once.
+    /// Read-only. Asked again every 15 s while core can't say which workspace.
+    pub fn attach_local(&self, key: DeviceKey) {
+        let sign: local::Sign = Arc::new(move |p: &str| key.sign(p).map(|s| (s.device, s.signature)).map_err(|e| e.to_string()));
+        self.attach_local_with(local::LocalNode::new(sign, Arc::new(|_| {})));
+    }
+
+    fn attach_local_with(&self, mut node: local::LocalNode) {
+        let weak = Arc::downgrade(&self.shared);
+        node.on_change = Arc::new(move |s: Option<local::LocalState>| {
+            if let Some(shared) = weak.upgrade() {
+                *shared.local.lock().unwrap() = s.map(|s| s.facts());
+                shared.changed();
+            }
+        });
+        let (shared, client) = (self.shared.clone(), self.client.clone());
+        std::thread::Builder::new()
+            .name("live-local".into())
+            .spawn(move || {
+                while !shared.stopped.load(Ordering::Relaxed) {
+                    let me: Result<Value, String> = call(&client, "GetMe", json!({}));
+                    if let Some(ws) = me.ok().and_then(|me| me["me"]["workspaces"][0]["id"].as_str().filter(|w| !w.is_empty()).map(String::from)) {
+                        node.start(&ws);
+                        *shared.local_node.lock().unwrap() = Some(node);
+                        return;
+                    }
+                    for _ in 0..150 {
+                        if shared.stopped.load(Ordering::Relaxed) {
+                            return;
+                        }
+                        std::thread::sleep(Duration::from_millis(100));
                     }
                 }
             })
@@ -300,6 +347,7 @@ impl Drop for LiveBoard {
     fn drop(&mut self) {
         self.shared.stopped.store(true, Ordering::Relaxed);
         self.shared.want(Want::Stop);
+        self.shared.local_node.lock().unwrap().take();
     }
 }
 
@@ -627,6 +675,11 @@ fn apply(shared: &Shared, event: pb::Event) {
         Some(P::ConfigUpdated(_)) => shared.want(Want::Config),
         // pinned or unpinned, here or on another device: your pins again (an event's pin has no names for its row)
         Some(P::PinAdded(_) | P::PinRemoved(_)) => shared.want(Want::Pins),
+        // a pane of yours controlled from a device, or no longer: this Mac's banner, if it names this Mac (EXT-60)
+        Some(P::PaneControlled(c)) => {
+            shared.state.lock().unwrap().controlled.take(&c, next_board::unix_now());
+            shared.changed();
+        }
         // a held trace's run did more, or one started or ended: its newest page again
         Some(P::RunEvents(_)) => traces::heard(shared, Some(thread.as_str()).filter(|t| !t.is_empty())),
         Some(P::RunUpdated(r)) => {
@@ -779,8 +832,10 @@ impl Board for LiveBoard {
         self.shared.device.lock().unwrap().clone()
     }
 
+    /// core's list, with this Mac's node as it says itself (local.rs)
     fn nodes(&self) -> Vec<Node> {
-        self.shared.state.lock().unwrap().nodes.clone()
+        let nodes = self.shared.state.lock().unwrap().nodes.clone();
+        next_board::machines::with_local(nodes, self.shared.local.lock().unwrap().as_ref())
     }
 
     fn holds_terminal(&self, id: &str) -> bool {
@@ -1013,6 +1068,10 @@ impl Board for LiveBoard {
         self.shared.state.lock().unwrap().mac_updates.unwrap_or(true)
     }
 
+    fn controlled(&self) -> next_board::controlled::Controlled {
+        self.shared.state.lock().unwrap().controlled.clone()
+    }
+
     fn shares_panes(&self) -> Option<bool> {
         self.shared.state.lock().unwrap().shares_panes
     }
@@ -1044,7 +1103,10 @@ pub fn open_from_env() -> next_board::SharedBoard {
         (Ok(server), Ok(token)) if !server.is_empty() && !token.is_empty() => {
             let board = LiveBoard::open(&server, &token);
             match DeviceKey::this_mac() {
-                Some(key) => board.register_device(key, &token, device_mark()),
+                Some(key) => {
+                    board.attach_local(key.clone());
+                    board.register_device(key, &token, device_mark());
+                }
                 None => *board.shared.device.lock().unwrap() = Some(DeviceState::Problem(next_device::Problem::NoEnclave.to_string())),
             }
             std::rc::Rc::new(std::cell::RefCell::new(board))
@@ -1113,6 +1175,67 @@ mod tests {
         let early = b.shared.early.lock().unwrap();
         assert_eq!(early.len(), MOST_EARLY);
         assert_eq!(early["term_0"].len(), MOST_PENDING);
+    }
+
+    /// This Mac's node over its local API (local.rs): core has its node offline, the node says its stream to core is up,
+    /// so This Mac's row is online with the node's version, and machine_away says so; the node gone, it's core's again.
+    #[test]
+    fn this_macs_row_follows_its_node_over_the_local_api() {
+        let (url, _) = next_device::stand_in::core(|method, path, _| match (method, path.split('?').next().unwrap()) {
+            ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+            ("GET", r) if r.ends_with("/nodes") => (200, json!({"nodes": [
+                {"id": "node_4", "name": "studio", "machine": {"id": "machine_4", "name": "studio"}, "online": false, "version": "0.4.0", "via": "VIA_STREAM"},
+                {"id": "node_5", "name": "nixos", "machine": {"id": "machine_5", "name": "nixos"}, "online": true, "via": "VIA_STREAM"}]})),
+            _ => (200, json!({})),
+        });
+        let b = LiveBoard::open(&url, "tok");
+        wait_for("the nodes", || b.nodes().len() == 2);
+        let studio = pb::MachineRef { id: "machine_4".into(), name: "studio".into(), ..Default::default() };
+        assert!(next_board::machine_away(&studio, &b.nodes()), "core has it offline");
+        let said: Arc<Mutex<Option<std::sync::mpsc::Sender<String>>>> = Arc::default();
+        let mut node = local::LocalNode::new(Arc::new(|_: &str| Ok(("AAAA-BBBB-CCCC-DDDD".into(), "c2ln".into()))), Arc::new(|_| {}));
+        let (keep, connects) = (said.clone(), Arc::new(AtomicU64::new(0)));
+        node.connect = Arc::new(move |_: &str| {
+            if connects.fetch_add(1, Ordering::Relaxed) > 0 {
+                return Err("connection refused".into());
+            }
+            let (tx, rx) = std::sync::mpsc::channel::<String>();
+            for line in [
+                json!({"t": "hello", "v": 1, "machine": "studio", "challenge": "Tm9kZQ=="}),
+                json!({"t": "local_attached", "machine": "studio"}),
+                json!({"t": "res", "id": 1, "ok": true, "state": {"machine": "studio", "version": "0.4.13", "core": {"up": true}}}),
+            ] {
+                tx.send(line.to_string()).unwrap();
+            }
+            *keep.lock().unwrap() = Some(tx);
+            struct Socket(std::sync::mpsc::Receiver<String>);
+            impl local::LocalSocket for Socket {
+                fn send(&mut self, _: &str) -> Result<(), String> {
+                    Ok(())
+                }
+                fn receive(&mut self) -> Result<Option<String>, String> {
+                    match self.0.recv_timeout(Duration::from_millis(10)) {
+                        Ok(t) => Ok(Some(t)),
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Ok(None),
+                        Err(_) => Err("dropped".into()),
+                    }
+                }
+                fn close(&mut self) {}
+            }
+            Ok(Box::new(Socket(rx)) as Box<dyn local::LocalSocket>)
+        });
+        node.waits = (Duration::from_millis(20), Duration::from_millis(40));
+        let before = b.version();
+        b.attach_local_with(node);
+        wait_for("This Mac's row online", || b.nodes()[0].online);
+        assert_eq!(b.nodes()[0].version.as_deref(), Some("0.4.13"), "the node's own version");
+        assert!(b.nodes()[1].online, "nixos as core has it");
+        assert!(!next_board::machine_away(&studio, &b.nodes()));
+        assert!(b.version() > before, "the window hears it");
+        // the node goes: core's word again
+        said.lock().unwrap().take();
+        wait_for("This Mac's row as core has it", || !b.nodes()[0].online);
+        assert_eq!(b.nodes()[0].version.as_deref(), Some("0.4.0"));
     }
 
     fn wait_for(what: &str, mut ok: impl FnMut() -> bool) {
@@ -1312,6 +1435,34 @@ mod tests {
         assert!(!away);
         assert_eq!(next_board::row_action(false, away, b.device_state().as_ref()), next_board::RowAction::OpenHere);
         assert_eq!(b.nodes().len(), 1, "updated in place");
+    }
+
+    /// Core's `pane.controlled` (as the stream sends it) is kept for the banner, and one with no `until` ends it; the
+    /// view draws again each time.
+    #[test]
+    fn pane_controlled_keeps_a_grant_until_one_ends_it() {
+        let (url, _) = next_device::stand_in::core(|_, _, _| (200, json!({})));
+        let b = LiveBoard::open(&url, "tok");
+        let until = next_board::controlled::rfc3339(next_board::unix_now() + 3600);
+        let said = |until: Option<&str>| -> pb::Event {
+            let mut c = json!({"pane": {"id": "pane_31"}, "machine": {"name": "studio"}, "extension": {"id": "screen"},
+                "by": {"id": "mem_9", "name": "james"}, "device": {"id": "dev_4", "name": "James's iPad"}});
+            if let Some(u) = until {
+                c["until"] = json!(u);
+            }
+            serde_json::from_value(json!({"paneControlled": c})).unwrap()
+        };
+        let v = b.version();
+        apply(&b.shared, said(Some(&until)));
+        assert!(b.version() > v, "the view draws again");
+        let now = next_board::unix_now();
+        let c = b.controlled();
+        let here = c.here(Some("studio"), None, now);
+        assert_eq!(here.len(), 1);
+        assert_eq!(next_board::controlled::words(here[0], None), "@james is controlling this Mac from James's iPad");
+        assert!(c.here(Some("nixos"), None, now).is_empty(), "another Mac's banner shows nothing");
+        apply(&b.shared, said(None));
+        assert!(b.controlled().here(Some("studio"), None, now).is_empty(), "ended");
     }
 
     #[test]

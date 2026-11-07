@@ -308,6 +308,18 @@ impl MachinesView {
         cx.notify();
     }
 
+    /// The keys on a machine's row, scrolled into view (a reference to it: Open a Reference… on a post). False: no
+    /// machine of that name here.
+    pub fn point_at(&mut self, machine: &str, cx: &mut Context<Self>) -> bool {
+        if self.place(machine).is_none() {
+            return false;
+        }
+        self.at = Some(Stop::Machine(machine.to_string()));
+        self.reveal = true;
+        cx.notify();
+        true
+    }
+
     /// The keys to Machines itself, on its first row if none has them.
     pub fn take_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.at.is_none() {

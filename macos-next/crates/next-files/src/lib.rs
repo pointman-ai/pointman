@@ -19,6 +19,7 @@
 
 pub mod compare;
 pub mod fmt;
+pub mod local;
 pub mod native;
 pub mod zoom;
 
@@ -56,6 +57,7 @@ const A_CAPTION: u64 = 181_003;
 const A_PREV: u64 = 181_004;
 const A_NEXT: u64 = 181_005;
 const A_COMPARE: u64 = 181_006;
+const A_FINDER: u64 = 181_007;
 const A_VERSION: u64 = 181_010;
 const A_COMPOSER: u64 = 181_100;
 const A_STAMP: u64 = 181_101;
@@ -183,6 +185,8 @@ pub struct FilesView {
     /// a click on the image pins the next note there
     pin_mode: bool,
     pending_pin: Option<(f64, f64)>,
+    /// where the open file is on this Mac, when it is (`local`): its page offers Show in Finder
+    here: Option<PathBuf>,
     status: String,
     keys: Keys,
     page: ScrollHandle,
@@ -243,6 +247,7 @@ pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView>
             stamp: true,
             pin_mode: false,
             pending_pin: None,
+            here: None,
             status: String::new(),
             keys: Keys::builtin(),
             page: ScrollHandle::new(),
@@ -494,6 +499,7 @@ impl FilesView {
         self.zoom = zoom::ImageZoom::default();
         self.panning = None;
         self.comparing = None;
+        self.here = self.file.as_ref().and_then(|f| local::find(&*self.board.borrow(), f));
         self.status = if self.file.is_some() { String::new() } else { format!("{id} isn't on the board any more") };
         self.page.set_offset(gpui::point(px(0.), px(0.)));
         cx.notify();
@@ -728,6 +734,37 @@ impl FilesView {
         native && self.comparing.is_none() && native::zoom_key(VIEWER, by)
     }
 
+    /// The open image's box in the window, as last drawn: None for anything else.
+    pub fn image_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.image_geometry().map(|(_, _, b)| b)
+    }
+
+    /// The image's spot under a point in the window (0…1 across and down), as it's zoomed now: None off the image.
+    pub fn spot_at(&self, at: Point<Pixels>) -> Option<(f32, f32)> {
+        let (fit, bx, b) = self.image_geometry()?;
+        self.zoom.clamped(fit, bx).spot((f32::from(at.x - b.origin.x), f32::from(at.y - b.origin.y)), fit, bx)
+    }
+
+    /// How far the page is scrolled down (0 at its top, less below).
+    pub fn page_offset(&self) -> Pixels {
+        self.page.offset().y
+    }
+
+    /// A double-click on the image (MediaViews.swift's doubleClicked): zoomed in, back to fit; at fit, 100% (or twice
+    /// fit) about the point. `backing`: the window's pixels a point.
+    fn double_clicked(&mut self, at: Point<Pixels>, backing: f32, cx: &mut Context<Self>) {
+        self.panning = None;
+        let Some((fit, bx, b)) = self.image_geometry() else { return };
+        if self.zoom.zoomed_in() {
+            self.set_zoom(zoom::ImageZoom::default(), cx);
+            return;
+        }
+        let width = self.shown_version().and_then(main).and_then(|r| r.width).map(|w| w as f32 / backing.max(1.));
+        let one = width.map(|w| w / fit.0.max(1.)).filter(|s| *s > 1.05).unwrap_or(2.);
+        let p = (f32::from(at.x - b.origin.x) - bx.0 / 2., f32::from(at.y - b.origin.y) - bx.1 / 2.);
+        self.set_zoom(self.zoom.zoomed(one, p, fit, bx), cx);
+    }
+
     /// The point is over what shows of the image: the page cuts off what it has scrolled away.
     fn over_image(&self, at: Point<Pixels>, b: Bounds<Pixels>) -> bool {
         b.contains(&at) && self.rects.borrow().get(&A_PAGE).is_some_and(|page| page.contains(&at))
@@ -831,16 +868,21 @@ impl FilesView {
         }
     }
 
-    /// The file in Finder, when it's on this Mac too (in its watched folder).
+    /// The file in Finder, when it's on this Mac too: in its watched folder, with one of its sizes (`local`).
     pub fn show_in_finder(&mut self, cx: &mut Context<Self>) {
         let Some(f) = &self.file else { return };
-        let root = self.board.borrow().folder("").and_then(|r| r.root);
-        let here = root.map(|r| PathBuf::from(r).join(&f.path)).filter(|p| p.exists());
-        self.status = match here {
-            Some(p) if native::reveal(&p) => format!("Shown in Finder: {}", p.display()),
+        // looked at again first: it may have gone
+        self.here = local::find(&*self.board.borrow(), f);
+        self.status = match &self.here {
+            Some(p) if local::reveal(p) => format!("Shown in Finder: {}", p.display()),
             _ => "That file isn't on this Mac".into(),
         };
         cx.notify();
+    }
+
+    /// Where the open file is on this Mac, as last looked at (its page's Show in Finder shows while it is).
+    pub fn here(&self) -> Option<&std::path::Path> {
+        self.here.as_deref()
     }
 
     fn on_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -1118,7 +1160,11 @@ impl FilesView {
                     .children(pins)
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |v, e: &MouseDownEvent, _, cx| {
+                        cx.listener(move |v, e: &MouseDownEvent, window, cx| {
+                            if !v.pin_mode && e.click_count == 2 {
+                                v.double_clicked(e.position, window.scale_factor(), cx);
+                                return;
+                            }
                             if !v.pin_mode {
                                 v.press_image(e.position);
                                 cx.notify();
@@ -1244,7 +1290,31 @@ impl FilesView {
                             .min_w_0()
                             .child(track(&self.rects, A_TITLE))
                             .child(div().text_xl().font_weight(FontWeight::BOLD).truncate().child(f.name.clone()))
-                            .child(div().text_sm().text_color(p.dim).truncate().child(f.path.clone())),
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .min_w_0()
+                                    .child(div().text_sm().text_color(p.dim).truncate().child(f.path.clone()))
+                                    // on this Mac too (`local`): files.show_in_finder, ⇧F
+                                    .when(self.here.is_some(), |d| {
+                                        d.child(
+                                            div()
+                                                .id("files-finder")
+                                                .relative()
+                                                .flex_none()
+                                                .px_1()
+                                                .rounded_sm()
+                                                .text_xs()
+                                                .text_color(p.accent)
+                                                .cursor_pointer()
+                                                .child(track(&self.rects, A_FINDER))
+                                                .child("Show in Finder")
+                                                .on_click(cx.listener(|v, _: &ClickEvent, _, cx| v.show_in_finder(cx))),
+                                        )
+                                    }),
+                            ),
                     )
                     .children(pager)
                     .child(
@@ -2008,6 +2078,9 @@ impl Screen for FilesView {
                     page.push(NodeId(id));
                 }
             }
+            if self.here.is_some() && add(A_FINDER, Role::Button, "Show in Finder".into(), true, &mut nodes) {
+                page.push(NodeId(A_FINDER));
+            }
             if let Some(other) = self.compare_target()
                 && add(A_COMPARE, Role::Button, format!("Compare with v{}", other.number), true, &mut nodes)
             {
@@ -2201,6 +2274,7 @@ impl Screen for FilesView {
             (A11yAction::Click, A_COMPARE) => {
                 self.compare(cx);
             }
+            (A11yAction::Click, A_FINDER) => self.show_in_finder(cx),
             (A11yAction::Click, A_DONE) => self.end_compare(cx),
             (A11yAction::Increment | A11yAction::Decrement, A_DIVIDER) => {
                 let by = if req.action == A11yAction::Increment { 0.1 } else { -0.1 };
@@ -2486,6 +2560,30 @@ mod tests {
         let b = rect(&v, cx, A_VIEWER).unwrap();
         scroll(cx, b.center(), 15., TouchPhase::Moved, false);
         assert_eq!(v.read_with(cx, |v, _| v.zoom.scale), 1., "still the page's");
+    }
+
+    #[gpui::test]
+    fn a_double_click_on_the_image_goes_between_fit_and_twice_fit_at_the_pointer(cx: &mut TestAppContext) {
+        let (v, cx) = shown(cx);
+        let b = rect(&v, cx, A_VIEWER).unwrap();
+        let at = b.origin + gpui::point(b.size.width * 0.5, b.size.height * 0.3);
+        let before = spot_at(&v, cx, at);
+        let double = |cx: &mut gpui::VisualTestContext| {
+            for n in 1..=2 {
+                let m = gpui::Modifiers::none();
+                cx.simulate_event(MouseDownEvent { button: MouseButton::Left, position: at, modifiers: m, click_count: n, first_mouse: false });
+                cx.simulate_event(MouseUpEvent { button: MouseButton::Left, position: at, modifiers: m, click_count: n });
+            }
+            cx.run_until_parked();
+        };
+        // at fit: in, to 100% (the fixture's 960 pixels, two a point, are under its fit: twice fit), at the pointer
+        double(cx);
+        assert_eq!(v.read_with(cx, |v, _| v.zoom.scale), 2.);
+        let after = spot_at(&v, cx, at);
+        assert!((after.0 - before.0).abs() < 1e-3 && (after.1 - before.1).abs() < 1e-3, "{before:?} → {after:?}");
+        // zoomed in: back to fit
+        double(cx);
+        assert_eq!(v.read_with(cx, |v, _| v.zoom), zoom::ImageZoom::default());
     }
 
     #[gpui::test]

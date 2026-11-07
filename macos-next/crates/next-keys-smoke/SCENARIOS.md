@@ -2,10 +2,10 @@
 
 The SwiftUI app's keys-smoke (`macos/Tools/keys-smoke`) has **83 scenarios**: the 27 numbered sections
 of its default run (`main.swift`) and its 56 `KEYS_SMOKE_ONLY` groups. Each is one or more GPUI tests in
-`src/scenarios.rs` (117 in all), named for it: `sNN_…` for a section, `g_<group>_…` for a group. A scenario Next has part
+`src/scenarios.rs` (130 in all), named for it: `sNN_…` for a section, `g_<group>_…` for a group. A scenario Next has part
 of is split: what Next has is a test, the rest `#[ignore = "needs …"]`.
 
-Status on 2026-11-07 (round 4, and s08 by keys since): **55 pass, 0 fail, 63 ignored** on the Mac (`cargo test -p next-keys-smoke`;
+Status on 2026-11-07 (round 4, s08 by keys, and the rounds since; round 17 took 8 off ignore: Show more, the status pill, ⇧F Show in Finder, the image's zoom, a pane's instructions, a post's machine by ⌥⌘L, a member's Traces kept for and Today's cards by clicks): **73 pass, 0 fail, 57 ignored** on the Mac (`cargo test -p next-keys-smoke`;
 `-- --include-ignored` runs the ignored ones too, and each fails with what it needs). Round 4 sorted the ignored into
 (a) what Next has and only needs hosting or wiring, and (b) what Next doesn't have yet (below), and made every (a) pass:
 **(a) 10 pass, 0 fail, 0 ignored; (b) 63 ignored.** Round 3 (44 pass, 0 fail, 68 ignored) added the terminal beside the thread (vel29/term2's,
@@ -22,7 +22,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | | | | | | `s01_shift_enter_and_opt_enter_break_the_line` | pass |
 | 1b | main.swift:4149, 3102 | `escape`; vim: `b d w u 0 c w y i w p`, `enter` | reply box | vim off: Esc leaves for the posts; vim on: normal mode, edits, ↩ sends | `s01b_esc_leaves_the_reply_box` | pass |
 | | | | | | `s01b_vim_keys_in_the_reply_box` | pass: Esc, the block, b dw u 0 cw yw p, ↩ sends |
-| 1c | main.swift:4224 | none | posts | Show more stays open through an edit, a new post, reopening | `s01c_show_more_stays_open` | ignored: Show more on long posts |
+| 1c | main.swift:4224 | none | posts | Show more stays open through an edit, a new post, reopening | `s01c_show_more_stays_open` | pass: a long post folds after 8 lines (next-posts' fold.rs), its `fold-post` opens it (399 → 900 pt), open through its ask answered, a status line and a post coming in, and the thread opened again; Show less folds it back to 399 |
 | 1d | main.swift:4349 | pastes, `z`, `shift+enter` | reply box | every paste goes in whole, no stall over 3 s | `s01d_a_paste_goes_in_whole` | pass |
 | 1e | main.swift:4297 | clicks | a thread panel | Other… opens its field, not the picture; a face opens the profile | `s01e_decision_card_other_click` | ignored: decision cards' Other… field and profiles |
 | 1f | main.swift:4305 | `shift+enter`, `opt+enter` | decision card's field | ⇧↩ ⌥↩ are new lines, not a send | `s01f_decision_card_own_words_newlines` | ignored: decision cards' Other… field |
@@ -62,10 +62,13 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | 14 | main.swift:5556 | `j`, `enter`, `delete`, `e` | Needs you | ↩ approves after the owner's check; ⌫ denies; e dismisses | `s14_approvals_by_keys` | ignored: approvals in Needs you |
 | newest | main.swift:270 | none | thread panel | a long thread opens at its newest post and stays there | `g_newest_post_in_sight` | pass: read from the tree, through resizes and a new post |
 | drop | main.swift:649 | `cmd+d`, `cmd+w` | thread + page panel | Rota dropped on a page panel's halves | `g_drop_on_a_page_panel` | ignored: the page panel (a native web view in a panel) and dropping on it |
-| media | main.swift:1033 | `cmd+=`, `cmd+0`, scroll | file viewer | zoom an image at the pointer; ⌘= ⌘0 the image only | `g_media_zoom` | ignored: the file viewer's zoom keys (⌘= ⌘0 on an image) |
+| media | main.swift:1033 | `cmd+=`, `cmd+0`, scroll, double-click | file viewer | zoom an image at the pointer; ⌘= ⌘0 the image only | `g_media_zoom` | pass: a wheel zooms at the pointer at 100%, 150%, 75%, the page still; a double-click fits; ⌘= ⌘0 the image's, the app at 100%; at fit the page scrolls; a thread's inline image scrolls the thread |
+| | | | | | `g_media_zoom_video_and_pdf` | ignored: a video's frame and a PDF zoom in AVKit's and PDFKit's own views, which a test window can't host |
 | files | PanelRoutes.swift:36 | none | two thread panels | a member link opens a profile panel | `g_files_profile_panel` | ignored: profiles (a profile panel) |
 | market | main.swift:2106 | `c a m enter`, `i h t / delete b`, `shift+cmd+x` | Extensions search | Extensions by keys; ⇧⌘X; sidebar lists open as panels | `g_market_extensions_by_keys` | ignored: the Extensions marketplace (go.extensions) |
 | updates | Updates.swift:9 | `enter`/`escape` on the prompt, `ctrl+cmd+u` | reply box, prompt | a ready build waits for a half-typed reply | `g_updates_prompt` | pass: check and prompt only (no Restart Now: Next fetches and installs nothing yet), the fixture's list; Air: keys-smoke-ax.sh |
+| control banner | Control.swift:230 | none | sidebar | core's `pane.controlled` for this Mac opens the banner, not for another Mac; Stop | `g_controlled_banner` | pass: read-only (Stop greyed until VEL-46: it ends the grant on core), its own window that leaves the keys where they are; Air: keys-smoke-ax.sh, with a grant from POINTMAN_NEXT_CONTROLLED |
+| sidebar panels | MainWindow.swift:749 | `j`, `l` ×2, `opt+cmd+1`, `enter` | sidebar | Pinned and Machines rows open their panels (j only points; again brings it forward); Machines red until looked at | `g_sidebar_panel_rows` | pass: Next-only (the Mac app's main.swift:2305 does Needs you's and Extensions' rows); Air: keys-smoke-ax.sh |
 | node | main.swift:2738 | none |  | This Mac's node registers, names, settings | `g_node_this_mac` | ignored: This Mac's node |
 | profiles | main.swift:3015 | `tab` | reply box | Tab completes /spawn --profile, then the profile | `g_profiles_spawn_tab_completion` | ignored: /spawn completion in the reply box |
 | replies | main.swift:3380 | `k enter`, `i`, `shift+g q`, `f` | posts | ↩ opens a side thread; i types; Q quotes; F follows | `g_replies_side_threads` | ignored: side threads (post.open_side, post.quote, post.follow) |
@@ -73,7 +76,8 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | control | Control.swift:77 | `ctrl+cmd+r`, `escape escape` | screen pane | take and give back control of a Mac | `g_control_screen_pane` | ignored: the screen pane |
 | sideinpanel | SideInPanel.swift:16 | `opt+cmd+arrows`, `shift+cmd+o`, `cmd+w` | side thread | a side thread inside its thread's panel | `g_sideinpanel_side_thread_keys` | ignored: side threads inside a thread's panel |
 | signinkeep | SignInKeep.swift:164 | `/github add`, `enter`, `escape` | reply box | the sign-in form outlives its page | `g_signinkeep_sign_in_form` | ignored: the reply box's sign-in form and the page panel |
-| tracekeep | TraceKeep.swift:43 | `right`, `left`, `enter`, `escape` | Settings | trace retention by → ←, confirm when shorter | `g_tracekeep_trace_retention` | ignored: Settings › Privacy & Security's trace retention |
+| tracekeep | TraceKeep.swift:43 | `right`, `left`, `enter`, `escape` | Settings | trace retention by → ←, confirm when shorter | `g_tracekeep_a_members_row_reads` | pass: Privacy & Security, → ↓ to Traces kept for: it reads the workspace's 90 days, → changes nothing, ← goes back to the pages |
+| | | | | | `g_tracekeep_an_owners_changes` | ignored: changing it (UpdateWorkspace, a write: VEL-46) |
 | awake | AwakeKeys.swift:58 | `2`, `4`, `z`, `enter`, `escape` | Settings › Machines | Keep awake's modes by keys | `g_awake_keep_awake_keys` | ignored: Keep awake's keys (modes, Z) in Settings › Machines |
 | settings | SettingsKeys.swift:9 | `down j k up`, `ctrl+tab`, `/`, `escape` | Settings sidebar | pages by arrows and jk; rows; search; sheets | `g_settings_window` | pass |
 | | | | | | `g_settings_keys` | pass |
@@ -89,7 +93,8 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | read | ReadCards.swift:34 | `enter`, `escape`, `delete` | read card | ↩ approves, Esc closes, ⌫ denies | `g_read_approval_card` | ignored: approvals (the read card) |
 | clicks | CardClicks.swift:374 | clicks | lists and cards | a click on a card's words opens it | `g_clicks_on_a_thread_rows_words` | pass |
 | | | | | | `g_clicks_on_inbox_rows` | pass |
-| | | | | | `g_clicks_on_other_cards` | ignored: Needs you's records, search results, task cards, Today's cards |
+| | | | | | `g_clicks_on_todays_cards` | pass: a Waiting on you card and Done today's linked line open their thread on a click on their words and on their padding, Today staying |
+| | | | | | `g_clicks_on_other_cards` | ignored: Needs you's records, search results, task cards |
 | refposts | RefPosts.swift:15 | `shift+2`, `p`, `u`, `t`, `w` | sidebar, posts | @ opens mentions; P U T W open what a post refers to | `g_refposts_mentions_and_post_refs` | ignored: sidebar.mention and post.author, replied_to, task, workflow |
 | navkeys | NavKeys.swift:17 | `opt+cmd+left/right`, `ctrl+w h/l`, `escape`, `h`, `l` | posts, reply box, list, sidebar | the keys move panel → list → sidebar and back; Esc reply → posts | `g_navkeys_columns` | pass |
 | | | | | | `g_navkeys_panels` | pass |
@@ -99,8 +104,9 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | | | | | | `g_refs_typed_words_and_numbers` | pass |
 | | | | | | `g_refs_says_why_where_it_has_none` | pass |
 | | | | | | `g_refs_sidebar_you_and_your_profile` | ignored: profiles |
-| | | | | | `g_refs_post_author_machine_and_tasks` | ignored: profiles, the Machines panel, task cards |
-| finder | Finder.swift:33 | `shift+f` | posts, file page | ⇧F reveals the file in Finder | `g_finder_show_in_finder` | ignored: post.show_in_finder (⇧F) on a post |
+| | | | | | `g_refs_post_machine_opens_machines_at_it` | pass: ⌥⌘L on a selected post is "<author>'s post": its author (whose row says profiles aren't in Next yet; ↩ there leaves the picker up and says so), its machine, its tasks; `mac` ↩ opens the Machines panel at mac-m4 |
+| | | | | | `g_refs_post_tasks_and_author` | ignored: task cards and profiles (their rows say so) |
+| finder | Finder.swift:33 | `g>g`, `j`, `shift+f` | posts, file page | ⇧F reveals the file in Finder | `g_finder_show_in_finder` | pass: in the watched folder with one of its sizes, ⇧F on the post and on its page reveal it (recorded); another size, missing, no file: says so; gone: Show in Finder goes |
 | sidebar | main.swift:789 | `g g j k f`, `n r m u`, `d d`, `shift+j/k`, `opt+cmd+1` | sidebar | move, fold, group, rename, delete, restore; ⌥⌘1 | `g_sidebar_keys` | pass |
 | | | | | | `g_sidebar_editing` | ignored: sidebar editing (sidebar.new_group, move, rename, delete, undo) and Extensions |
 | todaybadge | TodayBadge.swift:11 | none | sidebar | Today shows Needs you's red badge while something waits | `g_todaybadge_waiting_on_you` | ignored: needs_you.changed events and Today's Waiting on you setting |
@@ -126,14 +132,14 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | | | | | | `g_workflows_editor_keys` | ignored: the editor's keys (toggle, test, delete, save, run_test say not built yet) |
 | graph | GraphKeys.swift:98 | `opt+cmd+g`, `h j k l`, `g g`, `enter`, `o d f [ ] v` | workflow graph | the graph by keys | `g_graph_keys` | pass |
 | | | | | | `g_graph_go_workflows_and_graph_extras` | ignored: the graph's Test pass, draft diff and reject |
-| instructions | Instructions.swift:11 | `escape`, `cmd+enter` | a pane | a pane's instructions card | `g_instructions_pane_card` | ignored: panes' instructions cards |
+| instructions | Instructions.swift:11 | `escape`, `cmd+enter` | a pane | a pane's instructions card | `g_instructions_pane_card` | pass: a layout's thread panel with `instructions` from @board shows the card (`pane-instructions`, -text, -done, -hide); another panel's Esc leaves it; Esc with its panel's keys puts it away, kept in the layout, its tab (`pane-instructions-show`) brings it back; in its reply box Esc is the box's and ⌘↩ is Done (left out of the next save, the thread and @board kept); new ones show again; cut to 4,000 characters; Hide, the tab and Done by AX clicks. Its AX twin opens on a kept panels.json with the card |
 | voice | VoiceKeys.swift:35 | `up down j k space opt+left/right enter escape` | voice picker | pick an agent's voice by keys | `g_voice_picker` | ignored: the voice picker |
 | call | CallKeys.swift:16 | `m h f enter escape` | call pane | mute, hand, invite, end | `g_call_pane_keys` | ignored: calls |
 | share | ShareKeys.swift:13 | `] s c shift+s` | call pane | shares in a call | `g_share_in_a_call` | ignored: calls |
 | calls | CallStartKeys.swift:66 | `shift+cmd+h`, `opt+cmd+3`, `opt+enter` | thread | start, join, open a call | `g_calls_start_and_join` | ignored: calls (thread.start_call, go.call) |
 | tracenav | TraceNav.swift:11 | `j k enter escape / opt+enter` | trace navigator | move the list; ↩ opens the trace with the keys; Esc back; / searches | `g_tracenav_keys` | pass |
 | | | | | | `g_tracenav_tree_follows_the_keys_into_the_trace` | pass |
-| statuspill | StatusPill.swift:11 | `opt+cmd+s` | thread | status lines as one pill | `g_statuspill_status_lines` | ignored: the thread's status pill (thread.status) |
+| statuspill | StatusPill.swift:11 | `opt+cmd+s` | thread | status lines as one pill | `g_statuspill_status_lines` | pass: one late and two waiting are one `status-pill` ("1 late, 2 waiting"), folded; ⌥⌘S (`thread.status` in `Root::run`) opens it and folds it; open, it stays open leaving the thread and coming back; a line coming in folds it; one line is its row and ⌥⌘S says "Only one line here, already in full" |
 | threadarchive | ArchivedThreads.swift:80 | `ctrl+cmd+e`, `r`, `escape` | list, thread | archive and unarchive threads | `g_threadarchive_archived_threads` | ignored: thread archiving (thread.archive) |
 | video | main.swift:1738 | none | video panes | video panes attach, draw, follow sight | `g_video_panes` | ignored: video panes |
 | panes (Next's own, VEL-47) | PaneBlocksView.swift:847, 915; PaneBlocksView.swift:172 | `ctrl+w>v`, `e x t enter`, a click by identifier, `tab`, `enter` | Extensions panel | a click on an action's button taps it | `g_panes_tap_an_action` | pass |
@@ -156,25 +162,25 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | `s08d_full_screen_panels` | `view.full_screen` (⌃⌘F) in `Root::run`; the menu had it |
 | `g_clicks_on_inbox_rows` | nothing in the app: the inbox's rows were there |
 
-**(b) Next doesn't have it yet: 61, ignored, each with what it needs** (s10, Today by keys, passes since VEL-48; the updates prompt since round 14). A screen, or a feature on a screen Next has
+**(b) Next doesn't have it yet: 57, ignored, each with what it needs** (s10, Today by keys, passes since VEL-48; the updates prompt since round 14; round 17's 8 since then). A screen, or a feature on a screen Next has
 (the project board's task keys, the workflow editor's keys).
 
 | what's missing | n | what it is | tests |
 |---|---|---|---|
 | Side threads | 6 | side threads, their panel and post links | `g_replies_side_threads`, `g_sidelong_side_thread_paste`, `g_sideinpanel_side_thread_keys`, `g_sideheader_stays_put`, `g_navkeys_side_threads_and_post_items`, `g_jumps_post_links` |
-| Needs you, approvals, Today | 7 | Needs you's records, approvals, Today's badge | `s13_needs_you_records_by_keys`, `s14_approvals_by_keys`, `g_read_approval_card`, `g_needsmenu_complete_and_dismiss`, `g_threadmenu_row_menu_and_keys`, `g_todaybadge_waiting_on_you`, `g_clicks_on_other_cards` |
-| Profiles and task cards | 8 | profiles, task cards, Machines, a post's task links | `g_files_profile_panel`, `g_refs_sidebar_you_and_your_profile`, `g_refs_post_author_machine_and_tasks`, `g_refposts_mentions_and_post_refs`, `g_tasks_task_card_from_a_post`, `g_linktask_link_to_task`, `g_refcards_card_references`, `g_profiles_spawn_tab_completion` |
-| Posts | 6 | Show more, decision cards' Other…, text selection, the post mark, Finder | `s01c_show_more_stays_open`, `s01e_decision_card_other_click`, `s01f_decision_card_own_words_newlines`, `s12_select_and_copy_post_text`, `g_finder_show_in_finder`, `g_opens_open_marks` |
-| Sidebar and thread rows | 4 | sidebar editing, archived threads, pinned posts, the status pill | `g_sidebar_editing`, `g_threadarchive_archived_threads`, `g_pinned_posts`, `g_statuspill_status_lines` |
+| Needs you, approvals, Today | 7 | Needs you's records, approvals, Today's badge, the other cards' clicks | `s13_needs_you_records_by_keys`, `s14_approvals_by_keys`, `g_read_approval_card`, `g_needsmenu_complete_and_dismiss`, `g_threadmenu_row_menu_and_keys`, `g_todaybadge_waiting_on_you`, `g_clicks_on_other_cards` |
+| Profiles and task cards | 8 | profiles, task cards, a post's task links | `g_files_profile_panel`, `g_refs_sidebar_you_and_your_profile`, `g_refs_post_tasks_and_author`, `g_refposts_mentions_and_post_refs`, `g_tasks_task_card_from_a_post`, `g_linktask_link_to_task`, `g_refcards_card_references`, `g_profiles_spawn_tab_completion` |
+| Posts | 4 | decision cards' Other…, text selection, the post mark | `s01e_decision_card_other_click`, `s01f_decision_card_own_words_newlines`, `s12_select_and_copy_post_text`, `g_opens_open_marks` |
+| Sidebar and thread rows | 3 | sidebar editing, archived threads, pinning (writes) | `g_sidebar_editing`, `g_threadarchive_archived_threads`, `g_pinned_posts` |
 | Project board | 4 | the Roadmap, closing and moving tasks, archiving projects | `g_projects_board_extras`, `g_taskclose_close_and_delete`, `g_movetask_move_to_project`, `g_archive_projects` |
 | Calls, screen, video | 5 | calls, the screen pane, video panes | `g_call_pane_keys`, `g_share_in_a_call`, `g_calls_start_and_join`, `g_control_screen_pane`, `g_video_panes` |
 | Search, Extensions, node | 3 | search (Jump To's half passes), the marketplace, This Mac's node | `g_search_tasks_and_jump`, `g_market_extensions_by_keys`, `g_node_this_mac` |
 | Window chrome | 4 | panels in the title bar, a window behind others, the themes' chrome | `s08b_panels_in_the_header`, `s08c_title_bar_drag_region`, `s13x_sidebar_look_behind_other_windows`, `g_chrome_theme_chrome` |
 | The page panel | 3 | a native web view in a panel, the reply box's sign-in form | `s09_links_open_in_a_page_panel`, `g_drop_on_a_page_panel`, `g_signinkeep_sign_in_form` |
 | Terminals as panels | 3 | terminals in tiles of their own, copy on select | `s08e_many_terminal_panels`, `g_pickers_what_goes_here`, `g_termcopy_copy_on_select` |
-| Settings pages | 3 | the GitHub and MCP sheets, trace retention, Keep awake's keys | `g_settings_github_and_mcp_sheets`, `g_tracekeep_trace_retention`, `g_awake_keep_awake_keys` |
+| Settings pages | 3 | the GitHub and MCP sheets, changing Traces kept for, Keep awake's keys | `g_settings_github_and_mcp_sheets`, `g_tracekeep_an_owners_changes`, `g_awake_keep_awake_keys` |
 | Workflows' editor | 2 | the editor's and the graph's own keys (they say not built yet) | `g_workflows_editor_keys`, `g_graph_go_workflows_and_graph_extras` |
-| Other | 3 | the file viewer's zoom, panes' instructions cards, the voice picker | `g_media_zoom`, `g_instructions_pane_card`, `g_voice_picker` |
+| Other | 2 | a video's and a PDF's zoom (AVKit's and PDFKit's views: a test window has none), the voice picker | `g_media_zoom_video_and_pdf`, `g_voice_picker` |
 
 Off the Mac, the 5 terminal tests (5, 7, 8, 8f, 11's zoom) are ignored too: Ghostty's view is the Mac's.
 
@@ -205,6 +211,12 @@ node reaches that panel's view with the view's own id. With one panel the ids ar
 The terminal (vel29/term2's) sits beside the panels, on the window's right: ⌃` opens it, and your Focus Left (⌥H)
 gives the keys back to the panel they came from, its reply box if that had them.
 
+A workflow's instructions (a layout's `pane` spec with `instructions` and `opened_by`, FLOW-4) show as a card over the
+top of their thread or Project panel: Esc with that panel's keys puts it away on this Mac (kept in the layout, a tab
+brings it back), ⌘↩ is Done (left out of the next save); typing in its reply box, Esc stays the box's. Next keeps a
+thread or Project panel's spec as the layout gave it while the panel stays on that thread or project
+(`Root::set_panel_content` takes a layout's content for one panel, as core's layout sync will: VEL-44).
+
 Not here: terminals as panels of their own (What goes here?'s Terminal), the page panel, side threads in a panel.
 
 ## Open a Reference… (⌥⌘L)
@@ -213,8 +225,9 @@ Not here: terminals as panels of their own (What goes here?'s Terminal), the pag
 thread, then its channel; the open thread's header (no post selected, or the reply box with the keys) names its channel.
 Type to find (words or kind, rows keep their numbers), ↑↓ ⌃N ⌃P and ↩, a number with nothing typed, Esc (the keys go
 back, to the reply box if it had them). In the tree: a dialog "Open a Reference: <title>", its field with the focus,
-its rows clickable. A selected post's references and the sidebar's need profiles, Machines and task cards: there the
-status says so and no picker opens.
+its rows clickable. A selected post names its author, its machine and its tasks ("Loupe's post"): its machine opens the
+Machines panel at it; profiles and task cards aren't in Next yet, so their rows say so and ↩ on one leaves the picker up.
+The sidebar's (you) needs profiles: the status says so and no picker opens.
 
 ## Running them
 

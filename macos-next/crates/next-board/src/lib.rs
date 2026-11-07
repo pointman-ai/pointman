@@ -20,6 +20,7 @@ pub use pb::{GetWorkflowResponse, Workflow, WorkflowEvent, WorkflowGraph, Workfl
 mod workflows;
 pub use pb::{CreateNoteRequest, File, FilePost, FileSummary, FileVersion, Folder, ListThreadFilesResponse, Note, Rendition};
 
+pub mod controlled;
 pub mod files;
 pub mod machines;
 
@@ -674,6 +675,10 @@ pub trait Board {
     fn mac_updates(&self) -> bool {
         true
     }
+    /// who controls this Mac's panes from another device, as core's `pane.controlled` events have said (controlled.rs)
+    fn controlled(&self) -> controlled::Controlled {
+        Default::default()
+    }
     /// whether this device shares its panes with your other devices that share (its `Device.shares`, unset: no);
     /// None while core doesn't list this device
     fn shares_panes(&self) -> Option<bool> {
@@ -855,6 +860,13 @@ pub struct FixtureBoard {
     pub pins: Option<Vec<Pin>>,
     /// Machines' status, runs, parts, permission rules and new agents (machines.rs)
     pub machines: machines::MachinesFixture,
+    /// grants on machines, as `pane.controlled` would bring them (controlled.rs); none unless a test or
+    /// POINTMAN_NEXT_CONTROLLED puts one here
+    pub controlled: controlled::Controlled,
+    /// a thread's status lines as a test sets them (`set_status`), over the fixture's own
+    status_lines: std::collections::HashMap<String, Vec<StatusLine>>,
+    /// goes up with each change a test makes as the stream would bring it (`set_status`, `arrive`, `edit`): `version()`
+    changes: u64,
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -1013,7 +1025,7 @@ impl FixtureBoard {
             ("thr_30003".to_string(), response_of(BLOCKS))];
         FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), mac_updates: true,
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
-            machines: Default::default() }
+            machines: Default::default(), controlled: controlled_from_env(), status_lines: Default::default(), changes: 0 }
     }
 
     /// The inputs answered as taken so far, applied to the panes' content as an extension would: a row ticked, a form's
@@ -1109,6 +1121,32 @@ impl FixtureBoard {
     }
 
     /// the files replies have taken, with the post each went with and its bytes
+    /// A thread's status lines from now on, as core's thread.status would bring them (an empty list: none).
+    pub fn set_status(&mut self, thread: &str, lines: Vec<StatusLine>) {
+        self.status_lines.insert(thread.to_string(), lines);
+        self.changes += 1;
+    }
+
+    /// Someone's post coming in at the end of its thread, as the stream would bring it.
+    pub fn arrive(&mut self, post: Post) {
+        let thread = post.thread.as_option().map(|t| t.id.clone()).unwrap_or_default();
+        if let Some((_, posts)) = self.posts.iter_mut().find(|(t, _)| *t == thread) {
+            std::sync::Arc::make_mut(posts).push(post);
+            self.changes += 1;
+        }
+    }
+
+    /// A post edited in place (its words, its ask answered), as the stream would bring it: the post with its id.
+    pub fn edit(&mut self, post: Post) {
+        for (_, posts) in self.posts.iter_mut() {
+            if let Some(ix) = posts.iter().position(|p| p.id == post.id) {
+                std::sync::Arc::make_mut(posts)[ix] = post;
+                self.changes += 1;
+                return;
+            }
+        }
+    }
+
     pub fn uploads(&self) -> &[(String, Attachment, Vec<u8>)] {
         &self.uploads
     }
@@ -1140,6 +1178,16 @@ pub fn iso(secs: i64) -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
+}
+
+/// POINTMAN_NEXT_CONTROLLED=<machine>: the fixture has James controlling that machine's screen pane from his iPad for an
+/// hour, as `pane.controlled` would say it (to see the banner without a board).
+fn controlled_from_env() -> controlled::Controlled {
+    let mut c = controlled::Controlled::default();
+    if let Some(machine) = std::env::var("POINTMAN_NEXT_CONTROLLED").ok().filter(|m| !m.trim().is_empty()) {
+        c.take(&controlled::fixture_grant(machine.trim(), "pane_31", unix_now() + 3600), unix_now());
+    }
+    c
 }
 
 pub fn unix_now() -> i64 {
@@ -1475,6 +1523,9 @@ impl Board for FixtureBoard {
     }
 
     fn status(&self, thread: &str) -> Vec<StatusLine> {
+        if let Some(lines) = self.status_lines.get(thread) {
+            return lines.clone();
+        }
         let line = |name: &str, state: &str, doing: Option<&str>, since: &str, waiting: &[&str]| -> StatusLine {
             from(json!({"member": {"id": "mem_9", "name": name}, "state": state, "doing": doing, "since": since,
                         "waitingOn": waiting.iter().map(|w| json!({"id": "mem_2", "name": w})).collect::<Vec<_>>()}))
@@ -1659,6 +1710,15 @@ impl Board for FixtureBoard {
 
     fn mac_updates(&self) -> bool {
         self.mac_updates
+    }
+
+    fn controlled(&self) -> controlled::Controlled {
+        self.controlled.clone()
+    }
+
+    /// moves only with what a test brings as the stream would (`set_status`, `arrive`, `edit`)
+    fn version(&self) -> u64 {
+        self.changes
     }
 
     fn post_thread(&self, post: &str) -> Option<String> {

@@ -21,7 +21,7 @@ serde.workspace = true
 next-device.workspace = true
 x25519-dalek = { version = "2", features = ["static_secrets"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
+tungstenite = "0.30"
 
 [dev-dependencies]
 next-device = { workspace = true, features = ["stand-in"] }
-tungstenite = "0.30"

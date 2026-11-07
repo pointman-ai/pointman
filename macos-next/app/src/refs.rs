@@ -3,9 +3,10 @@
 //! typed; Esc closes it and gives the keys back.
 //!
 //! What it lists, as the Mac app does: a thread-list row names its thread, then its channel; the open thread's header
-//! (the posts with none selected, or the reply box) names its channel. A selected post's references (its author, its
-//! machine, its tasks) and the sidebar's (you, from its foot) need profiles, Machines and task cards, which Next doesn't
-//! have yet: there the status says so and no picker opens.
+//! (the posts with none selected, or the reply box) names its channel; a selected post names its author, its machine
+//! and its tasks. A machine opens the Machines panel at it; profiles and task cards aren't in Next yet, so their rows
+//! say so and picking one leaves the picker up. The sidebar's (you, from its foot) needs profiles: the status says so
+//! and no picker opens.
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
 
@@ -27,6 +28,12 @@ pub const A_REFS_ROW0: u64 = 60_010;
 pub enum Target {
     Thread(String),
     Channel(String),
+    /// a machine, by its name: the Machines panel, at it
+    Machine(String),
+    /// a person or an agent, by their id: their profile (not in Next yet)
+    Member(String),
+    /// a task, by its key: its card (not in Next yet)
+    Task(String),
 }
 
 /// One reference: its words, and what it opens.
@@ -41,6 +48,18 @@ impl Ref {
         match self.target {
             Target::Thread(_) => "Thread",
             Target::Channel(_) => "Channel",
+            Target::Machine(_) => "Machine",
+            Target::Member(_) => "Profile",
+            Target::Task(_) => "Task",
+        }
+    }
+
+    /// Why Next can't open it yet, if it can't: its row says so, and picking it leaves the picker up.
+    pub fn why_not(&self) -> Option<&'static str> {
+        match self.target {
+            Target::Member(_) => Some("profiles aren't in Pointman Next yet"),
+            Target::Task(_) => Some("task cards aren't in Pointman Next yet"),
+            _ => None,
         }
     }
 }
@@ -52,6 +71,8 @@ pub enum Level {
     Row,
     /// the open thread's header
     Header,
+    /// a selected post
+    Post,
 }
 
 /// The picker while it's up: whose references, what's typed, the row it's on.
@@ -103,10 +124,17 @@ impl Root {
                 if self.panels.picking() || self.panels.focused_view(cx).is_some() {
                     return Err(none());
                 }
-                if self.post_ix.is_some() && !typing {
-                    return Err("A post's references (its author, its machine, its tasks) need profiles, Machines and task cards, which Next doesn't have yet".into());
-                }
                 let thread = self.current_thread().ok_or_else(none)?;
+                if let Some(ix) = self.post_ix.filter(|_| !typing) {
+                    return self.post_references(&thread, ix).ok_or_else(none).map(|(title, targets)| Refs {
+                        title,
+                        level: Level::Post,
+                        targets,
+                        query: String::new(),
+                        at: 0,
+                        typing,
+                    });
+                }
                 let title = self.thread_title(&thread).unwrap_or_else(|| thread.clone());
                 let targets: Vec<Ref> = self.channel_ref(&thread).into_iter().collect();
                 if targets.is_empty() {
@@ -115,6 +143,30 @@ impl Root {
                 Ok(Refs { title, level: Level::Header, targets, query: String::new(), at: 0, typing })
             }
         }
+    }
+
+    /// A post's references (RefTargets.post): who wrote it, the machine it came from, its tasks. Its title: "Loupe's
+    /// post".
+    fn post_references(&self, thread: &str, ix: usize) -> Option<(String, Vec<Ref>)> {
+        let b = self.board.borrow();
+        let post = b.posts(thread).get(ix)?.clone();
+        drop(b);
+        let mut targets = vec![];
+        let author = post.author.as_option();
+        let name = author.map(|a| a.name.clone()).unwrap_or_default();
+        if let Some(a) = author.filter(|a| !a.id.is_empty()) {
+            targets.push(Ref { title: name.clone(), target: Target::Member(a.id.clone()) });
+        }
+        if let Some(m) = post.machine.as_option().map(|m| m.name.clone()).filter(|m| !m.is_empty()) {
+            targets.push(Ref { title: m.clone(), target: Target::Machine(m) });
+        }
+        for t in &post.tasks {
+            targets.push(Ref { title: t.name.clone(), target: Target::Task(t.name.clone()) });
+        }
+        let mut seen = std::collections::HashSet::new();
+        targets.retain(|r| seen.insert(format!("{:?}", r.target)));
+        let title = if name.is_empty() { "A post".to_string() } else { format!("{name}'s post") };
+        (!targets.is_empty()).then_some((title, targets))
     }
 
     /// The channel a thread is in, as a reference.
@@ -154,8 +206,23 @@ impl Root {
     /// Opens a reference: a thread where it is, with the keys in its posts; a channel with no thread open, the keys in
     /// its list.
     pub fn open_reference(&mut self, r: &Ref, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(why) = r.why_not() {
+            self.status = format!("{}: {why}", r.title);
+            cx.notify();
+            return;
+        }
         self.refs = None;
         match &r.target {
+            Target::Member(_) | Target::Task(_) => {}
+            Target::Machine(name) => {
+                self.open_side_panel(super::sidebar::SidePanel::Machines, window, cx);
+                if let Some(super::panels::Panel::Machines(v)) = self.panels.focused_panel() {
+                    let v = v.clone();
+                    v.update(cx, |v, cx| v.point_at(name, cx));
+                }
+                cx.notify();
+                return;
+            }
             Target::Thread(id) => {
                 match self.items.iter().position(|i| i.thread.as_deref() == Some(id.as_str())) {
                     Some(ix) => self.open_item(ix),
@@ -254,7 +321,10 @@ impl Root {
                 .child(track(&self.rects, A_REFS_ROW0 + pos as u64))
                 .child(div().w(rems(1.2)).text_color(p.dim).child(num.to_string()))
                 .child(div().flex_1().overflow_hidden().whitespace_nowrap().child(r.title.clone()))
-                .child(div().text_xs().text_color(p.dim).child(r.kind()))
+                .child(div().text_xs().text_color(p.dim).child(match r.why_not() {
+                    Some(why) => format!("{}: {why}", r.kind()),
+                    None => r.kind().to_string(),
+                }))
                 .on_click(cx.listener(move |root, _, window, cx| root.open_reference(&r, window, cx)))
         });
         let field = div()
@@ -308,7 +378,10 @@ impl Root {
         for (pos, (num, r)) in refs.rows().into_iter().enumerate().take(30) {
             let id = A_REFS_ROW0 + pos as u64;
             let mut row = Node::new(Role::ListItem);
-            row.set_label(format!("{num} {}, {}", r.title, r.kind()));
+            row.set_label(match r.why_not() {
+                Some(why) => format!("{num} {}, {}: {why}", r.title, r.kind()),
+                None => format!("{num} {}, {}", r.title, r.kind()),
+            });
             row.set_selected(pos == refs.at);
             row.add_action(A11yAction::Click);
             if let Some(b) = rects.get(&id) {

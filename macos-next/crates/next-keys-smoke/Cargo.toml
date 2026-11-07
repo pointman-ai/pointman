@@ -25,6 +25,7 @@ next-workflows.workspace = true
 next-today.workspace = true
 next-terminal.workspace = true
 next-updates.workspace = true
+next-machines.workspace = true
 jiff = "0.2"
 
 [dev-dependencies]
@@ -32,3 +33,5 @@ gpui = { workspace = true, features = ["test-support"] }
 # every tree a scenario draws goes through macOS's adapter's consumer, as the app's window sends it (the version
 # accesskit_macos uses)
 accesskit_consumer = "0.39"
+# the posts and status lines a scenario brings in, and a layout entry's content, in the API's own JSON
+serde_json.workspace = true

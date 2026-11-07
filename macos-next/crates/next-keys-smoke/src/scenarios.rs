@@ -142,9 +142,132 @@ fn s01d_a_paste_goes_in_whole(cx: &mut TestAppContext) {
     assert!(s.reply_text().ends_with('z'), "typing goes on after it");
 }
 
+/// A post in the API's own JSON, by `who`, at the end of `thread` (as the stream would bring it).
+fn post_json(id: &str, thread: &str, who: (&str, &str), blocks: serde_json::Value) -> next_board::Post {
+    serde_json::from_value(serde_json::json!({"id": id, "thread": {"id": thread}, "author": {"id": who.0, "name": who.1},
+        "createdAt": "2026-11-07T09:30:00Z", "blocks": blocks}))
+    .expect("a post")
+}
+
+/// 1c. "Show more" (James, thread 1018 [6780]: a click on it did nothing while the thread changed around it): a long post
+/// opened with Show more stays open with its decision answered (the post edited in place), the agent's status and
+/// next post arriving, and the thread opened again; Show less then folds it. Open, its last step shows and the post is
+/// that much taller; folded again, it's as short as before. Opened as agent-desktop presses it: its `fold-post` button
+#[gpui::test]
+fn s01c_show_more_stays_open(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    s.channel_with_threads(2);
+    s.update(|r, _| r.open_item(0));
+    let thread = s.thread().expect("a thread");
+    let (james, agent) = (("mem_2", "james"), ("mem_20901", "configurate"));
+    let table = "| Provider | Models | Access | Time |\n|---|---|---|---|\n".to_string()
+        + &(1..=6).map(|i| format!("| P{i} | model-{i}a, model-{i}b | key exists | ~10–60 s |")).collect::<Vec<_>>().join("\n");
+    let plan_body = format!("**Plan: Text to Image node**\n\nNote: two providers.\n\n{table}\n\n")
+        + &(1..=8).map(|i| format!("Step {i}: a line about the plan, long enough to take a line of its own in the thread.")).collect::<Vec<_>>().join("\n\n");
+    let ask = |state: &str, answer: serde_json::Value| {
+        serde_json::json!({"id": "block_plan_ask", "ask": {"state": state, "asker": {"id": agent.0, "name": agent.1},
+            "decides": [{"id": james.0, "name": james.1}], "answer": answer,
+            "choice": {"options": ["Qwen-Image", "Z-Image Turbo", "Skip RunPod for now"], "pick": 1}}})
+    };
+    let plan = |state: &str, answer: serde_json::Value| {
+        post_json("post_plan", &thread, agent, serde_json::json!([{"id": "block_plan", "text": {"markdown": plan_body}}, ask(state, answer)]))
+    };
+    let question = serde_json::json!([{"id": "block_q", "text": {"markdown": "Can you plan the image node?"}}]);
+    s.fixture.borrow_mut().arrive(post_json("post_q", &thread, james, question));
+    s.fixture.borrow_mut().arrive(plan("STATE_OPEN", serde_json::Value::Null));
+    s.update(|r, cx| r.sync_board(cx));
+    s.draw();
+
+    // the post's last step on screen (only past the fold), and the post's height, from the tree as VoiceOver has it
+    let shows = |s: &mut harness::Smoke| -> bool {
+        let view = s.read(|r| r.posts_view()).expect("the posts view");
+        s.cx.read_entity(&view, |v, _| v.ctx().text_regions().iter().any(|t| t.post == "post_plan" && t.text.contains("Step 8:")))
+    };
+    let height = |s: &mut harness::Smoke| -> f64 {
+        s.nodes()
+            .into_iter()
+            .find(|(_, n)| n.role() == Role::ListItem && n.label().is_some_and(|l| l.contains("Plan: Text to Image node")))
+            .and_then(|(_, n)| n.bounds())
+            .map_or(-1.0, |b| b.y1 - b.y0)
+    };
+    // the plan's own Show more / Show less (every long post's is `fold-post`, as Swift's): its node, its words
+    let plan_fold = |s: &mut harness::Smoke| -> Option<(u64, String)> {
+        let nodes = s.nodes();
+        let (_, plan) = nodes.iter().find(|(_, n)| n.role() == Role::ListItem && n.label().is_some_and(|l| l.contains("Plan: Text to Image node")))?;
+        let kids: Vec<u64> = plan.children().iter().map(|k| k.0).collect();
+        nodes
+            .iter()
+            .find(|(id, n)| kids.contains(id) && n.author_id() == Some("fold-post"))
+            .map(|(id, n)| (*id, n.label().unwrap_or_default().to_string()))
+    };
+    let fold_label = |s: &mut harness::Smoke| plan_fold(s).map(|f| f.1);
+    // a click on it, as agent-desktop's (AXPress)
+    let press_fold = |s: &mut harness::Smoke| {
+        let (id, _) = plan_fold(s).expect("the plan's Show more");
+        let click = next_ui::accesskit::ActionRequest {
+            action: next_ui::accesskit::Action::Click,
+            target_tree: next_ui::accesskit::TreeId::ROOT,
+            target_node: next_ui::accesskit::NodeId(id),
+            data: None,
+        };
+        s.cx.update(|window, cx| next_ui::a11y::perform(cx, window, click));
+        s.draw();
+    };
+    let folded = height(&mut s);
+    assert!(folded > 0.0, "the long post is drawn");
+    assert!(!shows(&mut s), "folded: its last step isn't shown");
+    assert_eq!(fold_label(&mut s).as_deref(), Some("Show more"));
+
+    press_fold(&mut s);
+    let opened = height(&mut s);
+    assert!(shows(&mut s), "Show more: its last step shows");
+    assert_eq!(fold_label(&mut s).as_deref(), Some("Show less"));
+    let steps = opened - folded;
+    assert!(steps > 150.0, "opening it added its steps: {folded} → {opened}");
+
+    // its decision answered: the post edited in place
+    s.fixture.borrow_mut().edit(plan("STATE_ANSWERED", serde_json::json!({"by": {"id": james.0, "name": james.1}, "choice": 1})));
+    s.update(|r, cx| r.sync_board(cx));
+    s.draw();
+    let after_edit = height(&mut s);
+    assert!(shows(&mut s), "still open after the edit");
+    assert!(after_edit >= opened - 1.0, "and as tall: {opened} → {after_edit}");
+
+    // the agent's status and its next post arriving
+    let working: next_board::StatusLine = serde_json::from_value(serde_json::json!({"member": {"id": agent.0, "name": agent.1},
+        "state": "STATE_WORKING", "doing": "Reading", "since": "2026-11-07T09:30:00Z"}))
+    .unwrap();
+    s.fixture.borrow_mut().set_status(&thread, vec![working]);
+    let next = serde_json::json!([{"id": "block_next", "text": {"markdown": "On it: Qwen-Image."}}]);
+    s.fixture.borrow_mut().arrive(post_json("post_next", &thread, agent, next));
+    s.update(|r, cx| r.sync_board(cx));
+    s.draw();
+    let after_post = height(&mut s);
+    assert!(shows(&mut s), "still open as the agent posts");
+    assert!(after_post >= after_edit - 1.0, "and as tall: {after_edit} → {after_post}");
+
+    // the thread left and opened again
+    s.update(|r, _| r.open_item(1));
+    assert_ne!(s.thread().as_deref(), Some(thread.as_str()), "another thread");
+    s.update(|r, _| r.open_item(0));
+    s.draw();
+    assert_eq!(s.thread().as_deref(), Some(thread.as_str()), "back");
+    // the reopened thread opens at its newest: the plan, two posts up, brought into view to read its height
+    let view = s.read(|r| r.posts_view()).expect("the posts view");
+    let ix = s.cx.read_entity(&view, |v, _| v.posts().iter().position(|p| p.id == "post_plan")).expect("the plan");
+    s.cx.update(|_, cx| view.update(cx, |v, cx| v.select(Some(ix), cx)));
+    s.draw();
+    let after_reopen = height(&mut s);
+    assert!(shows(&mut s), "still open, the thread opened again");
+
+    press_fold(&mut s);
+    let closed = height(&mut s);
+    assert!(!shows(&mut s), "Show less folds it");
+    assert_eq!(fold_label(&mut s).as_deref(), Some("Show more"));
+    assert!((after_reopen - closed - steps).abs() < 40.0, "as short as before: open {after_reopen}, folded {closed}, the steps {steps}");
+}
+
 needs! {
-    /// 1c. Show more opens a long post and stays open through an edit, a new post and reopening
-    s01c_show_more_stays_open => "needs Show more on long posts";
     /// 1e. a click on a decision card's Other… opens its field, not the picture under it; a face opens the profile
     s01e_decision_card_other_click => "needs decision cards' Other… field and profiles";
     /// 1f. own words on a decision card take ⇧↩ and ⌥↩ as new lines
@@ -293,6 +416,74 @@ fn g_updates_prompt(cx: &mut TestAppContext) {
     assert!(!shown(&mut s) && !s.read(|r| r.updater.prompting), "↩ (OK) closes it");
 }
 
+/// control (the banner, ControlledBanner.swift; the Mac app's keys-smoke Control.swift:230): core's `pane.controlled`
+/// for this Mac opens the banner's window, its words as the Mac app's, without taking the keys from the main window;
+/// another Mac's shows nothing, nor does any where no node is set up; two grants say "(and 1 more)"; Stop is greyed
+/// (it ends a grant on core, a write: VEL-46); core's word that a grant ended takes the banner away.
+#[gpui::test]
+fn g_controlled_banner(cx: &mut TestAppContext) {
+    use next_board::controlled::fixture_grant;
+    use next_ui::a11y::Screen as _;
+    use pointman_next::root::banner::{A_BANNER_STOP, A_BANNER_WORDS, STOP_LATER};
+    let mut s = harness::open(cx);
+    let windows = |s: &mut harness::Smoke| s.cx.update(|_, cx| cx.windows().len());
+    let now = next_board::unix_now();
+    let hear = |s: &mut harness::Smoke, machine: &str, pane: &str, holds: bool| {
+        let mut said = fixture_grant(machine, pane, now + 3600);
+        if !holds {
+            said.until = Default::default(); // core's word that nobody controls it now
+        }
+        s.fixture.borrow_mut().controlled.take(&said, now);
+        s.update(|r, cx| r.sync_board(cx));
+    };
+    s.update(|r, _| r.machine_here = Some("smoke-mac".into()));
+    let keys_before = s.focused();
+
+    // another Mac's: nothing
+    hear(&mut s, "mac-m4", "pane_1", true);
+    assert!(windows(&mut s) == 1 && s.read(|r| r.banner_line.is_none()), "another Mac's grant shows no banner");
+
+    // this Mac's: the banner, its own window, and the keys stay where they were
+    hear(&mut s, "smoke-mac", "pane_31", true);
+    assert_eq!(windows(&mut s), 2, "this Mac's grant opens the banner's window");
+    assert_eq!(s.read(|r| r.banner_line.clone()).as_deref(), Some("James is controlling this Mac from James's iPad"));
+    assert_eq!(s.focused(), keys_before, "the banner doesn't take the keys");
+    let banner = s.read(|r| r.banner).expect("the banner's window");
+    let nodes = s.cx.update(|_, cx| banner.read(cx).map(|b| b.fragment(cx).nodes)).expect("the banner's view");
+    let node = |id: u64| nodes.iter().find(|(n, _)| n.0 == id).map(|(_, n)| n.clone()).expect("a banner node");
+    assert_eq!(node(A_BANNER_WORDS).label(), Some("James is controlling this Mac from James's iPad"));
+    let stop = node(A_BANNER_STOP);
+    assert!(stop.is_disabled() && stop.description() == Some(STOP_LATER), "Stop is greyed and says why");
+    assert_eq!(stop.author_id(), Some("controlled-stop"), "the Mac app's identifier");
+    let acted = s.cx.update(|_, cx| {
+        banner.update(cx, |b, _, cx| {
+            let req = next_ui::accesskit::ActionRequest {
+                action: next_ui::accesskit::Action::Click,
+                target_tree: next_ui::accesskit::TreeId::ROOT,
+                target_node: next_ui::accesskit::NodeId(A_BANNER_STOP),
+                data: None,
+            };
+            b.act(&req, cx)
+        })
+    });
+    assert_eq!(acted.ok(), Some(false), "a press on Stop does nothing yet");
+
+    // a second grant here: counted
+    hear(&mut s, "smoke-mac", "pane_40", true);
+    assert_eq!(s.read(|r| r.banner_line.clone()).as_deref(), Some("James is controlling this Mac from James's iPad (and 1 more)"));
+    assert_eq!(windows(&mut s), 2, "still one banner");
+
+    // core says each ended: the banner goes
+    hear(&mut s, "smoke-mac", "pane_31", false);
+    hear(&mut s, "smoke-mac", "pane_40", false);
+    assert!(windows(&mut s) == 1 && s.read(|r| r.banner.is_none()), "ended: the banner's window closes");
+
+    // no node set up here: never, whatever the grant names
+    s.update(|r, _| r.machine_here = None);
+    hear(&mut s, "smoke-mac", "pane_31", true);
+    assert_eq!(windows(&mut s), 1, "no node here: no banner");
+}
+
 // ---- 3 to 8: panels (main.swift:4473)
 
 use pointman_next::root::panels::{self, Panel};
@@ -312,6 +503,44 @@ fn panel_kind(s: &mut harness::Smoke, tile: u64) -> &'static str {
         Some(Panel::Machines(_)) => "machines",
         Some(Panel::Kept(_)) => "kept",
     })
+}
+
+/// sidebar's Pinned and Machines (MainWindow.swift's panel rows, Panels.openList): j only points at Pinned; l opens its
+/// panel with the keys, and again brings that one forward rather than another; ↩ on Machines opens its panel, and once
+/// you've looked its red count drops the failed runs you've seen
+#[gpui::test]
+fn g_sidebar_panel_rows(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    s.press("g>g");
+    for _ in 0..3 {
+        if s.sidebar_row() != "Needs you" {
+            s.press("j");
+        }
+    }
+    let (place, n) = (s.place(), s.panels().len());
+    s.press("j");
+    assert_eq!(s.sidebar_row(), "Pinned");
+    assert_eq!((s.place(), s.panels().len()), (place, n), "j only points at it");
+    let side = pointman_next::root::A_SIDE_ROW..pointman_next::root::A_THREADS;
+    assert_eq!(s.selected_in(side.clone()).as_deref(), Some("Pinned"), "the row the keys are on reads as selected");
+    s.press("l");
+    let pinned = s.focused_panel();
+    assert_eq!((s.panels().len(), panel_kind(&mut s, pinned)), (n + 1, "pinned"), "l: a Pinned panel");
+    assert_eq!(s.area(), Area::Thread, "with the keys");
+    s.press("opt+cmd+1");
+    assert_eq!(s.sidebar_row(), "Pinned");
+    s.press("l");
+    assert_eq!((s.panels().len(), s.focused_panel()), (n + 1, pinned), "again: that one, brought forward");
+    // (j on from here would open Files, which a test window can't show)
+    s.sidebar_to("Machines");
+    let count = |s: &mut harness::Smoke| s.selected_in(side.clone()).unwrap_or_default();
+    assert_eq!(count(&mut s), "Machines, 3", "nixos offline, 2 machines waiting for approval, 2 runs failed today");
+    s.press("enter");
+    let machines = s.focused_panel();
+    assert_eq!((s.panels().len(), panel_kind(&mut s, machines)), (n + 2, "machines"), "↩: a Machines panel");
+    s.update(|r, cx| r.sync_board(cx));
+    s.press("opt+cmd+1");
+    assert_eq!(count(&mut s), "Machines, 2", "looked at: the failed run no longer counts");
 }
 
 /// A thread's posts have the keys, in a channel with `n` threads, the first open.
@@ -797,6 +1026,55 @@ fn g_refs_row_names_its_thread_first(cx: &mut TestAppContext) {
     assert_eq!((s.thread(), s.area()), (Some(row_thread), Area::Thread), "and opened its thread, the keys in its posts");
 }
 
+/// refs (3). a selected post's machine: ⌥⌘L on it is "<author>'s post", its author first (whose profile isn't in Next
+/// yet: its row says so, and ↩ on it leaves the picker up), then its machine; typing the machine's name and ↩ opens the
+/// Machines panel at it
+#[gpui::test]
+fn g_refs_post_machine_opens_machines_at_it(cx: &mut TestAppContext) {
+    use pointman_next::root::refs::{A_REFS_ROW0, Level, Target};
+    let mut s = harness::open(cx);
+    // Updates, whose agents post from mac-m4
+    let thread = "thr_17421";
+    let ix = s.update(|r, _| {
+        let ch = {
+            let b = r.board.borrow();
+            b.channels().iter().find(|c| b.threads(&c.id).iter().any(|t| t.id == thread)).map(|c| c.id.clone()).expect("Updates' channel")
+        };
+        r.open_place(Place::Channel(ch));
+        let item = r.items.iter().position(|i| i.thread.as_deref() == Some(thread)).expect("Updates in its channel");
+        r.open_item(item);
+        r.board.borrow().posts(thread).iter().position(|p| p.machine.as_option().is_some_and(|m| m.name == "mac-m4")).expect("a post from mac-m4")
+    });
+    s.update(|r, _| {
+        r.post_ix = Some(ix);
+        r.area = Area::Thread;
+    });
+    s.draw();
+    let author = s.read(|r| r.board.borrow().posts(thread)[ix].author.as_option().map(|a| a.name.clone())).expect("its author");
+    s.press("opt+cmd+l");
+    let refs = s.read(|r| r.refs.clone()).expect("⌥⌘L on a selected post: the picker is up");
+    assert_eq!((refs.level, refs.title.as_str()), (Level::Post, format!("{author}'s post").as_str()));
+    assert!(matches!(&refs.targets[0].target, Target::Member(_)), "its author first: {:?}", refs.targets);
+    assert_eq!(refs.targets[1].target, Target::Machine("mac-m4".into()), "then its machine");
+    let row = s.nodes().into_iter().find(|(id, _)| *id == A_REFS_ROW0).and_then(|(_, n)| n.label().map(str::to_string));
+    assert_eq!(row, Some(format!("1 {author}, Profile: profiles aren't in Pointman Next yet")), "the author's row says why");
+    s.press("enter");
+    assert!(s.read(|r| r.refs.is_some()), "↩ on it: the picker stays");
+    assert!(s.read(|r| r.status.contains("profiles aren't in Pointman Next yet")), "and the status says why");
+    for k in ["m", "a", "c"] {
+        s.press(k);
+    }
+    assert_eq!(s.read(|r| r.refs.as_ref().map(|x| x.rows().len())), Some(1), "mac finds its machine");
+    s.press("enter");
+    assert!(s.read(|r| r.refs.is_none()), "↩ closed the picker");
+    let at = s.update(|r, cx| match r.panels.focused_panel() {
+        Some(panels::Panel::Machines(v)) => Some(v.read(cx).at.clone()),
+        _ => None,
+    });
+    assert_eq!(at, Some(Some(next_machines::Stop::Machine("mac-m4".into()))), "the Machines panel has the keys, at mac-m4");
+    assert_eq!(s.area(), Area::Thread, "in the panels");
+}
+
 /// refs (5). no post selected, the reply box with the keys: ⌥⌘L lists the thread's header, its channel first; Esc gives
 /// the keys back to the reply box; ↩ opens the channel, no thread open, the keys in its list
 #[gpui::test]
@@ -852,10 +1130,11 @@ fn g_refs_typed_words_and_numbers(cx: &mut TestAppContext) {
     assert_eq!((s.place(), s.thread()), (Place::Channel(channel), None), "and opened row 2, the channel");
 }
 
-/// refs (the rest). a selected post's and the sidebar's references need what Next doesn't have: no picker, the status
-/// says why
+/// refs (the rest). the sidebar's references (you, from its foot) need profiles: no picker, the status says why. A
+/// selected post's open one (its author, whose row says profiles aren't here yet)
 #[gpui::test]
 fn g_refs_says_why_where_it_has_none(cx: &mut TestAppContext) {
+    use pointman_next::root::refs::{Level, Target};
     let mut s = harness::open(cx);
     s.press("opt+cmd+l");
     assert!(s.read(|r| r.refs.is_none()), "the sidebar: no picker");
@@ -864,8 +1143,9 @@ fn g_refs_says_why_where_it_has_none(cx: &mut TestAppContext) {
     s.press("j");
     assert!(s.read(|r| r.post_ix).is_some());
     s.press("opt+cmd+l");
-    assert!(s.read(|r| r.refs.is_none()), "a selected post: no picker");
-    assert!(s.read(|r| r.status.contains("task cards")), "the status says why: {}", s.read(|r| r.status.clone()));
+    let refs = s.read(|r| r.refs.clone()).expect("a selected post: the picker is up");
+    assert_eq!(refs.level, Level::Post);
+    assert!(refs.targets.iter().all(|t| !matches!(t.target, Target::Thread(_) | Target::Channel(_))), "the post's own references");
 }
 
 // ---- 4. ⌘B (main.swift:4489)
@@ -1294,6 +1574,65 @@ fn g_settings_window(cx: &mut TestAppContext) {
     assert_eq!(windows(&mut s), 2, "⌘, again: the same window");
 }
 
+/// tracekeep, a member's half (TraceKeep.swift): Settings › Privacy & Security, → into the page, ↓ to Traces kept for: it
+/// reads the workspace's 90 days; → changes nothing and sends nothing; ← goes back to the sidebar
+#[gpui::test]
+fn g_tracekeep_a_members_row_reads(cx: &mut TestAppContext) {
+    use next_settings::Side;
+    let mut s = harness::open(cx);
+    let board = s.read(|r| r.board.clone());
+    assert_eq!(board.borrow().trace_days(), Some(90), "the fixture's workspace keeps traces 90 days");
+    s.press("cmd+,");
+    let handle = s.cx.update(|_, cx| cx.windows().into_iter().nth(1)).expect("the Settings window");
+    let view =
+        s.cx.update(|_, cx| handle.downcast::<next_settings::SettingsView>().and_then(|h| h.entity(cx).ok())).expect("Settings' view");
+    let mut w = VisualTestContext::from_window(handle, s.cx);
+    let settle = |w: &mut VisualTestContext| {
+        w.run_until_parked();
+        w.update(|window, cx| window.draw(cx).clear());
+    };
+    let stop = |w: &mut VisualTestContext| w.update(|_, cx| view.read(cx).stop_id().map(str::to_string));
+    let page = |w: &mut VisualTestContext| w.update(|_, cx| format!("{:?}", view.read(cx).page()));
+    settle(&mut w);
+    for _ in 0..10 {
+        if page(&mut w) == "Security" {
+            break;
+        }
+        w.simulate_keystrokes("down");
+        settle(&mut w);
+    }
+    assert_eq!(page(&mut w), "Security", "↓ through the pages to Privacy & Security");
+    w.simulate_keystrokes("right");
+    settle(&mut w);
+    assert_eq!(w.update(|_, cx| view.read(cx).side()), Side::Page, "→: into the page");
+    for _ in 0..20 {
+        if stop(&mut w).as_deref() == Some("security.traces") {
+            break;
+        }
+        w.simulate_keystrokes("down");
+        settle(&mut w);
+    }
+    assert_eq!(stop(&mut w).as_deref(), Some("security.traces"), "↓ to Traces kept for");
+    let reads = |w: &mut VisualTestContext| {
+        w.update(|_, cx| {
+            view.read(cx).rows().iter().find(|r| r.id.as_deref() == Some("security.traces")).map(|r| match &r.kind {
+                next_settings::rows::Kind::Info { title, lines, .. } => format!("{title}: {}", lines.join(", ")),
+                k => format!("{k:?}"),
+            })
+        })
+    };
+    assert_eq!(reads(&mut w).as_deref(), Some("Traces kept for: 90 days"), "the row reads the workspace's days");
+    w.simulate_keystrokes("right");
+    settle(&mut w);
+    assert_eq!(board.borrow().trace_days(), Some(90), "→ changes nothing (and Next sends nothing: it has no write)");
+    assert_eq!(stop(&mut w).as_deref(), Some("security.traces"), "and the keys stay on the row");
+    assert_eq!(reads(&mut w).as_deref(), Some("Traces kept for: 90 days"), "it still reads 90 days");
+    w.simulate_keystrokes("left");
+    settle(&mut w);
+    assert_eq!(w.update(|_, cx| view.read(cx).side()), Side::Pages, "← goes back to the sidebar (its pages)");
+    assert_ne!(stop(&mut w).as_deref(), Some("security.traces"));
+}
+
 /// settings (rows): → into General, ↓ to Zoom, → a step up and ← back, to Notifications (above Zoom in Next) and Space
 /// turns the banners off, each written to the settings file; Esc back to the pages
 #[gpui::test]
@@ -1400,6 +1739,55 @@ fn g_clicks_on_inbox_rows(cx: &mut TestAppContext) {
     assert!(s.thread().is_some(), "its thread is open");
 }
 
+/// clicks (Today's part, CardClicks.swift's todayCardClicks): a Waiting on you card and a Done today line open their
+/// link on a click on their words and on their padding alike
+#[gpui::test]
+fn g_clicks_on_todays_cards(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    assert_eq!(s.place(), Place::Today, "the window opens on Today");
+    let cards: Vec<String> = s.read(|r| r.items.iter().filter_map(|i| i.thread.clone()).collect());
+    assert!(cards.len() >= 2, "Waiting on you's threads: {cards:?}");
+    let bounds = |s: &mut harness::Smoke, label: &str| {
+        s.nodes()
+            .into_iter()
+            .find(|(id, n)| (next_today::A_ROOT..next_today::A_ROOT + 10_000).contains(id) && n.role() == Role::List && n.label().is_some_and(|l| l.starts_with(label)))
+            .and_then(|(_, n)| n.bounds())
+            .unwrap_or_else(|| panic!("Today's list {label} is drawn"))
+    };
+    let first_title = s.read(|r| r.items[0].title.clone());
+    let waiting = bounds(&mut s, &first_title);
+    // the other card's thread first, so what a click opens is its own
+    let other = cards.iter().position(|t| t != "thr_28818").expect("a card on another thread");
+    let click = |s: &mut harness::Smoke, from: usize, x: f64, y: f64| {
+        s.update(|r, _| r.open_item(from));
+        s.draw();
+        s.cx.simulate_click(gpui::point(gpui::px(x as f32), gpui::px(y as f32)), gpui::Modifiers::none());
+        s.draw();
+        s.thread()
+    };
+    // a card: its badge's line, then its title (the words, 40 points down as the Mac app's check has it); its padding at
+    // its top right
+    for (what, x, y) in [("words", waiting.x0 + 24., waiting.y0 + 40.), ("padding", waiting.x1 - 6., waiting.y0 + 5.)] {
+        assert_eq!(click(&mut s, 1, x, y).as_deref(), Some(cards[0].as_str()), "a Today card's {what} at {x},{y} opened its thread");
+        assert_eq!(s.place(), Place::Today, "Today stays");
+    }
+    // Done today's line with a link (a done todo above it has none), scrolled into sight: found by its words, down the
+    // list's left; then its right end
+    let middle = gpui::point(gpui::px(((waiting.x0 + waiting.x1) / 2.) as f32), gpui::px(500.));
+    s.cx.simulate_event(gpui::ScrollWheelEvent { position: middle, delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-700.))), ..Default::default() });
+    s.draw();
+    let done = bounds(&mut s, "Merge round 12");
+    assert!(done.y1 <= 1080., "Done today scrolled up into sight: {done:?}");
+    let bottom = done.y1.min(1070.);
+    let at = (0..)
+        .map(|n| done.y0 + 3. + 5. * n as f64)
+        .take_while(|y| *y < bottom)
+        .find(|y| click(&mut s, other, done.x0 + 24., *y).as_deref() == Some("thr_28818"))
+        .expect("a click on a Done today line's words opened its thread");
+    assert_eq!(s.place(), Place::Today, "Today stays");
+    assert_eq!(click(&mut s, other, done.x1 - 4., at).as_deref(), Some("thr_28818"), "the line's right end opens it too");
+}
+
 /// clicks (the thread list's part): a click on a row's words opens it as a click on its padding does
 #[gpui::test]
 fn g_clicks_on_a_thread_rows_words(cx: &mut TestAppContext) {
@@ -1413,6 +1801,237 @@ fn g_clicks_on_a_thread_rows_words(cx: &mut TestAppContext) {
     assert_eq!(s.read(|r| r.item_ix), Some(2), "the click on its title opened it");
 }
 
+// ---- finder and media: Show in Finder (Finder.swift) and the file viewer's zoom (main.swift's mediaZoomChecks)
+
+/// Opens "Spike results" (thr_30002), whose posts attach the fixture's files, the keys in its list.
+fn spike_results(s: &mut harness::Smoke) -> String {
+    s.update(|r, _| {
+        let ch = r
+            .board
+            .borrow()
+            .channels()
+            .iter()
+            .find(|c| r.board.borrow().threads(&c.id).iter().any(|t| t.id == "thr_30002"))
+            .map(|c| c.id.clone())
+            .expect("Spike results' channel");
+        r.open_place(Place::Channel(ch.clone()));
+        let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("thr_30002")).expect("Spike results");
+        r.open_item(ix);
+        r.area = Area::List;
+        ch
+    })
+}
+
+/// A watched folder of the smoke's own (Finder.swift's): ~ is a scratch `home`, core's root `~/Pointman`. render.jpg is
+/// there with one of its versions' sizes and plan.pdf with another size; demo-cut.mp4 and timings.csv aren't. Finder is
+/// never opened: its reveals are recorded (next_files::local). Returns the folder.
+fn watched_folder(s: &mut harness::Smoke, name: &str) -> std::path::PathBuf {
+    use next_board::Board as _;
+    let home = std::env::temp_dir().join(format!("next-keys-smoke-{name}-{}", std::process::id())).join("home");
+    let _ = std::fs::remove_dir_all(&home);
+    let root = home.join("Pointman");
+    let size = |s: &mut harness::Smoke, id: &str| {
+        let f = s.fixture.borrow().file(id).unwrap_or_else(|| panic!("{id} in the fixture"));
+        (f.path.clone(), next_files::local::sizes(&f)[0] as usize)
+    };
+    let (render, n) = size(s, "file_9001");
+    let (plan, m) = size(s, "file_9003");
+    for (path, len) in [(render, n), (plan, m + 1)] {
+        let p = root.join(path);
+        std::fs::create_dir_all(p.parent().unwrap()).expect("the scratch watched folder");
+        std::fs::write(&p, vec![b'x'; len]).expect("a file in it");
+    }
+    next_files::local::set_home(Some(home));
+    next_files::local::record_reveals();
+    s.fixture.borrow_mut().set_watched_root("~/Pointman");
+    root
+}
+
+/// The Files screen on the open thread's files (its first, render.jpg, open), the keys in it, as l on its sidebar row
+/// leaves them.
+fn files_screen(s: &mut harness::Smoke) -> gpui::Entity<next_files::FilesView> {
+    s.sidebar_to("Files");
+    s.press("l");
+    assert_eq!((s.place(), s.area()), (Place::Files, Area::List), "l: Files, with the keys");
+    let files = s.read(|r| r.files_view()).expect("the Files screen");
+    let name = s.cx.read_entity(&files, |f, _| f.file().map(|f| f.name.clone()));
+    assert_eq!(name.as_deref(), Some("render.jpg"), "the thread's first file open");
+    files
+}
+
+fn labelled(s: &mut harness::Smoke, range: std::ops::Range<u64>, label: &str) -> bool {
+    s.nodes().into_iter().any(|(id, n)| range.contains(&id) && n.label() == Some(label))
+}
+
+/// finder: ⇧F on a post whose file is on this Mac (in the watched folder core says, with one of its sizes) shows it in
+/// Finder; on one whose files aren't (one missing, one there with another size), or with none, the status says so and
+/// nothing opens. On the file's page ⇧F shows it too, beside its Show in Finder; once the file's gone from the Mac, ⇧F
+/// there says so and Show in Finder goes.
+#[gpui::test]
+fn g_finder_show_in_finder(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    let root = watched_folder(&mut s, "finder");
+    let render = root.join("renders/render.jpg");
+    spike_results(&mut s);
+    s.press("l");
+    assert_eq!(s.area(), Area::Thread, "l: into its posts");
+    s.press("g>g");
+    assert_eq!(s.read(|r| r.post_ix), Some(0), "the first post, with no file");
+    s.press("shift+f");
+    assert_eq!(s.read(|r| r.status.clone()), "That post has no file");
+    s.press("j j");
+    s.press("shift+f");
+    assert_eq!(next_files::local::revealed(), [render.clone()], "⇧F on a post whose file is on this Mac shows it in Finder");
+    s.press("j");
+    s.press("shift+f");
+    assert_eq!(
+        s.read(|r| r.status.clone()),
+        "That post's file isn't on this Mac",
+        "its plan.pdf is there with another size, its timings.csv isn't there"
+    );
+    assert_eq!(next_files::local::revealed().len(), 1, "and nothing opens");
+
+    // the file's page: ⇧F there too, beside its Show in Finder
+    let files = files_screen(&mut s);
+    let page = 180_000..190_000;
+    assert!(labelled(&mut s, page.clone(), "Show in Finder"), "its page offers Show in Finder");
+    s.press("shift+f");
+    assert_eq!(next_files::local::revealed(), [render.clone(), render.clone()], "⇧F on the file's page shows it in Finder");
+    // once it's gone from the Mac: says so, and Show in Finder goes
+    std::fs::remove_file(&render).expect("the file gone");
+    s.press("shift+f");
+    let (status, here) = s.cx.read_entity(&files, |f, _| (f.status().to_string(), f.here().is_some()));
+    assert_eq!((status.as_str(), here), ("That file isn't on this Mac", false));
+    assert_eq!(next_files::local::revealed().len(), 2, "nothing more opens");
+    assert!(!labelled(&mut s, page, "Show in Finder"), "and Show in Finder goes");
+    next_files::local::set_home(None);
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+/// A scroll on the trackpad at `at`: its start, `steps` moves of `dy` points (more than 0: towards zooming in), its end.
+fn swipe(s: &mut harness::Smoke, at: gpui::Point<gpui::Pixels>, dy: f32, steps: usize) {
+    use gpui::{ScrollDelta, ScrollWheelEvent, TouchPhase};
+    let event = |dy: f32, phase| ScrollWheelEvent {
+        position: at,
+        delta: ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(dy))),
+        modifiers: gpui::Modifiers::none(),
+        touch_phase: phase,
+    };
+    s.cx.simulate_event(event(0., TouchPhase::Started));
+    for _ in 0..steps {
+        s.cx.simulate_event(event(dy, TouchPhase::Moved));
+    }
+    s.cx.simulate_event(event(0., TouchPhase::Ended));
+    s.draw();
+}
+
+/// A wheel turned `clicks` clicks up the page (zooming in).
+fn wheel(s: &mut harness::Smoke, at: gpui::Point<gpui::Pixels>, clicks: usize) {
+    use gpui::{ScrollDelta, ScrollWheelEvent, TouchPhase};
+    for _ in 0..clicks {
+        s.cx.simulate_event(ScrollWheelEvent {
+            position: at,
+            delta: ScrollDelta::Lines(gpui::point(0., 3.)),
+            modifiers: gpui::Modifiers::none(),
+            touch_phase: TouchPhase::Moved,
+        });
+    }
+    s.draw();
+}
+
+fn double_click(s: &mut harness::Smoke, at: gpui::Point<gpui::Pixels>) {
+    use gpui::{MouseButton, MouseDownEvent, MouseUpEvent};
+    for n in 1..=2 {
+        let modifiers = gpui::Modifiers::none();
+        s.cx.simulate_event(MouseDownEvent { button: MouseButton::Left, position: at, modifiers, click_count: n, first_mouse: false });
+        s.cx.simulate_event(MouseUpEvent { button: MouseButton::Left, position: at, modifiers, click_count: n });
+    }
+    s.draw();
+}
+
+/// media: over a file's image a wheel zooms it at the pointer (the page under it doesn't scroll), at 100%, 150% and 75%
+/// app zoom, and a double-click fits it again; ⌘= zooms the file's image and ⌘0 fits it, the app's zoom untouched; at
+/// fit a scroll the zoom-out way goes to the page, and with the page scrolled one goes to it too, neither zooming; over
+/// a thread's inline image a scroll scrolls the thread, and nothing zooms. (A video's frame and a PDF:
+/// g_media_zoom_video_and_pdf.)
+#[gpui::test]
+fn g_media_zoom(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    s.cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(900.)));
+    let channel = spike_results(&mut s);
+    let files = files_screen(&mut s);
+    let read = |s: &mut harness::Smoke, f: &dyn Fn(&next_files::FilesView) -> f32| s.cx.read_entity(&files, |v, _| f(v));
+    let spot = |s: &mut harness::Smoke, at| s.cx.read_entity(&files, |v, _| v.spot_at(at)).expect("on the image");
+    let near = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 2e-3 && (a.1 - b.1).abs() < 2e-3;
+
+    // a wheel's clicks zoom in at the pointer, 30% across and halfway down; a spot 15% further across moves away. The
+    // window 1050 points wide for each 100% of the app's zoom: the image (16:9) runs edge to edge across its viewer, so
+    // no edge holds it, as Swift's checks choose
+    for z in [1.0_f32, 1.5, 0.75] {
+        s.cx.simulate_resize(gpui::size(gpui::px(1050. * z), gpui::px(900.)));
+        s.settings(&format!("zoom = {z}\n"));
+        assert_eq!(s.read(|r| r.zoom), z, "the window at {}%", z * 100.);
+        let b = s.cx.read_entity(&files, |v, _| v.image_bounds()).expect("the image drawn");
+        let p = b.origin + gpui::point(b.size.width * 0.3, b.size.height * 0.5);
+        let q = b.origin + gpui::point(b.size.width * 0.45, b.size.height * 0.5);
+        let (at_p, at_q, page) = (spot(&mut s, p), spot(&mut s, q), read(&mut s, &|v| f32::from(v.page_offset())));
+        wheel(&mut s, p, 4);
+        let scale = read(&mut s, &|v| v.zoom().scale);
+        assert!(scale > 1.2, "at {}%: four clicks zoom in ({scale})", z * 100.);
+        assert!(near(spot(&mut s, p), at_p), "at {}%: the spot under the pointer stays under it", z * 100.);
+        assert!(!near(spot(&mut s, q), at_q), "at {}%: one beside it moves away", z * 100.);
+        assert_eq!(read(&mut s, &|v| f32::from(v.page_offset())), page, "at {}%: the page under it doesn't scroll", z * 100.);
+        double_click(&mut s, p);
+        assert_eq!(read(&mut s, &|v| v.zoom().scale), 1., "at {}%: a double-click fits it again", z * 100.);
+        assert!(near(spot(&mut s, q), at_q), "at {}%: back where it was", z * 100.);
+    }
+    s.cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(900.)));
+    s.settings("zoom = 1.0\n");
+
+    // ⌘= and ⌘0 are the image's while Files has the keys, and leave the app at 100%
+    s.press("cmd+=");
+    assert_eq!((read(&mut s, &|v| v.zoom().scale), s.read(|r| r.zoom)), (1.5, 1.), "⌘= zooms the file's image, not the app");
+    s.press("cmd+0");
+    assert_eq!((read(&mut s, &|v| v.zoom().scale), s.read(|r| r.zoom)), (1., 1.), "⌘0 fits it, the app's zoom untouched");
+
+    // at fit, fingers up the trackpad (zooming out, which it can't) go to the page, down to the notes
+    let b = s.cx.read_entity(&files, |v, _| v.image_bounds()).unwrap();
+    swipe(&mut s, b.origin + gpui::point(b.size.width * 0.3, b.size.height * 0.5), -25., 6);
+    let page = read(&mut s, &|v| f32::from(v.page_offset()));
+    assert!(page < -2., "at fit a scroll the zoom-out way scrolls the page: {page}");
+    assert_eq!(read(&mut s, &|v| v.zoom().scale), 1., "and the image stays fit");
+    // with the page scrolled, fingers down over the image go to the page too
+    let b = s.cx.read_entity(&files, |v, _| v.image_bounds()).unwrap();
+    swipe(&mut s, b.origin + gpui::point(b.size.width * 0.3, b.size.height * 0.8), 10., 2);
+    let back = read(&mut s, &|v| f32::from(v.page_offset()));
+    assert!(back > page, "with the page scrolled a scroll the zoom-in way scrolls it back: {page} → {back}");
+    assert_eq!(read(&mut s, &|v| v.zoom().scale), 1., "and doesn't zoom");
+
+    // in the thread, a scroll over a post's inline image scrolls the thread; nothing there zooms (a window short enough
+    // for the thread to scroll)
+    s.cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(520.)));
+    s.update(|r, _| {
+        r.open_place(Place::Channel(channel.clone()));
+        let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("thr_30002")).unwrap();
+        r.open_item(ix);
+        r.area = Area::List;
+    });
+    let inline = |s: &mut harness::Smoke| {
+        s.nodes()
+            .into_iter()
+            .filter(|(_, n)| n.role() == Role::Image && matches!(n.label(), Some("render.jpg" | "file_9001")))
+            .filter_map(|(_, n)| n.bounds())
+            .max_by(|a, b| a.y0.total_cmp(&b.y0))
+    };
+    let before = inline(&mut s).expect("the newest post's render.jpg drawn in the thread");
+    let at = gpui::point(gpui::px(((before.x0 + before.x1) / 2.) as f32), gpui::px(((before.y0 + before.y1) / 2.) as f32));
+    swipe(&mut s, at, 20., 2);
+    let after = inline(&mut s).map(|r| r.y0);
+    assert!(after.is_some_and(|y| y > before.y0 + 20.), "the thread scrolled under the pointer: {} → {after:?}", before.y0);
+    assert_eq!((s.read(|r| r.zoom), read(&mut s, &|v| v.zoom().scale)), (1., 1.), "nothing zoomed");
+    assert_eq!(s.place(), Place::Channel(channel), "still the thread");
+}
+
 needs! {
     /// sidebar: n makes a group, ⇧J ⇧K move, m moves to a group, r renames, d d deletes, u restores; ⇧⌘X Extensions
     g_sidebar_editing => "needs sidebar editing (sidebar.new_group, move, rename, delete, undo) and Extensions";
@@ -1420,8 +2039,9 @@ needs! {
     g_navkeys_side_threads_and_post_items => "needs side threads and post.item_next/previous";
     /// drop: Rota dropped on each half of a page panel at 100% and 150%
     g_drop_on_a_page_panel => "needs the page panel (a native web view in a panel) and dropping on it";
-    /// media: scroll and ⌘= ⌘0 zoom an image or video at the pointer; a PDF's ⌘-scroll
-    g_media_zoom => "needs the file viewer's zoom keys (⌘= ⌘0 on an image)";
+    /// media (its video and PDF): a scroll zooms a video's frame at the pointer and a double-click fits it; a PDF
+    /// scrolls, ⌘-scroll zooms it at the pointer up to 12 times its fit, and ⌘0 fits it (the image's half: g_media_zoom)
+    g_media_zoom_video_and_pdf => "needs AVKit's and PDFKit's own views, which a test window can't host (next-files' native: the app zooms them in those views)";
     /// files: a member link opens their profile in a focused panel; again adds none
     g_files_profile_panel => "needs profiles (a profile panel)";
     /// market: Extensions' search, ↩ I h T ⌫ B; ⇧⌘X opens it; the sidebar's lists open as panels
@@ -1440,8 +2060,8 @@ needs! {
     g_sideinpanel_side_thread_keys => "needs side threads inside a thread's panel";
     /// signinkeep: /github add opens a sign-in form; ↩ opens its page; the code closes both
     g_signinkeep_sign_in_form => "needs the reply box's sign-in form and the page panel";
-    /// tracekeep: Settings › Privacy's trace retention by → ←, with a confirm on shorter
-    g_tracekeep_trace_retention => "needs Settings › Privacy & Security's trace retention";
+    /// tracekeep, an owner's half: Traces kept for by → ← (a year, Forever, no wrap), shorter asking first
+    g_tracekeep_an_owners_changes => "needs changing Traces kept for (UpdateWorkspace: a write, VEL-46); a member's half passes as g_tracekeep_a_members_row_reads";
     /// awake: Settings › Machines › Keep awake: 2 and 4 pick modes, Z sleeps, Esc back
     g_awake_keep_awake_keys => "needs Keep awake's keys (modes, Z) in Settings › Machines";
     /// settings: the General rows change zoom and notifications by keys; the GitHub sheet; MCP servers' form
@@ -1460,16 +2080,14 @@ needs! {
     g_opens_open_marks => "needs saved layouts (the pane area's: vel29/term2) and the post mark";
     /// read: a read approval's card: ↩ approves after the owner's check, Esc closes, ⌫ denies
     g_read_approval_card => "needs approvals (the read card)";
-    /// clicks: inbox, Needs you, search results, project and Today cards open on a click on their words
-    g_clicks_on_other_cards => "needs Needs you's records, search results, task cards and Today's cards (the inbox's rows: g_clicks_on_inbox_rows)";
+    /// clicks: Needs you, search results and project cards open on a click on their words
+    g_clicks_on_other_cards => "needs Needs you's records, search results and task cards (the inbox's rows: g_clicks_on_inbox_rows; Today's cards: g_clicks_on_todays_cards)";
     /// refposts: @ on a channel row opens its next mention; P the author, U the post answered, T task, W workflow
     g_refposts_mentions_and_post_refs => "needs sidebar.mention and post.author, replied_to, task, workflow";
     /// refs (2). ⌥⌘L in the sidebar lists its row's references and you; typing you and ↩ opens your profile
     g_refs_sidebar_you_and_your_profile => "needs profiles (you, from the sidebar's foot): ⌥⌘L there says so";
-    /// refs (3, 4). ⌥⌘L on a selected post lists its author, machine and tasks; its machine opens Machines, num ↩ PFE-13's card
-    g_refs_post_author_machine_and_tasks => "needs profiles, the Machines panel and task cards: ⌥⌘L on a selected post says so";
-    /// finder: ⇧F reveals a post's file in Finder, and from the file page
-    g_finder_show_in_finder => "needs post.show_in_finder (⇧F) on a post";
+    /// refs (4). ⌥⌘L on a selected post: num ↩ opens PFE-13's card; its author opens their profile
+    g_refs_post_tasks_and_author => "needs task cards and profiles: their rows say so (a post's machine passes as g_refs_post_machine_opens_machines_at_it)";
     /// todaybadge: Today's row shows Needs you's red badge while something waits (no keys)
     g_todaybadge_waiting_on_you => "needs needs_you.changed events and Today's Waiting on you setting";
     /// projects: ⌥⌘1, K and ↩ open a board in the thread's place; cards take keys; T opens a post's task
@@ -1498,8 +2116,6 @@ needs! {
     g_graph_go_workflows_and_graph_extras => "needs the graph's Test pass, draft diff and reject";
     /// workflows: ⇧⌘E opens Workflows; ⌃⌘↩ dry run; ⌃⌘O and ⌘↩ the summary; Space; d d deletes
     g_workflows_editor_keys => "needs the workflow editor's keys (toggle, test, delete, save, run_test say not built yet)";
-    /// instructions: a pane's instructions card; Esc hides it; ⌘↩ marks it done
-    g_instructions_pane_card => "needs panes' instructions cards";
     /// voice: an agent's voice picker: ↑↓ jk, Space plays, ⌥← ⌥→ speed, ↩ saves, ⌥⌘V from a profile
     g_voice_picker => "needs the voice picker";
     /// call: a call's pane: M mutes, H raises a hand; F and ↩ force-invite; ⌥⇧⌘H ends
@@ -1508,12 +2124,92 @@ needs! {
     g_share_in_a_call => "needs calls";
     /// calls: the call keys, plus ⇧⌘H's picker, start, join, ⌥⌘3, Esc, ⌥↩
     g_calls_start_and_join => "needs calls (thread.start_call, go.call)";
-    /// statuspill: a thread's status lines as one pill; ⌥⌘S opens and folds it
-    g_statuspill_status_lines => "needs the thread's status pill (thread.status)";
     /// threadarchive: the Archived fold, ⌃⌘E archives and unarchives; R is blocked; the More menu
     g_threadarchive_archived_threads => "needs thread archiving (thread.archive)";
     /// video: video panes attach, draw aspect-fit, follow sight; sound in step; leaving panels closes them (no keys)
     g_video_panes => "needs video panes";
+}
+
+/// A status line in the API's own JSON: `state` one of core's (STATE_OVERDUE…), waiting on `on`.
+fn status_line(name: &str, state: &str, on: &[&str]) -> next_board::StatusLine {
+    serde_json::from_value(serde_json::json!({"member": {"id": format!("mem_{name}"), "name": name}, "state": state,
+        "since": "2026-11-07T09:20:00Z", "expectBy": "2026-11-07T03:30:00Z",
+        "waitingOn": on.iter().map(|w| serde_json::json!({"id": format!("mem_{w}"), "name": w})).collect::<Vec<_>>()}))
+    .expect("a status line")
+}
+
+/// statuspill (StatusPill.swift, MB-629: "when multiple agent actions / stuck / etc are in a single thread they all pile
+/// up making it hard to read"): one late and two waiting are one pill above the reply box, folded; ⌥⌘S (thread.status)
+/// opens it and folds it again; open, it stays open leaving the thread and coming back; a line coming in folds it; one
+/// line is its own row, and ⌥⌘S says there's nothing to fold. Read as VoiceOver has it: the pill's `status-pill`, the
+/// rows' status nodes
+#[gpui::test]
+fn g_statuspill_status_lines(cx: &mut TestAppContext) {
+    use next_posts::status;
+    let mut s = harness::open(cx);
+    s.channel_with_threads(2);
+    s.update(|r, _| r.open_item(0));
+    let thread = s.thread().expect("a thread");
+    let three = vec![
+        status_line("typesinbox", "STATE_OVERDUE", &[]),
+        status_line("loupe", "STATE_WAITING", &["Typesapps"]),
+        status_line("shipwright", "STATE_WAITING", &["Typesstream", "Typesjobs"]),
+    ];
+    s.fixture.borrow_mut().set_status(&thread, three.clone());
+    s.update(|r, cx| r.sync_board(cx));
+    s.draw();
+    let open = |s: &mut harness::Smoke, lines: &[next_board::StatusLine]| s.cx.update(|_, cx| status::pill_open(cx, &thread, lines));
+    // the rows drawn (each a status node), and the pill's words as VoiceOver reads them
+    let rows = |s: &mut harness::Smoke| {
+        s.nodes().iter().filter(|(id, n)| n.role() == Role::Status && (109_000..109_100).contains(&(id % 1_000_000_000))).count()
+    };
+    let pill = |s: &mut harness::Smoke| {
+        let id = node_named(s, "status-pill")?;
+        s.nodes().into_iter().find(|(i, _)| *i == id.0).map(|(_, n)| (n.label().unwrap_or_default().to_string(), n.is_expanded() == Some(true)))
+    };
+    let does = |s: &mut harness::Smoke, key: &str| -> String {
+        let stroke = Stroke::parse(key).expect("a key");
+        s.update(|r, _| match r.keys.feed(&stroke, "window", false, false, Instant::now()) {
+            Outcome::Act(id) => id,
+            _ => "nothing".into(),
+        })
+    };
+
+    // 1. one pill, folded; ⌥⌘S opens it, ⌥⌘S again folds it
+    assert_eq!(status::summary(&three), "1 late · 2 waiting");
+    assert_eq!(does(&mut s, "opt+cmd+s"), "thread.status", "⌥⌘S is Show or Hide Agents at Work");
+    assert_eq!((pill(&mut s), rows(&mut s), open(&mut s, &three)), (Some(("1 late, 2 waiting".into(), false)), 0, false), "one pill, folded");
+    s.press("opt+cmd+s");
+    assert_eq!((pill(&mut s), rows(&mut s), open(&mut s, &three)), (Some(("1 late, 2 waiting".into(), true)), 3, true), "⌥⌘S opens it: their rows");
+    s.press("opt+cmd+s");
+    assert_eq!((rows(&mut s), open(&mut s, &three)), (0, false), "⌥⌘S again folds it");
+
+    // 2. open, it stays open leaving the thread and coming back; a line coming in folds it
+    s.press("opt+cmd+s");
+    s.update(|r, _| r.open_item(1));
+    assert_ne!(s.thread().as_deref(), Some(thread.as_str()), "another thread");
+    s.update(|r, _| r.open_item(0));
+    s.draw();
+    let kept = (open(&mut s, &three), rows(&mut s));
+    assert_eq!(kept, (true, 3), "open, it stays open leaving the thread and coming back");
+    let mut four = three.clone();
+    four.push(status_line("cairn", "STATE_OFFLINE", &[]));
+    s.fixture.borrow_mut().set_status(&thread, four.clone());
+    s.update(|r, cx| r.sync_board(cx));
+    s.draw();
+    assert_eq!((open(&mut s, &three), open(&mut s, &four), rows(&mut s)), (false, false, 0), "a line coming in folds it");
+    assert_eq!(pill(&mut s).map(|p| p.0).as_deref(), Some("1 late, 1 offline, 2 waiting"));
+
+    // 3. one line is its row, with nothing to open: ⌥⌘S says so
+    s.fixture.borrow_mut().set_status(&thread, vec![status_line("loupe", "STATE_WAITING", &["Typesapps"])]);
+    s.update(|r, cx| {
+        r.sync_board(cx);
+        r.status.clear();
+    });
+    s.draw();
+    assert_eq!((pill(&mut s), rows(&mut s)), (None, 1), "one line is its own row");
+    s.press("opt+cmd+s");
+    assert_eq!(s.read(|r| r.status.clone()), "Only one line here, already in full", "⌥⌘S says there's nothing to fold");
 }
 
 // ---- panels: the KEYS_SMOKE_ONLY groups and 13's lead that Next has
@@ -1625,6 +2321,136 @@ fn g_panelfocus_one_mark(cx: &mut TestAppContext) {
         [(vec![], Area::List), (vec![0], Area::Thread), (vec![1], Area::Thread), (vec![2], Area::Thread)],
         "⌥L: back the same way"
     );
+}
+
+// ---- instructions (Instructions.swift, FLOW-4): a workflow's panel step opens a thread for you with `instructions` and
+// `opened_by: "board"`, and the card shows over that panel
+
+/// The right panel's layout entry as it would be saved: its `pane` spec.
+fn saved_pane(s: &mut harness::Smoke, tile: u64) -> serde_json::Map<String, serde_json::Value> {
+    s.update(|r, cx| {
+        let saved = r.saved_panels(cx);
+        let id = r.panels.ids.get(&tile).cloned().expect("the panel's id");
+        let leaves = saved.tree.leaves();
+        let panel = leaves.iter().find(|p| p.id == id).expect("the panel in the saved tree");
+        panel.content.as_ref().and_then(|c| c.get("pane")).and_then(|p| p.as_object()).cloned().unwrap_or_default()
+    })
+}
+
+/// instructions. two panels, the workflow's thread with its instructions having the keys: the card shows them, from
+/// @board; another panel's Esc leaves them; Esc with its panel's keys puts them away (kept in the layout); in its reply
+/// box Esc is the box's and ⌘↩ is Done (they leave the next save, the thread and @board stay); new ones show again and
+/// ⌘↩ with the panel's keys is Done; a 4,000-character text is cut to core's most; Hide, the tab and Done by clicks
+#[gpui::test]
+fn g_instructions_pane_card(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    in_the_posts(&mut s, 2);
+    s.press("ctrl+w>v");
+    s.press("1");
+    s.update(|r, _| r.open_item(1));
+    let (left, right) = match s.panels()[..] {
+        [l, r] => (l, r),
+        ref p => panic!("two panels: {p:?}"),
+    };
+    assert_eq!(s.focused_panel(), right, "the workflow's panel has the keys");
+    let thread = s.thread().expect("the right panel's thread");
+    let number = thread.trim_start_matches("thr_").parse::<i64>().expect("a thread number");
+    let spec = |words: &str| {
+        serde_json::json!({"kind": "thread", "thread": number,
+            "pane": {"kind": "thread", "thread": thread, "opened_by": "board", "instructions": words}})
+        .as_object()
+        .cloned()
+    };
+    let text = "Check what's waiting to ship. Ship what's green; ask me in the thread about anything red.";
+    let set = |s: &mut harness::Smoke, c| {
+        s.with_window(|r, window, cx| r.set_panel_content(right, c, window, cx));
+        s.draw();
+    };
+    let shown = |s: &mut harness::Smoke| s.update(|r, cx| r.shown_instructions(right, cx));
+    let in_layout = |s: &mut harness::Smoke| saved_pane(s, right).get("instructions").and_then(|v| v.as_str()).map(str::to_string);
+    set(&mut s, spec(text));
+    let i = shown(&mut s).expect("the card shows");
+    assert_eq!((i.text.as_str(), i.by.as_deref()), (text, Some("board")), "its text, from @board");
+    assert_eq!(s.thread().as_deref(), Some(thread.as_str()), "on the workflow's thread");
+    let card = node_named(&mut s, "pane-instructions").expect("the card in the tree, as the Mac app names it");
+    let label = s.nodes().into_iter().find(|(id, _)| *id == card.0).and_then(|(_, n)| n.label().map(str::to_string));
+    assert_eq!(label.as_deref(), Some("Instructions from @board"));
+    let words = node_named(&mut s, "pane-instructions-text").expect("its text");
+    let said = s.nodes().into_iter().find(|(id, _)| *id == words.0).and_then(|(_, n)| n.label().map(str::to_string));
+    assert_eq!(said.as_deref(), Some(text), "as written");
+    assert!(node_named(&mut s, "pane-instructions-done").is_some() && node_named(&mut s, "pane-instructions-hide").is_some());
+
+    // another panel's keys: Esc isn't the card's
+    s.with_window(|r, window, cx| {
+        r.panels.tiles.focus(left);
+        r.enter_panel(false, window, cx);
+    });
+    s.press("escape");
+    let others_left = shown(&mut s).is_some();
+    s.with_window(|r, window, cx| {
+        r.panels.tiles.focus(right);
+        r.enter_panel(false, window, cx);
+    });
+    assert!(others_left, "another panel's Esc leaves them");
+    assert!(!s.typing() && s.area() == Area::Thread, "the right panel has the keys, nothing typing");
+
+    // Esc with its panel's keys: put away, still in the layout
+    s.press("escape");
+    assert!(shown(&mut s).is_none(), "Esc puts them away");
+    assert_eq!(in_layout(&mut s).as_deref(), Some(text), "kept in the layout");
+    assert!(node_named(&mut s, "pane-instructions-show").is_some() && node_named(&mut s, "pane-instructions").is_none(), "a tab shows them again");
+    click_named(&mut s, "pane-instructions-show");
+    s.draw();
+    assert!(shown(&mut s).is_some(), "the tab brings them back");
+
+    // typing in its reply box: Esc is the box's, ⌘↩ is Done
+    s.press("opt+cmd+r");
+    assert!(s.typing(), "its reply box has the keys");
+    s.press("escape");
+    let box_kept_esc = shown(&mut s).is_some();
+    if !s.typing() {
+        s.press("opt+cmd+r");
+    }
+    assert!(box_kept_esc, "Esc in the reply box stays the box's");
+    s.press("cmd+enter");
+    assert!(shown(&mut s).is_none() && s.update(|r, cx| r.instructions_of(right, cx)).is_none(), "⌘↩ there is Done");
+    let pane = saved_pane(&mut s, right);
+    assert!(!pane.contains_key("instructions"), "they leave the next save: {pane:?}");
+    assert_eq!(pane.get("opened_by").and_then(|v| v.as_str()), Some("board"), "who opened it stays");
+    assert_eq!(pane.get("thread").and_then(|v| v.as_str()), Some(thread.as_str()), "and its thread");
+    assert_eq!(s.reply_text(), "", "nothing was sent or typed");
+
+    // new instructions on the same pane show again; ⌘↩ with the panel's keys is Done
+    set(&mut s, spec("Ship 1.43 too."));
+    assert_eq!(shown(&mut s).map(|i| i.text).as_deref(), Some("Ship 1.43 too."), "new ones show again");
+    s.with_window(|r, window, cx| r.enter_panel(false, window, cx));
+    assert!(!s.typing());
+    s.press("cmd+enter");
+    assert!(s.update(|r, cx| r.instructions_of(right, cx)).is_none(), "⌘↩ with the panel's keys is Done");
+
+    // a text past core's most is cut to it
+    let long = (0..60).map(|n| format!("Step {}: check the build, its notes and its screenshots before it ships.", n + 1)).collect::<Vec<_>>().join("\n");
+    assert!(long.chars().count() > pointman_next::kept::MOST_INSTRUCTIONS);
+    set(&mut s, spec(&long));
+    assert_eq!(shown(&mut s).map(|i| i.text.chars().count()), Some(pointman_next::kept::MOST_INSTRUCTIONS), "cut to core's most");
+
+    // by clicks, as agent-desktop presses them: Hide, then Done
+    click_named(&mut s, "pane-instructions-hide");
+    s.draw();
+    assert!(shown(&mut s).is_none() && in_layout(&mut s).is_some(), "Hide puts them away");
+    click_named(&mut s, "pane-instructions-show");
+    s.draw();
+    click_named(&mut s, "pane-instructions-done");
+    s.draw();
+    assert!(in_layout(&mut s).is_none(), "Done takes them off");
+
+    // as keys-smoke-ax.sh does it: from the sidebar, ⌥⌘↑ takes the keys into the posts, and Esc is the card's
+    set(&mut s, spec("Read me first."));
+    s.update(|r, _| r.area = Area::Sidebar);
+    s.press("opt+cmd+up");
+    assert_eq!(s.area(), Area::Thread, "⌥⌘↑: the posts have the keys");
+    s.press("escape");
+    assert!(shown(&mut s).is_none() && in_layout(&mut s).is_some(), "Esc puts them away");
 }
 
 // ---- extension panes: the Extensions panel (next-panes) on the fixture's Release 18, its controls found by their
@@ -1840,3 +2666,4 @@ fn g_panels_terminal_by_keys(cx: &mut TestAppContext) {
     s.press("1");
     assert_eq!(name(&mut s).as_deref(), Some("Panel: Terminal: ~/vel29 on mac-m4"), "1: the board's first terminal, in the panel");
 }
+

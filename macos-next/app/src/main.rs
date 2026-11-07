@@ -51,6 +51,9 @@ fn main() {
                     let root = cx.new(|cx| {
                         let mut root = Root::new(board, settings, window, cx);
                         root.layouts = layout::Layouts::load_from(&layout::path());
+                        // this Mac's name among your machines, as its node was set up (the sidebar's footer)
+                        root.machine_here = pointman_next::sidebar::machine_here();
+                        root.refresh_rows();
                         root
                     });
                     next_ui::a11y::add_screen(cx, &root);

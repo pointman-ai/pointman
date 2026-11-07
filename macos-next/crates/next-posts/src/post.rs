@@ -6,9 +6,11 @@ use gpui::{AnyElement, FontWeight, IntoElement, SharedString, div, prelude::*, p
 use next_theme::{Palette, palette};
 use next_ui::track;
 
+use next_board::pb::__buffa::oneof::block::Family;
+
 use crate::blocks::{self, Bx, OFF_REACT, OFF_SIDE};
 use crate::ctx::{PostEvent, PostItem};
-use crate::fmt;
+use crate::{fmt, fold};
 use crate::text::{MONO, with_alpha};
 
 /// Where a post's accessibility nodes start: the range is 100_000..110_000, 20 ids a post, and the index wraps
@@ -21,6 +23,16 @@ pub const PER_POST: u64 = 20;
 /// since a thread can run past the 490 posts the wrapped ids hold).
 pub const A_OFF0: u64 = 1_000_000;
 pub const WRAP: usize = 490;
+/// A long post's Show more / Show less: A_FOLD0 + its index mod FOLDS (fewer posts than that are ever on screen at
+/// once), past the last post's ids (109_899) and before the reply box's (110_000).
+pub const A_FOLD0: u64 = 109_900;
+pub const FOLDS: usize = 90;
+/// the status lines' pill, when two or more fold into it
+pub const A_PILL: u64 = 109_990;
+
+pub fn fold_node(index: usize) -> u64 {
+    A_FOLD0 + (index % FOLDS) as u64
+}
 
 pub fn base_of(index: usize) -> u64 {
     A_POST0 + (index % WRAP) as u64 * PER_POST
@@ -75,8 +87,47 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
                 .on_click(move |_, _, cx| c2.emit(PostEvent::GoTo(target.clone()), cx)),
         );
     }
+    // a long post's words fold after a few lines, Show more under them (fold.rs); its other blocks show as they are
+    let long = fold::is_long(post);
+    let folded = long && !fold::is_open(cx, &post.id);
+    let mut left = folded.then_some(fold::FOLD_LINES);
     for (i, b) in post.blocks.iter().enumerate() {
-        body = body.child(blocks::block_view(b, &bx, i));
+        match (left.as_mut(), &b.family) {
+            (Some(0), Some(Family::Text(_))) => {}
+            (Some(l), Some(Family::Text(t))) => {
+                let (shown, used) = fold::cut(&t.markdown, *l);
+                *l -= used;
+                if shown.len() == t.markdown.len() {
+                    body = body.child(blocks::block_view(b, &bx, i));
+                } else {
+                    let mut cut = b.clone();
+                    if let Some(Family::Text(t)) = &mut cut.family {
+                        t.markdown = shown;
+                    }
+                    body = body.child(blocks::block_view(&cut, &bx, i));
+                }
+            }
+            _ => body = body.child(blocks::block_view(b, &bx, i)),
+        }
+    }
+    if long {
+        let (c2, post_id, index) = (ctx.clone(), post.id.clone(), item.index);
+        // in a row of its own, so only its words take the click
+        body = body.child(div().flex().child(
+            div()
+                .id(SharedString::from(format!("{}-fold", post.id)))
+                .relative()
+                .text_size(rems(0.78))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.accent)
+                .cursor_pointer()
+                .child(track(&ctx.rects, fold_node(item.index)))
+                .child(if folded { "Show more" } else { "Show less" })
+                .on_click(move |_, _, cx| {
+                    fold::toggle(cx, &post_id);
+                    (c2.refresh)(index, cx);
+                }),
+        ));
     }
     if let Some(a) = &item.activity {
         if !a.reactions.is_empty() {

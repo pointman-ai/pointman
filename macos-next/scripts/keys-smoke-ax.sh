@@ -219,6 +219,13 @@ start_app() {
     # the reply box by one scenario would be the next one's, as the app keeps drafts through a quit)
     rm -rf "$work/state"
     mkdir -p "$work/state"
+    # g_instructions_pane_card opens on a kept window: one thread panel, Planning, with a workflow's instructions from
+    # @board (panels.json beside its settings, in the Mac app's shape)
+    if [[ "${current:-}" == g_instructions_pane_card ]]; then
+        cat > "$work/state/panels.json" <<'JSON'
+{"tree":{"leaf":{"_0":{"id":"A1111111-1111-4111-8111-111111111111","content":{"kind":"thread","thread":28818,"pane":{"kind":"thread","thread":"thr_28818","opened_by":"board","instructions":"Check what's waiting to ship. Ship what's green; ask me in the thread about anything red."}}}}},"focused":"A1111111-1111-4111-8111-111111111111","layouts":[{"id":"C3333333-3333-4333-8333-333333333333","name":"Chat","tree":{"leaf":{"_0":{"id":"D4444444-4444-4444-8444-444444444444"}}}}],"current":0}
+JSON
+    fi
     # the updates' list is the built-in fixture's; only g_updates_prompt runs as a numbered build (POINTMAN_NEXT_BUILD),
     # so no other scenario's app checks by itself
     env -u POINTMAN_SERVER -u POINTMAN_TOKEN -u POINTMAN_NEXT_RELEASES POINTMAN_NEXT_SETTINGS="$work/state/settings.toml" POINTMAN_NEXT_THEME=night \
@@ -742,6 +749,27 @@ s10_today_by_keys() {
     ok "Esc closes it" lacks_id "todo-history"
 }
 
+# the sidebar's Pinned and Machines (MainWindow.swift's panel rows): j only points at Pinned (it reads as selected),
+# l opens its panel with the keys, and again brings that one forward; Machines is red with what's wrong, and Return opens
+# its panel (from the Files screen j went through: back to the panels first)
+g_sidebar_panel_rows() {
+    sidebar_to "Pinned" || { ok "the Pinned row" false; return; }
+    ok "l: a Pinned panel" eq "$(panels | tail -1)" "Panel: Pinned"
+    local n
+    n="$(panels | wc -l | tr -d ' ')"
+    key "opt+cmd+1"
+    sidebar_to "Pinned"
+    ok "again: that panel, not another" eq "$(panels | wc -l | tr -d ' ')" "$n"
+    key "opt+cmd+1" "g>g"
+    for _ in $(seq 1 14); do
+        [[ "$(sidebar_row)" == "Machines"* ]] && break
+        key "j"
+    done
+    ok "Machines is red with what's wrong" starts "$(sidebar_row)" "Machines, "
+    key enter
+    ok "Return: a Machines panel" eq "$(panels | tail -1)" "Panel: Machines"
+}
+
 # search's ⌘K half: Jump To opens with the keys in its field; "planning" ↩ opens the Planning thread with the keys in its
 # reply box (you jumped there to reply); ⌘K then Esc closes it (the GPUI twin also opens a task by its ref)
 g_search_jump_to() {
@@ -774,6 +802,41 @@ g_updates_prompt() {
     key escape
     sleep 0.5
     ok "⌃⌘U again, then Esc: closed" lacks_id "update-prompt"
+}
+
+# control: the banner (ControlledBanner.swift; the Mac app's Control.swift:230). The app starts with a grant on this Mac
+# (POINTMAN_NEXT_CONTROLLED, set to agent.toml's name for this scenario only): the banner's own window, with the Mac
+# app's words and identifiers, and the keys still in the main window. It shows on screen for the scenario's few seconds.
+# (The GPUI twin: another Mac's shows nothing, two grants, Stop greyed, ended, no node here.)
+banner_says() { snap "This Mac is being controlled" | axq has "$1"; }
+banner_has_id() { snap "This Mac is being controlled" | axq ident "$1"; }
+g_controlled_banner() {
+    if [[ -z "${POINTMAN_NEXT_CONTROLLED:-}" ]]; then
+        skip "no node set up on this Mac (agent.toml has no name): never a banner"
+        return
+    fi
+    sleep 1
+    local bw
+    bw="$(window_id "This Mac is being controlled")"
+    ok "this Mac's grant opens the banner's window" test -n "$bw"
+    ok "saying who, from which device" banner_says "James is controlling this Mac from James's iPad"
+    ok "with Stop, by the Mac app's identifier" banner_has_id controlled-stop
+    ok "and the keys stay in the main window" has_focus
+}
+
+# instructions (Instructions.swift, FLOW-4): the app opens on a kept window whose thread panel has a workflow's
+# instructions from @board: the card by the Mac app's identifiers; with the panel's keys Esc puts it away and its tab
+# brings it back; Done takes it off. (The GPUI twin: another panel's Esc, the reply box's Esc and ⌘↩, the layout kept and
+# saved, new ones showing again, the 4,000-character cap.)
+g_instructions_pane_card() {
+    ok "the thread panel shows its instructions, from @board" has "Instructions from @board"
+    ok "by the Mac app's identifiers" has_id pane-instructions-done
+    key "opt+cmd+up" escape
+    ok "Esc with the panel's keys puts them away, a tab to show them again" has_id pane-instructions-show
+    click_id pane-instructions-show
+    ok "the tab brings them back" has_id pane-instructions-done
+    click_id pane-instructions-done
+    ok "Done takes them off" lacks "Instructions from @board"
 }
 
 g_panelfocus_one_mark() {
@@ -810,7 +873,8 @@ all=(
     g_tracefocus_trace_panel_keeps_keys g_panelfocus_one_mark s08_two_thread_panels_both_in_the_tree
     g_refs_row_names_its_thread_first g_refs_header_names_its_channel_first
     g_panes_tap_an_action g_panes_submit_a_form g_panes_tab_skips_the_credential g_panels_resize_by_keys
-    g_panels_terminal_by_keys s10_today_by_keys g_search_jump_to g_updates_prompt
+    g_panels_terminal_by_keys s10_today_by_keys g_search_jump_to g_updates_prompt g_sidebar_panel_rows g_controlled_banner
+    g_instructions_pane_card
 )
 
 tree_less=(s01d_a_paste_goes_in_whole s11_the_view_menu s11_the_view_keys s11_zoom_steps g_trace_keys g_graph_keys
@@ -833,6 +897,12 @@ for s in "${all[@]}"; do
         continue
     fi
     if [[ "$s" == g_updates_prompt ]]; then export POINTMAN_NEXT_BUILD=202611061200; else unset POINTMAN_NEXT_BUILD; fi
+    # only g_controlled_banner starts with a grant on this Mac, named as its node is (agent.toml's name)
+    unset POINTMAN_NEXT_CONTROLLED
+    if [[ "$s" == g_controlled_banner ]]; then
+        here="$(sed -n 's/^name *= *"\(.*\)".*/\1/p' "$HOME/.config/pointman/agent.toml" 2>/dev/null | head -1)"
+        if [[ -n "$here" ]]; then export POINTMAN_NEXT_CONTROLLED="$here"; fi
+    fi
     start_app || { failed=$((failed + 1)); failures+=("$s: the app didn't start"); continue; }
     "$s"
     stop_app
