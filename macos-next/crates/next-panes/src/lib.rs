@@ -3,16 +3,19 @@
 //!
 //!   - `tiles.rs`: the tree itself (splits, focus, swap, move, resize, zoom, reopen), no GPUI, tested.
 //!   - `content.rs`: a `Pane`'s snapshot as plain data to draw (a board's cards, blocks' lines).
+//!   - `blocks.rs`: a blocks pane's lines as elements: next-trace's charts, next-posts' lists, files and code.
 //!   - `slot.rs`: where a native view (web, video) goes, and what its owner must do (`NativeHost`). Not built here.
 //!   - this file: the view, its actions and its accessibility tree (node ids 130_000 to 139_999).
 //!
 //! Terminal and call panes are later waves: a tile for one says so. Sizes are rems, colours `palette(cx)`, data `Board`.
 
+pub mod blocks;
 pub mod content;
 pub mod slot;
 pub mod tiles;
 
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, MouseButton, Render, Window, div, prelude::*, relative,
@@ -21,6 +24,7 @@ use gpui::{
 use next_actions::Action;
 use next_board::pb::PaneFormat;
 use next_board::{Pane, SharedBoard};
+use next_posts::PostCtx;
 use next_theme::palette;
 use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
@@ -47,6 +51,8 @@ const T_ZOOM: u64 = 4;
 const T_SLOT: u64 = 6;
 /// a tile's cards: 132_000 + 100 a place + the card's number
 const A_CARD0: u64 = 132_000;
+/// a blocks tile's top-level blocks: 138_000 + 30 a place + the block's number (below 139_800)
+const A_BLOCK0: u64 = 138_000;
 const A_END: u64 = 140_000;
 
 fn place(id: TileId) -> u64 {
@@ -70,6 +76,8 @@ pub struct PanesView {
     placed: HashSet<String>,
     /// the panes the board listed when the view was made
     available: Vec<Pane>,
+    /// what next-posts' drawers draw a blocks pane's lists and files with; its tabs and "Show all" redraw this view
+    posts: Rc<PostCtx>,
 }
 
 /// The pane area: Linear's pane open first (the fixture's first), the rest in the bar to open.
@@ -84,6 +92,11 @@ impl PanesView {
         if let Some(first) = available.first() {
             tiles.open(Content::Extension(first.clone()));
         }
+        let mut posts = PostCtx::new(board.clone(), "");
+        let weak = cx.entity().downgrade();
+        posts.refresh = Rc::new(move |_, cx| {
+            let _ = weak.update(cx, |_, cx| cx.notify());
+        });
         PanesView {
             board,
             tiles,
@@ -93,6 +106,7 @@ impl PanesView {
             overlay: false,
             placed: HashSet::new(),
             available,
+            posts: Rc::new(posts),
         }
     }
 }
@@ -347,23 +361,16 @@ impl PanesView {
                 main = main.when(away, |d| d.opacity(0.55)).child(self.board(id, &b, cx));
                 let _ = key;
             }
-            Some((_, Body::Blocks(lines), away)) => {
-                let mut col = div().flex().flex_col().gap_1().when(away, |d| d.opacity(0.55));
-                for l in lines {
-                    col = col.child(match l {
-                        content::Line::Heading(level, t) => div()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_size(rems(match level {
-                                1 => 1.4,
-                                2 => 1.15,
-                                _ => 1.0,
-                            }))
-                            .child(t),
-                        content::Line::Text(t) => div().text_sm().child(t),
-                        content::Line::Other(kind) => div().text_xs().text_color(p.dim).child(format!("({kind} block: not drawn here yet)")),
-                    });
-                }
-                main = main.child(col);
+            Some((key, Body::Blocks(lines), away)) => {
+                let d = blocks::Draw { p: &p, ctx: &self.posts, key: &key, rects: &self.rects, node: A_BLOCK0 + s * blocks::NODES as u64 };
+                main = main.child(
+                    div()
+                        .id(("tile-blocks", id as usize))
+                        .size_full()
+                        .overflow_y_scroll()
+                        .when(away, |d| d.opacity(0.55))
+                        .child(blocks::lines(&lines, &d)),
+                );
             }
             Some((key, Body::Native(fmt), _)) => {
                 shown.insert(key.clone());
@@ -558,6 +565,16 @@ impl Screen for PanesView {
                 kids.push(n);
                 c += 1;
             }
+            if let Content::Extension(p) = &t.content {
+                if let Body::Blocks(lines) = content::body(p) {
+                    for (i, l) in lines.iter().take(blocks::NODES).enumerate() {
+                        let (role, label) = content::words(l);
+                        if let Some(n) = put(&mut nodes, A_BLOCK0 + s * blocks::NODES as u64 + i as u64, block_role(role), label, false) {
+                            kids.push(n);
+                        }
+                    }
+                }
+            }
             tile_nodes.push((base + T_TILE, kids, title, t.id == self.tiles.focused));
         }
         for (id, kids, title, focused) in tile_nodes {
@@ -632,6 +649,23 @@ impl Screen for PanesView {
             return true;
         }
         false
+    }
+}
+
+/// a block's role, from the name `content::words` gives it
+fn block_role(name: &str) -> Role {
+    match name {
+        "heading" => Role::Heading,
+        "text" => Role::Paragraph,
+        "stat" | "empty" | "other" => Role::Label,
+        "meter" | "ring" => Role::Meter,
+        "table" => Role::Table,
+        "chart" | "image" => Role::Image,
+        "list" | "timeline" | "checklist" => Role::List,
+        "code" | "diff" => Role::Code,
+        "tabs" => Role::TabList,
+        "form" => Role::Form,
+        _ => Role::Group,
     }
 }
 
@@ -777,6 +811,44 @@ mod tests {
         assert!(log.borrow().released >= 1, "the key view goes back to GPUI");
         draw(&v, cx);
         assert_eq!(log.borrow().removed, ["pane_3"]);
+    }
+
+    #[gpui::test]
+    fn a_blocks_pane_draws_its_chart_list_code_and_image_not_the_fallback(cx: &mut TestAppContext) {
+        let (v, cx) = setup(cx);
+        let last = v.read_with(cx, |v, _| v.available.len() - 1);
+        v.update(cx, |v, cx| {
+            v.tiles.close(None);
+            v.open_nth(last, cx); // Release 18: every kind
+            v.run("panels.zoom", cx);
+        });
+        draw(&v, cx);
+        let frag = v.read_with(cx, |v, cx| v.fragment(cx));
+        let ids: Vec<u64> = frag.nodes.iter().map(|(i, _)| i.0).collect();
+        assert!(ids.iter().all(|i| (130_000..140_000).contains(i)), "inside this view's node range: {ids:?}");
+        let blocks: Vec<(Role, String)> = frag
+            .nodes
+            .iter()
+            .filter(|(i, _)| (A_BLOCK0..A_BLOCK0 + 1800).contains(&i.0))
+            .map(|(_, n)| (n.role(), n.label().unwrap_or_default().to_string()))
+            .collect();
+        assert_eq!(blocks.len(), 16, "a node for each block drawn: {blocks:?}");
+        let has = |role: Role, words: &str| blocks.iter().any(|(r, l)| *r == role && l.contains(words));
+        assert!(has(Role::Image, "Runs") && has(Role::Image, "Mon, 12"), "the chart: {blocks:?}");
+        assert!(has(Role::Table, "Android, fail"), "the table");
+        assert!(has(Role::List, "MB-12 Ship the GPUI app"), "the list");
+        assert!(has(Role::Code, "src/main.rs"), "the code");
+        assert!(!blocks.iter().any(|(_, l)| l.contains("not drawn here yet")), "nothing falls back");
+        // each was laid out with a height of its own, and the image is next-posts' file tile
+        let (heights, file) = v.read_with(cx, |v, _| {
+            let r = v.rects.borrow();
+            let place = place(v.tiles.focused) * blocks::NODES as u64;
+            let h = |n: u64| r.get(&(A_BLOCK0 + place + n)).map(|b| f32::from(b.size.height)).unwrap_or(0.);
+            ([h(3), h(4), h(5), h(8)], v.posts.rects.borrow().contains_key(&(139_900 + next_posts::blocks::OFF_FILE)))
+        });
+        assert!(heights[0] > 60. && heights[1] > 100., "the table and the bars are drawn, not a line of text: {heights:?}");
+        assert!(heights[2] > 30. && heights[3] > 40., "the list's two rows and the code's three lines: {heights:?}");
+        assert!(file, "the image tile is next-posts' files drawer's");
     }
 
     #[test]

@@ -7,7 +7,6 @@ use gpui::{
     AnyElement, FontWeight, IntoElement, ObjectFit, Rgba, SharedString, StyledImage, div, img, prelude::*, px, relative, rems,
 };
 use next_board::pb::{self, Ask, Chart, Code, Files, List, Spawn};
-use next_board::Post;
 use next_theme::Palette;
 use next_ui::track;
 
@@ -26,11 +25,12 @@ pub const OFF_APPROVE: u64 = 13;
 pub const OFF_DECLINE: u64 = 14;
 pub const OFF_FILE: u64 = 15; // 15..=19
 
-/// What a block is drawn with.
+/// What a block is drawn with. `post` is the id of what holds the blocks: a post's, or a pane's key (next-panes
+/// draws its lists and files with these).
 pub struct Bx<'a> {
     pub ctx: &'a Rc<PostCtx>,
     pub p: &'a Palette,
-    pub post: &'a Post,
+    pub post: &'a str,
     pub base: u64,
     pub index: usize,
 }
@@ -76,12 +76,12 @@ fn pill(text: impl Into<SharedString>, color: Rgba) -> AnyElement {
 /// One block of a post.
 pub fn block_view(b: &pb::Block, bx: &Bx, block_ix: usize) -> AnyElement {
     let (p, ctx) = (bx.p, bx.ctx);
-    let key = SharedString::from(format!("{}-b{}", bx.post.id, block_ix));
+    let key = SharedString::from(format!("{}-b{}", bx.post, block_ix));
     match &b.family {
         Some(Family::Text(t)) => {
             let refs = refs_in(&b.id, bx);
             let heading = t.heading.as_option().map(|h| h.level.clamp(1, 3) as u8);
-            let el = crate::text::markdown(&t.markdown, &refs, p, ctx, &bx.post.id, block_ix, heading);
+            let el = crate::text::markdown(&t.markdown, &refs, p, ctx, bx.post, block_ix, heading);
             match t.heading.as_option().and_then(|h| h.subtitle.clone()) {
                 Some(sub) => div().flex().flex_col().child(el).child(small(p, sub)).into_any_element(),
                 None => el,
@@ -90,7 +90,7 @@ pub fn block_view(b: &pb::Block, bx: &Bx, block_ix: usize) -> AnyElement {
         Some(Family::Chart(c)) => chart_view(c, bx, &key),
         Some(Family::List(l)) => list_view(l, bx, &key),
         Some(Family::Files(f)) => files_view(f, bx, block_ix),
-        Some(Family::Code(c)) => code_view(c, bx, &key),
+        Some(Family::Code(c)) => code_view(c, p, &key),
         Some(Family::Layout(l)) => layout_view(l, bx, &key, block_ix),
         Some(Family::Ask(a)) => ask_view(a, bx, &key),
         Some(Family::Spawn(s)) => spawn_view(s, bx, &key),
@@ -102,7 +102,7 @@ pub fn block_view(b: &pb::Block, bx: &Bx, block_ix: usize) -> AnyElement {
 
 /// core's references for one text block, as links
 fn refs_in(block: &str, bx: &Bx) -> Vec<md::Ref> {
-    let Some(a) = bx.ctx.board.borrow().activity(&bx.ctx.thread).into_iter().find(|a| a.post.as_option().is_some_and(|p| p.id == bx.post.id)) else {
+    let Some(a) = bx.ctx.board.borrow().activity(&bx.ctx.thread).into_iter().find(|a| a.post.as_option().is_some_and(|p| p.id == bx.post)) else {
         return vec![];
     };
     a.refs
@@ -179,9 +179,9 @@ pub fn code_card(text: &str, language: Option<&str>, header: Option<&str>, first
         .into_any_element()
 }
 
-fn code_view(c: &Code, bx: &Bx, key: &SharedString) -> AnyElement {
+/// A code block: a file's lines, or a diff's files with their patches.
+pub fn code_view(c: &Code, p: &Palette, key: &SharedString) -> AnyElement {
     use pb::__buffa::oneof::code::Kind;
-    let p = bx.p;
     match &c.kind {
         Some(Kind::Source(s)) => code_card(&s.text, s.language.as_deref(), s.path.as_deref(), s.first_line, p, key.clone()),
         Some(Kind::Diff(d)) => {
@@ -326,6 +326,11 @@ fn chart_view(c: &Chart, bx: &Bx, key: &SharedString) -> AnyElement {
         .when(!c.title.is_empty() && !stat, |d| d.child(div().text_size(rems(0.8125)).font_weight(FontWeight::SEMIBOLD).child(c.title.clone())))
         .child(body)
         .into_any_element()
+}
+
+/// A stat on its own: its title, its number in its tone, what sits beneath, and against `options.max` a bar (a meter).
+pub fn stat_view(c: &Chart, p: &Palette) -> AnyElement {
+    stat_body(c, &table(c), p)
 }
 
 fn stat_body(c: &Chart, t: &Table, p: &Palette) -> AnyElement {
@@ -563,7 +568,8 @@ fn bar_body(c: &Chart, t: &Table, p: &Palette) -> AnyElement {
 
 // ---- lists
 
-fn list_view(l: &List, bx: &Bx, key: &SharedString) -> AnyElement {
+/// A list: rows, cards, lines or a timeline; a row's link opens through `PostEvent::Open`.
+pub fn list_view(l: &List, bx: &Bx, key: &SharedString) -> AnyElement {
     let p = bx.p;
     let ctx = bx.ctx;
     let id = format!("{key}-all");
@@ -662,7 +668,8 @@ pub fn png_size(b: &[u8]) -> Option<(u32, u32)> {
     }
 }
 
-fn files_view(f: &Files, bx: &Bx, block_ix: usize) -> AnyElement {
+/// Files as a strip; a single image is drawn large. A tile opens through `PostEvent::OpenFile`.
+pub fn files_view(f: &Files, bx: &Bx, block_ix: usize) -> AnyElement {
     let (p, ctx) = (bx.p, bx.ctx);
     let single = f.files.len() == 1;
     let mut row = div().flex().flex_wrap().gap(rems(0.5));
@@ -671,7 +678,7 @@ fn files_view(f: &Files, bx: &Bx, block_ix: usize) -> AnyElement {
         let name = ctx.file_name(&file).unwrap_or_else(|| file.clone());
         let is_image = ctx.file_kind(&file).map(|k| k == "image").unwrap_or_else(|| ctx.board.borrow().image(&file).is_some());
         let node = bx.base + OFF_FILE + (i.min(4)) as u64;
-        let tile_id = SharedString::from(format!("{}-f{block_ix}-{i}", bx.post.id));
+        let tile_id = SharedString::from(format!("{}-f{block_ix}-{i}", bx.post));
         let c2 = ctx.clone();
         let f2 = file.clone();
         let tile = div()
@@ -785,7 +792,7 @@ fn ask_view(a: &Ask, bx: &Bx, key: &SharedString) -> AnyElement {
                 let n = i as i32 + 1;
                 let on = chosen == Some(n);
                 let rec = c.pick == Some(n) && open;
-                let (c2, post) = (ctx.clone(), bx.post.id.clone());
+                let (c2, post) = (ctx.clone(), bx.post.to_string());
                 let label = format!("{n}  {opt}{}{}", if rec { "  ★ recommended" } else { "" }, if on { "  ✓" } else { "" });
                 col = col.child(button(
                     p,
@@ -811,7 +818,7 @@ fn ask_view(a: &Ask, bx: &Bx, key: &SharedString) -> AnyElement {
                 .child(code_card(&pm.rule, None, None, None, p, SharedString::from(format!("{key}-rule"))))
                 .when(!pm.why.is_empty(), |d| d.child(small(p, pm.why.clone())));
             if open {
-                let (c1, c2, post) = (ctx.clone(), ctx.clone(), bx.post.id.clone());
+                let (c1, c2, post) = (ctx.clone(), ctx.clone(), bx.post.to_string());
                 let post2 = post.clone();
                 col = col.child(
                     div()
@@ -837,7 +844,7 @@ fn ask_view(a: &Ask, bx: &Bx, key: &SharedString) -> AnyElement {
             col = col.child(div().text_size(rems(0.875)).child(q.text.clone()));
             for (i, o) in q.options.iter().enumerate() {
                 let n = i as i32 + 1;
-                let (c2, post) = (ctx.clone(), bx.post.id.clone());
+                let (c2, post) = (ctx.clone(), bx.post.to_string());
                 col = col.child(button(p, SharedString::from(format!("{key}-q{i}")), Some((ctx, bx.base + OFF_OPTION + (i.min(4)) as u64)), format!("{}  {}", o.key, o.label), false, open && me_decides, false, move |cx| {
                     c2.emit(PostEvent::Answer { post: post.clone(), option: n }, cx)
                 }));

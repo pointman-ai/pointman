@@ -90,6 +90,8 @@ pub enum Panel {
     Project(Entity<next_projects::ProjectsView>),
     Workflows(Entity<next_workflows::WorkflowsView>),
     Traces(Entity<next_trace::NavigatorView>),
+    /// one thread's trace, popped out of a navigator (⌥↩), and its thread
+    Trace(Entity<next_trace::TraceView>, String),
 }
 
 /// An empty panel's picker: what's typed in its field, and the row it's on.
@@ -157,6 +159,7 @@ impl Panels {
             Panel::Project(v) => Some(v.focus_handle(cx)),
             Panel::Workflows(v) => Some(v.focus_handle(cx)),
             Panel::Traces(v) => Some(v.focus_handle(cx)),
+            Panel::Trace(v, _) => Some(v.focus_handle(cx)),
             Panel::Thread(_) => None,
         }
     }
@@ -461,6 +464,7 @@ impl Root {
             Kind::Traces => {
                 let v = next_trace::view(board, cx);
                 next_ui::a11y::add_screen_for(cx, wid, &v);
+                Root::watch_navigator(&v, window, cx);
                 Panel::Traces(v)
             }
             _ => return false,
@@ -643,6 +647,7 @@ impl Root {
             Some(Panel::Project(v)) => ("Project".into(), v.clone().into_any_element()),
             Some(Panel::Workflows(v)) => ("Workflows".into(), v.clone().into_any_element()),
             Some(Panel::Traces(v)) => ("Traces".into(), v.clone().into_any_element()),
+            Some(Panel::Trace(v, thread)) => (self.trace_title(thread), v.clone().into_any_element()),
         };
         let bar = div()
             .id(("panel-bar", id as usize))
@@ -817,6 +822,7 @@ impl Root {
                 Panel::Project(v) => (1, v.entity_id()),
                 Panel::Workflows(v) => (2, v.entity_id()),
                 Panel::Traces(v) => (3, v.entity_id()),
+                Panel::Trace(v, _) => (4, v.entity_id()),
                 Panel::Thread(Some(slot)) => {
                     out.extend(slot.posts_view.as_ref().map(|v| v.entity_id()));
                     out.push(slot.reply.entity_id());
@@ -874,6 +880,7 @@ impl Root {
                 Some(Panel::Project(_)) => "Project".into(),
                 Some(Panel::Workflows(_)) => "Workflows".into(),
                 Some(Panel::Traces(_)) => "Traces".into(),
+                Some(Panel::Trace(_, thread)) => self.trace_title(thread),
             };
             let mut n = Node::new(Role::Group);
             n.set_label(format!("Panel: {title}"));
@@ -931,6 +938,53 @@ impl Root {
     }
 
     /// A thread's title, wherever it is.
+    /// a popped-out trace's panel: "Trace: " and its thread's title
+    fn trace_title(&self, thread: &str) -> String {
+        format!("Trace: {}", self.thread_title(thread).unwrap_or_else(|| thread.trim_start_matches("thr_").to_string()))
+    }
+
+    /// Keeps an eye on a trace navigator: ⌥↩ (or its button) pops its trace out into a panel here.
+    pub(super) fn watch_navigator(v: &Entity<next_trace::NavigatorView>, window: &mut Window, cx: &mut Context<Self>) {
+        cx.subscribe_in(v, window, |r: &mut Root, _, e: &next_trace::NavigatorEvent, window, cx| {
+            let next_trace::NavigatorEvent::PopOut(thread) = e;
+            r.pop_out_trace(thread.clone(), window, cx);
+        })
+        .detach();
+    }
+
+    /// A thread's trace in a panel of its own beside the focused one, on its roomier side, with the keys (Swift's popOut
+    /// into PanelsView's openPanel). From the Traces screen the window first goes back to its panels, where it was.
+    pub fn pop_out_trace(&mut self, thread: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shows_view() {
+            let back = self.panels_place.clone().unwrap_or(super::sidebar::Place::Inbox);
+            let was = self.last_thread.clone();
+            self.open_place(back);
+            if let Some(ix) = was.and_then(|t| self.items.iter().position(|i| i.thread.as_deref() == Some(t.as_str()))) {
+                self.open_item(ix);
+            }
+        }
+        let axis = self.room_for_new();
+        let tile = self.panels.tiles.split(axis);
+        let key = self.panels.fresh_key();
+        let v = next_trace::trace_view(self.board.clone(), &thread, cx);
+        next_ui::a11y::add_screen_for(cx, self.window_id, &v);
+        // Esc with nothing of its own to close: the keys go back to the window
+        cx.subscribe_in(&v, window, |r: &mut Root, _, e: &next_trace::trace::TraceEvent, window, cx| match e {
+            next_trace::trace::TraceEvent::Leave => {
+                r.area = Area::Thread;
+                window.focus(&r.focus);
+                cx.notify();
+            }
+        })
+        .detach();
+        self.panels.held.insert(key.clone(), Panel::Trace(v, thread));
+        self.panels.tiles.set_content(tile, Content::Host(key));
+        self.panels.pickers.remove(&tile);
+        self.status.clear();
+        self.enter_panel(false, window, cx);
+        cx.notify();
+    }
+
     pub(super) fn thread_title(&self, id: &str) -> Option<String> {
         let b = self.board.borrow();
         b.channels().iter().flat_map(|c| b.threads(&c.id)).find(|t| t.id == id).map(|t| t.title.clone())
@@ -1013,6 +1067,61 @@ mod tests {
 
     fn thread(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
         root.read_with(cx, |r, _| r.current_thread())
+    }
+
+    #[gpui::test]
+    fn a_trace_popped_out_of_a_navigator_gets_a_panel_of_its_own_with_the_keys(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        let (place, was) = root.read_with(cx, |r, _| (r.place.clone(), r.current_thread()));
+        let focused_trace = |root: &Entity<Root>, cx: &mut VisualTestContext| -> Option<(String, bool)> {
+            cx.update(|window, cx| {
+                let r = root.read(cx);
+                match r.panels.focused_panel() {
+                    Some(Panel::Trace(v, t)) => {
+                        assert_eq!(v.read(cx).thread(), Some(t.as_str()));
+                        Some((t.clone(), v.focus_handle(cx).is_focused(window)))
+                    }
+                    _ => None,
+                }
+            })
+        };
+        // from the Traces screen: back to the panels it showed, the trace beside the thread
+        root.update(cx, |r, _| r.open_place(Place::Traces));
+        draw(cx);
+        let nav = root.read_with(cx, |r, _| r.traces.clone()).expect("the navigator is made");
+        nav.update(cx, |n, cx| n.open("thr_28818", true, cx));
+        draw(cx);
+        nav.update(cx, |n, cx| n.pop_out(n.opened().map(str::to_string), cx));
+        draw(cx);
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.place, place, "back where it was");
+            assert_eq!(r.current_thread(), was, "on the thread it had open");
+            assert_eq!(r.panels.count(), 2);
+        });
+        assert_eq!(focused_trace(&root, cx), Some(("thr_28818".into(), true)), "the trace's panel, with the keys");
+        nav.read_with(cx, |n, _| assert!(n.opened().is_none(), "gone from the navigator's right"));
+        let title = root.read_with(cx, |r, _| r.trace_title("thr_28818"));
+        assert!(title.starts_with("Trace: ") && title.len() > "Trace: ".len(), "{title}");
+        // from a Traces panel: the trace goes beside it
+        cx.update(|window, cx| {
+            root.update(cx, |r, cx| {
+                r.split_panel(Axis::H);
+                assert!(r.pick(Kind::Traces, window, cx));
+            })
+        });
+        draw(cx);
+        let nav2 = root.read_with(cx, |r, _| match r.panels.focused_panel() {
+            Some(Panel::Traces(v)) => v.clone(),
+            _ => panic!("a Traces panel"),
+        });
+        nav2.update(cx, |n, cx| n.pop_out(Some("thr_38611".into()), cx));
+        draw(cx);
+        assert_eq!(root.read_with(cx, |r, _| r.panels.count()), 4);
+        assert_eq!(focused_trace(&root, cx), Some(("thr_38611".into(), true)));
+        // Esc in it with nothing to close: the keys go back to the window
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        cx.update(|window, cx| assert!(root.read(cx).focus.is_focused(window), "the window has the keys"));
     }
 
     #[gpui::test]

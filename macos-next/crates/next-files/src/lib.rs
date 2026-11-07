@@ -9,11 +9,18 @@
 //! PDFKit's view, and anything else in Quick Look's, each a Mac view hosted in the window (`native`). A file whose bytes
 //! aren't on this Mac yet shows a card with its name and size.
 //!
+//! An image zooms where it is (MediaZoom.swift, `zoom`): a scroll or a pinch over it zooms at the pointer, a drag pans
+//! once zoomed in, and View › Actual Size, Zoom In and Zoom Out are its while the screen has the keys (`run`); a PDF
+//! zooms in its own view (`native`). An image, a 3D model,
+//! a video or a timeline with versions compares one with another (`compare`): the two pictures, a divider you drag.
+//!
 //! Keys: keys.toml's files.* (← → or h l step through the thread's files, ⇧F shows the file in Finder) while the screen
 //! has the keys, never while you type a note. Node ids: 180000–189999.
 
+pub mod compare;
 pub mod fmt;
 pub mod native;
+pub mod zoom;
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -21,8 +28,9 @@ use std::time::Instant;
 
 use buffa_types::google::protobuf::__buffa::oneof::value::Kind as ValueKind;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, Pixels, Render, ScrollHandle, Size, Window, div, img,
+    AnyElement, App, Bounds, ClickEvent, Context, DispatchPhase, Entity, EventEmitter, FocusHandle, Focusable,
+    FontWeight, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
+    Pixels, Point, Render, ScrollDelta, ScrollHandle, ScrollWheelEvent, Size, TouchPhase, Window, canvas, div, img,
     prelude::*, px, rems,
 };
 use next_actions::{Action, Keys, Outcome, Stroke};
@@ -47,6 +55,7 @@ const A_TITLE: u64 = 181_002;
 const A_CAPTION: u64 = 181_003;
 const A_PREV: u64 = 181_004;
 const A_NEXT: u64 = 181_005;
+const A_COMPARE: u64 = 181_006;
 const A_VERSION: u64 = 181_010;
 const A_COMPOSER: u64 = 181_100;
 const A_STAMP: u64 = 181_101;
@@ -59,6 +68,13 @@ const A_SEEK: u64 = 181_600;
 const A_POSTS: u64 = 181_790;
 const A_POST: u64 = 181_800;
 const A_DETAILS: u64 = 181_900;
+const A_COMPARING: u64 = 182_000;
+const A_PICTURES: u64 = 182_001;
+const A_DIVIDER: u64 = 182_002;
+const A_AFTER: u64 = 182_003;
+const A_HINT: u64 = 182_004;
+const A_BEFORE: u64 = 182_005;
+const A_DONE: u64 = 182_006;
 const A_END: u64 = 190_000;
 
 /// the Mac view the open file plays in
@@ -132,6 +148,22 @@ pub enum FilesEvent {
     OpenPost { thread: String, post: String },
 }
 
+/// An image's fitted size, its box's size, and the box in the window.
+type Geometry = ((f32, f32), (f32, f32), Bounds<Pixels>);
+
+/// Two versions compared (CompareView): the version shown left of the divider, the other right of it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Compare {
+    pub before: Rendition,
+    pub after: Rendition,
+    pub before_label: String,
+    pub after_label: String,
+    /// where the divider is, 0 to 1 across
+    pub split: f32,
+    /// a press on the pictures is dragging the divider
+    dragging: bool,
+}
+
 pub struct FilesView {
     board: SharedBoard,
     thread: String,
@@ -166,6 +198,18 @@ pub struct FilesView {
     status_seen: (String, Option<Instant>),
     /// Esc in the note: give the keys back to the screen at the next render
     leave_composer: bool,
+    /// how far into the image you've looked, and the scroll gesture's use
+    zoom: zoom::ImageZoom,
+    latch: zoom::ScrollLatch,
+    /// a drag that pans the zoomed image: where the pointer was last
+    panning: Option<Point<Pixels>>,
+    /// two versions side by side, in place of the page
+    comparing: Option<Compare>,
+    /// where the pictures were last frame, and the size they were last drawn at
+    pictures_box: Option<Bounds<Pixels>>,
+    pictures_size: Cell<Option<Size<Pixels>>>,
+    /// when the screen was made: a scroll's time is from it
+    born: Instant,
 }
 
 /// The screen, on a thread's files (the first of them open).
@@ -209,6 +253,13 @@ pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView>
             playhead: None,
             status_seen: (String::new(), None),
             leave_composer: false,
+            zoom: zoom::ImageZoom::default(),
+            latch: zoom::ScrollLatch::default(),
+            panning: None,
+            comparing: None,
+            pictures_box: None,
+            pictures_size: Cell::new(None),
+            born: Instant::now(),
         };
         // a playing video's time, for the stamp: drawn again when it moves
         cx.spawn(async move |this, cx| {
@@ -221,6 +272,21 @@ pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView>
                         cx.notify();
                     }
                     v.age_status(Instant::now(), cx);
+                });
+                if ok.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        // a pinch over the image zooms it at the pointer (GPUI has no event for it: native reads them)
+        cx.spawn(async move |this, cx| {
+            loop {
+                let pinches = native::pinches().await;
+                let ok = this.update(cx, |v, cx| {
+                    for p in pinches {
+                        v.pinched(p.by, p.at, cx);
+                    }
                 });
                 if ok.is_err() {
                     break;
@@ -425,6 +491,9 @@ impl FilesView {
         self.version = version;
         self.pin_mode = false;
         self.pending_pin = None;
+        self.zoom = zoom::ImageZoom::default();
+        self.panning = None;
+        self.comparing = None;
         self.status = if self.file.is_some() { String::new() } else { format!("{id} isn't on the board any more") };
         self.page.set_offset(gpui::point(px(0.), px(0.)));
         cx.notify();
@@ -450,6 +519,8 @@ impl FilesView {
         if self.file.as_ref().is_some_and(|f| f.versions.iter().any(|v| v.id == id)) {
             self.version = Some(id.to_string());
             self.pending_pin = None;
+            self.zoom = zoom::ImageZoom::default();
+            self.panning = None;
             cx.notify();
         }
     }
@@ -557,11 +628,195 @@ impl FilesView {
         cx.notify();
     }
 
+    // ---- comparing versions
+
+    /// The version the shown one compares with, when it has versions to compare and both have a picture: what the
+    /// "Compare with vN" button names (AssetDetailView's, shown on the same terms).
+    pub fn compare_target(&self) -> Option<&next_board::FileVersion> {
+        let f = self.file.as_ref()?;
+        let v = self.shown_version()?;
+        if f.versions.len() < 2 {
+            return None;
+        }
+        let other = compare::target(kind_name(f), &f.versions, v)?;
+        (compare::picture(v).is_some() && compare::picture(other).is_some()).then_some(other)
+    }
+
+    /// Compares the version shown with its target, the divider in the middle.
+    pub fn compare(&mut self, cx: &mut Context<Self>) -> bool {
+        let (Some(v), Some(other)) = (self.shown_version(), self.compare_target()) else { return false };
+        let (Some(after), Some(before)) = (compare::picture(v), compare::picture(other)) else { return false };
+        self.comparing = Some(Compare {
+            before: before.clone(),
+            after: after.clone(),
+            before_label: format!("v{}", other.number),
+            after_label: format!("v{}", v.number),
+            split: 0.5,
+            dragging: false,
+        });
+        self.panning = None;
+        cx.notify();
+        true
+    }
+
+    pub fn comparing(&self) -> Option<&Compare> {
+        self.comparing.as_ref()
+    }
+
+    /// Done: back to the file's page.
+    pub fn end_compare(&mut self, cx: &mut Context<Self>) {
+        if self.comparing.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// The divider to `split` (0 to 1 across).
+    pub fn set_split(&mut self, split: f32, cx: &mut Context<Self>) {
+        if let Some(c) = self.comparing.as_mut() {
+            c.split = split.clamp(0., 1.);
+            cx.notify();
+        }
+    }
+
+    /// The divider to the pointer at `x` in the window, while a press on the pictures drags it.
+    fn drag_split(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        let Some(b) = self.rects.borrow().get(&A_PICTURES).copied() else { return };
+        if let Some(s) = compare::split(f32::from(x - b.origin.x), f32::from(b.size.width)) {
+            self.set_split(s, cx);
+        }
+    }
+
+    // ---- zoom
+
+    pub fn zoom(&self) -> zoom::ImageZoom {
+        self.zoom
+    }
+
+    /// The open image's fitted size and its box's, and the box in the window, as last drawn: None for anything else,
+    /// or before it's drawn.
+    fn image_geometry(&self) -> Option<Geometry> {
+        if !self.is_image() || self.comparing.is_some() {
+            return None;
+        }
+        let b = self.rects.borrow().get(&A_VIEWER).copied()?;
+        let r = self.shown_version().and_then(main).filter(|r| self.media(r).is_some())?;
+        let (bw, bh) = (f32::from(b.size.width), f32::from(b.size.height));
+        let (_, _, fw, fh) = fmt::fit(bw, bh, r.width.unwrap_or(0) as f32, r.height.unwrap_or(0) as f32);
+        Some(((fw, fh), (bw, bh), b))
+    }
+
+    fn set_zoom(&mut self, z: zoom::ImageZoom, cx: &mut Context<Self>) {
+        if z != self.zoom {
+            self.zoom = z;
+            cx.notify();
+        }
+    }
+
+    /// Actual Size, Zoom In, Zoom Out (0, 1, -1) on the open image or PDF, about its middle: false with neither
+    /// shown, so the app zooms instead.
+    pub fn zoom_key(&mut self, by: i32, cx: &mut Context<Self>) -> bool {
+        if let Some((fit, bx, _)) = self.image_geometry() {
+            self.set_zoom(self.zoom.stepped(by, fit, bx), cx);
+            return true;
+        }
+        // a PDF or a video zooms in its own view (native::zoom_key)
+        let native = match self.file.as_ref().map(kind_name) {
+            Some("video" | "timeline") => true,
+            Some("document") => self.shown_version().and_then(main).is_some_and(|r| r.mime == "application/pdf"),
+            _ => false,
+        };
+        native && self.comparing.is_none() && native::zoom_key(VIEWER, by)
+    }
+
+    /// The point is over what shows of the image: the page cuts off what it has scrolled away.
+    fn over_image(&self, at: Point<Pixels>, b: Bounds<Pixels>) -> bool {
+        b.contains(&at) && self.rects.borrow().get(&A_PAGE).is_some_and(|page| page.contains(&at))
+    }
+
+    /// A pinch at a point in the window: over the image it zooms it there (true), by `1 + by`.
+    pub fn pinched(&mut self, by: f32, at: Point<Pixels>, cx: &mut Context<Self>) -> bool {
+        let Some((fit, bx, b)) = self.image_geometry() else { return false };
+        if !self.over_image(at, b) {
+            return false;
+        }
+        let p = (f32::from(at.x - b.origin.x) - bx.0 / 2., f32::from(at.y - b.origin.y) - bx.1 / 2.);
+        self.set_zoom(self.zoom.zoomed(self.zoom.scale * (1. + by), p, fit, bx), cx);
+        true
+    }
+
+    /// A scroll anywhere on the screen, before the page has it: over the image it zooms at the pointer or pans, as its
+    /// gesture's first move decides (zoom::ScrollLatch). True: taken, the page doesn't scroll.
+    fn scrolled(&mut self, e: &ScrollWheelEvent, cx: &mut Context<Self>) -> bool {
+        let Some((fit, bx, b)) = self.image_geometry() else { return false };
+        let over = self.over_image(e.position, b);
+        let (dx, dy, precise) = match e.delta {
+            ScrollDelta::Pixels(d) => (f32::from(d.x), f32::from(d.y), true),
+            ScrollDelta::Lines(d) => (d.x * 12., d.y * 12., false), // a wheel's click: 12 points
+        };
+        let phase = match e.touch_phase {
+            TouchPhase::Started => zoom::Phase::Started,
+            TouchPhase::Moved => zoom::Phase::Moved,
+            TouchPhase::Ended => zoom::Phase::Ended,
+        };
+        let (zoomed_in, page_scrolled) = (self.zoom.zoomed_in(), f32::from(self.page.offset().y) < -2.);
+        let (option, command) = (e.modifiers.alt, e.modifiers.platform);
+        let at = self.born.elapsed().as_secs_f64();
+        let taken = self.latch.take(phase, precise, dx != 0. || dy != 0., over, at, || {
+            zoom::ScrollUse::over_media(dx, dy, option, command, zoomed_in, page_scrolled)
+        });
+        let p = (f32::from(e.position.x - b.origin.x) - bx.0 / 2., f32::from(e.position.y - b.origin.y) - bx.1 / 2.);
+        match taken.used {
+            zoom::ScrollUse::Pass => return false,
+            // a zoom doesn't coast
+            zoom::ScrollUse::Zoom if !taken.momentum => {
+                self.set_zoom(self.zoom.zoomed(self.zoom.scale * zoom::scrolled(dy), p, fit, bx), cx)
+            }
+            zoom::ScrollUse::Zoom => {}
+            zoom::ScrollUse::Pan => self.set_zoom(self.zoom.panned((dx, dy), fit, bx), cx),
+        }
+        true
+    }
+
+    /// A press on the image, zoomed in and not placing a pin: a drag from it pans.
+    fn press_image(&mut self, at: Point<Pixels>) {
+        if !self.pin_mode && self.zoom.zoomed_in() {
+            self.panning = Some(at);
+        }
+    }
+
+    /// The pointer moved, a button held or not: a drag that pans moves the image, one on the divider moves it.
+    fn dragged(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if e.pressed_button != Some(MouseButton::Left) {
+            self.released();
+            return;
+        }
+        if self.comparing.as_ref().is_some_and(|c| c.dragging) {
+            self.drag_split(e.position.x, cx);
+        }
+        let Some(from) = self.panning else { return };
+        if let Some((fit, bx, _)) = self.image_geometry() {
+            let by = (f32::from(e.position.x - from.x), f32::from(e.position.y - from.y));
+            self.set_zoom(self.zoom.panned(by, fit, bx), cx);
+        }
+        self.panning = Some(e.position);
+    }
+
+    fn released(&mut self) {
+        self.panning = None;
+        if let Some(c) = self.comparing.as_mut() {
+            c.dragging = false;
+        }
+    }
+
     // ---- keys
 
-    /// Does an action of keys.toml's files.* (from its key, or its menu item): false when there's nothing to do.
+    /// Does an action of keys.toml's files.* (from its key, or its menu item), or View › Actual Size, Zoom In or Zoom
+    /// Out on the open image: false when there's nothing to do (with no image, the app zooms).
     pub fn run(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
         match id {
+            "view.actual_size" => self.zoom_key(0, cx),
+            "view.zoom_in" => self.zoom_key(1, cx),
+            "view.zoom_out" => self.zoom_key(-1, cx),
             "files.next" => self.step(1, cx),
             "files.previous" => self.step(-1, cx),
             "files.show_in_finder" => {
@@ -591,6 +846,15 @@ impl FilesView {
     fn on_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.composer.focus_handle(cx).is_focused(window) {
             return; // what you type goes in the note
+        }
+        // comparing: ↩ (Done) or Esc goes back to the page
+        if self.comparing.is_some()
+            && e.keystroke.modifiers.number_of_modifiers() == 0
+            && matches!(e.keystroke.key.as_str(), "enter" | "escape")
+        {
+            self.end_compare(cx);
+            cx.stop_propagation();
+            return;
         }
         let Some(stroke) = Stroke::from_gpui(&e.keystroke) else { return };
         if let Outcome::Act(id) = self.keys.feed(&stroke, "files", false, false, Instant::now())
@@ -815,46 +1079,63 @@ impl FilesView {
                     self.viewer_size.set(size);
                     cx.on_next_frame(window, |_, _, cx| cx.notify());
                 }
-                let fitted = size.map(|s| fmt::fit(f32::from(s.width), f32::from(s.height), iw, ih));
+                // the image fitted to its box, then zoomed (zoom::ImageZoom): the pins stay on their spots
+                let geometry = size.map(|s| {
+                    let bx = (f32::from(s.width), f32::from(s.height));
+                    let (_, _, fw, fh) = fmt::fit(bx.0, bx.1, iw, ih);
+                    ((fw, fh), bx)
+                });
+                let z = geometry.map(|(fit, bx)| self.zoom.clamped(fit, bx)).unwrap_or_default();
                 let mut pins: Vec<AnyElement> = vec![];
-                if let Some((fx, fy, fw, fh)) = fitted {
+                if let Some((fit, bx)) = geometry {
                     for (ix, n) in self.pin_numbers() {
                         let note = &self.notes[ix];
-                        let (x, y) = (note.x.unwrap_or(0.) as f32, note.y.unwrap_or(0.) as f32);
-                        pins.push(pin(
-                            fx + x * fw,
-                            fy + y * fh,
-                            &n.to_string(),
-                            if note.resolved { p.done } else { p.accent },
-                            p.ink,
-                        ));
+                        let (x, y) = z.place((note.x.unwrap_or(0.) as f32, note.y.unwrap_or(0.) as f32), fit, bx);
+                        pins.push(pin(x, y, &n.to_string(), if note.resolved { p.done } else { p.accent }, p.ink));
                     }
                     if let Some((x, y)) = self.pending_pin {
-                        pins.push(pin(fx + x as f32 * fw, fy + y as f32 * fh, "+", p.warm, p.ink));
+                        let (x, y) = z.place((x as f32, y as f32), fit, bx);
+                        pins.push(pin(x, y, "+", p.warm, p.ink));
                     }
                 }
+                let picture = img(path).size_full().object_fit(ObjectFit::Contain);
+                let picture = match geometry {
+                    Some((fit, bx)) => {
+                        let (x, y, w, h) = z.rect(fit, bx);
+                        div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h)).child(picture).into_any_element()
+                    }
+                    None => picture.into_any_element(),
+                };
                 boxed(div())
                     .id("files-image")
-                    .when(self.pin_mode, |d| d.cursor_crosshair())
-                    .child(img(path).size_full().object_fit(ObjectFit::Contain))
+                    .map(|d| match (self.pin_mode, self.panning.is_some(), z.zoomed_in()) {
+                        (true, _, _) => d.cursor_crosshair(),
+                        (_, true, _) => d.cursor_grabbing(),
+                        (_, _, true) => d.cursor_grab(),
+                        _ => d,
+                    })
+                    .child(picture)
                     .children(pins)
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |v, e: &MouseDownEvent, _, cx| {
                             if !v.pin_mode {
+                                v.press_image(e.position);
+                                cx.notify();
                                 return;
                             }
-                            let Some(b) = v.rects.borrow().get(&A_VIEWER).copied() else { return };
-                            let fitted = fmt::fit(f32::from(b.size.width), f32::from(b.size.height), iw, ih);
-                            let (x, y) = (f32::from(e.position.x - b.origin.x), f32::from(e.position.y - b.origin.y));
-                            if let Some((u, w)) = fmt::spot(fitted, x, y) {
-                                v.pin_at(u, w, cx);
+                            let Some((fit, bx, b)) = v.image_geometry() else { return };
+                            let at = (f32::from(e.position.x - b.origin.x), f32::from(e.position.y - b.origin.y));
+                            if let Some((u, w)) = v.zoom.clamped(fit, bx).spot(at, fit, bx) {
+                                v.pin_at(u as f64, w as f64, cx);
                             }
                         }),
                     )
                     .into_any_element()
             }
             "video" | "timeline" => {
+                // the page scrolled part-way past the video: a scroll over it goes on scrolling the page
+                native::set_page_scrolled(f32::from(self.page.offset().y) < -2.);
                 boxed(div()).child(native::slot(VIEWER, native::Content::Video(path))).into_any_element()
             }
             "document" if main_r.is_some_and(|r| r.mime == "application/pdf") => boxed(div())
@@ -900,6 +1181,25 @@ impl FilesView {
         } else {
             vec![]
         };
+        // beside the versions, as the Mac app's version row has it
+        let compare = self.compare_target().map(|other| {
+            div()
+                .id("files-compare")
+                .relative()
+                .px_2()
+                .py_0p5()
+                .rounded_md()
+                .text_xs()
+                .cursor_pointer()
+                .bg(p.surface)
+                .border_1()
+                .border_color(p.edge)
+                .child(track(&self.rects, A_COMPARE))
+                .child(format!("Compare with v{}", other.number))
+                .on_click(cx.listener(|v, _: &ClickEvent, _, cx| {
+                    v.compare(cx);
+                }))
+        });
         let by = v.and_then(|v| v.by.as_option()).map(|m| format!("@{}", m.name)).unwrap_or_default();
         let at = v.and_then(|v| v.at.as_option()).map(fmt::day).unwrap_or_default();
         let pager = (self.source == Source::Thread && self.items.len() > 1).then(|| {
@@ -959,7 +1259,18 @@ impl FilesView {
                             .child(kind_name(f).to_string()),
                     ),
             )
-            .when(!chips.is_empty(), |d| d.child(div().flex().flex_wrap().gap_1().children(chips)))
+            .when(!chips.is_empty(), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_1()
+                        .children(chips)
+                        .child(div().w_2())
+                        .children(compare),
+                )
+            })
             .child(div().text_xs().text_color(p.dim).child(format!("{at}  {by}")))
             .into_any_element()
     }
@@ -1277,8 +1588,129 @@ impl FilesView {
             .into_any_element()
     }
 
+    /// Two versions compared, in place of the page (CompareView): the shown version left of a divider you drag, the
+    /// other right of it, their labels under them, "Drag to compare" and Done between.
+    fn compare_view(&self, c: &Compare, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let p = palette(cx).clone();
+        let size = self.pictures_box.map(|b| b.size);
+        if size.is_none() || size != self.pictures_size.get() {
+            // the shown version's picture is cut at the divider, known once laid out: draw again with it
+            self.pictures_size.set(size);
+            cx.on_next_frame(window, |_, _, cx| cx.notify());
+        }
+        let (w, h) = size.map(|s| (f32::from(s.width), f32::from(s.height))).unwrap_or((0., 0.));
+        let x = w * c.split;
+        let picture = |r: &Rendition| match self.media(r) {
+            Some(path) => img(path).size_full().object_fit(ObjectFit::Contain).into_any_element(),
+            None => div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(p.dim)
+                .child(format!("{} · not on this Mac yet", r.name))
+                .into_any_element(),
+        };
+        let pictures = div()
+            .id("files-compare-pictures")
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .overflow_hidden()
+            .bg(gpui::black())
+            .cursor_ew_resize()
+            .child(track(&self.rects, A_PICTURES))
+            .child(div().absolute().inset_0().child(picture(&c.before)))
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .h_full()
+                    .w(px(x))
+                    .overflow_hidden()
+                    .child(div().absolute().left_0().top_0().h_full().w(px(w)).child(picture(&c.after))),
+            )
+            .child(div().absolute().top_0().h_full().left(px(x - 1.)).w(px(2.)).bg(gpui::white()))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(x - 15.))
+                    .top(px(h / 2. - 15.))
+                    .size(px(30.))
+                    .rounded_full()
+                    .bg(gpui::white())
+                    .text_color(gpui::black())
+                    .text_xs()
+                    .font_weight(FontWeight::BOLD)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(track(&self.rects, A_DIVIDER))
+                    .child("↔"),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|v, e: &MouseDownEvent, _, cx| {
+                    if let Some(c) = v.comparing.as_mut() {
+                        c.dragging = true;
+                    }
+                    v.drag_split(e.position.x, cx);
+                }),
+            );
+        let label = |id: u64, text: String, bold: bool| {
+            div()
+                .relative()
+                .when(bold, |d| d.font_weight(FontWeight::SEMIBOLD))
+                .when(!bold, |d| d.text_color(p.dim))
+                .child(track(&self.rects, id))
+                .child(text)
+        };
+        let bar = div()
+            .flex()
+            .items_center()
+            .p_3()
+            .gap_3()
+            .child(label(A_AFTER, c.after_label.clone(), true))
+            .child(div().flex_1())
+            .child(label(A_HINT, "Drag to compare".into(), false))
+            .child(div().flex_1())
+            .child(label(A_BEFORE, c.before_label.clone(), true))
+            .child(
+                div()
+                    .id("files-compare-done")
+                    .relative()
+                    .ml_3()
+                    .px_3()
+                    .py_0p5()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .bg(p.accent)
+                    .text_color(p.ink)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(track(&self.rects, A_DONE))
+                    .child("Done")
+                    .on_click(cx.listener(|v, _: &ClickEvent, _, cx| v.end_compare(cx))),
+            );
+        div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(track(&self.rects, A_COMPARING))
+            .child(pictures)
+            .child(bar)
+            .into_any_element()
+    }
+
     fn page(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
+        if let Some(c) = &self.comparing {
+            return self.compare_view(c, window, cx);
+        }
         let Some(f) = self.file.clone() else {
             return div()
                 .flex_1()
@@ -1328,6 +1760,46 @@ impl FilesView {
             )
             .into_any_element()
     }
+}
+
+/// The scrolls and drags on the screen, before anything in it has them (MediaEvents.swift's monitor): a scroll over the
+/// image is its zoom's before it's the page's, and a drag that pans the image or moves the divider follows the pointer
+/// wherever it goes until the button's up.
+fn catcher(view: gpui::WeakEntity<FilesView>) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |_, _, window, _| {
+            let v = view.clone();
+            window.on_mouse_event(move |e: &ScrollWheelEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture && v.update(cx, |v, cx| v.scrolled(e, cx)).unwrap_or(false) {
+                    cx.stop_propagation();
+                }
+            });
+            let v = view.clone();
+            window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture {
+                    let _ = v.update(cx, |v, cx| {
+                        if v.panning.is_some() || v.comparing.as_ref().is_some_and(|c| c.dragging) {
+                            v.dragged(e, cx);
+                        }
+                    });
+                }
+            });
+            let v = view.clone();
+            window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture {
+                    let _ = v.update(cx, |v, cx| {
+                        if v.panning.is_some() {
+                            cx.notify(); // the cursor goes back to a hand
+                        }
+                        v.released();
+                    });
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_full()
 }
 
 /// A numbered pin, centred on (`x`, `y`) in the viewer.
@@ -1381,6 +1853,7 @@ impl Focusable for FilesView {
 impl Render for FilesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.viewer_box = self.rects.borrow().get(&A_VIEWER).copied();
+        self.pictures_box = self.rects.borrow().get(&A_PICTURES).copied();
         forget(&self.rects, A_ROOT..A_END);
         a11y::request(window, cx);
         if self.leave_composer {
@@ -1423,6 +1896,7 @@ impl Render for FilesView {
                 }),
             )
             .child(native::frame_start())
+            .child(catcher(cx.entity().downgrade()))
             .child(track(&self.rects, A_ROOT))
             .child(left)
             .child(page)
@@ -1506,8 +1980,13 @@ impl Screen for FilesView {
             let mut page = vec![];
             let kind = kind_name(f);
             let shown = native::shown(VIEWER);
+            let zoomed = if self.zoom.zoomed_in() {
+                format!(", zoomed to {}%", (self.zoom.scale * 100.).round() as i32)
+            } else {
+                String::new()
+            };
             let viewer = match kind {
-                "image" => format!("Image: {} ({} pins)", f.name, self.pin_numbers().len()),
+                "image" => format!("Image: {} ({} pins){zoomed}", f.name, self.pin_numbers().len()),
                 "video" | "timeline" => format!("Video: {}{}", f.name, if shown { ", playing in AVKit" } else { "" }),
                 _ if shown => format!("{}: {}, in a Mac view", kind, f.name),
                 _ => format!("{}: {}, not on this Mac yet", kind, f.name),
@@ -1528,6 +2007,11 @@ impl Screen for FilesView {
                 if add(id, role, label, click, &mut nodes) {
                     page.push(NodeId(id));
                 }
+            }
+            if let Some(other) = self.compare_target()
+                && add(A_COMPARE, Role::Button, format!("Compare with v{}", other.number), true, &mut nodes)
+            {
+                page.push(NodeId(A_COMPARE));
             }
             let shown_v = self.shown_version().map(|v| v.id.clone());
             for (i, v) in f.versions.iter().enumerate() {
@@ -1634,6 +2118,48 @@ impl Screen for FilesView {
                 kids.push(NodeId(A_PAGE));
             }
         }
+        // two versions compared
+        if let Some(c) = &self.comparing
+            && let Some(b) = rects.get(&A_COMPARING)
+        {
+            let mut parts = vec![];
+            for (id, role, label, click) in [
+                (
+                    A_PICTURES,
+                    Role::Image,
+                    format!("{} left of the divider, {} right of it", c.after_label, c.before_label),
+                    false,
+                ),
+                (A_AFTER, Role::Label, c.after_label.clone(), false),
+                (A_HINT, Role::Label, "Drag to compare".into(), false),
+                (A_BEFORE, Role::Label, c.before_label.clone(), false),
+                (A_DONE, Role::Button, "Done".into(), true),
+            ] {
+                if add(id, role, label, click, &mut nodes) {
+                    parts.push(NodeId(id));
+                }
+            }
+            if let Some(d) = rects.get(&A_DIVIDER) {
+                let mut n = Node::new(Role::Slider);
+                n.set_label(format!("Divider: {} left, {} right", c.after_label, c.before_label));
+                n.set_numeric_value((c.split as f64 * 100.).round());
+                n.set_min_numeric_value(0.);
+                n.set_max_numeric_value(100.);
+                n.set_numeric_value_step(10.);
+                for a in [A11yAction::Increment, A11yAction::Decrement, A11yAction::SetValue] {
+                    n.add_action(a);
+                }
+                n.set_bounds(arect(*d));
+                nodes.push((NodeId(A_DIVIDER), n));
+                parts.insert(1, NodeId(A_DIVIDER));
+            }
+            let mut n = Node::new(Role::Group);
+            n.set_label(format!("Comparing {} with {}", c.after_label, c.before_label));
+            n.set_children(parts);
+            n.set_bounds(arect(*b));
+            nodes.push((NodeId(A_COMPARING), n));
+            kids.push(NodeId(A_COMPARING));
+        }
         if add(A_STATUS, Role::Status, self.status.clone(), false, &mut nodes) {
             kids.push(NodeId(A_STATUS));
         }
@@ -1671,6 +2197,20 @@ impl Screen for FilesView {
             (A11yAction::Click, A_ADD) => {
                 let text = self.composer.read(cx).value().to_string();
                 self.add_note(&text, cx);
+            }
+            (A11yAction::Click, A_COMPARE) => {
+                self.compare(cx);
+            }
+            (A11yAction::Click, A_DONE) => self.end_compare(cx),
+            (A11yAction::Increment | A11yAction::Decrement, A_DIVIDER) => {
+                let by = if req.action == A11yAction::Increment { 0.1 } else { -0.1 };
+                let split = self.comparing.as_ref().map_or(0.5, |c| c.split) + by;
+                self.set_split(split, cx);
+            }
+            (A11yAction::SetValue, A_DIVIDER) => {
+                if let Some(ActionData::NumericValue(n)) = &req.data {
+                    self.set_split(*n as f32 / 100., cx);
+                }
             }
             (A11yAction::Click, A_VIEWER) => {
                 // a click on the image from outside: a pin at its middle, in pin mode
@@ -1856,6 +2396,239 @@ mod tests {
             assert!(!v.read(cx).composer.focus_handle(cx).is_focused(window), "focus left the input");
             assert!(v.read(cx).focus.contains_focused(window, cx), "the screen has the keys");
         });
+    }
+
+    /// The screen in a window 1000×600 (the page scrolls), drawn, and its view.
+    fn shown(cx: &mut TestAppContext) -> (Entity<FilesView>, &mut gpui::VisualTestContext) {
+        cx.update(|cx| {
+            next_theme::install(cx, "night");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let (host, cx) = cx.add_window_view(|_, cx| Host(view(next_board::fixture(), "thr_30002", cx)));
+        cx.simulate_resize(gpui::size(px(1000.), px(600.)));
+        cx.run_until_parked();
+        let v = host.read_with(cx, |h, _| h.0.clone());
+        (v, cx)
+    }
+
+    fn rect(v: &Entity<FilesView>, cx: &mut gpui::VisualTestContext, id: u64) -> Option<Bounds<Pixels>> {
+        v.read_with(cx, |v, _| v.rects.borrow().get(&id).copied())
+    }
+
+    fn scroll(cx: &mut gpui::VisualTestContext, at: Point<Pixels>, dy: f32, phase: TouchPhase, cmd: bool) {
+        cx.simulate_event(ScrollWheelEvent {
+            position: at,
+            delta: ScrollDelta::Pixels(gpui::point(px(0.), px(dy))),
+            modifiers: gpui::Modifiers { platform: cmd, ..Default::default() },
+            touch_phase: phase,
+        });
+    }
+
+    /// The image's spot under a point in the window.
+    fn spot_at(v: &Entity<FilesView>, cx: &mut gpui::VisualTestContext, at: Point<Pixels>) -> (f32, f32) {
+        v.read_with(cx, |v, _| {
+            let (fit, bx, b) = v.image_geometry().expect("an image drawn");
+            let p = (f32::from(at.x - b.origin.x), f32::from(at.y - b.origin.y));
+            v.zoom.clamped(fit, bx).spot(p, fit, bx).expect("on the image")
+        })
+    }
+
+    #[gpui::test]
+    fn a_scroll_over_the_image_zooms_at_the_pointer_and_elsewhere_scrolls_the_page(cx: &mut TestAppContext) {
+        let (v, cx) = shown(cx);
+        let b = rect(&v, cx, A_VIEWER).expect("the viewer drawn");
+        let at = b.origin + gpui::point(b.size.width * 0.7, b.size.height * 0.4);
+        let before = spot_at(&v, cx, at);
+        // fingers down the trackpad over the image: in, at the pointer, and the page stays
+        scroll(cx, at, 0., TouchPhase::Started, false);
+        scroll(cx, at, 30., TouchPhase::Moved, false);
+        scroll(cx, at, 20., TouchPhase::Moved, false);
+        scroll(cx, at, 0., TouchPhase::Ended, false);
+        let (scale, page) = v.read_with(cx, |v, _| (v.zoom.scale, v.page.offset().y));
+        assert!((scale - zoom::scrolled(50.)).abs() < 1e-4, "{scale}");
+        assert_eq!(page, px(0.), "the page didn't scroll");
+        let after = spot_at(&v, cx, at);
+        assert!((after.0 - before.0).abs() < 1e-3 && (after.1 - before.1).abs() < 1e-3, "{before:?} → {after:?}");
+        // its momentum doesn't coast on into more zoom
+        scroll(cx, at, 40., TouchPhase::Moved, false);
+        assert_eq!(v.read_with(cx, |v, _| v.zoom.scale), scale);
+        // back to fit, then a scroll out at fit is the page's: it scrolls down to the notes
+        v.update(cx, |v, cx| assert!(v.run("view.actual_size", cx)));
+        scroll(cx, at, 0., TouchPhase::Started, false);
+        scroll(cx, at, -60., TouchPhase::Moved, false);
+        scroll(cx, at, 0., TouchPhase::Ended, false);
+        let (scale, page) = v.read_with(cx, |v, _| (v.zoom.scale, v.page.offset().y));
+        assert_eq!(scale, 1.);
+        assert!(page < px(0.), "the page scrolled: {page:?}");
+        // the page scrolled: a scroll in over the image goes on scrolling it; ⌘ zooms all the same
+        cx.run_until_parked();
+        let b = rect(&v, cx, A_VIEWER).unwrap();
+        let at = b.origin + gpui::point(b.size.width * 0.5, b.size.height * 0.8);
+        scroll(cx, at, 0., TouchPhase::Started, false);
+        scroll(cx, at, 10., TouchPhase::Moved, false);
+        scroll(cx, at, 0., TouchPhase::Ended, false);
+        assert_eq!(v.read_with(cx, |v, _| v.zoom.scale), 1., "the page's");
+        let page = v.read_with(cx, |v, _| v.page.offset().y);
+        cx.run_until_parked();
+        let b = rect(&v, cx, A_VIEWER).unwrap();
+        let at = b.origin + gpui::point(b.size.width * 0.5, b.size.height * 0.8);
+        scroll(cx, at, 0., TouchPhase::Started, true);
+        scroll(cx, at, 20., TouchPhase::Moved, true);
+        assert!(v.read_with(cx, |v, _| v.zoom.scale) > 1., "⌘-scroll zooms");
+        assert_eq!(v.read_with(cx, |v, _| v.page.offset().y), page, "and the page stays");
+        // a gesture that starts off the image (over its title) stays the page's when it reaches the image
+        scroll(cx, at, 0., TouchPhase::Ended, true);
+        v.update(cx, |v, cx| v.run("view.actual_size", cx));
+        cx.run_until_parked();
+        let off = rect(&v, cx, A_TITLE).expect("the title, under the image").center();
+        scroll(cx, off, 0., TouchPhase::Started, false);
+        scroll(cx, off, 15., TouchPhase::Moved, false);
+        let b = rect(&v, cx, A_VIEWER).unwrap();
+        scroll(cx, b.center(), 15., TouchPhase::Moved, false);
+        assert_eq!(v.read_with(cx, |v, _| v.zoom.scale), 1., "still the page's");
+    }
+
+    #[gpui::test]
+    fn a_pinch_over_the_image_zooms_at_the_pointer(cx: &mut TestAppContext) {
+        let (v, cx) = shown(cx);
+        let b = rect(&v, cx, A_VIEWER).unwrap();
+        let at = b.origin + gpui::point(b.size.width * 0.3, b.size.height * 0.6);
+        let before = spot_at(&v, cx, at);
+        assert!(v.update(cx, |v, cx| v.pinched(0.5, at, cx)));
+        assert_eq!(v.read_with(cx, |v, _| v.zoom.scale), 1.5);
+        let after = spot_at(&v, cx, at);
+        assert!((after.0 - before.0).abs() < 1e-3 && (after.1 - before.1).abs() < 1e-3, "{before:?} → {after:?}");
+        // and out, never under fit
+        assert!(v.update(cx, |v, cx| v.pinched(-0.9, at, cx)));
+        assert_eq!(v.read_with(cx, |v, _| v.zoom), zoom::ImageZoom::default());
+        // off the image: not its
+        let title = rect(&v, cx, A_TITLE).unwrap().center();
+        assert!(!v.update(cx, |v, cx| v.pinched(0.5, title, cx)));
+        assert_eq!(v.read_with(cx, |v, _| v.zoom.scale), 1.);
+    }
+
+    #[gpui::test]
+    fn a_drag_pans_the_zoomed_image_and_the_keys_zoom_it(cx: &mut TestAppContext) {
+        let (v, cx) = shown(cx);
+        let b = rect(&v, cx, A_VIEWER).unwrap();
+        // at fit a drag does nothing
+        cx.simulate_mouse_down(b.center(), MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_move(b.center() + gpui::point(px(40.), px(0.)), MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_up(b.center(), MouseButton::Left, gpui::Modifiers::none());
+        assert_eq!(v.read_with(cx, |v, _| v.zoom), zoom::ImageZoom::default());
+        // ⌘+ twice: 2.25 times, about the middle
+        v.update(cx, |v, cx| {
+            assert!(v.run("view.zoom_in", cx));
+            assert!(v.run("view.zoom_in", cx));
+            assert_eq!(v.zoom.scale, 2.25);
+            assert_eq!(v.zoom.offset, (0., 0.));
+        });
+        cx.run_until_parked();
+        // a drag moves it with the pointer, past the image's edge too, until the button's up
+        let start = b.center();
+        cx.simulate_mouse_down(start, MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_move(start + gpui::point(px(30.), px(-20.)), MouseButton::Left, gpui::Modifiers::none());
+        assert_eq!(v.read_with(cx, |v, _| v.zoom.offset), (30., -20.));
+        cx.simulate_mouse_move(start + gpui::point(px(5000.), px(-20.)), MouseButton::Left, gpui::Modifiers::none());
+        let (fit, bx) = v.read_with(cx, |v, _| {
+            let (fit, bx, _) = v.image_geometry().unwrap();
+            (fit, bx)
+        });
+        let room = (fit.0 * 2.25 - bx.0) / 2.;
+        assert_eq!(v.read_with(cx, |v, _| v.zoom.offset.0), room, "never off the box");
+        cx.simulate_mouse_up(start, MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_move(start, None, gpui::Modifiers::none());
+        assert_eq!(v.read_with(cx, |v, _| v.zoom.offset.0), room, "the drag ended with the button");
+        // ⌘− by half again, ⌘0 back to fit
+        v.update(cx, |v, cx| {
+            assert!(v.run("view.zoom_out", cx));
+            assert_eq!(v.zoom.scale, 1.5);
+            assert!(v.run("view.actual_size", cx));
+            assert_eq!(v.zoom, zoom::ImageZoom::default());
+            // another version starts at fit
+            v.run("view.zoom_in", cx);
+            v.choose_version("ver_9101", cx);
+            assert_eq!(v.zoom, zoom::ImageZoom::default());
+            // with no image open the keys are the app's
+            v.step(1, cx);
+            assert!(!v.run("view.zoom_in", cx), "a video: the app zooms");
+            v.step(1, cx);
+            assert_eq!(v.file().unwrap().name, "plan.pdf");
+            assert!(!v.run("view.zoom_in", cx), "a PDF with no Mac view to zoom (a test has none): the app's");
+        });
+    }
+
+    #[gpui::test]
+    fn compare_shows_when_swifts_would_and_its_divider_drags_and_clamps(cx: &mut TestAppContext) {
+        let (v, cx) = shown(cx);
+        let target = |v: &Entity<FilesView>, cx: &mut gpui::VisualTestContext| {
+            v.read_with(cx, |v, _| v.compare_target().map(|t| t.number))
+        };
+        assert_eq!(target(&v, cx), Some(1), "v2 compares with v1");
+        assert!(rect(&v, cx, A_COMPARE).is_some(), "its button is drawn");
+        v.update(cx, |v, cx| v.choose_version("ver_9101", cx));
+        cx.run_until_parked();
+        assert_eq!(target(&v, cx), Some(2), "v1 with the newer, v2");
+        // one version (the video), or a kind that doesn't compare (the PDF, the CSV): no button
+        for _ in 0..3 {
+            v.update(cx, |v, cx| {
+                v.step(1, cx);
+            });
+            cx.run_until_parked();
+            assert_eq!(target(&v, cx), None);
+            assert!(rect(&v, cx, A_COMPARE).is_none());
+        }
+        // back on the image (v2, as its post attached): the button opens the comparison
+        v.update(cx, |v, cx| {
+            v.select(0, cx);
+        });
+        cx.run_until_parked();
+        let button = rect(&v, cx, A_COMPARE).unwrap();
+        cx.simulate_click(button.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        let c = v.read_with(cx, |v, _| v.comparing().cloned()).expect("comparing");
+        assert_eq!((c.after_label.as_str(), c.before_label.as_str(), c.split), ("v2", "v1", 0.5));
+        assert_eq!((c.after.name.as_str(), c.before.name.as_str()), ("render-v2.jpg", "render-v1.jpg"));
+        for id in [A_PICTURES, A_DIVIDER, A_AFTER, A_HINT, A_BEFORE, A_DONE] {
+            assert!(rect(&v, cx, id).is_some(), "{id} drawn");
+        }
+        assert!(rect(&v, cx, A_VIEWER).is_none(), "in place of the page");
+        // a press puts the divider there, a drag moves it, clamped to the pictures, until the button's up
+        let pics = rect(&v, cx, A_PICTURES).unwrap();
+        let at = |x: f32| gpui::point(pics.origin.x + pics.size.width * x, pics.center().y);
+        let split = |v: &Entity<FilesView>, cx: &mut gpui::VisualTestContext| {
+            v.read_with(cx, |v, _| v.comparing().unwrap().split)
+        };
+        cx.simulate_mouse_down(at(0.25), MouseButton::Left, gpui::Modifiers::none());
+        assert!((split(&v, cx) - 0.25).abs() < 1e-4);
+        cx.simulate_mouse_move(at(0.8), MouseButton::Left, gpui::Modifiers::none());
+        assert!((split(&v, cx) - 0.8).abs() < 1e-4);
+        cx.simulate_mouse_move(at(1.5), MouseButton::Left, gpui::Modifiers::none());
+        assert_eq!(split(&v, cx), 1., "clamped at the right");
+        cx.simulate_mouse_move(gpui::point(px(-500.), pics.center().y), MouseButton::Left, gpui::Modifiers::none());
+        assert_eq!(split(&v, cx), 0., "and at the left");
+        cx.simulate_mouse_up(at(0.), MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_move(at(0.6), None, gpui::Modifiers::none());
+        assert_eq!(split(&v, cx), 0., "the drag ended with the button");
+        // the divider is drawn where it is
+        cx.run_until_parked();
+        let d = rect(&v, cx, A_DIVIDER).unwrap();
+        assert_eq!(d.center().x, pics.origin.x, "at the left edge");
+        // a scroll over it doesn't zoom the image beneath
+        scroll(cx, pics.center(), 30., TouchPhase::Started, false);
+        scroll(cx, pics.center(), 30., TouchPhase::Moved, false);
+        assert_eq!(v.read_with(cx, |v, _| v.zoom), zoom::ImageZoom::default());
+        // Esc (or ↩, or Done) goes back to the page
+        cx.update(|window, cx| window.focus(&v.read(cx).focus));
+        cx.simulate_keystrokes("escape");
+        assert!(v.read_with(cx, |v, _| v.comparing().is_none()));
+        cx.run_until_parked();
+        assert!(rect(&v, cx, A_VIEWER).is_some(), "the page again");
+        v.update(cx, |v, cx| assert!(v.compare(cx)));
+        cx.run_until_parked();
+        let done = rect(&v, cx, A_DONE).unwrap();
+        cx.simulate_click(done.center(), gpui::Modifiers::none());
+        assert!(v.read_with(cx, |v, _| v.comparing().is_none()), "Done");
     }
 
     #[gpui::test]

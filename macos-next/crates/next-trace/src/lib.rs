@@ -23,7 +23,7 @@ use gpui::{App, Entity, Hsla, Rgba};
 use next_actions::Action;
 use next_board::SharedBoard;
 
-pub use navigator::NavigatorView;
+pub use navigator::{NavigatorEvent, NavigatorView};
 pub use telemetry::TelemetryView;
 pub use trace::TraceView;
 

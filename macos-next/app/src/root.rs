@@ -92,6 +92,9 @@ pub struct Root {
     divider_room: Cell<Option<(f32, f32)>>,
     /// the thread that was open last, for Files to show
     last_thread: Option<String>,
+    /// the place the window last showed its panels in, before a screen took the columns (a trace popped out of the
+    /// Traces screen goes back to it)
+    panels_place: Option<Place>,
     /// the thread the Files view is on
     files_thread: Option<String>,
     /// a view to give the keyboard to on the next draw
@@ -173,6 +176,7 @@ impl Root {
             layouts: Layouts::default(),
             divider_room: Cell::new(None),
             last_thread: None,
+            panels_place: None,
             files_thread: None,
             focus_view: false,
             posts_view: None,
@@ -264,6 +268,9 @@ impl Root {
     pub fn open_place(&mut self, place: Place) {
         if let Some(t) = self.current_thread() {
             self.last_thread = Some(t);
+        }
+        if !Self::is_view(&self.place) {
+            self.panels_place = Some(self.place.clone());
         }
         self.items = self.place_items(&place);
         self.place = place;
@@ -694,6 +701,15 @@ impl Root {
     /// Does an action of keys.toml's: from its key, or from its menu item. False: nothing here to do (or not built
     /// yet, which the status line says).
     pub fn run(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // with Files' image, PDF or video open and the screen holding the keys, the zoom keys are its own (MediaZoom.swift)
+        if matches!(id, "view.zoom_in" | "view.zoom_out" | "view.actual_size")
+            && self.place == Place::Files
+            && let Some(f) = self.files.clone()
+            && f.read(cx).focus_handle(cx).contains_focused(window, cx)
+            && f.update(cx, |f, cx| f.run(id, cx))
+        {
+            return true;
+        }
         let channels = sidebar::channel_order(&self.rows);
         let cur_channel = match &self.place {
             Place::Channel(c) => channels.iter().position(|x| x == c),
@@ -1200,7 +1216,11 @@ impl Render for Root {
 impl Root {
     /// whether the middle and right columns are one trace or telemetry view
     fn shows_view(&self) -> bool {
-        matches!(self.place, Place::Traces | Place::Telemetry | Place::Projects | Place::Files | Place::Workflows | Place::Terminals)
+        Self::is_view(&self.place)
+    }
+
+    fn is_view(place: &Place) -> bool {
+        matches!(place, Place::Traces | Place::Telemetry | Place::Projects | Place::Files | Place::Workflows | Place::Terminals)
     }
 
     /// The trace navigator or the telemetry board for the place, made the first time it's wanted and given to the
@@ -1212,6 +1232,7 @@ impl Root {
                 if self.traces.is_none() {
                     let v = next_trace::view(self.board.clone(), cx);
                     a11y::add_screen_for(cx, id, &v);
+                    Root::watch_navigator(&v, window, cx);
                     self.traces = Some(v);
                 }
                 let v = self.traces.clone()?;
@@ -1552,6 +1573,43 @@ mod tests {
 
     fn ids(cx: &mut gpui::VisualTestContext, window: gpui::WindowId) -> Vec<u64> {
         cx.update(|_, cx| a11y::nodes(cx, window).iter().map(|(id, _)| id.0).collect())
+    }
+
+    #[gpui::test]
+    fn the_zoom_keys_zoom_the_open_image_while_files_has_the_keys_else_the_app(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(next_board::fixture(), next_theme::settings::Settings::default(), window, cx)
+        });
+        cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(900.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+        };
+        // thr_30002's files: an image first
+        root.update(cx, |r, _| {
+            r.open_place(Place::Files);
+            // the thread whose files the screen shows (open_place keeps the one open before)
+            r.last_thread = Some("thr_30002".into());
+        });
+        draw(cx);
+        let files = root.read_with(cx, |r, _| r.files.clone()).expect("the files screen");
+        let app_zoom = root.read_with(cx, |r, _| r.zoom);
+        cx.update(|window, cx| window.focus(&files.focus_handle(cx)));
+        draw(cx);
+        cx.update(|window, cx| assert!(root.update(cx, |r, cx| r.run("view.zoom_in", window, cx))));
+        draw(cx);
+        assert_eq!(files.read_with(cx, |f, _| f.zoom().scale), 1.5, "the image, by half again");
+        assert_eq!(root.read_with(cx, |r, _| r.zoom), app_zoom, "not the app");
+        cx.update(|window, cx| assert!(root.update(cx, |r, cx| r.run("view.actual_size", window, cx))));
+        assert_eq!(files.read_with(cx, |f, _| f.zoom().scale), 1., "back to fit");
+        // the keys elsewhere: the app's zoom
+        cx.update(|window, cx| window.focus(&root.read(cx).focus));
+        cx.update(|window, cx| assert!(root.update(cx, |r, cx| r.run("view.zoom_in", window, cx))));
+        assert!(root.read_with(cx, |r, _| r.zoom) > app_zoom, "the app zooms");
+        assert_eq!(files.read_with(cx, |f, _| f.zoom().scale), 1.);
     }
 
     #[gpui::test]

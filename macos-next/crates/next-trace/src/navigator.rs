@@ -1,16 +1,17 @@
 //! The trace navigator (TraceNavigator.swift, ported): the traces running now, then the last 7 days by day, each a
 //! line; a search (a thread's title, an agent) and chips (agent, machine) narrow it. Picking one opens its trace on the
-//! right, as a side thread opens beside its thread; picking another replaces it, and Esc closes it. A running line
-//! draws its agents' bars under it.
+//! right, as a side thread opens beside its thread; picking another replaces it, Esc closes it, and ⌥↩ (or the button)
+//! pops it out into a panel of its own (`NavigatorEvent::PopOut`: whoever holds the navigator opens the panel). A
+//! running line draws its agents' bars under it.
 //!
-//! Keys: keys.toml's `trace.*`. j/k and gg/G move, ↩ opens on the right and gives it the keys, / searches, and Esc
-//! gives the keys back from the trace, then closes it, then clears the search.
+//! Keys: keys.toml's `trace.*`. j/k and gg/G move, ↩ opens on the right and gives it the keys, ⌥↩ pops it out, /
+//! searches, and Esc gives the keys back from the trace, then closes it, then clears the search.
 
 use std::collections::HashSet;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, FontWeight, IntoElement, KeyDownEvent, ListAlignment,
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement, KeyDownEvent, ListAlignment,
     ListState, Render, Window, div, list, prelude::*, px, rems,
 };
 use next_actions::{Keys, Outcome, Stroke};
@@ -32,6 +33,7 @@ const A_CHIP_AGENT: u64 = 160_002;
 const A_CHIP_MACHINE: u64 = 160_003;
 const A_CLOSE: u64 = 160_004;
 const A_LIST: u64 = 160_005;
+const A_POP_OUT: u64 = 160_006;
 const A_OPTION0: u64 = 160_010;
 const A_ITEM0: u64 = 160_100;
 const A_END: u64 = 161_000;
@@ -41,6 +43,13 @@ const A_END: u64 = 161_000;
 enum Line {
     Heading(String),
     Trace(usize),
+}
+
+/// What the navigator tells whoever holds it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NavigatorEvent {
+    /// this thread's trace, into a panel of its own (TraceNavigator.swift's popOut): it's gone from the right
+    PopOut(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -74,7 +83,12 @@ pub struct NavigatorView {
     focus: FocusHandle,
     keys: Keys,
     want_focus: Option<FocusHandle>,
+    /// `want_focus` is the list's after a pop-out: only while the keys are still in the navigator (or nowhere), as
+    /// whoever opened the panel may have given them to it
+    focus_if_kept: bool,
 }
+
+impl EventEmitter<NavigatorEvent> for NavigatorView {}
 
 pub fn new(board: SharedBoard, cx: &mut App) -> Entity<NavigatorView> {
     cx.new(|cx| {
@@ -134,6 +148,7 @@ pub fn new(board: SharedBoard, cx: &mut App) -> Entity<NavigatorView> {
             focus: cx.focus_handle(),
             keys: crate::keys(),
             want_focus: None,
+            focus_if_kept: false,
         };
         v.reload(cx);
         v
@@ -267,6 +282,26 @@ impl NavigatorView {
         cx.notify();
     }
 
+    /// A thread's trace into a panel of its own, and gone from the right (the list keeps the keys). False: no thread.
+    pub fn pop_out(&mut self, thread: Option<String>, cx: &mut Context<Self>) -> bool {
+        let Some(thread) = thread else { return false };
+        cx.emit(NavigatorEvent::PopOut(thread));
+        self.close(cx);
+        self.focus_if_kept = true;
+        true
+    }
+
+    /// keys.toml's trace.pop_out (⌥↩)
+    fn is_pop_out(&self, s: &Stroke) -> bool {
+        self.keys.keys("trace.pop_out").iter().any(|t| t.single() == Some(s))
+    }
+
+    /// the picked line's thread
+    fn selected_thread(&self) -> Option<String> {
+        let id = self.selected()?;
+        self.summaries.items.iter().find(|i| i.id == id).and_then(|i| i.thread.clone())
+    }
+
     /// Does a keys.toml action of the list's. False: nothing here to do.
     pub fn run(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         match id {
@@ -275,6 +310,7 @@ impl NavigatorView {
             "trace.first" => self.pick(-(self.lines.len() as isize), cx),
             "trace.last" => self.pick(self.lines.len() as isize, cx),
             "trace.card" | "trace.unfold" => self.open_selected(true, cx),
+            "trace.pop_out" => return self.pop_out(self.selected_thread(), cx),
             "trace.filter" => window.focus(&self.search.focus_handle(cx)),
             "trace.close" => {
                 if self.opened.is_some() {
@@ -297,9 +333,12 @@ impl NavigatorView {
         let k = &e.keystroke;
         let in_trace = self.trace.read(cx).focus_handle().contains_focused(window, cx);
         if in_trace {
-            // the trace's own keys came first; what it let through: Esc gives the keys back to the list
+            // the trace's own keys came first; what it let through: Esc gives the keys back to the list, ⌥↩ pops it out
             if k.key == "escape" {
                 window.focus(&self.focus);
+                cx.stop_propagation();
+            } else if Stroke::from_gpui(k).is_some_and(|s| self.is_pop_out(&s)) {
+                self.pop_out(self.opened.clone(), cx);
                 cx.stop_propagation();
             }
             return;
@@ -322,6 +361,13 @@ impl NavigatorView {
             return;
         }
         let Some(stroke) = Stroke::from_gpui(k) else { return };
+        // ⌥↩ is the list's though it has a modifier: the window's own keys are the rest of those
+        if self.is_pop_out(&stroke) {
+            if self.run("trace.pop_out", window, cx) {
+                cx.stop_propagation();
+            }
+            return;
+        }
         if stroke.is_command() {
             return;
         }
@@ -543,7 +589,10 @@ impl Render for NavigatorView {
         forget(&self.rects, A_ROOT..A_END);
         a11y::request(window, cx);
         if let Some(f) = self.want_focus.take() {
-            window.focus(&f);
+            let kept = window.focused(cx).is_none_or(|_| self.focus.contains_focused(window, cx));
+            if !std::mem::take(&mut self.focus_if_kept) || kept {
+                window.focus(&f);
+            }
         }
         let p = palette(cx).clone();
         let me = cx.entity();
@@ -588,7 +637,20 @@ impl Render for NavigatorView {
                         .h_full()
                         .min_w_0()
                         .child(
-                            div().flex().justify_end().px_3().pt_2().child(
+                            div().flex().justify_end().gap_2().px_3().pt_2().child(
+                                div()
+                                    .id("trace-pop-out")
+                                    .relative()
+                                    .px_1()
+                                    .text_color(p.dim)
+                                    .cursor_pointer()
+                                    .child(track(&self.rects, A_POP_OUT))
+                                    .child("⧉")
+                                    .on_click(cx.listener(|v, _, _, cx| {
+                                        v.pop_out(v.opened.clone(), cx);
+                                    })),
+                            )
+                            .child(
                                 div()
                                     .id("trace-close")
                                     .relative()
@@ -683,6 +745,10 @@ impl Screen for NavigatorView {
         l.set_children(items);
         kids.extend(node(A_LIST, l, &mut nodes));
         if self.opened.is_some() {
+            let mut o = Node::new(Role::Button);
+            o.set_label("Open in a Panel");
+            o.add_action(A11yAction::Click);
+            kids.extend(node(A_POP_OUT, o, &mut nodes));
             let mut c = Node::new(Role::Button);
             c.set_label("Close the trace");
             c.add_action(A11yAction::Click);
@@ -725,6 +791,9 @@ impl Screen for NavigatorView {
                 cx.notify();
             }
             (A_CLOSE, A11yAction::Click) => self.close(cx),
+            (A_POP_OUT, A11yAction::Click) => {
+                self.pop_out(self.opened.clone(), cx);
+            }
             _ if (A_OPTION0..A_ITEM0).contains(&id) => {
                 let k = (id - A_OPTION0) as usize;
                 match self.choosing {
@@ -800,6 +869,65 @@ mod tests {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             div().size_full().child(self.0.clone())
         }
+    }
+
+    #[gpui::test]
+    fn opt_return_or_its_button_pops_the_trace_out_into_a_panel_of_its_own(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            next_theme::install(cx, "night");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let (host, cx) = cx.add_window_view(|_, cx| Host(new(next_board::fixture(), cx)));
+        let v = host.read_with(cx, |h, _| h.0.clone());
+        let popped = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+        cx.update(|_, cx| {
+            let popped = popped.clone();
+            cx.subscribe(&v, move |_, e: &NavigatorEvent, _| {
+                let NavigatorEvent::PopOut(t) = e;
+                popped.borrow_mut().push(t.clone());
+            })
+            .detach();
+        });
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|w, cx| {
+                w.refresh();
+                w.draw(cx).clear();
+            });
+            cx.run_until_parked();
+        };
+        // in the list: the picked line's thread, and nothing was open on the right
+        cx.update(|window, cx| window.focus(&v.read(cx).focus));
+        cx.simulate_keystrokes("alt-enter");
+        assert_eq!(*popped.borrow(), ["thr_28818"]);
+        v.read_with(cx, |v, _| assert!(v.opened().is_none()));
+        // opened on the right with the keys (↩), then ⌥↩ from inside the trace: out, and gone from the right
+        cx.simulate_keystrokes("enter");
+        draw(cx);
+        cx.update(|window, cx| {
+            assert_eq!(v.read(cx).opened(), Some("thr_28818"));
+            assert!(v.read(cx).trace().focus_handle(cx).contains_focused(window, cx), "the trace has the keys");
+        });
+        cx.simulate_keystrokes("alt-enter");
+        draw(cx);
+        assert_eq!(*popped.borrow(), ["thr_28818", "thr_28818"]);
+        cx.update(|window, cx| {
+            assert!(v.read(cx).opened().is_none(), "gone from the right");
+            assert!(v.read(cx).focus.is_focused(window), "the list has the keys back");
+        });
+        // the button over the trace on the right
+        v.update(cx, |v, cx| {
+            v.set_query("openrouter", cx);
+            v.open_selected(false, cx);
+        });
+        draw(cx);
+        let b = v.read_with(cx, |v, _| v.rects.borrow().get(&A_POP_OUT).copied()).expect("the button is drawn while a trace is open");
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw(cx);
+        assert_eq!(popped.borrow().last().map(String::as_str), Some("thr_38611"));
+        v.read_with(cx, |v, _| assert!(v.opened().is_none()));
+        // and through the accessibility tree: the button is there only while a trace is open
+        let ids = |v: &NavigatorView, cx: &App| v.fragment(cx).nodes.iter().map(|(id, _)| id.0).collect::<Vec<_>>();
+        cx.update(|_, cx| assert!(!ids(v.read(cx), cx).contains(&A_POP_OUT)));
     }
 
     #[gpui::test]

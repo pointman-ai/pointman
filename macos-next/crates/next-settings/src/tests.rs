@@ -38,7 +38,11 @@ fn the_keys_go_through_pages_and_into_one(cx: &mut TestAppContext) {
         assert_eq!(v.side(), Side::Page);
         assert_eq!(v.stop_id(), Some("general.links"), "the Mac's first: Open web links in");
         v.move_stop(1, cx);
+        assert_eq!(v.stop_id(), Some("general.today"), "then Today's sections, as the Mac's");
+        v.move_stop(1, cx);
         assert_eq!(v.stop_id(), Some("general.notifications"));
+        v.move_stop(1, cx);
+        assert_eq!(v.stop_id(), Some("general.share-panes"));
         v.move_stop(1, cx);
         assert_eq!(v.stop_id(), Some("general.zoom"));
         v.move_stop(1, cx);
@@ -61,8 +65,12 @@ fn notifications_zoom_and_theme_go_to_the_file(cx: &mut TestAppContext) {
         assert!(v.settings().notifications, "Open web links in is read-only: Return there changes nothing");
         v.move_stop(1, cx);
         v.activate(None, cx);
-        assert!(!v.settings().notifications);
+        assert!(v.settings().notifications, "nor on Today's sections");
         v.move_stop(1, cx);
+        v.activate(None, cx);
+        assert!(!v.settings().notifications);
+        v.move_stop(2, cx);
+        assert_eq!(v.stop_id(), Some("general.zoom"), "past Share panes, read-only too");
         assert!(v.change(1, cx));
         assert_eq!(v.settings().zoom, 1.125);
         v.show(Page::Appearance, cx);
@@ -362,6 +370,49 @@ fn open_web_links_in_your_browser_is_your_setting(cx: &mut TestAppContext) {
     let (v, cx) = windowed(cx, "links-browser", board);
     let (_, label) = row_node(&v, cx, Page::General, "general.links");
     assert_eq!(label, "Open web links in, A link in a post or a terminal opens in this Mac's browser., Your browser");
+}
+
+#[test]
+fn todays_sections_are_said_as_the_mac_says_them() {
+    let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(rows::today_summary(&ids(&next_board::TODAY_DEFAULT), 4), "Rings, Needs you, Todos, Done");
+    assert_eq!(rows::today_summary(&ids(&["todos", "", "todos", "ext:github/review_requests"]), 4), "Todos, Review requests", "once each, none blank");
+    assert_eq!(rows::today_summary(&ids(&["rings", "needs_you", "todos", "done", "pinned", "ext:linear/my-issues"]), 4), "Rings, Needs you, Todos, Done +2");
+    assert_eq!(rows::today_summary(&[], 4), "None, just the date");
+}
+
+#[gpui::test]
+fn todays_sections_shows_your_order_read_only(cx: &mut TestAppContext) {
+    let (v, cx) = windowed(cx, "today", next_board::fixture());
+    let (role, label) = row_node(&v, cx, Page::General, "general.today");
+    assert_eq!(role, Role::Label, "read-only");
+    assert_eq!(label, "Today's sections, Rings, Needs you, Todos, Done", "the default until you've said");
+    v.update(cx, |v, cx| {
+        v.set_query("todos", cx);
+        assert_eq!(v.hits(), vec!["general.today"]);
+    });
+    let board = next_board::fixture_with(|f| f.today_sections = vec!["pinned".into(), "ext:github/reviews".into(), "done".into()]);
+    let (v, cx) = windowed(cx, "today-yours", board);
+    let (_, label) = row_node(&v, cx, Page::General, "general.today");
+    assert_eq!(label, "Today's sections, Pinned, Reviews, Done");
+}
+
+#[gpui::test]
+fn share_panes_says_whether_this_mac_shares_and_shows_once_core_lists_it(cx: &mut TestAppContext) {
+    let (v, cx) = windowed(cx, "share-off", next_board::fixture());
+    let (role, label) = row_node(&v, cx, Page::General, "general.share-panes");
+    assert_eq!(role, Role::Label, "read-only");
+    assert_eq!(label, "Share panes with my other devices, Off");
+    let (v, cx) = windowed(cx, "share-on", next_board::fixture_with(|f| f.shares_panes = Some(true)));
+    assert_eq!(row_node(&v, cx, Page::General, "general.share-panes").1, "Share panes with my other devices, On");
+    // core doesn't list this Mac's device yet: no row, as the Mac shows no Panes section without its device
+    let (v, cx) = windowed(cx, "share-unknown", next_board::fixture_with(|f| f.shares_panes = None));
+    v.update(cx, |v, cx| v.show(Page::General, cx));
+    cx.run_until_parked();
+    v.read_with(cx, |v, _| {
+        assert!(v.rows().iter().all(|r| r.id.as_deref() != Some("general.share-panes")), "no Share panes row");
+        assert!(v.rows().iter().any(|r| r.id.as_deref() == Some("general.today")), "the page is drawn");
+    });
 }
 
 #[gpui::test]
