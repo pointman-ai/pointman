@@ -154,6 +154,10 @@ pub struct Root {
     pub panels: Panels,
     /// a click on a panel's node from the accessibility tree, done on the next draw
     deferred: Option<u64>,
+    /// when you last looked at Machines (seconds since 1970): its panel shown or gone, as the Mac app's `sawMachines`
+    pub machines_seen_at: i64,
+    /// whether a Machines panel was in the window at the last look
+    machines_shown: bool,
     /// Open a Reference… (⌥⌘L) while its picker is up (refs.rs)
     pub refs: Option<refs::Refs>,
     /// a click on one of its rows from the accessibility tree, opened on the next draw
@@ -250,6 +254,8 @@ impl Root {
             applied_zoom: Cell::new(0.0),
             panels: Panels::new(),
             deferred: None,
+            machines_seen_at: 0,
+            machines_shown: false,
             refs: None,
             refs_deferred: None,
             jump: None,
@@ -285,7 +291,8 @@ impl Root {
     // ---- the data the columns show
 
     pub fn refresh_rows(&mut self) {
-        self.rows = sidebar::rows(&*self.board.borrow(), &self.folded);
+        let machines = next_machines::badge_of(&self.board, self.machines_seen_at) as u32;
+        self.rows = sidebar::rows(&*self.board.borrow(), &self.folded, machines);
         self.cursor = self.cursor.min(self.rows.len().saturating_sub(1));
     }
 
@@ -336,6 +343,9 @@ impl Root {
     pub fn sync_board(&mut self, cx: &mut Context<Self>) {
         let _s = gpui::frame_stats::span("Root: sync_board (500 ms poll)");
         self.keep_panels(cx);
+        if self.note_machines_seen() {
+            cx.notify();
+        }
         self.open_wanted_projects(cx);
         if let Some((link, since)) = self.pending_link.clone() {
             if since.elapsed() > PENDING_LINK {
@@ -422,6 +432,29 @@ impl Root {
             Some(Row::Item { place, .. }) => self.open_place(place),
             _ => {}
         }
+    }
+
+    /// A row picked by ↩ or a click: a panel row (Pinned, Machines) opens its panel with the keys; else as `open_row`.
+    pub fn open_row_in(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        match self.rows.get(ix).and_then(Row::panel) {
+            Some(which) => self.open_side_panel(which, window, cx),
+            None => self.open_row(ix),
+        }
+    }
+
+    /// The Mac app's `sawMachines`: a Machines panel shown or gone marks Machines seen, so its failed runs stop
+    /// counting in the sidebar's red. Kept beside the panels.
+    pub(crate) fn note_machines_seen(&mut self) -> bool {
+        let shown = self.panels.held.values().any(|p| matches!(p, panels::Panel::Machines(_)))
+            && self.panels.tiles.leaves().iter().any(|t| matches!(t.content.key().and_then(|k| self.panels.held.get(&k)), Some(panels::Panel::Machines(_))));
+        if shown == self.machines_shown {
+            return false;
+        }
+        self.machines_shown = shown;
+        self.machines_seen_at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        self.panels.store.set_seen_at(self.machines_seen_at);
+        self.refresh_rows();
+        true
     }
 
     fn open_channel_by_id(&mut self, id: &str) {
@@ -830,6 +863,18 @@ impl Root {
             place
         };
         match self.keys.feed(&stroke, scope, several, false, now) {
+            // Return in the sidebar (the Mac app's sidebarKey): a heading folds or unfolds, else as sidebar.open (a panel
+            // row's panel, a place's list)
+            Outcome::Pass if scope == "sidebar" && ks.key == "enter" && ks.modifiers.number_of_modifiers() == 0 => {
+                let done = if matches!(self.rows.get(self.cursor), Some(Row::Heading { .. })) {
+                    self.open_row(self.cursor);
+                    true
+                } else {
+                    self.run("sidebar.open", window, cx)
+                };
+                cx.notify();
+                done
+            }
             Outcome::Pass => false,
             Outcome::Hold => {
                 self.status = self.keys.pending.as_ref().map(|p| p.steps.iter().map(Stroke::symbol).collect::<Vec<_>>().join(" ")).unwrap_or_default();
@@ -998,6 +1043,10 @@ impl Root {
                 self.open_row_if_item();
                 true
             }
+            "sidebar.open" if matches!(self.rows.get(self.cursor), Some(Row::Panel { .. })) => {
+                self.open_row_in(self.cursor, window, cx);
+                true
+            }
             "sidebar.open" => {
                 self.open_row(self.cursor);
                 self.area = Area::List;
@@ -1127,6 +1176,19 @@ impl Root {
 
     // ---- drawing
 
+    /// A row that goes somewhere (a place, or a panel): its icon, its title and its count.
+    #[allow(clippy::too_many_arguments)]
+    fn side_item(base: gpui::Stateful<gpui::Div>, p: &next_theme::Palette, title: &str, badge: Option<u32>, tone: Tone, icon: &str, indent: u8) -> AnyElement {
+        base.pl(rems(0.5 + 0.9 * indent as f32))
+            .child(div().w(rems(1.4)).text_color(p.dim).text_xs().child(icon.to_string()))
+            .child(div().flex_1().overflow_hidden().whitespace_nowrap().child(title.to_string()))
+            .when_some(badge, |d, n| {
+                let (bg, fg) = if tone == Tone::NeedsYou { (p.alert, p.alert_ink) } else { (p.edge, p.text) };
+                d.child(div().px_1().rounded_full().bg(bg).text_color(fg).text_xs().child(format!("{n}")))
+            })
+            .into_any_element()
+    }
+
     fn sidebar_row(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
         let row = &self.rows[i];
@@ -1146,10 +1208,10 @@ impl Root {
             .when(current, |d| d.bg(p.surface))
             .when(on_cursor, |d| d.border_1().border_color(p.accent))
             .child(track(&self.rects, A_SIDE_ROW + i as u64))
-            .on_click(cx.listener(move |r, _, _, cx| {
+            .on_click(cx.listener(move |r, _, window, cx| {
                 r.cursor = i;
                 r.area = Area::Sidebar;
-                r.open_row(i);
+                r.open_row_in(i, window, cx);
                 cx.notify();
             }));
         match row {
@@ -1162,15 +1224,8 @@ impl Root {
                 .child(div().flex_1().child(title.to_uppercase()))
                 .when_some(*count, |d, c| d.child(format!("{c}")))
                 .into_any_element(),
-            Row::Item { title, badge, tone, icon, indent, .. } => base
-                .pl(rems(0.5 + 0.9 * *indent as f32))
-                .child(div().w(rems(1.4)).text_color(p.dim).text_xs().child(icon.clone()))
-                .child(div().flex_1().overflow_hidden().whitespace_nowrap().child(title.clone()))
-                .when_some(*badge, |d, n| {
-                    let (bg, fg) = if *tone == Tone::NeedsYou { (p.alert, p.alert_ink) } else { (p.edge, p.text) };
-                    d.child(div().px_1().rounded_full().bg(bg).text_color(fg).text_xs().child(format!("{n}")))
-                })
-                .into_any_element(),
+            Row::Item { title, badge, tone, icon, indent, .. } => Self::side_item(base, &p, title, *badge, *tone, icon, *indent),
+            Row::Panel { title, badge, tone, icon, .. } => Self::side_item(base, &p, title, *badge, *tone, icon, 0),
         }
     }
 
@@ -1722,18 +1777,20 @@ impl Screen for Root {
         };
         // the sidebar, while it's shown (⌘B)
         let side = if self.sidebar_shown { visible(A_SIDE_ROW, self.rows.len()) } else { vec![] };
+        let pointed = self.area == Area::Sidebar && matches!(self.rows.get(self.cursor), Some(Row::Panel { .. }));
         for i in &side {
             let (role, label) = match &self.rows[*i] {
-                Row::Item { title, badge, .. } => (Role::ListItem, badge.map_or(title.clone(), |n| format!("{title}, {n}"))),
+                Row::Item { title, badge, .. } | Row::Panel { title, badge, .. } => (Role::ListItem, badge.map_or(title.clone(), |n| format!("{title}, {n}"))),
                 Row::Heading { title, folded, .. } => (Role::Button, format!("{title}, {}", if *folded { "folded" } else { "unfolded" })),
                 Row::Label(t) => (Role::Label, t.clone()),
             };
             let mut n = Node::new(role);
             n.set_label(label);
-            if matches!(self.rows[*i], Row::Item { .. } | Row::Heading { .. }) {
+            if matches!(self.rows[*i], Row::Item { .. } | Row::Panel { .. } | Row::Heading { .. }) {
                 n.add_action(A11yAction::Click);
             }
-            n.set_selected(self.rows[*i].place() == Some(&self.place));
+            // the row the keys are on when it's a panel row (Pinned, Machines: pointed at, not opened), else the open place's
+            n.set_selected(if pointed { *i == self.cursor } else { self.rows[*i].place() == Some(&self.place) });
             bounds(A_SIDE_ROW + *i as u64, &mut n);
             nodes.push((NodeId(A_SIDE_ROW + *i as u64), n));
         }
@@ -1846,7 +1903,12 @@ impl Screen for Root {
                 let ix = (i - A_SIDE_ROW) as usize;
                 self.cursor = ix;
                 self.area = Area::Sidebar;
-                self.open_row(ix);
+                if matches!(self.rows.get(ix), Some(Row::Panel { .. })) {
+                    // its panel opens on the next draw, where there's a window
+                    self.deferred = Some(i);
+                } else {
+                    self.open_row(ix);
+                }
                 true
             }
             (A11yAction::Click, i) if (A_THREAD_ROW..A_REPLY).contains(&i) && self.panels.count() > 1 && self.panels.picking() => self.panel_click(i),

@@ -314,6 +314,44 @@ fn panel_kind(s: &mut harness::Smoke, tile: u64) -> &'static str {
     })
 }
 
+/// sidebar's Pinned and Machines (MainWindow.swift's panel rows, Panels.openList): j only points at Pinned; l opens its
+/// panel with the keys, and again brings that one forward rather than another; ↩ on Machines opens its panel, and once
+/// you've looked its red count drops the failed runs you've seen
+#[gpui::test]
+fn g_sidebar_panel_rows(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    s.press("g>g");
+    for _ in 0..3 {
+        if s.sidebar_row() != "Needs you" {
+            s.press("j");
+        }
+    }
+    let (place, n) = (s.place(), s.panels().len());
+    s.press("j");
+    assert_eq!(s.sidebar_row(), "Pinned");
+    assert_eq!((s.place(), s.panels().len()), (place, n), "j only points at it");
+    let side = pointman_next::root::A_SIDE_ROW..pointman_next::root::A_THREADS;
+    assert_eq!(s.selected_in(side.clone()).as_deref(), Some("Pinned"), "the row the keys are on reads as selected");
+    s.press("l");
+    let pinned = s.focused_panel();
+    assert_eq!((s.panels().len(), panel_kind(&mut s, pinned)), (n + 1, "pinned"), "l: a Pinned panel");
+    assert_eq!(s.area(), Area::Thread, "with the keys");
+    s.press("opt+cmd+1");
+    assert_eq!(s.sidebar_row(), "Pinned");
+    s.press("l");
+    assert_eq!((s.panels().len(), s.focused_panel()), (n + 1, pinned), "again: that one, brought forward");
+    // (j on from here would open Files, which a test window can't show)
+    s.sidebar_to("Machines");
+    let count = |s: &mut harness::Smoke| s.selected_in(side.clone()).unwrap_or_default();
+    assert_eq!(count(&mut s), "Machines, 3", "nixos offline, 2 machines waiting for approval, 2 runs failed today");
+    s.press("enter");
+    let machines = s.focused_panel();
+    assert_eq!((s.panels().len(), panel_kind(&mut s, machines)), (n + 2, "machines"), "↩: a Machines panel");
+    s.update(|r, cx| r.sync_board(cx));
+    s.press("opt+cmd+1");
+    assert_eq!(count(&mut s), "Machines, 2", "looked at: the failed run no longer counts");
+}
+
 /// A thread's posts have the keys, in a channel with `n` threads, the first open.
 fn in_the_posts(s: &mut harness::Smoke, n: usize) {
     s.channel_with_threads(n);

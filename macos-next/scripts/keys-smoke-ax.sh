@@ -713,6 +713,27 @@ s10_today_by_keys() {
     ok "Esc closes it" lacks_id "todo-history"
 }
 
+# the sidebar's Pinned and Machines (MainWindow.swift's panel rows): j only points at Pinned (it reads as selected),
+# l opens its panel with the keys, and again brings that one forward; Machines is red with what's wrong, and Return opens
+# its panel (from the Files screen j went through: back to the panels first)
+g_sidebar_panel_rows() {
+    sidebar_to "Pinned" || { ok "the Pinned row" false; return; }
+    ok "l: a Pinned panel" eq "$(panels | tail -1)" "Panel: Pinned"
+    local n
+    n="$(panels | wc -l | tr -d ' ')"
+    key "opt+cmd+1"
+    sidebar_to "Pinned"
+    ok "again: that panel, not another" eq "$(panels | wc -l | tr -d ' ')" "$n"
+    key "opt+cmd+1" "g>g"
+    for _ in $(seq 1 14); do
+        [[ "$(sidebar_row)" == "Machines"* ]] && break
+        key "j"
+    done
+    ok "Machines is red with what's wrong" starts "$(sidebar_row)" "Machines, "
+    key enter
+    ok "Return: a Machines panel" eq "$(panels | tail -1)" "Panel: Machines"
+}
+
 # search's ⌘K half: Jump To opens with the keys in its field; "planning" ↩ opens the Planning thread with the keys in its
 # reply box (you jumped there to reply); ⌘K then Esc closes it (the GPUI twin also opens a task by its ref)
 g_search_jump_to() {
@@ -781,7 +802,7 @@ all=(
     g_tracefocus_trace_panel_keeps_keys g_panelfocus_one_mark s08_two_thread_panels_both_in_the_tree
     g_refs_row_names_its_thread_first g_refs_header_names_its_channel_first
     g_panes_tap_an_action g_panes_submit_a_form g_panes_tab_skips_the_credential g_panels_resize_by_keys
-    g_panels_terminal_by_keys s10_today_by_keys g_search_jump_to g_updates_prompt
+    g_panels_terminal_by_keys s10_today_by_keys g_search_jump_to g_updates_prompt g_sidebar_panel_rows
 )
 
 tree_less=(s01d_a_paste_goes_in_whole s11_the_view_menu s11_the_view_keys s11_zoom_steps g_trace_keys g_graph_keys

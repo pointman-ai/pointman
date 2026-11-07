@@ -1507,9 +1507,43 @@ impl Root {
         .detach();
     }
 
-    /// A thread's trace in a panel of its own beside the focused one, on its roomier side, with the keys (Swift's popOut
-    /// into PanelsView's openPanel). From the Traces screen the window first goes back to its panels, where it was.
-    pub fn pop_out_trace(&mut self, thread: String, window: &mut Window, cx: &mut Context<Self>) {
+    /// A sidebar row's panel (Pinned, Machines; the Mac app's panelRow, Panels.openList): the panel showing it comes
+    /// forward with the keys, else a new one opens beside the focused panel on its roomier side, with the keys. From a
+    /// screen (Traces, Files…) the window first goes back to its panels, where it was.
+    pub fn open_side_panel(&mut self, which: super::sidebar::SidePanel, window: &mut Window, cx: &mut Context<Self>) {
+        use super::sidebar::SidePanel;
+        self.back_to_panels();
+        let shows = |p: Option<&Panel>| match which {
+            SidePanel::Pinned => matches!(p, Some(Panel::Pinned(_))),
+            SidePanel::Machines => matches!(p, Some(Panel::Machines(_))),
+        };
+        let there = self.panels.tiles.leaves().iter().find(|t| shows(t.content.key().and_then(|k| self.panels.held.get(&k)))).map(|t| t.id);
+        match there {
+            Some(tile) => {
+                self.panels.tiles.zoomed = None;
+                self.panels.tiles.focus(tile);
+            }
+            None => {
+                let kind = match which {
+                    SidePanel::Pinned => Kind::Pinned,
+                    SidePanel::Machines => Kind::Machines,
+                };
+                let Some(panel) = self.make_panel(kind, window, cx) else { return };
+                let axis = self.room_for_new();
+                let tile = self.panels.tiles.split(axis);
+                let key = self.panels.fresh_key();
+                self.panels.held.insert(key.clone(), panel);
+                self.panels.tiles.set_content(tile, Content::Host(key));
+                self.panels.pickers.remove(&tile);
+            }
+        }
+        self.status.clear();
+        self.enter_panel(false, window, cx);
+        cx.notify();
+    }
+
+    /// From a screen (Traces, Files…), the window goes back to its panels, where it was, with its thread.
+    fn back_to_panels(&mut self) {
         if self.shows_view() {
             let back = self.panels_place.clone().unwrap_or(super::sidebar::Place::Inbox);
             let was = self.last_thread.clone();
@@ -1518,6 +1552,12 @@ impl Root {
                 self.open_item(ix);
             }
         }
+    }
+
+    /// A thread's trace in a panel of its own beside the focused one, on its roomier side, with the keys (Swift's popOut
+    /// into PanelsView's openPanel). From the Traces screen the window first goes back to its panels, where it was.
+    pub fn pop_out_trace(&mut self, thread: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.back_to_panels();
         let axis = self.room_for_new();
         let tile = self.panels.tiles.split(axis);
         let key = self.panels.fresh_key();
@@ -1658,6 +1698,12 @@ impl Root {
 
     /// The click `panel_click` kept.
     pub(super) fn panel_act(&mut self, node: u64, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if (super::A_SIDE_ROW..super::A_THREADS).contains(&node) {
+            // a sidebar row that opens a panel (Pinned, Machines)
+            let Some(which) = self.rows.get((node - super::A_SIDE_ROW) as usize).and_then(|r| r.panel()) else { return false };
+            self.open_side_panel(which, window, cx);
+            return true;
+        }
         if (super::A_THREAD_ROW..super::A_REPLY).contains(&node) {
             self.open_item_here((node - super::A_THREAD_ROW) as usize, window, cx);
             return true;
@@ -1775,6 +1821,7 @@ impl Root {
     /// now on.
     pub fn restore_panels(&mut self, store: Store, window: &mut Window, cx: &mut Context<Self>) {
         let saved = store.read().and_then(|b| Saved::read(&b));
+        self.machines_seen_at = store.seen_at();
         self.panels.store = store;
         let Some(saved) = saved else { return };
         self.panels.layouts = saved.layouts.clone();
@@ -2689,6 +2736,53 @@ mod tests {
         // kept as the Mac app keeps it
         let kept = root.read_with(cx, |r, cx| r.panels.tiles.leaves().iter().find_map(|t| r.panel_content(t, cx).filter(|c| c.get("list").is_some())));
         assert_eq!(kept.map(serde_json::Value::Object), Some(serde_json::json!({"kind": "inbox", "list": "pinned"})));
+    }
+
+    /// The sidebar's Pinned and Machines rows (the Mac app's panel rows): clicked in the accessibility tree, the panel
+    /// opens on the next draw; from a screen (Traces) the window first goes back to its panels; a click on the row again
+    /// brings that panel forward. Looking at Machines is kept beside the panels, so its failed runs stay seen next launch.
+    #[gpui::test]
+    fn the_sidebars_panel_rows_open_by_clicks_from_a_screen_and_machines_seen_is_kept(cx: &mut TestAppContext) {
+        use next_ui::accesskit::{ActionRequest, TreeId};
+        let f = temp("seen");
+        let seen = f.with_file_name("machines_seen_at");
+        let _ = std::fs::remove_file(&seen);
+        let (root, cx) = open(cx);
+        cx.update(|window, cx| root.update(cx, |r, cx| r.restore_panels(Store::File(f.clone()), window, cx)));
+        root.update(cx, |r, _| r.open_place(Place::Traces));
+        draw(cx);
+        assert!(root.read_with(cx, |r, _| r.shows_view()), "on the Traces screen");
+        let row = |root: &Entity<Root>, cx: &mut VisualTestContext, t: &str| root.read_with(cx, |r, _| r.rows.iter().position(|x| x.title() == t)).unwrap();
+        let click = |n: usize| ActionRequest { action: A11yAction::Click, target_tree: TreeId::ROOT, target_node: NodeId(super::super::A_SIDE_ROW + n as u64), data: None };
+        let pinned = row(&root, cx, "Pinned");
+        root.update(cx, |r, cx| assert!(next_ui::a11y::Screen::act(r, &click(pinned), cx)));
+        draw(cx);
+        root.read_with(cx, |r, _| {
+            assert!(!r.shows_view(), "back to the panels");
+            assert!(matches!(r.panels.focused_panel(), Some(Panel::Pinned(_))), "a Pinned panel, focused");
+            assert_eq!(r.panels.count(), 2);
+        });
+        // Machines by a click on its row, then Pinned's again: brought forward, not another
+        let machines = row(&root, cx, "Machines");
+        let at = root.read_with(cx, |r, _| r.rows[machines].clone());
+        assert!(matches!(at, sidebar::Row::Panel { badge: Some(3), .. }), "{at:?}");
+        root.update(cx, |r, cx| assert!(next_ui::a11y::Screen::act(r, &click(machines), cx)));
+        draw(cx);
+        root.read_with(cx, |r, _| assert!(matches!(r.panels.focused_panel(), Some(Panel::Machines(_)))));
+        root.update(cx, |r, cx| assert!(next_ui::a11y::Screen::act(r, &click(pinned), cx)));
+        draw(cx);
+        root.read_with(cx, |r, _| {
+            assert!(matches!(r.panels.focused_panel(), Some(Panel::Pinned(_))));
+            assert_eq!(r.panels.count(), 3, "Pinned, Machines and the thread");
+        });
+        // looked at: kept beside the panels, and read back by the next launch
+        root.update(cx, |r, cx| r.sync_board(cx));
+        let at = root.read_with(cx, |r, _| r.machines_seen_at);
+        assert!(at > 0);
+        assert_eq!(std::fs::read_to_string(&seen).ok().as_deref(), Some(at.to_string().as_str()));
+        assert!(matches!(root.read_with(cx, |r, _| r.rows[machines].clone()), sidebar::Row::Panel { badge: Some(2), .. }));
+        assert_eq!(Store::File(f.clone()).seen_at(), at);
+        let _ = std::fs::remove_file(&seen);
     }
 
     #[gpui::test]

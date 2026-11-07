@@ -1,7 +1,7 @@
 //! The sidebar's rows, as today's Mac app has them (macos/MessageBoardMac/Views/MainWindow.swift, Sidebar): Today,
-//! Inbox, Needs you, then Projects (each project, folding), then Board: your groups (folding) with their channels,
-//! the channels in none, and Direct messages. A pure model: the view draws it, the keys and the accessibility tree
-//! read it.
+//! Inbox, Needs you, Pinned, the screens, Machines, then Projects (each project, folding), then Board: your groups
+//! (folding) with their channels, the channels in none, and Direct messages. A pure model: the view draws it, the keys
+//! and the accessibility tree read it.
 
 use std::collections::HashSet;
 
@@ -31,6 +31,15 @@ pub enum Place {
     Channel(String),
 }
 
+/// A panel a sidebar row opens (the Mac app's `panelRow`, SidebarPanel's lists): it doesn't change the middle column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SidePanel {
+    /// your pinned posts and side threads (MB-624)
+    Pinned,
+    /// your machines, red while something's wrong with one
+    Machines,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
     Plain,
@@ -41,6 +50,9 @@ pub enum Tone {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Row {
     Item { place: Place, title: String, badge: Option<u32>, tone: Tone, icon: String, indent: u8 },
+    /// opens its panel (brought forward, else opened where there's room) on ↩ or a click; ↑ ↓ only point at it, as the
+    /// Mac app's panel rows
+    Panel { panel: SidePanel, title: String, badge: Option<u32>, tone: Tone, icon: String },
     /// Projects, Board, a group: folds
     Heading { id: String, title: String, folded: bool, count: Option<usize> },
     /// "Direct messages": a label, not a row you can be on
@@ -51,7 +63,7 @@ impl Row {
     #[allow(dead_code)]
     pub fn title(&self) -> &str {
         match self {
-            Row::Item { title, .. } | Row::Heading { title, .. } | Row::Label(title) => title,
+            Row::Item { title, .. } | Row::Panel { title, .. } | Row::Heading { title, .. } | Row::Label(title) => title,
         }
     }
 
@@ -66,22 +78,32 @@ impl Row {
             _ => None,
         }
     }
+
+    pub fn panel(&self) -> Option<SidePanel> {
+        match self {
+            Row::Panel { panel, .. } => Some(*panel),
+            _ => None,
+        }
+    }
 }
 
-/// The rows, top to bottom, for what's folded.
-pub fn rows(board: &dyn Board, folded: &HashSet<String>) -> Vec<Row> {
+/// The rows, top to bottom, for what's folded. `machines` is Machines' count (next_machines::badge_of: what's wrong now,
+/// failed runs since you last looked), red as the Mac app's.
+pub fn rows(board: &dyn Board, folded: &HashSet<String>, machines: u32) -> Vec<Row> {
     let counts = board.counts();
     let badge = |n: u32| (n > 0).then_some(n);
     let mut out = vec![
         Row::Item { place: Place::Today, title: "Today".into(), badge: badge(counts.today_waiting), tone: Tone::NeedsYou, icon: "☀".into(), indent: 0 },
         Row::Item { place: Place::Inbox, title: "Inbox".into(), badge: badge(counts.inbox_unread), tone: Tone::Plain, icon: "✉".into(), indent: 0 },
         Row::Item { place: Place::NeedsYou, title: "Needs you".into(), badge: badge(counts.needs_you), tone: Tone::NeedsYou, icon: "!".into(), indent: 0 },
+        Row::Panel { panel: SidePanel::Pinned, title: "Pinned".into(), badge: None, tone: Tone::Plain, icon: "⌖".into() },
         Row::Item { place: Place::Traces, title: "Traces".into(), badge: None, tone: Tone::Plain, icon: "≋".into(), indent: 0 },
         Row::Item { place: Place::Telemetry, title: "Telemetry".into(), badge: None, tone: Tone::Plain, icon: "▥".into(), indent: 0 },
         Row::Item { place: Place::Projects, title: "Project boards".into(), badge: None, tone: Tone::Plain, icon: "▦".into(), indent: 0 },
         Row::Item { place: Place::Files, title: "Files".into(), badge: None, tone: Tone::Plain, icon: "▤".into(), indent: 0 },
         Row::Item { place: Place::Workflows, title: "Workflows".into(), badge: None, tone: Tone::Plain, icon: "⇉".into(), indent: 0 },
         Row::Item { place: Place::Terminals, title: "Terminals".into(), badge: None, tone: Tone::Plain, icon: "›_".into(), indent: 0 },
+        Row::Panel { panel: SidePanel::Machines, title: "Machines".into(), badge: badge(machines), tone: Tone::NeedsYou, icon: "▣".into() },
     ];
     let projects = board.projects();
     if !projects.is_empty() {
@@ -175,11 +197,11 @@ mod tests {
     #[test]
     fn the_rows_are_todays_sidebar() {
         let b = FixtureBoard::new();
-        let r = rows(&b, &HashSet::new());
+        let r = rows(&b, &HashSet::new(), 0);
         assert_eq!(
             titles(&r),
             [
-                "Today", "Inbox", "Needs you", "Traces", "Telemetry", "Project boards", "Files", "Workflows", "Terminals", "Projects", "Velocity", "Message Board", "Agent clients", "Go to market", "Board",
+                "Today", "Inbox", "Needs you", "Pinned", "Traces", "Telemetry", "Project boards", "Files", "Workflows", "Terminals", "Machines", "Projects", "Velocity", "Message Board", "Agent clients", "Go to market", "Board",
                 "Work", "pm-velocity", "pm-pointman", "Team", "general", "random", "releases", "Direct messages",
                 "james-briggs", "airlane"
             ]
@@ -188,21 +210,37 @@ mod tests {
         assert!(r.iter().all(|x| x.selectable() || matches!(x, Row::Label(_))));
     }
 
+    /// Pinned and Machines open panels (the Mac app's panel rows): no place of their own, so ↑ ↓ only point at them;
+    /// Machines' count is the one given, red, and none at 0.
+    #[test]
+    fn pinned_and_machines_are_panel_rows_with_machines_red() {
+        let b = FixtureBoard::new();
+        let at = |r: &[Row], t: &str| r.iter().find(|x| x.title() == t).cloned().unwrap();
+        let r = rows(&b, &HashSet::new(), 0);
+        assert_eq!(at(&r, "Pinned").panel(), Some(SidePanel::Pinned));
+        assert_eq!(at(&r, "Pinned").place(), None);
+        assert!(matches!(at(&r, "Machines"), Row::Panel { panel: SidePanel::Machines, badge: None, .. }));
+        let r = rows(&b, &HashSet::new(), 3);
+        assert!(matches!(at(&r, "Machines"), Row::Panel { badge: Some(3), tone: Tone::NeedsYou, .. }));
+        let pinned = r.iter().position(|x| x.title() == "Pinned").unwrap();
+        assert_eq!(step(&r, pinned - 1, 1), pinned, "the keys can be on it");
+    }
+
     #[test]
     fn folding_hides_what_is_under() {
         let b = FixtureBoard::new();
         let mut folded: HashSet<String> = ["projects".to_string(), "group:Team".to_string()].into();
-        let t = titles(&rows(&b, &folded));
+        let t = titles(&rows(&b, &folded, 0));
         assert!(!t.contains(&"Velocity".to_string()) && !t.contains(&"general".to_string()));
         assert!(t.contains(&"Team".to_string()) && t.contains(&"pm-velocity".to_string()));
         folded.insert("board".into());
-        assert_eq!(titles(&rows(&b, &folded)).last().unwrap(), "Board");
+        assert_eq!(titles(&rows(&b, &folded, 0)).last().unwrap(), "Board");
     }
 
     #[test]
     fn stepping_skips_labels_and_stops_at_the_ends() {
         let b = FixtureBoard::new();
-        let r = rows(&b, &HashSet::new());
+        let r = rows(&b, &HashSet::new(), 0);
         let dm = r.iter().position(|x| x.title() == "Direct messages").unwrap();
         assert_eq!(step(&r, dm - 1, 1), dm + 1);
         assert_eq!(step(&r, dm + 1, -1), dm - 1);
@@ -214,6 +252,6 @@ mod tests {
     #[test]
     fn channel_order_is_groups_first() {
         let b = FixtureBoard::new();
-        assert_eq!(channel_order(&rows(&b, &HashSet::new())), ["ch_2", "ch_3", "ch_1", "ch_5", "ch_4", "ch_10", "ch_11"]);
+        assert_eq!(channel_order(&rows(&b, &HashSet::new(), 0)), ["ch_2", "ch_3", "ch_1", "ch_5", "ch_4", "ch_10", "ch_11"]);
     }
 }

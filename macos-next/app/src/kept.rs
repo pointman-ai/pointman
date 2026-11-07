@@ -16,6 +16,8 @@ use serde_json::{Map, Value, json};
 
 /// Panels.swift's `Panels.key` outside its tests
 pub const KEY: &str = "panels.window.v1";
+/// When you last looked at Machines, in seconds since 1970: the Mac app's `machinesSeenAt` (a double in UserDefaults).
+pub const SEEN_KEY: &str = "machinesSeenAt";
 /// the most saved layouts there are (⌃1–9)
 pub const MOST_LAYOUTS: usize = 9;
 
@@ -301,6 +303,26 @@ impl Store {
             Store::Defaults(key) => defaults::write(key, bytes),
         }
     }
+
+    /// When you last looked at Machines (seconds since 1970; 0: never), kept where the panels are: `machinesSeenAt` in
+    /// UserDefaults as the Mac app keeps it, else `machines_seen_at` beside the panels' file.
+    pub fn seen_at(&self) -> i64 {
+        match self {
+            Store::None => 0,
+            Store::File(p) => std::fs::read_to_string(p.with_file_name("machines_seen_at")).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0),
+            Store::Defaults(_) => defaults::read_double(SEEN_KEY) as i64,
+        }
+    }
+
+    pub fn set_seen_at(&self, secs: i64) {
+        match self {
+            Store::None => {}
+            Store::File(p) => {
+                let _ = std::fs::write(p.with_file_name("machines_seen_at"), secs.to_string());
+            }
+            Store::Defaults(_) => defaults::write_double(SEEN_KEY, secs as f64),
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -321,6 +343,16 @@ mod defaults {
         unsafe { d.setObject_forKey(Some(&data), &NSString::from_str(key)) };
     }
 
+    /// as Swift's `UserDefaults.standard.double(forKey:)`: 0 when there's none
+    pub fn read_double(key: &str) -> f64 {
+        NSUserDefaults::standardUserDefaults().doubleForKey(&NSString::from_str(key))
+    }
+
+    /// as Swift's `UserDefaults.standard.set(double, forKey:)`
+    pub fn write_double(key: &str, value: f64) {
+        NSUserDefaults::standardUserDefaults().setDouble_forKey(value, &NSString::from_str(key));
+    }
+
     #[cfg(test)]
     pub fn remove(key: &str) {
         NSUserDefaults::standardUserDefaults().removeObjectForKey(&NSString::from_str(key));
@@ -333,6 +365,10 @@ mod defaults {
         None
     }
     pub fn write(_: &str, _: &[u8]) {}
+    pub fn read_double(_: &str) -> f64 {
+        0.0
+    }
+    pub fn write_double(_: &str, _: f64) {}
 }
 
 #[cfg(test)]
