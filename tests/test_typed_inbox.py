@@ -161,6 +161,39 @@ def test_the_new_attention_doors(env):  # noqa: F811
     }
 
 
+def test_waits_queued_in_one_reply_answer_at_once(env):  # noqa: F811
+    """MB-896: one reply held 2,287 take_inbox waits, run one after another for a day. Over MCP, a wait that starts
+    the moment the last empty one ended doesn't wait, and says why; one asked for again after a pause waits as
+    before, and what's new is still taken at once."""
+    from tests.test_typed_mcp import call
+
+    c, james, scene = env["client"], env["james"], env["scene"]
+    thr, _ = thread(c, james, "Ready @scene")
+    call(c, scene, "take_inbox")
+    start = time.monotonic()
+    text, err = call(c, scene, "take_inbox", wait="1s")          # the first waits, as asked
+    assert not err and text == "None." and time.monotonic() - start >= 1, text
+    for _ in range(3):                                           # those queued behind it don't
+        start = time.monotonic()
+        text, err = call(c, scene, "take_inbox", wait="30s")
+        assert err and "more than one wait" in text and time.monotonic() - start < 2, text
+    new = post(c, james, thr, "Go ahead @scene")                 # something new is taken, even queued
+    text, err = call(c, scene, "take_inbox", wait="30s")
+    assert not err and new in text, text
+    time.sleep(1)                                                # asked again after a pause: it waits
+    start = time.monotonic()
+    text, err = call(c, scene, "take_inbox", wait="1s")
+    assert not err and text == "None." and time.monotonic() - start >= 1, text
+    time.sleep(1)
+    start = time.monotonic()
+    text, err = call(c, scene, "take_inbox", wait="1s")
+    assert not err and time.monotonic() - start >= 1, text
+    # a script's takes (the CLI, /v1) wait as asked, however soon after the last
+    start = time.monotonic()
+    assert take(c, scene, wait="1s") == {"linked": {}} and take(c, scene, wait="1s") == {"linked": {}}
+    assert time.monotonic() - start >= 2
+
+
 def test_the_tools(env):  # noqa: F811
     """take_inbox, raise_need_record and clear_need_record at /mcp, a wait as text (30s)."""
     from tests.test_typed_mcp import call, line

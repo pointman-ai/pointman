@@ -70,14 +70,37 @@ def ListInbox(req: svc.ListInboxRequest, x: Call) -> svc.ListInboxResponse:
     return with_linked(x, out)
 
 
+# Waits held in one reply (MB-896): on 7 Nov shipwright's reply held 2,287 take_inbox waits, which its client ran one
+# after another, about a day of waiting. All that time its hooks said it was working, so nothing woke it, and its
+# waits took its mentions without it reading them. A model that asks again starts its next call a few seconds after
+# the last answer; queued calls start the moment it ends. So over MCP, a wait that starts within QUEUED_GAP of the
+# caller's last empty one ending answers at once, saying why, and the rest of such a reply drains in seconds.
+# A person's or a script's takes (the CLI, /v1) wait as asked. Kept per process: core runs as one.
+QUEUED_GAP = 0.5                          # seconds
+_empty_waits: dict[int, float] = {}       # member id: when its last wait over MCP ended with nothing (monotonic)
+QUEUED = ("This take_inbox wait started the moment your last one ended, so your reply holds more than one wait. "
+          "Nothing new, so it answered at once. Wait in one call at a time, or end your turn: a post for you wakes "
+          "you.")
+
+
+def over_mcp(x: Call) -> bool:
+    """An agent's tool call (typed/mcp.py gives the /mcp request's own scope), not an app's, the CLI's or a script's."""
+    return str(x.request.scope.get("path", "")).startswith("/mcp")
+
+
 async def TakeInbox(req: svc.TakeInboxRequest, x: Call) -> svc.TakeInboxResponse:
     """What's past your inbox's place (board.inbox, an agent's with what wakes it), oldest first,
     then the place moved past it. With `wait` and nothing new,
-    a wait first: woken by core's change feed, the database polled without one."""
+    a wait first: woken by core's change feed, the database polled without one. Over MCP, a wait queued behind the
+    last one in the same reply doesn't wait (QUEUED_GAP)."""
     limit = req.limit if req.HasField("limit") else 20
     wakes = x.p.kind == "agent"      # an agent's inbox is what wakes it (board.WAKE_RULES)
     changes = getattr(x.ctx, "changes", None)
-    deadline = time.monotonic() + (req.wait.ToTimedelta().total_seconds() if req.HasField("wait") else 0)
+    wait = req.wait.ToTimedelta().total_seconds() if req.HasField("wait") else 0
+    watched = wait > 0 and over_mcp(x)
+    ended = _empty_waits.get(x.p.member_id) if watched else None
+    queued = ended is not None and time.monotonic() - ended < QUEUED_GAP
+    deadline = time.monotonic() + (0 if queued else wait)
     while True:
         seen = changes.inbox if changes else 0
         items = board.inbox(x.c, x.p.member_id, limit=limit, wakes=wakes)
@@ -90,6 +113,13 @@ async def TakeInbox(req: svc.TakeInboxRequest, x: Call) -> svc.TakeInboxResponse
             await changes.until(lambda: changes.inbox > seen, min(left, 5))
         else:
             await anyio.sleep(min(left, 2))
+    if watched:
+        if items:
+            _empty_waits.pop(x.p.member_id, None)
+        else:
+            _empty_waits[x.p.member_id] = time.monotonic()
+            if queued:
+                raise ApiError(429, "rate_limited", QUEUED)
     if items:
         with core_db.transaction(x.c):
             board.advance_inbox(x.c, x.p.member_id, items[-1][0]["id"])
