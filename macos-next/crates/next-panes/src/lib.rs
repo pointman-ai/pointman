@@ -338,13 +338,15 @@ impl PanesView {
             Content::Empty | Content::Host(_) => ("New pane".to_string(), None, None),
             Content::Extension(pane) => {
                 let note = if content::is_away(pane) {
-                    Some("away: as it was")
+                    Some("away: as it was".to_string())
+                } else if let Some(why) = content::closed_words(pane) {
+                    Some(why)
                 } else if content::is_opening(pane) {
-                    Some("opening…")
+                    Some("opening…".to_string())
                 } else {
                     None
                 };
-                (content::title(pane), note, Some((tiles::pane_key(pane), content::body(pane), content::is_away(pane))))
+                (content::title(pane), note, Some((tiles::pane_key(pane), content::body(pane), content::is_still(pane))))
             }
         };
         let header = div()
@@ -604,7 +606,7 @@ impl PanesView {
     pub fn press(&mut self, tile: TileId, c: Control, window: Option<&mut Window>, cx: &mut Context<Self>) {
         use pb::__buffa::oneof::input::Kind as K;
         let Some(Content::Extension(pane)) = self.tiles.tile(tile).map(|t| t.content.clone()) else { return };
-        if content::is_away(&pane) {
+        if content::is_still(&pane) {
             return;
         }
         let Body::Blocks(lines) = content::body(&pane) else { return };
@@ -706,7 +708,7 @@ impl PanesView {
         }) else {
             return;
         };
-        if content::is_away(&pane) {
+        if content::is_still(&pane) {
             return;
         }
         let Body::Blocks(lines) = content::body(&pane) else { return };
@@ -827,7 +829,7 @@ impl PanesView {
     fn change_at(&mut self, by: i32) -> bool {
         let Some((tile, Control::Field { block, field })) = self.at.clone() else { return false };
         let Some(Content::Extension(pane)) = self.tiles.tile(tile).map(|t| t.content.clone()) else { return false };
-        if content::is_away(&pane) {
+        if content::is_still(&pane) {
             return false;
         }
         let Body::Blocks(lines) = content::body(&pane) else { return false };
@@ -1659,6 +1661,26 @@ mod tests {
         assert!(all.iter().all(|c| c.role != Role::Status), "and say nothing (no Done, Sent or refusal): {all:?}");
         assert_eq!(ctl(&all, "Screenshots").toggled, Some(false), "the tick goes back");
         assert_eq!(ctl(&all, "Note").value.as_deref(), Some("ship it"), "the typing is kept to send again");
+    }
+
+    #[gpui::test]
+    fn a_closed_pane_says_why_in_swifts_words_and_takes_nothing(cx: &mut TestAppContext) {
+        let (v, fx, cx) = release(cx);
+        v.update(cx, |v, cx| {
+            let mut p = v.available.last().cloned().unwrap();
+            p.state = pb::pane::State::STATE_CLOSED.into();
+            p.close_reason = Some("gone".into());
+            assert_eq!(content::closed_words(&p).as_deref(), Some("It closed while this app was away."), "PaneSession.reason's words");
+            let t = v.tiles.focused;
+            v.tiles.set_content(t, Content::Extension(p));
+            cx.notify();
+        });
+        let all = ctls(&v, cx);
+        let used: Vec<_> = all.iter().filter(|c| c.role != Role::Label).collect();
+        assert!(!used.is_empty() && used.iter().all(|c| c.disabled && !c.clicks), "every control greyed: {all:?}");
+        v.update(cx, |v, cx| v.press(v.tiles.focused, Control::Button { block: "go".into(), button: "ship".into() }, None, cx));
+        cx.simulate_keystrokes("tab space");
+        assert!(fx.borrow().pane_inputs.is_empty(), "nothing goes to a closed pane");
     }
 
     #[gpui::test]
