@@ -2037,7 +2037,9 @@ impl Window {
 
         // Layout all root elements.
         let mut root_element = self.root.as_ref().unwrap().clone().into_any();
+        let _s = crate::frame_stats::span("gpui: render + layout + prepaint of the root");
         root_element.prepaint_as_root(Point::default(), root_size.into(), self, cx);
+        drop(_s);
 
         #[cfg(any(feature = "inspector", debug_assertions))]
         let inspector_element = self.prepaint_inspector(_inspector_width, cx);
@@ -2069,7 +2071,9 @@ impl Window {
 
         // Now actually paint the elements.
         self.invalidator.set_phase(DrawPhase::Paint);
+        let _s = crate::frame_stats::span("gpui: paint");
         root_element.paint(self, cx);
+        drop(_s);
 
         #[cfg(any(feature = "inspector", debug_assertions))]
         self.paint_inspector(inspector_element, cx);
@@ -3278,7 +3282,9 @@ impl Window {
         self.invalidator.debug_assert_prepaint();
 
         let mut layout_engine = self.layout_engine.take().unwrap();
+        let _s = crate::frame_stats::span("gpui: taffy compute_layout (incl. text measure)");
         layout_engine.compute_layout(layout_id, available_space, self, cx);
+        drop(_s);
         self.layout_engine = Some(layout_engine);
     }
 

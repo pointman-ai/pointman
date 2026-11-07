@@ -23,6 +23,7 @@ use next_ui::{Rects, arect, forget, track};
 use crate::layout::{self, DividerDrag, Layouts};
 use crate::links;
 use crate::menus::Run;
+use crate::columns::{Column, Which};
 use crate::sidebar::{self, Place, Row, Tone};
 use crate::terminals::{Here, Terminals};
 use crate::thread;
@@ -120,6 +121,8 @@ pub struct Root {
     pub sidebar_shown: bool,
     pub zoom: f32,
     pub reply: Entity<ReplyBox>,
+    side_col: Entity<Column>,
+    mid_col: Entity<Column>,
     /// the thread the reply box is open on
     reply_thread: Option<String>,
     pub rects: Rects,
@@ -148,6 +151,8 @@ pub struct Root {
 impl Root {
     pub fn new(board: SharedBoard, settings: Settings, window: &mut Window, cx: &mut Context<Self>) -> Root {
         let reply = next_reply::view(board.clone(), cx);
+        let me = cx.weak_entity();
+        let (side_col, mid_col) = (cx.new(|_| Column::new(me.clone(), Which::Side)), cx.new(|_| Column::new(me.clone(), Which::Middle)));
         Root::watch_reply(&reply, window.window_handle().window_id(), window, cx);
         reply.update(cx, |r, cx| r.set_vim(settings.vim, cx));
         let mut keys = Keys::builtin();
@@ -165,6 +170,8 @@ impl Root {
         let version = board.borrow().version();
         let mut root = Root {
             board_version: Cell::new(version),
+            side_col,
+            mid_col,
             settings_window: None,
             window_id: window.window_handle().window_id(),
             traces: None,
@@ -312,7 +319,8 @@ impl Root {
         self.item_ix = open.as_ref().and_then(|id| self.items.iter().position(|i| i.thread.as_ref() == Some(id)));
         if let Some(id) = open {
             let before = self.posts.len();
-            self.posts = self.board.borrow().posts(&id).iter().map(thread::Row::of).collect();
+            let n = self.board.borrow().post_count(&id);
+            self.posts = (0..n).map(|_| thread::Row::blank()).collect();
             self.post_ix = self.post_ix.filter(|i| *i < self.posts.len());
             self.post_list.reset(self.posts.len());
             self.posts_stale = true;
@@ -324,10 +332,13 @@ impl Root {
     }
 
     pub fn open_item(&mut self, ix: usize) {
+        let _s = gpui::frame_stats::span("Root::open_item");
         let Some(item) = self.items.get(ix).cloned() else { return };
         self.item_ix = Some(ix);
         let Some(id) = item.thread else { return };
-        self.posts = self.board.borrow().posts(&id).iter().map(thread::Row::of).collect();
+        // Root keeps the count only: the posts view reads and draws the posts
+        let n = self.board.borrow().post_count(&id);
+        self.posts = (0..n).map(|_| thread::Row::blank()).collect();
         self.post_ix = None;
         self.posts_stale = true;
         self.post_list.reset(self.posts.len());
@@ -1003,6 +1014,47 @@ impl Root {
         }
     }
 
+    /// the sidebar's element (the `Column` view draws it)
+    pub fn sidebar_element(&self, cx: &mut Context<Self>) -> AnyElement {
+        forget(&self.rects, A_SIDE..A_THREADS);
+        let p = palette(cx).clone();
+        let side_rows: Vec<AnyElement> = (0..self.rows.len()).map(|i| self.sidebar_row(i, cx)).collect();
+        div()
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .border_r_1()
+            .border_color(p.edge)
+            .child(track(&self.rects, A_SIDE))
+            .child(div().id("sidebar-scroll").flex_1().overflow_y_scroll().py_2().children(side_rows))
+            .child(
+                div()
+                    .px_3()
+                    .py_1()
+                    .text_xs()
+                    .text_color(p.dim)
+                    .child(if self.status.is_empty() { "Pointman Next".to_string() } else { self.status.clone() }),
+            ).into_any_element()
+    }
+
+    /// the middle column's element (the `Column` view draws it)
+    pub fn middle_element(&self, cx: &mut Context<Self>) -> AnyElement {
+        forget(&self.rects, A_THREADS..A_REPLY);
+        let me = cx.entity();
+        let p = palette(cx).clone();
+        div()
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .border_r_1()
+            .border_color(p.edge)
+            .child(track(&self.rects, A_THREADS))
+            .child(div().px_3().py_2().font_weight(gpui::FontWeight::SEMIBOLD).child(self.place_title()))
+            .child(list(self.items_list.clone(), move |ix, _, cx| me.update(cx, |v, cx| v.item_row(ix, cx))).flex_1().w_full()).into_any_element()
+    }
+
     fn item_row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let Some(t) = self.items.get(ix) else { return div().into_any_element() };
         let p = palette(cx).clone();
@@ -1054,6 +1106,7 @@ impl Focusable for Root {
 
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _s = gpui::frame_stats::span("Root::render");
         if self.applied_zoom.get() != self.zoom {
             zoom::apply(window, self.zoom);
             self.applied_zoom.set(self.zoom);
@@ -1065,7 +1118,8 @@ impl Render for Root {
         let detail_width = self.rects.borrow().get(&A_DETAIL).map(|b| f32::from(b.size.width));
         let min_side = f32::from(window.rem_size()) * layout::MIN_REMS;
         self.divider_room.set(detail_width.map(|w| (w, min_side)));
-        forget(&self.rects, A_SIDE..A_POST_ROW + 1_000_000);
+        // the sidebar's and the middle column's rects (100..9000) are their views' to forget: they are drawn rarely
+        forget(&self.rects, A_REPLY..A_POST_ROW + 1_000_000);
         if let Some(node) = self.deferred.take() {
             self.panel_act(node, window, cx);
         }
@@ -1075,7 +1129,6 @@ impl Render for Root {
         let p = palette(cx).clone();
         let me = cx.entity();
         let title = self.current_thread().and_then(|_| self.item_ix.and_then(|i| self.items.get(i))).map(|i| i.title.clone());
-        let side_rows: Vec<AnyElement> = (0..self.rows.len()).map(|i| self.sidebar_row(i, cx)).collect();
 
         let view = self.view_here(window, cx);
         let posts_view = self.posts_here(cx);
@@ -1108,35 +1161,30 @@ impl Render for Root {
             a11y::request(window, cx);
         }
         a11y::request_if_changed(window, cx);
-        let sidebar = div()
-            .relative()
-            .w(rems(15.))
-            .flex_none()
-            .flex()
-            .flex_col()
-            .border_r_1()
-            .border_color(p.edge)
-            .child(track(&self.rects, A_SIDE))
-            .child(div().id("sidebar-scroll").flex_1().overflow_y_scroll().py_2().children(side_rows))
-            .child(
-                div()
-                    .px_3()
-                    .py_1()
-                    .text_xs()
-                    .text_color(p.dim)
-                    .child(if self.status.is_empty() { "Pointman Next".to_string() } else { self.status.clone() }),
-            );
-        let middle = div()
-            .relative()
-            .w(rems(20.))
-            .flex_none()
-            .flex()
-            .flex_col()
-            .border_r_1()
-            .border_color(p.edge)
-            .child(track(&self.rects, A_THREADS))
-            .child(div().px_3().py_2().font_weight(gpui::FontWeight::SEMIBOLD).child(self.place_title()))
-            .child(list(self.items_list.clone(), move |ix, _, cx| me.update(cx, |v, cx| v.item_row(ix, cx))).flex_1().w_full());
+        let rem = f32::from(window.rem_size());
+        let sig = |what: &dyn Fn(&mut std::collections::hash_map::DefaultHasher)| {
+            use std::hash::Hasher;
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            h.write(format!("{:?}|{}", p, rem).as_bytes());
+            what(&mut h);
+            h.finish()
+        };
+        let side_sig = sig(&|h| {
+            use std::hash::Hasher;
+            h.write(format!("{:?}|{}|{:?}|{:?}|{}", self.rows, self.cursor, self.area == Area::Sidebar, self.place, self.status).as_bytes())
+        });
+        let mid_sig = sig(&|h| {
+            use std::hash::Hasher;
+            h.write(format!("{:?}|{:?}|{:?}|{}", self.items, self.item_ix, self.area == Area::List, self.place_title()).as_bytes())
+        });
+        let column = |col: &Entity<Column>, sig: u64, width: f32, cx: &mut Context<Self>| {
+            let changed = Column::show(col, sig, cx);
+            let view = gpui::AnyView::from(col.clone());
+            let inner: AnyElement = if changed { view.into_any_element() } else { view.cached(gpui::StyleRefinement::default().size_full()).into_any_element() };
+            div().relative().w(rems(width)).h_full().flex_none().child(inner)
+        };
+        let sidebar = column(&self.side_col, side_sig, 15., cx);
+        let middle = column(&self.mid_col, mid_sig, 20., cx);
         let thread_column = div()
             .relative()
             .flex_1()
@@ -1331,6 +1379,7 @@ impl Root {
     /// accessibility tree, and pointed at the thread again when it changes or the board has new posts. The reply box is
     /// pointed at the thread too (without taking the keys: they stay where they were).
     fn posts_here(&mut self, cx: &mut Context<Self>) -> Option<gpui::AnyView> {
+        let _s = gpui::frame_stats::span("Root::posts_here");
         let Some(id) = self.current_thread() else { return self.posts_view.clone().map(Into::into) };
         let stale = std::mem::take(&mut self.posts_stale);
         match self.posts_view.clone() {
@@ -1361,6 +1410,7 @@ impl Root {
             Some(_) => {}
         }
         if self.reply_thread.as_deref() != Some(&id) {
+            let _s = gpui::frame_stats::span("posts_here: reply.open_quiet");
             self.reply.update(cx, |r, cx| r.open_quiet(Target::thread(&id), cx));
             self.reply_thread = Some(id.clone());
         }

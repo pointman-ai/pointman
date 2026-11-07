@@ -440,6 +440,23 @@ pub trait Board {
     }
     /// a thread's posts, oldest first
     fn posts(&self, thread: &str) -> Vec<Post>;
+    /// who wrote a thread's posts, each author once as (id, name): without copying the posts where a board can say
+    fn post_authors(&self, thread: &str) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = vec![];
+        for p in self.posts(thread) {
+            if let Some(a) = p.author.as_option() {
+                let k = (a.id.clone(), a.name.clone());
+                if !out.contains(&k) {
+                    out.push(k);
+                }
+            }
+        }
+        out
+    }
+    /// how many posts a thread has: without copying them where a board can say (`posts` clones them all)
+    fn post_count(&self, thread: &str) -> usize {
+        self.posts(thread).len()
+    }
     /// what's around a thread's posts (ListPosts' `activity`): each post's reactions, side thread and the references its
     /// words name. A post with none has no entry.
     fn activity(&self, _thread: &str) -> Vec<PostActivity> {
@@ -1231,6 +1248,23 @@ impl Board for FixtureBoard {
 
     fn posts(&self, thread: &str) -> Vec<Post> {
         self.posts.iter().find(|(t, _)| t == thread).map(|(_, p)| p.clone()).unwrap_or_default()
+    }
+
+    fn post_count(&self, thread: &str) -> usize {
+        self.posts.iter().find(|(t, _)| t == thread).map_or(0, |(_, p)| p.len())
+    }
+
+    fn post_authors(&self, thread: &str) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = vec![];
+        for p in self.posts.iter().find(|(t, _)| t == thread).map(|(_, p)| p.as_slice()).unwrap_or(&[]) {
+            if let Some(a) = p.author.as_option() {
+                let k = (a.id.clone(), a.name.clone());
+                if !out.contains(&k) {
+                    out.push(k);
+                }
+            }
+        }
+        out
     }
 
     fn activity(&self, thread: &str) -> Vec<PostActivity> {
