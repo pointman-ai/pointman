@@ -1146,7 +1146,29 @@ impl Render for Root {
             .when(beside.is_some(), |d| d.min_w(rems(20.)))
             .child(track(&self.rects, A_POSTS))
             .child(div().px_3().py_2().border_b_1().border_color(p.edge).font_weight(gpui::FontWeight::SEMIBOLD).child(title.unwrap_or_else(|| "No thread open".into())))
-            .child(div().relative().flex_1().w_full().min_h_0().when_some(posts_view, |d, v| d.child(v)))
+            .child({
+                // the row under the pointer is its own small view over the posts: moving the pointer draws it, not the thread
+                let tv = self.posts_view.clone();
+                let (tv2, tv3) = (tv.clone(), tv.clone());
+                div()
+                    .relative()
+                    .flex_1()
+                    .w_full()
+                    .min_h_0()
+                    .when_some(posts_view, |d, v| d.child(v))
+                    .when_some(tv.as_ref(), |d, v| d.child(v.read(cx).hover_view()))
+                    .on_mouse_move(move |e, _, cx| {
+                        if let Some(v) = &tv2 {
+                            let (row, hover) = (v.read(cx).hover_row(e.position), v.read(cx).hover_view());
+                            hover.update(cx, |h, cx| h.set(row, cx));
+                        }
+                    })
+                    .on_scroll_wheel(move |_, _, cx| {
+                        if let Some(v) = &tv3 {
+                            v.read(cx).hover_view().update(cx, |h, cx| h.set(None, cx));
+                        }
+                    })
+            })
             .child(div().relative().border_t_1().border_color(p.edge).child(self.reply.clone()));
         let panels = self.panels_element(thread_column.into_any_element(), cx);
         // the terminal beside the thread: on the window's right, as the SwiftUI app's panel; the divider between them
@@ -1361,6 +1383,16 @@ impl Root {
     pub fn bench_scroll(&mut self, dy: f32, cx: &mut Context<Self>) {
         if let Some(v) = self.posts_view.clone() {
             v.update(cx, |v, cx| v.scroll_by(px(dy), cx));
+        }
+    }
+
+    /// the latency bench's pointer: moves it to `y` below the list's top, as the mouse-move handler does
+    #[cfg(feature = "bench")]
+    pub fn bench_hover(&mut self, y: f32, cx: &mut Context<Self>) {
+        if let Some(v) = self.posts_view.clone() {
+            let vp = v.read(cx).list_viewport();
+            let row = v.read(cx).hover_row(gpui::point(vp.center().x, vp.top() + px(y)));
+            v.read(cx).hover_view().update(cx, |h, cx| h.set(row, cx));
         }
     }
 

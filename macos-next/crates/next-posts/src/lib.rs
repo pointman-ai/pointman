@@ -14,6 +14,7 @@
 pub mod blocks;
 pub mod ctx;
 pub mod fmt;
+pub mod hover;
 pub mod md;
 pub mod post;
 pub mod status;
@@ -54,6 +55,7 @@ pub struct ThreadView {
     list: ListState,
     focus: FocusHandle,
     handler: Handler,
+    hover: Entity<hover::RowHover>,
 }
 
 /// The screen: a thread's posts (the first thread of the first channel, until the app says which; the
@@ -113,9 +115,42 @@ impl ThreadView {
             list,
             focus: cx.focus_handle(),
             handler,
+            hover: cx.new(|_| hover::RowHover::default()),
         };
         v.load(thread);
         v
+    }
+
+    /// The view that highlights the row under the pointer: the window hosts it over the posts (see `hover`).
+    pub fn hover_view(&self) -> Entity<hover::RowHover> {
+        self.hover.clone()
+    }
+
+    /// where the list is, in window coordinates
+    pub fn list_viewport(&self) -> gpui::Bounds<gpui::Pixels> {
+        self.list.viewport_bounds()
+    }
+
+    /// The row at a window position, if it is in the list.
+    pub fn hover_row(&self, pos: gpui::Point<gpui::Pixels>) -> Option<hover::HoverRow> {
+        if !self.list.viewport_bounds().contains(&pos) {
+            return None;
+        }
+        let start = self.list.logical_scroll_top().item_ix;
+        for ix in start..self.posts.len() {
+            let b = self.list.bounds_for_item(ix)?;
+            if b.contains(&pos) {
+                let time = self.item(ix).filter(|i| !i.show_header).map(|_| {
+                    let at = self.posts[ix].created_at.as_option().map(|t| t.seconds).unwrap_or(0);
+                    fmt::time(at, fmt::now())
+                });
+                return Some(hover::HoverRow { ix, bounds: b, time });
+            }
+            if b.top() > pos.y {
+                break;
+            }
+        }
+        None
     }
 
     /// Where `PostEvent`s go: the app opens links, sends reactions and answers asks.
