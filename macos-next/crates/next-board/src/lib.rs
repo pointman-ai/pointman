@@ -265,6 +265,78 @@ impl LinksOpen {
     }
 }
 
+/// What a terminal pane does when its shell exits or its agent's session ends: your `app.panes.terminal.on_exit`
+/// (AppConfig.OnExit).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OnExit {
+    /// its panel closes (the window's last panel goes back to What goes here?): app.toml's default
+    #[default]
+    Close,
+    /// it goes back to Open a terminal, with no line to open the same one again
+    Retry,
+}
+
+impl OnExit {
+    /// GetConfig's word; another, or none, is the default, as AppConfig.swift reads it
+    pub fn from_config(v: Option<&str>) -> OnExit {
+        match v {
+            Some("retry") => OnExit::Retry,
+            _ => OnExit::Close,
+        }
+    }
+
+    pub fn word(self) -> &'static str {
+        match self {
+            OnExit::Close => "close",
+            OnExit::Retry => "retry",
+        }
+    }
+}
+
+/// `app.panes.terminal.on_exit`, `.theme` and `.opacity` in GetConfig's values
+pub const TERMINAL_ON_EXIT_KEY: &str = "app.panes.terminal.on_exit";
+pub const TERMINAL_THEME_KEY: &str = "app.panes.terminal.theme";
+pub const TERMINAL_OPACITY_KEY: &str = "app.panes.terminal.opacity";
+/// a terminal in the colours of the theme showing (AppConfig.automaticTerminal)
+pub const TERMINAL_THEME_AUTO: &str = "auto";
+/// the most see-through a pane goes, so it's never gone (AppConfig.leastOpacity)
+pub const LEAST_OPACITY: f64 = 0.1;
+
+/// Your terminal panes' settings (Settings › Terminals › Terminal panes; PaneSettings.swift's TerminalSettingsSection),
+/// as AppConfig.swift reads them: kept in core, the same on each of your devices.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TerminalConfig {
+    pub on_exit: OnExit,
+    /// "auto" (the theme showing's terminal colours), or the id of the theme whose colours it has
+    pub theme: String,
+    /// its background, 0.1 to 1 (1: solid)
+    pub opacity: f64,
+}
+
+impl Default for TerminalConfig {
+    fn default() -> Self {
+        TerminalConfig { on_exit: OnExit::Close, theme: TERMINAL_THEME_AUTO.into(), opacity: 1. }
+    }
+}
+
+impl TerminalConfig {
+    /// From GetConfig's values (`app.panes.terminal.*`): each one not set, or not of its kind, is its default; an
+    /// opacity is kept to 0.1–1; an empty theme is "auto".
+    pub fn from_config(values: &serde_json::Map<String, Value>) -> TerminalConfig {
+        let opacity = values.get(TERMINAL_OPACITY_KEY).and_then(Value::as_f64).filter(|v| v.is_finite());
+        TerminalConfig {
+            on_exit: OnExit::from_config(values.get(TERMINAL_ON_EXIT_KEY).and_then(Value::as_str)),
+            theme: values
+                .get(TERMINAL_THEME_KEY)
+                .and_then(Value::as_str)
+                .filter(|t| !t.is_empty())
+                .unwrap_or(TERMINAL_THEME_AUTO)
+                .to_string(),
+            opacity: opacity.map_or(1., |v| v.clamp(LEAST_OPACITY, 1.)),
+        }
+    }
+}
+
 /// This Mac's device key as a live board knows it (terminals-signing.md, "One check per device").
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeviceState {
@@ -542,6 +614,10 @@ pub trait Board {
     fn today_sections(&self) -> Vec<String> {
         today_from_config(None)
     }
+    /// your terminal panes' settings (`GetConfig`'s `app.panes.terminal.*`); the defaults until they're loaded
+    fn terminal_config(&self) -> TerminalConfig {
+        TerminalConfig::default()
+    }
     /// whether this device shares its panes with your other devices that share (its `Device.shares`, unset: no);
     /// None while core doesn't list this device
     fn shares_panes(&self) -> Option<bool> {
@@ -667,6 +743,8 @@ pub struct FixtureBoard {
     pub today_sections: Vec<String>,
     /// this device's `shares` (None: core doesn't list it)
     pub shares_panes: Option<bool>,
+    /// your `app.panes.terminal.*`
+    pub terminal_config: TerminalConfig,
     /// what's been done in panes (`pane_input`), in order: (the pane, the input), as the live board would send them
     pub pane_inputs: Vec<(String, PaneInput)>,
     /// how long the fixture's extensions take to answer an input
@@ -836,7 +914,7 @@ impl FixtureBoard {
         }
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
             ("thr_30003".to_string(), response_of(BLOCKS))];
-        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), shares_panes: Some(false),
+        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), shares_panes: Some(false), terminal_config: TerminalConfig::default(),
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, pane_lapse: false, pane_sent: vec![], pane_given: Default::default() }
     }
 
@@ -1392,6 +1470,10 @@ impl Board for FixtureBoard {
         self.shares_panes
     }
 
+    fn terminal_config(&self) -> TerminalConfig {
+        self.terminal_config.clone()
+    }
+
     fn post_thread(&self, post: &str) -> Option<String> {
         self.posts.iter().find(|(_, ps)| ps.iter().any(|p| p.id == post)).map(|(t, _)| t.clone())
     }
@@ -1876,6 +1958,26 @@ mod tests {
             fn read(&mut self, _: &str) {}
         }
         assert_eq!((Bare.trace_days(), Bare.secrets().len()), (None, 0));
+    }
+
+    #[test]
+    fn terminal_panes_settings_read_app_toml_words_as_app_config_swift_does() {
+        let v = |j: Value| j.as_object().cloned().unwrap();
+        assert_eq!(TerminalConfig::from_config(&v(serde_json::json!({}))), TerminalConfig::default(), "nothing set: app.toml's defaults");
+        assert_eq!(TerminalConfig::default(), TerminalConfig { on_exit: OnExit::Close, theme: "auto".into(), opacity: 1. });
+        let set = TerminalConfig::from_config(&v(serde_json::json!({
+            "app.panes.terminal.on_exit": "retry", "app.panes.terminal.theme": "amber", "app.panes.terminal.opacity": 0.6
+        })));
+        assert_eq!(set, TerminalConfig { on_exit: OnExit::Retry, theme: "amber".into(), opacity: 0.6 });
+        let odd = TerminalConfig::from_config(&v(serde_json::json!({
+            "app.panes.terminal.on_exit": "explode", "app.panes.terminal.theme": "", "app.panes.terminal.opacity": 0.01
+        })));
+        assert_eq!(odd, TerminalConfig { on_exit: OnExit::Close, theme: "auto".into(), opacity: 0.1 }, "another word, none, too see-through");
+        assert_eq!(TerminalConfig::from_config(&v(serde_json::json!({"app.panes.terminal.opacity": 7}))).opacity, 1.);
+        assert_eq!(TerminalConfig::from_config(&v(serde_json::json!({"app.panes.terminal.opacity": "half"}))).opacity, 1.);
+        assert_eq!(fixture().borrow().terminal_config(), TerminalConfig::default());
+        let retry = fixture_with(|f| f.terminal_config.on_exit = OnExit::Retry);
+        assert_eq!(retry.borrow().terminal_config().on_exit, OnExit::Retry);
     }
 
     #[test]
