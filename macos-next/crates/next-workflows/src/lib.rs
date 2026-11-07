@@ -1,0 +1,1495 @@
+//! The workflows screens (FLOW-4, FLOW-6, FLOW-12), as the SwiftUI app has them (ios/MessageBoard/Workflows/,
+//! macos/MessageBoardMac/Views/MacWorkflows.swift): the workspace's workflows as rows, and the one open beside them on
+//! three pages: Steps (its graph, laid out as its layout record says, or its step cards), Runs (the last 50, each step
+//! as it ran and the event it ran with, the picked one lit on the graph) and Events (what its trigger saw, matched or
+//! not, and the run each started). Read-only: making, testing, switching on or off and deleting are the editor's,
+//! which isn't here yet.
+//!
+//! Keys are keys.toml's: workflows.* while the list or a page has them, graph.* while the graph has them; Esc goes
+//! back to the list. Data comes from the `Board`; sizes are rems; colours are `palette(cx)`; the accessibility tree's
+//! node ids are 170,000 to 179,999.
+
+mod canvas;
+pub mod graph;
+pub mod words;
+
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
+use std::time::Instant;
+
+use gpui::{
+    AnyElement, App, Bounds, Context, Entity, FocusHandle, Focusable, FontWeight, IntoElement, KeyDownEvent, ListAlignment, ListState,
+    Pixels, Render, Rgba, ScrollHandle, SharedString, Window, div, list, prelude::*, px, rems,
+};
+use next_actions::{Action, Keys, Outcome, Stroke};
+use next_board::pb::workflow_run::State;
+use next_board::{SharedBoard, Workflow, WorkflowEvent, WorkflowRun};
+use next_theme::{Palette, palette};
+use next_ui::a11y::{self, Fragment, Screen};
+use next_ui::accesskit::{self, Action as A11yAction, ActionData, Node, NodeId, Role};
+use next_ui::{Rects, TextInput, arect, forget, track};
+
+use crate::graph::{Graph, GraphState, Kinds, Layout, Move, Trace};
+use crate::words as w;
+
+// this screen's accessibility node ids: 170,000 to 179,999
+pub const A_ROOT: u64 = 170_000;
+pub const A_LIST: u64 = 170_001;
+pub const A_SEARCH: u64 = 170_002;
+pub const A_DETAIL: u64 = 170_003;
+pub const A_CANVAS: u64 = 170_004;
+pub const A_TAB: u64 = 170_010; // + page
+pub const A_ROW: u64 = 170_100; // + row, up to 900
+pub const A_NODE: u64 = 171_000; // + node, up to 1000
+pub const A_STEP: u64 = 172_000; // + step card
+pub const A_RUN: u64 = 173_000; // + run
+pub const A_RUN_EVENT: u64 = 174_000; // + run: its event's fold
+pub const A_EVENT: u64 = 175_000; // + event
+pub const A_END: u64 = 180_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    Steps,
+    Runs,
+    Events,
+}
+
+impl Page {
+    pub const ALL: [Page; 3] = [Page::Steps, Page::Runs, Page::Events];
+    pub fn word(self) -> &'static str {
+        match self {
+            Page::Steps => "Steps",
+            Page::Runs => "Runs",
+            Page::Events => "Events",
+        }
+    }
+}
+
+/// Where the keys go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Area {
+    List,
+    Search,
+    Detail,
+}
+
+/// The workflow open beside the list, with everything the board has on it.
+pub struct Open {
+    pub name: String,
+    pub workflow: Workflow,
+    pub page: Page,
+    /// its graph, as core parsed it; None when the board has none
+    pub graph: Option<Graph>,
+    pub kinds: Kinds,
+    pub layout: Option<Layout>,
+    /// Steps shows its step cards rather than the graph (workflows.graph)
+    pub cards: bool,
+    pub runs: Vec<WorkflowRun>,
+    pub traces: Vec<Trace>,
+    /// the run picked on Runs: lit on the graph
+    pub run: usize,
+    /// runs whose event is unfolded
+    pub run_events: HashSet<usize>,
+    pub events: Vec<WorkflowEvent>,
+    pub event: usize,
+    pub events_open: HashSet<usize>,
+    pub state: GraphState,
+}
+
+impl Open {
+    fn load(board: &SharedBoard, w: &Workflow) -> Open {
+        let b = board.borrow();
+        let got = b.workflow(&w.name);
+        let graph = got.as_ref().and_then(|g| g.graph.as_option()).map(Graph::of).filter(|g| !g.nodes.is_empty());
+        let kinds = Kinds::of(&b.workflow_schema());
+        let saved: HashMap<String, (f32, f32)> = b
+            .workflow_layout(&w.name)
+            .map(|l| l.nodes.iter().map(|(k, p)| (k.clone(), (p.x as f32, p.y as f32))).collect())
+            .unwrap_or_default();
+        let layout = graph.as_ref().map(|g| Layout::make(g, &kinds, &saved));
+        let runs = b.workflow_runs(&w.name);
+        let traces = runs.iter().map(Trace::of).collect();
+        Open {
+            name: w.name.clone(),
+            workflow: got.as_ref().and_then(|g| g.workflow.as_option().cloned()).unwrap_or_else(|| w.clone()),
+            page: Page::Steps,
+            graph,
+            kinds,
+            layout,
+            cards: false,
+            runs,
+            traces,
+            run: 0,
+            run_events: HashSet::new(),
+            events: b.workflow_events(&w.name),
+            event: 0,
+            events_open: HashSet::new(),
+            state: GraphState::default(),
+        }
+    }
+
+    /// the trace the graph shows: the picked run's on Runs, none on Steps
+    pub fn trace(&self) -> Option<&Trace> {
+        (self.page == Page::Runs).then(|| self.traces.get(self.run)).flatten().filter(|t| !t.is_empty())
+    }
+
+    /// "Schedule · On · revision 3 · draft waiting"
+    pub fn subtitle(&self) -> String {
+        let w = &self.workflow;
+        let mut parts = vec![w::trigger_name(w::trigger(w)).to_string(), if w.on { "On".into() } else { "Off".into() }, format!("revision {}", w.revision)];
+        if w::draft_waiting(w) {
+            parts.push("draft waiting".into());
+        }
+        if let Some(by) = w.switched_on_by.as_option().filter(|b| w.on && !b.name.is_empty()) {
+            parts.push(format!("runs as {}", w::name(&format!("@{}", by.name))));
+        }
+        parts.join(" · ")
+    }
+
+    /// "Schedule · 4 runs · 2 failed · 2 didn't match"
+    pub fn runs_summary(&self) -> String {
+        let n = self.runs.len();
+        let mut parts = vec![w::trigger_name(w::trigger(&self.workflow)).to_string(), format!("{n} {}", if n == 1 { "run" } else { "runs" })];
+        let failed = self.runs.iter().filter(|r| r.state.as_known() == Some(State::STATE_FAILED)).count();
+        if failed > 0 {
+            parts.push(format!("{failed} failed"));
+        }
+        let unmatched = self.unmatched();
+        if unmatched > 0 {
+            parts.push(format!("{unmatched} didn't match"));
+        }
+        parts.join(" · ")
+    }
+
+    pub fn unmatched(&self) -> usize {
+        self.events.iter().filter(|e| !e.matched).count()
+    }
+
+    /// The run an event started, by its place on Runs.
+    pub fn run_of(&self, e: &WorkflowEvent) -> Option<usize> {
+        let id = &e.run.as_option()?.id;
+        self.runs.iter().position(|r| &r.id == id)
+    }
+}
+
+pub struct WorkflowsView {
+    board: SharedBoard,
+    pub keys: Keys,
+    pub rows: Vec<Workflow>,
+    /// the rows the search finds, by their place in `rows`
+    pub shown: Vec<usize>,
+    /// the row the keys are on, in `shown`
+    pub cursor: usize,
+    list: ListState,
+    pub search: Entity<TextInput>,
+    searched: String,
+    pub open: Option<Open>,
+    pub area: Area,
+    /// a line at the foot: a sequence's keys so far, or what isn't built yet
+    pub status: String,
+    /// now, for "3 h ago": the clock's, or a test's
+    pub now: i64,
+    pub(crate) scroll: ScrollHandle,
+    pub(crate) rects: Rects,
+    /// a rem in pixels, and the graph canvas's size, as the last frame had them: what "fit" fits
+    pub(crate) rem_px: Cell<f32>,
+    pub(crate) canvas_px: Cell<Option<Bounds<Pixels>>>,
+    focus: FocusHandle,
+}
+
+/// The screen: the workspace's workflows, the first one open beside them.
+pub fn view(board: SharedBoard, cx: &mut App) -> Entity<WorkflowsView> {
+    cx.new(|cx| {
+        let search = cx.new(|cx| TextInput::new(cx, "Search workflows"));
+        cx.observe(&search, |v: &mut WorkflowsView, _, cx| v.searched(cx)).detach();
+        cx.subscribe(&search, |v: &mut WorkflowsView, _, e: &next_ui::Submitted, cx| {
+            // Return in the search: back to the rows, with what was typed
+            let text = e.0.clone();
+            v.search.update(cx, |s, cx| s.set_text(&text, cx));
+            v.area = Area::List;
+            cx.notify();
+        })
+        .detach();
+        let rows = board.borrow().workflows();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+        let mut v = WorkflowsView {
+            board,
+            keys: Keys::builtin(),
+            shown: (0..rows.len()).collect(),
+            list: ListState::new(rows.len(), ListAlignment::Top, px(300.)),
+            rows,
+            cursor: 0,
+            search,
+            searched: String::new(),
+            open: None,
+            area: Area::List,
+            status: String::new(),
+            now,
+            scroll: ScrollHandle::new(),
+            rects: Rects::default(),
+            rem_px: Cell::new(16.),
+            canvas_px: Cell::new(None),
+            focus: cx.focus_handle(),
+        };
+        v.keys.register(actions());
+        // the first with a graph, as the list opens: there's something to see beside it
+        let first = v.shown.iter().position(|i| v.board.borrow().workflow(&v.rows[*i].name).is_some()).unwrap_or(0);
+        v.cursor = first;
+        v.open_row(first, cx);
+        v
+    })
+}
+
+/// Its own actions. The rest are keys.toml's workflows.* and graph.*.
+pub fn actions() -> Vec<Action> {
+    vec![
+        Action::custom("workflows.reload", "Reload the Workflows", &[]),
+        Action::custom("workflows.back", "Back to the Workflows", &[]),
+    ]
+}
+
+impl WorkflowsView {
+    pub fn selected(&self) -> Option<&Workflow> {
+        self.shown.get(self.cursor).map(|i| &self.rows[*i])
+    }
+
+    /// what `workflows.reload` does: asks the board again, the open one too
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
+        self.board.borrow_mut().refresh();
+        self.rows = self.board.borrow().workflows();
+        let open = self.open.as_ref().map(|o| (o.name.clone(), o.page));
+        self.refilter();
+        if let Some((name, page)) = open
+            && let Some(w) = self.rows.iter().find(|w| w.name == name).cloned()
+        {
+            let mut o = Open::load(&self.board, &w);
+            o.page = page;
+            self.open = Some(o);
+        }
+        cx.notify();
+    }
+
+    fn searched(&mut self, cx: &mut Context<Self>) {
+        let text = self.search.read(cx).value().to_string();
+        if text != self.searched {
+            self.searched = text;
+            self.refilter();
+            cx.notify();
+        }
+    }
+
+    fn refilter(&mut self) {
+        let keep = self.selected().map(|w| w.name.clone());
+        self.shown = (0..self.rows.len()).filter(|i| w::found(&self.rows[*i], &self.searched)).collect();
+        self.cursor = keep.and_then(|n| self.shown.iter().position(|i| self.rows[*i].name == n)).unwrap_or(0);
+        self.list.reset(self.shown.len());
+    }
+
+    pub fn set_search(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.search.update(cx, |s, cx| s.set_text(text, cx));
+        self.searched(cx);
+    }
+
+    /// Puts the keys on a row (it scrolls into view).
+    pub fn select(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if ix < self.shown.len() {
+            self.cursor = ix;
+            self.list.scroll_to_reveal_item(ix);
+            cx.notify();
+        }
+    }
+
+    /// Opens a row's workflow beside the list, on Steps.
+    pub fn open_row(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(w) = self.shown.get(ix).map(|i| self.rows[*i].clone()) else { return };
+        self.cursor = ix;
+        if self.open.as_ref().is_none_or(|o| o.name != w.name) {
+            self.open = Some(Open::load(&self.board, &w));
+            self.scroll.set_offset(gpui::point(px(0.), px(0.)));
+        }
+        cx.notify();
+    }
+
+    pub fn set_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        if let Some(o) = self.open.as_mut() {
+            o.page = page;
+            o.state.pass = None;
+            cx.notify();
+        }
+    }
+
+    /// Picks a run on Runs: the graph lights its path.
+    pub fn pick_run(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if let Some(o) = self.open.as_mut()
+            && ix < o.runs.len()
+        {
+            o.run = ix;
+            o.state.pass = None;
+            cx.notify();
+        }
+    }
+
+    pub fn fold_run_event(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if let Some(o) = self.open.as_mut()
+            && !o.run_events.remove(&ix)
+        {
+            o.run_events.insert(ix);
+        }
+        cx.notify();
+    }
+
+    pub fn fold_event(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if let Some(o) = self.open.as_mut() {
+            o.event = ix.min(o.events.len().saturating_sub(1));
+            if !o.events_open.remove(&ix) {
+                o.events_open.insert(ix);
+            }
+        }
+        cx.notify();
+    }
+
+    /// An event's run, on Runs, picked.
+    pub fn show_run_of_event(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(o) = self.open.as_mut() else { return };
+        let Some(run) = o.events.get(ix).and_then(|e| o.run_of(e)) else { return };
+        o.page = Page::Runs;
+        o.run = run;
+        cx.notify();
+    }
+
+    pub fn pick_node(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(o) = self.open.as_mut() {
+            if o.state.selected.as_deref() == Some(id) {
+                o.state.details = !o.state.details;
+            } else {
+                o.state.selected = Some(id.to_string());
+            }
+            self.area = Area::Detail;
+            cx.notify();
+        }
+    }
+
+    // ---- keys
+
+    /// A key pressed in the screen. The same rules as the app's: a sequence waits for its next key; the list's keys
+    /// (workflows.*) while the list or a page has them, the graph's (graph.*) first while Steps shows the graph; a
+    /// letter typed in the list goes to the search. True: it was ours.
+    pub fn on_key(&mut self, ks: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(stroke) = Stroke::from_gpui(ks) else { return false };
+        let now = Instant::now();
+        if self.area == Area::Search {
+            if stroke.key == "escape" || stroke.key == "down" {
+                if stroke.key == "escape" && !self.searched.is_empty() {
+                    self.set_search("", cx);
+                }
+                self.area = Area::List;
+                window.focus(&self.focus);
+                cx.notify();
+                return true;
+            }
+            return false; // what you type goes on
+        }
+        let on_graph = self.area == Area::Detail
+            && self.open.as_ref().is_some_and(|o| o.graph.is_some() && (o.page == Page::Runs || (o.page == Page::Steps && !o.cards)));
+        if stroke.key == "escape" && stroke.mods == 0 && !self.keys.waiting("graph", now) && !self.keys.waiting("workflows", now) {
+            if self.area == Area::Detail {
+                self.area = Area::List;
+                cx.notify();
+                return true;
+            }
+            if !self.searched.is_empty() {
+                self.set_search("", cx);
+                return true;
+            }
+            return false;
+        }
+        let mut outcome = Outcome::Pass;
+        if on_graph && !self.keys.waiting("workflows", now) {
+            outcome = self.keys.feed(&stroke, "graph", false, false, now);
+            // on Runs, j/k and Return are the runs': the graph keeps h/l and the rest
+            if let Outcome::Act(id) = &outcome
+                && self.open.as_ref().is_some_and(|o| o.page == Page::Runs)
+                && matches!(id.as_str(), "graph.down" | "graph.up" | "graph.details" | "graph.first" | "graph.last")
+            {
+                outcome = self.keys.feed(&stroke, "workflows", false, false, now);
+            }
+        }
+        if outcome == Outcome::Pass {
+            outcome = self.keys.feed(&stroke, "workflows", false, false, now);
+        }
+        match outcome {
+            Outcome::Hold => {
+                self.status = self.keys.pending.as_ref().map(|p| p.steps.iter().map(Stroke::symbol).collect::<Vec<_>>().join(" ")).unwrap_or_default();
+                cx.notify();
+                true
+            }
+            Outcome::Act(id) => {
+                self.status.clear();
+                self.run(&id, window, cx);
+                cx.notify();
+                true
+            }
+            Outcome::Pass => {
+                // a letter in the list: into the search
+                let typed = ks.key_char.clone().unwrap_or_default();
+                if self.area == Area::List && stroke.mods & !next_actions::SHIFT == 0 && typed.chars().count() == 1 && typed.chars().all(char::is_alphanumeric) {
+                    let text = format!("{}{typed}", self.searched);
+                    self.set_search(&text, cx);
+                    self.area = Area::Search;
+                    window.focus(&self.search.focus_handle(cx));
+                    return true;
+                }
+                false
+            }
+        }
+    }
+
+    /// Does one of keys.toml's actions here. False: nothing to do (or not built yet, which the status line says).
+    pub fn run(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let page = self.open.as_ref().map(|o| o.page);
+        let in_detail = self.area == Area::Detail;
+        let not_yet = |v: &mut Self, what: &str| {
+            v.status = format!("{what} comes with the editor, which isn't built yet");
+            false
+        };
+        match id {
+            "workflows.reload" => {
+                self.reload(cx);
+                true
+            }
+            "workflows.back" => {
+                self.area = Area::List;
+                true
+            }
+            "workflows.search" => {
+                self.area = Area::Search;
+                window.focus(&self.search.focus_handle(cx));
+                true
+            }
+            "workflows.next_page" => {
+                let Some(p) = page else { return false };
+                let i = Page::ALL.iter().position(|x| *x == p).unwrap();
+                self.set_page(Page::ALL[(i + 1) % 3], cx);
+                self.area = Area::Detail;
+                true
+            }
+            "workflows.graph" => {
+                let Some(o) = self.open.as_mut() else { return false };
+                if o.page == Page::Steps && self.area == Area::Detail {
+                    o.cards = !o.cards;
+                } else {
+                    o.page = Page::Steps;
+                    o.cards = false;
+                    self.area = Area::Detail;
+                }
+                true
+            }
+            "workflows.next" | "workflows.previous" | "workflows.first" | "workflows.last" if in_detail => self.move_in_page(id, cx),
+            "workflows.open" | "workflows.toggle" if in_detail => self.act_in_page(id == "workflows.open", cx),
+            "workflows.log" if in_detail && page == Some(Page::Events) => {
+                let at = self.open.as_ref().map(|o| o.event).unwrap_or(0);
+                self.show_run_of_event(at, cx);
+                true
+            }
+            "workflows.next" => {
+                self.select((self.cursor + 1).min(self.shown.len().saturating_sub(1)), cx);
+                true
+            }
+            "workflows.previous" => {
+                self.select(self.cursor.saturating_sub(1), cx);
+                true
+            }
+            "workflows.first" => {
+                self.select(0, cx);
+                true
+            }
+            "workflows.last" => {
+                self.select(self.shown.len().saturating_sub(1), cx);
+                true
+            }
+            "workflows.open" => {
+                self.open_row(self.cursor, cx);
+                self.area = Area::Detail;
+                true
+            }
+            "workflows.log" => {
+                self.open_row(self.cursor, cx);
+                self.set_page(Page::Runs, cx);
+                self.area = Area::Detail;
+                true
+            }
+            "workflows.toggle" => not_yet(self, "Switching one on or off"),
+            "workflows.new" => not_yet(self, "Making a workflow"),
+            "workflows.test" => not_yet(self, "Testing"),
+            "workflows.delete" => not_yet(self, "Deleting"),
+            "workflows.save" | "workflows.run_test" | "workflows.add_step" | "workflows.trigger" | "workflows.as_text"
+            | "workflows.switch_file" | "workflows.reject" => not_yet(self, "That"),
+            _ if id.starts_with("graph.") => self.graph_key(id),
+            _ => false,
+        }
+    }
+
+    fn graph_key(&mut self, id: &str) -> bool {
+        let Some(o) = self.open.as_mut() else { return false };
+        let Some(layout) = o.layout.as_ref() else { return false };
+        let s = &mut o.state;
+        match id {
+            "graph.next" => s.go(Move::Next, layout),
+            "graph.previous" => s.go(Move::Previous, layout),
+            "graph.down" => s.go(Move::Down, layout),
+            "graph.up" => s.go(Move::Up, layout),
+            "graph.first" => s.go(Move::First, layout),
+            "graph.last" => s.go(Move::Last, layout),
+            "graph.details" => s.details = !s.details,
+            "graph.order_wires" => s.show_order = !s.show_order,
+            "graph.data_wires" => s.show_data = !s.show_data,
+            "graph.all_values" => s.all_values = !s.all_values,
+            "graph.fit" => s.zoomed = !s.zoomed,
+            "graph.next_pass" | "graph.previous_pass" => {
+                let passes = match (o.page, o.graph.as_ref(), o.traces.get(o.run)) {
+                    (Page::Runs, Some(g), Some(t)) => t.passes(g),
+                    _ => 0,
+                };
+                s.step(if id == "graph.next_pass" { 1 } else { -1 }, passes);
+            }
+            _ => return false,
+        }
+        if matches!(id, "graph.next" | "graph.previous" | "graph.down" | "graph.up" | "graph.first" | "graph.last") {
+            self.reveal_selected();
+        }
+        true
+    }
+
+    /// j/k (and the top and bottom) on Runs and Events.
+    fn move_in_page(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        let Some(o) = self.open.as_mut() else { return false };
+        let (at, n) = match o.page {
+            Page::Runs => (o.run, o.runs.len()),
+            Page::Events => (o.event, o.events.len()),
+            Page::Steps => return false,
+        };
+        if n == 0 {
+            return false;
+        }
+        let to = match id {
+            "workflows.next" => (at + 1).min(n - 1),
+            "workflows.previous" => at.saturating_sub(1),
+            "workflows.first" => 0,
+            _ => n - 1,
+        };
+        match o.page {
+            Page::Runs => self.pick_run(to, cx),
+            _ => o.event = to,
+        }
+        true
+    }
+
+    /// Return or Space on Runs and Events: its event unfolded or folded.
+    fn act_in_page(&mut self, _open: bool, cx: &mut Context<Self>) -> bool {
+        let Some(o) = self.open.as_ref() else { return false };
+        match o.page {
+            Page::Runs if !o.runs.is_empty() => self.fold_run_event(o.run, cx),
+            Page::Events if !o.events.is_empty() => self.fold_event(o.event, cx),
+            _ => return false,
+        }
+        true
+    }
+
+    /// The picked node in view, at full size: scroll the canvas so it's in the middle.
+    fn reveal_selected(&mut self) {
+        let Some(o) = self.open.as_ref() else { return };
+        let (Some(layout), Some(sel)) = (o.layout.as_ref(), o.state.selected.as_ref()) else { return };
+        let Some(p) = layout.placed.get(sel) else { return };
+        let Some(view) = self.canvas_px.get() else { return };
+        let rem = self.rem_px.get();
+        let scale = rem / 16.;
+        let x = (p.frame.x + p.frame.w / 2.) * scale - f32::from(view.size.width) / 2.;
+        let y = (p.frame.y + p.frame.h / 2.) * scale - f32::from(view.size.height) / 2.;
+        let max_x = (layout.size.0 * scale - f32::from(view.size.width)).max(0.);
+        let max_y = (layout.size.1 * scale - f32::from(view.size.height)).max(0.);
+        self.scroll.set_offset(gpui::point(px(-x.clamp(0., max_x)), px(-y.clamp(0., max_y))));
+    }
+}
+
+impl Focusable for WorkflowsView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+// ---- drawing
+
+pub(crate) fn tone(p: &Palette, s: Option<State>) -> Rgba {
+    match s {
+        Some(State::STATE_FAILED) => p.alert,
+        Some(State::STATE_DONE) => p.done,
+        Some(State::STATE_WAITING | State::STATE_RUNNING | State::STATE_QUEUED) => p.warm,
+        _ => p.dim,
+    }
+}
+
+fn state_glyph(s: Option<State>) -> &'static str {
+    match s {
+        Some(State::STATE_FAILED) => "✗",
+        Some(State::STATE_DONE) => "✓",
+        _ => "◷",
+    }
+}
+
+impl WorkflowsView {
+    fn row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(wf) = self.shown.get(ix).map(|i| &self.rows[*i]) else { return div().into_any_element() };
+        let p = palette(cx).clone();
+        let on = ix == self.cursor;
+        let open = self.open.as_ref().is_some_and(|o| o.name == wf.name);
+        let kind = w::trigger(wf);
+        let last = w::last_state(wf);
+        div()
+            .id(("workflow-row", ix))
+            .relative()
+            .flex()
+            .gap(rems(0.625))
+            .items_center()
+            .px(rems(0.75))
+            .py(rems(0.5))
+            .border_b_1()
+            .border_color(p.edge)
+            .cursor_pointer()
+            .when(open, |d| d.bg(p.surface))
+            .when(on && self.area == Area::List, |d| d.border_l_2().border_color(p.accent))
+            .child(track(&self.rects, A_ROW + ix as u64))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(rems(1.75))
+                    .rounded(rems(0.375))
+                    .bg(p.surface)
+                    .text_color(if wf.on { p.accent } else { p.dim })
+                    .child(w::trigger_glyph(kind)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(w::name(&wf.title)))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(rems(0.25))
+                            .text_xs()
+                            .text_color(p.dim)
+                            .child(w::trigger_name(kind))
+                            .when(w::draft_waiting(wf), |d| d.child("·").child(div().text_color(p.warm).font_weight(FontWeight::MEDIUM).child("draft waiting"))),
+                    )
+                    .child(div().text_xs().text_color(if last == Some(State::STATE_FAILED) { p.alert } else { p.dim }).child(w::last_run(wf, self.now))),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .px(rems(0.5))
+                    .py(rems(0.125))
+                    .rounded(rems(0.5))
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .when(wf.on, |d| d.bg(p.accent).text_color(p.ink))
+                    .when(!wf.on, |d| d.border_1().border_color(p.edge).text_color(p.dim))
+                    .child(if wf.on { "On" } else { "Off" }),
+            )
+            .on_click(cx.listener(move |v, _, window, cx| {
+                v.area = Area::List;
+                window.focus(&v.focus);
+                v.open_row(ix, cx);
+            }))
+            .into_any_element()
+    }
+
+    fn list_pane(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let p = palette(cx).clone();
+        let me = cx.entity();
+        let hints = {
+            let k = |id: &str| self.keys.keys(id).first().map(|t| t.symbol()).unwrap_or_default();
+            format!(
+                "{}/{} Move · {} Open · {} Runs · {} Search · {} Steps or Graph · {} Page",
+                k("workflows.next"),
+                k("workflows.previous"),
+                k("workflows.open"),
+                k("workflows.log"),
+                k("workflows.search"),
+                k("workflows.graph"),
+                k("workflows.next_page"),
+            )
+        };
+        let summary = w::summary(&self.rows);
+        let empty = self.shown.is_empty();
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .w(rems(21.))
+            .flex_none()
+            .h_full()
+            .border_r_1()
+            .border_color(p.edge)
+            .child(track(&self.rects, A_LIST))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(rems(0.375))
+                    .p(rems(0.75))
+                    .border_b_1()
+                    .border_color(p.edge)
+                    .child(div().text_lg().font_weight(FontWeight::BOLD).child("Workflows"))
+                    .child(div().text_xs().text_color(p.dim).child(summary))
+                    .child(
+                        div()
+                            .relative()
+                            .rounded(rems(0.375))
+                            .border_1()
+                            .border_color(if self.area == Area::Search { p.accent } else { p.edge })
+                            .child(track(&self.rects, A_SEARCH))
+                            .child(self.search.clone()),
+                    ),
+            )
+            .when(empty, |d| {
+                d.child(div().p(rems(1.)).text_color(p.dim).child(if self.rows.is_empty() { "No workflows yet" } else { "None found" }))
+            })
+            .child(list(self.list.clone(), move |ix, _, cx| me.update(cx, |v, cx| v.row(ix, cx))).flex_1().w_full())
+            .child(div().px(rems(0.75)).py(rems(0.375)).border_t_1().border_color(p.edge).text_xs().text_color(p.dim).child(hints))
+    }
+
+    fn detail_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = palette(cx).clone();
+        let Some(o) = self.open.as_ref() else {
+            return div().flex_1().p(rems(1.)).text_color(p.dim).child("No workflow open").into_any_element();
+        };
+        let page = o.page;
+        let title = w::name(&o.workflow.title);
+        let subtitle = o.subtitle();
+        let counts = [None, Some(o.runs.len()), Some(o.events.len())];
+        let tabs = div().flex().gap(rems(0.25)).children(Page::ALL.iter().enumerate().map(|(i, pg)| {
+            let on = *pg == page;
+            let pg = *pg;
+            let label = match counts[i] {
+                Some(n) => format!("{} {n}", pg.word()),
+                None => pg.word().to_string(),
+            };
+            div()
+                .id(("workflow-tab", i))
+                .relative()
+                .px(rems(0.625))
+                .py(rems(0.25))
+                .rounded(rems(0.375))
+                .text_sm()
+                .cursor_pointer()
+                .when(on, |d| d.bg(p.accent).text_color(p.ink))
+                .when(!on, |d| d.border_1().border_color(p.edge))
+                .child(track(&self.rects, A_TAB + i as u64))
+                .child(label)
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    v.area = Area::Detail;
+                    v.set_page(pg, cx);
+                }))
+        }));
+        let header = div()
+            .flex()
+            .items_center()
+            .gap(rems(0.75))
+            .px(rems(1.))
+            .py(rems(0.625))
+            .border_b_1()
+            .border_color(p.edge)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).truncate().child(title))
+                    .child(div().text_xs().text_color(p.dim).truncate().child(subtitle)),
+            )
+            .child(tabs);
+        let body = match page {
+            Page::Steps => self.steps_page(cx),
+            Page::Runs => self.runs_page(cx),
+            Page::Events => self.events_page(cx),
+        };
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .when(self.area == Area::Detail, |d| d.border_t_2().border_color(p.accent))
+            .child(track(&self.rects, A_DETAIL))
+            .child(header)
+            .child(body)
+            .into_any_element()
+    }
+
+    fn steps_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = palette(cx).clone();
+        let o = self.open.as_ref().unwrap();
+        if o.graph.is_none() {
+            return div()
+                .p(rems(1.))
+                .text_color(p.dim)
+                .child("The board sent no graph for it: its file didn't parse, or it isn't in the fixture.")
+                .into_any_element();
+        }
+        if o.cards {
+            return self.step_cards(cx);
+        }
+        let switches = self.graph_switches(cx);
+        let canvas = self.graph_canvas(None, cx);
+        let details = self.node_details(cx);
+        div().flex().flex_col().flex_1().min_h_0().child(switches).child(canvas).children(details).into_any_element()
+    }
+
+    /// The step cards: each node in run order, its literals, and what runs it.
+    fn step_cards(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = palette(cx).clone();
+        let o = self.open.as_ref().unwrap();
+        let (Some(g), Some(layout)) = (o.graph.as_ref(), o.layout.as_ref()) else { return div().into_any_element() };
+        let sel = o.state.selected.clone();
+        let cards: Vec<AnyElement> = layout
+            .order()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, id)| g.node(id).map(|n| (i, n.clone())))
+            .map(|(i, n)| {
+                let after: Vec<String> = g.wires.iter().filter(|x| !x.data && x.to_node() == n.id).map(|x| x.from.clone()).collect();
+                let on = sel.as_deref() == Some(n.id.as_str());
+                let id = n.id.clone();
+                div()
+                    .id(("workflow-step", i))
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .gap(rems(0.25))
+                    .p(rems(0.75))
+                    .rounded(rems(0.5))
+                    .border_1()
+                    .border_color(if on { p.accent } else { p.edge })
+                    .bg(p.surface)
+                    .child(track(&self.rects, A_STEP + i as u64))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(rems(0.5))
+                            .items_baseline()
+                            .child(div().text_color(p.accent).child(w::node_glyph(&n.kind)))
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child(n.id.clone()))
+                            .child(div().text_sm().text_color(p.dim).child(w::node_name(&n.kind)))
+                            .when(!after.is_empty(), |d| d.child(div().flex_1()).child(div().text_xs().text_color(p.dim).child(format!("after {}", after.join(", "))))),
+                    )
+                    .children(n.with.iter().map(|(k, v)| {
+                        let text = match v {
+                            serde_json::Value::String(s) => w::step_line(s),
+                            other => w::value(other, w::STEP_SHOWN),
+                        };
+                        div().flex().gap(rems(0.5)).text_sm().child(div().flex_none().w(rems(7.)).text_color(p.dim).truncate().child(k.clone())).child(div().flex_1().min_w_0().child(text))
+                    }))
+                    .on_click(cx.listener(move |v, _, _, cx| v.pick_node(&id, cx)))
+                    .into_any_element()
+            })
+            .collect();
+        div().id("workflow-steps").flex().flex_col().gap(rems(0.5)).p(rems(1.)).flex_1().overflow_y_scroll().children(cards).into_any_element()
+    }
+
+    fn graph_switches(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = palette(cx).clone();
+        let o = self.open.as_ref().unwrap();
+        let s = &o.state;
+        let chip = |id: &'static str, label: String, on: bool, key: &str| {
+            let key = key.to_string();
+            div()
+                .id(id)
+                .px(rems(0.5))
+                .py(rems(0.125))
+                .rounded(rems(0.5))
+                .text_xs()
+                .cursor_pointer()
+                .when(on, |d| d.bg(p.surface).border_1().border_color(p.accent))
+                .when(!on, |d| d.border_1().border_color(p.edge).text_color(p.dim))
+                .child(label)
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    v.graph_key(&key);
+                    cx.notify();
+                }))
+        };
+        let passes = match (o.page, o.graph.as_ref(), o.traces.get(o.run)) {
+            (Page::Runs, Some(g), Some(t)) => t.passes(g),
+            _ => 0,
+        };
+        let traced = o.trace().is_some();
+        let k = |id: &str| self.keys.keys(id).first().map(|t| t.symbol()).unwrap_or_default();
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(rems(0.375))
+            .items_center()
+            .px(rems(1.))
+            .py(rems(0.375))
+            .child(chip("graph-order", format!("Run order {}", k("graph.order_wires")), s.show_order, "graph.order_wires"))
+            .child(chip("graph-data", format!("Data {}", k("graph.data_wires")), s.show_data, "graph.data_wires"))
+            .when(traced, |d| d.child(chip("graph-values", format!("All values {}", k("graph.all_values")), s.all_values, "graph.all_values")))
+            .child(chip("graph-fit", if s.zoomed { format!("Fit {}", k("graph.fit")) } else { format!("Full size {}", k("graph.fit")) }, false, "graph.fit"))
+            .when(passes > 1, |d| d.child(div().text_xs().text_color(p.dim).child(format!("time {} of {passes} · [ ]", s.pass.unwrap_or(passes)))))
+            .child(div().flex_1())
+            .child(div().text_xs().text_color(p.dim).child("solid: what runs next · dashed: where a value comes from"))
+            .into_any_element()
+    }
+
+    /// The picked node's ports: each one's type, what fills it, and in a run what it carried.
+    fn node_details(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let p = palette(cx).clone();
+        let o = self.open.as_ref()?;
+        let (g, sel) = (o.graph.as_ref()?, o.state.selected.as_ref()?);
+        if !o.state.details {
+            return None;
+        }
+        let n = g.node(sel)?;
+        let trace = o.trace();
+        let ports = o.kinds.ports(n, g);
+        let rows: Vec<AnyElement> = ports
+            .iter()
+            .map(|port| {
+                let fill = if port.out {
+                    let carried = trace.and_then(|t| {
+                        g.wires.iter().filter(|x| x.from_node() == n.id && x.from_port() == port.name).find_map(|x| t.value(x, o.state.pass)).and_then(|c| c.value.clone())
+                    });
+                    carried.map(|v| format!("gave {}", w::value(&v, 60))).unwrap_or_default()
+                } else if let Some(v) = n.with.get(&port.name) {
+                    match v {
+                        serde_json::Value::String(s) => w::step_line(s),
+                        other => w::value(other, 80),
+                    }
+                } else {
+                    let from: Vec<String> = g.wires.iter().filter(|x| x.to_node() == n.id && x.to_port() == port.name).map(|x| x.from.clone()).collect();
+                    if from.is_empty() { String::new() } else { format!("from {}", from.join(", ")) }
+                };
+                div()
+                    .flex()
+                    .gap(rems(0.5))
+                    .text_xs()
+                    .child(div().flex_none().w(rems(1.)).text_color(p.dim).child(if port.out { "→" } else { "←" }))
+                    .child(div().flex_none().w(rems(7.)).truncate().text_color(if port.unknown { p.alert } else { p.text }).child(port.name.clone()))
+                    .child(div().flex_none().w(rems(4.)).text_color(p.dim).child(if port.order { "run order".to_string() } else { port.ty.clone() }))
+                    .child(div().flex_1().min_w_0().truncate().child(fill))
+                    .into_any_element()
+            })
+            .collect();
+        let outcome = trace.and_then(|t| t.outcome(&n.id, o.state.pass)).map(|x| format!(" · {x}")).unwrap_or_default();
+        Some(
+            div()
+                .id("workflow-node-details")
+                .flex()
+                .flex_col()
+                .gap(rems(0.125))
+                .max_h(rems(14.))
+                .overflow_y_scroll()
+                .px(rems(1.))
+                .py(rems(0.5))
+                .border_t_1()
+                .border_color(p.edge)
+                .child(
+                    div()
+                        .flex()
+                        .gap(rems(0.5))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(n.id.clone()))
+                        .child(div().text_color(p.dim).child(format!("{}{outcome}", w::node_name(&n.kind))))
+                        .child(div().flex_1().text_xs().text_color(p.dim).truncate().child(o.kinds.help(&n.kind).to_string())),
+                )
+                .children(rows)
+                .into_any_element(),
+        )
+    }
+
+    fn runs_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = palette(cx).clone();
+        let o = self.open.as_ref().unwrap();
+        let summary = o.runs_summary();
+        let unmatched = o.unmatched();
+        let events = o.events.len();
+        let has_graph = o.graph.is_some() && o.trace().is_some();
+        let run_title = o.runs.get(o.run).and_then(|r| r.started_at.as_option()).map(|t| format!("Run {} on the graph", w::when(t.seconds, self.now)));
+        let cards: Vec<AnyElement> = (0..o.runs.len()).map(|i| self.run_card(i, cx)).collect();
+        let empty = cards.is_empty();
+        let switches = has_graph.then(|| self.graph_switches(cx));
+        let canvas = has_graph.then(|| self.graph_canvas(Some(rems(16.)), cx));
+        let details = if has_graph { self.node_details(cx) } else { None };
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(div().px(rems(1.)).pt(rems(0.5)).text_sm().text_color(p.dim).child(summary))
+            .when_some(run_title.filter(|_| has_graph), |d, t| d.child(div().px(rems(1.)).pt(rems(0.25)).font_weight(FontWeight::SEMIBOLD).child(t)))
+            .children(switches)
+            .children(canvas)
+            .children(details)
+            .child(
+                div()
+                    .id("workflow-runs")
+                    .flex()
+                    .flex_col()
+                    .gap(rems(0.5))
+                    .p(rems(1.))
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .when(empty, |d| d.child(div().text_color(p.dim).child("No runs yet.")))
+                    .children(cards)
+                    .when(unmatched > 0, |d| d.child(div().text_sm().text_color(p.dim).child(format!("{unmatched} of the last {events} events didn't match the filter")))),
+            )
+            .into_any_element()
+    }
+
+    fn run_card(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
+        let p = palette(cx).clone();
+        let o = self.open.as_ref().unwrap();
+        let r = &o.runs[i];
+        let st = r.state.as_known();
+        let picked = i == o.run;
+        let open = o.run_events.contains(&i);
+        let started = r.started_at.as_option().map(|t| w::when(t.seconds, self.now)).unwrap_or_default();
+        let waiting = r.waiting.as_option().map(|wt| {
+            let until = wt.until.as_option().map(|t| format!(" until {}", w::when(t.seconds, self.now))).unwrap_or_default();
+            let on = match &wt.on {
+                Some(next_board::pb::__buffa::oneof::workflow_run::wait::On::Ask(post)) => format!(" (the ask in post {})", post.id),
+                Some(next_board::pb::__buffa::oneof::workflow_run::wait::On::Reply(post)) => format!(" (a reply to post {})", post.id),
+                None => String::new(),
+            };
+            format!("· waiting on {}{on}{until}", wt.step)
+        });
+        let failed_step = r.log.iter().any(|l| l.error.is_some());
+        let lines: Vec<AnyElement> = r
+            .log
+            .iter()
+            .map(|l| {
+                let bad = l.error.is_some();
+                let what = l.error.clone().or_else(|| l.did.clone()).unwrap_or_default();
+                let skipped = !bad && what.starts_with("skipped");
+                div()
+                    .flex()
+                    .gap(rems(0.5))
+                    .text_sm()
+                    .when(skipped, |d| d.text_color(p.dim))
+                    .child(div().flex_none().w(rems(0.75)).text_color(if bad { p.alert } else if skipped { p.dim } else { p.done }).child(if bad { "✗" } else if skipped { "–" } else { "✓" }))
+                    .child(div().flex_none().w(rems(7.)).truncate().font_family("Menlo").text_xs().text_color(p.dim).child(l.step.clone()))
+                    .child(div().flex_1().min_w_0().when(bad, |d| d.text_color(p.alert)).child(w::step_line(&what)))
+                    .child(div().flex_none().font_family("Menlo").text_xs().text_color(p.dim).child(l.at.as_option().map(|t| w::clock(t.seconds)).unwrap_or_default()))
+                    .into_any_element()
+            })
+            .collect();
+        let event = r.event.as_option().map(w::json).unwrap_or(serde_json::Value::Null);
+        div()
+            .id(("workflow-run", i))
+            .relative()
+            .flex()
+            .flex_col()
+            .gap(rems(0.25))
+            .p(rems(0.75))
+            .rounded(rems(0.5))
+            .bg(p.surface)
+            .border_1()
+            .border_color(if picked { p.accent } else { p.edge })
+            .when(st == Some(State::STATE_FAILED), |d| d.border_l_2().border_color(if picked { p.accent } else { p.alert }))
+            .cursor_pointer()
+            .child(track(&self.rects, A_RUN + i as u64))
+            .child(
+                div()
+                    .flex()
+                    .gap(rems(0.5))
+                    .items_baseline()
+                    .child(div().font_weight(FontWeight::BOLD).text_color(tone(&p, st)).child(state_glyph(st)))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(started))
+                    .child(div().text_sm().text_color(p.dim).child(format!("{} · revision {}", w::state(st), r.revision)))
+                    .when_some(waiting, |d, t| d.child(div().text_sm().text_color(p.warm).child(t)))
+                    .when(r.skipped > 0, |d| d.child(div().text_sm().text_color(p.dim).child(format!("· {} skipped over the limit", r.skipped))))
+                    .child(div().flex_1())
+                    .when_some(r.acts_as.as_option().filter(|m| !m.name.is_empty()), |d, m| d.child(div().text_xs().text_color(p.dim).child(format!("as {}", w::name(&format!("@{}", m.name)))))),
+            )
+            .children(lines)
+            // why it failed shows once: on the step that failed, else under the run
+            .when_some(r.error.clone().filter(|_| !failed_step), |d, e| {
+                d.child(div().text_sm().text_color(if st == Some(State::STATE_FAILED) { p.alert } else { p.dim }).child(w::step_line(&e)))
+            })
+            .child(
+                div()
+                    .id(("workflow-run-event", i))
+                    .relative()
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .cursor_pointer()
+                    .child(track(&self.rects, A_RUN_EVENT + i as u64))
+                    .child(if open { "▾ Event" } else { "▸ Event" })
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        cx.stop_propagation();
+                        v.fold_run_event(i, cx);
+                    })),
+            )
+            .when(open, |d| d.child(json_lines(&event, &p)))
+            .on_click(cx.listener(move |v, _, _, cx| {
+                v.area = Area::Detail;
+                v.pick_run(i, cx);
+            }))
+            .into_any_element()
+    }
+
+    fn events_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = palette(cx).clone();
+        let o = self.open.as_ref().unwrap();
+        let n = o.events.len();
+        let matched = o.events.iter().filter(|e| e.matched).count();
+        let summary = format!("{n} {} in the last week · {matched} matched · {} didn't match", if n == 1 { "event" } else { "events" }, n - matched);
+        let rows: Vec<AnyElement> = (0..n).map(|i| self.event_row(i, cx)).collect();
+        div()
+            .id("workflow-events")
+            .flex()
+            .flex_col()
+            .gap(rems(0.5))
+            .p(rems(1.))
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .child(div().text_sm().text_color(p.dim).child(summary))
+            .when(n == 0, |d| d.child(div().text_color(p.dim).child("Its trigger hasn't seen anything this week.")))
+            .children(rows)
+            .into_any_element()
+    }
+
+    fn event_row(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
+        let p = palette(cx).clone();
+        let o = self.open.as_ref().unwrap();
+        let e = &o.events[i];
+        let picked = i == o.event && self.area == Area::Detail;
+        let open = o.events_open.contains(&i);
+        let at = e.at.as_option().map(|t| w::when(t.seconds, self.now)).unwrap_or_default();
+        let json = e.event.as_option().map(w::json).unwrap_or(serde_json::Value::Null);
+        let gist = gist(&json);
+        let run = o.run_of(e);
+        let run_word = run.map(|r| {
+            let st = o.runs[r].state.as_known();
+            (format!("started {} · {}", o.runs[r].id, w::state(st)), tone(&p, st))
+        });
+        div()
+            .id(("workflow-event", i))
+            .relative()
+            .flex()
+            .flex_col()
+            .gap(rems(0.25))
+            .p(rems(0.625))
+            .rounded(rems(0.5))
+            .bg(p.surface)
+            .border_1()
+            .border_color(if picked { p.accent } else { p.edge })
+            .cursor_pointer()
+            .child(track(&self.rects, A_EVENT + i as u64))
+            .child(
+                div()
+                    .flex()
+                    .gap(rems(0.5))
+                    .items_baseline()
+                    .child(div().text_color(if e.matched { p.done } else { p.dim }).child(if e.matched { "●" } else { "○" }))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(at))
+                    .child(div().text_sm().text_color(p.dim).child(if e.matched { "matched" } else { "didn't match the filter" }))
+                    .when_some(run_word, |d, (t, c)| {
+                        d.child(
+                            div()
+                                .id(("workflow-event-run", i))
+                                .text_sm()
+                                .text_color(c)
+                                .cursor_pointer()
+                                .child(format!("· {t} ›"))
+                                .on_click(cx.listener(move |v, _, _, cx| {
+                                    cx.stop_propagation();
+                                    v.show_run_of_event(i, cx);
+                                })),
+                        )
+                    })
+                    .when(e.matched && run.is_none() && e.run.is_set(), |d| d.child(div().text_sm().text_color(p.dim).child("· its run is past the last 50"))),
+            )
+            .child(div().text_sm().text_color(p.dim).truncate().child(if open { "▾ ".to_string() } else { "▸ ".to_string() } + &gist))
+            .when(open, |d| d.child(json_lines(&json, &p)))
+            .on_click(cx.listener(move |v, _, _, cx| {
+                v.area = Area::Detail;
+                v.fold_event(i, cx);
+            }))
+            .into_any_element()
+    }
+}
+
+/// An event in a line: its type, ref or branch, repo and time where it has them, else its first fields.
+pub fn gist(v: &serde_json::Value) -> String {
+    let Some(o) = v.as_object() else { return w::value(v, 120) };
+    let keys = ["type", "repo", "branch", "ref", "at", "memo", "by"];
+    let mut parts: Vec<String> = keys.iter().filter_map(|k| o.get(*k).map(|x| w::value(x, 48))).collect();
+    if parts.is_empty() {
+        parts = o.iter().take(3).map(|(k, x)| format!("{k} {}", w::value(x, 32))).collect();
+    }
+    parts.join(" · ")
+}
+
+fn json_lines(v: &serde_json::Value, p: &Palette) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .p(rems(0.5))
+        .rounded(rems(0.375))
+        .bg(p.top)
+        .font_family("Menlo")
+        .text_xs()
+        .children(w::lines(v).into_iter().map(|l| div().child(SharedString::from(l))))
+        .into_any_element()
+}
+
+impl Render for WorkflowsView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let seen = self.rects.borrow().get(&A_CANVAS).copied();
+        if seen.is_some() {
+            self.canvas_px.set(seen);
+        }
+        forget(&self.rects, A_ROOT..A_END);
+        self.rem_px.set(f32::from(window.rem_size()));
+        // fit follows the canvas's size: once this frame has it, draw again if it moved
+        let was = self.canvas_px.get().map(|b| b.size);
+        cx.on_next_frame(window, move |v, _, cx| {
+            let now = v.rects.borrow().get(&A_CANVAS).map(|b| b.size);
+            if now.is_some() && now != was {
+                cx.notify();
+            }
+        });
+        a11y::request(window, cx);
+        let p = palette(cx).clone();
+        let status = self.status.clone();
+        let list = self.list_pane(cx);
+        let detail = self.detail_pane(cx);
+        div()
+            .relative()
+            .key_context("Workflows")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|v, e: &KeyDownEvent, window, cx| {
+                if v.on_key(&e.keystroke, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(track(&self.rects, A_ROOT))
+            .child(div().flex().flex_1().min_h_0().child(list).child(detail))
+            .when(!status.is_empty(), |d| d.child(div().px(rems(0.75)).py(rems(0.25)).border_t_1().border_color(p.edge).text_xs().text_color(p.warm).child(status)))
+    }
+}
+
+// ---- the accessibility tree
+
+impl Screen for WorkflowsView {
+    fn rects(&self) -> Rects {
+        self.rects.clone()
+    }
+
+    fn fragment(&self, cx: &App) -> Fragment {
+        let rects = self.rects.borrow();
+        let bounds = |id: u64, n: &mut Node| {
+            if let Some(b) = rects.get(&id) {
+                n.set_bounds(arect(*b));
+            }
+        };
+        let seen = |lo: u64, hi: u64| -> Vec<u64> {
+            let mut v: Vec<u64> = rects.keys().copied().filter(|k| *k >= lo && *k < hi).collect();
+            v.sort();
+            v
+        };
+        let mut nodes = vec![];
+
+        // the list
+        let mut kids = vec![NodeId(A_SEARCH)];
+        for id in seen(A_ROW, A_ROW + 900) {
+            let ix = (id - A_ROW) as usize;
+            let Some(wf) = self.shown.get(ix).map(|i| &self.rows[*i]) else { continue };
+            let mut n = Node::new(Role::ListItem);
+            let draft = if w::draft_waiting(wf) { ", draft waiting" } else { "" };
+            n.set_label(format!(
+                "{}: {}, {}{draft}, {}",
+                w::name(&wf.title),
+                w::trigger_name(w::trigger(wf)),
+                if wf.on { "on" } else { "off" },
+                w::last_run(wf, self.now)
+            ));
+            n.set_selected(ix == self.cursor);
+            n.add_action(A11yAction::Click);
+            bounds(id, &mut n);
+            nodes.push((NodeId(id), n));
+            kids.push(NodeId(id));
+        }
+        let mut search = Node::new(Role::TextInput);
+        search.set_label("Search workflows");
+        search.set_value(self.search.read(cx).value().to_string());
+        search.add_action(A11yAction::SetValue);
+        search.add_action(A11yAction::Focus);
+        bounds(A_SEARCH, &mut search);
+        nodes.push((NodeId(A_SEARCH), search));
+        let mut list = Node::new(Role::List);
+        list.set_label(format!("Workflows: {}", w::summary(&self.rows)));
+        list.set_children(kids);
+        bounds(A_LIST, &mut list);
+        nodes.push((NodeId(A_LIST), list));
+
+        // the open one
+        let mut root_kids = vec![NodeId(A_LIST)];
+        if let Some(o) = &self.open {
+            let mut kids = vec![];
+            for (i, pg) in Page::ALL.iter().enumerate() {
+                let id = A_TAB + i as u64;
+                let mut n = Node::new(Role::Tab);
+                n.set_label(pg.word());
+                n.set_selected(*pg == o.page);
+                n.add_action(A11yAction::Click);
+                bounds(id, &mut n);
+                nodes.push((NodeId(id), n));
+                kids.push(NodeId(id));
+            }
+            if rects.contains_key(&A_CANVAS)
+                && let (Some(g), Some(_)) = (&o.graph, &o.layout)
+            {
+                let trace = o.trace();
+                let mut canvas_kids = vec![];
+                for id in seen(A_NODE, A_NODE + 1000) {
+                    let Some(node) = g.nodes.get((id - A_NODE) as usize) else { continue };
+                    let mut n = Node::new(Role::Button);
+                    let outcome = trace.map(|t| format!(", {}", t.outcome(&node.id, o.state.pass).unwrap_or("not reached"))).unwrap_or_default();
+                    n.set_label(format!("{}: {}{outcome}", node.id, w::node_name(&node.kind)));
+                    n.set_selected(o.state.selected.as_deref() == Some(node.id.as_str()));
+                    n.add_action(A11yAction::Click);
+                    bounds(id, &mut n);
+                    nodes.push((NodeId(id), n));
+                    canvas_kids.push(NodeId(id));
+                }
+                let mut canvas = Node::new(Role::Group);
+                canvas.set_label(format!("Graph: {} nodes, {} wires", g.nodes.len(), g.wires.len()));
+                canvas.set_children(canvas_kids);
+                bounds(A_CANVAS, &mut canvas);
+                nodes.push((NodeId(A_CANVAS), canvas));
+                kids.push(NodeId(A_CANVAS));
+            }
+            for id in seen(A_STEP, A_STEP + 1000) {
+                let order = o.layout.as_ref().map(|l| l.order()).unwrap_or_default();
+                let Some(node) = order.get((id - A_STEP) as usize).and_then(|n| o.graph.as_ref().and_then(|g| g.node(n))) else { continue };
+                let mut n = Node::new(Role::ListItem);
+                n.set_label(format!("{}: {}", node.id, w::node_name(&node.kind)));
+                n.add_action(A11yAction::Click);
+                bounds(id, &mut n);
+                nodes.push((NodeId(id), n));
+                kids.push(NodeId(id));
+            }
+            for id in seen(A_RUN, A_RUN + 1000) {
+                let i = (id - A_RUN) as usize;
+                let Some(r) = o.runs.get(i) else { continue };
+                let mut n = Node::new(Role::ListItem);
+                let at = r.started_at.as_option().map(|t| w::when(t.seconds, self.now)).unwrap_or_default();
+                let why = r.error.as_deref().map(|e| format!(": {}", w::step_line(e))).unwrap_or_default();
+                n.set_label(format!("Run {at}, {}, revision {}{why}", w::state(r.state.as_known()), r.revision));
+                n.set_selected(i == o.run);
+                n.add_action(A11yAction::Click);
+                bounds(id, &mut n);
+                let fold = A_RUN_EVENT + i as u64;
+                if rects.contains_key(&fold) {
+                    let mut b = Node::new(Role::Button);
+                    b.set_label(if o.run_events.contains(&i) { "Hide its event" } else { "Show its event" });
+                    b.add_action(A11yAction::Click);
+                    bounds(fold, &mut b);
+                    nodes.push((NodeId(fold), b));
+                    n.set_children(vec![NodeId(fold)]);
+                }
+                nodes.push((NodeId(id), n));
+                kids.push(NodeId(id));
+            }
+            for id in seen(A_EVENT, A_EVENT + 1000) {
+                let i = (id - A_EVENT) as usize;
+                let Some(e) = o.events.get(i) else { continue };
+                let mut n = Node::new(Role::ListItem);
+                let at = e.at.as_option().map(|t| w::when(t.seconds, self.now)).unwrap_or_default();
+                let json = e.event.as_option().map(w::json).unwrap_or(serde_json::Value::Null);
+                let run = e.run.as_option().map(|r| format!(", started {}", r.id)).unwrap_or_default();
+                n.set_label(format!("{at}, {}{run}: {}", if e.matched { "matched" } else { "didn't match" }, gist(&json)));
+                n.set_selected(i == o.event);
+                n.add_action(A11yAction::Click);
+                bounds(id, &mut n);
+                nodes.push((NodeId(id), n));
+                kids.push(NodeId(id));
+            }
+            let mut detail = Node::new(Role::Group);
+            detail.set_label(format!("{}: {}", w::name(&o.workflow.title), o.subtitle()));
+            detail.set_children(kids);
+            bounds(A_DETAIL, &mut detail);
+            nodes.push((NodeId(A_DETAIL), detail));
+            root_kids.push(NodeId(A_DETAIL));
+        }
+        let mut root = Node::new(Role::Group);
+        root.set_label("Workflows");
+        root.set_children(root_kids);
+        bounds(A_ROOT, &mut root);
+        nodes.push((NodeId(A_ROOT), root));
+        Fragment { root: NodeId(A_ROOT), nodes, focus: (self.area == Area::Search).then_some(NodeId(A_SEARCH)) }
+    }
+
+    fn act(&mut self, req: &accesskit::ActionRequest, cx: &mut Context<Self>) -> bool {
+        let id = req.target_node.0;
+        if !(A_ROOT..A_END).contains(&id) {
+            return false;
+        }
+        match (req.action, id) {
+            (A11yAction::SetValue, A_SEARCH) => {
+                if let Some(ActionData::Value(v)) = &req.data {
+                    let v = v.to_string();
+                    self.set_search(&v, cx);
+                }
+            }
+            (A11yAction::Focus, A_SEARCH) => self.area = Area::Search,
+            (A11yAction::Click, id) if (A_ROW..A_ROW + 900).contains(&id) => {
+                self.area = Area::List;
+                self.open_row((id - A_ROW) as usize, cx);
+            }
+            (A11yAction::Click, id) if (A_TAB..A_TAB + 3).contains(&id) => {
+                self.area = Area::Detail;
+                self.set_page(Page::ALL[(id - A_TAB) as usize], cx);
+            }
+            (A11yAction::Click, id) if (A_NODE..A_NODE + 1000).contains(&id) => {
+                let node = self.open.as_ref().and_then(|o| o.graph.as_ref()).and_then(|g| g.nodes.get((id - A_NODE) as usize)).map(|n| n.id.clone());
+                if let Some(n) = node {
+                    self.pick_node(&n, cx);
+                }
+            }
+            (A11yAction::Click, id) if (A_STEP..A_STEP + 1000).contains(&id) => {
+                let node = self.open.as_ref().and_then(|o| o.layout.as_ref()).and_then(|l| l.order().get((id - A_STEP) as usize).cloned());
+                if let Some(n) = node {
+                    self.pick_node(&n, cx);
+                }
+            }
+            (A11yAction::Click, id) if (A_RUN_EVENT..A_RUN_EVENT + 1000).contains(&id) => self.fold_run_event((id - A_RUN_EVENT) as usize, cx),
+            (A11yAction::Click, id) if (A_RUN..A_RUN + 1000).contains(&id) => {
+                self.area = Area::Detail;
+                self.pick_run((id - A_RUN) as usize, cx);
+            }
+            (A11yAction::Click, id) if (A_EVENT..A_EVENT + 1000).contains(&id) => {
+                self.area = Area::Detail;
+                self.fold_event((id - A_EVENT) as usize, cx);
+            }
+            _ => return false,
+        }
+        cx.notify();
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests;
