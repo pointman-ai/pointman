@@ -5,16 +5,13 @@
 //! `pointman_types::pb`) behind this same trait: its methods read a cache that a background task fills with
 //! `call("ListChannels"…)`, `call("ListThreads"…)`, `call("ListPosts"…)` and keeps current from `events(since)`,
 //! and `refresh()` asks it to reload. Every method is sync and cheap for that reason: a view never waits.
-//! The types are the API's own (the pb ones, generated from proto/pointman/v1 by build.rs until
-//! crates/pointman-types lands), so nothing is translated on the way in.
+//! The types are the API's own (`pointman_types::pb`), so nothing is translated on the way in.
 
 use serde_json::{Value, json};
 
-pub mod types {
-    include!(concat!(env!("OUT_DIR"), "/types.rs"));
-}
-/// The API's own types (generated from proto/pointman/v1 by build.rs; later `pointman_types::pb`).
-pub use types::pointman::v1 as pb;
+/// The API's own types (crates/pointman-types: buffa's code for proto/pointman/v1).
+pub use pointman_types as types;
+pub use pointman_types::pb;
 pub use pb::{Channel, ListPostsResponse, Pane, Post, Project, Task, Thread};
 
 /// What the sidebar's badges say.
