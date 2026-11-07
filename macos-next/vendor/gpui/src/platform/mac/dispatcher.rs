@@ -71,5 +71,6 @@ impl PlatformDispatcher for MacDispatcher {
 
 extern "C" fn trampoline(runnable: *mut c_void) {
     let task = unsafe { Runnable::<()>::from_raw(NonNull::new_unchecked(runnable as *mut ())) };
+    let _s = crate::frame_stats::span_over("task on a worker or main queue over 1 ms", std::time::Duration::from_millis(1));
     task.run();
 }

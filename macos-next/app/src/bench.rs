@@ -38,10 +38,16 @@ struct Sample {
     draw: f64,
     present: f64,
     total: f64,
+    t0: Option<Instant>,
+    end: Option<Instant>,
+    /// the draw's cpu time on the main thread (ms), and page faults / involuntary switches during it
+    cpu: f64,
+    faults: i64,
+    switches: i64,
 }
 
 impl Sample {
-    const LOST: Sample = Sample { wait: f64::NAN, draw: f64::NAN, present: f64::NAN, total: f64::NAN };
+    const LOST: Sample = Sample { wait: f64::NAN, draw: f64::NAN, present: f64::NAN, total: f64::NAN, t0: None, end: None, cpu: f64::NAN, faults: 0, switches: 0 };
 }
 
 fn ms(a: Instant, b: Instant) -> f64 {
@@ -56,7 +62,7 @@ fn part(v: &[Sample], f: impl Fn(&Sample) -> f64) -> serde_json::Value {
 fn row(name: &str, v: &[Sample]) -> serde_json::Value {
     let t: Vec<f64> = v.iter().map(|s| s.total).collect();
     serde_json::json!({"name": name, "n": v.len(), "p50": pct(&t, 0.5), "p95": pct(&t, 0.95), "max": pct(&t, 1.0),
-        "over16": t.iter().filter(|x| **x > 16.0).count(), "lost": t.iter().filter(|x| !x.is_finite()).count(),
+        "over16": t.iter().filter(|x| **x > 16.0).count(), "over33": t.iter().filter(|x| **x > 33.0).count(), "lost": t.iter().filter(|x| !x.is_finite()).count(),
         "wait": part(v, |s| s.wait), "draw": part(v, |s| s.draw), "present": part(v, |s| s.present)})
 }
 
@@ -66,7 +72,9 @@ async fn frame_after(cx: &mut AsyncApp, t0: Instant, n0: u64) -> Sample {
         let s = gpui::frame_stats::last();
         if s.n > n0 {
             if let (Some(start), Some(drawn), Some(shown)) = (s.start, s.draw_done, s.present_done) {
-                return Sample { wait: ms(t0, start), draw: ms(start, drawn), present: ms(drawn, shown), total: ms(t0, shown) };
+                return Sample { wait: ms(t0, start), draw: ms(start, drawn), present: ms(drawn, shown), total: ms(t0, shown), t0: Some(t0), end: Some(shown),
+                    cpu: (s.cpu_drawn.thread_ns.saturating_sub(s.cpu_start.thread_ns)) as f64 / 1e6,
+                    faults: s.cpu_drawn.faults - s.cpu_start.faults, switches: s.cpu_drawn.switches - s.cpu_start.switches };
             }
         }
         cx.background_executor().timer(Duration::from_millis(1)).await;
@@ -104,6 +112,25 @@ async fn timed(cx: &mut AsyncApp, h: WindowHandle<Root>, act: impl FnOnce(&mut R
     }
 }
 
+/// Every frame of a row that took over 33 ms: its parts, and what ran during it (the event log), summed by name.
+fn stalls(row: &str, v: &[Sample], out: &mut Vec<serde_json::Value>) {
+    for (i, s) in v.iter().enumerate() {
+        if !(s.total > 33.0) {
+            continue;
+        }
+        let (Some(t0), Some(end)) = (s.t0, s.end) else { continue };
+        let mut by: std::collections::BTreeMap<(&'static str, bool), (u32, f64)> = Default::default();
+        for e in gpui::frame_stats::events_between(t0, end) {
+            let e_ms = ms(e.start.max(t0), e.end.min(end));
+            let x = by.entry((e.name, e.main)).or_default();
+            x.0 += 1;
+            x.1 += e_ms;
+        }
+        let ran: Vec<serde_json::Value> = by.iter().map(|((n, main), (c, t))| serde_json::json!({"what": n, "main_thread": main, "times": c, "ms_inside_frame": t})).collect();
+        out.push(serde_json::json!({"row": row, "sample": i, "total": s.total, "wait": s.wait, "draw": s.draw, "draw_cpu_ms": s.cpu, "page_faults": s.faults, "involuntary_switches": s.switches, "present": s.present, "ran": ran}));
+    }
+}
+
 async fn settle(cx: &mut AsyncApp, ms: u64) {
     cx.background_executor().timer(Duration::from_millis(ms)).await;
 }
@@ -114,6 +141,7 @@ pub async fn run(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, n: usize
     let hover_n: usize = std::env::var("POINTMAN_NEXT_BENCH_HOVER_N").ok().and_then(|s| s.parse().ok()).unwrap_or(n);
     let n_other = if only_hover { 0 } else { n };
     let mut rows = vec![];
+    let mut stall_log: Vec<serde_json::Value> = vec![];
     settle(cx, 1500).await;
     let launch = LAUNCH_NS.load(Ordering::Relaxed) as f64 / 1e6;
     rows.push(serde_json::json!({"name": "cold launch to first frame", "n": 1, "p50": launch, "p95": launch, "max": launch, "over16": 0, "lost": 0}));
@@ -144,7 +172,9 @@ pub async fn run(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, n: usize
     }
     rows.push(serde_json::json!({"name": "per click on the 1,000-post thread: render() calls and post items built", "per_click": click_renders.iter().map(|(v, c)| (*v, *c as f64 / n_other as f64)).collect::<Vec<_>>()}));
     rows.push(row("thread click, small thread", &t_small));
+    stalls("thread click, small thread", &t_small, &mut stall_log);
     rows.push(row("thread click, 1,000-post thread", &t_big));
+    stalls("thread click, 1,000-post thread", &t_big, &mut stall_log);
 
     // channel / sidebar switch
     let mut sw = vec![];
@@ -154,6 +184,7 @@ pub async fn run(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, n: usize
         settle(cx, 120).await;
     }
     rows.push(row("channel switch", &sw));
+    stalls("channel switch", &sw, &mut stall_log);
 
     // hover over a post row (the 1,000-post thread open)
     let _ = h.update(cx, |r, _, _| r.open_place(Place::Channel("ch_2".into())));
@@ -174,8 +205,9 @@ pub async fn run(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, n: usize
         settle(cx, 60).await;
     }
     rows.push(row("hover (full-window redraw, 1,000-post thread)", &hv));
+    stalls("hover (full-window redraw, 1,000-post thread)", &hv, &mut stall_log);
     if only_hover {
-        let _ = std::fs::write(&out, serde_json::to_string_pretty(&serde_json::json!({"n": n, "rows": rows})).unwrap());
+        let _ = std::fs::write(&out, serde_json::to_string_pretty(&serde_json::json!({"n": n, "rows": rows, "stalls_over_33ms": stall_log})).unwrap());
         let _ = cx.update(|cx| cx.quit());
         return;
     }
@@ -198,6 +230,7 @@ pub async fn run(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, n: usize
         settle(cx, 40).await;
     }
     rows.push(row("keystroke to glyph, reply box", &ks));
+    stalls("keystroke to glyph, reply box", &ks, &mut stall_log);
     let per_key: Vec<(&str, f64)> = renders.iter().map(|(v, c)| (*v, *c as f64 / n as f64)).collect();
     rows.push(serde_json::json!({"name": "render() calls per keystroke, by view", "per_keystroke": per_key}));
 
@@ -230,8 +263,10 @@ pub async fn run(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, n: usize
         rows.push(serde_json::json!({"name": "slowest scroll frames (draw), with what ran in them", "worst": worst}));
     }
     rows.push(row("scroll fling frames, 1,000 posts", &fr));
+    stalls("scroll fling frames, 1,000 posts", &fr, &mut stall_log);
     let first_two: Vec<Sample> = fr.iter().enumerate().filter(|(i, _)| i % 60 < 2).map(|(_, x)| *x).collect();
     rows.push(row("scroll fling, first 2 frames (150 ms idle before)", &first_two));
+    stalls("scroll fling, first 2 frames (150 ms idle before)", &first_two, &mut stall_log);
     // the display link stops a second after the last input: the first frame after that
     let mut idle = vec![];
     for k in 0..(n / 2).max(10) {
@@ -240,6 +275,7 @@ pub async fn run(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, n: usize
         idle.push(timed(cx, h, move |r, _, cx| r.bench_scroll(sign * 40.0, cx)).await);
     }
     rows.push(row("first frame after 1.5 s idle (scroll)", &idle));
+    stalls("first frame after 1.5 s idle (scroll)", &idle, &mut stall_log);
     let spikes: Vec<(usize, f64)> = fr.iter().enumerate().filter(|(_, x)| x.total > 16.0).map(|(i, x)| (i % 60, x.total)).collect();
     rows.push(serde_json::json!({"name": "scroll spikes (frame in fling, ms)", "spikes": spikes}));
 
@@ -252,8 +288,9 @@ pub async fn run(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, n: usize
         tr.push(timed(cx, h, move |r, _, cx| r.bench_trace_step(by, cx)).await);
     }
     rows.push(row("trace thr_47000 scrolling (rows stepped per frame)", &tr));
+    stalls("trace thr_47000 scrolling (rows stepped per frame)", &tr, &mut stall_log);
 
-    let json = serde_json::json!({"n": n, "rows": rows, "build": if cfg!(debug_assertions) { "debug" } else { "release" }});
+    let json = serde_json::json!({"n": n, "rows": rows, "stalls_over_33ms": stall_log, "build": if cfg!(debug_assertions) { "debug" } else { "release" }});
     let _ = std::fs::write(&out, serde_json::to_string_pretty(&json).unwrap());
     println!("{}", serde_json::to_string_pretty(&json).unwrap());
     let _ = cx.update(|cx| cx.quit());

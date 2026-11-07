@@ -277,6 +277,7 @@ impl Root {
     /// Polled about every 500 ms: when the board's `version()` has moved, rebuilds the sidebar rows, the middle
     /// column and the open thread's posts, keeping the selection (by thread id) and not marking anything read.
     pub fn sync_board(&mut self, cx: &mut Context<Self>) {
+        let _s = gpui::frame_stats::span("Root: sync_board (500 ms poll)");
         if let Some((link, since)) = self.pending_link.clone() {
             if since.elapsed() > PENDING_LINK {
                 self.pending_link = None;
@@ -498,6 +499,7 @@ impl Root {
 
     /// Takes what changed in the settings file (Settings writes it, or you do by hand).
     pub fn check_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let _s = gpui::frame_stats::span("Root: check_settings (2 s poll)");
         let seen = Settings::mtime();
         if seen == self.settings_seen {
             return;

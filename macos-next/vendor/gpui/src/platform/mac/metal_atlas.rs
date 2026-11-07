@@ -44,6 +44,7 @@ impl PlatformAtlas for MetalAtlas {
         if let Some(tile) = lock.tiles_by_key.get(key) {
             Ok(Some(tile.clone()))
         } else {
+            let _s = crate::frame_stats::span("atlas: glyph/image rasterized + uploaded");
             let Some((size, bytes)) = build()? else {
                 return Ok(None);
             };
@@ -129,6 +130,7 @@ impl MetalAtlasState {
             height: DevicePixels(16384),
         };
         let size = min_size.min(&MAX_ATLAS_SIZE).max(&DEFAULT_ATLAS_SIZE);
+        let _s = crate::frame_stats::span("atlas: new texture allocated");
         let texture_descriptor = metal::TextureDescriptor::new();
         texture_descriptor.set_width(size.width.into());
         texture_descriptor.set_height(size.height.into());

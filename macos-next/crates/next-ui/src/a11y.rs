@@ -324,6 +324,7 @@ fn schedule(host: &Rc<RefCell<Host>>, window: &mut Window) {
 }
 
 fn send(host: &Rc<RefCell<Host>>, window: &mut Window, cx: &mut App) {
+    let _s = gpui::frame_stats::span("a11y: tree build + send");
     let mut h = host.borrow_mut();
     h.pending = false;
     h.dirty = false;
@@ -331,7 +332,10 @@ fn send(host: &Rc<RefCell<Host>>, window: &mut Window, cx: &mut App) {
     let h = &*h;
     let Some(a11y) = &h.a11y else { return };
     a11y.set_window_focused(window.is_window_active());
+    let b = gpui::frame_stats::span("a11y: tree build (fragments)");
     let (nodes, focus) = build(h, cx, window.bounds().size, Some(window));
+    drop(b);
+    let _u = gpui::frame_stats::span("a11y: update handed to AppKit bridge");
     a11y.update(TreeUpdate { nodes, tree: Some(TreeInfo::new(NodeId(0))), tree_id: TreeId::ROOT, focus });
 }
 
