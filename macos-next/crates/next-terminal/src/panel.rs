@@ -338,12 +338,12 @@ impl TerminalPanelView {
     /// with the line to open it again.
     pub fn let_go(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.pane.as_ref().is_some_and(|p| p.read(cx).id() == id) {
-            self.to_opener(true, cx);
+            self.back_to_opener(true, cx);
         }
     }
 
     /// Back to Open a terminal; `again`: keeping the line to open the last one again.
-    fn to_opener(&mut self, again: bool, cx: &mut Context<Self>) {
+    fn back_to_opener(&mut self, again: bool, cx: &mut Context<Self>) {
         self.pane = None;
         self.watch = None;
         if !again {
@@ -362,14 +362,14 @@ impl TerminalPanelView {
         let phase = p.read(cx).phase().clone();
         let had_keys = p.focus_handle(cx).is_focused(window);
         match phase {
-            Phase::Done => self.to_opener(true, cx),
+            Phase::Done => self.back_to_opener(true, cx),
             Phase::Closed(_) => {
                 p.update(cx, |p, cx| p.dismiss(cx));
                 let on_exit = self.board.borrow().terminal_config().on_exit;
                 match on_exit {
-                    OnExit::Retry => self.to_opener(false, cx),
+                    OnExit::Retry => self.back_to_opener(false, cx),
                     OnExit::Close => {
-                        self.to_opener(true, cx);
+                        self.back_to_opener(true, cx);
                         cx.emit(PanelEvent::Close);
                     }
                 }

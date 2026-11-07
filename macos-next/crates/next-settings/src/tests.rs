@@ -417,7 +417,8 @@ fn share_panes_says_whether_this_mac_shares_and_shows_once_core_lists_it(cx: &mu
 
 #[gpui::test]
 fn traces_kept_for_is_the_workspaces(cx: &mut TestAppContext) {
-    let (v, cx) = windowed(cx, "traces", next_board::fixture());
+    // a member's row: read only
+    let (v, cx) = windowed(cx, "traces", next_board::fixture_with(|f| f.workspace.role = next_board::pb::member::Role::ROLE_MEMBER));
     let (role, label) = row_node(&v, cx, Page::Security, "security.traces");
     assert_eq!(role, Role::Label);
     assert_eq!(label, "Traces kept for, 90 days");
@@ -440,6 +441,122 @@ fn traces_kept_for_shows_once_a_live_board_has_it_without_opening_settings_again
     cx.run_until_parked();
     assert_eq!(v.read_with(cx, |v, _| v.data.trace_days), Some(0));
     assert_eq!(row_node(&v, cx, Page::Security, "security.traces").1, "Traces kept for, Forever", "0 keeps them for good");
+}
+
+/// The fixture with you as the workspace's owner, as itself (for what it's asked of core) and as the view's board.
+fn owners() -> (std::rc::Rc<std::cell::RefCell<FixtureBoard>>, SharedBoard) {
+    let mut f = FixtureBoard::new();
+    f.workspace.role = next_board::pb::member::Role::ROLE_OWNER;
+    let f = std::rc::Rc::new(std::cell::RefCell::new(f));
+    let shared: SharedBoard = f.clone();
+    (f, shared)
+}
+
+/// Keys pressed in the window, then drawn.
+fn press(cx: &mut VisualTestContext, keys: &str) {
+    cx.simulate_keystrokes(keys);
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear());
+}
+
+#[test]
+fn traces_kept_for_steps_through_its_choices_without_wrapping_and_shorter_deletes() {
+    assert_eq!(rows::trace_choices(90), [30, 90, 365, 0]);
+    assert_eq!(rows::trace_choices(7), [7, 30, 90, 365, 0], "a number core holds that isn't a choice is among them");
+    assert_eq!(rows::trace_choices(500), [30, 90, 365, 500, 0], "Forever stays last");
+    assert_eq!((rows::trace_stepped(90, 1), rows::trace_stepped(365, 1), rows::trace_stepped(0, 1)), (365, 0, 0), "no wrap at Forever");
+    assert_eq!((rows::trace_stepped(90, -1), rows::trace_stepped(30, -1)), (30, 30), "nor at the shortest");
+    assert!(rows::trace_shortens(0, 365) && rows::trace_shortens(90, 30) && !rows::trace_shortens(90, 365) && !rows::trace_shortens(365, 0));
+    assert_eq!(rows::trace_ask(365), "Delete agents' run words older than 1 year?");
+}
+
+#[gpui::test]
+fn an_owners_traces_kept_for_changes_by_keys_and_a_shorter_time_asks_first(cx: &mut TestAppContext) {
+    let (fixture, board) = owners();
+    let (v, cx) = windowed(cx, "traces-owner", board.clone());
+    let (role, label) = row_node(&v, cx, Page::Security, "security.traces");
+    assert_eq!((role, label.as_str()), (Role::RadioGroup, "Traces kept for"), "an owner's is a choice");
+    let options = |cx: &mut VisualTestContext| {
+        let f = cx.update(|_, cx| v.read(cx).fragment(cx));
+        f.nodes.iter().filter(|(_, n)| n.role() == Role::RadioButton).map(|(_, n)| (n.label().unwrap_or_default().to_string(), n.toggled() == Some(Toggled::True))).collect::<Vec<_>>()
+    };
+    assert_eq!(options(cx), [("30 days".into(), false), ("90 days".into(), true), ("1 year".into(), false), ("Forever".into(), false)]);
+    let note = v.read_with(cx, |v, _| v.rows().iter().filter_map(|r| match &r.kind { Kind::Note(t) => Some(t.clone()), _ => None }).next_back().unwrap());
+    assert!(note.ends_with("tokens and cost."), "an owner isn't told who changes it: {note}");
+    let days = |b: &SharedBoard| b.borrow().trace_days();
+    // → a year, → Forever (sent as itself), → again stays: no wrap
+    press(cx, "right");
+    assert_eq!(days(&board), Some(365), "→: a year, at once");
+    press(cx, "right");
+    press(cx, "right");
+    assert_eq!(days(&board), Some(0), "Forever, and → again stays there");
+    assert_eq!(fixture.borrow().acts(), ["UpdateWorkspace traceDays=365", "UpdateWorkspace traceDays=0"]);
+    assert_eq!(options(cx).last(), Some(&("Forever".into(), true)));
+    // ← to a year is shorter: it asks first, and Esc cancels, sending nothing
+    press(cx, "left");
+    assert_eq!(v.read_with(cx, |v, _| v.asking()), Some(365));
+    assert_eq!(days(&board), Some(0), "nothing changed while it asks");
+    let f = cx.update(|_, cx| v.read(cx).fragment(cx));
+    let ask = f.nodes.iter().find(|(id, _)| id.0 == A_ASK).map(|(_, n)| n.clone()).expect("the question in the tree");
+    assert_eq!((ask.role(), ask.label()), (Role::Dialog, Some("Delete agents' run words older than 1 year?")));
+    assert_eq!(f.focus, Some(NodeId(A_ASK_YES)), "Delete Older Words has the focus, as an alert's default");
+    assert!(f.nodes.iter().any(|(id, n)| id.0 == A_ASK_CANCEL && n.label() == Some("Cancel")));
+    press(cx, "down");
+    assert_eq!(v.read_with(cx, |v, _| (v.asking(), v.stop_id().map(str::to_string))), (Some(365), Some("security.traces".into())), "modal: ↓ does nothing");
+    press(cx, "escape");
+    assert_eq!(v.read_with(cx, |v, _| (v.asking(), v.side())), (None, Side::Page), "Esc cancels, the keys still on the row");
+    assert_eq!(fixture.borrow().acts().len(), 2, "and nothing was sent");
+    assert!(!cx.update(|_, cx| v.read(cx).fragment(cx)).nodes.iter().any(|(id, _)| id.0 == A_ASK), "the question's gone");
+    // ← again and ↩: a year goes
+    press(cx, "left");
+    press(cx, "enter");
+    assert_eq!(v.read_with(cx, |v, _| v.asking()), None);
+    assert_eq!(days(&board), Some(365));
+    assert_eq!(fixture.borrow().acts().last().map(String::as_str), Some("UpdateWorkspace traceDays=365"));
+    // by the tree: 30 days asks too, and its Cancel cancels
+    let click = |id: u64| accesskit::ActionRequest { action: A11yAction::Click, target_node: NodeId(id), target_tree: accesskit::TreeId::ROOT, data: None };
+    v.update(cx, |v, cx| assert!(v.act(&click(A_OPTION0), cx)));
+    assert_eq!(v.read_with(cx, |v, _| v.asking()), Some(30));
+    v.update(cx, |v, cx| assert!(v.act(&click(A_ASK_CANCEL), cx)));
+    assert_eq!((v.read_with(cx, |v, _| v.asking()), days(&board)), (None, Some(365)));
+    assert_eq!(fixture.borrow().acts().len(), 3);
+}
+
+#[gpui::test]
+fn a_change_core_turns_down_goes_back_and_says_why(cx: &mut TestAppContext) {
+    let (fixture, board) = owners();
+    let (v, cx) = windowed(cx, "traces-refused", board.clone());
+    row_node(&v, cx, Page::Security, "security.traces");
+    fixture.borrow_mut().refuse_writes(Some("not yours to change"));
+    press(cx, "right");
+    assert_eq!(board.borrow().trace_days(), Some(365), "shown at once");
+    // the app's window takes what core turned down at its next poll and hands Settings its line
+    let lines = board.borrow_mut().take_refused();
+    assert_eq!(lines, ["Couldn't change Traces kept for: not yours to change"]);
+    v.update(cx, |v, cx| v.refused(lines[0].clone(), cx));
+    cx.run_until_parked();
+    assert_eq!(v.read_with(cx, |v, _| v.status().map(str::to_string)), Some(lines[0].clone()), "said under the page");
+    let current = v.read_with(cx, |v, _| match &v.rows()[stop_of(v, "security.traces")].kind {
+        Kind::Choice { options, current, .. } => options[*current].clone(),
+        k => format!("{k:?}"),
+    });
+    assert_eq!(current, "90 days", "back as it was");
+}
+
+#[gpui::test]
+fn a_members_traces_kept_for_reads_and_says_who_changes_it(cx: &mut TestAppContext) {
+    let mut member = next_board::FixtureBoard::new();
+    member.workspace.role = next_board::pb::member::Role::ROLE_MEMBER;
+    let (v, cx) = windowed(cx, "traces-member", std::rc::Rc::new(std::cell::RefCell::new(member)));
+    row_node(&v, cx, Page::Security, "security.traces");
+    let note = v.read_with(cx, |v, _| v.rows().iter().filter_map(|r| match &r.kind { Kind::Note(t) => Some(t.clone()), _ => None }).next_back().unwrap());
+    assert!(note.ends_with("The workspace's owners and admins change it."), "{note}");
+    v.update(cx, |v, cx| {
+        assert!(!v.change(1, cx), "→ has nothing to change");
+        v.pick_trace(365, cx);
+        assert_eq!(v.asking(), None);
+    });
+    assert_eq!(v.read_with(cx, |v, _| v.board.borrow().trace_days()), Some(90), "nothing sent");
 }
 
 #[gpui::test]

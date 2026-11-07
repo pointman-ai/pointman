@@ -10,6 +10,8 @@
 //!     words on screen, with its post, block, plain text and bounds. This crate doesn't select.
 //!   - `PostEvent`s: what a click asks (open a link, react, open the side thread, answer an ask…); the app
 //!     answers them through `ThreadView::on_event`.
+//!   - h and l on the selected post ring its items one at a time, ↩ opens the ringed one, Esc lets it go (ring.rs,
+//!     `ring_step`, `ring_open`, `ring_off`).
 //!   - an accessibility tree, node ids 100_000-109_999 (post.rs's `A_*`).
 //! Sizes are rems; colours come from `next_theme::palette(cx)`; data comes only from `Board`.
 
@@ -20,6 +22,7 @@ pub mod fold;
 pub mod hover;
 pub mod md;
 pub mod post;
+pub mod ring;
 pub mod status;
 pub mod text;
 
@@ -59,6 +62,8 @@ pub struct ThreadView {
     focus: FocusHandle,
     handler: Handler,
     hover: Entity<hover::RowHover>,
+    /// a side thread's view: the post whose side thread it shows (Board::side_posts), else the thread's main stream
+    side_of: Option<String>,
 }
 
 /// The screen: a thread's posts (the first thread of the first channel, until the app says which; the
@@ -122,9 +127,28 @@ impl ThreadView {
             focus: cx.focus_handle(),
             handler,
             hover: cx.new(|_| hover::RowHover::default()),
+            side_of: None,
         };
         v.load(thread);
         v
+    }
+
+    /// A post's side thread: the post first, then its replies (Board::side_posts).
+    pub fn new_side(board: SharedBoard, thread: &str, root: &str, cx: &mut Context<Self>) -> ThreadView {
+        let mut v = ThreadView::new(board, thread, cx);
+        v.side_of = Some(root.to_string());
+        v.load(thread);
+        v
+    }
+
+    /// the post whose side thread this view shows, if it's a side thread's
+    pub fn side_of(&self) -> Option<&str> {
+        self.side_of.as_deref()
+    }
+
+    /// the thread it's on
+    pub fn thread_id(&self) -> &str {
+        &self.ctx.thread
     }
 
     /// The view that highlights the row under the pointer: the window hosts it over the posts (see `hover`).
@@ -203,11 +227,15 @@ impl ThreadView {
         self.thread = b.channels().iter().flat_map(|c| b.threads(&c.id)).find(|t| t.id == thread);
         drop(s1);
         let s1 = gpui::frame_stats::span("load: board.posts");
-        self.posts = b.posts_shared(thread);
+        self.posts = match &self.side_of {
+            Some(root) => std::sync::Arc::new(b.side_posts(thread, root)),
+            None => b.posts_shared(thread),
+        };
         drop(s1);
         let s1 = gpui::frame_stats::span("load: activity + status");
         self.activity = b.activity(thread);
-        self.status = b.status(thread);
+        // who's at work is the thread's, under its main stream: not a side thread's
+        self.status = if self.side_of.is_some() { vec![] } else { b.status(thread) };
         drop(s1);
         drop(b);
         self.list.reset(self.posts.len());
@@ -216,6 +244,7 @@ impl ThreadView {
 
     /// asks the board again
     pub fn reload(&mut self, cx: &mut Context<Self>) {
+        self.ctx.ring.borrow_mut().take();
         self.board.borrow_mut().refresh();
         let id = self.ctx.thread.clone();
         self.load(&id);
@@ -235,7 +264,12 @@ impl ThreadView {
     }
 
     pub fn select(&mut self, ix: Option<usize>, cx: &mut Context<Self>) {
+        let was = self.selected;
         self.selected = ix.filter(|i| *i < self.posts.len());
+        // the ring is the selected post's
+        if self.selected != was {
+            self.ctx.ring.borrow_mut().take();
+        }
         if let Some(i) = self.selected {
             self.list.scroll_to_reveal_item(i);
         }
@@ -253,15 +287,81 @@ impl ThreadView {
         cx.notify();
     }
 
-    pub fn jump_to_latest(&mut self, cx: &mut Context<Self>) {
-        if !self.posts.is_empty() {
-            self.list.scroll_to_reveal_item(self.posts.len() - 1);
+    /// A jump's post (a link to it): selected, at the top of the posts (the list fills from the bottom when it's one of
+    /// the newest). Put there exactly, whatever rows between have been drawn: `scroll_to_reveal_item` counts a row not
+    /// drawn yet as no height, so going far down a long thread it stops short.
+    pub fn land(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if ix < self.posts.len() {
+            self.selected = Some(ix);
+            self.list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: px(0.) });
         }
+        cx.notify();
+    }
+
+    /// To the newest post: the list's end, exactly (as `land`)
+    pub fn jump_to_latest(&mut self, cx: &mut Context<Self>) {
+        self.list.scroll_to(gpui::ListOffset { item_ix: self.posts.len(), offset_in_item: px(0.) });
         cx.notify();
     }
 
     pub fn posts(&self) -> &[Post] {
         &self.posts
+    }
+
+    // ---- h and l: the selected post's items (ring.rs)
+
+    /// The selected post's items, as h/l ring them: its face where its row draws one.
+    pub fn ring_items(&self) -> Vec<ring::Item> {
+        let Some(item) = self.selected.and_then(|ix| self.item(ix)) else { return vec![] };
+        ring::items(&item.post, item.show_header, &self.ctx)
+    }
+
+    /// The item h/l have ringed on the selected post, if one is.
+    pub fn ringed(&self) -> Option<ring::Item> {
+        let (post, id) = self.ctx.ring.borrow().clone()?;
+        let selected = self.selected.and_then(|i| self.posts.get(i))?;
+        if selected.id != post {
+            return None;
+        }
+        self.ring_items().into_iter().find(|i| i.id == id)
+    }
+
+    /// l (+1) and h (-1): rings the selected post's next item, or the one before, round from its last to its first and
+    /// back; from none, its first (l) or its last (h). Ok with what's said of it ("Task PFE-12, In progress: Ship the
+    /// relay, 2 of 5"), Err with what to say when it has none.
+    pub fn ring_step(&mut self, by: i32, cx: &mut Context<Self>) -> Result<String, &'static str> {
+        let Some(ix) = self.selected.filter(|i| *i < self.posts.len()) else { return Err("No post is selected") };
+        let all = self.ring_items();
+        let from = self.ringed().map(|i| i.id);
+        let Some(item) = ring::step(&all, from.as_deref(), by).cloned() else { return Err("That post has nothing to open") };
+        let post = self.posts[ix].id.clone();
+        // a link in a long post's folded words: its words shown more, so the ring is on screen
+        if item.kind == ring::Kind::Words && fold::is_long(&self.posts[ix]) && !fold::is_open(cx, &post) {
+            fold::toggle(cx, &post);
+            self.list.splice(ix..ix + 1, 1);
+        }
+        *self.ctx.ring.borrow_mut() = Some((post, item.id.clone()));
+        self.list.scroll_to_reveal_item(ix);
+        cx.notify();
+        Ok(ring::said(&item, &all))
+    }
+
+    /// ↩ with an item ringed: what a click on it asks goes to the app (`on_event`), and the ring goes. False: none is.
+    pub fn ring_open(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(item) = self.ringed() else { return false };
+        self.ring_off(cx);
+        let on = self.ctx.on_event.clone();
+        cx.defer(move |cx| on(item.opens, cx));
+        true
+    }
+
+    /// Esc with an item ringed: back to the post. False: none was.
+    pub fn ring_off(&mut self, cx: &mut Context<Self>) -> bool {
+        let was = self.ctx.ring.borrow_mut().take().is_some();
+        if was {
+            cx.notify();
+        }
+        was
     }
 
     pub fn ctx(&self) -> &Rc<PostCtx> {
@@ -397,6 +497,9 @@ impl Screen for ThreadView {
                 let words: String = text_of(post).chars().take(80).collect();
                 let mut n = Node::new(Role::ListItem);
                 n.set_label(format!("{who}, {}: {words}", fmt::time(at, now)));
+                if let Some(side) = self.ctx.board.borrow().pinned(&post.id) {
+                    n.set_description(post::pin_words(side));
+                }
                 n.add_action(A11yAction::ScrollIntoView);
                 n.add_action(A11yAction::Click);
                 n.add_action(A11yAction::Focus);
@@ -417,6 +520,9 @@ impl Screen for ThreadView {
             n.add_action(A11yAction::Click);
             n.add_action(A11yAction::Focus);
             n.set_selected(self.selected == Some(ix));
+            if let Some(side) = self.ctx.board.borrow().pinned(&post.id) {
+                n.set_description(post::pin_words(side));
+            }
             if let Some(b) = rects.get(&base) {
                 n.set_bounds(arect(*b));
             }
@@ -473,6 +579,21 @@ impl Screen for ThreadView {
                 nodes.push((NodeId(fold_node(ix)), k));
                 kids.push(NodeId(fold_node(ix)));
             }
+            // the item h/l have ringed on it: what's said of it, as VoiceOver hears it on the Mac
+            if self.selected == Some(ix)
+                && let Some(item) = self.ringed()
+            {
+                let mut k = Node::new(Role::Link);
+                k.set_label(ring::said(&item, &self.ring_items()));
+                k.set_author_id(ring::RING_ID);
+                k.set_selected(true);
+                k.add_action(A11yAction::Click);
+                if let Some(b) = rects.get(&ring::A_RING) {
+                    k.set_bounds(arect(*b));
+                }
+                nodes.push((NodeId(ring::A_RING), k));
+                kids.push(NodeId(ring::A_RING));
+            }
             n.set_children(kids);
             nodes.push((NodeId(base), n));
             top.push(NodeId(base));
@@ -503,7 +624,10 @@ impl Screen for ThreadView {
             top.push(NodeId(A_PILL));
         }
         let mut list = Node::new(Role::List);
-        list.set_label(format!("Posts in {}", self.thread.as_ref().map(|t| t.title.as_str()).unwrap_or("the thread")));
+        list.set_label(match &self.side_of {
+            Some(_) => format!("Side thread in {}", self.thread.as_ref().map(|t| t.title.as_str()).unwrap_or("the thread")),
+            None => format!("Posts in {}", self.thread.as_ref().map(|t| t.title.as_str()).unwrap_or("the thread")),
+        });
         list.set_children(top);
         if let Some(b) = rects.get(&A_ROOT) {
             list.set_bounds(arect(*b));
@@ -517,6 +641,9 @@ impl Screen for ThreadView {
         // the status pill, and a long post's Show more: before the posts' ids, whose range they're in
         if id == A_PILL {
             return req.action == A11yAction::Click && self.toggle_status(cx).is_ok();
+        }
+        if id == ring::A_RING {
+            return req.action == A11yAction::Click && self.ring_open(cx);
         }
         if (A_FOLD0..A_FOLD0 + FOLDS as u64).contains(&id) {
             let slot = (id - A_FOLD0) as usize;
@@ -624,7 +751,8 @@ impl ThreadView {
                 for fr in &f.files {
                     if n == i {
                         let id = fr.file.as_option().map(|x| x.id.clone()).unwrap_or_default();
-                        return fr.alt.clone().or_else(|| self.ctx.file_name(&id)).unwrap_or(id);
+                        // its name, never its id (file_9001 says nothing to VoiceOver)
+                        return fr.alt.clone().or_else(|| self.ctx.file_name(&id)).unwrap_or_else(|| "File".into());
                     }
                     n += 1;
                 }

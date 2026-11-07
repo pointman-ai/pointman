@@ -15,24 +15,29 @@ pub use pointman_types::pb;
 pub use pb::{Channel, Command, Device, Epic, Extension, Linked, ListPostsResponse, Machine, Member, Node, Pane, Post, PostActivity, Project, Sprint, StatusLine, Task, Terminal, Thread};
 
 mod settings_fixture;
+pub use settings_fixture::{FixtureWorkspace, TRACES_NOT_YOURS, TRACES_REFUSED};
 pub use pb::{GetWorkflowResponse, Workflow, WorkflowEvent, WorkflowGraph, WorkflowLayout, WorkflowRun, WorkflowSchema};
 
 mod workflows;
 pub use pb::{CreateNoteRequest, File, FilePost, FileSummary, FileVersion, Folder, ListThreadFilesResponse, Note, Rendition};
 
 pub mod controlled;
+pub mod create;
 pub mod files;
 pub mod machines;
 
 pub mod pane_input;
 pub mod pins;
+pub mod task_writes;
 pub mod terminal_stream;
 pub mod today;
 pub mod trace_pages;
+pub mod writes;
 pub use pane_input::{PaneAnswer, PaneInput, WAITS, pane_closed};
 pub use terminal_stream::{TermFrame, TermInput, TerminalStream};
 pub use today::TodayAnswer;
 pub use pins::Pin;
+pub use task_writes::{PlanEnd, Ymd};
 
 /// What the sidebar's badges say.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -468,10 +473,22 @@ pub trait Board {
     fn sprints(&self, _project: &str) -> Vec<Sprint> {
         Vec::new()
     }
-    /// moves a task to a state of its kind, by the state's name ("In progress"); the task as it is now. The live
-    /// one sends `MoveTask`/`TransitionTask` with the task's revision; the fixture changes its own copy.
+    /// moves a task to a state of its kind, by the state's name ("In progress"); the task as it is now. It shows at
+    /// once and core is told after (`TransitionTask {task, to}`); one core turns down is put back unless changed since,
+    /// its line in `take_refused` (task_writes.rs). None: no such task or state here.
     fn move_task(&mut self, _task: &str, _state: &str) -> Option<Task> {
         None
+    }
+    /// takes a task's last move back, to `back` (the state it left), at once: the live one sends `UndoMove` with the
+    /// move core answered that move with (a move back while it hasn't answered yet)
+    fn undo_move(&mut self, task: &str, back: &str) -> Option<Task> {
+        self.move_task(task, back)
+    }
+    /// moves one end of a task's or an epic's plan (by id or ref): its `start` or `target` to a day, None clears it.
+    /// At once, core told after (`UpdateTask`/`UpdateEpic`, that field in the update mask, at the revision it was read
+    /// at: someone's change since is turned down, `task_writes::CHANGED_SINCE`). Err: not here, nothing changed.
+    fn replan(&mut self, _item: &str, _end: PlanEnd, _day: Option<Ymd>) -> Result<(), String> {
+        Err(writes::CANT.into())
     }
     /// an extension's pane (Linear's board here), as the API describes it
     fn panes(&self) -> Vec<Pane>;
@@ -526,6 +543,12 @@ pub trait Board {
     /// the same, shared: a board that keeps its posts behind an `Arc` hands that out without copying them
     fn posts_shared(&self, thread: &str) -> std::sync::Arc<Vec<Post>> {
         std::sync::Arc::new(self.posts(thread))
+    }
+    /// A post's side thread: the post first, then its replies, oldest first (ListPosts with `side_of`: core's side
+    /// thread, its replies never in the main stream unless sent `also_in_thread`). A live board loads it the first time
+    /// it's asked and answers what it has meanwhile (the post alone, or nothing), its version going up once it's in.
+    fn side_posts(&self, _thread: &str, _root: &str) -> Vec<Post> {
+        Vec::new()
     }
     /// who wrote a thread's posts, each author once as (id, name): without copying the posts where a board can say
     fn post_authors(&self, thread: &str) -> Vec<(String, String)> {
@@ -588,6 +611,19 @@ pub trait Board {
     }
     /// marks a thread read
     fn read(&mut self, thread: &str);
+    /// Starts a thread in `channel` with its first post (CreateThread; `text` may be empty): the thread, or the error
+    /// line in core's words (create.rs).
+    fn start_thread(&mut self, _channel: &str, _title: &str, _text: &str) -> Result<Thread, String> {
+        Err("this board can't start threads yet".into())
+    }
+    /// Makes a channel (CreateChannel): the channel, or the error line in core's words (a name that's taken).
+    fn create_channel(&mut self, _name: &str, _topic: Option<&str>) -> Result<Channel, String> {
+        Err("this board can't make channels yet".into())
+    }
+    /// The DM with someone, by handle (OpenDm): the one you have, else a new one; or the error line in core's words.
+    fn open_dm(&mut self, _handle: &str) -> Result<Channel, String> {
+        Err("this board can't open DMs yet".into())
+    }
     /// asks the data to reload (a live one asks core; the fixture has nothing to ask)
     fn refresh(&mut self) {}
     /// Goes up whenever what the methods give has changed (a live board's cache filling), so a view can draw again;
@@ -653,6 +689,18 @@ pub trait Board {
     fn trace_days(&self) -> Option<i32> {
         None
     }
+    /// Keeps agents' runs' words `days` days, 0 for good (`UpdateWorkspace {changes: {traceDays}}`, as Swift's
+    /// `setTraceDays`): `trace_days` is the new value at once, and core is told after. One core turns down is put back,
+    /// unless it's been changed since, and its line ("Couldn't change Traces kept for: …") waits in `take_refused`. An
+    /// Err: not yours to change (`owns_workspace`), or not known yet; nothing changed.
+    fn set_trace_days(&mut self, _days: i32) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// whether Traces kept for is yours to change: you're the workspace's owner or an admin (`GetWorkspace`'s `role`,
+    /// as Swift's `TraceKeep.canChange`); None: not loaded yet
+    fn owns_workspace(&self) -> Option<bool> {
+        None
+    }
     /// the vault's items by name, with their kind, note and expiry (`ListSecrets`): never a value, which core doesn't
     /// have
     fn secrets(&self) -> Vec<pb::Secret> {
@@ -714,13 +762,56 @@ pub trait Board {
     fn post_thread(&self, _post: &str) -> Option<String> {
         None
     }
+    /// the post whose side thread a post is in, once the board knows the post (GetPost's `side_of`); None: in its
+    /// thread's main stream, or not known yet
+    fn post_side_of(&self, _post: &str) -> Option<String> {
+        None
+    }
+    /// whether core has said it hasn't this post for you (GetPost: not found, or not yours to see), so a link to it
+    /// says so rather than waiting for its thread
+    fn post_gone(&self, _post: &str) -> bool {
+        false
+    }
 
-    // Pinned (docs/dev/pins.md; next-pinned). Read-only here: pinning and unpinning are VEL-46's.
+    // Pinned (docs/dev/pins.md; next-pinned).
 
     /// your pinned posts and side threads, the newest pin first (`ListPostPins`, kept current by `pin.added` and
     /// `pin.removed`); None until they're read
     fn pins(&self) -> Option<Vec<Pin>> {
         None
+    }
+
+    // Writes (VEL-46; writes.rs). Each shows at once and core is told after; one core turns down is put back as it
+    // was, and its line waits in `take_refused`. An Err: the board can't do it, and nothing changed.
+
+    /// whether you've pinned the post: Some(true) with its side thread, None not pinned (or not known)
+    fn pinned(&self, post: &str) -> Option<bool> {
+        self.pins().and_then(|l| l.iter().find(|p| p.post == post).map(|p| p.side))
+    }
+    /// pins it (`PinPost {post, side}`), with its side thread when `side`: pinned already, only its side changes
+    fn pin_post(&mut self, _post: &str, _side: bool) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// unpins it (`UnpinPost {post}`); one core says wasn't pinned is unpinned all the same
+    fn unpin_post(&mut self, _post: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// whether you follow the side thread of `root` (a post in its thread's main stream); None until your follows
+    /// are read (`ListFollows`, kept current by `follow.updated`)
+    fn following(&self, _root: &str) -> Option<bool> {
+        None
+    }
+    /// follows its side thread (`CreateFollow {post}`), or stops (`DeleteFollow {post}`)
+    fn follow(&mut self, _root: &str, _on: bool) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Stop on the banner: the pane's grant ends (`ControlPane {pane}` with no grant)
+    fn stop_control(&mut self, _pane: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// the lines of writes core turned down since last asked, each put back already ("Couldn't pin it: …")
+    fn take_refused(&mut self) -> Vec<String> {
+        vec![]
     }
 
     // Traces and telemetry (next-trace). Defaults say "nothing yet", so a board that hasn't these still builds.
@@ -867,6 +958,19 @@ pub struct FixtureBoard {
     status_lines: std::collections::HashMap<String, Vec<StatusLine>>,
     /// goes up with each change a test makes as the stream would bring it (`set_status`, `arrive`, `edit`): `version()`
     changes: u64,
+    /// side threads' replies, by (thread, root post), oldest first: never in the main stream (core's side threads)
+    sides: Vec<(String, String, Vec<Post>)>,
+    /// posts core answers GetPost for with not found (`post_gone`): a link may name one (`add_jump_threads`)
+    gone: std::collections::HashSet<String>,
+    /// your follows, and what writes have asked of core (writes.rs)
+    pub writes: writes::WritesFixture,
+    /// the threads and channels made here so far (create.rs): the next one's id
+    next_made: u64,
+    /// set: making a thread, a channel or a DM is refused from now on, saying this (create.rs)
+    pub create_refuse: Option<String>,
+    /// the workspace as GetWorkspace has it: its Traces kept for, and your role in it (a member unless a test makes
+    /// you its owner)
+    pub workspace: FixtureWorkspace,
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -1025,7 +1129,7 @@ impl FixtureBoard {
             ("thr_30003".to_string(), response_of(BLOCKS))];
         FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), mac_updates: true,
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
-            machines: Default::default(), controlled: controlled_from_env(), status_lines: Default::default(), changes: 0 }
+            machines: Default::default(), controlled: controlled_from_env(), status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default() }
     }
 
     /// The inputs answered as taken so far, applied to the panes' content as an extension would: a row ticked, a form's
@@ -1130,10 +1234,40 @@ impl FixtureBoard {
     /// Someone's post coming in at the end of its thread, as the stream would bring it.
     pub fn arrive(&mut self, post: Post) {
         let thread = post.thread.as_option().map(|t| t.id.clone()).unwrap_or_default();
+        // a side thread's reply goes there, and in the main stream only when it's sent also in the thread
+        if let Some(root) = post.side_of.as_option().map(|r| r.id.clone()) {
+            let also = post.also_in_thread;
+            self.side_reply(&thread, &root, post.clone());
+            self.changes += 1;
+            if !also {
+                return;
+            }
+        }
         if let Some((_, posts)) = self.posts.iter_mut().find(|(t, _)| *t == thread) {
             std::sync::Arc::make_mut(posts).push(post);
             self.changes += 1;
         }
+    }
+
+    /// A side thread's reply, kept with its side thread (oldest first).
+    fn side_reply(&mut self, thread: &str, root: &str, post: Post) {
+        match self.sides.iter_mut().find(|(t, r, _)| t == thread && r == root) {
+            Some((_, _, replies)) => replies.push(post),
+            None => self.sides.push((thread.to_string(), root.to_string(), vec![post])),
+        }
+    }
+
+    /// A side thread of `n` replies under `root` in `thread`, by `who` (a member's name), each reply's words
+    /// `words(i)`: a scenario's side thread, as its stand-in core would have it.
+    pub fn add_side(&mut self, thread: &str, root: &str, n: usize, who: &str, words: impl Fn(usize) -> String) {
+        for i in 0..n {
+            self.next_post += 1;
+            let post: Post = from(json!({"id": format!("post_{}", self.next_post), "thread": {"id": thread},
+                "author": {"id": format!("mem_{who}"), "name": who}, "createdAt": format!("2026-11-07T08:{:02}:00Z", i.min(59)),
+                "sideOf": {"id": root}, "blocks": [{"id": format!("block_{}", self.next_post), "text": {"markdown": words(i)}}]}));
+            self.side_reply(thread, root, post);
+        }
+        self.changes += 1;
     }
 
     /// A post edited in place (its words, its ask answered), as the stream would bring it: the post with its id.
@@ -1145,6 +1279,32 @@ impl FixtureBoard {
                 return;
             }
         }
+    }
+
+    /// Two threads for jumps to posts, as the Mac app's keys-smoke has its own core for them (main.swift's
+    /// jumpChecks), in #pm-pointman: "Jumps", thread 5000 of 300 posts (post_5000 its first, post_5299 its newest:
+    /// longer than a page of ListPosts), and "Another thread", 6000 of 30. post_5401 is gone: GetPost says not found
+    /// (`post_gone`).
+    pub fn add_jump_threads(&mut self) {
+        let at = |id: u64| 1_792_300_000 + (id % 1000) as i64 * 60;
+        for (thread, title, n) in [(5000u64, "Jumps", 300u64), (6000, "Another thread", 30)] {
+            let list: Vec<Post> = (thread..thread + n)
+                .map(|id| {
+                    let (who, name) = if id % 2 == 0 { ("mem_2", "james") } else { ("mem_20805", "velocity") };
+                    from(json!({"id": format!("post_{id}"), "thread": {"id": format!("thr_{thread}")},
+                                "author": {"id": who, "name": name}, "createdAt": iso(at(id)),
+                                "blocks": [{"id": format!("block_{id}"), "text": {"markdown": format!("Post {id} of the long thread.")}}]}))
+                })
+                .collect();
+            self.threads.push(("ch_3".into(), from(json!({
+                "id": format!("thr_{thread}"), "channel": {"id": "ch_3"}, "title": title, "startedBy": {"id": "mem_2", "name": "james"},
+                "createdAt": iso(at(thread)), "replies": n - 1, "preview": format!("Post {thread} of the long thread."),
+                "lastPostAt": iso(at(thread + n - 1)),
+            }))));
+            self.posts.push((format!("thr_{thread}"), std::sync::Arc::new(list)));
+        }
+        self.gone.insert("post_5401".into());
+        self.changes += 1;
     }
 
     pub fn uploads(&self) -> &[(String, Attachment, Vec<u8>)] {
@@ -1323,30 +1483,15 @@ impl Board for FixtureBoard {
     }
 
     fn move_task(&mut self, task: &str, state: &str) -> Option<Task> {
-        let (_, category) = STATES.iter().find(|(n, _)| *n == state)?;
-        let at = self.tasks.iter_mut().find(|t| t.id == task || t.r#ref == task)?;
-        let mut v = serde_json::to_value(&*at).ok()?;
-        let work = v.as_object_mut()?.entry("work").or_insert_with(|| json!({}));
-        let w = work.as_object_mut()?;
-        w.insert("state".into(), json!({"kind": "task", "name": state, "category": category}));
-        let now = "2026-11-07T09:00:00Z";
-        match *category {
-            "CATEGORY_DONE" => {
-                w.insert("closedAt".into(), json!(now));
-                w.entry("startedAt").or_insert(json!(now));
-            }
-            "CATEGORY_ACTIVE" | "CATEGORY_REVIEW" => {
-                w.remove("closedAt");
-                w.entry("startedAt").or_insert(json!(now));
-            }
-            _ => {
-                w.remove("closedAt");
-            }
-        }
-        let rev = w.get("revision").and_then(|r| r.as_i64()).unwrap_or(0) + 1;
-        w.insert("revision".into(), json!(rev));
-        *at = from(v);
-        Some(at.clone())
+        self.write_move(task, state, false)
+    }
+
+    fn undo_move(&mut self, task: &str, back: &str) -> Option<Task> {
+        self.write_move(task, back, true)
+    }
+
+    fn replan(&mut self, item: &str, end: PlanEnd, day: Option<Ymd>) -> Result<(), String> {
+        self.write_replan(item, end, day)
     }
 
     fn panes(&self) -> Vec<Pane> {
@@ -1497,6 +1642,19 @@ impl Board for FixtureBoard {
         self.posts.iter().find(|(t, _)| t == thread).map(|(_, p)| p.clone()).unwrap_or_default()
     }
 
+    fn side_posts(&self, thread: &str, root: &str) -> Vec<Post> {
+        let main = self.posts_shared(thread);
+        let Some(first) = main.iter().find(|p| p.id == root).cloned() else { return vec![] };
+        // its replies: those kept with it, and those sent also in the thread (in the main stream too)
+        let mut replies: Vec<Post> = main.iter().filter(|p| p.side_of.as_option().is_some_and(|r| r.id == root)).cloned().collect();
+        if let Some((_, _, kept)) = self.sides.iter().find(|(t, r, _)| t == thread && r == root) {
+            let more: Vec<Post> = kept.iter().filter(|p| !replies.iter().any(|q| q.id == p.id)).cloned().collect();
+            replies.extend(more);
+        }
+        replies.sort_by_key(|p| p.created_at.as_option().map(|t| (t.seconds, t.nanos)).unwrap_or_default());
+        std::iter::once(first).chain(replies).collect()
+    }
+
     fn post_count(&self, thread: &str) -> usize {
         self.posts.iter().find(|(t, _)| t == thread).map_or(0, |(_, p)| p.len())
     }
@@ -1515,11 +1673,40 @@ impl Board for FixtureBoard {
     }
 
     fn activity(&self, thread: &str) -> Vec<PostActivity> {
-        self.context.iter().find(|(t, _)| t == thread).map(|(_, r)| r.activity.clone()).unwrap_or_default()
+        let mut out = self.context.iter().find(|(t, _)| t == thread).map(|(_, r)| r.activity.clone()).unwrap_or_default();
+        // a side thread kept here counts its replies, as core's activity would
+        for (_, root, replies) in self.sides.iter().filter(|(t, _, _)| t == thread) {
+            let last = replies.last();
+            let side = json!({"count": replies.len(), "last": last.map(|p| json!({"id": p.id})),
+                "lastAt": last.and_then(|p| p.created_at.as_option().map(|t| t.seconds)).map(iso),
+                "people": last.and_then(|p| p.author.as_option().map(|a| vec![json!({"id": a.id, "name": a.name})])).unwrap_or_default()});
+            match out.iter_mut().find(|a| a.post.as_option().is_some_and(|p| &p.id == root)) {
+                Some(a) => a.side = from::<pb::SideThread>(side).into(),
+                None => out.push(from(json!({"post": {"id": root}, "side": side}))),
+            }
+        }
+        out
     }
 
     fn linked(&self, thread: &str) -> Linked {
-        self.context.iter().find(|(t, _)| t == thread).and_then(|(_, r)| r.linked.as_option().cloned()).unwrap_or_default()
+        let mut linked =
+            self.context.iter().find(|(t, _)| t == thread).and_then(|(_, r)| r.linked.as_option().cloned()).unwrap_or_default();
+        // each file its posts show, summed up as core sends them in ListPosts' linked (its name and kind)
+        use pb::__buffa::oneof::block::Family;
+        for post in self.posts(thread) {
+            for b in &post.blocks {
+                let Some(Family::Files(f)) = &b.family else { continue };
+                for id in f.files.iter().filter_map(|x| x.file.as_option().map(|r| r.id.clone())) {
+                    if linked.files.iter().any(|s| s.id == id) {
+                        continue;
+                    }
+                    if let Some(file) = self.files.file(&id) {
+                        linked.files.push(from(json!({"id": id, "name": file.name, "kind": files::kind_name(&file)})));
+                    }
+                }
+            }
+        }
+        linked
     }
 
     fn status(&self, thread: &str) -> Vec<StatusLine> {
@@ -1598,9 +1785,19 @@ impl Board for FixtureBoard {
             v["sideOf"] = json!({"id": p});
         }
         let post: Post = from(v);
-        if let Some((_, list)) = self.posts.iter_mut().find(|(t, _)| t == thread) {
-            std::sync::Arc::make_mut(list).push(post.clone());
+        match &out.side_of {
+            // a side thread's reply: in its side thread, not the main stream (as core keeps it)
+            Some(root) => {
+                self.side_reply(thread, root, post.clone());
+                self.replied_in(root);
+            }
+            None => {
+                if let Some((_, list)) = self.posts.iter_mut().find(|(t, _)| t == thread) {
+                    std::sync::Arc::make_mut(list).push(post.clone());
+                }
+            }
         }
+        self.changes += 1;
         if let Some((_, t)) = self.threads.iter_mut().find(|(_, t)| t.id == thread) {
             t.replies += 1;
         }
@@ -1609,7 +1806,7 @@ impl Board for FixtureBoard {
     }
 
     fn profile(&self) -> Option<Member> {
-        Some(settings_fixture::profile())
+        Some(self.workspace.me(settings_fixture::profile()))
     }
 
     fn connection(&self) -> Connection {
@@ -1657,7 +1854,15 @@ impl Board for FixtureBoard {
     }
 
     fn trace_days(&self) -> Option<i32> {
-        Some(settings_fixture::TRACE_DAYS)
+        Some(self.workspace.trace_days)
+    }
+
+    fn set_trace_days(&mut self, days: i32) -> Result<(), String> {
+        self.write_trace_days(days)
+    }
+
+    fn owns_workspace(&self) -> Option<bool> {
+        Some(self.workspace.owns())
     }
 
     fn secrets(&self) -> Vec<pb::Secret> {
@@ -1678,6 +1883,34 @@ impl Board for FixtureBoard {
 
     fn pins(&self) -> Option<Vec<Pin>> {
         self.pins.clone()
+    }
+
+    fn pinned(&self, post: &str) -> Option<bool> {
+        self.pins.as_ref()?.iter().find(|p| p.post == post).map(|p| p.side)
+    }
+
+    fn pin_post(&mut self, post: &str, side: bool) -> Result<(), String> {
+        self.write_pin(post, side)
+    }
+
+    fn unpin_post(&mut self, post: &str) -> Result<(), String> {
+        self.write_unpin(post)
+    }
+
+    fn following(&self, root: &str) -> Option<bool> {
+        Some(self.writes.follows.iter().any(|r| r == root))
+    }
+
+    fn follow(&mut self, root: &str, on: bool) -> Result<(), String> {
+        self.write_follow(root, on)
+    }
+
+    fn stop_control(&mut self, pane: &str) -> Result<(), String> {
+        self.write_stop(pane)
+    }
+
+    fn take_refused(&mut self) -> Vec<String> {
+        self.take_turned_down()
     }
 
     fn today(&self) -> Option<today::Today> {
@@ -1722,7 +1955,21 @@ impl Board for FixtureBoard {
     }
 
     fn post_thread(&self, post: &str) -> Option<String> {
-        self.posts.iter().find(|(_, ps)| ps.iter().any(|p| p.id == post)).map(|(t, _)| t.clone())
+        self.posts
+            .iter()
+            .find(|(_, ps)| ps.iter().any(|p| p.id == post))
+            .map(|(t, _)| t.clone())
+            .or_else(|| self.sides.iter().find(|(_, _, ps)| ps.iter().any(|p| p.id == post)).map(|(t, _, _)| t.clone()))
+    }
+
+    fn post_side_of(&self, post: &str) -> Option<String> {
+        self.sides.iter().find(|(_, _, ps)| ps.iter().any(|p| p.id == post)).map(|(_, r, _)| r.clone()).or_else(|| {
+            self.posts.iter().flat_map(|(_, ps)| ps.iter()).find(|p| p.id == post).and_then(|p| p.side_of.as_option().map(|r| r.id.clone()))
+        })
+    }
+
+    fn post_gone(&self, post: &str) -> bool {
+        self.gone.contains(post)
     }
 
     fn trace(&self, thread: &str) -> Option<pb::WaterfallView> {
@@ -1833,6 +2080,18 @@ impl Board for FixtureBoard {
                 }
             }
         }
+    }
+
+    fn start_thread(&mut self, channel: &str, title: &str, text: &str) -> Result<Thread, String> {
+        self.make_thread(channel, title, text)
+    }
+
+    fn create_channel(&mut self, name: &str, topic: Option<&str>) -> Result<Channel, String> {
+        self.make_channel(name, topic)
+    }
+
+    fn open_dm(&mut self, handle: &str) -> Result<Channel, String> {
+        self.dm_with(handle)
     }
 
     fn workflows(&self) -> Vec<Workflow> {
@@ -2156,7 +2415,7 @@ mod tests {
         let b = FixtureBoard::new();
         let me = b.profile().unwrap();
         assert_eq!(me.handle, "james");
-        assert_eq!(me.role, pb::member::Role::ROLE_OWNER);
+        assert_eq!(me.role, pb::member::Role::ROLE_OWNER, "the workspace's owner, unless a test makes you a member");
         assert!(b.connection().live);
         let devices = b.devices();
         assert_eq!(devices.len(), 4);
@@ -2379,6 +2638,32 @@ mod tests {
         assert_eq!(p.reply_to.as_option().map(|r| r.id.clone()), Some(to.clone()));
         let side = b.send("thr_30001", Outgoing { text: "aside".into(), side_of: Some(to.clone()), ..Default::default() }).unwrap();
         assert_eq!(side.side_of.as_option().map(|r| r.id.clone()), Some(to));
+    }
+
+    /// A side thread, as core keeps it: the post first, then its replies, oldest first; a reply sent there stays out
+    /// of the main stream; one sent also in the thread is in both; the root's activity counts its replies.
+    #[test]
+    fn a_side_thread_is_its_post_then_its_replies_out_of_the_main_stream() {
+        let mut b = FixtureBoard::new();
+        let root = b.posts("thr_30001")[0].id.clone();
+        let main = b.posts("thr_30001").len();
+        b.add_side("thr_30001", &root, 3, "loupe", |i| format!("reply {i}"));
+        let mine = b.send("thr_30001", Outgoing { text: "mine".into(), side_of: Some(root.clone()), ..Default::default() }).unwrap();
+        let side = b.side_posts("thr_30001", &root);
+        let words: Vec<String> = side.iter().map(post_text).collect();
+        assert_eq!(side[0].id, root, "the post first");
+        assert_eq!(&words[1..], ["reply 0", "reply 1", "reply 2", "mine"], "then its replies, oldest first");
+        assert_eq!(b.posts("thr_30001").len(), main, "none in the main stream");
+        assert!(!b.posts("thr_30001").iter().any(|p| p.id == mine.id));
+        let count = b.activity("thr_30001").iter().find(|a| a.post.as_option().is_some_and(|p| p.id == root)).and_then(|a| a.side.as_option().map(|s| s.count));
+        assert_eq!(count, Some(4), "its activity counts the replies");
+        let mut also: Post = from(json!({"id": "post_also", "thread": {"id": "thr_30001"}, "author": {"id": "mem_2", "name": "james"},
+            "createdAt": "2026-11-07T10:00:00Z", "sideOf": {"id": root}, "alsoInThread": true, "blocks": []}));
+        also.also_in_thread = true;
+        b.arrive(also);
+        assert!(b.posts("thr_30001").iter().any(|p| p.id == "post_also"), "also in the thread: in the main stream");
+        assert_eq!(b.side_posts("thr_30001", &root).iter().filter(|p| p.id == "post_also").count(), 1, "and once in the side thread");
+        assert!(b.side_posts("thr_30001", "post_none").is_empty(), "no such post: nothing");
     }
 
     #[test]

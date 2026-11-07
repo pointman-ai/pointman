@@ -27,6 +27,11 @@ use super::{Area, Root};
 use crate::kept::{self, SAxis, SNode, SPanel, Saved, SavedLayout, Store, What};
 use crate::terminals::{self, PanelEvent, TerminalPanel};
 
+/// side threads, inside their thread's panel or in panels of their own (a child of this module)
+#[path = "sides.rs"]
+pub mod sides;
+pub use sides::{Side, SidePlace};
+
 /// the panels' node ids: 40_000 to 49_999. A panel's: 40_100 + 40 a place (its tile id mod 200) + one of these
 pub const A_PANELS: u64 = 40_000;
 pub const A_PANEL0: u64 = 40_100;
@@ -127,6 +132,8 @@ pub enum Panel {
     Pinned(Entity<next_pinned::PinnedView>),
     /// your machines: what's wrong first, each with its nodes (ThreadListView.swift's MachinesListView), read-only
     Machines(Entity<next_machines::MachinesView>),
+    /// a side thread in a panel of its own (moved out of its thread's, ⇧⌘O)
+    Side(Side),
     /// a panel the Mac app left that Next can't show yet (a terminal, a file, a page…): kept as it came, so saving the
     /// window doesn't lose it
     Kept(Map<String, Value>),
@@ -166,6 +173,10 @@ pub struct Panels {
     /// instructions put away (Hide, Esc), by panel id: the text that was, so others coming show again. This Mac's alone,
     /// never the layout's (PaneInstructionsHidden)
     pub hidden: HashMap<String, String>,
+    /// each thread panel's side thread open inside it, by the panel's key (InPanelSides.open)
+    pub inside: HashMap<String, Side>,
+    /// the panels whose side thread has the keys: inside one, its half; the rest, their main stream (InPanelSides.keyed)
+    pub keyed: std::collections::HashSet<String>,
     /// a Project panel's project from a kept layout, by its panel's key, until its board has loaded and opens it
     pub wants: HashMap<String, String>,
     /// where the panels are kept, and what was written there last
@@ -199,6 +210,8 @@ impl Panels {
             sides: None,
             specs: HashMap::new(),
             hidden: HashMap::new(),
+            inside: HashMap::new(),
+            keyed: Default::default(),
             wants: HashMap::new(),
             store: Store::None,
             kept: vec![],
@@ -246,7 +259,8 @@ impl Panels {
             Panel::Terminal(v, _) => Some(v.focus_handle(cx)),
             Panel::Pinned(v) => Some(v.focus_handle(cx)),
             Panel::Machines(v) => Some(v.focus_handle(cx)),
-            Panel::Thread(_) | Panel::Kept(_) => None,
+            // a side thread's keys are its own (sides::side_key), the window's go on
+            Panel::Thread(_) | Panel::Kept(_) | Panel::Side(_) => None,
         }
     }
 
@@ -491,6 +505,8 @@ impl Root {
         let Some(Panel::Thread(Some(slot))) = self.panels.held.remove(key) else {
             return;
         };
+        // the posts it leaves let their ring (h/l) go
+        self.ring_off(cx);
         let mine = Slot {
             thread: self.current_thread(),
             posts_view: self.posts_view.take(),
@@ -713,6 +729,11 @@ impl Root {
             // a workflow's instructions over the one panel too, with its place for their nodes
             let tile = self.panels.tiles.focused;
             let card = self.instructions_element(tile, cx);
+            // a side thread open inside it: the two halves
+            let thread = match self.panels.key_of(tile).and_then(|k| self.panels.inside.get(&k)) {
+                Some(side) => self.split_element(thread, side, tile, cx),
+                None => thread,
+            };
             return div()
                 .relative()
                 .flex_1()
@@ -1084,6 +1105,7 @@ impl Root {
             Some(Panel::Terminal(v, _)) => (terminals::panel_title(v, cx), v.clone().into_any_element()),
             Some(Panel::Pinned(v)) => ("Pinned".into(), v.clone().into_any_element()),
             Some(Panel::Machines(v)) => ("Machines".into(), v.clone().into_any_element()),
+            Some(Panel::Side(s)) => ("Side thread".into(), self.side_element(s, id, false, cx)),
             Some(Panel::Kept(c)) => {
                 let title = kept::title(c);
                 let body = div()
@@ -1100,6 +1122,11 @@ impl Root {
                     .child(div().text_xs().child("Kept as the Mac app left it."));
                 (title, body.into_any_element())
             }
+        };
+        // a side thread open inside a thread panel: the two halves
+        let body = match key.as_ref().and_then(|k| self.panels.inside.get(k)) {
+            Some(side) => self.split_element(body, side, id, cx),
+            None => body,
         };
         let bar = div()
             .id(("panel-bar", id as usize))
@@ -1278,6 +1305,8 @@ impl Root {
                 Panel::Panes(v) => (5, v.entity_id()),
                 Panel::Pinned(v) => (6, v.entity_id()),
                 Panel::Machines(v) => (7, v.entity_id()),
+                // a side thread's views are in the tree in its own scope (side_screens)
+                Panel::Side(_) => continue,
                 // each terminal panel and its terminal, in its panel's scope (`scope_thread_panels`)
                 Panel::Terminal(v, _) => {
                     out.push(v.entity_id());
@@ -1354,6 +1383,7 @@ impl Root {
                 Some(Panel::Panes(_)) => "Extensions".into(),
                 Some(Panel::Pinned(_)) => "Pinned".into(),
                 Some(Panel::Machines(_)) => "Machines".into(),
+                Some(Panel::Side(_)) => "Side thread".into(),
                 Some(Panel::Terminal(v, _)) => match terminals::panel_shows(v, cx) {
                     Some(_) => format!("Terminal: {}", terminals::panel_title(v, cx)),
                     None => "Terminal".into(),
@@ -1467,12 +1497,12 @@ impl Root {
     }
 
     /// Keeps an eye on a trace navigator: ⌥↩ (or its button) pops its trace out into a panel here.
-    /// A pin opened in a Pinned panel: its post, in its thread in the window's thread panel. A side pin's side thread
-    /// isn't in Pointman Next yet: its root post, in its thread, and the status says so.
+    /// A pin opened in a Pinned panel: its post, in its thread in the window's thread panel; a side pin's side thread
+    /// inside it. One unpinned there: at once, with Undo (writes.rs).
     pub(super) fn watch_pinned(v: &Entity<next_pinned::PinnedView>, window: &mut Window, cx: &mut Context<Self>) {
-        cx.subscribe_in(v, window, |r: &mut Root, _, e: &next_pinned::PinnedEvent, _, cx| {
-            let next_pinned::PinnedEvent::Open { thread, post, side } = e;
-            r.open_pin(thread, post, *side, cx);
+        cx.subscribe_in(v, window, |r: &mut Root, _, e: &next_pinned::PinnedEvent, _, cx| match e {
+            next_pinned::PinnedEvent::Open { thread, post, side } => r.open_pin(thread, post, *side, cx),
+            next_pinned::PinnedEvent::Unpin { post } => r.set_pin(post, None, true, cx),
         })
         .detach();
     }
@@ -1484,8 +1514,9 @@ impl Root {
         } else {
             // a deleted post's pin: its thread, at its start
             self.reveal(thread, post);
+            // a side pin: its side thread, inside the thread's panel
             if side {
-                self.status = "Side threads aren't in Pointman Next yet: its post, in its thread".into();
+                self.side_wanted = Some((thread.to_string(), post.to_string(), None));
             }
         }
         cx.notify();
@@ -2050,6 +2081,7 @@ impl Root {
             Panel::Panes(_) => What::Extensions,
             Panel::Pinned(_) => What::Pinned,
             Panel::Machines(_) => What::Machines,
+            Panel::Side(s) => What::Side(s.thread.clone(), s.root.clone()),
             Panel::Terminal(v, came) => {
                 let spec = terminals::panel_spec(v, cx);
                 // as the layout had it (the Mac app's session too) while it's on the same terminal
@@ -2089,7 +2121,7 @@ impl Root {
         }
         let tree = self.kept_node(&self.panels.tiles.root, cx);
         let focused = self.panels.ids.get(&self.panels.tiles.focused).cloned().unwrap_or_default();
-        Saved { tree, focused, layouts: self.panels.layouts.clone(), current: self.panels.current, sides: self.panels.sides.clone() }
+        Saved { tree, focused, layouts: self.panels.layouts.clone(), current: self.panels.current, sides: self.kept_sides() }
     }
 
     /// Writes the panels where they're kept if they've changed since they were last (each change, as Swift's persist(),
@@ -2116,6 +2148,9 @@ impl Root {
         self.panels.current = saved.current;
         self.panels.sides = saved.sides.clone();
         self.show_tree(&saved.tree, &saved.focused, None, window, cx);
+        if let Some(sides) = &saved.sides {
+            self.open_kept_sides(sides, window, cx);
+        }
         self.panels.kept = self.saved_panels(cx).bytes();
     }
 
@@ -2298,6 +2333,7 @@ impl Root {
                     What::Traces => self.make_panel(Kind::Traces, window, cx),
                     What::Trace(t) => Some(self.trace_panel(t.clone(), window, cx)),
                     What::Terminal(_) => self.terminal_panel(panel.content.clone(), window, cx),
+                    What::Side(t, r) => Some(Panel::Side(self.make_side(t, r, window, cx))),
                     What::Kept(_) => panel.content.clone().map(Panel::Kept),
                 };
                 let content = match made {
@@ -2325,11 +2361,20 @@ impl Root {
             let v = cx.new(|cx| next_posts::ThreadView::new(self.board.clone(), t, cx));
             next_ui::a11y::add_screen_for(cx, self.window_id, &v);
             let root = cx.weak_entity();
+            let thread = t.clone();
             v.update(cx, |v, _| {
-                v.on_event(move |e, cx| {
-                    if let next_posts::ctx::PostEvent::Open(link) = e {
+                v.on_event(move |e, cx| match e {
+                    next_posts::ctx::PostEvent::Open(link) => {
                         let _ = root.update(cx, |r, cx| r.open_link(&link, cx));
                     }
+                    next_posts::ctx::PostEvent::OpenSide(post) => {
+                        let thread = thread.clone();
+                        let _ = root.update(cx, |r, cx| {
+                            r.side_wanted = Some((thread, post, None));
+                            cx.notify();
+                        });
+                    }
+                    _ => {}
                 })
             });
             reply.update(cx, |r, cx| r.open_quiet(next_reply::Target::thread(t), cx));
@@ -2586,6 +2631,9 @@ mod tests {
             assert_eq!(s.tree.shape(), "h62(thread,v40(v50(project,inbox),h30(terminal,·)))", "the same panels, places and sizes");
             assert_eq!(json(&s.bytes()), json(SWIFT), "kept again, it's what Swift wrote");
             assert_eq!(r.current_thread().as_deref(), Some("thr_28818"), "the thread panel has the window's views, on its thread");
+            let inside: Vec<(String, String)> = r.panels.inside.values().map(|s| (s.thread.clone(), s.root.clone())).collect();
+            assert_eq!(inside, [("thr_28818".to_string(), "post_42078".to_string())], "the side thread the Mac app left inside it, open again");
+            assert_eq!(r.panels.keyed.len(), 1, "with the keys, as it had them");
             assert_eq!(r.panels.ids.get(&r.panels.tiles.focused).map(String::as_str), Some("22222222-2222-4222-8222-222222222222"));
             match r.panels.focused_panel() {
                 Some(Panel::Project(v)) => assert_eq!(v.read(cx).open_key(), Some("VEL"), "the focused panel: VEL's board"),
@@ -2640,7 +2688,7 @@ mod tests {
         cx.update(|_, cx| root.update(cx, |r, cx| r.sync_board(cx)));
         let written = Saved::read(&std::fs::read(&file).unwrap()).expect("Swift's shape still");
         assert_eq!(written.tree.shape(), "h50(thread,v40(v50(project,inbox),h30(terminal,·)))");
-        assert_eq!(written.sides, Saved::read(SWIFT).unwrap().sides, "the side thread Next doesn't open, kept");
+        assert_eq!(written.sides, Saved::read(SWIFT).unwrap().sides, "the side thread inside the thread panel, kept as the Mac app keeps it");
         // and another window opened from it has it
         let (again, cx2) = cx.add_window_view(|window, cx| Root::new(next_board::fixture(), Settings::default(), window, cx));
         let f = file.clone();
@@ -3076,7 +3124,7 @@ mod tests {
     }
 
     /// What goes here?'s Pinned (the Mac app's Inbox panel on its Pinned list): your pins, newest first, with the keys;
-    /// ↩ opens a pin's post in its thread (a side pin's root post, saying side threads aren't here yet); j and ↩ the
+    /// ↩ opens a pin's post in its thread (a side pin's side thread too, inside the thread's panel); j and ↩ the
     /// next; the panel is kept as the Mac app keeps it.
     #[gpui::test]
     fn the_pinned_row_lists_your_pins_and_opens_them_by_keys(cx: &mut TestAppContext) {
@@ -3101,7 +3149,8 @@ mod tests {
             assert_eq!(r.current_thread().as_deref(), Some("thr_28818"));
             let at = r.post_ix.and_then(|i| r.board.borrow().posts("thr_28818").get(i).map(|p| p.id.clone()));
             assert_eq!(at.as_deref(), Some("post_37436"), "its post, selected");
-            assert!(r.status.contains("Side threads aren't in Pointman Next yet"), "{}", r.status);
+            let inside: Vec<(String, String)> = r.panels.inside.values().map(|s| (s.thread.clone(), s.root.clone())).collect();
+            assert_eq!(inside, [("thr_28818".to_string(), "post_37436".to_string())], "a side pin: its side thread, inside the thread's panel");
         });
         // back to the panel: j, ↩ opens the next, not a side pin
         cx.update(|window, cx| pinned.update(cx, |v, cx| v.take_keys(window, cx)));

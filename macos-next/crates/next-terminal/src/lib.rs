@@ -295,10 +295,10 @@ pub fn sweep() -> impl IntoElement {
         canvas(
             |_, _, _| (),
             |_, _, window, _| {
-                if native() {
-                    if let Some(v) = gpui_view(window) {
-                        host::sweep(v);
-                    }
+                if native()
+                    && let Some(v) = gpui_view(window)
+                {
+                    host::sweep(v);
                 }
             },
         )

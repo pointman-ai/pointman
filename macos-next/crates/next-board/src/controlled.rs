@@ -3,7 +3,7 @@
 //! device, until}` to every app of the person. The Mac it names shows a banner while a grant holds; another Mac, or a
 //! device with no node (no machine here), shows nothing. A grant ends when `until` passes or a `pane.controlled` with
 //! none comes. Core names the machine by its name only (src/messageboard/typed/events.py), so that's what's matched,
-//! with its id as well should one come. Stop, which ends a grant on core, is a write (VEL-46): not here yet.
+//! with its id as well should one come. Stop ends a grant on core (`Board::stop_control`, writes.rs).
 
 use crate::pb;
 
@@ -61,9 +61,20 @@ impl Controlled {
         self.grants.is_empty()
     }
 
-    /// The pane's grant is over (Stop, once it's here, or ended).
+    /// The pane's grant is over (Stop, or ended).
     pub fn end(&mut self, pane: &str) {
         self.grants.retain(|g| g.pane != pane);
+    }
+
+    /// The pane's grant, if one holds (for Stop to put back should core turn it down).
+    pub fn grant(&self, pane: &str) -> Option<Grant> {
+        self.grants.iter().find(|g| g.pane == pane).cloned()
+    }
+
+    /// A grant back as it was: Stop turned down.
+    pub fn put(&mut self, g: Grant) {
+        self.end(&g.pane);
+        self.grants.push(g);
     }
 
     /// This Mac's grants that still hold at `now`, the first heard first. `name` is this Mac's machine as its node

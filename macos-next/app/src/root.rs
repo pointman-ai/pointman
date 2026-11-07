@@ -39,8 +39,14 @@ pub mod jump;
 /// Keyboard Shortcuts (⌘/), a sheet over the window
 #[path = "keymap.rs"]
 pub mod keymap;
+/// New Thread, New Channel, New Direct Message (⌘N ⌥⌘N ⇧⌘N), sheets over the window that write to the board
+#[path = "sheets.rs"]
+pub mod sheets;
 #[path = "updates.rs"]
 pub mod updates;
+/// board writes from the window: pins and Undo, follows, Stop (VEL-46)
+#[path = "writes.rs"]
+pub mod writes;
 /// the banner while this Mac is controlled from another device, a window of its own
 #[path = "banner.rs"]
 pub mod banner;
@@ -98,7 +104,7 @@ pub struct Root {
     /// the trace navigator and the telemetry board, made when their sidebar row is first opened
     traces: Option<Entity<next_trace::NavigatorView>>,
     telemetry: Option<Entity<next_trace::TelemetryView>>,
-    projects: Option<Entity<next_projects::ProjectsView>>,
+    pub projects: Option<Entity<next_projects::ProjectsView>>,
     files: Option<Entity<next_files::FilesView>>,
     workflows: Option<Entity<next_workflows::WorkflowsView>>,
     /// the Terminals screen and the terminal beside the open thread (terminals.rs)
@@ -169,15 +175,23 @@ pub struct Root {
     /// the banner's window while this Mac is controlled from another device (banner.rs), and the line it shows
     pub banner: Option<gpui::WindowHandle<banner::Banner>>,
     pub banner_line: Option<String>,
+    /// a pin or unpin Undo is offered for (writes.rs)
+    pub pin_undo: Option<writes::PinUndo>,
+    /// the banner's Stop, turned down: why, under its words
+    pub banner_problem: Option<String>,
     /// the footer as the board has it: (this Mac's node online, live updates)
     footer: (bool, bool),
     /// Open a Reference… (⌥⌘L) while its picker is up (refs.rs)
     pub refs: Option<refs::Refs>,
     /// a click on one of its rows from the accessibility tree, opened on the next draw
     refs_deferred: Option<refs::Ref>,
+    /// a link to a post in a side thread: (its thread, the side thread's post, the post), opened as the frame draws
+    pub side_wanted: Option<(String, String, Option<String>)>,
     /// Jump To… (⌘K) while its sheet is up (jump.rs)
     pub jump: Option<jump::Jump>,
     jump_deferred: Option<jump::Item>,
+    /// New Thread, New Channel or New Direct Message while its sheet is up (sheets.rs)
+    pub sheet: Option<sheets::Sheet>,
     /// Keyboard Shortcuts' sheet is up (keymap.rs)
     pub keymap: bool,
     /// checking for a newer Pointman Next, and its prompt (updates.rs)
@@ -272,11 +286,15 @@ impl Root {
             machine_here: None,
             banner: None,
             banner_line: None,
+            pin_undo: None,
+            banner_problem: None,
             footer: (false, true),
             refs: None,
             refs_deferred: None,
+            side_wanted: None,
             jump: None,
             jump_deferred: None,
+            sheet: None,
             keymap: false,
             updater: next_updates::Updater::for_launch(env!("CARGO_PKG_VERSION")),
             update_shown: None,
@@ -368,6 +386,8 @@ impl Root {
         self.open_wanted_projects(cx);
         // this Mac's banner, every poll: a grant runs out without a word from core
         self.sync_banner(cx);
+        // writes core turned down since the last poll, and Undo's time
+        self.sync_writes(cx);
         if let Some((link, since)) = self.pending_link.clone() {
             if since.elapsed() > PENDING_LINK {
                 self.pending_link = None;
@@ -573,25 +593,34 @@ impl Root {
                 }
             }
             Link::Thread { thread, post } => {
-                if !self.open_thread_found(&thread) {
+                if !self.show_thread(&thread, cx) {
                     self.status = format!("Couldn't find {} on this board", links::words(link));
                     return true;
                 }
-                if let Some(post) = post {
-                    self.reveal(&thread, &post);
+                if let Some(post) = post
+                    && !self.reveal(&thread, &post)
+                {
+                    return self.not_in_thread(link, &thread, &post, cx);
                 }
             }
             Link::Post(post) => {
                 let Some(thread) = self.board.borrow().post_thread(&post) else {
+                    if self.board.borrow().post_gone(&post) {
+                        self.status = gone_post(&post);
+                        cx.notify();
+                        return true;
+                    }
                     self.pending_link = Some((link.to_string(), Instant::now()));
                     self.status = format!("Opening {}…", links::words(link));
                     return false;
                 };
-                if self.current_thread().as_deref() != Some(thread.as_str()) && !self.open_thread_found(&thread) {
+                if !self.show_thread(&thread, cx) {
                     self.status = format!("Couldn't find {} on this board", links::words(link));
                     return true;
                 }
-                self.reveal(&thread, &post);
+                if !self.reveal(&thread, &post) {
+                    return self.not_in_thread(link, &thread, &post, cx);
+                }
             }
             Link::Task(task) => {
                 let Some(place) = self.task_place(&task) else {
@@ -616,13 +645,68 @@ impl Root {
         true
     }
 
-    /// A link's post in the open thread: selected, with the keys in the posts, once they're drawn.
-    fn reveal(&mut self, thread: &str, post: &str) {
-        let Some(ix) = self.board.borrow().posts(thread).iter().position(|p| p.id == post) else { return };
+    /// A link's post in the open thread: selected, with the keys in the posts, once they're drawn (the posts view
+    /// scrolls to it, its bar on its leading edge). False: the thread's posts as the board has them haven't it.
+    fn reveal(&mut self, thread: &str, post: &str) -> bool {
+        let Some(ix) = self.board.borrow().posts(thread).iter().position(|p| p.id == post) else { return false };
         self.area = Area::Thread;
         self.post_ix = Some(ix);
         self.post_list.scroll_to_reveal_item(ix);
         self.reveal_post = Some(ix);
+        true
+    }
+
+    /// A link's thread on screen, the Mac app's way (PostJumps): the thread panel already showing it gets the focus,
+    /// with the window's views; the open thread stays as it is; else it opens in the window's thread panel. False: no
+    /// channel here has it.
+    fn show_thread(&mut self, thread: &str, cx: &mut Context<Self>) -> bool {
+        let other = self.panels.tiles.leaves().iter().find_map(|t| {
+            let key = t.content.key()?;
+            match self.panels.held.get(&key) {
+                Some(panels::Panel::Thread(Some(slot))) if slot.thread.as_deref() == Some(thread) => Some((t.id, key)),
+                _ => None,
+            }
+        });
+        if self.current_thread().as_deref() == Some(thread) {
+            return true;
+        }
+        if let Some((tile, key)) = other {
+            self.panels.tiles.focus(tile);
+            self.activate(&key, cx);
+            return true;
+        }
+        self.open_thread_found(thread)
+    }
+
+    /// A link's post that isn't in its thread's posts as the board has them (ThreadView.swift's notHere): gone, which
+    /// the status says in the Mac app's words; in another thread, which opens at it; in this one but not its posts (a
+    /// side thread's: not in Pointman Next yet); or not known yet (its posts, or where core says it is, still coming),
+    /// so it waits as a post's thread does (false).
+    fn not_in_thread(&mut self, link: &str, thread: &str, post: &str, cx: &mut Context<Self>) -> bool {
+        let (loaded, at, gone) = {
+            let b = self.board.borrow();
+            (b.post_count(thread) > 0, b.post_thread(post), b.post_gone(post))
+        };
+        match at {
+            _ if gone => self.status = gone_post(post),
+            Some(t) if t != thread => return self.open_link(&format!("pm:post:{post}"), cx),
+            // in a side thread: it opens inside its thread's panel, at the post (as the frame draws: it needs the window)
+            Some(_) if loaded => match self.board.borrow().post_side_of(post) {
+                Some(root) => {
+                    self.side_wanted = Some((thread.to_string(), root, Some(post.to_string())));
+                    self.status.clear();
+                }
+                None => self.status = format!("Post {} is in a side thread Next can't find", number(post)),
+            },
+            _ => {
+                self.pending_link = Some((link.to_string(), Instant::now()));
+                self.status = format!("Opening post {}…", number(post));
+                cx.notify();
+                return false;
+            }
+        }
+        cx.notify();
+        true
     }
 
     /// A task by its id or ref: its project's key and its id. A ref names its project (VEL-47 is VEL's), so only
@@ -665,6 +749,12 @@ impl Root {
 
     /// The reply box sent a post (it's on the board): shows it at the end of the open thread.
     fn sent(&mut self, p: &next_board::Post, cx: &mut Context<Self>) {
+        // a side thread's reply: its side thread's views show it, the main stream doesn't
+        if let Some(root) = p.side_of.as_option().map(|r| r.id.clone()) {
+            let thread = p.thread.as_option().map(|t| t.id.clone()).unwrap_or_default();
+            self.side_sent(&thread, &root, cx);
+            return;
+        }
         if self.current_thread().as_deref() != Some(p.thread.as_option().map(|t| t.id.as_str()).unwrap_or_default()) {
             return;
         }
@@ -803,6 +893,10 @@ impl Root {
         if self.keymap && self.keymap_key(ks, window, cx) {
             return true;
         }
+        // a New sheet is over the window: every key is its or its field's
+        if let Some(done) = self.sheet_key(ks, window, cx) {
+            return done;
+        }
         // Jump To's sheet is over the window: its keys first (⌘ keys go on)
         if self.jump.is_some() && self.jump_key(ks, window, cx) {
             return true;
@@ -827,6 +921,10 @@ impl Root {
         let now = Instant::now();
         // the focused panel's instructions (FLOW-4): Esc puts them away, ⌘↩ is Done, while that panel has the keys
         if let Some(done) = self.instructions_key(&stroke, window, cx) {
+            return done;
+        }
+        // a side thread has the keys: what's typed is its reply box's, its posts take the posts' keys
+        if let Some(done) = self.side_key(&stroke, window, cx) {
             return done;
         }
         // a terminal has the keys: it keeps every key without ⌘ (ctrl+w, ctrl+c are the shell's), as keys.toml says;
@@ -872,7 +970,8 @@ impl Root {
             return false;
         }
         // the keys that only act with several panels (keys.toml's `several`)
-        let several = self.panels.count() > 1;
+        // (a side thread inside the one panel counts: ⌘W closes it while it has the keys, as keys.toml says)
+        let several = self.panels.count() > 1 || self.panels.focused_key().is_some_and(|k| self.panels.inside.contains_key(&k));
         let waiting_place = self.keys.waiting(place, now) && !typing;
         let waiting_window = self.keys.waiting("window", now);
         let waiting = waiting_place || waiting_window;
@@ -880,13 +979,32 @@ impl Root {
             "window"
         } else if waiting_place {
             place
-        } else if stroke.is_command() || stroke.is_function() {
+        } else if (stroke.is_command() || stroke.is_function()) && (typing || !self.keys.place_starts(place, &stroke)) {
             "window"
         } else if typing {
             return false; // what you type goes on
         } else {
             place
         };
+        // an item ringed on the selected post (h/l): ↩ opens it as a click does, Esc goes back to the post, whatever the
+        // posts' own keys are (the Mac's postKey)
+        if scope == "post"
+            && !waiting
+            && ks.modifiers.number_of_modifiers() == 0
+            && matches!(ks.key.as_str(), "enter" | "escape")
+            && let Some(v) = self.posts_view.clone()
+            && v.read(cx).ringed().is_some()
+        {
+            self.status = if ks.key == "enter" {
+                v.update(cx, |v, cx| v.ring_open(cx));
+                String::new()
+            } else {
+                v.update(cx, |v, cx| v.ring_off(cx));
+                "Back to the post".into()
+            };
+            cx.notify();
+            return true;
+        }
         match self.keys.feed(&stroke, scope, several, false, now) {
             // Return in the sidebar (the Mac app's sidebarKey): a heading folds or unfolds, else as sidebar.open (a panel
             // row's panel, a place's list)
@@ -918,6 +1036,10 @@ impl Root {
     /// Does an action of keys.toml's: from its key, or from its menu item. False: nothing here to do (or not built
     /// yet, which the status line says).
     pub fn run(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // a side thread inside the focused panel: across its halves, ⌘W, ⇧⌘O
+        if let Some(done) = self.side_run(id, window, cx) {
+            return done;
+        }
         // with Files' image, PDF or video open and the screen holding the keys, the zoom keys are its own (MediaZoom.swift)
         if matches!(id, "view.zoom_in" | "view.zoom_out" | "view.actual_size")
             && self.place == Place::Files
@@ -1044,8 +1166,37 @@ impl Root {
                 true
             }
             "thread.reply" | "post.to_reply" | "list.reply" => {
+                self.ring_off(cx);
                 self.area = Area::Thread;
                 self.reply.update(cx, |r, cx| r.focus(cx));
+                true
+            }
+            // ⇧↩ and q: the selected post answered in the thread itself, its quote over the reply box, which has the keys
+            // (the Mac's quoteInThread); with none picked, the newest is picked first (PostKeys.picksFirst)
+            "post.quote" => {
+                let Some(t) = self.current_thread() else { return false };
+                let Some(ix) = self.post_ix else { return self.run("thread.select_post", window, cx) };
+                let Some(post) = self.board.borrow().posts(&t).get(ix).map(|p| p.id.clone()) else { return false };
+                self.ring_off(cx);
+                self.area = Area::Thread;
+                self.reply.update(cx, |r, cx| {
+                    r.open(Target::answering(&t, &post), cx);
+                    r.focus(cx);
+                });
+                true
+            }
+            // h and l: the selected post's items ringed one at a time, what's ringed said in the status line (the Mac's
+            // VoiceOver announcement); with none picked, the newest first
+            "post.item_next" | "post.item_previous" => {
+                let Some(v) = self.posts_view.clone() else { return false };
+                if self.post_ix.is_none() {
+                    return self.run("thread.select_post", window, cx);
+                }
+                let by = if id == "post.item_next" { 1 } else { -1 };
+                self.status = match v.update(cx, |v, cx| v.ring_step(by, cx)) {
+                    Ok(said) => said,
+                    Err(why) => why.into(),
+                };
                 true
             }
             // ⌥⌘S: the open thread's status lines opened from their pill, or folded back into it; with one line or
@@ -1060,6 +1211,10 @@ impl Root {
             }
             "thread.jump_latest" => {
                 self.post_list.scroll_to(ListOffset { item_ix: self.posts.len().saturating_sub(1), offset_in_item: px(0.) });
+                // the posts as drawn: the view's own list
+                if let Some(v) = self.posts_view.clone() {
+                    v.update(cx, |v, cx| v.jump_to_latest(cx));
+                }
                 true
             }
             "thread.mark_channel_read" | "list.mark_read" => {
@@ -1118,6 +1273,20 @@ impl Root {
                 true
             }
             "post.show_in_finder" => self.show_post_in_finder(cx),
+            // ⇧P ⌥⇧P pin the selected post, F follows its side thread (writes.rs)
+            "post.pin" | "post.pin_side" | "post.follow" => {
+                let (Some(thread), Some(ix)) = (self.current_thread(), self.post_ix) else { return false };
+                let (post, has_side) = {
+                    let b = self.board.borrow();
+                    let Some(post) = b.posts(&thread).get(ix).map(|p| p.id.clone()) else { return false };
+                    let n = b.activity(&thread).iter().find(|a| a.post.as_option().is_some_and(|p| p.id == post)).and_then(|a| a.side.as_option().map(|s| s.count)).unwrap_or(0);
+                    (post, n > 0)
+                };
+                if id == "post.follow" { self.toggle_follow(&post, cx) } else { self.pin_key(id, &post, has_side, false, cx) }
+            }
+            // ↩ on a post: its side thread inside its panel (to read, or typing to start one)
+            "post.open_side" => self.open_selected_side(window, cx),
+            "thread.side_root" => self.go_side_root(window, cx),
             p if p.starts_with("panels.") => self.run_panels(p, window, cx),
             "view.full_screen" => {
                 window.toggle_fullscreen();
@@ -1126,6 +1295,7 @@ impl Root {
             "view.terminal" => self.show_terminal(window, cx),
             "task.references" => self.open_references(window, cx),
             "go.jump" => self.open_jump(window, cx),
+            "new.thread" | "new.channel" | "new.dm" => self.open_sheet(sheets::Kind::of(id).expect("a new.* action"), window, cx),
             "app.check_updates" => self.check_updates(window, cx),
             "view.shortcuts" | "list.shortcuts" | "post.shortcuts" => self.open_keymap(window),
             t if t.starts_with("terminal.") => {
@@ -1412,12 +1582,20 @@ impl Render for Root {
         self.divider_room.set(detail_width.map(|w| (w, min_side)));
         // the sidebar's and the middle column's rects (100..9000) are their views' to forget: they are drawn rarely
         forget(&self.rects, A_REPLY..A_POST_ROW + 1_000_000);
-        if let Some(node) = self.deferred.take() {
+        if let Some(node) = self.deferred.take()
+            && !self.side_act(node, window, cx)
+        {
             self.panel_act(node, window, cx);
         }
+        if let Some((thread, root, post)) = self.side_wanted.take() {
+            self.open_side(&thread, &root, post.as_deref(), panels::SidePlace::Inside, false, window, cx);
+        }
+        // side threads inside panels that show another thread now close
+        self.keep_sides();
         if let Some(item) = self.jump_deferred.take() {
             self.open_jump_item(&item, window, cx);
         }
+        self.sheet_deferred(window, cx);
         if let Some(r) = self.refs_deferred.take() {
             self.open_reference(&r, window, cx);
         }
@@ -1465,6 +1643,7 @@ impl Render for Root {
                 shown.extend(self.posts_view.as_ref().filter(|_| posts_view.is_some()).map(|v| v.entity_id()));
                 shown.push(self.reply.entity_id());
                 shown.extend(self.panel_screens(cx));
+                shown.extend(self.side_screens(cx));
                 shown.extend(self.terminals.shown_ids(false, false, cx));
             }
         }
@@ -1597,8 +1776,10 @@ impl Render for Root {
             .when(view.is_none(), |d| d.child(middle).child(detail))
             .children(self.references_element(cx))
             .children(self.jump_element(cx))
+            .children(self.sheet_element(cx))
             .children(self.keymap_element(window, cx))
             .children(self.update_element(cx))
+            .children(self.toast_element(cx))
             // last: a terminal this frame didn't draw comes off the window
             .children(Terminals::sweep())
     }
@@ -1703,6 +1884,10 @@ impl Root {
         let _s = gpui::frame_stats::span("Root::posts_here");
         let Some(id) = self.current_thread() else { return self.posts_view.clone().map(Into::into) };
         let stale = std::mem::take(&mut self.posts_stale);
+        // the ring (h/l) is while the posts have the keys
+        if self.area != Area::Thread {
+            self.ring_off(cx);
+        }
         match self.posts_view.clone() {
             None => {
                 let v = cx.new(|cx| next_posts::ThreadView::new(self.board.clone(), &id, cx));
@@ -1710,10 +1895,20 @@ impl Root {
                 // a link tapped in a post opens here (the view only draws)
                 let root = cx.entity().downgrade();
                 v.update(cx, |v, _| {
-                    v.on_event(move |e, cx| {
-                        if let next_posts::ctx::PostEvent::Open(link) = e {
+                    v.on_event(move |e, cx| match e {
+                        next_posts::ctx::PostEvent::Open(link) => {
                             let _ = root.update(cx, |r, cx| r.open_link(&link, cx));
                         }
+                        // a post's replies chip: its side thread inside the panel, as the frame draws
+                        next_posts::ctx::PostEvent::OpenSide(post) => {
+                            let _ = root.update(cx, |r, cx| {
+                                if let Some(t) = r.current_thread() {
+                                    r.side_wanted = Some((t, post, None));
+                                    cx.notify();
+                                }
+                            });
+                        }
+                        _ => {}
                     })
                 });
                 self.posts_view = Some(v);
@@ -1737,7 +1932,7 @@ impl Root {
         }
         self.posts_thread = Some(id);
         if let (Some(ix), Some(v)) = (self.reveal_post.take(), self.posts_view.clone()) {
-            v.update(cx, |v, cx| v.select(Some(ix), cx));
+            v.update(cx, |v, cx| v.land(ix, cx));
         }
         // The posts are drawn again only when they change or the window refreshes, so a keystroke in the reply box no longer
         // draws the thread (VEL-56: typing's draw 12.8 ms to 6.6 ms). POINTMAN_NEXT_CACHE=0 turns it off.
@@ -1830,6 +2025,13 @@ impl Root {
     fn select_in_view(&mut self, ix: usize, cx: &mut Context<Self>) {
         if let Some(v) = self.posts_view.clone() {
             v.update(cx, |v, cx| v.select(Some(ix), cx));
+        }
+    }
+
+    /// The item h/l ringed on the selected post, let go: the keys have left the posts.
+    pub(crate) fn ring_off(&mut self, cx: &mut Context<Self>) {
+        if let Some(v) = self.posts_view.clone() {
+            v.update(cx, |v, cx| v.ring_off(cx));
         }
     }
 
@@ -1992,6 +2194,9 @@ impl Screen for Root {
             kids.push(NodeId(A_THREADS));
         }
         kids.extend(panels);
+        if columns {
+            self.side_nodes(&mut nodes, &mut kids, cx);
+        }
         if divider {
             kids.push(NodeId(A_DIVIDER));
         }
@@ -2011,6 +2216,14 @@ impl Screen for Root {
             }
             None => focus,
         };
+        // a New sheet, over the window: its field with the keys has the focus
+        let focus = match self.sheet_nodes(&mut nodes, cx) {
+            Some((sheet, field)) => {
+                kids.push(sheet);
+                Some(field)
+            }
+            None => focus,
+        };
         // Keyboard Shortcuts' sheet, over the window, with the focus
         let focus = match self.keymap_nodes(&mut nodes) {
             Some(sheet) => {
@@ -2019,6 +2232,10 @@ impl Screen for Root {
             }
             None => focus,
         };
+        // Undo's toast, at the window's foot
+        if let Some(toast) = self.toast_nodes(&mut nodes) {
+            kids.push(toast);
+        }
         // the updates prompt, over everything, with the focus
         let focus = match self.update_nodes(&mut nodes) {
             Some(prompt) => {
@@ -2072,9 +2289,12 @@ impl Screen for Root {
                 self.show_layout_menu((i - panels::A_LAYOUT0) as usize, cx)
             }
             (A11yAction::Click, i) if (panels::A_PANEL0..panels::A_PANELS_END).contains(&i) => self.panel_click(i),
+            (A11yAction::Click, i) if (panels::sides::A_SIDES..panels::sides::A_SIDES_END).contains(&i) => self.side_click(i),
             (A11yAction::Click, i) if (refs::A_REFS_ROW0..refs::A_REFS_ROW0 + 30).contains(&i) => self.references_click(i),
             (A11yAction::Click, i) if (jump::A_JUMP_ROW0..jump::A_JUMP_ROW0 + 30).contains(&i) => self.jump_click(i),
+            (_, i) if (sheets::A_SHEET..sheets::A_SHEET_END).contains(&i) => self.sheet_act(req, cx),
             (A11yAction::Click, updates::A_UPDATE_OK) => self.update_click(cx),
+            (A11yAction::Click, writes::A_TOAST_UNDO) => self.undo_pin(cx),
             (A11yAction::Click, keymap::A_KEYMAP_DONE) if self.keymap => {
                 self.keymap = false;
                 true
@@ -2086,6 +2306,16 @@ impl Screen for Root {
         }
         handled
     }
+}
+
+/// a post's number, as a link writes it (post_5401: 5401)
+fn number(post: &str) -> &str {
+    post.rsplit('_').next().unwrap_or(post)
+}
+
+/// What the status says for a link to a post core hasn't for you, in the Mac app's words (AppModel.place(of:))
+fn gone_post(post: &str) -> String {
+    format!("Post {} isn't there: it was deleted, or isn't yours to see", number(post))
 }
 
 /// Today's own places a ring opens: Needs you's ring the Needs you list, Asked's the Inbox (its Asked of you).

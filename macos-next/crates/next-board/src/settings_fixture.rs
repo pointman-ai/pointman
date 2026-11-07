@@ -2,7 +2,8 @@
 
 use serde_json::json;
 
-use crate::{Connection, Device, Extension, Machine, Member, Node, from, pb};
+use crate::writes::Back;
+use crate::{Connection, Device, Extension, FixtureBoard, Machine, Member, Node, from, pb};
 
 pub fn profile() -> Member {
     from(json!({"id": "mem_2", "kind": "KIND_PERSON", "handle": "james", "name": "James Briggs",
@@ -89,6 +90,60 @@ pub fn machine_keys() -> Vec<Machine> {
 /// The workspace's Traces kept for: a new workspace's.
 pub const TRACE_DAYS: i32 = 90;
 
+/// What a change to Traces kept for that core turned down says first, then core's words (Swift shows core's alone,
+/// under the row).
+pub const TRACES_REFUSED: &str = "Couldn't change Traces kept for";
+/// Why one who isn't the workspace's owner or an admin can't change it (Swift's footer for them).
+pub const TRACES_NOT_YOURS: &str = "The workspace's owners and admins change it";
+
+/// The fixture's workspace, as GetWorkspace has it: its Traces kept for and your role in it. You're its owner (as the
+/// fixture's profile always was: Machines' Open terminal is an owner's) unless a test makes you a member (`role`).
+#[derive(Debug)]
+pub struct FixtureWorkspace {
+    pub trace_days: i32,
+    pub role: pb::member::Role,
+}
+
+impl Default for FixtureWorkspace {
+    fn default() -> Self {
+        FixtureWorkspace { trace_days: TRACE_DAYS, role: pb::member::Role::ROLE_OWNER }
+    }
+}
+
+impl FixtureWorkspace {
+    /// The workspace's owners and admins change it (Swift's `TraceKeep.canChange`).
+    pub fn owns(&self) -> bool {
+        matches!(self.role, pb::member::Role::ROLE_OWNER | pb::member::Role::ROLE_ADMIN)
+    }
+
+    /// You, with your role in it.
+    pub(crate) fn me(&self, mut me: Member) -> Member {
+        me.role = self.role.into();
+        me
+    }
+}
+
+impl FixtureBoard {
+    /// Traces kept for changed (`Board::set_trace_days`): at once, then core (`acts`); one core turns down goes back
+    /// at the app's next look, unless it's been changed since.
+    pub(crate) fn write_trace_days(&mut self, days: i32) -> Result<(), String> {
+        if !self.workspace.owns() {
+            return Err(TRACES_NOT_YOURS.into());
+        }
+        if days < 0 {
+            return Err("Traces are kept a number of days, or for good (0)".into());
+        }
+        let was = self.workspace.trace_days;
+        if was == days {
+            return Ok(());
+        }
+        self.workspace.trace_days = days;
+        self.changes += 1;
+        self.answer(format!("UpdateWorkspace traceDays={days}"), Some(Back::TraceDays { was, now: days }), TRACES_REFUSED);
+        Ok(())
+    }
+}
+
 /// The vault, as ListSecrets has it: every field core sends filled (who may use each, its machines, versions and
 /// uses), so Settings is seen to show only names, kinds and expiry. Never a value: core has none.
 pub fn secrets() -> Vec<pb::Secret> {
@@ -156,4 +211,72 @@ pub fn extensions() -> Vec<Extension> {
             "kind": "KIND_PROFILE", "runsIn": "RUNS_IN_NODE", "state": "STATE_READY", "adds": ["ADDS_AGENT"],
             "nodes": [on("node_1", "mac-m4", "running", "1.2.0")], "agents": [{"id": "mem_30", "name": "shipwright"}]})),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Board;
+
+    fn owner() -> FixtureBoard {
+        let mut b = FixtureBoard::new();
+        b.workspace.role = pb::member::Role::ROLE_OWNER;
+        b
+    }
+
+    #[test]
+    fn a_member_reads_traces_kept_for_and_cant_change_it() {
+        let mut b = FixtureBoard::new();
+        assert_eq!(b.owns_workspace(), Some(true), "its owner by default (James's workspace)");
+        b.workspace.role = pb::member::Role::ROLE_MEMBER;
+        assert_eq!((b.trace_days(), b.owns_workspace()), (Some(TRACE_DAYS), Some(false)), "a member");
+        assert_eq!(b.profile().unwrap().role, pb::member::Role::ROLE_MEMBER, "and the account says so");
+        assert_eq!(b.set_trace_days(365), Err(TRACES_NOT_YOURS.into()));
+        assert_eq!((b.trace_days(), b.acts().len()), (Some(TRACE_DAYS), 0), "nothing changed, nothing asked");
+        b.workspace.role = pb::member::Role::ROLE_ADMIN;
+        assert_eq!(b.owns_workspace(), Some(true), "an admin changes it too, as Swift's canChange");
+    }
+
+    #[test]
+    fn an_owners_change_shows_at_once_and_core_hears_it() {
+        let mut b = owner();
+        assert_eq!(b.profile().unwrap().role, pb::member::Role::ROLE_OWNER);
+        let before = b.version();
+        b.set_trace_days(365).unwrap();
+        assert_eq!(b.trace_days(), Some(365), "at once");
+        assert!(b.version() > before, "the screens draw it again");
+        b.set_trace_days(0).unwrap();
+        assert_eq!(b.trace_days(), Some(0), "0: for good, as itself");
+        b.set_trace_days(0).unwrap();
+        assert_eq!(b.acts(), ["UpdateWorkspace traceDays=365", "UpdateWorkspace traceDays=0"], "again as it is: nothing asked");
+        assert!(b.set_trace_days(-1).is_err());
+        assert_eq!(b.acts().len(), 2);
+        assert!(b.take_refused().is_empty(), "core took them");
+        assert_eq!(b.trace_days(), Some(0));
+    }
+
+    #[test]
+    fn a_change_core_turns_down_goes_back_at_the_next_look_saying_why() {
+        let mut b = owner();
+        b.refuse_writes(Some("not yours to change"));
+        b.set_trace_days(30).unwrap();
+        assert_eq!(b.trace_days(), Some(30), "shown at once, before core's answer");
+        let before = b.version();
+        assert_eq!(b.take_refused(), ["Couldn't change Traces kept for: not yours to change"]);
+        assert_eq!(b.trace_days(), Some(TRACE_DAYS), "put back");
+        assert!(b.version() > before, "drawn again");
+        assert!(b.take_refused().is_empty(), "said once");
+    }
+
+    #[test]
+    fn a_turned_down_change_changed_again_since_is_left_as_it_is_now() {
+        let mut b = owner();
+        b.refuse_writes(Some("offline"));
+        b.set_trace_days(365).unwrap();
+        b.refuse_writes(None);
+        b.set_trace_days(0).unwrap();
+        assert!(b.take_refused().is_empty(), "nothing put back, so nothing said");
+        assert_eq!(b.trace_days(), Some(0), "the later change stands");
+        assert_eq!(b.acts(), ["UpdateWorkspace traceDays=365", "UpdateWorkspace traceDays=0"]);
+    }
 }

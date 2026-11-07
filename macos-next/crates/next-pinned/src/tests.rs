@@ -131,11 +131,31 @@ fn return_or_l_opens_the_selected_pin_where_it_opens(cx: &mut TestAppContext) {
         v.update(cx, |v, cx| {
             assert!(v.run("pinned.first", window, cx));
             assert!(v.run("pinned.open", window, cx));
-            assert!(!v.run("pinned.unpin", window, cx), "a write: VEL-46's");
+            assert!(v.run("pinned.unpin", window, cx), "Unpin: the selected one");
             assert!(!v.run("list.next", window, cx));
         })
     });
-    assert_eq!(opened.borrow().last(), Some(&open("thr_28818", "post_37436", true)));
+    let got = opened.borrow();
+    assert_eq!(&got[got.len() - 2..], [open("thr_28818", "post_37436", true), PinnedEvent::Unpin { post: "post_37436".into() }]);
+}
+
+/// ⌫ (or ⇧P) unpins the selected pin: the window does the write; once it has, Pinned reads the board again and the
+/// selection is on the next pin (PinnedKeys.swift's 7).
+#[gpui::test]
+fn delete_unpins_the_selected_one_and_the_selection_goes_on_to_the_next(cx: &mut TestAppContext) {
+    let (v, fb, opened, cx) = shown(cx, |_| {});
+    cx.update(|window, cx| v.update(cx, |v, cx| v.take_keys(window, cx)));
+    cx.simulate_keystrokes("j");
+    assert_eq!(picked(&v, cx).as_deref(), Some("post_30065"));
+    cx.simulate_keystrokes("backspace");
+    assert_eq!(opened.borrow().last(), Some(&PinnedEvent::Unpin { post: "post_30065".into() }));
+    // the window's write, then Pinned reads again
+    next_board::Board::unpin_post(&mut *fb.borrow_mut(), "post_30065").unwrap();
+    v.update(cx, |v, cx| v.reload(cx));
+    assert_eq!(picked(&v, cx).as_deref(), Some("post_50000"), "on to the next");
+    assert!(!v.read_with(cx, |v, _| v.pins().iter().any(|p| p.post == "post_30065")));
+    cx.simulate_keystrokes("shift-p");
+    assert_eq!(opened.borrow().last(), Some(&PinnedEvent::Unpin { post: "post_50000".into() }), "⇧P too");
 }
 
 #[gpui::test]
@@ -152,23 +172,23 @@ fn a_click_on_a_row_selects_and_opens_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn unpins_keys_go_on_to_the_window_and_unpin_nothing(cx: &mut TestAppContext) {
-    let (v, fb, _, cx) = shown(cx, |_| {});
+fn pinneds_keys_are_its_own_and_the_rest_go_on_to_the_window(cx: &mut TestAppContext) {
+    let (v, fb, opened, cx) = shown(cx, |_| {});
     cx.update(|window, cx| v.update(cx, |v, cx| v.take_keys(window, cx)));
     cx.run_until_parked();
     let ks = |s: &str| Keystroke::parse(s).unwrap();
     cx.update(|window, cx| {
         let v = v.read(cx);
-        for k in ["j", "k", "down", "up", "enter", "l", "home", "end", "shift-g", "g"] {
+        for k in ["j", "k", "down", "up", "enter", "l", "home", "end", "shift-g", "g", "backspace", "shift-p"] {
             assert!(owns(&ks(k), v, window, cx), "{k} is Pinned's");
         }
-        for k in ["backspace", "shift-p", "cmd-k", "h", "x", "cmd-backspace"] {
+        for k in ["cmd-k", "h", "x", "cmd-backspace"] {
             assert!(!owns(&ks(k), v, window, cx), "{k} isn't Pinned's");
         }
     });
-    cx.simulate_keystrokes("backspace shift-p");
-    v.update(cx, |v, cx| v.reload(cx));
-    assert_eq!(v.read_with(cx, |v, _| v.pins().len()), 6, "nothing unpinned");
+    // Unpin asks the window, which does the write: the panel itself changes nothing
+    cx.simulate_keystrokes("backspace");
+    assert_eq!(opened.borrow().last(), Some(&PinnedEvent::Unpin { post: "post_37436".into() }));
     assert_eq!(fb.borrow().pins.as_ref().map(Vec::len), Some(6));
     // a sequence waiting (g of gg): its next key and its Esc are Pinned's
     cx.simulate_keystrokes("g");

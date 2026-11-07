@@ -61,6 +61,8 @@ pub struct PostCtx {
     /// post node base id -> its index, for the posts drawn this frame (the accessibility tree reads it)
     pub seen: Rc<RefCell<HashMap<u64, usize>>>,
     pub state: RefCell<UiState>,
+    /// the item h/l have ringed (ring.rs): its post's id and its own
+    pub ring: RefCell<Option<(String, String)>>,
     images: RefCell<HashMap<String, Option<Arc<gpui::Image>>>>,
     pub on_event: Rc<dyn Fn(PostEvent, &mut App)>,
     /// asks the list to measure post `index` again (its height changed: a tab, "Show all")
@@ -82,6 +84,7 @@ impl PostCtx {
             text_map: TextMap::default(),
             seen: Rc::default(),
             state: RefCell::default(),
+            ring: RefCell::default(),
             images: RefCell::default(),
             on_event: Rc::new(|_, _| {}),
             refresh: Rc::new(|_, _| {}),
@@ -121,8 +124,9 @@ impl PostCtx {
         self.linked.members.iter().any(|m| m.id == id && m.kind.to_i32() == 3)
     }
 
+    /// a file's name: the thread's linked summary of it, else the file as the board has it
     pub fn file_name(&self, id: &str) -> Option<String> {
-        self.linked.files.iter().find(|f| f.id == id).map(|f| f.name.clone())
+        self.linked.files.iter().find(|f| f.id == id).map(|f| f.name.clone()).or_else(|| self.board.borrow().file(id).map(|f| f.name))
     }
 
     pub fn file_kind(&self, id: &str) -> Option<String> {
