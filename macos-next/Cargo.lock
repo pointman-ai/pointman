@@ -3800,6 +3800,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "next-pinned"
+version = "0.0.0"
+dependencies = [
+ "gpui",
+ "next-actions",
+ "next-board",
+ "next-posts",
+ "next-theme",
+ "next-ui",
+]
+
+[[package]]
 name = "next-posts"
 version = "0.0.0"
 dependencies = [
