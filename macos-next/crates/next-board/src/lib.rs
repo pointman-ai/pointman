@@ -66,6 +66,23 @@ pub trait Board {
     fn read(&mut self, thread: &str);
     /// asks the data to reload (a live one asks core; the fixture has nothing to ask)
     fn refresh(&mut self) {}
+
+    // Traces and telemetry (next-trace). Defaults say "nothing yet", so a board that hasn't these still builds.
+
+    /// a thread's agent work as a waterfall (`GetTrace {thread}`); none when agents haven't worked in it
+    fn trace(&self, _thread: &str) -> Option<pb::WaterfallView> {
+        None
+    }
+    /// the traces list (`ListTraces {days}`): a row per thread agents worked in, running ones first
+    fn traces(&self, _days: i32) -> pb::TracesView {
+        pb::TracesView::default()
+    }
+    /// the telemetry board (`GetTelemetry {days, group_by}`): `group_by` is agent, model, client, machine or total
+    fn telemetry(&self, _days: i32, _group_by: &str) -> Option<pb::Telemetry> {
+        None
+    }
+    /// the telemetry board's panels, in order (`UpdateTelemetryLayout`); none: the default
+    fn set_telemetry_layout(&mut self, _panels: Vec<pb::PanelPlace>) {}
 }
 
 pub struct FixtureBoard {
@@ -75,6 +92,10 @@ pub struct FixtureBoard {
     threads: Vec<(String, Thread)>, // (channel id, thread)
     posts: Vec<(String, Vec<Post>)>,
     next_post: u64,
+    /// the telemetry board's layout once it's been changed
+    layout: Option<Vec<pb::PanelPlace>>,
+    /// when the fixture was made: its live trace is live from then
+    made: i64,
 }
 
 fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -83,6 +104,12 @@ fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
 
 const PLANNING: &str = include_str!("../fixtures/planning.json");
 const UPDATES: &str = include_str!("../fixtures/updates.json");
+/// GetTrace of the planning thread from 00:40 on 7 Nov: live, wave 3's helpers starting (554 spans)
+const TRACE_PLANNING: &str = include_str!("../fixtures/trace_planning.json");
+/// ListTraces for 7 days on 7 Nov (agents cut to a few per row)
+const TRACES: &str = include_str!("../fixtures/traces.json");
+/// GetTelemetry for 7 days by agent on 7 Nov (accounts renamed)
+const TELEMETRY: &str = include_str!("../fixtures/telemetry.json");
 
 fn posts_of(text: &str) -> Vec<Post> {
     serde_json::from_str::<ListPostsResponse>(text).expect("posts the API's types read").posts
@@ -146,7 +173,7 @@ impl FixtureBoard {
         add("ch_4", "thr_34002", "Release 16", "airlane", 0, 0, synth("airlane", &["Release 16."]));
         add("ch_10", "thr_35001", "Direct", "james-briggs", 2, 1, synth("james-briggs", &["Can you look at the sidebar?", "Thanks."]));
         add("ch_11", "thr_36001", "Direct", "airlane", 0, 0, synth("airlane", &["Build is queued."]));
-        FixtureBoard { channels, groups, projects, threads, posts, next_post: 99_000 }
+        FixtureBoard { channels, groups, projects, threads, posts, next_post: 99_000, layout: None, made: unix_now() }
     }
 }
 
@@ -171,6 +198,72 @@ pub fn iso(secs: i64) -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
+}
+
+pub fn unix_now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// A made-up waterfall for a traces row the fixtures have no GetTrace of: its first agents, two runs each with an
+/// idle gap between, model calls each with a tool call or a few, the odd error; the same every time for a row.
+fn synth_trace(row: &pb::traces_view::Row) -> pb::WaterfallView {
+    let mut seed: u64 = row.id.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+    let mut rnd = move |n: u64| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) % n.max(1)
+    };
+    let tools = [("Bash", "shell"), ("Read", "files"), ("Edit", "files"), ("Grep", "files"), ("get_thread", "Pointman"),
+        ("create_post", "Pointman"), ("WebFetch", "web")];
+    let mut spans: Vec<Value> = vec![];
+    let mut end_all = 0i64;
+    for (a, agent) in row.agents.iter().take(3).enumerate() {
+        let handle = agent.name.clone();
+        let mut at = a as i64 * 20_000 + rnd(5_000) as i64;
+        let a_start = at;
+        let a_ix = spans.len();
+        spans.push(json!({"id": format!("a:{handle}"), "kind": "KIND_AGENT", "name": format!("@{handle}"),
+            "agent": {"id": agent.id, "name": handle}, "model": "claude-opus-5-5", "startMs": at, "state": "STATE_OK"}));
+        for r in 0..2 {
+            let run = format!("r:{}{}{}", row.id, a, r);
+            let r_ix = spans.len();
+            spans.push(json!({"id": run, "parent": format!("a:{handle}"), "kind": "KIND_RUN", "name": format!("Run {}{}{}", row.id, a, r),
+                "detail": if r == 0 { format!("mention from @james in “{}”", row.title) } else { "side from @velocity".into() },
+                "agent": {"id": agent.id, "name": handle}, "startMs": at, "state": "STATE_OK"}));
+            let steps = 4 + rnd(5);
+            for s in 0..steps {
+                let took = 1_500 + rnd(7_000) as i64;
+                let repeat = if rnd(4) == 0 { 3 } else { 1 };
+                let (tool, service) = tools[if repeat > 1 { 0 } else { rnd(tools.len() as u64) as usize }];
+                spans.push(json!({"id": format!("l:{run}.{s}"), "parent": run, "kind": "KIND_LLM", "name": "Model call",
+                    "detail": tool, "agent": {"id": agent.id, "name": handle}, "model": "claude-opus-5-5",
+                    "startMs": at, "endMs": at + took, "tokensIn": 800 + rnd(3_000), "tokensOut": 20 + rnd(400),
+                    "tokensCached": 20_000 + rnd(40_000), "state": "STATE_OK"}));
+                at += took;
+                for k in 0..repeat {
+                    let took = 150 + rnd(if tool == "WebFetch" { 9_000 } else { 2_500 }) as i64;
+                    let error = rnd(9) == 0;
+                    spans.push(json!({"id": format!("t:{run}.{s}.{k}"), "parent": run, "kind": "KIND_TOOL", "name": tool,
+                        "service": service, "agent": {"id": agent.id, "name": handle}, "startMs": at, "endMs": at + took,
+                        "state": if error { "STATE_ERROR" } else { "STATE_OK" }}));
+                    at += took;
+                }
+            }
+            let cost = (rnd(40) as f64 + 5.) / 100.;
+            spans[r_ix]["endMs"] = json!(at);
+            spans[r_ix]["costUsd"] = json!(cost);
+            if r == 0 {
+                at += 45_000 + rnd(60_000) as i64; // idle till the next run: a break on the axis
+            }
+        }
+        spans[a_ix]["endMs"] = json!(at);
+        spans[a_ix]["startMs"] = json!(a_start);
+        end_all = end_all.max(at);
+    }
+    let start = row.start.as_option().map(|t| t.seconds).unwrap_or(0);
+    let totals = row.totals.as_option().map(|t| json!({"ms": end_all, "costUsd": t.cost_usd, "tokens": t.tokens,
+        "tokensCached": t.tokens_cached, "llmCalls": t.llm_calls, "toolCalls": t.tool_calls, "errors": t.errors}));
+    from(json!({"title": row.title, "state": "STATE_DONE", "started": iso(start), "totals": totals,
+        "thread": {"id": row.thread.as_option().map(|t| t.id.clone()).unwrap_or_default()}, "spans": spans}))
 }
 
 fn synth(author: &str, texts: &[&str]) -> Vec<Post> {
@@ -247,6 +340,62 @@ impl Board for FixtureBoard {
             t.replies += 1;
         }
         Some(post)
+    }
+
+    fn trace(&self, thread: &str) -> Option<pb::WaterfallView> {
+        if thread == "thr_28818" {
+            // live, as if its last span had just happened: `started` moves to the fixture's making
+            let mut v: Value = serde_json::from_str(TRACE_PLANNING).expect("the planning trace is JSON");
+            let last = v["spans"]
+                .as_array()
+                .map(|s| s.iter().map(|s| s["endMs"].as_i64().unwrap_or(0).max(s["startMs"].as_i64().unwrap_or(0))).max().unwrap_or(0))
+                .unwrap_or(0);
+            v["started"] = json!(iso(self.made - last / 1000 - 2));
+            return Some(from(v));
+        }
+        let row = self.traces(7).items.into_iter().find(|r| r.thread.as_option().is_some_and(|t| t.id == thread))?;
+        Some(synth_trace(&row))
+    }
+
+    fn traces(&self, days: i32) -> pb::TracesView {
+        let mut v: pb::TracesView = serde_json::from_str(TRACES).expect("the traces fixture reads as TracesView");
+        v.days = days;
+        v
+    }
+
+    fn telemetry(&self, days: i32, group_by: &str) -> Option<pb::Telemetry> {
+        let mut t: pb::Telemetry = serde_json::from_str(TELEMETRY).expect("the telemetry fixture reads as Telemetry");
+        t.days = days;
+        if days == 1 {
+            // Today: a time series' last day only
+            for p in t.panels.iter_mut() {
+                let c = p.chart.get_or_insert_default();
+                let x = c.encoding.as_option().and_then(|e| e.x.as_option()).map(|x| (x.field.clone(), x.r#type.to_i32()));
+                let Some((field, 4)) = x else { continue };
+                let Some(col) = c.data.as_option().and_then(|d| d.columns.iter().position(|n| *n == field)) else { continue };
+                let data = c.data.get_or_insert_default();
+                let day = |r: &buffa_types::google::protobuf::ListValue| r.values.get(col).and_then(|v| v.as_str()).map(|s| s[..10.min(s.len())].to_string());
+                let last = data.rows.iter().filter_map(day).max();
+                data.rows.retain(|r| day(r) == last);
+            }
+        }
+        let _ = group_by; // the fixture is by agent whatever's asked
+        if let Some(layout) = &self.layout {
+            let mut panels = vec![];
+            for place in layout {
+                if let Some(mut p) = t.panels.iter().find(|p| p.panel == place.panel).cloned() {
+                    p.size = place.size;
+                    panels.push(p);
+                }
+            }
+            t.panels = panels;
+            t.layout = layout.clone();
+        }
+        Some(t)
+    }
+
+    fn set_telemetry_layout(&mut self, panels: Vec<pb::PanelPlace>) {
+        self.layout = if panels.is_empty() { None } else { Some(panels) };
     }
 
     fn read(&mut self, thread: &str) {
@@ -354,6 +503,39 @@ mod tests {
         assert_eq!(post_text(&p), "hello");
         assert_eq!(b.posts("thr_30001").len(), n + 1);
         assert!(b.reply("thr_nope", "x").is_none());
+    }
+
+    #[test]
+    fn traces_and_telemetry_read_through_the_api_types() {
+        let mut b = FixtureBoard::new();
+        let list = b.traces(7);
+        assert_eq!(list.items.len(), 14);
+        assert_eq!(list.items[0].title, "Planning");
+        assert_eq!(list.items[0].state, pb::waterfall_view::State::STATE_LIVE);
+        assert!(list.items[0].agents.iter().any(|a| a.name == "vel29-trace"));
+        let live = b.trace("thr_28818").unwrap();
+        assert_eq!(live.spans.len(), 554);
+        assert_eq!(live.state, pb::waterfall_view::State::STATE_LIVE);
+        let last = live.spans.iter().map(|s| s.end_ms.unwrap_or(s.start_ms).max(s.start_ms)).max().unwrap();
+        let started = live.started.as_option().unwrap().seconds;
+        assert!((unix_now() - (started + last / 1000)).abs() < 10, "live now");
+        let made = b.trace("thr_38611").unwrap();
+        assert_eq!(made, b.trace("thr_38611").unwrap(), "the same every time");
+        assert!(made.spans.iter().any(|s| s.kind == pb::waterfall_view::span::Kind::KIND_TOOL));
+        assert!(b.trace("thr_nope").is_none());
+
+        let t = b.telemetry(7, "agent").unwrap();
+        assert_eq!(t.panels.len(), 20);
+        assert_eq!(t.panels[0].panel, "tokens");
+        assert_eq!(t.available.len(), 25);
+        let rows = |t: &pb::Telemetry, p: &str| t.panels.iter().find(|x| x.panel == p).unwrap().chart.data.rows.len();
+        let today = b.telemetry(1, "agent").unwrap();
+        assert!(rows(&today, "tokens_by_day") < rows(&t, "tokens_by_day"));
+        assert_eq!(rows(&today, "woken_runs"), rows(&t, "woken_runs"), "not a time series");
+        b.set_telemetry_layout(vec![from(json!({"panel": "cpu", "size": "PANEL_SIZE_FULL"})), from(json!({"panel": "tokens", "size": "PANEL_SIZE_SMALL"}))]);
+        let t = b.telemetry(7, "agent").unwrap();
+        assert_eq!(t.panels.iter().map(|p| p.panel.as_str()).collect::<Vec<_>>(), ["cpu", "tokens"]);
+        assert_eq!(t.panels[0].size, pb::PanelSize::PANEL_SIZE_FULL);
     }
 
     #[test]
