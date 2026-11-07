@@ -1,0 +1,117 @@
+{
+  "files": [
+    {
+      "id": "file_9001", "name": "render.jpg", "path": "renders/render.jpg", "project": "next-demo",
+      "createdAt": "2026-11-05T10:00:00Z", "updatedAt": "2026-11-06T15:00:00Z", "versionCount": 2, "openNotes": 2,
+      "image": {"width": 960, "height": 540},
+      "versions": [
+        {"id": "ver_9102", "number": 2, "by": {"id": "mem_30", "name": "vel29-files"}, "at": "2026-11-06T15:00:00Z",
+         "caption": "Test card in place of the bars: the pins on v1 are done.", "notes": 1,
+         "meta": {"bytes": 22721, "renderer": "ffmpeg testsrc"},
+         "renditions": [{"role": "image", "mime": "image/jpeg", "size": "22721", "width": 960, "height": 540,
+           "sha256": "6ca5991d98816767f5e81964aca1c084c48509bde2524cc8b3bd3bad5877bcc8",
+           "url": "/media/6ca5991d98816767f5e81964aca1c084c48509bde2524cc8b3bd3bad5877bcc8/render.jpg", "name": "render-v2.jpg"}]},
+        {"id": "ver_9101", "number": 1, "by": {"id": "mem_30", "name": "vel29-files"}, "at": "2026-11-05T10:00:00Z",
+         "caption": "First render: colour bars.", "notes": 2,
+         "meta": {"bytes": 9612, "renderer": "ffmpeg smptebars"},
+         "renditions": [{"role": "image", "mime": "image/jpeg", "size": "9612", "width": 960, "height": 540,
+           "sha256": "b3e3ec6033c344e297b4947f188408e726f6887e503822997354b6ecea53f725",
+           "url": "/media/b3e3ec6033c344e297b4947f188408e726f6887e503822997354b6ecea53f725/render.jpg", "name": "render-v1.jpg"}]}
+      ]
+    },
+    {
+      "id": "file_9002", "name": "demo-cut.mp4", "path": "renders/demo-cut.mp4", "project": "next-demo",
+      "createdAt": "2026-11-06T12:00:00Z", "updatedAt": "2026-11-06T12:00:00Z", "versionCount": 1, "openNotes": 2,
+      "video": {"width": 640, "height": 360, "duration": "6s"},
+      "versions": [
+        {"id": "ver_9201", "number": 1, "by": {"id": "mem_31", "name": "velocity"}, "at": "2026-11-06T12:00:00Z",
+         "caption": "Six seconds of test pattern, with a tone.", "notes": 3,
+         "meta": {"bytes": 165274, "duration": 6, "bitrate": 220000, "codec": "h264"},
+         "renditions": [
+           {"role": "video", "mime": "video/mp4", "size": "165274", "width": 640, "height": 360, "duration": "6s",
+            "sha256": "e1c1ed30352eac724fcc44dc70ba0699dd5c83ce78defd1e52d965a1438e1ecb",
+            "url": "/media/e1c1ed30352eac724fcc44dc70ba0699dd5c83ce78defd1e52d965a1438e1ecb/demo-cut.mp4", "name": "demo-cut.mp4"},
+           {"role": "poster", "mime": "image/jpeg", "size": "22721", "width": 960, "height": 540,
+            "sha256": "6ca5991d98816767f5e81964aca1c084c48509bde2524cc8b3bd3bad5877bcc8",
+            "url": "/media/6ca5991d98816767f5e81964aca1c084c48509bde2524cc8b3bd3bad5877bcc8/poster.jpg", "name": "render-v2.jpg"}]}
+      ]
+    },
+    {
+      "id": "file_9003", "name": "plan.pdf", "path": "docs/plan.pdf", "project": "next-demo",
+      "createdAt": "2026-11-06T13:00:00Z", "updatedAt": "2026-11-06T13:00:00Z", "versionCount": 1,
+      "document": {"pages": 2},
+      "versions": [
+        {"id": "ver_9301", "number": 1, "by": {"id": "mem_2", "name": "james"}, "at": "2026-11-06T13:00:00Z",
+         "meta": {"bytes": 15275, "pages": 2},
+         "renditions": [{"role": "document", "mime": "application/pdf", "size": "15275",
+           "sha256": "747a7c43d746156d1d7916e6d906a0ba83d8083554007b4596ff5b65b963d38b",
+           "url": "/media/747a7c43d746156d1d7916e6d906a0ba83d8083554007b4596ff5b65b963d38b/plan.pdf", "name": "plan.pdf"}]}
+      ]
+    },
+    {
+      "id": "file_9004", "name": "timings.csv", "path": "docs/timings.csv", "project": "next-demo",
+      "createdAt": "2026-11-06T14:00:00Z", "updatedAt": "2026-11-06T14:00:00Z", "versionCount": 1,
+      "other": {},
+      "versions": [
+        {"id": "ver_9401", "number": 1, "by": {"id": "mem_30", "name": "vel29-files"}, "at": "2026-11-06T14:00:00Z",
+         "renditions": [{"role": "file", "mime": "text/csv", "size": "49",
+           "sha256": "d5d72c91745a9f5ffcdfa2c94da009f4fb34fd0532ab20f782580dc6ab3be356",
+           "url": "/media/d5d72c91745a9f5ffcdfa2c94da009f4fb34fd0532ab20f782580dc6ab3be356/timings.csv", "name": "timings.csv"}]}
+      ]
+    }
+  ],
+  "notes": [
+    {"id": "note_701", "file": {"id": "file_9001"}, "version": {"id": "ver_9101"}, "text": "The bars are cut off on the right.",
+     "x": 0.82, "y": 0.4, "author": {"id": "mem_2", "name": "james"}, "resolved": true,
+     "createdAt": "2026-11-05T11:00:00Z", "syncedAt": "2026-11-05T11:01:00Z"},
+    {"id": "note_702", "file": {"id": "file_9001"}, "version": {"id": "ver_9101"}, "text": "Darker grey at the bottom left?",
+     "x": 0.12, "y": 0.86, "author": {"id": "mem_2", "name": "james"}, "createdAt": "2026-11-05T11:02:00Z"},
+    {"id": "note_703", "file": {"id": "file_9001"}, "version": {"id": "ver_9102"}, "text": "The circle should sit in the middle.",
+     "x": 0.5, "y": 0.5, "author": {"id": "mem_2", "name": "james"}, "createdAt": "2026-11-06T16:00:00Z",
+     "post": {"id": "post_50402"}},
+    {"id": "note_704", "file": {"id": "file_9002"}, "version": {"id": "ver_9201"}, "text": "Tone starts a beat late here.",
+     "timecode": "1.500s", "author": {"id": "mem_2", "name": "james"}, "createdAt": "2026-11-06T12:30:00Z",
+     "syncedAt": "2026-11-06T12:31:00Z", "syncInfo": {"marker": "ok"}},
+    {"id": "note_705", "file": {"id": "file_9002"}, "version": {"id": "ver_9201"}, "text": "Cut here for the short.",
+     "timecode": "4s", "author": {"id": "mem_31", "name": "velocity"}, "createdAt": "2026-11-06T12:35:00Z"},
+    {"id": "note_706", "file": {"id": "file_9002"}, "version": {"id": "ver_9201"}, "text": "Looks fine overall.",
+     "author": {"id": "mem_2", "name": "james"}, "resolved": true, "createdAt": "2026-11-06T12:40:00Z"}
+  ],
+  "posts": {
+    "thr_30002": [
+      {"id": "post_50400", "thread": {"id": "thr_30002"}, "author": {"id": "mem_30", "name": "vel29-files"},
+       "createdAt": "2026-11-06T15:00:00Z",
+       "blocks": [{"id": "block_60400", "text": {"markdown": "Render v2 and the cut."}},
+                  {"id": "block_60401", "files": {"files": [{"file": {"id": "file_9001"}, "version": {"id": "ver_9102"}},
+                                                             {"file": {"id": "file_9002"}}]}}]},
+      {"id": "post_50401", "thread": {"id": "thr_30002"}, "author": {"id": "mem_2", "name": "james"},
+       "createdAt": "2026-11-06T15:30:00Z",
+       "blocks": [{"id": "block_60402", "text": {"markdown": "The plan and the timings."}},
+                  {"id": "block_60403", "files": {"files": [{"file": {"id": "file_9003"}}, {"file": {"id": "file_9004"}}]}}]},
+      {"id": "post_50402", "thread": {"id": "thr_30002"}, "author": {"id": "mem_2", "name": "james"},
+       "createdAt": "2026-11-06T16:00:00Z",
+       "blocks": [{"id": "block_60404", "text": {"markdown": "@vel29-files The circle should sit in the middle."}},
+                  {"id": "block_60405", "files": {"files": [{"file": {"id": "file_9001"}, "version": {"id": "ver_9102"}}]}}]}
+    ]
+  },
+  "folders": [
+    {"root": "/Users/james/Pointman", "path": "", "updatedAt": "2026-11-07T08:00:00Z", "entries": [
+      {"name": "renders", "path": "renders", "dir": true, "size": "197607", "count": 3, "modifiedAt": "2026-11-06T15:00:00Z"},
+      {"name": "docs", "path": "docs", "dir": true, "size": "15324", "count": 2, "modifiedAt": "2026-11-06T14:00:00Z"},
+      {"name": "todo.md", "path": "todo.md", "size": "312", "kind": "other", "modifiedAt": "2026-11-07T07:00:00Z"}
+    ]},
+    {"root": "/Users/james/Pointman", "path": "renders", "updatedAt": "2026-11-07T08:00:00Z", "entries": [
+      {"name": "render.jpg", "path": "renders/render.jpg", "size": "22721", "kind": "image", "modifiedAt": "2026-11-06T15:00:00Z",
+       "file": {"id": "file_9001"}},
+      {"name": "demo-cut.mp4", "path": "renders/demo-cut.mp4", "size": "165274", "kind": "video", "modifiedAt": "2026-11-06T12:00:00Z",
+       "file": {"id": "file_9002"}},
+      {"name": "render-old.jpg", "path": "renders/render-old.jpg", "size": "9612", "kind": "image", "modifiedAt": "2026-11-04T09:00:00Z"}
+    ]},
+    {"root": "/Users/james/Pointman", "path": "docs", "updatedAt": "2026-11-07T08:00:00Z", "entries": [
+      {"name": "timings.csv", "path": "docs/timings.csv", "size": "49", "kind": "other", "modifiedAt": "2026-11-06T14:00:00Z",
+       "file": {"id": "file_9004"}},
+      {"name": "plan.pdf", "path": "docs/plan.pdf", "size": "15275", "kind": "document", "modifiedAt": "2026-11-06T13:00:00Z",
+       "file": {"id": "file_9003"}}
+    ]}
+  ]
+}

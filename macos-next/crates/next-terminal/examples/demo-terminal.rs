@@ -1,4 +1,4 @@
-//! The terminal pane in a window with fixtures: `cargo run -p next-terminal --example demo`.
+//! The terminal pane in a window with fixtures: `cargo run -p next-terminal --example demo-terminal`.
 //!
 //! Above it, a GPUI text box (to take the keys back to GPUI) and an Overlay button (a GPUI box drawn over the
 //! terminal). ⌘K is a window key (Ping, as the app's ⌘K jump is), ⌃` focuses the terminal (the app's view.terminal),

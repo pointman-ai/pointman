@@ -11,6 +11,7 @@ The Mac app on GPUI (VEL-29), a second app beside the SwiftUI one in `macos/`. I
 | `crates/next-ui` | text input, accessibility host (`a11y::attach/add_screen/request`), `demo::run` |
 | `crates/next-example` | template for a screen crate: `view(board, cx)`, `actions()`, `examples/demo-example.rs` |
 | `crates/next-trace` | traces and telemetry: the trace navigator, a thread's trace, the telemetry board (a11y 160000s) |
+| `crates/next-files` | files and media: a thread's files, the Mac's folder, a file's page (viewer, versions, notes); video, PDF and Quick Look as Mac views (`native.rs`) |
 
 New screen: copy `crates/next-example` to `crates/next-<screen>`, add it to the workspace deps, and replace the view.
 Sizes in rems (zoom follows), colours from `palette(cx)`, data from `Board`, a node range of your own for the a11y tree.

@@ -18,6 +18,9 @@ mod settings_fixture;
 pub use pb::{GetWorkflowResponse, Workflow, WorkflowEvent, WorkflowGraph, WorkflowLayout, WorkflowRun, WorkflowSchema};
 
 mod workflows;
+pub use pb::{CreateNoteRequest, File, FilePost, FileSummary, FileVersion, Folder, ListThreadFilesResponse, Note, Rendition};
+
+pub mod files;
 
 /// What the sidebar's badges say.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -191,6 +194,43 @@ pub trait Board {
     fn workflow_schema(&self) -> WorkflowSchema {
         WorkflowSchema::default()
     }
+
+    // ---- files (next-files). A board without files has none.
+
+    /// a thread's files, in its posts' order, each at the version its post attached, with their summaries in
+    /// `linked.files` (ListThreadFiles)
+    fn thread_files(&self, _thread: &str) -> ListThreadFilesResponse {
+        ListThreadFilesResponse::default()
+    }
+    /// one file with every version, newest first (GetFile)
+    fn file(&self, _id: &str) -> Option<File> {
+        None
+    }
+    /// a file's notes, in time order, those without a timecode last (ListNotes)
+    fn notes(&self, _file: &str) -> Vec<Note> {
+        vec![]
+    }
+    /// a note on a file, at a moment and a spot if it has them (CreateNote): the note as the board has it
+    fn add_note(&mut self, _req: CreateNoteRequest) -> Option<Note> {
+        None
+    }
+    /// resolves a note, or opens it again (UpdateNote)
+    fn resolve_note(&mut self, _note: &str, _resolved: bool) -> Option<Note> {
+        None
+    }
+    /// the posts a file is on, newest first, each with its thread (ListFilePosts)
+    fn file_posts(&self, _file: &str) -> Vec<FilePost> {
+        vec![]
+    }
+    /// a folder of the Mac's watched tree, from the list its node last sent; "" is the watched folder (GetFolder)
+    fn folder(&self, _path: &str) -> Option<Folder> {
+        None
+    }
+    /// where a rendition's bytes are on this Mac; None until they're here (a live board fetches its `url` into its
+    /// cache in the background, then refreshes)
+    fn media(&self, _rendition: &Rendition) -> Option<std::path::PathBuf> {
+        None
+    }
 }
 
 pub struct FixtureBoard {
@@ -208,6 +248,7 @@ pub struct FixtureBoard {
     layout: Option<Vec<pb::PanelPlace>>,
     /// when the fixture was made: its live trace is live from then
     made: i64,
+    files: files::Fixture,
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -337,9 +378,18 @@ impl FixtureBoard {
         add("ch_4", "thr_34002", "Release 16", "airlane", 0, 0, synth("airlane", &["Release 16."]));
         add("ch_10", "thr_35001", "Direct", "james-briggs", 2, 1, synth("james-briggs", &["Can you look at the sidebar?", "Thanks."]));
         add("ch_11", "thr_36001", "Direct", "airlane", 0, 0, synth("airlane", &["Build is queued."]));
+        let (files, more) = files::Fixture::new();
+        for (thread, list) in more {
+            if let Some((_, t)) = threads.iter_mut().find(|(_, t)| t.id == thread) {
+                t.replies += list.len() as i32;
+            }
+            if let Some((_, ps)) = posts.iter_mut().find(|(t, _)| *t == thread) {
+                ps.extend(list);
+            }
+        }
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
             ("thr_30003".to_string(), response_of(BLOCKS))];
-        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now() }
+        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files }
     }
 }
 
@@ -706,6 +756,40 @@ impl Board for FixtureBoard {
 
     fn set_telemetry_layout(&mut self, panels: Vec<pb::PanelPlace>) {
         self.layout = if panels.is_empty() { None } else { Some(panels) };
+    }
+
+    #[test]
+    fn thread_files(&self, thread: &str) -> ListThreadFilesResponse {
+        self.fixture_thread_files(thread)
+    }
+
+    fn file(&self, id: &str) -> Option<File> {
+        self.files.file(id)
+    }
+
+    fn notes(&self, file: &str) -> Vec<Note> {
+        self.files.notes(file)
+    }
+
+    fn add_note(&mut self, req: CreateNoteRequest) -> Option<Note> {
+        let me = self.me();
+        self.files.add_note(&me, req)
+    }
+
+    fn resolve_note(&mut self, note: &str, resolved: bool) -> Option<Note> {
+        self.files.resolve_note(note, resolved)
+    }
+
+    fn file_posts(&self, file: &str) -> Vec<FilePost> {
+        self.fixture_file_posts(file)
+    }
+
+    fn folder(&self, path: &str) -> Option<Folder> {
+        self.files.folder(path)
+    }
+
+    fn media(&self, rendition: &Rendition) -> Option<std::path::PathBuf> {
+        self.files.media(rendition)
     }
 
     fn read(&mut self, thread: &str) {
