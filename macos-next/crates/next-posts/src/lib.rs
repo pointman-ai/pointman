@@ -174,6 +174,11 @@ impl ThreadView {
         cx.notify();
     }
 
+    /// the selected post's index, if one is
+    pub fn selected(&self) -> Option<usize> {
+        self.selected
+    }
+
     /// scrolls the posts by `dy` pixels, as a wheel event does (positive: towards older posts)
     pub fn scroll_by(&mut self, dy: gpui::Pixels, cx: &mut Context<Self>) {
         self.list.scroll_by(dy);

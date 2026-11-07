@@ -21,6 +21,7 @@ use next_reply::{ReplyBox, Sent, Target};
 use next_ui::{Rects, arect, forget, track};
 
 use crate::layout::{self, DividerDrag, Layouts};
+use crate::links;
 use crate::menus::Run;
 use crate::sidebar::{self, Place, Row, Tone};
 use crate::terminals::{Here, Terminals};
@@ -35,6 +36,8 @@ use panels::Panels;
 
 // accessibility node ids: the app shell's, all below 50,000 (screen crates have 100,000 and up)
 pub const A_ROOT: u64 = 1;
+/// how long a link waits for the board to find what it names
+const PENDING_LINK: std::time::Duration = std::time::Duration::from_secs(10);
 pub const A_SIDE: u64 = 100;
 pub const A_SIDE_ROW: u64 = 200;
 pub const A_THREADS: u64 = 2000;
@@ -119,6 +122,13 @@ pub struct Root {
     pub rects: Rects,
     pub focus: FocusHandle,
     pub status: String,
+    /// a link's post, selected in the posts once they're drawn (its index there)
+    reveal_post: Option<usize>,
+    /// a link's task: (its project's key, its id), opened in Projects once it's drawn
+    reveal_task: Option<(String, String)>,
+    /// a link to something the board is still finding (a post's thread, a project's tasks): tried again as the
+    /// board changes, until it opens or 10 s have gone
+    pending_link: Option<(String, Instant)>,
     applied_zoom: Cell<f32>,
     /// the panels right of the list (panels.rs)
     pub panels: Panels,
@@ -188,6 +198,9 @@ impl Root {
             rects: Rects::default(),
             focus: cx.focus_handle(),
             status: String::new(),
+            reveal_post: None,
+            reveal_task: None,
+            pending_link: None,
             applied_zoom: Cell::new(0.0),
             panels: Panels::new(),
             deferred: None,
@@ -264,9 +277,21 @@ impl Root {
     /// Polled about every 500 ms: when the board's `version()` has moved, rebuilds the sidebar rows, the middle
     /// column and the open thread's posts, keeping the selection (by thread id) and not marking anything read.
     pub fn sync_board(&mut self, cx: &mut Context<Self>) {
+        if let Some((link, since)) = self.pending_link.clone() {
+            if since.elapsed() > PENDING_LINK {
+                self.pending_link = None;
+                self.status = format!("Couldn't find {} on this board", links::words(&link));
+                cx.notify();
+            }
+        }
         let v = self.board.borrow().version();
         if v == self.board_version.get() {
             return;
+        }
+        if let Some((link, since)) = self.pending_link.take() {
+            if !self.open_link(&link, cx) {
+                self.pending_link = Some((link, since));
+            }
         }
         self.board_version.set(v);
         self.refresh_rows();
@@ -328,15 +353,108 @@ impl Root {
 
     /// Opens a thread wherever it is: its channel, then the thread.
     fn open_thread_by_id(&mut self, thread: &str) {
+        self.open_thread_found(thread);
+    }
+
+    /// `open_thread_by_id`, saying whether it did: false, no channel here has it.
+    fn open_thread_found(&mut self, thread: &str) -> bool {
         let channel = {
             let b = self.board.borrow();
             b.channels().iter().find(|c| b.threads(&c.id).iter().any(|t| t.id == thread)).map(|c| c.id.clone())
         };
-        let Some(channel) = channel else { return };
+        let Some(channel) = channel else { return false };
         self.open_channel_by_id(&channel);
-        if let Some(ix) = self.items.iter().position(|i| i.thread.as_deref() == Some(thread)) {
-            self.open_item(ix);
+        match self.items.iter().position(|i| i.thread.as_deref() == Some(thread)) {
+            Some(ix) => {
+                self.open_item(ix);
+                true
+            }
+            None => false,
         }
+    }
+
+    // ---- links in posts
+
+    /// A link tapped in a post (`PostEvent::Open`): a web link opens as your "Open web links in" says; the board's own
+    /// (a thread, a post, a task, a channel) open here, in Pointman Next. False: it names something the board hasn't
+    /// found yet (a post's thread, a project's tasks still loading), so it waits (`pending_link`).
+    pub fn open_link(&mut self, link: &str, cx: &mut Context<Self>) -> bool {
+        use links::Link;
+        self.pending_link = None;
+        self.status.clear();
+        match links::parse(link) {
+            Link::Web(url) => {
+                cx.open_url(&url);
+                if self.board.borrow().links_open() == next_board::LinksOpen::Pane {
+                    // the Mac app's page beside the thread: Pointman Next has none yet, so the browser it is
+                    self.status = "Opened in your browser: pages beside the thread aren't in Pointman Next yet".into();
+                }
+            }
+            Link::Thread { thread, post } => {
+                if !self.open_thread_found(&thread) {
+                    self.status = format!("Couldn't find {} on this board", links::words(link));
+                    return true;
+                }
+                if let Some(post) = post {
+                    self.reveal(&thread, &post);
+                }
+            }
+            Link::Post(post) => {
+                let Some(thread) = self.board.borrow().post_thread(&post) else {
+                    self.pending_link = Some((link.to_string(), Instant::now()));
+                    self.status = format!("Opening {}…", links::words(link));
+                    return false;
+                };
+                if self.current_thread().as_deref() != Some(thread.as_str()) && !self.open_thread_found(&thread) {
+                    self.status = format!("Couldn't find {} on this board", links::words(link));
+                    return true;
+                }
+                self.reveal(&thread, &post);
+            }
+            Link::Task(task) => {
+                let Some(place) = self.task_place(&task) else {
+                    self.pending_link = Some((link.to_string(), Instant::now()));
+                    self.status = format!("Opening {task}…");
+                    return false;
+                };
+                self.reveal_task = Some(place);
+                self.open_place(Place::Projects);
+            }
+            Link::Channel(c) => {
+                if self.board.borrow().channels().iter().any(|x| x.id == c) {
+                    self.open_channel_by_id(&c);
+                } else {
+                    self.status = format!("Couldn't find {} on this board", links::words(link));
+                }
+            }
+            Link::NotHere { kind, .. } => self.status = links::not_here(&kind),
+            Link::Unknown(_) => self.status = "Pointman Next doesn't open that kind of link".into(),
+        }
+        cx.notify();
+        true
+    }
+
+    /// A link's post in the open thread: selected, with the keys in the posts, once they're drawn.
+    fn reveal(&mut self, thread: &str, post: &str) {
+        let Some(ix) = self.board.borrow().posts(thread).iter().position(|p| p.id == post) else { return };
+        self.area = Area::Thread;
+        self.post_ix = Some(ix);
+        self.post_list.scroll_to_reveal_item(ix);
+        self.reveal_post = Some(ix);
+    }
+
+    /// A task by its id or ref: its project's key and its id. A ref names its project (VEL-47 is VEL's), so only
+    /// that one's tasks are read.
+    fn task_place(&self, task: &str) -> Option<(String, String)> {
+        let b = self.board.borrow();
+        let key = task.rsplit_once('-').filter(|(k, n)| !k.is_empty() && n.parse::<u32>().is_ok()).map(|(k, _)| k);
+        b.projects()
+            .iter()
+            .filter(|p| key.is_none_or(|k| p.key.eq_ignore_ascii_case(k)))
+            .find_map(|p| {
+                let t = b.tasks(&p.key).into_iter().find(|t| t.id == task || t.r#ref.eq_ignore_ascii_case(task))?;
+                Some((p.key.clone(), t.id))
+            })
     }
 
     fn current_thread(&self) -> Option<String> {
@@ -1104,6 +1222,12 @@ impl Root {
                     self.projects = Some(v);
                 }
                 let v = self.projects.clone()?;
+                if let Some((key, task)) = self.reveal_task.take() {
+                    v.update(cx, |v, cx| {
+                        v.open_project(&key, cx);
+                        v.open_task(&task, cx);
+                    });
+                }
                 (v.clone().into(), v.focus_handle(cx))
             }
             Place::Files => {
@@ -1159,6 +1283,15 @@ impl Root {
             None => {
                 let v = cx.new(|cx| next_posts::ThreadView::new(self.board.clone(), &id, cx));
                 a11y::add_screen_for(cx, self.window_id, &v);
+                // a link tapped in a post opens here (the view only draws)
+                let root = cx.entity().downgrade();
+                v.update(cx, |v, _| {
+                    v.on_event(move |e, cx| {
+                        if let next_posts::ctx::PostEvent::Open(link) = e {
+                            let _ = root.update(cx, |r, cx| r.open_link(&link, cx));
+                        }
+                    })
+                });
                 self.posts_view = Some(v);
             }
             Some(v) if stale || self.posts_thread.as_deref() != Some(&id) => {
@@ -1178,6 +1311,9 @@ impl Root {
             self.reply_thread = Some(id.clone());
         }
         self.posts_thread = Some(id);
+        if let (Some(ix), Some(v)) = (self.reveal_post.take(), self.posts_view.clone()) {
+            v.update(cx, |v, cx| v.select(Some(ix), cx));
+        }
         // The posts are drawn again only when they change or the window refreshes, so a keystroke in the reply box no longer
         // draws the thread (VEL-56: typing's draw 12.8 ms to 6.6 ms). POINTMAN_NEXT_CACHE=0 turns it off.
         static CACHE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -1690,5 +1826,174 @@ mod tests {
         assert!(has(&open, workflows), "Workflows' own nodes are there");
         assert!(!has(&open, files), "no Files nodes with Workflows open");
         assert!(!open.contains(&A_THREADS) && !has(&open, 110_000..120_000));
+    }
+
+    // ---- links in posts (VEL-47 round 7)
+
+    /// A window on `board` with the Planning thread open and drawn, its posts view made.
+    fn planning(board: SharedBoard, cx: &mut TestAppContext) -> (Entity<Root>, &mut gpui::VisualTestContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let channel = {
+            let b = board.borrow();
+            b.channels().iter().find(|c| b.threads(&c.id).iter().any(|t| t.id == "thr_28818")).map(|c| c.id.clone()).expect("the planning thread's channel")
+        };
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(board, Settings::default(), window, cx)
+        });
+        root.update(cx, |r, _| {
+            r.open_place(Place::Channel(channel));
+            let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("thr_28818")).expect("the thread");
+            r.open_item(ix);
+            r.area = Area::List;
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+        (root, cx)
+    }
+
+    /// A link tapped in the open thread's posts: what next-posts raises for a click on it (`PostCtx::emit`), through
+    /// the handler Root gave the view.
+    fn tap(root: &Entity<Root>, cx: &mut gpui::VisualTestContext, link: &str) {
+        let v = root.read_with(cx, |r, _| r.posts_view.clone()).expect("the posts view");
+        let ctx = v.read_with(cx, |v, _| v.ctx().clone());
+        cx.update(|_, cx| ctx.emit(next_posts::PostEvent::Open(link.into()), cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+    }
+
+    fn status(root: &Entity<Root>, cx: &mut gpui::VisualTestContext) -> String {
+        root.read_with(cx, |r, _| r.status.clone())
+    }
+
+    #[gpui::test]
+    fn a_web_link_in_a_post_opens_in_your_browser_as_open_web_links_in_says(cx: &mut TestAppContext) {
+        let url = "https://github.com/pointman-ai/pointman/commit/b4f3a42a";
+        // "Your browser": opened there, nothing more said
+        let (root, vcx) = planning(next_board::fixture_with(|f| f.links_open = next_board::LinksOpen::Browser), cx);
+        assert_eq!(vcx.opened_url(), None);
+        tap(&root, vcx, url);
+        assert_eq!(vcx.opened_url().as_deref(), Some(url), "in the Mac's browser");
+        assert_eq!(status(&root, vcx), "");
+        assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"), "the thread stays open");
+    }
+
+    #[gpui::test]
+    fn a_web_link_with_open_in_a_pane_opens_in_the_browser_and_says_why(cx: &mut TestAppContext) {
+        // app.toml's default, "A pane beside the thread": Next has no page pane, so the browser, and the status says so
+        let url = "https://spacesheep.dev/s/abc";
+        let (root, vcx) = planning(next_board::fixture(), cx);
+        tap(&root, vcx, url);
+        assert_eq!(vcx.opened_url().as_deref(), Some(url));
+        assert!(status(&root, vcx).contains("aren't in Pointman Next yet"), "{}", status(&root, vcx));
+    }
+
+    #[gpui::test]
+    fn a_thread_link_in_a_post_opens_that_thread_in_next(cx: &mut TestAppContext) {
+        let (root, vcx) = planning(next_board::fixture(), cx);
+        // core's reference (pm:thread:…)
+        tap(&root, vcx, "pm:thread:thr_17421");
+        assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("thr_17421"));
+        assert_eq!(vcx.opened_url(), None, "nothing went to the browser");
+        let shown = root.read_with(vcx, |r, _| r.posts_view.clone()).unwrap().read_with(vcx, |v, _| v.posts().first().map(|p| p.thread.id.clone()));
+        assert_eq!(shown.as_deref(), Some("thr_17421"), "its posts are drawn");
+        // the board's own URL, as written in a post
+        tap(&root, vcx, "pointman://thread/28818");
+        assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"));
+        // one this board hasn't: the thread stays, the status says
+        tap(&root, vcx, "pointman://thread/99999");
+        assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"));
+        assert_eq!(status(&root, vcx), "Couldn't find thread 99999 on this board");
+        assert_eq!(vcx.opened_url(), None);
+    }
+
+    #[gpui::test]
+    fn a_post_link_opens_its_thread_with_the_post_selected(cx: &mut TestAppContext) {
+        let board = next_board::fixture();
+        let other = board.borrow().posts("thr_17421");
+        assert!(other.len() >= 2, "a thread with posts to pick from");
+        let (post, ix) = (other[0].id.clone(), 0usize);
+        let (root, vcx) = planning(board.clone(), cx);
+        // a post named alone (pm:post:…): its thread first, then the post, selected, with the keys in the posts
+        tap(&root, vcx, &format!("pm:post:{post}"));
+        assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("thr_17421"));
+        assert_eq!(root.read_with(vcx, |r, _| (r.post_ix, r.area)), (Some(ix), Area::Thread));
+        let view = root.read_with(vcx, |r, _| r.posts_view.clone()).unwrap();
+        assert_eq!(view.read_with(vcx, |v, _| v.selected()), Some(ix), "selected in the posts view");
+        // …/thread/N?post=M: the thread and the post in it
+        let planning_posts = board.borrow().posts("thr_28818");
+        let (target, at) = (planning_posts[1].id.clone(), 1usize);
+        let n = |id: &str| id.rsplit('_').next().unwrap().to_string();
+        tap(&root, vcx, &format!("pointman://thread/28818?post={}", n(&target)));
+        assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"));
+        assert_eq!(view.read_with(vcx, |v, _| v.selected()), Some(at));
+        // a post in the thread that's open: no reopening, just the post
+        let last = planning_posts.len() - 1;
+        tap(&root, vcx, &format!("pm:post:{}", planning_posts[last].id));
+        assert_eq!(view.read_with(vcx, |v, _| v.selected()), Some(last));
+        // a post the board can't place: it waits (a live board asks core), and says so after 10 s
+        tap(&root, vcx, "pm:post:post_1");
+        assert_eq!(status(&root, vcx), "Opening post 1…");
+        assert!(root.read_with(vcx, |r, _| r.pending_link.is_some()));
+        root.update(vcx, |r, cx| {
+            r.pending_link.as_mut().unwrap().1 -= PENDING_LINK + std::time::Duration::from_millis(1);
+            r.sync_board(cx);
+        });
+        assert_eq!(status(&root, vcx), "Couldn't find post 1 on this board");
+        assert!(root.read_with(vcx, |r, _| r.pending_link.is_none()));
+        assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"));
+    }
+
+    #[gpui::test]
+    fn a_task_link_opens_the_task_in_projects(cx: &mut TestAppContext) {
+        let (root, vcx) = planning(next_board::fixture(), cx);
+        // by its id (core's reference)
+        tap(&root, vcx, "pm:task:task_1829");
+        assert_eq!(root.read_with(vcx, |r, _| r.place.clone()), Place::Projects);
+        let projects = root.read_with(vcx, |r, _| r.projects.clone()).expect("Projects is drawn");
+        assert_eq!(projects.read_with(vcx, |p, _| p.page_title()), "VEL-29", "on the task");
+        assert_eq!(vcx.opened_url(), None);
+        // by its ref, as pointman://item/… writes it
+        tap(&root, vcx, "pointman://item/VEL-32");
+        assert_eq!(projects.read_with(vcx, |p, _| p.page_title()), "VEL-32");
+        // one no project has: it waits for the tasks to load, then says so
+        tap(&root, vcx, "pm:task:task_9");
+        assert_eq!(status(&root, vcx), "Opening task_9…");
+        assert_eq!(projects.read_with(vcx, |p, _| p.page_title()), "VEL-32", "the task shown stays");
+    }
+
+    #[gpui::test]
+    fn a_link_to_what_next_has_no_screen_for_says_so_and_opens_nothing(cx: &mut TestAppContext) {
+        let (root, vcx) = planning(next_board::fixture(), cx);
+        tap(&root, vcx, "pm:member:velocity");
+        assert_eq!(status(&root, vcx), "Profiles: not in Pointman Next yet");
+        tap(&root, vcx, "file:///etc/passwd");
+        assert_eq!(status(&root, vcx), "Pointman Next doesn't open that kind of link");
+        assert_eq!(vcx.opened_url(), None, "nothing went to the browser");
+        assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"));
+    }
+
+    /// Typed into a focused terminal, j goes on to the terminal through the window's real key path (the key monitor,
+    /// then the window): Root's own j (the list's next thread) doesn't happen. With the keys back, the same j is Root's.
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn j_in_a_focused_terminal_is_the_terminals_not_roots(cx: &mut TestAppContext) {
+        let (root, vcx) = planning(next_board::fixture(), cx);
+        let window = vcx.update(|window, _| window.window_handle().window_id());
+        let _monitor = vcx.update(|_, cx| crate::monitor_keys(root.clone(), window, cx));
+        assert!(key(&root, vcx, "ctrl-`"), "Show Terminal");
+        vcx.update(|window, cx| window.draw(cx).clear());
+        assert!(vcx.update(|window, cx| Terminals::focused(window, cx)), "the terminal has the keys");
+        let before = root.read_with(vcx, |r, _| (r.item_ix, r.cursor, r.post_ix, r.area, r.current_thread()));
+        vcx.simulate_keystrokes("j j shift-g");
+        vcx.update(|window, cx| window.draw(cx).clear());
+        assert_eq!(root.read_with(vcx, |r, _| (r.item_ix, r.cursor, r.post_ix, r.area, r.current_thread())), before, "j wasn't Root's");
+        assert_eq!(status(&root, vcx), "", "nothing waiting for a next key");
+        assert!(vcx.update(|window, cx| Terminals::focused(window, cx)), "the terminal still has the keys");
+        // with the keys back in the list, j is Root's again: the next thread
+        vcx.update(|window, cx| root.update(cx, |r, cx| r.run("focus.threads", window, cx)));
+        vcx.update(|window, cx| window.draw(cx).clear());
+        assert!(!vcx.update(|window, cx| Terminals::focused(window, cx)));
+        root.update(vcx, |r, _| r.area = Area::List);
+        vcx.simulate_keystrokes("j");
+        assert_ne!(root.read_with(vcx, |r, _| r.item_ix), before.0, "j moved the list");
     }
 }
