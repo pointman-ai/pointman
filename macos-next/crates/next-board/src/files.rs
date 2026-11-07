@@ -316,7 +316,8 @@ mod tests {
     fn posts_a_file_is_on_folders_and_bytes() {
         let b = FixtureBoard::new();
         let ps = b.file_posts("file_9001");
-        assert_eq!(ps.len(), 2);
+        // two in the spike thread, and the "Every block" thread's file block names it too
+        assert_eq!(ps.len(), 3);
         assert_eq!(ps[0].post.as_option().unwrap().id, "post_50402", "newest first");
         assert_eq!(ps[0].thread.as_option().unwrap().title, "Spike results");
         let root = b.folder("").unwrap();
