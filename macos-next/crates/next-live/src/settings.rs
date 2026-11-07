@@ -48,6 +48,7 @@ pub(crate) fn config_of(shared: &Shared, client: &Client) -> Result<(), String> 
 /// as none, not the board's problem: the link says so.
 pub(crate) fn post_thread_of(shared: &Shared, client: &Client, post: &str) -> Result<(), String> {
     let got: Result<pb::GetPostResponse, String> = call(client, "GetPost", json!({"post": {"id": post}}));
+    let side = got.as_ref().ok().and_then(|r| r.post.as_option()).and_then(|p| p.side_of.as_option().map(|s| s.id.clone()));
     let thread = match got {
         Ok(r) => r.post.as_option().map(|p| p.thread.id.clone()).filter(|t| !t.is_empty()),
         Err(e) => {
@@ -55,7 +56,11 @@ pub(crate) fn post_thread_of(shared: &Shared, client: &Client, post: &str) -> Re
             None
         }
     };
-    shared.state.lock().unwrap().post_threads.insert(post.to_string(), thread);
+    let mut st = shared.state.lock().unwrap();
+    st.post_threads.insert(post.to_string(), thread);
+    if let Some(root) = side {
+        st.post_sides.insert(post.to_string(), root);
+    }
     Ok(())
 }
 

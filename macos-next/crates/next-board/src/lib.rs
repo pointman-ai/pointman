@@ -720,6 +720,11 @@ pub trait Board {
     fn post_thread(&self, _post: &str) -> Option<String> {
         None
     }
+    /// the post whose side thread a post is in, once the board knows the post (GetPost's `side_of`); None: in its
+    /// thread's main stream, or not known yet
+    fn post_side_of(&self, _post: &str) -> Option<String> {
+        None
+    }
     /// whether core has said it hasn't this post for you (GetPost: not found, or not yours to see), so a link to it
     /// says so rather than waiting for its thread
     fn post_gone(&self, _post: &str) -> bool {
@@ -1842,7 +1847,17 @@ impl Board for FixtureBoard {
     }
 
     fn post_thread(&self, post: &str) -> Option<String> {
-        self.posts.iter().find(|(_, ps)| ps.iter().any(|p| p.id == post)).map(|(t, _)| t.clone())
+        self.posts
+            .iter()
+            .find(|(_, ps)| ps.iter().any(|p| p.id == post))
+            .map(|(t, _)| t.clone())
+            .or_else(|| self.sides.iter().find(|(_, _, ps)| ps.iter().any(|p| p.id == post)).map(|(t, _, _)| t.clone()))
+    }
+
+    fn post_side_of(&self, post: &str) -> Option<String> {
+        self.sides.iter().find(|(_, _, ps)| ps.iter().any(|p| p.id == post)).map(|(_, r, _)| r.clone()).or_else(|| {
+            self.posts.iter().flat_map(|(_, ps)| ps.iter()).find(|p| p.id == post).and_then(|p| p.side_of.as_option().map(|r| r.id.clone()))
+        })
     }
 
     fn post_gone(&self, post: &str) -> bool {

@@ -501,6 +501,7 @@ fn panel_kind(s: &mut harness::Smoke, tile: u64) -> &'static str {
         Some(Panel::Terminal(..)) => "terminal",
         Some(Panel::Pinned(_)) => "pinned",
         Some(Panel::Machines(_)) => "machines",
+        Some(Panel::Side(_)) => "side",
         Some(Panel::Kept(_)) => "kept",
     })
 }
@@ -1345,6 +1346,52 @@ fn g_navkeys_columns(cx: &mut TestAppContext) {
     assert!(!s.typing() && s.area() == Area::Thread, "Esc in the reply box: back to the posts");
 }
 
+/// navkeys (the side threads' part, NavKeys.swift's 3, 5 and 6): ↩ on a post with a side thread opens it beside the
+/// thread to read, its newest reply picked, and ↩ on that reply answers in its box; Esc in its box goes up to its posts,
+/// k the newest; ↩ on a post with none starts one, typing; Esc lets a ring go and ↩ is the post's again (its side
+/// thread); in a side thread l rings a reply's face, then the mention in its words, and ↩ opens it
+#[gpui::test]
+fn g_navkeys_side_threads(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    every_block(&mut s);
+    s.fixture.borrow_mut().add_side("thr_30003", "post_70001", 1, "james", |_| "@loupe can you look at the relay?".into());
+    s.press("opt+cmd+up g>g enter");
+    assert_eq!(side_inside(&mut s), Some(("thr_30003".into(), "post_70001".into())));
+    assert_eq!(side_keys(&mut s), Some((true, false, Some(1), 2)), "↩: to read, its newest reply picked");
+    let panels = s.panels().len();
+    s.press("enter");
+    assert_eq!(side_keys(&mut s).map(|k| (k.0, k.1)), Some((false, true)), "↩ on that reply: its side thread's box answers");
+    assert_eq!((s.panels().len(), side_inside(&mut s).map(|x| x.1)), (panels, Some("post_70001".into())), "the same side thread, no new panel");
+    s.press("escape");
+    assert_eq!(side_keys(&mut s).map(|k| (k.0, k.1, k.2)), Some((true, false, None)), "Esc in its box: up to its posts, none picked");
+    s.press("k");
+    assert_eq!(side_keys(&mut s).map(|k| k.2), Some(Some(1)), "k: the newest");
+    // ↩ on a post with no side thread: one starts, typing
+    s.press("opt+cmd+left");
+    s.press("g>g j j");
+    let third = s.read(|r| r.board.borrow().posts("thr_30003")[2].id.clone());
+    s.press("enter");
+    assert_eq!(side_inside(&mut s).map(|x| x.1), Some(third), "↩ on a post with none: its side thread starts");
+    assert_eq!(side_keys(&mut s).map(|k| k.1), Some(true), "its reply box typing");
+    // the ring: Esc lets it go, and ↩ is the post's again
+    s.press("escape opt+cmd+left g>g l");
+    assert!(s.read(|r| r.status.ends_with(" of 7")), "l rings velocity's post: {}", s.read(|r| r.status.clone()));
+    s.press("escape");
+    assert_eq!(s.read(|r| r.status.clone()), "Back to the post");
+    s.press("enter");
+    assert_eq!(side_inside(&mut s).map(|x| x.1), Some("post_70001".into()), "↩ is the post's again: its side thread");
+    assert_eq!(side_keys(&mut s).map(|k| (k.0, k.2)), Some((true, Some(1))), "to read, at its newest reply");
+    // in the side thread: l rings the reply's face, then the mention in its words; ↩ opens it
+    let mut said = vec![];
+    for _ in 0..2 {
+        s.press("l");
+        said.push(s.read(|r| r.status.clone()));
+    }
+    assert!(said[0].ends_with("'s profile, 1 of 2") && said[1] == "@loupe, 2 of 2", "l in a side thread rings a reply's items: {said:?}");
+    s.press("enter");
+    assert_eq!(s.read(|r| r.status.clone()), "Profiles: not in Pointman Next yet", "↩ opens the ringed one: @loupe's profile");
+}
+
 /// navkeys (the main thread's part): with a post selected, l rings its items one at a time, saying each (its author's
 /// face, its chips, then the links and @names in its words), round to the face, and h goes back; the ringed one has a
 /// ring and a node of its own in the tree; ↩ opens it as a click does; Esc lets it go; j moves on and the ring stays
@@ -2132,11 +2179,10 @@ fn g_media_zoom(cx: &mut TestAppContext) {
 }
 
 needs! {
+    /// replies (F): F follows the selected post's side thread
+    g_replies_follow => "needs following a side thread (post.follow, a write: VEL-46); the rest passes as g_replies_side_threads";
     /// sidebar: n makes a group, ⇧J ⇧K move, m moves to a group, r renames, d d deletes, u restores; ⇧⌘X Extensions
     g_sidebar_editing => "needs sidebar editing (sidebar.new_group, move, rename, delete, undo) and Extensions";
-    /// navkeys (the side threads' part): ↩ on a post opens its side thread to read, or starts one; Esc in its reply box
-    /// goes up to its posts; Esc lets a ring go and ↩ is the post's again; in a side thread l rings a reply's items
-    g_navkeys_side_threads => "needs side threads (vel29/term2's round 18)";
     /// drop: Rota dropped on each half of a page panel at 100% and 150%
     g_drop_on_a_page_panel => "needs the page panel (a native web view in a panel) and dropping on it";
     /// media (its video and PDF): a scroll zooms a video's frame at the pointer and a double-click fits it; a PDF
@@ -2150,14 +2196,8 @@ needs! {
     g_node_this_mac => "needs This Mac's node";
     /// profiles: Tab in the reply box completes /spawn's --profile and then the profile
     g_profiles_spawn_tab_completion => "needs /spawn completion in the reply box";
-    /// replies: ↩ on a post opens its side thread to read, i types, the reply answers its root; Q quotes; F follows
-    g_replies_side_threads => "needs side threads (post.open_side, post.quote, post.follow)";
-    /// sidelong: a long paste posts whole in a side thread, its panel never blank, the post in sight
-    g_sidelong_side_thread_paste => "needs side threads in their own panel";
     /// control: ⌃⌘R takes control of a Mac in a screen pane; keys go to it; Esc Esc gives it back
     g_control_screen_pane => "needs the screen pane";
-    /// sideinpanel: a side thread inside its thread's panel; ⌥⌘← → move the keys; ⇧⌘O takes it out; ⌘W closes it
-    g_sideinpanel_side_thread_keys => "needs side threads inside a thread's panel";
     /// signinkeep: /github add opens a sign-in form; ↩ opens its page; the code closes both
     g_signinkeep_sign_in_form => "needs the reply box's sign-in form and the page panel";
     /// tracekeep, an owner's half: Traces kept for by → ← (a year, Forever, no wrap), shorter asking first
@@ -2166,16 +2206,10 @@ needs! {
     g_awake_keep_awake_keys => "needs Keep awake's keys (modes, Z) in Settings › Machines";
     /// settings: the General rows change zoom and notifications by keys; the GitHub sheet; MCP servers' form
     g_settings_github_and_mcp_sheets => "needs Settings' GitHub sheet and MCP servers' form (Extensions says adding and signing in aren't in Next yet)";
-    /// sideheader: a side thread's header stays at its panel's top while replies scroll
-    g_sideheader_stays_put => "needs side threads in their own panel";
     /// tasks: T on a post opens its task card; ↩ opens the newest post; ⌘I project settings
     g_tasks_task_card_from_a_post => "needs the task card from a post (post.task)";
     /// search: ⌘F, AGC-16 ↩ opens the task card, ↓ gives the results the keys (⌘K's half: g_search_jump_to)
     g_search_tasks_and_jump => "needs search (go.search): Jump To's half passes as g_search_jump_to";
-    /// jumps, the side threads' half: a link to a post in a side thread opens its side thread at it; a side
-    /// thread's panel is named for its post; ⌥⌘U (thread.side_root) goes to that post in the thread (the rest:
-    /// g_jumps_post_links)
-    g_jumps_side_threads => "needs side threads (vel29/term2's round 18)";
     /// pickers: What goes here?'s 4 swaps in the Terminal picker; ↓↓↩ picks a machine; Esc back
     g_pickers_what_goes_here => "needs terminals as panels of their own and the Terminal picker (machines): Next's terminal sits beside the panels, so What goes here?'s 4 says so";
     /// opens: an opened thread lands on its newest or first unread post, marked; layouts mark only new posts
@@ -2350,6 +2384,46 @@ fn tap_link(s: &mut harness::Smoke, link: &str) {
 /// The thread panel's place in the open channel's list, by thread id.
 fn item_of(s: &mut harness::Smoke, thread: &str) -> usize {
     s.read(|r| r.items.iter().position(|i| i.thread.as_deref() == Some(thread))).unwrap_or_else(|| panic!("{thread} in the list"))
+}
+
+/// jumps, the side threads' half (main.swift:3508): a link to a post in a side thread opens its side thread inside its
+/// thread's panel at that post; the side thread is named for its post; ⌥⌘U goes to that post in the thread, selected,
+/// the keys in the thread's posts
+#[gpui::test]
+fn g_jumps_side_threads(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    s.fixture.borrow_mut().add_jump_threads();
+    // a side thread under 5255 with 5400 in it, as Swift's stand-in core has
+    let reply: next_board::Post = serde_json::from_value(serde_json::json!({"id": "post_5400", "thread": {"id": "thr_5000"},
+        "author": {"id": "mem_2", "name": "james"}, "createdAt": "2026-10-20T10:00:00Z", "sideOf": {"id": "post_5255"},
+        "blocks": [{"id": "block_5400", "text": {"markdown": "Post 5400, in 5255's side thread."}}]}))
+    .expect("a post");
+    s.fixture.borrow_mut().arrive(reply);
+    s.update(|r, _| r.open_place(Place::Channel("ch_3".into())));
+    let jumps = item_of(&mut s, "thr_5000");
+    s.update(|r, _| r.open_item(jumps));
+    s.press("opt+cmd+up");
+    tap_link(&mut s, "pointman://thread/5000?post=5400");
+    s.draw();
+    assert_eq!(side_inside(&mut s), Some(("thr_5000".into(), "post_5255".into())), "a link to a post in a side thread: its side thread, inside the thread's panel");
+    let at = s.read(|r| r.keyed_side().map(|(_, x)| x.posts.clone())).map(|v| s.cx.read_entity(&v, |v, _| v.selected().map(|i| v.posts()[i].id.clone())));
+    assert_eq!(at, Some(Some("post_5400".into())), "at the post the link names");
+    let named = s.nodes().into_iter().find(|(_, n)| n.role() == Role::Group && n.label().is_some_and(|l| l.starts_with("Side thread: "))).and_then(|(_, n)| n.label().map(str::to_string));
+    assert_eq!(named.as_deref(), Some("Side thread: velocity's post: Post 5255 of the long thread."), "named for its post");
+    s.press("opt+cmd+u");
+    assert!(s.read(|r| r.keyed_side().is_none()), "⌥⌘U: the thread has the keys");
+    let selected = s.read(|r| r.post_ix.map(|i| r.board.borrow().posts("thr_5000")[i].id.clone()));
+    assert_eq!((selected.as_deref(), s.area(), s.thread().as_deref()), (Some("post_5255"), Area::Thread, Some("thr_5000")), "at the side thread's post in the thread");
+    assert!(side_inside(&mut s).is_some(), "the side thread stays open beside it");
+    // closed, then the post's replies chip (from the tree, as agent-desktop presses it): open again
+    s.press("opt+cmd+right cmd+w");
+    assert!(side_inside(&mut s).is_none(), "⌘W closed it");
+    let chip = s.nodes().into_iter().find(|(_, n)| n.label().is_some_and(|l| l.ends_with("opens the side thread"))).map(|(id, _)| id).expect("5255's replies chip");
+    let click = next_ui::accesskit::ActionRequest { action: next_ui::accesskit::Action::Click, target_tree: next_ui::accesskit::TreeId::ROOT, target_node: next_ui::accesskit::NodeId(chip), data: None };
+    s.cx.update(|window, cx| next_ui::a11y::perform(cx, window, click));
+    s.draw();
+    s.draw();
+    assert_eq!(side_inside(&mut s), Some(("thr_5000".into(), "post_5255".into())), "the replies chip opens its side thread inside the panel");
 }
 
 /// jumps: a link to a post (pointman://thread/N?post=M, messageboard:// too) lands on it, on screen in its scroll
@@ -2662,6 +2736,243 @@ fn g_instructions_pane_card(cx: &mut TestAppContext) {
     assert_eq!(s.area(), Area::Thread, "⌥⌘↑: the posts have the keys");
     s.press("escape");
     assert!(shown(&mut s).is_none() && in_layout(&mut s).is_some(), "Esc puts them away");
+}
+
+// ---- side threads (SideThread.swift's InPanelSides and SideSplit; MB-592, MB-573): a post's side thread inside its
+// thread's panel, or in a panel of its own
+
+/// The Every block thread open, the keys in the thread list: its first post velocity's, post_70001.
+fn every_block(s: &mut harness::Smoke) {
+    s.update(|r, _| {
+        r.open_place(Place::Channel("ch_5".into()));
+        let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("thr_30003")).expect("the Every block thread");
+        r.open_item(ix);
+        r.area = Area::List;
+    });
+}
+
+/// The side thread inside the focused panel: its thread and post.
+fn side_inside(s: &mut harness::Smoke) -> Option<(String, String)> {
+    s.read(|r| {
+        let k = r.panels.focused_key()?;
+        r.panels.inside.get(&k).map(|x| (x.thread.clone(), x.root.clone()))
+    })
+}
+
+/// Where the side thread with the keys has them: (its posts, its reply box), and its posts' selected one of how many.
+fn side_keys(s: &mut harness::Smoke) -> Option<(bool, bool, Option<usize>, usize)> {
+    use gpui::Focusable as _;
+    let views = s.read(|r| r.keyed_side().map(|(_, x)| (x.posts.clone(), x.reply.clone())))?;
+    let (posts, reply) = views;
+    Some(s.cx.update(|window, cx| {
+        let v = posts.read(cx);
+        (v.focus_handle(cx).is_focused(window), reply.focus_handle(cx).is_focused(window), v.selected(), v.posts().len())
+    }))
+}
+
+/// replies (main.swift:3380). ↩ on a post with a side thread opens it beside the thread, to read, at its newest; i types
+/// in its reply box; a reply there is posted in the side thread, answering its root, not in the main stream; back in
+/// the thread's half, q quotes the selected post in the thread itself
+#[gpui::test]
+fn g_replies_side_threads(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    every_block(&mut s);
+    s.fixture.borrow_mut().add_side("thr_30003", "post_70001", 1, "james", |_| "No: what's for you.".into());
+    s.press("opt+cmd+up g>g");
+    assert_eq!(s.read(|r| r.post_ix), Some(0), "velocity's post selected");
+    s.press("enter");
+    assert_eq!(side_inside(&mut s), Some(("thr_30003".into(), "post_70001".into())), "↩: its side thread, inside the thread's panel");
+    assert_eq!(s.panels().len(), 1, "no new panel");
+    assert_eq!(side_keys(&mut s), Some((true, false, Some(1), 2)), "to read: its posts have the keys, at its newest (the post, then 1 reply)");
+    assert!(!s.typing(), "not the thread's reply box");
+    s.press("i");
+    assert_eq!(side_keys(&mut s).map(|k| (k.0, k.1)), Some((false, true)), "i: its reply box types");
+    s.type_text("Agreed.");
+    s.press("enter");
+    let side = s.read(|r| r.board.borrow().side_posts("thr_30003", "post_70001"));
+    let last = side.last().expect("the side thread");
+    assert_eq!(next_board::post_text(last), "Agreed.", "the reply is posted in the side thread");
+    assert_eq!(last.side_of.as_option().map(|r| r.id.as_str()), Some("post_70001"), "answering its root");
+    assert!(!s.read(|r| r.board.borrow().posts("thr_30003").iter().any(|p| p.id == last.id)), "not in the main stream");
+    assert_eq!(side_keys(&mut s).map(|k| k.3), Some(3), "and its view shows it");
+    // the thread's half: Esc to the side's posts, ⌥⌘← across; q quotes there, in the thread's own reply box
+    s.press("escape");
+    assert_eq!(side_keys(&mut s).map(|k| (k.0, k.1)), Some((true, false)), "Esc: its posts again");
+    s.press("opt+cmd+left");
+    assert!(s.read(|r| r.keyed_side().is_none()), "⌥⌘←: the thread's half has the keys");
+    s.press("q");
+    assert!(s.typing(), "q: the thread's reply box");
+    let reply = s.read(|r| r.reply.clone());
+    let target = s.cx.read_entity(&reply, |b, _| (b.target().reply_to.clone(), b.target().side_of.clone()));
+    assert_eq!(target, (Some("post_70001".into()), None), "q answers the post in the thread itself, not in its side thread");
+}
+
+/// sideinpanel (SideInPanel.swift). A side thread opens inside its thread's panel, beside it, typing (↩ on a post with
+/// none starts one); ⌥⌘← and ⌥⌘→ move the keys between the halves; in a narrow panel it's under the thread and ⌥⌘↑ ⌥⌘↓
+/// move them; ⇧⌘O moves it to a panel of its own; the thread's panel showing another thread closes one inside it, while
+/// one in its own panel stays; ⌘W with its keys closes it, the thread keeping its panel
+#[gpui::test]
+fn g_sideinpanel_side_thread_keys(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    every_block(&mut s);
+    s.press("opt+cmd+up g>g j");
+    let second = s.read(|r| r.board.borrow().posts("thr_30003")[1].id.clone());
+    s.press("enter");
+    assert_eq!(side_inside(&mut s), Some(("thr_30003".into(), second.clone())), "↩ on a post with no side thread: one starts, inside its panel");
+    assert_eq!(side_keys(&mut s).map(|k| (k.0, k.1)), Some((false, true)), "typing in its reply box");
+    s.draw();
+    let halves = |s: &mut harness::Smoke| {
+        let nodes = s.nodes();
+        let side = nodes.iter().find(|(_, n)| n.role() == Role::Group && n.label().is_some_and(|l| l.starts_with("Side thread: "))).and_then(|(_, n)| n.bounds());
+        let list = nodes.iter().find(|(_, n)| n.label() == Some("Posts in Every block")).and_then(|(_, n)| n.bounds());
+        (list, side)
+    };
+    let (list, side) = halves(&mut s);
+    let (list, side) = (list.expect("the thread's posts"), side.expect("the side thread, named for its post"));
+    assert!(side.x0 >= list.x1 - 1. && side.y0 < list.y1 && side.y1 > list.y0, "wide: beside the thread ({list:?}, {side:?})");
+    s.press("escape");
+    s.press("opt+cmd+left");
+    assert!(s.read(|r| r.keyed_side().is_none()) && s.area() == Area::Thread, "⌥⌘←: the thread's half");
+    s.press("opt+cmd+right");
+    assert_eq!(side_keys(&mut s).map(|k| (k.0, k.1)), Some((true, false)), "⌥⌘→: the side thread's posts");
+    // narrow: one over the other, ⌥⌘↑ ⌥⌘↓ between them
+    s.cx.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(900.)));
+    s.draw();
+    s.draw();
+    let (list, side) = halves(&mut s);
+    let (list, side) = (list.unwrap(), side.unwrap());
+    assert!(side.y0 >= list.y1 - 1. && side.x0 < list.x1 && side.x1 > list.x0, "narrow: under the thread ({list:?}, {side:?})");
+    s.press("opt+cmd+up");
+    assert!(s.read(|r| r.keyed_side().is_none()), "⌥⌘↑: the thread above");
+    s.press("opt+cmd+down");
+    assert!(s.read(|r| r.keyed_side().is_some()), "⌥⌘↓: the side thread under it");
+    s.cx.simulate_resize(gpui::size(gpui::px(1920.), gpui::px(1080.)));
+    s.draw();
+    // ⇧⌘O: a panel of its own, which stays when the thread's panel shows another thread
+    s.press("shift+cmd+o");
+    assert_eq!(s.panels().len(), 2, "⇧⌘O: a panel of its own");
+    assert_eq!(side_inside(&mut s), None, "and not inside any more");
+    let own = s.read(|r| r.keyed_side().map(|(_, x)| (x.thread.clone(), x.root.clone())));
+    assert_eq!(own, Some(("thr_30003".into(), second.clone())), "the same side thread, with the keys");
+    // a second one inside the thread's panel, then the panel to another thread: the one inside closes, its own stays
+    s.press("opt+cmd+left g>g");
+    s.press("enter");
+    assert!(side_inside(&mut s).is_some(), "another side thread inside the thread's panel");
+    s.press("escape opt+cmd+left");
+    s.update(|r, _| {
+        let other = r.items.iter().position(|i| i.thread.as_deref() != Some("thr_30003")).expect("another thread");
+        r.open_item(other);
+    });
+    s.draw();
+    assert_eq!(s.read(|r| r.panels.inside.len()), 0, "the panel on another thread: the one inside closed");
+    assert!(s.read(|r| r.panels.held.values().any(|p| matches!(p, panels::Panel::Side(_)))), "the one in its own panel stays");
+    // ⌘W with the keys in a side thread inside: it closes, the thread keeps its panel
+    every_block(&mut s);
+    s.press("opt+cmd+up g>g");
+    s.press("enter");
+    let before = s.panels().len();
+    assert!(side_inside(&mut s).is_some() && s.read(|r| r.keyed_side().is_some()));
+    s.press("cmd+w");
+    assert_eq!((side_inside(&mut s), s.panels().len()), (None, before), "⌘W: the side thread closed, the panels as they were");
+    assert_eq!((s.area(), s.thread().as_deref()), (Area::Thread, Some("thr_30003")), "the thread keeps its panel and the keys");
+}
+
+/// sideheader (SideHeader.swift). The side thread of a post with 20 replies, more than its panel shows: it opens at its
+/// newest reply, its header (Follow on its right) at the top of its half there, after a scroll to its root, and back at
+/// the newest, at 100% and 150%
+#[gpui::test]
+fn g_sideheader_stays_put(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    every_block(&mut s);
+    s.fixture.borrow_mut().add_side("thr_30003", "post_70001", 20, "loupe", |i| format!("Reply {}: the header should stay where it is while these scroll.\nA second line.\nA third.", i + 1));
+    for zoom in ["cmd+0", "cmd+= cmd+= cmd+="] {
+        s.press(zoom);
+        s.press("escape escape");
+        s.update(|r, _| r.area = Area::List);
+        s.press("opt+cmd+up g>g enter");
+        assert_eq!(side_keys(&mut s).map(|k| (k.0, k.2, k.3)), Some((true, Some(20), 21)), "{zoom}: its side thread opens beside the thread, at its newest reply");
+        let header = |s: &mut harness::Smoke| {
+            s.draw();
+            let nodes = s.nodes();
+            let side = nodes.iter().find(|(_, n)| n.role() == Role::Group && n.label().is_some_and(|l| l.starts_with("Side thread: "))).and_then(|(_, n)| n.bounds());
+            let head = nodes.iter().find(|(_, n)| n.role() == Role::Heading && n.label().is_some_and(|l| l.starts_with("Side thread: "))).and_then(|(_, n)| n.bounds());
+            let follow = nodes.iter().find(|(id, n)| (65_000..67_000).contains(id) && n.label() == Some("Follow")).and_then(|(_, n)| n.bounds());
+            (side, head, follow)
+        };
+        let at_top = |s: &mut harness::Smoke, when: &str| {
+            let (side, head, follow) = header(s);
+            let (side, head, follow) = (side.expect("the side half"), head.expect("its header"), follow.expect("Follow"));
+            assert!((head.y0 - side.y0).abs() <= 2., "{zoom}, {when}: the header at the top of its half ({head:?} in {side:?})");
+            assert!(follow.y0 >= head.y0 && follow.y1 <= head.y1 + 1. && follow.x1 <= side.x1 + 1., "{zoom}, {when}: Follow in sight in it ({follow:?})");
+        };
+        at_top(&mut s, "at its newest");
+        s.press("g>g");
+        assert_eq!(side_keys(&mut s).map(|k| k.2), Some(Some(0)), "g g: its root");
+        at_top(&mut s, "scrolled to its root");
+        s.press("shift+g");
+        assert_eq!(side_keys(&mut s).map(|k| k.2), Some(Some(20)), "G: its newest again");
+        at_top(&mut s, "back at its newest");
+        s.press("cmd+w");
+        assert!(side_inside(&mut s).is_none());
+    }
+    s.press("cmd+0");
+}
+
+/// sidelong (SideLong.swift). James's 40-line paste of Terminal output goes in a side thread's reply box whole and is
+/// posted in the side thread; the side thread never shows an empty half as it's sent; your new post stays in sight,
+/// folded as a long post is; Show less on it at the half's end leaves it in sight
+#[gpui::test]
+fn g_sidelong_side_thread_paste(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    every_block(&mut s);
+    s.fixture.borrow_mut().add_side("thr_30003", "post_70001", 3, "loupe", |i| format!("Reply {}", i + 1));
+    s.press("opt+cmd+up g>g enter i");
+    assert_eq!(side_keys(&mut s).map(|k| (k.1, k.3)), Some((true, 4)), "its side thread opens beside the thread, typing");
+    let lines: Vec<String> = (0..40).map(|i| format!("drwxr-xr-x  {i:>2} james  staff   {:>5} Oct  5 16:{:02} folder-{i}", 640 + i * 32, i % 60)).collect();
+    let paste = format!("```\n{}\n````", lines.join("\n"));
+    s.cx.write_to_clipboard(ClipboardItem::new_string(paste.clone()));
+    s.press("cmd+v");
+    let typed = s.read(|r| {
+        let k = r.panels.focused_key().unwrap();
+        r.panels.inside.get(&k).map(|x| x.reply.clone()).unwrap()
+    });
+    assert_eq!(s.cx.read_entity(&typed, |b, cx| b.text(cx)), paste, "the paste goes in whole");
+    s.press("enter");
+    let side = s.read(|r| r.board.borrow().side_posts("thr_30003", "post_70001"));
+    assert_eq!(side.last().map(next_board::post_text), Some(paste.clone()), "and is posted in the side thread");
+    // the side half's posts drawn, and yours in sight at its end
+    let drawn = |s: &mut harness::Smoke| {
+        s.draw();
+        let nodes = s.nodes();
+        let list = nodes.iter().find(|(_, n)| n.label().is_some_and(|l| l.starts_with("Side thread in "))).map(|(_, n)| (n.bounds(), n.children().to_vec()));
+        let (bounds, kids) = list.expect("the side thread's posts in the tree");
+        let bounds = bounds.expect("drawn");
+        let shown: Vec<(u64, Option<next_ui::accesskit::Rect>)> = kids.iter().filter_map(|k| nodes.iter().find(|(id, _)| *id == k.0)).map(|(id, n)| (*id, n.bounds())).collect();
+        (bounds, shown)
+    };
+    for _ in 0..3 {
+        let (bounds, shown) = drawn(&mut s);
+        assert!(shown.iter().any(|(_, b)| b.is_some_and(|b| b.y1 > bounds.y0 && b.y0 < bounds.y1)), "never an empty half as it's sent");
+    }
+    let (bounds, shown) = drawn(&mut s);
+    let mine = shown.iter().filter_map(|(_, b)| *b).max_by(|a, b| a.y0.total_cmp(&b.y0)).expect("your post");
+    assert!(mine.y0 < bounds.y1 && mine.y1 > bounds.y0, "your new post in sight ({mine:?} in {bounds:?})");
+    let folds = |s: &mut harness::Smoke| s.nodes().into_iter().filter(|(_, n)| n.author_id() == Some("fold-post")).map(|(id, n)| (id, n.label().map(str::to_string))).collect::<Vec<_>>();
+    let fold = folds(&mut s);
+    assert!(fold.iter().any(|(_, l)| l.as_deref() == Some("Show more")), "folded as a long post is: {fold:?}");
+    let more = fold.iter().find(|(_, l)| l.as_deref() == Some("Show more")).map(|(id, _)| *id).unwrap();
+    let press = |s: &mut harness::Smoke, id: u64| {
+        let click = next_ui::accesskit::ActionRequest { action: next_ui::accesskit::Action::Click, target_tree: next_ui::accesskit::TreeId::ROOT, target_node: next_ui::accesskit::NodeId(id), data: None };
+        s.cx.update(|window, cx| next_ui::a11y::perform(cx, window, click));
+        s.draw();
+    };
+    press(&mut s, more);
+    let less = folds(&mut s).into_iter().find(|(_, l)| l.as_deref() == Some("Show less")).map(|(id, _)| id).expect("Show less once it's open");
+    press(&mut s, less);
+    let (bounds, shown) = drawn(&mut s);
+    assert!(shown.iter().any(|(_, b)| b.is_some_and(|b| b.y1 > bounds.y0 && b.y0 < bounds.y1)), "Show less: never an empty half");
+    let mine = shown.iter().filter_map(|(_, b)| *b).max_by(|a, b| a.y0.total_cmp(&b.y0)).expect("your post");
+    assert!(mine.y0 < bounds.y1 && mine.y1 > bounds.y0, "and your post still in sight ({mine:?} in {bounds:?})");
 }
 
 // ---- extension panes: the Extensions panel (next-panes) on the fixture's Release 18, its controls found by their

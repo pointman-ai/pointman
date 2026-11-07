@@ -117,6 +117,8 @@ struct State {
     shares_panes: Option<bool>,
     /// post id -> its thread, as GetPost said; None: core didn't give one (gone, not yours), so it isn't asked again
     post_threads: HashMap<String, Option<String>>,
+    /// post id -> the post whose side thread it's in, as GetPost said (only side threads' posts)
+    post_sides: HashMap<String, String>,
     /// your pins, the newest first (ListPostPins); None until core has said
     pins: Option<Vec<next_board::Pin>>,
 }
@@ -1142,6 +1144,13 @@ impl Board for LiveBoard {
         }
         self.shared.want_once(Want::PostThread(post.to_string()));
         None
+    }
+
+    fn post_side_of(&self, post: &str) -> Option<String> {
+        let st = self.shared.state.lock().unwrap();
+        st.post_sides.get(post).cloned().or_else(|| {
+            st.posts.iter().flat_map(|(_, ps)| ps.iter()).find(|p| p.id == post).and_then(|p| p.side_of.as_option().map(|r| r.id.clone()))
+        })
     }
 
     /// GetPost answered, with no thread: gone, or not yours to see

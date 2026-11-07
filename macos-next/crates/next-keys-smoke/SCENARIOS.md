@@ -2,10 +2,10 @@
 
 The SwiftUI app's keys-smoke (`macos/Tools/keys-smoke`) has **83 scenarios**: the 27 numbered sections
 of its default run (`main.swift`) and its 56 `KEYS_SMOKE_ONLY` groups. Each is one or more GPUI tests in
-`src/scenarios.rs` (131 in all), named for it: `sNN_…` for a section, `g_<group>_…` for a group. A scenario Next has part
+`src/scenarios.rs` (133 in all), named for it: `sNN_…` for a section, `g_<group>_…` for a group. A scenario Next has part
 of is split: what Next has is a test, the rest `#[ignore = "needs …"]`.
 
-Status on 2026-11-07 (round 4, s08 by keys, and the rounds since; round 17 took 8 off ignore: Show more, the status pill, ⇧F Show in Finder, the image's zoom, a pane's instructions, a post's machine by ⌥⌘L, a member's Traces kept for and Today's cards by clicks; round 18, jumps' main-thread half): **74 pass, 0 fail, 57 ignored** on the Mac (`cargo test -p next-keys-smoke`;
+Status on 2026-11-07 (round 4, s08 by keys, and the rounds since; round 17 took 8 off ignore: Show more, the status pill, ⇧F Show in Finder, the image's zoom, a pane's instructions, a post's machine by ⌥⌘L, a member's Traces kept for and Today's cards by clicks; round 18: side threads (inside their thread's panel or in their own, read, answered, kept), h/l ring a post's items, ⇧↩ and q quote it, a link lands on its post): **81 pass, 0 fail, 52 ignored** on the Mac (`cargo test -p next-keys-smoke`;
 `-- --include-ignored` runs the ignored ones too, and each fails with what it needs). Round 4 sorted the ignored into
 (a) what Next has and only needs hosting or wiring, and (b) what Next doesn't have yet (below), and made every (a) pass:
 **(a) 10 pass, 0 fail, 0 ignored; (b) 63 ignored.** Round 3 (44 pass, 0 fail, 68 ignored) added the terminal beside the thread (vel29/term2's,
@@ -71,10 +71,11 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | sidebar panels | MainWindow.swift:749 | `j`, `l` ×2, `opt+cmd+1`, `enter` | sidebar | Pinned and Machines rows open their panels (j only points; again brings it forward); Machines red until looked at | `g_sidebar_panel_rows` | pass: Next-only (the Mac app's main.swift:2305 does Needs you's and Extensions' rows); Air: keys-smoke-ax.sh |
 | node | main.swift:2738 | none |  | This Mac's node registers, names, settings | `g_node_this_mac` | ignored: This Mac's node |
 | profiles | main.swift:3015 | `tab` | reply box | Tab completes /spawn --profile, then the profile | `g_profiles_spawn_tab_completion` | ignored: /spawn completion in the reply box |
-| replies | main.swift:3380 | `k enter`, `i`, `shift+g q`, `f` | posts | ↩ opens a side thread; i types; Q quotes; F follows | `g_replies_side_threads` | ignored: side threads (post.open_side, post.quote, post.follow) |
-| sidelong | SideLong.swift:102 | `enter` | side thread reply box | a long paste posts whole in a side thread | `g_sidelong_side_thread_paste` | ignored: side threads in their own panel |
+| replies | main.swift:3380 | `k enter`, `i`, `shift+g q`, `f` | posts | ↩ opens a side thread; i types; Q quotes; F follows | `g_replies_side_threads` | pass: ↩ on a post with a side thread opens it inside the thread's panel to read, at its newest; i types in its box; the reply is posted in it, answering its root, not in the main stream; ⌥⌘← to the thread's half, q quotes there |
+| | | | | | `g_replies_follow` | ignored: following a side thread (post.follow, a write: VEL-46) |
+| sidelong | SideLong.swift:102 | `enter` | side thread reply box | a long paste posts whole in a side thread | `g_sidelong_side_thread_paste` | pass: the 40-line paste goes in its box whole and is posted in the side thread; its half never empty as it's sent; your post in sight at its end, folded as a long post; Show less leaves it in sight |
 | control | Control.swift:77 | `ctrl+cmd+r`, `escape escape` | screen pane | take and give back control of a Mac | `g_control_screen_pane` | ignored: the screen pane |
-| sideinpanel | SideInPanel.swift:16 | `opt+cmd+arrows`, `shift+cmd+o`, `cmd+w` | side thread | a side thread inside its thread's panel | `g_sideinpanel_side_thread_keys` | ignored: side threads inside a thread's panel |
+| sideinpanel | SideInPanel.swift:16 | `opt+cmd+arrows`, `shift+cmd+o`, `cmd+w` | side thread | a side thread inside its thread's panel | `g_sideinpanel_side_thread_keys` | pass: ↩ on a post with none starts one inside its panel, typing; beside the thread when the panel's 660 pt or wider, else under it; ⌥⌘← → (⌥⌘↑ ↓ stacked) between the halves; ⇧⌘O to a panel of its own, which stays when the thread's panel shows another thread while one inside closes; ⌘W closes the one inside |
 | signinkeep | SignInKeep.swift:164 | `/github add`, `enter`, `escape` | reply box | the sign-in form outlives its page | `g_signinkeep_sign_in_form` | ignored: the reply box's sign-in form and the page panel |
 | tracekeep | TraceKeep.swift:43 | `right`, `left`, `enter`, `escape` | Settings | trace retention by → ←, confirm when shorter | `g_tracekeep_a_members_row_reads` | pass: Privacy & Security, → ↓ to Traces kept for: it reads the workspace's 90 days, → changes nothing, ← goes back to the pages |
 | | | | | | `g_tracekeep_an_owners_changes` | ignored: changing it (UpdateWorkspace, a write: VEL-46) |
@@ -83,12 +84,12 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | | | | | | `g_settings_keys` | pass |
 | | | | | | `g_settings_rows_by_keys` | pass |
 | | | | | | `g_settings_github_and_mcp_sheets` | ignored: Settings' GitHub sheet and MCP servers' form |
-| sideheader | SideHeader.swift:13 | none | side thread | its header stays at the panel's top | `g_sideheader_stays_put` | ignored: side threads in their own panel |
+| sideheader | SideHeader.swift:13 | none | side thread | its header stays at the panel's top | `g_sideheader_stays_put` | pass: 20 replies; it opens at the newest; its header, Follow in it, at the top of its half at the newest, at its root (g g) and back (G), at 100% and 150% |
 | tasks | main.swift:3210 | `k k t`, `enter`, `cmd+i`, `space` | posts | T opens the post's task card | `g_tasks_task_card_from_a_post` | ignored: the task card from a post (post.task) |
 | search | SearchTasks.swift:53 | `cmd+f`, `AGC-16 enter`, `cmd+k` | search field | a task ref opens its card; ⌘K puts it first | `g_search_tasks_and_jump` | ignored: search (go.search) |
 | | | | | | `g_search_jump_to` | pass: ⌘K's half, Jump To (app/src/jump.rs) on what Next has: a ref typed whole first, a channel, Esc back to the reply box; Air: keys-smoke-ax.sh |
 | jumps | main.swift:3517 | `cmd+j`, `opt+cmd+u` | posts | a link lands on its post, on screen, marked | `g_jumps_post_links` | pass: pointman:// and messageboard:// links to a post land on it, selected, on screen, its row the bar's 2 px in from the next post's: in the open thread; again after ⌘J; 290 posts back, and forward again over posts not drawn yet; in another panel's thread (that panel focused, none opened); a gone post's line in Swift's words. On next-board's `add_jump_threads` (Swift's own core: 5000 of 300 posts, 6000 of 30, 5401 gone). Next reads a thread whole (next-live's ListPosts, every page), so "further back than the loaded page" is far up a list whose rows aren't drawn yet |
-| | | | | | `g_jumps_side_threads` | ignored: side threads (vel29/term2's round 18): a post in a side thread opens it at the post, its panel named for its post, ⌥⌘U to that post in the thread |
+| | | | | | `g_jumps_side_threads` | pass: a link to a post in a side thread opens the side thread inside the thread's panel at that post, named for its post; ⌥⌘U selects that post in the thread, the keys there |
 | pickers | PickerKeys.swift:10 | `4`, `down down enter`, `2`, `escape` | What goes here? | the Terminal picker by keys | `g_pickers_what_goes_here` | ignored: terminals as panels of their own and the Terminal picker (machines) |
 | opens | OpenMarks.swift:16 | `shift+y`, `k`, `g g` | thread list | an opened thread lands on its newest or first unread post | `g_opens_open_marks` | ignored: saved layouts (the pane area's: vel29/term2) and the post mark |
 | read | ReadCards.swift:34 | `enter`, `escape`, `delete` | read card | ↩ approves, Esc closes, ⌫ denies | `g_read_approval_card` | ignored: approvals (the read card) |
@@ -100,7 +101,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | navkeys | NavKeys.swift:17 | `opt+cmd+left/right`, `ctrl+w h/l`, `escape`, `h`, `l`, `enter`, `shift+enter`, `q` | posts, reply box, list, sidebar | the keys move panel → list → sidebar and back; Esc reply → posts | `g_navkeys_columns` | pass |
 | | | | | | `g_navkeys_panels` | pass |
 | | | | | | `g_navkeys_post_items_and_quote` | pass: l rings the Every block thread's first post's 7 items, saying each ("Velocity's profile, 1 of 7", its VEL-29 and VEL-2 chips, its page's, then https://spacesheep.dev, @james and link in its words), round to the face, h back; the ringed one drawn with a ring and in the tree (`post-item-ring`, named as said); ↩ opens it as a click does (@james: "Profiles: not in Pointman Next yet"; VEL-29: its card asked for); Esc lets it go ("Back to the post"), then Esc is the post's again; j leaves the ring behind; ⇧↩ and q answer the selected post, its quote over the reply box |
-| | | | | | `g_navkeys_side_threads` | ignored: side threads (vel29/term2's round 18): ↩ opens a post's side thread or starts one, Esc and k in its box, ↩ the post's again after Esc, l in a side thread |
+| | | | | | `g_navkeys_side_threads` | pass: ↩ opens a post's side thread to read (its newest picked), ↩ on a reply answers in its box, Esc up to its posts and k the newest; ↩ on a post with none starts one; after Esc lets a ring go ↩ is the post's side thread; in a side thread l rings a reply's face and the mention in its words, ↩ opens it |
 | refs | Refs.swift:13 | `opt+cmd+l`, `enter` | list, sidebar, post | ⌥⌘L lists references; ↩ opens one | `g_refs_row_names_its_thread_first` | pass |
 | | | | | | `g_refs_header_names_its_channel_first` | pass |
 | | | | | | `g_refs_typed_words_and_numbers` | pass |
@@ -164,12 +165,12 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | `s08d_full_screen_panels` | `view.full_screen` (⌃⌘F) in `Root::run`; the menu had it |
 | `g_clicks_on_inbox_rows` | nothing in the app: the inbox's rows were there |
 
-**(b) Next doesn't have it yet: 57, ignored, each with what it needs** (s10, Today by keys, passes since VEL-48; the updates prompt since round 14; round 17's 8 since then; jumps split in round 18, its side threads' half here). A screen, or a feature on a screen Next has
+**(b) Next doesn't have it yet: 52, ignored, each with what it needs** (s10, Today by keys, passes since VEL-48; the updates prompt since round 14; round 17's 8 since then; round 18's side threads). A screen, or a feature on a screen Next has
 (the project board's task keys, the workflow editor's keys).
 
 | what's missing | n | what it is | tests |
 |---|---|---|---|
-| Side threads | 6 | side threads, their panel and post links | `g_replies_side_threads`, `g_sidelong_side_thread_paste`, `g_sideinpanel_side_thread_keys`, `g_sideheader_stays_put`, `g_navkeys_side_threads_and_post_items`, `g_jumps_side_threads` |
+| Following | 1 | following a side thread (a write) | `g_replies_follow` |
 | Needs you, approvals, Today | 7 | Needs you's records, approvals, Today's badge, the other cards' clicks | `s13_needs_you_records_by_keys`, `s14_approvals_by_keys`, `g_read_approval_card`, `g_needsmenu_complete_and_dismiss`, `g_threadmenu_row_menu_and_keys`, `g_todaybadge_waiting_on_you`, `g_clicks_on_other_cards` |
 | Profiles and task cards | 8 | profiles, task cards, a post's task links | `g_files_profile_panel`, `g_refs_sidebar_you_and_your_profile`, `g_refs_post_tasks_and_author`, `g_refposts_mentions_and_post_refs`, `g_tasks_task_card_from_a_post`, `g_linktask_link_to_task`, `g_refcards_card_references`, `g_profiles_spawn_tab_completion` |
 | Posts | 4 | decision cards' Other…, text selection, the post mark | `s01e_decision_card_other_click`, `s01f_decision_card_own_words_newlines`, `s12_select_and_copy_post_text`, `g_opens_open_marks` |
@@ -219,7 +220,13 @@ brings it back), ⌘↩ is Done (left out of the next save); typing in its reply
 thread or Project panel's spec as the layout gave it while the panel stays on that thread or project
 (`Root::set_panel_content` takes a layout's content for one panel, as core's layout sync will: VEL-44).
 
-Not here: terminals as panels of their own (What goes here?'s Terminal), the page panel, side threads in a panel.
+A post's side thread opens inside its thread's panel (↩ on the post; a link to one of its posts; the reply chip), beside the
+thread from 660 pt, else under it, each half with its own keys (`app/src/sides.rs`): ⌥⌘← → or ↑ ↓ move between them, ⇧⌘O moves
+it to a panel of its own, ⌘W closes it, ⌥⌘U goes to its post in the thread. Its header stays put while its replies
+scroll. The panel showing another thread closes the one inside; one in its own panel stays. Both are kept as the Mac
+app keeps them (InPanelSides, a thread panel with a `root`).
+
+Not here: terminals as panels of their own (What goes here?'s Terminal), the page panel.
 
 ## Open a Reference… (⌥⌘L)
 

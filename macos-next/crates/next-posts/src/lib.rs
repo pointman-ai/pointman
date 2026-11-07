@@ -62,6 +62,8 @@ pub struct ThreadView {
     focus: FocusHandle,
     handler: Handler,
     hover: Entity<hover::RowHover>,
+    /// a side thread's view: the post whose side thread it shows (Board::side_posts), else the thread's main stream
+    side_of: Option<String>,
 }
 
 /// The screen: a thread's posts (the first thread of the first channel, until the app says which; the
@@ -125,9 +127,28 @@ impl ThreadView {
             focus: cx.focus_handle(),
             handler,
             hover: cx.new(|_| hover::RowHover::default()),
+            side_of: None,
         };
         v.load(thread);
         v
+    }
+
+    /// A post's side thread: the post first, then its replies (Board::side_posts).
+    pub fn new_side(board: SharedBoard, thread: &str, root: &str, cx: &mut Context<Self>) -> ThreadView {
+        let mut v = ThreadView::new(board, thread, cx);
+        v.side_of = Some(root.to_string());
+        v.load(thread);
+        v
+    }
+
+    /// the post whose side thread this view shows, if it's a side thread's
+    pub fn side_of(&self) -> Option<&str> {
+        self.side_of.as_deref()
+    }
+
+    /// the thread it's on
+    pub fn thread_id(&self) -> &str {
+        &self.ctx.thread
     }
 
     /// The view that highlights the row under the pointer: the window hosts it over the posts (see `hover`).
@@ -206,11 +227,15 @@ impl ThreadView {
         self.thread = b.channels().iter().flat_map(|c| b.threads(&c.id)).find(|t| t.id == thread);
         drop(s1);
         let s1 = gpui::frame_stats::span("load: board.posts");
-        self.posts = b.posts_shared(thread);
+        self.posts = match &self.side_of {
+            Some(root) => std::sync::Arc::new(b.side_posts(thread, root)),
+            None => b.posts_shared(thread),
+        };
         drop(s1);
         let s1 = gpui::frame_stats::span("load: activity + status");
         self.activity = b.activity(thread);
-        self.status = b.status(thread);
+        // who's at work is the thread's, under its main stream: not a side thread's
+        self.status = if self.side_of.is_some() { vec![] } else { b.status(thread) };
         drop(s1);
         drop(b);
         self.list.reset(self.posts.len());
@@ -593,7 +618,10 @@ impl Screen for ThreadView {
             top.push(NodeId(A_PILL));
         }
         let mut list = Node::new(Role::List);
-        list.set_label(format!("Posts in {}", self.thread.as_ref().map(|t| t.title.as_str()).unwrap_or("the thread")));
+        list.set_label(match &self.side_of {
+            Some(_) => format!("Side thread in {}", self.thread.as_ref().map(|t| t.title.as_str()).unwrap_or("the thread")),
+            None => format!("Posts in {}", self.thread.as_ref().map(|t| t.title.as_str()).unwrap_or("the thread")),
+        });
         list.set_children(top);
         if let Some(b) = rects.get(&A_ROOT) {
             list.set_bounds(arect(*b));
