@@ -61,9 +61,15 @@ pub enum PaneAnswer {
     Waiting,
     /// the extension took it: the pane's content came anew with no refusal
     Taken,
-    /// it didn't go through, and why: the node's refusal, the pane closed, or no answer in time
+    /// it didn't go through, and why: the node's refusal, or the pane closed
     Refused(String),
+    /// no answer in time (the node never took it nor refused it): an action or a form quietly stops waiting, and only
+    /// a checklist takes its ticks back
+    Lapsed,
 }
+
+/// Why `pane_input` sends nothing while that pane's block still waits on its last input.
+pub const WAITS: &str = "Still waiting for the answer to the last one.";
 
 /// A form value as a field's `value` holds it (the fixture keeps what was submitted): text, a name, "true"/"false",
 /// a number as written; None for null.
