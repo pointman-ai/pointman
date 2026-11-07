@@ -107,6 +107,8 @@ struct State {
     asked: BTreeSet<Want>,
     /// how many days the workspace keeps agents' runs' words, 0 for good; None until core has said
     trace_days: Option<i32>,
+    /// whether you're the workspace's owner or an admin (GetWorkspace's `role`); None until core has said
+    owns_workspace: Option<bool>,
     /// the vault's items: names, kinds, notes, expiry (never a value)
     secrets: Vec<pb::Secret>,
     /// your `app.links.open` (GetConfig)
@@ -1138,6 +1140,14 @@ impl Board for LiveBoard {
 
     fn trace_days(&self) -> Option<i32> {
         self.shared.state.lock().unwrap().trace_days
+    }
+
+    fn set_trace_days(&mut self, days: i32) -> Result<(), String> {
+        settings::set_trace_days(&self.shared, &self.client, days)
+    }
+
+    fn owns_workspace(&self) -> Option<bool> {
+        self.shared.state.lock().unwrap().owns_workspace
     }
 
     fn pins(&self) -> Option<Vec<next_board::Pin>> {

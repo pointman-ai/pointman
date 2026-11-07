@@ -1797,6 +1797,90 @@ fn g_tracekeep_a_members_row_reads(cx: &mut TestAppContext) {
     assert_ne!(stop(&mut w).as_deref(), Some("security.traces"));
 }
 
+/// tracekeep, an owner's half (TraceKeep.swift): the same row as the workspace's owner. → a year (UpdateWorkspace
+/// traceDays 365), → Forever (0, sent as itself), → again stays at Forever (no wrap); ← to a year is shorter, so it asks
+/// first: Esc cancels and sends nothing, ← again and ↩ send 365. Then one core turns down: shown at once, back at the
+/// window's next poll, saying why in its status line and in Settings (Swift's says it under the row).
+#[gpui::test]
+fn g_tracekeep_an_owners_changes(cx: &mut TestAppContext) {
+    use next_settings::Side;
+    use next_ui::a11y::Screen;
+    let mut s = harness::open(cx);
+    s.fixture.borrow_mut().workspace.role = next_board::pb::member::Role::ROLE_OWNER;
+    let board = s.read(|r| r.board.clone());
+    s.press("cmd+,");
+    let handle = s.cx.update(|_, cx| cx.windows().into_iter().nth(1)).expect("the Settings window");
+    let view =
+        s.cx.update(|_, cx| handle.downcast::<next_settings::SettingsView>().and_then(|h| h.entity(cx).ok())).expect("Settings' view");
+    let mut w = VisualTestContext::from_window(handle, s.cx);
+    let settle = |w: &mut VisualTestContext| {
+        w.run_until_parked();
+        w.update(|window, cx| window.draw(cx).clear());
+    };
+    let stop = |w: &mut VisualTestContext| w.update(|_, cx| view.read(cx).stop_id().map(str::to_string));
+    let page = |w: &mut VisualTestContext| w.update(|_, cx| format!("{:?}", view.read(cx).page()));
+    settle(&mut w);
+    for _ in 0..10 {
+        if page(&mut w) == "Security" {
+            break;
+        }
+        w.simulate_keystrokes("down");
+        settle(&mut w);
+    }
+    w.simulate_keystrokes("right");
+    settle(&mut w);
+    assert_eq!(w.update(|_, cx| view.read(cx).side()), Side::Page, "→: into Privacy & Security");
+    for _ in 0..20 {
+        if stop(&mut w).as_deref() == Some("security.traces") {
+            break;
+        }
+        w.simulate_keystrokes("down");
+        settle(&mut w);
+    }
+    assert_eq!(stop(&mut w).as_deref(), Some("security.traces"), "↓ to Traces kept for");
+    let days = || board.borrow().trace_days();
+    let acts = |s: &harness::Smoke| s.fixture.borrow().acts().to_vec();
+    let mut seen = vec![];
+    for _ in 0..3 {
+        w.simulate_keystrokes("right");
+        settle(&mut w);
+        seen.push(days().unwrap_or(-1));
+    }
+    assert_eq!(seen, [365, 0, 0], "→ a year, → Forever, → again stays at Forever");
+    assert_eq!(acts(&s), ["UpdateWorkspace traceDays=365", "UpdateWorkspace traceDays=0"], "0 sent as itself, and nothing for the third");
+    // shorter deletes words: it asks, Esc cancels, ↩ deletes
+    let asked = |w: &mut VisualTestContext| {
+        let f = w.update(|_, cx| view.read(cx).fragment(cx));
+        f.nodes.iter().find(|(id, n)| id.0 == next_settings::A_ASK && n.role() == Role::Dialog).map(|(_, n)| n.label().unwrap_or_default().to_string())
+    };
+    w.simulate_keystrokes("left");
+    settle(&mut w);
+    assert_eq!(asked(&mut w).as_deref(), Some("Delete agents' run words older than 1 year?"), "← to a year asks first");
+    w.simulate_keystrokes("escape");
+    settle(&mut w);
+    assert_eq!((asked(&mut w), days(), acts(&s).len()), (None, Some(0), 2), "Esc cancels and sends nothing");
+    assert_eq!(stop(&mut w).as_deref(), Some("security.traces"), "the keys still on the row");
+    w.simulate_keystrokes("left");
+    settle(&mut w);
+    assert!(asked(&mut w).is_some(), "← asks again");
+    w.simulate_keystrokes("enter");
+    settle(&mut w);
+    assert_eq!((asked(&mut w), days()), (None, Some(365)), "↩ deletes: a year");
+    assert_eq!(acts(&s).last().map(String::as_str), Some("UpdateWorkspace traceDays=365"));
+    // one core turns down: at once, then back at the next poll, saying why
+    s.fixture.borrow_mut().refuse_writes(Some("not yours to change"));
+    w.simulate_keystrokes("right");
+    settle(&mut w);
+    assert_eq!(days(), Some(0), "shown at once");
+    s.update(|r, cx| r.sync_board(cx));
+    settle(&mut w);
+    assert_eq!(days(), Some(365), "put back");
+    let line = "Couldn't change Traces kept for: not yours to change";
+    assert_eq!(s.read(|r| r.status.clone()), line, "the window's status line says why");
+    assert_eq!(w.update(|_, cx| view.read(cx).status().map(str::to_string)).as_deref(), Some(line), "and so does Settings");
+    s.fixture.borrow_mut().refuse_writes(None);
+}
+
 /// settings (rows): → into General, ↓ to Zoom, → a step up and ← back, to Notifications (above Zoom in Next) and Space
 /// turns the banners off, each written to the settings file; Esc back to the pages
 #[gpui::test]
@@ -2220,8 +2304,6 @@ needs! {
     g_control_screen_pane => "needs the screen pane";
     /// signinkeep: /github add opens a sign-in form; ↩ opens its page; the code closes both
     g_signinkeep_sign_in_form => "needs the reply box's sign-in form and the page panel";
-    /// tracekeep, an owner's half: Traces kept for by → ← (a year, Forever, no wrap), shorter asking first
-    g_tracekeep_an_owners_changes => "needs changing Traces kept for (UpdateWorkspace: a write, VEL-46); a member's half passes as g_tracekeep_a_members_row_reads";
     /// awake: Settings › Machines › Keep awake: 2 and 4 pick modes, Z sleeps, Esc back
     g_awake_keep_awake_keys => "needs Keep awake's keys (modes, Z) in Settings › Machines";
     /// settings: the General rows change zoom and notifications by keys; the GitHub sheet; MCP servers' form

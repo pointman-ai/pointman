@@ -19,22 +19,22 @@ use crate::{Shared, State, call};
 
 /// Puts a write back as it was, if it's still as the write made it, given core's refusal; the line to show (None: not
 /// a failure after all).
-type Back = Box<dyn FnOnce(&mut State, &str) -> Option<String> + Send>;
+pub(crate) type Back = Box<dyn FnOnce(&mut State, &str) -> Option<String> + Send>;
 /// What core's answer brings, when it takes the write.
-type Took = Box<dyn FnOnce(&mut State, Value) + Send>;
+pub(crate) type Took = Box<dyn FnOnce(&mut State, Value) + Send>;
 
 /// One write on its way to core: the call, and what to do with core's answer.
 pub(crate) struct Job {
-    method: &'static str,
-    req: Value,
-    back: Back,
-    took: Took,
+    pub(crate) method: &'static str,
+    pub(crate) req: Value,
+    pub(crate) back: Back,
+    pub(crate) took: Took,
 }
 
 /// The writer: one thread, made with the first write, taking them in order.
 pub(crate) type Writer = std::sync::Mutex<Option<Sender<Job>>>;
 
-fn send(shared: &Arc<Shared>, client: &Client, job: Job) {
+pub(crate) fn send(shared: &Arc<Shared>, client: &Client, job: Job) {
     let mut w = shared.writer.lock().unwrap();
     let tx = w.get_or_insert_with(|| {
         let (tx, rx) = channel::<Job>();
@@ -64,7 +64,7 @@ fn send(shared: &Arc<Shared>, client: &Client, job: Job) {
 }
 
 /// Core's words in a refusal (the client's error, less its status and code where it gives them).
-fn words(e: &str) -> String {
+pub(crate) fn words(e: &str) -> String {
     e.rsplit_once(": ").map(|(_, w)| w).unwrap_or(e).trim().to_string()
 }
 

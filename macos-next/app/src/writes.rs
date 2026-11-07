@@ -6,7 +6,8 @@
 //! Each shows at once and goes to core after (next_board::writes). A pin or an unpin offers Undo for 5 s in a toast
 //! over the window's foot (Swift's MoveToast, `pins-undo`). Every poll the window takes the writes core turned down,
 //! each put back already, and says the newest in its status line, in core's words ("Couldn't pin it: …"); a Stop
-//! turned down says so on the banner too, as Swift's does under its words.
+//! turned down says so on the banner too, as Swift's does under its words, and Traces kept for turned down says so in
+//! Settings too, under its page.
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
 
@@ -148,6 +149,12 @@ impl Root {
                 self.sync_banner(cx);
             }
             self.status = last.clone();
+            // Traces kept for put back: Settings says why too, as Swift's says under its row
+            if let Some(w) = self.settings_window.and_then(|w| w.downcast::<next_settings::SettingsView>()) {
+                for line in refused.iter().filter(|l| l.starts_with(next_board::TRACES_REFUSED)) {
+                    let _ = w.update(cx, |v, _, cx| v.refused(line.clone(), cx));
+                }
+            }
             // a pin put back: Undo would undo what's no longer there
             if refused.iter().any(|l| l.starts_with("Couldn't pin") || l.starts_with("Couldn't unpin")) {
                 self.pin_undo = None;

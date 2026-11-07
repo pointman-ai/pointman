@@ -31,13 +31,15 @@ pub struct WritesFixture {
 
 /// How a write is put back.
 #[derive(Debug)]
-enum Back {
+pub(crate) enum Back {
     /// the post's pin as it was (None: not pinned), unless it's been pinned otherwise since (`now`: what the write made it)
     Pin { post: String, was: Option<Pin>, now: Option<bool> },
     /// following the root's side thread or not, unless it's been changed since
     Follow { root: String, was: bool },
     /// the grant Stop ended
     Grant(Grant),
+    /// the workspace's Traces kept for as it was, unless it's been changed since (`now`: what the write made it)
+    TraceDays { was: i32, now: i32 },
 }
 
 /// A pin as it shows at once, before core's answer: from the post as the thread draws it (Swift's `PostPin(m, side:,
@@ -94,7 +96,7 @@ impl FixtureBoard {
 
     /// Core's answer to a write: taken, or turned down (`refuse`), to be put back at the app's next look. `back`
     /// None: core's refusal isn't a failure here (an unpin of one that wasn't pinned).
-    fn answer(&mut self, act: String, back: Option<Back>, line: &str) {
+    pub(crate) fn answer(&mut self, act: String, back: Option<Back>, line: &str) {
         self.writes.acts.push(act);
         if let (Some(why), Some(back)) = (self.writes.refuse.clone(), back) {
             self.writes.turned_down.push((back, format!("{line}: {why}")));
@@ -171,6 +173,13 @@ impl FixtureBoard {
                     self.controlled.put(g);
                     self.changes += 1;
                     lines.push(line);
+                }
+                Back::TraceDays { was, now } => {
+                    if self.workspace.trace_days == now {
+                        self.workspace.trace_days = was;
+                        self.changes += 1;
+                        lines.push(line);
+                    }
                 }
             }
         }

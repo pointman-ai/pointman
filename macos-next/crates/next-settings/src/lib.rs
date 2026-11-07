@@ -41,6 +41,10 @@ const A_TITLE: u64 = 150_003;
 const A_BODY: u64 = 150_004;
 const A_HINTS: u64 = 150_005;
 const A_RESULTS: u64 = 150_006;
+/// Traces kept for's question before a shorter time, its Cancel and its Delete Older Words
+pub const A_ASK: u64 = 150_007;
+pub const A_ASK_CANCEL: u64 = 150_008;
+pub const A_ASK_YES: u64 = 150_009;
 /// + the page's place in `Page::ALL`
 const A_PAGE0: u64 = 150_010;
 /// + a search result's place
@@ -102,8 +106,10 @@ pub struct SettingsView {
     hint: Option<String>,
     /// what's wrong with an action's change, by its id (a clash, a file that isn't TOML)
     problems: HashMap<String, String>,
-    /// a change that couldn't be saved
+    /// a change that couldn't be saved, or one core turned down
     status: Option<String>,
+    /// a shorter Traces kept for picked, waiting for its question's answer (Swift's `TraceKeepState.asking`)
+    asking: Option<i32>,
     zoom_to_apply: Option<f32>,
     list: ListState,
     rects: Rects,
@@ -191,6 +197,7 @@ impl SettingsView {
             hint: None,
             problems: HashMap::new(),
             status: None,
+            asking: None,
             zoom_to_apply: None,
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             rects: Rects::default(),
@@ -275,6 +282,16 @@ impl SettingsView {
 
     pub fn problem(&self, action: &str) -> Option<&str> {
         self.problems.get(action).map(String::as_str)
+    }
+
+    /// the shorter Traces kept for whose question is up
+    pub fn asking(&self) -> Option<i32> {
+        self.asking
+    }
+
+    /// the line under the page: a change that couldn't be saved, or one core turned down
+    pub fn status(&self) -> Option<&str> {
+        self.status.as_deref()
     }
 
     fn file_text(&self) -> String {
@@ -409,7 +426,7 @@ impl SettingsView {
         match row.kind {
             Kind::Choice { options, current, .. } => {
                 let next = (current as i32 + by).clamp(0, options.len() as i32 - 1) as usize;
-                self.set_zoom_step(next, cx);
+                self.choose(row.id.as_deref(), next, cx);
                 true
             }
             Kind::Themes { options, current } => {
@@ -419,6 +436,64 @@ impl SettingsView {
             }
             _ => false,
         }
+    }
+
+    /// A choice's `k`th option picked (←→, a click), by its row's id.
+    fn choose(&mut self, id: Option<&str>, k: usize, cx: &mut Context<Self>) {
+        match id {
+            Some("security.traces") => {
+                if let Some(new) = self.data.trace_days.and_then(|d| rows::trace_choices(d).get(k).copied()) {
+                    self.pick_trace(new, cx);
+                }
+            }
+            _ => self.set_zoom_step(k, cx),
+        }
+    }
+
+    /// Traces kept for picked, by the workspace's owner or an admin (TraceKeepState.pick): a shorter time deletes words,
+    /// so it asks first; a longer one goes at once.
+    pub fn pick_trace(&mut self, new: i32, cx: &mut Context<Self>) {
+        let Some(days) = self.data.trace_days else { return };
+        if new == days || !self.data.owns_workspace {
+            return;
+        }
+        if rows::trace_shortens(days, new) {
+            self.asking = Some(new);
+            cx.notify();
+        } else {
+            self.send_trace(new, cx);
+        }
+    }
+
+    /// The question's Delete Older Words (↩): the shorter time goes.
+    pub fn confirm_trace(&mut self, cx: &mut Context<Self>) {
+        if let Some(new) = self.asking.take() {
+            self.send_trace(new, cx);
+        }
+    }
+
+    /// The question's Cancel (Esc): nothing sent.
+    pub fn cancel_trace(&mut self, cx: &mut Context<Self>) {
+        self.asking = None;
+        cx.notify();
+    }
+
+    /// To the board: shown at once, core told after (`Board::set_trace_days`).
+    fn send_trace(&mut self, new: i32, cx: &mut Context<Self>) {
+        let r = self.board.borrow_mut().set_trace_days(new);
+        self.status = r.err().map(|e| format!("{}: {e}", next_board::TRACES_REFUSED));
+        self.read_board();
+        self.rebuild(false);
+        cx.notify();
+    }
+
+    /// A change core turned down, put back already (the app's window takes it from the board and hands it here): says
+    /// why under the page, as Swift's does under the row.
+    pub fn refused(&mut self, line: String, cx: &mut Context<Self>) {
+        self.status = Some(line);
+        self.read_board();
+        self.rebuild(false);
+        cx.notify();
     }
 
     fn saved(&mut self, r: Result<(), String>, cx: &mut Context<Self>) {
@@ -630,6 +705,15 @@ impl SettingsView {
             return true;
         }
         let Some(s) = Stroke::from_gpui(ks) else { return false };
+        if self.asking.is_some() {
+            // the question is modal, as Swift's alert: ↩ deletes, Esc cancels, other keys do nothing
+            match s.key.as_str() {
+                "enter" if s.mods == 0 => self.confirm_trace(cx),
+                "escape" if s.mods == 0 => self.cancel_trace(cx),
+                _ => {}
+            }
+            return true;
+        }
         let typing = self.search.focus_handle(cx).is_focused(window);
         let ctrl = s.mods == next_actions::CTRL;
         let ctrl_shift = s.mods == next_actions::CTRL | next_actions::SHIFT;
@@ -894,6 +978,9 @@ impl SettingsView {
         if self.recording.is_some() {
             return vec![("a key", "record it"), ("a second", "a sequence"), ("Esc", "stop recording")];
         }
+        if self.asking.is_some() {
+            return vec![("Return", "delete older words"), ("Esc", "cancel")];
+        }
         let here = self.stop.and_then(|i| self.rows.get(i)).map(|r| &r.kind);
         match self.side {
             Side::Search => vec![("↑↓", "results"), ("Return", "go"), ("Esc", "clear")],
@@ -1058,7 +1145,8 @@ impl SettingsView {
                         .child(o)
                         .on_click(cx.listener(move |v, _, _, cx| {
                             v.select(ix, cx);
-                            v.set_zoom_step(k, cx);
+                            let id = v.rows.get(ix).and_then(|r| r.id.clone());
+                            v.choose(id.as_deref(), k, cx);
                         }))
                 })))
                 .on_click(cx.listener(move |v, _, _, cx| v.select(ix, cx)))
@@ -1235,6 +1323,7 @@ impl Render for SettingsView {
         let me = cx.entity();
         let hints = self.hints(cx);
         let status = self.status.clone();
+        let ask = self.asking.map(|days| self.ask_el(days, &p, cx));
         div()
             .id("settings")
             .key_context("Settings")
@@ -1297,6 +1386,68 @@ impl Render for SettingsView {
                             })),
                     ),
             )
+            .children(ask)
+    }
+}
+
+impl SettingsView {
+    /// Traces kept for's question before a shorter time (Swift's alert): what goes, why it can't come back, Cancel and
+    /// Delete Older Words (the default: ↩). Modal: a click beside it reaches nothing under it.
+    fn ask_el(&self, days: i32, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let button = |id: &'static str, a: u64, words: &'static str, default: bool| {
+            div()
+                .id(id)
+                .relative()
+                .px_3()
+                .py_1()
+                .rounded_md()
+                .cursor_pointer()
+                .text_sm()
+                .font_weight(if default { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                .bg(if default { p.alert } else { p.edge })
+                .text_color(if default { p.alert_ink } else { p.text })
+                .child(track(&self.rects, a))
+                .child(words)
+        };
+        let card = div()
+            .relative()
+            .w(rems(24.))
+            .p_4()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .rounded_lg()
+            .border_1()
+            .border_color(p.edge)
+            .bg(p.top)
+            .shadow_lg()
+            .child(track(&self.rects, A_ASK))
+            .child(div().font_weight(FontWeight::BOLD).child(rows::trace_ask(days)))
+            .child(div().text_sm().text_color(p.dim).child(rows::TRACE_ASK_WHY))
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .pt_2()
+                    .child(button("trace-ask-cancel", A_ASK_CANCEL, "Cancel", false).on_click(cx.listener(|v, _, _, cx| v.cancel_trace(cx))))
+                    .child(
+                        button("trace-ask-yes", A_ASK_YES, rows::TRACE_ASK_YES, true).on_click(cx.listener(|v, _, _, cx| v.confirm_trace(cx))),
+                    ),
+            );
+        div()
+            .id("trace-ask")
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(tint(p.bottom, 0.5))
+            .child(card)
+            .into_any_element()
     }
 }
 
@@ -1500,6 +1651,27 @@ impl Screen for SettingsView {
         nodes.push((NodeId(A_BODY), body));
         kids.push(NodeId(A_BODY));
 
+        if let Some(days) = self.asking {
+            let mut ids = vec![];
+            for (id, words) in [(A_ASK_CANCEL, "Cancel"), (A_ASK_YES, rows::TRACE_ASK_YES)] {
+                let mut b = Node::new(Role::Button);
+                b.set_label(words);
+                b.add_action(A11yAction::Click);
+                bounds(&mut b, &rects, id);
+                nodes.push((NodeId(id), b));
+                ids.push(NodeId(id));
+            }
+            let mut ask = Node::new(Role::Dialog);
+            ask.set_label(rows::trace_ask(days));
+            ask.set_description(rows::TRACE_ASK_WHY);
+            ask.set_children(ids);
+            bounds(&mut ask, &rects, A_ASK);
+            nodes.push((NodeId(A_ASK), ask));
+            kids.push(NodeId(A_ASK));
+            // the default button, as an alert's: ↩ presses it
+            focus = Some(NodeId(A_ASK_YES));
+        }
+
         let mut hints = Node::new(Role::Label);
         hints.set_label(self.hints(cx).iter().map(|(k, w)| format!("{k} {w}")).collect::<Vec<_>>().join(", "));
         bounds(&mut hints, &rects, A_HINTS);
@@ -1524,6 +1696,10 @@ impl Screen for SettingsView {
             _ => None,
         };
         match (id, req.action) {
+            (A_ASK_CANCEL, A11yAction::Click) => self.cancel_trace(cx),
+            (A_ASK_YES, A11yAction::Click) => self.confirm_trace(cx),
+            // while the question is up, nothing under it
+            _ if self.asking.is_some() => return false,
             (A_SEARCH, A11yAction::SetValue) => self.set_query(value.as_deref().unwrap_or(""), cx),
             (A_SEARCH, A11yAction::Focus) => {
                 self.side = Side::Search;
@@ -1547,10 +1723,13 @@ impl Screen for SettingsView {
                 }
             }
             (i, A11yAction::Click) if (A_OPTION0..A_ROW0).contains(&i) => {
-                if let Some(ix) = self.rows.iter().position(|r| matches!(r.kind, Kind::Choice { .. })) {
+                // the page's choice (one a page: Zoom on General, Traces kept for on Privacy & Security)
+                let ix = self.rows.iter().position(|r| matches!(r.kind, Kind::Choice { .. }));
+                if let Some(ix) = ix {
                     self.select(ix, cx);
                 }
-                self.set_zoom_step((i - A_OPTION0) as usize, cx);
+                let id = ix.and_then(|ix| self.rows[ix].id.clone());
+                self.choose(id.as_deref(), (i - A_OPTION0) as usize, cx);
             }
             (i, action) if i >= A_ROW0 => {
                 let ix = (i - A_ROW0) as usize;

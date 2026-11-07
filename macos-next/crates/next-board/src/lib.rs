@@ -15,6 +15,7 @@ pub use pointman_types::pb;
 pub use pb::{Channel, Command, Device, Epic, Extension, Linked, ListPostsResponse, Machine, Member, Node, Pane, Post, PostActivity, Project, Sprint, StatusLine, Task, Terminal, Thread};
 
 mod settings_fixture;
+pub use settings_fixture::{FixtureWorkspace, TRACES_NOT_YOURS, TRACES_REFUSED};
 pub use pb::{GetWorkflowResponse, Workflow, WorkflowEvent, WorkflowGraph, WorkflowLayout, WorkflowRun, WorkflowSchema};
 
 mod workflows;
@@ -674,6 +675,18 @@ pub trait Board {
     fn trace_days(&self) -> Option<i32> {
         None
     }
+    /// Keeps agents' runs' words `days` days, 0 for good (`UpdateWorkspace {changes: {traceDays}}`, as Swift's
+    /// `setTraceDays`): `trace_days` is the new value at once, and core is told after. One core turns down is put back,
+    /// unless it's been changed since, and its line ("Couldn't change Traces kept for: …") waits in `take_refused`. An
+    /// Err: not yours to change (`owns_workspace`), or not known yet; nothing changed.
+    fn set_trace_days(&mut self, _days: i32) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// whether Traces kept for is yours to change: you're the workspace's owner or an admin (`GetWorkspace`'s `role`,
+    /// as Swift's `TraceKeep.canChange`); None: not loaded yet
+    fn owns_workspace(&self) -> Option<bool> {
+        None
+    }
     /// the vault's items by name, with their kind, note and expiry (`ListSecrets`): never a value, which core doesn't
     /// have
     fn secrets(&self) -> Vec<pb::Secret> {
@@ -941,6 +954,9 @@ pub struct FixtureBoard {
     next_made: u64,
     /// set: making a thread, a channel or a DM is refused from now on, saying this (create.rs)
     pub create_refuse: Option<String>,
+    /// the workspace as GetWorkspace has it: its Traces kept for, and your role in it (a member unless a test makes
+    /// you its owner)
+    pub workspace: FixtureWorkspace,
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -1099,7 +1115,7 @@ impl FixtureBoard {
             ("thr_30003".to_string(), response_of(BLOCKS))];
         FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), mac_updates: true,
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
-            machines: Default::default(), controlled: controlled_from_env(), status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None }
+            machines: Default::default(), controlled: controlled_from_env(), status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default() }
     }
 
     /// The inputs answered as taken so far, applied to the panes' content as an extension would: a row ticked, a form's
@@ -1791,7 +1807,7 @@ impl Board for FixtureBoard {
     }
 
     fn profile(&self) -> Option<Member> {
-        Some(settings_fixture::profile())
+        Some(self.workspace.me(settings_fixture::profile()))
     }
 
     fn connection(&self) -> Connection {
@@ -1839,7 +1855,15 @@ impl Board for FixtureBoard {
     }
 
     fn trace_days(&self) -> Option<i32> {
-        Some(settings_fixture::TRACE_DAYS)
+        Some(self.workspace.trace_days)
+    }
+
+    fn set_trace_days(&mut self, days: i32) -> Result<(), String> {
+        self.write_trace_days(days)
+    }
+
+    fn owns_workspace(&self) -> Option<bool> {
+        Some(self.workspace.owns())
     }
 
     fn secrets(&self) -> Vec<pb::Secret> {
@@ -2392,7 +2416,7 @@ mod tests {
         let b = FixtureBoard::new();
         let me = b.profile().unwrap();
         assert_eq!(me.handle, "james");
-        assert_eq!(me.role, pb::member::Role::ROLE_OWNER);
+        assert_eq!(me.role, pb::member::Role::ROLE_MEMBER, "a member of the workspace, unless a test makes you its owner");
         assert!(b.connection().live);
         let devices = b.devices();
         assert_eq!(devices.len(), 4);

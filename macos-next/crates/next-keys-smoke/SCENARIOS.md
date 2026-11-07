@@ -78,7 +78,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | sideinpanel | SideInPanel.swift:16 | `opt+cmd+arrows`, `shift+cmd+o`, `cmd+w` | side thread | a side thread inside its thread's panel | `g_sideinpanel_side_thread_keys` | pass: ↩ on a post with none starts one inside its panel, typing; beside the thread when the panel's 660 pt or wider, else under it; ⌥⌘← → (⌥⌘↑ ↓ stacked) between the halves; ⇧⌘O to a panel of its own, which stays when the thread's panel shows another thread while one inside closes; ⌘W closes the one inside |
 | signinkeep | SignInKeep.swift:164 | `/github add`, `enter`, `escape` | reply box | the sign-in form outlives its page | `g_signinkeep_sign_in_form` | ignored: the reply box's sign-in form and the page panel |
 | tracekeep | TraceKeep.swift:43 | `right`, `left`, `enter`, `escape` | Settings | trace retention by → ←, confirm when shorter | `g_tracekeep_a_members_row_reads` | pass: Privacy & Security, → ↓ to Traces kept for: it reads the workspace's 90 days, → changes nothing, ← goes back to the pages |
-| | | | | | `g_tracekeep_an_owners_changes` | ignored: changing it (UpdateWorkspace, a write: VEL-46) |
+| | | | | | `g_tracekeep_an_owners_changes` | pass: as the owner, → a year, → Forever (UpdateWorkspace traceDays 365, then 0 as itself), → again stays; ← to a year asks first (a dialog): Esc cancels and sends nothing, ← and ↩ send 365; one core turns down goes back at the next poll, saying why in the window's status line and in Settings. Next has no privacy policy link under the row, so Swift's third check (↓ to the link) isn't here |
 | awake | AwakeKeys.swift:58 | `2`, `4`, `z`, `enter`, `escape` | Settings › Machines | Keep awake's modes by keys | `g_awake_keep_awake_keys` | ignored: Keep awake's keys (modes, Z) in Settings › Machines |
 | settings | SettingsKeys.swift:9 | `down j k up`, `ctrl+tab`, `/`, `escape` | Settings sidebar | pages by arrows and jk; rows; search; sheets | `g_settings_window` | pass |
 | | | | | | `g_settings_keys` | pass |
@@ -181,7 +181,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | Window chrome | 4 | panels in the title bar, a window behind others, the themes' chrome | `s08b_panels_in_the_header`, `s08c_title_bar_drag_region`, `s13x_sidebar_look_behind_other_windows`, `g_chrome_theme_chrome` |
 | The page panel | 3 | a native web view in a panel, the reply box's sign-in form | `s09_links_open_in_a_page_panel`, `g_drop_on_a_page_panel`, `g_signinkeep_sign_in_form` |
 | Terminals as panels | 3 | terminals in tiles of their own, copy on select | `s08e_many_terminal_panels`, `g_pickers_what_goes_here`, `g_termcopy_copy_on_select` |
-| Settings pages | 3 | the GitHub and MCP sheets, changing Traces kept for, Keep awake's keys | `g_settings_github_and_mcp_sheets`, `g_tracekeep_an_owners_changes`, `g_awake_keep_awake_keys` |
+| Settings pages | 2 | the GitHub and MCP sheets, Keep awake's keys | `g_settings_github_and_mcp_sheets`, `g_awake_keep_awake_keys` |
 | Workflows' editor | 2 | the editor's and the graph's own keys (they say not built yet) | `g_workflows_editor_keys`, `g_graph_go_workflows_and_graph_extras` |
 | Other | 2 | a video's and a PDF's zoom (AVKit's and PDFKit's views: a test window has none), the voice picker | `g_media_zoom_video_and_pdf`, `g_voice_picker` |
 
