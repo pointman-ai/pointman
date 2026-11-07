@@ -366,6 +366,31 @@ impl Tiles {
         go(&mut self.root, at, d);
     }
 
+    /// A tree as it was kept (a saved layout, the last launch's window): its tiles keep their ids, new ones come after them.
+    /// The focus goes to `focused`, else the first tile.
+    pub fn from_root(root: Node, focused: Option<TileId>) -> Tiles {
+        let mut t = Tiles { root, focused: 0, zoomed: None, next: 1, closed: vec![] };
+        let ids: Vec<TileId> = t.leaves().iter().map(|l| l.id).collect();
+        t.next = ids.iter().max().copied().unwrap_or(0) + 1;
+        t.focused = focused.filter(|f| ids.contains(f)).or(ids.first().copied()).unwrap_or(0);
+        t
+    }
+
+    /// A split's share by its place from the root (false: the first child); None if no split is there.
+    pub fn ratio(&self, path: &[bool]) -> Option<f32> {
+        let mut n = &self.root;
+        for second in path {
+            match n {
+                Node::Split { a, b, .. } => n = if *second { b } else { a },
+                _ => return None,
+            }
+        }
+        match n {
+            Node::Split { ratio, .. } => Some(*ratio),
+            _ => None,
+        }
+    }
+
     /// A split's share by its place from the root (false: the first child), for a divider dragged.
     pub fn set_ratio(&mut self, path: &[bool], ratio: f32) {
         let mut n = &mut self.root;
@@ -537,6 +562,22 @@ mod tests {
         let r: Vec<_> = t.rects().into_iter().filter(|(i, _)| *i == three).collect();
         assert_eq!((r[0].1.y, r[0].1.h), (0., 0.5), "above tile 1, in the left half");
         assert!(!t.move_onto(three, three, Zone::Left));
+    }
+
+    #[test]
+    fn a_kept_tree_keeps_its_ids_and_a_divider_sets_its_split() {
+        let leaf = |id| Box::new(Node::Leaf(Tile { id, content: Content::Host(format!("panel:{id}")) }));
+        let root = Node::Split { axis: Axis::H, ratio: 0.62, a: leaf(7), b: Box::new(Node::Split { axis: Axis::V, ratio: 0.4, a: leaf(3), b: leaf(9) }) };
+        let mut t = Tiles::from_root(root.clone(), Some(3));
+        assert_eq!((t.focused, t.count()), (3, 3));
+        assert_eq!(t.split(Axis::H), 10, "a new tile comes after the kept ones");
+        let mut t = Tiles::from_root(root, Some(42));
+        assert_eq!(t.focused, 7, "a focus that isn't there: the first tile");
+        assert_eq!((t.ratio(&[]), t.ratio(&[true]), t.ratio(&[false])), (Some(0.62), Some(0.4), None));
+        t.set_ratio(&[true], 0.02);
+        assert_eq!(t.ratio(&[true]), Some(MIN_RATIO), "kept to the minimum");
+        t.set_ratio(&[], 0.7);
+        assert_eq!(t.ratio(&[]), Some(0.7));
     }
 
     #[test]

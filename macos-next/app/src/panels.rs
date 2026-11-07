@@ -6,7 +6,8 @@
 //! A thread panel's posts and reply box: the focused thread panel's are the window's own (`Root::posts_view`,
 //! `Root::reply`, the list's selection), so every key and the list work on the panel with the focus. The others keep
 //! theirs in their `Slot` until they're focused again. A panel drags by its bar onto another, landing on the side the
-//! pointer is nearest (Esc cancels). Dragging a divider is the pane area's (not here): keys resize.
+//! pointer is nearest (Esc cancels). The gap between two panels is a divider: drag it to share the room differently (its
+//! share in a pill while it moves), double-click it to even every panel out; keys resize too.
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
 
@@ -30,6 +31,8 @@ pub const P_CLOSE: u64 = 1;
 pub const P_FIELD: u64 = 2;
 /// a picker's rows: P_ROW0 + its number (up to 30)
 pub const P_ROW0: u64 = 10;
+/// the dividers between panels: A_DIVIDER0 + the split's place in the tree (its order, depth first), up to 89
+pub const A_DIVIDER0: u64 = 40_010;
 pub const A_PANELS_END: u64 = 50_000;
 
 pub fn panel_node(tile: TileId, part: u64) -> u64 {
@@ -117,6 +120,8 @@ pub struct Panels {
     pub typing_before_terminal: bool,
     /// while a panel is dragged by its bar: the panel under the pointer and the side of it the pointer is nearest
     pub drop_at: Option<(TileId, Zone)>,
+    /// while a divider is dragged: its split's path from the root and the first side's share, shown in a pill
+    pub dragging: Option<(Vec<bool>, f32)>,
     next: u64,
 }
 
@@ -127,7 +132,7 @@ impl Panels {
         tiles.set_content(tiles.focused, Content::Host("panel:1".into()));
         let mut held = HashMap::new();
         held.insert("panel:1".to_string(), Panel::Thread(None));
-        Panels { tiles, held, active: Some("panel:1".into()), pickers: HashMap::new(), typing_before_terminal: false, drop_at: None, next: 2 }
+        Panels { tiles, held, active: Some("panel:1".into()), pickers: HashMap::new(), typing_before_terminal: false, drop_at: None, dragging: None, next: 2 }
     }
 
     pub fn count(&self) -> usize {
@@ -593,6 +598,9 @@ impl Root {
     /// panel's column (title, posts, reply box).
     pub(super) fn panels_element(&mut self, thread: AnyElement, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
+        if self.panels.dragging.is_some() && !cx.has_active_drag() {
+            self.panels.dragging = None;
+        }
         let alone = self.panels.count() == 1 && self.panels.active_tile().is_some();
         if alone {
             return div().relative().flex_1().min_w_0().h_full().flex().child(track(&self.rects, A_PANELS)).child(thread).into_any_element();
@@ -602,31 +610,105 @@ impl Root {
             Some(t) => self.leaf(&t, &mut thread, cx),
             None => {
                 let root = self.panels.tiles.root.clone();
-                self.node(&root, &mut thread, cx)
+                self.node(&root, &mut vec![], &mut 0, &mut thread, cx)
             }
         };
         div().relative().flex_1().min_w_0().h_full().flex().p(rems(0.25)).bg(p.top).child(track(&self.rects, A_PANELS)).child(tree).into_any_element()
     }
 
-    fn node(&mut self, n: &TreeNode, thread: &mut Option<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
+    /// A split's two sides and the divider between them (Swift's PanelDivider): drag it to share the room differently, the
+    /// share in a pill while it moves; a double-click evens every panel out. `path` is the split's place from the root
+    /// (false: a first side), `ix` counts the splits drawn, for the dividers' nodes.
+    fn node(&mut self, n: &TreeNode, path: &mut Vec<bool>, ix: &mut u64, thread: &mut Option<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
         match n {
             TreeNode::Leaf(t) => self.leaf(t, thread, cx),
             TreeNode::Split { axis, ratio, a, b } => {
-                let (a, b) = (self.node(a, thread, cx), self.node(b, thread, cx));
+                let (axis, ratio, me, here) = (*axis, *ratio, *ix, path.clone());
+                *ix += 1;
+                path.push(false);
+                let a = self.node(a, path, ix, thread, cx);
+                path.pop();
+                path.push(true);
+                let b = self.node(b, path, ix, thread, cx);
+                path.pop();
+                let p = palette(cx).clone();
+                let dragged = self.panels.dragging.as_ref().filter(|(at, _)| *at == here).map(|(_, r)| *r);
                 let first = div().flex_none().flex().child(a);
                 let first = match axis {
-                    Axis::H => first.w(relative(*ratio)).h_full(),
-                    Axis::V => first.h(relative(*ratio)).w_full(),
+                    Axis::H => first.w(relative(ratio)).h_full(),
+                    Axis::V => first.h(relative(ratio)).w_full(),
                 };
                 let second = div().flex_1().flex().min_w_0().min_h_0().child(b);
-                match axis {
-                    Axis::H => div().size_full().flex().flex_row().gap(rems(0.25)),
-                    Axis::V => div().size_full().flex().flex_col().gap(rems(0.25)),
+                let line = div().absolute().when(dragged.is_some(), |d| d.bg(p.accent));
+                let line = match axis {
+                    Axis::H => line.top_0().bottom_0().left(relative(0.5)).ml(gpui::px(-1.)).w(gpui::px(2.)),
+                    Axis::V => line.left_0().right_0().top(relative(0.5)).mt(gpui::px(-1.)).h(gpui::px(2.)),
+                };
+                let divider = div().id(("panel-divider", me as usize)).relative().flex_none().child(track(&self.rects, A_DIVIDER0 + me)).child(line);
+                let divider = match axis {
+                    Axis::H => divider.w(rems(DIVIDER_REMS)).h_full().cursor_col_resize(),
+                    Axis::V => divider.h(rems(DIVIDER_REMS)).w_full().cursor_row_resize(),
                 }
-                .child(first)
-                .child(second)
-                .into_any_element()
+                .hover(|d| d.bg(p.surface))
+                .on_drag(PanelDivider(here.clone()), |_, _, _, cx| cx.new(|_| super::NoPreview))
+                .on_click(cx.listener(|r, e: &gpui::ClickEvent, _, cx| {
+                    if e.click_count() == 2 {
+                        r.panels.tiles.even();
+                        cx.notify();
+                    }
+                }));
+                let whole = match axis {
+                    Axis::H => div().size_full().flex().flex_row(),
+                    Axis::V => div().size_full().flex().flex_col(),
+                };
+                whole
+                    .relative()
+                    .child(first)
+                    .child(divider)
+                    .child(second)
+                    .on_drag_move(cx.listener(move |r, e: &gpui::DragMoveEvent<PanelDivider>, _, cx| {
+                        if e.dragged_item().downcast_ref::<PanelDivider>().is_none_or(|d| d.0 != here) {
+                            return;
+                        }
+                        let (b, at) = (e.bounds, e.event.position);
+                        let share = match axis {
+                            Axis::H => f32::from(at.x - b.origin.x) / f32::from(b.size.width).max(1.),
+                            Axis::V => f32::from(at.y - b.origin.y) / f32::from(b.size.height).max(1.),
+                        };
+                        r.drag_divider(&here, share, cx);
+                    }))
+                    .when_some(dragged, |d, share| {
+                        let a = (share * 100.).round() as i32;
+                        let pill = div()
+                            .absolute()
+                            .px_2()
+                            .py(rems(0.1))
+                            .rounded_full()
+                            .bg(p.surface)
+                            .border_1()
+                            .border_color(p.edge)
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .whitespace_nowrap()
+                            .child(format!("{a} : {}", 100 - a));
+                        d.child(match axis {
+                            Axis::H => pill.left(relative(share)).ml(rems(-1.8)).top(relative(0.5)),
+                            Axis::V => pill.top(relative(share)).mt(rems(-0.7)).left(relative(0.5)).ml(rems(-1.8)),
+                        })
+                    })
+                    .into_any_element()
             }
+        }
+    }
+
+    /// A divider dragged to `share` of its split (kept to the tiles' minimum): the panels follow at once, and the layout is
+    /// kept once the drag is over (`keep_panels`).
+    pub(super) fn drag_divider(&mut self, path: &[bool], share: f32, cx: &mut Context<Self>) {
+        self.panels.tiles.set_ratio(path, share);
+        let now = self.panels.tiles.ratio(path).unwrap_or(share);
+        if self.panels.dragging.as_ref().is_none_or(|(p, r)| p != path || *r != now) {
+            self.panels.dragging = Some((path.to_vec(), now));
+            cx.notify();
         }
     }
 
@@ -1089,6 +1171,71 @@ mod tests {
         root.read_with(cx, |r, _| r.current_thread())
     }
 
+    /// The dividers between panels (Swift's PanelDivider): dragged, the split shares the room as the pointer says, kept to
+    /// the tiles' minimum, its share in a pill while it moves and gone after; the split inside moves on its own; a
+    /// double-click evens every panel out.
+    #[gpui::test]
+    fn a_divider_drags_its_split_and_a_double_click_evens_them_out(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, MouseButton, point};
+        let (root, cx) = open(cx);
+        cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(900.)));
+        act(&root, cx, "panels.split_right");
+        root.update(cx, |r, _| r.panels.pickers.clear());
+        act(&root, cx, "panels.split_down");
+        // panel 1 | (2 over 3): the root's divider is the first drawn, the one inside the second
+        let rect = |cx: &mut VisualTestContext, id: u64| root.read_with(cx, |r, _| r.rects.borrow().get(&id).copied()).unwrap_or_else(|| panic!("{id} drawn"));
+        let ratio = |cx: &mut VisualTestContext, path: &[bool]| root.read_with(cx, |r, _| r.panels.tiles.ratio(path)).expect("a split there");
+        let (outer, inner) = (rect(cx, A_DIVIDER0), rect(cx, A_DIVIDER0 + 1));
+        assert!(outer.size.height > outer.size.width && inner.size.width > inner.size.height, "a column divider, then a row one");
+        let whole = rect(cx, A_PANELS);
+        let none = Modifiers::default();
+        let press = |cx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>| {
+            cx.simulate_mouse_down(at, MouseButton::Left, none);
+            cx.simulate_mouse_move(point(at.x + gpui::px(6.), at.y + gpui::px(6.)), Some(MouseButton::Left), none);
+        };
+        let to = |cx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>| {
+            cx.simulate_mouse_move(at, Some(MouseButton::Left), none);
+            draw(cx);
+        };
+        // the root's divider to 70% of the panels' width: the pill says so while it's held
+        let d = outer.center();
+        press(cx, d);
+        let x = |f: f32| whole.origin.x + whole.size.width * f;
+        to(cx, point(x(0.7), d.y));
+        let held = root.read_with(cx, |r, _| r.panels.dragging.clone());
+        let (path, share) = held.expect("a divider held");
+        assert!(path.is_empty() && (share - 0.7).abs() < 0.02, "the root's split at {share}");
+        assert!((ratio(cx, &[]) - share).abs() < 1e-6);
+        let w1 = rect(cx, panel_node(1, P_PANEL)).size.width;
+        assert!((f32::from(w1) / f32::from(whole.size.width) - 0.7).abs() < 0.02, "the first panel follows: {w1:?} of {:?}", whole.size.width);
+        // past the edge: kept to the minimum
+        to(cx, point(whole.origin.x + gpui::px(2.), d.y));
+        assert!((ratio(cx, &[]) - 0.15).abs() < 1e-6, "kept to 15%: {}", ratio(cx, &[]));
+        to(cx, point(x(0.6), d.y));
+        cx.simulate_mouse_up(point(x(0.6), d.y), MouseButton::Left, none);
+        draw(cx);
+        assert!((ratio(cx, &[]) - 0.6).abs() < 0.02, "left at 60%: {}", ratio(cx, &[]));
+        assert!(root.read_with(cx, |r, _| r.panels.dragging.is_none()), "the pill goes with the drag");
+        assert!((ratio(cx, &[true]) - 0.5).abs() < 1e-6, "the split inside didn't move");
+
+        // the divider inside: its own split, by the second side's height
+        let (inner, right) = (rect(cx, A_DIVIDER0 + 1), rect(cx, panel_node(2, P_PANEL)).union(&rect(cx, panel_node(3, P_PANEL))));
+        press(cx, inner.center());
+        to(cx, point(inner.center().x, right.origin.y + right.size.height * 0.25));
+        cx.simulate_mouse_up(point(inner.center().x, right.origin.y + right.size.height * 0.25), MouseButton::Left, none);
+        draw(cx);
+        assert!((ratio(cx, &[true]) - 0.25).abs() < 0.03, "the inner split at {}", ratio(cx, &[true]));
+        assert!((ratio(cx, &[]) - 0.6).abs() < 0.02, "the root's stayed");
+
+        // a double-click on a divider: every panel an even share (1 | 2 over 3: a third, then half each)
+        let c = rect(cx, A_DIVIDER0).center();
+        cx.simulate_click(c, none);
+        cx.simulate_event(gpui::MouseDownEvent { button: MouseButton::Left, position: c, modifiers: none, click_count: 2, first_mouse: false });
+        cx.simulate_event(gpui::MouseUpEvent { button: MouseButton::Left, position: c, modifiers: none, click_count: 2 });
+        draw(cx);
+        assert!((ratio(cx, &[]) - 1. / 3.).abs() < 1e-6 && (ratio(cx, &[true]) - 0.5).abs() < 1e-6, "even: {} {}", ratio(cx, &[]), ratio(cx, &[true]));
+    }
+
     #[gpui::test]
     fn a_trace_popped_out_of_a_navigator_gets_a_panel_of_its_own_with_the_keys(cx: &mut TestAppContext) {
         let (root, cx) = open(cx);
@@ -1282,6 +1429,12 @@ mod tests {
 
 /// A panel picked up by its bar.
 pub struct PanelDrag(pub TileId);
+
+/// What a divider's drag carries: its split's path from the root.
+pub struct PanelDivider(pub Vec<bool>);
+
+/// a divider's width (the gap between panels), in rems: what you grab
+pub const DIVIDER_REMS: f32 = 0.25;
 
 /// What follows the pointer while a panel is dragged: its title.
 pub struct PanelDragView(String);
