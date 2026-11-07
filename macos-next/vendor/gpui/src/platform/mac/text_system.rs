@@ -431,6 +431,7 @@ impl MacTextSystemState {
     }
 
     fn layout_line(&mut self, text: &str, font_size: Pixels, font_runs: &[FontRun]) -> LineLayout {
+        let _s0 = crate::frame_stats::span("mac shape: attributed string built");
         const ZWNJ: char = '\u{200C}';
         const ZWNJ_STR: &str = "\u{200C}";
         const ZWNJ_SIZE_16: usize = ZWNJ.len_utf16();
@@ -482,8 +483,12 @@ impl MacTextSystemState {
                 }
             }
         }
+        drop(_s0);
         // Retrieve the glyphs from the shaped line, converting UTF16 offsets to UTF8 offsets.
+        let _s1 = crate::frame_stats::span("mac shape: CTLine::new (typeset)");
         let line = CTLine::new_with_attributed_string(string.as_concrete_TypeRef());
+        drop(_s1);
+        let _s2 = crate::frame_stats::span("mac shape: glyph runs read out");
         let glyph_runs = line.glyph_runs();
         let mut runs = <Vec<ShapedRun>>::with_capacity(glyph_runs.len() as usize);
         let mut ix_converter = StringIndexConverter::new(text);
@@ -536,7 +541,10 @@ impl MacTextSystemState {
                 });
             }
         }
+        drop(_s2);
+        let _s3 = crate::frame_stats::span("mac shape: typographic bounds");
         let typographic_bounds = line.get_typographic_bounds();
+        drop(_s3);
         LineLayout {
             runs,
             font_size,

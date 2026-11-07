@@ -69,7 +69,7 @@ struct State {
     panes: Vec<Pane>,
     /// channel id -> its threads
     threads: HashMap<String, Vec<Thread>>,
-    posts: HashMap<String, Vec<Post>>,
+    posts: HashMap<String, Arc<Vec<Post>>>,
     tasks: HashMap<String, Vec<Task>>,
     /// thread ids, as the inbox and Needs you list them
     inbox: Vec<String>,
@@ -498,7 +498,7 @@ fn posts_of(shared: &Shared, client: &Client, thread: &str) -> Result<(), String
             _ => break,
         }
     }
-    shared.state.lock().unwrap().posts.insert(thread.to_string(), all);
+    shared.state.lock().unwrap().posts.insert(thread.to_string(), Arc::new(all));
     Ok(())
 }
 
@@ -639,7 +639,7 @@ fn apply(shared: &Shared, event: pb::Event) {
                 let mut st = shared.state.lock().unwrap();
                 if let Some(list) = st.posts.get_mut(&post.thread.id) {
                     if !list.iter().any(|x| x.id == post.id) {
-                        list.push(post);
+                        Arc::make_mut(list).push(post);
                     }
                 }
             }
@@ -655,7 +655,7 @@ fn apply(shared: &Shared, event: pb::Event) {
             if let Some(post) = p.post.into_option() {
                 let mut st = shared.state.lock().unwrap();
                 if let Some(slot) =
-                    st.posts.get_mut(&post.thread.id).and_then(|l| l.iter_mut().find(|x| x.id == post.id))
+                    st.posts.get_mut(&post.thread.id).and_then(|l| Arc::make_mut(l).iter_mut().find(|x| x.id == post.id))
                 {
                     *slot = post;
                 }
@@ -863,11 +863,23 @@ impl Board for LiveBoard {
     fn posts(&self, thread: &str) -> Vec<Post> {
         let st = self.shared.state.lock().unwrap();
         match st.posts.get(thread) {
-            Some(p) => p.clone(),
+            Some(p) => p.to_vec(),
             None => {
                 drop(st);
                 self.shared.want_once(Want::Posts(thread.to_string()));
                 vec![]
+            }
+        }
+    }
+
+    fn posts_shared(&self, thread: &str) -> Arc<Vec<Post>> {
+        let st = self.shared.state.lock().unwrap();
+        match st.posts.get(thread) {
+            Some(p) => p.clone(),
+            None => {
+                drop(st);
+                self.shared.want_once(Want::Posts(thread.to_string()));
+                Arc::default()
             }
         }
     }
@@ -880,7 +892,7 @@ impl Board for LiveBoard {
             Ok(r) if r.post.is_set() => {
                 let post = r.post.into_option()?;
                 let mut st = self.shared.state.lock().unwrap();
-                let list = st.posts.entry(thread.to_string()).or_default();
+                let list = Arc::make_mut(st.posts.entry(thread.to_string()).or_default());
                 // (its event may have come first)
                 if !list.iter().any(|p| p.id == post.id) {
                     list.push(post.clone());

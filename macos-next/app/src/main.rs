@@ -16,6 +16,8 @@ fn main() {
         let settings = Settings::load();
         let theme = std::env::var("POINTMAN_NEXT_THEME").unwrap_or_else(|_| settings.theme.clone());
         next_theme::install(cx, &theme);
+        // a key after a pause wakes the cores before its frame (warm.rs)
+        cx.intercept_keystrokes(|_, _, _| pointman_next::warm::touch()).detach();
         cx.on_action(|_: &menus::Quit, cx| cx.quit());
         cx.on_action(|_: &menus::About, _| {});
         let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);

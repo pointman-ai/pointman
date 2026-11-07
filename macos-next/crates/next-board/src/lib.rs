@@ -443,6 +443,10 @@ pub trait Board {
     }
     /// a thread's posts, oldest first
     fn posts(&self, thread: &str) -> Vec<Post>;
+    /// the same, shared: a board that keeps its posts behind an `Arc` hands that out without copying them
+    fn posts_shared(&self, thread: &str) -> std::sync::Arc<Vec<Post>> {
+        std::sync::Arc::new(self.posts(thread))
+    }
     /// who wrote a thread's posts, each author once as (id, name): without copying the posts where a board can say
     fn post_authors(&self, thread: &str) -> Vec<(String, String)> {
         let mut out: Vec<(String, String)> = vec![];
@@ -663,7 +667,7 @@ pub struct FixtureBoard {
     projects: Vec<Project>,
     members: Vec<Member>,
     threads: Vec<(String, Thread)>, // (channel id, thread)
-    posts: Vec<(String, Vec<Post>)>,
+    posts: Vec<(String, std::sync::Arc<Vec<Post>>)>,
     tasks: Vec<Task>,
     epics: Vec<Epic>,
     sprints: Vec<Sprint>,
@@ -813,7 +817,7 @@ impl FixtureBoard {
         .collect();
 
         let mut threads: Vec<(String, Thread)> = vec![];
-        let mut posts: Vec<(String, Vec<Post>)> = vec![];
+        let mut posts: Vec<(String, std::sync::Arc<Vec<Post>>)> = vec![];
         let mut add = |channel: &str, id: &str, title: &str, started_by: &str, unread: i32, mentions: i32, list: Vec<Post>| {
             let last = list.last().and_then(|p| p.created_at.as_option().map(|t| t.seconds)).unwrap_or(0);
             let preview = list.first().and_then(|p| p.blocks.first()).and_then(|b| match &b.family {
@@ -825,7 +829,7 @@ impl FixtureBoard {
                 "createdAt": "2026-10-31T04:16:54Z", "replies": list.len().saturating_sub(1), "preview": preview,
                 "unread": unread, "mentions": mentions, "lastPostAt": iso(last),
             }))));
-            posts.push((id.to_string(), list));
+            posts.push((id.to_string(), std::sync::Arc::new(list)));
         };
         add("ch_2", "thr_28818", "Planning", "james", 2, 1, posts_of(PLANNING));
         add("ch_2", "thr_17421", "Updates", "velocity", 1, 0, posts_of(UPDATES));
@@ -848,7 +852,7 @@ impl FixtureBoard {
                 t.replies += list.len() as i32;
             }
             if let Some((_, ps)) = posts.iter_mut().find(|(t, _)| *t == thread) {
-                ps.extend(list);
+                std::sync::Arc::make_mut(ps).extend(list);
             }
         }
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
@@ -930,7 +934,7 @@ impl FixtureBoard {
             p.side_of = Default::default();
             out.push(p);
         }
-        *posts = out;
+        *posts = std::sync::Arc::new(out);
     }
 
     /// the files replies have taken, with the post each went with and its bytes
@@ -1267,6 +1271,10 @@ impl Board for FixtureBoard {
     }
 
     fn posts(&self, thread: &str) -> Vec<Post> {
+        self.posts.iter().find(|(t, _)| t == thread).map(|(_, p)| p.to_vec()).unwrap_or_default()
+    }
+
+    fn posts_shared(&self, thread: &str) -> std::sync::Arc<Vec<Post>> {
         self.posts.iter().find(|(t, _)| t == thread).map(|(_, p)| p.clone()).unwrap_or_default()
     }
 
@@ -1369,7 +1377,7 @@ impl Board for FixtureBoard {
         }
         let post: Post = from(v);
         if let Some((_, list)) = self.posts.iter_mut().find(|(t, _)| t == thread) {
-            list.push(post.clone());
+            std::sync::Arc::make_mut(list).push(post.clone());
         }
         if let Some((_, t)) = self.threads.iter_mut().find(|(_, t)| t.id == thread) {
             t.replies += 1;

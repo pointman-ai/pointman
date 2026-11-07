@@ -600,7 +600,20 @@ click_id() {
     local ref
     ref="$(ref_of "$1")"
     [[ -n "$ref" ]] || { echo "  (no node $1)"; return 1; }
-    "$AD" click "$ref" >/dev/null 2>&1 || { echo "  (click on $1 failed)"; return 1; }
+    local out
+    out="$("$AD" click "$ref" 2>&1)" || {
+        # the error as agent-desktop says it: code, message, disposition
+        echo "  (click on $1 failed: $(printf '%s' "$out" | python3 -I -c '
+import json, sys
+t = sys.stdin.read()
+try:
+    e = json.loads(t).get("error") or {}
+    print(e.get("code"), "|", e.get("message"), "|", json.dumps(e.get("disposition")))
+except Exception:
+    print(t.strip()[:300])
+'))"
+        return 1
+    }
     sleep 0.4
 }
 

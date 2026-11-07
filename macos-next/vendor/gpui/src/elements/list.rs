@@ -641,6 +641,7 @@ impl StateInner {
             // If we're within the visible area or the height wasn't cached, render and measure the item's element
             if visible_height < available_height || size.is_none() {
                 let item_index = scroll_top.item_ix + ix;
+                let _s = crate::frame_stats::span(if visible_height < available_height { "list: build+layout visible item" } else { "list: build+layout overdraw item" });
                 let mut element = render_item(item_index, window, cx);
                 let element_size = element.layout_as_root(available_item_space, window, cx);
                 size = Some(element_size);
