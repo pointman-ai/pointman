@@ -20,6 +20,10 @@ pub const MODS_CTRL: u32 = 1 << 1;
 pub const MODS_ALT: u32 = 1 << 2;
 pub const MODS_SUPER: u32 = 1 << 3;
 pub const MODS_CAPS: u32 = 1 << 4;
+pub const MODS_SHIFT_RIGHT: u32 = 1 << 6;
+pub const MODS_CTRL_RIGHT: u32 = 1 << 7;
+pub const MODS_ALT_RIGHT: u32 = 1 << 8;
+pub const MODS_SUPER_RIGHT: u32 = 1 << 9;
 
 pub const KEY_RELEASE: u32 = 0;
 pub const KEY_PRESS: u32 = 1;

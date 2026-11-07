@@ -22,6 +22,9 @@ pub use pb::{CreateNoteRequest, File, FilePost, FileSummary, FileVersion, Folder
 
 pub mod files;
 
+pub mod terminal_stream;
+pub use terminal_stream::{TermFrame, TermInput, TerminalStream};
+
 /// What the sidebar's badges say.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Counts {
@@ -114,6 +117,11 @@ pub trait Board {
     /// stream (`term` frames), not from here
     fn terminals(&self) -> Vec<Terminal> {
         Vec::new()
+    }
+    /// a terminal's bytes (the stream's `term` frames for it) and where what you type in it goes; None: the board has
+    /// no stream for it (not open, or a board that doesn't carry terminals yet)
+    fn terminal_stream(&self, _id: &str) -> Option<TerminalStream> {
+        None
     }
     /// a thread's posts, oldest first
     fn posts(&self, thread: &str) -> Vec<Post>;
@@ -681,6 +689,12 @@ impl Board for FixtureBoard {
         ]
     }
 
+    /// the session's canned bytes (an agent's Claude Code, then your typing echoed); the shell has none, so a pane
+    /// runs it on a local shell
+    fn terminal_stream(&self, id: &str) -> Option<TerminalStream> {
+        (id == "term_11").then(|| terminal_stream::canned().0)
+    }
+
     fn posts(&self, thread: &str) -> Vec<Post> {
         self.posts.iter().find(|(t, _)| t == thread).map(|(_, p)| p.clone()).unwrap_or_default()
     }
@@ -1005,6 +1019,9 @@ mod tests {
         assert_eq!(t[0].machine.name, "mac-m4");
         assert_eq!(t[0].folder.as_deref(), Some("~/vel29"));
         assert_eq!(t[1].agent.as_option().map(|a| a.name.as_str()), Some("velocity"));
+        assert!(b.terminal_stream("term_12").is_none(), "the shell has no stream: a local one");
+        let s = b.terminal_stream("term_11").expect("the session's canned bytes");
+        assert!(matches!(s.frames.try_recv(), Ok(TermFrame::Bytes(_))));
     }
 
     #[test]

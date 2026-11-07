@@ -23,6 +23,8 @@ pub enum Place {
     Files,
     /// the workflows screens (next-workflows)
     Workflows,
+    /// the terminals open on your machines (next-terminal)
+    Terminals,
     /// a project's key
     Project(String),
     /// a channel or DM's id
@@ -79,6 +81,7 @@ pub fn rows(board: &dyn Board, folded: &HashSet<String>) -> Vec<Row> {
         Row::Item { place: Place::Projects, title: "Project boards".into(), badge: None, tone: Tone::Plain, icon: "▦".into(), indent: 0 },
         Row::Item { place: Place::Files, title: "Files".into(), badge: None, tone: Tone::Plain, icon: "▤".into(), indent: 0 },
         Row::Item { place: Place::Workflows, title: "Workflows".into(), badge: None, tone: Tone::Plain, icon: "⇉".into(), indent: 0 },
+        Row::Item { place: Place::Terminals, title: "Terminals".into(), badge: None, tone: Tone::Plain, icon: "›_".into(), indent: 0 },
     ];
     let projects = board.projects();
     if !projects.is_empty() {
@@ -176,7 +179,7 @@ mod tests {
         assert_eq!(
             titles(&r),
             [
-                "Today", "Inbox", "Needs you", "Traces", "Telemetry", "Project boards", "Files", "Workflows", "Projects", "Velocity", "Message Board", "Agent clients", "Go to market", "Board",
+                "Today", "Inbox", "Needs you", "Traces", "Telemetry", "Project boards", "Files", "Workflows", "Terminals", "Projects", "Velocity", "Message Board", "Agent clients", "Go to market", "Board",
                 "Work", "pm-velocity", "pm-pointman", "Team", "general", "random", "releases", "Direct messages",
                 "james-briggs", "airlane"
             ]

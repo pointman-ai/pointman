@@ -6,6 +6,7 @@ mod menus;
 mod esc_rule;
 mod root;
 mod sidebar;
+mod terminals;
 mod thread;
 
 use std::time::Duration;

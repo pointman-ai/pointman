@@ -7,22 +7,32 @@
 //! app; pty.rs the demo's local shell; ghostty.rs the C API.
 //!
 //! What the pane gives the app:
-//!   - `view(board, cx)`: the first terminal the board lists, live (a shell runs on a local pty until the stream's
-//!     bytes come through the board).
+//!   - `view(board, cx)`: the first terminal the board lists; `pane(board, terminal, window, cx)`: one terminal's pane,
+//!     the same one wherever it's shown (the Terminals screen, beside a thread). Its bytes are the board's
+//!     (`Board::terminal_stream`); a shell the board has no stream for runs on a local pty.
+//!   - `terminals_view(board, cx)`: the Terminals screen (view.rs): the list, and the one picked.
 //!   - `actions()`: its own actions; `TerminalPane::run(id)` does them, and the app's keys and menus reach it while it
 //!     has the focus (its key context is "Terminal": the app takes only ⌘ keys there, as keys.toml says).
-//!   - `cover()`: an element any overlay puts in itself so the terminal is masked out under it.
+//!   - `cover()`: an element any overlay puts in itself so the terminal is masked out under it; `sweep()`: the window
+//!     puts it last in its frame, so a terminal not drawn this frame is hidden.
 //!   - an accessibility tree in 140000–149999.
+//!
+//! Without AppKit's main thread (GPUI's tests) there's no native view: the pane draws, focuses and keeps the board's
+//! bytes (`received`) as it would, with nothing behind it.
 
 pub mod engine;
 pub mod ghostty;
 pub mod host;
 pub mod pty;
+pub mod view;
+
+pub use view::{TerminalsView, terminals_view};
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use futures::StreamExt;
 use gpui::{
@@ -30,8 +40,9 @@ use gpui::{
     SharedString, Window, WindowId, canvas, deferred, div, prelude::*, rems,
 };
 use next_actions::Action;
-use next_board::{SharedBoard, Terminal, pb};
+use next_board::{SharedBoard, TermFrame, TermInput, Terminal, pb};
 use next_theme::palette;
+use next_theme::settings::Settings;
 use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
 use next_ui::{Rects, arect, forget, track};
@@ -93,6 +104,17 @@ pub enum Phase {
     Closed(i32),
     /// Done: the pane has nothing in it
     Done,
+    /// nothing to show: the board has no stream for it, and it isn't a shell this Mac can run
+    Unavailable,
+}
+
+/// the inset between the terminal's edge and its text, in rems (the SwiftUI app's Space.s, 8 points)
+pub const INSET: f32 = 0.5;
+
+/// Whether terminals are native views here: AppKit's main thread. GPUI's tests run elsewhere, with no window behind
+/// them.
+pub fn native() -> bool {
+    objc2::MainThreadMarker::new().is_some()
 }
 
 /// What the self-test and the tests read.
@@ -104,6 +126,65 @@ pub struct Stats {
     pub last_action: Option<String>,
     pub cell: (u32, u32),
     pub grid: (u16, u16),
+}
+
+/// What you type into a terminal on the board's stream: an agent's session takes it only after Take over.
+struct StreamIo {
+    input: Arc<dyn TermInput>,
+    keys_on: Arc<AtomicBool>,
+}
+
+impl host::Io for StreamIo {
+    fn write(&self, bytes: &[u8]) {
+        if self.keys_on.load(Ordering::Acquire) {
+            self.input.write(bytes);
+        }
+    }
+
+    fn resize(&self, cols: u16, rows: u16, _w: u32, _h: u32) {
+        // a session you only watch stays at its agent's size
+        if self.keys_on.load(Ordering::Acquire) {
+            self.input.resize(cols, rows);
+        }
+    }
+}
+
+/// Reads a stream's frames into `feed` in order: what's there already at once (so a test sees it), the rest on a
+/// thread of its own until the stream ends or `stop` says its terminal has gone. `closed` gets the exit code.
+fn pump(
+    frames: std::sync::mpsc::Receiver<TermFrame>,
+    feed: impl Fn(Vec<u8>) + Send + 'static,
+    stop: impl Fn() -> bool + Send + 'static,
+    closed: impl FnOnce(i32) + Send + 'static,
+) {
+    let mut closed = Some(closed);
+    for f in frames.try_iter() {
+        match f {
+            TermFrame::Bytes(b) => feed(b),
+            TermFrame::Closed(code) => {
+                if let Some(c) = closed.take() {
+                    c(code);
+                }
+                return;
+            }
+        }
+    }
+    let _ = std::thread::Builder::new().name("next-terminal stream".into()).spawn(move || {
+        while let Ok(f) = frames.recv() {
+            if stop() {
+                return;
+            }
+            match f {
+                TermFrame::Bytes(b) => feed(b),
+                TermFrame::Closed(code) => {
+                    if let Some(c) = closed.take() {
+                        c(code);
+                    }
+                    return;
+                }
+            }
+        }
+    });
 }
 
 pub struct TerminalPane {
@@ -118,6 +199,12 @@ pub struct TerminalPane {
     pwd: Option<String>,
     /// an agent's session takes your typing only after Take over
     keys_on: bool,
+    keys_flag: Arc<AtomicBool>,
+    /// the board's bytes it has had, and (with no native view) the bytes themselves
+    bytes_in: Arc<AtomicUsize>,
+    received: Arc<Mutex<Vec<u8>>>,
+    /// whether its bytes are the board's stream (else a local shell)
+    streamed: bool,
     focus: FocusHandle,
     rects: Rects,
     started: bool,
@@ -135,6 +222,71 @@ pub fn view(board: SharedBoard, cx: &mut App) -> Entity<TerminalPane> {
     cx.new(|cx| TerminalPane::new(board, terminal, cx))
 }
 
+/// Every terminal's pane, by its id: one each, kept while the app runs (a terminal is a session that goes on when you
+/// look elsewhere), and given to its window's accessibility tree once.
+#[derive(Default)]
+struct Panes(HashMap<String, Entity<TerminalPane>>);
+
+impl gpui::Global for Panes {}
+
+/// The pane for a terminal, made the first time it's asked for.
+pub fn pane(board: &SharedBoard, terminal: &Terminal, window: WindowId, cx: &mut App) -> Entity<TerminalPane> {
+    if let Some(p) = cx.try_global::<Panes>().and_then(|p| p.0.get(&terminal.id)).cloned() {
+        // one you said Done to opens again when it's asked for
+        p.update(cx, |p, cx| p.revive(cx));
+        return p;
+    }
+    let (b, t) = (board.clone(), terminal.clone());
+    let p = cx.new(|cx| TerminalPane::new(b, t, cx));
+    a11y::add_screen_for(cx, window, &p);
+    cx.default_global::<Panes>().0.insert(terminal.id.clone(), p.clone());
+    p
+}
+
+/// The pane that has the keyboard now, if a terminal has it.
+pub fn focused(window: &Window, cx: &App) -> Option<Entity<TerminalPane>> {
+    cx.try_global::<Panes>()?.0.values().find(|p| p.read(cx).focus.is_focused(window)).cloned()
+}
+
+/// Your terminal settings (font, size, ⌥ key), for every pane's look.
+#[derive(Default)]
+struct TermSettings(Settings);
+
+impl gpui::Global for TermSettings {}
+
+/// The window's settings, as they are now: the panes' look follows on their next frame.
+pub fn set_settings(s: &Settings, cx: &mut App) {
+    cx.set_global(TermSettings(s.clone()));
+}
+
+/// The look terminals have here now: the theme's colours, your settings' font.
+pub fn look(cx: &App) -> engine::Look {
+    match cx.try_global::<TermSettings>() {
+        Some(s) => engine::Look::of(palette(cx), &s.0),
+        None => engine::Look::of(palette(cx), &Settings::default()),
+    }
+}
+
+/// Put it last in the window's frame: a terminal that frame didn't draw is taken off the window, and gives the keys
+/// back.
+pub fn sweep() -> impl IntoElement {
+    deferred(
+        canvas(
+            |_, _, _| (),
+            |_, _, window, _| {
+                if native() {
+                    if let Some(v) = gpui_view(window) {
+                        host::sweep(v);
+                    }
+                }
+            },
+        )
+        .absolute()
+        .size_0(),
+    )
+    .with_priority(0)
+}
+
 impl TerminalPane {
     pub fn new(board: SharedBoard, terminal: Terminal, cx: &mut Context<Self>) -> Self {
         let kind = if terminal.kind == pb::terminal::Kind::KIND_SESSION { Kind::Session } else { Kind::Shell };
@@ -148,6 +300,10 @@ impl TerminalPane {
             title: None,
             pwd: None,
             keys_on: kind == Kind::Shell,
+            keys_flag: Arc::new(AtomicBool::new(kind == Kind::Shell)),
+            bytes_in: Arc::default(),
+            received: Arc::default(),
+            streamed: false,
             focus: cx.focus_handle(),
             rects: Rects::default(),
             started: false,
@@ -178,6 +334,48 @@ impl TerminalPane {
         self.kind
     }
 
+    pub fn id(&self) -> &str {
+        &self.terminal.id
+    }
+
+    pub fn keys_on(&self) -> bool {
+        self.keys_on
+    }
+
+    /// whether its bytes come from the board's stream (else a local shell, or nothing)
+    pub fn streamed(&self) -> bool {
+        self.streamed
+    }
+
+    /// how many of the board's bytes it has had
+    pub fn bytes_in(&self) -> usize {
+        self.bytes_in.load(Ordering::Acquire)
+    }
+
+    /// the bytes it had, where there's no native view to have them (tests)
+    pub fn received(&self) -> Vec<u8> {
+        self.received.lock().unwrap().clone()
+    }
+
+    /// Done with it: it starts again on its next frame.
+    fn revive(&mut self, cx: &mut Context<Self>) {
+        if self.phase == Phase::Done {
+            self.started = false;
+            self.phase = Phase::Live;
+            cx.notify();
+        }
+    }
+
+    fn set_keys_on(&mut self, on: bool) {
+        self.keys_on = on;
+        self.keys_flag.store(on, Ordering::Release);
+    }
+
+    /// What the accessibility tree calls it: its title and where it is.
+    pub fn name(&self) -> String {
+        format!("Terminal: {} on {}", self.title(), self.machine())
+    }
+
     /// What the header says: the program's title, else the shell's folder or the agent's session.
     pub fn title(&self) -> String {
         if let Some(t) = self.title.as_ref().filter(|t| !t.is_empty()) {
@@ -205,29 +403,74 @@ impl TerminalPane {
         self.open(window, cx);
     }
 
-    /// A new terminal in the pane: Ghostty's view and a fresh shell.
+    /// A new terminal in the pane: its bytes (the board's stream, else a local shell) and Ghostty's view for them.
     fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (tx, mut rx) = futures::channel::mpsc::unbounded();
-        let pty = match pty::Pty::spawn(self.terminal.folder.as_deref()) {
-            Ok(p) => Arc::new(p),
-            Err(e) => {
-                eprintln!("next-terminal: no shell: {e}");
-                self.phase = Phase::Closed(-1);
-                return;
-            }
-        };
-        let host = Rc::new(host::Host::new(pty.clone() as Arc<dyn host::Io>, tx.clone(), 0.0));
-        let feeder = host.feeder();
-        let exit_tx = tx.clone();
-        pty.pump(feeder, move |code, _ms| {
-            let _ = exit_tx.unbounded_send(Event::Exited(code));
-        });
-        self.host = Some(host);
-        self.pty = Some(pty);
+        let native = native();
+        self.host = None;
+        self.pty = None;
         self.had_focus.set(false);
         self.phase = Phase::Live;
         self.title = None;
         self.generation += 1;
+        let stream = self.board.borrow().terminal_stream(&self.terminal.id);
+        self.streamed = stream.is_some();
+        match stream {
+            Some(st) => {
+                let io: Arc<dyn host::Io> = Arc::new(StreamIo { input: st.input.clone(), keys_on: self.keys_flag.clone() });
+                let count = self.bytes_in.clone();
+                let exit_tx = tx.clone();
+                let closed = move |code: i32| {
+                    let _ = exit_tx.unbounded_send(Event::Exited(code));
+                };
+                if native {
+                    let host = host::Host::new(io, tx.clone(), 0.0);
+                    let (feeder, stop) = (host.feeder(), host.feeder());
+                    pump(
+                        st.frames,
+                        move |b| {
+                            count.fetch_add(b.len(), Ordering::AcqRel);
+                            feeder.feed(b)
+                        },
+                        move || stop.is_gone(),
+                        closed,
+                    );
+                    self.host = Some(host);
+                } else {
+                    let keep = self.received.clone();
+                    pump(
+                        st.frames,
+                        move |b| {
+                            count.fetch_add(b.len(), Ordering::AcqRel);
+                            keep.lock().unwrap().extend_from_slice(&b)
+                        },
+                        || false,
+                        closed,
+                    );
+                }
+            }
+            None if native && self.kind == Kind::Shell => {
+                let pty = match pty::Pty::spawn(self.terminal.folder.as_deref()) {
+                    Ok(p) => Arc::new(p),
+                    Err(e) => {
+                        eprintln!("next-terminal: no shell: {e}");
+                        self.phase = Phase::Closed(-1);
+                        return;
+                    }
+                };
+                let host = host::Host::new(pty.clone() as Arc<dyn host::Io>, tx.clone(), 0.0);
+                let feeder = host.feeder();
+                let exit_tx = tx.clone();
+                pty.pump(feeder, move |code, _ms| {
+                    let _ = exit_tx.unbounded_send(Event::Exited(code));
+                });
+                self.host = Some(host);
+                self.pty = Some(pty);
+            }
+            None => {
+                self.phase = Phase::Unavailable;
+            }
+        }
         let generation = self.generation;
         cx.spawn_in(window, async move |this, cx| {
             while let Some(e) = rx.next().await {
@@ -285,12 +528,12 @@ impl TerminalPane {
         let bind = |a: &str| host.as_ref().is_some_and(|h| h.binding(a));
         let done = match id {
             "terminal.take_over" if self.kind == Kind::Session => {
-                self.keys_on = true;
+                self.set_keys_on(true);
                 window.focus(&self.focus);
                 true
             }
             "terminal.give_back" if self.kind == Kind::Session => {
-                self.keys_on = false;
+                self.set_keys_on(false);
                 true
             }
             "terminal.clear" => bind("clear_screen"),
@@ -300,8 +543,13 @@ impl TerminalPane {
             "terminal.copy" => bind("copy_to_clipboard"),
             "terminal.paste" => bind("paste_from_clipboard"),
             "terminal.close" => {
-                if let Some(p) = &self.pty {
-                    p.hang_up();
+                match &self.pty {
+                    Some(p) => p.hang_up(),
+                    // the board's terminal: this pane lets it go (the node keeps it, as Done does)
+                    None => {
+                        self.host = None;
+                        self.phase = Phase::Done;
+                    }
                 }
                 true
             }
@@ -311,8 +559,6 @@ impl TerminalPane {
                 if let Some(t) = fresh {
                     self.terminal = t;
                 }
-                self.host = None;
-                self.pty = None;
                 self.open(window, cx);
                 window.focus(&self.focus);
                 true
@@ -381,7 +627,8 @@ impl TerminalPane {
     /// The program ended: over the terminal, so it covers it (and proves an overlay can).
     fn closed(&self, code: i32, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
-        let why = if code == 0 { "The shell has ended.".to_string() } else { format!("The shell ended (exit {code}).") };
+        let what = if self.kind == Kind::Session { "session" } else { "shell" };
+        let why = if code == 0 { format!("The {what} has ended.") } else { format!("The {what} ended (exit {code}).") };
         let button = |ix: u64, id: &'static str, label: &'static str, cx: &mut Context<Self>| {
             div()
                 .id(SharedString::from(id))
@@ -446,7 +693,11 @@ impl Render for TerminalPane {
         forget(&self.rects, A_PANE..A_END);
         a11y::request(window, cx);
         let p = palette(cx).clone();
-        let bg: Hsla = gpui::rgb(0x0e1015).into();
+        let look = look(cx);
+        if native() {
+            engine::use_look(&look);
+        }
+        let bg: Hsla = look.background_rgba().into();
         let host = self.host.clone();
         let host2 = self.host.clone();
         let wid = gpui::Window::window_handle(window).window_id();
@@ -466,9 +717,11 @@ impl Render for TerminalPane {
                     move |bounds, _, window, _| {
                         let Some(h) = &host else { return };
                         let Some(parent) = gpui_view(window) else { return };
+                        let was_hidden = h.is_hidden();
                         h.place(parent, bounds, window.content_mask().bounds);
-                        // GPUI's focus came to the pane: the terminal takes AppKit's keys; it left: GPUI's view has them
-                        if focused != had_focus.get() {
+                        // GPUI's focus came to the pane: the terminal takes AppKit's keys; it left: GPUI's view has them.
+                        // Shown again with the focus (hiding gave the keys back): it takes them again.
+                        if focused != had_focus.get() || (focused && was_hidden) {
                             had_focus.set(focused);
                             if focused {
                                 h.take_keys();
@@ -478,8 +731,13 @@ impl Render for TerminalPane {
                         }
                     },
                 )
+                // inset from the slot's edges on every side, the slot's colour round it: explicit insets, as track()'s,
+                // since an absolute child with none starts inside its parent's padding and runs past its far edge
                 .absolute()
-                .size_full(),
+                .top(rems(INSET))
+                .left(rems(INSET))
+                .right(rems(INSET))
+                .bottom(rems(INSET)),
             )
             // last of all this frame: whatever GPUI drew over the terminal is masked out of it
             .child(
@@ -503,6 +761,19 @@ impl Render for TerminalPane {
             }, |d, code| d.child(self.closed(code, cx)))
             .when(self.phase == Phase::Done, |d| {
                 d.child(div().absolute().inset_0().flex().items_center().justify_center().text_color(p.dim).child("No terminal open"))
+            })
+            .when(self.phase == Phase::Unavailable, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(gpui::rgb(0xffffff))
+                        .opacity(0.7)
+                        .child("This terminal's bytes aren't on the board's stream yet"),
+                )
             })
             .on_mouse_down(MouseButton::Left, cx.listener(|v, _, window, _| window.focus(&v.focus)));
         div()
@@ -546,7 +817,7 @@ impl Screen for TerminalPane {
             add(A_BUTTON0 + ix as u64, b, &mut nodes);
         }
         let mut s = Node::new(Role::Terminal);
-        s.set_label("Terminal");
+        s.set_label(self.name());
         if let Some(h) = &self.host {
             s.set_value(h.screen_text().trim_end().to_string());
         }
@@ -563,7 +834,7 @@ impl Screen for TerminalPane {
             }
         }
         let mut pane = Node::new(Role::Pane);
-        pane.set_label(format!("Terminal: {}", self.title()));
+        pane.set_label(self.name());
         pane.set_children(kids);
         if let Some(b) = rects.get(&A_PANE) {
             pane.set_bounds(arect(*b));
@@ -572,8 +843,21 @@ impl Screen for TerminalPane {
         Fragment { root: NodeId(A_PANE), nodes, focus: None }
     }
 
+    /// the terminal itself while it has the keyboard
+    fn focus(&self, window: &Window, _cx: &App) -> Option<NodeId> {
+        (self.focus.is_focused(window) && self.rects.borrow().contains_key(&A_SCREEN)).then_some(NodeId(A_SCREEN))
+    }
+
+    /// a Focus on the terminal from outside gives it the keyboard
+    fn focus_handles(&self, _cx: &App) -> Vec<(NodeId, FocusHandle)> {
+        vec![(NodeId(A_SCREEN), self.focus.clone())]
+    }
+
     fn act(&mut self, req: &accesskit::ActionRequest, cx: &mut Context<Self>) -> bool {
         let id = req.target_node.0;
+        if req.action == A11yAction::Focus && id == A_SCREEN {
+            return true;
+        }
         if req.action != A11yAction::Click || !(A_PANE..A_END).contains(&id) {
             return false;
         }
