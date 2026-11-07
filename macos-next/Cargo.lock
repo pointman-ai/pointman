@@ -3749,6 +3749,7 @@ dependencies = [
  "next-actions",
  "next-board",
  "next-files",
+ "next-machines",
  "next-panes",
  "next-posts",
  "next-projects",

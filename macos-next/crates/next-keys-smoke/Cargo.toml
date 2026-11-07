@@ -25,6 +25,7 @@ next-workflows.workspace = true
 next-today.workspace = true
 next-terminal.workspace = true
 next-updates.workspace = true
+next-machines.workspace = true
 jiff = "0.2"
 
 [dev-dependencies]

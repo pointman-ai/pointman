@@ -903,6 +903,55 @@ fn g_refs_row_names_its_thread_first(cx: &mut TestAppContext) {
     assert_eq!((s.thread(), s.area()), (Some(row_thread), Area::Thread), "and opened its thread, the keys in its posts");
 }
 
+/// refs (3). a selected post's machine: ⌥⌘L on it is "<author>'s post", its author first (whose profile isn't in Next
+/// yet: its row says so, and ↩ on it leaves the picker up), then its machine; typing the machine's name and ↩ opens the
+/// Machines panel at it
+#[gpui::test]
+fn g_refs_post_machine_opens_machines_at_it(cx: &mut TestAppContext) {
+    use pointman_next::root::refs::{A_REFS_ROW0, Level, Target};
+    let mut s = harness::open(cx);
+    // Updates, whose agents post from mac-m4
+    let thread = "thr_17421";
+    let ix = s.update(|r, _| {
+        let ch = {
+            let b = r.board.borrow();
+            b.channels().iter().find(|c| b.threads(&c.id).iter().any(|t| t.id == thread)).map(|c| c.id.clone()).expect("Updates' channel")
+        };
+        r.open_place(Place::Channel(ch));
+        let item = r.items.iter().position(|i| i.thread.as_deref() == Some(thread)).expect("Updates in its channel");
+        r.open_item(item);
+        r.board.borrow().posts(thread).iter().position(|p| p.machine.as_option().is_some_and(|m| m.name == "mac-m4")).expect("a post from mac-m4")
+    });
+    s.update(|r, _| {
+        r.post_ix = Some(ix);
+        r.area = Area::Thread;
+    });
+    s.draw();
+    let author = s.read(|r| r.board.borrow().posts(thread)[ix].author.as_option().map(|a| a.name.clone())).expect("its author");
+    s.press("opt+cmd+l");
+    let refs = s.read(|r| r.refs.clone()).expect("⌥⌘L on a selected post: the picker is up");
+    assert_eq!((refs.level, refs.title.as_str()), (Level::Post, format!("{author}'s post").as_str()));
+    assert!(matches!(&refs.targets[0].target, Target::Member(_)), "its author first: {:?}", refs.targets);
+    assert_eq!(refs.targets[1].target, Target::Machine("mac-m4".into()), "then its machine");
+    let row = s.nodes().into_iter().find(|(id, _)| *id == A_REFS_ROW0).and_then(|(_, n)| n.label().map(str::to_string));
+    assert_eq!(row, Some(format!("1 {author}, Profile: profiles aren't in Pointman Next yet")), "the author's row says why");
+    s.press("enter");
+    assert!(s.read(|r| r.refs.is_some()), "↩ on it: the picker stays");
+    assert!(s.read(|r| r.status.contains("profiles aren't in Pointman Next yet")), "and the status says why");
+    for k in ["m", "a", "c"] {
+        s.press(k);
+    }
+    assert_eq!(s.read(|r| r.refs.as_ref().map(|x| x.rows().len())), Some(1), "mac finds its machine");
+    s.press("enter");
+    assert!(s.read(|r| r.refs.is_none()), "↩ closed the picker");
+    let at = s.update(|r, cx| match r.panels.focused_panel() {
+        Some(panels::Panel::Machines(v)) => Some(v.read(cx).at.clone()),
+        _ => None,
+    });
+    assert_eq!(at, Some(Some(next_machines::Stop::Machine("mac-m4".into()))), "the Machines panel has the keys, at mac-m4");
+    assert_eq!(s.area(), Area::Thread, "in the panels");
+}
+
 /// refs (5). no post selected, the reply box with the keys: ⌥⌘L lists the thread's header, its channel first; Esc gives
 /// the keys back to the reply box; ↩ opens the channel, no thread open, the keys in its list
 #[gpui::test]
@@ -958,10 +1007,11 @@ fn g_refs_typed_words_and_numbers(cx: &mut TestAppContext) {
     assert_eq!((s.place(), s.thread()), (Place::Channel(channel), None), "and opened row 2, the channel");
 }
 
-/// refs (the rest). a selected post's and the sidebar's references need what Next doesn't have: no picker, the status
-/// says why
+/// refs (the rest). the sidebar's references (you, from its foot) need profiles: no picker, the status says why. A
+/// selected post's open one (its author, whose row says profiles aren't here yet)
 #[gpui::test]
 fn g_refs_says_why_where_it_has_none(cx: &mut TestAppContext) {
+    use pointman_next::root::refs::{Level, Target};
     let mut s = harness::open(cx);
     s.press("opt+cmd+l");
     assert!(s.read(|r| r.refs.is_none()), "the sidebar: no picker");
@@ -970,8 +1020,9 @@ fn g_refs_says_why_where_it_has_none(cx: &mut TestAppContext) {
     s.press("j");
     assert!(s.read(|r| r.post_ix).is_some());
     s.press("opt+cmd+l");
-    assert!(s.read(|r| r.refs.is_none()), "a selected post: no picker");
-    assert!(s.read(|r| r.status.contains("task cards")), "the status says why: {}", s.read(|r| r.status.clone()));
+    let refs = s.read(|r| r.refs.clone()).expect("a selected post: the picker is up");
+    assert_eq!(refs.level, Level::Post);
+    assert!(refs.targets.iter().all(|t| !matches!(t.target, Target::Thread(_) | Target::Channel(_))), "the post's own references");
 }
 
 // ---- 4. ⌘B (main.swift:4489)
@@ -1912,8 +1963,8 @@ needs! {
     g_refposts_mentions_and_post_refs => "needs sidebar.mention and post.author, replied_to, task, workflow";
     /// refs (2). ⌥⌘L in the sidebar lists its row's references and you; typing you and ↩ opens your profile
     g_refs_sidebar_you_and_your_profile => "needs profiles (you, from the sidebar's foot): ⌥⌘L there says so";
-    /// refs (3, 4). ⌥⌘L on a selected post lists its author, machine and tasks; its machine opens Machines, num ↩ PFE-13's card
-    g_refs_post_author_machine_and_tasks => "needs profiles, the Machines panel and task cards: ⌥⌘L on a selected post says so";
+    /// refs (4). ⌥⌘L on a selected post: num ↩ opens PFE-13's card; its author opens their profile
+    g_refs_post_tasks_and_author => "needs task cards and profiles: their rows say so (a post's machine passes as g_refs_post_machine_opens_machines_at_it)";
     /// todaybadge: Today's row shows Needs you's red badge while something waits (no keys)
     g_todaybadge_waiting_on_you => "needs needs_you.changed events and Today's Waiting on you setting";
     /// projects: ⌥⌘1, K and ↩ open a board in the thread's place; cards take keys; T opens a post's task
