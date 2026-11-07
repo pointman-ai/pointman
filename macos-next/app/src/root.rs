@@ -311,7 +311,14 @@ impl Root {
             },
         );
         match opened {
-            Ok(w) => self.settings_window = Some(w.into()),
+            Ok(w) => {
+                // a second frame is what sends the accessibility tree (`a11y::request` waits for the next one)
+                let _ = w.update(cx, |_, window, cx| {
+                    window.activate_window();
+                    cx.notify();
+                });
+                self.settings_window = Some(w.into());
+            }
             Err(e) => self.status = format!("Settings: {e}"),
         }
     }
