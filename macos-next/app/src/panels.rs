@@ -1698,6 +1698,10 @@ impl Root {
 
     /// The click `panel_click` kept.
     pub(super) fn panel_act(&mut self, node: u64, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if node == super::A_SIDE_MAC {
+            self.open_side_panel(super::sidebar::SidePanel::Machines, window, cx);
+            return true;
+        }
         if (super::A_SIDE_ROW..super::A_THREADS).contains(&node) {
             // a sidebar row that opens a panel (Pinned, Machines)
             let Some(which) = self.rows.get((node - super::A_SIDE_ROW) as usize).and_then(|r| r.panel()) else { return false };
@@ -2783,6 +2787,38 @@ mod tests {
         assert!(matches!(root.read_with(cx, |r, _| r.rows[machines].clone()), sidebar::Row::Panel { badge: Some(2), .. }));
         assert_eq!(Store::File(f.clone()).seen_at(), at);
         let _ = std::fs::remove_file(&seen);
+    }
+
+    /// The sidebar's footer (the Mac app's MacStatusFooter): Mac online while this Mac's node is, its name a button to
+    /// Machines; with no node set up here, Mac offline and nothing to open.
+    #[gpui::test]
+    fn the_sidebars_footer_says_whether_this_mac_is_online_and_opens_machines(cx: &mut TestAppContext) {
+        use next_ui::accesskit::{ActionRequest, TreeId};
+        let (root, cx) = open(cx);
+        let window = root.read_with(cx, |r, _| r.window_id);
+        let label = |cx: &mut VisualTestContext, id: u64| {
+            cx.update(|_, cx| next_ui::a11y::nodes(cx, window).iter().find(|(n, _)| n.0 == id).and_then(|(_, n)| n.label().map(str::to_string)))
+        };
+        draw(cx);
+        assert_eq!(label(cx, super::super::A_SIDE_MAC).as_deref(), Some("Mac offline"), "no node set up here");
+        root.update(cx, |r, _| {
+            r.machine_here = Some("mac-m4".into());
+            r.refresh_rows();
+        });
+        draw(cx);
+        assert_eq!(label(cx, super::super::A_SIDE_MAC).as_deref(), Some("Mac online: mac-m4 in Machines"));
+        assert_eq!(label(cx, super::super::A_SIDE_LIVE), None, "the fixture's live");
+        let click = ActionRequest { action: A11yAction::Click, target_tree: TreeId::ROOT, target_node: NodeId(super::super::A_SIDE_MAC), data: None };
+        root.update(cx, |r, cx| assert!(next_ui::a11y::Screen::act(r, &click, cx)));
+        draw(cx);
+        root.read_with(cx, |r, _| assert!(matches!(r.panels.focused_panel(), Some(Panel::Machines(_))), "Machines, with the keys"));
+        // nixos's name: its node is offline in the fixture
+        root.update(cx, |r, _| {
+            r.machine_here = Some("nixos".into());
+            r.refresh_rows();
+        });
+        draw(cx);
+        assert_eq!(label(cx, super::super::A_SIDE_MAC).as_deref(), Some("Mac offline: nixos in Machines"));
     }
 
     #[gpui::test]

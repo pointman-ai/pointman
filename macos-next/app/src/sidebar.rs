@@ -152,6 +152,38 @@ pub fn rows(board: &dyn Board, folded: &HashSet<String>, machines: u32) -> Vec<R
     out
 }
 
+/// This Mac's name among your machines once its node is set up here: agent.toml's top-level `name` (the Mac app's
+/// ThisMacNode.machine(in:); its fallback to the host's name, for an agent.toml with none, isn't here). None without one.
+pub fn machine_in(toml: Option<&str>) -> Option<String> {
+    for line in toml?.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            return None; // past the top level
+        }
+        let Some((key, value)) = line.split_once('=') else { continue };
+        if key.trim() == "name" {
+            let v = value.split('#').next().unwrap_or("").trim().trim_matches('"').trim();
+            return (!v.is_empty()).then(|| v.to_string());
+        }
+    }
+    None
+}
+
+/// This Mac's name, read from ~/.config/pointman/agent.toml (once, at launch, as the Mac app does).
+pub fn machine_here() -> Option<String> {
+    let home = std::env::var("HOME").ok()?;
+    machine_in(std::fs::read_to_string(std::path::Path::new(&home).join(".config/pointman/agent.toml")).ok().as_deref())
+}
+
+/// The footer's "Mac online": this Mac's node is online (core's word, or the node's own over its local API).
+pub fn mac_online(nodes: &[next_board::Node], here: Option<&str>) -> bool {
+    let Some(here) = here else { return false };
+    nodes.iter().any(|n| {
+        let machine = n.machine.as_option().map(|m| m.name.as_str()).filter(|m| !m.is_empty()).unwrap_or(n.name.as_str());
+        machine == here && n.online
+    })
+}
+
 /// The next selectable row from `from` in a direction (clamped, never off the ends).
 pub fn step(rows: &[Row], from: usize, by: i32) -> usize {
     let mut i = from as i32;
@@ -224,6 +256,21 @@ mod tests {
         assert!(matches!(at(&r, "Machines"), Row::Panel { badge: Some(3), tone: Tone::NeedsYou, .. }));
         let pinned = r.iter().position(|x| x.title() == "Pinned").unwrap();
         assert_eq!(step(&r, pinned - 1, 1), pinned, "the keys can be on it");
+    }
+
+    /// The footer: this Mac's name from agent.toml's top level, and online while its node is.
+    #[test]
+    fn the_footer_names_this_mac_and_says_whether_its_node_is_online() {
+        assert_eq!(machine_in(Some("server = \"https://pointman.ai\"\nname = \"mac-m4\"  # this Mac\n[agent]\nname = \"x\"")).as_deref(), Some("mac-m4"));
+        assert_eq!(machine_in(Some("[agent]\nname = \"x\"")), None, "only the top level's");
+        assert_eq!(machine_in(Some("name = \"  \"")), None);
+        assert_eq!(machine_in(None), None, "no agent.toml");
+        let b = FixtureBoard::new();
+        let nodes = b.nodes();
+        assert!(mac_online(&nodes, Some("mac-m4")));
+        assert!(!mac_online(&nodes, Some("nixos")), "nixos is offline in the fixture");
+        assert!(!mac_online(&nodes, None));
+        assert!(!mac_online(&nodes, Some("elsewhere")));
     }
 
     #[test]

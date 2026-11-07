@@ -48,6 +48,9 @@ pub const A_ROOT: u64 = 1;
 /// how long a link waits for the board to find what it names
 const PENDING_LINK: std::time::Duration = std::time::Duration::from_secs(10);
 pub const A_SIDE: u64 = 100;
+/// the sidebar's footer: Mac online or offline (opens Machines once this Mac's node is set up), and live updates off
+pub const A_SIDE_MAC: u64 = 150;
+pub const A_SIDE_LIVE: u64 = 151;
 pub const A_SIDE_ROW: u64 = 200;
 pub const A_THREADS: u64 = 2000;
 pub const A_THREAD_ROW: u64 = 2100;
@@ -158,6 +161,10 @@ pub struct Root {
     pub machines_seen_at: i64,
     /// whether a Machines panel was in the window at the last look
     machines_shown: bool,
+    /// this Mac's name among your machines (agent.toml's), read once at launch by main; None: no node set up here
+    pub machine_here: Option<String>,
+    /// the footer as the board has it: (this Mac's node online, live updates)
+    footer: (bool, bool),
     /// Open a Reference… (⌥⌘L) while its picker is up (refs.rs)
     pub refs: Option<refs::Refs>,
     /// a click on one of its rows from the accessibility tree, opened on the next draw
@@ -256,6 +263,8 @@ impl Root {
             deferred: None,
             machines_seen_at: 0,
             machines_shown: false,
+            machine_here: None,
+            footer: (false, true),
             refs: None,
             refs_deferred: None,
             jump: None,
@@ -293,6 +302,8 @@ impl Root {
     pub fn refresh_rows(&mut self) {
         let machines = next_machines::badge_of(&self.board, self.machines_seen_at) as u32;
         self.rows = sidebar::rows(&*self.board.borrow(), &self.folded, machines);
+        let b = self.board.borrow();
+        self.footer = (sidebar::mac_online(&b.nodes(), self.machine_here.as_deref()), b.connection().live);
         self.cursor = self.cursor.min(self.rows.len().saturating_sub(1));
     }
 
@@ -1229,6 +1240,38 @@ impl Root {
         }
     }
 
+    /// The Mac app's MacStatusFooter: whether this Mac's node is online, as a link to it in Machines once it's set up here;
+    /// and a sign while live updates are off (refreshing every few seconds). Its avatar (your profile) waits for profiles.
+    fn footer_element(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = palette(cx).clone();
+        let (online, live) = self.footer;
+        let mac = div()
+            .id("side-mac")
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(track(&self.rects, A_SIDE_MAC))
+            .child(div().size(rems(0.45)).rounded_full().bg(if online { p.done } else { p.edge }))
+            .child(if online { "Mac online" } else { "Mac offline" })
+            .when(self.machine_here.is_some(), |d| {
+                d.cursor_pointer().on_click(cx.listener(|r, _, window, cx| {
+                    r.open_side_panel(sidebar::SidePanel::Machines, window, cx);
+                }))
+            });
+        div()
+            .px_3()
+            .pt_1()
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_xs()
+            .text_color(p.dim)
+            .child(mac)
+            .child(div().flex_1())
+            .when(!live, |d| d.child(div().child(track(&self.rects, A_SIDE_LIVE)).child("⚡︎̸")))
+            .into_any_element()
+    }
+
     /// the sidebar's element (the `Column` view draws it)
     pub fn sidebar_element(&self, cx: &mut Context<Self>) -> AnyElement {
         forget(&self.rects, A_SIDE..A_THREADS);
@@ -1243,6 +1286,7 @@ impl Root {
             .border_color(p.edge)
             .child(track(&self.rects, A_SIDE))
             .child(div().id("sidebar-scroll").flex_1().overflow_y_scroll().py_2().children(side_rows))
+            .child(self.footer_element(cx))
             .child(
                 div()
                     .px_3()
@@ -1415,7 +1459,7 @@ impl Render for Root {
         };
         let side_sig = sig(&|h| {
             use std::hash::Hasher;
-            h.write(format!("{:?}|{}|{:?}|{:?}|{}", self.rows, self.cursor, self.area == Area::Sidebar, self.place, self.status).as_bytes())
+            h.write(format!("{:?}|{}|{:?}|{:?}|{}|{:?}|{:?}", self.rows, self.cursor, self.area == Area::Sidebar, self.place, self.status, self.footer, self.machine_here).as_bytes())
         });
         let mid_sig = sig(&|h| {
             use std::hash::Hasher;
@@ -1800,7 +1844,36 @@ impl Screen for Root {
         }
         let mut sidebar = Node::new(Role::List);
         sidebar.set_label("Sidebar");
-        sidebar.set_children(side.iter().map(|i| NodeId(A_SIDE_ROW + *i as u64)).collect::<Vec<_>>());
+        let mut kids: Vec<NodeId> = side.iter().map(|i| NodeId(A_SIDE_ROW + *i as u64)).collect();
+        if self.sidebar_shown {
+            // the footer: Mac online or offline (a button to Machines once this Mac's node is set up), live updates off
+            let (online, live) = self.footer;
+            let words = if online { "Mac online" } else { "Mac offline" };
+            let mut mac = match &self.machine_here {
+                Some(m) => {
+                    let mut n = Node::new(Role::Button);
+                    n.set_label(format!("{words}: {m} in Machines"));
+                    n.add_action(A11yAction::Click);
+                    n
+                }
+                None => {
+                    let mut n = Node::new(Role::Label);
+                    n.set_label(words);
+                    n
+                }
+            };
+            bounds(A_SIDE_MAC, &mut mac);
+            nodes.push((NodeId(A_SIDE_MAC), mac));
+            kids.push(NodeId(A_SIDE_MAC));
+            if !live {
+                let mut n = Node::new(Role::Label);
+                n.set_label("Live updates unavailable: refreshing every few seconds");
+                bounds(A_SIDE_LIVE, &mut n);
+                nodes.push((NodeId(A_SIDE_LIVE), n));
+                kids.push(NodeId(A_SIDE_LIVE));
+            }
+        }
+        sidebar.set_children(kids);
         bounds(A_SIDE, &mut sidebar);
         if self.sidebar_shown {
             nodes.push((NodeId(A_SIDE), sidebar));
@@ -1901,6 +1974,11 @@ impl Screen for Root {
             }
             (A11yAction::Decrement, A_DIVIDER) => {
                 self.step_divider(-layout::STEP, cx);
+                true
+            }
+            (A11yAction::Click, A_SIDE_MAC) if self.machine_here.is_some() => {
+                // Machines opens on the next draw, where there's a window
+                self.deferred = Some(A_SIDE_MAC);
                 true
             }
             (A11yAction::Click, i) if (A_SIDE_ROW..A_THREADS).contains(&i) => {
