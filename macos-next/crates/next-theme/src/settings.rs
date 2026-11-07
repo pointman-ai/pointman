@@ -2,6 +2,8 @@
 //! `notifications` (banners for mentions, DMs and replies; on unless false), `compose.vim` (vim keys in the reply box;
 //! off unless true) and `[keys]`, where an action's id is a list of keys: `go.inbox = ["opt+cmd+9"]` or
 //! `"go.inbox" = [...]`.
+//! `[performance] warm_up` (off unless true): wakes the CPU for a moment before the first scroll, click or key after a
+//! pause, for a quicker first frame, at a cost in battery (VEL-56 round 7); never in Low Power Mode.
 //! The app looks at the file every couple of seconds and takes what changed, so a remap needs no restart.
 //! Later this is core's `app.toml` through the client; the shape (`app.keys.<id>`) is the same.
 
@@ -15,6 +17,8 @@ pub struct Settings {
     pub notifications: bool,
     /// `[compose] vim`: the reply box's vim keys (the Mac's `app.compose.vim`)
     pub vim: bool,
+    /// `[performance] warm_up`: see warm.rs in the app
+    pub warm_up: bool,
     pub keys: HashMap<String, Vec<String>>,
     /// `[terminal]`: the terminals' font (a family name; none: Ghostty's own, JetBrains Mono) and its size in points
     pub terminal_font: Option<String>,
@@ -38,6 +42,7 @@ impl Default for Settings {
             zoom: 1.0,
             notifications: true,
             vim: false,
+            warm_up: false,
             keys: HashMap::new(),
             terminal_font: None,
             terminal_font_size: TERMINAL_FONT_SIZE,
@@ -86,6 +91,7 @@ impl Settings {
             s.notifications = n;
         }
         s.vim = v.get("compose").and_then(|c| c.get("vim")).and_then(|b| b.as_bool()).unwrap_or(false);
+        s.warm_up = v.get("performance").and_then(|c| c.get("warm_up")).and_then(|b| b.as_bool()).unwrap_or(false);
         if let Some(k) = v.get("keys") {
             flatten("", k, &mut s.keys);
         }
@@ -292,6 +298,13 @@ mod tests {
         assert!(edit(&p, |_| Err("no".into())).is_err());
         assert_eq!(Settings::load_from(&p).theme, "dusk");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_warm_up_is_off_unless_true() {
+        assert!(!Settings::parse("").warm_up);
+        assert!(!Settings::parse("[performance]\nwarm_up = false").warm_up);
+        assert!(Settings::parse("[performance]\nwarm_up = true").warm_up);
     }
 
     #[test]

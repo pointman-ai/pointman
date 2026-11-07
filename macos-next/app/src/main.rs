@@ -14,6 +14,7 @@ fn main() {
     let started = std::time::Instant::now();
     Application::new().run(move |cx: &mut App| {
         let settings = Settings::load();
+        pointman_next::warm::set_enabled(settings.warm_up);
         let theme = std::env::var("POINTMAN_NEXT_THEME").unwrap_or_else(|_| settings.theme.clone());
         next_theme::install(cx, &theme);
         // a key after a pause wakes the cores before its frame (warm.rs)

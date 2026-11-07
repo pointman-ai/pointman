@@ -1395,7 +1395,7 @@ impl Render for Root {
                     .when_some(posts_view, |d, v| d.child(v))
                     .when_some(tv.as_ref(), |d, v| d.child(v.read(cx).hover_view()))
                     .on_mouse_move(move |e, _, cx| {
-                        crate::warm::touch();
+                        crate::warm::touch_pointer();
                         if let Some(v) = &tv2 {
                             let (row, hover) = (v.read(cx).hover_row(e.position), v.read(cx).hover_view());
                             hover.update(cx, |h, cx| h.set(row, cx));
@@ -1634,7 +1634,7 @@ impl Root {
     /// the latency bench's pointer: moves it to `y` below the list's top, as the mouse-move handler does
     #[cfg(feature = "bench")]
     pub fn bench_hover(&mut self, y: f32, cx: &mut Context<Self>) {
-        crate::warm::touch(); // as the mouse-move handler does
+        crate::warm::touch_pointer(); // as the mouse-move handler does
         if let Some(v) = self.posts_view.clone() {
             let vp = v.read(cx).list_viewport();
             let row = v.read(cx).hover_row(gpui::point(vp.center().x, vp.top() + px(y)));
