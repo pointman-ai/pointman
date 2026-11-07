@@ -57,6 +57,8 @@ pub enum Kind {
 
 /// What goes here?'s rows, in the Mac app's order (PanelsView.swift's PanelChooser: its kinds, Inbox's lists beside
 /// it, then the extensions' panes: here the trace extension's), each with why it can't go here yet, if it can't.
+/// Extensions is the panes your extensions have open (next-panes' view: Release 18, Linear's board…), as the extensions
+/// manager the Mac app opens there isn't Next's.
 pub const ROWS: [(Kind, &str, Option<&str>); 14] = [
     (Kind::Thread, "Thread", None),
     (Kind::Project, "Project", None),
@@ -70,7 +72,7 @@ pub const ROWS: [(Kind, &str, Option<&str>); 14] = [
     (Kind::Usage, "Usage", Some("not in Next yet")),
     (Kind::Pinned, "Pinned", Some("not in Next yet")),
     (Kind::Workflows, "Workflows", None),
-    (Kind::Extensions, "Extensions", Some("not in Next yet")),
+    (Kind::Extensions, "Extensions", None),
     (Kind::Traces, "Traces", None),
 ];
 
@@ -92,6 +94,8 @@ pub enum Panel {
     Traces(Entity<next_trace::NavigatorView>),
     /// one thread's trace, popped out of a navigator (⌥↩), and its thread
     Trace(Entity<next_trace::TraceView>, String),
+    /// the panes extensions have open (Extensions): the fixture's, or the live board's as its stream brings them
+    Panes(Entity<next_panes::PanesView>),
 }
 
 /// An empty panel's picker: what's typed in its field, and the row it's on.
@@ -160,6 +164,7 @@ impl Panels {
             Panel::Workflows(v) => Some(v.focus_handle(cx)),
             Panel::Traces(v) => Some(v.focus_handle(cx)),
             Panel::Trace(v, _) => Some(v.focus_handle(cx)),
+            Panel::Panes(v) => Some(v.focus_handle(cx)),
             Panel::Thread(_) => None,
         }
     }
@@ -467,6 +472,11 @@ impl Root {
                 Root::watch_navigator(&v, window, cx);
                 Panel::Traces(v)
             }
+            Kind::Extensions => {
+                let v = next_panes::view(board, cx);
+                next_ui::a11y::add_screen_for(cx, wid, &v);
+                Panel::Panes(v)
+            }
             _ => return false,
         };
         self.panels.held.insert(key.clone(), panel);
@@ -648,6 +658,7 @@ impl Root {
             Some(Panel::Workflows(v)) => ("Workflows".into(), v.clone().into_any_element()),
             Some(Panel::Traces(v)) => ("Traces".into(), v.clone().into_any_element()),
             Some(Panel::Trace(v, thread)) => (self.trace_title(thread), v.clone().into_any_element()),
+            Some(Panel::Panes(v)) => ("Extensions".into(), v.clone().into_any_element()),
         };
         let bar = div()
             .id(("panel-bar", id as usize))
@@ -823,6 +834,7 @@ impl Root {
                 Panel::Workflows(v) => (2, v.entity_id()),
                 Panel::Traces(v) => (3, v.entity_id()),
                 Panel::Trace(v, _) => (4, v.entity_id()),
+                Panel::Panes(v) => (5, v.entity_id()),
                 Panel::Thread(Some(slot)) => {
                     out.extend(slot.posts_view.as_ref().map(|v| v.entity_id()));
                     out.push(slot.reply.entity_id());
@@ -881,6 +893,7 @@ impl Root {
                 Some(Panel::Workflows(_)) => "Workflows".into(),
                 Some(Panel::Traces(_)) => "Traces".into(),
                 Some(Panel::Trace(_, thread)) => self.trace_title(thread),
+                Some(Panel::Panes(_)) => "Extensions".into(),
             };
             let mut n = Node::new(Role::Group);
             n.set_label(format!("Panel: {title}"));
@@ -1039,10 +1052,17 @@ mod tests {
     use next_theme::settings::Settings;
 
     fn open(cx: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
-        cx.update(|cx| next_theme::install(cx, "day"));
+        open_on(cx, next_board::fixture())
+    }
+
+    fn open_on(cx: &mut TestAppContext, board: next_board::SharedBoard) -> (Entity<Root>, &mut VisualTestContext) {
+        cx.update(|cx| {
+            next_theme::install(cx, "day");
+            next_ui::text_input::bind_keys(cx);
+        });
         let (root, cx) = cx.add_window_view(|window, cx| {
             next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
-            Root::new(next_board::fixture(), Settings::default(), window, cx)
+            Root::new(board, Settings::default(), window, cx)
         });
         cx.update(|_, cx| next_ui::a11y::add_screen(cx, &root));
         root.update(cx, |r, _| {
@@ -1166,6 +1186,86 @@ mod tests {
         assert_eq!(root.read_with(cx, |r, _| r.panels.count()), 2, "Reopen brings the closed panel back");
         act(&root, cx, "panels.focus_right");
         assert_eq!(thread(&root, cx), second, "with its thread");
+    }
+
+    #[gpui::test]
+    fn the_extensions_row_hosts_the_panes_and_their_controls_work_by_keys_and_clicks(cx: &mut TestAppContext) {
+        use next_board::PaneInput;
+        use next_ui::accesskit::{ActionRequest, TreeId};
+        let fx = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        let (root, cx) = open_on(cx, fx.clone());
+        let window = root.read_with(cx, |r, _| r.window_id);
+        let by_id = |cx: &mut VisualTestContext, id: &str| {
+            cx.update(|_, cx| next_ui::a11y::nodes(cx, window).into_iter().find(|(_, n)| n.author_id() == Some(id)).map(|(i, _)| i))
+        };
+        let focused_id = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                let f = next_ui::a11y::focused(cx, window);
+                next_ui::a11y::nodes(cx, window.window_handle().window_id())
+                    .into_iter()
+                    .find(|(i, _)| *i == f)
+                    .and_then(|(_, n)| n.author_id().map(str::to_string))
+                    .unwrap_or_default()
+            })
+        };
+        let tab_to = |cx: &mut VisualTestContext, id: &str| {
+            for _ in 0..12 {
+                if focused_id(cx) == id {
+                    return;
+                }
+                cx.simulate_keystrokes("tab");
+                draw(cx);
+            }
+            panic!("Tab never reached {id}");
+        };
+        // ⌘D's empty panel, then "ext" and ↩ in its picker
+        act(&root, cx, "panels.split_right");
+        let key = |k: &str| Keystroke::parse(k).unwrap();
+        for k in ["e", "x", "t", "enter"] {
+            cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&key(k), window, cx)));
+        }
+        draw(cx);
+        let panes = root.read_with(cx, |r, _| match r.panels.focused_panel() {
+            Some(Panel::Panes(v)) => v.clone(),
+            _ => panic!("an Extensions panel"),
+        });
+        cx.update(|window, cx| assert!(panes.focus_handle(cx).is_focused(window), "the panel has the keys"));
+        let named = cx.update(|_, cx| next_ui::a11y::nodes(cx, window).iter().any(|(_, n)| n.label() == Some("Panel: Extensions")));
+        assert!(named, "the panel is named in the window's tree");
+        // the fixture's Release 18, opened by a click on its button in the window's tree
+        let open = by_id(cx, "pane-open-pane_6").expect("the panes' buttons are in the window's tree");
+        let click = |n: NodeId| ActionRequest { action: A11yAction::Click, target_tree: TreeId::ROOT, target_node: n, data: None };
+        cx.update(|window, cx| next_ui::a11y::perform(cx, window, click(open)));
+        draw(cx);
+        assert!(by_id(cx, "pane-button-go-ship").is_some(), "Release 18's controls are in the tree");
+        // Tab goes round its 8 controls, never stopping on the credential
+        let mut stops = vec![];
+        for _ in 0..9 {
+            cx.simulate_keystrokes("tab");
+            draw(cx);
+            stops.push(focused_id(cx));
+        }
+        assert!(stops.iter().all(|s| s.starts_with("pane-") && s != "pane-credential-token"), "{stops:?}");
+        assert_eq!(stops[..8].iter().collect::<std::collections::HashSet<_>>().len(), 8, "{stops:?}");
+        assert_eq!(stops[0], stops[8], "and round again: {stops:?}");
+        // an action: Tab to Ship, ↩ taps it
+        tab_to(cx, "pane-button-go-ship");
+        cx.simulate_keystrokes("enter");
+        draw(cx);
+        assert_eq!(fx.borrow().pane_inputs, vec![("pane_6".to_string(), PaneInput::Tap { block: "go".into(), value: "ship".into() })]);
+        // a form: Tab to its note, type, ↩ in the box sends it
+        tab_to(cx, "pane-field-form-note");
+        cx.simulate_input("ship it");
+        cx.simulate_keystrokes("enter");
+        draw(cx);
+        let sent = fx.borrow().pane_inputs.last().cloned();
+        let Some((pane, PaneInput::Submit { block, values })) = sent else { panic!("a submit: {sent:?}") };
+        assert_eq!((pane.as_str(), block.as_str(), values["note"].as_str()), ("pane_6", "form", Some("ship it")));
+        // a click on the credential, through the tree, does nothing
+        let cred = by_id(cx, "pane-credential-token").expect("the credential's node");
+        let before = fx.borrow().pane_inputs.len();
+        cx.update(|window, cx| next_ui::a11y::perform(cx, window, click(cred)));
+        assert_eq!(fx.borrow().pane_inputs.len(), before);
     }
 
     #[test]
