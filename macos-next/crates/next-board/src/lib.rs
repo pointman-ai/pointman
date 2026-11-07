@@ -873,6 +873,8 @@ pub struct FixtureBoard {
     status_lines: std::collections::HashMap<String, Vec<StatusLine>>,
     /// goes up with each change a test makes as the stream would bring it (`set_status`, `arrive`, `edit`): `version()`
     changes: u64,
+    /// side threads' replies, by (thread, root post), oldest first: never in the main stream (core's side threads)
+    sides: Vec<(String, String, Vec<Post>)>,
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -1031,7 +1033,7 @@ impl FixtureBoard {
             ("thr_30003".to_string(), response_of(BLOCKS))];
         FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), mac_updates: true,
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
-            machines: Default::default(), controlled: controlled_from_env(), status_lines: Default::default(), changes: 0 }
+            machines: Default::default(), controlled: controlled_from_env(), status_lines: Default::default(), changes: 0, sides: vec![] }
     }
 
     /// The inputs answered as taken so far, applied to the panes' content as an extension would: a row ticked, a form's
@@ -1136,10 +1138,40 @@ impl FixtureBoard {
     /// Someone's post coming in at the end of its thread, as the stream would bring it.
     pub fn arrive(&mut self, post: Post) {
         let thread = post.thread.as_option().map(|t| t.id.clone()).unwrap_or_default();
+        // a side thread's reply goes there, and in the main stream only when it's sent also in the thread
+        if let Some(root) = post.side_of.as_option().map(|r| r.id.clone()) {
+            let also = post.also_in_thread;
+            self.side_reply(&thread, &root, post.clone());
+            self.changes += 1;
+            if !also {
+                return;
+            }
+        }
         if let Some((_, posts)) = self.posts.iter_mut().find(|(t, _)| *t == thread) {
             std::sync::Arc::make_mut(posts).push(post);
             self.changes += 1;
         }
+    }
+
+    /// A side thread's reply, kept with its side thread (oldest first).
+    fn side_reply(&mut self, thread: &str, root: &str, post: Post) {
+        match self.sides.iter_mut().find(|(t, r, _)| t == thread && r == root) {
+            Some((_, _, replies)) => replies.push(post),
+            None => self.sides.push((thread.to_string(), root.to_string(), vec![post])),
+        }
+    }
+
+    /// A side thread of `n` replies under `root` in `thread`, by `who` (a member's name), each reply's words
+    /// `words(i)`: a scenario's side thread, as its stand-in core would have it.
+    pub fn add_side(&mut self, thread: &str, root: &str, n: usize, who: &str, words: impl Fn(usize) -> String) {
+        for i in 0..n {
+            self.next_post += 1;
+            let post: Post = from(json!({"id": format!("post_{}", self.next_post), "thread": {"id": thread},
+                "author": {"id": format!("mem_{who}"), "name": who}, "createdAt": format!("2026-11-07T08:{:02}:00Z", i.min(59)),
+                "sideOf": {"id": root}, "blocks": [{"id": format!("block_{}", self.next_post), "text": {"markdown": words(i)}}]}));
+            self.side_reply(thread, root, post);
+        }
+        self.changes += 1;
     }
 
     /// A post edited in place (its words, its ask answered), as the stream would bring it: the post with its id.
@@ -1503,6 +1535,19 @@ impl Board for FixtureBoard {
         self.posts.iter().find(|(t, _)| t == thread).map(|(_, p)| p.clone()).unwrap_or_default()
     }
 
+    fn side_posts(&self, thread: &str, root: &str) -> Vec<Post> {
+        let main = self.posts_shared(thread);
+        let Some(first) = main.iter().find(|p| p.id == root).cloned() else { return vec![] };
+        // its replies: those kept with it, and those sent also in the thread (in the main stream too)
+        let mut replies: Vec<Post> = main.iter().filter(|p| p.side_of.as_option().is_some_and(|r| r.id == root)).cloned().collect();
+        if let Some((_, _, kept)) = self.sides.iter().find(|(t, r, _)| t == thread && r == root) {
+            let more: Vec<Post> = kept.iter().filter(|p| !replies.iter().any(|q| q.id == p.id)).cloned().collect();
+            replies.extend(more);
+        }
+        replies.sort_by_key(|p| p.created_at.as_option().map(|t| (t.seconds, t.nanos)).unwrap_or_default());
+        std::iter::once(first).chain(replies).collect()
+    }
+
     fn post_count(&self, thread: &str) -> usize {
         self.posts.iter().find(|(t, _)| t == thread).map_or(0, |(_, p)| p.len())
     }
@@ -1521,7 +1566,19 @@ impl Board for FixtureBoard {
     }
 
     fn activity(&self, thread: &str) -> Vec<PostActivity> {
-        self.context.iter().find(|(t, _)| t == thread).map(|(_, r)| r.activity.clone()).unwrap_or_default()
+        let mut out = self.context.iter().find(|(t, _)| t == thread).map(|(_, r)| r.activity.clone()).unwrap_or_default();
+        // a side thread kept here counts its replies, as core's activity would
+        for (_, root, replies) in self.sides.iter().filter(|(t, _, _)| t == thread) {
+            let last = replies.last();
+            let side = json!({"count": replies.len(), "last": last.map(|p| json!({"id": p.id})),
+                "lastAt": last.and_then(|p| p.created_at.as_option().map(|t| t.seconds)).map(iso),
+                "people": last.and_then(|p| p.author.as_option().map(|a| vec![json!({"id": a.id, "name": a.name})])).unwrap_or_default()});
+            match out.iter_mut().find(|a| a.post.as_option().is_some_and(|p| &p.id == root)) {
+                Some(a) => a.side = from::<pb::SideThread>(side).into(),
+                None => out.push(from(json!({"post": {"id": root}, "side": side}))),
+            }
+        }
+        out
     }
 
     fn linked(&self, thread: &str) -> Linked {
@@ -1621,9 +1678,16 @@ impl Board for FixtureBoard {
             v["sideOf"] = json!({"id": p});
         }
         let post: Post = from(v);
-        if let Some((_, list)) = self.posts.iter_mut().find(|(t, _)| t == thread) {
-            std::sync::Arc::make_mut(list).push(post.clone());
+        match &out.side_of {
+            // a side thread's reply: in its side thread, not the main stream (as core keeps it)
+            Some(root) => self.side_reply(thread, root, post.clone()),
+            None => {
+                if let Some((_, list)) = self.posts.iter_mut().find(|(t, _)| t == thread) {
+                    std::sync::Arc::make_mut(list).push(post.clone());
+                }
+            }
         }
+        self.changes += 1;
         if let Some((_, t)) = self.threads.iter_mut().find(|(_, t)| t.id == thread) {
             t.replies += 1;
         }
@@ -2402,6 +2466,32 @@ mod tests {
         assert_eq!(p.reply_to.as_option().map(|r| r.id.clone()), Some(to.clone()));
         let side = b.send("thr_30001", Outgoing { text: "aside".into(), side_of: Some(to.clone()), ..Default::default() }).unwrap();
         assert_eq!(side.side_of.as_option().map(|r| r.id.clone()), Some(to));
+    }
+
+    /// A side thread, as core keeps it: the post first, then its replies, oldest first; a reply sent there stays out
+    /// of the main stream; one sent also in the thread is in both; the root's activity counts its replies.
+    #[test]
+    fn a_side_thread_is_its_post_then_its_replies_out_of_the_main_stream() {
+        let mut b = FixtureBoard::new();
+        let root = b.posts("thr_30001")[0].id.clone();
+        let main = b.posts("thr_30001").len();
+        b.add_side("thr_30001", &root, 3, "loupe", |i| format!("reply {i}"));
+        let mine = b.send("thr_30001", Outgoing { text: "mine".into(), side_of: Some(root.clone()), ..Default::default() }).unwrap();
+        let side = b.side_posts("thr_30001", &root);
+        let words: Vec<String> = side.iter().map(post_text).collect();
+        assert_eq!(side[0].id, root, "the post first");
+        assert_eq!(&words[1..], ["reply 0", "reply 1", "reply 2", "mine"], "then its replies, oldest first");
+        assert_eq!(b.posts("thr_30001").len(), main, "none in the main stream");
+        assert!(!b.posts("thr_30001").iter().any(|p| p.id == mine.id));
+        let count = b.activity("thr_30001").iter().find(|a| a.post.as_option().is_some_and(|p| p.id == root)).and_then(|a| a.side.as_option().map(|s| s.count));
+        assert_eq!(count, Some(4), "its activity counts the replies");
+        let mut also: Post = from(json!({"id": "post_also", "thread": {"id": "thr_30001"}, "author": {"id": "mem_2", "name": "james"},
+            "createdAt": "2026-11-07T10:00:00Z", "sideOf": {"id": root}, "alsoInThread": true, "blocks": []}));
+        also.also_in_thread = true;
+        b.arrive(also);
+        assert!(b.posts("thr_30001").iter().any(|p| p.id == "post_also"), "also in the thread: in the main stream");
+        assert_eq!(b.side_posts("thr_30001", &root).iter().filter(|p| p.id == "post_also").count(), 1, "and once in the side thread");
+        assert!(b.side_posts("thr_30001", "post_none").is_empty(), "no such post: nothing");
     }
 
     #[test]
