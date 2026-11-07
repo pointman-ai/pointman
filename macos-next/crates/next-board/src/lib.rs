@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 /// The API's own types (crates/pointman-types: buffa's code for proto/pointman/v1).
 pub use pointman_types as types;
 pub use pointman_types::pb;
-pub use pb::{Channel, Device, Epic, Extension, Linked, ListPostsResponse, Machine, Member, Node, Pane, Post, PostActivity, Project, Sprint, StatusLine, Task, Terminal, Thread};
+pub use pb::{Channel, Command, Device, Epic, Extension, Linked, ListPostsResponse, Machine, Member, Node, Pane, Post, PostActivity, Project, Sprint, StatusLine, Task, Terminal, Thread};
 
 mod settings_fixture;
 pub use pb::{GetWorkflowResponse, Workflow, WorkflowEvent, WorkflowGraph, WorkflowLayout, WorkflowRun, WorkflowSchema};
@@ -56,12 +56,59 @@ pub fn fixture() -> SharedBoard {
     std::rc::Rc::new(std::cell::RefCell::new(FixtureBoard::new()))
 }
 
-/// A file on a reply (picked, dropped or pasted): what the board needs to upload it. The fixture keeps the names only.
+/// A file on a reply (picked, dropped or pasted): what the board needs to upload it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Attachment {
     pub name: String,
     pub mime: String,
     pub bytes: usize,
+    /// where its bytes are, read when it's sent
+    pub source: Source,
+}
+
+/// Where an attachment's bytes come from: a file on disk (dropped, pasted or picked; read at send), or bytes in hand
+/// (a pasted image).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Source {
+    Path(std::path::PathBuf),
+    Bytes(std::sync::Arc<[u8]>),
+}
+
+impl Attachment {
+    /// its bytes, now: a file read from disk (it may have gone since it was attached)
+    pub fn read(&self) -> Result<Vec<u8>, String> {
+        match &self.source {
+            Source::Bytes(b) => Ok(b.to_vec()),
+            Source::Path(p) => std::fs::read(p).map_err(|e| format!("couldn't read {}: {}", self.name, io_reason(&e))),
+        }
+    }
+}
+
+/// an IO error in a few plain words
+pub fn io_reason(e: &std::io::Error) -> String {
+    use std::io::ErrorKind as K;
+    match e.kind() {
+        K::NotFound => "it's gone".into(),
+        K::PermissionDenied => "no permission to read it".into(),
+        _ => e.to_string(),
+    }
+}
+
+/// Why a reply didn't go: shown under the box, which keeps the words and files.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SendError(pub String);
+
+impl std::fmt::Display for SendError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+const COMMANDS: &str = include_str!("../fixtures/commands.json");
+
+/// core's commands as docs/dev/commands.json has them (a few): what "/" offers until a board asks core's own
+pub fn fixture_commands() -> Vec<Command> {
+    serde_json::from_str::<pb::ListCommandsResponse>(COMMANDS).expect("commands the API's types read").commands
 }
 
 /// A reply as the box sends it: its words, who it answers, and its files.
@@ -137,9 +184,17 @@ pub trait Board {
     }
     /// sends a reply; the post as the board has it
     fn reply(&mut self, thread: &str, text: &str) -> Option<Post>;
-    /// sends a reply with its target and files (the fixture stores the post; a live board uploads the files first)
-    fn send(&mut self, thread: &str, out: Outgoing) -> Option<Post> {
-        self.reply(thread, &out.text)
+    /// Sends a reply with its target and files (the fixture stores the post and the files' bytes; a live board uploads
+    /// the files first). A board that can't take files says so rather than posting the words without them.
+    fn send(&mut self, thread: &str, out: Outgoing) -> Result<Post, SendError> {
+        if !out.files.is_empty() {
+            return Err(SendError("this board can't take files yet".into()));
+        }
+        self.reply(thread, &out.text).ok_or_else(|| SendError("the board didn't take it".into()))
+    }
+    /// What typing "/" in a reply offers (core's ListCommands); the fixture's few until a board asks core.
+    fn commands(&self) -> Vec<Command> {
+        fixture_commands()
     }
     /// marks a thread read
     fn read(&mut self, thread: &str);
@@ -279,6 +334,8 @@ pub struct FixtureBoard {
     /// when the fixture was made: its live trace is live from then
     made: i64,
     files: files::Fixture,
+    /// the files replies took: (the post, the file, its bytes)
+    uploads: Vec<(String, Attachment, Vec<u8>)>,
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -435,11 +492,19 @@ impl FixtureBoard {
         }
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
             ("thr_30003".to_string(), response_of(BLOCKS))];
-        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members }
+        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![] }
     }
 }
 
+/// the biggest file the fixture takes, as core's upload limit would refuse one
+pub const FIXTURE_MOST: usize = 100 << 20;
+
 impl FixtureBoard {
+    /// the files replies have taken, with the post each went with and its bytes
+    pub fn uploads(&self) -> &[(String, Attachment, Vec<u8>)] {
+        &self.uploads
+    }
+
     /// a project's key, from its id or key
     fn key_of(&self, project: &str) -> String {
         self.projects.iter().find(|p| p.id == project || p.key == project).map(|p| p.key.clone()).unwrap_or_else(|| project.to_string())
@@ -713,10 +778,22 @@ impl Board for FixtureBoard {
     }
 
     fn reply(&mut self, thread: &str, text: &str) -> Option<Post> {
-        self.send(thread, Outgoing { text: text.into(), ..Default::default() })
+        self.send(thread, Outgoing { text: text.into(), ..Default::default() }).ok()
     }
 
-    fn send(&mut self, thread: &str, out: Outgoing) -> Option<Post> {
+    fn send(&mut self, thread: &str, out: Outgoing) -> Result<Post, SendError> {
+        if !self.posts.iter().any(|(t, _)| t == thread) {
+            return Err(SendError(format!("no thread {thread}")));
+        }
+        // every file read before anything posts: one that's gone stops the reply, as a failed upload would
+        let mut read = vec![];
+        for f in &out.files {
+            let bytes = f.read().map_err(SendError)?;
+            if bytes.len() > FIXTURE_MOST {
+                return Err(SendError(format!("{} is too big to upload", f.name)));
+            }
+            read.push((f.clone(), bytes));
+        }
         self.next_post += 1;
         let mut text = out.text.clone();
         for f in &out.files {
@@ -732,11 +809,14 @@ impl Board for FixtureBoard {
             v["sideOf"] = json!({"id": p});
         }
         let post: Post = from(v);
-        self.posts.iter_mut().find(|(t, _)| t == thread)?.1.push(post.clone());
+        if let Some((_, list)) = self.posts.iter_mut().find(|(t, _)| t == thread) {
+            list.push(post.clone());
+        }
         if let Some((_, t)) = self.threads.iter_mut().find(|(_, t)| t.id == thread) {
             t.replies += 1;
         }
-        Some(post)
+        self.uploads.extend(read.into_iter().map(|(f, b)| (post.id.clone(), f, b)));
+        Ok(post)
     }
 
     fn profile(&self) -> Option<Member> {
@@ -1031,6 +1111,41 @@ mod tests {
     }
 
     #[test]
+    fn the_commands_read_through_the_api_types() {
+        let b = FixtureBoard::new();
+        let cmds = b.commands();
+        assert!(cmds.len() >= 10, "{}", cmds.len());
+        let spawn = cmds.iter().find(|c| c.name == "spawn").unwrap();
+        assert!(spawn.usage.starts_with("/spawn <name>") && !spawn.summary.is_empty());
+        assert!(cmds.iter().find(|c| c.name == "token").unwrap().private, "run for you, never posted");
+        assert_eq!(cmds.iter().find(|c| c.name == "agent").unwrap().verbs[0].name, "add");
+    }
+
+    #[test]
+    fn a_reply_stores_its_files_and_a_gone_one_stops_it() {
+        let mut b = FixtureBoard::new();
+        let dir = std::env::temp_dir().join(format!("next-board-send-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let on_disk = dir.join("notes.txt");
+        std::fs::write(&on_disk, b"hello").unwrap();
+        let file = |name: &str, source: Source, bytes: usize| Attachment { name: name.into(), mime: "text/plain".into(), bytes, source };
+        let pasted = file("pasted.png", Source::Bytes(std::sync::Arc::from(&[1u8, 2, 3][..])), 3);
+        let n = b.posts("thr_30001").len();
+        let out = Outgoing { text: "two files".into(), files: vec![file("notes.txt", Source::Path(on_disk.clone()), 5), pasted], ..Default::default() };
+        let post = b.send("thr_30001", out).unwrap();
+        assert_eq!(b.posts("thr_30001").len(), n + 1);
+        let up: Vec<_> = b.uploads().iter().map(|(p, f, bytes)| (p.as_str(), f.name.as_str(), bytes.clone())).collect();
+        assert_eq!(up, [(post.id.as_str(), "notes.txt", b"hello".to_vec()), (post.id.as_str(), "pasted.png", vec![1, 2, 3])]);
+        // a file gone since it was attached: nothing posts, and the error names it
+        let gone = Outgoing { text: "x".into(), files: vec![file("gone.txt", Source::Path(dir.join("gone.txt")), 1)], ..Default::default() };
+        assert_eq!(b.send("thr_30001", gone).unwrap_err().0, "couldn't read gone.txt: it's gone");
+        assert_eq!(b.posts("thr_30001").len(), n + 1);
+        assert_eq!(b.uploads().len(), 2);
+        assert!(b.send("thr_nope", Outgoing { text: "x".into(), ..Default::default() }).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn moving_a_task_changes_its_state_and_dates() {
         let mut b = FixtureBoard::new();
         let t = b.move_task("VEL-40", "In progress").unwrap();
@@ -1156,7 +1271,7 @@ mod tests {
             text: "see".into(),
             reply_to: Some(to.clone()),
             side_of: None,
-            files: vec![Attachment { name: "a.png".into(), mime: "image/png".into(), bytes: 3 }],
+            files: vec![Attachment { name: "a.png".into(), mime: "image/png".into(), bytes: 3, source: Source::Bytes(std::sync::Arc::from(&[1u8, 2, 3][..])) }],
         };
         let p = b.send("thr_30001", out).unwrap();
         assert_eq!(post_text(&p), "see\n\u{1F4CE} a.png");

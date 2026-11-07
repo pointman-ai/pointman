@@ -3,6 +3,10 @@
 //! (macos/MessageBoardMac/Views/MessageViews.swift, ios/MessageBoard/Models/Board.swift), plus task refs (`VEL-2…`).
 //!
 //! ↑/↓ highlight a name and show it in the text; Tab or Return takes it; Esc puts back what was typed.
+//!
+//! And "/" at the start of a reply: the board's commands (`Board::commands`, core's ListCommands), as the Mac's
+//! `CommandSuggestions` lists them (ios/MessageBoard/Support/Commands.swift): those starting with what's typed, a pick
+//! puts `/name ` in.
 
 use next_board::{Board, Member};
 
@@ -12,6 +16,8 @@ pub enum Kind {
     Agent,
     Robot,
     Task,
+    /// a slash command: `insert` is its name, `name` its summary
+    Command,
 }
 
 /// One line of the list.
@@ -42,9 +48,20 @@ impl Suggestion {
         Suggestion { insert: m.handle.clone(), name: m.name.clone(), kind, here, active: kind == Kind::Agent && m.online }
     }
 
-    /// what the line says: `@scene  Scene`, `VEL-29  Window and sidebar`
+    /// what the line says: `@scene  Scene`, `VEL-29  Window and sidebar`, `/spawn  Start a new agent…`
     pub fn label(&self) -> String {
-        if self.kind == Kind::Task { self.insert.clone() } else { format!("@{}", self.insert) }
+        format!("{}{}", self.kind.prefix(), self.insert)
+    }
+}
+
+impl Kind {
+    /// what goes before the insert in the text
+    pub fn prefix(self) -> &'static str {
+        match self {
+            Kind::Task => "",
+            Kind::Command => "/",
+            _ => "@",
+        }
     }
 }
 
@@ -61,11 +78,18 @@ pub fn apart(list: Vec<Suggestion>, most: usize) -> Vec<Suggestion> {
 pub enum Query {
     Mention(String),
     Task(String),
+    /// the command word after a reply's first "/", lowercased
+    Command(String),
 }
 
 /// The word at the end of the text, if it's one to complete: `@s` (lowercased), or `vel-2` (a project key, a dash,
 /// some digits).
 pub fn query(text: &str) -> Option<Query> {
+    if let Some(rest) = text.strip_prefix('/') {
+        if !rest.contains([' ', '\n']) {
+            return Some(Query::Command(rest.to_lowercase()));
+        }
+    }
     let word = text.rsplit(|c: char| c == ' ' || c == '\n').next()?;
     if let Some(rest) = word.strip_prefix('@') {
         return Some(Query::Mention(rest.to_lowercase()));
@@ -75,11 +99,12 @@ pub fn query(text: &str) -> Option<Query> {
     (key_ok && digits.chars().all(|c| c.is_ascii_digit())).then(|| Query::Task(word.to_uppercase()))
 }
 
-/// the text with its last word swapped for `insert` (after its @, for a name), and a space once it's finished
-pub fn replacing(text: &str, insert: &str, task: bool, finished: bool) -> String {
+/// the text with its last word swapped for `insert` (after its @ or /, for a name or a command), and a space once it's
+/// finished
+pub fn replacing(text: &str, insert: &str, kind: Kind, finished: bool) -> String {
     let start = text.rfind(|c: char| c == ' ' || c == '\n').map(|i| i + 1).unwrap_or(0);
     let head = &text[..start];
-    format!("{head}{}{insert}{}", if task { "" } else { "@" }, if finished { " " } else { "" })
+    format!("{head}{}{insert}{}", kind.prefix(), if finished { " " } else { "" })
 }
 
 #[derive(Default)]
@@ -88,6 +113,8 @@ pub struct Picker {
     pub candidates: Vec<Suggestion>,
     /// tasks a ref can complete to
     pub tasks: Vec<Suggestion>,
+    /// what "/" offers, in the board's order
+    pub commands: Vec<Suggestion>,
     index: usize,
     /// while ↑/↓ are showing names in the text: the text as it was typed
     typed: Option<String>,
@@ -124,6 +151,11 @@ impl Picker {
                 active: false,
             })
             .collect();
+        self.commands = board
+            .commands()
+            .iter()
+            .map(|c| Suggestion { insert: c.name.clone(), name: c.summary.clone(), kind: Kind::Command, here: false, active: false })
+            .collect();
     }
 
     /// Who or what to suggest for the text: in this thread, then this board, then those who'd answer now; others once
@@ -135,6 +167,8 @@ impl Picker {
         };
         match q {
             Query::Task(word) => self.tasks.iter().filter(|t| t.insert.starts_with(&word)).take(8).cloned().collect(),
+            // every command that starts so: the list scrolls past a few
+            Query::Command(word) => self.commands.iter().filter(|c| c.insert.starts_with(&word)).cloned().collect(),
             Query::Mention(q) => {
                 let matches = |c: &Suggestion| {
                     q.is_empty()
@@ -161,8 +195,8 @@ impl Picker {
         self.index
     }
 
-    fn is_task(shown: &[Suggestion]) -> bool {
-        shown.first().is_some_and(|s| s.kind == Kind::Task)
+    fn kind(shown: &[Suggestion]) -> Kind {
+        shown.first().map(|s| s.kind).unwrap_or(Kind::Person)
     }
 
     /// ↑/↓: the next or previous name, shown in the text. False when there's no list.
@@ -175,7 +209,7 @@ impl Picker {
         }
         let n = shown.len() as i32;
         self.index = ((self.index.min(shown.len() - 1) as i32 + step).rem_euclid(n)) as usize;
-        *text = replacing(self.typed.as_deref().unwrap_or(text), &shown[self.index].insert, Self::is_task(shown), false);
+        *text = replacing(self.typed.as_deref().unwrap_or(text), &shown[self.index].insert, Self::kind(shown), false);
         self.previewed = Some(text.clone());
         true
     }
@@ -188,7 +222,7 @@ impl Picker {
     }
 
     pub fn pick_one(&mut self, c: &Suggestion, text: &mut String) {
-        *text = replacing(self.typed.as_deref().unwrap_or(text), &c.insert, c.kind == Kind::Task, true);
+        *text = replacing(self.typed.as_deref().unwrap_or(text), &c.insert, c.kind, true);
         self.reset();
     }
 
@@ -321,7 +355,7 @@ mod tests {
         assert_eq!(text, "see VEL-30");
         assert!(p.pick(&mut text, &shown));
         assert_eq!(text, "see VEL-30 ");
-        assert_eq!(replacing("a\nb @s", "scene", false, true), "a\nb @scene ", "the last word, on the last line");
+        assert_eq!(replacing("a\nb @s", "scene", Kind::Agent, true), "a\nb @scene ", "the last word, on the last line");
     }
 
     #[test]
@@ -333,5 +367,38 @@ mod tests {
         assert!(p.candidates.iter().any(|c| c.insert == "velocity" && c.here));
         assert!(p.tasks.iter().any(|t| t.insert == "VEL-29"));
         assert_eq!(p.suggestions("@spa").last().map(|s| s.kind), Some(Kind::Robot));
+    }
+
+    /// CommandInputTests: "/" at the start lists the commands, what's typed after it narrows them, a space ends it
+    #[test]
+    fn slash_lists_the_boards_commands() {
+        let board = next_board::FixtureBoard::new();
+        let mut p = Picker::default();
+        p.load(&board, "thr_28818");
+        assert_eq!(query("/"), Some(Query::Command("".into())));
+        assert_eq!(query("/SP"), Some(Query::Command("sp".into())));
+        assert_eq!(query("/spawn "), None, "past the command word");
+        assert_eq!(query("a /sp"), None, "only at the start of a reply");
+        assert_eq!(query("/a\nb"), None);
+        let all = p.suggestions("/");
+        assert_eq!(all.len(), board.commands().len(), "every command, the list scrolls");
+        assert_eq!(all[0].label(), "/spawn");
+        let mut text = "/s".to_string();
+        let shown = p.suggestions(&text);
+        assert!(shown.iter().all(|s| s.insert.starts_with('s')) && shown.len() >= 3, "{shown:?}");
+        assert!(p.step(1, &mut text, &shown));
+        assert_eq!(text, format!("/{}", shown[1].insert), "↓ shows the next in the text");
+        assert!(p.pick(&mut text, &shown));
+        assert_eq!(text, format!("/{} ", shown[1].insert), "Return takes it, and a space for its arguments");
+        assert!(p.suggestions(&text).is_empty());
+        // Esc: the list goes, what was typed stays
+        let mut text = "/de".to_string();
+        let shown = p.suggestions(&text);
+        assert_eq!(shown[0].insert, "despawn");
+        assert!(p.cancel(&mut text, &shown));
+        assert_eq!(text, "/de");
+        assert!(p.suggestions(&text).is_empty(), "hidden until what's typed changes");
+        p.text_changed("/des");
+        assert_eq!(p.suggestions("/des")[0].insert, "despawn");
     }
 }

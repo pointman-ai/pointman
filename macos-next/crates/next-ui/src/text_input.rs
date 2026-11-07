@@ -140,6 +140,23 @@ impl TextInput {
         self.selected_range.clone()
     }
 
+    /// Selects a byte range (clamped to the text, on char boundaries), the cursor at its end: the reply box's vim keys
+    /// put normal mode's block here.
+    pub fn select(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
+        let fit = |i: usize| {
+            let mut i = i.min(self.content.len());
+            while !self.content.is_char_boundary(i) {
+                i -= 1;
+            }
+            i
+        };
+        let (a, b) = (fit(range.start), fit(range.end));
+        self.selected_range = a.min(b)..a.max(b);
+        self.selection_reversed = false;
+        self.goal_x = None;
+        cx.notify();
+    }
+
     pub fn is_composing(&self) -> bool {
         self.marked_range.is_some()
     }

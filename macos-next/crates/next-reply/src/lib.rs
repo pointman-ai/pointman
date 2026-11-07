@@ -6,12 +6,17 @@
 //!   - `@name` and task-ref (`VEL-2…`) completion from the `Board` (`mention.rs`), ↑ ↓ Tab Return Esc
 //!   - a draft kept per thread, and per side thread (`drafts.rs`), brought back when its box opens
 //!   - targets: the thread itself, a post it answers (its quote above), or a post's side thread (`Target`)
-//!   - files, by drop, paste or the paperclip; the upload is stubbed (the fixture keeps the names)
+//!   - files, by drop, paste or the paperclip: a chip each (name, size, ×), sent with the reply (`Board::send`)
+//!   - "/" at the start: the board's commands (`Board::commands`), ↑ ↓ Return to pick, Esc closes and keeps the text
+//!   - vim keys, while `compose.vim` is on in the settings (`vim.rs`): Esc to normal mode, i a o back to typing
+//!   - an error (a file it can't attach, a reply that didn't go) shows above the box; the words and files stay
 //!
-//! `view(board, cx)` makes the box; `open(target)` points it at a thread. Its accessibility ids are 110_000..120_000.
+//! `view(board, cx)` makes the box; `open(target)` points it at a thread. Its accessibility ids are 110_000..120_000,
+//! and its lists' (commands, files, the vim mode, an error) 190_000..200_000.
 
 pub mod drafts;
 pub mod mention;
+pub mod vim;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -21,15 +26,16 @@ use gpui::{
     actions, div, prelude::*, px, rems,
 };
 use next_actions::{Action, Keys};
-use next_board::{Attachment, Outgoing, Post, SharedBoard, post_text};
+use next_board::{Attachment, Outgoing, Post, SharedBoard, Source, io_reason, post_text};
 use next_theme::palette;
 use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
 use next_ui::text_input::{Changed, Escaped, MenuKey, PastedImage};
+use vim::{Key, Mode, Outcome, Vim};
 use next_ui::{Rects, Submitted, TextInput, arect, forget, track};
 
 use drafts::Drafts;
-use mention::{Picker, Suggestion};
+use mention::{Kind, Picker, Suggestion};
 
 /// this screen's node ids (110_000..120_000)
 const A_BOX: u64 = 110_000;
@@ -40,8 +46,20 @@ const A_QUOTE: u64 = 110_004;
 const A_QUOTE_CLEAR: u64 = 110_005;
 const A_MENU: u64 = 110_010;
 const A_ITEM0: u64 = 110_100;
-const A_CHIP0: u64 = 110_500;
-const A_CHIP_CLEAR0: u64 = 110_600;
+const A_ITEMS_END: u64 = 110_500;
+/// its lists' node ids (190_000..200_000)
+const A_VIM: u64 = 190_001;
+const A_ERROR: u64 = 190_002;
+const A_COMMANDS: u64 = 190_010;
+const A_COMMAND0: u64 = 190_100;
+const A_CHIPS: u64 = 190_400;
+const A_CHIP0: u64 = 190_500;
+const A_CHIP_CLEAR0: u64 = 190_600;
+const A_END: u64 = 200_000;
+
+fn ours(id: u64) -> bool {
+    (A_BOX..120_000).contains(&id) || (190_000..A_END).contains(&id)
+}
 
 actions!(reply, [Attach, FocusReply]);
 
@@ -111,12 +129,26 @@ pub struct ReplyBox {
     rects: Rects,
     want_focus: bool,
     focused: bool,
+    /// the vim keys, while they're on
+    vim: Option<Vim>,
+    /// what went wrong last: a file it couldn't attach, a reply that didn't go
+    error: Option<String>,
     _subs: Vec<Subscription>,
 }
 
 /// The box, its drafts kept in a file next to the settings.
 pub fn view(board: SharedBoard, cx: &mut App) -> Entity<ReplyBox> {
-    view_with(board, Drafts::load(Drafts::default_path()), cx)
+    let v = view_with(board, Drafts::load(Drafts::default_path()), cx);
+    let on = vim_setting(&std::fs::read_to_string(next_theme::settings::path()).unwrap_or_default());
+    v.update(cx, |r, cx| r.set_vim(on, cx));
+    v
+}
+
+/// The settings file's `compose.vim` (`[compose] vim = true`): the vim keys in the box, off unless it's true. The Mac's
+/// `app.compose.vim`, as Next's file names settings without `app.`.
+pub fn vim_setting(settings: &str) -> bool {
+    let Ok(v) = settings.parse::<toml::Table>() else { return false };
+    v.get("compose").and_then(|c| c.get("vim")).and_then(|b| b.as_bool()).unwrap_or(false)
 }
 
 pub fn view_with(board: SharedBoard, drafts: Drafts, cx: &mut App) -> Entity<ReplyBox> {
@@ -170,6 +202,19 @@ fn mime_of(name: &str) -> &'static str {
     }
 }
 
+/// a file on disk as an attachment, or why it can't be one
+fn attachment(p: &std::path::Path, name: &str) -> Result<Attachment, String> {
+    let meta = std::fs::metadata(p).map_err(|e| io_reason(&e))?;
+    if meta.is_dir() {
+        return Err("it's a folder".into());
+    }
+    if !meta.is_file() {
+        return Err("it isn't a file".into());
+    }
+    std::fs::File::open(p).map_err(|e| io_reason(&e))?;
+    Ok(Attachment { mime: mime_of(name).into(), name: name.into(), bytes: meta.len() as usize, source: Source::Path(p.to_path_buf()) })
+}
+
 fn size_text(bytes: usize) -> String {
     match bytes {
         b if b < 1_000 => format!("{b} B"),
@@ -185,7 +230,7 @@ impl ReplyBox {
             cx.subscribe(&input, |v, _, _: &Changed, cx| v.typed(cx)),
             cx.subscribe(&input, |v, _, e: &MenuKey, cx| v.menu_key(*e, cx)),
             cx.subscribe(&input, |v, _, _: &Submitted, cx| v.send(cx)),
-            cx.subscribe(&input, |_, _, _: &Escaped, cx| cx.emit(Left)),
+            cx.subscribe(&input, |v, _, _: &Escaped, cx| v.escaped(cx)),
             cx.subscribe(&input, |v, _, e: &PastedImage, cx| v.pasted(e, cx)),
         ];
         ReplyBox {
@@ -202,6 +247,8 @@ impl ReplyBox {
             rects: Rects::default(),
             want_focus: false,
             focused: false,
+            vim: None,
+            error: None,
             _subs: subs,
         }
     }
@@ -220,6 +267,26 @@ impl ReplyBox {
 
     pub fn suggestions(&self) -> &[Suggestion] {
         &self.shown
+    }
+
+    /// the vim keys' mode, while they're on
+    pub fn vim_mode(&self) -> Option<Mode> {
+        self.vim.as_ref().map(|v| v.mode())
+    }
+
+    /// Turns the vim keys on (typing, as the box always starts) or off: `compose.vim` changed.
+    pub fn set_vim(&mut self, on: bool, cx: &mut Context<Self>) {
+        if on != self.vim.is_some() {
+            self.vim = on.then(Vim::default);
+            let at = self.text(cx).len();
+            self.input.update(cx, |t, cx| t.select(at..at, cx));
+            cx.notify();
+        }
+    }
+
+    /// what went wrong last, shown above the box
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
     }
 
     pub fn files(&self) -> &[Pending] {
@@ -268,6 +335,10 @@ impl ReplyBox {
         });
         self.shown.clear();
         self.input.update(cx, |t, _| t.set_menu_open(false));
+        self.error = None;
+        if let Some(v) = self.vim.as_mut() {
+            v.reset();
+        }
         self.want_focus = true;
         cx.notify();
     }
@@ -353,7 +424,20 @@ impl ReplyBox {
             side_of: self.target.side_of.clone(),
             files: self.files().iter().map(|p| p.file.clone()).collect(),
         };
-        let Some(post) = self.board.borrow_mut().send(&self.target.thread, out) else { return };
+        // an error keeps everything: the words, the files, the quote
+        let sent = self.board.borrow_mut().send(&self.target.thread, out);
+        let post = match sent {
+            Ok(post) => post,
+            Err(e) => {
+                self.error = Some(e.0);
+                cx.notify();
+                return;
+            }
+        };
+        self.error = None;
+        if let Some(v) = self.vim.as_mut() {
+            v.reset();
+        }
         self.files.remove(&place);
         self.drafts.save("", &place, drafts::now());
         self.picker.text_changed("");
@@ -365,17 +449,19 @@ impl ReplyBox {
         cx.notify();
     }
 
-    /// files dropped on the box, or picked
+    /// Files dropped on the box, or picked: a chip each. One it can't take (gone, a folder, not readable) says why above
+    /// the box; the others are attached and the words stay as they are.
     pub fn attach_paths(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        let mut wrong = vec![];
         for p in paths {
-            let Ok(meta) = std::fs::metadata(p) else { continue };
-            if !meta.is_file() {
-                continue;
+            let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| p.display().to_string());
+            match attachment(p, &name) {
+                Ok(file) => self.add_file(file, cx),
+                Err(why) => wrong.push(format!("couldn't attach {name}: {why}")),
             }
-            let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            let file = Attachment { mime: mime_of(&name).into(), name, bytes: meta.len() as usize };
-            self.add_file(file, cx);
         }
+        self.error = (!wrong.is_empty()).then(|| wrong.join("; "));
+        cx.notify();
     }
 
     fn pasted(&mut self, e: &PastedImage, cx: &mut Context<Self>) {
@@ -387,7 +473,8 @@ impl ReplyBox {
             _ => "png",
         };
         let n = self.files().len() + 1;
-        let file = Attachment { name: format!("pasted-image-{n}.{ext}"), mime: format.mime_type().into(), bytes: e.0.bytes.len() };
+        let bytes = std::sync::Arc::from(e.0.bytes.as_slice());
+        let file = Attachment { name: format!("pasted-image-{n}.{ext}"), mime: format.mime_type().into(), bytes: e.0.bytes.len(), source: Source::Bytes(bytes) };
         self.add_file(file, cx);
     }
 
@@ -402,7 +489,64 @@ impl ReplyBox {
         if let Some(list) = self.files.get_mut(&self.target.place()) {
             list.retain(|p| p.id != id);
         }
+        self.error = None;
         cx.notify();
+    }
+
+    fn buffer(&self, cx: &App) -> vim::Buffer {
+        let t = self.input.read(cx);
+        vim::Buffer { text: t.value().to_string(), selection: t.selection() }
+    }
+
+    /// what the vim keys made of the text and the cursor, into the box (and its draft)
+    fn apply(&mut self, b: vim::Buffer, cx: &mut Context<Self>) {
+        if b.text != self.text(cx) {
+            self.picker.text_changed(&b.text);
+            self.set_text(&b.text, cx);
+        }
+        self.input.update(cx, |t, cx| t.select(b.selection, cx));
+        cx.notify();
+    }
+
+    /// A key, before the box has it: in normal mode the vim keys take letters, digits and the like (⌘ and ⌃ keys, and
+    /// the keys the box binds, Esc and Return among them, go on as they did). In insert mode the box types them.
+    fn vim_key(&mut self, e: &gpui::KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let m = &e.keystroke.modifiers;
+        if self.vim.is_none() || m.platform || m.control || m.function || self.input.read(cx).is_composing() {
+            return;
+        }
+        let mut chars = e.keystroke.key_char.as_deref().unwrap_or("").chars();
+        let (Some(c), None) = (chars.next(), chars.next()) else { return };
+        let mut b = self.buffer(cx);
+        let Some(vim) = self.vim.as_mut() else { return };
+        match vim.press(Key::Char(c), &mut b) {
+            Outcome::Pass => {}
+            Outcome::Handled => {
+                cx.stop_propagation();
+                self.apply(b, cx);
+            }
+            Outcome::Send => {
+                cx.stop_propagation();
+                self.send(cx);
+            }
+            Outcome::Leave => {
+                cx.stop_propagation();
+                cx.emit(Left);
+            }
+        }
+    }
+
+    /// Esc with no list open: normal mode, with the vim keys on (once more, nothing pending: the keys go back to the
+    /// posts); without them, the keys go back at once. The draft is kept either way.
+    fn escaped(&mut self, cx: &mut Context<Self>) {
+        let mut b = self.buffer(cx);
+        if let Some(vim) = self.vim.as_mut()
+            && vim.press(Key::Escape, &mut b) == Outcome::Handled
+        {
+            self.apply(b, cx);
+            return;
+        }
+        cx.emit(Left);
     }
 
     /// ⌘U and the paperclip: the file picker
@@ -439,6 +583,7 @@ impl ReplyBox {
         }
         let p = palette(cx);
         let hi = self.picker.index().min(self.shown.len() - 1);
+        let (menu_id, item0) = self.menu_ids();
         let rows = self.shown.iter().enumerate().map(|(ix, s)| {
             div()
                 .id(("reply-suggestion", ix))
@@ -451,9 +596,9 @@ impl ReplyBox {
                 .flex_none()
                 .cursor_pointer()
                 .when(ix == hi, |d| d.bg(p.surface))
-                .child(track(&self.rects, A_ITEM0 + ix as u64))
-                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(s.label()))
-                .child(div().text_color(p.dim).child(s.name.clone()))
+                .child(track(&self.rects, item0 + ix as u64))
+                .child(div().flex_none().font_weight(gpui::FontWeight::SEMIBOLD).child(s.label()))
+                .child(div().min_w_0().truncate().text_color(p.dim).child(s.name.clone()))
                 .when(s.is_robot(), |d| d.child(div().text_color(p.dim).text_xs().child("robot: wakes no one")))
                 .on_click(cx.listener(move |v, _, _, cx| v.pick(ix, cx)))
         });
@@ -469,7 +614,7 @@ impl ReplyBox {
                 .border_1()
                 .border_color(p.edge)
                 .bg(p.top)
-                .child(track(&self.rects, A_MENU))
+                .child(track(&self.rects, menu_id))
                 .children(rows)
                 .into_any_element(),
         )
@@ -484,6 +629,7 @@ impl ReplyBox {
         let chips = files.into_iter().enumerate().map(|(ix, f)| {
             let id = f.id;
             div()
+                .id(("reply-chip", ix))
                 .relative()
                 .flex()
                 .items_center()
@@ -509,7 +655,39 @@ impl ReplyBox {
                         .on_click(cx.listener(move |v, _, _, cx| v.remove_file(id, cx))),
                 )
         });
-        Some(div().flex().flex_row().flex_wrap().gap_2().children(chips).into_any_element())
+        Some(div().relative().flex().flex_row().flex_wrap().gap_2().child(track(&self.rects, A_CHIPS)).children(chips).into_any_element())
+    }
+
+    /// the "/" list has its own node ids (190_000s), the @ and task list the box's
+    fn menu_ids(&self) -> (u64, u64) {
+        if self.shown.first().is_some_and(|s| s.kind == Kind::Command) { (A_COMMANDS, A_COMMAND0) } else { (A_MENU, A_ITEM0) }
+    }
+
+    fn error_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let e = self.error.clone()?;
+        let p = palette(cx);
+        Some(div().relative().px_3().text_sm().text_color(p.alert).child(track(&self.rects, A_ERROR)).child(e).into_any_element())
+    }
+
+    /// NORMAL or INSERT, and what's typed of a command not done yet, while the vim keys are on
+    fn vim_badge(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let vim = self.vim.as_ref()?;
+        let p = palette(cx);
+        let mode = vim.mode();
+        Some(
+            div()
+                .relative()
+                .flex()
+                .flex_none()
+                .gap_1()
+                .pb(rems(0.4))
+                .text_xs()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(track(&self.rects, A_VIM))
+                .when(!vim.pending().is_empty(), |d| d.child(div().text_color(p.dim).child(vim.pending().to_string())))
+                .child(div().text_color(if mode == Mode::Insert { p.dim } else { p.accent }).child(mode.label()))
+                .into_any_element(),
+        )
     }
 
     fn quote_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -553,6 +731,7 @@ impl Focusable for ReplyBox {
 impl Render for ReplyBox {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         forget(&self.rects, A_BOX..120_000);
+        forget(&self.rects, 190_000..A_END);
         let handle = self.input.read(cx).focus_handle(cx);
         if std::mem::take(&mut self.want_focus) {
             window.focus(&handle);
@@ -573,12 +752,14 @@ impl Render for ReplyBox {
             .py(rems(0.6))
             .on_action(cx.listener(|v, _: &Attach, window, cx| v.choose(window, cx)))
             .on_action(cx.listener(|v, _: &FocusReply, _, cx| v.focus(cx)))
+            .capture_key_down(cx.listener(Self::vim_key))
             .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(hover))
             .on_drop(cx.listener(|v, paths: &ExternalPaths, _, cx| v.attach_paths(paths.paths(), cx)))
             .child(track(&self.rects, A_BOX))
             .children(self.menu(cx))
             .children(self.quote_row(cx))
             .children(self.chips(cx))
+            .children(self.error_row(cx))
             .child(
                 div()
                     .flex()
@@ -591,6 +772,7 @@ impl Render for ReplyBox {
                             .on_click(cx.listener(|v, _, window, cx| v.choose(window, cx))),
                     )
                     .child(div().relative().flex_1().child(track(&self.rects, A_INPUT)).child(self.input.clone()))
+                    .children(self.vim_badge(cx))
                     .child(self.button(A_SEND, "\u{2191}", can, cx).when(can, |d| d.on_click(cx.listener(|v, _, _, cx| v.send(cx))))),
             )
             .child(div().h(px(0.)))
@@ -625,11 +807,13 @@ impl Screen for ReplyBox {
         };
 
         if !self.shown.is_empty() {
+            let (menu_id, item0) = self.menu_ids();
+            let commands = menu_id == A_COMMANDS;
             let mut items = vec![];
             for (ix, s) in self.shown.iter().enumerate() {
-                let id = A_ITEM0 + ix as u64;
+                let id = item0 + ix as u64;
                 let mut n = Node::new(Role::ListBoxOption);
-                n.set_label(format!("{} {}", s.label(), s.name));
+                n.set_label(if commands { format!("{}: {}", s.label(), s.name) } else { format!("{} {}", s.label(), s.name) });
                 n.set_selected(ix == self.picker.index().min(self.shown.len() - 1));
                 n.add_action(A11yAction::Click);
                 bounds(&mut n, id);
@@ -637,10 +821,10 @@ impl Screen for ReplyBox {
                 add(id, n, &mut Vec::new());
             }
             let mut menu = Node::new(Role::ListBox);
-            menu.set_label("Suggestions");
+            menu.set_label(if commands { "Commands" } else { "Suggestions" });
             menu.set_children(items);
-            bounds(&mut menu, A_MENU);
-            add(A_MENU, menu, &mut kids);
+            bounds(&mut menu, menu_id);
+            add(menu_id, menu, &mut kids);
         }
         if let Some(q) = &self.quote {
             let mut n = Node::new(Role::GenericContainer);
@@ -653,16 +837,33 @@ impl Screen for ReplyBox {
             bounds(&mut c, A_QUOTE_CLEAR);
             add(A_QUOTE_CLEAR, c, &mut kids);
         }
-        for (ix, f) in self.files().iter().enumerate() {
-            let mut n = Node::new(Role::GenericContainer);
-            n.set_label(format!("Attached: {} ({})", f.file.name, size_text(f.file.bytes)));
-            bounds(&mut n, A_CHIP0 + ix as u64);
-            add(A_CHIP0 + ix as u64, n, &mut kids);
-            let mut c = Node::new(Role::Button);
-            c.set_label(format!("Remove {}", f.file.name));
-            c.add_action(A11yAction::Click);
-            bounds(&mut c, A_CHIP_CLEAR0 + ix as u64);
-            add(A_CHIP_CLEAR0 + ix as u64, c, &mut kids);
+        if !self.files().is_empty() {
+            // a list of the files, each its name and size, with its remove button inside
+            let mut chips = vec![];
+            for (ix, f) in self.files().iter().enumerate() {
+                let (id, clear) = (A_CHIP0 + ix as u64, A_CHIP_CLEAR0 + ix as u64);
+                let mut c = Node::new(Role::Button);
+                c.set_label(format!("Remove {}", f.file.name));
+                c.add_action(A11yAction::Click);
+                bounds(&mut c, clear);
+                add(clear, c, &mut Vec::new());
+                let mut n = Node::new(Role::ListItem);
+                n.set_label(format!("{}, {}", f.file.name, size_text(f.file.bytes)));
+                n.set_children(vec![NodeId(clear)]);
+                bounds(&mut n, id);
+                add(id, n, &mut chips);
+            }
+            let mut list = Node::new(Role::List);
+            list.set_label("Attached files");
+            list.set_children(chips);
+            bounds(&mut list, A_CHIPS);
+            add(A_CHIPS, list, &mut kids);
+        }
+        if let Some(e) = &self.error {
+            let mut n = Node::new(Role::Label);
+            n.set_label(e.clone());
+            bounds(&mut n, A_ERROR);
+            add(A_ERROR, n, &mut kids);
         }
         let mut attach = Node::new(Role::Button);
         attach.set_label("Attach files");
@@ -677,6 +878,13 @@ impl Screen for ReplyBox {
         input.add_action(A11yAction::Focus);
         bounds(&mut input, A_INPUT);
         add(A_INPUT, input, &mut kids);
+
+        if let Some(vim) = &self.vim {
+            let mut n = Node::new(Role::Label);
+            n.set_label(format!("Vim mode: {}", vim.mode().label().to_lowercase()));
+            bounds(&mut n, A_VIM);
+            add(A_VIM, n, &mut kids);
+        }
 
         let mut send = Node::new(Role::Button);
         send.set_label("Send");
@@ -698,7 +906,7 @@ impl Screen for ReplyBox {
 
     fn act(&mut self, req: &accesskit::ActionRequest, cx: &mut Context<Self>) -> bool {
         let id = req.target_node.0;
-        if !(A_BOX..120_000).contains(&id) {
+        if !ours(id) {
             return false;
         }
         match (id, req.action) {
@@ -712,8 +920,9 @@ impl Screen for ReplyBox {
             (A_INPUT, A11yAction::Focus) => self.focus(cx),
             (A_SEND, A11yAction::Click) => self.send(cx),
             (A_QUOTE_CLEAR, A11yAction::Click) => self.drop_quote(cx),
-            (i, A11yAction::Click) if (A_ITEM0..A_CHIP0).contains(&i) => self.pick((i - A_ITEM0) as usize, cx),
-            (i, A11yAction::Click) if i >= A_CHIP_CLEAR0 => {
+            (i, A11yAction::Click) if (A_ITEM0..A_ITEMS_END).contains(&i) => self.pick((i - A_ITEM0) as usize, cx),
+            (i, A11yAction::Click) if (A_COMMAND0..A_CHIPS).contains(&i) => self.pick((i - A_COMMAND0) as usize, cx),
+            (i, A11yAction::Click) if (A_CHIP_CLEAR0..A_END).contains(&i) => {
                 if let Some(f) = self.files().get((i - A_CHIP_CLEAR0) as usize).map(|f| f.id) {
                     self.remove_file(f, cx);
                 }
