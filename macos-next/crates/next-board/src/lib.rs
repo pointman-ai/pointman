@@ -123,6 +123,11 @@ pub trait Board {
     fn terminal_stream(&self, _id: &str) -> Option<TerminalStream> {
         None
     }
+    /// why this Mac's device key isn't on the board (core refused it, or it couldn't be made): shown where terminals
+    /// are, since every open is signed with it. None when it's fine, or the board has no device key.
+    fn device_problem(&self) -> Option<String> {
+        None
+    }
     /// a thread's posts, oldest first
     fn posts(&self, thread: &str) -> Vec<Post>;
     /// what's around a thread's posts (ListPosts' `activity`): each post's reactions, side thread and the references its

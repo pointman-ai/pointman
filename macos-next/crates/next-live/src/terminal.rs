@@ -113,6 +113,12 @@ fn terminal_frame(f: &Value) -> Option<(&str, &str, &Map<String, Value>)> {
     Some((id, kind.as_str(), body))
 }
 
+/// The terminal a frame from the stream is for (`{"term": {"terminal": {"id": …}}}`, or a `termCtl`'s), if it's a
+/// terminal's.
+pub fn frame_terminal(f: &Value) -> Option<&str> {
+    terminal_frame(f).map(|(id, _, _)| id)
+}
+
 /// A number as the standard JSON gives it: an int64 is a string, and 0 may be left out.
 fn number(v: Option<&Value>) -> Option<u64> {
     match v {

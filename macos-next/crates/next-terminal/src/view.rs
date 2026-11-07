@@ -167,6 +167,9 @@ impl Render for TerminalsView {
             .border_color(p.edge)
             .child(track(&self.rects, A_LIST))
             .child(div().px_3().py_2().font_weight(gpui::FontWeight::SEMIBOLD).child("Terminals"))
+            .when_some(self.board.borrow().device_problem(), |d, why| {
+                d.child(div().id("device-problem").px_3().pb_2().text_xs().text_color(p.alert).child(why))
+            })
             .child(div().id("terminals-scroll").flex_1().overflow_y_scroll().children(rows));
         let right = match &self.pane {
             Some(pane) => div().flex_1().min_w_0().p(rems(0.75)).child(pane.clone()),
