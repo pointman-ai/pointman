@@ -62,10 +62,11 @@ fn notifications_zoom_and_theme_go_to_the_file(cx: &mut TestAppContext) {
         v.show(Page::General, cx);
         v.enter_page(cx);
         v.activate(None, cx);
-        assert!(v.settings().notifications, "Open web links in is read-only: Return there changes nothing");
+        assert!(v.settings().notifications, "Open web links in is a choice: Return there changes nothing (←→ do)");
         v.move_stop(1, cx);
         v.activate(None, cx);
-        assert!(v.settings().notifications, "nor on Today's sections");
+        assert!(v.editing().is_some() && v.settings().notifications, "Return on Today's sections opens its editor, nothing else");
+        v.edit_cancel(cx);
         v.move_stop(1, cx);
         v.activate(None, cx);
         assert!(!v.settings().notifications);
@@ -183,7 +184,8 @@ fn the_tree_clicks_and_sets_values(cx: &mut TestAppContext) {
         let ix = stop_of(v, "general.notifications");
         assert!(v.act(&req(A_ROW0 + ix as u64, A11yAction::Click, None), cx));
         assert!(!v.settings().notifications);
-        assert!(v.act(&req(A_OPTION0 + 10, A11yAction::Click, None), cx));
+        // Zoom is General's second choice (Open web links in is its first): its options' ids are the second hundred
+        assert!(v.act(&req(A_OPTION0 + 100 + 10, A11yAction::Click, None), cx));
         assert_eq!(v.settings().zoom, 2.0);
         v.show(Page::Keys, cx);
         let ix = v.rows().iter().position(|r| matches!(&r.kind, Kind::Key { action, .. } if action == "go.inbox")).unwrap();
@@ -345,16 +347,52 @@ impl Board for Later {
     fn secrets(&self) -> Vec<next_board::pb::Secret> { self.fixture.secrets() }
 }
 
+/// The fixture as itself (for what it's asked of core) and as the view's board.
+fn shared(f: FixtureBoard) -> (std::rc::Rc<std::cell::RefCell<FixtureBoard>>, SharedBoard) {
+    let f = std::rc::Rc::new(std::cell::RefCell::new(f));
+    let shared: SharedBoard = f.clone();
+    (f, shared)
+}
+
+/// The radio buttons of the choice the keys are on, as (label, picked).
+fn options(v: &Entity<SettingsView>, cx: &mut VisualTestContext) -> Vec<(String, bool)> {
+    let ix = v.read_with(cx, |v, _| v.stop.unwrap());
+    let f = cx.update(|_, cx| v.read(cx).fragment(cx));
+    let row = f.nodes.iter().find(|(id, _)| id.0 == A_ROW0 + ix as u64).map(|(_, n)| n.children().to_vec()).unwrap_or_default();
+    row.iter()
+        .filter_map(|c| f.nodes.iter().find(|(id, _)| id == c))
+        .map(|(_, n)| (n.label().unwrap_or_default().to_string(), n.toggled() == Some(Toggled::True)))
+        .collect()
+}
+
+/// The line under the page.
+fn status(v: &Entity<SettingsView>, cx: &mut VisualTestContext) -> Option<String> {
+    v.read_with(cx, |v, _| v.status().map(str::to_string))
+}
+
 #[gpui::test]
-fn open_web_links_in_says_what_next_does_with_one(cx: &mut TestAppContext) {
-    // app.toml's default, a pane beside the thread: Next has none, and says where links go instead
-    let (v, cx) = windowed(cx, "links", next_board::fixture());
+fn open_web_links_in_changes_by_keys_and_goes_to_the_board(cx: &mut TestAppContext) {
+    let (fixture, board) = shared(FixtureBoard::new());
+    let (v, cx) = windowed(cx, "links", board.clone());
     let (role, label) = row_node(&v, cx, Page::General, "general.links");
-    assert_eq!(role, Role::Label, "read-only");
-    assert_eq!(
-        label,
-        "Open web links in, Pointman Next has no pane for pages yet: a link in a post or a terminal opens in this Mac's browser., A pane beside the thread"
-    );
+    assert_eq!((role, label.as_str()), (Role::RadioGroup, "Open web links in"), "a choice, as the Mac's picker");
+    assert_eq!(options(&v, cx), [("A pane beside the thread".into(), true), ("Your browser".into(), false)], "app.toml's default");
+    // → your browser, at once; → again goes round, as the Mac's stop
+    press(cx, "right");
+    assert_eq!(board.borrow().links_open(), next_board::LinksOpen::Browser);
+    assert_eq!(options(&v, cx)[1], ("Your browser".into(), true));
+    press(cx, "right");
+    assert_eq!(board.borrow().links_open(), next_board::LinksOpen::Pane, "round to the first");
+    press(cx, "left");
+    assert_eq!(fixture.borrow().acts(), [
+        r#"UpdateConfig app.links.open="browser""#, r#"UpdateConfig app.links.open="pane""#, r#"UpdateConfig app.links.open="browser""#,
+    ]);
+    // the tree's click on a picked one sends nothing
+    let click = |id: u64| accesskit::ActionRequest { action: A11yAction::Click, target_node: NodeId(id), target_tree: accesskit::TreeId::ROOT, data: None };
+    v.update(cx, |v, cx| assert!(v.act(&click(A_OPTION0 + 1), cx)));
+    assert_eq!(fixture.borrow().acts().len(), 3);
+    v.update(cx, |v, cx| assert!(v.act(&click(A_OPTION0), cx)));
+    assert_eq!(board.borrow().links_open(), next_board::LinksOpen::Pane);
     // search finds it, and lands on it
     v.update(cx, |v, cx| {
         v.set_query("browser", cx);
@@ -365,11 +403,22 @@ fn open_web_links_in_says_what_next_does_with_one(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn open_web_links_in_your_browser_is_your_setting(cx: &mut TestAppContext) {
-    let board = next_board::fixture_with(|f| f.links_open = next_board::LinksOpen::Browser);
-    let (v, cx) = windowed(cx, "links-browser", board);
-    let (_, label) = row_node(&v, cx, Page::General, "general.links");
-    assert_eq!(label, "Open web links in, A link in a post or a terminal opens in this Mac's browser., Your browser");
+fn a_setting_core_turns_down_goes_back_and_says_why(cx: &mut TestAppContext) {
+    let (fixture, board) = shared(FixtureBoard::new());
+    let (v, cx) = windowed(cx, "links-refused", board.clone());
+    row_node(&v, cx, Page::General, "general.links");
+    fixture.borrow_mut().refuse_writes(Some("app.links.open takes pane or browser"));
+    press(cx, "right");
+    assert_eq!(board.borrow().links_open(), next_board::LinksOpen::Browser, "shown at once");
+    // the app's window takes what core turned down at its next poll and hands Settings each line of its
+    let lines = board.borrow_mut().take_refused();
+    assert_eq!(lines, ["Couldn't save that: app.links.open takes pane or browser"]);
+    assert!(lines[0].starts_with(next_board::CONFIG_REFUSED));
+    v.update(cx, |v, cx| v.refused(lines[0].clone(), cx));
+    cx.run_until_parked();
+    assert_eq!(status(&v, cx), Some(lines[0].clone()), "said under the page");
+    cx.update(|window, cx| window.draw(cx).clear());
+    assert_eq!(options(&v, cx)[0], ("A pane beside the thread".into(), true), "back as it was");
 }
 
 #[test]
@@ -382,19 +431,97 @@ fn todays_sections_are_said_as_the_mac_says_them() {
 }
 
 #[gpui::test]
-fn todays_sections_shows_your_order_read_only(cx: &mut TestAppContext) {
-    let (v, cx) = windowed(cx, "today", next_board::fixture());
+fn todays_sections_shows_your_order_and_return_edits_it(cx: &mut TestAppContext) {
+    let (fixture, board) = shared(FixtureBoard::new());
+    let (v, cx) = windowed(cx, "today", board.clone());
     let (role, label) = row_node(&v, cx, Page::General, "general.today");
-    assert_eq!(role, Role::Label, "read-only");
+    assert_eq!(role, Role::Button, "it opens the editor, as the Mac's Edit…");
     assert_eq!(label, "Today's sections, Rings, Needs you, Todos, Done", "the default until you've said");
     v.update(cx, |v, cx| {
         v.set_query("todos", cx);
         assert_eq!(v.hits(), vec!["general.today"]);
+        v.go(pages::search("todos")[0], cx);
     });
-    let board = next_board::fixture_with(|f| f.today_sections = vec!["pinned".into(), "ext:github/reviews".into(), "done".into()]);
-    let (v, cx) = windowed(cx, "today-yours", board);
-    let (_, label) = row_node(&v, cx, Page::General, "general.today");
-    assert_eq!(label, "Today's sections, Pinned, Reviews, Done");
+    press(cx, "enter");
+    let edit = |cx: &mut VisualTestContext| {
+        let f = cx.update(|_, cx| v.read(cx).fragment(cx));
+        let dialog = f.nodes.iter().find(|(id, _)| id.0 == A_EDIT).map(|(_, n)| (n.role(), n.label().map(str::to_string)));
+        let rows: Vec<String> = f.nodes.iter().filter(|(id, _)| (A_EDIT_ROW0..A_EDIT_ROW0 + 40).contains(&id.0)).map(|(_, n)| n.label().unwrap_or_default().to_string()).collect();
+        let focus = f.focus.and_then(|id| f.nodes.iter().find(|(n, _)| *n == id).map(|(_, n)| n.label().unwrap_or_default().to_string()));
+        (dialog, rows, focus)
+    };
+    let (dialog, rows, focus) = edit(cx);
+    assert_eq!(dialog, Some((Role::Dialog, Some("Today's sections".into()))));
+    assert_eq!(rows, [
+        "Rings, Needs you, asked, agents, nodes, shown, 1",
+        "Waiting on you, Decisions, and runs that are stuck, shown, 2",
+        "Todos, Yours, ticked off through the day, shown, 3",
+        "Done today, Results and tasks closed, shown, 4",
+        "Pinned, Your pinned posts and side threads, not shown",
+    ], "shown in your order, then the rest");
+    assert_eq!(focus.as_deref(), Some("Rings, Needs you, asked, agents, nodes, shown, 1"), "the first picked");
+    // modal: ↓ picks in the editor, not the page's rows
+    press(cx, "down");
+    assert_eq!(v.read_with(cx, |v, _| v.stop_id().map(str::to_string)), Some("general.today".into()));
+    // ⌥↓ moves Needs you below Todos, Space hides it; ↓ to the last, Pinned, and Space shows it
+    press(cx, "alt-down");
+    press(cx, "space");
+    press(cx, "down");
+    press(cx, "down");
+    press(cx, "down");
+    press(cx, "space");
+    let ids = v.read_with(cx, |v, _| v.editing().unwrap().order.ids().to_vec());
+    assert_eq!(ids, ["rings", "todos", "done", "pinned"], "Needs you hidden, Pinned shown last");
+    assert_eq!(board.borrow().today_sections(), next_board::TODAY_DEFAULT, "nothing sent before Save");
+    // ↩ saves: shown at once, core told
+    press(cx, "enter");
+    assert!(v.read_with(cx, |v, _| v.editing().is_none()), "closed");
+    assert_eq!(board.borrow().today_sections(), ["rings", "todos", "done", "pinned"]);
+    assert_eq!(fixture.borrow().acts(), [r#"UpdateConfig app.today.sections=["rings","todos","done","pinned"]"#]);
+    assert_eq!(row_node(&v, cx, Page::General, "general.today").1, "Today's sections, Rings, Todos, Done, Pinned");
+    // Esc cancels, sending nothing; ⌫ hides the one picked
+    press(cx, "enter");
+    press(cx, "backspace");
+    assert_eq!(v.read_with(cx, |v, _| v.editing().unwrap().order.ids().len()), 3);
+    press(cx, "escape");
+    assert!(v.read_with(cx, |v, _| v.editing().is_none()));
+    assert_eq!(fixture.borrow().acts().len(), 1, "nothing more sent");
+    assert_eq!(v.read_with(cx, |v, _| v.side()), Side::Page, "the keys back on the row");
+    // nothing changed: Save just closes
+    press(cx, "enter");
+    press(cx, "enter");
+    assert!(v.read_with(cx, |v, _| v.editing().is_none()));
+    assert_eq!(fixture.borrow().acts().len(), 1);
+    // by the tree: the row opens it, a row of it toggles, Save sends
+    let click = |id: u64| accesskit::ActionRequest { action: A11yAction::Click, target_node: NodeId(id), target_tree: accesskit::TreeId::ROOT, data: None };
+    let ix = v.read_with(cx, |v, _| stop_of(v, "general.today"));
+    v.update(cx, |v, cx| assert!(v.act(&click(A_ROW0 + ix as u64), cx)));
+    v.update(cx, |v, cx| assert!(v.act(&click(A_EDIT_ROW0 + 4), cx), "Needs you, the first not shown"));
+    v.update(cx, |v, cx| assert!(!v.act(&click(A_PAGE0 + 1), cx), "nothing under it"));
+    v.update(cx, |v, cx| assert!(v.act(&click(A_EDIT_SAVE), cx)));
+    assert_eq!(board.borrow().today_sections(), ["rings", "todos", "done", "pinned", "needs_you"]);
+}
+
+#[gpui::test]
+fn todays_editor_follows_your_order_changed_elsewhere(cx: &mut TestAppContext) {
+    let (fixture, board) = shared(FixtureBoard::new());
+    let (v, cx) = windowed(cx, "today-follow", board.clone());
+    row_node(&v, cx, Page::General, "general.today");
+    press(cx, "enter");
+    // app.toml edited meanwhile: followed, nothing having changed here
+    fixture.borrow_mut().set_config(vec![(next_board::TODAY_KEY.into(), serde_json::json!(["done"]))]).unwrap();
+    cx.executor().advance_clock(FOLLOW);
+    cx.run_until_parked();
+    assert_eq!(v.read_with(cx, |v, _| v.editing().unwrap().order.ids().to_vec()), ["done"]);
+    // a save core turns down: it shows under the page once the app hands it here
+    fixture.borrow_mut().refuse_writes(Some("too many sections"));
+    press(cx, "space");
+    press(cx, "enter");
+    let lines = board.borrow_mut().take_refused();
+    assert_eq!(lines, ["Couldn't save that: too many sections"]);
+    v.update(cx, |v, cx| v.refused(lines[0].clone(), cx));
+    assert_eq!(board.borrow().today_sections(), ["done"], "put back");
+    assert_eq!(status(&v, cx), Some(lines[0].clone()));
 }
 
 #[gpui::test]
@@ -621,56 +748,111 @@ fn open_terminals_in_is_pointman_s_own_pane(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn when_a_terminal_ends_is_your_setting(cx: &mut TestAppContext) {
-    let (v, cx) = windowed(cx, "terminal-on-exit", next_board::fixture());
+fn when_a_terminal_ends_changes_by_keys(cx: &mut TestAppContext) {
+    let (fixture, board) = shared(FixtureBoard::new());
+    let (v, cx) = windowed(cx, "terminal-on-exit", board.clone());
     let (role, label) = row_node(&v, cx, Page::Terminals, "terminals.on-exit");
-    assert_eq!(role, Role::Label, "read-only");
-    assert_eq!(label, "When a terminal ends, Close its pane", "app.toml's default");
+    assert_eq!((role, label.as_str()), (Role::RadioGroup, "When a terminal ends"));
+    assert_eq!(options(&v, cx), [("Close its pane".into(), true), ("Back to Open a terminal".into(), false)], "app.toml's default");
+    press(cx, "right");
+    assert_eq!(board.borrow().terminal_config().on_exit, next_board::OnExit::Retry, "at once");
+    press(cx, "left");
+    press(cx, "left");
+    assert_eq!(board.borrow().terminal_config().on_exit, next_board::OnExit::Retry, "← from the first goes round");
+    assert_eq!(fixture.borrow().acts(), [
+        r#"UpdateConfig app.panes.terminal.on_exit="retry""#, r#"UpdateConfig app.panes.terminal.on_exit="close""#,
+        r#"UpdateConfig app.panes.terminal.on_exit="retry""#,
+    ]);
     v.update(cx, |v, cx| {
         v.set_query("retry", cx);
         assert_eq!(v.hits(), vec!["terminals.on-exit"]);
-        v.go(pages::search("retry")[0], cx);
-        assert_eq!(v.stop_id(), Some("terminals.on-exit"));
     });
-    let board = next_board::fixture_with(|f| f.terminal_config.on_exit = next_board::OnExit::Retry);
-    let (v, cx) = windowed(cx, "terminal-on-exit-retry", board);
-    assert_eq!(row_node(&v, cx, Page::Terminals, "terminals.on-exit").1, "When a terminal ends, Back to Open a terminal");
 }
 
 #[gpui::test]
-fn terminal_theme_is_its_name_and_one_it_doesnt_offer_is_automatic(cx: &mut TestAppContext) {
-    let (v, cx) = windowed(cx, "terminal-theme", next_board::fixture());
+fn terminal_theme_picks_by_name_and_one_it_doesnt_offer_is_automatic(cx: &mut TestAppContext) {
+    let themes = rows::terminal_themes();
+    assert!(themes.len() < 100, "a choice's options have a hundred node ids");
+    let (fixture, board) = shared(FixtureBoard::new());
+    let (v, cx) = windowed(cx, "terminal-theme", board.clone());
     let (role, label) = row_node(&v, cx, Page::Terminals, "terminals.theme");
-    assert_eq!(role, Role::Label, "read-only");
-    assert_eq!(label, "Terminal theme, Automatic", "app.toml's default");
+    assert_eq!((role, label.as_str()), (Role::RadioGroup, "Terminal theme"));
+    // the page's second choice: its options are the second hundred
+    let f = cx.update(|_, cx| v.read(cx).fragment(cx));
+    let picked: Vec<(u64, String)> = f.nodes.iter().filter(|(_, n)| n.toggled() == Some(Toggled::True)).map(|(id, n)| (id.0, n.label().unwrap_or_default().to_string())).collect();
+    assert!(picked.contains(&(A_OPTION0 + 100, "Automatic".into())), "{picked:?}");
+    // → the first with colours of its own; ← twice goes round to the last
+    press(cx, "right");
+    assert_eq!(board.borrow().terminal_config().theme, themes[1].0);
+    press(cx, "left");
+    press(cx, "left");
+    assert_eq!(board.borrow().terminal_config().theme, themes.last().unwrap().0);
+    assert_eq!(fixture.borrow().acts()[2], format!("UpdateConfig app.panes.terminal.theme={:?}", themes.last().unwrap().0));
     v.update(cx, |v, cx| {
         v.set_query("app.panes.terminal.theme", cx);
         assert_eq!(v.hits(), vec!["terminals.theme"]);
     });
-    let board = next_board::fixture_with(|f| f.terminal_config.theme = "amber".into());
-    let (v, cx) = windowed(cx, "terminal-theme-amber", board);
-    assert_eq!(row_node(&v, cx, Page::Terminals, "terminals.theme").1, "Terminal theme, Amber");
-    // one from a newer app, or a theme with no terminal colours of its own: drawn as Automatic, so said as it
+    // one from a newer app, or a theme with no terminal colours of its own: picked as Automatic, and → goes from there
     for id in ["a-theme-from-later", "night"] {
-        let board = next_board::fixture_with(|f| f.terminal_config.theme = id.into());
-        let (v, cx) = windowed(cx, &format!("terminal-theme-{id}"), board);
-        assert_eq!(row_node(&v, cx, Page::Terminals, "terminals.theme").1, "Terminal theme, Automatic", "{id}");
+        let mut f = FixtureBoard::new();
+        f.terminal_config.theme = id.into();
+        let (fixture, board) = shared(f);
+        let (v, cx) = windowed(cx, &format!("terminal-theme-{id}"), board.clone());
+        row_node(&v, cx, Page::Terminals, "terminals.theme");
+        assert_eq!(options(&v, cx).iter().find(|(_, on)| *on).map(|(l, _)| l.as_str()), Some("Automatic"), "{id}");
+        press(cx, "right");
+        assert_eq!(board.borrow().terminal_config().theme, themes[1].0, "{id}");
+        assert_eq!(fixture.borrow().acts().len(), 1);
     }
 }
 
 #[gpui::test]
-fn terminal_opacity_is_a_percent(cx: &mut TestAppContext) {
-    let (v, cx) = windowed(cx, "terminal-opacity", next_board::fixture());
-    let (role, label) = row_node(&v, cx, Page::Terminals, "terminals.opacity");
-    assert_eq!(role, Role::Label, "read-only");
-    assert_eq!(label, "Terminal opacity, 100%", "solid: app.toml's default");
+fn terminal_opacity_moves_by_five_percent_and_is_saved_once_it_rests(cx: &mut TestAppContext) {
+    let (fixture, board) = shared(FixtureBoard::new());
+    let (v, cx) = windowed(cx, "terminal-opacity", board.clone());
+    let slider = |v: &Entity<SettingsView>, cx: &mut VisualTestContext| {
+        let (role, label) = row_node(v, cx, Page::Terminals, "terminals.opacity");
+        let ix = v.read_with(cx, |v, _| stop_of(v, "terminals.opacity"));
+        let f = cx.update(|_, cx| v.read(cx).fragment(cx));
+        let n = f.nodes.iter().find(|(id, _)| id.0 == A_ROW0 + ix as u64).unwrap().1.clone();
+        (role, label, n.value().map(str::to_string), n.numeric_value())
+    };
+    assert_eq!(slider(&v, cx), (Role::Slider, "Terminal opacity".into(), Some("100%".into()), Some(100.)), "solid: app.toml's default");
+    // ← three times: 85%, shown as it moves, nothing sent until it rests
+    press(cx, "left");
+    press(cx, "left");
+    press(cx, "left");
+    assert_eq!(slider(&v, cx).2.as_deref(), Some("85%"));
+    assert!(fixture.borrow().acts().is_empty(), "held keys are one change");
+    cx.executor().advance_clock(OPACITY_REST);
+    cx.run_until_parked();
+    assert_eq!(fixture.borrow().acts(), ["UpdateConfig app.panes.terminal.opacity=0.85"]);
+    assert_eq!(board.borrow().terminal_config().opacity, 0.85);
+    // → at 100% stays, sending nothing; the tree sets it, kept to 10%
+    for _ in 0..4 {
+        press(cx, "right");
+    }
+    cx.executor().advance_clock(OPACITY_REST);
+    cx.run_until_parked();
+    press(cx, "right");
+    cx.executor().advance_clock(OPACITY_REST);
+    cx.run_until_parked();
+    assert_eq!(fixture.borrow().acts().len(), 2, "{:?}", fixture.borrow().acts());
+    let ix = v.read_with(cx, |v, _| stop_of(v, "terminals.opacity"));
+    let set = |value: &str| accesskit::ActionRequest { action: A11yAction::SetValue, target_node: NodeId(A_ROW0 + ix as u64), target_tree: accesskit::TreeId::ROOT, data: Some(ActionData::Value(value.into())) };
+    v.update(cx, |v, cx| assert!(v.act(&set("5%"), cx)));
+    cx.executor().advance_clock(OPACITY_REST);
+    cx.run_until_parked();
+    assert_eq!(board.borrow().terminal_config().opacity, next_board::LEAST_OPACITY);
+    let up = accesskit::ActionRequest { action: A11yAction::Increment, target_node: NodeId(A_ROW0 + ix as u64), target_tree: accesskit::TreeId::ROOT, data: None };
+    v.update(cx, |v, cx| assert!(v.act(&up, cx)));
+    cx.executor().advance_clock(OPACITY_REST);
+    cx.run_until_parked();
+    assert_eq!(board.borrow().terminal_config().opacity, 0.15);
     v.update(cx, |v, cx| {
         v.set_query("see-through", cx);
         assert_eq!(v.hits(), vec!["terminals.opacity"]);
     });
-    let board = next_board::fixture_with(|f| f.terminal_config.opacity = 0.6);
-    let (v, cx) = windowed(cx, "terminal-opacity-60", board);
-    assert_eq!(row_node(&v, cx, Page::Terminals, "terminals.opacity").1, "Terminal opacity, 60%");
 }
 
 #[gpui::test]
@@ -747,7 +929,7 @@ fn general_shows_how_updates_are_checked_and_follows_them(cx: &mut TestAppContex
         k => panic!("{id}: {k:?}"),
     };
     v.read_with(cx, |v, _| {
-        assert_eq!(title(v, "general.updates"), ("Check for updates automatically".into(), Some("On".into())));
+        assert!(matches!(&v.rows()[stop_of(v, "general.updates")].kind, Kind::Toggle { title, on: true } if title == "Check for updates automatically"));
         assert_eq!(title(v, "general.updates.build"), ("This build".into(), Some("0.0.0 (202611061200)".into())));
         assert_eq!(title(v, "general.updates.check").0, "Not checked yet");
     });
@@ -930,4 +1112,25 @@ fn keep_awake_of_a_machine_you_didnt_approve_reads_the_same_and_changes_nothing(
     press(cx, "3");
     assert_eq!(acts(&f).len(), 1);
     assert_eq!(mode_of(&board, "mac-m4"), next_board::awake::Mode::MODE_ALWAYS);
+}
+
+#[gpui::test]
+fn check_for_updates_automatically_is_this_macs_own(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_global(rows::Updates { automatic: true, this_build: "0.0.0 (202611061200)".into(), status: "Not checked yet".into(), footer: "".into() }));
+    let (fixture, board) = shared(FixtureBoard::new());
+    let (v, cx) = windowed(cx, "updates-toggle", board.clone());
+    let (role, label) = row_node(&v, cx, Page::General, "general.updates");
+    assert_eq!((role, label.as_str()), (Role::Switch, "Check for updates automatically"));
+    press(cx, "space");
+    assert!(!board.borrow().mac_updates(), "off at once");
+    assert!(matches!(v.read_with(cx, |v, _| v.rows()[stop_of(v, "general.updates")].kind.clone()), Kind::Toggle { on: false, .. }));
+    assert_eq!(fixture.borrow().acts(), ["UpdateConfig on=mac-m4 app.mac.updates=false"], "on this Mac's own layer");
+    press(cx, "enter");
+    assert!(board.borrow().mac_updates());
+    // core hasn't said this Mac's name: nothing sent, and it says why
+    fixture.borrow_mut().config_device = None;
+    press(cx, "space");
+    assert!(board.borrow().mac_updates(), "nothing changed");
+    assert_eq!(fixture.borrow().acts().len(), 2);
+    assert_eq!(status(&v, cx).as_deref(), Some("Couldn't save that for this Mac: core hasn't said this Mac's name yet"));
 }

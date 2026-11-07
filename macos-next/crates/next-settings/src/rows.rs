@@ -34,6 +34,8 @@ pub struct Data {
     pub shares_panes: Option<bool>,
     /// your terminal panes' settings (`app.panes.terminal.*`)
     pub terminal_config: next_board::TerminalConfig,
+    /// whether this Mac checks for a newer build by itself (`app.mac.updates`)
+    pub mac_updates: bool,
     /// the vault's items: only their names, kinds and expiry are shown (a note is the item's page's, as in Vault.swift)
     pub secrets: Vec<pb::Secret>,
     /// your terminals open now, from all your devices
@@ -89,6 +91,7 @@ impl Data {
             today_sections: board.today_sections(),
             shares_panes: board.shares_panes(),
             terminal_config: board.terminal_config(),
+            mac_updates: board.mac_updates(),
             held: terminals.iter().filter(|t| board.holds_terminal(&t.id)).map(|t| t.id.clone()).collect(),
             terminals,
             device_state: board.device_state(),
@@ -139,6 +142,8 @@ pub enum Kind {
     Toggle { title: String, on: bool },
     /// one of a few: ←→ or a click pick another
     Choice { title: String, options: Vec<String>, current: usize },
+    /// an opacity, 10% to 100%: ←→ by 5% (PaneSettings.swift's OpacityRow)
+    Slider { title: String, value: f64 },
     /// the themes, as a grid of swatches: "automatic" then every theme's id
     Themes { options: Vec<String>, current: usize },
     /// an action and its keys in force
@@ -219,6 +224,25 @@ pub fn on_exit_words(on_exit: next_board::OnExit) -> &'static str {
 /// an opacity as the Mac's row says it, a whole percent: "60%"
 pub fn percent(opacity: f64) -> String {
     format!("{:.0}%", opacity * 100.)
+}
+
+/// An opacity `by` 5% steps on, in whole percents, kept to 10–100% (PaneLooks.stepped).
+pub fn opacity_stepped(value: f64, by: i32) -> f64 {
+    (((value + 0.05 * by as f64) * 100.).round() / 100.).clamp(next_board::LEAST_OPACITY, 1.)
+}
+
+/// "Open web links in"'s choices, in the Mac's order and words.
+pub const LINKS_CHOICES: [(next_board::LinksOpen, &str); 2] =
+    [(next_board::LinksOpen::Pane, "A pane beside the thread"), (next_board::LinksOpen::Browser, "Your browser")];
+
+/// The choices ←→ go round, as Swift's `cycled`; the rest stop at either end.
+pub fn wraps(id: &str) -> bool {
+    matches!(id, "general.links" | "terminals.on-exit" | "terminals.theme")
+}
+
+/// A row that opens something (Return, Space or a click): Today's sections' editor.
+pub fn opens(id: &str) -> bool {
+    id == "general.today"
 }
 
 /// The group heading of an action's keys (Keys.swift's groupName).
@@ -610,19 +634,15 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
         }
         Page::General => {
             out.push(Row::section("Web links"));
-            // the Mac's two choices, in its words; Next has no page pane, so a pane's links open in the browser too
-            let (choice, does) = match data.links_open {
-                next_board::LinksOpen::Browser => ("Your browser", "A link in a post or a terminal opens in this Mac's browser."),
-                next_board::LinksOpen::Pane => (
-                    "A pane beside the thread",
-                    "Pointman Next has no pane for pages yet: a link in a post or a terminal opens in this Mac's browser.",
-                ),
-            };
-            out.push(Row::info(Some("general.links".into()), "Open web links in", vec![does.into()], Some((choice.into(), Tone::Plain))));
-            out.push(Row::note("A link to a thread, a post or a task opens here, in Pointman Next. Changing where web links open: not in Pointman Next yet."));
+            // the Mac's two choices, in its words (←→ go round, as its picker's stop)
+            let current = LINKS_CHOICES.iter().position(|(l, _)| *l == data.links_open).unwrap_or(0);
+            let options = LINKS_CHOICES.iter().map(|(_, w)| w.to_string()).collect();
+            out.push(Row::stop("general.links", Kind::Choice { title: "Open web links in".into(), options, current }));
+            // Next has no page pane, so a pane's links open in the browser too
+            out.push(Row::note("Agents open web pages in a pane to show you, unless they open in your browser. Pointman Next has no pane for pages yet: a link in a post or a terminal opens in this Mac's browser either way."));
             out.push(Row::section("Today"));
             out.push(Row::info(Some("general.today".into()), "Today's sections", vec![], Some((today_summary(&data.today_sections, 4), Tone::Plain))));
-            out.push(Row::note("Today shows these, in this order. Editing them: not in Pointman Next yet."));
+            out.push(Row::note("Today shows these, in this order. Return edits them."));
             out.push(Row::section("Notifications"));
             out.push(Row::stop(
                 "general.notifications",
@@ -648,8 +668,8 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             out.push(Row::note("Esc for normal mode, i to type again, as in Vim. The open reply box switches at once."));
             if let Some(u) = &data.updates {
                 out.push(Row::section("Updates"));
-                let on = if u.automatic { "On" } else { "Off" };
-                out.push(Row::info(Some("general.updates".into()), "Check for updates automatically", vec![], Some((on.into(), Tone::Plain))));
+                // the board's at once, as Swift's toggle reads your config (the updater follows it)
+                out.push(Row::stop("general.updates", Kind::Toggle { title: "Check for updates automatically".into(), on: data.mac_updates }));
                 out.push(Row::info(Some("general.updates.build".into()), "This build", vec![], Some((u.this_build.clone(), Tone::Plain))));
                 out.push(Row::info(
                     Some("general.updates.check".into()),
@@ -657,7 +677,7 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
                     vec!["Check for Updates…, in the Pointman Next menu, checks now.".into()],
                     None,
                 ));
-                out.push(Row::note(&format!("{} Turning the checks off: not in Pointman Next yet.", u.footer)));
+                out.push(Row::note(&u.footer));
             }
         }
         Page::Appearance => {
@@ -708,8 +728,8 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
                 out.push(Row::info(Some("terminals.list".into()), "None open", vec![], None));
             }
             out.push(Row::note("Open on your machines now, from all your devices. The Terminals screen shows one, and opens one like it here."));
-            // the Mac's two sections (TerminalApps.swift's TerminalAppSection, PaneSettings.swift's TerminalSettingsSection),
-            // read-only: changing them is VEL-46's
+            // the Mac's two sections (TerminalApps.swift's TerminalAppSection, PaneSettings.swift's TerminalSettingsSection):
+            // the app's is read-only, your terminal panes' settings change (←→)
             out.push(Row::section("On this Mac"));
             out.push(Row::info(
                 Some("terminals.app".into()),
@@ -722,11 +742,17 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             ));
             out.push(Row::section("Terminal panes"));
             let tc = &data.terminal_config;
-            out.push(Row::info(Some("terminals.on-exit".into()), "When a terminal ends", vec![], Some((on_exit_words(tc.on_exit).into(), Tone::Plain))));
-            out.push(Row::info(Some("terminals.theme".into()), "Terminal theme", vec![], Some((terminal_theme_name(&tc.theme), Tone::Plain))));
-            out.push(Row::info(Some("terminals.opacity".into()), "Terminal opacity", vec![], Some((percent(tc.opacity), Tone::Plain))));
+            let current = next_board::OnExit::ALL.iter().position(|o| *o == tc.on_exit).unwrap_or(0);
+            let options = next_board::OnExit::ALL.iter().map(|o| on_exit_words(*o).to_string()).collect();
+            out.push(Row::stop("terminals.on-exit", Kind::Choice { title: "When a terminal ends".into(), options, current }));
+            let themes = terminal_themes();
+            // one it doesn't offer is drawn as Automatic, so it's picked as that
+            let current = themes.iter().position(|(id, _)| *id == tc.theme).unwrap_or(0);
+            let options = themes.into_iter().map(|(_, name)| name).collect();
+            out.push(Row::stop("terminals.theme", Kind::Choice { title: "Terminal theme".into(), options, current }));
+            out.push(Row::stop("terminals.opacity", Kind::Slider { title: "Terminal opacity".into(), value: tc.opacity }));
             out.push(Row::note(
-                "Below 100%, the theme's backdrop shows behind a terminal's text. These follow you to each of your devices and to ~/.config/pointman/app.toml, unless a group's or a device's file there sets one. Changing them: not in Pointman Next yet.",
+                "Below 100%, the theme's backdrop shows behind a terminal's text. These follow you to each of your devices and to ~/.config/pointman/app.toml, unless a group's or a device's file there sets one.",
             ));
         }
         Page::Agents => {
@@ -925,7 +951,7 @@ mod tests {
         let rows = all(Page::General, &s);
         assert!(rows.iter().any(|r| matches!(&r.kind, Kind::Toggle { on: false, .. })));
         let zoom = rows.iter().find_map(|r| match &r.kind {
-            Kind::Choice { options, current, .. } => Some(options[*current].clone()),
+            Kind::Choice { title, options, current } if title == "Zoom" => Some(options[*current].clone()),
             _ => None,
         });
         assert_eq!(zoom.as_deref(), Some("125%"));
@@ -1054,7 +1080,7 @@ mod tests {
             "# On this Mac",
             "In your own app, the terminal opens beside Pointman and stays linked",
             "# Terminal panes",
-            "Below 100%, the theme's backdrop shows behind a terminal's text. These follow you to each of your devices and to ~/.config/pointman/app.toml, unless a group's or a device's file there sets one. Changing them",
+            "Below 100%, the theme's backdrop shows behind a terminal's text. These follow you to each of your devices and to ~/.config/pointman/app.toml, unless a group's or a device's file there sets one.",
         ]);
     }
 
