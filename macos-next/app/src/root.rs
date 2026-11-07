@@ -166,7 +166,7 @@ pub struct Root {
     /// checking for a newer Pointman Next, and its prompt (updates.rs)
     pub updater: next_updates::Updater,
     /// when the prompt showed: a build that's out waits a moment before ↩ and Esc answer it
-    update_shown: Option<Instant>,
+    pub update_shown: Option<Instant>,
     /// the last key pressed in the window: a build that's out is offered after a quiet moment
     pub last_key: Instant,
     /// the node Root last said had the keys (`Screen::focus`): the tree is sent again when they move to another
@@ -2369,7 +2369,7 @@ mod tests {
             assert!(r.updater.prompting, "asked: it shows how it ended");
         });
         assert_eq!(status(cx), "202611071030 is out");
-        assert_eq!(ax_focus(cx), (updates::A_UPDATE, Role::AlertDialog), "the prompt has the focus");
+        assert_eq!(ax_focus(cx), (updates::A_UPDATE, Role::Dialog), "the prompt has the focus");
         let ok = cx.update(|window, cx| a11y::nodes(cx, window.window_handle().window_id())).into_iter().find(|(n, _)| n.0 == updates::A_UPDATE_OK);
         assert!(ok.as_ref().is_some_and(|(_, n)| n.label() == Some("OK") && n.is_disabled()), "OK, not armed yet");
         root.update(cx, |r, _| r.update_shown = Some(Instant::now()));

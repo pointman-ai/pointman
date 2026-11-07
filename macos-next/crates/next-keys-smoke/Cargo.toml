@@ -24,6 +24,8 @@ next-files.workspace = true
 next-workflows.workspace = true
 next-today.workspace = true
 next-terminal.workspace = true
+next-updates.workspace = true
+jiff = "0.2"
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

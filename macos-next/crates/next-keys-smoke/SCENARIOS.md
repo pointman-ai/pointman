@@ -65,7 +65,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | media | main.swift:1033 | `cmd+=`, `cmd+0`, scroll | file viewer | zoom an image at the pointer; ⌘= ⌘0 the image only | `g_media_zoom` | ignored: the file viewer's zoom keys (⌘= ⌘0 on an image) |
 | files | PanelRoutes.swift:36 | none | two thread panels | a member link opens a profile panel | `g_files_profile_panel` | ignored: profiles (a profile panel) |
 | market | main.swift:2106 | `c a m enter`, `i h t / delete b`, `shift+cmd+x` | Extensions search | Extensions by keys; ⇧⌘X; sidebar lists open as panels | `g_market_extensions_by_keys` | ignored: the Extensions marketplace (go.extensions) |
-| updates | Updates.swift:9 | `enter`/`escape` on the prompt, `ctrl+cmd+u` | reply box, prompt | a ready build waits for a half-typed reply | `g_updates_prompt` | ignored: the updates prompt |
+| updates | Updates.swift:9 | `enter`/`escape` on the prompt, `ctrl+cmd+u` | reply box, prompt | a ready build waits for a half-typed reply | `g_updates_prompt` | pass: check and prompt only (no Restart Now: Next fetches and installs nothing yet), the fixture's list; Air: keys-smoke-ax.sh |
 | node | main.swift:2738 | none |  | This Mac's node registers, names, settings | `g_node_this_mac` | ignored: This Mac's node |
 | profiles | main.swift:3015 | `tab` | reply box | Tab completes /spawn --profile, then the profile | `g_profiles_spawn_tab_completion` | ignored: /spawn completion in the reply box |
 | replies | main.swift:3380 | `k enter`, `i`, `shift+g q`, `f` | posts | ↩ opens a side thread; i types; Q quotes; F follows | `g_replies_side_threads` | ignored: side threads (post.open_side, post.quote, post.follow) |
@@ -156,7 +156,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | `s08d_full_screen_panels` | `view.full_screen` (⌃⌘F) in `Root::run`; the menu had it |
 | `g_clicks_on_inbox_rows` | nothing in the app: the inbox's rows were there |
 
-**(b) Next doesn't have it yet: 62, ignored, each with what it needs** (s10, Today by keys, passes since VEL-48). A screen, or a feature on a screen Next has
+**(b) Next doesn't have it yet: 61, ignored, each with what it needs** (s10, Today by keys, passes since VEL-48; the updates prompt since round 14). A screen, or a feature on a screen Next has
 (the project board's task keys, the workflow editor's keys).
 
 | what's missing | n | what it is | tests |
@@ -168,7 +168,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | Sidebar and thread rows | 4 | sidebar editing, archived threads, pinned posts, the status pill | `g_sidebar_editing`, `g_threadarchive_archived_threads`, `g_pinned_posts`, `g_statuspill_status_lines` |
 | Project board | 4 | the Roadmap, closing and moving tasks, archiving projects | `g_projects_board_extras`, `g_taskclose_close_and_delete`, `g_movetask_move_to_project`, `g_archive_projects` |
 | Calls, screen, video | 5 | calls, the screen pane, video panes | `g_call_pane_keys`, `g_share_in_a_call`, `g_calls_start_and_join`, `g_control_screen_pane`, `g_video_panes` |
-| Search, Extensions, updates, node | 4 | search (Jump To's half passes), the marketplace, the updates prompt, This Mac's node | `g_search_tasks_and_jump`, `g_market_extensions_by_keys`, `g_updates_prompt`, `g_node_this_mac` |
+| Search, Extensions, node | 3 | search (Jump To's half passes), the marketplace, This Mac's node | `g_search_tasks_and_jump`, `g_market_extensions_by_keys`, `g_node_this_mac` |
 | Window chrome | 4 | panels in the title bar, a window behind others, the themes' chrome | `s08b_panels_in_the_header`, `s08c_title_bar_drag_region`, `s13x_sidebar_look_behind_other_windows`, `g_chrome_theme_chrome` |
 | The page panel | 3 | a native web view in a panel, the reply box's sign-in form | `s09_links_open_in_a_page_panel`, `g_drop_on_a_page_panel`, `g_signinkeep_sign_in_form` |
 | Terminals as panels | 3 | terminals in tiles of their own, copy on select | `s08e_many_terminal_panels`, `g_pickers_what_goes_here`, `g_termcopy_copy_on_select` |

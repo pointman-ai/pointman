@@ -71,7 +71,7 @@ impl Root {
     }
 
     /// A check's end: the state, Settings' rows, and a build that's out offered once it's quiet.
-    pub(super) fn updates_read(&mut self, read: Result<Vec<u8>, String>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn updates_read(&mut self, read: Result<Vec<u8>, String>, window: &mut Window, cx: &mut Context<Self>) {
         let offer = self.updater.finish(read);
         self.publish_updates(cx);
         cx.notify();
@@ -254,7 +254,7 @@ impl Root {
             nodes.push((NodeId(A_UPDATE_OK), n));
             kids.push(NodeId(A_UPDATE_OK));
         }
-        let mut dialog = Node::new(Role::AlertDialog);
+        let mut dialog = Node::new(Role::Dialog);
         dialog.set_label(self.updater.title());
         dialog.set_description(self.updater.detail());
         dialog.set_author_id("update-prompt");

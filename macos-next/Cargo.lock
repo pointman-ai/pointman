@@ -3745,6 +3745,7 @@ dependencies = [
  "accesskit_consumer",
  "gpui",
  "gpui-a11y",
+ "jiff",
  "next-actions",
  "next-board",
  "next-files",
@@ -3758,6 +3759,7 @@ dependencies = [
  "next-today",
  "next-trace",
  "next-ui",
+ "next-updates",
  "next-workflows",
  "pointman-next",
 ]
@@ -4926,6 +4928,7 @@ version = "0.0.0"
 dependencies = [
  "gpui",
  "gpui-a11y",
+ "jiff",
  "next-actions",
  "next-board",
  "next-example",
@@ -4941,6 +4944,7 @@ dependencies = [
  "next-today",
  "next-trace",
  "next-ui",
+ "next-updates",
  "next-workflows",
  "objc2-foundation 0.3.2",
  "serde",

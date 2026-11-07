@@ -233,6 +233,66 @@ fn s10_today_by_keys(cx: &mut TestAppContext) {
     assert_eq!(s.place(), Place::Today);
 }
 
+/// updates (Updates.swift:9): a build that's out waits while a reply is half typed, and for a quiet moment after the
+/// last key; then its prompt shows with the keys; ↩ and Esc wait a moment after it shows, then Esc closes it (Swift's
+/// Later; Next has no Restart Now: it checks and prompts only); ⌃⌘U checks at once and shows how it ended, ↩ (OK)
+/// closes it. This build is 202611061200; the fixture's list has Next's 202611071030 and the Mac app's newer
+/// 202611071500, and the prompt names Next's.
+#[gpui::test]
+fn g_updates_prompt(cx: &mut TestAppContext) {
+    use pointman_next::root::updates::A_UPDATE;
+    use std::time::Duration;
+    let mut s = harness::open(cx);
+    s.update(|r, _| {
+        r.updater = next_updates::Updater::new(next_updates::Channel::Next, Some("202611061200".into()), "0.0.0", next_updates::Feed::Fixture);
+    });
+    let shown = |s: &mut harness::Smoke| s.nodes().iter().any(|(id, n)| *id == A_UPDATE && n.role() == Role::Dialog);
+    let quiet = |s: &mut harness::Smoke| s.update(|r, _| r.last_key = Instant::now() - next_updates::QUIET_FOR);
+    let offer = |s: &mut harness::Smoke| s.with_window(|r, window, cx| r.offer_if_quiet(window, cx));
+    let armed = |s: &mut harness::Smoke| s.update(|r, _| r.update_shown = Some(Instant::now() - next_updates::ARM_AFTER - Duration::from_millis(1)));
+
+    // a reply half typed: the build that's out waits past the quiet time, until it's cleared and the keys are quiet
+    s.channel_with_threads(1);
+    s.press("opt+cmd+r");
+    s.type_text("hi");
+    s.with_window(|r, window, cx| {
+        let feed = r.updater.begin_by_itself(jiff::Timestamp::now()).expect("a numbered build checks");
+        r.updates_read(feed.read(), window, cx);
+    });
+    quiet(&mut s);
+    offer(&mut s);
+    let held_while_typed = !shown(&mut s);
+    s.press("backspace backspace");
+    let cleared = s.reply_text().is_empty();
+    offer(&mut s);
+    let held_after_keys = !shown(&mut s);
+    quiet(&mut s);
+    offer(&mut s);
+    assert!(
+        held_while_typed && cleared && held_after_keys && shown(&mut s),
+        "a build that's out isn't offered while a reply is half typed, nor just after a key; then its prompt shows: held while typed {held_while_typed}, cleared {cleared}, held after keys {held_after_keys}"
+    );
+    assert_eq!(s.focused().0, A_UPDATE, "the prompt has the keys");
+    let title = s.nodes().into_iter().find(|(id, _)| *id == A_UPDATE).and_then(|(_, n)| n.label().map(str::to_string));
+    assert_eq!(title.as_deref(), Some("Pointman Next 202611071030 is out"), "Next's newest, not the Mac app's");
+
+    // its keys wait a moment after it shows (↩ did nothing); then Esc closes it
+    s.press("enter");
+    let early_ignored = shown(&mut s);
+    armed(&mut s);
+    s.press("escape");
+    assert!(early_ignored && !shown(&mut s), "↩ just after it shows did nothing ({early_ignored}); then Esc closed it");
+    assert_eq!(s.read(|r| r.updater.seen.clone()).as_deref(), Some("202611071030"), "and it isn't offered again by itself");
+
+    // ⌃⌘U, Check for Updates…: asked, the prompt shows at once and says how it ended; ↩ (OK) closes it
+    s.press("ctrl+cmd+u");
+    assert!(shown(&mut s), "⌃⌘U shows the prompt at once");
+    assert!(s.read(|r| matches!(r.updater.state, next_updates::State::Out(_))), "the check ended: Next's build is out");
+    armed(&mut s);
+    s.press("enter");
+    assert!(!shown(&mut s) && !s.read(|r| r.updater.prompting), "↩ (OK) closes it");
+}
+
 // ---- 3 to 8: panels (main.swift:4473)
 
 use pointman_next::root::panels::{self, Panel};
@@ -1364,8 +1424,6 @@ needs! {
     g_files_profile_panel => "needs profiles (a profile panel)";
     /// market: Extensions' search, ↩ I h T ⌫ B; ⇧⌘X opens it; the sidebar's lists open as panels
     g_market_extensions_by_keys => "needs the Extensions marketplace (go.extensions)";
-    /// updates: a ready build waits while a reply is half typed; the prompt's Esc and ↩; ⌃⌘U checks
-    g_updates_prompt => "needs the updates prompt";
     /// node: This Mac's node registers from Applications only, names, settings carried over (no keys)
     g_node_this_mac => "needs This Mac's node";
     /// profiles: Tab in the reply box completes /spawn's --profile and then the profile
