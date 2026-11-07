@@ -7,7 +7,7 @@ use crate::{Connection, Device, Extension, FixtureBoard, Machine, Member, Node, 
 
 pub fn profile() -> Member {
     from(json!({"id": "mem_2", "kind": "KIND_PERSON", "handle": "james", "name": "James Briggs",
-                "description": "Builds Pointman", "role": "ROLE_MEMBER", "online": true}))
+                "description": "Builds Pointman", "role": "ROLE_OWNER", "online": true}))
 }
 
 pub fn connection() -> Connection {
@@ -96,8 +96,8 @@ pub const TRACES_REFUSED: &str = "Couldn't change Traces kept for";
 /// Why one who isn't the workspace's owner or an admin can't change it (Swift's footer for them).
 pub const TRACES_NOT_YOURS: &str = "The workspace's owners and admins change it";
 
-/// The fixture's workspace, as GetWorkspace has it: its Traces kept for and your role in it. You're a member unless a
-/// test makes you its owner (`role`).
+/// The fixture's workspace, as GetWorkspace has it: its Traces kept for and your role in it. You're its owner (as the
+/// fixture's profile always was: Machines' Open terminal is an owner's) unless a test makes you a member (`role`).
 #[derive(Debug)]
 pub struct FixtureWorkspace {
     pub trace_days: i32,
@@ -106,7 +106,7 @@ pub struct FixtureWorkspace {
 
 impl Default for FixtureWorkspace {
     fn default() -> Self {
-        FixtureWorkspace { trace_days: TRACE_DAYS, role: pb::member::Role::ROLE_MEMBER }
+        FixtureWorkspace { trace_days: TRACE_DAYS, role: pb::member::Role::ROLE_OWNER }
     }
 }
 
@@ -227,7 +227,9 @@ mod tests {
     #[test]
     fn a_member_reads_traces_kept_for_and_cant_change_it() {
         let mut b = FixtureBoard::new();
-        assert_eq!((b.trace_days(), b.owns_workspace()), (Some(TRACE_DAYS), Some(false)), "a member by default");
+        assert_eq!(b.owns_workspace(), Some(true), "its owner by default (James's workspace)");
+        b.workspace.role = pb::member::Role::ROLE_MEMBER;
+        assert_eq!((b.trace_days(), b.owns_workspace()), (Some(TRACE_DAYS), Some(false)), "a member");
         assert_eq!(b.profile().unwrap().role, pb::member::Role::ROLE_MEMBER, "and the account says so");
         assert_eq!(b.set_trace_days(365), Err(TRACES_NOT_YOURS.into()));
         assert_eq!((b.trace_days(), b.acts().len()), (Some(TRACE_DAYS), 0), "nothing changed, nothing asked");

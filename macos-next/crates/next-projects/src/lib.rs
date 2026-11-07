@@ -516,7 +516,7 @@ impl ProjectsView {
     // MARK: drawing
 
     fn node(&mut self, id: u64, role: Role, label: String, selected: bool, click: bool) -> impl IntoElement + use<> {
-        self.meta.insert(id, Meta { role, label: label.into(), selected, click, adjust: false });
+        self.meta.insert(id, Meta { role, label, selected, click, adjust: false });
         track(&self.rects, id)
     }
 

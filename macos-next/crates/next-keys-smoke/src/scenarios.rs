@@ -1808,6 +1808,7 @@ fn g_settings_window(cx: &mut TestAppContext) {
 fn g_tracekeep_a_members_row_reads(cx: &mut TestAppContext) {
     use next_settings::Side;
     let mut s = harness::open(cx);
+    s.fixture.borrow_mut().workspace.role = next_board::pb::member::Role::ROLE_MEMBER;
     let board = s.read(|r| r.board.clone());
     assert_eq!(board.borrow().trace_days(), Some(90), "the fixture's workspace keeps traces 90 days");
     s.press("cmd+,");

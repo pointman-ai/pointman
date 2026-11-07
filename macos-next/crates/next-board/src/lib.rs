@@ -2415,7 +2415,7 @@ mod tests {
         let b = FixtureBoard::new();
         let me = b.profile().unwrap();
         assert_eq!(me.handle, "james");
-        assert_eq!(me.role, pb::member::Role::ROLE_MEMBER, "a member of the workspace, unless a test makes you its owner");
+        assert_eq!(me.role, pb::member::Role::ROLE_OWNER, "the workspace's owner, unless a test makes you a member");
         assert!(b.connection().live);
         let devices = b.devices();
         assert_eq!(devices.len(), 4);

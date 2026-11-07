@@ -417,7 +417,8 @@ fn share_panes_says_whether_this_mac_shares_and_shows_once_core_lists_it(cx: &mu
 
 #[gpui::test]
 fn traces_kept_for_is_the_workspaces(cx: &mut TestAppContext) {
-    let (v, cx) = windowed(cx, "traces", next_board::fixture());
+    // a member's row: read only
+    let (v, cx) = windowed(cx, "traces", next_board::fixture_with(|f| f.workspace.role = next_board::pb::member::Role::ROLE_MEMBER));
     let (role, label) = row_node(&v, cx, Page::Security, "security.traces");
     assert_eq!(role, Role::Label);
     assert_eq!(label, "Traces kept for, 90 days");
@@ -480,7 +481,7 @@ fn an_owners_traces_kept_for_changes_by_keys_and_a_shorter_time_asks_first(cx: &
         f.nodes.iter().filter(|(_, n)| n.role() == Role::RadioButton).map(|(_, n)| (n.label().unwrap_or_default().to_string(), n.toggled() == Some(Toggled::True))).collect::<Vec<_>>()
     };
     assert_eq!(options(cx), [("30 days".into(), false), ("90 days".into(), true), ("1 year".into(), false), ("Forever".into(), false)]);
-    let note = v.read_with(cx, |v, _| v.rows().iter().filter_map(|r| match &r.kind { Kind::Note(t) => Some(t.clone()), _ => None }).last().unwrap());
+    let note = v.read_with(cx, |v, _| v.rows().iter().filter_map(|r| match &r.kind { Kind::Note(t) => Some(t.clone()), _ => None }).next_back().unwrap());
     assert!(note.ends_with("tokens and cost."), "an owner isn't told who changes it: {note}");
     let days = |b: &SharedBoard| b.borrow().trace_days();
     // → a year, → Forever (sent as itself), → again stays: no wrap
@@ -544,9 +545,11 @@ fn a_change_core_turns_down_goes_back_and_says_why(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_members_traces_kept_for_reads_and_says_who_changes_it(cx: &mut TestAppContext) {
-    let (v, cx) = windowed(cx, "traces-member", next_board::fixture());
+    let mut member = next_board::FixtureBoard::new();
+    member.workspace.role = next_board::pb::member::Role::ROLE_MEMBER;
+    let (v, cx) = windowed(cx, "traces-member", std::rc::Rc::new(std::cell::RefCell::new(member)));
     row_node(&v, cx, Page::Security, "security.traces");
-    let note = v.read_with(cx, |v, _| v.rows().iter().filter_map(|r| match &r.kind { Kind::Note(t) => Some(t.clone()), _ => None }).last().unwrap());
+    let note = v.read_with(cx, |v, _| v.rows().iter().filter_map(|r| match &r.kind { Kind::Note(t) => Some(t.clone()), _ => None }).next_back().unwrap());
     assert!(note.ends_with("The workspace's owners and admins change it."), "{note}");
     v.update(cx, |v, cx| {
         assert!(!v.change(1, cx), "→ has nothing to change");
