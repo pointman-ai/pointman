@@ -92,6 +92,9 @@ pub struct Root {
     divider_room: Cell<Option<(f32, f32)>>,
     /// the thread that was open last, for Files to show
     last_thread: Option<String>,
+    /// the place the window last showed its panels in, before a screen took the columns (a trace popped out of the
+    /// Traces screen goes back to it)
+    panels_place: Option<Place>,
     /// the thread the Files view is on
     files_thread: Option<String>,
     /// a view to give the keyboard to on the next draw
@@ -171,6 +174,7 @@ impl Root {
             layouts: Layouts::default(),
             divider_room: Cell::new(None),
             last_thread: None,
+            panels_place: None,
             files_thread: None,
             focus_view: false,
             posts_view: None,
@@ -261,6 +265,9 @@ impl Root {
     pub fn open_place(&mut self, place: Place) {
         if let Some(t) = self.current_thread() {
             self.last_thread = Some(t);
+        }
+        if !Self::is_view(&self.place) {
+            self.panels_place = Some(self.place.clone());
         }
         self.items = self.place_items(&place);
         self.place = place;
@@ -1189,7 +1196,11 @@ impl Render for Root {
 impl Root {
     /// whether the middle and right columns are one trace or telemetry view
     fn shows_view(&self) -> bool {
-        matches!(self.place, Place::Traces | Place::Telemetry | Place::Projects | Place::Files | Place::Workflows | Place::Terminals)
+        Self::is_view(&self.place)
+    }
+
+    fn is_view(place: &Place) -> bool {
+        matches!(place, Place::Traces | Place::Telemetry | Place::Projects | Place::Files | Place::Workflows | Place::Terminals)
     }
 
     /// The trace navigator or the telemetry board for the place, made the first time it's wanted and given to the
@@ -1201,6 +1212,7 @@ impl Root {
                 if self.traces.is_none() {
                     let v = next_trace::view(self.board.clone(), cx);
                     a11y::add_screen_for(cx, id, &v);
+                    Root::watch_navigator(&v, window, cx);
                     self.traces = Some(v);
                 }
                 let v = self.traces.clone()?;
