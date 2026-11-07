@@ -99,6 +99,8 @@ struct State {
     terminal_config: next_board::TerminalConfig,
     /// your `app.mac.updates` (GetConfig); None until core has said (on, app.toml's default)
     mac_updates: Option<bool>,
+    /// who controls a machine's panes from another device, as `pane.controlled` said (the banner's, EXT-60)
+    controlled: next_board::controlled::Controlled,
     /// this Mac's device's `shares`, as ListDevices has it; None until it's listed
     shares_panes: Option<bool>,
     /// post id -> its thread, as GetPost said; None: core didn't give one (gone, not yours), so it isn't asked again
@@ -673,6 +675,11 @@ fn apply(shared: &Shared, event: pb::Event) {
         Some(P::ConfigUpdated(_)) => shared.want(Want::Config),
         // pinned or unpinned, here or on another device: your pins again (an event's pin has no names for its row)
         Some(P::PinAdded(_) | P::PinRemoved(_)) => shared.want(Want::Pins),
+        // a pane of yours controlled from a device, or no longer: this Mac's banner, if it names this Mac (EXT-60)
+        Some(P::PaneControlled(c)) => {
+            shared.state.lock().unwrap().controlled.take(&c, next_board::unix_now());
+            shared.changed();
+        }
         // a held trace's run did more, or one started or ended: its newest page again
         Some(P::RunEvents(_)) => traces::heard(shared, Some(thread.as_str()).filter(|t| !t.is_empty())),
         Some(P::RunUpdated(r)) => {
@@ -1061,6 +1068,10 @@ impl Board for LiveBoard {
         self.shared.state.lock().unwrap().mac_updates.unwrap_or(true)
     }
 
+    fn controlled(&self) -> next_board::controlled::Controlled {
+        self.shared.state.lock().unwrap().controlled.clone()
+    }
+
     fn shares_panes(&self) -> Option<bool> {
         self.shared.state.lock().unwrap().shares_panes
     }
@@ -1424,6 +1435,34 @@ mod tests {
         assert!(!away);
         assert_eq!(next_board::row_action(false, away, b.device_state().as_ref()), next_board::RowAction::OpenHere);
         assert_eq!(b.nodes().len(), 1, "updated in place");
+    }
+
+    /// Core's `pane.controlled` (as the stream sends it) is kept for the banner, and one with no `until` ends it; the
+    /// view draws again each time.
+    #[test]
+    fn pane_controlled_keeps_a_grant_until_one_ends_it() {
+        let (url, _) = next_device::stand_in::core(|_, _, _| (200, json!({})));
+        let b = LiveBoard::open(&url, "tok");
+        let until = next_board::controlled::rfc3339(next_board::unix_now() + 3600);
+        let said = |until: Option<&str>| -> pb::Event {
+            let mut c = json!({"pane": {"id": "pane_31"}, "machine": {"name": "studio"}, "extension": {"id": "screen"},
+                "by": {"id": "mem_9", "name": "james"}, "device": {"id": "dev_4", "name": "James's iPad"}});
+            if let Some(u) = until {
+                c["until"] = json!(u);
+            }
+            serde_json::from_value(json!({"paneControlled": c})).unwrap()
+        };
+        let v = b.version();
+        apply(&b.shared, said(Some(&until)));
+        assert!(b.version() > v, "the view draws again");
+        let now = next_board::unix_now();
+        let c = b.controlled();
+        let here = c.here(Some("studio"), None, now);
+        assert_eq!(here.len(), 1);
+        assert_eq!(next_board::controlled::words(here[0], None), "@james is controlling this Mac from James's iPad");
+        assert!(c.here(Some("nixos"), None, now).is_empty(), "another Mac's banner shows nothing");
+        apply(&b.shared, said(None));
+        assert!(b.controlled().here(Some("studio"), None, now).is_empty(), "ended");
     }
 
     #[test]

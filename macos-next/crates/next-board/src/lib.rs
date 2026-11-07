@@ -20,6 +20,7 @@ pub use pb::{GetWorkflowResponse, Workflow, WorkflowEvent, WorkflowGraph, Workfl
 mod workflows;
 pub use pb::{CreateNoteRequest, File, FilePost, FileSummary, FileVersion, Folder, ListThreadFilesResponse, Note, Rendition};
 
+pub mod controlled;
 pub mod files;
 pub mod machines;
 
@@ -674,6 +675,10 @@ pub trait Board {
     fn mac_updates(&self) -> bool {
         true
     }
+    /// who controls this Mac's panes from another device, as core's `pane.controlled` events have said (controlled.rs)
+    fn controlled(&self) -> controlled::Controlled {
+        Default::default()
+    }
     /// whether this device shares its panes with your other devices that share (its `Device.shares`, unset: no);
     /// None while core doesn't list this device
     fn shares_panes(&self) -> Option<bool> {
@@ -855,6 +860,9 @@ pub struct FixtureBoard {
     pub pins: Option<Vec<Pin>>,
     /// Machines' status, runs, parts, permission rules and new agents (machines.rs)
     pub machines: machines::MachinesFixture,
+    /// grants on machines, as `pane.controlled` would bring them (controlled.rs); none unless a test or
+    /// POINTMAN_NEXT_CONTROLLED puts one here
+    pub controlled: controlled::Controlled,
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -1013,7 +1021,7 @@ impl FixtureBoard {
             ("thr_30003".to_string(), response_of(BLOCKS))];
         FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), mac_updates: true,
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
-            machines: Default::default() }
+            machines: Default::default(), controlled: controlled_from_env() }
     }
 
     /// The inputs answered as taken so far, applied to the panes' content as an extension would: a row ticked, a form's
@@ -1140,6 +1148,16 @@ pub fn iso(secs: i64) -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
+}
+
+/// POINTMAN_NEXT_CONTROLLED=<machine>: the fixture has James controlling that machine's screen pane from his iPad for an
+/// hour, as `pane.controlled` would say it (to see the banner without a board).
+fn controlled_from_env() -> controlled::Controlled {
+    let mut c = controlled::Controlled::default();
+    if let Some(machine) = std::env::var("POINTMAN_NEXT_CONTROLLED").ok().filter(|m| !m.trim().is_empty()) {
+        c.take(&controlled::fixture_grant(machine.trim(), "pane_31", unix_now() + 3600), unix_now());
+    }
+    c
 }
 
 pub fn unix_now() -> i64 {
@@ -1659,6 +1677,10 @@ impl Board for FixtureBoard {
 
     fn mac_updates(&self) -> bool {
         self.mac_updates
+    }
+
+    fn controlled(&self) -> controlled::Controlled {
+        self.controlled.clone()
     }
 
     fn post_thread(&self, post: &str) -> Option<String> {
