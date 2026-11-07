@@ -24,9 +24,11 @@ pub mod files;
 
 pub mod pane_input;
 pub mod terminal_stream;
+pub mod today;
 pub mod trace_pages;
 pub use pane_input::{PaneAnswer, PaneInput, WAITS, pane_closed};
 pub use terminal_stream::{TermFrame, TermInput, TerminalStream};
+pub use today::TodayAnswer;
 
 /// What the sidebar's badges say.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -640,6 +642,31 @@ pub trait Board {
     fn shares_panes(&self) -> Option<bool> {
         None
     }
+
+    // Today (docs/dev/today.md; next-today). Defaults say "not yet", so a board that hasn't these still builds.
+
+    /// Today: your sections in your order, core's with their blocks (`GetToday`); None until it's read
+    fn today(&self) -> Option<today::Today> {
+        None
+    }
+    /// Sends what you did on a Today section's block, as the Swift app's TodayStore does (`InputTodaySection`: the
+    /// section, the block's name, the input): a number to ask `today_answer` by. Err at once when it can't go.
+    fn today_input(&mut self, _section: &str, _block: &str, _input: today::TodayInput) -> Result<u64, String> {
+        Err("Today's inputs: not in Pointman Next yet".into())
+    }
+    /// what came of an input `today_input` sent: waiting, taken (its section as it is now) or refused and why; None
+    /// for a number it never gave
+    fn today_answer(&self, _ticket: u64) -> Option<TodayAnswer> {
+        None
+    }
+    /// your todos' days, newest first, with how many were done and left open (`ListTodoDays`); None until read
+    fn todo_days(&self) -> Option<Vec<today::TodoDay>> {
+        None
+    }
+    /// a day's todos (`ListTodos` with `day`, YYYY-MM-DD): those done that day and those left open; None until read
+    fn todos(&self, _day: &str) -> Option<today::ListTodosResponse> {
+        None
+    }
     /// the thread a post is in, as far as this board knows (a link names a post alone): None until it's found. A
     /// live board asks core for one it hasn't loaded, and its version goes up when the answer comes.
     fn post_thread(&self, _post: &str) -> Option<String> {
@@ -758,6 +785,8 @@ pub struct FixtureBoard {
     pub links_open: LinksOpen,
     /// your `app.today.sections`
     pub today_sections: Vec<String>,
+    /// your todos and what's been done on Today (today.rs)
+    pub today: today::TodayFixture,
     /// this device's `shares` (None: core doesn't list it)
     pub shares_panes: Option<bool>,
     /// your `app.panes.terminal.*`
@@ -931,7 +960,7 @@ impl FixtureBoard {
         }
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
             ("thr_30003".to_string(), response_of(BLOCKS))];
-        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), shares_panes: Some(false), terminal_config: TerminalConfig::default(),
+        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(),
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, pane_lapse: false, pane_sent: vec![], pane_given: Default::default() }
     }
 
@@ -993,6 +1022,15 @@ fn block_path(blocks: &[Value], name: &str) -> Option<String> {
 pub const FIXTURE_MOST: usize = 100 << 20;
 
 impl FixtureBoard {
+    /// A thread's newest post as Today's card says it: (its id, its author, its first line).
+    fn last_post(&self, thread: &str) -> Option<(String, String, String)> {
+        let (_, posts) = self.posts.iter().find(|(t, _)| t == thread)?;
+        let p = posts.last()?;
+        let text = serde_json::to_value(p).ok().and_then(|v| v["blocks"].as_array().and_then(|b| b.iter().find_map(|b| b["text"]["markdown"].as_str().map(str::to_string)))).unwrap_or_default();
+        let author = serde_json::to_value(p).ok().and_then(|v| v["author"]["handle"].as_str().or(v["author"]["name"].as_str()).map(str::to_string)).unwrap_or_default();
+        Some((p.id.clone(), author, text.lines().next().unwrap_or_default().to_string()))
+    }
+
     /// Bench fixture: makes `thread` hold `n` posts (its own, repeated with fresh ids), for the latency bench.
     pub fn inflate(&mut self, thread: &str, n: usize) {
         let Some((_, posts)) = self.posts.iter_mut().find(|(t, _)| t == thread) else { return };
@@ -1502,6 +1540,30 @@ impl Board for FixtureBoard {
 
     fn shares_panes(&self) -> Option<bool> {
         self.shares_panes
+    }
+
+    fn today(&self) -> Option<today::Today> {
+        Some(self.today.page(&self.today_sections, &self.needs_you(), &|t| self.last_post(t)))
+    }
+
+    fn today_input(&mut self, section: &str, block: &str, input: today::TodayInput) -> Result<u64, String> {
+        let needs = self.needs_you();
+        let last: Vec<(String, Option<(String, String, String)>)> = needs.iter().map(|t| (t.id.clone(), self.last_post(&t.id))).collect();
+        let lookup = move |t: &str| last.iter().find(|(id, _)| id == t).and_then(|(_, p)| p.clone());
+        let id = section.to_string();
+        Ok(self.today.send(section, block, input, |f| f.section(&id, &needs, &lookup)))
+    }
+
+    fn today_answer(&self, ticket: u64) -> Option<TodayAnswer> {
+        self.today.answer(ticket)
+    }
+
+    fn todo_days(&self) -> Option<Vec<today::TodoDay>> {
+        Some(self.today.days())
+    }
+
+    fn todos(&self, day: &str) -> Option<today::ListTodosResponse> {
+        self.today.todos(day)
     }
 
     fn terminal_config(&self) -> TerminalConfig {
