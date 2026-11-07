@@ -345,6 +345,30 @@ fn s08_typing_goes_with_the_focus(cx: &mut TestAppContext) {
     assert!(s.read(|r| r.post_ix).is_some(), "and its posts take j");
 }
 
+/// 8 (the tree), by keys alone, as keys-smoke-ax.sh presses them: a new thread panel (1) holds the window's views,
+/// empty, until the list opens a thread into it. ⌃W h from it would pass the panel on its left, which takes them back,
+/// so it moves to the left first (⌃⇧⌘←); ⌃W h then reaches the list, and gg j opens the second thread in it. Both
+/// threads' posts are then in the tree, each list named for its own.
+#[gpui::test]
+fn s08_two_thread_panels_by_keys(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    in_the_posts(&mut s, 4);
+    let titles = s.read(|r| [r.items[0].title.clone(), r.items[1].title.clone()]);
+    s.press("ctrl+w>v 1 ctrl+shift+cmd+left ctrl+w>h g>g j");
+    assert_eq!(s.area(), Area::List, "the list has the keys");
+    let row = s.panels();
+    assert_eq!(row.iter().map(|t| panel_kind(&mut s, *t)).collect::<Vec<_>>(), ["thread", "thread"]);
+    let mut lists: Vec<String> = s
+        .nodes()
+        .into_iter()
+        .filter_map(|(_, n)| n.label().filter(|l| l.starts_with("Posts in ")).map(str::to_string))
+        .collect();
+    lists.sort();
+    let mut want = titles.map(|t| format!("Posts in {t}")).to_vec();
+    want.sort();
+    assert_eq!(lists, want, "both threads' posts, each list named for its own");
+}
+
 /// 8 (the tree). two thread panels side by side: both threads' posts and both reply boxes are in the tree at once, each
 /// list named for its thread and its posts named, at ids scoped by its panel; a click on the left one's post, from the
 /// tree, selects it in the left panel and nowhere else
@@ -761,16 +785,22 @@ fn g_refs_says_why_where_it_has_none(cx: &mut TestAppContext) {
 
 // ---- 4. ⌘B (main.swift:4489)
 
-/// 4. ⌘B hides the sidebar and shows it again
+/// 4. ⌘B hides the sidebar and shows it again, in the tree too. Every frame's tree goes through macOS's adapter's
+/// consumer (the harness's `draw`): the one after ⌘B made it panic and the app abort, the hidden sidebar's nodes still
+/// sent with nothing listing them.
 #[gpui::test]
 fn s04_cmd_b_hides_and_shows_the_sidebar(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
+    let sidebar = |s: &mut harness::Smoke| s.nodes().iter().any(|(_, n)| n.label() == Some("Sidebar"));
     assert!(s.read(|r| r.sidebar_shown));
+    assert!(sidebar(&mut s), "the sidebar is in the tree");
     s.press("cmd+b");
     assert!(!s.read(|r| r.sidebar_shown), "⌘B hides the sidebar");
+    assert!(!sidebar(&mut s), "and the tree has no sidebar");
     assert_ne!(s.area(), Area::Sidebar, "the keys leave the hidden sidebar");
     s.press("cmd+b");
     assert!(s.read(|r| r.sidebar_shown), "⌘B shows it again");
+    assert!(sidebar(&mut s), "in the tree too");
     assert_eq!(s.place(), Place::Today, "and nothing else moved");
 }
 

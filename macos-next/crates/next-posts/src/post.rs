@@ -116,7 +116,6 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
             .text_size(rems(0.62))
             .font_family(MONO)
             .text_color(with_alpha(p.dim, 0.0))
-            .group_hover(SharedString::from(format!("g-{}", post.id)), |s| s.text_color(p.dim))
             .child(fmt::time(at, now))
             .into_any_element()
     };
@@ -129,7 +128,6 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
         .justify_center()
         .px(rems(1.0))
         .py(rems(if item.show_header { 0.55 } else { 0.1 }))
-        .hover(|s| s.bg(with_alpha(p.text, 0.04)))
         .child(track(&ctx.rects, base))
         .child(div().w_full().max_w(rems(41.0)).flex().gap(rems(0.75)).child(gutter).child(body))
         .into_any_element()

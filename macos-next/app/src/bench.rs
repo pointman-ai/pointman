@@ -194,18 +194,18 @@ pub async fn run(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, n: usize
     let mut hv = vec![];
     for i in 0..hover_n {
         let y = if i % 2 == 0 { 260.0 } else { 520.0 };
-        hv.push(
-            timed(cx, h, move |_, w, _| {
-                // GPUI's dispatch_event is private: a hover change makes the window refresh, so time that
-                let _ = y;
-                w.refresh();
-            })
-            .await,
-        );
+        hv.push(timed(cx, h, move |r, _, cx| r.bench_hover(y, cx)).await);
         settle(cx, 60).await;
     }
-    rows.push(row("hover (full-window redraw, 1,000-post thread)", &hv));
-    stalls("hover (full-window redraw, 1,000-post thread)", &hv, &mut stall_log);
+    rows.push(row("hover (pointer moves to another post row, 1,000-post thread)", &hv));
+    stalls("hover (pointer moves to another post row, 1,000-post thread)", &hv, &mut stall_log);
+    // the old proxy: a whole-window refresh, which is what each hover change did before round 4
+    let mut hv0 = vec![];
+    for _ in 0..hover_n.min(100) {
+        hv0.push(timed(cx, h, |_, w, _| w.refresh()).await);
+        settle(cx, 60).await;
+    }
+    rows.push(row("hover, before round 4 (whole-window refresh)", &hv0));
     if only_hover {
         let _ = std::fs::write(&out, serde_json::to_string_pretty(&serde_json::json!({"n": n, "rows": rows, "stalls_over_33ms": stall_log})).unwrap());
         let _ = cx.update(|cx| cx.quit());
@@ -269,11 +269,27 @@ pub async fn run(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, n: usize
     stalls("scroll fling, first 2 frames (150 ms idle before)", &first_two, &mut stall_log);
     // the display link stops a second after the last input: the first frame after that
     let mut idle = vec![];
+    let mut idle_renders: std::collections::BTreeMap<&'static str, u64> = Default::default();
     for k in 0..(n / 2).max(10) {
         settle(cx, 1500).await;
         let sign = if k % 2 == 0 { 1.0 } else { -1.0 };
+        let _ = gpui::frame_stats::take_renders();
         idle.push(timed(cx, h, move |r, _, cx| r.bench_scroll(sign * 40.0, cx)).await);
+        for (v, c) in gpui::frame_stats::take_renders() {
+            *idle_renders.entry(v).or_default() += c;
+        }
     }
+    // the same wait, then the pointer moves to another row: is it the pause or the scroll that costs?
+    let mut idle_hover = vec![];
+    for k in 0..(n / 2).max(10) {
+        settle(cx, 1500).await;
+        let y = if k % 2 == 0 { 260.0 } else { 520.0 };
+        idle_hover.push(timed(cx, h, move |r, _, cx| r.bench_hover(y, cx)).await);
+    }
+    rows.push(row("first frame after 1.5 s idle (pointer to another row)", &idle_hover));
+    stalls("first frame after 1.5 s idle (pointer to another row)", &idle_hover, &mut stall_log);
+    let nidle = (n / 2).max(10) as f64;
+    rows.push(serde_json::json!({"name": "per first-frame-after-idle: render() calls and items built", "per_frame": idle_renders.iter().map(|(v, c)| (*v, *c as f64 / nidle)).collect::<Vec<_>>()}));
     rows.push(row("first frame after 1.5 s idle (scroll)", &idle));
     stalls("first frame after 1.5 s idle (scroll)", &idle, &mut stall_log);
     let spikes: Vec<(usize, f64)> = fr.iter().enumerate().filter(|(_, x)| x.total > 16.0).map(|(i, x)| (i % 60, x.total)).collect();

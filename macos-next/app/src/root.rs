@@ -1146,7 +1146,29 @@ impl Render for Root {
             .when(beside.is_some(), |d| d.min_w(rems(20.)))
             .child(track(&self.rects, A_POSTS))
             .child(div().px_3().py_2().border_b_1().border_color(p.edge).font_weight(gpui::FontWeight::SEMIBOLD).child(title.unwrap_or_else(|| "No thread open".into())))
-            .child(div().relative().flex_1().w_full().min_h_0().when_some(posts_view, |d, v| d.child(v)))
+            .child({
+                // the row under the pointer is its own small view over the posts: moving the pointer draws it, not the thread
+                let tv = self.posts_view.clone();
+                let (tv2, tv3) = (tv.clone(), tv.clone());
+                div()
+                    .relative()
+                    .flex_1()
+                    .w_full()
+                    .min_h_0()
+                    .when_some(posts_view, |d, v| d.child(v))
+                    .when_some(tv.as_ref(), |d, v| d.child(v.read(cx).hover_view()))
+                    .on_mouse_move(move |e, _, cx| {
+                        if let Some(v) = &tv2 {
+                            let (row, hover) = (v.read(cx).hover_row(e.position), v.read(cx).hover_view());
+                            hover.update(cx, |h, cx| h.set(row, cx));
+                        }
+                    })
+                    .on_scroll_wheel(move |_, _, cx| {
+                        if let Some(v) = &tv3 {
+                            v.read(cx).hover_view().update(cx, |h, cx| h.set(None, cx));
+                        }
+                    })
+            })
             .child(div().relative().border_t_1().border_color(p.edge).child(self.reply.clone()));
         let panels = self.panels_element(thread_column.into_any_element(), cx);
         // the terminal beside the thread: on the window's right, as the SwiftUI app's panel; the divider between them
@@ -1364,6 +1386,16 @@ impl Root {
         }
     }
 
+    /// the latency bench's pointer: moves it to `y` below the list's top, as the mouse-move handler does
+    #[cfg(feature = "bench")]
+    pub fn bench_hover(&mut self, y: f32, cx: &mut Context<Self>) {
+        if let Some(v) = self.posts_view.clone() {
+            let vp = v.read(cx).list_viewport();
+            let row = v.read(cx).hover_row(gpui::point(vp.center().x, vp.top() + px(y)));
+            v.read(cx).hover_view().update(cx, |h, cx| h.set(row, cx));
+        }
+    }
+
     /// the latency bench: opens a thread's trace in the navigator
     #[cfg(feature = "bench")]
     pub fn bench_open_trace(&mut self, thread: &str, cx: &mut Context<Self>) {
@@ -1446,8 +1478,8 @@ impl Screen for Root {
             v.sort();
             v
         };
-        // the sidebar
-        let side = visible(A_SIDE_ROW, self.rows.len());
+        // the sidebar, while it's shown (⌘B)
+        let side = if self.sidebar_shown { visible(A_SIDE_ROW, self.rows.len()) } else { vec![] };
         for i in &side {
             let (role, label) = match &self.rows[*i] {
                 Row::Item { title, badge, .. } => (Role::ListItem, badge.map_or(title.clone(), |n| format!("{title}, {n}"))),
@@ -1467,7 +1499,9 @@ impl Screen for Root {
         sidebar.set_label("Sidebar");
         sidebar.set_children(side.iter().map(|i| NodeId(A_SIDE_ROW + *i as u64)).collect::<Vec<_>>());
         bounds(A_SIDE, &mut sidebar);
-        nodes.push((NodeId(A_SIDE), sidebar));
+        if self.sidebar_shown {
+            nodes.push((NodeId(A_SIDE), sidebar));
+        }
         // the middle column and the reply box: not there while a trace, telemetry or projects view fills the window
         let columns = !self.shows_view();
         let its = if columns { visible(A_THREAD_ROW, self.items.len()) } else { vec![] };

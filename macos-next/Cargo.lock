@@ -3742,6 +3742,7 @@ dependencies = [
 name = "next-keys-smoke"
 version = "0.0.0"
 dependencies = [
+ "accesskit_consumer",
  "gpui",
  "gpui-a11y",
  "next-actions",

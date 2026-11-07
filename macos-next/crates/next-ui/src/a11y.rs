@@ -288,6 +288,16 @@ pub fn nodes(cx: &App, window: WindowId) -> Vec<(NodeId, Node)> {
     build(&h, cx, gpui::size(gpui::px(0.), gpui::px(0.)), None).0
 }
 
+/// The update the window's tree would be sent with now (what `request` sends), for tests that hand it to macOS's
+/// adapter's consumer, as the app's window does.
+pub fn tree_update(cx: &App, window: &Window) -> TreeUpdate {
+    let Some(host) = host_of(cx, window.window_handle().window_id()) else {
+        return TreeUpdate { nodes: vec![(NodeId(0), Node::new(Role::Window))], tree: Some(TreeInfo::new(NodeId(0))), tree_id: TreeId::ROOT, focus: NodeId(0) };
+    };
+    let h = host.borrow();
+    update_of(&h, cx, window)
+}
+
 /// The node the window's tree would send as focused now (what `request` sends), for tests. Never the window's own
 /// node (0) while a screen is shown.
 pub fn focused(cx: &App, window: &Window) -> NodeId {
@@ -379,6 +389,7 @@ fn build(h: &Host, cx: &App, size: gpui::Size<gpui::Pixels>, window: Option<&Win
             nodes.extend(f.nodes);
         }
     }
+    let mut nodes = hung(nodes, &roots);
     let has = |id: NodeId| nodes.iter().any(|(n, _)| *n == id);
     // the last claim whose node is in the tree, else the input GPUI's focus is in, else the window's root view
     let focus = claims
@@ -395,6 +406,29 @@ fn build(h: &Host, cx: &App, size: gpui::Size<gpui::Pixels>, window: Option<&Win
     root.set_children(roots);
     nodes.push((NodeId(0), root));
     (nodes, focus)
+}
+
+/// The nodes that hang from the screens' top nodes, each once. macOS's adapter (accesskit_consumer) panics, and the app
+/// aborts, on an update with a node it already has that changed but that no node lists as a child (the sidebar's, as
+/// ⌘B hid it), or with a node it hasn't had sent twice.
+fn hung(nodes: Vec<(NodeId, Node)>, roots: &[NodeId]) -> Vec<(NodeId, Node)> {
+    let mut at: HashMap<NodeId, usize> = HashMap::with_capacity(nodes.len());
+    for (i, (id, _)) in nodes.iter().enumerate() {
+        at.entry(*id).or_insert(i);
+    }
+    let mut keep = vec![false; nodes.len()];
+    let mut stack: Vec<NodeId> = roots.to_vec();
+    while let Some(id) = stack.pop() {
+        let Some(&i) = at.get(&id) else { continue };
+        if std::mem::replace(&mut keep[i], true) {
+            continue;
+        }
+        stack.extend(nodes[i].1.children().iter().copied());
+    }
+    if keep.iter().all(|k| *k) {
+        return nodes;
+    }
+    nodes.into_iter().zip(keep).filter_map(|(n, k)| k.then_some(n)).collect()
 }
 
 /// The node of a shown screen's input (`focus_handles`) that has GPUI's focus, or failing that, holds it.
@@ -544,6 +578,83 @@ mod tests {
         fn act(&mut self, _: &ActionRequest, _: &mut Context<Self>) -> bool {
             false
         }
+    }
+
+    /// a screen whose top node 40 lists its part 41 only while it's shown but sends 41 either way, named for which (as
+    /// Root sent its sidebar while ⌘B hid it), and that can send a new node, 42, twice
+    struct Hiding {
+        shown: Rc<Cell<bool>>,
+        twice: Rc<Cell<bool>>,
+    }
+
+    impl Render for Hiding {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            gpui::Empty
+        }
+    }
+
+    impl Screen for Hiding {
+        fn rects(&self) -> Rects {
+            Rects::default()
+        }
+        fn fragment(&self, _: &App) -> Fragment {
+            let shown = self.shown.get();
+            let mut part = Node::new(Role::List);
+            part.set_label(if shown { "Part" } else { "Part, hidden" });
+            let mut top = Node::new(Role::Group);
+            let mut kids = if shown { vec![NodeId(41)] } else { vec![] };
+            let mut nodes = vec![(NodeId(41), part)];
+            if self.twice.get() {
+                kids.push(NodeId(42));
+                nodes.push((NodeId(42), Node::new(Role::Button)));
+                nodes.push((NodeId(42), Node::new(Role::Button)));
+            }
+            top.set_children(kids);
+            nodes.push((NodeId(40), top));
+            Fragment { root: NodeId(40), nodes, focus: None }
+        }
+        fn act(&mut self, _: &ActionRequest, _: &mut Context<Self>) -> bool {
+            false
+        }
+    }
+
+    /// The adapter's side of an update (AppKit's notifications): nothing to tell here.
+    struct Unheard;
+
+    impl accesskit_consumer::TreeChangeHandler for Unheard {
+        fn node_added(&mut self, _: &accesskit_consumer::NodeRef) {}
+        fn node_updated(&mut self, _: &accesskit_consumer::NodeRef, _: &accesskit_consumer::NodeRef) {}
+        fn focus_moved(&mut self, _: Option<&accesskit_consumer::NodeRef>, _: Option<&accesskit_consumer::NodeRef>) {}
+        fn node_removed(&mut self, _: &accesskit_consumer::NodeRef) {}
+    }
+
+    /// Only nodes that hang from the window are sent, each once: macOS's adapter panicked (and the app aborted) on the
+    /// update after a node it had stopped being anyone's child while it changed, and on a new node sent twice.
+    #[gpui::test]
+    fn the_tree_sends_only_what_hangs_from_the_window_once(cx: &mut TestAppContext) {
+        let (shown, twice) = (Rc::new(Cell::new(true)), Rc::new(Cell::new(false)));
+        let (s, t) = (shown.clone(), twice.clone());
+        let (hiding, cx) = cx.add_window_view(move |window, cx| {
+            attach_untethered(window, cx, "Hiding");
+            Hiding { shown: s, twice: t }
+        });
+        cx.update(|_, cx| add_screen(cx, &hiding));
+        let ids = |u: &TreeUpdate| u.nodes.iter().map(|(id, _)| id.0).collect::<Vec<_>>();
+        let first = sent(cx);
+        assert!(ids(&first).contains(&41), "the part while it's shown");
+        let mut tree = accesskit_consumer::Tree::new(first, true);
+
+        shown.set(false);
+        let hidden = sent(cx);
+        assert!(!ids(&hidden).contains(&41), "the hidden part isn't sent");
+        tree.update_and_process_changes(hidden, &mut Unheard);
+
+        shown.set(true);
+        twice.set(true);
+        let again = sent(cx);
+        assert_eq!(ids(&again).iter().filter(|id| **id == 42).count(), 1, "a node sent twice goes once");
+        assert!(ids(&again).contains(&41), "the part is back");
+        tree.update_and_process_changes(again, &mut Unheard);
     }
 
     /// What macOS's adapter answers AXFocusedUIElement with, for this tree in a key window: accesskit_macos's `focus`
