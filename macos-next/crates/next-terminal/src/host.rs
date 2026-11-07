@@ -137,11 +137,122 @@ pub struct TermIvars {
     cb: RefCell<Option<Arc<Callbacks>>>,
     /// where GPUI draws over the terminal, in the clipping view's coordinates: clicks there are GPUI's
     holes: RefCell<Vec<CGRect>>,
+    ime: Compose,
+}
+
+/// The input method's side of the keys. Plain Rust: AppKit calls it from the view, and it tells Ghostty through
+/// `Ghostty`, so the key path is tested without a window.
+#[derive(Default)]
+struct Compose {
     /// the input method's text, not yet committed: a dead key's accent (⌥e), Japanese before it's converted. Ghostty
     /// draws it at the cursor (its preedit); nothing goes to the program until it's committed.
     marked: RefCell<String>,
     /// while a key down is in AppKit's input method: what it committed (`insertText:`), sent with that key after
     committed: RefCell<Option<Vec<String>>>,
+}
+
+/// What the key path says to Ghostty: the view's surface (`ToSurface`), or a test's record.
+trait Ghostty {
+    /// the marked text, drawn at the cursor; none clears it
+    fn preedit(&self, text: Option<&str>);
+    /// what the input method commits outside a key (the character viewer, dictation)
+    fn text(&self, text: &str);
+    /// the key down itself, with what it types; `composing`: the input method still has it, so nothing is sent
+    fn key(&self, text: Option<String>, composing: bool);
+}
+
+impl Compose {
+    /// As Ghostty's own AppKit view does it: the key goes through AppKit's input method first (`interpret`, which
+    /// calls `mark` and `insert` back), so a dead key or an IME can mark text and commit it; then Ghostty gets the key,
+    /// with what was committed as its text, else its own (`own`), marked as composing while the input method has it.
+    fn key_down(&self, g: &impl Ghostty, interpret: impl FnOnce(), own: impl FnOnce() -> Option<String>) {
+        let marked_before = self.has_marked();
+        *self.committed.borrow_mut() = Some(vec![]);
+        interpret();
+        let committed = self.committed.borrow_mut().take().unwrap_or_default();
+        self.sync(g, marked_before);
+        if committed.is_empty() {
+            let composing = self.has_marked() || marked_before;
+            g.key(own(), composing);
+        } else {
+            for text in committed {
+                g.key(Some(text), false);
+            }
+        }
+    }
+
+    /// `setMarkedText:`
+    fn mark(&self, g: &impl Ghostty, text: String) {
+        *self.marked.borrow_mut() = text;
+        // outside a key (picking from the candidate window): Ghostty's preedit follows now
+        if self.committed.borrow().is_none() {
+            self.sync(g, true);
+        }
+    }
+
+    /// `insertText:`: inside a key, kept for it; outside one, typed text
+    fn insert(&self, g: &impl Ghostty, text: String) {
+        self.unmark(g);
+        if let Some(acc) = self.committed.borrow_mut().as_mut() {
+            acc.push(text);
+            return;
+        }
+        if !text.is_empty() {
+            g.text(&text);
+        }
+    }
+
+    fn unmark(&self, g: &impl Ghostty) {
+        if self.has_marked() {
+            self.marked.borrow_mut().clear();
+            self.sync(g, true);
+        }
+    }
+
+    fn has_marked(&self) -> bool {
+        !self.marked.borrow().is_empty()
+    }
+
+    /// Ghostty's preedit follows the marked text; cleared only when there was some (`clear`).
+    fn sync(&self, g: &impl Ghostty, clear: bool) {
+        let marked = self.marked.borrow().clone();
+        if !marked.is_empty() {
+            g.preedit(Some(&marked));
+        } else if clear {
+            g.preedit(None);
+        }
+    }
+}
+
+/// The view's surface, for the key path: the key down it's handling (none outside one, from the input method).
+struct ToSurface<'a> {
+    view: &'a TermView,
+    s: g::Surface,
+    key: Option<(&'a NSEvent, NSEventModifierFlags, u32)>,
+}
+
+impl Ghostty for ToSurface<'_> {
+    fn preedit(&self, text: Option<&str>) {
+        if self.s.is_null() {
+            return;
+        }
+        match text {
+            Some(t) => unsafe { g::ghostty_surface_preedit(self.s, t.as_ptr() as *const c_char, t.len()) },
+            None => unsafe { g::ghostty_surface_preedit(self.s, std::ptr::null(), 0) },
+        }
+    }
+
+    fn text(&self, text: &str) {
+        if !self.s.is_null() {
+            unsafe { g::ghostty_surface_text(self.s, text.as_ptr() as *const c_char, text.len()) };
+        }
+    }
+
+    fn key(&self, text: Option<String>, composing: bool) {
+        if let Some((event, tflags, action)) = self.key {
+            self.view.key(event, tflags, action, text, composing);
+        }
+    }
 }
 
 define_class!(
@@ -184,9 +295,7 @@ define_class!(
             false
         }
 
-        /// As Ghostty's own AppKit view does it: the key goes through AppKit's input method first (`interpretKeyEvents`),
-        /// so a dead key or an IME can mark text and commit it; then Ghostty gets the key, with what was committed as
-        /// its text, or marked as composing so it isn't sent while the input method still has it.
+        /// AppKit's input method has the key first (`interpretKeyEvents`), then Ghostty (`Compose::key_down`).
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
             let s = self.surface();
@@ -196,20 +305,12 @@ define_class!(
             let action = if unsafe { event.isARepeat() } { g::KEY_REPEAT } else { g::KEY_PRESS };
             let tflags = translation_flags(event, s);
             let translated = translation_event(event, tflags);
-            let marked_before = self.has_marked();
-            *self.ivars().committed.borrow_mut() = Some(vec![]);
-            unsafe { self.interpretKeyEvents(&NSArray::from_retained_slice(&[translated.clone()])) };
-            let committed = self.ivars().committed.borrow_mut().take().unwrap_or_default();
-            self.sync_preedit(marked_before);
-            if committed.is_empty() {
-                let composing = self.has_marked() || marked_before;
-                let text = unsafe { event_text(&translated, tflags) };
-                self.key(event, tflags, action, text, composing);
-            } else {
-                for text in committed {
-                    self.key(event, tflags, action, Some(text), false);
-                }
-            }
+            let to = ToSurface { view: self, s, key: Some((event, tflags, action)) };
+            self.ivars().ime.key_down(
+                &to,
+                || unsafe { self.interpretKeyEvents(&NSArray::from_retained_slice(&[translated.clone()])) },
+                || unsafe { event_text(&translated, tflags) },
+            );
         }
 
         #[unsafe(method(keyUp:))]
@@ -336,17 +437,7 @@ define_class!(
     unsafe impl NSTextInputClient for TermView {
         #[unsafe(method(insertText:replacementRange:))]
         unsafe fn insert_text(&self, string: &AnyObject, _replacement: NSRange) {
-            let text = text_of(string);
-            self.unmark();
-            if let Some(acc) = self.ivars().committed.borrow_mut().as_mut() {
-                acc.push(text);
-                return;
-            }
-            // outside a key (the character viewer, dictation): it goes in as typed text
-            let s = self.surface();
-            if !s.is_null() && !text.is_empty() {
-                unsafe { g::ghostty_surface_text(s, text.as_ptr() as *const c_char, text.len()) };
-            }
+            self.ivars().ime.insert(&self.to_surface(), text_of(string));
         }
 
         #[unsafe(method(doCommandBySelector:))]
@@ -356,16 +447,12 @@ define_class!(
 
         #[unsafe(method(setMarkedText:selectedRange:replacementRange:))]
         unsafe fn set_marked_text(&self, string: &AnyObject, _selected: NSRange, _replacement: NSRange) {
-            *self.ivars().marked.borrow_mut() = text_of(string);
-            // outside a key (picking from the candidate window): Ghostty's preedit follows now
-            if self.ivars().committed.borrow().is_none() {
-                self.sync_preedit(true);
-            }
+            self.ivars().ime.mark(&self.to_surface(), text_of(string));
         }
 
         #[unsafe(method(unmarkText))]
         fn unmark_text(&self) {
-            self.unmark();
+            self.ivars().ime.unmark(&self.to_surface());
         }
 
         #[unsafe(method(selectedRange))]
@@ -375,7 +462,7 @@ define_class!(
 
         #[unsafe(method(markedRange))]
         fn marked_range(&self) -> NSRange {
-            let n = self.ivars().marked.borrow().encode_utf16().count();
+            let n = self.ivars().ime.marked.borrow().encode_utf16().count();
             if n == 0 { NSRange::new(NSNotFound as usize, 0) } else { NSRange::new(0, n) }
         }
 
@@ -411,8 +498,7 @@ impl TermView {
         let this = mtm.alloc::<Self>().set_ivars(TermIvars {
             cb: RefCell::new(None),
             holes: RefCell::new(vec![]),
-            marked: RefCell::new(String::new()),
-            committed: RefCell::new(None),
+            ime: Compose::default(),
         });
         let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: rect(0., 0., 100., 100.)] };
         this
@@ -461,28 +547,12 @@ impl TermView {
     }
 
     fn has_marked(&self) -> bool {
-        !self.ivars().marked.borrow().is_empty()
+        self.ivars().ime.has_marked()
     }
 
-    fn unmark(&self) {
-        if self.has_marked() {
-            self.ivars().marked.borrow_mut().clear();
-            self.sync_preedit(true);
-        }
-    }
-
-    /// Ghostty's preedit follows the marked text; cleared only when there was some (`clear`).
-    fn sync_preedit(&self, clear: bool) {
-        let s = self.surface();
-        if s.is_null() {
-            return;
-        }
-        let marked = self.ivars().marked.borrow().clone();
-        if !marked.is_empty() {
-            unsafe { g::ghostty_surface_preedit(s, marked.as_ptr() as *const c_char, marked.len()) };
-        } else if clear {
-            unsafe { g::ghostty_surface_preedit(s, std::ptr::null(), 0) };
-        }
+    /// the surface for the input method's calls outside a key down
+    fn to_surface(&self) -> ToSurface<'_> {
+        ToSurface { view: self, s: self.surface(), key: None }
     }
 
     /// The cursor's cell on screen, for the input method's candidate window.
@@ -573,6 +643,12 @@ impl KeyInput {
 fn translation_flags(event: &NSEvent, s: g::Surface) -> NSEventModifierFlags {
     let flags = unsafe { event.modifierFlags() };
     let tmods = unsafe { g::ghostty_surface_key_translation_mods(s, mods_of(flags)) };
+    translated_flags(flags, tmods)
+}
+
+/// `flags` with the four modifiers Ghostty's translation (`tmods`) says; the others, the side bits among them (a dead
+/// key needs them), as they were.
+fn translated_flags(flags: NSEventModifierFlags, tmods: u32) -> NSEventModifierFlags {
     let mut tflags = flags;
     for (bit, f) in [
         (g::MODS_SHIFT, NSEventModifierFlags::Shift),
@@ -713,6 +789,11 @@ fn is_responder(w: &objc2_app_kit::NSWindow, v: &NSView) -> bool {
     w.firstResponder().is_some_and(|r| std::ptr::eq(&*r as *const NSResponder as *const AnyObject, v as *const NSView as *const AnyObject))
 }
 
+/// a GPUI length as AppKit's
+fn pt(p: Pixels) -> f64 {
+    f32::from(p) as f64
+}
+
 fn rect(x: f64, y: f64, w: f64, h: f64) -> CGRect {
     CGRect::new(CGPoint::new(x, y), CGSize::new(w, h))
 }
@@ -744,6 +825,50 @@ struct Placed {
     clip: Bounds<Pixels>,
     parent_h: f64,
     scale: f64,
+}
+
+impl Placed {
+    /// where the terminal shows: its bounds in the pane's clip (window points, top-left)
+    fn visible(&self) -> Bounds<Pixels> {
+        self.bounds.intersect(&self.clip)
+    }
+
+    // GPUI's coordinates are top-left; AppKit's are bottom-left unless the view is flipped
+
+    /// the clipping view's frame in GPUI's view: the part of the terminal that shows
+    fn clip_frame(&self, flipped: bool) -> CGRect {
+        let v = self.visible();
+        let y = if flipped { pt(v.origin.y) } else { self.parent_h - pt(v.bottom()) };
+        rect(pt(v.origin.x), y, pt(v.size.width), pt(v.size.height))
+    }
+
+    /// A rect in window points in the clipping view's coordinates: the terminal's view's frame, a hole, a point where
+    /// AppKit's `hitTest:` on the terminal's view sees it.
+    fn in_clip(&self, r: Bounds<Pixels>, flipped: bool) -> CGRect {
+        let v = self.visible();
+        let y = if flipped { pt(r.origin.y) - pt(v.origin.y) } else { pt(v.bottom()) - pt(r.bottom()) };
+        rect(pt(r.origin.x) - pt(v.origin.x), y, pt(r.size.width), pt(r.size.height))
+    }
+
+    /// and back: a rect in the clipping view, in window points
+    fn in_window(&self, r: CGRect, flipped: bool) -> Bounds<Pixels> {
+        let v = self.visible();
+        let y = if flipped { r.origin.y + pt(v.origin.y) } else { pt(v.bottom()) - r.origin.y - r.size.height };
+        let p = |x: f64| px(x as f32);
+        Bounds::new(gpui::point(p(r.origin.x + pt(v.origin.x)), p(y)), gpui::size(p(r.size.width), p(r.size.height)))
+    }
+
+    /// What GPUI drew over the terminal (`covers`, window points) as holes in the clipping view: each one's part
+    /// over the terminal, none for one beside it.
+    fn holes(&self, covers: &[Bounds<Pixels>], flipped: bool) -> Vec<CGRect> {
+        let visible = self.visible();
+        covers
+            .iter()
+            .map(|c| c.intersect(&visible))
+            .filter(|i| i.size.width > px(0.) && i.size.height > px(0.))
+            .map(|i| self.in_clip(i, flipped))
+            .collect()
+    }
 }
 
 /// One terminal's native views and Ghostty surface. Main thread only; dropping it frees the surface.
@@ -822,17 +947,12 @@ impl Host {
         }
         if self.placed.get() != Some(now) || self.hidden.get() {
             self.placed.set(Some(now));
-            let f = |p: Pixels| f32::from(p) as f64;
-            let (bx, by, bw, bh) = (f(bounds.origin.x), f(bounds.origin.y), f(bounds.size.width), f(bounds.size.height));
-            let (ix, iy, iw, ih) = (f(inter.origin.x), f(inter.origin.y), f(inter.size.width), f(inter.size.height));
+            let (bw, bh) = (pt(bounds.size.width), pt(bounds.size.height));
             let flipped = gpui_view.isFlipped();
-            // GPUI's coordinates are top-left; AppKit's are bottom-left unless the view is flipped
-            let cy = if flipped { iy } else { parent_h - iy - ih };
-            let ky = if flipped { by - iy } else { ih - (by - iy) - bh };
             unsafe {
-                self.clip.setFrame(rect(ix, cy, iw, ih));
+                self.clip.setFrame(now.clip_frame(flipped));
                 let old = self.view.frame().size;
-                self.view.setFrame(rect(bx - ix, ky, bw, bh));
+                self.view.setFrame(now.in_clip(bounds, flipped));
                 self.clip.setHidden(false);
                 self.hidden.set(false);
                 let s = self.ensure_surface(scale);
@@ -906,18 +1026,7 @@ impl Host {
     pub fn set_covers(&self, covers: &[Bounds<Pixels>]) {
         let Some(p) = self.placed.get() else { return };
         let frame = self.clip.frame();
-        let flipped = self.gpui_view.borrow().as_ref().is_some_and(|v| v.isFlipped());
-        let f = |p: Pixels| f32::from(p) as f64;
-        let mut holes = vec![];
-        for c in covers {
-            let inter = c.intersect(&p.bounds.intersect(&p.clip));
-            if inter.size.width <= px(0.) || inter.size.height <= px(0.) {
-                continue;
-            }
-            let (x, y, w, h) = (f(inter.origin.x), f(inter.origin.y), f(inter.size.width), f(inter.size.height));
-            let py = if flipped { y } else { p.parent_h - y - h };
-            holes.push(rect(x - frame.origin.x, py - frame.origin.y, w, h));
-        }
+        let holes = p.holes(covers, self.flipped());
         if *self.holes.borrow() == holes {
             return;
         }
@@ -946,6 +1055,23 @@ impl Host {
     /// what's masked out now, in the clipping view's coordinates (for the self-test)
     pub fn holes(&self) -> Vec<(f64, f64, f64, f64)> {
         self.holes.borrow().iter().map(|r| (r.origin.x, r.origin.y, r.size.width, r.size.height)).collect()
+    }
+
+    /// what's masked out now, in window points as GPUI lays out (for the self-test): each overlay's part over the
+    /// terminal
+    pub fn holes_in_window(&self) -> Vec<Bounds<Pixels>> {
+        let Some(p) = self.placed.get() else { return vec![] };
+        let flipped = self.flipped();
+        self.holes.borrow().iter().map(|r| p.in_window(*r, flipped)).collect()
+    }
+
+    /// where the terminal shows, in window points: inside its slot's inset, cut to the pane (for the self-test)
+    pub fn visible(&self) -> Option<Bounds<Pixels>> {
+        self.placed.get().map(|p| p.visible())
+    }
+
+    fn flipped(&self) -> bool {
+        self.gpui_view.borrow().as_ref().is_some_and(|v| v.isFlipped())
     }
 
     /// The terminal takes the keys: AppKit's first responder (GPUI focused the pane).
@@ -1223,6 +1349,98 @@ mod tests {
         ] {
             assert!(cls.instance_method(s).is_some(), "{s:?}");
         }
+    }
+
+    /// What Ghostty heard from the key path.
+    #[derive(Default)]
+    struct Heard(RefCell<Vec<Said>>);
+
+    #[derive(Debug, PartialEq)]
+    enum Said {
+        Preedit(Option<String>),
+        Text(String),
+        Key(Option<String>, bool),
+    }
+
+    impl Ghostty for Heard {
+        fn preedit(&self, text: Option<&str>) {
+            self.0.borrow_mut().push(Said::Preedit(text.map(str::to_string)));
+        }
+
+        fn text(&self, text: &str) {
+            self.0.borrow_mut().push(Said::Text(text.into()));
+        }
+
+        fn key(&self, text: Option<String>, composing: bool) {
+            self.0.borrow_mut().push(Said::Key(text, composing));
+        }
+    }
+
+    /// ⌥e then e with option_as_meta = "none", answered as AppKit's input method answers keys from the keyboard
+    /// (ABC layout): ⌥e marks ´, e commits é. Ghostty draws ´ at the cursor while the input method has it, then gets é
+    /// as the key's text, and never a bare e.
+    #[test]
+    fn option_e_then_e_composes_e_acute_through_the_input_method() {
+        let left_opt = NSEventModifierFlags(NSEventModifierFlags::Option.0 | NX_DEVICELALTKEYMASK);
+        // "none": Ghostty's translation keeps ⌥, so the input method gets ⌥e itself (the very event: it composes)
+        assert_eq!(translated_flags(left_opt, g::MODS_ALT), left_opt);
+        // "both": ⌥ is Meta, out of the translation (⌥e types e, and Ghostty sends it with ⌥: Esc e)
+        assert_eq!(translated_flags(left_opt, 0), NSEventModifierFlags(NX_DEVICELALTKEYMASK));
+
+        let ime = Compose::default();
+        let heard = Heard::default();
+        // ⌥e: a dead key has no characters of its own; the input method marks ´
+        ime.key_down(&heard, || ime.mark(&heard, "´".into()), || None);
+        // e: it commits é
+        ime.key_down(&heard, || ime.insert(&heard, "é".into()), || Some("e".into()));
+        assert_eq!(
+            heard.0.take(),
+            vec![
+                Said::Preedit(Some("´".into())),
+                Said::Key(None, true),
+                // cleared as it commits, and after the key, as Ghostty's own view does
+                Said::Preedit(None),
+                Said::Preedit(None),
+                Said::Key(Some("é".into()), false),
+            ]
+        );
+        assert!(!ime.has_marked());
+
+        // the character viewer, outside a key: typed text, not a key
+        ime.insert(&heard, "ü".into());
+        assert_eq!(heard.0.take(), vec![Said::Text("ü".into())]);
+    }
+
+    /// The Air's self-test, in numbers: a 1000×700 window, the terminal inset 8 points in its slot (17,103 966×580).
+    /// A hole is the overlay's part over the terminal, in the clipping view's coordinates (bottom-left), where AppKit's
+    /// `hitTest:` on the terminal's view looks.
+    #[test]
+    fn an_overlays_hole_is_where_the_overlay_is_over_the_terminal() {
+        let b = |x: f32, y: f32, w: f32, h: f32| Bounds::new(gpui::point(px(x), px(y)), gpui::size(px(w), px(h)));
+        let p = Placed { bounds: b(17., 103., 966., 580.), clip: b(0., 0., 1000., 700.), parent_h: 700., scale: 2. };
+        assert_eq!(p.clip_frame(false), rect(17., 17., 966., 580.));
+        assert_eq!(p.in_clip(p.bounds, false), rect(0., 0., 966., 580.), "the terminal fills its clip");
+        let at = |x: f32, y: f32| p.in_clip(b(x, y, 0., 0.), false).origin;
+
+        // an overlay on the terminal: the hole is the overlay
+        let overlay = b(64., 200., 352., 144.);
+        let holes = p.holes(&[overlay], false);
+        assert_eq!(holes.len(), 1);
+        assert_eq!(p.in_window(holes[0], false), overlay);
+        // a click just inside its bottom-right is the overlay's; just past it, the terminal's
+        assert!(contains(&holes[0], at(415.5, 343.5)));
+        assert!(!contains(&holes[0], at(416.5, 343.5)) && !contains(&holes[0], at(415.5, 344.5)));
+
+        // the Air's overlay, (64,96) 352×144, starts above the terminal (over the slot round it, which is GPUI's own):
+        // its hole is (47,443) 352×137, the 7 points over the terminal's top edge cut
+        let holes = p.holes(&[b(64., 96., 352., 144.)], false);
+        assert_eq!(holes, vec![rect(47., 443., 352., 137.)]);
+        assert_eq!(p.in_window(holes[0], false), b(64., 103., 352., 137.));
+        // just inside its bottom-right, and where the self-test clicks (40 in, 22 up from its padding box's bottom)
+        assert!(contains(&holes[0], at(415.5, 239.5)) && contains(&holes[0], at(105., 217.)));
+
+        // beside the terminal: no hole
+        assert!(p.holes(&[b(0., 0., 16., 50.)], false).is_empty());
     }
 
     #[test]
