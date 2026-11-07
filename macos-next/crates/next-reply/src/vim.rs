@@ -1,7 +1,9 @@
 //! Vim keys in the reply box (`compose.vim` in the settings, off unless turned on): a port of the Mac's `VimKeys`
-//! (macos/MessageBoardMac/Support/VimKeys.swift), the part the box needs first: insert and normal mode, h j k l, w b e,
-//! 0 $, x, dd, d with a motion, i a o (and I A O), counts, u. Insert mode is the box as it always was; Esc goes to
-//! normal mode, on the last letter typed; Esc again (nothing pending) leaves the box; Return sends in either.
+//! (macos/MessageBoardMac/Support/VimKeys.swift): insert, normal and visual mode (v, V), h j k l, w b e, 0 $, gg G,
+//! f t F T and ; , to repeat them, x, the operators d c y (dd cc yy, with a motion, cw as ce), p P from its own
+//! register, i a o (and I A O), counts, u. ⌫ moves back (onto the line before at a line's start) and ⌦ is x, as in
+//! Vim. Insert mode is the box as it always was; Esc goes to normal mode, on the last letter typed; Esc again
+//! (nothing pending) leaves the box; Return sends in any mode.
 //!
 //! It works on a model of the box's text and selection (byte offsets on grapheme boundaries, as `TextInput` keeps
 //! them), so every key is tested with no window. Normal mode's cursor is its letter selected: a block.
@@ -14,6 +16,10 @@ use unicode_segmentation::UnicodeSegmentation;
 pub enum Mode {
     Insert,
     Normal,
+    /// v: letters from where it began to the cursor
+    Visual,
+    /// V: whole lines
+    VisualLine,
 }
 
 impl Mode {
@@ -22,7 +28,13 @@ impl Mode {
         match self {
             Mode::Insert => "INSERT",
             Mode::Normal => "NORMAL",
+            Mode::Visual => "VISUAL",
+            Mode::VisualLine => "VISUAL LINE",
         }
+    }
+
+    pub fn is_visual(self) -> bool {
+        matches!(self, Mode::Visual | Mode::VisualLine)
     }
 }
 
@@ -33,6 +45,10 @@ pub enum Key {
     Char(char),
     Escape,
     Enter,
+    /// ⌫: back a letter, onto the line before's last at a line's start
+    Backspace,
+    /// ⌦: x
+    Delete,
 }
 
 /// What the box does with a key once the vim keys have had it.
@@ -62,7 +78,7 @@ impl Buffer {
     }
 }
 
-/// What d and x took: its own register, not the clipboard. `lines`: whole lines (dd).
+/// What y, d, c and x took: its own register, not the clipboard. `lines`: whole lines (yy, dd, V).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Register {
     pub text: String,
@@ -104,7 +120,13 @@ pub struct Vim {
     count: Option<usize>,
     op_count: Option<usize>,
     op: Option<char>,
+    /// g, or f t F T: the key after it says what
+    prefix: Option<char>,
+    /// the last f t F T and its letter, for ; and ,
+    last_find: Option<(char, char)>,
     cursor: usize,
+    /// where visual mode began
+    anchor: usize,
     /// the column (in letters) j and k keep to across shorter lines
     column: Option<usize>,
     /// the selection last given to the box: anything else there was a click or typing, so it's taken as is
@@ -168,15 +190,25 @@ impl Vim {
         self.adopt(b.selection.clone());
         match key {
             Key::Escape => {
-                if self.pending.is_empty() {
+                if !self.pending.is_empty() {
+                    self.clear_pending();
+                } else if self.mode() != Mode::Normal {
+                    self.mode = Some(Mode::Normal);
+                } else {
                     return Outcome::Leave;
                 }
-                self.clear_pending();
             }
             Key::Enter => {
                 self.clear_pending();
                 return Outcome::Send;
             }
+            Key::Backspace => {
+                self.prefix = None;
+                let to = self.back_over_lines(self.cursor, self.total());
+                self.go(Motion::new(to, Kind::Exclusive));
+            }
+            Key::Delete if self.prefix.is_some() => self.clear_pending(),
+            Key::Delete => self.typed('x'),
             Key::Char(c) => self.typed(c),
         }
         self.done(b)
@@ -186,29 +218,40 @@ impl Vim {
 
     fn done(&mut self, b: &mut Buffer) -> Outcome {
         b.text = self.s.clone();
-        if self.mode() == Mode::Normal {
+        if self.mode() != Mode::Insert {
             self.clamp();
         }
         self.cursor = self.cursor.min(self.n());
+        self.anchor = self.anchor.min(self.n());
         b.selection = match self.mode() {
             Mode::Insert => self.cursor..self.cursor,
             Mode::Normal => self.block(self.cursor),
+            Mode::Visual | Mode::VisualLine => self.visual_range(),
         };
         self.placed = Some(b.selection.clone());
         Outcome::Handled
     }
 
-    /// A selection the box has that we didn't give it (a click, a drag, a send that emptied it): the cursor goes there.
+    /// A selection the box has that we didn't give it (a click, a send that emptied it): the cursor goes there; a drag
+    /// over letters is visual mode over them.
     fn adopt(&mut self, sel: Range<usize>) {
         let n = self.n();
         if Some(&sel) == self.placed.as_ref() {
             self.cursor = self.cursor.min(n);
+            self.anchor = self.anchor.min(n);
             return;
         }
         self.clear_pending();
         self.column = None;
-        self.mode = Some(Mode::Normal);
-        self.cursor = self.boundary_at(sel.start.min(n));
+        let at = self.boundary_at(sel.start.min(n));
+        if !sel.is_empty() && sel != self.block(at) {
+            self.mode = Some(Mode::Visual);
+            self.anchor = at;
+            self.cursor = self.before(sel.end.min(n));
+        } else {
+            self.mode = Some(Mode::Normal);
+            self.cursor = at;
+        }
     }
 
     fn block(&self, at: usize) -> Range<usize> {
@@ -218,6 +261,28 @@ impl Vim {
     // keys
 
     fn typed(&mut self, c: char) {
+        let visual = self.mode().is_visual();
+        if let Some(p) = self.prefix.take() {
+            match p {
+                'g' if c == 'g' => {
+                    // gg: the first line, or the count's
+                    let to = self.first_non_blank(self.line_start(self.line_number(self.count.unwrap_or(1))));
+                    self.go(Motion::new(to, Kind::Lines));
+                    return;
+                }
+                'f' | 't' | 'F' | 'T' => {
+                    self.last_find = Some((p, c));
+                    match self.find(c, p, false) {
+                        Some(m) => self.go(m),
+                        None => self.clear_pending(),
+                    }
+                    return;
+                }
+                _ => {}
+            }
+            self.clear_pending();
+            return;
+        }
         if let Some(d) = c.to_digit(10) {
             let so_far = if self.op.is_none() { self.count } else { self.op_count };
             if d > 0 || so_far.is_some() {
@@ -230,15 +295,20 @@ impl Vim {
         if let Some(o) = self.op
             && c == o
         {
-            // dd: this line and count-1 more
+            // dd, cc, yy: this line and count-1 more
             let last = self.line_start(self.line_number(self.line_index(self.cursor) + self.total()));
             let r = self.line_start(self.cursor)..self.line_end(last);
             self.operate_range(o, r, true);
             self.clear_pending();
             return;
         }
-        if self.op.is_none() && c == 'd' {
+        if self.op.is_none() && !visual && matches!(c, 'd' | 'c' | 'y') {
             self.op = Some(c);
+            self.pending.push(c);
+            return;
+        }
+        if matches!(c, 'g' | 'f' | 't' | 'F' | 'T') {
+            self.prefix = Some(c);
             self.pending.push(c);
             return;
         }
@@ -247,9 +317,9 @@ impl Vim {
             return;
         }
         if self.op.is_none() {
-            self.normal_key(c);
+            if visual { self.visual_key(c) } else { self.normal_key(c) }
         }
-        // d and a key that isn't a motion: nothing
+        // an operator and a key that isn't a motion: nothing
         self.clear_pending();
     }
 
@@ -287,11 +357,42 @@ impl Vim {
                 let end = self.line_end(cur).min(self.forward(cur, times));
                 self.operate_range('d', cur..end, false);
             }
+            'p' | 'P' => self.put(c == 'p', times),
             'u' => {
                 for _ in 0..times {
                     self.undo();
                 }
             }
+            'v' | 'V' => {
+                self.mode = Some(if c == 'v' { Mode::Visual } else { Mode::VisualLine });
+                self.anchor = cur;
+            }
+            _ => {}
+        }
+    }
+
+    /// A key in visual mode: d c y on what's selected, o to its other end, v V to the other visual mode or out.
+    fn visual_key(&mut self, c: char) {
+        let lines = self.mode() == Mode::VisualLine;
+        let (a, b) = (self.anchor.min(self.cursor), self.anchor.max(self.cursor));
+        let r = if lines { self.line_start(a)..self.line_end(b) } else { self.visual_range() };
+        match c {
+            'd' | 'x' => {
+                self.mode = Some(Mode::Normal);
+                self.operate_range('d', r, lines);
+            }
+            'y' => {
+                self.mode = Some(Mode::Normal);
+                self.operate_range('y', r, lines);
+                self.cursor = a; // back to where the selection starts, as in Vim
+            }
+            'c' | 's' => {
+                self.mode = Some(Mode::Normal);
+                self.operate_range('c', r, lines);
+            }
+            'o' => std::mem::swap(&mut self.anchor, &mut self.cursor),
+            'v' => self.mode = Some(if self.mode() == Mode::Visual { Mode::Normal } else { Mode::Visual }),
+            'V' => self.mode = Some(if lines { Mode::Normal } else { Mode::VisualLine }),
             _ => {}
         }
     }
@@ -330,7 +431,34 @@ impl Vim {
                 let line = self.line_start(self.line_number(self.line_index(cur) + total));
                 Some(Motion::new(self.last_letter(line), Kind::Inclusive))
             }
+            'G' => {
+                // the last line, or the count's
+                let line = if self.count.is_some() || self.op_count.is_some() { total } else { self.line_count() };
+                Some(Motion::new(self.first_non_blank(self.line_start(self.line_number(line))), Kind::Lines))
+            }
+            ';' | ',' => {
+                let (how, letter) = self.last_find?;
+                let how = if c == ';' {
+                    how
+                } else {
+                    match how {
+                        'f' => 'F',
+                        'F' => 'f',
+                        't' => 'T',
+                        _ => 't',
+                    }
+                };
+                self.find(letter, how, true)
+            }
             'w' => {
+                if self.op == Some('c') && self.kind(cur) != 0 {
+                    // cw is ce: the word, not the blanks after it
+                    let mut end = self.word_end_here(cur);
+                    for _ in 1..total {
+                        end = self.end_of_word(end);
+                    }
+                    return Some(Motion::new(end, Kind::Inclusive));
+                }
                 let mut to = self.repeated(|v, p| v.next_word(p))?;
                 if for_op {
                     // dw on a line's last word stops at the line's end, not the next line's first word
@@ -412,6 +540,60 @@ impl Vim {
         i
     }
 
+    /// the end of the word the cursor is in (cw)
+    fn word_end_here(&self, p: usize) -> usize {
+        let k = self.kind(p);
+        let mut i = p;
+        while self.after(i) < self.n() && self.kind(self.after(i)) == k {
+            i = self.after(i);
+        }
+        i
+    }
+
+    /// f t F T and a letter, on the cursor's line, `total` times over. `again` (; and ,): t and T go past the letter
+    /// they stopped before, or they'd stay where they are.
+    fn find(&self, letter: char, how: char, again: bool) -> Option<Motion> {
+        let target = letter.to_string();
+        let (start, end) = (self.line_start(self.cursor), self.line_end(self.cursor));
+        let mut at = self.cursor;
+        if again {
+            if how == 't' && self.after(at) < end && self.grapheme(self.after(at)) == target {
+                at = self.after(at);
+            } else if how == 'T' && at > start && self.grapheme(self.before(at)) == target {
+                at = self.before(at);
+            }
+        }
+        for _ in 0..self.total() {
+            let mut found = None;
+            if how == 'f' || how == 't' {
+                let mut i = self.after(at);
+                while i < end {
+                    if self.grapheme(i) == target {
+                        found = Some(i);
+                        break;
+                    }
+                    i = self.after(i);
+                }
+            } else {
+                let mut i = at;
+                while i > start {
+                    i = self.before(i);
+                    if self.grapheme(i) == target {
+                        found = Some(i);
+                        break;
+                    }
+                }
+            }
+            at = found?;
+        }
+        Some(match how {
+            'f' => Motion::new(at, Kind::Inclusive),
+            't' => Motion::new(self.before(at), Kind::Inclusive),
+            'F' => Motion::new(at, Kind::Exclusive),
+            _ => Motion::new(self.after(at), Kind::Exclusive),
+        })
+    }
+
     fn end_of_word(&self, p: usize) -> usize {
         let n = self.n();
         if n == 0 {
@@ -444,21 +626,37 @@ impl Vim {
             }
             Kind::Lines => {
                 let r = self.line_start(a)..self.line_end(b);
-                self.operate_range(o, r, true)
+                let col = self.letters(self.line_start(self.cursor), self.cursor);
+                self.operate_range(o, r, true);
+                if o == 'y' && m.to < self.cursor {
+                    // yk: the cursor goes up with it, in its column
+                    let start = self.line_start(m.to);
+                    self.cursor = self.forward(start, col).min(self.last_letter(start));
+                }
             }
         }
     }
 
-    /// d over a range; `lines`: whole lines, from the first's start to the last's end (its newline not in the range)
-    fn operate_range(&mut self, _o: char, r: Range<usize>, lines: bool) {
-        if !lines && r.is_empty() {
+    /// d, c or y over a range; `lines`: whole lines, from the first's start to the last's end (its newline not in the
+    /// range)
+    fn operate_range(&mut self, o: char, r: Range<usize>, lines: bool) {
+        if !lines && r.is_empty() && o != 'c' {
             return;
         }
         let taken = self.s[r.clone()].to_string();
         if lines || !taken.is_empty() {
             self.register = Some(Register { text: taken, lines });
         }
-        if lines {
+        if o == 'y' {
+            if !lines {
+                self.cursor = r.start;
+            }
+        } else if o == 'c' {
+            // the text goes (cc: the lines' text, not their newlines), and typing starts there
+            let from = self.snapshot();
+            self.edit(r.clone(), "", false);
+            self.insert(r.start, Some(from));
+        } else if lines {
             // a line goes with its newline: the one after it, or before it for the last line
             let mut cut = r.clone();
             if r.end < self.n() {
@@ -472,6 +670,29 @@ impl Vim {
             self.edit(r.clone(), "", true);
             self.cursor = r.start;
         }
+    }
+
+    /// p and P: what was yanked or deleted, after or before the cursor (whole lines: below or above its line)
+    fn put(&mut self, after: bool, times: usize) {
+        let Some(r) = self.register.clone() else { return };
+        let from = self.snapshot();
+        let text = vec![r.text.as_str(); times.max(1)].join(if r.lines { "\n" } else { "" });
+        if r.lines {
+            if after {
+                let at = self.line_end(self.cursor);
+                self.edit(at..at, &format!("\n{text}"), false);
+                self.cursor = self.first_non_blank(at + 1);
+            } else {
+                let at = self.line_start(self.cursor);
+                self.edit(at..at, &format!("{text}\n"), false);
+                self.cursor = self.first_non_blank(at);
+            }
+        } else {
+            let at = if after && self.line_end(self.cursor) > self.cursor { self.after(self.cursor) } else { self.cursor };
+            self.edit(at..at, &text, false);
+            self.cursor = at.max(self.before(at + text.len()));
+        }
+        self.remember(from);
     }
 
     fn insert(&mut self, at: usize, from: Option<Snapshot>) {
@@ -513,6 +734,7 @@ impl Vim {
         self.count = None;
         self.op_count = None;
         self.op = None;
+        self.prefix = None;
         self.pending.clear();
     }
 
@@ -541,6 +763,26 @@ impl Vim {
             return 0;
         }
         self.s.grapheme_indices(true).map(|(at, _)| at).take_while(|&at| at < i).last().unwrap_or(0)
+    }
+
+    /// the letter at `i`
+    fn grapheme(&self, i: usize) -> &str {
+        &self.s[i..self.after(i)]
+    }
+
+    /// ⌫ `times` over: back a letter, and at a line's start onto the line before's last letter
+    fn back_over_lines(&self, i: usize, times: usize) -> usize {
+        (0..times).fold(i, |at, _| if at > 0 && at == self.line_start(at) { self.last_letter(at - 1) } else { self.before(at) })
+    }
+
+    /// v: from the first's letter to the last's, both in; V: their lines, with the last's newline
+    fn visual_range(&self) -> Range<usize> {
+        let (a, b) = (self.anchor.min(self.cursor), self.anchor.max(self.cursor));
+        if self.mode() == Mode::VisualLine {
+            let end = self.line_end(b);
+            return self.line_start(a)..if end < self.n() { end + 1 } else { end };
+        }
+        a..self.after(b).min(self.n())
     }
 
     fn forward(&self, i: usize, times: usize) -> usize {
@@ -632,6 +874,10 @@ mod tests {
                 (Key::Escape, 5)
             } else if rest.starts_with("<CR>") {
                 (Key::Enter, 4)
+            } else if rest.starts_with("<BS>") {
+                (Key::Backspace, 4)
+            } else if rest.starts_with("<Del>") {
+                (Key::Delete, 5)
             } else {
                 (Key::Char(c), c.len_utf8())
             };
@@ -839,5 +1085,176 @@ mod tests {
         assert_eq!(shown(&b), "h 日本 |👍🏽 x");
         press("x", &mut vim, &mut b);
         assert_eq!(shown(&b), "h 日本 | x", "the emoji and its skin tone are one letter");
+    }
+
+    #[test]
+    fn backspace_moves_back_and_delete_is_x() {
+        let (mut vim, mut b) = normal("ab\nc|d");
+        assert_eq!(press("<BS>", &mut vim, &mut b), Outcome::Handled);
+        assert_eq!(shown(&b), "ab\n|cd", "back a letter, nothing deleted");
+        press("<BS>", &mut vim, &mut b);
+        assert_eq!(shown(&b), "a|b\ncd", "at a line's start: onto the line before's last letter");
+        press("<Del>", &mut vim, &mut b);
+        assert_eq!(shown(&b), "|a\ncd", "Delete is x");
+        assert_eq!(vim.register(), Some(&Register { text: "b".into(), lines: false }));
+        let mut typing = Vim::default();
+        assert_eq!(typing.press(Key::Backspace, &mut Buffer::new("hi")), Outcome::Pass, "while typing, the box's own");
+        assert_eq!(typing.press(Key::Delete, &mut Buffer::new("hi")), Outcome::Pass);
+    }
+
+    #[test]
+    fn gg_and_g_go_to_the_first_and_last_line() {
+        let (mut vim, mut b) = normal("one\n  two\nthr|ee");
+        press("gg", &mut vim, &mut b);
+        assert_eq!(shown(&b), "|one\n  two\nthree");
+        assert_eq!(press("g", &mut vim, &mut b), Outcome::Handled);
+        assert_eq!(vim.pending(), "g", "g waits for its next key");
+        press("<Esc>G", &mut vim, &mut b);
+        assert_eq!(shown(&b), "one\n  two\n|three");
+        press("2G", &mut vim, &mut b);
+        assert_eq!(shown(&b), "one\n  |two\nthree", "a count is a line, on its first letter that isn't blank");
+        press("dG", &mut vim, &mut b);
+        assert_eq!(shown(&b), "|one", "dG: this line to the last");
+        let (mut vim, mut b) = normal("a\nb\n|c");
+        press("dgg", &mut vim, &mut b);
+        assert_eq!(shown(&b), "|");
+        assert_eq!(vim.register(), Some(&Register { text: "a\nb\nc".into(), lines: true }));
+    }
+
+    #[test]
+    fn f_t_and_repeating_them() {
+        let (mut vim, mut b) = normal("|a.b.c d.e");
+        let mut step = |k: &str, want: &str| {
+            press(k, &mut vim, &mut b);
+            assert_eq!(shown(&b), want, "after {k}");
+        };
+        step("f.", "a|.b.c d.e");
+        step(";", "a.b|.c d.e");
+        step(";", "a.b.c d|.e");
+        step(",", "a.b|.c d.e"); // , the other way
+        step("t.", "a.b.c |d.e");
+        step(";", "a.b.c |d.e"); // ; after t goes past the letter it stopped before: none more on the line
+        step("Fb", "a.|b.c d.e");
+        step("fc", "a.b.|c d.e");
+        step("Ta", "a|.b.c d.e");
+        step("2f.", "a.b.c d|.e");
+        step("fz", "a.b.c d|.e"); // not on the line: nowhere
+        let (mut vim, mut b) = normal("|ab\nc.");
+        press("f.", &mut vim, &mut b);
+        assert_eq!(shown(&b), "|ab\nc.", "only on the cursor's line");
+        let (mut vim, mut b) = normal("|one two three");
+        press("dt ", &mut vim, &mut b);
+        assert_eq!(shown(&b), "| two three", "dt: up to the letter");
+        press("dfe", &mut vim, &mut b);
+        assert_eq!(shown(&b), "|e", "df: the letter too");
+    }
+
+    #[test]
+    fn c_changes_and_is_one_undo() {
+        let (mut vim, mut b) = normal("one |two three");
+        press("cwTWO<Esc>", &mut vim, &mut b);
+        assert_eq!(shown(&b), "one TW|O three", "cw is ce: the space after stays");
+        assert_eq!(vim.register(), Some(&Register { text: "two".into(), lines: false }));
+        press("u", &mut vim, &mut b);
+        assert_eq!(shown(&b), "one |two three", "the change and its typing: one undo");
+        press("c2wX<Esc>", &mut vim, &mut b);
+        assert_eq!(shown(&b), "one |X");
+        let (mut vim, mut b) = normal("one| two");
+        press("cw-<Esc>", &mut vim, &mut b);
+        assert_eq!(shown(&b), "one|-two", "on a blank, cw changes the blank");
+        let (mut vim, mut b) = normal("a\n  b|cd\ne");
+        press("ccX<Esc>", &mut vim, &mut b);
+        assert_eq!(shown(&b), "a\n|X\ne", "cc: the line's text, its newline kept");
+        assert_eq!(vim.register(), Some(&Register { text: "  bcd".into(), lines: true }));
+        let (mut vim, mut b) = normal("ab|cd");
+        assert_eq!(press("c$", &mut vim, &mut b), Outcome::Handled);
+        assert_eq!(vim.mode(), Mode::Insert, "typing after c");
+        press("Z<Esc>", &mut vim, &mut b);
+        assert_eq!(shown(&b), "ab|Z");
+    }
+
+    #[test]
+    fn y_and_p_use_their_own_register() {
+        let (mut vim, mut b) = normal("|one\ntwo");
+        press("yy", &mut vim, &mut b);
+        assert_eq!(shown(&b), "|one\ntwo", "yy changes nothing");
+        assert_eq!(vim.register(), Some(&Register { text: "one".into(), lines: true }));
+        press("p", &mut vim, &mut b);
+        assert_eq!(shown(&b), "one\n|one\ntwo", "a line goes below");
+        press("P", &mut vim, &mut b);
+        assert_eq!(shown(&b), "one\n|one\none\ntwo", "P: above");
+        press("u", &mut vim, &mut b);
+        assert_eq!(b.text, "one\none\ntwo", "p is one undo");
+        let (mut vim, mut b) = normal("|one two");
+        press("yw", &mut vim, &mut b);
+        assert_eq!(vim.register(), Some(&Register { text: "one ".into(), lines: false }));
+        press("P", &mut vim, &mut b);
+        assert_eq!(shown(&b), "one| one two", "letters go before the cursor, which ends on the last put");
+        press("$p", &mut vim, &mut b);
+        assert_eq!(shown(&b), "one one twoone| ", "p: after the cursor");
+        let (mut vim, mut b) = normal("|ab");
+        press("yl2p", &mut vim, &mut b);
+        assert_eq!(shown(&b), "aa|ab", "a count puts it that many times");
+        let (mut vim, mut b) = normal("|one\ntwo");
+        press("ddp", &mut vim, &mut b);
+        assert_eq!(shown(&b), "two\n|one", "d fills the same register: ddp swaps two lines");
+    }
+
+    #[test]
+    fn visual_mode_selects_and_d_y_c_work_on_it() {
+        let (mut vim, mut b) = normal("one |two three");
+        press("v", &mut vim, &mut b);
+        assert_eq!(vim.mode(), Mode::Visual);
+        assert_eq!(b.selection, 4..5, "the cursor's letter");
+        press("e", &mut vim, &mut b);
+        assert_eq!(b.selection, 4..7, "to the end of the word");
+        press("d", &mut vim, &mut b);
+        assert_eq!((vim.mode(), shown(&b)), (Mode::Normal, "one | three".into()));
+        assert_eq!(vim.register(), Some(&Register { text: "two".into(), lines: false }));
+
+        let (mut vim, mut b) = normal("one |two three");
+        press("vey", &mut vim, &mut b);
+        assert_eq!((vim.mode(), shown(&b)), (Mode::Normal, "one |two three".into()), "y keeps the text");
+        assert_eq!(vim.register(), Some(&Register { text: "two".into(), lines: false }));
+        press("vecTWO<Esc>", &mut vim, &mut b);
+        assert_eq!(shown(&b), "one TW|O three", "c: typing in its place");
+
+        let (mut vim, mut b) = normal("ab|cd");
+        press("vho", &mut vim, &mut b);
+        press("l", &mut vim, &mut b);
+        assert_eq!(b.selection, 1..4, "o: the other end moves");
+        assert_eq!(press("<Esc>", &mut vim, &mut b), Outcome::Handled, "Esc leaves visual mode first");
+        assert_eq!(vim.mode(), Mode::Normal);
+        assert_eq!(press("<Esc>", &mut vim, &mut b), Outcome::Leave, "then the box");
+
+        let (mut vim, mut b) = normal("|hello world");
+        b.selection = 0..5; // a drag over "hello"
+        press("d", &mut vim, &mut b);
+        assert_eq!(shown(&b), "| world", "a drag is visual mode over it");
+    }
+
+    #[test]
+    fn visual_line_mode_works_on_whole_lines() {
+        let (mut vim, mut b) = normal("a\nb|b\nc");
+        press("V", &mut vim, &mut b);
+        assert_eq!((vim.mode(), b.selection.clone()), (Mode::VisualLine, 2..5), "the line and its newline");
+        press("v", &mut vim, &mut b);
+        assert_eq!(vim.mode(), Mode::Visual, "v and V switch between them");
+        press("VV", &mut vim, &mut b);
+        assert_eq!(vim.mode(), Mode::Normal, "and out");
+
+        let (mut vim, mut b) = normal("a\nb|b\nc\nd");
+        press("Vjd", &mut vim, &mut b);
+        assert_eq!(shown(&b), "a\n|d");
+        assert_eq!(vim.register(), Some(&Register { text: "bb\nc".into(), lines: true }));
+        press("P", &mut vim, &mut b);
+        assert_eq!(b.text, "a\nbb\nc\nd", "and back as lines");
+
+        let (mut vim, mut b) = normal("a\nb|b\nc");
+        press("Vy", &mut vim, &mut b);
+        assert_eq!((vim.mode(), b.text.as_str()), (Mode::Normal, "a\nbb\nc"));
+        assert_eq!(vim.register(), Some(&Register { text: "bb".into(), lines: true }));
+        press("VcX<Esc>", &mut vim, &mut b);
+        assert_eq!(shown(&b), "a\n|X\nc", "c: the lines' text goes, typing starts there");
     }
 }
