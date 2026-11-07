@@ -9,7 +9,6 @@ publish.workspace = true
 gpui.workspace = true
 gpui-a11y.workspace = true
 next-board.workspace = true
-serde_json.workspace = true
 next-reply.workspace = true
 next-live.workspace = true
 next-theme.workspace = true
