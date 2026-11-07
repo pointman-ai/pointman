@@ -90,8 +90,9 @@ impl Root {
         let mut keys = Keys::builtin();
         keys.adopt(&settings.keys);
         let zoom = settings.zoom;
+        let version = board.borrow().version();
         let mut root = Root {
-            board_version: Cell::new(board.borrow().version()),
+            board_version: Cell::new(version),
             board,
             keys,
             settings_seen: Settings::mtime(),
