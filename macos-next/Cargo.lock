@@ -3543,6 +3543,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "next-trace"
+version = "0.0.0"
+dependencies = [
+ "buffa-types",
+ "gpui",
+ "gpui-a11y",
+ "libc",
+ "next-actions",
+ "next-board",
+ "next-theme",
+ "next-ui",
+ "serde_json",
+]
+
+[[package]]
 name = "next-ui"
 version = "0.0.0"
 dependencies = [

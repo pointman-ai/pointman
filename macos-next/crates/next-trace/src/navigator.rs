@@ -1,0 +1,761 @@
+//! The trace navigator (TraceNavigator.swift, ported): the traces running now, then the last 7 days by day, each a
+//! line; a search (a thread's title, an agent) and chips (agent, machine) narrow it. Picking one opens its trace on the
+//! right, as a side thread opens beside its thread; picking another replaces it, and Esc closes it. A running line
+//! draws its agents' bars under it.
+//!
+//! Keys: keys.toml's `trace.*`. j/k and gg/G move, ↩ opens on the right and gives it the keys, / searches, and Esc
+//! gives the keys back from the trace, then closes it, then clears the search.
+
+use std::collections::HashSet;
+use std::time::Instant;
+
+use gpui::{
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, FontWeight, IntoElement, KeyDownEvent, ListAlignment,
+    ListState, Render, Window, div, list, prelude::*, px, rems,
+};
+use next_actions::{Keys, Outcome, Stroke};
+use next_board::SharedBoard;
+use next_theme::{Palette, palette};
+use next_ui::a11y::{self, Fragment, Screen};
+use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
+use next_ui::{Rects, Submitted, TextInput, arect, forget, track};
+
+use crate::model::{Item, Trace, Tree};
+use crate::summaries::{Section, Summaries, ago};
+use crate::trace::{self as tr, TraceEvent, TraceView};
+use crate::tint;
+
+/// this screen's node ids: 160000–160999
+pub const A_ROOT: u64 = 160_000;
+const A_SEARCH: u64 = 160_001;
+const A_CHIP_AGENT: u64 = 160_002;
+const A_CHIP_MACHINE: u64 = 160_003;
+const A_CLOSE: u64 = 160_004;
+const A_LIST: u64 = 160_005;
+const A_OPTION0: u64 = 160_010;
+const A_ITEM0: u64 = 160_100;
+const A_END: u64 = 161_000;
+
+/// which line of the list a list position is: a day's heading or a trace
+#[derive(Clone, Debug, PartialEq)]
+enum Line {
+    Heading(String),
+    Trace(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Chip {
+    Agent,
+    Machine,
+}
+
+pub struct NavigatorView {
+    board: SharedBoard,
+    summaries: Summaries,
+    search: Entity<TextInput>,
+    query: String,
+    agent: Option<String>,
+    machine: Option<String>,
+    /// the chip whose choices show under the chips
+    choosing: Option<Chip>,
+    /// what the search and chips leave, by section
+    lines: Vec<Line>,
+    shown: Vec<usize>,
+    /// the item picked (its id)
+    selected: Option<String>,
+    /// the thread whose trace is open on the right
+    opened: Option<String>,
+    /// the trace on the right; the same view, given each picked thread
+    trace: Entity<TraceView>,
+    /// the live rows' traces, for their agents' bars
+    live: Vec<(String, std::rc::Rc<Tree>)>,
+    list: ListState,
+    rects: Rects,
+    focus: FocusHandle,
+    keys: Keys,
+    want_focus: Option<FocusHandle>,
+}
+
+pub fn new(board: SharedBoard, cx: &mut App) -> Entity<NavigatorView> {
+    cx.new(|cx| {
+        let search = cx.new(|cx| TextInput::new(cx, "Search traces   /"));
+        cx.observe(&search, |v: &mut NavigatorView, s, cx| {
+            let text = s.read(cx).value().to_string();
+            if text != v.query {
+                v.query = text;
+                v.relist(cx);
+            }
+        })
+        .detach();
+        cx.subscribe(&search, |v: &mut NavigatorView, s, e: &Submitted, cx| {
+            let text = e.0.clone();
+            s.update(cx, |s, cx| s.set_text(&text, cx));
+            v.query = text;
+            v.relist(cx);
+            v.want_focus = Some(v.focus.clone());
+            cx.notify();
+        })
+        .detach();
+        let trace = tr::new(board.clone(), None, cx);
+        cx.subscribe(&trace, |v: &mut NavigatorView, _, e: &TraceEvent, cx| match e {
+            TraceEvent::Leave => {
+                v.want_focus = Some(v.focus.clone());
+                cx.notify();
+            }
+        })
+        .detach();
+        let mut v = NavigatorView {
+            board,
+            summaries: Summaries::default(),
+            search,
+            query: String::new(),
+            agent: None,
+            machine: None,
+            choosing: None,
+            lines: vec![],
+            shown: vec![],
+            selected: None,
+            opened: None,
+            trace,
+            live: vec![],
+            list: ListState::new(0, ListAlignment::Top, px(400.)),
+            rects: Rects::default(),
+            focus: cx.focus_handle(),
+            keys: crate::keys(),
+            want_focus: None,
+        };
+        v.reload(cx);
+        v
+    })
+}
+
+impl NavigatorView {
+    /// Asks the board for the list again.
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
+        self.summaries = Summaries::from_pb(&self.board.borrow().traces(7));
+        self.live = self
+            .summaries
+            .items
+            .iter()
+            .filter(|i| i.live)
+            .filter_map(|i| {
+                let t = i.thread.clone()?;
+                let v = self.board.borrow().trace(&t)?;
+                Some((t, std::rc::Rc::new(Tree::new(Trace::from_pb(&v)))))
+            })
+            .collect();
+        self.relist(cx);
+    }
+
+    fn relist(&mut self, cx: &mut Context<Self>) {
+        self.shown = self.summaries.filtered(&self.query, self.agent.as_deref(), self.machine.as_deref());
+        let now = crate::unix_ms() / 1000.;
+        let sections: Vec<Section> = self.summaries.sections(&self.shown, now, crate::tz_offset(now as i64));
+        self.lines = sections
+            .into_iter()
+            .flat_map(|s| std::iter::once(Line::Heading(s.title)).chain(s.items.into_iter().map(Line::Trace)))
+            .collect();
+        let old = self.list.item_count();
+        self.list.splice(0..old, self.lines.len());
+        cx.notify();
+    }
+
+    pub fn summaries(&self) -> &Summaries {
+        &self.summaries
+    }
+
+    /// the items listed, in order
+    pub fn listed(&self) -> Vec<&str> {
+        self.lines
+            .iter()
+            .filter_map(|l| match l {
+                Line::Trace(i) => Some(self.summaries.items[*i].id.as_str()),
+                Line::Heading(_) => None,
+            })
+            .collect()
+    }
+
+    /// the headings shown
+    pub fn headings(&self) -> Vec<&str> {
+        self.lines
+            .iter()
+            .filter_map(|l| match l {
+                Line::Heading(h) => Some(h.as_str()),
+                Line::Trace(_) => None,
+            })
+            .collect()
+    }
+
+    /// The item picked: the one asked for while it's listed, else the first.
+    pub fn selected(&self) -> Option<String> {
+        let listed = self.listed();
+        self.selected.clone().filter(|s| listed.contains(&s.as_str())).or_else(|| listed.first().map(|s| s.to_string()))
+    }
+
+    pub fn opened(&self) -> Option<&str> {
+        self.opened.as_deref()
+    }
+
+    pub fn trace(&self) -> &Entity<TraceView> {
+        &self.trace
+    }
+
+    pub fn set_query(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.search.update(cx, |s, cx| s.set_text(text, cx));
+        self.query = text.to_string();
+        self.relist(cx);
+    }
+
+    pub fn set_agent(&mut self, agent: Option<String>, cx: &mut Context<Self>) {
+        self.agent = agent;
+        self.choosing = None;
+        self.relist(cx);
+    }
+
+    pub fn set_machine(&mut self, machine: Option<String>, cx: &mut Context<Self>) {
+        self.machine = machine;
+        self.choosing = None;
+        self.relist(cx);
+    }
+
+    fn pick(&mut self, by: isize, cx: &mut Context<Self>) {
+        let listed: Vec<String> = self.listed().into_iter().map(String::from).collect();
+        if listed.is_empty() {
+            return;
+        }
+        let at = self.selected().and_then(|s| listed.iter().position(|x| *x == s)).unwrap_or(0);
+        let next = (at as isize + by).clamp(0, listed.len() as isize - 1) as usize;
+        self.selected = Some(listed[next].clone());
+        if let Some(line) = self.lines.iter().position(|l| matches!(l, Line::Trace(i) if self.summaries.items[*i].id == listed[next])) {
+            self.list.scroll_to_reveal_item(line);
+        }
+        cx.notify();
+    }
+
+    /// Opens the picked item's trace on the right (`keys`: and gives it the keys).
+    pub fn open_selected(&mut self, keys: bool, cx: &mut Context<Self>) {
+        let Some(id) = self.selected() else { return };
+        let Some(thread) = self.summaries.items.iter().find(|i| i.id == id).and_then(|i| i.thread.clone()) else { return };
+        self.open(&thread, keys, cx);
+    }
+
+    pub fn open(&mut self, thread: &str, keys: bool, cx: &mut Context<Self>) {
+        if self.opened.as_deref() != Some(thread) {
+            self.trace.update(cx, |t, cx| t.show(thread, cx));
+            self.opened = Some(thread.to_string());
+        }
+        if keys {
+            self.want_focus = Some(self.trace.read(cx).focus_handle().clone());
+        }
+        cx.notify();
+    }
+
+    pub fn close(&mut self, cx: &mut Context<Self>) {
+        self.opened = None;
+        self.want_focus = Some(self.focus.clone());
+        cx.notify();
+    }
+
+    /// Does a keys.toml action of the list's. False: nothing here to do.
+    pub fn run(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        match id {
+            "trace.next" => self.pick(1, cx),
+            "trace.previous" => self.pick(-1, cx),
+            "trace.first" => self.pick(-(self.lines.len() as isize), cx),
+            "trace.last" => self.pick(self.lines.len() as isize, cx),
+            "trace.card" | "trace.unfold" => self.open_selected(true, cx),
+            "trace.filter" => window.focus(&self.search.focus_handle(cx)),
+            "trace.close" => {
+                if self.opened.is_some() {
+                    self.close(cx);
+                } else if !self.query.is_empty() || self.agent.is_some() || self.machine.is_some() || self.choosing.is_some() {
+                    self.agent = None;
+                    self.machine = None;
+                    self.choosing = None;
+                    self.set_query("", cx);
+                } else {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn on_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let k = &e.keystroke;
+        let in_trace = self.trace.read(cx).focus_handle().contains_focused(window, cx);
+        if in_trace {
+            // the trace's own keys came first; what it let through: Esc gives the keys back to the list
+            if k.key == "escape" {
+                window.focus(&self.focus);
+                cx.stop_propagation();
+            }
+            return;
+        }
+        if self.search.focus_handle(cx).is_focused(window) {
+            match k.key.as_str() {
+                "escape" => {
+                    if !self.query.is_empty() {
+                        self.set_query("", cx);
+                    }
+                    window.focus(&self.focus);
+                    cx.stop_propagation();
+                }
+                "down" => {
+                    window.focus(&self.focus);
+                    cx.stop_propagation();
+                }
+                _ => {}
+            }
+            return;
+        }
+        let Some(stroke) = Stroke::from_gpui(k) else { return };
+        if stroke.is_command() {
+            return;
+        }
+        match self.keys.feed(&stroke, "trace", false, false, Instant::now()) {
+            Outcome::Act(id) => {
+                if self.run(&id, window, cx) {
+                    cx.stop_propagation();
+                }
+            }
+            Outcome::Hold => cx.stop_propagation(),
+            Outcome::Pass => {}
+        }
+    }
+
+    // MARK: drawing
+
+    fn controls(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let chip = |id: &'static str, node: u64, name: &str, value: Option<String>, which: Chip, cx: &mut Context<Self>| {
+            let on = value.is_some();
+            let open = self.choosing == Some(which);
+            div()
+                .id(id)
+                .relative()
+                .flex()
+                .items_center()
+                .gap_1()
+                .px_2()
+                .py(rems(0.15))
+                .rounded_md()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .cursor_pointer()
+                .text_color(if on { p.accent } else { p.dim })
+                .bg(if on { tint(p.accent, 0.15) } else { tint(p.text, 0.06) })
+                .when(open, |d| d.border_1().border_color(p.accent))
+                .child(track(&self.rects, node))
+                .child(value.unwrap_or_else(|| name.to_string()))
+                .child("▾")
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    v.choosing = if v.choosing == Some(which) { None } else { Some(which) };
+                    cx.notify();
+                }))
+        };
+        let options: Vec<(String, String)> = match self.choosing {
+            Some(Chip::Agent) => self.summaries.agents().into_iter().map(|a| (a.clone(), format!("@{a}"))).collect(),
+            Some(Chip::Machine) => self.summaries.machines().into_iter().map(|m| (m.clone(), m)).collect(),
+            None => vec![],
+        };
+        let which = self.choosing;
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_3()
+            .text_sm()
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .pl_2()
+                    .rounded_md()
+                    .bg(tint(p.edge, 0.5))
+                    .child(track(&self.rects, A_SEARCH))
+                    .child(div().text_color(p.dim).child("⌕"))
+                    .child(div().flex_1().child(self.search.clone())),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(chip("chip-agent", A_CHIP_AGENT, "Agent", self.agent.as_ref().map(|a| format!("@{a}")), Chip::Agent, cx))
+                    .child(chip("chip-machine", A_CHIP_MACHINE, "Machine", self.machine.clone(), Chip::Machine, cx)),
+            )
+            .when(which.is_some(), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_1()
+                        .child(self.option(p, 0, None, "Any".into(), which.unwrap(), cx))
+                        .children(options.into_iter().enumerate().map(|(k, (value, title))| self.option(p, k + 1, Some(value), title, which.unwrap(), cx))),
+                )
+            })
+    }
+
+    fn option(&self, p: &Palette, k: usize, value: Option<String>, title: String, which: Chip, cx: &mut Context<Self>) -> AnyElement {
+        let current = match which {
+            Chip::Agent => &self.agent,
+            Chip::Machine => &self.machine,
+        };
+        let on = *current == value;
+        div()
+            .id(("chip-option", k))
+            .relative()
+            .px_2()
+            .rounded_md()
+            .text_xs()
+            .cursor_pointer()
+            .border_1()
+            .border_color(if on { p.accent } else { p.edge })
+            .text_color(if on { p.accent } else { p.text })
+            .child(track(&self.rects, A_OPTION0 + k as u64))
+            .child(title)
+            .on_click(cx.listener(move |v, _, _, cx| match which {
+                Chip::Agent => v.set_agent(value.clone(), cx),
+                Chip::Machine => v.set_machine(value.clone(), cx),
+            }))
+            .into_any_element()
+    }
+
+    fn line(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        let p = palette(cx).clone();
+        match self.lines.get(ix).cloned() {
+            Some(Line::Heading(h)) => div()
+                .px_3()
+                .pt_3()
+                .pb_1()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.dim)
+                .child(h.to_uppercase())
+                .into_any_element(),
+            Some(Line::Trace(i)) => self.item(&p, ix, i, cx),
+            None => div().into_any_element(),
+        }
+    }
+
+    fn item(&self, p: &Palette, line: usize, i: usize, cx: &mut Context<Self>) -> AnyElement {
+        let item = &self.summaries.items[i];
+        let now = crate::unix_ms() / 1000.;
+        let picked = self.selected().as_deref() == Some(item.id.as_str());
+        let opened = self.opened.is_some() && self.opened == item.thread;
+        let id = item.id.clone();
+        let bars = if item.live { item.thread.as_ref().and_then(|t| self.live.iter().find(|(x, _)| x == t)).map(|x| x.1.clone()) } else { None };
+        let pos = self.shown.iter().position(|x| *x == i).unwrap_or(0);
+        div()
+            .id(("trace-item", line))
+            .relative()
+            .flex()
+            .flex_col()
+            .gap(rems(0.2))
+            .px_3()
+            .py_2()
+            .cursor_pointer()
+            .when(picked, |d| d.bg(tint(p.accent, 0.12)))
+            .child(track(&self.rects, A_ITEM0 + pos as u64))
+            .when(opened, |d| d.child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(p.accent)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(item.title_or_thread()))
+                    .child(if item.live {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.accent)
+                            .child(div().size(rems(0.4)).rounded_full().bg(p.accent))
+                            .child("Live")
+                    } else {
+                        div().text_xs().font_family("Menlo").text_color(p.dim).child(item.end.map(|e| ago(e, now)).unwrap_or_default())
+                    }),
+            )
+            .child(div().text_xs().text_color(p.dim).truncate().child(item.meta(now)))
+            .when(bars.is_none() && !item.agents.is_empty(), |d| {
+                d.child(div().text_xs().text_color(tint(p.text, 0.4)).truncate().child(item.agents.iter().map(|a| format!("@{a}")).collect::<Vec<_>>().join(" ")))
+            })
+            .children(bars.map(|tree| agent_bars(p, &tree)))
+            .on_click(cx.listener(move |v, _, window, cx| {
+                window.focus(&v.focus);
+                v.selected = Some(id.clone());
+                v.open_selected(false, cx);
+            }))
+            .into_any_element()
+    }
+}
+
+/// A running trace's agents, each folded to one bar on one time axis (TraceAgentBars).
+pub fn agent_bars(p: &Palette, tree: &Tree) -> AnyElement {
+    let now = tree.trace.now(crate::unix_ms());
+    let axis = tree.axis(None, now);
+    let open = HashSet::new();
+    let rows = tree.rows(&open, "");
+    div().flex().flex_col().gap(rems(0.15)).pt_1().children(rows.into_iter().take(8).map(|row| {
+        let mut l = tr::look(tree, &row, &axis, now, false);
+        if let Item::Span(i) = row.item
+            && tree.spans()[i].state == crate::model::State::Error
+        {
+            l.tint = tr::Tint::Error;
+        }
+        l.slowest = false;
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .h(rems(1.))
+            .child(div().w(rems(7.)).flex_none().truncate().text_xs().child(l.name.clone()))
+            .child(div().flex_1().h_full().flex().child(tr::lane(p, l)))
+    }))
+    .into_any_element()
+}
+
+impl Focusable for NavigatorView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for NavigatorView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        forget(&self.rects, A_ROOT..A_END);
+        a11y::request(window, cx);
+        if let Some(f) = self.want_focus.take() {
+            window.focus(&f);
+        }
+        let p = palette(cx).clone();
+        let me = cx.entity();
+        let opened = self.opened.is_some();
+        let empty = self.lines.is_empty();
+        let words = if self.summaries.loading {
+            "Reading this week's traces…"
+        } else if self.query.is_empty() && self.agent.is_none() && self.machine.is_none() {
+            "No traces this week."
+        } else {
+            "No trace matches. Esc clears the search."
+        };
+        let left = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .h_full()
+            .when(opened, |d| d.w(rems(24.)).flex_none().border_r_1().border_color(p.edge))
+            .when(!opened, |d| d.flex_1())
+            .child(track(&self.rects, A_LIST))
+            .child(self.controls(&p, cx))
+            .child(div().h(px(1.)).w_full().bg(p.edge))
+            .child(list(self.list.clone(), move |ix, _, cx| me.update(cx, |v, cx| v.line(ix, cx))).flex_1().w_full())
+            .when(empty, |d| d.child(div().p_4().text_sm().text_color(p.dim).child(words)));
+        div()
+            .id("trace-navigator")
+            .key_context("TraceNavigator")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key))
+            .relative()
+            .flex()
+            .size_full()
+            .child(track(&self.rects, A_ROOT))
+            .child(left)
+            .when(opened, |d| {
+                d.child(
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .h_full()
+                        .min_w_0()
+                        .child(
+                            div().flex().justify_end().px_3().pt_2().child(
+                                div()
+                                    .id("trace-close")
+                                    .relative()
+                                    .px_1()
+                                    .text_color(p.dim)
+                                    .cursor_pointer()
+                                    .child(track(&self.rects, A_CLOSE))
+                                    .child("✕")
+                                    .on_click(cx.listener(|v, _, _, cx| v.close(cx))),
+                            ),
+                        )
+                        .child(div().flex_1().min_h_0().child(self.trace.clone())),
+                )
+            })
+    }
+}
+
+impl Screen for NavigatorView {
+    fn rects(&self) -> Rects {
+        self.rects.clone()
+    }
+
+    fn fragment(&self, cx: &App) -> Fragment {
+        let rects = self.rects.borrow();
+        let mut nodes: Vec<(NodeId, Node)> = vec![];
+        let mut kids = vec![];
+        let node = |id: u64, mut n: Node, nodes: &mut Vec<(NodeId, Node)>| -> Option<NodeId> {
+            let b = rects.get(&id)?;
+            n.set_bounds(arect(*b));
+            nodes.push((NodeId(id), n));
+            Some(NodeId(id))
+        };
+        let mut s = Node::new(Role::SearchInput);
+        s.set_label("Search traces");
+        s.set_value(self.query.clone());
+        s.add_action(A11yAction::SetValue);
+        kids.extend(node(A_SEARCH, s, &mut nodes));
+        for (id, name, v) in [(A_CHIP_AGENT, "Agent", self.agent.as_ref().map(|a| format!("@{a}"))), (A_CHIP_MACHINE, "Machine", self.machine.clone())] {
+            let mut c = Node::new(Role::Button);
+            c.set_label(format!("{name}: {}", v.unwrap_or_else(|| "any".into())));
+            c.add_action(A11yAction::Click);
+            kids.extend(node(id, c, &mut nodes));
+        }
+        let options: Vec<String> = match self.choosing {
+            Some(Chip::Agent) => std::iter::once("Any agent".to_string()).chain(self.summaries.agents().into_iter().map(|a| format!("@{a}"))).collect(),
+            Some(Chip::Machine) => std::iter::once("Any machine".to_string()).chain(self.summaries.machines()).collect(),
+            None => vec![],
+        };
+        for (k, title) in options.into_iter().enumerate() {
+            let mut o = Node::new(Role::Button);
+            o.set_label(title);
+            o.add_action(A11yAction::Click);
+            kids.extend(node(A_OPTION0 + k as u64, o, &mut nodes));
+        }
+        let now = crate::unix_ms() / 1000.;
+        let sel = self.selected();
+        let mut items = vec![];
+        for (pos, i) in self.shown.iter().enumerate() {
+            let it = &self.summaries.items[*i];
+            let mut n = Node::new(Role::ListItem);
+            let state = if it.live { "live".to_string() } else { it.end.map(|e| ago(e, now)).unwrap_or_default() };
+            n.set_label(format!("{}: {}, {}", it.title_or_thread(), it.meta(now), state));
+            n.set_selected(sel.as_deref() == Some(it.id.as_str()));
+            n.add_action(A11yAction::Click);
+            items.extend(node(A_ITEM0 + pos as u64, n, &mut nodes));
+        }
+        let mut l = Node::new(Role::List);
+        l.set_label(format!("Traces: {} listed", self.shown.len()));
+        l.set_children(items);
+        kids.extend(node(A_LIST, l, &mut nodes));
+        if self.opened.is_some() {
+            let mut c = Node::new(Role::Button);
+            c.set_label("Close the trace");
+            c.add_action(A11yAction::Click);
+            kids.extend(node(A_CLOSE, c, &mut nodes));
+            let f = self.trace.read(cx).fragment(cx);
+            kids.push(f.root);
+            nodes.extend(f.nodes);
+        }
+        let mut root = Node::new(Role::Group);
+        root.set_label("Trace navigator");
+        root.set_children(kids);
+        if let Some(b) = rects.get(&A_ROOT) {
+            root.set_bounds(arect(*b));
+        }
+        nodes.push((NodeId(A_ROOT), root));
+        Fragment { root: NodeId(A_ROOT), nodes, focus: None }
+    }
+
+    fn act(&mut self, req: &accesskit::ActionRequest, cx: &mut Context<Self>) -> bool {
+        let id = req.target_node.0;
+        if (tr::A_ROOT..tr::A_END).contains(&id) {
+            return self.trace.update(cx, |t, cx| t.act(req, cx));
+        }
+        if !(A_ROOT..A_END).contains(&id) {
+            return false;
+        }
+        match (id, req.action) {
+            (A_SEARCH, A11yAction::SetValue) => {
+                if let Some(accesskit::ActionData::Value(v)) = &req.data {
+                    let v = v.to_string();
+                    self.set_query(&v, cx);
+                }
+            }
+            (A_CHIP_AGENT, A11yAction::Click) => {
+                self.choosing = if self.choosing == Some(Chip::Agent) { None } else { Some(Chip::Agent) };
+                cx.notify();
+            }
+            (A_CHIP_MACHINE, A11yAction::Click) => {
+                self.choosing = if self.choosing == Some(Chip::Machine) { None } else { Some(Chip::Machine) };
+                cx.notify();
+            }
+            (A_CLOSE, A11yAction::Click) => self.close(cx),
+            _ if (A_OPTION0..A_ITEM0).contains(&id) => {
+                let k = (id - A_OPTION0) as usize;
+                match self.choosing {
+                    Some(Chip::Agent) => {
+                        let v = if k == 0 { None } else { self.summaries.agents().get(k - 1).cloned() };
+                        self.set_agent(v, cx);
+                    }
+                    Some(Chip::Machine) => {
+                        let v = if k == 0 { None } else { self.summaries.machines().get(k - 1).cloned() };
+                        self.set_machine(v, cx);
+                    }
+                    None => return false,
+                }
+            }
+            _ if (A_ITEM0..A_END).contains(&id) => {
+                let Some(i) = self.shown.get((id - A_ITEM0) as usize) else { return false };
+                self.selected = Some(self.summaries.items[*i].id.clone());
+                self.open_selected(false, cx);
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::TestAppContext;
+
+    fn nav(cx: &mut TestAppContext) -> Entity<NavigatorView> {
+        cx.update(|cx| next_theme::install(cx, "night"));
+        cx.update(|cx| new(next_board::fixture(), cx))
+    }
+
+    #[gpui::test]
+    fn it_lists_running_first(cx: &mut TestAppContext) {
+        let v = nav(cx);
+        v.read_with(cx, |v, _| {
+            assert_eq!(v.listed().len(), 14);
+            assert_eq!(v.headings()[0], "Running");
+            assert_eq!(v.selected().as_deref(), Some("28818"));
+            assert_eq!(v.live.len(), 1, "the live row's trace, for its bars");
+        });
+    }
+
+    #[gpui::test]
+    fn search_chips_and_opening(cx: &mut TestAppContext) {
+        let v = nav(cx);
+        v.update(cx, |v, cx| v.set_query("openrouter", cx));
+        v.read_with(cx, |v, _| assert_eq!(v.listed(), ["38611"]));
+        v.update(cx, |v, cx| v.open_selected(false, cx));
+        v.read_with(cx, |v, cx| {
+            assert_eq!(v.opened(), Some("thr_38611"));
+            let t = v.trace().read(cx);
+            assert_eq!(t.thread(), Some("thr_38611"));
+            assert!(t.tree().is_some(), "a made-up trace for a row the fixtures have no GetTrace of");
+        });
+        v.update(cx, |v, cx| {
+            v.set_query("", cx);
+            v.set_machine(Some("nixos".into()), cx);
+        });
+        v.read_with(cx, |v, _| {
+            let s = v.summaries();
+            assert!(v.listed().iter().all(|id| s.items.iter().find(|i| i.id == *id).unwrap().machines.contains(&"nixos".into())));
+        });
+        v.update(cx, |v, cx| v.close(cx));
+        v.read_with(cx, |v, _| assert!(v.opened().is_none()));
+    }
+}
