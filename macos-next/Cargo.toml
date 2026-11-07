@@ -34,6 +34,7 @@ toml = "0.8"
 pointman-types = { path = "../crates/pointman-types" }
 pointman-client = { path = "../crates/pointman-client" }
 next-live = { path = "crates/next-live" }
+toml_edit = "0.22"
 next-board = { path = "crates/next-board" }
 next-theme = { path = "crates/next-theme" }
 next-actions = { path = "crates/next-actions" }
@@ -46,3 +47,4 @@ next-posts = { path = "crates/next-posts" }
 # ENODATA there (what ENOATTR is on Linux). Drop when zed-async-tar moves to xattr 1.x.
 [patch.crates-io]
 xattr = { path = "patches/xattr" }
+next-settings = { path = "crates/next-settings" }

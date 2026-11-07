@@ -1,0 +1,1505 @@
+//! Settings: the Mac app's Settings window (macos/MessageBoardMac/Views/SettingsView.swift and the shared pages in
+//! ios/MessageBoard/Settings), on GPUI. A sidebar of pages beside the page, as System Settings is: the account card,
+//! then General, Appearance, Keys; Terminals, Agents & Extensions, Machines, Privacy & Security; Advanced.
+//!
+//! What it changes is this Mac's own, in next-theme's settings file: the theme, the zoom, notifications and your keys.
+//! What core keeps (devices, machines' keys, extensions) it reads through `Board`, and shows read-only until the board
+//! has a write for each.
+//!
+//! All of it by keys, as the Mac's: ↑↓ (or j/k) go through the pages, showing each at once; → Tab or Return go into
+//! the page, whose rows are stops (↑↓, Return/Space, ←→, ⌫), and ← or Esc come back. ⌃Tab and ⌃⇧Tab are the next and
+//! previous page from anywhere. / or ⌘F search every setting: ↑↓ through what's found, Return lands on it.
+
+pub mod pages;
+pub mod rows;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use gpui::{
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement, Keystroke,
+    ListAlignment, ListState, Render, Rgba, Subscription, Window, WindowId, div, linear_color_stop, linear_gradient,
+    list, prelude::*, px, rems,
+};
+use next_actions::{Action, Keys, Stroke, Trigger, WAIT};
+use next_board::SharedBoard;
+use next_theme::settings::{self, Settings};
+use next_theme::{Palette, palette, zoom};
+use next_ui::a11y::{self, Fragment, Screen};
+use next_ui::accesskit::{self, Action as A11yAction, ActionData, Node, NodeId, Role, Toggled};
+use next_ui::{Rects, Submitted, TextInput, arect, forget, track};
+
+use pages::{Item, Page};
+use rows::{Data, Kind, Row, Tone};
+
+// this screen's node ids: 150,000-159,999
+const A_ROOT: u64 = 150_000;
+const A_SEARCH: u64 = 150_001;
+const A_PAGES: u64 = 150_002;
+const A_TITLE: u64 = 150_003;
+const A_BODY: u64 = 150_004;
+const A_HINTS: u64 = 150_005;
+const A_RESULTS: u64 = 150_006;
+/// + the page's place in `Page::ALL`
+const A_PAGE0: u64 = 150_010;
+/// + a search result's place
+const A_RESULT0: u64 = 150_100;
+/// + a theme's place among the swatches
+const A_THEME0: u64 = 150_500;
+/// + a choice's option
+const A_OPTION0: u64 = 151_000;
+/// + the row's place on the page
+const A_ROW0: u64 = 152_000;
+const A_END: u64 = 160_000;
+
+/// Where the keys are: the search field, the list of pages (as one), or the page (its row being `stop`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Search,
+    Pages,
+    Page,
+}
+
+/// What the window that hosts it is asked to do.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SettingsEvent {
+    /// Esc with the keys in the sidebar: close Settings
+    Close,
+}
+
+struct Recording {
+    action: String,
+    /// as one more key, not in place of its keys
+    adding: bool,
+    steps: Vec<Stroke>,
+    /// bumped by each press, so only the last one's wait ends it
+    generation: u64,
+    _intercept: Subscription,
+}
+
+pub struct SettingsView {
+    board: SharedBoard,
+    file: PathBuf,
+    settings: Settings,
+    keys: Keys,
+    data: Data,
+    page: Page,
+    rows: Vec<Row>,
+    /// the row the keys are on (a stop), on the page
+    stop: Option<usize>,
+    side: Side,
+    search: Entity<TextInput>,
+    hits: Vec<&'static Item>,
+    found: usize,
+    recording: Option<Recording>,
+    /// why the last press while recording can't be the action's
+    hint: Option<String>,
+    /// what's wrong with an action's change, by its id (a clash, a file that isn't TOML)
+    problems: HashMap<String, String>,
+    /// a change that couldn't be saved
+    status: Option<String>,
+    zoom_to_apply: Option<f32>,
+    list: ListState,
+    rects: Rects,
+    focus: FocusHandle,
+    _subs: Vec<Subscription>,
+}
+
+/// The screen, its changes going to the settings file the app reads (`next_theme::settings::path()`).
+pub fn view(board: SharedBoard, cx: &mut App) -> Entity<SettingsView> {
+    view_with(board, settings::path(), cx)
+}
+
+/// The screen, its changes going to `file`.
+pub fn view_with(board: SharedBoard, file: PathBuf, cx: &mut App) -> Entity<SettingsView> {
+    cx.new(|cx| SettingsView::new(board, file, cx))
+}
+
+/// Its own actions, for the menus and the keys (the app registers them): ⌘, opens it, as on every Mac app. Its keys
+/// inside the window (⌃Tab, ↑↓, /, Esc) are its own, as the Mac's are, not window actions: ⌃Tab is Workflows' too.
+pub fn actions() -> Vec<Action> {
+    vec![Action::custom("settings.open", "Settings…", &["cmd+,"])]
+}
+
+fn tint(c: Rgba, a: f32) -> Rgba {
+    Rgba { a, ..c }
+}
+
+fn tone(p: &Palette, t: Tone) -> Rgba {
+    match t {
+        Tone::Plain => p.dim,
+        Tone::Good => p.done,
+        Tone::Warm => p.warm,
+        Tone::Alert => p.alert,
+    }
+}
+
+impl EventEmitter<SettingsEvent> for SettingsView {}
+
+impl SettingsView {
+    fn new(board: SharedBoard, file: PathBuf, cx: &mut Context<Self>) -> SettingsView {
+        let search = cx.new(|cx| TextInput::new(cx, "Search settings"));
+        let subs = vec![
+            cx.observe(&search, |v: &mut SettingsView, _, cx| v.searched(cx)),
+            cx.subscribe(&search, |v: &mut SettingsView, _, _: &Submitted, cx| v.go_found(cx)),
+        ];
+        let settings = Settings::load_from(&file);
+        let mut keys = Keys::builtin();
+        keys.adopt(&settings.keys);
+        let data = Data::of(&*board.borrow());
+        let mut v = SettingsView {
+            board,
+            file,
+            settings,
+            keys,
+            data,
+            page: Page::Account,
+            rows: vec![],
+            stop: None,
+            side: Side::Pages,
+            search,
+            hits: vec![],
+            found: 0,
+            recording: None,
+            hint: None,
+            problems: HashMap::new(),
+            status: None,
+            zoom_to_apply: None,
+            list: ListState::new(0, ListAlignment::Top, px(400.)),
+            rects: Rects::default(),
+            focus: cx.focus_handle(),
+            _subs: subs,
+        };
+        v.rebuild(true);
+        v
+    }
+
+    // ---- what it shows
+
+    pub fn page(&self) -> Page {
+        self.page
+    }
+
+    pub fn side(&self) -> Side {
+        self.side
+    }
+
+    pub fn rows(&self) -> &[Row] {
+        &self.rows
+    }
+
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    pub fn hits(&self) -> Vec<&'static str> {
+        self.hits.iter().map(|i| i.id).collect()
+    }
+
+    /// the stop the keys are on: its id
+    pub fn stop_id(&self) -> Option<&str> {
+        self.stop.and_then(|i| self.rows.get(i)).and_then(|r| r.id.as_deref())
+    }
+
+    pub fn recording(&self) -> Option<&str> {
+        self.recording.as_ref().map(|r| r.action.as_str())
+    }
+
+    pub fn problem(&self, action: &str) -> Option<&str> {
+        self.problems.get(action).map(String::as_str)
+    }
+
+    fn file_text(&self) -> String {
+        self.file.display().to_string().replace(&std::env::var("HOME").unwrap_or_default(), "~")
+    }
+
+    /// Builds the page's rows again from what it has; `fresh`: a new page, from its top.
+    fn rebuild(&mut self, fresh: bool) {
+        let stop_id = self.stop_id().map(str::to_string);
+        self.rows = rows::rows(self.page, &self.data, &self.settings, &self.keys, &self.file_text());
+        if fresh {
+            self.list.reset(self.rows.len());
+            self.stop = None;
+        } else {
+            let n = self.list.item_count();
+            self.list.splice(0..n, self.rows.len());
+            self.stop = stop_id.and_then(|id| self.rows.iter().position(|r| r.id.as_deref() == Some(&id)));
+        }
+    }
+
+    /// Reads the board and the settings file again (the app's refresh, or a change from outside).
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
+        self.board.borrow_mut().refresh();
+        self.data = Data::of(&*self.board.borrow());
+        self.reload_settings();
+        cx.notify();
+    }
+
+    fn reload_settings(&mut self) {
+        self.settings = Settings::load_from(&self.file);
+        self.keys.adopt(&self.settings.keys);
+        self.rebuild(false);
+    }
+
+    fn stops(&self) -> Vec<usize> {
+        self.rows.iter().enumerate().filter(|(_, r)| r.id.is_some()).map(|(i, _)| i).collect()
+    }
+
+    // ---- moving about
+
+    /// Shows a page, the keys in the sidebar.
+    pub fn show(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.stop_recording();
+        self.page = page;
+        self.side = Side::Pages;
+        self.rebuild(true);
+        cx.notify();
+    }
+
+    /// The page `by` along (⌃Tab, ⌃⇧Tab, ↑↓ in the sidebar).
+    pub fn step_page(&mut self, by: i32, cx: &mut Context<Self>) {
+        self.show(self.page.step(by), cx);
+    }
+
+    /// Into the page: its first stop.
+    pub fn enter_page(&mut self, cx: &mut Context<Self>) {
+        self.side = Side::Page;
+        self.stop = self.stops().first().copied();
+        self.reveal();
+        cx.notify();
+    }
+
+    /// Back to the sidebar from the page.
+    pub fn back(&mut self, cx: &mut Context<Self>) {
+        self.stop_recording();
+        self.side = Side::Pages;
+        self.stop = None;
+        cx.notify();
+    }
+
+    /// Puts the keys on a row of the page (a click, a search's landing).
+    pub fn select(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if self.rows.get(ix).is_some_and(|r| r.id.is_some()) {
+            if self.stop != Some(ix) {
+                self.stop_recording();
+            }
+            self.side = Side::Page;
+            self.stop = Some(ix);
+            self.reveal();
+            cx.notify();
+        }
+    }
+
+    /// The next stop down (1) or up (-1); up from the first goes nowhere.
+    pub fn move_stop(&mut self, by: i32, cx: &mut Context<Self>) {
+        let stops = self.stops();
+        let at = self.stop.and_then(|s| stops.iter().position(|x| *x == s));
+        let next = match at {
+            None => stops.first().copied(),
+            Some(i) => stops.get((i as i32 + by).max(0) as usize).copied().or(Some(stops[i])),
+        };
+        if next != self.stop {
+            self.stop_recording();
+        }
+        self.stop = next;
+        self.reveal();
+        cx.notify();
+    }
+
+    fn reveal(&mut self) {
+        if let Some(ix) = self.stop {
+            self.list.scroll_to_reveal_item(ix);
+        }
+    }
+
+    // ---- what a stop does
+
+    /// Return or Space on the stop: turns a switch, records a key.
+    pub fn activate(&mut self, window: Option<&Window>, cx: &mut Context<Self>) {
+        let Some(row) = self.stop.and_then(|i| self.rows.get(i)).cloned() else { return };
+        match row.kind {
+            Kind::Toggle { on, .. } => self.set_notifications(!on, cx),
+            Kind::Key { action, .. } => self.record(action, false, window, cx),
+            _ => {}
+        }
+    }
+
+    /// ← or → on the stop: the choice before or after. False: nothing here to change.
+    pub fn change(&mut self, by: i32, cx: &mut Context<Self>) -> bool {
+        let Some(row) = self.stop.and_then(|i| self.rows.get(i)).cloned() else { return false };
+        match row.kind {
+            Kind::Choice { options, current, .. } => {
+                let next = (current as i32 + by).clamp(0, options.len() as i32 - 1) as usize;
+                self.set_zoom_step(next, cx);
+                true
+            }
+            Kind::Themes { options, current } => {
+                let next = (current as i32 + by).rem_euclid(options.len() as i32) as usize;
+                self.set_theme(&options[next], cx);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn saved(&mut self, r: Result<(), String>, cx: &mut Context<Self>) {
+        self.status = r.err();
+        self.reload_settings();
+        cx.notify();
+    }
+
+    pub fn set_notifications(&mut self, on: bool, cx: &mut Context<Self>) {
+        let r = settings::edit(&self.file, |t| Ok(settings::with_field(t, "notifications", if on { "true" } else { "false" })));
+        self.saved(r, cx);
+    }
+
+    /// The zoom's `ix`th step, here at once and in the app within a couple of seconds.
+    pub fn set_zoom_step(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(z) = zoom::steps().get(ix).copied() else { return };
+        let r = settings::edit(&self.file, |t| Ok(settings::with_field(t, "zoom", &format!("{z}"))));
+        self.zoom_to_apply = Some(z);
+        self.saved(r, cx);
+    }
+
+    /// A theme's id, or "automatic": every window at once.
+    pub fn set_theme(&mut self, id: &str, cx: &mut Context<Self>) {
+        let r = settings::edit(&self.file, |t| Ok(settings::with_field(t, "theme", &format!("{id:?}"))));
+        next_theme::install(cx, id);
+        self.saved(r, cx);
+    }
+
+    /// Your keys for an action: `Some(list)` (empty: none), or `None`: its own again. A key another action has, or
+    /// one that starts another's, isn't saved: what's wrong shows under the action.
+    pub fn set_keys(&mut self, id: &str, list: Option<Vec<String>>, cx: &mut Context<Self>) {
+        let values = rows::keys_with(&self.settings, id, list.as_deref());
+        if let Some(clash) = self.keys.clash(&values) {
+            self.problems.insert(id.to_string(), clash);
+            cx.notify();
+            return;
+        }
+        match settings::edit(&self.file, |t| settings::with_keys(t, id, list.as_deref())) {
+            Ok(()) => {
+                self.problems.remove(id);
+                self.saved(Ok(()), cx);
+            }
+            Err(e) => {
+                self.problems.insert(id.to_string(), e);
+                cx.notify();
+            }
+        }
+    }
+
+    /// ⌫ on an action: no key at all.
+    pub fn remove(&mut self, cx: &mut Context<Self>) {
+        if let Some(Kind::Key { action, .. }) = self.stop.and_then(|i| self.rows.get(i)).map(|r| r.kind.clone()) {
+            self.set_keys(&action, Some(vec![]), cx);
+        }
+    }
+
+    // ---- recording a key
+
+    /// Starts recording a key for `action`, in place of its keys or as one more. Every press goes to it (⌘ ones too,
+    /// before any menu) until it's done: a second within a second makes a sequence, up to three; Esc stops it.
+    pub fn record(&mut self, action: String, adding: bool, window: Option<&Window>, cx: &mut Context<Self>) {
+        self.stop_recording();
+        let weak = cx.entity().downgrade();
+        let here: Option<WindowId> = window.map(|w| w.window_handle().window_id());
+        let intercept = cx.intercept_keystrokes(move |ev, window, cx| {
+            if here.is_some_and(|id| id != window.window_handle().window_id()) {
+                return;
+            }
+            if let Some(v) = weak.upgrade() {
+                v.update(cx, |v, cx| v.press(&ev.keystroke, cx));
+                cx.stop_propagation();
+            }
+        });
+        self.hint = None;
+        self.recording = Some(Recording { action, adding, steps: vec![], generation: 0, _intercept: intercept });
+        cx.notify();
+    }
+
+    pub fn stop_recording(&mut self) {
+        self.recording = None;
+        self.hint = None;
+    }
+
+    /// A press while recording.
+    pub fn press(&mut self, ks: &Keystroke, cx: &mut Context<Self>) {
+        let Some(rec) = self.recording.as_mut() else { return };
+        let Some(stroke) = Stroke::from_gpui(ks) else {
+            // a modifier on its own, or a key keys.toml can't name
+            if !matches!(ks.key.as_str(), "shift" | "control" | "alt" | "platform" | "function" | "capslock") {
+                self.hint = Some(format!("{} can't be a key here", ks.key));
+                cx.notify();
+            }
+            return;
+        };
+        if stroke.key == "escape" && stroke.mods == 0 {
+            self.stop_recording();
+            cx.notify();
+            return;
+        }
+        if rec.steps.is_empty() {
+            let takes = self.keys.action(&rec.action).is_none_or(|a| a.takes(&Trigger { steps: vec![stroke.clone()] }));
+            if !takes {
+                self.hint = Some("A key that works anywhere starts with ⌃, ⌥ or ⌘, or is F1 to F12".into());
+                cx.notify();
+                return;
+            }
+        }
+        self.hint = None;
+        rec.steps.push(stroke);
+        rec.generation += 1;
+        if rec.steps.len() >= Trigger::LONGEST {
+            self.finish(cx);
+            return;
+        }
+        let generation = rec.generation;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(WAIT).await;
+            let _ = this.update(cx, |v, cx| {
+                if v.recording.as_ref().is_some_and(|r| r.generation == generation) {
+                    v.finish(cx);
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The presses so far become the action's key.
+    pub fn finish(&mut self, cx: &mut Context<Self>) {
+        let Some(rec) = self.recording.take() else { return };
+        if rec.steps.is_empty() {
+            cx.notify();
+            return;
+        }
+        let new = Trigger { steps: rec.steps }.text();
+        let mut list: Vec<String> =
+            if rec.adding { self.keys.keys(&rec.action).iter().map(Trigger::text).collect() } else { vec![] };
+        if !list.contains(&new) {
+            list.push(new);
+        }
+        self.set_keys(&rec.action, Some(list), cx);
+    }
+
+    // ---- search
+
+    /// Puts the keys in the search field.
+    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.stop_recording();
+        self.side = Side::Search;
+        window.focus(&self.search.focus_handle(cx));
+        cx.notify();
+    }
+
+    /// Searches for `text` (the a11y tree's set-value; typing does the same).
+    pub fn set_query(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.search.update(cx, |s, cx| s.set_text(text, cx));
+        self.searched(cx);
+    }
+
+    fn query(&self, cx: &App) -> String {
+        self.search.read(cx).value().to_string()
+    }
+
+    fn searched(&mut self, cx: &mut Context<Self>) {
+        let q = self.query(cx);
+        let hits = pages::search(&q);
+        if hits.iter().map(|i| i.id).ne(self.hits.iter().map(|i| i.id)) {
+            self.found = 0;
+        }
+        self.hits = hits;
+        cx.notify();
+    }
+
+    fn go_found(&mut self, cx: &mut Context<Self>) {
+        if let Some(item) = self.hits.get(self.found).copied() {
+            self.go(item, cx);
+        }
+    }
+
+    /// A search's pick: its page, then its row, the keys on it.
+    pub fn go(&mut self, item: &Item, cx: &mut Context<Self>) {
+        self.set_query("", cx);
+        self.show(item.page, cx);
+        let ix = self.rows.iter().position(|r| r.id.as_deref() == Some(item.id)).or_else(|| self.stops().first().copied());
+        if let Some(ix) = ix {
+            self.select(ix, cx);
+        }
+    }
+
+    // ---- keys
+
+    /// A press in the window. True: it was Settings'.
+    fn key(&mut self, ks: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.recording.is_some() {
+            return true;
+        }
+        let Some(s) = Stroke::from_gpui(ks) else { return false };
+        let typing = self.search.focus_handle(cx).is_focused(window);
+        let ctrl = s.mods == next_actions::CTRL;
+        let ctrl_shift = s.mods == next_actions::CTRL | next_actions::SHIFT;
+        if s.key == "tab" && (ctrl || ctrl_shift) {
+            self.step_page(if ctrl_shift { -1 } else { 1 }, cx);
+            window.focus(&self.focus);
+            return true;
+        }
+        if s.key == "f" && s.mods == next_actions::CMD {
+            self.focus_search(window, cx);
+            return true;
+        }
+        if typing {
+            match s.key.as_str() {
+                "down" if s.mods == 0 => self.found = (self.found + 1).min(self.hits.len().saturating_sub(1)),
+                "up" if s.mods == 0 => self.found = self.found.saturating_sub(1),
+                "escape" if s.mods == 0 => {
+                    if self.query(cx).is_empty() {
+                        self.side = Side::Pages;
+                        window.focus(&self.focus);
+                    } else {
+                        self.set_query("", cx);
+                    }
+                }
+                _ => return false,
+            }
+            cx.notify();
+            return true;
+        }
+        if s.key == "/" && s.mods == 0 {
+            self.focus_search(window, cx);
+            return true;
+        }
+        let plain = s.mods == 0;
+        let shift = s.mods == next_actions::SHIFT;
+        match self.side {
+            Side::Search | Side::Pages => match s.key.as_str() {
+                "down" | "j" if plain => self.step_page(1, cx),
+                "up" | "k" if plain => self.step_page(-1, cx),
+                "right" | "enter" | "tab" | "l" if plain => self.enter_page(cx),
+                "escape" if plain => cx.emit(SettingsEvent::Close),
+                _ => return false,
+            },
+            Side::Page => match s.key.as_str() {
+                "down" | "j" if plain => self.move_stop(1, cx),
+                "up" | "k" if plain => self.move_stop(-1, cx),
+                "enter" | "space" if plain => self.activate(Some(window), cx),
+                "right" | "l" if plain => {
+                    self.change(1, cx);
+                }
+                "left" | "h" if plain => {
+                    if !self.change(-1, cx) {
+                        self.back(cx);
+                    }
+                }
+                "escape" if plain => self.back(cx),
+                "delete" if plain => self.remove(cx),
+                "=" if shift => self.add_key(window, cx),
+                "d" if plain => self.default_key(cx),
+                _ => return false,
+            },
+        }
+        true
+    }
+
+    fn key_here(&self) -> Option<String> {
+        match self.stop.and_then(|i| self.rows.get(i)).map(|r| &r.kind) {
+            Some(Kind::Key { action, .. }) => Some(action.clone()),
+            _ => None,
+        }
+    }
+
+    fn add_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(a) = self.key_here() {
+            self.record(a, true, Some(window), cx);
+        }
+    }
+
+    fn default_key(&mut self, cx: &mut Context<Self>) {
+        if let Some(a) = self.key_here() {
+            self.set_keys(&a, None, cx);
+        }
+    }
+
+    // ---- drawing
+
+    fn sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = palette(cx).clone();
+        let searching = !self.query(cx).is_empty();
+        let typing = self.side == Side::Search;
+        let mut col = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(rems(14.75))
+            .h_full()
+            .px_2()
+            .pt_3()
+            .pb_2()
+            .gap(rems(0.125))
+            .bg(p.surface)
+            .child(track(&self.rects, A_PAGES))
+            .child(
+                div()
+                    .id("settings-search")
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .px_2()
+                    .mb_2()
+                    .rounded_md()
+                    .bg(p.top)
+                    .border_1()
+                    .border_color(if typing { p.accent } else { p.edge })
+                    .child(track(&self.rects, A_SEARCH))
+                    .child(div().text_color(p.dim).child("⌕"))
+                    .child(div().flex_1().min_w_0().child(self.search.clone()))
+                    .when(!searching, |d| {
+                        d.child(div().px(rems(0.3)).rounded_sm().bg(p.edge).text_xs().text_color(p.dim).child("/"))
+                    })
+                    .on_click(cx.listener(|v, _, window, cx| v.focus_search(window, cx))),
+            );
+        if searching {
+            col = col.child(self.results(&p, cx));
+            return col.into_any_element();
+        }
+        col = col.child(self.page_row(Page::Account, &p, cx)).child(div().h(rems(0.25)));
+        for (g, group) in Page::GROUPS.iter().enumerate() {
+            if g > 0 {
+                col = col.child(div().mx_2().my_1().h(px(1.)).bg(p.edge));
+            }
+            for page in group.iter() {
+                col = col.child(self.page_row(*page, &p, cx));
+            }
+        }
+        col.into_any_element()
+    }
+
+    fn page_row(&self, page: Page, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let i = Page::ALL.iter().position(|x| *x == page).unwrap_or(0);
+        let picked = self.page == page;
+        let keyed = picked && self.side == Side::Pages;
+        let waiting = self.data.waiting(page);
+        let account = page == Page::Account;
+        let mark: AnyElement = if account {
+            let initials = match self.rows.first().map(|r| &r.kind) {
+                Some(Kind::Card { initials, .. }) if self.page == Page::Account => initials.clone(),
+                _ => self.data.profile.as_ref().map(|m| m.name.split_whitespace().filter_map(|w| w.chars().next()).take(2).collect()).unwrap_or_default(),
+            };
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(rems(2.125))
+                .rounded_full()
+                .bg(p.accent)
+                .text_color(p.ink)
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(initials)
+                .into_any_element()
+        } else {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(rems(1.375))
+                .rounded(rems(0.375))
+                .bg(p.edge)
+                .text_xs()
+                .text_color(if picked { p.highlight } else { p.text })
+                .child(page.glyph())
+                .into_any_element()
+        };
+        let words: AnyElement = if account {
+            let name = self.data.profile.as_ref().map(|m| m.name.clone()).unwrap_or_else(|| "Your account".into());
+            div()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(name))
+                .child(div().text_xs().text_color(p.dim).child(page.title()))
+                .into_any_element()
+        } else {
+            div().truncate().child(page.title()).into_any_element()
+        };
+        div()
+            .id(("settings-page", i))
+            .relative()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .py(if account { rems(0.375) } else { rems(0.25) })
+            .rounded_md()
+            .cursor_pointer()
+            .when(keyed, |d| d.bg(tint(p.accent, 0.22)))
+            .when(picked && !keyed, |d| d.bg(p.edge))
+            .child(track(&self.rects, A_PAGE0 + i as u64))
+            .child(mark)
+            .child(div().flex_1().min_w_0().child(words))
+            .when(waiting > 0, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .min_w(rems(1.0625))
+                        .h(rems(1.0625))
+                        .px(rems(0.3))
+                        .rounded_full()
+                        .bg(p.alert)
+                        .text_color(p.alert_ink)
+                        .text_xs()
+                        .font_weight(FontWeight::BOLD)
+                        .child(waiting.to_string()),
+                )
+            })
+            .on_click(cx.listener(move |v, _, window, cx| {
+                v.show(page, cx);
+                window.focus(&v.focus);
+            }))
+            .into_any_element()
+    }
+
+    fn results(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let mut col = div().relative().flex().flex_col().gap(rems(0.125)).child(track(&self.rects, A_RESULTS));
+        if self.hits.is_empty() {
+            col = col.child(div().p_2().text_color(p.dim).child("Nothing called that"));
+        }
+        for (i, item) in self.hits.iter().enumerate() {
+            let item: &'static Item = item;
+            col = col.child(
+                div()
+                    .id(("settings-result", i))
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .py(rems(0.3))
+                    .rounded_md()
+                    .cursor_pointer()
+                    .when(i == self.found, |d| d.bg(tint(p.accent, 0.22)))
+                    .child(track(&self.rects, A_RESULT0 + i as u64))
+                    .child(div().w(rems(1.125)).text_color(p.dim).child(item.page.glyph()))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .min_w_0()
+                            .child(div().truncate().child(item.title))
+                            .child(div().text_xs().text_color(p.dim).child(item.page.title())),
+                    )
+                    .on_click(cx.listener(move |v, _, window, cx| {
+                        v.go(item, cx);
+                        window.focus(&v.focus);
+                    })),
+            );
+        }
+        col.into_any_element()
+    }
+
+    fn hints(&self, cx: &App) -> Vec<(&'static str, &'static str)> {
+        if self.recording.is_some() {
+            return vec![("a key", "record it"), ("a second", "a sequence"), ("Esc", "stop recording")];
+        }
+        let here = self.stop.and_then(|i| self.rows.get(i)).map(|r| &r.kind);
+        match self.side {
+            Side::Search => vec![("↑↓", "results"), ("Return", "go"), ("Esc", "clear")],
+            Side::Page => match here {
+                Some(Kind::Key { .. }) => {
+                    vec![("↑↓", "rows"), ("Return", "record"), ("+", "add"), ("⌫", "none"), ("D", "default"), ("Esc", "back")]
+                }
+                Some(Kind::Toggle { .. }) => vec![("↑↓", "rows"), ("Return", "turn on or off"), ("Esc", "back"), ("⌃Tab", "next page")],
+                Some(Kind::Choice { .. } | Kind::Themes { .. }) => {
+                    vec![("↑↓", "rows"), ("←→", "change"), ("Esc", "back"), ("⌃Tab", "next page")]
+                }
+                _ => vec![("↑↓", "rows"), ("Esc", "back"), ("⌃Tab", "next page")],
+            },
+            Side::Pages if self.query(cx).is_empty() => {
+                vec![("↑↓", "pages"), ("→", "into the page"), ("/", "search"), ("⌃Tab", "next page"), ("Esc", "close")]
+            }
+            Side::Pages => vec![("↑↓", "results"), ("Return", "go"), ("Esc", "clear")],
+        }
+    }
+
+    fn card(&self, ix: usize, p: &Palette) -> gpui::Stateful<gpui::Div> {
+        let on = self.stop == Some(ix);
+        let keyed = on && self.side == Side::Page;
+        div()
+            .id(("settings-row", ix))
+            .relative()
+            .flex()
+            .w_full()
+            .px_3()
+            .py_2()
+            .rounded_md()
+            .bg(if keyed { tint(p.accent, 0.14) } else { p.surface })
+            .border_1()
+            .border_color(if keyed { p.accent } else { p.edge })
+            .child(track(&self.rects, A_ROW0 + ix as u64))
+    }
+
+    fn row_el(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(row) = self.rows.get(ix).cloned() else { return div().into_any_element() };
+        let p = palette(cx).clone();
+        let body: AnyElement = match row.kind {
+            Kind::Section(t) => div()
+                .relative()
+                .pt_4()
+                .pb_1()
+                .px_1()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.dim)
+                .child(track(&self.rects, A_ROW0 + ix as u64))
+                .child(t.to_uppercase())
+                .into_any_element(),
+            Kind::Note(t) => div()
+                .relative()
+                .pt_1()
+                .pb_2()
+                .px_1()
+                .text_xs()
+                .text_color(p.dim)
+                .child(track(&self.rects, A_ROW0 + ix as u64))
+                .child(t)
+                .into_any_element(),
+            Kind::Card { initials, title, sub } => self
+                .card(ix, &p)
+                .items_center()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .size(rems(2.75))
+                        .rounded_full()
+                        .bg(p.accent)
+                        .text_color(p.ink)
+                        .font_weight(FontWeight::BOLD)
+                        .child(initials),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(div().text_lg().font_weight(FontWeight::BOLD).child(title))
+                        .child(div().text_sm().text_color(p.dim).child(sub)),
+                )
+                .on_click(cx.listener(move |v, _, _, cx| v.select(ix, cx)))
+                .into_any_element(),
+            Kind::Info { title, lines, badge, mono } => self
+                .card(ix, &p)
+                .items_start()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(rems(0.125))
+                        .child(div().font_weight(FontWeight::MEDIUM).child(title))
+                        .children(lines.into_iter().map(|l| {
+                            div().text_xs().text_color(p.dim).when(mono, |d| d.font_family("Menlo")).child(l)
+                        })),
+                )
+                .children(badge.map(|(text, t)| {
+                    let c = tone(&p, t);
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap_1()
+                        .text_xs()
+                        .text_color(c)
+                        .child(div().size(rems(0.4375)).rounded_full().bg(c))
+                        .child(text)
+                }))
+                .when(row.id.is_some(), |d| d.on_click(cx.listener(move |v, _, _, cx| v.select(ix, cx))))
+                .into_any_element(),
+            Kind::Toggle { title, on } => self
+                .card(ix, &p)
+                .items_center()
+                .gap_3()
+                .cursor_pointer()
+                .child(div().flex_1().child(title))
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .w(rems(2.25))
+                        .h(rems(1.25))
+                        .p(rems(0.125))
+                        .rounded_full()
+                        .bg(if on { p.accent } else { p.edge })
+                        .when(on, |d| d.justify_end())
+                        .child(div().size(rems(1.0)).rounded_full().bg(p.ink)),
+                )
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    v.select(ix, cx);
+                    v.set_notifications(!on, cx);
+                }))
+                .into_any_element(),
+            Kind::Choice { title, options, current } => self
+                .card(ix, &p)
+                .flex_col()
+                .gap_2()
+                .child(title)
+                .child(div().flex().flex_wrap().gap_1().children(options.into_iter().enumerate().map(|(k, o)| {
+                    let on = k == current;
+                    div()
+                        .id(("settings-option", k))
+                        .relative()
+                        .px_2()
+                        .py(rems(0.125))
+                        .rounded_md()
+                        .cursor_pointer()
+                        .text_sm()
+                        .bg(if on { p.accent } else { p.edge })
+                        .text_color(if on { p.ink } else { p.text })
+                        .child(track(&self.rects, A_OPTION0 + k as u64))
+                        .child(o)
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            v.select(ix, cx);
+                            v.set_zoom_step(k, cx);
+                        }))
+                })))
+                .on_click(cx.listener(move |v, _, _, cx| v.select(ix, cx)))
+                .into_any_element(),
+            Kind::Themes { options, current } => self
+                .card(ix, &p)
+                .flex_wrap()
+                .gap_2()
+                .children(options.into_iter().enumerate().map(|(k, id)| self.swatch(ix, k, &id, k == current, &p, cx)))
+                .into_any_element(),
+            Kind::Key { action, name, keys, default, doc } => {
+                let recording = self.recording.as_ref().filter(|r| r.action == action);
+                let mut caps: Vec<AnyElement> = vec![];
+                let cap = |text: String, live: bool| {
+                    div()
+                        .px(rems(0.375))
+                        .py(rems(0.0625))
+                        .rounded_sm()
+                        .font_family("Menlo")
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .bg(if live { p.accent } else { p.edge })
+                        .text_color(if live { p.ink } else { p.text })
+                        .child(text)
+                        .into_any_element()
+                };
+                match recording {
+                    Some(r) => {
+                        if r.adding {
+                            caps.extend(keys.iter().map(|k| cap(k.clone(), false)));
+                        }
+                        let so_far = if r.steps.is_empty() {
+                            "Press a key…".to_string()
+                        } else {
+                            r.steps.iter().map(Stroke::symbol).collect::<Vec<_>>().join(" ") + " …"
+                        };
+                        caps.push(cap(so_far, true));
+                    }
+                    None if keys.is_empty() => caps.push(div().text_color(p.dim).child("None").into_any_element()),
+                    None => caps.extend(keys.iter().map(|k| cap(k.clone(), false))),
+                }
+                let below = if recording.is_some() { self.hint.clone() } else { self.problems.get(&action).cloned() };
+                let a = action.clone();
+                let a2 = action.clone();
+                self.card(ix, &p)
+                    .flex_col()
+                    .gap_1()
+                    .cursor_pointer()
+                    .py_1p5()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().flex_1().min_w_0().truncate().child(name))
+                            .children(caps)
+                            .when(!default && recording.is_none(), |d| {
+                                d.child(
+                                    div()
+                                        .id("settings-key-default")
+                                        .text_sm()
+                                        .text_color(p.accent)
+                                        .cursor_pointer()
+                                        .child("Default")
+                                        .on_click(cx.listener(move |v, _, _, cx| {
+                                            cx.stop_propagation();
+                                            v.set_keys(&a2, None, cx);
+                                        })),
+                                )
+                            }),
+                    )
+                    .when(self.stop == Some(ix) && !doc.is_empty() && below.is_none(), |d| {
+                        d.child(div().text_xs().text_color(p.dim).child(doc))
+                    })
+                    .children(below.map(|b| div().text_sm().text_color(p.alert).child(b)))
+                    .on_click(cx.listener(move |v, _, window, cx| {
+                        v.select(ix, cx);
+                        v.record(a.clone(), false, Some(window), cx);
+                    }))
+                    .into_any_element()
+            }
+        };
+        div().px(rems(1.5)).pb(rems(0.25)).child(body).into_any_element()
+    }
+
+    fn swatch(&self, row: usize, k: usize, id: &str, on: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let face: AnyElement = if id == "automatic" {
+            let half = |t: Option<next_theme::Palette>| {
+                let t = t.unwrap_or_else(|| p.clone());
+                div().flex_1().h_full().bg(linear_gradient(180., linear_color_stop(t.top, 0.), linear_color_stop(t.bottom, 1.)))
+            };
+            div()
+                .flex()
+                .size_full()
+                .child(half(next_theme::theme::named("day")))
+                .child(half(next_theme::theme::named("night")))
+                .into_any_element()
+        } else {
+            let t = next_theme::theme::named(id).unwrap_or_else(|| p.clone());
+            div()
+                .flex()
+                .flex_col()
+                .justify_end()
+                .gap(rems(0.1875))
+                .p(rems(0.375))
+                .size_full()
+                .bg(linear_gradient(180., linear_color_stop(t.top, 0.), linear_color_stop(t.bottom, 1.)))
+                .child(div().w(rems(2.5)).h(rems(0.375)).rounded_sm().bg(t.surface))
+                .child(div().flex().gap(rems(0.1875)).child(div().size(rems(0.5)).rounded_full().bg(t.accent)).child(
+                    div().size(rems(0.5)).rounded_full().bg(t.highlight),
+                ))
+                .into_any_element()
+        };
+        let id_owned = id.to_string();
+        div()
+            .id(("settings-theme", k))
+            .relative()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .w(rems(6.5))
+            .cursor_pointer()
+            .child(track(&self.rects, A_THEME0 + k as u64))
+            .child(
+                div()
+                    .h(rems(3.75))
+                    .w_full()
+                    .rounded_md()
+                    .overflow_hidden()
+                    .border_2()
+                    .border_color(if on { p.accent } else { p.edge })
+                    .child(face),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .truncate()
+                    .text_color(if on { p.text } else { p.dim })
+                    .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .child(rows::theme_name(id)),
+            )
+            .on_click(cx.listener(move |v, _, _, cx| {
+                v.select(row, cx);
+                v.set_theme(&id_owned, cx);
+            }))
+            .into_any_element()
+    }
+}
+
+impl Focusable for SettingsView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for SettingsView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(z) = self.zoom_to_apply.take() {
+            zoom::apply(window, z);
+        }
+        if window.focused(cx).is_none() {
+            window.focus(&self.focus);
+        }
+        if self.side == Side::Search && !self.search.focus_handle(cx).is_focused(window) && self.query(cx).is_empty() {
+            self.side = Side::Pages;
+        }
+        forget(&self.rects, A_ROOT..A_END);
+        a11y::request(window, cx);
+        let p = palette(cx).clone();
+        let me = cx.entity();
+        let hints = self.hints(cx);
+        let status = self.status.clone();
+        div()
+            .id("settings")
+            .key_context("Settings")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|v, e: &gpui::KeyDownEvent, window, cx| {
+                if v.key(&e.keystroke, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .relative()
+            .flex()
+            .size_full()
+            .child(track(&self.rects, A_ROOT))
+            .child(self.sidebar(cx))
+            .child(div().flex_none().w(px(1.)).h_full().bg(p.edge))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(
+                        div()
+                            .relative()
+                            .px(rems(1.5))
+                            .pt(rems(1.25))
+                            .pb(rems(0.25))
+                            .text_size(rems(1.375))
+                            .font_weight(FontWeight::BOLD)
+                            .child(track(&self.rects, A_TITLE))
+                            .child(self.page.title()),
+                    )
+                    .child(
+                        div().relative().flex_1().w_full().min_h_0().child(track(&self.rects, A_BODY)).child(
+                            list(self.list.clone(), move |ix, _, cx| me.update(cx, |v, cx| v.row_el(ix, cx)))
+                                .size_full()
+                                .pb_4(),
+                        ),
+                    )
+                    .children(status.map(|s| div().px(rems(1.5)).py_1().text_sm().text_color(p.alert).child(s)))
+                    .child(div().h(px(1.)).w_full().bg(p.edge))
+                    .child(
+                        div()
+                            .relative()
+                            .flex()
+                            .items_center()
+                            .gap(rems(1.))
+                            .px_4()
+                            .h(rems(1.75))
+                            .text_xs()
+                            .font_family("Menlo")
+                            .child(track(&self.rects, A_HINTS))
+                            .children(hints.into_iter().map(|(k, w)| {
+                                div()
+                                    .flex()
+                                    .gap_1()
+                                    .child(div().font_weight(FontWeight::SEMIBOLD).child(k))
+                                    .child(div().text_color(p.dim).child(w))
+                            })),
+                    ),
+            )
+    }
+}
+
+fn bounds(n: &mut Node, rects: &HashMap<u64, gpui::Bounds<gpui::Pixels>>, id: u64) {
+    if let Some(b) = rects.get(&id) {
+        n.set_bounds(arect(*b));
+    }
+}
+
+impl Screen for SettingsView {
+    fn rects(&self) -> Rects {
+        self.rects.clone()
+    }
+
+    fn fragment(&self, cx: &App) -> Fragment {
+        let rects = self.rects.borrow();
+        let mut nodes: Vec<(NodeId, Node)> = vec![];
+        let mut kids = vec![];
+        let mut focus = None;
+
+        let mut search = Node::new(Role::SearchInput);
+        search.set_label("Search settings");
+        search.set_value(self.query(cx));
+        search.add_action(A11yAction::Focus);
+        search.add_action(A11yAction::SetValue);
+        bounds(&mut search, &rects, A_SEARCH);
+        nodes.push((NodeId(A_SEARCH), search));
+        kids.push(NodeId(A_SEARCH));
+        if self.side == Side::Search {
+            focus = Some(NodeId(A_SEARCH));
+        }
+
+        if self.query(cx).is_empty() {
+            let mut pages = Node::new(Role::List);
+            pages.set_label("Settings pages");
+            let mut ids = vec![];
+            for (i, page) in Page::ALL.iter().enumerate() {
+                let id = A_PAGE0 + i as u64;
+                let mut n = Node::new(Role::ListItem);
+                let waiting = self.data.waiting(*page);
+                n.set_label(if waiting > 0 { format!("{}, {waiting} waiting", page.title()) } else { page.title().to_string() });
+                n.set_selected(*page == self.page);
+                n.add_action(A11yAction::Click);
+                bounds(&mut n, &rects, id);
+                nodes.push((NodeId(id), n));
+                ids.push(NodeId(id));
+                if *page == self.page && self.side == Side::Pages {
+                    focus = Some(NodeId(id));
+                }
+            }
+            pages.set_children(ids);
+            bounds(&mut pages, &rects, A_PAGES);
+            nodes.push((NodeId(A_PAGES), pages));
+            kids.push(NodeId(A_PAGES));
+        } else {
+            let mut results = Node::new(Role::List);
+            results.set_label("Settings found");
+            let mut ids = vec![];
+            for (i, item) in self.hits.iter().enumerate() {
+                let id = A_RESULT0 + i as u64;
+                let mut n = Node::new(Role::ListItem);
+                n.set_label(format!("{}, {}", item.title, item.page.title()));
+                n.set_selected(i == self.found);
+                n.add_action(A11yAction::Click);
+                bounds(&mut n, &rects, id);
+                nodes.push((NodeId(id), n));
+                ids.push(NodeId(id));
+            }
+            results.set_children(ids);
+            bounds(&mut results, &rects, A_RESULTS);
+            nodes.push((NodeId(A_RESULTS), results));
+            kids.push(NodeId(A_RESULTS));
+        }
+
+        let mut title = Node::new(Role::Heading);
+        title.set_label(self.page.title());
+        bounds(&mut title, &rects, A_TITLE);
+        nodes.push((NodeId(A_TITLE), title));
+        kids.push(NodeId(A_TITLE));
+
+        // the page's rows that were drawn this frame
+        let mut body = Node::new(Role::Group);
+        body.set_label(format!("{} settings", self.page.title()));
+        let mut drawn: Vec<usize> = rects
+            .keys()
+            .filter(|k| (A_ROW0..A_END).contains(*k))
+            .map(|k| (*k - A_ROW0) as usize)
+            .filter(|i| *i < self.rows.len())
+            .collect();
+        drawn.sort();
+        let mut ids = vec![];
+        for ix in drawn {
+            let row = &self.rows[ix];
+            let id = A_ROW0 + ix as u64;
+            let keyed = self.stop == Some(ix) && self.side == Side::Page;
+            let mut n = match &row.kind {
+                Kind::Section(t) => {
+                    let mut n = Node::new(Role::Heading);
+                    n.set_label(t.clone());
+                    n
+                }
+                Kind::Note(t) => {
+                    let mut n = Node::new(Role::Label);
+                    n.set_label(t.clone());
+                    n
+                }
+                Kind::Card { title, sub, .. } => {
+                    let mut n = Node::new(Role::Label);
+                    n.set_label(format!("{title}, {sub}"));
+                    n
+                }
+                Kind::Info { title, lines, badge, .. } => {
+                    let mut n = Node::new(Role::Label);
+                    let mut words = vec![title.clone()];
+                    words.extend(lines.iter().cloned());
+                    if let Some((b, _)) = badge {
+                        words.push(b.clone());
+                    }
+                    n.set_label(words.join(", "));
+                    n
+                }
+                Kind::Toggle { title, on } => {
+                    let mut n = Node::new(Role::Switch);
+                    n.set_label(title.clone());
+                    n.set_toggled(if *on { Toggled::True } else { Toggled::False });
+                    n.add_action(A11yAction::Click);
+                    n
+                }
+                Kind::Choice { title, options, current } => {
+                    let mut n = Node::new(Role::RadioGroup);
+                    n.set_label(title.clone());
+                    let mut opts = vec![];
+                    for (k, o) in options.iter().enumerate() {
+                        let oid = A_OPTION0 + k as u64;
+                        let mut on = Node::new(Role::RadioButton);
+                        on.set_label(o.clone());
+                        on.set_toggled(if k == *current { Toggled::True } else { Toggled::False });
+                        on.add_action(A11yAction::Click);
+                        bounds(&mut on, &rects, oid);
+                        nodes.push((NodeId(oid), on));
+                        opts.push(NodeId(oid));
+                    }
+                    n.set_children(opts);
+                    n
+                }
+                Kind::Themes { options, current } => {
+                    let mut n = Node::new(Role::RadioGroup);
+                    n.set_label("Theme");
+                    let mut opts = vec![];
+                    for (k, o) in options.iter().enumerate() {
+                        let tid = A_THEME0 + k as u64;
+                        let mut on = Node::new(Role::RadioButton);
+                        on.set_label(rows::theme_name(o));
+                        on.set_toggled(if k == *current { Toggled::True } else { Toggled::False });
+                        on.add_action(A11yAction::Click);
+                        bounds(&mut on, &rects, tid);
+                        nodes.push((NodeId(tid), on));
+                        opts.push(NodeId(tid));
+                    }
+                    n.set_children(opts);
+                    n
+                }
+                Kind::Key { action, name, keys, .. } => {
+                    let mut n = Node::new(Role::Button);
+                    let recording = self.recording.as_ref().is_some_and(|r| &r.action == action);
+                    let keys = if keys.is_empty() { "none".to_string() } else { keys.join(" or ") };
+                    let mut label = format!("{name}: {keys}");
+                    if recording {
+                        label += ", recording: press a key";
+                    }
+                    if let Some(p) = self.problems.get(action) {
+                        label += &format!(", {p}");
+                    }
+                    n.set_label(label);
+                    n.set_value(self.keys.keys(action).iter().map(Trigger::text).collect::<Vec<_>>().join(", "));
+                    n.add_action(A11yAction::Click);
+                    n.add_action(A11yAction::SetValue);
+                    n
+                }
+            };
+            if row.id.is_some() {
+                n.set_selected(keyed);
+            }
+            bounds(&mut n, &rects, id);
+            nodes.push((NodeId(id), n));
+            ids.push(NodeId(id));
+            if keyed {
+                focus = Some(NodeId(id));
+            }
+        }
+        body.set_children(ids);
+        bounds(&mut body, &rects, A_BODY);
+        nodes.push((NodeId(A_BODY), body));
+        kids.push(NodeId(A_BODY));
+
+        let mut hints = Node::new(Role::Label);
+        hints.set_label(self.hints(cx).iter().map(|(k, w)| format!("{k} {w}")).collect::<Vec<_>>().join(", "));
+        bounds(&mut hints, &rects, A_HINTS);
+        nodes.push((NodeId(A_HINTS), hints));
+        kids.push(NodeId(A_HINTS));
+
+        let mut root = Node::new(Role::Group);
+        root.set_label("Settings");
+        root.set_children(kids);
+        bounds(&mut root, &rects, A_ROOT);
+        nodes.push((NodeId(A_ROOT), root));
+        Fragment { root: NodeId(A_ROOT), nodes, focus }
+    }
+
+    fn act(&mut self, req: &accesskit::ActionRequest, cx: &mut Context<Self>) -> bool {
+        let id = req.target_node.0;
+        if !(A_ROOT..A_END).contains(&id) {
+            return false;
+        }
+        let value = match &req.data {
+            Some(ActionData::Value(v)) => Some(v.to_string()),
+            _ => None,
+        };
+        match (id, req.action) {
+            (A_SEARCH, A11yAction::SetValue) => self.set_query(value.as_deref().unwrap_or(""), cx),
+            (A_SEARCH, A11yAction::Focus) => {
+                self.side = Side::Search;
+                cx.notify();
+            }
+            (i, A11yAction::Click) if (A_PAGE0..A_PAGE0 + Page::ALL.len() as u64).contains(&i) => {
+                self.show(Page::ALL[(i - A_PAGE0) as usize], cx)
+            }
+            (i, A11yAction::Click) if (A_RESULT0..A_THEME0).contains(&i) => {
+                if let Some(item) = self.hits.get((i - A_RESULT0) as usize).copied() {
+                    self.go(item, cx);
+                }
+            }
+            (i, A11yAction::Click) if (A_THEME0..A_OPTION0).contains(&i) => {
+                let ids = rows::theme_ids();
+                if let Some(t) = ids.get((i - A_THEME0) as usize) {
+                    if let Some(ix) = self.rows.iter().position(|r| matches!(r.kind, Kind::Themes { .. })) {
+                        self.select(ix, cx);
+                    }
+                    self.set_theme(&t.clone(), cx);
+                }
+            }
+            (i, A11yAction::Click) if (A_OPTION0..A_ROW0).contains(&i) => {
+                if let Some(ix) = self.rows.iter().position(|r| matches!(r.kind, Kind::Choice { .. })) {
+                    self.select(ix, cx);
+                }
+                self.set_zoom_step((i - A_OPTION0) as usize, cx);
+            }
+            (i, action) if i >= A_ROW0 => {
+                let ix = (i - A_ROW0) as usize;
+                let Some(row) = self.rows.get(ix).cloned() else { return false };
+                match (row.kind, action) {
+                    (Kind::Toggle { on, .. }, A11yAction::Click) => {
+                        self.select(ix, cx);
+                        self.set_notifications(!on, cx);
+                    }
+                    (Kind::Key { action, .. }, A11yAction::Click) => {
+                        self.select(ix, cx);
+                        self.record(action, false, None, cx);
+                    }
+                    // "opt+cmd+9, ctrl+w>h": its keys at once ("" for none, "default" for its own)
+                    (Kind::Key { action, .. }, A11yAction::SetValue) => {
+                        self.select(ix, cx);
+                        let v = value.unwrap_or_default();
+                        let list = if v.trim() == "default" {
+                            None
+                        } else {
+                            Some(v.split(',').map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).collect())
+                        };
+                        self.set_keys(&action, list, cx);
+                    }
+                    (_, A11yAction::Click) => self.select(ix, cx),
+                    _ => return false,
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
+/// Where the demo and tests keep their settings, so they never touch yours.
+pub fn scratch_file(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("pointman-next-settings-{name}-{}", std::process::id())).join("settings.toml")
+}
+
+/// The settings file's folder exists and the file is there (for a demo's first look).
+pub fn ensure(file: &Path) {
+    if let Some(d) = file.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    if !file.exists() {
+        let _ = std::fs::write(file, "");
+    }
+}
+
+#[cfg(test)]
+mod tests;
