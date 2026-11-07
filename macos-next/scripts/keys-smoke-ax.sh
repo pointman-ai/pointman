@@ -219,6 +219,13 @@ start_app() {
     # the reply box by one scenario would be the next one's, as the app keeps drafts through a quit)
     rm -rf "$work/state"
     mkdir -p "$work/state"
+    # g_instructions_pane_card opens on a kept window: one thread panel, Planning, with a workflow's instructions from
+    # @board (panels.json beside its settings, in the Mac app's shape)
+    if [[ "${current:-}" == g_instructions_pane_card ]]; then
+        cat > "$work/state/panels.json" <<'JSON'
+{"tree":{"leaf":{"_0":{"id":"A1111111-1111-4111-8111-111111111111","content":{"kind":"thread","thread":28818,"pane":{"kind":"thread","thread":"thr_28818","opened_by":"board","instructions":"Check what's waiting to ship. Ship what's green; ask me in the thread about anything red."}}}}},"focused":"A1111111-1111-4111-8111-111111111111","layouts":[{"id":"C3333333-3333-4333-8333-333333333333","name":"Chat","tree":{"leaf":{"_0":{"id":"D4444444-4444-4444-8444-444444444444"}}}}],"current":0}
+JSON
+    fi
     # the updates' list is the built-in fixture's; only g_updates_prompt runs as a numbered build (POINTMAN_NEXT_BUILD),
     # so no other scenario's app checks by itself
     env -u POINTMAN_SERVER -u POINTMAN_TOKEN -u POINTMAN_NEXT_RELEASES POINTMAN_NEXT_SETTINGS="$work/state/settings.toml" POINTMAN_NEXT_THEME=night \
@@ -817,6 +824,21 @@ g_controlled_banner() {
     ok "and the keys stay in the main window" has_focus
 }
 
+# instructions (Instructions.swift, FLOW-4): the app opens on a kept window whose thread panel has a workflow's
+# instructions from @board: the card by the Mac app's identifiers; with the panel's keys Esc puts it away and its tab
+# brings it back; Done takes it off. (The GPUI twin: another panel's Esc, the reply box's Esc and ⌘↩, the layout kept and
+# saved, new ones showing again, the 4,000-character cap.)
+g_instructions_pane_card() {
+    ok "the thread panel shows its instructions, from @board" has "Instructions from @board"
+    ok "by the Mac app's identifiers" has_id pane-instructions-done
+    key "opt+cmd+up" escape
+    ok "Esc with the panel's keys puts them away, a tab to show them again" has_id pane-instructions-show
+    click_id pane-instructions-show
+    ok "the tab brings them back" has_id pane-instructions-done
+    click_id pane-instructions-done
+    ok "Done takes them off" lacks "Instructions from @board"
+}
+
 g_panelfocus_one_mark() {
     skip "the one mark is each panel's selected state: the GPUI test reads it (g_panelfocus_one_mark)"
 }
@@ -852,6 +874,7 @@ all=(
     g_refs_row_names_its_thread_first g_refs_header_names_its_channel_first
     g_panes_tap_an_action g_panes_submit_a_form g_panes_tab_skips_the_credential g_panels_resize_by_keys
     g_panels_terminal_by_keys s10_today_by_keys g_search_jump_to g_updates_prompt g_sidebar_panel_rows g_controlled_banner
+    g_instructions_pane_card
 )
 
 tree_less=(s01d_a_paste_goes_in_whole s11_the_view_menu s11_the_view_keys s11_zoom_steps g_trace_keys g_graph_keys

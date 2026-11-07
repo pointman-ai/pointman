@@ -2443,6 +2443,14 @@ fn g_instructions_pane_card(cx: &mut TestAppContext) {
     click_named(&mut s, "pane-instructions-done");
     s.draw();
     assert!(in_layout(&mut s).is_none(), "Done takes them off");
+
+    // as keys-smoke-ax.sh does it: from the sidebar, ⌥⌘↑ takes the keys into the posts, and Esc is the card's
+    set(&mut s, spec("Read me first."));
+    s.update(|r, _| r.area = Area::Sidebar);
+    s.press("opt+cmd+up");
+    assert_eq!(s.area(), Area::Thread, "⌥⌘↑: the posts have the keys");
+    s.press("escape");
+    assert!(shown(&mut s).is_none() && in_layout(&mut s).is_some(), "Esc puts them away");
 }
 
 // ---- extension panes: the Extensions panel (next-panes) on the fixture's Release 18, its controls found by their

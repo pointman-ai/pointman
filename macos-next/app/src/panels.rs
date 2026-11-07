@@ -710,7 +710,20 @@ impl Root {
         }
         let alone = self.panels.count() == 1 && self.panels.active_tile().is_some();
         if alone {
-            return div().relative().flex_1().min_w_0().h_full().flex().child(track(&self.rects, A_PANELS)).child(thread).into_any_element();
+            // a workflow's instructions over the one panel too, with its place for their nodes
+            let tile = self.panels.tiles.focused;
+            let card = self.instructions_element(tile, cx);
+            return div()
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .child(track(&self.rects, A_PANELS))
+                .when(card.is_some(), |d| d.child(track(&self.rects, panel_node(tile, P_PANEL))))
+                .child(thread)
+                .children(card)
+                .into_any_element();
         }
         let mut thread = Some(thread);
         let tree = match self.panels.tiles.zoomed.and_then(|z| self.panels.tiles.tile(z).cloned()) {
@@ -2524,6 +2537,35 @@ mod tests {
         });
         draw(cx);
         assert_eq!(pane(&root, cx), None, "a spec goes with the thread it came on");
+        std::fs::remove_file(file).ok();
+    }
+
+    /// One panel, the window's thread, with a workflow's instructions: the card is in the tree (the panels' nodes, which
+    /// one panel has none of otherwise), by the Mac app's identifiers.
+    #[gpui::test]
+    fn one_thread_panel_with_instructions_has_the_card_in_the_tree(cx: &mut TestAppContext) {
+        let kept = serde_json::json!({
+            "tree": {"leaf": {"_0": {"id": "A1111111-1111-4111-8111-111111111111", "content": {"kind": "thread", "thread": 28818,
+                "pane": {"kind": "thread", "thread": "thr_28818", "opened_by": "board", "instructions": "Ship what's green."}}}}},
+            "focused": "A1111111-1111-4111-8111-111111111111",
+            "layouts": [{"id": "C3333333-3333-4333-8333-333333333333", "name": "Chat",
+                         "tree": {"leaf": {"_0": {"id": "D4444444-4444-4444-8444-444444444444"}}}}],
+            "current": 0
+        });
+        let file = temp("instructions-one");
+        std::fs::write(&file, serde_json::to_vec(&kept).unwrap()).unwrap();
+        let (root, cx) = open(cx);
+        let f = file.clone();
+        cx.update(|window, cx| root.update(cx, |r, cx| r.restore_panels(Store::File(f), window, cx)));
+        draw(cx);
+        draw(cx);
+        let idents: Vec<String> = cx.update(|window, cx| {
+            next_ui::a11y::nodes(cx, window.window_handle().window_id()).into_iter().filter_map(|(_, n)| n.author_id().map(str::to_string)).collect()
+        });
+        for id in ["pane-instructions", "pane-instructions-text", "pane-instructions-done", "pane-instructions-hide"] {
+            assert!(idents.iter().any(|i| i == id), "{id} in the tree: {idents:?}");
+        }
+        assert_eq!(root.read_with(cx, |r, _| r.panels.count()), 1);
         std::fs::remove_file(file).ok();
     }
 
