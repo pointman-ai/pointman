@@ -26,6 +26,10 @@ pub struct Data {
     pub trace_days: Option<i32>,
     /// your "Open web links in" (`app.links.open`)
     pub links_open: next_board::LinksOpen,
+    /// your Today's sections, in order (`app.today.sections`)
+    pub today_sections: Vec<String>,
+    /// whether this Mac's device shares its panes; None while core doesn't list it (the row isn't shown, as Swift's)
+    pub shares_panes: Option<bool>,
     /// the vault's items: only their names, kinds and expiry are shown (a note is the item's page's, as in Vault.swift)
     pub secrets: Vec<pb::Secret>,
     /// your terminals open now, from all your devices
@@ -53,6 +57,8 @@ impl Data {
             trace_days: board.trace_days(),
             secrets: board.secrets(),
             links_open: board.links_open(),
+            today_sections: board.today_sections(),
+            shares_panes: board.shares_panes(),
             held: terminals.iter().filter(|t| board.holds_terminal(&t.id)).map(|t| t.id.clone()).collect(),
             terminals,
             device_state: board.device_state(),
@@ -563,11 +569,23 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             };
             out.push(Row::info(Some("general.links".into()), "Open web links in", vec![does.into()], Some((choice.into(), Tone::Plain))));
             out.push(Row::note("A link to a thread, a post or a task opens here, in Pointman Next. Changing where web links open: not in Pointman Next yet."));
+            out.push(Row::section("Today"));
+            out.push(Row::info(Some("general.today".into()), "Today's sections", vec![], Some((today_summary(&data.today_sections, 4), Tone::Plain))));
+            out.push(Row::note("Today shows these, in this order. Editing them: not in Pointman Next yet."));
             out.push(Row::section("Notifications"));
             out.push(Row::stop(
                 "general.notifications",
                 Kind::Toggle { title: "Banners for mentions, DMs and replies in your threads".into(), on: settings.notifications },
             ));
+            // only once core lists this Mac's device, as PaneSettings.swift's SharePanesSection
+            if let Some(on) = data.shares_panes {
+                out.push(Row::section("Panes"));
+                let words = if on { "On" } else { "Off" };
+                out.push(Row::info(Some("general.share-panes".into()), "Share panes with my other devices", vec![], Some((words.into(), Tone::Plain))));
+                out.push(Row::note(
+                    "Each device has panes of its own, unless you share them: devices that share show the same ones. Changing it, and panes kept in step through core: not in Pointman Next yet.",
+                ));
+            }
             out.push(Row::section("Zoom"));
             let steps = next_theme::zoom::steps();
             let now = next_theme::zoom::snap(settings.zoom);
@@ -720,6 +738,39 @@ pub fn keys_with(settings: &Settings, id: &str, list: Option<&[String]>) -> Hash
         }
     }
     values
+}
+
+/// A Today section's name as the row lists it (TodayOrder.short): core's in a word or two, an extension's
+/// (`ext:github/reviews`) by its name, its first letter capital.
+pub fn today_short(id: &str) -> String {
+    match id {
+        "rings" => "Rings".into(),
+        "needs_you" => "Needs you".into(),
+        "todos" => "Todos".into(),
+        "done" => "Done".into(),
+        "pinned" => "Pinned".into(),
+        _ => {
+            let name = id.strip_prefix("ext:").and_then(|r| r.split_once('/')).map_or(id, |(_, n)| n);
+            let words = name.replace(['_', '-'], " ");
+            let mut c = words.chars();
+            c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+        }
+    }
+}
+
+/// Today's sections as the row says them (TodayOrder.summary): in order, once each; past `most`, how many more.
+pub fn today_summary(order: &[String], most: usize) -> String {
+    let mut ids: Vec<&str> = vec![];
+    for id in order.iter().map(String::as_str).filter(|s| !s.is_empty()) {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    if ids.is_empty() {
+        return "None, just the date".into();
+    }
+    let names = ids.iter().take(most).map(|id| today_short(id)).collect::<Vec<_>>().join(", ");
+    if ids.len() > most { format!("{names} +{}", ids.len() - most) } else { names }
 }
 
 #[cfg(test)]

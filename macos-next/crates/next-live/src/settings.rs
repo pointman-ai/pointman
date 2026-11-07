@@ -25,12 +25,16 @@ pub(crate) fn secrets_of(shared: &Shared, client: &Client) -> Result<(), String>
     Ok(())
 }
 
-/// Your settings as this device has them (GetConfig): where web links open. Read as JSON, as a value there is
-/// whatever app.toml's setting takes.
+/// Your settings as this device has them (GetConfig): where web links open, and Today's sections. Read as JSON, as a
+/// value there is whatever app.toml's setting takes.
 pub(crate) fn config_of(shared: &Shared, client: &Client) -> Result<(), String> {
     let got: serde_json::Value = call(client, "GetConfig", json!({}))?;
-    let open = got.pointer("/config/values").and_then(|v| v.get(next_board::LINKS_KEY)).and_then(|v| v.as_str());
-    shared.state.lock().unwrap().links_open = next_board::LinksOpen::from_config(open);
+    let values = got.pointer("/config/values");
+    let open = values.and_then(|v| v.get(next_board::LINKS_KEY)).and_then(|v| v.as_str());
+    let today = next_board::today_from_config(values.and_then(|v| v.get(next_board::TODAY_KEY)));
+    let mut st = shared.state.lock().unwrap();
+    st.links_open = next_board::LinksOpen::from_config(open);
+    st.today_sections = Some(today);
     Ok(())
 }
 
@@ -159,6 +163,7 @@ mod tests {
                     let mut values = json!({"app.panes.bar": true});
                     if let Some(o) = open {
                         values["app.links.open"] = json!(o);
+                        values["app.today.sections"] = json!(["todos", "ext:github/reviews", 7]);
                     }
                     (200, json!({"config": {"version": 3, "values": values}}))
                 }
@@ -175,8 +180,10 @@ mod tests {
         let (url, seen) = config_core(Some("browser"));
         let b = LiveBoard::open(&url, "tok");
         assert_eq!(b.links_open(), LinksOpen::Pane, "app.toml's default until core says");
+        assert_eq!(b.today_sections(), next_board::TODAY_DEFAULT, "Today's default order until core says");
         until("the first load", || b.loaded());
         assert_eq!(b.links_open(), LinksOpen::Browser);
+        assert_eq!(b.today_sections(), ["todos", "ext:github/reviews"], "your order, in the same answer; what isn't a name is left out");
         let configs = |s: &next_device::stand_in::Seen| asked(s).iter().filter(|(_, p)| p.split('?').next().unwrap().ends_with("/config")).count();
         assert_eq!(configs(&seen), 1);
         // config.updated: asked again, as this device has it now
@@ -188,6 +195,7 @@ mod tests {
         let b = LiveBoard::open(&url, "tok");
         until("the first load", || b.loaded());
         assert_eq!(b.links_open(), LinksOpen::Pane);
+        assert_eq!(b.today_sections(), next_board::TODAY_DEFAULT);
     }
 
     #[test]

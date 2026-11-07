@@ -240,6 +240,18 @@ pub enum LinksOpen {
 
 /// its key in GetConfig's values
 pub const LINKS_KEY: &str = "app.links.open";
+/// your Today's sections, in order (GetConfig's `app.today.sections`)
+pub const TODAY_KEY: &str = "app.today.sections";
+/// Today's sections when you haven't said (TodayPage.defaultOrder)
+pub const TODAY_DEFAULT: [&str; 4] = ["rings", "needs_you", "todos", "done"];
+
+/// `app.today.sections` as GetConfig gives it: its words in order; not a list (or not set), the default (AppConfig.swift)
+pub fn today_from_config(v: Option<&Value>) -> Vec<String> {
+    match v.and_then(|v| v.as_array()) {
+        Some(list) => list.iter().filter_map(|x| x.as_str().map(str::to_string)).collect(),
+        None => TODAY_DEFAULT.iter().map(|s| s.to_string()).collect(),
+    }
+}
 
 impl LinksOpen {
     /// GetConfig's value for `app.links.open`; another word, or none, is the default, as AppConfig.swift reads it
@@ -512,6 +524,15 @@ pub trait Board {
     fn links_open(&self) -> LinksOpen {
         LinksOpen::default()
     }
+    /// your Today's sections, in order (`GetConfig`'s `app.today.sections`); the default until it's loaded
+    fn today_sections(&self) -> Vec<String> {
+        today_from_config(None)
+    }
+    /// whether this device shares its panes with your other devices that share (its `Device.shares`, unset: no);
+    /// None while core doesn't list this device
+    fn shares_panes(&self) -> Option<bool> {
+        None
+    }
     /// the thread a post is in, as far as this board knows (a link names a post alone): None until it's found. A
     /// live board asks core for one it hasn't loaded, and its version goes up when the answer comes.
     fn post_thread(&self, _post: &str) -> Option<String> {
@@ -628,6 +649,10 @@ pub struct FixtureBoard {
     pub runs: Vec<(String, String, Option<String>)>,
     /// your `app.links.open`
     pub links_open: LinksOpen,
+    /// your `app.today.sections`
+    pub today_sections: Vec<String>,
+    /// this device's `shares` (None: core doesn't list it)
+    pub shares_panes: Option<bool>,
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -784,7 +809,7 @@ impl FixtureBoard {
         }
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
             ("thr_30003".to_string(), response_of(BLOCKS))];
-        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane }
+        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), shares_panes: Some(false) }
     }
 }
 
@@ -1244,6 +1269,14 @@ impl Board for FixtureBoard {
 
     fn links_open(&self) -> LinksOpen {
         self.links_open
+    }
+
+    fn today_sections(&self) -> Vec<String> {
+        self.today_sections.clone()
+    }
+
+    fn shares_panes(&self) -> Option<bool> {
+        self.shares_panes
     }
 
     fn post_thread(&self, post: &str) -> Option<String> {

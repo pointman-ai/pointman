@@ -80,6 +80,10 @@ struct State {
     secrets: Vec<pb::Secret>,
     /// your `app.links.open` (GetConfig)
     links_open: next_board::LinksOpen,
+    /// your `app.today.sections` (GetConfig); None until core has said
+    today_sections: Option<Vec<String>>,
+    /// this Mac's device's `shares`, as ListDevices has it; None until it's listed
+    shares_panes: Option<bool>,
     /// post id -> its thread, as GetPost said; None: core didn't give one (gone, not yours), so it isn't asked again
     post_threads: HashMap<String, Option<String>>,
 }
@@ -365,6 +369,8 @@ fn device_of(shared: &Shared, client: &Client) -> Result<(), String> {
     let fp = key.fingerprint().map_err(|e| e.to_string())?;
     let mine: Value = call(client, "ListDevices", json!({"page": {"limit": 200}}))?;
     let this = mine["devices"].as_array().into_iter().flatten().find(|d| d["fingerprint"].as_str().is_some_and(|f| next_device::trust::same(f, &fp)));
+    // left out: false (BoardV1's sharePanes)
+    shared.state.lock().unwrap().shares_panes = this.map(|d| d["shares"].as_bool().unwrap_or(false));
     let state = match this.and_then(|d| d["state"].as_str()) {
         Some("STATE_ROOT" | "STATE_JOINED") => DeviceState::In,
         Some(_) => DeviceState::Waiting,
@@ -916,6 +922,14 @@ impl Board for LiveBoard {
         self.shared.state.lock().unwrap().links_open
     }
 
+    fn today_sections(&self) -> Vec<String> {
+        self.shared.state.lock().unwrap().today_sections.clone().unwrap_or_else(|| next_board::today_from_config(None))
+    }
+
+    fn shares_panes(&self) -> Option<bool> {
+        self.shared.state.lock().unwrap().shares_panes
+    }
+
     fn post_thread(&self, post: &str) -> Option<String> {
         {
             let st = self.shared.state.lock().unwrap();
@@ -1081,6 +1095,36 @@ mod tests {
                 _ => (200, json!({})),
             }
         })
+    }
+
+    #[test]
+    fn whether_this_mac_shares_its_panes_is_its_devices_shares_once_core_lists_it() {
+        let signer = Arc::new(next_device::stand_in::StandIn::new());
+        let key = DeviceKey::new(signer);
+        let fp = key.fingerprint().unwrap();
+        let shares = Arc::new(std::sync::Mutex::new(Some(true)));
+        let said = shares.clone();
+        let (url, _) = next_device::stand_in::core(move |method, path, _| {
+            let mut this = json!({"id": "dev_9", "fingerprint": fp, "state": "STATE_JOINED"});
+            if let Some(on) = *said.lock().unwrap() {
+                this["shares"] = json!(on);
+            }
+            match (method, path.split('?').next().unwrap()) {
+                ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                ("POST", "/v1/me/devices") => (201, json!({"device": this})),
+                ("GET", "/v1/me/devices") => (200, json!({"devices": [{"id": "dev_2", "fingerprint": "0000-0000-0000-0000", "state": "STATE_ROOT", "shares": false}, this]})),
+                _ => (200, json!({})),
+            }
+        });
+        let b = LiveBoard::open(&url, "tok").with_trust(MachineTrust::in_memory());
+        assert_eq!(b.shares_panes(), None, "not listed yet: no row");
+        b.register_device(key, "tok", mark("shares"));
+        wait_for("this Mac's shares", || b.shares_panes() == Some(true));
+        // left out: it keeps its own (BoardV1's sharePanes reads it so), asked again when a device changes
+        *shares.lock().unwrap() = None;
+        let event = serde_json::from_value::<next_board::pb::Event>(json!({"deviceUpdated": {"device": {"id": "dev_9"}}})).unwrap();
+        crate::apply(&b.shared, event);
+        wait_for("asked again", || b.shares_panes() == Some(false));
     }
 
     #[test]
