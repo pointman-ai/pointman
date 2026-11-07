@@ -691,6 +691,13 @@ impl Render for Root {
 
         let view = self.view_here(window, cx);
         let posts_view = self.posts_here(cx);
+        // the window's tree has the screens drawn now and no others: Root's own, then the one view or the open thread
+        let mut shown = vec![me.entity_id()];
+        match &view {
+            Some(v) => shown.push(v.entity_id()),
+            None => shown.extend(self.posts_view.as_ref().filter(|_| posts_view.is_some()).map(|v| v.entity_id())),
+        }
+        a11y::show_only(cx, self.window_id, &shown);
         let sidebar = div()
             .relative()
             .w(rems(15.))
@@ -891,8 +898,9 @@ impl Screen for Root {
         sidebar.set_children(side.iter().map(|i| NodeId(A_SIDE_ROW + *i as u64)).collect::<Vec<_>>());
         bounds(A_SIDE, &mut sidebar);
         nodes.push((NodeId(A_SIDE), sidebar));
-        // the middle column
-        let its = visible(A_THREAD_ROW, self.items.len());
+        // the middle column and the reply box: not there while a trace, telemetry or projects view fills the window
+        let columns = !self.shows_view();
+        let its = if columns { visible(A_THREAD_ROW, self.items.len()) } else { vec![] };
         for i in &its {
             let t = &self.items[*i];
             let mut n = Node::new(Role::ListItem);
@@ -907,7 +915,9 @@ impl Screen for Root {
         threads.set_label(format!("{}: {} threads", self.place_title(), self.items.len()));
         threads.set_children(its.iter().map(|i| NodeId(A_THREAD_ROW + *i as u64)).collect::<Vec<_>>());
         bounds(A_THREADS, &mut threads);
-        nodes.push((NodeId(A_THREADS), threads));
+        if columns {
+            nodes.push((NodeId(A_THREADS), threads));
+        }
         // the open thread: its visible posts, and the reply box
         let mut reply = Node::new(Role::TextInput);
         reply.set_label("Reply");
@@ -915,14 +925,18 @@ impl Screen for Root {
         reply.add_action(A11yAction::SetValue);
         reply.add_action(A11yAction::Focus);
         bounds(A_REPLY, &mut reply);
-        nodes.push((NodeId(A_REPLY), reply));
+        if columns {
+            nodes.push((NodeId(A_REPLY), reply));
+        }
         let mut root = Node::new(Role::Group);
         root.set_label("Pointman Next");
         let mut kids = vec![];
         if self.sidebar_shown {
             kids.push(NodeId(A_SIDE));
         }
-        kids.extend([NodeId(A_THREADS), NodeId(A_REPLY)]);
+        if columns {
+            kids.extend([NodeId(A_THREADS), NodeId(A_REPLY)]);
+        }
         root.set_children(kids);
         nodes.push((NodeId(A_ROOT), root));
         Fragment { root: NodeId(A_ROOT), nodes, focus: self.typing.get().then_some(NodeId(A_REPLY)) }
@@ -955,5 +969,60 @@ impl Screen for Root {
             cx.notify();
         }
         handled
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::TestAppContext;
+
+    fn ids(cx: &mut gpui::VisualTestContext, window: gpui::WindowId) -> Vec<u64> {
+        cx.update(|_, cx| a11y::nodes(cx, window).iter().map(|(id, _)| id.0).collect())
+    }
+
+    #[gpui::test]
+    fn a_view_that_is_not_shown_has_no_nodes_in_the_tree(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let channel = board
+            .borrow()
+            .channels()
+            .iter()
+            .find(|c| board.borrow().threads(&c.id).iter().any(|t| t.id == "thr_28818"))
+            .map(|c| c.id.clone())
+            .expect("the planning thread's channel");
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(board, Settings::default(), window, cx)
+        });
+        cx.update(|_, cx| a11y::add_screen(cx, &root));
+        let window = cx.update(|window, _| window.window_handle().window_id());
+        let in_posts = |id: &u64| (100_000..110_000).contains(id) || (1_000_000..2_000_000).contains(id);
+
+        // the thread's posts: its rows are in the tree (and the rows it hasn't drawn, from 1,000,000)
+        root.update(cx, |r, _| {
+            r.open_place(Place::Channel(channel.clone()));
+            let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("thr_28818")).expect("the thread");
+            r.open_item(ix);
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+        let open = ids(cx, window);
+        assert!(open.iter().any(in_posts), "the thread's posts are in the tree");
+        assert!(open.iter().any(|id| (1_000_000..2_000_000).contains(id)), "some post rows are undrawn ones");
+        assert!(open.contains(&A_THREADS) && open.contains(&A_REPLY));
+
+        // Projects fills the window: no post-row ids, nothing of the posts, no thread list or reply box
+        root.update(cx, |r, _| r.open_place(Place::Projects));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let projects = ids(cx, window);
+        assert!(!projects.iter().any(in_posts), "no post-row ids with Projects open: {:?}", projects.iter().filter(|i| in_posts(i)).count());
+        assert!(!projects.contains(&A_THREADS) && !projects.contains(&A_REPLY));
+        assert!(projects.iter().any(|id| (120_000..130_000).contains(id)), "Projects' own nodes are there");
+
+        // back to a channel: the thread's nodes return
+        root.update(cx, |r, _| r.open_place(Place::Channel(channel.clone())));
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert!(ids(cx, window).iter().any(in_posts));
     }
 }

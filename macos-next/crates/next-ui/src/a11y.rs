@@ -7,10 +7,10 @@
 //! thread list 2000s, posts 10000s; the example crate's are 50000s).
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use gpui::{App, Context, Entity, Global, Window, WindowId};
+use gpui::{App, Context, Entity, EntityId, Global, Window, WindowId};
 use gpui_a11y::A11y;
 use gpui_a11y::accesskit::{ActionRequest, Node, NodeId, Role, TreeId, TreeInfo, TreeUpdate};
 
@@ -33,10 +33,20 @@ pub trait Screen: Sized + 'static {
 }
 
 struct Host {
-    a11y: A11y,
+    /// None for a host made by `attach_untethered`: it builds its tree but sends it nowhere
+    a11y: Option<A11y>,
     label: String,
-    fragments: Vec<Box<dyn Fn(&App) -> Option<Fragment>>>,
-    acts: Vec<Box<dyn Fn(&ActionRequest, &mut App) -> bool>>,
+    /// each screen's entity, and how to read its nodes
+    fragments: Vec<(EntityId, Box<dyn Fn(&App) -> Option<Fragment>>)>,
+    acts: Vec<(EntityId, Box<dyn Fn(&ActionRequest, &mut App) -> bool>)>,
+    /// the screens on screen (set by the window's shell with `show_only`); None: every screen counts as shown
+    shown: Option<HashSet<EntityId>>,
+}
+
+impl Host {
+    fn is_shown(&self, id: EntityId) -> bool {
+        self.shown.as_ref().is_none_or(|s| s.contains(&id))
+    }
 }
 
 /// Every window's host, by window; `last` is the one attached most recently, which `add_screen` adds to.
@@ -59,7 +69,18 @@ pub fn attach(window: &mut Window, cx: &mut App, label: &str) {
         return;
     }
     let (a11y, rx) = A11y::attach(window);
-    let host = Rc::new(RefCell::new(Host { a11y, label: label.to_string(), fragments: vec![], acts: vec![] }));
+    start(window, cx, label, Some(a11y), rx);
+}
+
+/// A window's host with no accessibility connection: it builds the same tree (see `nodes`) and sends it nowhere.
+/// For tests, where there is no real window to attach to.
+pub fn attach_untethered(window: &mut Window, cx: &mut App, label: &str) {
+    let (_, rx) = std::sync::mpsc::channel();
+    start(window, cx, label, None, rx);
+}
+
+fn start(window: &mut Window, cx: &mut App, label: &str, a11y: Option<A11y>, rx: std::sync::mpsc::Receiver<ActionRequest>) {
+    let host = Rc::new(RefCell::new(Host { a11y, label: label.to_string(), fragments: vec![], acts: vec![], shown: None }));
     let id = window.window_handle().window_id();
     if cx.try_global::<Hosts>().is_none() {
         cx.set_global(Hosts::default());
@@ -73,8 +94,8 @@ pub fn attach(window: &mut Window, cx: &mut App, label: &str) {
             while let Ok(req) = rx.try_recv() {
                 let ok = cx.update(|cx| {
                     let acts = std::mem::take(&mut host.borrow_mut().acts);
-                    for a in &acts {
-                        if a(&req, cx) {
+                    for (e, a) in &acts {
+                        if host.borrow().is_shown(*e) && a(&req, cx) {
                             break;
                         }
                     }
@@ -108,8 +129,24 @@ fn add_to<V: Screen>(host: &Rc<RefCell<Host>>, screen: &Entity<V>) {
     let weak = screen.downgrade();
     let mut h = host.borrow_mut();
     let w = weak.clone();
-    h.fragments.push(Box::new(move |cx| w.upgrade().map(|e| e.read(cx).fragment(cx))));
-    h.acts.push(Box::new(move |req, cx| weak.update(cx, |v, cx| v.act(req, cx)).unwrap_or(false)));
+    let id = screen.entity_id();
+    h.fragments.push((id, Box::new(move |cx| w.upgrade().map(|e| e.read(cx).fragment(cx)))));
+    h.acts.push((id, Box::new(move |req, cx| weak.update(cx, |v, cx| v.act(req, cx)).unwrap_or(false))));
+}
+
+/// Says which screens are on screen in this window: the rest leave the tree (and can't be acted on), because a view
+/// that isn't shown has no nodes. The window's shell calls it every render, with the entity of each screen it draws.
+pub fn show_only(cx: &App, window: WindowId, screens: &[EntityId]) {
+    if let Some(host) = host_of(cx, window) {
+        host.borrow_mut().shown = Some(screens.iter().copied().collect());
+    }
+}
+
+/// The nodes the window's tree would be sent with now (what `request` sends), for tests.
+pub fn nodes(cx: &App, window: WindowId) -> Vec<(NodeId, Node)> {
+    let Some(host) = host_of(cx, window) else { return vec![] };
+    let h = host.borrow();
+    build(&h, cx, gpui::size(gpui::px(0.), gpui::px(0.))).0
 }
 
 /// Sends the tree once this frame is laid out. A screen calls it at the end of its render.
@@ -120,12 +157,20 @@ pub fn request<V: 'static>(window: &mut Window, cx: &mut Context<V>) {
 
 fn send(host: &Rc<RefCell<Host>>, window: &mut Window, cx: &mut App) {
     let h = host.borrow();
-    h.a11y.set_window_focused(window.is_window_active());
-    let size = window.bounds().size;
+    let Some(a11y) = &h.a11y else { return };
+    a11y.set_window_focused(window.is_window_active());
+    let (nodes, focus) = build(&h, cx, window.bounds().size);
+    a11y.update(TreeUpdate { nodes, tree: Some(TreeInfo::new(NodeId(0))), tree_id: TreeId::ROOT, focus });
+}
+
+fn build(h: &Host, cx: &App, size: gpui::Size<gpui::Pixels>) -> (Vec<(NodeId, Node)>, NodeId) {
     let mut nodes = vec![];
     let mut roots = vec![];
     let mut focus = NodeId(0);
-    for f in &h.fragments {
+    for (e, f) in &h.fragments {
+        if !h.is_shown(*e) {
+            continue;
+        }
         if let Some(f) = f(cx) {
             roots.push(f.root);
             if let Some(id) = f.focus {
@@ -139,5 +184,5 @@ fn send(host: &Rc<RefCell<Host>>, window: &mut Window, cx: &mut App) {
     root.set_bounds(arect(gpui::Bounds { origin: gpui::point(gpui::px(0.), gpui::px(0.)), size }));
     root.set_children(roots);
     nodes.push((NodeId(0), root));
-    h.a11y.update(TreeUpdate { nodes, tree: Some(TreeInfo::new(NodeId(0))), tree_id: TreeId::ROOT, focus });
+    (nodes, focus)
 }
