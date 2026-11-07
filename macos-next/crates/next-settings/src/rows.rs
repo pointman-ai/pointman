@@ -664,7 +664,7 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             out.push(Row::note("Machines whose agents can hold secrets. Approve one only if its fingerprint matches what it shows: `pointman machine fingerprint` on it. Approving: not in Pointman Next yet."));
             out.push(Row::section("Vault"));
             for (i, s) in data.secrets.iter().enumerate() {
-                out.push(secret_row(s, if i == 0 { "security.vault".to_string() } else { format!("security.secret.{}", s.name) }));
+                out.push(secret_row(s, if i == 0 { "security.vault".to_string() } else { format!("security.vault.{}", s.name) })); // (Vault.swift's stops)
             }
             if data.secrets.is_empty() {
                 out.push(Row::info(Some("security.vault".into()), "Nothing stored yet", vec![], None));
@@ -850,10 +850,10 @@ mod tests {
         let bare: pb::Secret = serde_json::from_value(serde_json::json!({"name": "NAME_TWO", "kind": "KIND_VALUE"})).unwrap();
         let data = Data { secrets: vec![full, bare], ..Data::default() };
         let rows = rows(Page::Security, &data, &Settings::default(), &Keys::builtin(), "/tmp/settings.toml");
-        let vault: Vec<&Row> = rows.iter().filter(|r| r.id.as_deref().is_some_and(|i| i == "security.vault" || i.starts_with("security.secret."))).collect();
+        let vault: Vec<&Row> = rows.iter().filter(|r| r.id.as_deref().is_some_and(|i| i == "security.vault" || i.starts_with("security.vault."))).collect();
         assert_eq!(vault.len(), 2);
         assert_eq!(vault[0].id.as_deref(), Some("security.vault"));
-        assert_eq!(vault[1].id.as_deref(), Some("security.secret.NAME_TWO"));
+        assert_eq!(vault[1].id.as_deref(), Some("security.vault.NAME_TWO"));
         let said = |r: &Row| match &r.kind {
             Kind::Info { title, lines, badge, mono } => {
                 assert!(!mono);

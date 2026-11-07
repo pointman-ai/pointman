@@ -428,9 +428,9 @@ fn the_vault_lists_names_with_their_kind_note_and_expiry_and_nothing_else(cx: &m
     assert_eq!(role, Role::Label, "read-only: nothing to open or reveal");
     let labels = [
         first,
-        row_node(&v, cx, Page::Security, "security.secret.rota.work").1,
-        row_node(&v, cx, Page::Security, "security.secret.YOUTUBE_OAUTH").1,
-        row_node(&v, cx, Page::Security, "security.secret.NEW_TOKEN").1,
+        row_node(&v, cx, Page::Security, "security.vault.rota.work").1,
+        row_node(&v, cx, Page::Security, "security.vault.YOUTUBE_OAUTH").1,
+        row_node(&v, cx, Page::Security, "security.vault.NEW_TOKEN").1,
     ];
     assert_eq!(labels, [
         "GRAFANA_API_KEY, A value, Grafana Cloud, read only",
