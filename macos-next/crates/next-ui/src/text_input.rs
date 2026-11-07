@@ -85,6 +85,8 @@ pub struct TextInput {
     goal_x: Option<Pixels>,
     /// a list of suggestions is open: ↑ ↓ Tab Return Esc go to it (as `MenuKey`) instead of the text
     menu_open: bool,
+    /// ⌫ ⌦ ← → ↑ ↓ don't edit or move here: they go on as key presses (the reply box's vim keys, outside insert mode)
+    pass_keys: bool,
 }
 
 /// What a key meant for the open suggestion list.
@@ -112,7 +114,7 @@ impl TextInput {
             focus_handle: cx.focus_handle(), content: "".into(), placeholder: placeholder.to_string().into(),
             selected_range: 0..0, selection_reversed: false, marked_range: None,
             layout: vec![], line_height: px(0.), last_bounds: None, is_selecting: false,
-            multiline: false, max_lines: 1, scroll_y: px(0.), goal_x: None, menu_open: false,
+            multiline: false, max_lines: 1, scroll_y: px(0.), goal_x: None, menu_open: false, pass_keys: false,
         }
     }
 
@@ -130,6 +132,13 @@ impl TextInput {
     /// While a list of suggestions shows, ↑ ↓ Tab Return and Esc go to it (as `MenuKey` events).
     pub fn set_menu_open(&mut self, open: bool) {
         self.menu_open = open;
+    }
+
+    /// While on, ⌫ ⌦ ← → ↑ ↓ don't edit or move the cursor: they go on to the key listeners above, as key presses (a
+    /// list's ↑ ↓ still go to it). GPUI runs a key's binding before any key listener, so the reply box's vim keys turn
+    /// this on in normal and visual mode to have them.
+    pub fn set_pass_keys(&mut self, on: bool) {
+        self.pass_keys = on;
     }
 
     pub fn cursor(&self) -> usize {
@@ -218,11 +227,11 @@ impl TextInput {
     }
 
     fn up(&mut self, _: &Up, _: &mut Window, cx: &mut Context<Self>) {
-        if self.menu_open { cx.emit(MenuKey::Up); } else if self.multiline { self.vertical(-1., false, cx) } else { cx.propagate() }
+        if self.menu_open { cx.emit(MenuKey::Up); } else if self.multiline && !self.pass_keys { self.vertical(-1., false, cx) } else { cx.propagate() }
     }
 
     fn down(&mut self, _: &Down, _: &mut Window, cx: &mut Context<Self>) {
-        if self.menu_open { cx.emit(MenuKey::Down); } else if self.multiline { self.vertical(1., false, cx) } else { cx.propagate() }
+        if self.menu_open { cx.emit(MenuKey::Down); } else if self.multiline && !self.pass_keys { self.vertical(1., false, cx) } else { cx.propagate() }
     }
 
     fn select_up(&mut self, _: &SelectUp, _: &mut Window, cx: &mut Context<Self>) {
@@ -241,6 +250,9 @@ impl TextInput {
     }
 
     fn left(&mut self, _: &Left, _: &mut Window, cx: &mut Context<Self>) {
+        if self.pass_keys {
+            return cx.propagate();
+        }
         if self.selected_range.is_empty() {
             self.move_to(self.previous_boundary(self.cursor_offset()), cx);
         } else {
@@ -249,6 +261,9 @@ impl TextInput {
     }
 
     fn right(&mut self, _: &Right, _: &mut Window, cx: &mut Context<Self>) {
+        if self.pass_keys {
+            return cx.propagate();
+        }
         if self.selected_range.is_empty() {
             self.move_to(self.next_boundary(self.selected_range.end), cx);
         } else {
@@ -278,6 +293,9 @@ impl TextInput {
     }
 
     fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pass_keys {
+            return cx.propagate();
+        }
         if self.selected_range.is_empty() {
             self.select_to(self.previous_boundary(self.cursor_offset()), cx)
         }
@@ -285,6 +303,9 @@ impl TextInput {
     }
 
     fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pass_keys {
+            return cx.propagate();
+        }
         if self.selected_range.is_empty() {
             self.select_to(self.next_boundary(self.cursor_offset()), cx)
         }
@@ -952,7 +973,7 @@ mod tests {
             focus_handle: cx.focus_handle(), content: "".into(), placeholder: "Reply...".into(),
             selected_range: 0..0, selection_reversed: false, marked_range: None,
             layout: vec![], line_height: px(0.), last_bounds: None, is_selecting: false,
-            multiline: false, max_lines: 1, scroll_y: px(0.), goal_x: None, menu_open: false,
+            multiline: false, max_lines: 1, scroll_y: px(0.), goal_x: None, menu_open: false, pass_keys: false,
         });
         let e = w.root(cx).unwrap();
         (w, e)

@@ -280,8 +280,15 @@ impl ReplyBox {
             self.vim = on.then(Vim::default);
             let at = self.text(cx).len();
             self.input.update(cx, |t, cx| t.select(at..at, cx));
+            self.vim_keys_to_box(cx);
             cx.notify();
         }
+    }
+
+    /// Outside insert mode the vim keys take ⌫ ⌦ and the arrows, which the box would otherwise edit with first.
+    fn vim_keys_to_box(&mut self, cx: &mut Context<Self>) {
+        let pass = self.vim.as_ref().is_some_and(|v| v.mode() != Mode::Insert);
+        self.input.update(cx, |t, _| t.set_pass_keys(pass));
     }
 
     /// what went wrong last, shown above the box
@@ -339,6 +346,7 @@ impl ReplyBox {
         if let Some(v) = self.vim.as_mut() {
             v.reset();
         }
+        self.vim_keys_to_box(cx);
         self.want_focus = true;
         cx.notify();
     }
@@ -438,6 +446,7 @@ impl ReplyBox {
         if let Some(v) = self.vim.as_mut() {
             v.reset();
         }
+        self.vim_keys_to_box(cx);
         self.files.remove(&place);
         self.drafts.save("", &place, drafts::now());
         self.picker.text_changed("");
@@ -505,21 +514,34 @@ impl ReplyBox {
             self.set_text(&b.text, cx);
         }
         self.input.update(cx, |t, cx| t.select(b.selection, cx));
+        self.vim_keys_to_box(cx);
         cx.notify();
     }
 
-    /// A key, before the box has it: in normal mode the vim keys take letters, digits and the like (⌘ and ⌃ keys, and
-    /// the keys the box binds, Esc and Return among them, go on as they did). In insert mode the box types them.
+    /// A key, before the box types it: in normal and visual mode the vim keys take letters, digits and the like, and ⌫
+    /// ⌦ ← → ↑ ↓, which the box passes on to them there (`vim_keys_to_box`). ⌘ and ⌃ keys, and the other keys the box
+    /// binds, Esc and Return among them, go on as they did. In insert mode the box types them.
     fn vim_key(&mut self, e: &gpui::KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let m = &e.keystroke.modifiers;
         if self.vim.is_none() || m.platform || m.control || m.function || self.input.read(cx).is_composing() {
             return;
         }
-        let mut chars = e.keystroke.key_char.as_deref().unwrap_or("").chars();
-        let (Some(c), None) = (chars.next(), chars.next()) else { return };
+        let key = match (e.keystroke.key.as_str(), m.shift || m.alt) {
+            ("backspace", false) => Key::Backspace,
+            ("delete", false) => Key::Delete,
+            ("left", false) => Key::Char('h'),
+            ("right", false) => Key::Char('l'),
+            ("up", false) => Key::Char('k'),
+            ("down", false) => Key::Char('j'),
+            _ => {
+                let mut chars = e.keystroke.key_char.as_deref().unwrap_or("").chars();
+                let (Some(c), None) = (chars.next(), chars.next()) else { return };
+                Key::Char(c)
+            }
+        };
         let mut b = self.buffer(cx);
         let Some(vim) = self.vim.as_mut() else { return };
-        match vim.press(Key::Char(c), &mut b) {
+        match vim.press(key, &mut b) {
             Outcome::Pass => {}
             Outcome::Handled => {
                 cx.stop_propagation();
@@ -1267,6 +1289,41 @@ mod tests {
         assert_eq!(board.borrow().posts("thr_30002").len(), before + 1);
         assert_eq!(post_text(board.borrow().posts("thr_30002").last().unwrap()), "next");
         assert_eq!((text(cx), mode(cx)), (String::new(), Some(Mode::Insert)));
+    }
+
+    #[gpui::test]
+    fn backspace_and_the_arrows_move_in_normal_mode_and_edit_while_typing(cx: &mut TestAppContext) {
+        let (view, _, cx) = keyed(cx);
+        let text = |cx: &mut VisualTestContext| cx.read_entity(&view, |r, cx| r.text(cx));
+        let sel = |cx: &mut VisualTestContext| cx.read_entity(&view, |r, cx| r.input.read(cx).selection());
+        view.update(cx, |r, cx| r.set_vim(true, cx));
+        opened(&view, cx, Target::thread("thr_30003"));
+        cx.simulate_input("one two");
+        cx.simulate_keystrokes("backspace");
+        assert_eq!(text(cx), "one tw", "typing: ⌫ deletes, as it always did");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(sel(cx), 5..6);
+        cx.simulate_keystrokes("backspace backspace");
+        assert_eq!(text(cx), "one tw", "normal mode: ⌫ moves back and deletes nothing");
+        assert_eq!(sel(cx), 3..4);
+        cx.simulate_keystrokes("left");
+        assert_eq!(sel(cx), 2..3, "← is h");
+        cx.simulate_keystrokes("right right");
+        assert_eq!(sel(cx), 4..5, "→ is l");
+        cx.simulate_keystrokes("delete");
+        assert_eq!(text(cx), "one w", "⌦ is x");
+        cx.simulate_keystrokes("0 v e");
+        assert_eq!((sel(cx), cx.read_entity(&view, |r, _| r.vim_mode())), (0..3, Some(Mode::Visual)), "v and a motion select");
+        cx.simulate_keystrokes("d");
+        assert_eq!(text(cx), " w", "d takes what's selected");
+        cx.simulate_keystrokes("o");
+        cx.simulate_input("xy");
+        cx.simulate_keystrokes("escape up");
+        assert_eq!(sel(cx), 1..2, "↑ is k");
+        cx.simulate_keystrokes("down");
+        assert_eq!(sel(cx), 4..5, "↓ is j");
+        cx.simulate_keystrokes("a backspace");
+        assert_eq!(text(cx), " w\nx", "typing again: ⌫ deletes");
     }
 
     #[gpui::test]
