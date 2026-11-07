@@ -210,6 +210,21 @@ pub fn view(board: SharedBoard, cx: &mut App) -> Entity<WorkflowsView> {
             cx.notify();
         })
         .detach();
+        // Esc in the search (the input takes the key itself and says so): clear it, back to the rows
+        cx.subscribe(&search, |v: &mut WorkflowsView, _, _: &next_ui::text_input::Escaped, cx| {
+            if !v.searched.is_empty() {
+                v.set_search("", cx);
+            }
+            v.area = Area::List;
+            let focus = v.focus.clone();
+            cx.defer(move |cx| {
+                if let Some(w) = cx.active_window() {
+                    w.update(cx, |_, window, _| window.focus(&focus)).ok();
+                }
+            });
+            cx.notify();
+        })
+        .detach();
         let rows = board.borrow().workflows();
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
         let mut v = WorkflowsView {

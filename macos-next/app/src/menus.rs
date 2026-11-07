@@ -117,6 +117,7 @@ pub fn install(cx: &mut App, keys: &Keys, channel_names: &[String]) {
     }
     cx.clear_key_bindings();
     next_ui::text_input::bind_keys(cx);
+    next_reply::bind_keys(cx, keys);
     bindings.push(KeyBinding::new("cmd-q", Quit, None));
     cx.bind_keys(bindings);
     cx.set_menus(menus);

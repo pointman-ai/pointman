@@ -15,8 +15,9 @@ use next_board::{SharedBoard, Thread};
 use next_theme::settings::Settings;
 use next_theme::{palette, zoom};
 use next_ui::a11y::{self, Fragment, Screen};
-use next_ui::accesskit::{Action as A11yAction, ActionData, ActionRequest, Node, NodeId, Role};
-use next_ui::{Rects, Submitted, TextInput, arect, forget, track};
+use next_ui::accesskit::{Action as A11yAction, ActionRequest, Node, NodeId, Role};
+use next_reply::{ReplyBox, Sent, Target};
+use next_ui::{Rects, arect, forget, track};
 
 use crate::menus::Run;
 use crate::sidebar::{self, Place, Row, Tone};
@@ -86,24 +87,34 @@ pub struct Root {
     pub area: Area,
     pub sidebar_shown: bool,
     pub zoom: f32,
-    pub reply: Entity<TextInput>,
+    pub reply: Entity<ReplyBox>,
+    /// the thread the reply box is open on
+    reply_thread: Option<String>,
     pub rects: Rects,
     pub focus: FocusHandle,
     pub status: String,
-    typing: Cell<bool>,
     applied_zoom: Cell<f32>,
 }
 
 impl Root {
     pub fn new(board: SharedBoard, settings: Settings, window: &mut Window, cx: &mut Context<Self>) -> Root {
-        let reply = cx.new(|cx| TextInput::new(cx, "Reply…"));
-        cx.subscribe(&reply, |r: &mut Root, _, e: &Submitted, cx| r.send(e.0.clone(), cx)).detach();
+        let reply = next_reply::view(board.clone(), cx);
+        cx.subscribe(&reply, |r: &mut Root, _, e: &Sent, cx| r.sent(&e.0, cx)).detach();
+        cx.subscribe_in(&reply, window, |r: &mut Root, _, _: &next_reply::Left, window, cx| {
+            // Esc with no list open: the keys go back to the posts, the draft kept
+            r.area = Area::Thread;
+            window.focus(&r.focus);
+            cx.notify();
+        })
+        .detach();
         cx.observe(&reply, |_, _, cx| cx.notify()).detach();
+        a11y::add_screen_for(cx, window.window_handle().window_id(), &reply);
         let mut keys = Keys::builtin();
         keys.register(next_settings::actions());
         keys.register(next_trace::actions());
         keys.register(next_posts::actions());
         keys.register(next_projects::actions());
+        keys.register(next_reply::actions());
         keys.adopt(&settings.keys);
         let zoom = settings.zoom;
         let version = board.borrow().version();
@@ -136,10 +147,10 @@ impl Root {
             sidebar_shown: true,
             zoom,
             reply,
+            reply_thread: None,
             rects: Rects::default(),
             focus: cx.focus_handle(),
             status: String::new(),
-            typing: Cell::new(false),
             applied_zoom: Cell::new(0.0),
         };
         root.refresh_rows();
@@ -261,15 +272,16 @@ impl Root {
         self.item_ix.and_then(|i| self.items.get(i)).and_then(|i| i.thread.clone())
     }
 
-    fn send(&mut self, text: String, cx: &mut Context<Self>) {
-        let Some(id) = self.current_thread() else { return };
-        if let Some(p) = self.board.borrow_mut().reply(&id, &text) {
-            self.posts.push(thread::Row::of(&p));
-            let n = self.posts.len();
-            self.post_list.splice(n - 1..n - 1, 1);
-            self.post_list.scroll_to_reveal_item(n - 1);
-            self.posts_stale = true;
+    /// The reply box sent a post (it's on the board): shows it at the end of the open thread.
+    fn sent(&mut self, p: &next_board::Post, cx: &mut Context<Self>) {
+        if self.current_thread().as_deref() != Some(p.thread.as_option().map(|t| t.id.as_str()).unwrap_or_default()) {
+            return;
         }
+        self.posts.push(thread::Row::of(p));
+        let n = self.posts.len();
+        self.post_list.splice(n - 1..n - 1, 1);
+        self.post_list.scroll_to_reveal_item(n - 1);
+        self.posts_stale = true;
         cx.notify();
     }
 
@@ -491,7 +503,7 @@ impl Root {
             }
             "thread.reply" | "post.to_reply" | "list.reply" => {
                 self.area = Area::Thread;
-                window.focus(&self.reply.focus_handle(cx));
+                self.reply.update(cx, |r, cx| r.focus(cx));
                 true
             }
             "thread.jump_latest" => {
@@ -681,7 +693,6 @@ impl Render for Root {
             zoom::apply(window, self.zoom);
             self.applied_zoom.set(self.zoom);
         }
-        self.typing.set(self.reply.focus_handle(cx).is_focused(window));
         forget(&self.rects, A_SIDE..A_POST_ROW + 1_000_000);
         a11y::request(window, cx);
         let p = palette(cx).clone();
@@ -695,7 +706,10 @@ impl Render for Root {
         let mut shown = vec![me.entity_id()];
         match &view {
             Some(v) => shown.push(v.entity_id()),
-            None => shown.extend(self.posts_view.as_ref().filter(|_| posts_view.is_some()).map(|v| v.entity_id())),
+            None => {
+                shown.extend(self.posts_view.as_ref().filter(|_| posts_view.is_some()).map(|v| v.entity_id()));
+                shown.push(self.reply.entity_id());
+            }
         }
         a11y::show_only(cx, self.window_id, &shown);
         let sidebar = div()
@@ -736,7 +750,7 @@ impl Render for Root {
             .child(track(&self.rects, A_POSTS))
             .child(div().px_3().py_2().border_b_1().border_color(p.edge).font_weight(gpui::FontWeight::SEMIBOLD).child(title.unwrap_or_else(|| "No thread open".into())))
             .child(div().relative().flex_1().w_full().min_h_0().when_some(posts_view, |d, v| d.child(v)))
-            .child(div().relative().p_2().border_t_1().border_color(p.edge).child(track(&self.rects, A_REPLY)).child(self.reply.clone()));
+            .child(div().relative().border_t_1().border_color(p.edge).child(self.reply.clone()));
 
         div()
             .key_context("Root")
@@ -805,7 +819,8 @@ impl Root {
     }
 
     /// next-posts' thread view for the open thread: made the first time a thread is open, given to the window's
-    /// accessibility tree, and pointed at the thread again when it changes or the board has new posts.
+    /// accessibility tree, and pointed at the thread again when it changes or the board has new posts. The reply box is
+    /// pointed at the thread too (without taking the keys: they stay where they were).
     fn posts_here(&mut self, cx: &mut Context<Self>) -> Option<gpui::AnyView> {
         let Some(id) = self.current_thread() else { return self.posts_view.clone().map(Into::into) };
         let stale = std::mem::take(&mut self.posts_stale);
@@ -826,6 +841,10 @@ impl Root {
                 });
             }
             Some(_) => {}
+        }
+        if self.reply_thread.as_deref() != Some(&id) {
+            self.reply.update(cx, |r, cx| r.open_quiet(Target::thread(&id), cx));
+            self.reply_thread = Some(id.clone());
         }
         self.posts_thread = Some(id);
         self.posts_view.clone().map(Into::into)
@@ -918,16 +937,6 @@ impl Screen for Root {
         if columns {
             nodes.push((NodeId(A_THREADS), threads));
         }
-        // the open thread: its visible posts, and the reply box
-        let mut reply = Node::new(Role::TextInput);
-        reply.set_label("Reply");
-        reply.set_value(self.reply.read(_cx).value().to_string());
-        reply.add_action(A11yAction::SetValue);
-        reply.add_action(A11yAction::Focus);
-        bounds(A_REPLY, &mut reply);
-        if columns {
-            nodes.push((NodeId(A_REPLY), reply));
-        }
         let mut root = Node::new(Role::Group);
         root.set_label("Pointman Next");
         let mut kids = vec![];
@@ -935,11 +944,11 @@ impl Screen for Root {
             kids.push(NodeId(A_SIDE));
         }
         if columns {
-            kids.extend([NodeId(A_THREADS), NodeId(A_REPLY)]);
+            kids.push(NodeId(A_THREADS));
         }
         root.set_children(kids);
         nodes.push((NodeId(A_ROOT), root));
-        Fragment { root: NodeId(A_ROOT), nodes, focus: self.typing.get().then_some(NodeId(A_REPLY)) }
+        Fragment { root: NodeId(A_ROOT), nodes, focus: None }
     }
 
     fn act(&mut self, req: &ActionRequest, cx: &mut Context<Self>) -> bool {
@@ -955,12 +964,6 @@ impl Screen for Root {
             (A11yAction::Click, i) if (A_THREAD_ROW..A_REPLY).contains(&i) => {
                 self.area = Area::List;
                 self.open_item((i - A_THREAD_ROW) as usize);
-                true
-            }
-            (A11yAction::SetValue, A_REPLY) => {
-                if let Some(ActionData::Value(v)) = &req.data {
-                    self.reply.update(cx, |t, cx| t.set_text(v, cx));
-                }
                 true
             }
             _ => false,
@@ -1010,14 +1013,16 @@ mod tests {
         let open = ids(cx, window);
         assert!(open.iter().any(in_posts), "the thread's posts are in the tree");
         assert!(open.iter().any(|id| (1_000_000..2_000_000).contains(id)), "some post rows are undrawn ones");
-        assert!(open.contains(&A_THREADS) && open.contains(&A_REPLY));
+        assert!(open.contains(&A_THREADS), "the thread list is in the tree");
+        assert!(open.iter().any(|id| (110_000..120_000).contains(id)), "the reply box is in the tree");
 
         // Projects fills the window: no post-row ids, nothing of the posts, no thread list or reply box
         root.update(cx, |r, _| r.open_place(Place::Projects));
         cx.update(|window, cx| window.draw(cx).clear());
         let projects = ids(cx, window);
         assert!(!projects.iter().any(in_posts), "no post-row ids with Projects open: {:?}", projects.iter().filter(|i| in_posts(i)).count());
-        assert!(!projects.contains(&A_THREADS) && !projects.contains(&A_REPLY));
+        assert!(!projects.contains(&A_THREADS), "no thread list");
+        assert!(!projects.iter().any(|id| (110_000..120_000).contains(id)), "no reply box with Projects open");
         assert!(projects.iter().any(|id| (120_000..130_000).contains(id)), "Projects' own nodes are there");
 
         // back to a channel: the thread's nodes return
