@@ -293,7 +293,7 @@ impl PanesView {
         let focused = id == self.tiles.focused;
         let alone = self.tiles.count() == 1;
         let (title, note, body) = match &t.content {
-            Content::Empty => ("New pane".to_string(), None, None),
+            Content::Empty | Content::Host(_) => ("New pane".to_string(), None, None),
             Content::Extension(pane) => {
                 let note = if content::is_away(pane) {
                     Some("away: as it was")
@@ -541,7 +541,7 @@ impl Screen for PanesView {
             let s = place(t.id);
             let base = A_TILE0 + s * 10;
             let title = match &t.content {
-                Content::Empty => "New pane".to_string(),
+                Content::Empty | Content::Host(_) => "New pane".to_string(),
                 Content::Extension(p) => content::title(p),
             };
             let mut kids = vec![];

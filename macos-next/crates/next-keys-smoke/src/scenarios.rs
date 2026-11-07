@@ -7,7 +7,7 @@
 
 use std::time::Instant;
 
-use gpui::{ClipboardItem, TestAppContext, VisualTestContext};
+use gpui::{AppContext as _, ClipboardItem, TestAppContext, VisualTestContext};
 use next_actions::{Outcome, Stroke};
 
 use crate::harness::{self, Area, Place};
@@ -146,36 +146,197 @@ fn s02_enter_on_the_list_replies(cx: &mut TestAppContext) {
 needs! {
     /// 2. l on the thread list goes into the thread's posts
     s02_l_goes_into_the_posts => "needs list.select_post (l) in Root::run";
-    /// 3. ⌃W v adds a panel, ⌃W h moves the keys to the left one
-    s03_ctrl_w_v_and_h_panels => "needs panels in the main window";
-    /// 4. ⌘D opens a new panel
-    s04_cmd_d_new_panel => "needs panels in the main window";
     /// 5. a terminal with the keys keeps ⌃W and ⌃C, and ⌘D still splits
     s05_terminal_keeps_ctrl_w_and_ctrl_c => "needs the terminal in the main window";
-    /// 6. New Panel moved to ⌘E by your keys: ⌘E opens a panel, ⌘D no longer, the menu says ⌘E
-    s06_your_key_for_new_panel => "needs panels in the main window";
-    /// 7. ⌥H ⌥L set by config.updated move the keys from a panel, the reply box and a terminal
-    s07_your_opt_h_opt_l_move_the_keys => "needs panels and the terminal in the main window";
-    /// 8. two threads side by side: ⌥H takes the reply box to the left reply box, posts to posts
-    s08_typing_goes_with_the_focus => "needs panels in the main window";
+    /// 7 (the terminal's part). ⌥H from a terminal moves the keys and isn't typed there; ⌃W stays the shell's
+    s07_your_opt_h_from_a_terminal => "needs a terminal in a panel (next-terminal, vel29/term2's)";
+    /// 8 (the terminal's part). ⌥H from a terminal: typing goes on in the left thread's reply box
+    s08_from_a_terminal_to_the_left_reply_box => "needs a terminal in a panel (next-terminal, vel29/term2's)";
     /// 8b. raised panels in the window's header: buttons clear, a title click selects, no window drag
-    s08b_panels_in_the_header => "needs panels in the main window";
+    s08b_panels_in_the_header => "needs panels raised into the window's title bar (a test window has none)";
     /// 8c. the title bar's drag region leaves out raised panels
-    s08c_title_bar_drag_region => "needs panels in the main window";
-    /// 8c (2). an empty panel (What goes here?) moves with ⌃⇧⌘←, its × closes it
-    s08c_empty_panel_moves => "needs panels and the What goes here? picker";
+    s08c_title_bar_drag_region => "needs panels raised into the window's title bar (a test window has none)";
     /// 8d. full screen: panels stay under the toolbar
-    s08d_full_screen_panels => "needs full screen (view.full_screen) and panels";
-    /// 8d (2). a picker's numbers pick its rows: 2 with the caret, 1 with the panel focused
-    s08d_picker_numbers => "needs the What goes here? picker";
+    s08d_full_screen_panels => "needs full screen (view.full_screen)";
     /// 8e. 4 picks Terminal with a terminal panel open; two terminal panels draw their own shells
-    s08e_many_terminal_panels => "needs terminal panels";
+    s08e_many_terminal_panels => "needs a terminal in a panel (next-terminal, vel29/term2's)";
     /// 8f. an agent's terminal from its thread is a read-only panel with Take over / Give back
-    s08f_agent_terminal_panel => "needs terminal panels";
+    s08f_agent_terminal_panel => "needs a terminal in a panel (next-terminal, vel29/term2's)";
     /// 9. app.links.open: a web link opens a page panel beside the thread, or the browser
-    s09_links_open_in_a_page_panel => "needs the page panel";
+    s09_links_open_in_a_page_panel => "needs the page panel (a native web view in a panel)";
     /// 10. ⌃⌘N goes to Today and types a todo; ⇧⌘Y opens its history, Esc closes it
     s10_today_by_keys => "needs Today's todos (today.add_todo, today.history)";
+}
+
+// ---- 3 to 8: panels (main.swift:4473)
+
+use pointman_next::root::panels::{self, Panel};
+
+/// The kind of what a panel holds: "picker" for What goes here?, else its panel's.
+fn panel_kind(s: &mut harness::Smoke, tile: u64) -> &'static str {
+    s.read(|r| match r.panels.key_of(tile).and_then(|k| r.panels.held.get(&k)) {
+        None => "picker",
+        Some(Panel::Thread(_)) => "thread",
+        Some(Panel::Project(_)) => "project",
+        Some(Panel::Workflows(_)) => "workflows",
+        Some(Panel::Traces(_)) => "traces",
+    })
+}
+
+/// A thread's posts have the keys, in a channel with `n` threads, the first open.
+fn in_the_posts(s: &mut harness::Smoke, n: usize) {
+    s.channel_with_threads(n);
+    s.update(|r, _| r.open_item(0));
+    s.press("opt+cmd+up");
+    assert_eq!(s.area(), Area::Thread, "⌥⌘↑: the posts have the keys");
+}
+
+/// ⌥H and ⌥L as yours, from the settings file (the Mac app's config.updated)
+const OPT_H_L: &str = "\"panels.focus_left\" = [\"opt+h\"]\n\"panels.focus_right\" = [\"opt+l\"]";
+
+/// 3. ⌃W v adds a panel and gives it the keys; ⌃W h moves them to the panel on the left
+#[gpui::test]
+fn s03_ctrl_w_v_and_h_panels(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    in_the_posts(&mut s, 1);
+    let one = s.panels();
+    s.press("ctrl+w>v");
+    let two = s.panels();
+    assert_eq!(two.len(), one.len() + 1, "⌃W v splits");
+    assert_eq!(s.focused_panel(), two[1], "the new panel, on the right, has the keys");
+    assert_eq!(panel_kind(&mut s, two[1]), "picker", "and asks what goes here");
+    s.press("ctrl+w>h");
+    assert_eq!(s.focused_panel(), two[0], "⌃W h: the panel on the left");
+    assert_eq!(s.area(), Area::Thread);
+    assert!(s.read(|r| r.keys.pending.is_none()), "no ⌃W waits");
+}
+
+/// 4. ⌘D opens a panel
+#[gpui::test]
+fn s04_cmd_d_new_panel(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    in_the_posts(&mut s, 1);
+    let n = s.panels().len();
+    s.press("cmd+d");
+    assert_eq!(s.panels().len(), n + 1, "⌘D opens a panel");
+    let new = s.focused_panel();
+    assert_eq!(panel_kind(&mut s, new), "picker", "the new one has the keys, asking what goes here");
+    s.press("cmd+d");
+    assert_eq!(s.panels().len(), n + 2, "and again from its picker");
+}
+
+/// 6. your keys: New Panel on ⌘E, and ⌘D no longer; the menu shows ⌘E
+#[gpui::test]
+fn s06_your_key_for_new_panel(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    in_the_posts(&mut s, 1);
+    s.your_keys("\"panels.new\" = [\"cmd+e\"]");
+    let n = s.panels().len();
+    s.press("cmd+e");
+    let with_e = s.panels().len();
+    s.press("ctrl+w>h");
+    s.press("cmd+d");
+    assert_eq!((with_e, s.panels().len()), (n + 1, n + 1), "⌘E opens a panel, ⌘D doesn't");
+    assert_eq!(s.read(|r| r.keys.menu_key("panels.new").map(|k| k.gpui())).as_deref(), Some("cmd-e"), "the menu's key is ⌘E");
+}
+
+/// 7. ⌥H ⌥L as yours move the keys across the panels, and from a reply box without typing there
+#[gpui::test]
+fn s07_your_opt_h_opt_l_move_the_keys(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    s.your_keys(OPT_H_L);
+    assert_eq!(s.read(|r| r.keys.keys("panels.focus_left").iter().map(|k| k.text()).collect::<Vec<_>>()), ["opt+h"], "your ⌥H");
+    in_the_posts(&mut s, 2);
+    s.press("ctrl+w>v");
+    s.press("1");
+    s.update(|r, _| r.open_item(1));
+    let row = s.panels();
+    assert_eq!(panel_kind(&mut s, row[1]), "thread", "1: a thread panel");
+    s.press("opt+h");
+    let left = s.focused_panel();
+    s.press("opt+l");
+    assert_eq!((left, s.focused_panel()), (row[0], row[1]), "⌥H and ⌥L move the keys across the panels");
+    s.press("opt+cmd+r");
+    assert!(s.typing(), "the right panel's reply box has the keys");
+    let right_box = s.read(|r| r.reply.clone());
+    s.type_text("hi");
+    s.press("opt+h");
+    assert_eq!(s.focused_panel(), row[0], "⌥H moves the keys from the reply box");
+    assert_eq!(s.cx.read_entity(&right_box, |r, cx| r.text(cx)), "hi", "and isn't typed there");
+}
+
+/// 8. two threads side by side: ⌥H from the right one's reply box lands in the left one's (its own box), from its
+/// posts in the left one's posts
+#[gpui::test]
+fn s08_typing_goes_with_the_focus(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    s.your_keys(OPT_H_L);
+    in_the_posts(&mut s, 2);
+    let (west_thread, east_thread) = s.read(|r| (r.items[0].thread.clone(), r.items[1].thread.clone()));
+    s.press("ctrl+w>v");
+    s.press("1");
+    s.update(|r, _| r.open_item(1));
+    let row = s.panels();
+    let (west, east) = (row[0], row[1]);
+    assert_eq!(s.thread(), east_thread, "the right panel has the second thread");
+    s.press("opt+cmd+r");
+    let right_box = s.read(|r| r.reply.entity_id());
+    s.press("opt+h");
+    let left_box = s.read(|r| r.reply.entity_id());
+    assert_eq!((s.focused_panel(), s.thread()), (west, west_thread.clone()), "⌥H from a reply box: the left thread");
+    assert!(s.typing() && left_box != right_box, "typing goes on in the left thread's own reply box");
+    s.type_text("w");
+    assert_eq!(s.reply_text(), "w");
+    s.press("opt+l");
+    assert_eq!((s.focused_panel(), s.thread()), (east, east_thread), "⌥L: back to the right one's reply box");
+    assert!(s.typing() && s.read(|r| r.reply.entity_id()) == right_box);
+    s.press("escape");
+    assert!(!s.typing() && s.area() == Area::Thread, "Esc: the right thread's posts have the keys");
+    s.press("opt+h");
+    assert_eq!((s.focused_panel(), s.thread()), (west, west_thread), "⌥H from the posts: the left thread");
+    assert!(!s.typing() && s.area() == Area::Thread, "its posts have the keys, nothing typed");
+    s.press("j");
+    assert!(s.read(|r| r.post_ix).is_some(), "and its posts take j");
+}
+
+/// 8c (2). an empty panel moves as any other: ⌃⇧⌘← from its picker; a click on its bar's × closes it
+#[gpui::test]
+fn s08c_empty_panel_moves(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    in_the_posts(&mut s, 1);
+    s.press("ctrl+w>v");
+    let blank = s.focused_panel();
+    assert_eq!(s.focused().0, panels::panel_node(blank, panels::P_FIELD), "its picker's field has the keys");
+    let kinds = |s: &mut harness::Smoke| s.panels().into_iter().map(|t| panel_kind(s, t)).collect::<Vec<_>>();
+    assert_eq!(kinds(&mut s), ["thread", "picker"]);
+    s.press("ctrl+shift+cmd+left");
+    assert_eq!(kinds(&mut s), ["picker", "thread"], "⌃⇧⌘← moved it left");
+    let moved = s.focused_panel();
+    assert_eq!(panel_kind(&mut s, moved), "picker", "the keys went with it");
+    let x = s.read(|r| r.rects.borrow().get(&panels::panel_node(moved, panels::P_CLOSE)).copied()).expect("its bar's × is drawn");
+    s.cx.simulate_click(x.center(), gpui::Modifiers::none());
+    s.draw();
+    assert_eq!(kinds(&mut s), ["thread"], "its × closed it");
+}
+
+/// 8d (2). a picker's numbers pick its rows: 2 is Project as it opens; 1 is Thread with the keys back in the panel
+#[gpui::test]
+fn s08d_picker_numbers(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    in_the_posts(&mut s, 1);
+    s.press("ctrl+w>v");
+    let numbered = s.focused_panel();
+    s.press("2");
+    assert_eq!(panel_kind(&mut s, numbered), "project", "2: Project");
+    s.press("cmd+w");
+    assert_eq!(s.panels().len(), 1, "⌘W closes it");
+    s.press("ctrl+w>v");
+    let again = s.focused_panel();
+    s.press("ctrl+w>h");
+    s.press("ctrl+w>l");
+    assert_eq!(s.focused_panel(), again, "the keys back in the empty panel");
+    s.press("1");
+    assert_eq!(panel_kind(&mut s, again), "thread", "1: Thread");
 }
 
 // ---- 4. ⌘B (main.swift:4489)
@@ -288,8 +449,8 @@ needs! {
     s12_select_and_copy_post_text => "needs text selection in posts and post.copy_text (y)";
     /// 13. Needs you's records: j through posts and records, ↩ presses a record's button, e keeps or dismisses
     s13_needs_you_records_by_keys => "needs Needs you's records (need records, needs.complete, list.done)";
-    /// the lead of the last checks: the sidebar's look behind other windows, a new panel where there's room, zoomed clicks
-    s13x_sidebar_look_and_zoomed_clicks => "needs panels in the main window";
+    /// the lead of the last checks (the rest): the sidebar's look behind other windows, clicks at a zoom
+    s13x_sidebar_look_and_zoomed_clicks => "needs the sidebar's look in a window behind others, and clicks at 150%";
     /// 14. an approval: j onto its card, ↩ approves after the owner's check, ⌫ denies, e dismisses a decided one
     s14_approvals_by_keys => "needs approvals in Needs you";
 }
@@ -547,8 +708,8 @@ fn g_clicks_on_a_thread_rows_words(cx: &mut TestAppContext) {
 needs! {
     /// sidebar: n makes a group, ⇧J ⇧K move, m moves to a group, r renames, d d deletes, u restores; ⇧⌘X Extensions
     g_sidebar_editing => "needs sidebar editing (sidebar.new_group, move, rename, delete, undo) and Extensions";
-    /// navkeys: ⌥⌘← ⌥⌘→ and ⌃W h l move panel→list→sidebar; ↩ opens a side thread; ⇧↩ quotes; h l ring a post's items
-    g_navkeys_panels_and_side_threads => "needs panels, side threads and post.item_next/previous";
+    /// navkeys (the rest): ↩ opens a side thread; ⇧↩ quotes; h l ring a post's items
+    g_navkeys_side_threads_and_post_items => "needs side threads and post.item_next/previous";
     /// newest: a long thread opens at its newest post and stays there through resizes; your own new post comes into view
     g_newest_post_in_sight => "needs the thread view's scroll position to read (newest post in sight)";
     /// drop: Rota dropped on each half of a page panel at 100% and 150%
@@ -590,7 +751,7 @@ needs! {
     /// jumps: a post link lands on the post, marked, in other panels and side threads; ⌥⌘U to the side thread's post
     g_jumps_post_links => "needs post links (pointman://) and thread.side_root";
     /// pickers: What goes here?'s 4 swaps in the Terminal picker; ↓↓↩ picks a machine; Esc back
-    g_pickers_what_goes_here => "needs panels and the What goes here? picker";
+    g_pickers_what_goes_here => "needs a terminal in a panel (next-terminal, vel29/term2's): What goes here?'s 4 says so";
     /// opens: an opened thread lands on its newest or first unread post, marked; layouts mark only new posts
     g_opens_open_marks => "needs panels, saved layouts and the post mark";
     /// read: a read approval's card: ↩ approves after the owner's check, Esc closes, ⌫ denies
@@ -629,10 +790,6 @@ needs! {
     g_movetask_move_to_project => "needs Move to Project (⌥⌘P) on the project board";
     /// refcards: ⌥⌘L on a board's card lists its references; ↩ opens a task or a profile
     g_refcards_card_references => "needs the references picker (⌥⌘L) on a card";
-    /// panelfocus: one mark, where the keys are, as ⌥H and ⌥L go through panels, the list and the sidebar
-    g_panelfocus_one_mark => "needs panels in the main window";
-    /// tracefocus: a trace panel below a thread keeps j and ↓; ⌥⌘↑ gives j back to the thread
-    g_tracefocus_trace_panel_keeps_keys => "needs trace panes beside a thread";
     /// graph: a workflow's graph by keys: hjkl, gg G, ↩ details, o d wires, f fits, [ ] passes, v values
     g_graph_go_workflows_and_graph_extras => "needs go.workflows (⇧⌘E) in Root, and the graph's Test pass, draft diff and reject";
     /// workflows: ⇧⌘E opens Workflows; ⌃⌘↩ dry run; ⌃⌘O and ⌘↩ the summary; Space; d d deletes
@@ -653,4 +810,143 @@ needs! {
     g_threadarchive_archived_threads => "needs thread archiving (thread.archive)";
     /// video: video panes attach, draw aspect-fit, follow sight; sound in step; leaving panels closes them (no keys)
     g_video_panes => "needs video panes";
+}
+
+// ---- panels: the KEYS_SMOKE_ONLY groups and 13's lead that Next has
+
+/// The split the tile is a side of, if it's in one.
+fn split_axis(n: &next_panes::tiles::Node, tile: u64) -> Option<next_panes::tiles::Axis> {
+    use next_panes::tiles::Node;
+    match n {
+        Node::Leaf(_) => None,
+        Node::Split { axis, a, b, .. } => {
+            let leaf = |n: &Node| matches!(n, Node::Leaf(t) if t.id == tile);
+            if leaf(a) || leaf(b) { Some(*axis) } else { split_axis(a, tile).or_else(|| split_axis(b, tile)) }
+        }
+    }
+}
+
+/// the lead of the last checks (its panel): ⌘D opens a panel where there's room, right of a wide panel, below a tall one
+#[gpui::test]
+fn s13x_a_new_panel_where_theres_room(cx: &mut TestAppContext) {
+    use next_panes::tiles::Axis;
+    let mut s = harness::open(cx);
+    in_the_posts(&mut s, 1);
+    let mut seen = vec![];
+    for _ in 0..4 {
+        let (w, h) = s.read(|r| {
+            let whole = r.rects.borrow().get(&panels::A_PANELS).copied().expect("the panels are drawn");
+            let unit = r.panels.tiles.rects().into_iter().find(|(i, _)| *i == r.panels.tiles.focused).expect("the focused panel").1;
+            (f32::from(whole.size.width) * unit.w, f32::from(whole.size.height) * unit.h)
+        });
+        s.press("cmd+d");
+        let new = s.focused_panel();
+        let axis = s.read(|r| split_axis(&r.panels.tiles.root, new)).expect("the new panel is beside the one it came from");
+        assert_eq!(axis, if w >= h { Axis::H } else { Axis::V }, "a {w}×{h} panel: the new one goes along its longer side");
+        seen.push(axis);
+    }
+    assert!(seen.contains(&Axis::H) && seen.contains(&Axis::V), "both ways, as the room changes: {seen:?}");
+}
+
+/// navkeys (the panels' part): ⌥⌘← and ⌃W h move the keys panel → panel → list → sidebar, ⌥⌘→ and ⌃W l back
+#[gpui::test]
+fn g_navkeys_panels(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    in_the_posts(&mut s, 1);
+    s.press("ctrl+w>v");
+    s.press("1");
+    let row = s.panels();
+    for (left, right) in [("opt+cmd+left", "opt+cmd+right"), ("ctrl+w>h", "ctrl+w>l")] {
+        s.with_window(|r, window, cx| {
+            r.panels.tiles.focus(row[1]);
+            r.enter_panel(false, window, cx);
+        });
+        let mut went = vec![];
+        for _ in 0..3 {
+            s.press(left);
+            went.push((s.area(), s.focused_panel()));
+        }
+        assert_eq!(went, [(Area::Thread, row[0]), (Area::List, row[0]), (Area::Sidebar, row[0])], "{left}: panel, list, sidebar");
+        let mut back = vec![];
+        for _ in 0..3 {
+            s.press(right);
+            back.push((s.area(), s.focused_panel()));
+        }
+        assert_eq!(back, [(Area::List, row[0]), (Area::Thread, row[0]), (Area::Thread, row[1])], "{right}: list, panel, panel");
+    }
+}
+
+/// panelfocus: three panels (a thread, a project, the traces); ⌥H and ⌥L walk across them, on to the list and the
+/// sidebar and back, and at every step one thing is marked: the one with the keys
+#[gpui::test]
+fn g_panelfocus_one_mark(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    s.your_keys(OPT_H_L);
+    in_the_posts(&mut s, 1);
+    s.press("ctrl+w>v");
+    s.press("2");
+    s.press("ctrl+w>v");
+    s.press("t r a enter");
+    let ids = s.panels();
+    assert_eq!(ids.iter().map(|t| panel_kind(&mut s, *t)).collect::<Vec<_>>(), ["thread", "project", "traces"]);
+    // what's marked, as drawn: each panel's edge (its node's selected) and the sidebar's or the list's
+    let marks = |s: &mut harness::Smoke| -> (Vec<usize>, Area) {
+        let nodes = s.nodes();
+        let marked = ids
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| nodes.iter().any(|(id, n)| *id == panels::panel_node(**t, panels::P_PANEL) && n.is_selected() == Some(true)))
+            .map(|(i, _)| i)
+            .collect();
+        (marked, s.area())
+    };
+    assert_eq!(marks(&mut s), (vec![2], Area::Thread), "the traces (right) at the start");
+    let mut path = vec![];
+    for _ in 0..4 {
+        s.press("opt+h");
+        path.push(marks(&mut s));
+    }
+    assert_eq!(
+        path,
+        [(vec![1], Area::Thread), (vec![0], Area::Thread), (vec![], Area::List), (vec![], Area::Sidebar)],
+        "⌥H: project, thread, the list, the sidebar: one mark each"
+    );
+    let mut back = vec![];
+    for _ in 0..4 {
+        s.press("opt+l");
+        back.push(marks(&mut s));
+    }
+    assert_eq!(
+        back,
+        [(vec![], Area::List), (vec![0], Area::Thread), (vec![1], Area::Thread), (vec![2], Area::Thread)],
+        "⌥L: back the same way"
+    );
+}
+
+/// tracefocus: a trace panel below a thread takes ↓ and j (its list moves, the thread's posts don't); ⌥⌘↑ gives the
+/// keys back to the thread, whose posts take j again
+#[gpui::test]
+fn g_tracefocus_trace_panel_keeps_keys(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    in_the_posts(&mut s, 1);
+    s.press("k");
+    let post = s.read(|r| r.post_ix);
+    assert!(post.is_some(), "the thread's posts take k while its panel has the keys");
+    s.press("ctrl+w>s");
+    s.press("t r a enter");
+    let below = s.focused_panel();
+    assert_eq!(panel_kind(&mut s, below), "traces", "the traces, in a panel below");
+    let traces = 160_100..161_000;
+    let before = s.selected_id_in(traces.clone());
+    s.press("down");
+    let after_down = s.selected_id_in(traces.clone());
+    s.press("j");
+    let after_j = s.selected_id_in(traces.clone());
+    assert!(after_down != before && after_j != after_down, "↓ and j move the traces: {before:?} → {after_down:?} → {after_j:?}");
+    assert_eq!(s.read(|r| r.post_ix), post, "and not the thread's posts");
+    s.press("opt+cmd+up");
+    assert_ne!(s.focused_panel(), below, "⌥⌘↑: the thread's panel");
+    s.press("j");
+    assert_ne!(s.read(|r| r.post_ix), post, "j moves the thread's posts again");
+    assert_eq!(s.selected_id_in(traces), after_j, "and not the traces");
 }

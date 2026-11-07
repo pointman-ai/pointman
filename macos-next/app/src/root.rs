@@ -23,6 +23,11 @@ use crate::menus::Run;
 use crate::sidebar::{self, Place, Row, Tone};
 use crate::thread;
 
+/// the panels right of the list (a child of this module: it reaches the window's fields)
+#[path = "panels.rs"]
+pub mod panels;
+use panels::Panels;
+
 // accessibility node ids: the app shell's, all below 50,000 (screen crates have 100,000 and up)
 pub const A_ROOT: u64 = 1;
 pub const A_SIDE: u64 = 100;
@@ -100,21 +105,16 @@ pub struct Root {
     pub focus: FocusHandle,
     pub status: String,
     applied_zoom: Cell<f32>,
+    /// the panels right of the list (panels.rs)
+    pub panels: Panels,
+    /// a click on a panel's node from the accessibility tree, done on the next draw
+    deferred: Option<u64>,
 }
 
 impl Root {
     pub fn new(board: SharedBoard, settings: Settings, window: &mut Window, cx: &mut Context<Self>) -> Root {
         let reply = next_reply::view(board.clone(), cx);
-        cx.subscribe(&reply, |r: &mut Root, _, e: &Sent, cx| r.sent(&e.0, cx)).detach();
-        cx.subscribe_in(&reply, window, |r: &mut Root, _, _: &next_reply::Left, window, cx| {
-            // Esc with no list open: the keys go back to the posts, the draft kept
-            r.area = Area::Thread;
-            window.focus(&r.focus);
-            cx.notify();
-        })
-        .detach();
-        cx.observe(&reply, |_, _, cx| cx.notify()).detach();
-        a11y::add_screen_for(cx, window.window_handle().window_id(), &reply);
+        Root::watch_reply(&reply, window.window_handle().window_id(), window, cx);
         let mut keys = Keys::builtin();
         keys.register(next_settings::actions());
         keys.register(next_trace::actions());
@@ -164,12 +164,28 @@ impl Root {
             focus: cx.focus_handle(),
             status: String::new(),
             applied_zoom: Cell::new(0.0),
+            panels: Panels::new(),
+            deferred: None,
         };
         root.refresh_rows();
         root.open_place(Place::Today);
         zoom::apply(window, zoom);
         root.applied_zoom.set(zoom);
         root
+    }
+
+    /// A reply box's posts and its Esc reach the window: each thread panel has one.
+    pub(crate) fn watch_reply(reply: &Entity<ReplyBox>, window_id: WindowId, window: &mut Window, cx: &mut Context<Self>) {
+        cx.subscribe(reply, |r: &mut Root, _, e: &Sent, cx| r.sent(&e.0, cx)).detach();
+        cx.subscribe_in(reply, window, |r: &mut Root, _, _: &next_reply::Left, window, cx| {
+            // Esc with no list open: the keys go back to the posts, the draft kept
+            r.area = Area::Thread;
+            window.focus(&r.focus);
+            cx.notify();
+        })
+        .detach();
+        cx.observe(reply, |_, _, cx| cx.notify()).detach();
+        a11y::add_screen_for(cx, window_id, reply);
     }
 
     // ---- the data the columns show
@@ -418,6 +434,21 @@ impl Root {
         if self.shows_view() && self.area != Area::Sidebar && !stroke.is_command() && !stroke.is_function() && !self.keys.waiting("window", now) {
             return false;
         }
+        let in_panel = self.area == Area::Thread && !self.shows_view() && !self.keys.waiting("window", now);
+        // an empty panel's picker has the keys: its own first (numbers, arrows, ↩, Esc, what's typed), then the window's
+        if in_panel
+            && !typing
+            && self.panels.picking()
+            && let Some(done) = self.picker_key(&stroke, ks, window, cx)
+        {
+            return done;
+        }
+        // a panel's screen (a project, the workflows, the traces) has its own keys: only the window's are ours
+        if in_panel && self.panels.focused_view(cx).is_some() && !stroke.is_command() && !stroke.is_function() {
+            return false;
+        }
+        // the keys that only act with several panels (keys.toml's `several`)
+        let several = self.panels.count() > 1;
         let waiting_place = self.keys.waiting(place, now) && !typing;
         let waiting_window = self.keys.waiting("window", now);
         let waiting = waiting_place || waiting_window;
@@ -432,7 +463,7 @@ impl Root {
         } else {
             place
         };
-        match self.keys.feed(&stroke, scope, false, false, now) {
+        match self.keys.feed(&stroke, scope, several, false, now) {
             Outcome::Pass => false,
             Outcome::Hold => {
                 self.status = self.keys.pending.as_ref().map(|p| p.steps.iter().map(Stroke::symbol).collect::<Vec<_>>().join(" ")).unwrap_or_default();
@@ -589,6 +620,7 @@ impl Root {
                 self.select_in_view(ix, cx);
                 true
             }
+            p if p.starts_with("panels.") => self.run_panels(p, window, cx),
             "thread.select_post" => {
                 self.area = Area::Thread;
                 self.post_ix = self.posts.len().checked_sub(1);
@@ -700,9 +732,9 @@ impl Root {
                     .when(t.unread > 0, |d| d.child(div().text_color(if t.mentions > 0 { p.alert } else { p.accent }).child("●"))),
             )
             .child(div().text_xs().text_color(p.dim).max_h(rems(2.4)).overflow_hidden().child(t.sub.clone()))
-            .on_click(cx.listener(move |r, _, _, cx| {
+            .on_click(cx.listener(move |r, _, window, cx| {
                 r.area = Area::List;
-                r.open_item(ix);
+                r.open_item_here(ix, window, cx);
                 cx.notify();
             }))
             .into_any_element()
@@ -722,6 +754,9 @@ impl Render for Root {
             self.applied_zoom.set(self.zoom);
         }
         forget(&self.rects, A_SIDE..A_POST_ROW + 1_000_000);
+        if let Some(node) = self.deferred.take() {
+            self.panel_act(node, window, cx);
+        }
         a11y::request(window, cx);
         let p = palette(cx).clone();
         let me = cx.entity();
@@ -737,6 +772,7 @@ impl Render for Root {
             None => {
                 shown.extend(self.posts_view.as_ref().filter(|_| posts_view.is_some()).map(|v| v.entity_id()));
                 shown.push(self.reply.entity_id());
+                shown.extend(self.panel_screens());
             }
         }
         a11y::show_only(cx, self.window_id, &shown);
@@ -779,6 +815,7 @@ impl Render for Root {
             .child(div().px_3().py_2().border_b_1().border_color(p.edge).font_weight(gpui::FontWeight::SEMIBOLD).child(title.unwrap_or_else(|| "No thread open".into())))
             .child(div().relative().flex_1().w_full().min_h_0().when_some(posts_view, |d, v| d.child(v)))
             .child(div().relative().border_t_1().border_color(p.edge).child(self.reply.clone()));
+        let detail = self.panels_element(detail.into_any_element(), cx);
 
         div()
             .key_context("Root")
@@ -1000,6 +1037,8 @@ impl Screen for Root {
         if columns {
             nodes.push((NodeId(A_THREADS), threads));
         }
+        drop(rects);
+        let (panels, focus) = if columns { self.panel_nodes(&mut nodes) } else { (None, None) };
         let mut root = Node::new(Role::Group);
         root.set_label("Pointman Next");
         let mut kids = vec![];
@@ -1009,9 +1048,10 @@ impl Screen for Root {
         if columns {
             kids.push(NodeId(A_THREADS));
         }
+        kids.extend(panels);
         root.set_children(kids);
         nodes.push((NodeId(A_ROOT), root));
-        Fragment { root: NodeId(A_ROOT), nodes, focus: None }
+        Fragment { root: NodeId(A_ROOT), nodes, focus }
     }
 
     fn act(&mut self, req: &ActionRequest, cx: &mut Context<Self>) -> bool {
@@ -1024,11 +1064,13 @@ impl Screen for Root {
                 self.open_row(ix);
                 true
             }
+            (A11yAction::Click, i) if (A_THREAD_ROW..A_REPLY).contains(&i) && self.panels.count() > 1 && self.panels.picking() => self.panel_click(i),
             (A11yAction::Click, i) if (A_THREAD_ROW..A_REPLY).contains(&i) => {
                 self.area = Area::List;
                 self.open_item((i - A_THREAD_ROW) as usize);
                 true
             }
+            (A11yAction::Click, i) if (panels::A_PANEL0..panels::A_PANELS_END).contains(&i) => self.panel_click(i),
             _ => false,
         };
         if handled {

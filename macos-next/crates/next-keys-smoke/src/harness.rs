@@ -113,6 +113,37 @@ impl Smoke<'_> {
         out
     }
 
+    /// As `update`, with the window: what moves the keys needs it.
+    pub fn with_window<T>(&mut self, f: impl FnOnce(&mut Root, &mut gpui::Window, &mut gpui::Context<Root>) -> T) -> T {
+        let root = self.root.clone();
+        let out = self.cx.update(|window, cx| root.update(cx, |r, cx| f(r, window, cx)));
+        self.draw();
+        out
+    }
+
+    /// Your keys, as the settings file has them (`[keys]`, TOML), taken as the window takes a change to the file.
+    pub fn your_keys(&mut self, keys: &str) {
+        std::fs::write(next_theme::settings::path(), format!("[keys]\n{keys}\n")).expect("the scratch settings file");
+        self.with_window(|r, window, cx| {
+            r.settings_seen = None;
+            r.check_settings(window, cx);
+        });
+    }
+
+    /// The panels' tile ids, in reading order.
+    pub fn panels(&mut self) -> Vec<u64> {
+        self.read(|r| r.panels.tiles.leaves().iter().map(|t| t.id).collect())
+    }
+
+    pub fn focused_panel(&mut self) -> u64 {
+        self.read(|r| r.panels.tiles.focused)
+    }
+
+    /// The thread the window's posts and reply box are on (the active thread panel's).
+    pub fn thread(&mut self) -> Option<String> {
+        self.read(|r| r.item_ix.and_then(|i| r.items.get(i)).and_then(|i| i.thread.clone()))
+    }
+
     pub fn area(&mut self) -> Area {
         self.read(|r| r.area)
     }

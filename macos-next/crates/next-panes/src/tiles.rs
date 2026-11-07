@@ -49,6 +49,8 @@ pub enum Content {
     Empty,
     /// an extension's pane, as the API describes it
     Extension(Pane),
+    /// something the window holding the tiles draws itself (the main window's thread and trace panels), by its key
+    Host(String),
 }
 
 impl Content {
@@ -57,6 +59,7 @@ impl Content {
         match self {
             Content::Empty => None,
             Content::Extension(p) => Some(pane_key(p)),
+            Content::Host(key) => Some(key.clone()),
         }
     }
 }
