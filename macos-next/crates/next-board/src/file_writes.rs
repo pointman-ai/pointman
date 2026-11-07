@@ -131,7 +131,13 @@ impl FixtureBoard {
     }
 
     /// Shared (`Board::share_file`): the post in its thread at once (a new thread first in its channel), then core.
-    pub(crate) fn write_share_file(&mut self, file: &str, version: Option<&str>, to: ShareTo, text: &str) -> Result<(), String> {
+    pub(crate) fn write_share_file(
+        &mut self,
+        file: &str,
+        version: Option<&str>,
+        to: ShareTo,
+        text: &str,
+    ) -> Result<(), String> {
         let Some(f) = self.files.file(file) else { return Err(NOT_ON_BOARD.into()) };
         if let Some(v) = version
             && !f.versions.iter().any(|x| x.id == v)
@@ -180,7 +186,10 @@ impl FixtureBoard {
                     "preview": if preview.is_empty() { None } else { Some(preview) }, "lastPostAt": now}));
                 self.threads.insert(0, (channel.clone(), thread));
                 self.posts.push((id.clone(), std::sync::Arc::new(vec![post_of(&id)])));
-                (format!("CreateThread {channel} {file}"), Shared { thread: id, post: format!("post_{n}"), made_in: Some(channel) })
+                (
+                    format!("CreateThread {channel} {file}"),
+                    Shared { thread: id, post: format!("post_{n}"), made_in: Some(channel) },
+                )
             }
         };
         self.changes += 1;
@@ -239,7 +248,11 @@ mod tests {
             share_blocks("Look at the halo", "file_9001", Some("ver_9102")),
             json!([{"text": {"markdown": "Look at the halo"}}, {"files": {"files": [{"file": {"id": "file_9001"}, "version": {"id": "ver_9102"}}]}}])
         );
-        assert_eq!(share_blocks("", "file_9001", None), json!([{"files": {"files": [{"file": {"id": "file_9001"}}]}}]), "no words: the file alone");
+        assert_eq!(
+            share_blocks("", "file_9001", None),
+            json!([{"files": {"files": [{"file": {"id": "file_9001"}}]}}]),
+            "no words: the file alone"
+        );
     }
 
     #[test]
@@ -253,7 +266,9 @@ mod tests {
         assert!(b.version() > before, "the screens draw it again");
         assert!(!ids(&b, "thr_30002").contains(&"file_9001".to_string()), "gone from the thread's files");
         assert_eq!(ids(&b, "thr_30002"), ["file_9002", "file_9003", "file_9004"]);
-        assert!(b.file("file_9001").is_none() && b.notes("file_9001").is_empty() && b.file_posts("file_9001").is_empty());
+        assert!(
+            b.file("file_9001").is_none() && b.notes("file_9001").is_empty() && b.file_posts("file_9001").is_empty()
+        );
         assert_eq!(posts_showing(&b, "file_9001"), 0, "gone from posts' files");
         let renders = b.folder("renders/").unwrap();
         assert!(!renders.entries[0].file.is_set(), "the Mac's file stays, no longer on the board");
@@ -324,7 +339,13 @@ mod tests {
         let mut b = FixtureBoard::new();
         let channel = b.threads("ch_2")[0].channel.as_option().unwrap().id.clone();
         let count = b.channels().into_iter().find(|c| c.id == channel).unwrap().thread_count;
-        b.share_file("file_9002", None, ShareTo::NewThread { channel: channel.clone(), title: " Demo cut ".into() }, "").unwrap();
+        b.share_file(
+            "file_9002",
+            None,
+            ShareTo::NewThread { channel: channel.clone(), title: " Demo cut ".into() },
+            "",
+        )
+        .unwrap();
         let t = b.threads(&channel)[0].clone();
         assert_eq!(t.title, "Demo cut");
         let posts = b.posts(&t.id);
@@ -337,7 +358,10 @@ mod tests {
             b.share_file("file_9002", None, ShareTo::NewThread { channel: channel.clone(), title: "  ".into() }, ""),
             Err("Give the new thread a title".into())
         );
-        assert!(b.share_file("file_9002", None, ShareTo::NewThread { channel: "ch_nope".into(), title: "A".into() }, "").is_err());
+        assert!(
+            b.share_file("file_9002", None, ShareTo::NewThread { channel: "ch_nope".into(), title: "A".into() }, "")
+                .is_err()
+        );
     }
 
     #[test]
@@ -352,7 +376,8 @@ mod tests {
         // a new thread: it goes too
         let channel = b.threads("ch_2")[0].channel.as_option().unwrap().id.clone();
         let threads = b.threads(&channel);
-        b.share_file("file_9001", None, ShareTo::NewThread { channel: channel.clone(), title: "Hero".into() }, "").unwrap();
+        b.share_file("file_9001", None, ShareTo::NewThread { channel: channel.clone(), title: "Hero".into() }, "")
+            .unwrap();
         assert_eq!(b.threads(&channel).len(), threads.len() + 1);
         assert_eq!(b.take_refused(), ["Couldn't share it: you can't post in that thread"]);
         assert_eq!(b.threads(&channel), threads, "the thread it made, gone");
@@ -363,18 +388,42 @@ mod tests {
         use crate::writes::CANT;
         struct Bare;
         impl Board for Bare {
-            fn me(&self) -> String { String::new() }
-            fn counts(&self) -> crate::Counts { Default::default() }
-            fn projects(&self) -> Vec<crate::Project> { vec![] }
-            fn channels(&self) -> Vec<crate::Channel> { vec![] }
-            fn groups(&self) -> Vec<crate::Group> { vec![] }
-            fn threads(&self, _: &str) -> Vec<Thread> { vec![] }
-            fn inbox(&self) -> Vec<Thread> { vec![] }
-            fn needs_you(&self) -> Vec<Thread> { vec![] }
-            fn tasks(&self, _: &str) -> Vec<crate::Task> { vec![] }
-            fn panes(&self) -> Vec<crate::Pane> { vec![] }
-            fn posts(&self, _: &str) -> Vec<Post> { vec![] }
-            fn reply(&mut self, _: &str, _: &str) -> Option<Post> { None }
+            fn me(&self) -> String {
+                String::new()
+            }
+            fn counts(&self) -> crate::Counts {
+                Default::default()
+            }
+            fn projects(&self) -> Vec<crate::Project> {
+                vec![]
+            }
+            fn channels(&self) -> Vec<crate::Channel> {
+                vec![]
+            }
+            fn groups(&self) -> Vec<crate::Group> {
+                vec![]
+            }
+            fn threads(&self, _: &str) -> Vec<Thread> {
+                vec![]
+            }
+            fn inbox(&self) -> Vec<Thread> {
+                vec![]
+            }
+            fn needs_you(&self) -> Vec<Thread> {
+                vec![]
+            }
+            fn tasks(&self, _: &str) -> Vec<crate::Task> {
+                vec![]
+            }
+            fn panes(&self) -> Vec<crate::Pane> {
+                vec![]
+            }
+            fn posts(&self, _: &str) -> Vec<Post> {
+                vec![]
+            }
+            fn reply(&mut self, _: &str, _: &str) -> Option<Post> {
+                None
+            }
             fn read(&mut self, _: &str) {}
         }
         let mut b = Bare;
