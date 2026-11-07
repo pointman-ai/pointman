@@ -17,6 +17,9 @@ pub const A_ROOT: u64 = 100_000;
 pub const A_POST0: u64 = 100_100;
 pub const A_STATUS0: u64 = 109_000;
 pub const PER_POST: u64 = 20;
+/// Posts not on screen get one node each, at A_OFF0 + their index in the thread (above the 100_000..110_000 range,
+/// since a thread can run past the 490 posts the wrapped ids hold).
+pub const A_OFF0: u64 = 1_000_000;
 pub const WRAP: usize = 490;
 
 pub fn base_of(index: usize) -> u64 {

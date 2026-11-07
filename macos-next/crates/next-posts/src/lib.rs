@@ -36,7 +36,7 @@ pub use ctx::{PostCtx, PostEvent, PostItem, TextRegion};
 pub use post::post_view;
 
 use blocks::{OFF_APPROVE, OFF_DECLINE, OFF_FILE, OFF_OPTION, OFF_REACT, OFF_SIDE};
-use post::{A_POST0, A_ROOT, A_STATUS0, PER_POST};
+use post::{A_OFF0, A_POST0, A_ROOT, A_STATUS0, PER_POST};
 
 /// A post by the same person within this many seconds of the one before it has no name or face of its own.
 const GROUP_SECONDS: i64 = 5 * 60;
@@ -267,17 +267,45 @@ impl Screen for ThreadView {
     fn fragment(&self, _cx: &App) -> Fragment {
         let rects = self.ctx.rects.borrow();
         let seen = self.ctx.seen.borrow();
-        let mut bases: Vec<(u64, usize)> = seen.iter().map(|(b, i)| (*b, *i)).collect();
-        bases.sort_by_key(|(_, i)| *i);
+        let on_screen: std::collections::HashMap<usize, u64> = seen.iter().map(|(b, i)| (*i, *b)).collect();
+        // anchors for the estimated bounds of posts that aren't drawn: where the drawn ones are, and how tall they run
+        let anchors: Vec<(usize, accesskit::Rect)> = on_screen
+            .iter()
+            .filter_map(|(i, b)| rects.get(b).map(|r| (*i, arect(*r))))
+            .collect();
+        let avg_h = if anchors.is_empty() {
+            120.0
+        } else {
+            anchors.iter().map(|(_, r)| r.y1 - r.y0).sum::<f64>() / anchors.len() as f64
+        };
         let mut nodes: Vec<(NodeId, Node)> = vec![];
         let mut top: Vec<NodeId> = vec![];
         let now = fmt::now();
-        for (base, ix) in bases {
+        for ix in 0..self.posts.len() {
             let Some(post) = self.posts.get(ix) else { continue };
+            let Some(&base) = on_screen.get(&ix) else {
+                // not drawn: one node, from the data, with estimated bounds below or above the drawn ones, and
+                // scroll-into-view to bring it in. Its contents appear once it is in view.
+                let who = post.author.as_option().map(|a| self.ctx.member_handle(&a.id, &a.name)).unwrap_or_default();
+                let at = post.created_at.as_option().map(|t| t.seconds).unwrap_or(0);
+                let words: String = text_of(post).chars().take(80).collect();
+                let mut n = Node::new(Role::Article);
+                n.set_label(format!("{who}, {}: {words}", fmt::time(at, now)));
+                n.add_action(A11yAction::ScrollIntoView);
+                if let Some((ai, ar)) = anchors.iter().min_by_key(|(i, _)| i.abs_diff(ix)) {
+                    let dy = (ix as f64 - *ai as f64) * avg_h;
+                    n.set_bounds(accesskit::Rect { x0: ar.x0, x1: ar.x1, y0: ar.y0 + dy, y1: ar.y0 + dy + avg_h });
+                }
+                let id = A_OFF0 + ix as u64;
+                nodes.push((NodeId(id), n));
+                top.push(NodeId(id));
+                continue;
+            };
             let who = post.author.as_option().map(|a| self.ctx.member_handle(&a.id, &a.name)).unwrap_or_default();
             let at = post.created_at.as_option().map(|t| t.seconds).unwrap_or(0);
             let mut n = Node::new(Role::Article);
             n.set_label(format!("{who}, {}: {}", fmt::time(at, now), text_of(post)));
+            n.add_action(A11yAction::ScrollIntoView);
             n.set_selected(self.selected == Some(ix));
             if let Some(b) = rects.get(&base) {
                 n.set_bounds(arect(*b));
@@ -350,6 +378,22 @@ impl Screen for ThreadView {
 
     fn act(&mut self, req: &accesskit::ActionRequest, cx: &mut Context<Self>) -> bool {
         let id = req.target_node.0;
+        if req.action == A11yAction::ScrollIntoView {
+            let ix = if id >= A_OFF0 {
+                Some((id - A_OFF0) as usize)
+            } else {
+                let base = A_POST0 + id.saturating_sub(A_POST0) / PER_POST * PER_POST;
+                self.ctx.seen.borrow().get(&base).copied()
+            };
+            return match ix.filter(|i| *i < self.posts.len()) {
+                Some(i) => {
+                    self.list.scroll_to_reveal_item(i);
+                    cx.notify();
+                    true
+                }
+                None => false,
+            };
+        }
         if !(A_POST0..A_POST0 + 9_900).contains(&id) {
             return false;
         }
@@ -457,6 +501,21 @@ mod tests {
         let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
         cx.update(|window, cx| window.draw(cx).clear());
         view.read_with(cx, |v, _| assert!(v.posts().len() > 50));
+    }
+
+    #[gpui::test]
+    fn the_tree_has_one_node_per_post_and_offscreen_ones_scroll(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        view.read_with(cx, |v, cx| {
+            let f = v.fragment(cx);
+            let articles = f.nodes.iter().filter(|(_, n)| n.role() == Role::Article).count();
+            assert_eq!(articles, v.posts().len(), "every post is in the tree");
+            let off = f.nodes.iter().filter(|(id, _)| id.0 >= A_OFF0).count();
+            assert!(off > 0 && off < v.posts().len(), "some are not drawn: {off}");
+        });
     }
 
     #[test]
