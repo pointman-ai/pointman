@@ -7,6 +7,8 @@
 //!
 //! The board sends the newest day of work first (`Board::trace`). Scrolled up to its top, the trace asks for the day
 //! before (`Board::trace_before`) and puts it in above, keeping the rows on screen where they were; until there's none.
+//! When the board changes (a live board's page came, or core streamed the thread's runs) it asks for the newest day
+//! again and puts what's new in among the rows, keeping those on screen where they were too.
 //!
 //! Keys are keys.toml's `trace.*` (j/k, h/l, ↩, Esc, z, /, ⇧H, gg/G) once it has the focus.
 
@@ -104,6 +106,9 @@ pub struct TraceView {
     older: Older,
     /// where the list's top was at the last scroll: a scroll that doesn't go down from it, near the top, asks for more
     last_top: (usize, f32),
+    /// the board's version when the newest page was last read, and that page
+    seen: u64,
+    newest: Option<next_board::pb::WaterfallView>,
     _ticker: gpui::Task<()>,
 }
 
@@ -146,19 +151,23 @@ pub fn new(board: SharedBoard, thread: Option<String>, cx: &mut App) -> Entity<T
         let ticker = cx.spawn(async move |this: gpui::WeakEntity<TraceView>, cx: &mut gpui::AsyncApp| {
             loop {
                 cx.background_executor().timer(Duration::from_millis(250)).await;
-                let Ok(live) = this.update(cx, |v, cx| {
+                let Ok(quick) = this.update(cx, |v, cx| {
                     if v.older == Older::Asking {
                         v.load_older(cx);
+                    }
+                    if v.thread.is_some() && v.board.borrow().version() != v.seen {
+                        v.renewed(cx);
                     }
                     let live = v.tree.as_ref().is_some_and(|t| t.trace.live);
                     if live {
                         cx.notify();
                     }
-                    live
+                    // a page on its way is looked for as often as a live one moves
+                    live || v.older == Older::Asking || (v.thread.is_some() && v.tree.is_none())
                 }) else {
                     return;
                 };
-                if !live {
+                if !quick {
                     cx.background_executor().timer(Duration::from_millis(750)).await;
                 }
             }
@@ -196,6 +205,8 @@ pub fn new(board: SharedBoard, thread: Option<String>, cx: &mut App) -> Entity<T
             pages: vec![],
             older: Older::Ask,
             last_top: (0, 0.),
+            seen: 0,
+            newest: None,
         };
         if let Some(t) = thread {
             v.show(&t, cx);
@@ -207,7 +218,9 @@ pub fn new(board: SharedBoard, thread: Option<String>, cx: &mut App) -> Entity<T
 impl TraceView {
     /// Shows a thread's trace (`thr_…`), folded to agents.
     pub fn show(&mut self, thread: &str, cx: &mut Context<Self>) {
-        let trace = self.board.borrow().trace(thread).map(|v| Trace::from_pb(&v));
+        self.seen = self.board.borrow().version();
+        self.newest = self.board.borrow().trace(thread);
+        let trace = self.newest.as_ref().map(Trace::from_pb);
         self.thread = Some(thread.to_string());
         self.tree = trace.map(|t| Rc::new(Tree::new(t)));
         self.open.clear();
@@ -230,10 +243,34 @@ impl TraceView {
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         let Some(thread) = self.thread.clone() else { return };
         self.board.borrow_mut().refresh();
-        let trace = self.board.borrow().trace(&thread).map(|v| Trace::from_pb(&v));
+        self.seen = self.board.borrow().version();
+        self.newest = self.board.borrow().trace(&thread);
+        let trace = self.newest.as_ref().map(Trace::from_pb);
         let trace = trace.map(|t| self.pages.iter().cloned().fold(t, Trace::with_older));
         self.tree = trace.map(|t| Rc::new(Tree::new(t)));
         self.relayout(cx);
+    }
+
+    /// The board changed: its newest page again, if that's what changed, with the older pages under it. The first
+    /// page to come is laid out as `show` does; a newer one puts its rows in among those there, keeping the rows on
+    /// screen where they were (spans are only added to, so the rows there stay, in their order).
+    pub fn renewed(&mut self, cx: &mut Context<Self>) {
+        let Some(thread) = self.thread.clone() else { return };
+        self.seen = self.board.borrow().version();
+        let got = self.board.borrow().trace(&thread);
+        if got.is_none() || got == self.newest {
+            return;
+        }
+        self.newest = got;
+        let first = self.tree.is_none();
+        let trace = self.newest.as_ref().map(Trace::from_pb).map(|t| self.pages.iter().cloned().fold(t, Trace::with_older));
+        self.tree = trace.map(|t| Rc::new(Tree::new(t)));
+        if first {
+            self.relayout(cx);
+            self.list.scroll_to(ListOffset::default());
+        } else {
+            self.land(cx);
+        }
     }
 
     /// whether there's older work to ask for
@@ -1956,6 +1993,135 @@ mod tests {
         assert_eq!(v.read_with(cx, |v, _| v.pages()), 10, "scrolling in the middle asks for nothing");
         // generous, for a busy machine: it was 2.2 s before the axis kept its sums and the slivers were merged
         assert!(p95 < 100., "a frame of 5,002 rows takes {p95:.1} ms at p95");
+    }
+
+    /// A board as a live one is to a trace: no page until core's answer comes, then the page as core sends it again
+    /// while its runs stream, the version going up with each.
+    struct Streaming {
+        fixture: next_board::FixtureBoard,
+        page: Option<next_board::pb::WaterfallView>,
+        version: u64,
+    }
+
+    impl next_board::Board for Streaming {
+        fn me(&self) -> String {
+            self.fixture.me()
+        }
+        fn counts(&self) -> next_board::Counts {
+            self.fixture.counts()
+        }
+        fn projects(&self) -> Vec<next_board::Project> {
+            vec![]
+        }
+        fn channels(&self) -> Vec<next_board::Channel> {
+            vec![]
+        }
+        fn groups(&self) -> Vec<next_board::Group> {
+            vec![]
+        }
+        fn threads(&self, _: &str) -> Vec<next_board::Thread> {
+            vec![]
+        }
+        fn inbox(&self) -> Vec<next_board::Thread> {
+            vec![]
+        }
+        fn needs_you(&self) -> Vec<next_board::Thread> {
+            vec![]
+        }
+        fn tasks(&self, _: &str) -> Vec<next_board::Task> {
+            vec![]
+        }
+        fn panes(&self) -> Vec<next_board::Pane> {
+            vec![]
+        }
+        fn posts(&self, _: &str) -> Vec<next_board::Post> {
+            vec![]
+        }
+        fn reply(&mut self, _: &str, _: &str) -> Option<next_board::Post> {
+            None
+        }
+        fn read(&mut self, _: &str) {}
+        fn version(&self) -> u64 {
+            self.version
+        }
+        fn trace(&self, _: &str) -> Option<next_board::pb::WaterfallView> {
+            self.page.clone()
+        }
+    }
+
+    #[gpui::test]
+    fn a_live_boards_trace_shows_once_it_comes_and_grows_as_its_runs_stream_keeping_the_rows_on_screen_put(cx: &mut TestAppContext) {
+        use next_board::Board;
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let thread = next_board::trace_pages::THREAD;
+        let fixture = next_board::FixtureBoard::new();
+        let newest = fixture.trace(thread).unwrap();
+        let live = Rc::new(RefCell::new(Streaming { fixture, page: None, version: 1 }));
+        let board: next_board::SharedBoard = live.clone();
+        let (host, cx) = cx.add_window_view(|_, cx| TraceViewHost(new(board, Some(thread.into()), cx)));
+        let v = host.read_with(cx, |h, _| h.0.clone());
+        let draw = |cx: &mut gpui::VisualTestContext| cx.update(|window, cx| window.draw(cx).clear());
+        // (the ticker looks every ¼ s while a page is on its way or the trace is live, else every second)
+        let tick = |cx: &mut gpui::VisualTestContext| {
+            cx.executor().advance_clock(Duration::from_millis(1_100));
+            cx.run_until_parked();
+        };
+        // core hasn't answered: nothing to show, and it keeps looking
+        tick(cx);
+        assert!(v.read_with(cx, |v, _| v.tree().is_none()));
+        // its answer: the trace, folded to its agents
+        {
+            let mut b = live.borrow_mut();
+            b.page = Some(newest.clone());
+            b.version += 1;
+        }
+        tick(cx);
+        let rows = v.read_with(cx, |v, _| {
+            assert_eq!(v.tree().map(|t| t.spans().len()), Some(502));
+            assert!(v.rows().iter().all(|r| r.depth == 0));
+            v.rows().len()
+        });
+        assert_eq!(rows, 2, "its 2 agents");
+        // opened, and scrolled down into the second agent's runs
+        v.update(cx, |v, cx| {
+            open_all(v);
+            v.relayout(cx);
+            v.reveal = None;
+            v.list.scroll_to(ListOffset { item_ix: 400, offset_in_item: px(6.) });
+        });
+        draw(cx);
+        let (top_id, ix0, y0) = v.read_with(cx, |v, _| {
+            let ix = v.list.logical_scroll_top().item_ix + 1;
+            (v.rows()[ix].id.clone(), ix, row_y(v, ix))
+        });
+        // the board changes but not the trace (a post elsewhere): nothing moves
+        live.borrow_mut().version += 1;
+        tick(cx);
+        assert_eq!(v.read_with(cx, |v, _| v.rows().len()), 502);
+        // core streams the first agent's run: a new run in its page, under that agent's last, above what's on screen
+        let mut grown = newest.clone();
+        let mut run = grown.spans.iter().find(|s| s.id == "r:0.0").unwrap().clone();
+        run.id = "r:live".into();
+        run.start_ms = grown.spans.iter().map(|s| s.end_ms.unwrap_or(s.start_ms)).max().unwrap() + 1_000;
+        run.end_ms = None;
+        let at = grown.spans.iter().rposition(|s| s.id.starts_with("r:0.") || s.id.starts_with("l:0.")).unwrap() + 1;
+        grown.spans.insert(at, run);
+        {
+            let mut b = live.borrow_mut();
+            b.page = Some(grown);
+            b.version += 1;
+        }
+        tick(cx);
+        draw(cx);
+        v.read_with(cx, |v, _| {
+            assert_eq!(v.tree().map(|t| t.spans().len()), Some(503));
+            assert_eq!(v.rows().len(), 503, "the new run, as one row");
+            let new_ix = v.rows().iter().position(|r| r.id == "r:live").expect("the new run's row");
+            let ix = v.rows().iter().position(|r| r.id == top_id).unwrap();
+            assert!(new_ix < ix, "it came in above what's on screen: {new_ix} < {ix}");
+            assert_eq!(ix, ix0 + 1);
+            assert!((row_y(v, ix) - y0).abs() < 0.5, "{top_id} was at {y0}, now at {}", row_y(v, ix));
+        });
     }
 
     struct TraceViewHost(Entity<TraceView>);
