@@ -2437,12 +2437,13 @@ dependencies = [
 [[package]]
 name = "gpui-a11y"
 version = "0.0.1"
-source = "git+https://github.com/pointman-ai/gpui-a11y?rev=d651de5#d651de5697142fdd74eab748f87d0d2982e50f37"
+source = "git+https://github.com/pointman-ai/gpui-a11y?rev=bf4c8c2#bf4c8c231bba4bfd545bb83251b5173df319eacd"
 dependencies = [
  "accesskit",
  "accesskit_macos",
  "accesskit_unix",
  "gpui",
+ "objc2 0.5.3",
  "raw-window-handle",
 ]
 

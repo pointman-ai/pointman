@@ -28,7 +28,7 @@ publish = false
 
 [workspace.dependencies]
 gpui = "0.2.2"
-gpui-a11y = { git = "https://github.com/pointman-ai/gpui-a11y", rev = "d651de5" }
+gpui-a11y = { git = "https://github.com/pointman-ai/gpui-a11y", rev = "bf4c8c2" }
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 buffa = { version = "0.9.2", features = ["json"] }
