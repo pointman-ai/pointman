@@ -5,7 +5,8 @@
 //!
 //! A thread panel's posts and reply box: the focused thread panel's are the window's own (`Root::posts_view`,
 //! `Root::reply`, the list's selection), so every key and the list work on the panel with the focus. The others keep
-//! theirs in their `Slot` until they're focused again. Dragging a divider is the pane area's (not here): keys resize.
+//! theirs in their `Slot` until they're focused again. A panel drags by its bar onto another, landing on the side the
+//! pointer is nearest (Esc cancels). Dragging a divider is the pane area's (not here): keys resize.
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
 

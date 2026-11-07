@@ -204,8 +204,6 @@ needs! {
     s08b_panels_in_the_header => "needs panels raised into the window's title bar (a test window has none)";
     /// 8c. the title bar's drag region leaves out raised panels
     s08c_title_bar_drag_region => "needs panels raised into the window's title bar (a test window has none)";
-    /// 8d. full screen: panels stay under the toolbar
-    s08d_full_screen_panels => "needs full screen (view.full_screen)";
     /// 8e. 4 picks Terminal with a terminal panel open; two terminal panels draw their own shells
     s08e_many_terminal_panels => "needs terminals as panels of their own: Next's one terminal sits beside the panels (vel29/term2's), not in a tile, so What goes here?'s 4 can't place one";
     /// 9. app.links.open: a web link opens a page panel beside the thread, or the browser
@@ -445,6 +443,30 @@ fn g_paneldrag_every_panel(cx: &mut TestAppContext) {
     let row = s.panels();
     drag(&mut s, row[1], row[0], true);
     assert_eq!(kinds(&mut s), ["thread", "picker"], "Esc mid-drag: nothing moved");
+}
+
+/// 8d. full screen: ⌃⌘F puts the window in full screen and back (the View menu's Toggle Full Screen); the panels' tops
+/// stay where they were, in it and after (Next raises no panels into a toolbar, so there's no header for them to go under)
+#[gpui::test]
+fn s08d_full_screen_panels(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    in_the_posts(&mut s, 1);
+    s.press("ctrl+w>v");
+    let row = s.panels();
+    let tops = |s: &mut harness::Smoke| {
+        row.iter()
+            .map(|t| s.read(|r| r.rects.borrow().get(&panels::panel_node(*t, panels::P_PANEL)).map(|b| f32::from(b.top()))).expect("drawn"))
+            .collect::<Vec<_>>()
+    };
+    let full = |s: &mut harness::Smoke| s.cx.update(|window, _| window.is_fullscreen());
+    let before = tops(&mut s);
+    assert!(!full(&mut s));
+    s.press("ctrl+cmd+f");
+    assert!(full(&mut s), "⌃⌘F: full screen");
+    assert_eq!(tops(&mut s), before, "the panels' tops stay in full screen");
+    s.press("ctrl+cmd+f");
+    assert!(!full(&mut s), "⌃⌘F again: back");
+    assert_eq!(tops(&mut s), before, "and after");
 }
 
 /// 8c (2). an empty panel moves as any other: ⌃⇧⌘← from its picker; a click on its bar's × closes it
@@ -1244,6 +1266,23 @@ fn g_settings_keys(cx: &mut TestAppContext) {
     assert_eq!(page(&mut w), first, "k moves up");
 }
 
+/// clicks (the inbox). a click on an inbox row's words opens its thread
+#[gpui::test]
+fn g_clicks_on_inbox_rows(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    s.press("shift+cmd+i");
+    assert_eq!(s.place(), Place::Inbox);
+    let n = s.read(|r| r.items.len());
+    assert!(n >= 2, "the inbox has rows: {n}");
+    let ix = n.min(3) - 1;
+    let rect = s.read(|r| r.rects.borrow().get(&(crate::root::A_THREAD_ROW + ix as u64)).copied()).expect("the row is drawn");
+    let words = gpui::point(rect.origin.x + gpui::px(24.), rect.origin.y + gpui::px(12.));
+    s.cx.simulate_click(words, gpui::Modifiers::none());
+    s.draw();
+    assert_eq!(s.read(|r| r.item_ix), Some(ix), "the click on its words opened it");
+    assert!(s.thread().is_some(), "its thread is open");
+}
+
 /// clicks (the thread list's part): a click on a row's words opens it as a click on its padding does
 #[gpui::test]
 fn g_clicks_on_a_thread_rows_words(cx: &mut TestAppContext) {
@@ -1307,7 +1346,7 @@ needs! {
     /// read: a read approval's card: ↩ approves after the owner's check, Esc closes, ⌫ denies
     g_read_approval_card => "needs approvals (the read card)";
     /// clicks: inbox, Needs you, search results, project and Today cards open on a click on their words
-    g_clicks_on_other_cards => "needs inbox and Needs you panels, search and Today cards";
+    g_clicks_on_other_cards => "needs Needs you's records, search results, task cards and Today's cards (the inbox's rows: g_clicks_on_inbox_rows)";
     /// refposts: @ on a channel row opens its next mention; P the author, U the post answered, T task, W workflow
     g_refposts_mentions_and_post_refs => "needs sidebar.mention and post.author, replied_to, task, workflow";
     /// refs (2). ⌥⌘L in the sidebar lists its row's references and you; typing you and ↩ opens your profile

@@ -2,11 +2,13 @@
 
 The SwiftUI app's keys-smoke (`macos/Tools/keys-smoke`) has **83 scenarios**: the 27 numbered sections
 of its default run (`main.swift`) and its 56 `KEYS_SMOKE_ONLY` groups. Each is one or more GPUI tests in
-`src/scenarios.rs` (112 in all), named for it: `sNN_…` for a section, `g_<group>_…` for a group. A scenario Next has part
+`src/scenarios.rs` (117 in all), named for it: `sNN_…` for a section, `g_<group>_…` for a group. A scenario Next has part
 of is split: what Next has is a test, the rest `#[ignore = "needs …"]`.
 
-Status on 2026-11-07 (round 3): **44 pass, 0 fail, 68 ignored** (`cargo test -p next-keys-smoke`; `-- --include-ignored`
-runs the ignored ones too, and each fails with what it needs). Round 3 adds the terminal beside the thread (vel29/term2's,
+Status on 2026-11-07 (round 4): **54 pass, 0 fail, 63 ignored** on the Mac (`cargo test -p next-keys-smoke`;
+`-- --include-ignored` runs the ignored ones too, and each fails with what it needs). Round 4 sorted the ignored into
+(a) what Next has and only needs hosting or wiring, and (b) what Next doesn't have yet (below), and made every (a) pass:
+**(a) 10 pass, 0 fail, 0 ignored; (b) 63 ignored.** Round 3 (44 pass, 0 fail, 68 ignored) added the terminal beside the thread (vel29/term2's,
 merged): 5, 7 and 8's terminal parts, 8f and 11's terminal zoom run on the Mac (ignored elsewhere: Ghostty's view is the
 Mac's); each thread panel's posts and reply box in the tree at once, scoped by its panel (`s08_two_thread_panels_both_in_the_tree`);
 and Open a Reference… (⌥⌘L, `app/src/refs.rs`), its thread and channel parts. Round 2 was 34 pass, 0 fail, 72 ignored;
@@ -19,14 +21,14 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | | | | | | `s01_ctrl_w_then_a_letter_types_the_letter` | pass |
 | | | | | | `s01_shift_enter_and_opt_enter_break_the_line` | pass |
 | 1b | main.swift:4149, 3102 | `escape`; vim: `b d w u 0 c w y i w p`, `enter` | reply box | vim off: Esc leaves for the posts; vim on: normal mode, edits, ↩ sends | `s01b_esc_leaves_the_reply_box` | pass |
-| | | | | | `s01b_vim_keys_in_the_reply_box` | ignored: vim mode in the reply box |
+| | | | | | `s01b_vim_keys_in_the_reply_box` | pass: Esc, the block, b dw u 0 cw yw p, ↩ sends |
 | 1c | main.swift:4224 | none | posts | Show more stays open through an edit, a new post, reopening | `s01c_show_more_stays_open` | ignored: Show more on long posts |
 | 1d | main.swift:4349 | pastes, `z`, `shift+enter` | reply box | every paste goes in whole, no stall over 3 s | `s01d_a_paste_goes_in_whole` | pass |
 | 1e | main.swift:4297 | clicks | a thread panel | Other… opens its field, not the picture; a face opens the profile | `s01e_decision_card_other_click` | ignored: decision cards' Other… field and profiles |
 | 1f | main.swift:4305 | `shift+enter`, `opt+enter` | decision card's field | ⇧↩ ⌥↩ are new lines, not a send | `s01f_decision_card_own_words_newlines` | ignored: decision cards' Other… field |
 | 2 | main.swift:4446 | `j`, `k k`, `shift+g`, `g g`, `l`, `enter` | thread list | j/k move, G bottom, gg top, l into posts, ↩ reply box | `s02_thread_list_keys` | pass |
 | | | | | | `s02_enter_on_the_list_replies` | pass |
-| | | | | | `s02_l_goes_into_the_posts` | ignored: list.select_post (l) in Root::run |
+| | | | | | `s02_l_goes_into_the_posts` | pass |
 | 3 | main.swift:4473 | `ctrl+w v`, `ctrl+w h` | a panel | ⌃W v adds a panel, ⌃W h moves left | `s03_ctrl_w_v_and_h_panels` | pass |
 | 4 | main.swift:4489 | `cmd+b` ×2, `cmd+d` | a panel | ⌘B hides and shows the sidebar; ⌘D opens a panel | `s04_cmd_b_hides_and_shows_the_sidebar` | pass |
 | | | | | | `s04_cmd_d_new_panel` | pass |
@@ -39,7 +41,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | | | | two thread panels | both threads' posts and reply boxes in the tree, each named, scoped by its panel; a tree click reaches its own panel | `s08_two_thread_panels_both_in_the_tree` | pass |
 | 8b | main.swift:4638 | `escape`, drags | header | panels in the header; title click selects; no window drag | `s08b_panels_in_the_header` | ignored: panels raised into the window's title bar (a test window has none) |
 | 8c | main.swift:4732 | none |  | the title bar's drag region leaves out raised panels | `s08c_title_bar_drag_region` | ignored: panels raised into the window's title bar (a test window has none) |
-| 8d | main.swift:4753 | none |  | full screen: panels under the toolbar | `s08d_full_screen_panels` | ignored: full screen (view.full_screen) |
+| 8d | main.swift:4753 | none |  | full screen: panels under the toolbar | `s08d_full_screen_panels` | pass: ⌃⌘F in and out, the panels' tops kept (Next raises no panels into a toolbar) |
 | 8c (2) | main.swift:4794 | `ctrl+shift+cmd+left` | empty panel's picker | the empty panel moves; × closes it | `s08c_empty_panel_moves` | pass |
 | 8d (2) | main.swift:4830 | `2`, `1` | picker | a picker's numbers pick its rows | `s08d_picker_numbers` | pass |
 | 8e | main.swift:4871 | `4` | empty panel's picker | 4 picks Terminal; terminal panels draw their own shells | `s08e_many_terminal_panels` | ignored: terminals as panels of their own (Next's one terminal sits beside the panels, not in a tile) |
@@ -53,10 +55,11 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | | | | | | `s11_terminal_font_zoom` | pass (Mac) |
 | 12 | main.swift:5223 | `y`, mouse | post text | select and copy text, tables, code; y copies the post | `s12_select_and_copy_post_text` | ignored: text selection in posts and post.copy_text (y) |
 | 13 | main.swift:5355 | `j`, `e`, `enter` | Needs you | ↩ presses a record's button; e keeps or dismisses | `s13_needs_you_records_by_keys` | ignored: Needs you's records (need records, needs.complete, list.done) |
-| 13x | main.swift:5416 | clicks |  | sidebar look; a new panel where there's room; zoomed clicks | `s13x_sidebar_look_and_zoomed_clicks` | ignored: the sidebar's look in a window behind others, and clicks at 150% |
+| 13x | main.swift:5416 | clicks |  | sidebar look; a new panel where there's room; zoomed clicks | `s13x_clicks_at_150` | pass |
+| | | | | | `s13x_sidebar_look_behind_other_windows` | ignored: a window behind others, its look read from a frame |
 | | | | | | `s13x_a_new_panel_where_theres_room` | pass |
 | 14 | main.swift:5556 | `j`, `enter`, `delete`, `e` | Needs you | ↩ approves after the owner's check; ⌫ denies; e dismisses | `s14_approvals_by_keys` | ignored: approvals in Needs you |
-| newest | main.swift:270 | none | thread panel | a long thread opens at its newest post and stays there | `g_newest_post_in_sight` | ignored: the thread view's scroll position to read (newest post in sight) |
+| newest | main.swift:270 | none | thread panel | a long thread opens at its newest post and stays there | `g_newest_post_in_sight` | pass: read from the tree, through resizes and a new post |
 | drop | main.swift:649 | `cmd+d`, `cmd+w` | thread + page panel | Rota dropped on a page panel's halves | `g_drop_on_a_page_panel` | ignored: the page panel (a native web view in a panel) and dropping on it |
 | media | main.swift:1033 | `cmd+=`, `cmd+0`, scroll | file viewer | zoom an image at the pointer; ⌘= ⌘0 the image only | `g_media_zoom` | ignored: the file viewer's zoom keys (⌘= ⌘0 on an image) |
 | files | PanelRoutes.swift:36 | none | two thread panels | a member link opens a profile panel | `g_files_profile_panel` | ignored: profiles (a profile panel) |
@@ -73,7 +76,8 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | awake | AwakeKeys.swift:58 | `2`, `4`, `z`, `enter`, `escape` | Settings › Machines | Keep awake's modes by keys | `g_awake_keep_awake_keys` | ignored: Keep awake's keys (modes, Z) in Settings › Machines |
 | settings | SettingsKeys.swift:9 | `down j k up`, `ctrl+tab`, `/`, `escape` | Settings sidebar | pages by arrows and jk; rows; search; sheets | `g_settings_window` | pass |
 | | | | | | `g_settings_keys` | pass |
-| | | | | | `g_settings_rows_and_sheets` | ignored: Settings' row keys (space, →) and its GitHub and MCP sheets |
+| | | | | | `g_settings_rows_by_keys` | pass |
+| | | | | | `g_settings_github_and_mcp_sheets` | ignored: Settings' GitHub sheet and MCP servers' form |
 | sideheader | SideHeader.swift:13 | none | side thread | its header stays at the panel's top | `g_sideheader_stays_put` | ignored: side threads in their own panel |
 | tasks | main.swift:3210 | `k k t`, `enter`, `cmd+i`, `space` | posts | T opens the post's task card | `g_tasks_task_card_from_a_post` | ignored: the task card from a post (post.task) |
 | search | SearchTasks.swift:53 | `cmd+f`, `AGC-16 enter`, `cmd+k` | search field | a task ref opens its card; ⌘K puts it first | `g_search_tasks_and_jump` | ignored: search (go.search) and Jump To (go.jump) |
@@ -82,7 +86,8 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | opens | OpenMarks.swift:16 | `shift+y`, `k`, `g g` | thread list | an opened thread lands on its newest or first unread post | `g_opens_open_marks` | ignored: saved layouts (the pane area's: vel29/term2) and the post mark |
 | read | ReadCards.swift:34 | `enter`, `escape`, `delete` | read card | ↩ approves, Esc closes, ⌫ denies | `g_read_approval_card` | ignored: approvals (the read card) |
 | clicks | CardClicks.swift:374 | clicks | lists and cards | a click on a card's words opens it | `g_clicks_on_a_thread_rows_words` | pass |
-| | | | | | `g_clicks_on_other_cards` | ignored: inbox and Needs you panels, search and Today cards |
+| | | | | | `g_clicks_on_inbox_rows` | pass |
+| | | | | | `g_clicks_on_other_cards` | ignored: Needs you's records, search results, task cards, Today's cards |
 | refposts | RefPosts.swift:15 | `shift+2`, `p`, `u`, `t`, `w` | sidebar, posts | @ opens mentions; P U T W open what a post refers to | `g_refposts_mentions_and_post_refs` | ignored: sidebar.mention and post.author, replied_to, task, workflow |
 | navkeys | NavKeys.swift:17 | `opt+cmd+left/right`, `ctrl+w h/l`, `escape`, `h`, `l` | posts, reply box, list, sidebar | the keys move panel → list → sidebar and back; Esc reply → posts | `g_navkeys_columns` | pass |
 | | | | | | `g_navkeys_panels` | pass |
@@ -104,7 +109,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | chrome | Chrome.swift:18 | none |  | each theme's chrome colour | `g_chrome_theme_chrome` | ignored: the themes' chrome colours on the window |
 | threadmenu | ThreadRowMenu.swift:65 | `cmd+delete`, `shift+cmd+u`, `cmd+enter` | thread list | a row's menu and its keys | `g_threadmenu_row_menu_and_keys` | ignored: the thread row's menu (needs.dismiss, needs.complete on a row) |
 | pinned | PinnedKeys.swift:38 | `shift+p`, `opt+shift+p`, `enter`, `delete` | posts, Pinned | pin and unpin; the Pinned panel | `g_pinned_posts` | ignored: pinned posts (post.pin) and the Pinned panel |
-| paneldrag | PanelPickup.swift:28 | `escape`, drags | panels | every panel kind drags onto the thread | `g_paneldrag_every_panel` | ignored: dragging a panel onto another (the pane area's layout: vel29/term2) |
+| paneldrag | PanelPickup.swift:28 | `escape`, drags | panels | every panel kind drags onto the thread | `g_paneldrag_every_panel` | pass: by the bar, onto the side nearest the pointer; Esc cancels |
 | taskclose | TaskClose.swift:113 | `opt+cmd+x`, `opt+cmd+o`, `opt+cmd+delete` | board card | close as not needed, duplicate; delete | `g_taskclose_close_and_delete` | ignored: task closing keys on the project board (⌥⌘X ⌥⌘O ⌥⌘⌫) |
 | termcopy | TermCopy.swift:11 | mouse | terminal panel | copy on select | `g_termcopy_copy_on_select` | ignored: copy on select in the terminal (next-terminal copies on ⌘C only) |
 | linktask | LinkTaskKeys.swift:55 | `shift+t`, `escape`, `enter` | posts | Link to Task by keys | `g_linktask_link_to_task` | ignored: Link to Task (post.link_task) |
@@ -114,9 +119,11 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | tracefocus | TraceFocus.swift:12 | `k`, `down`, `j`, `opt+cmd+up` | trace panel | a trace panel keeps j and ↓ | `g_tracefocus_trace_panel_keeps_keys` | pass |
 | trace | Trace.swift:11 | `j k l h enter escape z / shift+h` | trace | move, fold, open a span's card, filter | `g_trace_keys` | pass |
 | workflows | WorkflowKeys.swift:136 | `shift+cmd+e`, `j j enter`, `ctrl+cmd+enter`, `space`, `d d` | Workflows | open, dry run, save, switch, delete by keys | `g_workflows_list_keys` | pass |
-| | | | | | `g_workflows_editor_keys` | ignored: go.workflows (⇧⌘E) in Root, and the editor's keys (toggle, test, delete, save, run_test say not built yet) |
+| | | | | | `g_workflows_go_workflows_by_keys` | pass |
+| | | | | | `g_workflows_go_workflows_to_its_panel` | pass |
+| | | | | | `g_workflows_editor_keys` | ignored: the editor's keys (toggle, test, delete, save, run_test say not built yet) |
 | graph | GraphKeys.swift:98 | `opt+cmd+g`, `h j k l`, `g g`, `enter`, `o d f [ ] v` | workflow graph | the graph by keys | `g_graph_keys` | pass |
-| | | | | | `g_graph_go_workflows_and_graph_extras` | ignored: go.workflows (⇧⌘E) in Root, and the graph's Test pass, draft diff and reject |
+| | | | | | `g_graph_go_workflows_and_graph_extras` | ignored: the graph's Test pass, draft diff and reject |
 | instructions | Instructions.swift:11 | `escape`, `cmd+enter` | a pane | a pane's instructions card | `g_instructions_pane_card` | ignored: panes' instructions cards |
 | voice | VoiceKeys.swift:35 | `up down j k space opt+left/right enter escape` | voice picker | pick an agent's voice by keys | `g_voice_picker` | ignored: the voice picker |
 | call | CallKeys.swift:16 | `m h f enter escape` | call pane | mute, hand, invite, end | `g_call_pane_keys` | ignored: calls |
@@ -127,6 +134,44 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | statuspill | StatusPill.swift:11 | `opt+cmd+s` | thread | status lines as one pill | `g_statuspill_status_lines` | ignored: the thread's status pill (thread.status) |
 | threadarchive | ArchivedThreads.swift:80 | `ctrl+cmd+e`, `r`, `escape` | list, thread | archive and unarchive threads | `g_threadarchive_archived_threads` | ignored: thread archiving (thread.archive) |
 | video | main.swift:1738 | none | video panes | video panes attach, draw, follow sight | `g_video_panes` | ignored: video panes |
+
+## The ignored, sorted
+
+**(a) Next has it; it needed hosting or wiring: 10, all passing now (round 4).**
+
+| test | what it needed |
+|---|---|
+| `s01b_vim_keys_in_the_reply_box` | nothing in the app: the reply box's vim keys (vel29/composer's) were there; the test turns them on as Settings does |
+| `s02_l_goes_into_the_posts` | `list.select_post` (l, →) in `Root::run`, as Select Post |
+| `g_newest_post_in_sight` | nothing in the app: read from the tree (a drawn post has its own nodes) |
+| `g_settings_rows_by_keys` | nothing in the app: Settings' row keys were there |
+| `g_workflows_go_workflows_by_keys`, `g_workflows_go_workflows_to_its_panel` | `go.workflows` (⇧⌘E) in `Root::run`: its panel if one is open, else the screen |
+| `g_paneldrag_every_panel` | a panel's bar starts a drag; next-panes' `move_onto` was there |
+| `s13x_clicks_at_150` | nothing in the app: the zoom and the rows' hit areas were there |
+| `s08d_full_screen_panels` | `view.full_screen` (⌃⌘F) in `Root::run`; the menu had it |
+| `g_clicks_on_inbox_rows` | nothing in the app: the inbox's rows were there |
+
+**(b) Next doesn't have it yet: 63, ignored, each with what it needs.** A screen, or a feature on a screen Next has
+(the project board's task keys, the workflow editor's keys).
+
+| what's missing | n | what it is | tests |
+|---|---|---|---|
+| Side threads | 6 | side threads, their panel and post links | `g_replies_side_threads`, `g_sidelong_side_thread_paste`, `g_sideinpanel_side_thread_keys`, `g_sideheader_stays_put`, `g_navkeys_side_threads_and_post_items`, `g_jumps_post_links` |
+| Needs you, approvals, Today | 8 | Needs you's records, approvals, Today's todos and badge | `s10_today_by_keys`, `s13_needs_you_records_by_keys`, `s14_approvals_by_keys`, `g_read_approval_card`, `g_needsmenu_complete_and_dismiss`, `g_threadmenu_row_menu_and_keys`, `g_todaybadge_waiting_on_you`, `g_clicks_on_other_cards` |
+| Profiles and task cards | 8 | profiles, task cards, Machines, a post's task links | `g_files_profile_panel`, `g_refs_sidebar_you_and_your_profile`, `g_refs_post_author_machine_and_tasks`, `g_refposts_mentions_and_post_refs`, `g_tasks_task_card_from_a_post`, `g_linktask_link_to_task`, `g_refcards_card_references`, `g_profiles_spawn_tab_completion` |
+| Posts | 6 | Show more, decision cards' Other…, text selection, the post mark, Finder | `s01c_show_more_stays_open`, `s01e_decision_card_other_click`, `s01f_decision_card_own_words_newlines`, `s12_select_and_copy_post_text`, `g_finder_show_in_finder`, `g_opens_open_marks` |
+| Sidebar and thread rows | 4 | sidebar editing, archived threads, pinned posts, the status pill | `g_sidebar_editing`, `g_threadarchive_archived_threads`, `g_pinned_posts`, `g_statuspill_status_lines` |
+| Project board | 4 | the Roadmap, closing and moving tasks, archiving projects | `g_projects_board_extras`, `g_taskclose_close_and_delete`, `g_movetask_move_to_project`, `g_archive_projects` |
+| Calls, screen, video | 5 | calls, the screen pane, video panes | `g_call_pane_keys`, `g_share_in_a_call`, `g_calls_start_and_join`, `g_control_screen_pane`, `g_video_panes` |
+| Search, Extensions, updates, node | 4 | search and Jump To, the marketplace, the updates prompt, This Mac's node | `g_search_tasks_and_jump`, `g_market_extensions_by_keys`, `g_updates_prompt`, `g_node_this_mac` |
+| Window chrome | 4 | panels in the title bar, a window behind others, the themes' chrome | `s08b_panels_in_the_header`, `s08c_title_bar_drag_region`, `s13x_sidebar_look_behind_other_windows`, `g_chrome_theme_chrome` |
+| The page panel | 3 | a native web view in a panel, the reply box's sign-in form | `s09_links_open_in_a_page_panel`, `g_drop_on_a_page_panel`, `g_signinkeep_sign_in_form` |
+| Terminals as panels | 3 | terminals in tiles of their own, copy on select | `s08e_many_terminal_panels`, `g_pickers_what_goes_here`, `g_termcopy_copy_on_select` |
+| Settings pages | 3 | the GitHub and MCP sheets, trace retention, Keep awake's keys | `g_settings_github_and_mcp_sheets`, `g_tracekeep_trace_retention`, `g_awake_keep_awake_keys` |
+| Workflows' editor | 2 | the editor's and the graph's own keys (they say not built yet) | `g_workflows_editor_keys`, `g_graph_go_workflows_and_graph_extras` |
+| Other | 3 | the file viewer's zoom, panes' instructions cards, the voice picker | `g_media_zoom`, `g_instructions_pane_card`, `g_voice_picker` |
+
+Off the Mac, the 5 terminal tests (5, 7, 8, 8f, 11's zoom) are ignored too: Ghostty's view is the Mac's.
 
 ## The three that failed in round 1, and their fixes
 

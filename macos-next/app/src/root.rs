@@ -737,6 +737,10 @@ impl Root {
                 true
             }
             p if p.starts_with("panels.") => self.run_panels(p, window, cx),
+            "view.full_screen" => {
+                window.toggle_fullscreen();
+                true
+            }
             "view.terminal" => self.show_terminal(window, cx),
             "task.references" => self.open_references(window, cx),
             t if t.starts_with("terminal.") => {
