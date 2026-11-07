@@ -23,9 +23,11 @@
 pub mod engine;
 pub mod ghostty;
 pub mod host;
+pub mod panel;
 pub mod pty;
 pub mod view;
 
+pub use panel::{PanelEvent, Spec, TerminalPanelView, terminal_panel};
 pub use view::{TerminalsView, terminals_view};
 
 use std::cell::RefCell;
@@ -366,6 +368,29 @@ impl TerminalPane {
         }
     }
 
+    /// The program ended (its stream closed, or the shell exited) with its code: the pane says so.
+    pub fn ended(&mut self, code: i32, cx: &mut Context<Self>) {
+        if let Some(h) = &self.host {
+            h.exited(code as u32, 0);
+        }
+        self.phase = Phase::Closed(code);
+        cx.notify();
+    }
+
+    /// Done with it from outside (its panel moved on when it ended): as Done in its bar, it starts again when it's next
+    /// asked for.
+    pub fn dismiss(&mut self, cx: &mut Context<Self>) {
+        self.host = None;
+        self.pty = None;
+        self.phase = Phase::Done;
+        cx.notify();
+    }
+
+    /// the board's terminal it shows
+    pub fn terminal(&self) -> &Terminal {
+        &self.terminal
+    }
+
     fn set_keys_on(&mut self, on: bool) {
         self.keys_on = on;
         self.keys_flag.store(on, Ordering::Release);
@@ -510,12 +535,7 @@ impl TerminalPane {
                     cx.open_url(&u);
                 }
             }
-            Event::Exited(code) => {
-                if let Some(h) = &self.host {
-                    h.exited(code as u32, 0);
-                }
-                self.phase = Phase::Closed(code);
-            }
+            Event::Exited(code) => self.ended(code, cx),
             Event::Key { keycode, text, mods } => self.stats.keys.push((keycode, text, mods)),
         }
         cx.notify();
