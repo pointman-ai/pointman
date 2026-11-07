@@ -11,6 +11,7 @@ use gpui::{AppContext as _, ClipboardItem, TestAppContext, VisualTestContext};
 use next_actions::{Outcome, Stroke};
 
 use crate::harness::{self, Area, Place};
+use next_ui::accesskit::Role;
 
 /// What a scenario needs that Next doesn't have yet: an ignored test that says so (and fails so under
 /// `--include-ignored`).
@@ -208,8 +209,28 @@ needs! {
     s08e_many_terminal_panels => "needs terminals as panels of their own: Next's one terminal sits beside the panels (vel29/term2's), not in a tile, so What goes here?'s 4 can't place one";
     /// 9. app.links.open: a web link opens a page panel beside the thread, or the browser
     s09_links_open_in_a_page_panel => "needs the page panel (a native web view in a panel)";
-    /// 10. ⌃⌘N goes to Today and types a todo; ⇧⌘Y opens its history, Esc closes it
-    s10_today_by_keys => "needs Today's todos (today.add_todo, today.history)";
+}
+
+/// 10. Today by keys (main.swift's 10): ⌃⌘N goes to Today and puts the typing in Add a todo; what's typed and Return
+/// goes to core as `add`; ⇧⌘Y opens the todos' history, and Esc closes it
+#[gpui::test]
+fn s10_today_by_keys(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    s.channel_with_threads(2);
+    assert_ne!(s.place(), Place::Today, "somewhere else first");
+    s.press("ctrl+cmd+n");
+    assert!(s.place() == Place::Today && s.today_typing(), "⌃⌘N goes to Today and puts the typing in Add a todo: {:?}", s.place());
+    assert_eq!(s.focused().0, next_today::A_ADD, "the tree's focus: Add a todo");
+    s.type_text("milk");
+    s.press("enter");
+    assert_eq!(s.today_sent(), ["todos/todos add milk"], "typed and Return: the todo goes to core");
+    assert!(s.nodes().iter().any(|(_, n)| n.role() == Role::CheckBox && n.label() == Some("milk")), "and shows");
+    s.press("shift+cmd+y");
+    let history = |s: &mut harness::Smoke| s.nodes().iter().any(|(id, n)| *id == next_today::A_HISTORY && n.role() == Role::Dialog);
+    assert!(history(&mut s), "⇧⌘Y opens the todos' history");
+    s.press("escape");
+    assert!(!history(&mut s), "Esc closes it");
+    assert_eq!(s.place(), Place::Today);
 }
 
 // ---- 3 to 8: panels (main.swift:4473)

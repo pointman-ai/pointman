@@ -519,6 +519,23 @@ impl TodayView {
     }
 }
 
+/// Whether a key is Today's own while it has the keys, so the window lets it through: what's typed in its fields
+/// (with ⌘, only the editing keys), its history's arrows and Esc, and on a todo Space, ↩, ↑↓, ←, j k h, ⌘⌫ and ⌥⌘↑↓.
+pub fn owns(ks: &gpui::Keystroke, v: &TodayView, window: &Window, cx: &App) -> bool {
+    let m = ks.modifiers;
+    let key = ks.key.as_str();
+    if v.typing(window, cx) {
+        return !m.platform || matches!(key, "a" | "c" | "v" | "x" | "z" | "left" | "right" | "up" | "down" | "backspace" | "delete");
+    }
+    let plain = m.number_of_modifiers() == 0;
+    if v.history.is_some() {
+        return plain && matches!(key, "escape" | "up" | "down" | "left" | "right" | "j" | "k");
+    }
+    (plain && matches!(key, "space" | "enter" | "up" | "down" | "left" | "j" | "k" | "h"))
+        || (m.platform && !m.alt && !m.shift && !m.control && matches!(key, "backspace" | "delete") && matches!(v.at, Some(At::Row(_))))
+        || (m.platform && m.alt && !m.shift && !m.control && matches!(key, "up" | "down") && matches!(v.at, Some(At::Row(_))))
+}
+
 /// A list block's item gone that a swipe took (Waiting on you's Done), as core will do it.
 fn without_swiped(s: &pb::TodaySection, block: &str, input: &TodayInput) -> pb::TodaySection {
     use pb::__buffa::oneof::block::Family;
