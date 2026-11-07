@@ -2,10 +2,10 @@
 
 The SwiftUI app's keys-smoke (`macos/Tools/keys-smoke`) has **83 scenarios**: the 27 numbered sections
 of its default run (`main.swift`) and its 56 `KEYS_SMOKE_ONLY` groups. Each is one or more GPUI tests in
-`src/scenarios.rs` (117 in all), named for it: `sNN_…` for a section, `g_<group>_…` for a group. A scenario Next has part
+`src/scenarios.rs` (127 in all), named for it: `sNN_…` for a section, `g_<group>_…` for a group. A scenario Next has part
 of is split: what Next has is a test, the rest `#[ignore = "needs …"]`.
 
-Status on 2026-11-07 (round 4, and s08 by keys since): **55 pass, 0 fail, 63 ignored** on the Mac (`cargo test -p next-keys-smoke`;
+Status on 2026-11-07 (round 4, s08 by keys, and the rounds since: ⇧F Show in Finder and the file viewer's zoom in round 17): **67 pass, 0 fail, 60 ignored** on the Mac (`cargo test -p next-keys-smoke`;
 `-- --include-ignored` runs the ignored ones too, and each fails with what it needs). Round 4 sorted the ignored into
 (a) what Next has and only needs hosting or wiring, and (b) what Next doesn't have yet (below), and made every (a) pass:
 **(a) 10 pass, 0 fail, 0 ignored; (b) 63 ignored.** Round 3 (44 pass, 0 fail, 68 ignored) added the terminal beside the thread (vel29/term2's,
@@ -62,7 +62,8 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | 14 | main.swift:5556 | `j`, `enter`, `delete`, `e` | Needs you | ↩ approves after the owner's check; ⌫ denies; e dismisses | `s14_approvals_by_keys` | ignored: approvals in Needs you |
 | newest | main.swift:270 | none | thread panel | a long thread opens at its newest post and stays there | `g_newest_post_in_sight` | pass: read from the tree, through resizes and a new post |
 | drop | main.swift:649 | `cmd+d`, `cmd+w` | thread + page panel | Rota dropped on a page panel's halves | `g_drop_on_a_page_panel` | ignored: the page panel (a native web view in a panel) and dropping on it |
-| media | main.swift:1033 | `cmd+=`, `cmd+0`, scroll | file viewer | zoom an image at the pointer; ⌘= ⌘0 the image only | `g_media_zoom` | ignored: the file viewer's zoom keys (⌘= ⌘0 on an image) |
+| media | main.swift:1033 | `cmd+=`, `cmd+0`, scroll, double-click | file viewer | zoom an image at the pointer; ⌘= ⌘0 the image only | `g_media_zoom` | pass: a wheel zooms at the pointer at 100%, 150%, 75%, the page still; a double-click fits; ⌘= ⌘0 the image's, the app at 100%; at fit the page scrolls; a thread's inline image scrolls the thread |
+| | | | | | `g_media_zoom_video_and_pdf` | ignored: a video's frame and a PDF zoom in AVKit's and PDFKit's own views, which a test window can't host |
 | files | PanelRoutes.swift:36 | none | two thread panels | a member link opens a profile panel | `g_files_profile_panel` | ignored: profiles (a profile panel) |
 | market | main.swift:2106 | `c a m enter`, `i h t / delete b`, `shift+cmd+x` | Extensions search | Extensions by keys; ⇧⌘X; sidebar lists open as panels | `g_market_extensions_by_keys` | ignored: the Extensions marketplace (go.extensions) |
 | updates | Updates.swift:9 | `enter`/`escape` on the prompt, `ctrl+cmd+u` | reply box, prompt | a ready build waits for a half-typed reply | `g_updates_prompt` | pass: check and prompt only (no Restart Now: Next fetches and installs nothing yet), the fixture's list; Air: keys-smoke-ax.sh |
@@ -102,7 +103,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | | | | | | `g_refs_says_why_where_it_has_none` | pass |
 | | | | | | `g_refs_sidebar_you_and_your_profile` | ignored: profiles |
 | | | | | | `g_refs_post_author_machine_and_tasks` | ignored: profiles, the Machines panel, task cards |
-| finder | Finder.swift:33 | `shift+f` | posts, file page | ⇧F reveals the file in Finder | `g_finder_show_in_finder` | ignored: post.show_in_finder (⇧F) on a post |
+| finder | Finder.swift:33 | `g>g`, `j`, `shift+f` | posts, file page | ⇧F reveals the file in Finder | `g_finder_show_in_finder` | pass: in the watched folder with one of its sizes, ⇧F on the post and on its page reveal it (recorded); another size, missing, no file: says so; gone: Show in Finder goes |
 | sidebar | main.swift:789 | `g g j k f`, `n r m u`, `d d`, `shift+j/k`, `opt+cmd+1` | sidebar | move, fold, group, rename, delete, restore; ⌥⌘1 | `g_sidebar_keys` | pass |
 | | | | | | `g_sidebar_editing` | ignored: sidebar editing (sidebar.new_group, move, rename, delete, undo) and Extensions |
 | todaybadge | TodayBadge.swift:11 | none | sidebar | Today shows Needs you's red badge while something waits | `g_todaybadge_waiting_on_you` | ignored: needs_you.changed events and Today's Waiting on you setting |
@@ -158,7 +159,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | `s08d_full_screen_panels` | `view.full_screen` (⌃⌘F) in `Root::run`; the menu had it |
 | `g_clicks_on_inbox_rows` | nothing in the app: the inbox's rows were there |
 
-**(b) Next doesn't have it yet: 61, ignored, each with what it needs** (s10, Today by keys, passes since VEL-48; the updates prompt since round 14). A screen, or a feature on a screen Next has
+**(b) Next doesn't have it yet: 60, ignored, each with what it needs** (s10, Today by keys, passes since VEL-48; the updates prompt since round 14; ⇧F Show in Finder and the image's zoom since round 17). A screen, or a feature on a screen Next has
 (the project board's task keys, the workflow editor's keys).
 
 | what's missing | n | what it is | tests |
@@ -166,7 +167,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | Side threads | 6 | side threads, their panel and post links | `g_replies_side_threads`, `g_sidelong_side_thread_paste`, `g_sideinpanel_side_thread_keys`, `g_sideheader_stays_put`, `g_navkeys_side_threads_and_post_items`, `g_jumps_post_links` |
 | Needs you, approvals, Today | 7 | Needs you's records, approvals, Today's badge | `s13_needs_you_records_by_keys`, `s14_approvals_by_keys`, `g_read_approval_card`, `g_needsmenu_complete_and_dismiss`, `g_threadmenu_row_menu_and_keys`, `g_todaybadge_waiting_on_you`, `g_clicks_on_other_cards` |
 | Profiles and task cards | 8 | profiles, task cards, Machines, a post's task links | `g_files_profile_panel`, `g_refs_sidebar_you_and_your_profile`, `g_refs_post_author_machine_and_tasks`, `g_refposts_mentions_and_post_refs`, `g_tasks_task_card_from_a_post`, `g_linktask_link_to_task`, `g_refcards_card_references`, `g_profiles_spawn_tab_completion` |
-| Posts | 6 | Show more, decision cards' Other…, text selection, the post mark, Finder | `s01c_show_more_stays_open`, `s01e_decision_card_other_click`, `s01f_decision_card_own_words_newlines`, `s12_select_and_copy_post_text`, `g_finder_show_in_finder`, `g_opens_open_marks` |
+| Posts | 5 | Show more, decision cards' Other…, text selection, the post mark | `s01c_show_more_stays_open`, `s01e_decision_card_other_click`, `s01f_decision_card_own_words_newlines`, `s12_select_and_copy_post_text`, `g_opens_open_marks` |
 | Sidebar and thread rows | 4 | sidebar editing, archived threads, pinned posts, the status pill | `g_sidebar_editing`, `g_threadarchive_archived_threads`, `g_pinned_posts`, `g_statuspill_status_lines` |
 | Project board | 4 | the Roadmap, closing and moving tasks, archiving projects | `g_projects_board_extras`, `g_taskclose_close_and_delete`, `g_movetask_move_to_project`, `g_archive_projects` |
 | Calls, screen, video | 5 | calls, the screen pane, video panes | `g_call_pane_keys`, `g_share_in_a_call`, `g_calls_start_and_join`, `g_control_screen_pane`, `g_video_panes` |
@@ -176,7 +177,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | Terminals as panels | 3 | terminals in tiles of their own, copy on select | `s08e_many_terminal_panels`, `g_pickers_what_goes_here`, `g_termcopy_copy_on_select` |
 | Settings pages | 3 | the GitHub and MCP sheets, trace retention, Keep awake's keys | `g_settings_github_and_mcp_sheets`, `g_tracekeep_trace_retention`, `g_awake_keep_awake_keys` |
 | Workflows' editor | 2 | the editor's and the graph's own keys (they say not built yet) | `g_workflows_editor_keys`, `g_graph_go_workflows_and_graph_extras` |
-| Other | 3 | the file viewer's zoom, panes' instructions cards, the voice picker | `g_media_zoom`, `g_instructions_pane_card`, `g_voice_picker` |
+| Other | 3 | a video's and a PDF's zoom (AVKit's and PDFKit's views: a test window has none), panes' instructions cards, the voice picker | `g_media_zoom_video_and_pdf`, `g_instructions_pane_card`, `g_voice_picker` |
 
 Off the Mac, the 5 terminal tests (5, 7, 8, 8f, 11's zoom) are ignored too: Ghostty's view is the Mac's.
 

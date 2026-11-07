@@ -216,6 +216,13 @@ fn attached(p: &Post) -> impl Iterator<Item = (String, Option<String>)> + '_ {
 }
 
 impl FixtureBoard {
+    /// The Mac's watched folder as core says it (GetFolder's `root`), for a test with a folder of its own.
+    pub fn set_watched_root(&mut self, root: &str) {
+        for f in &mut self.files.folders {
+            f.root = Some(root.to_string());
+        }
+    }
+
     pub(crate) fn fixture_thread_files(&self, thread: &str) -> ListThreadFilesResponse {
         let mut out: Vec<ThreadFile> = vec![];
         let mut linked: Vec<FileSummary> = vec![];
