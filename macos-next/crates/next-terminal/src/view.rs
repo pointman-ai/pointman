@@ -448,7 +448,7 @@ impl Screen for TerminalsView {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -458,14 +458,16 @@ mod tests {
 
     /// The fixture's terminals on a board that signs: this Mac holds none of them, its device is in `device`, and what
     /// it's asked to open or answer is kept.
-    struct Signing {
-        fx: FixtureBoard,
-        device: Option<DeviceState>,
-        opened: RefCell<Vec<String>>,
-        check: Option<KeyCheck>,
-        answered: RefCell<Vec<bool>>,
+    pub(crate) struct Signing {
+        pub(crate) fx: FixtureBoard,
+        pub(crate) device: Option<DeviceState>,
+        pub(crate) opened: RefCell<Vec<String>>,
+        pub(crate) check: Option<KeyCheck>,
+        pub(crate) answered: RefCell<Vec<bool>>,
         /// the workspace's nodes (the fixture's: nixos offline)
-        nodes: Vec<Node>,
+        pub(crate) nodes: Vec<Node>,
+        /// the terminals this Mac holds
+        pub(crate) held: RefCell<Vec<String>>,
     }
 
     impl Board for Signing {
@@ -485,7 +487,7 @@ mod tests {
         fn terminals(&self) -> Vec<Terminal> { self.fx.terminals() }
         fn nodes(&self) -> Vec<Node> { self.nodes.clone() }
         fn device_state(&self) -> Option<DeviceState> { self.device.clone() }
-        fn holds_terminal(&self, _id: &str) -> bool { false }
+        fn holds_terminal(&self, id: &str) -> bool { self.held.borrow().iter().any(|h| h == id) }
         fn open_terminal(&self, like: &Terminal) -> Result<(), String> {
             match self.device {
                 Some(DeviceState::In) => {
@@ -509,6 +511,7 @@ mod tests {
             check: None,
             answered: RefCell::new(vec![]),
             nodes: FixtureBoard::new().nodes(),
+            held: RefCell::new(vec![]),
         }));
         let board: SharedBoard = signing.clone();
         let v = cx.update(|cx| terminals_view(board, cx));
@@ -548,6 +551,7 @@ mod tests {
             check: None,
             answered: RefCell::new(vec![]),
             nodes: FixtureBoard::new().nodes(),
+            held: RefCell::new(vec![]),
         }));
         let board: SharedBoard = signing.clone();
         let v = cx.update(|cx| terminals_view(board, cx));

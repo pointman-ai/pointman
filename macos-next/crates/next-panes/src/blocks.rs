@@ -122,6 +122,28 @@ fn chart(kind: Kind, c: &pb::Chart, p: &Palette, key: SharedString) -> AnyElemen
 }
 
 /// A stat's number (its y field's, else `value`'s, else the first column's) and its `options.max`.
+/// A ring's line under its title: its `label` channel's value (core's "2 decisions, 1 stuck run"), else none.
+pub fn ring_detail(c: &pb::Chart) -> Option<String> {
+    let t = post_blocks::table(c);
+    let field = c.encoding.as_option().and_then(|e| e.label.as_option()).map(|l| l.field.clone())?;
+    let i = t.columns.iter().position(|n| *n == field)?;
+    let words = match t.rows.first()?.get(i)? {
+        post_blocks::Cell::Text(s) => s.clone(),
+        post_blocks::Cell::Num(n) => next_posts::fmt::number(*n, None),
+        post_blocks::Cell::Empty => String::new(),
+    };
+    Some(words).filter(|s| !s.is_empty())
+}
+
+/// How full a ring is, 0 to 1: its own `fill` where it has one (Today's Needs you: a third for each), else value/max.
+pub fn ring_fill(c: &pb::Chart) -> f32 {
+    let (v, max) = stat_value(c);
+    match c.options.as_option().and_then(|o| o.fill) {
+        Some(f) => f.clamp(0.0, 1.0) as f32,
+        None => v.map(|v| (v / max.max(f64::EPSILON)).clamp(0.0, 1.0) as f32).unwrap_or(0.0),
+    }
+}
+
 pub fn stat_value(c: &pb::Chart) -> (Option<f64>, f64) {
     let t = post_blocks::table(c);
     let field = c.encoding.as_option().and_then(|e| e.y.as_option()).map(|y| y.field.clone()).unwrap_or_else(|| "value".into());
@@ -134,7 +156,8 @@ pub fn stat_value(c: &pb::Chart) -> (Option<f64>, f64) {
 /// "of max" beside it.
 fn ring(c: &pb::Chart, p: &Palette, key: SharedString) -> AnyElement {
     let (v, max) = stat_value(c);
-    let fill = v.map(|v| (v / max.max(f64::EPSILON)).clamp(0.0, 1.0) as f32).unwrap_or(0.0);
+    let fill = ring_fill(c);
+    let detail = ring_detail(c);
     let f = c.encoding.as_option().and_then(|e| e.y.as_option()).and_then(|y| y.format.as_option());
     let shown = v.map(|v| next_posts::fmt::number(v, f)).unwrap_or_else(|| "–".into());
     let color = tone(p, c.tone.to_i32());
@@ -187,7 +210,8 @@ fn ring(c: &pb::Chart, p: &Palette, key: SharedString) -> AnyElement {
                 .flex()
                 .flex_col()
                 .child(div().text_sm().child(c.title.clone()))
-                .when(max > 0.0, |d| d.child(div().text_xs().text_color(p.dim).child(format!("of {}", next_posts::fmt::number(max, f))))),
+                .when_some(detail, |d, line| d.child(div().text_xs().text_color(p.dim).child(line)))
+                .when(max > 0.0 && ring_detail(c).is_none(), |d| d.child(div().text_xs().text_color(p.dim).child(format!("of {}", next_posts::fmt::number(max, f))))),
         )
         .into_any_element()
 }

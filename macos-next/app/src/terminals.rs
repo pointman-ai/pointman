@@ -9,8 +9,12 @@ use next_theme::settings::Settings;
 
 #[cfg(target_os = "macos")]
 pub use mac::Terminals;
+#[cfg(target_os = "macos")]
+pub use next_terminal::{PanelEvent, TerminalPanelView as TerminalPanel};
 #[cfg(not(target_os = "macos"))]
-pub use elsewhere::Terminals;
+pub use elsewhere::{PanelEvent, TerminalPanel, Terminals};
+
+use serde_json::{Map, Value};
 
 /// What Root knows that Show Terminal needs.
 pub struct Here<'a> {
@@ -22,6 +26,17 @@ pub struct Here<'a> {
     pub other_view: bool,
     /// who posts in the open thread
     pub authors: Vec<String>,
+    /// the terminals the window's terminal panels show (each terminal is in one place at a time)
+    pub in_panels: Vec<String>,
+}
+
+/// What Show Terminal did.
+#[derive(Debug, PartialEq)]
+pub enum Shown {
+    /// a terminal has the keys
+    Keys,
+    /// the terminal it would show is in a terminal panel (its id): that panel takes the keys
+    InPanel(String),
 }
 
 #[cfg(target_os = "macos")]
@@ -29,7 +44,7 @@ mod mac {
     use gpui::{Entity, Focusable, IntoElement};
 
     use super::*;
-    use next_terminal::{Phase, TerminalPane, TerminalsView};
+    use next_terminal::{Phase, TerminalPane, TerminalPanelView, TerminalsView};
 
     #[derive(Default)]
     pub struct Terminals {
@@ -46,6 +61,11 @@ mod mac {
 
         pub fn set_settings(s: &Settings, cx: &mut App) {
             next_terminal::set_settings(s, cx);
+        }
+
+        /// your terminal panes' settings (theme, opacity), for every pane's look
+        pub fn set_terminal_config(c: &next_board::TerminalConfig, cx: &mut App) {
+            next_terminal::set_terminal_config(c, cx);
         }
 
         /// whether a terminal has the keyboard
@@ -73,13 +93,13 @@ mod mac {
         }
 
         /// Show Terminal (⌃`): the Terminals screen's terminal takes the keys; elsewhere, the terminal beside the open
-        /// thread does (opened the first time: the session of an agent who posts in the thread, else the board's first).
-        /// Err: why not.
-        pub fn show(&mut self, here: Here, window: &mut Window, cx: &mut App) -> Result<(), String> {
+        /// thread does (opened the first time: the session of an agent who posts in the thread, else the board's first),
+        /// unless a terminal panel shows that one: then that panel does. Err: why not.
+        pub fn show(&mut self, here: Here, window: &mut Window, cx: &mut App) -> Result<Shown, String> {
             if here.on_screen {
                 let v = self.view.clone().ok_or("No terminals open on your machines")?;
                 v.update(cx, |v, cx| v.open(window, cx));
-                return Ok(());
+                return Ok(Shown::Keys);
             }
             if here.other_view {
                 return Err("Open a thread to put a terminal beside it".into());
@@ -92,13 +112,23 @@ mod mac {
                     .or_else(|| all.first())
                     .cloned()
                     .ok_or("No terminals open on your machines")?;
+                if here.in_panels.contains(&t.id) {
+                    return Ok(Shown::InPanel(t.id));
+                }
                 self.beside = Some(next_terminal::pane(here.board, &t, here.window, cx));
             }
             if let Some(p) = &self.beside {
                 next_terminal::remember_window(window);
                 window.focus(&p.focus_handle(cx));
             }
-            Ok(())
+            Ok(Shown::Keys)
+        }
+
+        /// A terminal panel shows this terminal now: the terminal beside the thread lets it go, if it's that one.
+        pub fn let_go(&mut self, id: &str, cx: &App) {
+            if self.beside.as_ref().is_some_and(|p| p.read(cx).id() == id) {
+                self.beside = None;
+            }
         }
 
         /// The Terminals screen, made the first time (and given to the window's accessibility tree).
@@ -124,9 +154,9 @@ mod mac {
 
         /// A terminal the window doesn't draw now (the screen moved on) can't keep the keyboard: GPUI would still say
         /// it has it, and every key without ⌘ would go nowhere. True: one had it, and lost it.
-        pub fn unfocus_hidden(&self, on_screen: bool, other_view: bool, keep: &FocusHandle, window: &mut Window, cx: &App) -> bool {
+        pub fn unfocus_hidden(&self, on_screen: bool, other_view: bool, in_panels: &[EntityId], keep: &FocusHandle, window: &mut Window, cx: &App) -> bool {
             let Some(f) = next_terminal::focused(window, cx) else { return false };
-            if self.shown(on_screen, other_view, cx).is_some_and(|s| s == f) {
+            if self.shown(on_screen, other_view, cx).is_some_and(|s| s == f) || in_panels.contains(&f.entity_id()) {
                 return false;
             }
             window.focus(keep);
@@ -151,16 +181,57 @@ mod mac {
             Some(next_terminal::sweep().into_any_element())
         }
 
+        /// For an element drawn over the panels (a menu): a terminal under it is masked out there.
+        pub fn cover() -> Option<AnyElement> {
+            Some(next_terminal::cover().into_any_element())
+        }
+
         #[cfg(test)]
         pub fn beside_pane(&self) -> Option<Entity<TerminalPane>> {
             self.beside.clone()
         }
     }
+
+    /// A terminal panel, at Open a terminal (`spec`: what a layout says it had, the Mac app's `pane`).
+    pub fn new_panel(board: &SharedBoard, spec: Option<Map<String, Value>>, cx: &mut App) -> Entity<TerminalPanelView> {
+        next_terminal::terminal_panel(board.clone(), spec.map(next_terminal::Spec), cx)
+    }
+
+    /// its bar's title: the terminal's, else "Terminal"
+    pub fn panel_title(v: &Entity<TerminalPanelView>, cx: &App) -> String {
+        v.read(cx).title(cx)
+    }
+
+    /// what a layout keeps of it (the Mac app's `pane`): what it opened last
+    pub fn panel_spec(v: &Entity<TerminalPanelView>, cx: &App) -> Option<Map<String, Value>> {
+        v.read(cx).spec().map(|s| s.0.clone())
+    }
+
+    /// the pane it shows, for the window's accessibility tree and the keys
+    pub fn panel_pane(v: &Entity<TerminalPanelView>, cx: &App) -> Option<EntityId> {
+        v.read(cx).pane().map(|p| p.entity_id())
+    }
+
+    /// the terminal it shows (its id)
+    pub fn panel_shows(v: &Entity<TerminalPanelView>, cx: &App) -> Option<String> {
+        v.read(cx).shows(cx)
+    }
+
+    /// another place shows this terminal now: the panel lets it go
+    pub fn panel_let_go(v: &Entity<TerminalPanelView>, id: &str, cx: &mut App) {
+        v.update(cx, |v, cx| v.let_go(id, cx));
+    }
 }
+
+#[cfg(target_os = "macos")]
+pub use mac::{new_panel, panel_let_go, panel_pane, panel_shows, panel_spec, panel_title};
+#[cfg(not(target_os = "macos"))]
+pub use elsewhere::{new_panel, panel_let_go, panel_pane, panel_shows, panel_spec, panel_title};
 
 #[cfg(not(target_os = "macos"))]
 mod elsewhere {
     use super::*;
+    use gpui::Entity;
 
     /// No terminals here: Ghostty's view is the Mac's.
     #[derive(Default)]
@@ -169,6 +240,7 @@ mod elsewhere {
     impl Terminals {
         pub fn register(_: &mut Keys) {}
         pub fn set_settings(_: &Settings, _: &mut App) {}
+        pub fn set_terminal_config(_: &next_board::TerminalConfig, _: &mut App) {}
         pub fn focused(_: &Window, _: &App) -> bool {
             false
         }
@@ -178,15 +250,16 @@ mod elsewhere {
         pub fn run(&self, _: &str, _: bool, _: bool, _: &mut Window, _: &mut App) -> bool {
             false
         }
-        pub fn show(&mut self, _: Here, _: &mut Window, _: &mut App) -> Result<(), String> {
+        pub fn show(&mut self, _: Here, _: &mut Window, _: &mut App) -> Result<super::Shown, String> {
             Err("Terminals are on the Mac".into())
         }
+        pub fn let_go(&mut self, _: &str, _: &App) {}
         pub fn screen(&mut self, _: &SharedBoard, _: WindowId, cx: &mut App) -> (AnyView, FocusHandle) {
             use gpui::AppContext;
             let v = cx.new(|_| Nothing);
             (v.into(), cx.focus_handle())
         }
-        pub fn unfocus_hidden(&self, _: bool, _: bool, _: &FocusHandle, _: &mut Window, _: &App) -> bool {
+        pub fn unfocus_hidden(&self, _: bool, _: bool, _: &[EntityId], _: &FocusHandle, _: &mut Window, _: &App) -> bool {
             false
         }
         pub fn shown_ids(&self, _: bool, _: bool, _: &App) -> Vec<EntityId> {
@@ -198,7 +271,68 @@ mod elsewhere {
         pub fn sweep() -> Option<AnyElement> {
             None
         }
+        pub fn cover() -> Option<AnyElement> {
+            None
+        }
     }
+
+    /// What a terminal panel tells the window (next-terminal's, on the Mac).
+    #[derive(Clone, Debug, PartialEq)]
+    pub enum PanelEvent {
+        Took(String),
+        Close,
+        Back,
+    }
+
+    /// A terminal panel: here it only says terminals are the Mac's.
+    pub struct TerminalPanel {
+        focus: FocusHandle,
+    }
+
+    impl gpui::EventEmitter<PanelEvent> for TerminalPanel {}
+
+    impl gpui::Focusable for TerminalPanel {
+        fn focus_handle(&self, _: &App) -> FocusHandle {
+            self.focus.clone()
+        }
+    }
+
+    impl gpui::Render for TerminalPanel {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+            use gpui::{ParentElement, Styled};
+            gpui::div().size_full().flex().items_center().justify_center().child("Terminals are on the Mac")
+        }
+    }
+
+    impl next_ui::a11y::Screen for TerminalPanel {
+        fn rects(&self) -> next_ui::Rects {
+            next_ui::Rects::default()
+        }
+        fn fragment(&self, _: &App) -> next_ui::a11y::Fragment {
+            use next_ui::accesskit::{Node, NodeId, Role};
+            let mut n = Node::new(Role::Group);
+            n.set_label("Terminals are on the Mac");
+            next_ui::a11y::Fragment { root: NodeId(142_000), nodes: vec![(NodeId(142_000), n)], focus: None }
+        }
+    }
+
+    pub fn new_panel(_: &SharedBoard, _: Option<Map<String, Value>>, cx: &mut App) -> Entity<TerminalPanel> {
+        use gpui::AppContext;
+        cx.new(|cx| TerminalPanel { focus: cx.focus_handle() })
+    }
+    pub fn panel_title(_: &Entity<TerminalPanel>, _: &App) -> String {
+        "Terminal".into()
+    }
+    pub fn panel_spec(_: &Entity<TerminalPanel>, _: &App) -> Option<Map<String, Value>> {
+        None
+    }
+    pub fn panel_pane(_: &Entity<TerminalPanel>, _: &App) -> Option<EntityId> {
+        None
+    }
+    pub fn panel_shows(_: &Entity<TerminalPanel>, _: &App) -> Option<String> {
+        None
+    }
+    pub fn panel_let_go(_: &Entity<TerminalPanel>, _: &str, _: &mut App) {}
 
     struct Nothing;
 

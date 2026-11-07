@@ -206,7 +206,11 @@ pub fn words(l: &Line) -> (&'static str, String) {
                 Kind::Stat | Kind::Meter | Kind::Ring => {
                     let (v, max) = crate::blocks::stat_value(c);
                     let v = v.map(|v| next_posts::fmt::number(v, None)).unwrap_or_else(|| "–".into());
-                    if max > 0.0 { format!("{v} of {}", next_posts::fmt::number(max, None)) } else { v }
+                    match (crate::blocks::ring_detail(c).filter(|_| *k == Kind::Ring), max > 0.0) {
+                        (Some(line), _) => format!("{v}, {line}"),
+                        (None, true) => format!("{v} of {}", next_posts::fmt::number(max, None)),
+                        (None, false) => v,
+                    }
                 }
                 _ => next_trace::chart::summary(c, 12),
             });
@@ -244,10 +248,11 @@ pub fn words(l: &Line) -> (&'static str, String) {
 pub fn chart_kind(c: &pb::Chart) -> Kind {
     use pb::chart::Type;
     match c.r#type.as_known() {
-        Some(Type::TYPE_STAT) => match c.options.as_option().filter(|o| o.max.is_some_and(|m| m > 0.0)) {
-            Some(o) if o.ring => Kind::Ring,
-            Some(_) => Kind::Meter,
-            None => Kind::Stat,
+        // a ring is filled against `max`, or by its own `fill` with max left out (Today's Needs you and Asked)
+        Some(Type::TYPE_STAT) => match c.options.as_option() {
+            Some(o) if o.ring && (o.max.is_some_and(|m| m > 0.0) || o.fill.is_some()) => Kind::Ring,
+            Some(o) if o.max.is_some_and(|m| m > 0.0) => Kind::Meter,
+            _ => Kind::Stat,
         },
         Some(Type::TYPE_TABLE) | Some(Type::TYPE_UNSPECIFIED) | None => Kind::Table,
         _ => Kind::Chart,
@@ -454,6 +459,25 @@ mod tests {
         assert!(matches!(blocks_view(&[no_type])[0], Line::Chart(Kind::Table, _)), "no type: a table, the fallback");
         let max_zero = block(serde_json::json!({"chart": {"type": "TYPE_STAT", "options": {"max": 0.0, "ring": true}}}));
         assert!(matches!(blocks_view(&[max_zero])[0], Line::Chart(Kind::Stat, _)), "a ring needs a max");
+    }
+
+    /// Today's rings as core makes them (tests/test_typed_today.py): Needs you filled by its own `fill` with max left
+    /// out, Agents against max, each with its line in `data`'s detail column.
+    #[test]
+    fn todays_rings_fill_by_their_own_fill_and_say_their_line() {
+        let ring = |options: serde_json::Value, row: serde_json::Value| {
+            block(serde_json::json!({"chart": {"type": "TYPE_STAT", "title": "Needs you", "data": {"columns": ["value", "detail"], "rows": [row]},
+                "encoding": {"y": {"field": "value", "type": "FIELD_TYPE_QUANTITATIVE"}, "label": {"field": "detail", "type": "FIELD_TYPE_NOMINAL"}},
+                "options": options, "tone": "TONE_BAD"}}))
+        };
+        let lines = blocks_view(&[ring(serde_json::json!({"ring": true, "fill": 1.0 / 3.0}), serde_json::json!([1, "1 decision"])),
+            ring(serde_json::json!({"ring": true, "max": 3}), serde_json::json!([2, "2 busy"]))]);
+        let (Line::Chart(Kind::Ring, need), Line::Chart(Kind::Ring, agents)) = (&lines[0], &lines[1]) else { panic!("{lines:?}") };
+        assert!((crate::blocks::ring_fill(need) - 1.0 / 3.0).abs() < 1e-6, "its own fill");
+        assert!((crate::blocks::ring_fill(agents) - 2.0 / 3.0).abs() < 1e-6, "2 of 3");
+        assert_eq!(crate::blocks::ring_detail(need).as_deref(), Some("1 decision"));
+        assert_eq!(words(&lines[0]), ("ring", "Needs you. 1, 1 decision".into()));
+        assert_eq!(words(&lines[1]).1, "Needs you. 2, 2 busy", "its line, not 'of 3'");
     }
 
     #[test]

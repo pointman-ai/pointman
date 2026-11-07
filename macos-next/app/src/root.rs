@@ -25,7 +25,7 @@ use crate::links;
 use crate::menus::Run;
 use crate::columns::{Column, Which};
 use crate::sidebar::{self, Place, Row, Tone};
-use crate::terminals::{Here, Terminals};
+use crate::terminals::{Here, Shown, Terminals};
 use crate::thread;
 
 /// the panels right of the list (a child of this module: it reaches the window's fields)
@@ -33,6 +33,14 @@ use crate::thread;
 pub mod panels;
 #[path = "refs.rs"]
 pub mod refs;
+/// Jump To… (⌘K), a sheet over the window (a child of this module: it reaches the window's fields)
+#[path = "jump.rs"]
+pub mod jump;
+/// Keyboard Shortcuts (⌘/), a sheet over the window
+#[path = "keymap.rs"]
+pub mod keymap;
+#[path = "updates.rs"]
+pub mod updates;
 use panels::Panels;
 
 // accessibility node ids: the app shell's, all below 50,000 (screen crates have 100,000 and up)
@@ -77,6 +85,8 @@ impl Item {
 pub struct Root {
     pub board: SharedBoard,
     pub board_version: Cell<u64>,
+    /// your terminal panes' settings as the terminals have them (the board's `app.panes.terminal.*`)
+    terminal_config: next_board::TerminalConfig,
     settings_window: Option<AnyWindowHandle>,
     window_id: WindowId,
     /// the trace navigator and the telemetry board, made when their sidebar row is first opened
@@ -123,6 +133,10 @@ pub struct Root {
     pub reply: Entity<ReplyBox>,
     side_col: Entity<Column>,
     mid_col: Entity<Column>,
+    /// Today, in the middle column while it's the place (as the Swift app's content column has it)
+    pub today: Entity<next_today::TodayView>,
+    /// whether Today had the keys at the last draw (a click in it moves the keys to the list; a key elsewhere takes them)
+    today_keys: bool,
     /// the thread the reply box is open on
     reply_thread: Option<String>,
     pub rects: Rects,
@@ -144,6 +158,17 @@ pub struct Root {
     pub refs: Option<refs::Refs>,
     /// a click on one of its rows from the accessibility tree, opened on the next draw
     refs_deferred: Option<refs::Ref>,
+    /// Jump To… (⌘K) while its sheet is up (jump.rs)
+    pub jump: Option<jump::Jump>,
+    jump_deferred: Option<jump::Item>,
+    /// Keyboard Shortcuts' sheet is up (keymap.rs)
+    pub keymap: bool,
+    /// checking for a newer Pointman Next, and its prompt (updates.rs)
+    pub updater: next_updates::Updater,
+    /// when the prompt showed: a build that's out waits a moment before ↩ and Esc answer it
+    pub update_shown: Option<Instant>,
+    /// the last key pressed in the window: a build that's out is offered after a quiet moment
+    pub last_key: Instant,
     /// the node Root last said had the keys (`Screen::focus`): the tree is sent again when they move to another
     a11y_focus: Option<NodeId>,
 }
@@ -153,6 +178,9 @@ impl Root {
         let reply = next_reply::view(board.clone(), cx);
         let me = cx.weak_entity();
         let (side_col, mid_col) = (cx.new(|_| Column::new(me.clone(), Which::Side)), cx.new(|_| Column::new(me.clone(), Which::Middle)));
+        let today = next_today::view(board.clone(), cx);
+        a11y::add_screen_for(cx, window.window_handle().window_id(), &today);
+        cx.subscribe_in(&today, window, |r: &mut Root, _, e: &next_today::TodayEvent, window, cx| r.today_event(e, window, cx)).detach();
         Root::watch_reply(&reply, window.window_handle().window_id(), window, cx);
         reply.update(cx, |r, cx| r.set_vim(settings.vim, cx));
         let mut keys = Keys::builtin();
@@ -166,12 +194,17 @@ impl Root {
         Terminals::register(&mut keys);
         keys.adopt(&settings.keys);
         Terminals::set_settings(&settings, cx);
+        let terminal_config = board.borrow().terminal_config();
+        Terminals::set_terminal_config(&terminal_config, cx);
         let zoom = settings.zoom;
         let version = board.borrow().version();
         let mut root = Root {
             board_version: Cell::new(version),
+            terminal_config,
             side_col,
             mid_col,
+            today,
+            today_keys: false,
             settings_window: None,
             window_id: window.window_handle().window_id(),
             traces: None,
@@ -219,8 +252,15 @@ impl Root {
             deferred: None,
             refs: None,
             refs_deferred: None,
+            jump: None,
+            jump_deferred: None,
+            keymap: false,
+            updater: next_updates::Updater::for_launch(env!("CARGO_PKG_VERSION")),
+            update_shown: None,
+            last_key: Instant::now(),
             a11y_focus: None,
         };
+        root.publish_updates(cx);
         root.refresh_rows();
         root.open_place(Place::Today);
         zoom::apply(window, zoom);
@@ -314,6 +354,22 @@ impl Root {
             }
         }
         self.board_version.set(v);
+        // app.mac.updates, as Settings shows it
+        self.publish_updates(cx);
+        let tc = self.board.borrow().terminal_config();
+        if tc != self.terminal_config {
+            Terminals::set_terminal_config(&tc, cx);
+            self.terminal_config = tc;
+        }
+        self.today.update(cx, |t, cx| t.reload(cx));
+        // Pinned and Machines panels read the board again
+        for p in self.panels.held.values() {
+            match p {
+                panels::Panel::Pinned(v) => v.update(cx, |v, cx| v.reload(cx)),
+                panels::Panel::Machines(v) => v.update(cx, |v, cx| v.reload(cx)),
+                _ => {}
+            }
+        }
         self.refresh_rows();
         let open = self.current_thread();
         self.items = self.place_items(&self.place.clone());
@@ -378,6 +434,54 @@ impl Root {
     /// Opens a thread wherever it is: its channel, then the thread.
     fn open_thread_by_id(&mut self, thread: &str) {
         self.open_thread_found(thread);
+    }
+
+    // ---- Today
+
+    /// Takes the window to Today (its sidebar row picked, the middle column Today's), keeping the open thread.
+    fn go_today(&mut self) {
+        if let Some(ix) = self.rows.iter().position(|r| r.place() == Some(&Place::Today)) {
+            self.cursor = ix;
+        }
+        if self.place != Place::Today {
+            self.open_place(Place::Today);
+        }
+        self.area = Area::List;
+    }
+
+    /// What Today asks: a link opened (a card's thread stays beside Today when it's one of its threads), or the keys
+    /// back to the sidebar.
+    fn today_event(&mut self, e: &next_today::TodayEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match e {
+            next_today::TodayEvent::Left => {
+                self.area = Area::Sidebar;
+                window.focus(&self.focus);
+            }
+            next_today::TodayEvent::Open(link) => {
+                let here = match links::parse(link) {
+                    links::Link::Thread { thread, post } => {
+                        self.items.iter().position(|i| i.thread.as_deref() == Some(thread.as_str())).map(|ix| (ix, thread, post))
+                    }
+                    _ => None,
+                };
+                if let Some((ix, thread, post)) = here.filter(|_| self.place == Place::Today) {
+                    self.open_item(ix);
+                    if let Some(post) = post {
+                        self.reveal(&thread, &post);
+                    }
+                } else if let Some(place) = today_place(link) {
+                    if let Some(ix) = self.rows.iter().position(|r| r.place() == Some(&place)) {
+                        self.cursor = ix;
+                    }
+                    self.open_place(place);
+                } else if link.starts_with("messageboard://working") || link.starts_with("messageboard://machines") {
+                    self.status = links::not_here(if link.contains("working") { "working" } else { "machine" });
+                } else {
+                    self.open_link(link, cx);
+                }
+            }
+        }
+        cx.notify();
     }
 
     /// `open_thread_by_id`, saying whether it did: false, no channel here has it.
@@ -627,8 +731,26 @@ impl Root {
     /// (PanelKeys.swift): what you type goes on unasked, a sequence waits for its next key, a place's keys (sidebar.*,
     /// list.*, post.*) are taken only while that place has the keys, never while you type. True: it was ours.
     pub fn on_key(&mut self, ks: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.last_key = Instant::now();
+        // the updates prompt is over the window: ↩ and Esc are its (⌘ keys go on)
+        if self.updater.prompting && self.update_key(ks, cx) {
+            return true;
+        }
         // Esc while a panel is dragged by its bar: the drag ends, nothing moved
         if ks.key == "escape" && cx.has_active_drag() && self.cancel_panel_drag(window, cx) {
+            return true;
+        }
+        // Esc while a layout's menu is open (a right-click on its button): the menu closes
+        if ks.key == "escape" && ks.modifiers.number_of_modifiers() == 0 && self.panels.layout_menu.take().is_some() {
+            cx.notify();
+            return true;
+        }
+        // Keyboard Shortcuts' sheet is over the window: Esc and ↩ are its (⌘ keys go on)
+        if self.keymap && self.keymap_key(ks, window, cx) {
+            return true;
+        }
+        // Jump To's sheet is over the window: its keys first (⌘ keys go on)
+        if self.jump.is_some() && self.jump_key(ks, window, cx) {
             return true;
         }
         // Open a Reference…'s picker is over the window: its keys first (⌘ keys go on)
@@ -640,6 +762,11 @@ impl Root {
             && f.focus_handle(cx).is_focused(window)
             && !ks.modifiers.platform
         {
+            return false;
+        }
+        // Today has the keys: its own go to it (what's typed in its fields, Space ↩ ↑↓ ←, ⌘⌫ and ⌥⌘↑↓ on a todo, its
+        // history's arrows and Esc); other ⌘ keys go on to the window's
+        if self.place == Place::Today && self.today.read(cx).has_keys(window, cx) && next_today::owns(ks, self.today.read(cx), window, cx) {
             return false;
         }
         let Some(stroke) = Stroke::from_gpui(ks) else { return false };
@@ -755,6 +882,13 @@ impl Root {
                 self.open_settings(cx);
                 true
             }
+            // New Todo (⌃⌘N) and Todo History (⇧⌘Y): to Today, then its add field or its history
+            "today.add_todo" | "today.history" => {
+                self.go_today();
+                let today = self.today.clone();
+                today.update(cx, |t, cx| t.run(id, window, cx));
+                true
+            }
             "view.sidebar" => {
                 self.sidebar_shown = !self.sidebar_shown;
                 if !self.sidebar_shown && self.area == Area::Sidebar {
@@ -764,6 +898,7 @@ impl Root {
             }
             "view.refresh" | "view.force_reload" => {
                 self.board.borrow_mut().refresh();
+                self.today.update(cx, |t, cx| t.reload(cx));
                 self.refresh_rows();
                 let p = self.place.clone();
                 self.open_place(p);
@@ -902,6 +1037,9 @@ impl Root {
             }
             "view.terminal" => self.show_terminal(window, cx),
             "task.references" => self.open_references(window, cx),
+            "go.jump" => self.open_jump(window, cx),
+            "app.check_updates" => self.check_updates(window, cx),
+            "view.shortcuts" | "list.shortcuts" | "post.shortcuts" => self.open_keymap(window),
             t if t.starts_with("terminal.") => {
                 let (on, other) = (self.place == Place::Terminals, self.shows_view() && self.place != Place::Terminals);
                 self.terminals.run(t, on, other, window, cx)
@@ -956,14 +1094,27 @@ impl Root {
             on_screen: self.place == Place::Terminals,
             other_view: self.shows_view() && self.place != Place::Terminals,
             authors,
+            in_panels: self.panel_terminals(cx).0,
         };
         if !Terminals::focused(window, cx) {
             self.panels.typing_before_terminal = self.reply.focus_handle(cx).is_focused(window);
         }
         match self.terminals.show(here, window, cx) {
-            Ok(()) => {
+            Ok(Shown::Keys) => {
                 if !self.shows_view() {
                     self.area = Area::Thread;
+                }
+                true
+            }
+            Ok(Shown::InPanel(id)) => {
+                // its terminal panel takes the keys
+                let tile = self.panels.tiles.leaves().iter().find(|t| match t.content.key().and_then(|k| self.panels.held.get(&k)) {
+                    Some(panels::Panel::Terminal(v, _)) => crate::terminals::panel_shows(v, cx).as_deref() == Some(id.as_str()),
+                    _ => false,
+                }).map(|t| t.id);
+                if let Some(tile) = tile {
+                    self.panels.tiles.focus(tile);
+                    self.enter_panel(false, window, cx);
                 }
                 true
             }
@@ -1060,8 +1211,13 @@ impl Root {
             .border_r_1()
             .border_color(p.edge)
             .child(track(&self.rects, A_THREADS))
-            .child(div().px_3().py_2().font_weight(gpui::FontWeight::SEMIBOLD).child(self.place_title()))
-            .child(list(self.items_list.clone(), move |ix, _, cx| me.update(cx, |v, cx| v.item_row(ix, cx))).flex_1().w_full()).into_any_element()
+            // Today is its own screen in this column (its title its own), as the Swift app's content column has it
+            .when(self.place == Place::Today, |d| d.child(div().flex_1().min_h_0().w_full().child(self.today.clone())))
+            .when(self.place != Place::Today, |d| {
+                d.child(div().px_3().py_2().font_weight(gpui::FontWeight::SEMIBOLD).child(self.place_title()))
+                    .child(list(self.items_list.clone(), move |ix, _, cx| me.update(cx, |v, cx| v.item_row(ix, cx))).flex_1().w_full())
+            })
+            .into_any_element()
     }
 
     fn item_row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -1132,6 +1288,9 @@ impl Render for Root {
         if let Some(node) = self.deferred.take() {
             self.panel_act(node, window, cx);
         }
+        if let Some(item) = self.jump_deferred.take() {
+            self.open_jump_item(&item, window, cx);
+        }
         if let Some(r) = self.refs_deferred.take() {
             self.open_reference(&r, window, cx);
         }
@@ -1139,15 +1298,36 @@ impl Render for Root {
         let me = cx.entity();
         let title = self.current_thread().and_then(|_| self.item_ix.and_then(|i| self.items.get(i))).map(|i| i.title.clone());
 
+        // Today in the middle column: the keys in the list are Today's, and a click in Today puts them there
+        if self.place == Place::Today {
+            let mut has = self.today.read(cx).has_keys(window, cx);
+            if has && !self.today_keys && self.area != Area::List {
+                self.area = Area::List; // a click in Today
+            } else if has && self.area != Area::List {
+                window.focus(&self.focus); // the keys went on (the sidebar, the posts)
+                has = false;
+            } else if !has && self.area == Area::List && self.focus.is_focused(window) {
+                let today = self.today.clone();
+                today.update(cx, |t, cx| t.take_keys(window, cx));
+                has = true;
+            }
+            self.today_keys = has;
+        } else if std::mem::take(&mut self.today_keys) && self.today.read(cx).has_keys(window, cx) {
+            window.focus(&self.focus); // Today's gone from the column: its keys come back to the window
+        }
         let view = self.view_here(window, cx);
         let posts_view = self.posts_here(cx);
         let beside = if view.is_none() { self.terminals.beside(cx) } else { None };
         let (on_screen, other_view) = (self.place == Place::Terminals, self.shows_view() && self.place != Place::Terminals);
-        if self.terminals.unfocus_hidden(on_screen, other_view, &self.focus, window, cx) && !self.shows_view() {
+        let (_, panel_panes) = self.panel_terminals(cx);
+        if self.terminals.unfocus_hidden(on_screen, other_view, &panel_panes, &self.focus, window, cx) && !self.shows_view() {
             self.area = Area::List;
         }
         // the window's tree has the screens drawn now and no others: Root's own, then the one view or the open thread
         let mut shown = vec![me.entity_id()];
+        if self.place == Place::Today {
+            shown.push(self.today.entity_id());
+        }
         match &view {
             Some(v) => {
                 shown.push(v.entity_id());
@@ -1157,7 +1337,7 @@ impl Render for Root {
             None => {
                 shown.extend(self.posts_view.as_ref().filter(|_| posts_view.is_some()).map(|v| v.entity_id()));
                 shown.push(self.reply.entity_id());
-                shown.extend(self.panel_screens());
+                shown.extend(self.panel_screens(cx));
                 shown.extend(self.terminals.shown_ids(false, false, cx));
             }
         }
@@ -1289,6 +1469,9 @@ impl Render for Root {
             .when_some(view.clone(), |d, v| d.child(div().relative().flex_1().min_w_0().child(v)))
             .when(view.is_none(), |d| d.child(middle).child(detail))
             .children(self.references_element(cx))
+            .children(self.jump_element(cx))
+            .children(self.keymap_element(window, cx))
+            .children(self.update_element(cx))
             // last: a terminal this frame didn't draw comes off the window
             .children(Terminals::sweep())
     }
@@ -1528,7 +1711,7 @@ impl Screen for Root {
         })
     }
 
-    fn fragment(&self, _cx: &App) -> Fragment {
+    fn fragment(&self, cx: &App) -> Fragment {
         let rects = self.rects.borrow();
         let mut nodes = vec![];
         let bounds = |id: u64, n: &mut Node| {
@@ -1600,7 +1783,7 @@ impl Screen for Root {
             nodes.push((NodeId(A_DIVIDER), n));
         }
         drop(rects);
-        let (panels, focus) = if columns { self.panel_nodes(&mut nodes) } else { (None, None) };
+        let (panels, focus) = if columns { self.panel_nodes(&mut nodes, cx) } else { (None, None) };
         let mut root = Node::new(Role::Group);
         root.set_label("Pointman Next");
         let mut kids = vec![];
@@ -1619,6 +1802,30 @@ impl Screen for Root {
             Some((picker, field)) => {
                 kids.push(picker);
                 Some(field)
+            }
+            None => focus,
+        };
+        // Jump To's sheet, over the window: its field has the focus
+        let focus = match self.jump_nodes(&mut nodes) {
+            Some((sheet, field)) => {
+                kids.push(sheet);
+                Some(field)
+            }
+            None => focus,
+        };
+        // Keyboard Shortcuts' sheet, over the window, with the focus
+        let focus = match self.keymap_nodes(&mut nodes) {
+            Some(sheet) => {
+                kids.push(sheet);
+                Some(sheet)
+            }
+            None => focus,
+        };
+        // the updates prompt, over everything, with the focus
+        let focus = match self.update_nodes(&mut nodes) {
+            Some(prompt) => {
+                kids.push(prompt);
+                Some(prompt)
             }
             None => focus,
         };
@@ -1652,14 +1859,33 @@ impl Screen for Root {
                 self.open_item((i - A_THREAD_ROW) as usize);
                 true
             }
+            // a layout's button: its menu (the right-click's)
+            (A11yAction::ShowContextMenu, i) if (panels::A_LAYOUT0..panels::A_LAYOUT0 + 9).contains(&i) => {
+                self.show_layout_menu((i - panels::A_LAYOUT0) as usize, cx)
+            }
             (A11yAction::Click, i) if (panels::A_PANEL0..panels::A_PANELS_END).contains(&i) => self.panel_click(i),
             (A11yAction::Click, i) if (refs::A_REFS_ROW0..refs::A_REFS_ROW0 + 30).contains(&i) => self.references_click(i),
+            (A11yAction::Click, i) if (jump::A_JUMP_ROW0..jump::A_JUMP_ROW0 + 30).contains(&i) => self.jump_click(i),
+            (A11yAction::Click, updates::A_UPDATE_OK) => self.update_click(cx),
+            (A11yAction::Click, keymap::A_KEYMAP_DONE) if self.keymap => {
+                self.keymap = false;
+                true
+            }
             _ => false,
         };
         if handled {
             cx.notify();
         }
         handled
+    }
+}
+
+/// Today's own places a ring opens: Needs you's ring the Needs you list, Asked's the Inbox (its Asked of you).
+fn today_place(link: &str) -> Option<Place> {
+    match link.strip_prefix("messageboard://").or(link.strip_prefix("pointman://"))? {
+        "inbox" => Some(Place::NeedsYou),
+        "asked" => Some(Place::Inbox),
+        _ => None,
     }
 }
 
@@ -2041,8 +2267,9 @@ mod tests {
         assert_eq!(ax_focus(cx), (A_SIDE, Role::List), "after launch: the sidebar");
 
         // the keys move to the list and back with GPUI's focus staying on the window's handle: the tree's focus follows
+        // (Today is the place at launch, in the list's column: the keys go to its first todo)
         root.update_in(cx, |r, window, cx| r.run("focus.threads", window, cx));
-        assert_eq!(ax_focus(cx), (A_THREADS, Role::List), "the thread list");
+        assert_eq!(ax_focus(cx), (next_today::A_ROW0, Role::CheckBox), "Today's first todo");
         root.update_in(cx, |r, window, cx| r.run("focus.sidebar", window, cx));
         assert_eq!(ax_focus(cx), (A_SIDE, Role::List), "the sidebar again");
 
@@ -2067,6 +2294,209 @@ mod tests {
         // and the sidebar alone has them again
         root.update_in(cx, |r, window, cx| r.run("focus.sidebar", window, cx));
         assert_eq!(ax_focus(cx), (A_SIDE, Role::List), "the sidebar after the thread");
+    }
+
+    /// Keyboard Shortcuts: ⌘/ from anywhere and ? in the thread list open the sheet (a dialog in the tree, with the focus);
+    /// Esc closes it; ⌘K's "Keyboard Shortcuts" row opens it too.
+    #[gpui::test]
+    fn the_key_map_opens_by_its_keys_and_from_jump_to(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            next_theme::install(cx, "night");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(next_board::fixture(), Settings::default(), window, cx)
+        });
+        cx.update(|window, cx| {
+            a11y::add_screen(cx, &root);
+            window.focus(&root.read(cx).focus);
+        });
+        let sheet_focused = |cx: &mut gpui::VisualTestContext| ax_focus(cx).0 == keymap::A_KEYMAP;
+        assert!(key(&root, cx, "cmd-/"), "⌘/");
+        assert!(root.read_with(cx, |r, _| r.keymap));
+        assert!(sheet_focused(cx), "the sheet has the focus");
+        assert!(key(&root, cx, "escape"));
+        assert!(!root.read_with(cx, |r, _| r.keymap), "Esc closes it");
+        // ? in the thread list
+        root.update(cx, |r, _| {
+            r.open_place(Place::Inbox);
+            r.area = Area::List;
+        });
+        assert!(key(&root, cx, "shift-/"), "? (⇧/)");
+        assert!(root.read_with(cx, |r, _| r.keymap), "? in the list");
+        assert!(key(&root, cx, "escape"));
+        // from Jump To: "short" ↩
+        assert!(key(&root, cx, "cmd-k"));
+        for k in ["s", "h", "o", "r", "t"] {
+            key(&root, cx, k);
+        }
+        assert_eq!(root.read_with(cx, |r, _| r.jump_items().first().map(|i| i.title.clone())).as_deref(), Some("Keyboard Shortcuts"));
+        assert!(key(&root, cx, "enter"));
+        root.read_with(cx, |r, _| assert!(r.keymap && r.jump.is_none(), "Jump To gone, the key map up"));
+    }
+
+    fn updates_root(cx: &mut TestAppContext) -> (Entity<Root>, &mut gpui::VisualTestContext) {
+        cx.update(|cx| {
+            next_theme::install(cx, "night");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            let mut r = Root::new(next_board::fixture(), Settings::default(), window, cx);
+            // a release build: the fixture's list has a newer one of Next's (and a newer one of the Mac app's)
+            r.updater = next_updates::Updater::new(next_updates::Channel::Next, Some("202611061200".into()), "0.0.0", next_updates::Feed::Fixture);
+            r.publish_updates(cx);
+            r
+        });
+        cx.update(|window, cx| {
+            a11y::add_screen(cx, &root);
+            window.focus(&root.read(cx).focus);
+        });
+        (root, cx)
+    }
+
+    fn arm(root: &Entity<Root>, cx: &mut gpui::VisualTestContext) {
+        root.update(cx, |r, _| r.update_shown = Some(Instant::now() - next_updates::ARM_AFTER));
+    }
+
+    /// Check for Updates… (⌃⌘U): the prompt at once, over another sheet, Hide while it checks, then how it ended (Next's
+    /// own build, not the Mac app's newer one); the prompt has the focus; ↩ waits a moment for a build that's out, then
+    /// closes it; Settings › General › Updates says so.
+    #[gpui::test]
+    fn check_for_updates_shows_the_prompt_at_once_and_how_it_ended(cx: &mut TestAppContext) {
+        let (root, cx) = updates_root(cx);
+        let status = |cx: &mut gpui::VisualTestContext| cx.update(|_, cx| cx.global::<next_settings::rows::Updates>().status.clone());
+        assert_eq!(status(cx), "Not checked yet");
+        assert!(key(&root, cx, "cmd-/"), "the key map's sheet up first");
+        assert!(key(&root, cx, "ctrl-cmd-u"), "⌃⌘U");
+        root.read_with(cx, |r, _| {
+            assert!(r.updater.prompting && !r.keymap, "the prompt at once, the other sheet gone");
+            assert!(r.updater.busy());
+            assert_eq!(r.updater.button(), next_updates::Button::Hide);
+        });
+        cx.run_until_parked();
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.updater.title(), "Pointman Next 202611071030 is out", "Next's newest: not the Mac app's 202611071500");
+            assert!(r.updater.prompting, "asked: it shows how it ended");
+        });
+        assert_eq!(status(cx), "202611071030 is out");
+        assert_eq!(ax_focus(cx), (updates::A_UPDATE, Role::Dialog), "the prompt has the focus");
+        let ok = cx.update(|window, cx| a11y::nodes(cx, window.window_handle().window_id())).into_iter().find(|(n, _)| n.0 == updates::A_UPDATE_OK);
+        assert!(ok.as_ref().is_some_and(|(_, n)| n.label() == Some("OK") && n.is_disabled()), "OK, not armed yet");
+        root.update(cx, |r, _| r.update_shown = Some(Instant::now()));
+        assert!(key(&root, cx, "enter"), "the prompt's key");
+        assert!(root.read_with(cx, |r, _| r.updater.prompting), "↩ just after it shows does nothing");
+        assert!(key(&root, cx, "j"), "a plain key stops at the prompt");
+        assert!(!root.update(cx, |r, cx| r.update_key(&Keystroke::parse("cmd-k").unwrap(), cx)), "⌘ keys go on to the window");
+        arm(&root, cx);
+        assert!(key(&root, cx, "enter"));
+        root.read_with(cx, |r, _| {
+            assert!(!r.updater.prompting, "↩ is OK: closed");
+            assert_eq!(r.updater.seen.as_deref(), Some("202611071030"), "not offered again by itself");
+        });
+        assert_ne!(ax_focus(cx).0, updates::A_UPDATE);
+    }
+
+    /// A build that's out, found by the check by itself, waits for a quiet moment: not just after a key, not while a
+    /// reply is half typed, not under another sheet; then the prompt shows, Esc waits a moment and then closes it,
+    /// and the next check by itself doesn't offer it again.
+    #[gpui::test]
+    fn updates_a_build_thats_out_waits_for_a_quiet_moment(cx: &mut TestAppContext) {
+        let (root, cx) = updates_root(cx);
+        let quiet = |root: &Entity<Root>, cx: &mut gpui::VisualTestContext| root.update(cx, |r, _| r.last_key = Instant::now() - next_updates::QUIET_FOR);
+        let check = |root: &Entity<Root>, cx: &mut gpui::VisualTestContext| {
+            root.update_in(cx, |r, window, cx| {
+                let feed = r.updater.begin_by_itself(jiff::Timestamp::now()).expect("it checks");
+                r.updates_read(feed.read(), window, cx);
+            })
+        };
+        let offered = |root: &Entity<Root>, cx: &mut gpui::VisualTestContext| root.update_in(cx, |r, window, cx| r.offer_if_quiet(window, cx) && r.updater.prompting);
+        check(&root, cx);
+        assert!(!root.read_with(cx, |r, _| r.updater.prompting), "a key a moment ago (the window's opening): it waits");
+        // a reply half typed
+        root.update(cx, |r, cx| {
+            r.reply.update(cx, |b, cx| {
+                b.set_drafts(next_reply::drafts::Drafts::in_memory()); // not your drafts file
+                b.open(Target::thread("thr_28818"), cx)
+            })
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.simulate_input("hi");
+        assert_eq!(cx.read_entity(&root, |r, cx| r.reply.read(cx).text(cx)), "hi");
+        quiet(&root, cx);
+        assert!(!offered(&root, cx), "a reply half typed: it waits");
+        root.update_in(cx, |r, window, cx| {
+            r.reply.update(cx, |b, cx| b.input().update(cx, |i, cx| i.set_text("", cx)));
+            window.focus(&r.focus);
+        });
+        // another sheet up
+        assert!(key(&root, cx, "cmd-/"));
+        quiet(&root, cx);
+        assert!(!offered(&root, cx), "under the key map: it waits");
+        assert!(key(&root, cx, "escape"));
+        quiet(&root, cx);
+        assert!(offered(&root, cx), "quiet, nothing typed, no sheet: the prompt");
+        assert!(key(&root, cx, "escape"));
+        assert!(root.read_with(cx, |r, _| r.updater.prompting), "Esc just after it shows does nothing");
+        arm(&root, cx);
+        assert!(key(&root, cx, "escape"));
+        assert!(!root.read_with(cx, |r, _| r.updater.prompting), "then Esc closes it");
+        // four hours on, the same build: not again
+        check(&root, cx);
+        quiet(&root, cx);
+        assert!(!offered(&root, cx));
+    }
+
+    /// Today is the middle column's while it's the place (the Swift app's content column), with the open thread beside it:
+    /// a Waiting on you card opens its thread there and Today stays; Needs you's ring opens the Needs you list; ← on a
+    /// todo gives the keys back to the sidebar; Today is in the tree only while it's shown.
+    #[gpui::test]
+    fn today_is_the_middle_column_and_its_cards_open_beside_it(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            next_theme::install(cx, "night");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(next_board::fixture(), Settings::default(), window, cx)
+        });
+        cx.update(|window, cx| {
+            a11y::add_screen(cx, &root);
+            window.focus(&root.read(cx).focus);
+        });
+        let in_tree = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.update(|window, cx| a11y::nodes(cx, window.window_handle().window_id()).iter().any(|(n, _)| n.0 == next_today::A_ROOT))
+        };
+        assert_eq!(root.read_with(cx, |r, _| r.place.clone()), Place::Today);
+        assert!(in_tree(cx), "Today is drawn, in the tree");
+        let cards: Vec<String> = root.read_with(cx, |r, _| r.items.iter().filter_map(|i| i.thread.clone()).collect());
+        assert!(cards.len() >= 2, "Waiting on you's threads: {cards:?}");
+        let second = cards[1].clone();
+        let link = format!("messageboard://thread/{}", second.trim_start_matches("thr_"));
+        root.update_in(cx, |r, window, cx| r.today_event(&next_today::TodayEvent::Open(link), window, cx));
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.place, Place::Today, "Today stays");
+            assert_eq!(r.current_thread().as_deref(), Some(second.as_str()), "the card's thread beside it");
+        });
+        // the keys into Today: its first todo; ← gives them back to the sidebar
+        root.update_in(cx, |r, window, cx| r.run("focus.threads", window, cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert!(cx.update(|window, cx| root.read(cx).today.read(cx).has_keys(window, cx)), "Today has the keys");
+        cx.simulate_keystrokes("left");
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert_eq!(root.read_with(cx, |r, _| r.area), Area::Sidebar);
+        assert!(cx.update(|window, cx| root.read(cx).focus.is_focused(window)), "the window's handle has them");
+        // Needs you's ring: the Needs you list, and Today leaves the tree
+        root.update_in(cx, |r, window, cx| r.today_event(&next_today::TodayEvent::Open("messageboard://inbox".into()), window, cx));
+        assert_eq!(root.read_with(cx, |r, _| r.place.clone()), Place::NeedsYou);
+        assert!(!in_tree(cx), "Today isn't shown: not in the tree");
+        // New Todo from there: back to Today, typing
+        root.update_in(cx, |r, window, cx| r.run("today.add_todo", window, cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert_eq!(root.read_with(cx, |r, _| r.place.clone()), Place::Today);
+        assert!(cx.update(|window, cx| root.read(cx).today.read(cx).typing(window, cx)));
     }
 
     #[gpui::test]

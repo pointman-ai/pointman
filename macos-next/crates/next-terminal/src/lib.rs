@@ -23,9 +23,11 @@
 pub mod engine;
 pub mod ghostty;
 pub mod host;
+pub mod panel;
 pub mod pty;
 pub mod view;
 
+pub use panel::{PanelEvent, Spec, TerminalPanelView, terminal_panel};
 pub use view::{TerminalsView, terminals_view};
 
 use std::cell::RefCell;
@@ -259,11 +261,30 @@ pub fn set_settings(s: &Settings, cx: &mut App) {
     cx.set_global(TermSettings(s.clone()));
 }
 
-/// The look terminals have here now: the theme's colours, your settings' font.
+/// Your terminal panes' settings (`app.panes.terminal.*`), with the theme `theme` names, found once here rather than on
+/// every frame.
+#[derive(Default)]
+struct TermConfig {
+    config: next_board::TerminalConfig,
+    theme: Option<next_theme::Palette>,
+}
+
+impl gpui::Global for TermConfig {}
+
+/// Your terminal panes' settings as the board has them now (`Board::terminal_config`): every pane's colours and
+/// opacity follow on their next frame.
+pub fn set_terminal_config(cfg: &next_board::TerminalConfig, cx: &mut App) {
+    cx.set_global(TermConfig { config: cfg.clone(), theme: engine::terminal_theme(&cfg.theme) });
+}
+
+/// The look terminals have here now: the colours of your terminal theme (the theme showing's, for Automatic), your
+/// terminal opacity, your settings' font.
 pub fn look(cx: &App) -> engine::Look {
-    match cx.try_global::<TermSettings>() {
-        Some(s) => engine::Look::of(palette(cx), &s.0),
-        None => engine::Look::of(palette(cx), &Settings::default()),
+    let default = Settings::default();
+    let s = cx.try_global::<TermSettings>().map_or(&default, |s| &s.0);
+    match cx.try_global::<TermConfig>() {
+        Some(c) => engine::Look::with(palette(cx), c.theme.as_ref(), s, c.config.opacity),
+        None => engine::Look::of(palette(cx), s),
     }
 }
 
@@ -364,6 +385,29 @@ impl TerminalPane {
             self.phase = Phase::Live;
             cx.notify();
         }
+    }
+
+    /// The program ended (its stream closed, or the shell exited) with its code: the pane says so.
+    pub fn ended(&mut self, code: i32, cx: &mut Context<Self>) {
+        if let Some(h) = &self.host {
+            h.exited(code as u32, 0);
+        }
+        self.phase = Phase::Closed(code);
+        cx.notify();
+    }
+
+    /// Done with it from outside (its panel moved on when it ended): as Done in its bar, it starts again when it's next
+    /// asked for.
+    pub fn dismiss(&mut self, cx: &mut Context<Self>) {
+        self.host = None;
+        self.pty = None;
+        self.phase = Phase::Done;
+        cx.notify();
+    }
+
+    /// the board's terminal it shows
+    pub fn terminal(&self) -> &Terminal {
+        &self.terminal
     }
 
     fn set_keys_on(&mut self, on: bool) {
@@ -510,12 +554,7 @@ impl TerminalPane {
                     cx.open_url(&u);
                 }
             }
-            Event::Exited(code) => {
-                if let Some(h) = &self.host {
-                    h.exited(code as u32, 0);
-                }
-                self.phase = Phase::Closed(code);
-            }
+            Event::Exited(code) => self.ended(code, cx),
             Event::Key { keycode, text, mods } => self.stats.keys.push((keycode, text, mods)),
         }
         cx.notify();
@@ -698,6 +737,8 @@ impl Render for TerminalPane {
             engine::use_look(&look);
         }
         let bg: Hsla = look.background_rgba().into();
+        let margin: Hsla = look.margin_rgba().into();
+        let see_through = look.see_through();
         let host = self.host.clone();
         let host2 = self.host.clone();
         let wid = gpui::Window::window_handle(window).window_id();
@@ -707,7 +748,22 @@ impl Render for TerminalPane {
             .id("terminal-screen")
             .relative()
             .flex_1()
-            .bg(bg)
+            // solid: the slot is the terminal's colour, under it too; see-through: only the slot round it, at the
+            // opacity, as Ghostty fills its own frame at the same (filled under it as well, the two would add up)
+            .when(!see_through, |d| d.bg(bg))
+            .when(see_through, |d| {
+                d.child(
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, _, window, _| {
+                            let w = rems(INSET).to_pixels(window.rem_size());
+                            window.paint_quad(gpui::quad(bounds, Pixels::ZERO, gpui::transparent_black(), w, margin, gpui::BorderStyle::Solid));
+                        },
+                    )
+                    .absolute()
+                    .size_full(),
+                )
+            })
             .track_focus(&self.focus)
             .key_context("Terminal")
             .child(track(&self.rects, A_SCREEN))

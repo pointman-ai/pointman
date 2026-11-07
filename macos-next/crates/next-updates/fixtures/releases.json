@@ -1,0 +1,237 @@
+[
+ {
+  "tag_name": "next-0.0.0-202611071640",
+  "name": "Pointman Next 0.0.0-202611071640",
+  "draft": true,
+  "prerelease": false,
+  "html_url": "https://github.com/pointman-ai/pointman-releases/releases/tag/next-0.0.0-202611071640",
+  "published_at": "2026-11-07T10:30:00Z",
+  "assets": [
+   {
+    "name": "Pointman-Next-0.0.0-202611071640.dmg",
+    "browser_download_url": "https://github.com/pointman-ai/pointman-releases/releases/download/next-0.0.0-202611071640/Pointman-Next-0.0.0-202611071640.dmg",
+    "size": 41250331
+   },
+   {
+    "name": "Pointman-Next-0.0.0-202611071640.dmg.sha256",
+    "browser_download_url": "https://github.com/pointman-ai/pointman-releases/releases/download/next-0.0.0-202611071640/Pointman-Next-0.0.0-202611071640.dmg.sha256",
+    "size": 98
+   }
+  ]
+ },
+ {
+  "tag_name": "mac-0.1.0-202611071500",
+  "name": "Pointman for Mac 0.1.0-202611071500",
+  "draft": false,
+  "prerelease": false,
+  "html_url": "https://github.com/pointman-ai/pointman-releases/releases/tag/mac-0.1.0-202611071500",
+  "published_at": "2026-11-07T10:30:00Z",
+  "assets": [
+   {
+    "name": "Pointman-0.1.0-202611071500.dmg",
+    "browser_download_url": "https://github.com/pointman-ai/pointman-releases/releases/download/mac-0.1.0-202611071500/Pointman-0.1.0-202611071500.dmg",
+    "size": 55174075
+   },
+   {
+    "name": "Pointman.dmg",
+    "browser_download_url": "https://github.com/pointman-ai/pointman-releases/releases/download/mac-0.1.0-202611071500/Pointman.dmg",
+    "size": 55174075
+   },
+   {
+    "name": "Pointman-0.1.0-202611071500.dmg.sha256",
+    "browser_download_url": "https://github.com/pointman-ai/pointman-releases/releases/download/mac-0.1.0-202611071500/Pointman-0.1.0-202611071500.dmg.sha256",
+    "size": 98
+   }
+  ]
+ },
+ {
+  "tag_name": "next-0.0.0-202611071200",
+  "name": "Pointman Next 0.0.0-202611071200",
+  "draft": false,
+  "prerelease": true,
+  "html_url": "https://github.com/pointman-ai/pointman-releases/releases/tag/next-0.0.0-202611071200",
+  "published_at": "2026-11-07T10:30:00Z",
+  "assets": [
+   {
+    "name": "Pointman-Next-0.0.0-202611071200.dmg",
+    "browser_download_url": "https://github.com/pointman-ai/pointman-releases/releases/download/next-0.0.0-202611071200/Pointman-Next-0.0.0-202611071200.dmg",
+    "size": 41250331
+   },
+   {
+    "name": "Pointman-Next-0.0.0-202611071200.dmg.sha256",
+    "browser_download_url": "https://github.com/pointman-ai/pointman-releases/releases/download/next-0.0.0-202611071200/Pointman-Next-0.0.0-202611071200.dmg.sha256",
+    "size": 98
+   }
+  ]
+ },
+ {
+  "tag_name": "next-0.0.0-202611071100",
+  "name": "Pointman Next 0.0.0-202611071100",
+  "draft": false,
+  "prerelease": false,
+  "html_url": "https://github.com/pointman-ai/pointman-releases/releases/tag/next-0.0.0-202611071100",
+  "published_at": "2026-11-07T10:30:00Z",
+  "assets": [
+   {
+    "name": "Pointman-Next-0.0.0-202611071100.dmg",
+    "browser_download_url": "https://github.com/pointman-ai/pointman-releases/releases/download/next-0.0.0-202611071100/Pointman-Next-0.0.0-202611071100.dmg",
+    "size": 41250331
+   }
+  ]
+ },
+ {
+  "tag_name": "cli-0.1.0-202611071045",
+  "name": "Pointman CLI 0.1.0-202611071045",
+  "draft": false,
+  "prerelease": false,
+  "html_url": "https://github.com/pointman-ai/pointman-releases/releases/tag/cli-0.1.0-202611071045",
+  "published_at": "2026-11-07T10:30:00Z",
+  "assets": [
+   {
+    "name": "pointman-0.1.0-202611071045-aarch64-apple-darwin.tar.gz",
+    "browser_download_url": "https://github.com/pointman-ai/pointman-releases/releases/download/cli-0.1.0-202611071045/pointman-0.1.0-202611071045-aarch64-apple-darwin.tar.gz",
+    "size": 55174075
+   },
+   {
+    "name": "pointman-0.1.0-202611071045-aarch64-apple-darwin.tar.gz.sha256",
+    "browser_download_url": "https://github.com/pointman-ai/pointman-releases/releases/download/cli-0.1.0-202611071045/pointman-0.1.0-202611071045-aarch64-apple-darwin.tar.gz.sha256",
+    "size": 98
+   }
+  ]
+ },
+ {
+  "tag_name": "next-0.0.0-202611071030",
+  "name": "Pointman Next 0.0.0-202611071030",
+  "draft": false,
+  "prerelease": false,
+  "html_url": "https://github.com/pointman-ai/pointman-releases/releases/tag/next-0.0.0-202611071030",
+  "published_at": "2026-11-07T10:30:00Z",
+  "assets": [
+   {
+    "name": "Pointman-Next-0.0.0-202611071030.dmg",
+    "browser_download_url": "https://github.com/pointman-ai/pointman-releases/releases/download/next-0.0.0-202611071030/Pointman-Next-0.0.0-202611071030.dmg",
+    "size": 41250331
+   },
+   {
+    "name": "Pointman-Next-0.0.0-202611071030.dmg.sha256",
+    "browser_download_url": "https://github.com/pointman-ai/pointman-releases/releases/download/next-0.0.0-202611071030/Pointman-Next-0.0.0-202611071030.dmg.sha256",
+    "size": 98
+   }
+  ]
+ },
+ {
+  "tag_name": "mac-0.1.0-202611070905",
+  "name": "Pointman for Mac 0.1.0-202611070905",
+  "draft": false,
+  "prerelease": false,
+  "html_url": "https://github.com/pointman-ai/pointman-releases/releases/tag/mac-0.1.0-202611070905",
+  "published_at": "2026-11-07T10:30:00Z",
+  "assets": [
+   {
+    "name": "Pointman-0.1.0-202611070905.dmg",
+    "browser_download_url": "https://github.com/pointman-ai/pointman-releases/releases/download/mac-0.1.0-202611070905/Pointman-0.1.0-202611070905.dmg",
+    "size": 55174075
+   },
+   {
+    "name": "Pointman.dmg",
+    "browser_download_url": "https://github.com/pointman-ai/pointman-releases/releases/download/mac-0.1.0-202611070905/Pointman.dmg",
+    "size": 55174075
+   },
+   {
+    "name": "Pointman-0.1.0-202611070905.dmg.sha256",
+    "browser_download_url": "https://github.com/pointman-ai/pointman-releases/releases/download/mac-0.1.0-202611070905/Pointman-0.1.0-202611070905.dmg.sha256",
+    "size": 98
+   }
+  ]
+ },
+ {
+  "tag_name": "next-0.0.0-202611061200",
+  "name": "Pointman Next 0.0.0-202611061200",
+  "draft": false,
+  "prerelease": false,
+  "html_url": "https://github.com/pointman-ai/pointman-releases/releases/tag/next-0.0.0-202611061200",
+  "published_at": "2026-11-07T10:30:00Z",
+  "assets": [
+   {
+    "name": "Pointman-Next-0.0.0-202611061200.dmg",
+    "browser_download_url": "https://github.com/pointman-ai/pointman-releases/releases/download/next-0.0.0-202611061200/Pointman-Next-0.0.0-202611061200.dmg",
+    "size": 41250331
+   },
+   {
+    "name": "Pointman-Next-0.0.0-202611061200.dmg.sha256",
+    "browser_download_url": "https://github.com/pointman-ai/pointman-releases/releases/download/next-0.0.0-202611061200/Pointman-Next-0.0.0-202611061200.dmg.sha256",
+    "size": 98
+   }
+  ]
+ },
+ {
+  "tag_name": "mac-0.1.0-202611061830",
+  "name": "Pointman for Mac 0.1.0-202611061830",
+  "draft": false,
+  "prerelease": false,
+  "html_url": "https://github.com/pointman-ai/pointman-releases/releases/tag/mac-0.1.0-202611061830",
+  "published_at": "2026-11-07T10:30:00Z",
+  "assets": [
+   {
+    "name": "Pointman-Next-0.1.0-202611061830.dmg",
+    "browser_download_url": "https://github.com/pointman-ai/pointman-releases/releases/download/mac-0.1.0-202611061830/Pointman-Next-0.1.0-202611061830.dmg",
+    "size": 55174075
+   },
+   {
+    "name": "Pointman.dmg",
+    "browser_download_url": "https://github.com/pointman-ai/pointman-releases/releases/download/mac-0.1.0-202611061830/Pointman.dmg",
+    "size": 55174075
+   },
+   {
+    "name": "Pointman-Next-0.1.0-202611061830.dmg.sha256",
+    "browser_download_url": "https://github.com/pointman-ai/pointman-releases/releases/download/mac-0.1.0-202611061830/Pointman-Next-0.1.0-202611061830.dmg.sha256",
+    "size": 98
+   }
+  ]
+ },
+ {
+  "tag_name": "next-0.0.0-latest",
+  "name": "Pointman Next 0.0.0-latest",
+  "draft": false,
+  "prerelease": false,
+  "html_url": "https://github.com/pointman-ai/pointman-releases/releases/tag/next-0.0.0-latest",
+  "published_at": "2026-11-07T10:30:00Z",
+  "assets": [
+   {
+    "name": "Pointman-Next-0.0.0-latest.dmg",
+    "browser_download_url": "https://github.com/pointman-ai/pointman-releases/releases/download/next-0.0.0-latest/Pointman-Next-0.0.0-latest.dmg",
+    "size": 41250331
+   },
+   {
+    "name": "Pointman-Next-0.0.0-latest.dmg.sha256",
+    "browser_download_url": "https://github.com/pointman-ai/pointman-releases/releases/download/next-0.0.0-latest/Pointman-Next-0.0.0-latest.dmg.sha256",
+    "size": 98
+   }
+  ]
+ },
+ {
+  "tag_name": "mac-0.1.0-202611050800",
+  "name": "Pointman for Mac 0.1.0-202611050800",
+  "draft": false,
+  "prerelease": false,
+  "html_url": "https://github.com/pointman-ai/pointman-releases/releases/tag/mac-0.1.0-202611050800",
+  "published_at": "2026-11-07T10:30:00Z",
+  "assets": [
+   {
+    "name": "Pointman-0.1.0-202611050800.dmg",
+    "browser_download_url": "https://github.com/pointman-ai/pointman-releases/releases/download/mac-0.1.0-202611050800/Pointman-0.1.0-202611050800.dmg",
+    "size": 55174075
+   },
+   {
+    "name": "Pointman.dmg",
+    "browser_download_url": "https://github.com/pointman-ai/pointman-releases/releases/download/mac-0.1.0-202611050800/Pointman.dmg",
+    "size": 55174075
+   },
+   {
+    "name": "Pointman-0.1.0-202611050800.dmg.sha256",
+    "browser_download_url": "https://github.com/pointman-ai/pointman-releases/releases/download/mac-0.1.0-202611050800/Pointman-0.1.0-202611050800.dmg.sha256",
+    "size": 98
+   }
+  ]
+ }
+]

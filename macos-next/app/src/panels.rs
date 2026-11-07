@@ -25,6 +25,7 @@ use serde_json::{Map, Value};
 
 use super::{Area, Root};
 use crate::kept::{self, SAxis, SNode, SPanel, Saved, SavedLayout, Store, What};
+use crate::terminals::{self, PanelEvent, TerminalPanel};
 
 /// the panels' node ids: 40_000 to 49_999. A panel's: 40_100 + 40 a place (its tile id mod 200) + one of these
 pub const A_PANELS: u64 = 40_000;
@@ -44,6 +45,9 @@ pub const A_LAYOUT_NAME: u64 = 49_911;
 pub const A_LAYOUT_SAVE: u64 = 49_912;
 pub const A_LAYOUT_UPDATE: u64 = 49_913;
 pub const A_LAYOUT_CANCEL: u64 = 49_914;
+/// a layout's menu (a right-click on its button, Swift's contextMenu): Save the Window Here, Delete
+pub const A_LAYOUT_MENU_SAVE: u64 = 49_915;
+pub const A_LAYOUT_MENU_DELETE: u64 = 49_916;
 pub const A_PANELS_END: u64 = 50_000;
 
 pub fn panel_node(tile: TileId, part: u64) -> u64 {
@@ -77,14 +81,14 @@ pub const ROWS: [(Kind, &str, Option<&str>); 14] = [
     (Kind::Thread, "Thread", None),
     (Kind::Project, "Project", None),
     (Kind::Rota, "Rota", Some("not in Next yet")),
-    (Kind::Terminal, "Terminal", Some("terminal panels are next-terminal's, not in a panel yet")),
+    (Kind::Terminal, "Terminal", None),
     (Kind::File, "File", Some("from a post's file")),
     (Kind::Artifact, "Artifact", Some("from a post's file")),
     (Kind::Inbox, "Inbox", Some("not in Next yet")),
     (Kind::NeedsYou, "Needs you", Some("not in Next yet")),
-    (Kind::Machines, "Machines", Some("not in Next yet")),
+    (Kind::Machines, "Machines", None),
     (Kind::Usage, "Usage", Some("not in Next yet")),
-    (Kind::Pinned, "Pinned", Some("not in Next yet")),
+    (Kind::Pinned, "Pinned", None),
     (Kind::Workflows, "Workflows", None),
     (Kind::Extensions, "Extensions", None),
     (Kind::Traces, "Traces", None),
@@ -110,6 +114,13 @@ pub enum Panel {
     Trace(Entity<next_trace::TraceView>, String),
     /// the panes extensions have open (Extensions): the fixture's, or the live board's as its stream brings them
     Panes(Entity<next_panes::PanesView>),
+    /// a terminal (TerminalPanel.swift): one of the board's, or Open a terminal; and what a layout said it held, kept as
+    /// it came until it opens another
+    Terminal(Entity<TerminalPanel>, Option<Map<String, Value>>),
+    /// your pinned posts and side threads (PinnedListView.swift), read-only
+    Pinned(Entity<next_pinned::PinnedView>),
+    /// your machines: what's wrong first, each with its nodes (ThreadListView.swift's MachinesListView), read-only
+    Machines(Entity<next_machines::MachinesView>),
     /// a panel the Mac app left that Next can't show yet (a terminal, a file, a page…): kept as it came, so saving the
     /// window doesn't lose it
     Kept(Map<String, Value>),
@@ -150,6 +161,8 @@ pub struct Panels {
     pub kept: Vec<u8>,
     /// Save Layout's name field, while it's open (⇧⌘S)
     pub naming: Option<Entity<next_ui::text_input::TextInput>>,
+    /// the layout whose menu is open (a right-click on its button)
+    pub layout_menu: Option<usize>,
     next: u64,
 }
 
@@ -176,6 +189,7 @@ impl Panels {
             store: Store::None,
             kept: vec![],
             naming: None,
+            layout_menu: None,
             next: 2,
         }
     }
@@ -215,6 +229,9 @@ impl Panels {
             Panel::Traces(v) => Some(v.focus_handle(cx)),
             Panel::Trace(v, _) => Some(v.focus_handle(cx)),
             Panel::Panes(v) => Some(v.focus_handle(cx)),
+            Panel::Terminal(v, _) => Some(v.focus_handle(cx)),
+            Panel::Pinned(v) => Some(v.focus_handle(cx)),
+            Panel::Machines(v) => Some(v.focus_handle(cx)),
             Panel::Thread(_) | Panel::Kept(_) => None,
         }
     }
@@ -427,6 +444,12 @@ impl Root {
             window.focus(&self.focus);
             return;
         };
+        // Pinned and Machines: the keys on their selected row, else the first (PinnedListView's `asked`)
+        match self.panels.held.get(&key) {
+            Some(Panel::Pinned(v)) => return v.update(cx, |v, cx| v.take_keys(window, cx)),
+            Some(Panel::Machines(v)) => return v.update(cx, |v, cx| v.take_keys(window, cx)),
+            _ => {}
+        }
         if let Some(handle) = self.panels.focused_view(cx) {
             window.focus(&handle);
             return;
@@ -521,6 +544,20 @@ impl Root {
                 let v = next_panes::view(board, cx);
                 next_ui::a11y::add_screen_for(cx, wid, &v);
                 Panel::Panes(v)
+            }
+            Kind::Terminal => return self.terminal_panel(None, window, cx),
+            Kind::Pinned => {
+                let v = next_pinned::view(board, cx);
+                v.update(cx, |v, _| v.adopt_keys(&self.settings.keys));
+                next_ui::a11y::add_screen_for(cx, wid, &v);
+                Root::watch_pinned(&v, window, cx);
+                Panel::Pinned(v)
+            }
+            Kind::Machines => {
+                let v = next_machines::view(board, cx);
+                next_ui::a11y::add_screen_for(cx, wid, &v);
+                Root::watch_machines(&v, window, cx);
+                Panel::Machines(v)
             }
             _ => return None,
         };
@@ -749,7 +786,14 @@ impl Root {
                 .on_click(cx.listener(move |r, _, window, cx| {
                     r.use_layout(i, window, cx);
                     cx.notify();
-                }));
+                }))
+                .on_mouse_down(
+                    gpui::MouseButton::Right,
+                    cx.listener(move |r, _, _, cx| {
+                        r.show_layout_menu(i, cx);
+                    }),
+                )
+                .when(self.panels.layout_menu == Some(i), |d| d.child(self.layout_menu(i, cx)));
             line = line.child(chip);
         }
         let add = button("layout-add", 0, A_LAYOUT_ADD, "+".into(), &self.rects).on_click(cx.listener(|r, _, window, cx| {
@@ -764,6 +808,86 @@ impl Root {
                 None => format!("{} has changes", l.name),
             });
         line.child(add).child(div().flex_1()).children(hint).into_any_element()
+    }
+
+    /// A layout's menu (Swift's contextMenu on its button): Save the Window Here, and Delete while there's another.
+    pub(super) fn show_layout_menu(&mut self, i: usize, cx: &mut Context<Self>) -> bool {
+        if i >= self.panels.layouts.len() {
+            return false;
+        }
+        self.panels.layout_menu = Some(i);
+        cx.notify();
+        true
+    }
+
+    /// Save the Window Here: the layout is the window as it is now, under its own name and number.
+    pub(super) fn save_window_here(&mut self, i: usize, cx: &mut Context<Self>) -> bool {
+        self.panels.layout_menu = None;
+        let Some(name) = self.panels.layouts.get(i).map(|l| l.name.clone()) else { return false };
+        let done = self.save_layout(&name, Some(i), cx);
+        self.keep_panels(cx);
+        cx.notify();
+        done
+    }
+
+    /// Delete: the layout goes (not the last one), and the ones after it move up a number.
+    pub(super) fn delete_layout_here(&mut self, i: usize, cx: &mut Context<Self>) -> bool {
+        self.panels.layout_menu = None;
+        let done = self.delete_layout(i);
+        self.keep_panels(cx);
+        cx.notify();
+        done
+    }
+
+    /// The menu over layout `i`'s button: drawn over everything (a terminal under it too), closed by a click elsewhere.
+    fn layout_menu(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
+        let p = palette(cx).clone();
+        let item = |id: &'static str, node: u64, label: &'static str, rects: &next_ui::Rects| {
+            div()
+                .id(id)
+                .relative()
+                .px_3()
+                .py_1()
+                .rounded_md()
+                .cursor_pointer()
+                .whitespace_nowrap()
+                .hover(|d| d.bg(p.surface))
+                .child(track(rects, node))
+                .child(label)
+        };
+        let menu = div()
+            .id("layout-menu")
+            .absolute()
+            .bottom(rems(1.6))
+            .left_0()
+            .flex()
+            .flex_col()
+            .p_1()
+            .rounded_md()
+            .border_1()
+            .border_color(p.edge)
+            .bg(p.top)
+            .shadow_md()
+            .text_sm()
+            .text_color(p.text)
+            .occlude()
+            .children(crate::terminals::Terminals::cover())
+            .child(item("layout-menu-save", A_LAYOUT_MENU_SAVE, "Save the Window Here", &self.rects).on_click(cx.listener(move |r, _, _, cx| {
+                r.save_window_here(i, cx);
+            })))
+            .when(self.panels.layouts.len() > 1, |d| {
+                d.child(item("layout-menu-delete", A_LAYOUT_MENU_DELETE, "Delete", &self.rects).text_color(p.alert).on_click(cx.listener(
+                    move |r, _, _, cx| {
+                        r.delete_layout_here(i, cx);
+                    },
+                )))
+            })
+            .on_mouse_down_out(cx.listener(|r, _, _, cx| {
+                if r.panels.layout_menu.take().is_some() {
+                    cx.notify();
+                }
+            }));
+        gpui::deferred(menu).with_priority(1).into_any_element()
     }
 
     /// ⇧⌘S (or +): Save Layout's name field, with the keys. Only with several panels, as the line it's in.
@@ -930,6 +1054,9 @@ impl Root {
             Some(Panel::Traces(v)) => ("Traces".into(), v.clone().into_any_element()),
             Some(Panel::Trace(v, thread)) => (self.trace_title(thread), v.clone().into_any_element()),
             Some(Panel::Panes(v)) => ("Extensions".into(), v.clone().into_any_element()),
+            Some(Panel::Terminal(v, _)) => (terminals::panel_title(v, cx), v.clone().into_any_element()),
+            Some(Panel::Pinned(v)) => ("Pinned".into(), v.clone().into_any_element()),
+            Some(Panel::Machines(v)) => ("Machines".into(), v.clone().into_any_element()),
             Some(Panel::Kept(c)) => {
                 let title = kept::title(c);
                 let body = div()
@@ -1104,8 +1231,8 @@ impl Root {
     /// The screens the panels show, for the window's accessibility tree: one of each kind (two of a kind would have the
     /// same node ids), but every thread panel's posts and reply box, each in its panel's scope (`scope_thread_panels`).
     /// The active thread's own are the window's and counted there.
-    pub(super) fn panel_screens(&self) -> Vec<gpui::EntityId> {
-        if self.panels.count() == 1 || self.shows_view() {
+    pub(super) fn panel_screens(&self, cx: &gpui::App) -> Vec<gpui::EntityId> {
+        if (self.panels.count() == 1 && self.panels.active_tile().is_some()) || self.shows_view() {
             return vec![];
         }
         let shown: Vec<TileId> = match self.panels.tiles.zoomed {
@@ -1122,6 +1249,14 @@ impl Root {
                 Panel::Traces(v) => (3, v.entity_id()),
                 Panel::Trace(v, _) => (4, v.entity_id()),
                 Panel::Panes(v) => (5, v.entity_id()),
+                Panel::Pinned(v) => (6, v.entity_id()),
+                Panel::Machines(v) => (7, v.entity_id()),
+                // each terminal panel and its terminal, in its panel's scope (`scope_thread_panels`)
+                Panel::Terminal(v, _) => {
+                    out.push(v.entity_id());
+                    out.extend(terminals::panel_pane(v, cx));
+                    continue;
+                }
                 Panel::Kept(_) => continue,
                 Panel::Thread(Some(slot)) => {
                     out.extend(slot.posts_view.as_ref().map(|v| v.entity_id()));
@@ -1145,14 +1280,22 @@ impl Root {
         if self.panels.count() > 1 && !self.shows_view() { tile % 1000 + 1 } else { 0 }
     }
 
-    /// Gives every thread panel's posts and reply box its panel's scope (`scope_of`), each render, as the window says
-    /// which screens it shows.
+    /// Gives every thread panel's posts and reply box, and every terminal panel and its terminal, its panel's scope
+    /// (`scope_of`), each render, as the window says which screens it shows.
     pub(super) fn scope_thread_panels(&self, cx: &gpui::App) {
         let active = self.panels.active_tile().map_or(0, |t| self.scope_of(t));
         for e in self.posts_view.iter().map(|v| v.entity_id()).chain([self.reply.entity_id()]) {
             next_ui::a11y::set_scope(cx, self.window_id, e, active);
         }
         for t in self.panels.tiles.leaves() {
+            if let Some(Panel::Terminal(v, _)) = self.panels.key_of(t.id).and_then(|k| self.panels.held.get(&k)) {
+                let k = self.scope_of(t.id);
+                next_ui::a11y::set_scope(cx, self.window_id, v.entity_id(), k);
+                if let Some(p) = terminals::panel_pane(v, cx) {
+                    next_ui::a11y::set_scope(cx, self.window_id, p, k);
+                }
+                continue;
+            }
             let Some(Panel::Thread(Some(slot))) = self.panels.key_of(t.id).and_then(|k| self.panels.held.get(&k)) else { continue };
             for e in slot.posts_view.iter().map(|v| v.entity_id()).chain([slot.reply.entity_id()]) {
                 next_ui::a11y::set_scope(cx, self.window_id, e, self.scope_of(t.id));
@@ -1162,7 +1305,7 @@ impl Root {
 
     /// The panels' nodes: each panel a group named for what it shows, a picker's field and rows. Its focused node, while
     /// a picker has the keys.
-    pub(super) fn panel_nodes(&self, nodes: &mut Vec<(NodeId, Node)>) -> (Option<NodeId>, Option<NodeId>) {
+    pub(super) fn panel_nodes(&self, nodes: &mut Vec<(NodeId, Node)>, cx: &gpui::App) -> (Option<NodeId>, Option<NodeId>) {
         if self.panels.count() == 1 && self.panels.active_tile().is_some() {
             return (None, None);
         }
@@ -1182,6 +1325,12 @@ impl Root {
                 Some(Panel::Traces(_)) => "Traces".into(),
                 Some(Panel::Trace(_, thread)) => self.trace_title(thread),
                 Some(Panel::Panes(_)) => "Extensions".into(),
+                Some(Panel::Pinned(_)) => "Pinned".into(),
+                Some(Panel::Machines(_)) => "Machines".into(),
+                Some(Panel::Terminal(v, _)) => match terminals::panel_shows(v, cx) {
+                    Some(_) => format!("Terminal: {}", terminals::panel_title(v, cx)),
+                    None => "Terminal".into(),
+                },
                 Some(Panel::Kept(c)) => kept::title(c),
             };
             let mut n = Node::new(Role::Group);
@@ -1251,6 +1400,8 @@ impl Root {
                 (A_LAYOUT_UPDATE, Role::Button, format!("Update {}", edited_name.unwrap_or_default())),
                 (A_LAYOUT_CANCEL, Role::Button, "Cancel".to_string()),
                 (A_LAYOUT_SAVE, Role::Button, "Save layout".to_string()),
+                (A_LAYOUT_MENU_SAVE, Role::MenuItem, "Save the Window Here".to_string()),
+                (A_LAYOUT_MENU_DELETE, Role::MenuItem, "Delete".to_string()),
             ])
             .collect();
         for (id, role, label) in parts {
@@ -1258,11 +1409,12 @@ impl Root {
             let mut n = Node::new(role);
             n.set_label(label);
             n.set_bounds(next_ui::arect(*b));
-            if role == Role::Button {
+            if role == Role::Button || role == Role::MenuItem {
                 n.add_action(A11yAction::Click);
             }
             if id >= A_LAYOUT0 && id < A_LAYOUT0 + 9 {
                 n.set_selected(self.panels.current == Some((id - A_LAYOUT0) as usize));
+                n.add_action(A11yAction::ShowContextMenu);
             }
             if id == A_LAYOUT_NAME {
                 n.set_value(self.panels.naming.as_ref().map(|_| String::new()).unwrap_or_default());
@@ -1287,6 +1439,66 @@ impl Root {
     }
 
     /// Keeps an eye on a trace navigator: ⌥↩ (or its button) pops its trace out into a panel here.
+    /// A pin opened in a Pinned panel: its post, in its thread in the window's thread panel. A side pin's side thread
+    /// isn't in Pointman Next yet: its root post, in its thread, and the status says so.
+    pub(super) fn watch_pinned(v: &Entity<next_pinned::PinnedView>, window: &mut Window, cx: &mut Context<Self>) {
+        cx.subscribe_in(v, window, |r: &mut Root, _, e: &next_pinned::PinnedEvent, _, cx| {
+            let next_pinned::PinnedEvent::Open { thread, post, side } = e;
+            r.open_pin(thread, post, *side, cx);
+        })
+        .detach();
+    }
+
+    pub fn open_pin(&mut self, thread: &str, post: &str, side: bool, cx: &mut Context<Self>) {
+        self.status.clear();
+        if !self.open_thread_found(thread) {
+            self.status = "Couldn't find that pin's thread on this board".into();
+        } else {
+            // a deleted post's pin: its thread, at its start
+            self.reveal(thread, post);
+            if side {
+                self.status = "Side threads aren't in Pointman Next yet: its post, in its thread".into();
+            }
+        }
+        cx.notify();
+    }
+
+    /// What a Machines panel asks: a run's or a new agent's thread opens in the window's thread panel; Open terminal
+    /// opens a Terminal panel beside it, at its opener (opening that machine's shell straight from here: not yet);
+    /// Settings' item opens Settings; ← gives the keys to the sidebar.
+    pub(super) fn watch_machines(v: &Entity<next_machines::MachinesView>, window: &mut Window, cx: &mut Context<Self>) {
+        cx.subscribe_in(v, window, |r: &mut Root, _, e: &next_machines::MachinesEvent, window, cx| {
+            use next_machines::MachinesEvent;
+            r.status.clear();
+            match e {
+                MachinesEvent::OpenThread { thread } => {
+                    if !r.open_thread_found(thread) {
+                        r.status = "Couldn't find that thread on this board".into();
+                    }
+                }
+                MachinesEvent::OpenTerminal { machine } => {
+                    if let Some(panel) = r.terminal_panel(None, window, cx) {
+                        let axis = r.room_for_new();
+                        let tile = r.panels.tiles.split(axis);
+                        let key = r.panels.fresh_key();
+                        r.panels.held.insert(key.clone(), panel);
+                        r.panels.tiles.set_content(tile, Content::Host(key));
+                        r.panels.pickers.remove(&tile);
+                        r.enter_panel(false, window, cx);
+                        r.status = format!("A shell on {machine}: pick it in the new panel (opening it straight from Machines: not yet)");
+                    }
+                }
+                MachinesEvent::OpenSettings { .. } => r.open_settings(cx),
+                MachinesEvent::Left => {
+                    r.area = Area::Sidebar;
+                    window.focus(&r.focus);
+                }
+            }
+            cx.notify();
+        })
+        .detach();
+    }
+
     pub(super) fn watch_navigator(v: &Entity<next_trace::NavigatorView>, window: &mut Window, cx: &mut Context<Self>) {
         cx.subscribe_in(v, window, |r: &mut Root, _, e: &next_trace::NavigatorEvent, window, cx| {
             let next_trace::NavigatorEvent::PopOut(thread) = e;
@@ -1334,6 +1546,75 @@ impl Root {
         Panel::Trace(v, thread)
     }
 
+    /// A terminal panel (`spec`: what a layout says it had), at Open a terminal. A terminal it takes is shown nowhere
+    /// else (another terminal panel, or beside the thread, lets it go); when its program ends with `on_exit` close, the
+    /// panel closes, the window's last going back to What goes here?, as Esc does with nothing typed.
+    pub(super) fn terminal_panel(&mut self, came: Option<Map<String, Value>>, window: &mut Window, cx: &mut Context<Self>) -> Option<Panel> {
+        let spec = came.as_ref().and_then(|c| c.get("pane")).and_then(Value::as_object).cloned();
+        let v = terminals::new_panel(&self.board, spec, cx);
+        next_ui::a11y::add_screen_for(cx, self.window_id, &v);
+        cx.subscribe_in(&v, window, |r: &mut Root, v, e: &PanelEvent, window, cx| {
+            match e {
+                PanelEvent::Took(id) => {
+                    r.terminals.let_go(id, cx);
+                    let others: Vec<_> = r
+                        .panels
+                        .held
+                        .values()
+                        .filter_map(|p| match p {
+                            Panel::Terminal(o, _) if o != v => Some(o.clone()),
+                            _ => None,
+                        })
+                        .collect();
+                    for o in others {
+                        terminals::panel_let_go(&o, id, cx);
+                    }
+                }
+                PanelEvent::Close if r.panels.count() > 1 => {
+                    if let Some(tile) = r.terminal_tile(v) {
+                        r.close_panel(Some(tile), window, cx);
+                    }
+                }
+                PanelEvent::Close | PanelEvent::Back => {
+                    if let Some(tile) = r.terminal_tile(v) {
+                        if let Some(key) = r.panels.key_of(tile) {
+                            r.panels.held.remove(&key);
+                        }
+                        r.panels.tiles.set_content(tile, Content::Empty);
+                        r.panels.pickers.insert(tile, Picker::default());
+                        r.enter_panel(false, window, cx);
+                    }
+                }
+            }
+            cx.notify();
+        })
+        .detach();
+        Some(Panel::Terminal(v, came))
+    }
+
+    /// the tile a terminal panel is in
+    fn terminal_tile(&self, v: &Entity<TerminalPanel>) -> Option<TileId> {
+        self.panels.tiles.leaves().iter().find(|t| matches!(t.content.key().and_then(|k| self.panels.held.get(&k)), Some(Panel::Terminal(o, _)) if o == v)).map(|t| t.id)
+    }
+
+    /// The terminals the window's terminal panels show (their ids), and their panes, while the panels are drawn.
+    pub(super) fn panel_terminals(&self, cx: &gpui::App) -> (Vec<String>, Vec<gpui::EntityId>) {
+        let mut ids = vec![];
+        let mut panes = vec![];
+        if self.shows_view() {
+            return (ids, panes);
+        }
+        for t in self.panels.tiles.leaves() {
+            if let Some(Panel::Terminal(v, _)) = t.content.key().and_then(|k| self.panels.held.get(&k)) {
+                if let Some(p) = terminals::panel_pane(v, cx) {
+                    panes.push(p);
+                }
+                ids.extend(terminals::panel_shows(v, cx));
+            }
+        }
+        (ids, panes)
+    }
+
     pub(super) fn thread_title(&self, id: &str) -> Option<String> {
         let b = self.board.borrow();
         b.channels().iter().flat_map(|c| b.threads(&c.id)).find(|t| t.id == id).map(|t| t.title.clone())
@@ -1358,7 +1639,7 @@ impl Root {
     }
 
     pub(super) fn panel_click(&mut self, node: u64) -> bool {
-        if (A_LAYOUT0..A_LAYOUT0 + 9).contains(&node) || (A_LAYOUT_ADD..=A_LAYOUT_CANCEL).contains(&node) {
+        if (A_LAYOUT0..A_LAYOUT0 + 9).contains(&node) || (A_LAYOUT_ADD..=A_LAYOUT_MENU_DELETE).contains(&node) {
             self.deferred = Some(node);
             return true;
         }
@@ -1399,6 +1680,10 @@ impl Root {
                 self.finish_naming(None, None, window, cx);
                 return true;
             }
+            A_LAYOUT_MENU_SAVE | A_LAYOUT_MENU_DELETE => {
+                let Some(i) = self.panels.layout_menu else { return false };
+                return if node == A_LAYOUT_MENU_SAVE { self.save_window_here(i, cx) } else { self.delete_layout_here(i, cx) };
+            }
             _ => {}
         }
         if !(A_PANEL0..A_PANELS_END).contains(&node) {
@@ -1434,6 +1719,16 @@ impl Root {
             Panel::Traces(_) => What::Traces,
             Panel::Trace(_, thread) => What::Trace(thread.clone()),
             Panel::Panes(_) => What::Extensions,
+            Panel::Pinned(_) => What::Pinned,
+            Panel::Machines(_) => What::Machines,
+            Panel::Terminal(v, came) => {
+                let spec = terminals::panel_spec(v, cx);
+                // as the layout had it (the Mac app's session too) while it's on the same terminal
+                if let Some(c) = came.as_ref().filter(|c| c.get("pane").and_then(Value::as_object) == spec.as_ref()) {
+                    return Some(c.clone());
+                }
+                What::Terminal(spec)
+            }
             Panel::Kept(c) => return Some(c.clone()),
         };
         kept::content(&what)
@@ -1656,8 +1951,11 @@ impl Root {
                     }
                     What::Workflows => self.make_panel(Kind::Workflows, window, cx),
                     What::Extensions => self.make_panel(Kind::Extensions, window, cx),
+                    What::Pinned => self.make_panel(Kind::Pinned, window, cx),
+                    What::Machines => self.make_panel(Kind::Machines, window, cx),
                     What::Traces => self.make_panel(Kind::Traces, window, cx),
                     What::Trace(t) => Some(self.trace_panel(t.clone(), window, cx)),
+                    What::Terminal(_) => self.terminal_panel(panel.content.clone(), window, cx),
                     What::Kept(_) => panel.content.clone().map(Panel::Kept),
                 };
                 let content = match made {
@@ -1842,8 +2140,8 @@ mod tests {
     }
 
     /// The Mac app's window, as it kept it (written by its own types: tests/fixtures/make_swift_panels.sh), opens in Next
-    /// as it was: the same panels in the same places and sizes, each with its id, the focus on the same one, a terminal
-    /// panel kept as it came. Kept again with nothing changed, it's what Swift wrote, field for field; a divider dragged is
+    /// as it was: the same panels in the same places and sizes, each with its id, the focus on the same one, its terminal
+    /// panel offering to open its shell again. Kept again with nothing changed, it's what Swift wrote, field for field; a divider dragged is
     /// written once it's let go, and a window opened from that has it.
     #[gpui::test]
     fn a_window_the_mac_app_kept_opens_as_it_was_and_is_kept_in_its_shape(cx: &mut TestAppContext) {
@@ -1877,11 +2175,21 @@ mod tests {
                     Some(Panel::Thread(None)) => "thread",
                     Some(Panel::Project(_)) => "project",
                     Some(Panel::Workflows(_)) => "workflows",
-                    Some(Panel::Kept(c)) => if kept::title(c) == "Terminal" { "kept terminal" } else { "kept" },
+                    Some(Panel::Terminal(_, Some(_))) => "terminal",
+                    Some(Panel::Kept(_)) => "kept",
                     Some(_) => "other",
                 })
                 .collect();
-            assert_eq!(kinds, ["thread", "project", "workflows", "kept terminal", "empty"]);
+            assert_eq!(kinds, ["thread", "project", "workflows", "terminal", "empty"]);
+            #[cfg(target_os = "macos")]
+            {
+                let t = r.panels.tiles.leaves().iter().find_map(|t| match t.content.key().and_then(|k| r.panels.held.get(&k)) {
+                    Some(Panel::Terminal(v, _)) => Some(v.clone()),
+                    _ => None,
+                });
+                let rows = t.expect("the terminal panel").read(cx).rows();
+                assert_eq!(rows.last().map(|r| r.title.as_str()), Some("Open ~/vel29 on mac-m4 again"), "its shell, from the layout");
+            }
             assert_eq!(r.panels.layouts.len(), 2);
             assert_eq!(r.panels.current, Some(1));
         });
@@ -2105,6 +2413,282 @@ mod tests {
         assert_eq!(root.read_with(cx, |r, _| r.panels.count()), 2, "Reopen brings the closed panel back");
         act(&root, cx, "panels.focus_right");
         assert_eq!(thread(&root, cx), second, "with its thread");
+    }
+
+    /// What goes here?'s Terminal row (4): Open a terminal, and a number opens one of the board's terminals in the panel
+    /// with the keys. A terminal is in one place at a time: a second terminal panel taking it, the first lets it go, and
+    /// Show Terminal gives its panel the keys rather than opening it again beside the thread. Two terminals' panes are in
+    /// the window's tree at once, each in its panel's scope. Kept as the Mac app keeps a terminal panel. Its program
+    /// ending closes its panel (on_exit close); Esc in Open a terminal puts the panel back to What goes here?.
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn the_terminal_row_opens_the_boards_terminals_in_panels_one_place_each(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        let window = root.read_with(cx, |r, _| r.window_id);
+        let key = |k: &str| Keystroke::parse(k).unwrap();
+        let terminal_panel = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |r, _| match r.panels.focused_panel() {
+                Some(Panel::Terminal(v, _)) => v.clone(),
+                _ => panic!("a terminal panel"),
+            })
+        };
+        let labels = |cx: &mut VisualTestContext| -> Vec<String> {
+            cx.update(|_, cx| next_ui::a11y::nodes(cx, window).into_iter().filter_map(|(_, n)| n.label().map(str::to_string)).collect())
+        };
+        // ⌘D's empty panel, then 4: Terminal
+        act(&root, cx, "panels.split_right");
+        cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&key("4"), window, cx)));
+        draw(cx);
+        let a = terminal_panel(&root, cx);
+        cx.update(|window, cx| assert!(a.focus_handle(cx).is_focused(window), "Open a terminal has the keys"));
+        assert!(labels(cx).iter().any(|l| l == "Panel: Terminal"), "{:?}", labels(cx));
+        // 1: the shell on mac-m4, with the keys
+        cx.simulate_keystrokes("1");
+        draw(cx);
+        let shell = a.read_with(cx, |v, _| v.pane().cloned()).expect("the shell shows");
+        cx.update(|window, cx| assert!(shell.focus_handle(cx).is_focused(window) && crate::terminals::Terminals::focused(window, cx), "the terminal has the keys"));
+        assert!(labels(cx).iter().any(|l| l == "Panel: Terminal: ~/vel29 on mac-m4"), "{:?}", labels(cx));
+
+        // a second terminal panel opens the same shell: the first lets it go, and offers it again
+        act(&root, cx, "panels.split_right");
+        cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&key("4"), window, cx)));
+        draw(cx);
+        let b = terminal_panel(&root, cx);
+        assert_ne!(a, b);
+        cx.simulate_keystrokes("1");
+        draw(cx);
+        assert_eq!(b.read_with(cx, |v, cx| v.shows(cx)).as_deref(), Some("term_12"));
+        a.read_with(cx, |v, _| {
+            assert!(v.pane().is_none(), "one place at a time");
+            assert_eq!(v.rows().last().map(|r| r.title.clone()).as_deref(), Some("Open ~/vel29 on mac-m4 again"));
+        });
+        // the first opens velocity's session instead: both in the window's tree at once
+        a.update_in(cx, |v, window, cx| v.pick(1, window, cx));
+        draw(cx);
+        let names = labels(cx);
+        for n in ["Terminal: ~/vel29 on mac-m4", "Terminal: @velocity's session on jamess-macbook-air"] {
+            assert!(names.iter().any(|l| l == n), "{n} in the tree: {names:?}");
+        }
+        // kept as the Mac app keeps a terminal panel: what it opened, as PanelLayoutBridge.terminalSpec has it
+        let contents: Vec<Value> = root.update(cx, |r, cx| {
+            let s = r.saved_panels(cx);
+            s.tree.leaves().iter().filter_map(|p| p.content.clone().map(Value::Object)).filter(|c| c["kind"] == "terminal").collect()
+        });
+        assert_eq!(
+            contents,
+            [
+                serde_json::json!({"kind": "terminal", "pane": {"kind": "terminal", "terminal": {"kind": "session", "machine": "machine_2", "agent": {"name": "velocity", "id": "mem_20805"}}}}),
+                serde_json::json!({"kind": "terminal", "pane": {"kind": "terminal", "terminal": {"kind": "shell", "machine": "machine_4", "folder": "~/vel29"}}}),
+            ]
+        );
+
+        // Show Terminal from the thread panel: the terminal it would open is in a panel, so that panel takes the keys
+        root.update_in(cx, |r, window, cx| {
+            let thread = r.panels.active_tile().expect("the thread panel");
+            r.panels.tiles.focus(thread);
+            r.enter_panel(false, window, cx);
+        });
+        act(&root, cx, "view.terminal");
+        root.read_with(cx, |r, _| assert!(r.terminals.beside_pane().is_none(), "not beside the thread as well"));
+        cx.update(|window, cx| assert!(crate::terminals::Terminals::focused(window, cx), "a terminal panel has the keys"));
+        let focused = root.read_with(cx, |r, _| r.panels.tiles.focused);
+        let has = root.read_with(cx, |r, cx| match r.panels.focused_panel() {
+            Some(Panel::Terminal(v, _)) => v.read(cx).shows(cx),
+            _ => None,
+        });
+        assert!(has.is_some(), "the focused panel ({focused}) is a terminal's");
+
+        // the shell's program ends: its panel closes (on_exit close, app.toml's default)
+        let n = root.read_with(cx, |r, _| r.panels.count());
+        let shell = b.read_with(cx, |v, _| v.pane().cloned()).unwrap();
+        shell.update(cx, |p, cx| p.ended(0, cx));
+        draw(cx);
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.panels.count(), n - 1, "its panel closed");
+            let shown = |r: &Root, v: &Entity<TerminalPanel>| {
+                r.panels.tiles.leaves().iter().any(|t| matches!(t.content.key().and_then(|k| r.panels.held.get(&k)), Some(Panel::Terminal(o, _)) if o == v))
+            };
+            assert!(!shown(r, &b) && shown(r, &a));
+        });
+
+        // Done in the session's bar, then Esc in Open a terminal: the panel asks What goes here? again
+        let session = a.read_with(cx, |v, _| v.pane().cloned()).unwrap();
+        session.update_in(cx, |p, window, cx| p.run("terminal.done", window, cx));
+        draw(cx);
+        cx.update(|window, cx| a.update(cx, |v, cx| v.key(&key("escape"), window, cx)));
+        draw(cx);
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.panels.count(), n - 1);
+            assert!(r.panels.picking(), "the panel is empty, asking what goes in it");
+            assert!(!r.panels.tiles.leaves().iter().any(|t| matches!(t.content.key().and_then(|k| r.panels.held.get(&k)), Some(Panel::Terminal(..)))));
+        });
+    }
+
+    /// Your terminal panes' settings from the board are the terminals' look from launch: the theme's colours and the
+    /// opacity (Ghostty's background-opacity).
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn the_boards_terminal_settings_are_the_terminals_look(cx: &mut TestAppContext) {
+        let board = next_board::fixture_with(|f| {
+            f.terminal_config.opacity = 0.6;
+            f.terminal_config.theme = "amber".into();
+        });
+        let (_root, cx) = open_on(cx, board);
+        let look = cx.update(|_, cx| next_terminal::look(cx));
+        assert_eq!(look.opacity, 0.6);
+        assert_eq!(look.background, "#0a0600", "amber's terminal, not the day theme's");
+        assert!(next_terminal::engine::config_text(&look).contains("background-opacity = 0.6"), "{}", next_terminal::engine::config_text(&look));
+    }
+
+    /// A right-click on a saved layout's button opens its menu (Swift's contextMenu): Save the Window Here makes it the
+    /// window as it is now, under its own name and number; Delete takes it off, while there's another. Esc or a click
+    /// elsewhere closes it; the accessibility tree opens it too (its button's ShowMenu) and clicks its items.
+    #[gpui::test]
+    fn a_layouts_menu_saves_the_window_there_or_deletes_it(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, MouseButton};
+        use next_ui::accesskit::{ActionRequest, TreeId};
+        let (root, cx) = open(cx);
+        let none = Modifiers::default();
+        let rect = |cx: &mut VisualTestContext, id: u64| root.read_with(cx, |r, _| r.rects.borrow().get(&id).copied());
+        act(&root, cx, "panels.split_right");
+        root.update(cx, |r, cx| assert!(r.save_layout("Review", None, cx)));
+        act(&root, cx, "panels.split_down");
+        draw(cx);
+        let shape = |root: &Entity<Root>, cx: &mut VisualTestContext| root.update(cx, |r, cx| r.saved_panels(cx).tree.shape());
+        let now = shape(&root, cx);
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.panels.layouts.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Chat", "Review"]);
+            assert_ne!(r.panels.layouts[0].tree.shape(), now);
+        });
+
+        // right-click Chat: its menu, with Delete as there's another
+        let chat = rect(cx, A_LAYOUT0).expect("Chat's button").center();
+        cx.simulate_mouse_down(chat, MouseButton::Right, none);
+        cx.simulate_mouse_up(chat, MouseButton::Right, none);
+        draw(cx);
+        root.read_with(cx, |r, _| assert_eq!(r.panels.layout_menu, Some(0)));
+        assert!(rect(cx, A_LAYOUT_MENU_DELETE).is_some(), "Delete, with two layouts");
+        // Save the Window Here: Chat is the window now, still Chat and ⌃1
+        let save = rect(cx, A_LAYOUT_MENU_SAVE).expect("Save the Window Here").center();
+        cx.simulate_click(save, none);
+        draw(cx);
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.panels.layout_menu, None, "the menu closed");
+            assert_eq!((r.panels.layouts[0].name.as_str(), r.panels.layouts[0].tree.shape()), ("Chat", now.clone()));
+            assert_eq!(r.panels.current, Some(0));
+            assert_eq!(r.panels.layouts.len(), 2);
+        });
+        assert!(rect(cx, A_LAYOUT_MENU_SAVE).is_none(), "and isn't drawn");
+
+        // Esc closes it, and so does a click elsewhere
+        cx.simulate_mouse_down(chat, MouseButton::Right, none);
+        draw(cx);
+        assert!(cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&Keystroke::parse("escape").unwrap(), window, cx))));
+        root.read_with(cx, |r, _| assert_eq!(r.panels.layout_menu, None));
+        cx.simulate_mouse_down(chat, MouseButton::Right, none);
+        draw(cx);
+        let away = rect(cx, A_PANELS).unwrap().center();
+        cx.simulate_click(away, none);
+        draw(cx);
+        root.read_with(cx, |r, _| assert_eq!(r.panels.layout_menu, None));
+
+        // from the accessibility tree: Review's menu, then Delete
+        let req = |action, n: u64| ActionRequest { action, target_tree: TreeId::ROOT, target_node: NodeId(n), data: None };
+        root.update(cx, |r, cx| assert!(next_ui::a11y::Screen::act(r, &req(A11yAction::ShowContextMenu, A_LAYOUT0 + 1), cx)));
+        draw(cx);
+        root.read_with(cx, |r, _| assert_eq!(r.panels.layout_menu, Some(1)));
+        root.update(cx, |r, cx| assert!(next_ui::a11y::Screen::act(r, &req(A11yAction::Click, A_LAYOUT_MENU_DELETE), cx)));
+        draw(cx);
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.panels.layouts.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Chat"]);
+            assert_eq!(r.panels.layout_menu, None);
+        });
+        // the last one: no Delete
+        cx.simulate_mouse_down(chat, MouseButton::Right, none);
+        draw(cx);
+        assert!(rect(cx, A_LAYOUT_MENU_SAVE).is_some() && rect(cx, A_LAYOUT_MENU_DELETE).is_none(), "the last layout stays");
+    }
+
+    /// What goes here?'s Machines (the Mac app's Inbox panel on its Machines list): what's wrong first, with the keys;
+    /// ↓ ↩ on a failed run opens its thread in the window's thread panel; ← gives the keys to the sidebar; kept as the
+    /// Mac app keeps it.
+    #[gpui::test]
+    fn the_machines_row_shows_whats_wrong_and_opens_a_runs_thread(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        // somewhere other than the run's thread first
+        root.update(cx, |r, _| {
+            let other = r.board.borrow().threads(&r.board.borrow().channels()[0].id).iter().map(|t| t.id.clone()).find(|t| t != "thr_28818");
+            if let Some(t) = other {
+                assert!(r.open_thread_found(&t));
+            }
+            r.area = Area::Thread;
+        });
+        assert_ne!(thread(&root, cx).as_deref(), Some("thr_28818"));
+        act(&root, cx, "panels.split_right");
+        for k in ["m", "a", "c", "h", "enter"] {
+            cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&Keystroke::parse(k).unwrap(), window, cx)));
+        }
+        draw(cx);
+        let machines = root.read_with(cx, |r, _| match r.panels.focused_panel() {
+            Some(Panel::Machines(v)) => v.clone(),
+            _ => panic!("a Machines panel"),
+        });
+        cx.update(|window, cx| assert!(machines.read(cx).has_keys(window, cx), "the panel has the keys"));
+        let window = root.read_with(cx, |r, _| r.window_id);
+        let named = cx.update(|_, cx| next_ui::a11y::nodes(cx, window).iter().any(|(_, n)| n.label() == Some("Panel: Machines")));
+        assert!(named, "the panel is named in the window's tree");
+        // the first row is nixos offline; the next, a failed run in Planning
+        cx.simulate_keystrokes("down enter");
+        draw(cx);
+        assert_eq!(thread(&root, cx).as_deref(), Some("thr_28818"), "the run's thread, in the window's thread panel");
+        cx.update(|window, cx| machines.update(cx, |v, cx| v.take_keys(window, cx)));
+        cx.simulate_keystrokes("left");
+        draw(cx);
+        root.read_with(cx, |r, _| assert_eq!(r.area, Area::Sidebar, "← to the sidebar"));
+        let kept = root.read_with(cx, |r, cx| r.panels.tiles.leaves().iter().find_map(|t| r.panel_content(t, cx).filter(|c| c.get("list").is_some())));
+        assert_eq!(kept.map(serde_json::Value::Object), Some(serde_json::json!({"kind": "inbox", "list": "machines"})));
+    }
+
+    /// What goes here?'s Pinned (the Mac app's Inbox panel on its Pinned list): your pins, newest first, with the keys;
+    /// ↩ opens a pin's post in its thread (a side pin's root post, saying side threads aren't here yet); j and ↩ the
+    /// next; the panel is kept as the Mac app keeps it.
+    #[gpui::test]
+    fn the_pinned_row_lists_your_pins_and_opens_them_by_keys(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        act(&root, cx, "panels.split_right");
+        for k in ["p", "i", "n", "n", "e", "d", "enter"] {
+            cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&Keystroke::parse(k).unwrap(), window, cx)));
+        }
+        draw(cx);
+        let pinned = root.read_with(cx, |r, _| match r.panels.focused_panel() {
+            Some(Panel::Pinned(v)) => v.clone(),
+            _ => panic!("a Pinned panel"),
+        });
+        cx.update(|window, cx| assert!(pinned.focus_handle(cx).is_focused(window), "the panel has the keys"));
+        let window = root.read_with(cx, |r, _| r.window_id);
+        let named = cx.update(|_, cx| next_ui::a11y::nodes(cx, window).iter().any(|(_, n)| n.label() == Some("Panel: Pinned")));
+        assert!(named, "the panel is named in the window's tree");
+        assert_eq!(pinned.read_with(cx, |v, _| v.pins().first().map(|p| p.post.clone())).as_deref(), Some("post_37436"), "the newest pin first");
+        cx.simulate_keystrokes("enter");
+        draw(cx);
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.current_thread().as_deref(), Some("thr_28818"));
+            let at = r.post_ix.and_then(|i| r.board.borrow().posts("thr_28818").get(i).map(|p| p.id.clone()));
+            assert_eq!(at.as_deref(), Some("post_37436"), "its post, selected");
+            assert!(r.status.contains("Side threads aren't in Pointman Next yet"), "{}", r.status);
+        });
+        // back to the panel: j, ↩ opens the next, not a side pin
+        cx.update(|window, cx| pinned.update(cx, |v, cx| v.take_keys(window, cx)));
+        cx.simulate_keystrokes("j enter");
+        draw(cx);
+        root.read_with(cx, |r, _| {
+            let at = r.post_ix.and_then(|i| r.board.borrow().posts("thr_28818").get(i).map(|p| p.id.clone()));
+            assert_eq!(at.as_deref(), Some("post_30065"));
+            assert!(r.status.is_empty(), "{}", r.status);
+        });
+        // kept as the Mac app keeps it
+        let kept = root.read_with(cx, |r, cx| r.panels.tiles.leaves().iter().find_map(|t| r.panel_content(t, cx).filter(|c| c.get("list").is_some())));
+        assert_eq!(kept.map(serde_json::Value::Object), Some(serde_json::json!({"kind": "inbox", "list": "pinned"})));
     }
 
     #[gpui::test]

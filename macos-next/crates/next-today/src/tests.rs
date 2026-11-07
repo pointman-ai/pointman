@@ -1,0 +1,229 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use gpui::{Entity, TestAppContext, VisualTestContext, px};
+use next_board::{FixtureBoard, SharedBoard};
+
+use super::*;
+
+struct Host(Entity<TodayView>);
+
+impl Render for Host {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.0.clone())
+    }
+}
+
+/// Today in a window 900×800, drawn, with the fixture it reads (to see what went to core).
+fn shown(cx: &mut TestAppContext, f: impl FnOnce(&mut FixtureBoard)) -> (Entity<TodayView>, Rc<RefCell<FixtureBoard>>, &mut VisualTestContext) {
+    cx.update(|cx| {
+        next_theme::install(cx, "night");
+        next_ui::text_input::bind_keys(cx);
+    });
+    let mut fixture = FixtureBoard::new();
+    f(&mut fixture);
+    let fb = Rc::new(RefCell::new(fixture));
+    let board: SharedBoard = fb.clone();
+    let (host, cx) = cx.add_window_view(|_, cx| Host(view(board, cx)));
+    cx.simulate_resize(gpui::size(px(900.), px(800.)));
+    cx.run_until_parked();
+    let v = host.read_with(cx, |h, _| h.0.clone());
+    (v, fb, cx)
+}
+
+fn sent(fb: &Rc<RefCell<FixtureBoard>>) -> Vec<String> {
+    fb.borrow().today.inputs.iter().map(|(s, b, i)| format!("{s}/{b} {}", today::words(i))).collect()
+}
+
+fn texts(v: &Entity<TodayView>, cx: &mut VisualTestContext) -> Vec<(String, bool)> {
+    v.read_with(cx, |v, _| v.todos().iter().map(|i| (i.text.clone(), i.done)).collect())
+}
+
+fn node(v: &Entity<TodayView>, cx: &mut VisualTestContext, id: u64) -> Option<Node> {
+    v.read_with(cx, |v, cx| v.fragment(cx).nodes.into_iter().find(|(n, _)| n.0 == id).map(|(_, n)| n))
+}
+
+#[gpui::test]
+fn todays_sections_in_your_order_drawn_with_their_nodes(cx: &mut TestAppContext) {
+    let (v, _, cx) = shown(cx, |_| {});
+    v.read_with(cx, |v, cx| {
+        let page = v.shown().unwrap();
+        assert_eq!(page.sections.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["rings", "needs_you", "todos", "done"]);
+        let f = v.fragment(cx);
+        let label = |id: u64| f.nodes.iter().find(|(n, _)| n.0 == id).and_then(|(_, n)| n.label().map(str::to_string));
+        assert_eq!(label(A_HEADER).as_deref(), Some("Today, Saturday 7 November"));
+        assert_eq!(label(A_SECTION0).as_deref(), Some("Rings"));
+        assert_eq!(label(A_SECTION0 + 1).as_deref(), Some("Waiting on you"));
+        assert_eq!(label(A_SECTION0 + 2).as_deref(), Some("Todos"));
+        assert_eq!(label(A_SECTION0 + 3).as_deref(), Some("Done today"));
+        // the rings' words: each its number and line
+        let rings = f.nodes.iter().find(|(n, _)| n.0 == A_BLOCK0).map(|(_, n)| n.description().unwrap_or_default().to_string()).unwrap();
+        assert_eq!(rings, "Needs you. 2, 2 decisions; Asked. 1, 1 question; Agents. 2, 2 busy; Nodes. 2, 2 of 3 online");
+        // the todos: a check box each (Swift's identifiers), then Add a todo
+        let rows: Vec<_> = f.nodes.iter().filter(|(n, _)| (A_ROW0..A_ROW0 + 10).contains(&n.0)).map(|(_, n)| n.clone()).collect();
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[0].role(), Role::CheckBox);
+        assert_eq!(rows[0].author_id(), Some("pane-check-todos-todo_1"));
+        assert_eq!(rows[3].toggled(), Some(accesskit::Toggled::True), "Merge round 12 is done");
+        let add = f.nodes.iter().find(|(n, _)| n.0 == A_ADD).map(|(_, n)| n.clone()).unwrap();
+        assert_eq!((add.role(), add.label(), add.author_id()), (Role::TextInput, Some("Add a todo"), Some("pane-add-todos")));
+    });
+}
+
+/// Swift's keys-smoke 10, here: New Todo puts the typing in Add a todo, and what's typed and Return goes to core as
+/// `add`; the field is empty for the next one, which shows at once.
+#[gpui::test]
+fn new_todo_types_a_todo_that_goes_to_core(cx: &mut TestAppContext) {
+    let (v, fb, cx) = shown(cx, |_| {});
+    cx.update(|window, cx| v.update(cx, |v, cx| assert!(v.run("today.add_todo", window, cx))));
+    cx.run_until_parked();
+    cx.update(|window, cx| assert!(v.read(cx).typing(window, cx), "the add field has the keys"));
+    cx.simulate_input("milk");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(sent(&fb), ["todos/todos add milk"]);
+    assert_eq!(texts(&v, cx)[3], ("milk".to_string(), false), "after the open ones");
+    cx.update(|window, cx| {
+        assert_eq!(v.read(cx).add.read(cx).value(), "", "ready for the next");
+        assert!(v.read(cx).typing(window, cx), "still in the field");
+    });
+    // blank: nothing goes
+    cx.simulate_input("   ");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(sent(&fb).len(), 1);
+}
+
+#[gpui::test]
+fn keys_on_a_todo_tick_edit_move_and_delete_it(cx: &mut TestAppContext) {
+    let (v, fb, cx) = shown(cx, |_| {});
+    cx.update(|window, cx| v.update(cx, |v, cx| v.take_keys(window, cx)));
+    cx.run_until_parked();
+    assert_eq!(v.read_with(cx, |v, _| v.at.clone()), Some(At::Row("todo_1".into())));
+    cx.simulate_keystrokes("space");
+    // core's answer puts it among the done ones, and the keys stay on it
+    assert_eq!(texts(&v, cx)[2..], [("Review VEL-48's list".to_string(), true), ("Merge round 12".to_string(), true)]);
+    assert_eq!(v.read_with(cx, |v, _| v.at.clone()), Some(At::Row("todo_1".into())));
+    cx.simulate_keystrokes("up");
+    assert_eq!(v.read_with(cx, |v, _| v.at.clone()), Some(At::Row("todo_3".into())));
+    cx.simulate_keystrokes("cmd-alt-up");
+    assert_eq!(texts(&v, cx)[0].0, "Answer the Planning thread", "moved above");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    cx.update(|window, cx| assert!(v.read(cx).typing(window, cx), "↩ edits"));
+    cx.simulate_keystrokes("cmd-a");
+    cx.simulate_input("Answer Planning");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(texts(&v, cx)[0].0, "Answer Planning");
+    cx.update(|window, cx| assert!(v.read(cx).focus.is_focused(window), "the keys back on the row"));
+    cx.simulate_keystrokes("cmd-backspace");
+    cx.run_until_parked();
+    assert_eq!(texts(&v, cx).len(), 3);
+    assert_eq!(sent(&fb), [
+        "todos/todos check todo_1",
+        "todos/todos move todo_3 before todo_2",
+        "todos/todos edit todo_3 Answer Planning",
+        "todos/todos delete todo_3",
+    ]);
+    // the keys on the next row; ↓ past the last to Add a todo, ↩ there types
+    assert_eq!(v.read_with(cx, |v, _| v.at.clone()), Some(At::Row("todo_2".into())));
+    cx.simulate_keystrokes("down down down");
+    assert_eq!(v.read_with(cx, |v, _| v.at.clone()), Some(At::Add));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    cx.update(|window, cx| assert!(v.read(cx).typing(window, cx)));
+}
+
+/// A change shows at once while core thinks, and goes back, with core's reason under the list, when it says no.
+#[gpui::test]
+fn a_change_shows_at_once_and_goes_back_when_core_says_no(cx: &mut TestAppContext) {
+    let (v, fb, cx) = shown(cx, |f| {
+        f.today.delay = std::time::Duration::from_secs(600);
+        f.today.refuse = Some("Core is busy: try again.".into());
+    });
+    v.update(cx, |v, cx| v.tick("todo_2", cx));
+    assert_eq!(texts(&v, cx)[1], ("Try Pointman Next's Today on the Air".to_string(), true), "shown at once");
+    assert!(v.read_with(cx, |v, _| v.waiting()));
+    cx.executor().advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+    assert!(v.read_with(cx, |v, _| v.waiting()), "still thinking: shown as done meanwhile");
+    assert_eq!(texts(&v, cx)[1].1, true);
+    fb.borrow_mut().today.delay = std::time::Duration::ZERO; // core answers
+    cx.executor().advance_clock(std::time::Duration::from_millis(200));
+    cx.run_until_parked();
+    assert_eq!(texts(&v, cx)[1].1, false, "put back");
+    assert!(!v.read_with(cx, |v, _| v.waiting()));
+    assert_eq!(v.read_with(cx, |v, _| v.refusal.clone().map(|r| r.reason)).as_deref(), Some("Core is busy: try again."));
+    let said = node(&v, cx, A_REFUSED).expect("the reason has a node");
+    assert_eq!((said.label(), said.author_id()), (Some("Core is busy: try again."), Some("pane-refused-todos")));
+    // core takes the next one: the reason goes
+    fb.borrow_mut().today.refuse = None;
+    v.update(cx, |v, cx| v.tick("todo_2", cx));
+    cx.run_until_parked();
+    assert!(texts(&v, cx).contains(&("Try Pointman Next's Today on the Air".to_string(), true)));
+    assert!(v.read_with(cx, |v, _| v.refusal.is_none()));
+}
+
+/// Waiting on you's Done swipe goes to core and the card goes, at once and in core's answer.
+#[gpui::test]
+fn done_on_a_card_goes_to_core(cx: &mut TestAppContext) {
+    let (v, fb, cx) = shown(cx, |f| f.today.delay = std::time::Duration::from_secs(600));
+    let cards = |v: &Entity<TodayView>, cx: &mut VisualTestContext| -> Vec<String> {
+        v.read_with(cx, |v, _| {
+            let page = v.shown().unwrap();
+            let s = page.sections.iter().find(|s| s.id == "needs_you").unwrap();
+            let j = serde_json::to_value(s).unwrap();
+            j["blocks"][0]["list"]["items"].as_array().map(|a| a.iter().map(|i| i["id"].as_str().unwrap().to_string()).collect()).unwrap_or_default()
+        })
+    };
+    let before = cards(&v, cx);
+    assert_eq!(before.len(), 2);
+    let contexts = v.read_with(cx, |v, _| {
+        let j = serde_json::to_value(v.shown().unwrap().sections.iter().find(|s| s.id == "needs_you").unwrap()).unwrap();
+        j["blocks"][0]["list"]["items"].as_array().unwrap().iter().map(|i| i["context"].as_str().unwrap_or_default().to_string()).collect::<Vec<_>>()
+    });
+    assert_eq!(contexts, ["#pm-velocity", "DM"], "where each is: a channel, or a DM");
+    v.update(cx, |v, cx| v.send("needs_you", "needs_you", today::swipe(&before[0], "done"), cx));
+    assert_eq!(sent(&fb), [format!("needs_you/needs_you swipe {} done", before[0])]);
+    assert_eq!(cards(&v, cx), [before[1].clone()], "gone at once");
+    fb.borrow_mut().today.delay = std::time::Duration::ZERO;
+    cx.executor().advance_clock(std::time::Duration::from_millis(200));
+    cx.run_until_parked();
+    assert!(!v.read_with(cx, |v, _| v.waiting()));
+    assert_eq!(cards(&v, cx), [before[1].clone()], "and in core's answer");
+}
+
+/// ⇧⌘Y: the days beside the day picked, ↓ older and ↑ newer, Esc back.
+#[gpui::test]
+fn todo_history_by_keys(cx: &mut TestAppContext) {
+    let (v, _, cx) = shown(cx, |_| {});
+    cx.update(|window, cx| v.update(cx, |v, cx| assert!(v.run("today.history", window, cx))));
+    cx.run_until_parked();
+    let dialog = node(&v, cx, A_HISTORY).expect("the sheet");
+    assert_eq!((dialog.role(), dialog.label()), (Role::Dialog, Some("Todo history")));
+    assert_eq!(node(&v, cx, A_DAY0).and_then(|n| n.label().map(str::to_string)).as_deref(), Some("Today: 1 done · 3 open"));
+    assert_eq!(node(&v, cx, A_DAY0 + 1).and_then(|n| n.label().map(str::to_string)).as_deref(), Some("Yesterday: 3 done · 2 open"));
+    assert_eq!(node(&v, cx, A_DAY0 + 2).and_then(|n| n.label().map(str::to_string)).as_deref(), Some("Thursday 5 November: 1 done"));
+    assert_eq!(v.read_with(cx, |v, _| v.picked_day().map(|d| d.0)).as_deref(), Some("2026-11-07"));
+    cx.simulate_keystrokes("down");
+    assert_eq!(v.read_with(cx, |v, _| v.picked_day().map(|(d, t)| (d, t.map(|t| (t.done.len(), t.open.len()))))), Some(("2026-11-06".into(), Some((3, 2)))));
+    cx.simulate_keystrokes("left left left");
+    assert_eq!(v.read_with(cx, |v, _| v.picked_day().map(|d| d.0)).as_deref(), Some("2026-11-03"), "stops at the oldest");
+    cx.simulate_keystrokes("up");
+    assert_eq!(v.read_with(cx, |v, _| v.picked_day().map(|d| d.0)).as_deref(), Some("2026-11-05"));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(v.read_with(cx, |v, _| v.history.is_none()));
+    assert!(node(&v, cx, A_HISTORY).is_none());
+}
+
+#[test]
+fn days_are_named_as_the_history_names_them() {
+    assert_eq!(long_day("2026-11-07", None), "Saturday 7 November");
+    assert_eq!(long_day("2025-12-31", Some(2026)), "Wednesday 31 December 2025");
+    assert_eq!(long_day("2024-02-29", None), "Thursday 29 February");
+    assert_eq!(day_label("2026-11-07", "2026-11-07"), "Today");
+    assert_eq!(day_label("2026-10-31", "2026-11-01"), "Yesterday");
+    assert_eq!(day_label("2026-11-03", "2026-11-07"), "Tuesday 3 November");
+    assert_eq!(long_day("nope", None), "nope");
+}

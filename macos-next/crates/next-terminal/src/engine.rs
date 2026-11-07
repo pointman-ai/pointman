@@ -29,6 +29,8 @@ pub struct Look {
     /// Ghostty's macos-option-as-alt: "true" (⌥ is Meta: ⌥e is Esc e, the SwiftUI app's), "left", "right" or
     /// "false" (⌥ composes: ⌥e e is é)
     pub option_as_alt: String,
+    /// how solid its background is, 0.1 to 1: below 1 the backdrop shows through (`app.panes.terminal.opacity`)
+    pub opacity: f64,
 }
 
 impl Default for Look {
@@ -43,8 +45,19 @@ impl Default for Look {
             selection: None,
             palette: vec![],
             option_as_alt: option_as_alt(next_theme::settings::TERMINAL_OPTION_AS_META).into(),
+            opacity: 1.,
         }
     }
+}
+
+/// The theme whose terminal colours `app.panes.terminal.theme` names (Looks.swift's `terminal(_:in:auto:)`): none for
+/// "auto" or an id this app doesn't know, which take the theme showing's. A theme it knows with no [terminal] of its
+/// own is still that theme: today's dark terminal, as Swift draws it.
+pub fn terminal_theme(id: &str) -> Option<next_theme::Palette> {
+    if id == next_board::TERMINAL_THEME_AUTO {
+        return None;
+    }
+    next_theme::theme::named(id)
 }
 
 impl Look {
@@ -66,10 +79,28 @@ impl Look {
         look
     }
 
+    /// With your terminal panes' settings (TerminalLook.of): the colours of `theme` (`terminal_theme`'s; none: the
+    /// theme showing's, `showing`) and the opacity.
+    pub fn with(showing: &next_theme::Palette, theme: Option<&next_theme::Palette>, s: &next_theme::settings::Settings, opacity: f64) -> Look {
+        Look { opacity: opacity.clamp(next_board::LEAST_OPACITY, 1.), ..Look::of(theme.unwrap_or(showing), s) }
+    }
+
     /// the background as GPUI draws it: the slot round the terminal (its inset) is the terminal's own colour
     pub fn background_rgba(&self) -> gpui::Rgba {
         let v = u32::from_str_radix(self.background.trim_start_matches('#'), 16).unwrap_or(0x0e1015);
         gpui::rgba((v << 8) | 0xff)
+    }
+
+    /// whether the backdrop shows through it (TerminalLook.seeThrough): then GPUI fills only the slot round the
+    /// terminal, at the opacity, and Ghostty its own frame at the same, so the two don't add up to a darker one
+    pub fn see_through(&self) -> bool {
+        self.opacity < 1.
+    }
+
+    /// the slot round the terminal as GPUI fills it: the terminal's colour at its opacity (Looks.swift's
+    /// terminalBackground)
+    pub fn margin_rgba(&self) -> gpui::Rgba {
+        gpui::Rgba { a: self.opacity as f32, ..self.background_rgba() }
     }
 }
 
@@ -107,8 +138,9 @@ pub fn config_text(look: &Look) -> String {
          keybind = super+c=copy_to_clipboard\nkeybind = super+v=paste_from_clipboard\n\
          keybind = super+a=select_all\n\
          keybind = shift+page_up=scroll_page_up\nkeybind = shift+page_down=scroll_page_down\n\
-         keybind = super+home=scroll_to_top\nkeybind = super+end=scroll_to_bottom\n",
-        look.font_size, look.background, look.foreground, look.cursor, look.option_as_alt
+         keybind = super+home=scroll_to_top\nkeybind = super+end=scroll_to_bottom\n\
+         background-opacity = {}\n",
+        look.font_size, look.background, look.foreground, look.cursor, look.option_as_alt, look.opacity
     );
     if let Some(f) = look.font_family.as_ref().filter(|f| !f.contains(['\n', '"'])) {
         t.push_str(&format!("font-family = \"{f}\"\n"));
@@ -259,6 +291,57 @@ mod tests {
         assert!(t.contains("font-size = 13\n"));
         assert!(t.contains("macos-option-as-alt = true\n"), "⌥ is Meta unless you say (⌥e is Esc e), as in the SwiftUI app");
         assert!(!t.contains("font-family") && !t.contains("palette ="));
+        assert!(t.contains("background-opacity = 1\n"), "solid unless you say, as Swift's");
+    }
+
+    /// `app.panes.terminal.theme` and `.opacity` as Swift's TerminalLook has them (TerminalTests'
+    /// testATerminalsLookIsGhosttysConfig, Looks.swift's terminal(_:in:auto:))
+    #[test]
+    fn your_terminal_theme_and_opacity_are_ghosttys_config() {
+        use next_theme::theme::named;
+        let s = next_theme::settings::Settings::default();
+        let night = named("night").unwrap();
+        let amber = named("amber").unwrap();
+        // auto, or an id this app doesn't know: the theme showing's colours
+        assert_eq!(terminal_theme("auto"), None);
+        assert_eq!(terminal_theme("a-theme-from-later"), None);
+        assert_eq!(Look::with(&amber, terminal_theme("auto").as_ref(), &s, 1.), Look::of(&amber, &s));
+        assert_eq!(Look::with(&amber, terminal_theme("nope").as_ref(), &s, 1.), Look::of(&amber, &s));
+        // a theme's id: that theme's own, whatever theme is showing
+        let picked = Look::with(&night, terminal_theme("amber").as_ref(), &s, 1.);
+        assert_eq!((picked.background.as_str(), picked.foreground.as_str()), ("#0a0600", "#ffb000"));
+        assert_eq!(picked.palette.len(), 16);
+        // one it knows with no [terminal]: today's dark terminal, not the showing theme's
+        assert_eq!(Look::with(&amber, terminal_theme("night").as_ref(), &s, 1.), Look { opacity: 1., ..Look::default() });
+        // the opacity: Ghostty's background-opacity, and the slot round it at the same
+        let glass = Look::with(&night, terminal_theme("amber").as_ref(), &s, 0.6);
+        assert_eq!(glass.opacity, 0.6);
+        assert!(glass.see_through() && !picked.see_through());
+        let t = config_text(&glass);
+        assert!(t.contains("background-opacity = 0.6\n") && t.contains("background = #0a0600\n"), "{t}");
+        assert_eq!(t.matches("background-opacity").count(), 1);
+        assert_eq!(glass.margin_rgba(), gpui::Rgba { a: 0.6, ..gpui::rgb(0x0a0600) });
+        assert_eq!(picked.margin_rgba(), gpui::rgb(0x0a0600), "solid: the slot as it's always been");
+        // kept to 0.1–1, as AppConfig's
+        assert_eq!(Look::with(&night, None, &s, 0.01).opacity, next_board::LEAST_OPACITY);
+        assert_eq!(Look::with(&night, None, &s, 3.).opacity, 1.);
+    }
+
+    /// Ghostty reads the opacity from the config we write (its own parser, not only our text)
+    #[test]
+    fn ghostty_reads_the_background_opacity() {
+        let read = |opacity: f64| unsafe {
+            g::ghostty_init(0, null_mut());
+            let look = Look { opacity, ..Look::default() };
+            let c = config(&look);
+            let mut out: f64 = -1.;
+            let key = "background-opacity";
+            let got = g::ghostty_config_get(c, &mut out as *mut f64 as *mut c_void, key.as_ptr() as *const c_char, key.len());
+            g::ghostty_config_free(c);
+            got.then_some(out)
+        };
+        assert_eq!(read(1.), Some(1.));
+        assert_eq!(read(0.6), Some(0.6));
     }
 
     #[test]

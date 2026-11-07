@@ -3745,6 +3745,7 @@ dependencies = [
  "accesskit_consumer",
  "gpui",
  "gpui-a11y",
+ "jiff",
  "next-actions",
  "next-board",
  "next-files",
@@ -3755,8 +3756,10 @@ dependencies = [
  "next-settings",
  "next-terminal",
  "next-theme",
+ "next-today",
  "next-trace",
  "next-ui",
+ "next-updates",
  "next-workflows",
  "pointman-next",
 ]
@@ -3784,6 +3787,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "next-machines"
+version = "0.0.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "gpui",
+ "jiff",
+ "next-board",
+ "next-theme",
+ "next-ui",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "next-panes"
 version = "0.0.0"
 dependencies = [
@@ -3796,6 +3814,18 @@ dependencies = [
  "next-trace",
  "next-ui",
  "serde_json",
+]
+
+[[package]]
+name = "next-pinned"
+version = "0.0.0"
+dependencies = [
+ "gpui",
+ "next-actions",
+ "next-board",
+ "next-posts",
+ "next-theme",
+ "next-ui",
 ]
 
 [[package]]
@@ -3873,6 +3903,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-quartz-core 0.3.2",
  "raw-window-handle",
+ "serde_json",
 ]
 
 [[package]]
@@ -3882,6 +3913,21 @@ dependencies = [
  "gpui",
  "toml 0.8.23",
  "toml_edit 0.22.27",
+]
+
+[[package]]
+name = "next-today"
+version = "0.0.0"
+dependencies = [
+ "gpui",
+ "gpui-a11y",
+ "next-actions",
+ "next-board",
+ "next-panes",
+ "next-posts",
+ "next-theme",
+ "next-ui",
+ "serde_json",
 ]
 
 [[package]]
@@ -3912,6 +3958,15 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "next-updates"
+version = "0.0.0"
+dependencies = [
+ "jiff",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -4900,20 +4955,25 @@ version = "0.0.0"
 dependencies = [
  "gpui",
  "gpui-a11y",
+ "jiff",
  "next-actions",
  "next-board",
  "next-example",
  "next-files",
  "next-live",
+ "next-machines",
  "next-panes",
+ "next-pinned",
  "next-posts",
  "next-projects",
  "next-reply",
  "next-settings",
  "next-terminal",
  "next-theme",
+ "next-today",
  "next-trace",
  "next-ui",
+ "next-updates",
  "next-workflows",
  "objc2-foundation 0.3.2",
  "serde",

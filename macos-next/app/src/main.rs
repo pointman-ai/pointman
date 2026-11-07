@@ -62,6 +62,13 @@ fn main() {
                 // the panels as the last launch left them, kept from now on (the Mac app's place and shape); a bench run keeps none
                 root.restore_panels(keep, window, cx);
                 root.install_menus(cx);
+                // a newer Pointman Next looked for a minute from now, then every four hours (a bench run looks for none)
+                #[cfg(feature = "bench")]
+                if bench_out.is_none() {
+                    root.start_updates(window, cx);
+                }
+                #[cfg(not(feature = "bench"))]
+                root.start_updates(window, cx);
                 window.focus(&root.focus);
                 cx.activate(true);
             })

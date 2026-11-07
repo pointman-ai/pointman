@@ -27,6 +27,7 @@ pub use text_input::{Submitted, TextInput};
 /// | 120_000..130_000 | projects (next-projects) |
 /// | 130_000..140_000 | panes (next-panes) |
 /// | 140_000..190_000 | later screens, 10_000 each |
+/// | 200_000..210_000 | Today (next-today): its sections, todos, add and edit fields, the history sheet |
 /// | 190_000..200_000 | reply box's own lists (next-reply): the "/" commands, attached files, vim mode, its errors |
 /// | 1_000_000..2_000_000 | post rows (next-posts): one node per post in a thread, at 1_000_000 + its index |
 ///

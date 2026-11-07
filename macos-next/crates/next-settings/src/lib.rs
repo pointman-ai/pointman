@@ -148,6 +148,12 @@ impl SettingsView {
     fn new(board: SharedBoard, file: PathBuf, cx: &mut Context<Self>) -> SettingsView {
         let search = cx.new(|cx| TextInput::new(cx, "Search settings"));
         let subs = vec![
+            // how the app's updater checks, as it moves on (Settings › General › Updates)
+            cx.observe_global::<rows::Updates>(|v: &mut SettingsView, cx| {
+                v.data.updates = cx.try_global::<rows::Updates>().cloned();
+                v.rebuild(false);
+                cx.notify();
+            }),
             cx.observe(&search, |v: &mut SettingsView, _, cx| v.searched(cx)),
             cx.subscribe(&search, |v: &mut SettingsView, _, _: &Submitted, cx| v.go_found(cx)),
             // Esc in the search (the input takes the key itself and says so): clear it, then give the keys back
@@ -164,7 +170,8 @@ impl SettingsView {
         let settings = Settings::load_from(&file);
         let mut keys = Keys::builtin();
         keys.adopt(&settings.keys);
-        let data = Data::of(&*board.borrow());
+        let mut data = Data::of(&*board.borrow());
+        data.updates = cx.try_global::<rows::Updates>().cloned();
         let seen = board.borrow().version();
         let mut v = SettingsView {
             board,
@@ -299,11 +306,12 @@ impl SettingsView {
 
     /// What the board has now, keeping what was measured here.
     fn read_board(&mut self) {
-        let storage = self.data.storage.take();
+        let (storage, updates) = (self.data.storage.take(), self.data.updates.take());
         let board = self.board.borrow();
         self.seen = board.version();
         self.data = Data::of(&*board);
         self.data.storage = storage;
+        self.data.updates = updates;
     }
 
     fn reload_settings(&mut self) {

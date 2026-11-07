@@ -48,7 +48,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | 8e | main.swift:4871 | `4` | empty panel's picker | 4 picks Terminal; terminal panels draw their own shells | `s08e_many_terminal_panels` | ignored: terminals as panels of their own (Next's one terminal sits beside the panels, not in a tile) |
 | 8f | main.swift:4905 | clicks | thread panel | an agent's terminal: read-only panel, Take over / Give back | `s08f_agent_terminal_beside_its_thread` | pass (Mac): the agent's session beside its thread, read-only, Take over / Give back |
 | 9 | main.swift:4958 | none |  | a web link opens a page panel or the browser | `s09_links_open_in_a_page_panel` | ignored: the page panel (a native web view in a panel) |
-| 10 | main.swift:4984 | `ctrl+cmd+n`, `shift+cmd+y`, `escape` | nothing | ⌃⌘N to Today's todo field; ⇧⌘Y history | `s10_today_by_keys` | ignored: Today's todos (today.add_todo, today.history) |
+| 10 | main.swift:4984 | `ctrl+cmd+n`, `shift+cmd+y`, `escape` | nothing | ⌃⌘N to Today's todo field; ⇧⌘Y history | `s10_today_by_keys` | pass: Today in the middle column (next-today), the fixture's core takes the todo; Air: keys-smoke-ax.sh |
 | 11 | main.swift:5007 | `cmd+=` `shift+cmd+=` `cmd+-` `cmd+0`, `opt+cmd+r`, `shift+cmd+i` | nothing, reply box, list | View menu items/titles/keys; zoom steps to 200%; ⌥⌘R reply; ⇧⌘I inbox; terminal font | `s11_the_view_menu` | pass |
 | | | | | | `s11_the_view_keys` | pass |
 | | | | | | `s11_zoom_steps` | pass |
@@ -65,7 +65,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | media | main.swift:1033 | `cmd+=`, `cmd+0`, scroll | file viewer | zoom an image at the pointer; ⌘= ⌘0 the image only | `g_media_zoom` | ignored: the file viewer's zoom keys (⌘= ⌘0 on an image) |
 | files | PanelRoutes.swift:36 | none | two thread panels | a member link opens a profile panel | `g_files_profile_panel` | ignored: profiles (a profile panel) |
 | market | main.swift:2106 | `c a m enter`, `i h t / delete b`, `shift+cmd+x` | Extensions search | Extensions by keys; ⇧⌘X; sidebar lists open as panels | `g_market_extensions_by_keys` | ignored: the Extensions marketplace (go.extensions) |
-| updates | Updates.swift:9 | `enter`/`escape` on the prompt, `ctrl+cmd+u` | reply box, prompt | a ready build waits for a half-typed reply | `g_updates_prompt` | ignored: the updates prompt |
+| updates | Updates.swift:9 | `enter`/`escape` on the prompt, `ctrl+cmd+u` | reply box, prompt | a ready build waits for a half-typed reply | `g_updates_prompt` | pass: check and prompt only (no Restart Now: Next fetches and installs nothing yet), the fixture's list; Air: keys-smoke-ax.sh |
 | node | main.swift:2738 | none |  | This Mac's node registers, names, settings | `g_node_this_mac` | ignored: This Mac's node |
 | profiles | main.swift:3015 | `tab` | reply box | Tab completes /spawn --profile, then the profile | `g_profiles_spawn_tab_completion` | ignored: /spawn completion in the reply box |
 | replies | main.swift:3380 | `k enter`, `i`, `shift+g q`, `f` | posts | ↩ opens a side thread; i types; Q quotes; F follows | `g_replies_side_threads` | ignored: side threads (post.open_side, post.quote, post.follow) |
@@ -81,7 +81,8 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | | | | | | `g_settings_github_and_mcp_sheets` | ignored: Settings' GitHub sheet and MCP servers' form |
 | sideheader | SideHeader.swift:13 | none | side thread | its header stays at the panel's top | `g_sideheader_stays_put` | ignored: side threads in their own panel |
 | tasks | main.swift:3210 | `k k t`, `enter`, `cmd+i`, `space` | posts | T opens the post's task card | `g_tasks_task_card_from_a_post` | ignored: the task card from a post (post.task) |
-| search | SearchTasks.swift:53 | `cmd+f`, `AGC-16 enter`, `cmd+k` | search field | a task ref opens its card; ⌘K puts it first | `g_search_tasks_and_jump` | ignored: search (go.search) and Jump To (go.jump) |
+| search | SearchTasks.swift:53 | `cmd+f`, `AGC-16 enter`, `cmd+k` | search field | a task ref opens its card; ⌘K puts it first | `g_search_tasks_and_jump` | ignored: search (go.search) |
+| | | | | | `g_search_jump_to` | pass: ⌘K's half, Jump To (app/src/jump.rs) on what Next has: a ref typed whole first, a channel, Esc back to the reply box; Air: keys-smoke-ax.sh |
 | jumps | main.swift:3517 | `opt+cmd+u` | posts | a link lands on its post, marked | `g_jumps_post_links` | ignored: post links (pointman://) and thread.side_root |
 | pickers | PickerKeys.swift:10 | `4`, `down down enter`, `2`, `escape` | What goes here? | the Terminal picker by keys | `g_pickers_what_goes_here` | ignored: terminals as panels of their own and the Terminal picker (machines) |
 | opens | OpenMarks.swift:16 | `shift+y`, `k`, `g g` | thread list | an opened thread lands on its newest or first unread post | `g_opens_open_marks` | ignored: saved layouts (the pane area's: vel29/term2) and the post mark |
@@ -155,19 +156,19 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | `s08d_full_screen_panels` | `view.full_screen` (⌃⌘F) in `Root::run`; the menu had it |
 | `g_clicks_on_inbox_rows` | nothing in the app: the inbox's rows were there |
 
-**(b) Next doesn't have it yet: 63, ignored, each with what it needs.** A screen, or a feature on a screen Next has
+**(b) Next doesn't have it yet: 61, ignored, each with what it needs** (s10, Today by keys, passes since VEL-48; the updates prompt since round 14). A screen, or a feature on a screen Next has
 (the project board's task keys, the workflow editor's keys).
 
 | what's missing | n | what it is | tests |
 |---|---|---|---|
 | Side threads | 6 | side threads, their panel and post links | `g_replies_side_threads`, `g_sidelong_side_thread_paste`, `g_sideinpanel_side_thread_keys`, `g_sideheader_stays_put`, `g_navkeys_side_threads_and_post_items`, `g_jumps_post_links` |
-| Needs you, approvals, Today | 8 | Needs you's records, approvals, Today's todos and badge | `s10_today_by_keys`, `s13_needs_you_records_by_keys`, `s14_approvals_by_keys`, `g_read_approval_card`, `g_needsmenu_complete_and_dismiss`, `g_threadmenu_row_menu_and_keys`, `g_todaybadge_waiting_on_you`, `g_clicks_on_other_cards` |
+| Needs you, approvals, Today | 7 | Needs you's records, approvals, Today's badge | `s13_needs_you_records_by_keys`, `s14_approvals_by_keys`, `g_read_approval_card`, `g_needsmenu_complete_and_dismiss`, `g_threadmenu_row_menu_and_keys`, `g_todaybadge_waiting_on_you`, `g_clicks_on_other_cards` |
 | Profiles and task cards | 8 | profiles, task cards, Machines, a post's task links | `g_files_profile_panel`, `g_refs_sidebar_you_and_your_profile`, `g_refs_post_author_machine_and_tasks`, `g_refposts_mentions_and_post_refs`, `g_tasks_task_card_from_a_post`, `g_linktask_link_to_task`, `g_refcards_card_references`, `g_profiles_spawn_tab_completion` |
 | Posts | 6 | Show more, decision cards' Other…, text selection, the post mark, Finder | `s01c_show_more_stays_open`, `s01e_decision_card_other_click`, `s01f_decision_card_own_words_newlines`, `s12_select_and_copy_post_text`, `g_finder_show_in_finder`, `g_opens_open_marks` |
 | Sidebar and thread rows | 4 | sidebar editing, archived threads, pinned posts, the status pill | `g_sidebar_editing`, `g_threadarchive_archived_threads`, `g_pinned_posts`, `g_statuspill_status_lines` |
 | Project board | 4 | the Roadmap, closing and moving tasks, archiving projects | `g_projects_board_extras`, `g_taskclose_close_and_delete`, `g_movetask_move_to_project`, `g_archive_projects` |
 | Calls, screen, video | 5 | calls, the screen pane, video panes | `g_call_pane_keys`, `g_share_in_a_call`, `g_calls_start_and_join`, `g_control_screen_pane`, `g_video_panes` |
-| Search, Extensions, updates, node | 4 | search and Jump To, the marketplace, the updates prompt, This Mac's node | `g_search_tasks_and_jump`, `g_market_extensions_by_keys`, `g_updates_prompt`, `g_node_this_mac` |
+| Search, Extensions, node | 3 | search (Jump To's half passes), the marketplace, This Mac's node | `g_search_tasks_and_jump`, `g_market_extensions_by_keys`, `g_node_this_mac` |
 | Window chrome | 4 | panels in the title bar, a window behind others, the themes' chrome | `s08b_panels_in_the_header`, `s08c_title_bar_drag_region`, `s13x_sidebar_look_behind_other_windows`, `g_chrome_theme_chrome` |
 | The page panel | 3 | a native web view in a panel, the reply box's sign-in form | `s09_links_open_in_a_page_panel`, `g_drop_on_a_page_panel`, `g_signinkeep_sign_in_form` |
 | Terminals as panels | 3 | terminals in tiles of their own, copy on select | `s08e_many_terminal_panels`, `g_pickers_what_goes_here`, `g_termcopy_copy_on_select` |

@@ -219,7 +219,9 @@ start_app() {
     # the reply box by one scenario would be the next one's, as the app keeps drafts through a quit)
     rm -rf "$work/state"
     mkdir -p "$work/state"
-    env -u POINTMAN_SERVER -u POINTMAN_TOKEN POINTMAN_NEXT_SETTINGS="$work/state/settings.toml" POINTMAN_NEXT_THEME=night \
+    # the updates' list is the built-in fixture's; only g_updates_prompt runs as a numbered build (POINTMAN_NEXT_BUILD),
+    # so no other scenario's app checks by itself
+    env -u POINTMAN_SERVER -u POINTMAN_TOKEN -u POINTMAN_NEXT_RELEASES POINTMAN_NEXT_SETTINGS="$work/state/settings.toml" POINTMAN_NEXT_THEME=night \
         "$BIN" >>"$work/app.log" 2>&1 &
     pid=$!
     for _ in $(seq 1 60); do
@@ -709,6 +711,71 @@ g_panels_resize_by_keys() {
     ok "in the widths" near "$(width_share)" 50
 }
 
+g_panels_terminal_by_keys() {
+    to_a_long_channel
+    key "opt+cmd+up" "ctrl+w>v" 4
+    ok "4: a terminal panel, at Open a terminal" eq "$(panels | tail -1)" "Panel: Terminal"
+    ok "Open a terminal has the keys, on its first row" starts "$(focused_name)" "1 "
+    key 1
+    sleep 1
+    ok "1: the board's first terminal opens in the panel" starts "$(panels | tail -1)" "Panel: Terminal: "
+    ok "the terminal has the keys" starts "$(focused_name)" "Terminal: "
+}
+
+# 10. Today by keys (main.swift's 10): ⌃⌘N goes to Today with the typing in Add a todo; typed and Return, the fixture's
+# core takes it (todo_5); ⇧⌘Y opens the todos' history, Esc closes it
+lacks_id() { ! has_id "$1"; }
+s10_today_by_keys() {
+    to_a_long_channel
+    key "ctrl+cmd+n"
+    sleep 0.5
+    ok "⌃⌘N goes to Today" starts "$(sidebar_row)" "Today"
+    ok "and puts the typing in Add a todo" starts "$(focused)" "textfield	Add a todo"
+    key m i l k enter
+    sleep 0.5
+    ok "typed and Return: the todo goes to core, which takes it" has_id "pane-check-todos-todo_5"
+    key "shift+cmd+y"
+    sleep 0.5
+    ok "⇧⌘Y opens the todos' history" has_id "todo-history"
+    key escape
+    sleep 0.5
+    ok "Esc closes it" lacks_id "todo-history"
+}
+
+# search's ⌘K half: Jump To opens with the keys in its field; "planning" ↩ opens the Planning thread with the keys in its
+# reply box (you jumped there to reply); ⌘K then Esc closes it (the GPUI twin also opens a task by its ref)
+g_search_jump_to() {
+    key "cmd+k"
+    ok "⌘K opens Jump To" has_id "jump-sheet"
+    ok "its field has the keys" starts "$(focused_name)" "Jump to a task"
+    key p l a n n i n g enter
+    sleep 0.5
+    ok "planning ↩: the sheet goes" lacks_id "jump-sheet"
+    ok "and the thread's reply box has the keys" starts "$(focused)" "textfield"
+    key escape "cmd+k" escape
+    ok "⌘K, Esc: closed again" lacks_id "jump-sheet"
+}
+
+# updates: ⌃⌘U shows the prompt at once, over the window, with the keys. This build is 202611061200 and the fixture's
+# list has Next's 202611071030 and the Mac app's newer 202611071500: it names Next's. ↩ (OK) closes it once it has
+# waited its moment; ⌃⌘U again shows it again, and Esc closes it. (The GPUI twin: ↩ and Esc wait, the quiet moment, a
+# reply half typed.)
+g_updates_prompt() {
+    key "ctrl+cmd+u"
+    sleep 0.5
+    ok "⌃⌘U shows the updates prompt" has_id "update-prompt"
+    ok "with the keys, naming Next's newest build, not the Mac app's" starts "$(focused_name)" "Pointman Next 202611071030 is out"
+    sleep 1.5
+    key enter
+    sleep 0.5
+    ok "↩ (OK) closes it" lacks_id "update-prompt"
+    key "ctrl+cmd+u"
+    sleep 2
+    key escape
+    sleep 0.5
+    ok "⌃⌘U again, then Esc: closed" lacks_id "update-prompt"
+}
+
 g_panelfocus_one_mark() {
     skip "the one mark is each panel's selected state: the GPUI test reads it (g_panelfocus_one_mark)"
 }
@@ -743,6 +810,7 @@ all=(
     g_tracefocus_trace_panel_keeps_keys g_panelfocus_one_mark s08_two_thread_panels_both_in_the_tree
     g_refs_row_names_its_thread_first g_refs_header_names_its_channel_first
     g_panes_tap_an_action g_panes_submit_a_form g_panes_tab_skips_the_credential g_panels_resize_by_keys
+    g_panels_terminal_by_keys s10_today_by_keys g_search_jump_to g_updates_prompt
 )
 
 tree_less=(s01d_a_paste_goes_in_whole s11_the_view_menu s11_the_view_keys s11_zoom_steps g_trace_keys g_graph_keys
@@ -764,6 +832,7 @@ for s in "${all[@]}"; do
         "$s"
         continue
     fi
+    if [[ "$s" == g_updates_prompt ]]; then export POINTMAN_NEXT_BUILD=202611061200; else unset POINTMAN_NEXT_BUILD; fi
     start_app || { failed=$((failed + 1)); failures+=("$s: the app didn't start"); continue; }
     "$s"
     stop_app

@@ -1,0 +1,36 @@
+[
+ {
+  "tag_name": "next-0.0.0-202611071030",
+  "draft": false,
+  "prerelease": false,
+  "assets": [
+   {
+    "name": "Pointman-Next-0.0.0-202611071030.dmg",
+    "browser_download_url": "https://github.com/pointman-ai/pointman-releases/releases/download/next-0.0.0-202611071030/Pointman-Next-0.0.0-202611071030.dmg",
+    "size": 1000
+   },
+   {
+    "name": "Pointman-Next-0.0.0-202611071030.dmg.sha256",
+    "browser_download_url": "https://github.com/pointman-ai/pointman-releases/releases/download/next-0.0.0-202611071030/Pointman-Next-0.0.0-202611071030.dmg.sha256",
+    "size": 98
+   }
+  ]
+ },
+ {
+  "tag_name": "next-0.0.0-202611061200",
+  "draft": false,
+  "prerelease": false,
+  "assets": [
+   {
+    "name": "Pointman-Next-0.0.0-202611061200.dmg",
+    "browser_download_url": "https://github.com/pointman-ai/pointman-releases/releases/download/next-0.0.0-202611061200/Pointman-Next-0.0.0-202611061200.dmg",
+    "size": 1000
+   },
+   {
+    "name": "Pointman-Next-0.0.0-202611061200.dmg.sha256",
+    "browser_download_url": "https://github.com/pointman-ai/pointman-releases/releases/download/next-0.0.0-202611061200/Pointman-Next-0.0.0-202611061200.dmg.sha256",
+    "size": 98
+   }
+  ]
+ }
+]

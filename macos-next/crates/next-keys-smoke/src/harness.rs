@@ -30,6 +30,8 @@ fn scratch_settings() {
 pub struct Smoke<'a> {
     pub root: Entity<Root>,
     pub cx: &'a mut VisualTestContext,
+    /// the board the window reads
+    pub fixture: std::rc::Rc<std::cell::RefCell<next_board::FixtureBoard>>,
     /// the window's tree as macOS's adapter holds it: every frame's update goes through it, as the app's window sends
     /// it, so an update the adapter would panic on (and abort the app) fails the scenario
     tree: Option<accesskit_consumer::Tree>,
@@ -61,9 +63,12 @@ pub fn open(cx: &mut TestAppContext) -> Smoke<'_> {
         next_theme::install(cx, "night");
         next_ui::text_input::bind_keys(cx);
     });
+    // the fixture itself, kept to read what went to core (Today's inputs), as Swift's SmokeToday records them
+    let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+    let board: next_board::SharedBoard = fixture.clone();
     let (root, cx) = cx.add_window_view(|window, cx| {
         a11y::attach_untethered(window, cx, "Pointman Next");
-        Root::new(next_board::fixture(), Settings::default(), window, cx)
+        Root::new(board.clone(), Settings::default(), window, cx)
     });
     cx.update(|window, cx| {
         a11y::add_screen(cx, &root);
@@ -71,7 +76,7 @@ pub fn open(cx: &mut TestAppContext) -> Smoke<'_> {
         window.focus(&root.read(cx).focus);
         pointman_next::monitor_keys(root.clone(), window.window_handle().window_id(), cx).detach();
     });
-    let mut s = Smoke { root, cx, tree: None, _alone: alone };
+    let mut s = Smoke { root, cx, fixture, tree: None, _alone: alone };
     s.draw();
     s
 }
@@ -183,6 +188,17 @@ impl Smoke<'_> {
     pub fn typing(&mut self) -> bool {
         let reply = self.read(|r| r.reply.clone());
         self.cx.update(|window, cx| reply.focus_handle(cx).is_focused(window))
+    }
+
+    /// Whether one of Today's fields (Add a todo, a todo's text) has the keys.
+    pub fn today_typing(&mut self) -> bool {
+        let today = self.read(|r| r.today.clone());
+        self.cx.update(|window, cx| today.read(cx).typing(window, cx))
+    }
+
+    /// What's gone to core from Today, in words (`todos/todos add milk`).
+    pub fn today_sent(&self) -> Vec<String> {
+        self.fixture.borrow().today.inputs.iter().map(|(s, b, i)| format!("{s}/{b} {}", next_board::today::words(i))).collect()
     }
 
     /// The window's focused node, as the accessibility tree would send it.

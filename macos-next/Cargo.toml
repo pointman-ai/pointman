@@ -14,6 +14,10 @@
 #   crates/next-workflows the workflows screens: the list, a workflow's graph and steps, its runs, its trigger's events
 #   crates/next-files     files and media: a thread's files, the Mac's folder, a file's page and viewers
 #   crates/next-reply     the reply box (composer): completion, "/" commands, vim keys, drafts, targets, attachments
+#   crates/next-today     Today: core's sections in your order, your todos and their history
+#   crates/next-updates   checking for a newer Next on its own channel of the Mac app's release feed
+#   crates/next-pinned    Pinned: your pinned posts and side threads, newest first (read-only for now)
+#   crates/next-machines  Machines: what's wrong first, each machine with its nodes, what it runs, its permission rules
 #
 # Build every worktree into one folder, so GPUI compiles once:
 #   CARGO_TARGET_DIR=$HOME/lane/target-next sh ~/lane/heavy.sh run <handle> "<job>" -- cargo build
@@ -55,6 +59,10 @@ next-terminal = { path = "crates/next-terminal" }
 next-workflows = { path = "crates/next-workflows" }
 next-files = { path = "crates/next-files" }
 next-reply = { path = "crates/next-reply" }
+next-today = { path = "crates/next-today" }
+next-updates = { path = "crates/next-updates" }
+next-pinned = { path = "crates/next-pinned" }
+next-machines = { path = "crates/next-machines" }
 
 # xattr 0.2.3 (via gpui -> zed-async-tar) reads libc::ENOATTR, which libc has no value of on Linux; the copy uses
 # ENODATA there (what ENOATTR is on Linux). Drop when zed-async-tar moves to xattr 1.x.

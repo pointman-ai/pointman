@@ -131,12 +131,19 @@ pub enum What {
     /// a Project panel on this project's board (its key), or asking which
     Project(Option<String>),
     Workflows,
+    /// your pinned posts and side threads (an Inbox panel on its Pinned list)
+    Pinned,
+    /// your machines (an Inbox panel on its Machines list)
+    Machines,
     /// the panes extensions have open (Next's Extensions row)
     Extensions,
     /// Next's traces navigator
     Traces,
     /// one thread's trace, popped out
     Trace(String),
+    /// a terminal panel: what it opened last, as the Mac app keeps it (its `pane`, PanelLayoutBridge.terminalSpec), or
+    /// none yet. Its `session` is the Mac app's own (a session in that app), so Next neither reads nor writes one.
+    Terminal(Option<Map<String, Value>>),
     /// a panel Next can't show yet, kept as it came: its title
     Kept(String),
 }
@@ -150,7 +157,10 @@ pub fn what(content: Option<&Map<String, Value>>) -> What {
         "thread" if c.get("root").is_none_or(Value::is_null) => What::Thread(n("thread").map(|t| format!("thr_{t}"))),
         "project" if c.get("roadmap").and_then(Value::as_bool) != Some(true) => What::Project(s("project").map(str::to_string)),
         "inbox" if s("list") == Some("workflows") => What::Workflows,
+        "inbox" if s("list") == Some("pinned") => What::Pinned,
+        "inbox" if s("list") == Some("machines") => What::Machines,
         "extensions" if s("listing").is_none() => What::Extensions,
+        "terminal" => What::Terminal(c.get("pane").and_then(Value::as_object).cloned()),
         "pane" => {
             let pane = c.get("pane").and_then(Value::as_object);
             match pane.and_then(|p| p.get("kind")).and_then(Value::as_str) {
@@ -177,9 +187,13 @@ pub fn content(what: &What) -> Option<Map<String, Value>> {
         What::Project(Some(k)) => json!({"kind": "project", "project": k}),
         What::Project(None) => json!({"kind": "project"}),
         What::Workflows => json!({"kind": "inbox", "list": "workflows"}),
+        What::Pinned => json!({"kind": "inbox", "list": "pinned"}),
+        What::Machines => json!({"kind": "inbox", "list": "machines"}),
         What::Extensions => json!({"kind": "extensions"}),
         What::Traces => json!({"kind": "pane", "pane": {"kind": "next.traces"}}),
         What::Trace(t) => json!({"kind": "pane", "pane": {"kind": "next.trace", "thread": t}}),
+        What::Terminal(Some(spec)) => json!({"kind": "terminal", "pane": spec}),
+        What::Terminal(None) => json!({"kind": "terminal"}),
     };
     v.as_object().cloned()
 }
@@ -343,7 +357,7 @@ mod tests {
                 What::Thread(Some("thr_28818".into())),
                 What::Project(Some("VEL".into())),
                 What::Workflows,
-                What::Kept("Terminal".into()),
+                What::Terminal(json!({"kind": "terminal", "terminal": {"kind": "shell", "machine": "machine_4", "folder": "~/vel29"}}).as_object().cloned()),
                 What::Empty
             ]
         );
@@ -365,6 +379,10 @@ mod tests {
         assert_eq!(s(What::Thread(None)), json!({"kind": "thread"}));
         assert_eq!(s(What::Project(Some("VEL".into()))), json!({"kind": "project", "project": "VEL"}));
         assert_eq!(s(What::Workflows), json!({"kind": "inbox", "list": "workflows"}));
+        assert_eq!(s(What::Pinned), json!({"kind": "inbox", "list": "pinned"}));
+        assert_eq!(what(json!({"kind": "inbox", "list": "pinned"}).as_object()), What::Pinned, "the Mac app's Pinned panel");
+        assert_eq!(s(What::Machines), json!({"kind": "inbox", "list": "machines"}));
+        assert_eq!(what(json!({"kind": "inbox", "list": "machines"}).as_object()), What::Machines);
         assert_eq!(s(What::Extensions), json!({"kind": "extensions"}));
         for w in [What::Thread(Some("thr_40".into())), What::Project(None), What::Workflows, What::Extensions, What::Traces, What::Trace("thr_7".into())] {
             assert_eq!(what(content(&w).as_ref()), w, "{w:?} reads back as it was");

@@ -11,6 +11,7 @@ use gpui::{AppContext as _, ClipboardItem, TestAppContext, VisualTestContext};
 use next_actions::{Outcome, Stroke};
 
 use crate::harness::{self, Area, Place};
+use next_ui::accesskit::Role;
 
 /// What a scenario needs that Next doesn't have yet: an ignored test that says so (and fails so under
 /// `--include-ignored`).
@@ -208,8 +209,88 @@ needs! {
     s08e_many_terminal_panels => "needs terminals as panels of their own: Next's one terminal sits beside the panels (vel29/term2's), not in a tile, so What goes here?'s 4 can't place one";
     /// 9. app.links.open: a web link opens a page panel beside the thread, or the browser
     s09_links_open_in_a_page_panel => "needs the page panel (a native web view in a panel)";
-    /// 10. ⌃⌘N goes to Today and types a todo; ⇧⌘Y opens its history, Esc closes it
-    s10_today_by_keys => "needs Today's todos (today.add_todo, today.history)";
+}
+
+/// 10. Today by keys (main.swift's 10): ⌃⌘N goes to Today and puts the typing in Add a todo; what's typed and Return
+/// goes to core as `add`; ⇧⌘Y opens the todos' history, and Esc closes it
+#[gpui::test]
+fn s10_today_by_keys(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    s.channel_with_threads(2);
+    assert_ne!(s.place(), Place::Today, "somewhere else first");
+    s.press("ctrl+cmd+n");
+    assert!(s.place() == Place::Today && s.today_typing(), "⌃⌘N goes to Today and puts the typing in Add a todo: {:?}", s.place());
+    assert_eq!(s.focused().0, next_today::A_ADD, "the tree's focus: Add a todo");
+    s.type_text("milk");
+    s.press("enter");
+    assert_eq!(s.today_sent(), ["todos/todos add milk"], "typed and Return: the todo goes to core");
+    assert!(s.nodes().iter().any(|(_, n)| n.role() == Role::CheckBox && n.label() == Some("milk")), "and shows");
+    s.press("shift+cmd+y");
+    let history = |s: &mut harness::Smoke| s.nodes().iter().any(|(id, n)| *id == next_today::A_HISTORY && n.role() == Role::Dialog);
+    assert!(history(&mut s), "⇧⌘Y opens the todos' history");
+    s.press("escape");
+    assert!(!history(&mut s), "Esc closes it");
+    assert_eq!(s.place(), Place::Today);
+}
+
+/// updates (Updates.swift:9): a build that's out waits while a reply is half typed, and for a quiet moment after the
+/// last key; then its prompt shows with the keys; ↩ and Esc wait a moment after it shows, then Esc closes it (Swift's
+/// Later; Next has no Restart Now: it checks and prompts only); ⌃⌘U checks at once and shows how it ended, ↩ (OK)
+/// closes it. This build is 202611061200; the fixture's list has Next's 202611071030 and the Mac app's newer
+/// 202611071500, and the prompt names Next's.
+#[gpui::test]
+fn g_updates_prompt(cx: &mut TestAppContext) {
+    use pointman_next::root::updates::A_UPDATE;
+    use std::time::Duration;
+    let mut s = harness::open(cx);
+    s.update(|r, _| {
+        r.updater = next_updates::Updater::new(next_updates::Channel::Next, Some("202611061200".into()), "0.0.0", next_updates::Feed::Fixture);
+    });
+    let shown = |s: &mut harness::Smoke| s.nodes().iter().any(|(id, n)| *id == A_UPDATE && n.role() == Role::Dialog);
+    let quiet = |s: &mut harness::Smoke| s.update(|r, _| r.last_key = Instant::now() - next_updates::QUIET_FOR);
+    let offer = |s: &mut harness::Smoke| s.with_window(|r, window, cx| r.offer_if_quiet(window, cx));
+    let armed = |s: &mut harness::Smoke| s.update(|r, _| r.update_shown = Some(Instant::now() - next_updates::ARM_AFTER - Duration::from_millis(1)));
+
+    // a reply half typed: the build that's out waits past the quiet time, until it's cleared and the keys are quiet
+    s.channel_with_threads(1);
+    s.press("opt+cmd+r");
+    s.type_text("hi");
+    s.with_window(|r, window, cx| {
+        let feed = r.updater.begin_by_itself(jiff::Timestamp::now()).expect("a numbered build checks");
+        r.updates_read(feed.read(), window, cx);
+    });
+    quiet(&mut s);
+    offer(&mut s);
+    let held_while_typed = !shown(&mut s);
+    s.press("backspace backspace");
+    let cleared = s.reply_text().is_empty();
+    offer(&mut s);
+    let held_after_keys = !shown(&mut s);
+    quiet(&mut s);
+    offer(&mut s);
+    assert!(
+        held_while_typed && cleared && held_after_keys && shown(&mut s),
+        "a build that's out isn't offered while a reply is half typed, nor just after a key; then its prompt shows: held while typed {held_while_typed}, cleared {cleared}, held after keys {held_after_keys}"
+    );
+    assert_eq!(s.focused().0, A_UPDATE, "the prompt has the keys");
+    let title = s.nodes().into_iter().find(|(id, _)| *id == A_UPDATE).and_then(|(_, n)| n.label().map(str::to_string));
+    assert_eq!(title.as_deref(), Some("Pointman Next 202611071030 is out"), "Next's newest, not the Mac app's");
+
+    // its keys wait a moment after it shows (↩ did nothing); then Esc closes it
+    s.press("enter");
+    let early_ignored = shown(&mut s);
+    armed(&mut s);
+    s.press("escape");
+    assert!(early_ignored && !shown(&mut s), "↩ just after it shows did nothing ({early_ignored}); then Esc closed it");
+    assert_eq!(s.read(|r| r.updater.seen.clone()).as_deref(), Some("202611071030"), "and it isn't offered again by itself");
+
+    // ⌃⌘U, Check for Updates…: asked, the prompt shows at once and says how it ended; ↩ (OK) closes it
+    s.press("ctrl+cmd+u");
+    assert!(shown(&mut s), "⌃⌘U shows the prompt at once");
+    assert!(s.read(|r| matches!(r.updater.state, next_updates::State::Out(_))), "the check ended: Next's build is out");
+    armed(&mut s);
+    s.press("enter");
+    assert!(!shown(&mut s) && !s.read(|r| r.updater.prompting), "↩ (OK) closes it");
 }
 
 // ---- 3 to 8: panels (main.swift:4473)
@@ -226,6 +307,9 @@ fn panel_kind(s: &mut harness::Smoke, tile: u64) -> &'static str {
         Some(Panel::Traces(_)) => "traces",
         Some(Panel::Trace(_, _)) => "trace",
         Some(Panel::Panes(_)) => "panes",
+        Some(Panel::Terminal(..)) => "terminal",
+        Some(Panel::Pinned(_)) => "pinned",
+        Some(Panel::Machines(_)) => "machines",
         Some(Panel::Kept(_)) => "kept",
     })
 }
@@ -1342,8 +1426,6 @@ needs! {
     g_files_profile_panel => "needs profiles (a profile panel)";
     /// market: Extensions' search, ↩ I h T ⌫ B; ⇧⌘X opens it; the sidebar's lists open as panels
     g_market_extensions_by_keys => "needs the Extensions marketplace (go.extensions)";
-    /// updates: a ready build waits while a reply is half typed; the prompt's Esc and ↩; ⌃⌘U checks
-    g_updates_prompt => "needs the updates prompt";
     /// node: This Mac's node registers from Applications only, names, settings carried over (no keys)
     g_node_this_mac => "needs This Mac's node";
     /// profiles: Tab in the reply box completes /spawn's --profile and then the profile
@@ -1368,8 +1450,8 @@ needs! {
     g_sideheader_stays_put => "needs side threads in their own panel";
     /// tasks: T on a post opens its task card; ↩ opens the newest post; ⌘I project settings
     g_tasks_task_card_from_a_post => "needs the task card from a post (post.task)";
-    /// search: ⌘F, AGC-16 ↩ opens the task card, ↓ gives the results the keys; ⌘K puts a typed ref first
-    g_search_tasks_and_jump => "needs search (go.search) and Jump To (go.jump)";
+    /// search: ⌘F, AGC-16 ↩ opens the task card, ↓ gives the results the keys (⌘K's half: g_search_jump_to)
+    g_search_tasks_and_jump => "needs search (go.search): Jump To's half passes as g_search_jump_to";
     /// jumps: a post link lands on the post, marked, in other panels and side threads; ⌥⌘U to the side thread's post
     g_jumps_post_links => "needs post links (pointman://) and thread.side_root";
     /// pickers: What goes here?'s 4 swaps in the Terminal picker; ↓↓↩ picks a machine; Esc back
@@ -1401,7 +1483,7 @@ needs! {
     /// threadmenu: a thread row's menu; ⌘⌫, ⇧⌘U, ⌘↩ on the selected row
     g_threadmenu_row_menu_and_keys => "needs the thread row's menu (needs.dismiss, needs.complete on a row)";
     /// pinned: ⇧P pins, ⌥⇧P pins a side thread's root; the Pinned panel, ↩ opens, ⌫ unpins
-    g_pinned_posts => "needs pinned posts (post.pin) and the Pinned panel";
+    g_pinned_posts => "needs pinning and unpinning (post.pin ⇧P, pinned.unpin ⌫: writes, VEL-46); the Pinned panel itself is in (the app's the_pinned_row_lists_your_pins_and_opens_them_by_keys)";
     /// taskclose: ⌥⌘X closes a task as not needed, ⌥⌘O as a duplicate, ⌥⌘⌫ deletes it
     g_taskclose_close_and_delete => "needs task closing keys on the project board (⌥⌘X ⌥⌘O ⌥⌘⌫)";
     /// termcopy: a drag in a terminal panel copies on mouse-up; a double-click copies a word
@@ -1696,4 +1778,65 @@ fn g_panels_resize_by_keys(cx: &mut TestAppContext) {
     s.press("ctrl+cmd+=");
     let t = tree(&mut s);
     assert!(near(t.clone(), "50 : 50", 50), "⌃⌘=: even again: {t:?}");
+}
+
+/// search's ⌘K half (SearchTasks.swift's jumpTaskChecks), on what Next has: ⌘K opens Jump To with the keys in its
+/// field; a task's ref typed whole and ↩ open its card (the project board); a channel's name and ↩ open it; a thread's
+/// title and ↩ open it with the keys in its reply box; Esc closes the sheet and gives the keys back to the reply box
+#[gpui::test]
+fn g_search_jump_to(cx: &mut TestAppContext) {
+    use pointman_next::root::jump::{A_JUMP, A_JUMP_FIELD};
+    let mut s = harness::open(cx);
+    let sheet = |s: &mut harness::Smoke| s.nodes().iter().any(|(id, n)| *id == A_JUMP && n.role() == Role::Dialog);
+    s.press("cmd+k");
+    assert!(sheet(&mut s), "⌘K opens Jump To");
+    assert_eq!(s.focused().0, A_JUMP_FIELD, "its field has the keys");
+    for k in ["v", "e", "l", "-", "4", "4"] {
+        s.press(k);
+    }
+    assert_eq!(s.read(|r| r.jump.as_ref().map(|j| j.query.clone())).as_deref(), Some("vel-44"));
+    let first = s.selected_in(pointman_next::root::jump::A_JUMP_ROW0..pointman_next::root::jump::A_JUMP_ROW0 + 30);
+    assert!(first.as_deref().is_some_and(|t| t.starts_with("VEL-44 · ")), "a ref typed whole: its task first, picked: {first:?}");
+    s.press("enter");
+    assert!(!sheet(&mut s), "↩ closes it");
+    assert_eq!(s.place(), Place::Projects, "and opens the task's card on its board");
+    s.press("cmd+k");
+    for k in ["p", "m", "-", "v", "e", "l"] {
+        s.press(k);
+    }
+    s.press("enter");
+    assert!(matches!(s.place(), Place::Channel(c) if c == "ch_2"), "a channel's name and ↩: the channel, {:?}", s.place());
+    // a thread by its title: there, with the keys in its reply box (you jumped there to reply)
+    s.press("cmd+k");
+    for k in ["p", "l", "a", "n", "n", "i", "n", "g"] {
+        s.press(k);
+    }
+    s.press("enter");
+    assert_eq!(s.thread().as_deref(), Some("thr_28818"));
+    assert!(s.typing(), "the reply box has the keys");
+    // the reply box typing: Esc gives the keys back to it
+    s.press("cmd+k");
+    assert!(sheet(&mut s) && !s.typing());
+    s.press("escape");
+    assert!(!sheet(&mut s) && s.typing(), "Esc: the sheet goes, the reply box has the keys again");
+}
+
+/// keys-smoke-ax.sh's g_panels_terminal_by_keys: ⌃W v and 4 make a terminal panel at Open a terminal, with the keys on
+/// its first row; 1 opens the board's first terminal there, and the panel's name in the tree says which
+#[gpui::test]
+fn g_panels_terminal_by_keys(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    in_the_posts(&mut s, 1);
+    s.press("ctrl+w>v");
+    s.press("4");
+    let ps = s.panels();
+    assert_eq!(panel_kind(&mut s, ps[1]), "terminal", "4: Terminal");
+    assert_eq!(s.focused_panel(), ps[1]);
+    let label = |s: &mut harness::Smoke, id: u64| s.nodes().into_iter().find(|(i, _)| *i == id).and_then(|(_, n)| n.label().map(str::to_string));
+    let name = |s: &mut harness::Smoke| label(s, panels::panel_node(ps[1], panels::P_PANEL));
+    assert_eq!(name(&mut s).as_deref(), Some("Panel: Terminal"));
+    let focus = s.focused();
+    assert_eq!(label(&mut s, focus.0).as_deref(), Some("1 ~/vel29, mac-m4"), "Open a terminal has the keys, on its first row");
+    s.press("1");
+    assert_eq!(name(&mut s).as_deref(), Some("Panel: Terminal: ~/vel29 on mac-m4"), "1: the board's first terminal, in the panel");
 }

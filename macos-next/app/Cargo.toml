@@ -21,8 +21,13 @@ next-posts.workspace = true
 next-projects.workspace = true
 next-files.workspace = true
 next-workflows.workspace = true
+next-today.workspace = true
 next-panes.workspace = true
 next-terminal.workspace = true
+next-updates.workspace = true
+next-pinned.workspace = true
+next-machines.workspace = true
+jiff = "0.2"
 serde_json.workspace = true
 serde.workspace = true
 

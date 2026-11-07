@@ -21,12 +21,17 @@ mod workflows;
 pub use pb::{CreateNoteRequest, File, FilePost, FileSummary, FileVersion, Folder, ListThreadFilesResponse, Note, Rendition};
 
 pub mod files;
+pub mod machines;
 
 pub mod pane_input;
+pub mod pins;
 pub mod terminal_stream;
+pub mod today;
 pub mod trace_pages;
 pub use pane_input::{PaneAnswer, PaneInput, WAITS, pane_closed};
 pub use terminal_stream::{TermFrame, TermInput, TerminalStream};
+pub use today::TodayAnswer;
+pub use pins::Pin;
 
 /// What the sidebar's badges say.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -244,6 +249,8 @@ pub enum LinksOpen {
 pub const LINKS_KEY: &str = "app.links.open";
 /// your Today's sections, in order (GetConfig's `app.today.sections`)
 pub const TODAY_KEY: &str = "app.today.sections";
+/// whether this Mac checks for a newer build by itself (settings/app.toml; MB-548): Pointman for Mac's, and Next's
+pub const MAC_UPDATES_KEY: &str = "app.mac.updates";
 /// Today's sections when you haven't said (TodayPage.defaultOrder)
 pub const TODAY_DEFAULT: [&str; 4] = ["rings", "needs_you", "todos", "done"];
 
@@ -261,6 +268,78 @@ impl LinksOpen {
         match v {
             Some("browser") => LinksOpen::Browser,
             _ => LinksOpen::Pane,
+        }
+    }
+}
+
+/// What a terminal pane does when its shell exits or its agent's session ends: your `app.panes.terminal.on_exit`
+/// (AppConfig.OnExit).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OnExit {
+    /// its panel closes (the window's last panel goes back to What goes here?): app.toml's default
+    #[default]
+    Close,
+    /// it goes back to Open a terminal, with no line to open the same one again
+    Retry,
+}
+
+impl OnExit {
+    /// GetConfig's word; another, or none, is the default, as AppConfig.swift reads it
+    pub fn from_config(v: Option<&str>) -> OnExit {
+        match v {
+            Some("retry") => OnExit::Retry,
+            _ => OnExit::Close,
+        }
+    }
+
+    pub fn word(self) -> &'static str {
+        match self {
+            OnExit::Close => "close",
+            OnExit::Retry => "retry",
+        }
+    }
+}
+
+/// `app.panes.terminal.on_exit`, `.theme` and `.opacity` in GetConfig's values
+pub const TERMINAL_ON_EXIT_KEY: &str = "app.panes.terminal.on_exit";
+pub const TERMINAL_THEME_KEY: &str = "app.panes.terminal.theme";
+pub const TERMINAL_OPACITY_KEY: &str = "app.panes.terminal.opacity";
+/// a terminal in the colours of the theme showing (AppConfig.automaticTerminal)
+pub const TERMINAL_THEME_AUTO: &str = "auto";
+/// the most see-through a pane goes, so it's never gone (AppConfig.leastOpacity)
+pub const LEAST_OPACITY: f64 = 0.1;
+
+/// Your terminal panes' settings (Settings › Terminals › Terminal panes; PaneSettings.swift's TerminalSettingsSection),
+/// as AppConfig.swift reads them: kept in core, the same on each of your devices.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TerminalConfig {
+    pub on_exit: OnExit,
+    /// "auto" (the theme showing's terminal colours), or the id of the theme whose colours it has
+    pub theme: String,
+    /// its background, 0.1 to 1 (1: solid)
+    pub opacity: f64,
+}
+
+impl Default for TerminalConfig {
+    fn default() -> Self {
+        TerminalConfig { on_exit: OnExit::Close, theme: TERMINAL_THEME_AUTO.into(), opacity: 1. }
+    }
+}
+
+impl TerminalConfig {
+    /// From GetConfig's values (`app.panes.terminal.*`): each one not set, or not of its kind, is its default; an
+    /// opacity is kept to 0.1–1; an empty theme is "auto".
+    pub fn from_config(values: &serde_json::Map<String, Value>) -> TerminalConfig {
+        let opacity = values.get(TERMINAL_OPACITY_KEY).and_then(Value::as_f64).filter(|v| v.is_finite());
+        TerminalConfig {
+            on_exit: OnExit::from_config(values.get(TERMINAL_ON_EXIT_KEY).and_then(Value::as_str)),
+            theme: values
+                .get(TERMINAL_THEME_KEY)
+                .and_then(Value::as_str)
+                .filter(|t| !t.is_empty())
+                .unwrap_or(TERMINAL_THEME_AUTO)
+                .to_string(),
+            opacity: opacity.map_or(1., |v| v.clamp(LEAST_OPACITY, 1.)),
         }
     }
 }
@@ -541,6 +620,29 @@ pub trait Board {
     fn machine_keys(&self) -> Vec<Machine> {
         vec![]
     }
+    // Machines (next-machines; machines.rs). Defaults say "not yet", so a board that hasn't these still builds.
+    /// core and the workspace, with core's time now (`GetWorkspaceStatus`); None until it's read
+    fn workspace_status(&self) -> Option<pb::WorkspaceStatus> {
+        None
+    }
+    /// agents' latest runs, newest first (`ListRuns`, 30 of them): Machines lists those that failed today
+    fn recent_runs(&self) -> Vec<pb::Run> {
+        vec![]
+    }
+    /// every machine's parts, each with what it needs (`ListHealth {all: true}`); None until it's read
+    fn health(&self) -> Option<Vec<pb::Health>> {
+        None
+    }
+    /// a machine's permission rules, by its name (`ListPermissionRules {machine}`: its node reads them); None until
+    /// they're read
+    fn permission_rules(&self, _machine: &str) -> Option<machines::Rules> {
+        None
+    }
+    /// a telemetry panel's events (`ListTelemetryEvents {events}`, `agents` for who arrived) for the last `days` days,
+    /// today the last of them; None until they're read
+    fn telemetry_events(&self, _events: &str, _days: i32) -> Option<Vec<pb::TelemetryEvent>> {
+        None
+    }
     /// everything added to Pointman: extensions, MCP servers, clients, behaviours, profiles (`ListExtensions`)
     fn extensions(&self) -> Vec<Extension> {
         vec![]
@@ -563,14 +665,56 @@ pub trait Board {
     fn today_sections(&self) -> Vec<String> {
         today_from_config(None)
     }
+    /// your terminal panes' settings (`GetConfig`'s `app.panes.terminal.*`); the defaults until they're loaded
+    fn terminal_config(&self) -> TerminalConfig {
+        TerminalConfig::default()
+    }
+    /// whether this Mac checks for a newer build by itself (`GetConfig`'s `app.mac.updates`); on until it's loaded, as
+    /// app.toml's default
+    fn mac_updates(&self) -> bool {
+        true
+    }
     /// whether this device shares its panes with your other devices that share (its `Device.shares`, unset: no);
     /// None while core doesn't list this device
     fn shares_panes(&self) -> Option<bool> {
         None
     }
+
+    // Today (docs/dev/today.md; next-today). Defaults say "not yet", so a board that hasn't these still builds.
+
+    /// Today: your sections in your order, core's with their blocks (`GetToday`); None until it's read
+    fn today(&self) -> Option<today::Today> {
+        None
+    }
+    /// Sends what you did on a Today section's block, as the Swift app's TodayStore does (`InputTodaySection`: the
+    /// section, the block's name, the input): a number to ask `today_answer` by. Err at once when it can't go.
+    fn today_input(&mut self, _section: &str, _block: &str, _input: today::TodayInput) -> Result<u64, String> {
+        Err("Today's inputs: not in Pointman Next yet".into())
+    }
+    /// what came of an input `today_input` sent: waiting, taken (its section as it is now) or refused and why; None
+    /// for a number it never gave
+    fn today_answer(&self, _ticket: u64) -> Option<TodayAnswer> {
+        None
+    }
+    /// your todos' days, newest first, with how many were done and left open (`ListTodoDays`); None until read
+    fn todo_days(&self) -> Option<Vec<today::TodoDay>> {
+        None
+    }
+    /// a day's todos (`ListTodos` with `day`, YYYY-MM-DD): those done that day and those left open; None until read
+    fn todos(&self, _day: &str) -> Option<today::ListTodosResponse> {
+        None
+    }
     /// the thread a post is in, as far as this board knows (a link names a post alone): None until it's found. A
     /// live board asks core for one it hasn't loaded, and its version goes up when the answer comes.
     fn post_thread(&self, _post: &str) -> Option<String> {
+        None
+    }
+
+    // Pinned (docs/dev/pins.md; next-pinned). Read-only here: pinning and unpinning are VEL-46's.
+
+    /// your pinned posts and side threads, the newest pin first (`ListPostPins`, kept current by `pin.added` and
+    /// `pin.removed`); None until they're read
+    fn pins(&self) -> Option<Vec<Pin>> {
         None
     }
 
@@ -686,8 +830,14 @@ pub struct FixtureBoard {
     pub links_open: LinksOpen,
     /// your `app.today.sections`
     pub today_sections: Vec<String>,
+    /// your todos and what's been done on Today (today.rs)
+    pub today: today::TodayFixture,
     /// this device's `shares` (None: core doesn't list it)
     pub shares_panes: Option<bool>,
+    /// your `app.panes.terminal.*`
+    pub terminal_config: TerminalConfig,
+    /// your `app.mac.updates`
+    pub mac_updates: bool,
     /// what's been done in panes (`pane_input`), in order: (the pane, the input), as the live board would send them
     pub pane_inputs: Vec<(String, PaneInput)>,
     /// how long the fixture's extensions take to answer an input
@@ -701,6 +851,10 @@ pub struct FixtureBoard {
     /// the tickets whose answer has been given (`pane_answer` said other than Waiting): they wait no more, whatever
     /// `pane_delay` is set to after
     pane_given: std::cell::RefCell<std::collections::HashSet<u64>>,
+    /// your pins, the newest first (fixtures/pins.json); None: not read yet
+    pub pins: Option<Vec<Pin>>,
+    /// Machines' status, runs, parts, permission rules and new agents (machines.rs)
+    pub machines: machines::MachinesFixture,
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -857,8 +1011,9 @@ impl FixtureBoard {
         }
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
             ("thr_30003".to_string(), response_of(BLOCKS))];
-        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), shares_panes: Some(false),
-            pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, pane_lapse: false, pane_sent: vec![], pane_given: Default::default() }
+        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), mac_updates: true,
+            pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
+            machines: Default::default() }
     }
 
     /// The inputs answered as taken so far, applied to the panes' content as an extension would: a row ticked, a form's
@@ -919,6 +1074,22 @@ fn block_path(blocks: &[Value], name: &str) -> Option<String> {
 pub const FIXTURE_MOST: usize = 100 << 20;
 
 impl FixtureBoard {
+    /// A thread's newest post as Today's card says it: (its id, its author, its first line, where it is).
+    fn last_post(&self, thread: &str) -> Option<(String, String, String, String)> {
+        let (_, posts) = self.posts.iter().find(|(t, _)| t == thread)?;
+        let p = posts.last()?;
+        let text = serde_json::to_value(p).ok().and_then(|v| v["blocks"].as_array().and_then(|b| b.iter().find_map(|b| b["text"]["markdown"].as_str().map(str::to_string)))).unwrap_or_default();
+        let author = serde_json::to_value(p).ok().and_then(|v| v["author"]["handle"].as_str().or(v["author"]["name"].as_str()).map(str::to_string)).unwrap_or_default();
+        // where it is, as a card says it: #its-channel, or DM
+        let channel = self.threads.iter().find(|(_, t)| t.id == thread).and_then(|(c, _)| self.channels.iter().find(|x| &x.id == c));
+        let context = match channel {
+            Some(c) if c.kind.as_known() == Some(pb::channel::Kind::KIND_DM) => "DM".to_string(),
+            Some(c) => format!("#{}", c.name.clone().unwrap_or_default().to_lowercase()),
+            None => String::new(),
+        };
+        Some((p.id.clone(), author, text.lines().next().unwrap_or_default().to_string(), context))
+    }
+
     /// Bench fixture: makes `thread` hold `n` posts (its own, repeated with fresh ids), for the latency bench.
     pub fn inflate(&mut self, thread: &str, n: usize) {
         let Some((_, posts)) = self.posts.iter_mut().find(|(t, _)| t == thread) else { return };
@@ -1410,6 +1581,26 @@ impl Board for FixtureBoard {
         settings_fixture::machine_keys()
     }
 
+    fn workspace_status(&self) -> Option<pb::WorkspaceStatus> {
+        self.machines.status.clone()
+    }
+
+    fn recent_runs(&self) -> Vec<pb::Run> {
+        self.machines.runs.clone()
+    }
+
+    fn health(&self) -> Option<Vec<pb::Health>> {
+        self.machines.health.clone()
+    }
+
+    fn permission_rules(&self, machine: &str) -> Option<machines::Rules> {
+        self.machines.permission_rules(machine)
+    }
+
+    fn telemetry_events(&self, events: &str, days: i32) -> Option<Vec<pb::TelemetryEvent>> {
+        self.machines.telemetry_events(events, days)
+    }
+
     fn extensions(&self) -> Vec<Extension> {
         settings_fixture::extensions()
     }
@@ -1432,6 +1623,42 @@ impl Board for FixtureBoard {
 
     fn shares_panes(&self) -> Option<bool> {
         self.shares_panes
+    }
+
+    fn pins(&self) -> Option<Vec<Pin>> {
+        self.pins.clone()
+    }
+
+    fn today(&self) -> Option<today::Today> {
+        Some(self.today.page(&self.today_sections, &self.needs_you(), &|t| self.last_post(t)))
+    }
+
+    fn today_input(&mut self, section: &str, block: &str, input: today::TodayInput) -> Result<u64, String> {
+        let needs = self.needs_you();
+        let last: Vec<(String, Option<(String, String, String, String)>)> = needs.iter().map(|t| (t.id.clone(), self.last_post(&t.id))).collect();
+        let lookup = move |t: &str| last.iter().find(|(id, _)| id == t).and_then(|(_, p)| p.clone());
+        let id = section.to_string();
+        Ok(self.today.send(section, block, input, |f| f.section(&id, &needs, &lookup)))
+    }
+
+    fn today_answer(&self, ticket: u64) -> Option<TodayAnswer> {
+        self.today.answer(ticket)
+    }
+
+    fn todo_days(&self) -> Option<Vec<today::TodoDay>> {
+        Some(self.today.days())
+    }
+
+    fn todos(&self, day: &str) -> Option<today::ListTodosResponse> {
+        self.today.todos(day)
+    }
+
+    fn terminal_config(&self) -> TerminalConfig {
+        self.terminal_config.clone()
+    }
+
+    fn mac_updates(&self) -> bool {
+        self.mac_updates
     }
 
     fn post_thread(&self, post: &str) -> Option<String> {
@@ -1918,6 +2145,28 @@ mod tests {
             fn read(&mut self, _: &str) {}
         }
         assert_eq!((Bare.trace_days(), Bare.secrets().len()), (None, 0));
+    }
+
+    #[test]
+    fn terminal_panes_settings_read_app_toml_words_as_app_config_swift_does() {
+        let v = |j: Value| j.as_object().cloned().unwrap();
+        assert_eq!(TerminalConfig::from_config(&v(serde_json::json!({}))), TerminalConfig::default(), "nothing set: app.toml's defaults");
+        assert_eq!(TerminalConfig::default(), TerminalConfig { on_exit: OnExit::Close, theme: "auto".into(), opacity: 1. });
+        let set = TerminalConfig::from_config(&v(serde_json::json!({
+            "app.panes.terminal.on_exit": "retry", "app.panes.terminal.theme": "amber", "app.panes.terminal.opacity": 0.6
+        })));
+        assert_eq!(set, TerminalConfig { on_exit: OnExit::Retry, theme: "amber".into(), opacity: 0.6 });
+        let odd = TerminalConfig::from_config(&v(serde_json::json!({
+            "app.panes.terminal.on_exit": "explode", "app.panes.terminal.theme": "", "app.panes.terminal.opacity": 0.01
+        })));
+        assert_eq!(odd, TerminalConfig { on_exit: OnExit::Close, theme: "auto".into(), opacity: 0.1 }, "another word, none, too see-through");
+        assert_eq!(TerminalConfig::from_config(&v(serde_json::json!({"app.panes.terminal.opacity": 7}))).opacity, 1.);
+        assert_eq!(TerminalConfig::from_config(&v(serde_json::json!({"app.panes.terminal.opacity": "half"}))).opacity, 1.);
+        assert_eq!(fixture().borrow().terminal_config(), TerminalConfig::default());
+        let retry = fixture_with(|f| f.terminal_config.on_exit = OnExit::Retry);
+        assert_eq!(retry.borrow().terminal_config().on_exit, OnExit::Retry);
+        assert!(fixture().borrow().mac_updates(), "app.mac.updates is on unless you turn it off");
+        assert!(!fixture_with(|f| f.mac_updates = false).borrow().mac_updates());
     }
 
     #[test]

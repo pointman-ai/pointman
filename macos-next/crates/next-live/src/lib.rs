@@ -11,6 +11,7 @@ pub mod open;
 #[path = "../../../../node/src/extensions/pane_edits.rs"]
 mod pane_edits;
 mod panes;
+mod pins;
 mod settings;
 pub mod terminal;
 mod traces;
@@ -55,6 +56,8 @@ enum Want {
     Secrets,
     /// your settings as this device has them: where web links open (GetConfig)
     Config,
+    /// your pinned posts and side threads (ListPostPins)
+    Pins,
     /// the thread a post is in, for a link that names the post alone (GetPost)
     PostThread(String),
     Stop,
@@ -91,10 +94,16 @@ struct State {
     links_open: next_board::LinksOpen,
     /// your `app.today.sections` (GetConfig); None until core has said
     today_sections: Option<Vec<String>>,
+    /// your `app.panes.terminal.*` (GetConfig); app.toml's defaults until core has said
+    terminal_config: next_board::TerminalConfig,
+    /// your `app.mac.updates` (GetConfig); None until core has said (on, app.toml's default)
+    mac_updates: Option<bool>,
     /// this Mac's device's `shares`, as ListDevices has it; None until it's listed
     shares_panes: Option<bool>,
     /// post id -> its thread, as GetPost said; None: core didn't give one (gone, not yours), so it isn't asked again
     post_threads: HashMap<String, Option<String>>,
+    /// your pins, the newest first (ListPostPins); None until core has said
+    pins: Option<Vec<next_board::Pin>>,
 }
 
 struct Shared {
@@ -432,8 +441,8 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
             if shared.key.lock().unwrap().is_some() {
                 let _ = device_of(shared, client);
             }
-            // Settings' (a refusal there isn't the board's either)
-            for w in [Want::Workspace, Want::Secrets, Want::Config] {
+            // Settings' and your pins (a refusal there isn't the board's either: a core before pins has none)
+            for w in [Want::Workspace, Want::Secrets, Want::Config, Want::Pins] {
                 if let Err(e) = serve(shared, client, &w) {
                     eprintln!("pointman-next: {w:?}: {e}");
                 }
@@ -447,6 +456,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::Workspace => settings::workspace_of(shared, client),
         Want::Secrets => settings::secrets_of(shared, client),
         Want::Config => settings::config_of(shared, client),
+        Want::Pins => pins::pins_of(shared, client),
         Want::PostThread(p) => settings::post_thread_of(shared, client, p),
         Want::Lists => lists(shared, client),
         Want::Threads(c) => threads(shared, client, c),
@@ -615,6 +625,8 @@ fn apply(shared: &Shared, event: pb::Event) {
         Some(P::DeviceUpdated(_)) => shared.want(Want::Device),
         // your settings changed elsewhere: where web links open, as this device has it now
         Some(P::ConfigUpdated(_)) => shared.want(Want::Config),
+        // pinned or unpinned, here or on another device: your pins again (an event's pin has no names for its row)
+        Some(P::PinAdded(_) | P::PinRemoved(_)) => shared.want(Want::Pins),
         // a held trace's run did more, or one started or ended: its newest page again
         Some(P::RunEvents(_)) => traces::heard(shared, Some(thread.as_str()).filter(|t| !t.is_empty())),
         Some(P::RunUpdated(r)) => {
@@ -977,6 +989,10 @@ impl Board for LiveBoard {
         self.shared.state.lock().unwrap().trace_days
     }
 
+    fn pins(&self) -> Option<Vec<next_board::Pin>> {
+        self.shared.state.lock().unwrap().pins.clone()
+    }
+
     fn secrets(&self) -> Vec<pb::Secret> {
         self.shared.state.lock().unwrap().secrets.clone()
     }
@@ -987,6 +1003,14 @@ impl Board for LiveBoard {
 
     fn today_sections(&self) -> Vec<String> {
         self.shared.state.lock().unwrap().today_sections.clone().unwrap_or_else(|| next_board::today_from_config(None))
+    }
+
+    fn terminal_config(&self) -> next_board::TerminalConfig {
+        self.shared.state.lock().unwrap().terminal_config.clone()
+    }
+
+    fn mac_updates(&self) -> bool {
+        self.shared.state.lock().unwrap().mac_updates.unwrap_or(true)
     }
 
     fn shares_panes(&self) -> Option<bool> {
