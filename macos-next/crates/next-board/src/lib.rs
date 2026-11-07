@@ -677,6 +677,9 @@ pub struct FixtureBoard {
     pub pane_lapse: bool,
     /// each input's ticket is its place here + 1: when it went, and what it'll get
     pane_sent: Vec<(std::time::Instant, PaneAnswer)>,
+    /// the tickets whose answer has been given (`pane_answer` said other than Waiting): they wait no more, whatever
+    /// `pane_delay` is set to after
+    pane_given: std::cell::RefCell<std::collections::HashSet<u64>>,
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -834,7 +837,7 @@ impl FixtureBoard {
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
             ("thr_30003".to_string(), response_of(BLOCKS))];
         FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), shares_panes: Some(false),
-            pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, pane_lapse: false, pane_sent: vec![] }
+            pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, pane_lapse: false, pane_sent: vec![], pane_given: Default::default() }
     }
 
     /// The inputs answered as taken so far, applied to the panes' content as an extension would: a row ticked, a form's
@@ -1201,8 +1204,9 @@ impl Board for FixtureBoard {
         if !self.panes().iter().any(|p| p.id.as_deref() == Some(pane)) {
             return Err(format!("There's no pane {pane}."));
         }
-        let waits = self.pane_inputs.iter().zip(&self.pane_sent).any(|((p, i), (at, _))| {
-            p == pane && i.block() == input.block() && at.elapsed() < self.pane_delay
+        let waits = (1..=self.pane_inputs.len() as u64).any(|t| {
+            let (p, i) = &self.pane_inputs[t as usize - 1];
+            p == pane && i.block() == input.block() && self.pane_answer(t) == Some(PaneAnswer::Waiting)
         });
         if waits {
             return Err(WAITS.into());
@@ -1219,7 +1223,11 @@ impl Board for FixtureBoard {
 
     fn pane_answer(&self, ticket: u64) -> Option<PaneAnswer> {
         let (at, answer) = self.pane_sent.get((ticket as usize).checked_sub(1)?)?;
-        Some(if at.elapsed() < self.pane_delay { PaneAnswer::Waiting } else { answer.clone() })
+        if !self.pane_given.borrow().contains(&ticket) && at.elapsed() < self.pane_delay {
+            return Some(PaneAnswer::Waiting);
+        }
+        self.pane_given.borrow_mut().insert(ticket);
+        Some(answer.clone())
     }
 
     fn terminals(&self) -> Vec<Terminal> {

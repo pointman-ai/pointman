@@ -44,6 +44,19 @@ pub enum Control {
 }
 
 impl Control {
+    /// Its accessibility identifier (AXIdentifier), the Swift app's where it has one (PaneBlocksView's `pane-button-`,
+    /// `pane-submit-`, TodayBlocks' `pane-check-`): the same whatever tile or place the pane is in, so a script finds it.
+    pub fn ident(&self) -> String {
+        match self {
+            Control::Button { block, button } => format!("pane-button-{block}-{button}"),
+            Control::Confirm { block, button, yes: true } => format!("pane-confirm-{block}-{button}"),
+            Control::Confirm { block, button, yes: false } => format!("pane-cancel-{block}-{button}"),
+            Control::Check { block, item } => format!("pane-check-{block}-{item}"),
+            Control::Field { block, field } => format!("pane-field-{block}-{field}"),
+            Control::Submit { block } => format!("pane-submit-{block}"),
+        }
+    }
+
     pub fn block(&self) -> &str {
         match self {
             Control::Button { block, .. }
@@ -114,12 +127,17 @@ impl PaneState {
     }
 
     /// What came of a block's input. A refusal takes back the block's ticks; a form taken starts again from the
-    /// content (its typing goes: true, so the view empties its boxes), as Swift's PaneForm does.
+    /// content (its typing goes: true, so the view empties its boxes), as Swift's PaneForm does. No answer in time
+    /// (lapsed): a tick goes back, and a button or a form just stops waiting, saying nothing and keeping its typing.
     pub fn answered(&mut self, block: &str, answer: PaneAnswer) -> bool {
         let Some(s) = self.sent.get_mut(block) else { return false };
         s.answer = answer.clone();
         match answer {
             PaneAnswer::Refused(_) => {
+                self.take_back(block);
+                false
+            }
+            PaneAnswer::Lapsed if matches!(s.input, PaneInput::Check { .. }) => {
                 self.take_back(block);
                 false
             }
@@ -213,6 +231,9 @@ pub fn each_input<'a>(lines: &'a [Line], out: &mut Vec<(&'a str, &'a pb::Input)>
 pub struct Seen {
     /// None: there to read, not to use (a credential)
     pub control: Option<Control>,
+    /// its accessibility identifier: `Control::ident`, else `pane-credential-<block>`, `pane-refused-<block>` (Swift's)
+    /// or `pane-answer-<block>`
+    pub ident: String,
     pub role: Role,
     pub label: String,
     pub value: Option<String>,
@@ -297,12 +318,14 @@ pub fn draw(kind: Kind, i: &pb::Input, block: &str, p: &Palette, key: &SharedStr
         Some(K::Actions(a)) => actions(a, block, p, key, d),
         Some(K::Checklist(c)) => checklist(c, block, p, key, d),
         Some(K::Form(f)) => form(f, block, p, key, d),
-        Some(K::Credential(c)) => credential(c, p, key, d),
+        Some(K::Credential(c)) => credential(c, block, p, key, d),
         None => div().into_any_element(),
     };
     // what came of it, said under the block (and to a screen reader, as a status)
+    let refused = matches!(d.state.sent.get(block).map(|s| &s.answer), Some(PaneAnswer::Refused(_)));
     let answer = answer_words(p, kind, d.state.sent.get(block)).map(|(text, color)| {
-        let node = d.put(Seen { control: None, role: Role::Status, label: text.clone(), value: None, toggled: None, disabled: true });
+        let ident = format!("pane-{}-{block}", if refused { "refused" } else { "answer" });
+        let node = d.put(Seen { control: None, ident, role: Role::Status, label: text.clone(), value: None, toggled: None, disabled: true });
         div().id(SharedString::from(format!("{key}-answer"))).relative().text_xs().text_color(color).children(node).child(text)
     });
     div().flex().flex_col().gap(rems(0.3)).child(body).children(answer).into_any_element()
@@ -321,7 +344,7 @@ fn actions(a: &pb::input::Actions, block: &str, p: &Palette, key: &SharedString,
         let enabled = d.live && !busy;
         let label = if busy && tapped.as_deref() == Some(b.id.as_str()) { format!("{}…", b.title) } else { b.title.clone() };
         let color = if b.tone.to_i32() == 0 { p.accent } else { next_posts::blocks::tone_color(p, b.tone.to_i32()) };
-        let node = d.put(Seen { control: Some(c.clone()), role: Role::Button, label: b.title.clone(), value: None, toggled: None, disabled: !enabled });
+        let node = d.put(Seen { control: Some(c.clone()), ident: c.ident(), role: Role::Button, label: b.title.clone(), value: None, toggled: None, disabled: !enabled });
         row = row.child(
             button(p, SharedString::from(format!("{key}-btn-{}", b.id)), label, color, d.on(&c), enabled)
                 .children(node)
@@ -342,7 +365,7 @@ fn actions(a: &pb::input::Actions, block: &str, p: &Palette, key: &SharedString,
                 .child(div().text_sm().child(b.confirm.clone().unwrap_or_default()));
             for (yes, label, color) in [(true, b.title.clone(), if b.tone.to_i32() == 4 { p.alert } else { p.accent }), (false, "Cancel".to_string(), p.text)] {
                 let c = Control::Confirm { block: block.into(), button: b.id.clone(), yes };
-                let node = d.put(Seen { control: Some(c.clone()), role: Role::Button, label: if yes { label.clone() } else { format!("Cancel {}", b.title) }, value: None, toggled: None, disabled: false });
+                let node = d.put(Seen { control: Some(c.clone()), ident: c.ident(), role: Role::Button, label: if yes { label.clone() } else { format!("Cancel {}", b.title) }, value: None, toggled: None, disabled: false });
                 ask = ask.child(
                     button(p, SharedString::from(format!("{key}-ask-{yes}")), label, color, d.on(&c), true).children(node).on_click(d.click(c.clone())),
                 );
@@ -359,7 +382,7 @@ fn checklist(c: &pb::input::Checklist, block: &str, p: &Palette, key: &SharedStr
     for it in &c.items {
         let ctl = Control::Check { block: block.into(), item: it.id.clone() };
         let done = d.state.done(block, it);
-        let node = d.put(Seen { control: Some(ctl.clone()), role: Role::CheckBox, label: it.text.clone(), value: None, toggled: Some(done), disabled: !d.live });
+        let node = d.put(Seen { control: Some(ctl.clone()), ident: ctl.ident(), role: Role::CheckBox, label: it.text.clone(), value: None, toggled: Some(done), disabled: !d.live });
         let on = d.on(&ctl);
         col = col.child(
             div()
@@ -401,7 +424,7 @@ fn form(f: &pb::input::Form, block: &str, p: &Palette, key: &SharedString, d: &I
         let el: AnyElement = match x.kind.as_known() {
             Some(FieldKind::KIND_TOGGLE) => {
                 let yes = d.state.value(block, x).as_deref() == Some("true");
-                let node = d.put(Seen { control: Some(c.clone()), role: Role::CheckBox, label: label.clone(), value: None, toggled: Some(yes), disabled: !d.live });
+                let node = d.put(Seen { control: Some(c.clone()), ident: c.ident(), role: Role::CheckBox, label: label.clone(), value: None, toggled: Some(yes), disabled: !d.live });
                 div()
                     .flex()
                     .items_center()
@@ -414,7 +437,7 @@ fn form(f: &pb::input::Form, block: &str, p: &Palette, key: &SharedString, d: &I
             Some(FieldKind::KIND_SELECT) | Some(FieldKind::KIND_SECRET_REF) => {
                 let secret = x.kind.as_known() == Some(FieldKind::KIND_SECRET_REF);
                 let shown = d.state.value(block, x);
-                let node = d.put(Seen { control: Some(c.clone()), role: Role::ComboBox, label: label.clone(), value: shown.clone(), toggled: None, disabled: !d.live });
+                let node = d.put(Seen { control: Some(c.clone()), ident: c.ident(), role: Role::ComboBox, label: label.clone(), value: shown.clone(), toggled: None, disabled: !d.live });
                 let words = format!("{}{} ▾", if secret { "🔑 " } else { "" }, shown.clone().unwrap_or_else(|| "Choose…".into()));
                 div()
                     .flex()
@@ -426,7 +449,7 @@ fn form(f: &pb::input::Form, block: &str, p: &Palette, key: &SharedString, d: &I
             }
             _ => {
                 let typed = text(&x.id);
-                let node = d.put(Seen { control: Some(c.clone()), role: Role::TextInput, label: label.clone(), value: Some(typed.clone()), toggled: None, disabled: !d.live });
+                let node = d.put(Seen { control: Some(c.clone()), ident: c.ident(), role: Role::TextInput, label: label.clone(), value: Some(typed.clone()), toggled: None, disabled: !d.live });
                 let wrong = x.kind.as_known() == Some(FieldKind::KIND_NUMBER) && !typed.trim().is_empty() && number(&typed).is_none();
                 let boxed = div()
                     .id(id)
@@ -462,7 +485,7 @@ fn form(f: &pb::input::Form, block: &str, p: &Palette, key: &SharedString, d: &I
     let ok = fits(f, text);
     let enabled = d.live && !busy && ok;
     let title = if f.submit.is_empty() { "Submit".to_string() } else { f.submit.clone() };
-    let node = d.put(Seen { control: Some(c.clone()), role: Role::Button, label: title.clone(), value: None, toggled: None, disabled: !enabled });
+    let node = d.put(Seen { control: Some(c.clone()), ident: c.ident(), role: Role::Button, label: title.clone(), value: None, toggled: None, disabled: !enabled });
     let label = if busy { "Sending…".to_string() } else { title };
     col.child(
         div().flex().justify_end().child(
@@ -477,10 +500,10 @@ fn form(f: &pb::input::Form, block: &str, p: &Palette, key: &SharedString, d: &I
 
 /// A credential: its name and kind only. Its form (a value sealed on the device) isn't Next's, so nothing here takes
 /// one, and no value is ever shown.
-fn credential(c: &pb::input::Credential, p: &Palette, key: &SharedString, d: &InputDraw) -> AnyElement {
+fn credential(c: &pb::input::Credential, block: &str, p: &Palette, key: &SharedString, d: &InputDraw) -> AnyElement {
     let name = if c.title.is_empty() { format!("Add a {} credential", c.form) } else { c.title.clone() };
     let kind = format!("{} credential", c.form);
-    let node = d.put(Seen { control: None, role: Role::Label, label: format!("{name}. {kind}"), value: None, toggled: None, disabled: true });
+    let node = d.put(Seen { control: None, ident: format!("pane-credential-{block}"), role: Role::Label, label: format!("{name}. {kind}"), value: None, toggled: None, disabled: true });
     div()
         .id(SharedString::from(format!("{key}-credential")))
         .relative()

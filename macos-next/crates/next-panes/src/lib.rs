@@ -1006,6 +1006,7 @@ impl Screen for PanesView {
                     let Some(b) = rects.get(&id) else { continue };
                     let mut node = Node::new(sn.role);
                     node.set_label(sn.label);
+                    node.set_author_id(sn.ident);
                     if let Some(v) = sn.value {
                         node.set_value(v);
                     }
@@ -1358,6 +1359,7 @@ mod tests {
         disabled: bool,
         clicks: bool,
         value: Option<String>,
+        ident: String,
     }
 
     /// Release 18 (every kind) alone and zoomed, on a fixture whose extension doesn't answer until told; the keys in
@@ -1398,6 +1400,7 @@ mod tests {
                     disabled: n.is_disabled(),
                     clicks: n.supports_action(A11yAction::Click),
                     value: n.value().map(str::to_string),
+                    ident: n.author_id().unwrap_or_default().to_string(),
                 })
             })
             .collect();
@@ -1576,6 +1579,66 @@ mod tests {
         let req = accesskit::ActionRequest { action: A11yAction::Click, target_node: NodeId(id), target_tree: accesskit::TreeId::ROOT, data: None };
         assert!(!v.update(cx, |v, cx| v.act(&req, cx)), "a click on it does nothing");
         assert!(fx.borrow().pane_inputs.is_empty());
+    }
+
+    #[gpui::test]
+    fn every_control_has_swifts_identifier_whatever_its_place(cx: &mut TestAppContext) {
+        let (v, _fx, cx) = release(cx);
+        let ids = |cx: &mut gpui::VisualTestContext| -> Vec<(String, String)> { ctls(&v, cx).into_iter().map(|c| (c.label, c.ident)).collect() };
+        let all = ids(cx);
+        let want = [
+            ("Release notes", "pane-check-todo-n"),
+            ("Screenshots", "pane-check-todo-s"),
+            ("Ship", "pane-button-go-ship"),
+            ("Hold", "pane-button-go-hold"),
+            ("Channel", "pane-field-form-channel"),
+            ("Tell testers", "pane-field-form-notify"),
+            ("Note", "pane-field-form-note"),
+            ("Save", "pane-submit-form"),
+            ("Add a GitHub token. github credential", "pane-credential-token"),
+        ];
+        for (label, id) in want {
+            assert!(all.contains(&(label.to_string(), id.to_string())), "{label} as {id}: {all:?}");
+        }
+        assert_eq!(all.len(), want.len(), "every control has one, none twice: {all:?}");
+        // the same pane in another tile, at another place: the same identifiers
+        v.update(cx, |v, cx| {
+            v.run("panels.zoom", cx);
+            v.run("panels.split_right", cx);
+            let last = v.available.len() - 1;
+            v.open_nth(last, cx);
+        });
+        let moved: HashSet<_> = ids(cx).into_iter().map(|(_, i)| i).collect();
+        assert!(want.iter().all(|(_, id)| moved.contains(*id)), "{moved:?}");
+        // the line under a block: Swift's pane-refused- once refused
+        v.update(cx, |v, cx| v.press(v.tiles.focused, Control::Button { block: "go".into(), button: "ship".into() }, None, cx));
+        assert!(ids(cx).contains(&("Working…".to_string(), "pane-answer-go".to_string())));
+    }
+
+    #[gpui::test]
+    fn an_input_never_answered_lapses_quietly_and_only_a_tick_goes_back(cx: &mut TestAppContext) {
+        let (v, fx, cx) = release(cx);
+        fx.borrow_mut().pane_lapse = true;
+        // a button: Working…, then just usable again, nothing said
+        tab_to(&v, Control::Button { block: "go".into(), button: "ship".into() }, cx);
+        cx.simulate_keystrokes("enter");
+        assert!(ctl(&ctls(&v, cx), "Ship").disabled);
+        // a tick: shown at once
+        tab_to(&v, Control::Check { block: "todo".into(), item: "s".into() }, cx);
+        cx.simulate_keystrokes("space");
+        assert_eq!(ctl(&ctls(&v, cx), "Screenshots").toggled, Some(true));
+        // a form: what's typed stays
+        tab_to(&v, Control::Field { block: "form".into(), field: "note".into() }, cx);
+        cx.simulate_input("ship it");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(fx.borrow().pane_inputs.len(), 3, "all three went");
+        assert!(ctl(&ctls(&v, cx), "Save").disabled, "Save waits");
+        answer(&fx, cx);
+        let all = ctls(&v, cx);
+        assert!(!ctl(&all, "Ship").disabled && !ctl(&all, "Save").disabled, "both stop waiting: {all:?}");
+        assert!(all.iter().all(|c| c.role != Role::Status), "and say nothing (no Done, Sent or refusal): {all:?}");
+        assert_eq!(ctl(&all, "Screenshots").toggled, Some(false), "the tick goes back");
+        assert_eq!(ctl(&all, "Note").value.as_deref(), Some("ship it"), "the typing is kept to send again");
     }
 
     #[gpui::test]
