@@ -3717,6 +3717,7 @@ dependencies = [
 name = "next-files"
 version = "0.0.0"
 dependencies = [
+ "block2 0.6.2",
  "buffa",
  "buffa-types",
  "gpui",
@@ -3732,6 +3733,7 @@ dependencies = [
  "objc2-core-media",
  "objc2-foundation 0.3.2",
  "objc2-pdf-kit",
+ "objc2-quartz-core 0.3.2",
  "objc2-quick-look-ui",
  "raw-window-handle",
 ]
