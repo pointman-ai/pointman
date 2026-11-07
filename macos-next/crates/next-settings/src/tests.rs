@@ -608,3 +608,33 @@ fn the_vault_lists_names_with_their_kind_and_expiry_and_nothing_else(cx: &mut Te
         }
     }
 }
+
+/// Settings › General › Updates, as the window's updater has them (the Mac app's UpdatesSection): shown once the app
+/// says, and as each check moves on.
+#[gpui::test]
+fn general_shows_how_updates_are_checked_and_follows_them(cx: &mut TestAppContext) {
+    let (v, _) = open(cx, "updates-none", "");
+    v.update(cx, |v, cx| v.show(Page::General, cx));
+    v.read_with(cx, |v, _| assert!(!v.rows().iter().any(|r| r.id.as_deref() == Some("general.updates")), "not until the app says"));
+    let said = |status: &str| rows::Updates {
+        automatic: true,
+        this_build: "0.0.0 (202611061200)".into(),
+        status: status.into(),
+        footer: "Pointman Next checks its newest build a minute after it opens.".into(),
+    };
+    cx.update(|cx| cx.set_global(said("Not checked yet")));
+    let (v, _) = open(cx, "updates", "");
+    v.update(cx, |v, cx| v.show(Page::General, cx));
+    let title = |v: &SettingsView, id: &str| match &v.rows()[stop_of(v, id)].kind {
+        Kind::Info { title, badge, .. } => (title.clone(), badge.as_ref().map(|b| b.0.clone())),
+        k => panic!("{id}: {k:?}"),
+    };
+    v.read_with(cx, |v, _| {
+        assert_eq!(title(v, "general.updates"), ("Check for updates automatically".into(), Some("On".into())));
+        assert_eq!(title(v, "general.updates.build"), ("This build".into(), Some("0.0.0 (202611061200)".into())));
+        assert_eq!(title(v, "general.updates.check").0, "Not checked yet");
+    });
+    cx.update(|cx| cx.set_global(said("202611071030 is out")));
+    cx.run_until_parked();
+    v.read_with(cx, |v, _| assert_eq!(title(v, "general.updates.check").0, "202611071030 is out", "as the check moves on"));
+}

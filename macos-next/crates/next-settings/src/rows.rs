@@ -42,7 +42,25 @@ pub struct Data {
     pub device_state: Option<DeviceState>,
     /// Pointman Next's own folder, measured off the main thread; None until it has been
     pub storage: Option<Storage>,
+    /// how Pointman Next checks for a newer build, as the app's updater has it now; None: the app hasn't said
+    pub updates: Option<Updates>,
 }
+
+/// Settings › General › Updates as the window's updater has them now (next-updates; the Mac app's UpdatesSection). The
+/// app sets it as a global whenever a check moves on; Settings shows it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Updates {
+    /// `app.mac.updates` as this Mac reads it
+    pub automatic: bool,
+    /// "0.0.0 (202611061200)"
+    pub this_build: String,
+    /// how the last check went
+    pub status: String,
+    /// when it checks, or why it doesn't
+    pub footer: String,
+}
+
+impl gpui::Global for Updates {}
 
 impl Data {
     pub fn of(board: &dyn Board) -> Data {
@@ -66,6 +84,7 @@ impl Data {
             terminals,
             device_state: board.device_state(),
             storage: None,
+            updates: None,
         }
     }
 
@@ -628,6 +647,19 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             out.push(Row::section("Reply box"));
             out.push(Row::stop("general.vim", Kind::Toggle { title: "Vim keys".into(), on: settings.vim }));
             out.push(Row::note("Esc for normal mode, i to type again, as in Vim. The open reply box switches at once."));
+            if let Some(u) = &data.updates {
+                out.push(Row::section("Updates"));
+                let on = if u.automatic { "On" } else { "Off" };
+                out.push(Row::info(Some("general.updates".into()), "Check for updates automatically", vec![], Some((on.into(), Tone::Plain))));
+                out.push(Row::info(Some("general.updates.build".into()), "This build", vec![], Some((u.this_build.clone(), Tone::Plain))));
+                out.push(Row::info(
+                    Some("general.updates.check".into()),
+                    &u.status,
+                    vec!["Check for Updates…, in the Pointman Next menu, checks now.".into()],
+                    None,
+                ));
+                out.push(Row::note(&format!("{} Turning the checks off: not in Pointman Next yet.", u.footer)));
+            }
         }
         Page::Appearance => {
             out.push(Row::section("Theme"));
