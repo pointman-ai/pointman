@@ -19,22 +19,28 @@ use crate::{Shared, State, call};
 
 /// Puts a write back as it was, if it's still as the write made it, given core's refusal; the line to show (None: not
 /// a failure after all).
-type Back = Box<dyn FnOnce(&mut State, &str) -> Option<String> + Send>;
+pub(crate) type Back = Box<dyn FnOnce(&mut State, &str) -> Option<String> + Send>;
 /// What core's answer brings, when it takes the write.
-type Took = Box<dyn FnOnce(&mut State, Value) + Send>;
+pub(crate) type Took = Box<dyn FnOnce(&mut State, Value) + Send>;
+
+/// A call made as it's sent, from the cache as it is then (the move core answered an earlier write with, the revision
+/// its answer brought): its method and body; None, nothing to send after all.
+pub(crate) type Late = Box<dyn FnOnce(&State) -> Option<(&'static str, Value)> + Send>;
 
 /// One write on its way to core: the call, and what to do with core's answer.
 pub(crate) struct Job {
-    method: &'static str,
-    req: Value,
-    back: Back,
-    took: Took,
+    pub(crate) method: &'static str,
+    pub(crate) req: Value,
+    /// set: the call is made from this as it's sent, in place of `method` and `req`
+    pub(crate) late: Option<Late>,
+    pub(crate) back: Back,
+    pub(crate) took: Took,
 }
 
 /// The writer: one thread, made with the first write, taking them in order.
 pub(crate) type Writer = std::sync::Mutex<Option<Sender<Job>>>;
 
-fn send(shared: &Arc<Shared>, client: &Client, job: Job) {
+pub(crate) fn send(shared: &Arc<Shared>, client: &Client, job: Job) {
     let mut w = shared.writer.lock().unwrap();
     let tx = w.get_or_insert_with(|| {
         let (tx, rx) = channel::<Job>();
@@ -43,7 +49,12 @@ fn send(shared: &Arc<Shared>, client: &Client, job: Job) {
             .name("live-writer".into())
             .spawn(move || {
                 while let Ok(job) = rx.recv() {
-                    let done: Result<Value, String> = call(&c, job.method, job.req);
+                    let ask = match job.late {
+                        Some(late) => late(&s.state.lock().unwrap()),
+                        None => Some((job.method, job.req)),
+                    };
+                    let Some((method, req)) = ask else { continue };
+                    let done: Result<Value, String> = call(&c, method, req);
                     let mut st = s.state.lock().unwrap();
                     match done {
                         Ok(v) => (job.took)(&mut st, v),
@@ -64,8 +75,13 @@ fn send(shared: &Arc<Shared>, client: &Client, job: Job) {
 }
 
 /// Core's words in a refusal (the client's error, less its status and code where it gives them).
-fn words(e: &str) -> String {
-    e.rsplit_once(": ").map(|(_, w)| w).unwrap_or(e).trim().to_string()
+pub(crate) fn words(e: &str) -> String {
+    let w = e.rsplit_once(": ").map(|(_, w)| w).unwrap_or(e).trim();
+    // "core: 422 not today": the words, not the status
+    match w.split_once(' ') {
+        Some((n, rest)) if n.len() == 3 && n.bytes().all(|b| b.is_ascii_digit()) => rest.trim().to_string(),
+        _ => w.to_string(),
+    }
 }
 
 /// A 404 of core's own (not a missing route): the thing isn't there.
@@ -128,6 +144,7 @@ pub(crate) fn pin(shared: &Arc<Shared>, client: &Client, post: &str, side: bool)
     send(shared, client, Job {
         method: "PinPost",
         req: json!({"post": post_ref(post), "side": side}),
+        late: None,
         back: Box::new(move |st, e| {
             (pinned(st, &p1) == Some(side)).then(|| {
                 set_pin(st, &p1, was);
@@ -158,6 +175,7 @@ pub(crate) fn unpin(shared: &Arc<Shared>, client: &Client, post: &str) -> Result
     send(shared, client, Job {
         method: "UnpinPost",
         req: json!({"post": post_ref(post)}),
+        late: None,
         back: Box::new(move |st, e| {
             // not pinned on core: unpinned all the same
             if not_found(e) || pinned(st, &p1).is_some() {
@@ -194,6 +212,7 @@ pub(crate) fn follow(shared: &Arc<Shared>, client: &Client, root: &str, on: bool
     send(shared, client, Job {
         method: if on { "CreateFollow" } else { "DeleteFollow" },
         req: json!({"post": post_ref(root)}),
+        late: None,
         back: Box::new(move |st, e| {
             let now = st.follows.as_ref().is_some_and(|l| l.iter().any(|r| r == &r1));
             (now == on).then(|| {
@@ -217,6 +236,7 @@ pub(crate) fn stop(shared: &Arc<Shared>, client: &Client, pane: &str) -> Result<
     send(shared, client, Job {
         method: "ControlPane",
         req: json!({"pane": {"id": pane}}),
+        late: None,
         back: Box::new(move |st, e| {
             st.controlled.put(grant);
             Some(format!("Couldn't stop it: {}", words(e)))

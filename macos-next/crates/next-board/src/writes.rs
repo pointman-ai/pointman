@@ -10,7 +10,7 @@
 
 use crate::controlled::Grant;
 use crate::pins::Pin;
-use crate::{Board, FixtureBoard, Post, post_text};
+use crate::{Board, Epic, FixtureBoard, Post, Task, post_text};
 
 /// A board that can't do a write says so (a board with no core, or one too old).
 pub const CANT: &str = "This board can't do that yet";
@@ -31,13 +31,17 @@ pub struct WritesFixture {
 
 /// How a write is put back.
 #[derive(Debug)]
-enum Back {
+pub(crate) enum Back {
     /// the post's pin as it was (None: not pinned), unless it's been pinned otherwise since (`now`: what the write made it)
     Pin { post: String, was: Option<Pin>, now: Option<bool> },
     /// following the root's side thread or not, unless it's been changed since
     Follow { root: String, was: bool },
     /// the grant Stop ended
     Grant(Grant),
+    /// a task as it was before a move or a replan, unless changed since (`made`: as the write left it; task_writes.rs)
+    Task { was: Box<Task>, made: Box<Task> },
+    /// an epic as it was before a replan, the same way
+    Epic { was: Box<Epic>, made: Box<Epic> },
 }
 
 /// A pin as it shows at once, before core's answer: from the post as the thread draws it (Swift's `PostPin(m, side:,
@@ -94,7 +98,7 @@ impl FixtureBoard {
 
     /// Core's answer to a write: taken, or turned down (`refuse`), to be put back at the app's next look. `back`
     /// None: core's refusal isn't a failure here (an unpin of one that wasn't pinned).
-    fn answer(&mut self, act: String, back: Option<Back>, line: &str) {
+    pub(crate) fn answer(&mut self, act: String, back: Option<Back>, line: &str) {
         self.writes.acts.push(act);
         if let (Some(why), Some(back)) = (self.writes.refuse.clone(), back) {
             self.writes.turned_down.push((back, format!("{line}: {why}")));
@@ -145,10 +149,11 @@ impl FixtureBoard {
         Ok(())
     }
 
-    /// Puts back the writes core turned down, unless changed again since; their lines, the first first.
+    /// Puts back the writes core turned down, unless changed again since; their lines, the first first. The last is
+    /// put back first, so two turned down in a row end where the first began.
     pub(crate) fn take_turned_down(&mut self) -> Vec<String> {
         let mut lines = vec![];
-        for (back, line) in std::mem::take(&mut self.writes.turned_down) {
+        for (back, line) in std::mem::take(&mut self.writes.turned_down).into_iter().rev() {
             match back {
                 Back::Pin { post, was, now } => {
                     if self.pinned(&post) == now {
@@ -172,8 +177,23 @@ impl FixtureBoard {
                     self.changes += 1;
                     lines.push(line);
                 }
+                Back::Task { was, made } => {
+                    if let Some(t) = self.tasks.iter_mut().find(|t| **t == *made) {
+                        *t = *was;
+                        self.changes += 1;
+                        lines.push(line);
+                    }
+                }
+                Back::Epic { was, made } => {
+                    if let Some(e) = self.epics.iter_mut().find(|e| **e == *made) {
+                        *e = *was;
+                        self.changes += 1;
+                        lines.push(line);
+                    }
+                }
             }
         }
+        lines.reverse();
         lines
     }
 

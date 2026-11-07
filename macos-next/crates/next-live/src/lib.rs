@@ -16,6 +16,7 @@ mod panes;
 mod pins;
 mod settings;
 mod sides;
+mod task_writes;
 pub mod terminal;
 mod traces;
 mod writes;
@@ -133,6 +134,8 @@ struct State {
     refused: Vec<String>,
     /// everyone in the workspace (ListMembers); None until it's asked for and core has said
     members: Option<Vec<pb::Member>>,
+    /// task id -> the move core answered its last move from here with, for Undo (UndoMove; task_writes.rs)
+    moves: HashMap<String, String>,
 }
 
 struct Shared {
@@ -1170,6 +1173,18 @@ impl Board for LiveBoard {
 
     fn take_refused(&mut self) -> Vec<String> {
         std::mem::take(&mut self.shared.state.lock().unwrap().refused)
+    }
+
+    fn move_task(&mut self, task: &str, state: &str) -> Option<Task> {
+        task_writes::move_task(&self.shared, &self.client, task, state, false)
+    }
+
+    fn undo_move(&mut self, task: &str, back: &str) -> Option<Task> {
+        task_writes::move_task(&self.shared, &self.client, task, back, true)
+    }
+
+    fn replan(&mut self, item: &str, end: next_board::PlanEnd, day: Option<next_board::Ymd>) -> Result<(), String> {
+        task_writes::replan(&self.shared, &self.client, item, end, day)
     }
 
     fn secrets(&self) -> Vec<pb::Secret> {

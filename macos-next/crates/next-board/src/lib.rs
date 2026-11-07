@@ -27,6 +27,7 @@ pub mod machines;
 
 pub mod pane_input;
 pub mod pins;
+pub mod task_writes;
 pub mod terminal_stream;
 pub mod today;
 pub mod trace_pages;
@@ -35,6 +36,7 @@ pub use pane_input::{PaneAnswer, PaneInput, WAITS, pane_closed};
 pub use terminal_stream::{TermFrame, TermInput, TerminalStream};
 pub use today::TodayAnswer;
 pub use pins::Pin;
+pub use task_writes::{PlanEnd, Ymd};
 
 /// What the sidebar's badges say.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -470,10 +472,22 @@ pub trait Board {
     fn sprints(&self, _project: &str) -> Vec<Sprint> {
         Vec::new()
     }
-    /// moves a task to a state of its kind, by the state's name ("In progress"); the task as it is now. The live
-    /// one sends `MoveTask`/`TransitionTask` with the task's revision; the fixture changes its own copy.
+    /// moves a task to a state of its kind, by the state's name ("In progress"); the task as it is now. It shows at
+    /// once and core is told after (`TransitionTask {task, to}`); one core turns down is put back unless changed since,
+    /// its line in `take_refused` (task_writes.rs). None: no such task or state here.
     fn move_task(&mut self, _task: &str, _state: &str) -> Option<Task> {
         None
+    }
+    /// takes a task's last move back, to `back` (the state it left), at once: the live one sends `UndoMove` with the
+    /// move core answered that move with (a move back while it hasn't answered yet)
+    fn undo_move(&mut self, task: &str, back: &str) -> Option<Task> {
+        self.move_task(task, back)
+    }
+    /// moves one end of a task's or an epic's plan (by id or ref): its `start` or `target` to a day, None clears it.
+    /// At once, core told after (`UpdateTask`/`UpdateEpic`, that field in the update mask, at the revision it was read
+    /// at: someone's change since is turned down, `task_writes::CHANGED_SINCE`). Err: not here, nothing changed.
+    fn replan(&mut self, _item: &str, _end: PlanEnd, _day: Option<Ymd>) -> Result<(), String> {
+        Err(writes::CANT.into())
     }
     /// an extension's pane (Linear's board here), as the API describes it
     fn panes(&self) -> Vec<Pane>;
@@ -1453,30 +1467,15 @@ impl Board for FixtureBoard {
     }
 
     fn move_task(&mut self, task: &str, state: &str) -> Option<Task> {
-        let (_, category) = STATES.iter().find(|(n, _)| *n == state)?;
-        let at = self.tasks.iter_mut().find(|t| t.id == task || t.r#ref == task)?;
-        let mut v = serde_json::to_value(&*at).ok()?;
-        let work = v.as_object_mut()?.entry("work").or_insert_with(|| json!({}));
-        let w = work.as_object_mut()?;
-        w.insert("state".into(), json!({"kind": "task", "name": state, "category": category}));
-        let now = "2026-11-07T09:00:00Z";
-        match *category {
-            "CATEGORY_DONE" => {
-                w.insert("closedAt".into(), json!(now));
-                w.entry("startedAt").or_insert(json!(now));
-            }
-            "CATEGORY_ACTIVE" | "CATEGORY_REVIEW" => {
-                w.remove("closedAt");
-                w.entry("startedAt").or_insert(json!(now));
-            }
-            _ => {
-                w.remove("closedAt");
-            }
-        }
-        let rev = w.get("revision").and_then(|r| r.as_i64()).unwrap_or(0) + 1;
-        w.insert("revision".into(), json!(rev));
-        *at = from(v);
-        Some(at.clone())
+        self.write_move(task, state, false)
+    }
+
+    fn undo_move(&mut self, task: &str, back: &str) -> Option<Task> {
+        self.write_move(task, back, true)
+    }
+
+    fn replan(&mut self, item: &str, end: PlanEnd, day: Option<Ymd>) -> Result<(), String> {
+        self.write_replan(item, end, day)
     }
 
     fn panes(&self) -> Vec<Pane> {
