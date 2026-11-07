@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 /// The API's own types (crates/pointman-types: buffa's code for proto/pointman/v1).
 pub use pointman_types as types;
 pub use pointman_types::pb;
-pub use pb::{Channel, Device, Epic, Extension, Linked, ListPostsResponse, Machine, Member, Node, Pane, Post, PostActivity, Project, Sprint, StatusLine, Task, Thread};
+pub use pb::{Channel, Device, Epic, Extension, Linked, ListPostsResponse, Machine, Member, Node, Pane, Post, PostActivity, Project, Sprint, StatusLine, Task, Terminal, Thread};
 
 mod settings_fixture;
 
@@ -81,6 +81,9 @@ pub trait Board {
     }
     /// an extension's pane (Linear's board here), as the API describes it
     fn panes(&self) -> Vec<Pane>;
+    /// the terminals open on your machines (a shell, an agent's session), newest first; their bytes come on the
+    /// stream (`term` frames), not from here
+    fn terminals(&self) -> Vec<Terminal>;
     /// a thread's posts, oldest first
     fn posts(&self, thread: &str) -> Vec<Post>;
     /// what's around a thread's posts (ListPosts' `activity`): each post's reactions, side thread and the references its
@@ -539,6 +542,16 @@ impl Board for FixtureBoard {
         [linear, github, page, video, away].into_iter().map(from).collect()
     }
 
+    fn terminals(&self) -> Vec<Terminal> {
+        vec![
+            from(json!({"id": "term_12", "machine": {"id": "machine_4", "name": "mac-m4"}, "kind": "KIND_SHELL",
+                        "folder": "~/vel29", "openedAt": "2026-11-07T08:40:00Z",
+                        "device": {"id": "dev_3", "name": "James's MacBook Pro", "current": true}})),
+            from(json!({"id": "term_11", "machine": {"id": "machine_2", "name": "jamess-macbook-air"}, "kind": "KIND_SESSION",
+                        "agent": {"id": "mem_20805", "name": "velocity"}, "openedAt": "2026-11-07T07:10:00Z"})),
+        ]
+    }
+
     fn posts(&self, thread: &str) -> Vec<Post> {
         self.posts.iter().find(|(t, _)| t == thread).map(|(_, p)| p.clone()).unwrap_or_default()
     }
@@ -777,6 +790,17 @@ mod tests {
         assert!(b.status("thr_30001").is_empty());
         assert!(b.image("file_3711").is_some_and(|i| i.starts_with(b"\x89PNG")));
         assert!(b.image("file_1").is_none());
+    }
+
+    #[test]
+    fn the_fixture_has_a_shell_and_a_session() {
+        let b = FixtureBoard::new();
+        let t = b.terminals();
+        assert_eq!(t.len(), 2);
+        assert!(t[0].kind == pb::terminal::Kind::KIND_SHELL);
+        assert_eq!(t[0].machine.name, "mac-m4");
+        assert_eq!(t[0].folder.as_deref(), Some("~/vel29"));
+        assert_eq!(t[1].agent.as_option().map(|a| a.name.as_str()), Some("velocity"));
     }
 
     #[test]
