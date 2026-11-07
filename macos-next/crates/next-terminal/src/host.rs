@@ -1,0 +1,868 @@
+//! Ghostty's view in a GPUI window: an NSView of ours that Ghostty draws into (its renderer puts its own layer on it)
+//! and that feeds Ghostty its keys and mouse, inside a clipping view, both subviews of GPUI's view. GPUI's element
+//! places them where it laid the pane out, every frame it paints (`Host::place`).
+//!
+//! What GPUI can't do for a native view, and how this does it:
+//!   - focus: GPUI's focus is the truth. The pane's `FocusHandle` focused → this view is AppKit's first responder
+//!     (`Host::take_keys`); it blurred → GPUI's view is again (`Host::give_back`). A click in the terminal makes the
+//!     view first responder and says so (`Event::Focused`), and the pane focuses its handle.
+//!   - ⌘ keys: AppKit asks the window's views for key equivalents before the first responder gets a key down, and
+//!     GPUI's view answers for its keymap without asking its subviews: the app's ⌘ keys and menus act with the
+//!     terminal focused, and a ⌘ key nobody binds comes back here (copy, paste, select all: Ghostty's keybinds).
+//!   - overlays: a native view is above everything GPUI draws. A GPUI element over the terminal says where it is
+//!     (`cover`), and the clipping view's layer is masked there, so what GPUI drew under shows through; clicks there
+//!     pass through to GPUI too (`hitTest:`).
+#![allow(unused_unsafe)]
+
+use std::cell::{Cell, RefCell};
+use std::ffi::{CString, c_char, c_void};
+use std::ptr::null_mut;
+use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::{Arc, Mutex};
+
+use futures::channel::mpsc::UnboundedSender;
+use gpui::{Bounds, Pixels, px};
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, NSObject};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventPhase, NSPasteboard, NSPasteboardTypeString, NSResponder, NSView};
+use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_core_graphics::CGMutablePath;
+use objc2_foundation::NSString;
+use objc2_quartz_core::{CAShapeLayer, kCAFillRuleEvenOdd};
+
+use crate::engine;
+use crate::ghostty as g;
+
+/// What the terminal tells its pane, on the main thread.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    /// it became AppKit's first responder (a click), or stopped being it
+    Focused(bool),
+    Title(String),
+    Pwd(String),
+    /// one cell, in pixels
+    Cell(u32, u32),
+    /// the grid Ghostty reflowed to: columns, rows
+    Grid(u16, u16),
+    Bell,
+    Url(String),
+    /// the program on the other end has gone (its exit code)
+    Exited(i32),
+    /// a key went to Ghostty (for the self-test's count)
+    Key { keycode: u16, text: String, mods: u32 },
+}
+
+/// Where Ghostty's bytes go and come from: a local pty here (pty.rs), the node's stream in the app.
+pub trait Io: Send + Sync {
+    /// what the terminal sends: keys, pastes, its answers to the program's queries (Ghostty's IO thread)
+    fn write(&self, bytes: &[u8]);
+    /// the grid it reflowed to (Ghostty's IO thread)
+    fn resize(&self, cols: u16, rows: u16, width_px: u32, height_px: u32);
+}
+
+/// A surface's callbacks, its userdata: they outlive it (the `Host` frees the surface first).
+pub struct Callbacks {
+    tx: Mutex<UnboundedSender<Event>>,
+    surface: Arc<AtomicPtr<c_void>>,
+}
+
+impl Callbacks {
+    fn send(&self, e: Event) {
+        let _ = self.tx.lock().unwrap().unbounded_send(e);
+    }
+
+    fn surface(&self) -> g::Surface {
+        self.surface.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn action(&self, a: &g::Action) -> bool {
+        unsafe {
+            match a.tag {
+                g::ACTION_SET_TITLE => self.send(Event::Title(engine::cstr(a.union.set_title))),
+                g::ACTION_PWD => self.send(Event::Pwd(engine::cstr(a.union.pwd))),
+                g::ACTION_CELL_SIZE => self.send(Event::Cell(a.union.cell_size[0], a.union.cell_size[1])),
+                g::ACTION_RING_BELL => self.send(Event::Bell),
+                g::ACTION_OPEN_URL => {
+                    let u = a.union.open_url;
+                    let bytes = std::slice::from_raw_parts(u.url as *const u8, u.len);
+                    self.send(Event::Url(String::from_utf8_lossy(bytes).into_owned()));
+                }
+                // the exit we told it (host-managed: the pty's end is the pane's word for it, Event::Exited)
+                g::ACTION_SHOW_CHILD_EXITED | g::ACTION_RENDER | g::ACTION_MOUSE_SHAPE => {}
+                _ => return false,
+            }
+        }
+        true
+    }
+}
+
+/// how often AppKit asked the terminal's view for a key equivalent (the self-test's)
+pub static KEY_EQUIVALENTS_HERE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+thread_local! {
+    /// every live surface, for a new look
+    static SURFACES: RefCell<Vec<g::Surface>> = const { RefCell::new(vec![]) };
+}
+
+pub fn each_surface(mut f: impl FnMut(g::Surface)) {
+    SURFACES.with(|s| s.borrow().iter().for_each(|s| f(*s)));
+}
+
+pub struct TermIvars {
+    cb: RefCell<Option<Arc<Callbacks>>>,
+    /// where GPUI draws over the terminal, in the clipping view's coordinates: clicks there are GPUI's
+    holes: RefCell<Vec<CGRect>>,
+}
+
+define_class!(
+    // SAFETY: NSView has no subclassing requirements; TermView has no Drop.
+    #[unsafe(super(NSView, NSResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "PointmanNextTerminalView"]
+    #[ivars = TermIvars]
+    pub struct TermView;
+
+    impl TermView {
+        #[unsafe(method(acceptsFirstResponder))]
+        fn accepts_first_responder(&self) -> bool {
+            true
+        }
+
+        #[unsafe(method(becomeFirstResponder))]
+        fn become_first_responder(&self) -> bool {
+            let ok: bool = unsafe { msg_send![super(self), becomeFirstResponder] };
+            if ok {
+                self.set_focus(true);
+            }
+            ok
+        }
+
+        #[unsafe(method(resignFirstResponder))]
+        fn resign_first_responder(&self) -> bool {
+            let ok: bool = unsafe { msg_send![super(self), resignFirstResponder] };
+            if ok {
+                self.set_focus(false);
+            }
+            ok
+        }
+
+        /// AppKit offers key equivalents down the view tree; GPUI's view answers them for its keymap first and never
+        /// asks us, so this only counts (the self-test reads whether AppKit ever came here).
+        #[unsafe(method(performKeyEquivalent:))]
+        fn perform_key_equivalent(&self, _event: &NSEvent) -> bool {
+            KEY_EQUIVALENTS_HERE.fetch_add(1, Ordering::Relaxed);
+            false
+        }
+
+        #[unsafe(method(keyDown:))]
+        fn key_down(&self, event: &NSEvent) {
+            let action = if unsafe { event.isARepeat() } { g::KEY_REPEAT } else { g::KEY_PRESS };
+            self.key(event, action);
+        }
+
+        #[unsafe(method(keyUp:))]
+        fn key_up(&self, event: &NSEvent) {
+            self.key(event, g::KEY_RELEASE);
+        }
+
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: &NSEvent) {
+            if let Some(w) = self.window() {
+                if !is_responder(&w, self) {
+                    w.makeFirstResponder(Some(self));
+                }
+            }
+            self.mouse(event, Some((g::MOUSE_PRESS, g::MOUSE_LEFT)));
+        }
+
+        #[unsafe(method(mouseUp:))]
+        fn mouse_up(&self, event: &NSEvent) {
+            self.mouse(event, Some((g::MOUSE_RELEASE, g::MOUSE_LEFT)));
+            // copy on select, as the SwiftUI app does (James, thread 649 [10047])
+            let s = self.surface();
+            if !s.is_null() && unsafe { g::ghostty_surface_has_selection(s) } {
+                if let Some(text) = read_selection(s) {
+                    if text.chars().any(|c| !c.is_whitespace()) {
+                        binding(s, "copy_to_clipboard");
+                    }
+                }
+            }
+        }
+
+        #[unsafe(method(mouseDragged:))]
+        fn mouse_dragged(&self, event: &NSEvent) {
+            self.mouse(event, None);
+        }
+
+        #[unsafe(method(rightMouseDown:))]
+        fn right_mouse_down(&self, event: &NSEvent) {
+            self.mouse(event, Some((g::MOUSE_PRESS, g::MOUSE_RIGHT)));
+        }
+
+        #[unsafe(method(rightMouseUp:))]
+        fn right_mouse_up(&self, event: &NSEvent) {
+            self.mouse(event, Some((g::MOUSE_RELEASE, g::MOUSE_RIGHT)));
+        }
+
+        #[unsafe(method(scrollWheel:))]
+        fn scroll_wheel(&self, event: &NSEvent) {
+            let s = self.surface();
+            if s.is_null() {
+                return;
+            }
+            unsafe {
+                let precise = event.hasPreciseScrollingDeltas();
+                let (mut x, mut y) = (event.scrollingDeltaX(), event.scrollingDeltaY());
+                if precise {
+                    x *= 2.0;
+                    y *= 2.0;
+                }
+                let phase = event.momentumPhase();
+                let momentum = if phase.contains(NSEventPhase::Began) {
+                    1
+                } else if phase.contains(NSEventPhase::Stationary) {
+                    2
+                } else if phase.contains(NSEventPhase::Changed) {
+                    3
+                } else if phase.contains(NSEventPhase::Ended) {
+                    4
+                } else if phase.contains(NSEventPhase::Cancelled) {
+                    5
+                } else if phase.contains(NSEventPhase::MayBegin) {
+                    6
+                } else {
+                    0
+                };
+                g::ghostty_surface_mouse_scroll(s, x, y, (precise as i32) | (momentum << 1));
+            }
+        }
+
+        /// clicks where GPUI draws over the terminal are GPUI's
+        #[unsafe(method_id(hitTest:))]
+        fn hit_test(&self, point: CGPoint) -> Option<Retained<NSView>> {
+            if self.ivars().holes.borrow().iter().any(|r| contains(r, point)) {
+                None
+            } else {
+                unsafe { msg_send![super(self), hitTest: point] }
+            }
+        }
+    }
+);
+
+impl TermView {
+    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        let this = mtm.alloc::<Self>().set_ivars(TermIvars { cb: RefCell::new(None), holes: RefCell::new(vec![]) });
+        let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: rect(0., 0., 100., 100.)] };
+        this
+    }
+
+    fn surface(&self) -> g::Surface {
+        self.ivars().cb.borrow().as_ref().map(|c| c.surface()).unwrap_or(null_mut())
+    }
+
+    fn send(&self, e: Event) {
+        if let Some(cb) = self.ivars().cb.borrow().as_ref() {
+            cb.send(e);
+        }
+    }
+
+    fn set_focus(&self, on: bool) {
+        let s = self.surface();
+        if !s.is_null() {
+            unsafe { g::ghostty_surface_set_focus(s, on) };
+        }
+        self.send(Event::Focused(on));
+    }
+
+    fn key(&self, event: &NSEvent, action: u32) {
+        let s = self.surface();
+        if s.is_null() {
+            return;
+        }
+        let input = KeyInput::of(event, action, s);
+        let text = CString::new(input.text.clone().unwrap_or_default()).unwrap_or_default();
+        let key = g::InputKey {
+            action,
+            mods: input.mods,
+            consumed_mods: input.consumed,
+            keycode: input.keycode as u32,
+            text: if input.text.is_some() && action != g::KEY_RELEASE { text.as_ptr() } else { std::ptr::null() },
+            unshifted_codepoint: input.unshifted,
+            composing: false,
+        };
+        unsafe { g::ghostty_surface_key(s, key) };
+        if action != g::KEY_RELEASE {
+            self.send(Event::Key { keycode: input.keycode, text: input.text.unwrap_or_default(), mods: input.mods });
+        }
+    }
+
+    fn mouse(&self, event: &NSEvent, button: Option<(u32, u32)>) {
+        let s = self.surface();
+        if s.is_null() {
+            return;
+        }
+        unsafe {
+            let p = self.convertPoint_fromView(event.locationInWindow(), None);
+            let h = self.frame().size.height;
+            let mods = mods_of(event.modifierFlags());
+            g::ghostty_surface_mouse_pos(s, p.x, h - p.y, mods);
+            if let Some((state, b)) = button {
+                g::ghostty_surface_mouse_button(s, state, b, mods);
+            }
+        }
+    }
+}
+
+define_class!(
+    // SAFETY: as TermView.
+    #[unsafe(super(NSView, NSResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "PointmanNextTerminalClip"]
+    pub struct ClipView;
+
+    impl ClipView {
+        /// the clip itself takes no clicks: only the terminal in it does
+        #[unsafe(method_id(hitTest:))]
+        fn hit_test(&self, point: CGPoint) -> Option<Retained<NSView>> {
+            let hit: Option<Retained<NSView>> = unsafe { msg_send![super(self), hitTest: point] };
+            hit.filter(|v| !std::ptr::eq(&**v as *const NSView, &**self as *const NSView))
+        }
+    }
+);
+
+impl ClipView {
+    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        let this = mtm.alloc::<Self>().set_ivars(());
+        let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: rect(0., 0., 1., 1.)] };
+        this
+    }
+}
+
+/// A key as Ghostty takes it: as libghostty-spm's TerminalKeyEventHandler builds it (Ghostty's own AppKit code), less
+/// the input method (no marked text yet).
+#[derive(Debug, PartialEq)]
+struct KeyInput {
+    keycode: u16,
+    mods: u32,
+    consumed: u32,
+    text: Option<String>,
+    unshifted: u32,
+}
+
+impl KeyInput {
+    fn of(event: &NSEvent, action: u32, s: g::Surface) -> KeyInput {
+        unsafe {
+            let flags = event.modifierFlags();
+            let mods = mods_of(flags);
+            // ⌥ as Meta (macos-option-as-alt): Ghostty says which modifiers make the text
+            let tmods = g::ghostty_surface_key_translation_mods(s, mods);
+            let mut tflags = flags;
+            for (bit, f) in [
+                (g::MODS_SHIFT, NSEventModifierFlags::Shift),
+                (g::MODS_CTRL, NSEventModifierFlags::Control),
+                (g::MODS_ALT, NSEventModifierFlags::Option),
+                (g::MODS_SUPER, NSEventModifierFlags::Command),
+            ] {
+                if tmods & bit != 0 {
+                    tflags.insert(f)
+                } else {
+                    tflags.remove(f)
+                }
+            }
+            let chars = |f: NSEventModifierFlags| event.charactersByApplyingModifiers(f).map(|s| s.to_string());
+            let text = if action == g::KEY_RELEASE {
+                None
+            } else {
+                let t = if tflags == flags { event.characters().map(|s| s.to_string()) } else { chars(tflags) };
+                filter_text(t, || {
+                    let mut f = tflags;
+                    f.remove(NSEventModifierFlags::Control);
+                    chars(f)
+                })
+            };
+            let mut consumed = tflags;
+            consumed.remove(NSEventModifierFlags::Control);
+            consumed.remove(NSEventModifierFlags::Command);
+            let unshifted = chars(NSEventModifierFlags::empty()).and_then(|s| s.chars().next()).map(|c| c as u32).unwrap_or(0);
+            KeyInput { keycode: event.keyCode(), mods, consumed: mods_of(consumed), text, unshifted }
+        }
+    }
+}
+
+/// The text a key sends: none for the function keys (macOS gives them private-use characters); a control character
+/// is made printable again (from the key without ctrl) so Ghostty maps the physical key itself.
+fn filter_text(text: Option<String>, without_ctrl: impl FnOnce() -> Option<String>) -> Option<String> {
+    let t = text?;
+    let mut it = t.chars();
+    let (Some(c), None) = (it.next(), it.next()) else { return if t.is_empty() { None } else { Some(t) } };
+    if ('\u{F700}'..='\u{F8FF}').contains(&c) {
+        return None;
+    }
+    if (c as u32) < 0x20 {
+        return without_ctrl().filter(|t| !t.chars().any(|c| ('\u{F700}'..='\u{F8FF}').contains(&c)));
+    }
+    Some(t)
+}
+
+pub fn mods_of(f: NSEventModifierFlags) -> u32 {
+    let mut m = 0;
+    if f.contains(NSEventModifierFlags::Shift) {
+        m |= g::MODS_SHIFT;
+    }
+    if f.contains(NSEventModifierFlags::Control) {
+        m |= g::MODS_CTRL;
+    }
+    if f.contains(NSEventModifierFlags::Option) {
+        m |= g::MODS_ALT;
+    }
+    if f.contains(NSEventModifierFlags::Command) {
+        m |= g::MODS_SUPER;
+    }
+    if f.contains(NSEventModifierFlags::CapsLock) {
+        m |= g::MODS_CAPS;
+    }
+    m
+}
+
+fn is_responder(w: &objc2_app_kit::NSWindow, v: &NSView) -> bool {
+    w.firstResponder().is_some_and(|r| std::ptr::eq(&*r as *const NSResponder as *const AnyObject, v as *const NSView as *const AnyObject))
+}
+
+fn rect(x: f64, y: f64, w: f64, h: f64) -> CGRect {
+    CGRect::new(CGPoint::new(x, y), CGSize::new(w, h))
+}
+
+fn contains(r: &CGRect, p: CGPoint) -> bool {
+    p.x >= r.origin.x && p.x < r.origin.x + r.size.width && p.y >= r.origin.y && p.y < r.origin.y + r.size.height
+}
+
+pub fn binding(s: g::Surface, action: &str) -> bool {
+    unsafe { g::ghostty_surface_binding_action(s, action.as_ptr() as *const c_char, action.len()) }
+}
+
+fn read_selection(s: g::Surface) -> Option<String> {
+    unsafe {
+        let mut t: g::Text = std::mem::zeroed();
+        if !g::ghostty_surface_read_selection(s, &mut t) {
+            return None;
+        }
+        let out = String::from_utf8_lossy(std::slice::from_raw_parts(t.text as *const u8, t.text_len)).into_owned();
+        g::ghostty_surface_free_text(s, &mut t);
+        Some(out)
+    }
+}
+
+/// Where a pane was last put, so an unchanged frame changes nothing in AppKit.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Placed {
+    bounds: Bounds<Pixels>,
+    clip: Bounds<Pixels>,
+    parent_h: f64,
+    scale: f64,
+}
+
+/// One terminal's native views and Ghostty surface. Main thread only; dropping it frees the surface.
+pub struct Host {
+    clip: Retained<ClipView>,
+    view: Retained<TermView>,
+    gpui_view: RefCell<Option<Retained<NSView>>>,
+    cb: Arc<Callbacks>,
+    io: *mut Arc<dyn Io>,
+    font_size: f32,
+    placed: Cell<Option<Placed>>,
+    holes: RefCell<Vec<CGRect>>,
+    hidden: Cell<bool>,
+}
+
+impl Host {
+    pub fn new(io: Arc<dyn Io>, tx: UnboundedSender<Event>, font_size: f32) -> Host {
+        let mtm = MainThreadMarker::new().expect("a terminal is made on the main thread");
+        let view = TermView::new(mtm);
+        let clip = ClipView::new(mtm);
+        unsafe {
+            clip.setWantsLayer(true);
+            clip.setClipsToBounds(true);
+            clip.addSubview(&view);
+            clip.setHidden(true);
+        }
+        let cb = Arc::new(Callbacks { tx: Mutex::new(tx), surface: Arc::new(AtomicPtr::new(null_mut())) });
+        *view.ivars().cb.borrow_mut() = Some(cb.clone());
+        Host {
+            clip,
+            view,
+            gpui_view: RefCell::new(None),
+            cb,
+            io: Box::into_raw(Box::new(io)),
+            font_size,
+            placed: Cell::new(None),
+            holes: RefCell::new(vec![]),
+            hidden: Cell::new(true),
+        }
+    }
+
+    pub fn surface(&self) -> g::Surface {
+        self.cb.surface()
+    }
+
+    /// The surface's cell, for feeding it bytes from any thread (`feed`).
+    pub fn feeder(&self) -> Feeder {
+        Feeder { surface: self.cb.surface.clone() }
+    }
+
+    /// Puts the terminal at `bounds` (window points, top-left), clipped to `clip`, over `gpui_view`. Called from the
+    /// pane's paint each frame; the surface is made the first time.
+    pub fn place(&self, gpui_view: &NSView, bounds: Bounds<Pixels>, clip: Bounds<Pixels>) {
+        if self.gpui_view.borrow().is_none() {
+            unsafe { gpui_view.addSubview(&self.clip) };
+            *self.gpui_view.borrow_mut() = Some(unsafe { Retained::retain(gpui_view as *const NSView as *mut NSView).unwrap() });
+        }
+        let parent_h = gpui_view.bounds().size.height;
+        let scale = gpui_view.window().map(|w| w.backingScaleFactor()).unwrap_or(2.0);
+        let now = Placed { bounds, clip, parent_h, scale };
+        let inter = bounds.intersect(&clip);
+        if inter.size.width <= px(0.) || inter.size.height <= px(0.) {
+            self.hide();
+            return;
+        }
+        if self.placed.get() != Some(now) || self.hidden.get() {
+            self.placed.set(Some(now));
+            let f = |p: Pixels| f32::from(p) as f64;
+            let (bx, by, bw, bh) = (f(bounds.origin.x), f(bounds.origin.y), f(bounds.size.width), f(bounds.size.height));
+            let (ix, iy, iw, ih) = (f(inter.origin.x), f(inter.origin.y), f(inter.size.width), f(inter.size.height));
+            let flipped = gpui_view.isFlipped();
+            // GPUI's coordinates are top-left; AppKit's are bottom-left unless the view is flipped
+            let cy = if flipped { iy } else { parent_h - iy - ih };
+            let ky = if flipped { by - iy } else { ih - (by - iy) - bh };
+            unsafe {
+                self.clip.setFrame(rect(ix, cy, iw, ih));
+                let old = self.view.frame().size;
+                self.view.setFrame(rect(bx - ix, ky, bw, bh));
+                self.clip.setHidden(false);
+                self.hidden.set(false);
+                let s = self.ensure_surface(scale);
+                if !s.is_null() {
+                    if old.width != bw || old.height != bh {
+                        g::ghostty_surface_set_size(s, (bw * scale) as u32, (bh * scale) as u32);
+                    }
+                    g::ghostty_surface_set_content_scale(s, scale, scale);
+                    g::ghostty_surface_set_occlusion(s, true);
+                }
+            }
+        }
+    }
+
+    pub fn hide(&self) {
+        if !self.hidden.get() {
+            unsafe { self.clip.setHidden(true) };
+            self.hidden.set(true);
+            let s = self.surface();
+            if !s.is_null() {
+                unsafe { g::ghostty_surface_set_occlusion(s, false) };
+            }
+        }
+    }
+
+    pub fn is_hidden(&self) -> bool {
+        self.hidden.get()
+    }
+
+    fn ensure_surface(&self, scale: f64) -> g::Surface {
+        let s = self.surface();
+        if !s.is_null() || self.view.window().is_none() {
+            return s;
+        }
+        let app = engine::app();
+        unsafe {
+            let mut c = g::ghostty_surface_config_new();
+            c.platform_tag = g::PLATFORM_MACOS;
+            c.nsview = Retained::as_ptr(&self.view) as *mut c_void;
+            c.userdata = Arc::as_ptr(&self.cb) as *mut c_void;
+            c.backend = g::BACKEND_HOST_MANAGED;
+            c.receive_userdata = self.io as *mut c_void;
+            c.receive_buffer = Some(receive_buffer);
+            c.receive_resize = Some(receive_resize);
+            c.scale_factor = scale;
+            c.font_size = self.font_size;
+            c.context = g::CONTEXT_WINDOW;
+            let s = g::ghostty_surface_new(app, &c);
+            assert!(!s.is_null(), "ghostty_surface_new failed");
+            self.cb.surface.store(s, Ordering::Release);
+            SURFACES.with(|v| v.borrow_mut().push(s));
+            let size = self.view.frame().size;
+            g::ghostty_surface_set_content_scale(s, scale, scale);
+            g::ghostty_surface_set_size(s, (size.width * scale) as u32, (size.height * scale) as u32);
+            let focused = self.view.window().is_some_and(|w| is_responder(&w, &self.view));
+            g::ghostty_surface_set_focus(s, focused);
+            s
+        }
+    }
+
+    /// GPUI drew these over the terminal this frame (window points, top-left): masked out of the terminal, and its
+    /// clicks there are GPUI's.
+    pub fn set_covers(&self, covers: &[Bounds<Pixels>]) {
+        let Some(p) = self.placed.get() else { return };
+        let frame = self.clip.frame();
+        let flipped = self.gpui_view.borrow().as_ref().is_some_and(|v| v.isFlipped());
+        let f = |p: Pixels| f32::from(p) as f64;
+        let mut holes = vec![];
+        for c in covers {
+            let inter = c.intersect(&p.bounds.intersect(&p.clip));
+            if inter.size.width <= px(0.) || inter.size.height <= px(0.) {
+                continue;
+            }
+            let (x, y, w, h) = (f(inter.origin.x), f(inter.origin.y), f(inter.size.width), f(inter.size.height));
+            let py = if flipped { y } else { p.parent_h - y - h };
+            holes.push(rect(x - frame.origin.x, py - frame.origin.y, w, h));
+        }
+        if *self.holes.borrow() == holes {
+            return;
+        }
+        *self.view.ivars().holes.borrow_mut() = holes.clone();
+        let Some(layer) = (unsafe { self.clip.layer() }) else { return };
+        unsafe {
+            if holes.is_empty() {
+                layer.setMask(None);
+            } else {
+                let path = CGMutablePath::new();
+                let bounds = rect(0., 0., frame.size.width, frame.size.height);
+                CGMutablePath::add_rect(Some(&path), std::ptr::null(), bounds);
+                for h in &holes {
+                    CGMutablePath::add_rect(Some(&path), std::ptr::null(), *h);
+                }
+                let mask = CAShapeLayer::new();
+                mask.setFrame(bounds);
+                mask.setPath(Some(&path));
+                mask.setFillRule(kCAFillRuleEvenOdd);
+                layer.setMask(Some(&mask));
+            }
+        }
+        *self.holes.borrow_mut() = holes;
+    }
+
+    /// what's masked out now, in the clipping view's coordinates (for the self-test)
+    pub fn holes(&self) -> Vec<(f64, f64, f64, f64)> {
+        self.holes.borrow().iter().map(|r| (r.origin.x, r.origin.y, r.size.width, r.size.height)).collect()
+    }
+
+    /// The terminal takes the keys: AppKit's first responder (GPUI focused the pane).
+    pub fn take_keys(&self) {
+        if let Some(w) = self.view.window() {
+            if !is_responder(&w, &self.view) {
+                w.makeFirstResponder(Some(&self.view));
+            }
+        }
+    }
+
+    /// GPUI's view takes the keys back, if the terminal has them (GPUI focused something else).
+    pub fn give_back(&self) {
+        let Some(gv) = self.gpui_view.borrow().clone() else { return };
+        if let Some(w) = self.view.window() {
+            if is_responder(&w, &self.view) {
+                w.makeFirstResponder(Some(&gv));
+            }
+        }
+    }
+
+    pub fn has_keys(&self) -> bool {
+        self.view.window().is_some_and(|w| is_responder(&w, &self.view))
+    }
+
+    /// A Ghostty binding action ("copy_to_clipboard", "increase_font_size:1").
+    pub fn binding(&self, action: &str) -> bool {
+        let s = self.surface();
+        !s.is_null() && binding(s, action)
+    }
+
+    pub fn size(&self) -> Option<g::SurfaceSize> {
+        let s = self.surface();
+        (!s.is_null()).then(|| unsafe { g::ghostty_surface_size(s) })
+    }
+
+    /// The screen's text, top to bottom (for the self-test and the accessibility tree).
+    pub fn screen_text(&self) -> String {
+        let s = self.surface();
+        if s.is_null() {
+            return String::new();
+        }
+        let Some(size) = self.size() else { return String::new() };
+        unsafe {
+            let sel = g::Selection {
+                top_left: g::Point { tag: g::POINT_VIEWPORT, coord: g::COORD_TOP_LEFT, x: 0, y: 0 },
+                bottom_right: g::Point {
+                    tag: g::POINT_VIEWPORT,
+                    coord: g::COORD_BOTTOM_RIGHT,
+                    x: size.columns.saturating_sub(1) as u32,
+                    y: size.rows.saturating_sub(1) as u32,
+                },
+                rectangle: false,
+            };
+            let mut t: g::Text = std::mem::zeroed();
+            if !g::ghostty_surface_read_text(s, sel, &mut t) {
+                return String::new();
+            }
+            let out = String::from_utf8_lossy(std::slice::from_raw_parts(t.text as *const u8, t.text_len)).into_owned();
+            g::ghostty_surface_free_text(s, &mut t);
+            out
+        }
+    }
+
+    /// the native views, for the self-test's synthetic events
+    pub fn ns_view(&self) -> &NSView {
+        &self.view
+    }
+
+    /// The program on the other end is gone.
+    pub fn exited(&self, code: u32, runtime_ms: u64) {
+        let s = self.surface();
+        if !s.is_null() {
+            unsafe { g::ghostty_surface_process_exit(s, code, runtime_ms) };
+        }
+    }
+}
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        let s = self.cb.surface.swap(null_mut(), Ordering::AcqRel);
+        unsafe {
+            self.clip.removeFromSuperview();
+            if !s.is_null() {
+                SURFACES.with(|v| v.borrow_mut().retain(|x| *x != s));
+                g::ghostty_surface_free(s);
+            }
+            *self.view.ivars().cb.borrow_mut() = None;
+            drop(Box::from_raw(self.io));
+        }
+    }
+}
+
+/// Feeds a surface the program's bytes from any thread: they're written on the main thread, in order.
+#[derive(Clone)]
+pub struct Feeder {
+    surface: Arc<AtomicPtr<c_void>>,
+}
+
+impl Feeder {
+    pub fn feed(&self, bytes: Vec<u8>) {
+        let s = self.surface.clone();
+        engine::on_main(move || {
+            let p = s.load(Ordering::Acquire);
+            if !p.is_null() {
+                unsafe { g::ghostty_surface_write_buffer(p, bytes.as_ptr(), bytes.len()) };
+            }
+        });
+    }
+}
+
+unsafe extern "C" fn receive_buffer(io: *mut c_void, bytes: *const u8, len: usize) {
+    if io.is_null() || bytes.is_null() {
+        return;
+    }
+    let io = unsafe { &*(io as *const Arc<dyn Io>) };
+    io.write(unsafe { std::slice::from_raw_parts(bytes, len) });
+}
+
+unsafe extern "C" fn receive_resize(io: *mut c_void, cols: u16, rows: u16, w: u32, h: u32) {
+    if io.is_null() {
+        return;
+    }
+    let io = unsafe { &*(io as *const Arc<dyn Io>) };
+    io.resize(cols, rows, w, h);
+}
+
+// The clipboard: plain text, both ways.
+
+pub(crate) unsafe extern "C" fn read_clipboard(
+    userdata: *mut c_void,
+    _kind: u32,
+    state: *mut c_void,
+    _mimes: *const *const c_char,
+    _n: usize,
+    _list_only: bool,
+) -> u32 {
+    let cb = userdata as *const Callbacks;
+    if cb.is_null() || state.is_null() {
+        return g::CLIPBOARD_READ_UNSUPPORTED;
+    }
+    let s = unsafe { (*cb).surface() };
+    if s.is_null() {
+        return g::CLIPBOARD_READ_UNSUPPORTED;
+    }
+    let text = unsafe { NSPasteboard::generalPasteboard().stringForType(NSPasteboardTypeString) }.map(|s| s.to_string());
+    let mime = c"text/plain";
+    let plain: *const c_char = mime.as_ptr();
+    let data = text.unwrap_or_default();
+    let content = g::ClipboardContent { mime: plain, data: data.as_ptr() as *const c_char, len: data.len() };
+    let available = [plain];
+    let complete = g::ClipboardComplete {
+        contents: &content,
+        contents_len: if data.is_empty() { 0 } else { 1 },
+        available: available.as_ptr(),
+        available_len: if data.is_empty() { 0 } else { 1 },
+        confirmed: false,
+        remember: false,
+    };
+    unsafe { g::ghostty_surface_complete_clipboard_request(s, &complete, state) };
+    g::CLIPBOARD_READ_STARTED
+}
+
+pub(crate) unsafe extern "C" fn confirm_read_clipboard(userdata: *mut c_void, _c: *const g::ClipboardConfirm, state: *mut c_void, _req: u32) {
+    // a program asking to read the clipboard (OSC 52): no, until the pane has a prompt for it
+    let cb = userdata as *const Callbacks;
+    if cb.is_null() || state.is_null() {
+        return;
+    }
+    let s = unsafe { (*cb).surface() };
+    if !s.is_null() {
+        unsafe { g::ghostty_surface_deny_clipboard_request(s, state) };
+    }
+}
+
+pub(crate) unsafe extern "C" fn write_clipboard(_userdata: *mut c_void, _kind: u32, contents: *const g::ClipboardContent, n: usize, _confirm: bool) {
+    if contents.is_null() || n == 0 {
+        return;
+    }
+    let items = unsafe { std::slice::from_raw_parts(contents, n) };
+    let text = items.iter().find(|c| {
+        let mime = engine::cstr(c.mime);
+        mime.is_empty() || mime.starts_with("text/plain")
+    });
+    let Some(c) = text else { return };
+    let s = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(c.data as *const u8, c.len) }).into_owned();
+    unsafe {
+        let pb = NSPasteboard::generalPasteboard();
+        pb.clearContents();
+        pb.setString_forType(&NSString::from_str(&s), NSPasteboardTypeString);
+    }
+}
+
+pub(crate) unsafe extern "C" fn close_surface(userdata: *mut c_void, _alive: bool) {
+    let cb = userdata as *const Callbacks;
+    if !cb.is_null() {
+        unsafe { (*cb).send(Event::Exited(0)) };
+    }
+}
+
+#[allow(dead_code)]
+fn _assert_main_thread_types(_: &NSObject) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn function_keys_send_no_text_and_control_keys_their_letter() {
+        assert_eq!(filter_text(Some("\u{F700}".into()), || None), None);
+        assert_eq!(filter_text(Some("\u{3}".into()), || Some("c".into())), Some("c".into()));
+        assert_eq!(filter_text(Some("a".into()), || None), Some("a".into()));
+        assert_eq!(filter_text(Some("".into()), || None), None);
+        assert_eq!(filter_text(Some("é".into()), || None), Some("é".into()));
+    }
+
+    #[test]
+    fn modifiers_map_to_ghosttys() {
+        let f = NSEventModifierFlags::Command | NSEventModifierFlags::Shift;
+        assert_eq!(mods_of(f), g::MODS_SUPER | g::MODS_SHIFT);
+        assert_eq!(mods_of(NSEventModifierFlags::empty()), 0);
+    }
+}

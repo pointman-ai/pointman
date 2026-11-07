@@ -1,0 +1,41 @@
+// The sizes and offsets of ghostty.h's structs as C lays them out: the tests check ghostty.rs against them.
+#include <stddef.h>
+#include "ghostty.h"
+
+#define S(t) size_t next_terminal_sizeof_##t(void) { return sizeof(t); }
+#define O(t, f) size_t next_terminal_offsetof_##t##_##f(void) { return offsetof(t, f); }
+
+S(ghostty_input_key_s)
+O(ghostty_input_key_s, keycode)
+O(ghostty_input_key_s, text)
+O(ghostty_input_key_s, unshifted_codepoint)
+O(ghostty_input_key_s, composing)
+S(ghostty_surface_config_s)
+O(ghostty_surface_config_s, userdata)
+O(ghostty_surface_config_s, backend)
+O(ghostty_surface_config_s, receive_userdata)
+O(ghostty_surface_config_s, receive_buffer)
+O(ghostty_surface_config_s, receive_resize)
+O(ghostty_surface_config_s, scale_factor)
+O(ghostty_surface_config_s, font_size)
+O(ghostty_surface_config_s, working_directory)
+O(ghostty_surface_config_s, command)
+O(ghostty_surface_config_s, env_vars)
+O(ghostty_surface_config_s, env_var_count)
+O(ghostty_surface_config_s, initial_input)
+O(ghostty_surface_config_s, wait_after_command)
+O(ghostty_surface_config_s, context)
+S(ghostty_runtime_config_s)
+O(ghostty_runtime_config_s, wakeup_cb)
+O(ghostty_runtime_config_s, close_surface_cb)
+S(ghostty_surface_size_s)
+S(ghostty_target_s)
+S(ghostty_action_s)
+O(ghostty_action_s, action)
+S(ghostty_text_s)
+S(ghostty_clipboard_content_s)
+S(ghostty_clipboard_complete_s)
+O(ghostty_clipboard_complete_s, confirmed)
+O(ghostty_clipboard_complete_s, remember)
+S(ghostty_string_s)
+S(ghostty_selection_s)
