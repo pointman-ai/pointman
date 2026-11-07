@@ -5,6 +5,7 @@
 //! draw again. Nothing here needs tokio: the client does its own I/O on its own runtime, and its futures are
 //! `futures::executor::block_on`'d on these two threads.
 
+mod awake;
 mod create;
 pub mod local;
 pub mod open;
@@ -112,6 +113,10 @@ struct State {
     trace_days: Option<i32>,
     /// whether you're the workspace's owner or an admin (GetWorkspace's `role`); None until core has said
     owns_workspace: Option<bool>,
+    /// whether you're its owner (a machine's settings are its approver's and the owners'); None until core has said
+    owner_of_workspace: Option<bool>,
+    /// machines' keep-awake changes, as their pages show them (awake.rs)
+    awake: awake::AwakeState,
     /// the vault's items: names, kinds, notes, expiry (never a value)
     secrets: Vec<pb::Secret>,
     /// your `app.links.open` (GetConfig)
@@ -469,7 +474,7 @@ fn terminals_of(shared: &Shared, client: &Client) -> Result<(), String> {
 /// The workspace's nodes (ListNodes): a terminal on a machine none of whose nodes is online is Away.
 fn nodes_of(shared: &Shared, client: &Client) -> Result<(), String> {
     let got: pb::ListNodesResponse = call(client, "ListNodes", json!({"page": {"limit": 200}}))?;
-    shared.state.lock().unwrap().nodes = got.nodes;
+    awake::merge_nodes(&mut shared.state.lock().unwrap(), got.nodes);
     Ok(())
 }
 
@@ -734,10 +739,13 @@ fn apply(shared: &Shared, event: pb::Event) {
         Some(P::NodeUpdated(n)) => match n.now.into_option() {
             Some(now) => {
                 let mut st = shared.state.lock().unwrap();
-                match st.nodes.iter_mut().find(|x| x.id == now.id) {
+                let mut fresh = st.nodes.clone();
+                match fresh.iter_mut().find(|x| x.id == now.id) {
                     Some(slot) => *slot = now,
-                    None => st.nodes.push(now),
+                    None => fresh.push(now),
                 }
+                // a keep-awake change out or waiting stays shown (awake.rs)
+                awake::merge_nodes(&mut st, fresh);
                 drop(st);
                 shared.changed();
             }
@@ -1172,6 +1180,18 @@ impl Board for LiveBoard {
 
     fn owns_workspace(&self) -> Option<bool> {
         self.shared.state.lock().unwrap().owns_workspace
+    }
+
+    fn owner_of_workspace(&self) -> Option<bool> {
+        self.shared.state.lock().unwrap().owner_of_workspace
+    }
+
+    fn keep_awake(&mut self, machine: &str, edit: next_board::awake::Edit) -> Result<(), String> {
+        awake::keep_awake(&self.shared, &self.client, machine, edit)
+    }
+
+    fn awake_phase(&self, machine: &str) -> next_board::awake::Phase {
+        self.shared.state.lock().unwrap().awake.phases.get(machine).cloned().unwrap_or_default()
     }
 
     fn pins(&self) -> Option<Vec<next_board::Pin>> {

@@ -46,6 +46,12 @@ pub struct Data {
     pub storage: Option<Storage>,
     /// how Pointman Next checks for a newer build, as the app's updater has it now; None: the app hasn't said
     pub updates: Option<Updates>,
+    /// whether you're the workspace's owner: every machine's settings are yours to change (Keep awake)
+    pub owner: bool,
+    /// each machine's last keep-awake change, by its name, as the board has it
+    pub awake_phases: HashMap<String, next_board::awake::Phase>,
+    /// what Machines has open: kept while the board is read again (awake.rs)
+    pub awake: crate::awake::Here,
 }
 
 /// Settings › General › Updates as the window's updater has them now (next-updates; the Mac app's UpdatesSection). The
@@ -88,6 +94,12 @@ impl Data {
             device_state: board.device_state(),
             storage: None,
             updates: None,
+            owner: board.owner_of_workspace() == Some(true),
+            awake_phases: next_board::awake::machines(&board.nodes()).into_iter().map(|m| {
+                let p = board.awake_phase(&m);
+                (m, p)
+            }).collect(),
+            awake: crate::awake::Here { now: next_board::unix_now(), ..Default::default() },
         }
     }
 
@@ -131,6 +143,9 @@ pub enum Kind {
     Themes { options: Vec<String>, current: usize },
     /// an action and its keys in force
     Key { action: String, name: String, keys: Vec<String>, default: bool, doc: String },
+    /// something Return does: a title, a line under it, the key that does it from anywhere on the page, and a tick
+    /// when it's the one in force (Keep awake's modes)
+    Button { title: String, detail: Option<String>, shortcut: Option<String>, on: bool },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -141,19 +156,19 @@ pub struct Row {
 }
 
 impl Row {
-    fn stop(id: impl Into<String>, kind: Kind) -> Row {
+    pub(crate) fn stop(id: impl Into<String>, kind: Kind) -> Row {
         Row { id: Some(id.into()), kind }
     }
-    fn plain(kind: Kind) -> Row {
+    pub(crate) fn plain(kind: Kind) -> Row {
         Row { id: None, kind }
     }
-    fn section(t: &str) -> Row {
+    pub(crate) fn section(t: &str) -> Row {
         Row::plain(Kind::Section(t.into()))
     }
-    fn note(t: &str) -> Row {
+    pub(crate) fn note(t: &str) -> Row {
         Row::plain(Kind::Note(t.into()))
     }
-    fn info(id: Option<String>, title: &str, lines: Vec<String>, badge: Option<(String, Tone)>) -> Row {
+    pub(crate) fn info(id: Option<String>, title: &str, lines: Vec<String>, badge: Option<(String, Tone)>) -> Row {
         Row { id, kind: Kind::Info { title: title.into(), lines, badge, mono: false } }
     }
 }
@@ -410,63 +425,6 @@ fn device_state(d: &Device) -> (String, Tone) {
         Some(STATE_JOINED) => ("Let in".into(), Tone::Good),
         _ => ("Unknown".into(), Tone::Plain),
     }
-}
-
-fn awake_words(n: &Node) -> Option<String> {
-    let a = n.awake.as_option()?;
-    use pb::keep_awake::Mode::*;
-    let mode = match a.mode.as_known() {
-        Some(MODE_OFF) => "Off",
-        Some(MODE_WORKING) => "While agents work",
-        Some(MODE_ALWAYS) => "Always",
-        Some(MODE_SCHEDULE) => "On a schedule",
-        _ => "Not set",
-    };
-    let now = if a.holding { "awake now" } else { "may sleep" };
-    let mut s = format!("Keep awake: {mode}, {now}");
-    if !a.why.is_empty() {
-        s += &format!(" ({})", a.why);
-    }
-    if let Some(b) = &a.blocked {
-        s += &format!(", held back: {b}");
-    }
-    Some(s)
-}
-
-fn node_row(n: &Node, id: String) -> Row {
-    let mut lines = vec![];
-    let mut head = n.platform.clone().unwrap_or_default();
-    if let Some(v) = &n.version {
-        head += &format!("{}node {v}", if head.is_empty() { "" } else { " · " });
-    }
-    if let Some(d) = n.disk_free_gb {
-        head += &format!(" · {d:.0} GB free");
-    }
-    lines.push(head);
-    if let Some(a) = awake_words(n) {
-        lines.push(a);
-    }
-    if let Some(h) = n.awake.as_option().and_then(|a| a.hint.clone()) {
-        lines.push(h);
-    }
-    let running = n.extensions.iter().filter(|e| e.state.as_deref() == Some("running")).count();
-    let failed: Vec<String> = n.extensions.iter().filter(|e| e.state.as_deref() == Some("failed")).map(|e| e.id.clone()).collect();
-    let mut ext = format!("{} extension{} running", running, if running == 1 { "" } else { "s" });
-    if !failed.is_empty() {
-        ext += &format!(", {} failing", list(&failed));
-    }
-    if !n.sessions.is_empty() {
-        let agents: Vec<String> = n.sessions.iter().filter_map(|s| s.agent.as_option().map(|a| format!("@{}", a.name))).collect();
-        ext += &format!(" · {} agent session{}: {}", agents.len(), if agents.len() == 1 { "" } else { "s" }, list(&agents));
-    }
-    lines.push(ext);
-    let badge = if n.online {
-        if failed.is_empty() { ("Online".to_string(), Tone::Good) } else { ("Online, a failure".to_string(), Tone::Warm) }
-    } else {
-        (at(n.last_seen_at.as_option().map(|t| t.seconds)).map(|t| format!("Offline since {t}")).unwrap_or_else(|| "Offline".into()), Tone::Alert)
-    };
-    let name = n.machine.as_option().map(|m| m.name.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| n.name.clone());
-    Row::info(Some(id), &name, lines, Some(badge))
 }
 
 fn machine_key_row(m: &Machine, id: String) -> Row {
@@ -790,18 +748,20 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
                 out.push(Row::note("Agents packaged to share. /spawn <name> --profile <profile> makes an agent from one on a machine it's added to."));
             }
         }
-        Page::Machines => {
-            out.push(Row::section("Machines"));
-            let mut nodes = data.nodes.clone();
-            nodes.sort_by_key(|n| (!n.online, n.name.to_lowercase()));
-            for (i, n) in nodes.iter().enumerate() {
-                out.push(node_row(n, if i == 0 { "machines.list".to_string() } else { format!("machines.node.{}", n.id) }));
+        Page::Machines => match crate::awake::shown(data) {
+            Some(m) => {
+                let several = next_board::awake::machines(&data.nodes).len() > 1;
+                crate::awake::page(data, &m, several, &mut out);
             }
-            if nodes.is_empty() {
-                out.push(Row::info(Some("machines.list".into()), "No machines yet", vec!["`pointman init` on a machine adds its node.".into()], None));
+            None => {
+                out.push(Row::section("Machines"));
+                crate::awake::list(data, &mut out);
+                if data.nodes.is_empty() {
+                    out.push(Row::info(Some("machines.list".into()), "No machine has checked in yet.", vec!["`pointman init` on a machine adds its node.".into()], None));
+                }
+                out.push(Row::note("Each machine's own settings, kept in its node.toml. Changes reach an offline machine when it's back."));
             }
-            out.push(Row::note("The machines whose nodes run your agents and extensions. Keep awake is each node's node.toml: changing it is not in Pointman Next yet."));
-        }
+        },
         Page::Security => {
             out.push(Row::section("Machine keys"));
             for (i, m) in data.machine_keys.iter().enumerate() {
@@ -1014,17 +974,18 @@ mod tests {
     #[test]
     fn machines_online_first_with_keep_awake() {
         let rows = all(Page::Machines, &Settings::default());
-        let infos: Vec<(&String, &Vec<String>)> = rows
+        let infos: Vec<(&String, &Vec<String>, Option<&String>)> = rows
             .iter()
             .filter_map(|r| match &r.kind {
-                Kind::Info { title, lines, .. } => Some((title, lines)),
+                Kind::Info { title, lines, badge, .. } => Some((title, lines, badge.as_ref().map(|b| &b.0))),
                 _ => None,
             })
             .collect();
-        assert_eq!(infos.last().unwrap().0, "nixos");
+        assert_eq!(infos.iter().map(|i| i.0.as_str()).collect::<Vec<_>>(), ["jamess-macbook-air", "mac-m4", "nixos"]);
         let m4 = infos.iter().find(|i| i.0 == "mac-m4").unwrap();
-        assert!(m4.1.iter().any(|l| l.starts_with("Keep awake: While agents work, awake now")), "{:?}", m4.1);
-        assert!(m4.1.iter().any(|l| l.contains("resolve failing")), "{:?}", m4.1);
+        assert_eq!((m4.1[0].as_str(), m4.2.map(String::as_str)), ("Kept awake · 2 agent runs", Some("Awake")));
+        assert_eq!(infos[2].2.map(String::as_str), Some("Offline"));
+        assert_eq!(ids(&rows), ["machines.list", "machines.machine.mac-m4", "machines.machine.nixos"]);
     }
 
     #[test]

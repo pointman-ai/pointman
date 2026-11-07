@@ -13,6 +13,7 @@ next-board.workspace = true
 next-theme.workspace = true
 next-actions.workspace = true
 next-ui.workspace = true
+libc = "0.2"
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

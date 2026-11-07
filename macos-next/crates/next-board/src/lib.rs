@@ -21,6 +21,7 @@ pub use pb::{GetWorkflowResponse, Workflow, WorkflowEvent, WorkflowGraph, Workfl
 mod workflows;
 pub use pb::{CreateNoteRequest, File, FilePost, FileSummary, FileVersion, Folder, ListThreadFilesResponse, Note, Rendition};
 
+pub mod awake;
 pub mod controlled;
 pub mod create;
 pub mod files;
@@ -701,6 +702,23 @@ pub trait Board {
     fn owns_workspace(&self) -> Option<bool> {
         None
     }
+    /// whether you're the workspace's owner (`GetWorkspace`'s `role`): a machine's settings are its key's approver's
+    /// and the owners' (Swift's `AwakeAccess.canChange`); None: not loaded yet
+    fn owner_of_workspace(&self) -> Option<bool> {
+        None
+    }
+    /// Changes one of a machine's keep-awake settings, by the machine's name (`UpdateNodeSettings {machine, settings,
+    /// update_mask, version}`, the mask naming that one path, the version its node last reported): it shows in
+    /// `nodes()` at once, core is told after, one change at a time, each with the version the last one's answer brought.
+    /// Where it's got to is `awake_phase`; one core turns down is put back, unless it's been changed again since. An
+    /// Err: the machine isn't known, nothing changed.
+    fn keep_awake(&mut self, _machine: &str, _edit: awake::Edit) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// where a machine's last keep-awake change has got to (Swift's `AwakeEditor.phase`)
+    fn awake_phase(&self, _machine: &str) -> awake::Phase {
+        awake::Phase::Idle
+    }
     /// the vault's items by name, with their kind, note and expiry (`ListSecrets`): never a value, which core doesn't
     /// have
     fn secrets(&self) -> Vec<pb::Secret> {
@@ -971,6 +989,8 @@ pub struct FixtureBoard {
     /// the workspace as GetWorkspace has it: its Traces kept for, and your role in it (a member unless a test makes
     /// you its owner)
     pub workspace: FixtureWorkspace,
+    /// machines' keep-awake changes (awake.rs)
+    pub awake: awake::AwakeFixture,
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -1129,7 +1149,7 @@ impl FixtureBoard {
             ("thr_30003".to_string(), response_of(BLOCKS))];
         FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), mac_updates: true,
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
-            machines: Default::default(), controlled: controlled_from_env(), status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default() }
+            machines: Default::default(), controlled: controlled_from_env(), status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default() }
     }
 
     /// The inputs answered as taken so far, applied to the panes' content as an extension would: a row ticked, a form's
@@ -1822,7 +1842,7 @@ impl Board for FixtureBoard {
     }
 
     fn nodes(&self) -> Vec<Node> {
-        settings_fixture::nodes()
+        self.awake.nodes.clone().unwrap_or_else(settings_fixture::nodes)
     }
 
     fn machine_keys(&self) -> Vec<Machine> {
@@ -1863,6 +1883,20 @@ impl Board for FixtureBoard {
 
     fn owns_workspace(&self) -> Option<bool> {
         Some(self.workspace.owns())
+    }
+
+    fn owner_of_workspace(&self) -> Option<bool> {
+        Some(self.workspace.role == pb::member::Role::ROLE_OWNER)
+    }
+
+    fn keep_awake(&mut self, machine: &str, edit: awake::Edit) -> Result<(), String> {
+        self.awake.write(settings_fixture::nodes, machine, edit)?;
+        self.changes += 1;
+        Ok(())
+    }
+
+    fn awake_phase(&self, machine: &str) -> awake::Phase {
+        self.awake.phases.get(machine).cloned().unwrap_or_default()
     }
 
     fn secrets(&self) -> Vec<pb::Secret> {
@@ -1910,6 +1944,10 @@ impl Board for FixtureBoard {
     }
 
     fn take_refused(&mut self) -> Vec<String> {
+        // a keep-awake change's refusal shows on its page (awake_phase), not as a line
+        if self.awake.take_turned_down() {
+            self.changes += 1;
+        }
         self.take_turned_down()
     }
 

@@ -1946,6 +1946,115 @@ fn g_tracekeep_an_owners_changes(cx: &mut TestAppContext) {
     s.fixture.borrow_mut().refuse_writes(None);
 }
 
+/// awake (AwakeKeys.swift:58): Settings › Machines with one machine opens its Keep awake page. As the owner (you approved
+/// the Air's key): → into the page, 2 and 4 pick While agents work and On a schedule, each sent as keepAwake.mode with the
+/// version read; ↓ to Off and Return picks it; Z lets it sleep for an hour (keepAwake.session, awake false), ⌫ on that
+/// session ends it (the same path, no session); Esc goes back to the pages, ← does too; S opens the date row under Keep
+/// awake until…, Esc folds it away with the keys on the page. A member on a machine nobody approved: 1–4 and Z change
+/// nothing and send nothing.
+#[gpui::test]
+fn g_awake_keep_awake_keys(cx: &mut TestAppContext) {
+    awake_by_keys(cx, "owner");
+}
+
+/// awake, a member's half (AwakeKeys.swift:146): a machine nobody approved, its page by keys: 3 and Z send nothing
+#[gpui::test]
+fn g_awake_a_members_machine_reads(cx: &mut TestAppContext) {
+    awake_by_keys(cx, "member");
+}
+
+fn awake_by_keys(cx: &mut TestAppContext, who: &str) {
+    use next_settings::Side;
+    {
+        let mut s = harness::open(cx);
+        {
+            let mut f = s.fixture.borrow_mut();
+            // one machine: its page at once. The owner's the Air, whose key you approved; the member's nixos, nobody's
+            let mut nodes = next_board::Board::nodes(&*f);
+            let keep = if who == "owner" { 1 } else { 2 };
+            let mut one = serde_json::to_value(&nodes[keep]).unwrap();
+            one["online"] = serde_json::json!(true);
+            one["settings"] = serde_json::json!({"keepAwake": {"mode": "MODE_OFF"}});
+            one["settingsVersion"] = serde_json::json!("v1");
+            nodes = vec![serde_json::from_value(one).unwrap()];
+            f.awake.nodes = Some(nodes);
+            f.workspace.role = next_board::pb::member::Role::ROLE_MEMBER;
+        }
+        let sent = |s: &harness::Smoke| s.fixture.borrow().awake.acts.clone();
+        s.press("cmd+,");
+        let handle = s.cx.update(|_, cx| cx.windows().into_iter().nth(1)).expect("the Settings window");
+        let view =
+            s.cx.update(|_, cx| handle.downcast::<next_settings::SettingsView>().and_then(|h| h.entity(cx).ok())).expect("Settings' view");
+        let mut w = VisualTestContext::from_window(handle, s.cx);
+        let settle = |w: &mut VisualTestContext| {
+            w.run_until_parked();
+            w.update(|window, cx| window.draw(cx).clear());
+        };
+        let stop = |w: &mut VisualTestContext| w.update(|_, cx| view.read(cx).stop_id().map(str::to_string));
+        let page = |w: &mut VisualTestContext| w.update(|_, cx| format!("{:?}", view.read(cx).page()));
+        let side = |w: &mut VisualTestContext| w.update(|_, cx| view.read(cx).side());
+        let key = |w: &mut VisualTestContext, k: &str| {
+            w.simulate_keystrokes(k);
+            settle(w);
+        };
+        let down_to = |w: &mut VisualTestContext, id: &str| {
+            for _ in 0..20 {
+                if stop(w).as_deref() == Some(id) {
+                    break;
+                }
+                key(w, "down");
+            }
+            stop(w)
+        };
+        settle(&mut w);
+        for _ in 0..12 {
+            if page(&mut w) == "Machines" {
+                break;
+            }
+            key(&mut w, "down");
+        }
+        assert_eq!(page(&mut w), "Machines", "↓ through the pages to Machines");
+        key(&mut w, "right");
+        assert_eq!((side(&mut w), stop(&mut w).as_deref()), (Side::Page, Some("machines.hour")), "→: into its page");
+        if who == "member" {
+            key(&mut w, "3");
+            key(&mut w, "z");
+            assert!(sent(&s).is_empty(), "Keep awake, a member's who didn't approve it: 1–4 and Z change nothing and send nothing: {:?}", sent(&s));
+            return;
+        }
+        key(&mut w, "2");
+        key(&mut w, "4");
+        let masks = sent(&s);
+        assert_eq!(masks.len(), 2, "2 and 4: {masks:?}");
+        assert!(masks[0].contains(r#"keepAwake.mode {"keepAwake":{"mode":"MODE_WORKING"}} version=v1"#), "{masks:?}");
+        assert!(masks[1].contains(r#"keepAwake.mode {"keepAwake":{"mode":"MODE_SCHEDULE"}} version=v2"#), "{masks:?}");
+        assert_eq!(down_to(&mut w, "machines.mode.off").as_deref(), Some("machines.mode.off"), "↓ to Off");
+        key(&mut w, "enter");
+        assert!(sent(&s).last().unwrap().contains("MODE_OFF"), "Return picks it: {:?}", sent(&s).last());
+        key(&mut w, "z");
+        let slept = sent(&s).last().cloned().unwrap();
+        assert!(slept.contains("keepAwake.session") && slept.contains(r#""awake":false"#), "Z lets it sleep for an hour: {slept}");
+        for _ in 0..8 {
+            key(&mut w, "up");
+        }
+        assert_eq!(stop(&mut w).as_deref(), Some("machines.session"), "the session's row, first on the page");
+        key(&mut w, "backspace");
+        let ended = sent(&s).last().cloned().unwrap();
+        assert!(ended.contains(r#"keepAwake.session {"keepAwake":{}}"#), "⌫ on the session ends it: {ended}");
+        assert_eq!(stop(&mut w).as_deref(), Some("machines.hour"), "the keys go on to the row under it");
+        key(&mut w, "escape");
+        assert_eq!(side(&mut w), Side::Pages, "Esc goes back to the sidebar");
+        key(&mut w, "right");
+        key(&mut w, "left");
+        assert_eq!(side(&mut w), Side::Pages, "← goes back to the sidebar too");
+        key(&mut w, "right");
+        key(&mut w, "s");
+        assert_eq!(stop(&mut w).as_deref(), Some("machines.untilrow"), "S opens the date row under Keep awake until…");
+        key(&mut w, "escape");
+        assert_eq!((side(&mut w), stop(&mut w).as_deref()), (Side::Page, Some("machines.for")), "Esc folds it away, the keys on the page");
+    }
+}
+
 /// settings (rows): → into General, ↓ to Zoom, → a step up and ← back, to Notifications (above Zoom in Next) and Space
 /// turns the banners off, each written to the settings file; Esc back to the pages
 #[gpui::test]
@@ -2370,7 +2479,6 @@ needs! {
     /// signinkeep: /github add opens a sign-in form; ↩ opens its page; the code closes both
     g_signinkeep_sign_in_form => "needs the reply box's sign-in form and the page panel";
     /// awake: Settings › Machines › Keep awake: 2 and 4 pick modes, Z sleeps, Esc back
-    g_awake_keep_awake_keys => "needs Keep awake's keys (modes, Z) in Settings › Machines";
     /// settings: the General rows change zoom and notifications by keys; the GitHub sheet; MCP servers' form
     g_settings_github_and_mcp_sheets => "needs Settings' GitHub sheet and MCP servers' form (Extensions says adding and signing in aren't in Next yet)";
     /// tasks: T on a post opens its task card; ↩ opens the newest post; ⌘I project settings

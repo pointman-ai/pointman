@@ -10,6 +10,7 @@
 //! the page, whose rows are stops (↑↓, Return/Space, ←→, ⌫), and ← or Esc come back. ⌃Tab and ⌃⇧Tab are the next and
 //! previous page from anywhere. / or ⌘F search every setting: ↑↓ through what's found, Return lands on it.
 
+pub mod awake;
 pub mod pages;
 pub mod rows;
 pub mod storage;
@@ -324,11 +325,14 @@ impl SettingsView {
     /// What the board has now, keeping what was measured here.
     fn read_board(&mut self) {
         let (storage, updates) = (self.data.storage.take(), self.data.updates.take());
+        let here = std::mem::take(&mut self.data.awake);
         let board = self.board.borrow();
         self.seen = board.version();
         self.data = Data::of(&*board);
         self.data.storage = storage;
         self.data.updates = updates;
+        let now = self.data.awake.now;
+        self.data.awake = awake::Here { now, offset: awake::tz_offset(now), ..here };
     }
 
     fn reload_settings(&mut self) {
@@ -346,6 +350,10 @@ impl SettingsView {
     /// Shows a page, the keys in the sidebar.
     pub fn show(&mut self, page: Page, cx: &mut Context<Self>) {
         self.stop_recording();
+        if page != self.page {
+            self.data.awake.open = None;
+            self.data.awake.asking = false;
+        }
         self.page = page;
         self.side = Side::Pages;
         self.rebuild(true);
@@ -413,6 +421,13 @@ impl SettingsView {
     /// Return or Space on the stop: turns a switch, records a key.
     pub fn activate(&mut self, window: Option<&Window>, cx: &mut Context<Self>) {
         let Some(row) = self.stop.and_then(|i| self.rows.get(i)).cloned() else { return };
+        if self.page == Page::Machines {
+            if let Some(id) = row.id.as_deref() {
+                if self.awake_activate(id, cx) {
+                    return;
+                }
+            }
+        }
         match row.kind {
             Kind::Toggle { on, .. } => self.toggle(row.id.as_deref(), !on, cx),
             Kind::Key { action, .. } => self.record(action, false, window, cx),
@@ -420,9 +435,110 @@ impl SettingsView {
         }
     }
 
+    // ---- Machines' Keep awake (awake.rs)
+
+    /// Return on a row of Machines: a machine of the list opens its page; on a page, what the row does. False: not one
+    /// of these.
+    fn awake_activate(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        if awake::shown(&self.data).is_none() {
+            let all = next_board::awake::machines(&self.data.nodes);
+            let m = if id == "machines.list" { all.first().cloned() } else { id.strip_prefix("machines.machine.").map(str::to_string) };
+            let Some(m) = m else { return false };
+            self.data.awake.open = Some(m);
+            self.data.awake.asking = false;
+            self.rebuild(false);
+            self.stop = self.stops().first().copied();
+            self.reveal();
+            cx.notify();
+            return true;
+        }
+        match awake::activate(&self.data, id) {
+            Some(act) => {
+                self.awake_act(act, cx);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The machine page's own keys from any row (1–4, S, Z), ⌫ on a session, and Esc. True: it was the page's.
+    fn awake_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        let Some(machine) = awake::shown(&self.data) else { return false };
+        let several = next_board::awake::machines(&self.data.nodes).len() > 1;
+        match key {
+            "escape" if self.data.awake.asking => self.awake_act(awake::Act::Fold(false), cx),
+            "escape" if several => {
+                // back to the list, the keys on the machine
+                self.data.awake = awake::Here { open: None, asking: false, ..self.data.awake.clone() };
+                self.rebuild(false);
+                let all = next_board::awake::machines(&self.data.nodes);
+                let id = match all.iter().position(|m| *m == machine) {
+                    Some(0) | None => "machines.list".to_string(),
+                    Some(_) => format!("machines.machine.{machine}"),
+                };
+                self.stop = self.rows.iter().position(|r| r.id.as_deref() == Some(&id));
+                self.reveal();
+                cx.notify();
+            }
+            "delete" if self.stop_id() == Some("machines.session") => self.awake_act(awake::Act::Save(next_board::awake::Edit::Session(None)), cx),
+            k => match awake::key(&self.data, k) {
+                Some(act) => self.awake_act(act, cx),
+                None => return false,
+            },
+        }
+        true
+    }
+
+    /// Does what a press on the machine page asked: a change to the board (yours to make only), or the date row.
+    fn awake_act(&mut self, act: awake::Act, cx: &mut Context<Self>) {
+        let Some(machine) = awake::shown(&self.data) else { return };
+        match act {
+            awake::Act::Save(edit) => {
+                if !awake::can_change(&self.data, &machine) {
+                    return;
+                }
+                let ended = matches!(edit, next_board::awake::Edit::Session(None)) && self.stop_id() == Some("machines.session");
+                let from_row = matches!(edit, next_board::awake::Edit::Session(Some(_))) && self.stop_id() == Some("machines.untilrow");
+                self.data.awake.asking &= !from_row;
+                let r = self.board.borrow_mut().keep_awake(&machine, edit);
+                self.status = r.err();
+                self.read_board();
+                self.rebuild(false);
+                if ended || from_row {
+                    // the row went: the keys go on to the one it gave way to (Swift's session → hour, until row → its row)
+                    let to = if ended { "machines.hour" } else { "machines.for" };
+                    self.stop = self.rows.iter().position(|r| r.id.as_deref() == Some(to));
+                }
+            }
+            awake::Act::Fold(open) => {
+                if !awake::can_change(&self.data, &machine) {
+                    return;
+                }
+                self.data.awake.asking = open;
+                if open {
+                    self.data.awake.until = next_quarter(self.data.awake.now + 3600);
+                }
+                self.rebuild(false);
+                let to = if open { "machines.untilrow" } else { "machines.for" };
+                self.stop = self.rows.iter().position(|r| r.id.as_deref() == Some(to));
+                self.side = Side::Page;
+            }
+            awake::Act::Shift(by) => {
+                self.data.awake.until = (self.data.awake.until + by as i64 * 900).max(self.data.awake.now);
+                self.rebuild(false);
+            }
+        }
+        self.reveal();
+        cx.notify();
+    }
+
     /// ← or → on the stop: the choice before or after. False: nothing here to change.
     pub fn change(&mut self, by: i32, cx: &mut Context<Self>) -> bool {
         let Some(row) = self.stop.and_then(|i| self.rows.get(i)).cloned() else { return false };
+        if row.id.as_deref() == Some("machines.untilrow") {
+            self.awake_act(awake::Act::Shift(by), cx);
+            return true;
+        }
         match row.kind {
             Kind::Choice { options, current, .. } => {
                 let next = (current as i32 + by).clamp(0, options.len() as i32 - 1) as usize;
@@ -440,6 +556,10 @@ impl SettingsView {
 
     /// A choice's `k`th option picked (←→, a click), by its row's id.
     fn choose(&mut self, id: Option<&str>, k: usize, cx: &mut Context<Self>) {
+        if let Some(edit) = id.and_then(|i| awake::choose(i, k)) {
+            self.awake_act(awake::Act::Save(edit), cx);
+            return;
+        }
         match id {
             Some("security.traces") => {
                 if let Some(new) = self.data.trace_days.and_then(|d| rows::trace_choices(d).get(k).copied()) {
@@ -504,6 +624,10 @@ impl SettingsView {
 
     /// A switch's row (by its id) turned on or off.
     fn toggle(&mut self, id: Option<&str>, on: bool, cx: &mut Context<Self>) {
+        if let Some(edit) = id.and_then(|i| awake::toggle(i, on)) {
+            self.awake_act(awake::Act::Save(edit), cx);
+            return;
+        }
         match id {
             Some("general.vim") => self.set_vim(on, cx),
             _ => self.set_notifications(on, cx),
@@ -742,6 +866,9 @@ impl SettingsView {
         }
         let plain = s.mods == 0;
         let shift = s.mods == next_actions::SHIFT;
+        if self.side == Side::Page && plain && self.page == Page::Machines && self.awake_key(&s.key, cx) {
+            return true;
+        }
         match self.side {
             Side::Search | Side::Pages => match s.key.as_str() {
                 "down" | "j" if plain => self.step_page(1, cx),
@@ -989,6 +1116,10 @@ impl SettingsView {
                     vec![("↑↓", "rows"), ("Return", "record"), ("+", "add"), ("⌫", "none"), ("D", "default"), ("Esc", "back")]
                 }
                 Some(Kind::Toggle { .. }) => vec![("↑↓", "rows"), ("Return", "turn on or off"), ("Esc", "back"), ("⌃Tab", "next page")],
+                Some(Kind::Button { .. }) if self.page == Page::Machines => {
+                    vec![("↑↓", "rows"), ("Return", "do it"), ("1–4", "mode"), ("S", "until…"), ("Z", "sleep"), ("Esc", "back")]
+                }
+                Some(Kind::Button { .. }) => vec![("↑↓", "rows"), ("Return", "do it"), ("Esc", "back")],
                 Some(Kind::Choice { .. } | Kind::Themes { .. }) => {
                     vec![("↑↓", "rows"), ("←→", "change"), ("Esc", "back"), ("⌃Tab", "next page")]
                 }
@@ -1150,6 +1281,28 @@ impl SettingsView {
                         }))
                 })))
                 .on_click(cx.listener(move |v, _, _, cx| v.select(ix, cx)))
+                .into_any_element(),
+            Kind::Button { title, detail, shortcut, on } => self
+                .card(ix, &p)
+                .items_center()
+                .gap_3()
+                .cursor_pointer()
+                .child(div().flex_none().w(rems(1.0)).text_color(p.done).font_weight(FontWeight::BOLD).child(if on { "✓" } else { "" }))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(rems(0.125))
+                        .child(title)
+                        .children(detail.map(|d| div().text_xs().text_color(p.dim).child(d))),
+                )
+                .children(shortcut.map(|k| div().flex_none().text_xs().font_family("Menlo").text_color(p.dim).child(k)))
+                .on_click(cx.listener(move |v, _, window, cx| {
+                    v.select(ix, cx);
+                    v.activate(Some(window), cx);
+                }))
                 .into_any_element(),
             Kind::Themes { options, current } => self
                 .card(ix, &p)
@@ -1618,6 +1771,20 @@ impl Screen for SettingsView {
                     n.set_children(opts);
                     n
                 }
+                Kind::Button { title, detail, shortcut, on } => {
+                    let mut n = Node::new(Role::Button);
+                    let mut words = vec![title.clone()];
+                    words.extend(detail.iter().cloned());
+                    if *on {
+                        words.push("in force".into());
+                    }
+                    n.set_label(words.join(", "));
+                    if let Some(k) = shortcut {
+                        n.set_keyboard_shortcut(k.clone());
+                    }
+                    n.add_action(A11yAction::Click);
+                    n
+                }
                 Kind::Key { action, name, keys, .. } => {
                     let mut n = Node::new(Role::Button);
                     let recording = self.recording.as_ref().is_some_and(|r| &r.action == action);
@@ -1743,6 +1910,10 @@ impl Screen for SettingsView {
                         self.select(ix, cx);
                         self.record(action, false, None, cx);
                     }
+                    (Kind::Button { .. }, A11yAction::Click) => {
+                        self.select(ix, cx);
+                        self.activate(None, cx);
+                    }
                     // "opt+cmd+9, ctrl+w>h": its keys at once ("" for none, "default" for its own)
                     (Kind::Key { action, .. }, A11yAction::SetValue) => {
                         self.select(ix, cx);
@@ -1781,3 +1952,8 @@ pub fn ensure(file: &Path) {
 
 #[cfg(test)]
 mod tests;
+
+/// The quarter of an hour at or after `t`: where the date row starts, as Swift's picker does an hour from now.
+fn next_quarter(t: i64) -> i64 {
+    (t + 899) / 900 * 900
+}

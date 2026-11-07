@@ -244,10 +244,6 @@ mod tests {
 
     /// A stand-in core with one project and one task (VEL-40, Todo, target 13 Nov, revision 4); each write is answered
     /// as `answer` says, a moment later, with the task as core then has it.
-    fn core(answer: Arc<Mutex<Answer>>) -> (String, next_device::stand_in::Seen) {
-        core_at(answer, 4)
-    }
-
     /// The stand-in core with the task at revision `first` (0: listed without one, as the API's JSON leaves out a 0).
     fn core_at(answer: Arc<Mutex<Answer>>, first: u32) -> (String, next_device::stand_in::Seen) {
         let rev = Arc::new(AtomicU32::new(first.max(4)));

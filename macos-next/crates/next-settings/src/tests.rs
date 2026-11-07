@@ -755,3 +755,179 @@ fn general_shows_how_updates_are_checked_and_follows_them(cx: &mut TestAppContex
     cx.run_until_parked();
     v.read_with(cx, |v, _| assert_eq!(title(v, "general.updates.check").0, "202611071030 is out", "as the check moves on"));
 }
+
+// ---- Machines' Keep awake (awake.rs)
+
+fn acts(f: &std::rc::Rc<std::cell::RefCell<FixtureBoard>>) -> Vec<String> {
+    f.borrow().awake.acts.clone()
+}
+
+fn mode_of(b: &SharedBoard, machine: &str) -> next_board::awake::Mode {
+    let nodes = b.borrow().nodes();
+    next_board::awake::shown_mode(&next_board::awake::settings(next_board::awake::settings_node(&nodes, machine).unwrap()))
+}
+
+/// Settings › Machines with the keys on the page, the Air's page opened from the list.
+fn air_page<'a>(cx: &'a mut TestAppContext, name: &str, f: FixtureBoard) -> (std::rc::Rc<std::cell::RefCell<FixtureBoard>>, SharedBoard, Entity<SettingsView>, &'a mut VisualTestContext) {
+    let f = std::rc::Rc::new(std::cell::RefCell::new(f));
+    let board: SharedBoard = f.clone();
+    let (v, cx) = windowed(cx, name, board.clone());
+    v.update(cx, |v, cx| {
+        v.show(Page::Machines, cx);
+        v.enter_page(cx);
+        assert_eq!(v.stop_id(), Some("machines.list"), "the list: the Air first, online and by name");
+    });
+    press(cx, "enter");
+    (f, board, v, cx)
+}
+
+#[gpui::test]
+fn keep_awake_by_keys_picks_the_mode_with_the_version_read_and_esc_goes_back_to_the_list(cx: &mut TestAppContext) {
+    let (f, board, v, cx) = air_page(cx, "awake-modes", FixtureBoard::new());
+    v.read_with(cx, |v, _| {
+        assert_eq!(v.stop_id(), Some("machines.hour"), "its page, the keys on its first row");
+        assert!(matches!(&v.rows()[0].kind, Kind::Section(t) if t == "Machines › jamess-macbook-air"));
+    });
+    let (role, label) = row_node(&v, cx, Page::Machines, "machines.mode.off");
+    assert_eq!((role, label.as_str()), (Role::Button, "Off, It sleeps as macOS decides., in force"));
+    // 2 and 4 from anywhere on the page, each with the version the last one's answer brought
+    press(cx, "2");
+    assert_eq!(mode_of(&board, "jamess-macbook-air"), next_board::awake::Mode::MODE_WORKING, "at once");
+    assert!(v.read_with(cx, |v, _| v.rows().iter().any(|r| r.id.as_deref() == Some("machines.linger"))), "working: and after work ends for");
+    press(cx, "4");
+    assert_eq!(acts(&f), [
+        r#"UpdateNodeSettings jamess-macbook-air keepAwake.mode {"keepAwake":{"mode":"MODE_WORKING"}} version=v1"#,
+        r#"UpdateNodeSettings jamess-macbook-air keepAwake.mode {"keepAwake":{"mode":"MODE_SCHEDULE"}} version=v2"#,
+    ]);
+    assert_eq!(v.read_with(cx, |v, _| v.stop_id().map(str::to_string)), Some("machines.mode.off".into()), "the keys stay where they were");
+    // ↑ to the top, then ↓ to Off, and Return picks it
+    v.update(cx, |v, cx| v.move_stop(-20, cx));
+    for _ in 0..8 {
+        if v.read_with(cx, |v, _| v.stop_id() == Some("machines.mode.off")) {
+            break;
+        }
+        press(cx, "down");
+    }
+    press(cx, "enter");
+    assert_eq!(mode_of(&board, "jamess-macbook-air"), next_board::awake::Mode::MODE_OFF);
+    assert!(acts(&f)[2].contains("MODE_OFF") && acts(&f)[2].ends_with("version=v3"));
+    // Esc: back to the list, the keys on the Air; Esc again: the pages
+    press(cx, "escape");
+    v.read_with(cx, |v, _| {
+        assert_eq!((v.side(), v.stop_id()), (Side::Page, Some("machines.list")));
+        assert!(matches!(&v.rows()[0].kind, Kind::Section(t) if t == "Machines"));
+    });
+    press(cx, "escape");
+    assert_eq!(v.read_with(cx, |v, _| v.side()), Side::Pages);
+}
+
+#[gpui::test]
+fn keep_awake_z_lets_it_sleep_an_hour_and_the_session_ends_by_its_row_and_s_opens_the_date_row(cx: &mut TestAppContext) {
+    let (f, board, v, cx) = air_page(cx, "awake-session", FixtureBoard::new());
+    press(cx, "z");
+    let slept = acts(&f)[0].clone();
+    assert!(slept.contains(r#"keepAwake.session {"keepAwake":{"session":{"awake":false,"until":""#) && slept.contains(r#""by":{"name":"james"}"#), "{slept}");
+    let nodes = board.borrow().nodes();
+    let s = next_board::awake::session(&next_board::awake::settings(next_board::awake::settings_node(&nodes, "jamess-macbook-air").unwrap())).unwrap();
+    assert!(!s.awake && s.until.is_some());
+    // the session's row, first on the page; ⌫ there ends it and the keys go on to the row under it
+    v.update(cx, |v, cx| v.move_stop(-5, cx));
+    assert_eq!(v.read_with(cx, |v, _| v.stop_id().map(str::to_string)), Some("machines.session".into()));
+    let (_, label) = row_node(&v, cx, Page::Machines, "machines.session");
+    assert!(label.starts_with("Asleep allowed until ") && label.ends_with(", Started by you"), "{label}");
+    press(cx, "backspace");
+    assert_eq!(acts(&f)[1], r#"UpdateNodeSettings jamess-macbook-air keepAwake.session {"keepAwake":{}} version=v2"#, "the mask names it, the settings leave it out");
+    v.read_with(cx, |v, _| {
+        assert_eq!(v.stop_id(), Some("machines.hour"));
+        assert!(!v.rows().iter().any(|r| r.id.as_deref() == Some("machines.session")));
+    });
+    // S: the date row under Keep awake until…, ←→ a quarter of an hour, Esc folds it with the keys on its row
+    press(cx, "s");
+    let until = |v: &Entity<SettingsView>, cx: &mut VisualTestContext| v.read_with(cx, |v, _| v.data.awake.until);
+    assert_eq!(v.read_with(cx, |v, _| v.stop_id().map(str::to_string)), Some("machines.untilrow".into()));
+    let at = until(&v, cx);
+    press(cx, "right");
+    assert_eq!(until(&v, cx), at + 900);
+    press(cx, "escape");
+    v.read_with(cx, |v, _| {
+        assert_eq!((v.side(), v.stop_id()), (Side::Page, Some("machines.for")), "Esc folds it: the keys stay on the page");
+        assert!(!v.rows().iter().any(|r| r.id.as_deref() == Some("machines.untilrow")));
+    });
+    // Return on Keep awake until… opens it, Return there keeps it awake till then
+    press(cx, "enter");
+    let at = until(&v, cx);
+    press(cx, "enter");
+    assert!(acts(&f)[2].contains(r#""awake":true"#), "{}", acts(&f)[2]);
+    assert!(acts(&f)[2].contains(&next_board::awake::rfc3339(at)));
+    assert_eq!(v.read_with(cx, |v, _| v.stop_id().map(str::to_string)), Some("machines.for".into()));
+}
+
+#[gpui::test]
+fn keep_awake_a_refusal_says_why_under_its_row_and_puts_it_back(cx: &mut TestAppContext) {
+    let mut fixture = FixtureBoard::new();
+    fixture.awake.answer = Some((422, "this machine has no display to keep on".into()));
+    let (f, board, v, cx) = air_page(cx, "awake-refused", fixture);
+    v.update(cx, |v, cx| {
+        let ix = stop_of(v, "machines.display");
+        v.select(ix, cx);
+    });
+    press(cx, "enter");
+    let display = |b: &SharedBoard| {
+        let nodes = b.borrow().nodes();
+        next_board::awake::settings(next_board::awake::settings_node(&nodes, "jamess-macbook-air").unwrap()).display
+    };
+    assert_eq!(display(&board), Some(true), "at once");
+    assert!(v.read_with(cx, |v, _| v.rows().iter().any(|r| matches!(&r.kind, Kind::Note(t) if t == "Saving…"))));
+    // core's answer comes at the app's next look
+    assert!(f.borrow_mut().take_refused().is_empty());
+    v.update(cx, |v, cx| v.reload(cx));
+    assert_eq!(display(&board), None, "put back");
+    let failed: Vec<String> = v.read_with(cx, |v, _| v.rows().iter().filter_map(|r| match &r.kind {
+        Kind::Info { title, badge: Some((b, _)), .. } if b == "Not saved" => Some(title.clone()),
+        _ => None,
+    }).collect());
+    assert_eq!(failed, ["Couldn't change “Keep the display on”."]);
+}
+
+#[gpui::test]
+fn keep_awake_of_a_machine_you_didnt_approve_reads_the_same_and_changes_nothing(cx: &mut TestAppContext) {
+    let mut fixture = FixtureBoard::new();
+    fixture.workspace.role = next_board::pb::member::Role::ROLE_MEMBER;
+    // nixos, online and reporting its settings: nobody approved its key
+    let mut nodes = fixture.nodes();
+    let mut nixos = serde_json::to_value(&nodes[2]).unwrap();
+    nixos["online"] = serde_json::json!(true);
+    nixos["settings"] = serde_json::json!({"keepAwake": {"mode": "MODE_OFF"}});
+    nixos["settingsVersion"] = serde_json::json!("v1");
+    nodes[2] = serde_json::from_value(nixos).unwrap();
+    fixture.awake.nodes = Some(nodes);
+    let f = std::rc::Rc::new(std::cell::RefCell::new(fixture));
+    let board: SharedBoard = f.clone();
+    let (v, cx) = windowed(cx, "awake-member", board.clone());
+    v.update(cx, |v, cx| {
+        v.show(Page::Machines, cx);
+        v.enter_page(cx);
+        let ix = stop_of(v, "machines.machine.nixos");
+        v.select(ix, cx);
+    });
+    press(cx, "enter");
+    assert!(v.read_with(cx, |v, _| matches!(&v.rows()[0].kind, Kind::Section(t) if t == "Machines › nixos")));
+    press(cx, "3");
+    press(cx, "z");
+    press(cx, "s");
+    press(cx, "enter");
+    assert!(acts(&f).is_empty(), "1–4, Z, S and Return send nothing: {:?}", acts(&f));
+    assert_eq!(mode_of(&board, "nixos"), next_board::awake::Mode::MODE_OFF);
+    let last = v.read_with(cx, |v, _| v.rows().iter().filter_map(|r| match &r.kind { Kind::Note(t) => Some(t.clone()), _ => None }).next_back().unwrap());
+    assert_eq!(last, "Only the workspace's owners can change this.");
+    // the Mac you approved is yours, a member or not
+    press(cx, "escape");
+    v.update(cx, |v, cx| {
+        let ix = stop_of(v, "machines.machine.mac-m4");
+        v.select(ix, cx);
+    });
+    press(cx, "enter");
+    press(cx, "3");
+    assert_eq!(acts(&f).len(), 1);
+    assert_eq!(mode_of(&board, "mac-m4"), next_board::awake::Mode::MODE_ALWAYS);
+}
