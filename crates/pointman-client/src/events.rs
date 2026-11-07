@@ -1,0 +1,415 @@
+//! Core's events, followed (docs/dev/stream.md, protocol 2): one WebSocket as an app (`app_hello`, `app_welcome`,
+//! then `event` and `gap` frames), kept open, and opened again after the last event it gave when it drops, as
+//! node/src/stream.rs keeps the node's.
+
+use std::pin::Pin;
+use std::sync::Arc;
+use std::task::{Context, Poll};
+use std::time::Duration;
+
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{json, Value};
+use tokio::sync::mpsc;
+use tokio::time::{interval_at, sleep, timeout, Instant, MissedTickBehavior};
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::HeaderValue;
+use tokio_tungstenite::tungstenite::{self, Message};
+
+use crate::pb::{self, frame::Kind as K};
+use crate::{Error, Inner};
+
+/// The stream's protocol (stream.md).
+const PROTOCOL: u32 = 2;
+/// Connecting, and waiting for `welcome`.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// Ping every this often unless `welcome` says otherwise; a peer silent for three of them is gone.
+const DEFAULT_PING: Duration = Duration::from_secs(20);
+const DEAD_AFTER_PINGS: u32 = 3;
+
+/// The events as a `futures` stream: what the following task sends. Dropping it ends the task.
+struct Events(mpsc::Receiver<Result<pb::Event, Error>>);
+
+impl futures_core::Stream for Events {
+    type Item = Result<pb::Event, Error>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.0.poll_recv(cx)
+    }
+}
+
+pub(crate) fn follow(
+    inner: &Arc<Inner>,
+    since: Option<String>,
+) -> impl futures_core::Stream<Item = Result<pb::Event, Error>> + Send + 'static {
+    let (tx, rx) = mpsc::channel(256);
+    let url = stream_url(&inner.base);
+    let token = inner.token.clone();
+    inner.rt.spawn(async move { run(url, token, since, tx).await });
+    Events(rx)
+}
+
+/// `wss://host/v1/stream` for `https://host`.
+pub(crate) fn stream_url(base: &str) -> String {
+    let rest = base.strip_prefix("https://").map(|r| ("wss", r)).or_else(|| base.strip_prefix("http://").map(|r| ("ws", r)));
+    match rest {
+        Some((scheme, rest)) => format!("{scheme}://{}/v1/stream", rest.trim_end_matches('/')),
+        None => format!("{}/v1/stream", base.trim_end_matches('/')),
+    }
+}
+
+/// The app's hello: which app, and where its events start (unset: from now).
+pub(crate) fn hello(after: Option<&str>) -> String {
+    let mut app = json!({"protocol": PROTOCOL, "app": "pointman-client", "version": env!("CARGO_PKG_VERSION")});
+    if let Some(id) = after {
+        app["after"] = json!({"id": id});
+    }
+    json!({"appHello": app}).to_string()
+}
+
+/// One frame as stream.proto's Frame, unknown enum values and fields skipped (a later core's).
+pub(crate) fn read(text: &str) -> serde_json::Result<pb::Frame> {
+    let open = buffa::json::JsonParseOptions::new().ignore_unknown_enum_values(true);
+    buffa::json::with_json_parse_options(&open, || serde_json::from_str(text))
+}
+
+/// Seconds in a Duration.
+fn secs(d: &buffa_types::google::protobuf::Duration) -> f64 {
+    d.seconds as f64 + f64::from(d.nanos) / 1e9
+}
+
+/// Why a connection ended.
+enum Ended {
+    /// Nobody is listening any more.
+    Dropped,
+    /// It dropped; reconnect. `welcomed`: it got as far as `welcome`.
+    Lost { welcomed: bool, why: Error },
+    /// Core refused the token.
+    Refused(Error),
+}
+
+async fn run(url: String, token: String, since: Option<String>, tx: mpsc::Sender<Result<pb::Event, Error>>) {
+    let mut after = since;
+    let mut delay = Duration::from_millis(500);
+    // (a failure is told once, not each try)
+    let mut told = false;
+    let tls = url.starts_with("wss://").then(crate::http::stream_tls);
+    loop {
+        match session(&url, &token, &tls, &mut after, &tx, &mut told).await {
+            Ended::Dropped => return,
+            Ended::Refused(e) => {
+                let _ = tx.send(Err(e)).await;
+                return;
+            }
+            Ended::Lost { welcomed, why } => {
+                if welcomed {
+                    delay = Duration::from_millis(500);
+                }
+                if !told {
+                    told = true;
+                    if tx.send(Err(why)).await.is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+        // a growing, jittered wait
+        let jitter = Duration::from_millis(u64::from(std::process::id() ^ (delay.as_millis() as u32)) % 250);
+        tokio::select! {
+            _ = sleep(delay + jitter) => {}
+            _ = tx.closed() => return,
+        }
+        delay = (delay * 2).min(Duration::from_secs(30));
+    }
+}
+
+fn refusal(code: Option<u16>) -> bool {
+    matches!(code, Some(401 | 403 | 4401 | 4403))
+}
+
+async fn session(
+    url: &str,
+    token: &str,
+    tls: &Option<Result<Arc<rustls::ClientConfig>, Error>>,
+    after: &mut Option<String>,
+    tx: &mpsc::Sender<Result<pb::Event, Error>>,
+    told: &mut bool,
+) -> Ended {
+    let lost = |welcomed: bool, m: String| Ended::Lost { welcomed, why: Error::Stream(m) };
+    let mut req = match url.into_client_request() {
+        Ok(r) => r,
+        Err(e) => return Ended::Refused(Error::Request(format!("the stream URL {url}: {e}"))),
+    };
+    let Ok(auth) = HeaderValue::from_str(&format!("Bearer {token}")) else {
+        return Ended::Refused(Error::Request("the token isn't a header value".into()));
+    };
+    req.headers_mut().insert("authorization", auth);
+    req.headers_mut()
+        .insert("user-agent", HeaderValue::from_static(concat!("pointman-client/", env!("CARGO_PKG_VERSION"))));
+    let connector = match tls {
+        Some(Ok(c)) => Some(tokio_tungstenite::Connector::Rustls(c.clone())),
+        Some(Err(e)) => return Ended::Refused(e.clone()),
+        None => None,
+    };
+    let (ws, _) = match timeout(CONNECT_TIMEOUT, tokio_tungstenite::connect_async_tls_with_config(req, None, true, connector))
+        .await
+    {
+        Err(_) => return lost(false, format!("connecting to {url} timed out")),
+        Ok(Err(tungstenite::Error::Http(resp))) if refusal(Some(resp.status().as_u16())) => {
+            return Ended::Refused(Error::Refused(format!("core refused the stream: HTTP {}", resp.status())))
+        }
+        Ok(Err(e)) => return lost(false, format!("can't connect to {url}: {e}")),
+        Ok(Ok(x)) => x,
+    };
+    let (mut sink, mut source) = ws.split();
+    if timeout(CONNECT_TIMEOUT, sink.send(Message::text(hello(after.as_deref())))).await.is_err() {
+        return lost(false, "sending hello timed out".into());
+    }
+    // welcome (or core's reason for not)
+    let welcome = timeout(CONNECT_TIMEOUT, async {
+        loop {
+            match source.next().await {
+                Some(Ok(Message::Text(t))) => {
+                    if serde_json::from_str::<Value>(t.as_str()).is_ok_and(|v| v.get("t").is_some()) {
+                        return Err(Ended::Refused(Error::Refused("core speaks the old stream protocol; update core".into())));
+                    }
+                    match read(t.as_str()).ok().and_then(|f| f.kind) {
+                        Some(K::AppWelcome(w)) => return Ok(w),
+                        Some(K::Error(e)) => return Err(lost(false, format!("core refused hello: {}", e.message))),
+                        _ => {}
+                    }
+                }
+                Some(Ok(Message::Close(c))) => {
+                    let code = c.as_ref().map(|c| u16::from(c.code));
+                    return Err(if refusal(code) {
+                        Ended::Refused(Error::Refused(format!("core closed the stream before welcome ({code:?})")))
+                    } else {
+                        lost(false, format!("core closed the stream before welcome ({code:?})"))
+                    });
+                }
+                Some(Ok(_)) => {}
+                Some(Err(e)) => return Err(lost(false, format!("before welcome: {e}"))),
+                None => return Err(lost(false, "core closed the stream before welcome".into())),
+            }
+        }
+    })
+    .await;
+    let welcome = match welcome {
+        Err(_) => return lost(false, "no welcome from core in time".into()),
+        Ok(Err(ended)) => return ended,
+        Ok(Ok(w)) => w,
+    };
+    // from now on, a reconnect resumes from the newest event it has seen, or where core said it began
+    if after.is_none() && !welcome.cursor.id.is_empty() {
+        *after = Some(welcome.cursor.id.clone());
+    }
+    *told = false;
+    let ping = welcome
+        .ping
+        .as_option()
+        .map(secs)
+        .filter(|p| p.is_finite())
+        .map(|p| Duration::from_secs_f64(p.clamp(5.0, 120.0)))
+        .unwrap_or(DEFAULT_PING);
+    let dead = ping * DEAD_AFTER_PINGS;
+    let mut pings = interval_at(Instant::now() + ping, ping);
+    pings.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let silence = sleep(dead);
+    tokio::pin!(silence);
+    loop {
+        tokio::select! {
+            biased;
+            _ = tx.closed() => return Ended::Dropped,
+            msg = source.next() => {
+                silence.as_mut().reset(Instant::now() + dead);
+                match msg {
+                    Some(Ok(Message::Text(t))) => {
+                        let Ok(frame) = read(t.as_str()) else { continue };
+                        match frame.kind {
+                            Some(K::Event(f)) => {
+                                let Some(event) = f.event.into_option() else { continue };
+                                if !event.id.is_empty() {
+                                    *after = Some(event.id.clone());
+                                }
+                                if tx.send(Ok(event)).await.is_err() {
+                                    return Ended::Dropped;
+                                }
+                            }
+                            Some(K::Gap(g)) => {
+                                if !g.cursor.id.is_empty() {
+                                    *after = Some(g.cursor.id.clone());
+                                }
+                                if tx.send(Err(Error::Gap(g.cursor.id.clone()))).await.is_err() {
+                                    return Ended::Dropped;
+                                }
+                            }
+                            Some(K::Error(e)) => return lost(true, format!("core: {}", e.message)),
+                            _ => {} // a kind this reader doesn't take: skipped
+                        }
+                    }
+                    Some(Ok(Message::Close(c))) => {
+                        let code = c.as_ref().map(|c| u16::from(c.code));
+                        return if refusal(code) {
+                            Ended::Refused(Error::Refused(format!("core closed the stream ({code:?})")))
+                        } else {
+                            lost(true, "core closed the stream".into())
+                        };
+                    }
+                    Some(Ok(_)) => {} // pings (answered by tungstenite), pongs
+                    Some(Err(e)) => return lost(true, format!("reading from core: {e}")),
+                    None => return lost(true, "core closed the connection".into()),
+                }
+            }
+            _ = pings.tick() => {
+                if timeout(dead, sink.send(Message::Ping(Vec::new().into()))).await.map_or(true, |r| r.is_err()) {
+                    return lost(true, "writing to core failed".into());
+                }
+            }
+            _ = &mut silence => return lost(true, format!("nothing from core for {dead:?}: the stream is dead")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use futures::StreamExt;
+    use tokio::net::TcpListener;
+    use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+
+    use super::*;
+
+    fn fixture(name: &str) -> Value {
+        let path = format!("{}/../../proto/fixtures/stream/{name}.json", env!("CARGO_MANIFEST_DIR"));
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    /// What core sends for each fixture, as the typed Frame's JSON.
+    fn typed(name: &str, which: &str) -> Vec<String> {
+        fixture(name)["frames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["from"] == which && f["typed"].is_object())
+            .map(|f| f["typed"].to_string())
+            .collect()
+    }
+
+    #[test]
+    fn core_s_events_decode_from_the_fixtures() {
+        let frames = typed("event", "core");
+        assert_eq!(frames.len(), 2);
+        let ids: Vec<String> = frames
+            .iter()
+            .map(|t| match read(t).unwrap().kind {
+                Some(K::Event(f)) => {
+                    let e = f.event.into_option().unwrap();
+                    assert_eq!(e.thread.id, "thr_1");
+                    e.id
+                }
+                other => panic!("not an event: {other:?}"),
+            })
+            .collect();
+        assert_eq!(ids, ["evt_13", "evt_15"]);
+        let post = match read(&frames[1]).unwrap().kind {
+            Some(K::Event(f)) => f.event.into_option().unwrap(),
+            _ => unreachable!(),
+        };
+        assert!(matches!(post.payload, Some(pb::event::Payload::PostCreated(_))), "{:?}", post.payload);
+    }
+
+    #[test]
+    fn a_gap_and_a_welcome_decode_from_the_fixtures() {
+        match read(&typed("gap", "core")[0]).unwrap().kind {
+            Some(K::Gap(g)) => assert_eq!(g.cursor.id, "evt_90233"),
+            other => panic!("{other:?}"),
+        }
+        let welcomes = typed("welcome", "core");
+        match read(&welcomes[1]).unwrap().kind {
+            Some(K::AppWelcome(w)) => {
+                assert_eq!((w.app.as_str(), w.cursor.id.as_str()), ("iPhone", "evt_90233"));
+                assert_eq!(secs(w.ping.as_option().unwrap()), 20.0);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn our_hello_is_the_apps_hello() {
+        // the fixture's `app` hello says where its events start; ours reads as the same message kind
+        let theirs = typed("hello", "app");
+        let ours: Value = serde_json::from_str(&hello(Some("evt_90210"))).unwrap();
+        let fixture: Value = serde_json::from_str(&theirs[0]).unwrap();
+        assert_eq!(ours["appHello"]["protocol"], fixture["appHello"]["protocol"]);
+        assert_eq!(ours["appHello"]["after"], fixture["appHello"]["after"]);
+        match read(&hello(None)).unwrap().kind {
+            Some(K::AppHello(h)) => assert!(h.after.is_unset() && h.protocol == 2 && !h.app.is_empty()),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(stream_url("https://pointman.example/"), "wss://pointman.example/v1/stream");
+        assert_eq!(stream_url("http://127.0.0.1:8080"), "ws://127.0.0.1:8080/v1/stream");
+    }
+
+    /// A stand-in core: each connection takes the app's hello, says what `script` has for it, then closes (a close
+    /// code of 4401 when `refuse`). It reports each hello it got.
+    async fn core(
+        script: Vec<Vec<String>>,
+        refuse_last: bool,
+    ) -> (String, mpsc::UnboundedReceiver<Value>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (seen, hellos) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            let n = script.len();
+            for (i, frames) in script.into_iter().enumerate() {
+                let (sock, _) = listener.accept().await.unwrap();
+                let mut ws = tokio_tungstenite::accept_async(sock).await.unwrap();
+                if let Some(Ok(Message::Text(t))) = ws.next().await {
+                    seen.send(serde_json::from_str(t.as_str()).unwrap()).unwrap();
+                }
+                for f in frames {
+                    ws.send(Message::text(f)).await.unwrap();
+                }
+                if refuse_last && i + 1 == n {
+                    let c = CloseFrame { code: 4401.into(), reason: "no".into() };
+                    ws.send(Message::Close(Some(c))).await.unwrap();
+                }
+                // (dropped: the connection ends)
+            }
+        });
+        (url, hellos)
+    }
+
+    #[test]
+    fn it_follows_the_events_and_picks_up_after_the_last_one_when_the_connection_drops() {
+        let welcome = typed("welcome", "core")[1].clone();
+        let events = typed("event", "core");
+        let client = crate::Client::new("http://127.0.0.1:1", "tok");
+        let (url, mut hellos) = client.inner.rt.block_on(core(
+            vec![
+                vec![welcome.clone(), events[0].clone(), events[1].clone()],
+                vec![welcome.clone(), typed("gap", "core")[0].clone()],
+                vec![],
+            ],
+            true,
+        ));
+        let client = crate::Client::new(&url, "tok");
+        let mut stream: std::pin::Pin<Box<dyn futures_core::Stream<Item = Result<pb::Event, Error>> + Send>> =
+            Box::pin(client.events(Some("evt_5".into())));
+        let rt = &client.inner.rt;
+        let next = |s: &mut std::pin::Pin<Box<dyn futures_core::Stream<Item = Result<pb::Event, Error>> + Send>>| {
+            rt.block_on(async { timeout(Duration::from_secs(20), s.next()).await }).expect("an item in time")
+        };
+        // (this stream is over `client`'s runtime; the stand-in's is the other's)
+        let first = next(&mut stream).unwrap().unwrap();
+        assert_eq!(first.id, "evt_13");
+        assert_eq!(next(&mut stream).unwrap().unwrap().id, "evt_15");
+        // the connection dropped: said once, then it reconnects after evt_15
+        assert!(matches!(next(&mut stream), Some(Err(Error::Stream(_)))));
+        assert_eq!(next(&mut stream), Some(Err(Error::Gap("evt_90233".into()))));
+        assert!(matches!(next(&mut stream), Some(Err(Error::Stream(_)))));
+        // then core refuses the token: told, and the stream ends
+        assert!(matches!(next(&mut stream), Some(Err(Error::Refused(_)))));
+        assert!(next(&mut stream).is_none());
+        let after: Vec<Value> = std::iter::from_fn(|| hellos.try_recv().ok()).map(|h| h["appHello"]["after"]["id"].clone()).collect();
+        assert_eq!(after, [json!("evt_5"), json!("evt_15"), json!("evt_90233")]);
+    }
+}

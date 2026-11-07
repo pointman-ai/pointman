@@ -3477,13 +3477,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "pointman-client"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "buffa",
+ "buffa-descriptor",
+ "buffa-types",
+ "futures-core",
+ "futures-util",
+ "pointman-types",
+ "rustls",
+ "rustls-native-certs",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite",
+ "ureq",
+]
+
+[[package]]
 name = "pointman-node"
 version = "0.4.17"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
  "buffa",
- "buffa-build",
  "buffa-descriptor",
  "buffa-types",
  "chacha20poly1305",
@@ -3498,6 +3517,8 @@ dependencies = [
  "jpeg-encoder",
  "libc",
  "p256",
+ "pointman-client",
+ "pointman-types",
  "pointman-vault",
  "rand_core 0.6.4",
  "ratatui",
@@ -3522,6 +3543,18 @@ dependencies = [
  "zeroize",
  "zip",
  "zune-jpeg",
+]
+
+[[package]]
+name = "pointman-types"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-build",
+ "buffa-descriptor",
+ "buffa-types",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

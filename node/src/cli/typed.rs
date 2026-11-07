@@ -23,6 +23,8 @@ use serde_json::{json, Map, Value};
 
 use super::api::{self, Core};
 use super::doors::{self, kebab, Door, Field, Service};
+pub use pointman_client::route::{answer, route};
+use pointman_client::route::leaf;
 use crate::types;
 
 /// clap's own groups that typed commands join (each keeps verbs no method has: `secrets run`). Named here so that
@@ -31,7 +33,7 @@ pub const SHARED: [&str; 9] =
     ["agents", "config", "github", "permissions", "projects", "secrets", "themes", "traces", "workflows"];
 
 /// Where core serves the routes from the .proto files: at their own paths since the switch (TYPES-12), /next before.
-pub const BASE: &str = "";
+pub use pointman_client::route::BASE;
 
 /// Every service's doors, derived once.
 pub fn services() -> &'static [Service] {
@@ -243,21 +245,7 @@ pub fn send(core: &Core, method: &str, mut req: Value) -> Result<(u16, Value)> {
     let idx = pool.message_index(&d.input).with_context(|| format!("no {} in the API's descriptors", d.input))?;
     DynamicMessage::from_json(pool.clone(), idx, &req.to_string())
         .with_context(|| format!("{method}: not a {}: {req}", d.input))?;
-    // the fields the request has, as route() reads them from it (a page's, its query)
-    let given: Vec<(&Field, Vec<String>)> = d
-        .fields
-        .iter()
-        .map(|f| {
-            let has = leaf(pool, &d.input, &f.at).is_ok_and(|(names, _)| {
-                let mut v = &req;
-                names.iter().all(|n| {
-                    v = &v[n.as_str()];
-                    !v.is_null()
-                })
-            });
-            (f, if has { vec![String::new()] } else { vec![] })
-        })
-        .collect();
+    let given = pointman_client::route::given(d, &req);
     let (path, query) = route(d, &req, &given)?;
     let body = (d.place == "body").then_some(&req);
     let (status, out) = core.request(&d.http, &format!("{path}{query}"), body, &[])?;
@@ -305,9 +293,7 @@ pub fn routed(method: &str, path: &str) -> bool {
 
 /// Whether the method acts in a workspace (its request has one: the caller's), or outside one (`me`'s own).
 fn in_workspace(d: &Door) -> Result<bool> {
-    let msg =
-        types::pool().message_by_name(&d.input).with_context(|| format!("no {} in the API's descriptors", d.input))?;
-    Ok(msg.field_by_name("workspace").is_some())
+    pointman_client::route::in_workspace(d)
 }
 
 /// Core as whoever runs the command (TYPES-24): the token given (`--token`, $POINTMAN_TOKEN); else, in an agent's run
@@ -441,22 +427,6 @@ fn map(pool: &DescriptorPool, value: SingularKind, given: &[String], name: &str)
     Ok(Value::Object(out))
 }
 
-/// The field at `at` (its names from the request down): its JSON names on the way, and its kind.
-fn leaf(pool: &DescriptorPool, input: &str, at: &[String]) -> Result<(Vec<String>, FieldKind)> {
-    let mut msg = pool.message_by_name(input).with_context(|| format!("no {input} in the API's descriptors"))?;
-    let mut names = vec![];
-    for (i, n) in at.iter().enumerate() {
-        let f = msg.field_by_name(n).with_context(|| format!("{} has no field {n}", msg.full_name()))?;
-        names.push(f.json_name().to_string());
-        if i + 1 == at.len() {
-            return Ok((names, f.kind()));
-        }
-        let FieldKind::Singular(SingularKind::Message(idx)) = f.kind() else { bail!("{n} isn't a message") };
-        msg = pool.message(idx);
-    }
-    bail!("no field to put it in")
-}
-
 /// One argument as its field's type reads it, in standard JSON.
 fn read(pool: &DescriptorPool, kind: SingularKind, text: &str, name: &str) -> Result<Value> {
     let flag = || format!("--{}", kebab(name));
@@ -558,129 +528,6 @@ fn json_of(text: &str) -> Result<Value> {
         None => text.to_string(),
     };
     Ok(serde_json::from_str(&text)?)
-}
-
-/// The route's path under [`BASE`], each `{variable}` the request's value there (an id as its text), and the query
-/// of what isn't in the path, when the request goes in the query (GET, DELETE): an id as its text, a reference by its
-/// field's name (`task=MB-12`, `side_of=post_7`), the page's `after` and `limit` by their names. A named kind given by its
-/// name alone, where the path wants its id, goes to the door's twin instead (`…/tasks:get?task=MB-12`; TYPES-20),
-/// or, where it has none (`…/projects/{project.id}/file`), puts its name in the id's place.
-pub fn route(d: &Door, req: &Value, args: &[(&Field, Vec<String>)]) -> Result<(String, String)> {
-    let Some(pattern) = d.path.as_deref() else { bail!("{} has no route", d.method) };
-    let pool = types::pool();
-    let input = pool.message_by_name(&d.input).with_context(|| format!("no {}", d.input))?;
-    let at = |var: &str| {
-        let mut v = req;
-        for n in var.split('.') {
-            let json = input.field_by_name(n).map(|f| f.json_name().to_string()).unwrap_or_else(|| n.to_string());
-            v = &v[json.as_str()];
-        }
-        plain(v)
-    };
-    // the reference the twin leaves out of the path (the last part's), when it has a name and no id
-    let by_name = d.twin.as_deref().and_then(|_| {
-        let last = pattern.rsplit('/').next().unwrap_or("");
-        let var = last.strip_prefix('{')?.split_once(".id}")?.0;
-        (at(&format!("{var}.id")).is_none()).then_some(var)
-    });
-    let mut path = String::from(BASE);
-    for (i, part) in by_name.and(d.twin.as_deref()).unwrap_or(pattern).split('{').enumerate() {
-        let Some((var, rest)) = part.split_once('}').filter(|_| i > 0) else {
-            path.push_str(part);
-            continue;
-        };
-        // (a named kind given by its name where the path has no twin: the name in its place, which core reads as one)
-        let named = || var.strip_suffix(".id").and_then(|f| at(&format!("{f}.name")));
-        let text = at(var).or_else(named).with_context(|| format!("{}: no {var} for its route", d.cli))?;
-        path.push_str(&api::part(&text));
-        path.push_str(rest);
-    }
-    let mut pairs: Vec<(String, String)> = vec![];
-    if let (Some(var), "query") = (by_name, d.place.as_str()) {
-        let name = at(&format!("{var}.name")).with_context(|| format!("{}: no {var} for its route", d.cli))?;
-        pairs.push((var.to_string(), name));
-    }
-    if d.place == "query" {
-        for (f, given) in args.iter().filter(|(f, g)| d.rest.contains(&f.name) && !g.is_empty()) {
-            let (names, _) = leaf(pool, &d.input, &f.at)?;
-            let mut v = req;
-            for n in &names {
-                v = &v[n.as_str()];
-            }
-            let values = match v {
-                Value::Array(items) => items.iter().map(plain).collect::<Option<Vec<_>>>(),
-                v => plain(v).map(|t| vec![t]),
-            };
-            let values = values.with_context(|| format!("--{}: {given:?} doesn't go in a query", kebab(&f.name)))?;
-            // a reference by its field's name, either half: core reads which by its shape (`task=MB-12`, `task=task_412`)
-            let key = if f.half.is_some() { f.at[..f.at.len() - 1].join(".") } else { f.name.clone() };
-            pairs.extend(values.into_iter().map(|t| (key.clone(), t)));
-        }
-    }
-    let pairs: Vec<(&str, &str)> = pairs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    Ok((path, api::query(&pairs)))
-}
-
-/// A value as one word: text, a number, true or false.
-fn plain(v: &Value) -> Option<String> {
-    match v {
-        Value::String(s) => Some(s.clone()),
-        Value::Number(n) => Some(n.to_string()),
-        Value::Bool(b) => Some(b.to_string()),
-        _ => None,
-    }
-}
-
-/// Core's answer read as the method's response (fields and enum values a later core added skipped), in standard JSON.
-pub fn answer(d: &Door, out: &Value) -> Result<Value> {
-    let pool = types::pool();
-    let idx = pool.message_index(&d.output).with_context(|| format!("no {} in the API's descriptors", d.output))?;
-    let mut out = if out.is_null() { Value::Object(Map::new()) } else { out.clone() };
-    drop_unknown_enums(pool, idx, &mut out);
-    let msg = DynamicMessage::from_json_ignoring_unknown(pool.clone(), idx, &out.to_string())
-        .with_context(|| format!("core's answer isn't a {}", d.output))?;
-    Ok(serde_json::from_str(&msg.to_json()?)?)
-}
-
-/// A later core's enum values this build doesn't know, dropped as its unknown fields are (protobuf's JSON rule when
-/// unknown fields are ignored): a field naming none of its enum's values, and such items of a list or a map
-/// (TYPES-22: 0.2.0's CLI couldn't read ListJobs once core's members could be KIND_ROBOT).
-fn drop_unknown_enums(pool: &DescriptorPool, idx: MessageIndex, v: &mut Value) {
-    let Value::Object(map) = v else { return };
-    let md = pool.message(idx);
-    if md.full_name().starts_with("google.protobuf.") {
-        return; // Struct, Value, Any and the rest: their JSON isn't fields
-    }
-    map.retain(|key, val| {
-        let Some(fd) = md.field_by_name(key) else { return true };
-        match fd.kind() {
-            FieldKind::Singular(k) => known(pool, k, val),
-            FieldKind::List(k) => {
-                if let Value::Array(items) = val {
-                    items.retain_mut(|i| known(pool, k, i));
-                }
-                true
-            }
-            FieldKind::Map { value: k, .. } => {
-                if let Value::Object(m) = val {
-                    m.retain(|_, i| known(pool, k, i));
-                }
-                true
-            }
-        }
-    });
-}
-
-/// Whether `v` stays: false for an enum's name this build hasn't got; a message is cleaned of its own on the way.
-fn known(pool: &DescriptorPool, k: SingularKind, v: &mut Value) -> bool {
-    match k {
-        SingularKind::Enum(e) => !matches!(v, Value::String(s) if pool.enumeration(e).value_by_name(s).is_none()),
-        SingularKind::Message(m) => {
-            drop_unknown_enums(pool, m, v);
-            true
-        }
-        SingularKind::Scalar(_) => true,
-    }
 }
 
 #[cfg(test)]

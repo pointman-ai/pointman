@@ -21,7 +21,7 @@ fn main() {
         cx.on_action(|_: &menus::Quit, cx| cx.quit());
         cx.on_action(|_: &menus::About, _| {});
         let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
-        let board = next_board::fixture();
+        let board = next_live::open_from_env();
         let window = cx
             .open_window(
                 WindowOptions {

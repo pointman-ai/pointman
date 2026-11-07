@@ -29,6 +29,9 @@ buffa-types = { version = "0.9.2", features = ["json"] }
 buffa-descriptor = { version = "0.9.2", features = ["json"] }
 unicode-segmentation = "1"
 toml = "0.8"
+pointman-types = { path = "../crates/pointman-types" }
+pointman-client = { path = "../crates/pointman-client" }
+next-live = { path = "crates/next-live" }
 next-board = { path = "crates/next-board" }
 next-theme = { path = "crates/next-theme" }
 next-actions = { path = "crates/next-actions" }
