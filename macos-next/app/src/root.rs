@@ -1478,8 +1478,8 @@ impl Screen for Root {
             v.sort();
             v
         };
-        // the sidebar
-        let side = visible(A_SIDE_ROW, self.rows.len());
+        // the sidebar, while it's shown (⌘B)
+        let side = if self.sidebar_shown { visible(A_SIDE_ROW, self.rows.len()) } else { vec![] };
         for i in &side {
             let (role, label) = match &self.rows[*i] {
                 Row::Item { title, badge, .. } => (Role::ListItem, badge.map_or(title.clone(), |n| format!("{title}, {n}"))),
@@ -1499,7 +1499,9 @@ impl Screen for Root {
         sidebar.set_label("Sidebar");
         sidebar.set_children(side.iter().map(|i| NodeId(A_SIDE_ROW + *i as u64)).collect::<Vec<_>>());
         bounds(A_SIDE, &mut sidebar);
-        nodes.push((NodeId(A_SIDE), sidebar));
+        if self.sidebar_shown {
+            nodes.push((NodeId(A_SIDE), sidebar));
+        }
         // the middle column and the reply box: not there while a trace, telemetry or projects view fills the window
         let columns = !self.shows_view();
         let its = if columns { visible(A_THREAD_ROW, self.items.len()) } else { vec![] };

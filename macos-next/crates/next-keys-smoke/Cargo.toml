@@ -26,3 +26,6 @@ next-terminal.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+# every tree a scenario draws goes through macOS's adapter's consumer, as the app's window sends it (the version
+# accesskit_macos uses)
+accesskit_consumer = "0.39"
