@@ -406,12 +406,21 @@ impl WorkflowsView {
         let mut outcome = Outcome::Pass;
         if on_graph && !self.keys.waiting("workflows", now) {
             outcome = self.keys.feed(&stroke, "graph", false, false, now);
-            // on Runs, j/k and Return are the runs': the graph keeps h/l and the rest
+            // on Runs, j/k, the top and bottom, and Return are the runs': the graph keeps h/l and the rest
             if let Outcome::Act(id) = &outcome
                 && self.open.as_ref().is_some_and(|o| o.page == Page::Runs)
-                && matches!(id.as_str(), "graph.down" | "graph.up" | "graph.details" | "graph.first" | "graph.last")
             {
-                outcome = self.keys.feed(&stroke, "workflows", false, false, now);
+                let runs = match id.as_str() {
+                    "graph.down" => Some("workflows.next"),
+                    "graph.up" => Some("workflows.previous"),
+                    "graph.first" => Some("workflows.first"),
+                    "graph.last" => Some("workflows.last"),
+                    "graph.details" => Some("workflows.open"),
+                    _ => None,
+                };
+                if let Some(r) = runs {
+                    outcome = Outcome::Act(r.to_string());
+                }
             }
         }
         if outcome == Outcome::Pass {
@@ -647,6 +656,7 @@ impl WorkflowsView {
         div()
             .id(("workflow-row", ix))
             .relative()
+            .w_full()
             .flex()
             .gap(rems(0.625))
             .items_center()

@@ -72,6 +72,9 @@ fn keys_move_open_and_page(cx: &mut TestAppContext) {
         assert!(o.run_events.contains(&1));
         assert_eq!(o.trace().unwrap().outcome("scan", None), Some("failed"));
     });
+    // g g on Runs: the newest run, not the graph's trigger
+    cx.simulate_keystrokes("g g");
+    v.read_with(cx, |v, _| assert_eq!(v.open.as_ref().unwrap().run, 0));
     // Esc: back to the list, where g g is the top
     cx.simulate_keystrokes("escape g g");
     v.read_with(cx, |v, _| {

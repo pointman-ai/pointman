@@ -68,7 +68,7 @@ impl Graph {
             .map(|n| Node {
                 id: n.id.clone(),
                 kind: n.kind.clone(),
-                with: n.with.as_option().map(|s| json(s)).and_then(|v| v.as_object().cloned()).unwrap_or_default(),
+                with: n.with.as_option().map(json).and_then(|v| v.as_object().cloned()).unwrap_or_default(),
             })
             .collect();
         let wires = g.wires.iter().map(|w| Wire { from: w.from.clone(), to: w.to.clone(), data: w.data, derived: w.derived }).collect();
@@ -555,12 +555,11 @@ impl Layout {
         let fa = self.placed.get(w.from_node())?.frame;
         let fb = self.placed.get(w.to_node())?.frame;
         let mut segs = vec![Seg::Move(a)];
-        let mid;
-        if b.0 > a.0 + 16. {
+        let mid = if b.0 > a.0 + 16. {
             let dx = ((b.0 - a.0) / 2.).max(28.);
             let (c1, c2) = ((a.0 + dx, a.1), (b.0 - dx, b.1));
             segs.push(Seg::Cubic(c1, c2, b));
-            mid = ((a.0 + 3. * c1.0 + 3. * c2.0 + b.0) / 8., (a.1 + 3. * c1.1 + 3. * c2.1 + b.1) / 8.);
+            ((a.0 + 3. * c1.0 + 3. * c2.0 + b.0) / 8., (a.1 + 3. * c1.1 + 3. * c2.1 + b.1) / 8.)
         } else {
             let lane = if fb.y > fa.max_y() {
                 (fa.max_y() + fb.y) / 2.
@@ -573,8 +572,8 @@ impl Layout {
             segs.push(Seg::Cubic((a.0 + 2. * r, a.1), (a.0 + 2. * r, lane), (a.0 + r, lane)));
             segs.push(Seg::Line((b.0 - r, lane)));
             segs.push(Seg::Cubic((b.0 - 2. * r, lane), (b.0 - 2. * r, b.1), b));
-            mid = ((a.0 + b.0) / 2., lane);
-        }
+            ((a.0 + b.0) / 2., lane)
+        };
         Some(Route { segs, mid })
     }
 }
