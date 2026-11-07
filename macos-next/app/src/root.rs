@@ -41,6 +41,9 @@ pub mod jump;
 pub mod keymap;
 #[path = "updates.rs"]
 pub mod updates;
+/// board writes from the window: pins and Undo, follows, Stop (VEL-46)
+#[path = "writes.rs"]
+pub mod writes;
 /// the banner while this Mac is controlled from another device, a window of its own
 #[path = "banner.rs"]
 pub mod banner;
@@ -169,6 +172,10 @@ pub struct Root {
     /// the banner's window while this Mac is controlled from another device (banner.rs), and the line it shows
     pub banner: Option<gpui::WindowHandle<banner::Banner>>,
     pub banner_line: Option<String>,
+    /// a pin or unpin Undo is offered for (writes.rs)
+    pub pin_undo: Option<writes::PinUndo>,
+    /// the banner's Stop, turned down: why, under its words
+    pub banner_problem: Option<String>,
     /// the footer as the board has it: (this Mac's node online, live updates)
     footer: (bool, bool),
     /// Open a Reference… (⌥⌘L) while its picker is up (refs.rs)
@@ -274,6 +281,8 @@ impl Root {
             machine_here: None,
             banner: None,
             banner_line: None,
+            pin_undo: None,
+            banner_problem: None,
             footer: (false, true),
             refs: None,
             refs_deferred: None,
@@ -371,6 +380,8 @@ impl Root {
         self.open_wanted_projects(cx);
         // this Mac's banner, every poll: a grant runs out without a word from core
         self.sync_banner(cx);
+        // writes core turned down since the last poll, and Undo's time
+        self.sync_writes(cx);
         if let Some((link, since)) = self.pending_link.clone() {
             if since.elapsed() > PENDING_LINK {
                 self.pending_link = None;
@@ -958,7 +969,7 @@ impl Root {
             "window"
         } else if waiting_place {
             place
-        } else if stroke.is_command() || stroke.is_function() {
+        } else if (stroke.is_command() || stroke.is_function()) && (typing || !self.keys.place_starts(place, &stroke)) {
             "window"
         } else if typing {
             return false; // what you type goes on
@@ -1252,6 +1263,17 @@ impl Root {
                 true
             }
             "post.show_in_finder" => self.show_post_in_finder(cx),
+            // ⇧P ⌥⇧P pin the selected post, F follows its side thread (writes.rs)
+            "post.pin" | "post.pin_side" | "post.follow" => {
+                let (Some(thread), Some(ix)) = (self.current_thread(), self.post_ix) else { return false };
+                let (post, has_side) = {
+                    let b = self.board.borrow();
+                    let Some(post) = b.posts(&thread).get(ix).map(|p| p.id.clone()) else { return false };
+                    let n = b.activity(&thread).iter().find(|a| a.post.as_option().is_some_and(|p| p.id == post)).and_then(|a| a.side.as_option().map(|s| s.count)).unwrap_or(0);
+                    (post, n > 0)
+                };
+                if id == "post.follow" { self.toggle_follow(&post, cx) } else { self.pin_key(id, &post, has_side, false, cx) }
+            }
             // ↩ on a post: its side thread inside its panel (to read, or typing to start one)
             "post.open_side" => self.open_selected_side(window, cx),
             "thread.side_root" => self.go_side_root(window, cx),
@@ -1744,6 +1766,7 @@ impl Render for Root {
             .children(self.jump_element(cx))
             .children(self.keymap_element(window, cx))
             .children(self.update_element(cx))
+            .children(self.toast_element(cx))
             // last: a terminal this frame didn't draw comes off the window
             .children(Terminals::sweep())
     }
@@ -2188,6 +2211,10 @@ impl Screen for Root {
             }
             None => focus,
         };
+        // Undo's toast, at the window's foot
+        if let Some(toast) = self.toast_nodes(&mut nodes) {
+            kids.push(toast);
+        }
         // the updates prompt, over everything, with the focus
         let focus = match self.update_nodes(&mut nodes) {
             Some(prompt) => {
@@ -2245,6 +2272,7 @@ impl Screen for Root {
             (A11yAction::Click, i) if (refs::A_REFS_ROW0..refs::A_REFS_ROW0 + 30).contains(&i) => self.references_click(i),
             (A11yAction::Click, i) if (jump::A_JUMP_ROW0..jump::A_JUMP_ROW0 + 30).contains(&i) => self.jump_click(i),
             (A11yAction::Click, updates::A_UPDATE_OK) => self.update_click(cx),
+            (A11yAction::Click, writes::A_TOAST_UNDO) => self.undo_pin(cx),
             (A11yAction::Click, keymap::A_KEYMAP_DONE) if self.keymap => {
                 self.keymap = false;
                 true

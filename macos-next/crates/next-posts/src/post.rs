@@ -63,7 +63,12 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
         .child(div().font_family(MONO).text_size(rems(0.72)).text_color(p.dim).child(fmt::time(at, now)))
         .when(post.edited_at.as_option().is_some(), |d| d.child(div().text_size(rems(0.7)).text_color(p.dim).child("edited")));
 
-    let chips = chips(item, &p);
+    let mut chips = chips(item, &p);
+    // pinned: its mark over its words, and its tint down its leading edge (PostPins.swift's PinMark)
+    let pinned = ctx.board.borrow().pinned(&post.id);
+    if let Some(side) = pinned {
+        chips.insert(0, div().text_size(rems(0.72)).text_color(p.dim).child(format!("📌 {}", pin_words(side))).into_any_element());
+    }
     let mut body = div().flex().flex_col().gap(rems(0.35)).flex_1().min_w_0();
     if item.show_header {
         body = body.child(div().flex().flex_wrap().items_baseline().gap_x(rems(0.6)).gap_y(rems(0.2)).child(header).children(chips));
@@ -181,8 +186,14 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
         .px(rems(1.0))
         .py(rems(if item.show_header { 0.55 } else { 0.1 }))
         .child(track(&ctx.rects, base))
+        .when(pinned.is_some(), |d| d.child(div().absolute().left_0().top_0().bottom_0().w(rems(0.2)).bg(p.warm)))
         .child(div().w_full().max_w(rems(41.0)).flex().gap(rems(0.75)).child(gutter).child(body))
         .into_any_element()
+}
+
+/// A pinned post's mark, and what its node says (Swift's PinMark): "Pinned", or "Pinned with its side thread".
+pub fn pin_words(side: bool) -> &'static str {
+    if side { "Pinned with its side thread" } else { "Pinned" }
 }
 
 fn tag(p: &Palette, text: &str) -> impl IntoElement + use<> {

@@ -2,15 +2,17 @@
 //! (macos/MessageBoardMac/Views/ControlledBanner.swift). While a grant on this Mac holds (next_board::controlled, from
 //! core's `pane.controlled`), a strip across the top of the screen with the menu bar, just under it, says "James is
 //! controlling this Mac from James's iPad", over every app and on every Space. It doesn't take the keys: what you're
-//! typing in keeps them, and a click on it leaves them there. Its Stop ends the grant on core, a write (VEL-46): until
-//! then Stop is there but greyed, and says why to VoiceOver. The person's name isn't a link yet (Next has no profiles).
+//! typing in keeps them, and a click on it leaves them there. Its Stop ends the grant at once, and core after
+//! (`Board::stop_control`, ControlPane with no grant): the banner goes. Should core turn it down, the grant is back, and
+//! so is the banner, saying why under its words, as Swift's does. The person's name isn't a link yet (Next has no
+//! profiles).
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
 
 use gpui::{
-    App, AppContext, Bounds, Context, DisplayId, FontWeight, IntoElement, ParentElement, Pixels, Render, Styled, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, point, prelude::*, px, rgb,
-    rgba, size,
+    App, AppContext, Bounds, Context, DisplayId, FontWeight, IntoElement, ParentElement, Pixels, Render, Styled, WeakEntity,
+    Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, point, prelude::*, px,
+    rgb, size,
 };
 use next_board::controlled;
 use next_ui::Rects;
@@ -24,9 +26,10 @@ use super::Root;
 pub const A_BANNER: u64 = 64_000;
 pub const A_BANNER_WORDS: u64 = 64_001;
 pub const A_BANNER_STOP: u64 = 64_002;
+pub const A_BANNER_PROBLEM: u64 = 64_003;
 
-/// what Stop says to VoiceOver while it can't stop anything yet
-pub const STOP_LATER: &str = "Stopping it from Pointman Next comes later. Until then, stop it on the device that's controlling this Mac.";
+/// what Stop says to VoiceOver (Swift's help)
+pub const STOP_HELP: &str = "End the control at once";
 
 /// the strip's colours, as the Mac app's: its orange, Stop's red on white
 const ORANGE: u32 = 0xdb4d21;
@@ -40,30 +43,61 @@ const CHROME: f32 = 128.;
 pub struct Banner {
     /// "James is controlling this Mac from James's iPad", and "(and 1 more)" when there are more
     pub line: String,
+    /// the pane whose grant Stop ends (the first grant's, whose words these are)
+    pub pane: String,
+    /// Stop turned down: why
+    pub problem: Option<String>,
+    root: WeakEntity<Root>,
     rects: Rects,
+}
+
+impl Banner {
+    /// Stop: the window's own, after this event (the banner's window closes when the grant has gone).
+    fn stop(&self, cx: &mut Context<Self>) {
+        let (root, pane) = (self.root.clone(), self.pane.clone());
+        cx.defer(move |cx| {
+            let _ = root.update(cx, |r, cx| r.stop_banner(&pane, cx));
+        });
+    }
 }
 
 impl Root {
     /// The banner as this Mac's grants are now: shown, changed or gone. Called from `sync_board` on every poll, so a
     /// grant that runs out goes within half a second, without a word from core.
     pub(super) fn sync_banner(&mut self, cx: &mut Context<Self>) {
-        let line = self.banner_line();
+        let want = self.banner_want();
+        let line = want.as_ref().map(|(l, _)| l.clone());
         if line == self.banner_line {
+            // the same words: Stop's pane and its problem as they are now
+            if let (Some(w), Some((_, pane))) = (self.banner, want) {
+                let problem = self.banner_problem.clone();
+                let _ = w.update(cx, |b, _, cx| {
+                    if b.pane != pane || b.problem != problem {
+                        (b.pane, b.problem) = (pane, problem);
+                        cx.notify();
+                    }
+                });
+            }
             return;
         }
         if let Some(w) = self.banner.take() {
             let _ = w.update(cx, |_, window, _| window.remove_window());
         }
-        self.banner_line = line.clone();
-        let Some(line) = line else { return };
-        match open(line, cx) {
+        self.banner_line = line;
+        let Some((line, pane)) = want else {
+            // gone: what kept it is over
+            self.banner_problem = None;
+            return;
+        };
+        match open(line, pane, self.banner_problem.clone(), cx.entity().downgrade(), cx) {
             Ok(w) => self.banner = Some(w),
             Err(e) => self.status = format!("This Mac's banner: {e}"),
         }
     }
 
-    /// The banner's line for this Mac's grants that hold now; None: none, or no node set up here.
-    fn banner_line(&self) -> Option<String> {
+    /// The banner's line for this Mac's grants that hold now, and the pane Stop ends; None: none, or no node set up
+    /// here.
+    fn banner_want(&self) -> Option<(String, String)> {
         let b = self.board.borrow();
         let all = b.controlled();
         let here = self.machine_here.as_deref()?;
@@ -76,13 +110,13 @@ impl Root {
         let first = grants.first()?;
         let members = b.members();
         let name = controlled::member(first, &members).map(|m| m.name.clone()).filter(|n| !n.is_empty());
-        Some(controlled::line(first, name.as_deref(), grants.len() - 1))
+        Some((controlled::line(first, name.as_deref(), grants.len() - 1), first.pane.clone()))
     }
 }
 
 /// Opens the banner's window: across the top of the screen with the menu bar, just under it, as wide as its words
 /// need (at least 420, at most the screen less 40). A panel that doesn't activate the app or take the keys.
-fn open(line: String, cx: &mut App) -> Result<WindowHandle<Banner>, String> {
+fn open(line: String, pane: String, problem: Option<String>, root: WeakEntity<Root>, cx: &mut App) -> Result<WindowHandle<Banner>, String> {
     let (bounds, display_id) = place(words_width(&line, cx), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -100,7 +134,7 @@ fn open(line: String, cx: &mut App) -> Result<WindowHandle<Banner>, String> {
     cx.open_window(options, move |window, cx| {
         #[cfg(target_os = "macos")]
         native::as_banner(window);
-        let view = cx.new(|_| Banner { line, rects: Rects::default() });
+        let view = cx.new(|_| Banner { line, pane, problem, root, rects: Rects::default() });
         next_ui::a11y::attach(window, cx, "This Mac is being controlled");
         next_ui::a11y::add_screen(cx, &view);
         view
@@ -144,11 +178,12 @@ impl Render for Banner {
             .h(px(26.))
             .px(px(12.))
             .rounded_full()
-            .bg(rgba(0xffffff8c))
+            .bg(rgb(0xffffff))
             .text_color(rgb(STOP_RED))
-            .opacity(0.7)
+            .cursor_pointer()
             .child(track(&self.rects, A_BANNER_STOP))
-            .child("Stop");
+            .child("Stop")
+            .on_click(cx.listener(|b, _, _, cx| b.stop(cx)));
         div()
             .id("controlled-banner")
             .relative()
@@ -168,15 +203,31 @@ impl Render for Banner {
             .child(div().flex_none().text_size(px(16.)).child("↖"))
             .child(
                 div()
-                    .id("controlled-banner-words")
-                    .relative()
                     .flex_1()
                     .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .child(track(&self.rects, A_BANNER_WORDS))
-                    .child(self.line.clone()),
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .id("controlled-banner-words")
+                            .relative()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(track(&self.rects, A_BANNER_WORDS))
+                            .child(self.line.clone()),
+                    )
+                    .children(self.problem.clone().map(|why| {
+                        div()
+                            .relative()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::NORMAL)
+                            .child(track(&self.rects, A_BANNER_PROBLEM))
+                            .child(why)
+                    })),
             )
             .child(stop)
     }
@@ -187,7 +238,8 @@ impl Screen for Banner {
         self.rects.clone()
     }
 
-    /// A group with the words and Stop, greyed; ids as the Mac app's, so a check finds either app's banner.
+    /// A group with the words, why Stop was turned down if it was, and Stop; ids as the Mac app's, so a check finds
+    /// either app's banner.
     fn fragment(&self, _cx: &App) -> Fragment {
         let rects = self.rects.borrow();
         let mut nodes = vec![];
@@ -200,11 +252,20 @@ impl Screen for Banner {
         }
         nodes.push((NodeId(A_BANNER_WORDS), words));
         kids.push(NodeId(A_BANNER_WORDS));
+        if let Some(why) = &self.problem {
+            let mut n = Node::new(Role::Label);
+            n.set_label(why.as_str());
+            if let Some(b) = rects.get(&A_BANNER_PROBLEM) {
+                n.set_bounds(arect(*b));
+            }
+            nodes.push((NodeId(A_BANNER_PROBLEM), n));
+            kids.push(NodeId(A_BANNER_PROBLEM));
+        }
         let mut stop = Node::new(Role::Button);
         stop.set_label("Stop");
-        stop.set_description(STOP_LATER);
+        stop.set_description(STOP_HELP);
         stop.set_author_id("controlled-stop");
-        stop.set_disabled();
+        stop.add_action(accesskit::Action::Click);
         if let Some(b) = rects.get(&A_BANNER_STOP) {
             stop.set_bounds(arect(*b));
         }
@@ -221,8 +282,12 @@ impl Screen for Banner {
         Fragment { root: NodeId(A_BANNER), nodes, focus: None }
     }
 
-    /// Nothing to do yet: Stop is greyed until it can end the grant.
-    fn act(&mut self, _req: &accesskit::ActionRequest, _cx: &mut Context<Self>) -> bool {
+    /// A press on Stop ends the grant.
+    fn act(&mut self, req: &accesskit::ActionRequest, cx: &mut Context<Self>) -> bool {
+        if req.action == accesskit::Action::Click && req.target_node.0 == A_BANNER_STOP {
+            self.stop(cx);
+            return true;
+        }
         false
     }
 }

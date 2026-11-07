@@ -497,6 +497,9 @@ impl Screen for ThreadView {
                 let words: String = text_of(post).chars().take(80).collect();
                 let mut n = Node::new(Role::ListItem);
                 n.set_label(format!("{who}, {}: {words}", fmt::time(at, now)));
+                if let Some(side) = self.ctx.board.borrow().pinned(&post.id) {
+                    n.set_description(post::pin_words(side));
+                }
                 n.add_action(A11yAction::ScrollIntoView);
                 n.add_action(A11yAction::Click);
                 n.add_action(A11yAction::Focus);
@@ -517,6 +520,9 @@ impl Screen for ThreadView {
             n.add_action(A11yAction::Click);
             n.add_action(A11yAction::Focus);
             n.set_selected(self.selected == Some(ix));
+            if let Some(side) = self.ctx.board.borrow().pinned(&post.id) {
+                n.set_description(post::pin_words(side));
+            }
             if let Some(b) = rects.get(&base) {
                 n.set_bounds(arect(*b));
             }

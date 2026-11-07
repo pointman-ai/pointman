@@ -17,14 +17,18 @@ use serde_json::{Value, json};
 
 use crate::{Shared, State, call};
 
-/// One write on its way to core: the call, and what to do with core's refusal.
+/// Puts a write back as it was, if it's still as the write made it, given core's refusal; the line to show (None: not
+/// a failure after all).
+type Back = Box<dyn FnOnce(&mut State, &str) -> Option<String> + Send>;
+/// What core's answer brings, when it takes the write.
+type Took = Box<dyn FnOnce(&mut State, Value) + Send>;
+
+/// One write on its way to core: the call, and what to do with core's answer.
 pub(crate) struct Job {
     method: &'static str,
     req: Value,
-    /// put it back as it was, if it's still as this write made it; the line to show (None: not a failure after all)
-    back: Box<dyn FnOnce(&mut State, &str) -> Option<String> + Send>,
-    /// what core's answer brings, when it's taken
-    took: Box<dyn FnOnce(&mut State, Value) + Send>,
+    back: Back,
+    took: Took,
 }
 
 /// The writer: one thread, made with the first write, taking them in order.

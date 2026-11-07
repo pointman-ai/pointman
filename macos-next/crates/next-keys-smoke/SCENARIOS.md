@@ -5,7 +5,7 @@ of its default run (`main.swift`) and its 56 `KEYS_SMOKE_ONLY` groups. Each is o
 `src/scenarios.rs` (133 in all), named for it: `sNN_…` for a section, `g_<group>_…` for a group. A scenario Next has part
 of is split: what Next has is a test, the rest `#[ignore = "needs …"]`.
 
-Status on 2026-11-07 (round 4, s08 by keys, and the rounds since; round 17 took 8 off ignore: Show more, the status pill, ⇧F Show in Finder, the image's zoom, a pane's instructions, a post's machine by ⌥⌘L, a member's Traces kept for and Today's cards by clicks; round 18: side threads (inside their thread's panel or in their own, read, answered, kept), h/l ring a post's items, ⇧↩ and q quote it, a link lands on its post): **81 pass, 0 fail, 52 ignored** on the Mac (`cargo test -p next-keys-smoke`;
+Status on 2026-11-07 (round 4, s08 by keys, and the rounds since; round 17 took 8 off ignore: Show more, the status pill, ⇧F Show in Finder, the image's zoom, a pane's instructions, a post's machine by ⌥⌘L, a member's Traces kept for and Today's cards by clicks; round 18: side threads (inside their thread's panel or in their own, read, answered, kept), h/l ring a post's items, ⇧↩ and q quote it, a link lands on its post; round 19, the first writes: pinning and unpinning with Undo, following a side thread, the banner's Stop): **83 pass, 0 fail, 50 ignored** on the Mac (`cargo test -p next-keys-smoke`;
 `-- --include-ignored` runs the ignored ones too, and each fails with what it needs). Round 4 sorted the ignored into
 (a) what Next has and only needs hosting or wiring, and (b) what Next doesn't have yet (below), and made every (a) pass:
 **(a) 10 pass, 0 fail, 0 ignored; (b) 63 ignored.** Round 3 (44 pass, 0 fail, 68 ignored) added the terminal beside the thread (vel29/term2's,
@@ -67,12 +67,12 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | files | PanelRoutes.swift:36 | none | two thread panels | a member link opens a profile panel | `g_files_profile_panel` | ignored: profiles (a profile panel) |
 | market | main.swift:2106 | `c a m enter`, `i h t / delete b`, `shift+cmd+x` | Extensions search | Extensions by keys; ⇧⌘X; sidebar lists open as panels | `g_market_extensions_by_keys` | ignored: the Extensions marketplace (go.extensions) |
 | updates | Updates.swift:9 | `enter`/`escape` on the prompt, `ctrl+cmd+u` | reply box, prompt | a ready build waits for a half-typed reply | `g_updates_prompt` | pass: check and prompt only (no Restart Now: Next fetches and installs nothing yet), the fixture's list; Air: keys-smoke-ax.sh |
-| control banner | Control.swift:230 | none | sidebar | core's `pane.controlled` for this Mac opens the banner, not for another Mac; Stop | `g_controlled_banner` | pass: read-only (Stop greyed until VEL-46: it ends the grant on core), its own window that leaves the keys where they are; Air: keys-smoke-ax.sh, with a grant from POINTMAN_NEXT_CONTROLLED |
+| control banner | Control.swift:230 | none | sidebar | core's `pane.controlled` for this Mac opens the banner, not for another Mac; Stop | `g_controlled_banner` | pass: Stop ends the grant at once (ControlPane with no grant), and one core turns down brings the banner back saying why; its own window that leaves the keys where they are; Air: keys-smoke-ax.sh, with a grant from POINTMAN_NEXT_CONTROLLED |
 | sidebar panels | MainWindow.swift:749 | `j`, `l` ×2, `opt+cmd+1`, `enter` | sidebar | Pinned and Machines rows open their panels (j only points; again brings it forward); Machines red until looked at | `g_sidebar_panel_rows` | pass: Next-only (the Mac app's main.swift:2305 does Needs you's and Extensions' rows); Air: keys-smoke-ax.sh |
 | node | main.swift:2738 | none |  | This Mac's node registers, names, settings | `g_node_this_mac` | ignored: This Mac's node |
 | profiles | main.swift:3015 | `tab` | reply box | Tab completes /spawn --profile, then the profile | `g_profiles_spawn_tab_completion` | ignored: /spawn completion in the reply box |
 | replies | main.swift:3380 | `k enter`, `i`, `shift+g q`, `f` | posts | ↩ opens a side thread; i types; Q quotes; F follows | `g_replies_side_threads` | pass: ↩ on a post with a side thread opens it inside the thread's panel to read, at its newest; i types in its box; the reply is posted in it, answering its root, not in the main stream; ⌥⌘← to the thread's half, q quotes there |
-| | | | | | `g_replies_follow` | ignored: following a side thread (post.follow, a write: VEL-46) |
+| | | | | | `g_replies_follow` | pass: F and the side thread's Follow follow it at once (CreateFollow, DeleteFollow), its header says Following, a refusal goes back saying why |
 | sidelong | SideLong.swift:102 | `enter` | side thread reply box | a long paste posts whole in a side thread | `g_sidelong_side_thread_paste` | pass: the 40-line paste goes in its box whole and is posted in the side thread; its half never empty as it's sent; your post in sight at its end, folded as a long post; Show less leaves it in sight |
 | control | Control.swift:77 | `ctrl+cmd+r`, `escape escape` | screen pane | take and give back control of a Mac | `g_control_screen_pane` | ignored: the screen pane |
 | sideinpanel | SideInPanel.swift:16 | `opt+cmd+arrows`, `shift+cmd+o`, `cmd+w` | side thread | a side thread inside its thread's panel | `g_sideinpanel_side_thread_keys` | pass: ↩ on a post with none starts one inside its panel, typing; beside the thread when the panel's 660 pt or wider, else under it; ⌥⌘← → (⌥⌘↑ ↓ stacked) between the halves; ⇧⌘O to a panel of its own, which stays when the thread's panel shows another thread while one inside closes; ⌘W closes the one inside |
@@ -119,7 +119,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | needsmenu | NeedsMenu.swift:141 | `cmd+enter`, `cmd+delete` | Needs you | Mark Complete and Dismiss by keys and menu | `g_needsmenu_complete_and_dismiss` | ignored: Needs you's records (needs.complete, needs.dismiss) |
 | chrome | Chrome.swift:18 | none |  | each theme's chrome colour | `g_chrome_theme_chrome` | ignored: the themes' chrome colours on the window |
 | threadmenu | ThreadRowMenu.swift:65 | `cmd+delete`, `shift+cmd+u`, `cmd+enter` | thread list | a row's menu and its keys | `g_threadmenu_row_menu_and_keys` | ignored: the thread row's menu (needs.dismiss, needs.complete on a row) |
-| pinned | PinnedKeys.swift:38 | `shift+p`, `opt+shift+p`, `enter`, `delete` | posts, Pinned | pin and unpin; the Pinned panel | `g_pinned_posts` | ignored: pinned posts (post.pin) and the Pinned panel |
+| pinned | PinnedKeys.swift:38 | `shift+p`, `opt+shift+p`, `enter`, `delete` | posts, Pinned | pin and unpin; the Pinned panel | `g_pinned_posts` | pass: ⇧P ⌥⇧P pin at once with Undo (PinPost, UnpinPost), the post's mark, ⌫ in Pinned; a refusal goes back saying why. Not here: a post's right-click menu (Next has none) |
 | paneldrag | PanelPickup.swift:28 | `escape`, drags | panels | every panel kind drags onto the thread | `g_paneldrag_every_panel` | pass: by the bar, onto the side nearest the pointer; Esc cancels |
 | taskclose | TaskClose.swift:113 | `opt+cmd+x`, `opt+cmd+o`, `opt+cmd+delete` | board card | close as not needed, duplicate; delete | `g_taskclose_close_and_delete` | ignored: task closing keys on the project board (⌥⌘X ⌥⌘O ⌥⌘⌫) |
 | termcopy | TermCopy.swift:11 | mouse | terminal panel | copy on select | `g_termcopy_copy_on_select` | ignored: copy on select in the terminal (next-terminal copies on ⌘C only) |
@@ -165,16 +165,15 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | `s08d_full_screen_panels` | `view.full_screen` (⌃⌘F) in `Root::run`; the menu had it |
 | `g_clicks_on_inbox_rows` | nothing in the app: the inbox's rows were there |
 
-**(b) Next doesn't have it yet: 52, ignored, each with what it needs** (s10, Today by keys, passes since VEL-48; the updates prompt since round 14; round 17's 8 since then; round 18's side threads). A screen, or a feature on a screen Next has
+**(b) Next doesn't have it yet: 50, ignored, each with what it needs** (s10, Today by keys, passes since VEL-48; the updates prompt since round 14; round 17's 8 since then; round 18's side threads; round 19's pins and following). A screen, or a feature on a screen Next has
 (the project board's task keys, the workflow editor's keys).
 
 | what's missing | n | what it is | tests |
 |---|---|---|---|
-| Following | 1 | following a side thread (a write) | `g_replies_follow` |
 | Needs you, approvals, Today | 7 | Needs you's records, approvals, Today's badge, the other cards' clicks | `s13_needs_you_records_by_keys`, `s14_approvals_by_keys`, `g_read_approval_card`, `g_needsmenu_complete_and_dismiss`, `g_threadmenu_row_menu_and_keys`, `g_todaybadge_waiting_on_you`, `g_clicks_on_other_cards` |
 | Profiles and task cards | 8 | profiles, task cards, a post's task links | `g_files_profile_panel`, `g_refs_sidebar_you_and_your_profile`, `g_refs_post_tasks_and_author`, `g_refposts_mentions_and_post_refs`, `g_tasks_task_card_from_a_post`, `g_linktask_link_to_task`, `g_refcards_card_references`, `g_profiles_spawn_tab_completion` |
 | Posts | 4 | decision cards' Other…, text selection, the post mark | `s01e_decision_card_other_click`, `s01f_decision_card_own_words_newlines`, `s12_select_and_copy_post_text`, `g_opens_open_marks` |
-| Sidebar and thread rows | 3 | sidebar editing, archived threads, pinning (writes) | `g_sidebar_editing`, `g_threadarchive_archived_threads`, `g_pinned_posts` |
+| Sidebar and thread rows | 2 | sidebar editing, archived threads | `g_sidebar_editing`, `g_threadarchive_archived_threads` |
 | Project board | 4 | the Roadmap, closing and moving tasks, archiving projects | `g_projects_board_extras`, `g_taskclose_close_and_delete`, `g_movetask_move_to_project`, `g_archive_projects` |
 | Calls, screen, video | 5 | calls, the screen pane, video panes | `g_call_pane_keys`, `g_share_in_a_call`, `g_calls_start_and_join`, `g_control_screen_pane`, `g_video_panes` |
 | Search, Extensions, node | 3 | search (Jump To's half passes), the marketplace, This Mac's node | `g_search_tasks_and_jump`, `g_market_extensions_by_keys`, `g_node_this_mac` |

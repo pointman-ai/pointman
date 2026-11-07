@@ -418,13 +418,14 @@ fn g_updates_prompt(cx: &mut TestAppContext) {
 
 /// control (the banner, ControlledBanner.swift; the Mac app's keys-smoke Control.swift:230): core's `pane.controlled`
 /// for this Mac opens the banner's window, its words as the Mac app's, without taking the keys from the main window;
-/// another Mac's shows nothing, nor does any where no node is set up; two grants say "(and 1 more)"; Stop is greyed
-/// (it ends a grant on core, a write: VEL-46); core's word that a grant ended takes the banner away.
+/// another Mac's shows nothing, nor does any where no node is set up; two grants say "(and 1 more)"; Stop ends the
+/// grant at once (ControlPane with no grant) and the banner goes, and one core turns down brings it back saying why;
+/// core's word that a grant ended takes the banner away.
 #[gpui::test]
 fn g_controlled_banner(cx: &mut TestAppContext) {
     use next_board::controlled::fixture_grant;
     use next_ui::a11y::Screen as _;
-    use pointman_next::root::banner::{A_BANNER_STOP, A_BANNER_WORDS, STOP_LATER};
+    use pointman_next::root::banner::{A_BANNER_PROBLEM, A_BANNER_STOP, A_BANNER_WORDS, STOP_HELP};
     let mut s = harness::open(cx);
     let windows = |s: &mut harness::Smoke| s.cx.update(|_, cx| cx.windows().len());
     let now = next_board::unix_now();
@@ -453,22 +454,43 @@ fn g_controlled_banner(cx: &mut TestAppContext) {
     let node = |id: u64| nodes.iter().find(|(n, _)| n.0 == id).map(|(_, n)| n.clone()).expect("a banner node");
     assert_eq!(node(A_BANNER_WORDS).label(), Some("James is controlling this Mac from James's iPad"));
     let stop = node(A_BANNER_STOP);
-    assert!(stop.is_disabled() && stop.description() == Some(STOP_LATER), "Stop is greyed and says why");
+    assert!(!stop.is_disabled() && stop.description() == Some(STOP_HELP), "Stop is there to press");
     assert_eq!(stop.author_id(), Some("controlled-stop"), "the Mac app's identifier");
-    let acted = s.cx.update(|_, cx| {
-        banner.update(cx, |b, _, cx| {
-            let req = next_ui::accesskit::ActionRequest {
-                action: next_ui::accesskit::Action::Click,
-                target_tree: next_ui::accesskit::TreeId::ROOT,
-                target_node: next_ui::accesskit::NodeId(A_BANNER_STOP),
-                data: None,
-            };
-            b.act(&req, cx)
-        })
-    });
-    assert_eq!(acted.ok(), Some(false), "a press on Stop does nothing yet");
+    let press_stop = |s: &mut harness::Smoke| {
+        let banner = s.read(|r| r.banner).expect("the banner's window");
+        let acted = s.cx.update(|_, cx| {
+            banner.update(cx, |b, _, cx| {
+                let req = next_ui::accesskit::ActionRequest {
+                    action: next_ui::accesskit::Action::Click,
+                    target_tree: next_ui::accesskit::TreeId::ROOT,
+                    target_node: next_ui::accesskit::NodeId(A_BANNER_STOP),
+                    data: None,
+                };
+                b.act(&req, cx)
+            })
+        });
+        assert_eq!(acted.ok(), Some(true), "Stop takes the press");
+        s.cx.run_until_parked();
+    };
+    // Stop, turned down: the banner goes at once, and comes back at the next poll saying why
+    s.fixture.borrow_mut().refuse_writes(Some("Pointman isn't open on that machine"));
+    press_stop(&mut s);
+    assert!(windows(&mut s) == 1 && s.read(|r| r.banner.is_none()), "at once: the banner goes");
+    s.update(|r, cx| r.sync_board(cx));
+    assert_eq!(windows(&mut s), 2, "turned down: the grant holds, the banner's back");
+    let banner = s.read(|r| r.banner).expect("the banner's window");
+    let nodes = s.cx.update(|_, cx| banner.read(cx).map(|b| b.fragment(cx).nodes)).expect("the banner's view");
+    let why = nodes.iter().find(|(n, _)| n.0 == A_BANNER_PROBLEM).and_then(|(_, n)| n.label().map(str::to_string));
+    assert_eq!(why.as_deref(), Some("Couldn't stop it: Pointman isn't open on that machine"), "under its words");
+    // Stop, taken: ControlPane for its pane with no grant, the banner gone and staying gone
+    s.fixture.borrow_mut().refuse_writes(None);
+    press_stop(&mut s);
+    s.update(|r, cx| r.sync_board(cx));
+    assert!(windows(&mut s) == 1 && s.read(|r| r.banner.is_none()), "Stop: the banner goes");
+    assert_eq!(s.fixture.borrow().acts(), ["ControlPane pane_31 stop", "ControlPane pane_31 stop"]);
 
-    // a second grant here: counted
+    // a grant here again, and a second: counted
+    hear(&mut s, "smoke-mac", "pane_31", true);
     hear(&mut s, "smoke-mac", "pane_40", true);
     assert_eq!(s.read(|r| r.banner_line.clone()).as_deref(), Some("James is controlling this Mac from James's iPad (and 1 more)"));
     assert_eq!(windows(&mut s), 2, "still one banner");
@@ -2179,8 +2201,6 @@ fn g_media_zoom(cx: &mut TestAppContext) {
 }
 
 needs! {
-    /// replies (F): F follows the selected post's side thread
-    g_replies_follow => "needs following a side thread (post.follow, a write: VEL-46); the rest passes as g_replies_side_threads";
     /// sidebar: n makes a group, ⇧J ⇧K move, m moves to a group, r renames, d d deletes, u restores; ⇧⌘X Extensions
     g_sidebar_editing => "needs sidebar editing (sidebar.new_group, move, rename, delete, undo) and Extensions";
     /// drop: Rota dropped on each half of a page panel at 100% and 150%
@@ -2236,8 +2256,6 @@ needs! {
     g_chrome_theme_chrome => "needs the themes' chrome colours on the window";
     /// threadmenu: a thread row's menu; ⌘⌫, ⇧⌘U, ⌘↩ on the selected row
     g_threadmenu_row_menu_and_keys => "needs the thread row's menu (needs.dismiss, needs.complete on a row)";
-    /// pinned: ⇧P pins, ⌥⇧P pins a side thread's root; the Pinned panel, ↩ opens, ⌫ unpins
-    g_pinned_posts => "needs pinning and unpinning (post.pin ⇧P, pinned.unpin ⌫: writes, VEL-46); the Pinned panel itself is in (the app's the_pinned_row_lists_your_pins_and_opens_them_by_keys)";
     /// taskclose: ⌥⌘X closes a task as not needed, ⌥⌘O as a duplicate, ⌥⌘⌫ deletes it
     g_taskclose_close_and_delete => "needs task closing keys on the project board (⌥⌘X ⌥⌘O ⌥⌘⌫)";
     /// termcopy: a drag in a terminal panel copies on mouse-up; a double-click copies a word
@@ -2805,6 +2823,156 @@ fn g_replies_side_threads(cx: &mut TestAppContext) {
     let reply = s.read(|r| r.reply.clone());
     let target = s.cx.read_entity(&reply, |b, _| (b.target().reply_to.clone(), b.target().side_of.clone()));
     assert_eq!(target, (Some("post_70001".into()), None), "q answers the post in the thread itself, not in its side thread");
+}
+
+/// pinned (PinnedKeys.swift). ⇧P on a selected post pins it at once (its mark, and Undo in the toast), then core's
+/// PinPost {side: false}; ⇧P again unpins it (UnpinPost); Undo puts it back as it was, core hearing the pin and then the
+/// unpin; ⌥⇧P on a post without a side thread says what to press, and on a side thread's root pins it with its side
+/// thread; one core turns down goes back at the next poll, saying why in core's words; the Pinned panel lists the new pin
+/// first, ↩ opens its side thread inside its thread's panel, and ⌫ unpins the selected one, the selection on to the
+/// next. Not here: a post's right-click menu (Next has none), and another device's pin events (next-live's tests).
+#[gpui::test]
+fn g_pinned_posts(cx: &mut TestAppContext) {
+    use next_ui::a11y::Screen as _;
+    use pointman_next::root::writes::A_TOAST_UNDO;
+    let mut s = harness::open(cx);
+    every_block(&mut s);
+    s.fixture.borrow_mut().add_side("thr_30003", "post_70001", 1, "james", |_| "A reply.".into());
+    let second = s.read(|r| r.board.borrow().posts("thr_30003")[1].id.clone());
+    let pinned = |s: &mut harness::Smoke, post: &str| s.read(|r| r.board.borrow().pinned(post));
+    let acts = |s: &mut harness::Smoke| s.fixture.borrow().acts().to_vec();
+    let toast = |s: &mut harness::Smoke| s.read(|r| r.pin_undo.as_ref().map(|u| u.said()));
+    let pin_act = |post: &str, side: bool| format!("PinPost {post} side={side}");
+    let unpin_act = |post: &str| format!("UnpinPost {post}");
+
+    // 1. ⇧P on a selected post: pinned at once, its mark in its node, Undo in the toast; then PinPost {side: false}
+    s.press("opt+cmd+up g>g j");
+    s.press("shift+p");
+    assert_eq!(pinned(&mut s, &second), Some(false), "pinned at once");
+    assert_eq!(toast(&mut s), Some("Pinned"));
+    assert_eq!(acts(&mut s), [pin_act(&second, false)]);
+    s.draw();
+    let nodes = s.nodes();
+    assert!(nodes.iter().any(|(_, n)| n.role() == Role::ListItem && n.description() == Some("Pinned")), "its node says it's pinned");
+    assert!(nodes.iter().any(|(id, n)| *id == A_TOAST_UNDO && n.label() == Some("Undo")), "Undo in the toast");
+
+    // 2. ⇧P again: unpinned, UnpinPost
+    s.press("shift+p");
+    assert_eq!(pinned(&mut s, &second), None);
+    assert_eq!(toast(&mut s), Some("Unpinned"));
+    assert_eq!(acts(&mut s).last(), Some(&unpin_act(&second)));
+
+    // 3. ⇧P, then Undo (its button, pressed in the tree): unpinned again at once, core hearing the pin, then the unpin
+    s.press("shift+p");
+    let undo = next_ui::accesskit::ActionRequest {
+        action: next_ui::accesskit::Action::Click,
+        target_tree: next_ui::accesskit::TreeId::ROOT,
+        target_node: next_ui::accesskit::NodeId(A_TOAST_UNDO),
+        data: None,
+    };
+    assert!(s.update(|r, cx| r.act(&undo, cx)), "Undo takes the press");
+    assert_eq!(pinned(&mut s, &second), None, "back as it was");
+    assert_eq!(acts(&mut s)[2..], [pin_act(&second, false), unpin_act(&second)]);
+    assert_eq!(toast(&mut s), None, "Undo's done");
+
+    // 4. ⌥⇧P: a post with no side thread says what to press; the side thread's root pins with it
+    s.press("opt+shift+p");
+    assert!(s.read(|r| r.status.starts_with("Only a side thread's first post pins with it")), "{}", s.read(|r| r.status.clone()));
+    assert_eq!(acts(&mut s).len(), 4, "nothing asked");
+    s.press("k");
+    s.press("opt+shift+p");
+    assert_eq!(pinned(&mut s, "post_70001"), Some(true));
+    assert_eq!(toast(&mut s), Some("Pinned with its side thread"));
+    assert_eq!(acts(&mut s).last(), Some(&pin_act("post_70001", true)));
+
+    // 5. one core turns down: shown at once, back at the next poll, saying why; Undo goes with it
+    s.fixture.borrow_mut().refuse_writes(Some("this board is read-only"));
+    s.press("j");
+    s.press("shift+p");
+    assert_eq!(pinned(&mut s, &second), Some(false), "at once");
+    s.update(|r, cx| r.sync_board(cx));
+    assert_eq!(pinned(&mut s, &second), None, "put back");
+    assert_eq!(s.read(|r| r.status.clone()), "Couldn't pin it: this board is read-only");
+    assert_eq!(toast(&mut s), None);
+    s.fixture.borrow_mut().refuse_writes(None);
+
+    // 6. Pinned: the new pin first; ↩ opens its side thread inside its thread's panel
+    s.with_window(|r, window, cx| r.open_side_panel(pointman_next::sidebar::SidePanel::Pinned, window, cx));
+    s.draw();
+    let panel = s.read(|r| {
+        r.panels.held.values().find_map(|p| match p {
+            Panel::Pinned(v) => Some(v.clone()),
+            _ => None,
+        })
+    });
+    let panel = panel.expect("a Pinned panel");
+    let first = s.cx.read_entity(&panel, |v, _| v.pins().first().map(|p| p.post.clone()));
+    assert_eq!(first.as_deref(), Some("post_70001"), "the newest pin first");
+    s.cx.update(|window, cx| panel.update(cx, |v, cx| v.take_keys(window, cx)));
+    s.press("enter");
+    s.draw();
+    let inside = s.read(|r| r.panels.inside.values().map(|x| (x.thread.clone(), x.root.clone())).collect::<Vec<_>>());
+    assert_eq!(inside, [("thr_30003".to_string(), "post_70001".to_string())], "its side thread, inside the thread's panel");
+
+    // 7. ⌫ in Pinned: the selected one unpinned at once, with Undo, the selection on to the next
+    s.cx.update(|window, cx| panel.update(cx, |v, cx| v.take_keys(window, cx)));
+    s.press("backspace");
+    assert_eq!(pinned(&mut s, "post_70001"), None);
+    assert_eq!(acts(&mut s).last(), Some(&unpin_act("post_70001")));
+    assert_eq!(toast(&mut s), Some("Unpinned"));
+    let (first, picked) = s.cx.read_entity(&panel, |v, _| (v.pins().first().map(|p| p.post.clone()), v.selected.clone()));
+    assert_eq!((first.as_deref(), picked.as_deref()), (Some("post_37436"), Some("post_37436")), "gone from the list, the next one selected");
+}
+
+/// replies (F; main.swift:3494): F on a post follows its side thread at once (CreateFollow {post}) and says so; its
+/// side thread's header says Following; F there stops (DeleteFollow), the header's Follow follows again, and one core
+/// turns down goes back at the next poll, saying why. The rest of replies passes as g_replies_side_threads.
+#[gpui::test]
+fn g_replies_follow(cx: &mut TestAppContext) {
+    use next_ui::a11y::Screen as _;
+    let mut s = harness::open(cx);
+    every_block(&mut s);
+    s.fixture.borrow_mut().add_side("thr_30003", "post_70001", 1, "james", |_| "A reply.".into());
+    let following = |s: &mut harness::Smoke| s.read(|r| r.board.borrow().following("post_70001"));
+    let acts = |s: &mut harness::Smoke| s.fixture.borrow().acts().to_vec();
+    let header = |s: &mut harness::Smoke| {
+        s.draw();
+        s.nodes().into_iter().find(|(id, n)| (66_000..67_000).contains(id) && n.label().is_some_and(|l| l.starts_with("Follow"))).map(|(id, n)| (id, n.label().unwrap().to_string()))
+    };
+    assert_eq!(following(&mut s), Some(false));
+    s.press("opt+cmd+up g>g");
+    s.press("f");
+    assert_eq!(following(&mut s), Some(true), "followed at once");
+    assert_eq!(acts(&mut s), ["CreateFollow post_70001"]);
+    assert_eq!(s.read(|r| r.status.clone()), "Following its side thread: replies come to your inbox");
+    // its side thread: the header says Following; F there stops
+    s.press("enter");
+    assert_eq!(side_keys(&mut s).map(|k| (k.0, k.1)), Some((true, false)), "its posts have the keys");
+    assert_eq!(header(&mut s).map(|h| h.1).as_deref(), Some("Following"));
+    s.press("f");
+    assert_eq!(following(&mut s), Some(false));
+    assert_eq!(acts(&mut s).last().map(String::as_str), Some("DeleteFollow post_70001"));
+    assert_eq!(s.read(|r| r.status.clone()), "Stopped following its side thread");
+    // the header's Follow, pressed in the tree: followed again (the press is done after the frame, as a click's)
+    let (id, label) = header(&mut s).expect("the header's Follow");
+    assert_eq!(label, "Follow");
+    let press = next_ui::accesskit::ActionRequest {
+        action: next_ui::accesskit::Action::Click,
+        target_tree: next_ui::accesskit::TreeId::ROOT,
+        target_node: next_ui::accesskit::NodeId(id),
+        data: None,
+    };
+    assert!(s.update(|r, cx| r.act(&press, cx)));
+    s.draw();
+    assert_eq!(following(&mut s), Some(true));
+    assert_eq!(header(&mut s).map(|h| h.1).as_deref(), Some("Following"));
+    // turned down: unfollowed at once, followed again at the next poll, and why
+    s.fixture.borrow_mut().refuse_writes(Some("offline"));
+    s.press("f");
+    assert_eq!(following(&mut s), Some(false), "at once");
+    s.update(|r, cx| r.sync_board(cx));
+    assert_eq!(following(&mut s), Some(true), "put back");
+    assert_eq!(s.read(|r| r.status.clone()), "Couldn't unfollow: offline");
 }
 
 /// sideinpanel (SideInPanel.swift). A side thread opens inside its thread's panel, beside it, typing (↩ on a post with

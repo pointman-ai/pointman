@@ -197,10 +197,12 @@ impl Root {
     }
 
     /// A key while a side thread has the keys: what's typed goes in its reply box; in its posts, the posts' keys move
-    /// through them (j k g G), i or Esc types; keys with ⌘, ⌃ or ⌥ go on to the window's. None: not a side thread's.
+    /// through them (j k g G), i or Esc types; keys with ⌘, ⌃ or ⌥ go on to the window's, but for the posts' own (⌥⇧P).
+    /// None: not a side thread's.
     pub(in super::super) fn side_key(&mut self, stroke: &Stroke, window: &mut Window, cx: &mut Context<Self>) -> Option<bool> {
         let now = std::time::Instant::now();
-        if self.area != Area::Thread || self.shows_view() || stroke.is_command() || stroke.is_function() || self.keys.waiting("window", now) {
+        let mine = (!stroke.is_command() && !stroke.is_function()) || self.keys.place_starts("post", stroke);
+        if self.area != Area::Thread || self.shows_view() || !mine || self.keys.waiting("window", now) {
             return None;
         }
         let (key, side) = self.keyed_side()?;
@@ -260,6 +262,17 @@ impl Root {
                 posts.update(cx, |v, cx| v.ring_off(cx));
                 self.side_keys(key, true, window, cx);
                 true
+            }
+            // ⇧P pins the selected post, ⌥⇧P its root with the side thread, F follows it (writes.rs)
+            "post.pin" | "post.pin_side" | "post.follow" => {
+                let root = side.root.clone();
+                if id == "post.follow" {
+                    return self.toggle_follow(&root, cx);
+                }
+                let picked = { let v = posts.read(cx); v.selected().and_then(|i| v.posts().get(i).map(|p| p.id.clone())) };
+                let Some(post) = picked else { return false };
+                let reply = post != root;
+                self.pin_key(id, &post, !reply, reply, cx)
             }
             // h and l ring the selected reply's items, as in the thread
             "post.item_next" | "post.item_previous" => {
@@ -510,10 +523,12 @@ impl Root {
             .child(track(&self.rects, base + S_HEADER))
             .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child("Side thread"))
             .child(div().flex_1().overflow_hidden().whitespace_nowrap().text_xs().text_color(p.dim).child(whose))
-            .child(button("Follow", S_FOLLOW).on_click(cx.listener(|r, _, _, cx| {
-                r.status = "Following a side thread isn't in Pointman Next yet".into();
-                cx.notify();
-            })))
+            .child(button(follow_label(self.board.borrow().following(&side.root)), S_FOLLOW).on_click({
+                let root = side.root.clone();
+                cx.listener(move |r, _, _, cx| {
+                    r.toggle_follow(&root, cx);
+                })
+            }))
             .when(inside, |d| {
                 d.child(button("↗", S_OUT).on_click(cx.listener(move |r, _, window, cx| {
                     r.panels.tiles.focus(tile);
@@ -631,7 +646,7 @@ impl Root {
             let mut parts = vec![];
             for (part, role, label) in [
                 (S_HEADER, Role::Heading, format!("Side thread: {}", self.side_title(s, cx))),
-                (S_FOLLOW, Role::Button, "Follow".to_string()),
+                (S_FOLLOW, Role::Button, follow_label(self.board.borrow().following(&s.root)).to_string()),
                 (S_OUT, Role::Button, "Open the side thread in a panel of its own".to_string()),
                 (S_CLOSE, Role::Button, "Close the side thread".to_string()),
             ] {
@@ -675,8 +690,8 @@ impl Root {
         let Some(tile) = self.panels.tiles.leaves().iter().map(|t| t.id).find(|t| Self::side_place(*t) == place) else { return false };
         match node % 10 {
             S_FOLLOW => {
-                self.status = "Following a side thread isn't in Pointman Next yet".into();
-                true
+                let Some(root) = self.shown_sides().iter().find(|(t, _, _)| *t == tile).map(|(_, _, s)| s.root.clone()) else { return false };
+                self.toggle_follow(&root, cx)
             }
             S_OUT => {
                 self.panels.tiles.focus(tile);
@@ -689,4 +704,9 @@ impl Root {
             _ => false,
         }
     }
+}
+
+/// The header's Follow: Following while you do (Swift's SideThread header).
+fn follow_label(on: Option<bool>) -> &'static str {
+    if on == Some(true) { "Following" } else { "Follow" }
 }

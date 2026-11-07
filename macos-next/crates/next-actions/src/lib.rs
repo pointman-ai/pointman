@@ -397,6 +397,12 @@ impl Keys {
             .or_else(|| here.iter().find(|a| !a.several).copied())
     }
 
+    /// Whether one of `scope`'s own actions starts with this press: a place's key with ⌃, ⌥ or ⌘ (⌥⇧P, the posts'
+    /// post.pin_side), which the place takes before the window.
+    pub fn place_starts(&self, scope: &str, stroke: &Stroke) -> bool {
+        self.actions_here().filter(|a| a.place() == Some(scope)).any(|a| self.keys(&a.id).iter().any(|k| k.first() == stroke))
+    }
+
     /// whether a sequence of `scope` is waiting for its next press now
     pub fn waiting(&self, scope: &str, now: Instant) -> bool {
         self.pending.as_ref().is_some_and(|p| p.scope == scope && now.duration_since(p.at) < WAIT)

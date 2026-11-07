@@ -1497,12 +1497,12 @@ impl Root {
     }
 
     /// Keeps an eye on a trace navigator: ⌥↩ (or its button) pops its trace out into a panel here.
-    /// A pin opened in a Pinned panel: its post, in its thread in the window's thread panel. A side pin's side thread
-    /// isn't in Pointman Next yet: its root post, in its thread, and the status says so.
+    /// A pin opened in a Pinned panel: its post, in its thread in the window's thread panel; a side pin's side thread
+    /// inside it. One unpinned there: at once, with Undo (writes.rs).
     pub(super) fn watch_pinned(v: &Entity<next_pinned::PinnedView>, window: &mut Window, cx: &mut Context<Self>) {
-        cx.subscribe_in(v, window, |r: &mut Root, _, e: &next_pinned::PinnedEvent, _, cx| {
-            let next_pinned::PinnedEvent::Open { thread, post, side } = e;
-            r.open_pin(thread, post, *side, cx);
+        cx.subscribe_in(v, window, |r: &mut Root, _, e: &next_pinned::PinnedEvent, _, cx| match e {
+            next_pinned::PinnedEvent::Open { thread, post, side } => r.open_pin(thread, post, *side, cx),
+            next_pinned::PinnedEvent::Unpin { post } => r.set_pin(post, None, true, cx),
         })
         .detach();
     }

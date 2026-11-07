@@ -4,8 +4,8 @@
 //! its post where it is, a side pin's side thread beside its thread, a deleted post's thread at its start
 //! (`PinnedEvent::Open`, which the app follows). keys.toml's `pinned.*` move through the rows: j k ↑↓, gg Home, ⇧G End.
 //!
-//! Read-only for now: Unpin (⌫, ⇧P, the row's right-click menu) and its Undo are writes, which wait for VEL-46, so
-//! `pinned.unpin` isn't run here and its keys go on to the window. Not here either: the stale banner and "Pins need an
+//! ⌫ or ⇧P (`pinned.unpin`) unpins the selected one (`PinnedEvent::Unpin`: the window does the write, at once with
+//! Undo, as it does ⇧P on a post), the selection on to the next. Not here: the row's right-click menu, the stale banner and "Pins need an
 //! update" (the board doesn't say why pins aren't read yet), the pinned tint (the themes' `pinned` hue isn't in
 //! next-theme's palette: the pin is drawn in `warm`), and a row's references (⌥⌘L).
 //!
@@ -38,8 +38,8 @@ const ROWS: usize = 800;
 
 /// keys.toml's place for these keys
 pub const PLACE: &str = "pinned";
-/// the `pinned.*` actions this panel does (not `pinned.unpin`: a write, VEL-46's)
-pub const RUNS: [&str; 5] = ["pinned.next", "pinned.previous", "pinned.first", "pinned.last", "pinned.open"];
+/// the `pinned.*` actions this panel does
+pub const RUNS: [&str; 6] = ["pinned.next", "pinned.previous", "pinned.first", "pinned.last", "pinned.open", "pinned.unpin"];
 
 /// The empty list's words (PinnedEmpty).
 pub const EMPTY_TITLE: &str = "Nothing pinned yet";
@@ -52,6 +52,8 @@ pub const LOADING: &str = "Loading…";
 pub enum PinnedEvent {
     /// open a pin: its post in its thread, or (`side`) the side thread of `post` beside its thread
     Open { thread: String, post: String, side: bool },
+    /// unpin it (⌫, ⇧P): the window does it, with Undo, and Pinned reads the board again
+    Unpin { post: String },
 }
 
 /// The move a key makes (ListKeys.Move).
@@ -186,7 +188,7 @@ impl PinnedView {
     }
 
     /// keys.toml's `pinned.*` that Pinned does: Next, Previous, Newest and Oldest Pin, and Open (with a pin selected).
-    /// False: not one it does (`pinned.unpin` waits for VEL-46).
+    /// False: not one it does, or nothing selected for Open or Unpin.
     pub fn run(&mut self, id: &str, _window: &mut Window, cx: &mut Context<Self>) -> bool {
         match id {
             "pinned.next" => self.move_by(Move::Next, cx),
@@ -195,6 +197,10 @@ impl PinnedView {
             "pinned.last" => self.move_by(Move::Last, cx),
             "pinned.open" => match self.selected.clone() {
                 Some(post) if self.index().is_some() => self.open(&post, cx),
+                _ => return false,
+            },
+            "pinned.unpin" => match self.selected.clone() {
+                Some(post) if self.index().is_some() => cx.emit(PinnedEvent::Unpin { post }),
                 _ => return false,
             },
             _ => return false,
