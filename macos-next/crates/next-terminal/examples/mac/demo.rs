@@ -408,6 +408,33 @@ mod selftest {
         let got = written(cx)[w0..].to_vec();
         c.check("⌃C goes to the shell", got == b"\x03" && pings(cx) == p0, format!("taken by the {who}, pty got {got:?}"));
 
+        // 6b. ⌥ is Meta unless you say (the SwiftUI app's): ⌥e is Esc e. With option_as_meta = "none" it composes
+        // through the input method: ⌥e marks ´, then e commits é. (A US or ABC layout: ⌥e is its dead key.)
+        let w0 = written(cx).len();
+        let who = ns.key("", "e", 14, NSEventModifierFlags::Option);
+        wait(300).await;
+        let got = written(cx)[w0..].to_vec();
+        c.check("⌥e is Esc e by default", got == b"\x1be", format!("taken by the {who}, pty got {got:?}"));
+        let compose = next_theme::settings::Settings::parse("[terminal]\noption_as_meta = \"none\"\n");
+        on(cx, any, |w, cx| {
+            next_terminal::set_settings(&compose, cx);
+            w.refresh();
+        });
+        wait(300).await;
+        let w0 = written(cx).len();
+        let who = ns.key("", "e", 14, NSEventModifierFlags::Option);
+        ns.key("e", "e", 14, NSEventModifierFlags::empty());
+        wait(300).await;
+        let got = String::from_utf8_lossy(&written(cx)[w0..]).into_owned();
+        c.check("with option_as_meta = \"none\", ⌥e e is é", got == "é", format!("taken by the {who}, pty got {got:?}"));
+        on(cx, any, |w, cx| {
+            next_terminal::set_settings(&next_theme::settings::Settings::default(), cx);
+            w.refresh();
+        });
+        // the line the shell has now (Esc e, é) goes
+        ns.key("\u{3}", "c", 8, NSEventModifierFlags::Control);
+        wait(300).await;
+
         // 7. ⌘C, which GPUI doesn't bind here, comes back to Ghostty (its copy)
         let k0 = cx.update(|cx| pane.read(cx).stats.keys.len()).unwrap();
         let who = ns.key("c", "c", 8, NSEventModifierFlags::Command);
