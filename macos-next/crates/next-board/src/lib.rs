@@ -63,6 +63,11 @@ pub trait Board {
     fn read(&mut self, thread: &str);
     /// asks the data to reload (a live one asks core; the fixture has nothing to ask)
     fn refresh(&mut self) {}
+    /// Goes up whenever what the methods give has changed (a live board's cache filling), so a view can draw again;
+    /// a board that never changes by itself says 0.
+    fn version(&self) -> u64 {
+        0
+    }
 }
 
 pub struct FixtureBoard {
