@@ -618,6 +618,10 @@ impl Screen for NavigatorView {
         None
     }
 
+    fn focus_handles(&self, cx: &App) -> Vec<(NodeId, gpui::FocusHandle)> {
+        vec![(NodeId(A_SEARCH), self.search.focus_handle(cx))]
+    }
+
     fn fragment(&self, cx: &App) -> Fragment {
         let rects = self.rects.borrow();
         let mut nodes: Vec<(NodeId, Node)> = vec![];

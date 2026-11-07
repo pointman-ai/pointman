@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use gpui::{App, Context, Entity, EntityId, Global, Window, WindowId};
+use gpui::{AnyWindowHandle, App, Context, Entity, EntityId, FocusHandle, Global, Window, WindowId};
 use gpui_a11y::A11y;
 use gpui_a11y::accesskit::{ActionRequest, Node, NodeId, Role, TreeId, TreeInfo, TreeUpdate};
 
@@ -34,6 +34,11 @@ pub trait Screen: Sized + 'static {
     fn focus(&self, _window: &Window, _cx: &App) -> Option<NodeId> {
         None
     }
+    /// The screen's inputs by node: a Focus (or set-value) on one of these nodes from outside gives its handle GPUI's
+    /// focus, before the screen's `act` sees the request.
+    fn focus_handles(&self, _cx: &App) -> Vec<(NodeId, FocusHandle)> {
+        vec![]
+    }
     /// A click, a set-value or a focus from outside, for `req.target_node`: true if this screen has that node.
     fn act(&mut self, req: &ActionRequest, cx: &mut Context<Self>) -> bool;
 }
@@ -46,6 +51,8 @@ struct Host {
     fragments: Vec<(EntityId, Box<dyn Fn(&App) -> Option<Fragment>>)>,
     /// each screen's focused node, as GPUI has it
     foci: Vec<(EntityId, Box<dyn Fn(&Window, &App) -> Option<NodeId>>)>,
+    /// each screen's inputs, by node
+    handles: Vec<(EntityId, Box<dyn Fn(&App) -> Vec<(NodeId, FocusHandle)>>)>,
     acts: Vec<(EntityId, Box<dyn Fn(&ActionRequest, &mut App) -> bool>)>,
     /// the screens on screen (set by the window's shell with `show_only`); None: every screen counts as shown
     shown: Option<HashSet<EntityId>>,
@@ -76,7 +83,6 @@ pub fn attach(window: &mut Window, cx: &mut App, label: &str) {
     if std::env::var("POINTMAN_NEXT_A11Y").is_ok_and(|v| v == "0") {
         return;
     }
-    forward_focus_once();
     let (a11y, rx) = A11y::attach(window);
     start(window, cx, label, Some(a11y), rx);
 }
@@ -89,7 +95,7 @@ pub fn attach_untethered(window: &mut Window, cx: &mut App, label: &str) {
 }
 
 fn start(window: &mut Window, cx: &mut App, label: &str, a11y: Option<A11y>, rx: std::sync::mpsc::Receiver<ActionRequest>) {
-    let host = Rc::new(RefCell::new(Host { a11y, label: label.to_string(), fragments: vec![], foci: vec![], acts: vec![], shown: None }));
+    let host = Rc::new(RefCell::new(Host { a11y, label: label.to_string(), fragments: vec![], foci: vec![], handles: vec![], acts: vec![], shown: None }));
     let id = window.window_handle().window_id();
     if cx.try_global::<Hosts>().is_none() {
         cx.set_global(Hosts::default());
@@ -97,19 +103,12 @@ fn start(window: &mut Window, cx: &mut App, label: &str, a11y: Option<A11y>, rx:
     let hosts = cx.global_mut::<Hosts>();
     hosts.by_window.insert(id, host.clone());
     hosts.last = Some(id);
+    let handle = window.window_handle();
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(std::time::Duration::from_millis(20)).await;
             while let Ok(req) = rx.try_recv() {
-                let ok = cx.update(|cx| {
-                    let acts = std::mem::take(&mut host.borrow_mut().acts);
-                    for (e, a) in &acts {
-                        if host.borrow().is_shown(*e) && a(&req, cx) {
-                            break;
-                        }
-                    }
-                    host.borrow_mut().acts.splice(0..0, acts);
-                });
+                let ok = cx.update(|cx| dispatch(cx, &host, &req, |cx, hd| { let _ = handle.update(cx, |_, window, _| window.focus(&hd)); }));
                 if ok.is_err() {
                     return;
                 }
@@ -117,6 +116,40 @@ fn start(window: &mut Window, cx: &mut App, label: &str, a11y: Option<A11y>, rx:
         }
     })
     .detach();
+}
+
+/// Runs one request from outside: focus first (`focus` gives the input its handle), then the screens' `act`.
+fn dispatch(cx: &mut App, host: &Rc<RefCell<Host>>, req: &ActionRequest, focus: impl FnOnce(&mut App, FocusHandle)) {
+    if let Some(handle) = focus_target(cx, host, req) {
+        focus(cx, handle);
+    }
+    let acts = std::mem::take(&mut host.borrow_mut().acts);
+    for (e, a) in &acts {
+        if host.borrow().is_shown(*e) && a(req, cx) {
+            break;
+        }
+    }
+    host.borrow_mut().acts.splice(0..0, acts);
+}
+
+/// Handles `req` as if assistive tech had sent it to this window, at once instead of from the queue: for tests (called
+/// from inside the window's update, where the queue's own path, which updates the window, can't run).
+pub fn perform(cx: &mut App, window: &mut Window, req: ActionRequest) {
+    if let Some(host) = host_of(cx, window.window_handle().window_id()) {
+        dispatch(cx, &host, &req, |_, handle| window.focus(&handle));
+    }
+}
+
+/// The input a Focus, or a set-value, from outside is for: its handle.
+fn focus_target(cx: &App, host: &Rc<RefCell<Host>>, req: &ActionRequest) -> Option<FocusHandle> {
+    if !matches!(req.action, gpui_a11y::accesskit::Action::Focus | gpui_a11y::accesskit::Action::SetValue) {
+        return None;
+    }
+    let h = host.borrow();
+    h.handles
+        .iter()
+        .filter(|(e, _)| h.is_shown(*e))
+        .find_map(|(_, f)| f(cx).into_iter().find(|(n, _)| *n == req.target_node).map(|(_, hd)| hd))
 }
 
 /// Adds a screen's nodes to the tree of the window attached last (call it right after `attach`, in the same open
@@ -142,6 +175,8 @@ fn add_to<V: Screen>(host: &Rc<RefCell<Host>>, screen: &Entity<V>) {
     h.fragments.push((id, Box::new(move |cx| w.upgrade().map(|e| e.read(cx).fragment(cx)))));
     let w = weak.clone();
     h.foci.push((id, Box::new(move |window, cx| w.upgrade().and_then(|e| e.read(cx).focus(window, cx)))));
+    let w = weak.clone();
+    h.handles.push((id, Box::new(move |cx| w.upgrade().map(|e| e.read(cx).focus_handles(cx)).unwrap_or_default())));
     h.acts.push((id, Box::new(move |req, cx| weak.update(cx, |v, cx| v.act(req, cx)).unwrap_or(false))));
 }
 
@@ -174,28 +209,10 @@ pub fn request<V: 'static>(window: &mut Window, cx: &mut Context<V>) {
     window.on_next_frame(move |window, cx| send(&host, window, cx));
 }
 
-/// Experiment, for headless key tests: `POINTMAN_A11Y_ASSUME_KEY=1` reports the window as key to accessibility even
-/// when it isn't, so an AXFocusedUIElement query can answer without the app taking the keyboard.
-fn assume_key() -> bool {
-    std::env::var("POINTMAN_A11Y_ASSUME_KEY").is_ok_and(|v| v == "1")
-}
-
-/// Experiment: `POINTMAN_A11Y_FORWARD_FOCUS=1` makes GPUIWindow answer AXFocusedUIElement from its content view (what
-/// accesskit_macos's `add_focus_forwarder_to_window_class` is for), once per process.
-fn forward_focus_once() {
-    #[cfg(target_os = "macos")]
-    {
-        static ONCE: std::sync::Once = std::sync::Once::new();
-        if std::env::var("POINTMAN_A11Y_FORWARD_FOCUS").is_ok_and(|v| v == "1") {
-            ONCE.call_once(|| unsafe { accesskit_macos::add_focus_forwarder_to_window_class("GPUIWindow") });
-        }
-    }
-}
-
 fn send(host: &Rc<RefCell<Host>>, window: &mut Window, cx: &mut App) {
     let h = host.borrow();
     let Some(a11y) = &h.a11y else { return };
-    a11y.set_window_focused(window.is_window_active() || assume_key());
+    a11y.set_window_focused(window.is_window_active());
     let (nodes, focus) = build(&h, cx, window.bounds().size, Some(window));
     a11y.update(TreeUpdate { nodes, tree: Some(TreeInfo::new(NodeId(0))), tree_id: TreeId::ROOT, focus });
 }

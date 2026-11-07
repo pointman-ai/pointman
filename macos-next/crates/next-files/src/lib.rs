@@ -1433,6 +1433,10 @@ impl Screen for FilesView {
         None
     }
 
+    fn focus_handles(&self, cx: &App) -> Vec<(NodeId, gpui::FocusHandle)> {
+        vec![(NodeId(A_COMPOSER), self.composer.focus_handle(cx))]
+    }
+
     fn fragment(&self, cx: &App) -> Fragment {
         let rects = self.rects.borrow();
         let mut nodes: Vec<(NodeId, Node)> = vec![];

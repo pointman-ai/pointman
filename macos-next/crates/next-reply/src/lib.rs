@@ -602,6 +602,14 @@ impl Screen for ReplyBox {
         self.rects.clone()
     }
 
+    fn focus(&self, window: &Window, cx: &App) -> Option<NodeId> {
+        self.input.focus_handle(cx).is_focused(window).then_some(NodeId(A_INPUT))
+    }
+
+    fn focus_handles(&self, cx: &App) -> Vec<(NodeId, gpui::FocusHandle)> {
+        vec![(NodeId(A_INPUT), self.input.focus_handle(cx))]
+    }
+
     fn fragment(&self, cx: &App) -> Fragment {
         let rects = self.rects.borrow();
         let mut nodes: Vec<(NodeId, Node)> = vec![];

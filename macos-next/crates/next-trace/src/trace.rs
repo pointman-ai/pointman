@@ -1292,6 +1292,10 @@ impl Screen for TraceView {
         None
     }
 
+    fn focus_handles(&self, cx: &App) -> Vec<(NodeId, gpui::FocusHandle)> {
+        vec![(NodeId(A_FILTER), self.filter.focus_handle(cx))]
+    }
+
     fn fragment(&self, cx: &App) -> Fragment {
         let rects = self.rects.borrow();
         let mut nodes = vec![];
@@ -1595,6 +1599,41 @@ mod tests {
             window.focus(&v.read(cx).focus);
             window.draw(cx).clear();
             assert_eq!(next_ui::a11y::focused(cx, window), NodeId(A_ROW0), "the selected row");
+        });
+    }
+
+    #[gpui::test]
+    fn a_focus_request_on_the_filter_gives_the_input_gpui_focus(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            next_theme::install(cx, "night");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let (v, cx) = cx.add_window_view(|_, cx| TraceViewHost(new(next_board::fixture(), Some("thr_28818".into()), cx)));
+        let v = v.read_with(cx, |h, _| h.0.clone());
+        let req = |action, data| accesskit::ActionRequest {
+            action,
+            target_tree: accesskit::TreeId::ROOT,
+            target_node: NodeId(A_FILTER),
+            data,
+        };
+        cx.update(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "test");
+            next_ui::a11y::add_screen(cx, &v);
+            window.focus(&v.read(cx).focus);
+            window.draw(cx).clear();
+            assert!(!v.read(cx).filter.focus_handle(cx).is_focused(window));
+            next_ui::a11y::perform(cx, window, req(A11yAction::Focus, None));
+            window.draw(cx).clear();
+            assert!(v.read(cx).filter.focus_handle(cx).is_focused(window), "Focus puts GPUI's focus on the input");
+            assert_eq!(next_ui::a11y::focused(cx, window), NodeId(A_FILTER));
+            // set-value on an input focuses it too
+            window.focus(&v.read(cx).focus);
+            window.draw(cx).clear();
+            let data = Some(accesskit::ActionData::Value("openrouter".into()));
+            next_ui::a11y::perform(cx, window, req(A11yAction::SetValue, data));
+            window.draw(cx).clear();
+            assert!(v.read(cx).filter.focus_handle(cx).is_focused(window));
+            assert_eq!(v.read(cx).filter.read(cx).value(), "openrouter");
         });
     }
 
