@@ -13,7 +13,6 @@ next-theme.workspace = true
 next-actions.workspace = true
 next-ui.workspace = true
 serde_json.workspace = true
-toml.workspace = true
 unicode-segmentation.workspace = true
 
 [dev-dependencies]

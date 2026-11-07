@@ -1,6 +1,7 @@
 //! The app's own settings, a TOML file: `theme` (a theme's id, or "automatic"), `zoom` (a fraction, 0.5-2.0),
-//! `notifications` (banners for mentions, DMs and replies; on unless false) and `[keys]`, where an action's id is a
-//! list of keys: `go.inbox = ["opt+cmd+9"]` or `"go.inbox" = [...]`.
+//! `notifications` (banners for mentions, DMs and replies; on unless false), `compose.vim` (vim keys in the reply box;
+//! off unless true) and `[keys]`, where an action's id is a list of keys: `go.inbox = ["opt+cmd+9"]` or
+//! `"go.inbox" = [...]`.
 //! The app looks at the file every couple of seconds and takes what changed, so a remap needs no restart.
 //! Later this is core's `app.toml` through the client; the shape (`app.keys.<id>`) is the same.
 
@@ -12,12 +13,14 @@ pub struct Settings {
     pub theme: String,
     pub zoom: f32,
     pub notifications: bool,
+    /// `[compose] vim`: the reply box's vim keys (the Mac's `app.compose.vim`)
+    pub vim: bool,
     pub keys: HashMap<String, Vec<String>>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { theme: "automatic".into(), zoom: 1.0, notifications: true, keys: HashMap::new() }
+        Settings { theme: "automatic".into(), zoom: 1.0, notifications: true, vim: false, keys: HashMap::new() }
     }
 }
 
@@ -60,6 +63,7 @@ impl Settings {
         if let Some(n) = v.get("notifications").and_then(|n| n.as_bool()) {
             s.notifications = n;
         }
+        s.vim = v.get("compose").and_then(|c| c.get("vim")).and_then(|b| b.as_bool()).unwrap_or(false);
         if let Some(k) = v.get("keys") {
             flatten("", k, &mut s.keys);
         }
@@ -118,6 +122,20 @@ pub fn with_field(text: &str, key: &str, value: &str) -> String {
         out.insert(0, line);
     }
     out.join("\n") + "\n"
+}
+
+/// `text` with `key = value` in its `[table]` (made if missing; `table.key = …` on a top line counts too), everything
+/// else as it was: `[compose] vim = true`. `value` is TOML. A file that isn't TOML is left alone: the error says so.
+pub fn with_table_field(text: &str, table: &str, key: &str, value: &str) -> Result<String, String> {
+    let mut doc: toml_edit::DocumentMut =
+        text.parse().map_err(|e: toml_edit::TomlError| format!("the settings file isn't TOML: {}", e.message()))?;
+    let value: toml_edit::Value = value.parse().map_err(|_| format!("{value} isn't a TOML value"))?;
+    if !doc.contains_key(table) {
+        doc.insert(table, toml_edit::table());
+    }
+    let t = doc[table].as_table_like_mut().ok_or(format!("{table} in the settings file isn't a table"))?;
+    t.insert(key, toml_edit::Item::Value(value));
+    Ok(doc.to_string())
 }
 
 /// `text` with your keys for the action `id` in `[keys]`, as `"go.inbox" = ["opt+cmd+9"]` (an empty list: no key at
@@ -228,6 +246,25 @@ mod tests {
         assert!(edit(&p, |_| Err("no".into())).is_err());
         assert_eq!(Settings::load_from(&p).theme, "dusk");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn vim_keys_are_off_unless_true_and_written_in_their_table() {
+        assert!(!Settings::parse("").vim);
+        assert!(Settings::parse("[compose]\nvim = true").vim);
+        assert!(Settings::parse("compose.vim = true\nzoom = 1.25").vim);
+        assert!(!Settings::parse("[compose]\nvim = \"yes\"").vim);
+        let t = with_table_field("# mine\nzoom = 1.5\n[keys]\ngo.inbox = [\"opt+cmd+9\"]\n", "compose", "vim", "true").unwrap();
+        let s = Settings::parse(&t);
+        assert!(s.vim, "{t}");
+        assert_eq!((s.zoom, s.keys["go.inbox"].clone()), (1.5, vec!["opt+cmd+9".to_string()]));
+        assert!(t.contains("# mine"), "{t}");
+        let t = with_table_field(&t, "compose", "vim", "false").unwrap();
+        assert!(!Settings::parse(&t).vim);
+        assert_eq!(t.matches("vim").count(), 1, "said once: {t}");
+        let t = with_table_field("compose.vim = true\n", "compose", "vim", "false").unwrap();
+        assert!(!Settings::parse(&t).vim, "a dotted key is the same setting: {t}");
+        assert!(with_table_field("not toml [", "compose", "vim", "true").is_err());
     }
 
     #[test]

@@ -147,8 +147,7 @@ pub fn view(board: SharedBoard, cx: &mut App) -> Entity<ReplyBox> {
 /// The settings file's `compose.vim` (`[compose] vim = true`): the vim keys in the box, off unless it's true. The Mac's
 /// `app.compose.vim`, as Next's file names settings without `app.`.
 pub fn vim_setting(settings: &str) -> bool {
-    let Ok(v) = settings.parse::<toml::Table>() else { return false };
-    v.get("compose").and_then(|c| c.get("vim")).and_then(|b| b.as_bool()).unwrap_or(false)
+    next_theme::settings::Settings::parse(settings).vim
 }
 
 pub fn view_with(board: SharedBoard, drafts: Drafts, cx: &mut App) -> Entity<ReplyBox> {

@@ -331,7 +331,7 @@ impl SettingsView {
     pub fn activate(&mut self, window: Option<&Window>, cx: &mut Context<Self>) {
         let Some(row) = self.stop.and_then(|i| self.rows.get(i)).cloned() else { return };
         match row.kind {
-            Kind::Toggle { on, .. } => self.set_notifications(!on, cx),
+            Kind::Toggle { on, .. } => self.toggle(row.id.as_deref(), !on, cx),
             Kind::Key { action, .. } => self.record(action, false, window, cx),
             _ => {}
         }
@@ -361,8 +361,22 @@ impl SettingsView {
         cx.notify();
     }
 
+    /// A switch's row (by its id) turned on or off.
+    fn toggle(&mut self, id: Option<&str>, on: bool, cx: &mut Context<Self>) {
+        match id {
+            Some("general.vim") => self.set_vim(on, cx),
+            _ => self.set_notifications(on, cx),
+        }
+    }
+
     pub fn set_notifications(&mut self, on: bool, cx: &mut Context<Self>) {
         let r = settings::edit(&self.file, |t| Ok(settings::with_field(t, "notifications", if on { "true" } else { "false" })));
+        self.saved(r, cx);
+    }
+
+    /// The reply box's vim keys (`[compose] vim`): the app's open box switches within a couple of seconds.
+    pub fn set_vim(&mut self, on: bool, cx: &mut Context<Self>) {
+        let r = settings::edit(&self.file, |t| settings::with_table_field(t, "compose", "vim", if on { "true" } else { "false" }));
         self.saved(r, cx);
     }
 
@@ -953,7 +967,8 @@ impl SettingsView {
                 )
                 .on_click(cx.listener(move |v, _, _, cx| {
                     v.select(ix, cx);
-                    v.set_notifications(!on, cx);
+                    let id = v.rows.get(ix).and_then(|r| r.id.clone());
+                    v.toggle(id.as_deref(), !on, cx);
                 }))
                 .into_any_element(),
             Kind::Choice { title, options, current } => self
@@ -1477,7 +1492,7 @@ impl Screen for SettingsView {
                 match (row.kind, action) {
                     (Kind::Toggle { on, .. }, A11yAction::Click) => {
                         self.select(ix, cx);
-                        self.set_notifications(!on, cx);
+                        self.toggle(row.id.as_deref(), !on, cx);
                     }
                     (Kind::Key { action, .. }, A11yAction::Click) => {
                         self.select(ix, cx);

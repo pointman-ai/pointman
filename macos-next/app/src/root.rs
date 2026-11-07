@@ -105,6 +105,7 @@ pub struct Root {
 impl Root {
     pub fn new(board: SharedBoard, settings: Settings, window: &mut Window, cx: &mut Context<Self>) -> Root {
         let reply = next_reply::view(board.clone(), cx);
+        reply.update(cx, |r, cx| r.set_vim(settings.vim, cx));
         cx.subscribe(&reply, |r: &mut Root, _, e: &Sent, cx| r.sent(&e.0, cx)).detach();
         cx.subscribe_in(&reply, window, |r: &mut Root, _, _: &next_reply::Left, window, cx| {
             // Esc with no list open: the keys go back to the posts, the draft kept
@@ -315,16 +316,24 @@ impl Root {
 
     // ---- settings
 
-    /// Takes what changed in the settings file: your keys, the theme, the zoom.
+    /// Takes what changed in the settings file (Settings writes it, or you do by hand).
     pub fn check_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let seen = Settings::mtime();
         if seen == self.settings_seen {
             return;
         }
         self.settings_seen = seen;
-        let s = Settings::load();
+        self.take_settings(Settings::load(), window, cx);
+    }
+
+    /// What changed in the settings: your keys, the theme, the zoom, the reply box's vim keys (the open box switches,
+    /// its text kept).
+    pub fn take_settings(&mut self, s: Settings, window: &mut Window, cx: &mut Context<Self>) {
         if s == self.settings {
             return;
+        }
+        if s.vim != self.settings.vim {
+            self.reply.update(cx, |r, cx| r.set_vim(s.vim, cx));
         }
         let keys_changed = self.keys.adopt(&s.keys);
         if s.theme != self.settings.theme {
@@ -1092,6 +1101,43 @@ mod tests {
         root.update(cx, |r, _| r.open_place(Place::Channel(channel.clone())));
         cx.update(|window, cx| window.draw(cx).clear());
         assert!(ids(cx, window).iter().any(in_posts));
+    }
+
+    #[gpui::test]
+    fn the_vim_setting_switches_the_open_reply_box(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            next_theme::install(cx, "day");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(next_board::fixture(), Settings::default(), window, cx)
+        });
+        let mode = |cx: &mut gpui::VisualTestContext| cx.read_entity(&root, |r, cx| r.reply.read(cx).vim_mode());
+        let text = |cx: &mut gpui::VisualTestContext| cx.read_entity(&root, |r, cx| r.reply.read(cx).text(cx));
+        root.update(cx, |r, cx| r.reply.update(cx, |b, cx| b.open(Target::thread("thr_28818"), cx)));
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert_eq!(mode(cx), None, "off, as the settings start");
+        cx.simulate_input("hi");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(text(cx), "hi");
+
+        // turned on (Settings › General › Vim keys writes the file; check_settings reads it into take_settings)
+        let on = Settings { vim: true, ..Settings::default() };
+        root.update_in(cx, |r, window, cx| r.take_settings(on.clone(), window, cx));
+        assert_eq!(mode(cx), Some(next_reply::vim::Mode::Insert), "the open box has the vim keys, typing");
+        root.update(cx, |r, cx| r.reply.update(cx, |b, cx| b.focus(cx)));
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.simulate_keystrokes("escape");
+        assert_eq!(mode(cx), Some(next_reply::vim::Mode::Normal), "Esc: normal mode, the box keeps the keys");
+        cx.simulate_keystrokes("x");
+        assert_eq!(text(cx), "h", "x in normal mode");
+
+        // and off: letters type again, the text kept
+        root.update_in(cx, |r, window, cx| r.take_settings(Settings::default(), window, cx));
+        assert_eq!(mode(cx), None);
+        cx.simulate_input("o");
+        assert_eq!(text(cx), "ho");
     }
 
     #[gpui::test]
