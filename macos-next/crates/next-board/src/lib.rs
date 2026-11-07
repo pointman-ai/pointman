@@ -89,7 +89,9 @@ pub trait Board {
     fn panes(&self) -> Vec<Pane>;
     /// the terminals open on your machines (a shell, an agent's session), newest first; their bytes come on the
     /// stream (`term` frames), not from here
-    fn terminals(&self) -> Vec<Terminal>;
+    fn terminals(&self) -> Vec<Terminal> {
+        Vec::new()
+    }
     /// a thread's posts, oldest first
     fn posts(&self, thread: &str) -> Vec<Post>;
     /// what's around a thread's posts (ListPosts' `activity`): each post's reactions, side thread and the references its
