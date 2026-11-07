@@ -243,6 +243,16 @@ pub async fn run(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, n: usize
     let spikes: Vec<(usize, f64)> = fr.iter().enumerate().filter(|(_, x)| x.total > 16.0).map(|(i, x)| (i % 60, x.total)).collect();
     rows.push(serde_json::json!({"name": "scroll spikes (frame in fling, ms)", "spikes": spikes}));
 
+    // term2's long trace (thr_47000: 5,000 rows over 10 pages): j-steps down, then k-steps up through the older pages
+    let _ = h.update(cx, |r, _, cx| r.bench_open_trace("thr_47000", cx));
+    settle(cx, 800).await;
+    let mut tr = vec![];
+    for k in 0..(n * 3).min(300) {
+        let by: isize = if k < (n * 3).min(300) / 2 { 4 } else { -4 };
+        tr.push(timed(cx, h, move |r, _, cx| r.bench_trace_step(by, cx)).await);
+    }
+    rows.push(row("trace thr_47000 scrolling (rows stepped per frame)", &tr));
+
     let json = serde_json::json!({"n": n, "rows": rows, "build": if cfg!(debug_assertions) { "debug" } else { "release" }});
     let _ = std::fs::write(&out, serde_json::to_string_pretty(&json).unwrap());
     println!("{}", serde_json::to_string_pretty(&json).unwrap());

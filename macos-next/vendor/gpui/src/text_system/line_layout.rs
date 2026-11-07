@@ -401,6 +401,12 @@ pub(crate) struct LineLayoutCache {
 
 const RETAINED_MAX: usize = 20_000;
 
+/// POINTMAN_NEXT_KEEP=0 turns the kept cache off (for A/B)
+fn keep() -> bool {
+    static KEEP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *KEEP.get_or_init(|| !std::env::var("POINTMAN_NEXT_KEEP").is_ok_and(|v| v == "0"))
+}
+
 #[derive(Default)]
 struct FrameCache {
     lines: FxHashMap<Arc<CacheKey>, Arc<LineLayout>>,
@@ -570,7 +576,7 @@ impl LineLayoutCache {
             current_frame.lines.insert(key.clone(), layout.clone());
             current_frame.used_lines.push(key);
             layout
-        } else if let Some((key, layout)) = self.retained.lock().get_key_value(key).map(|(k, v)| (k.clone(), v.clone())) {
+        } else if let Some((key, layout)) = keep().then(|| self.retained.lock().get_key_value(key).map(|(k, v)| (k.clone(), v.clone()))).flatten() {
             crate::frame_stats::count("text: line from the kept cache");
             current_frame.lines.insert(key.clone(), layout.clone());
             current_frame.used_lines.push(key);
@@ -602,7 +608,9 @@ impl LineLayoutCache {
                 force_width,
             });
             let layout = Arc::new(layout);
-            self.retained.lock().insert(key.clone(), layout.clone());
+            if keep() {
+                self.retained.lock().insert(key.clone(), layout.clone());
+            }
             current_frame.lines.insert(key.clone(), layout.clone());
             current_frame.used_lines.push(key);
             layout

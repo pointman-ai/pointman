@@ -106,9 +106,11 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
     }
 
     let gutter = if item.show_header {
-        avatar(&name, agent, &p).into_any_element()
+        // the face is 2.0 rem and the column 2.2: the margin takes the rest, so the gutter is one node, not two
+        avatar(&name, agent, &p).flex_none().mr(rems(0.2)).into_any_element()
     } else {
         div()
+            .flex_none()
             .w(rems(2.2))
             .pt(rems(0.2))
             .text_size(rems(0.62))
@@ -129,7 +131,7 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
         .py(rems(if item.show_header { 0.55 } else { 0.1 }))
         .hover(|s| s.bg(with_alpha(p.text, 0.04)))
         .child(track(&ctx.rects, base))
-        .child(div().w_full().max_w(rems(41.0)).flex().gap(rems(0.75)).child(div().flex_none().w(rems(2.2)).child(gutter)).child(body))
+        .child(div().w_full().max_w(rems(41.0)).flex().gap(rems(0.75)).child(gutter).child(body))
         .into_any_element()
 }
 
@@ -138,7 +140,7 @@ fn tag(p: &Palette, text: &str) -> impl IntoElement + use<> {
 }
 
 /// A face: the first letter of the name on a colour the name picks; agents carry a ✦.
-pub fn avatar(name: &str, agent: bool, p: &Palette) -> impl IntoElement + use<> {
+pub fn avatar(name: &str, agent: bool, p: &Palette) -> gpui::Div {
     let hash = name.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32));
     let color = blocks::series_color(p, hash as usize);
     div()
