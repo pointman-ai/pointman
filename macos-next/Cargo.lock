@@ -3651,6 +3651,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "next-workflows"
+version = "0.0.0"
+dependencies = [
+ "gpui",
+ "gpui-a11y",
+ "next-actions",
+ "next-board",
+ "next-theme",
+ "next-ui",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "nix"
 version = "0.29.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
