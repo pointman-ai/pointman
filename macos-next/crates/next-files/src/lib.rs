@@ -696,12 +696,17 @@ impl FilesView {
         }
     }
 
-    /// Actual Size, Zoom In, Zoom Out (0, 1, -1) on the open image, about its middle: false with no image open, so the
-    /// app zooms instead.
+    /// Actual Size, Zoom In, Zoom Out (0, 1, -1) on the open image or PDF, about its middle: false with neither
+    /// shown, so the app zooms instead.
     pub fn zoom_key(&mut self, by: i32, cx: &mut Context<Self>) -> bool {
-        let Some((fit, bx, _)) = self.image_geometry() else { return false };
-        self.set_zoom(self.zoom.stepped(by, fit, bx), cx);
-        true
+        if let Some((fit, bx, _)) = self.image_geometry() {
+            self.set_zoom(self.zoom.stepped(by, fit, bx), cx);
+            return true;
+        }
+        // a PDF zooms in its own view (native::zoom_key); a video doesn't zoom yet
+        let pdf = self.file.as_ref().is_some_and(|f| kind_name(f) == "document")
+            && self.shown_version().and_then(main).is_some_and(|r| r.mime == "application/pdf");
+        pdf && self.comparing.is_none() && native::zoom_key(VIEWER, by)
     }
 
     /// A scroll anywhere on the screen, before the page has it: over the image it zooms at the pointer or pans, as its
@@ -2493,6 +2498,9 @@ mod tests {
             // with no image open the keys are the app's
             v.step(1, cx);
             assert!(!v.run("view.zoom_in", cx), "a video: the app zooms");
+            v.step(1, cx);
+            assert_eq!(v.file().unwrap().name, "plan.pdf");
+            assert!(!v.run("view.zoom_in", cx), "a PDF with no Mac view to zoom (a test has none): the app's");
         });
     }
 

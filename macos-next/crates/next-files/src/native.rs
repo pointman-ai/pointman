@@ -6,6 +6,11 @@
 //! `frame_start()` before its slots and `frame_end()` after them: a slot not painted this frame is hidden, and its
 //! player paused. A view is drawn over GPUI's, so nothing of GPUI's can sit on top of it.
 //!
+//! A PDF zooms as ZoomingPDFView does (MediaViews.swift): from fit to 12 times it, its pinch too; ⌘-scroll zooms it
+//! at the pointer (a scroll still scrolls its pages), and `zoom_key` is View › Actual Size, Zoom In and Zoom Out. The
+//! scrolls are read from the app's queue before the view has them (an AppKit monitor, as MediaEvents.swift's), each
+//! gesture's use kept to its end (zoom::ScrollLatch).
+//!
 //! One window: `attach(window)` once, when it opens. Elsewhere than a Mac, a slot draws nothing.
 
 use std::path::{Path, PathBuf};
@@ -103,6 +108,11 @@ pub fn reveal(path: &Path) -> bool {
     imp::reveal(path)
 }
 
+/// Actual Size, Zoom In, Zoom Out (0, 1, -1) on a PDF slot that shows, about its middle: false with none.
+pub fn zoom_key(id: &str, by: i32) -> bool {
+    imp::zoom_key(id, by)
+}
+
 #[cfg(not(target_os = "macos"))]
 mod imp {
     use super::*;
@@ -121,15 +131,20 @@ mod imp {
         false
     }
     pub fn set_muted(_: bool) {}
+    pub fn zoom_key(_: &str, _: i32) -> bool {
+        false
+    }
 }
 
 #[cfg(target_os = "macos")]
 mod imp {
     use super::*;
+    use crate::zoom::{self, Phase, ScrollUse};
+    use block2::RcBlock;
     use objc2::MainThreadMarker;
     use objc2::rc::Retained;
-    use objc2::runtime::ProtocolObject;
-    use objc2_app_kit::{NSView, NSWorkspace};
+    use objc2::runtime::{AnyObject, ProtocolObject};
+    use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags, NSEventPhase, NSView, NSWorkspace};
     use objc2_av_foundation::AVPlayer;
     use objc2_av_kit::{AVPlayerView, AVPlayerViewControlsStyle};
     use objc2_core_media::CMTime;
@@ -139,6 +154,7 @@ mod imp {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
+    use std::ptr::NonNull;
 
     struct Slot {
         content: Content,
@@ -156,6 +172,9 @@ mod imp {
         static SLOTS: RefCell<HashMap<String, Slot>> = RefCell::new(HashMap::new());
         static FRAME: Cell<u64> = const { Cell::new(0) };
         static MUTED: Cell<bool> = Cell::new(std::env::var("POINTMAN_NEXT_MUTE").is_ok_and(|v| v == "1"));
+        /// the scrolls over a PDF, from the app's queue, and the gesture's use so far
+        static MONITOR: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
+        static LATCH: RefCell<zoom::ScrollLatch> = RefCell::new(zoom::ScrollLatch::default());
     }
 
     pub fn set_muted(muted: bool) {
@@ -182,6 +201,138 @@ mod imp {
             let v: Option<Retained<NSView>> = unsafe { Retained::retain(a.ns_view.as_ptr() as *mut NSView) };
             PARENT.with(|p| *p.borrow_mut() = v);
         }
+        MONITOR.with(|m| {
+            if m.borrow().is_some() {
+                return;
+            }
+            // nil: taken, the view doesn't scroll
+            let block = RcBlock::new(|e: NonNull<NSEvent>| -> *mut NSEvent {
+                if scrolled(unsafe { e.as_ref() }) { std::ptr::null_mut() } else { e.as_ptr() }
+            });
+            *m.borrow_mut() =
+                unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::ScrollWheel, &block) };
+        });
+    }
+
+    /// A scroll in the app, before any view has it: over a PDF that shows, ⌘ at its gesture's first move zooms it at
+    /// the pointer (not its momentum: a zoom doesn't coast); anything else goes on. True: taken.
+    fn scrolled(e: &NSEvent) -> bool {
+        let Some(m) = mtm() else { return false };
+        // the PDF under the pointer, in the window the slots are in (None: the slots are busy being placed)
+        let Some((in_window, pdf)) = PARENT.with(|p| {
+            let p = p.try_borrow().ok()?;
+            let parent = p.as_ref()?;
+            let here = e.window(m).zip(parent.window()).is_some_and(|(a, b)| std::ptr::eq(&*a, &*b));
+            let at = parent.convertPoint_fromView(e.locationInWindow(), None);
+            SLOTS.with(|s| {
+                let s = s.try_borrow().ok()?;
+                let pdf = s.values().find_map(|sl| {
+                    let shows = !sl.container.isHidden() && contains(sl.container.frame(), at);
+                    sl.pdf.clone().filter(|_| shows && here)
+                });
+                Some((here, pdf))
+            })
+        }) else {
+            return false;
+        };
+        if !in_window {
+            return false;
+        }
+        let phase = e.phase();
+        let phase = if phase.contains(NSEventPhase::Began) || phase.contains(NSEventPhase::MayBegin) {
+            Phase::Started
+        } else if phase.contains(NSEventPhase::Ended) || phase.contains(NSEventPhase::Cancelled) {
+            Phase::Ended
+        } else {
+            Phase::Moved
+        };
+        let precise = e.hasPreciseScrollingDeltas();
+        let k = if precise { 1. } else { 12. }; // a wheel's click: 12 points
+        let (dx, dy) = (e.scrollingDeltaX() * k, e.scrollingDeltaY() * k);
+        let command = e.modifierFlags().contains(NSEventModifierFlags::Command);
+        let Ok(taken) = LATCH.with(|l| {
+            l.try_borrow_mut().map(|mut l| {
+                l.take(phase, precise, dx != 0. || dy != 0., pdf.is_some(), e.timestamp(), || {
+                    if command { ScrollUse::Zoom } else { ScrollUse::Pass }
+                })
+            })
+        }) else {
+            return false;
+        };
+        if taken.used != ScrollUse::Zoom {
+            return false;
+        }
+        if let Some(pdf) = pdf.filter(|_| !taken.momentum) {
+            unsafe {
+                let at = pdf.convertPoint_fromView(e.locationInWindow(), None);
+                zoom_pdf(&pdf, pdf.scaleFactor() * zoom::scrolled(dy as f32) as f64, Some(at));
+            }
+        }
+        true
+    }
+
+    fn contains(r: NSRect, p: NSPoint) -> bool {
+        p.x >= r.origin.x && p.x <= r.origin.x + r.size.width && p.y >= r.origin.y && p.y <= r.origin.y + r.size.height
+    }
+
+    /// Fit at the least, 12 times it at the most, the pinch's too.
+    unsafe fn bound(pdf: &PDFView) {
+        let fit = unsafe { pdf.scaleFactorForSizeToFit() };
+        if fit <= 0. {
+            return;
+        }
+        unsafe {
+            if pdf.minScaleFactor() != fit {
+                pdf.setMinScaleFactor(fit);
+            }
+            if pdf.maxScaleFactor() != fit * zoom::MOST as f64 {
+                pdf.setMaxScaleFactor(fit * zoom::MOST as f64);
+            }
+        }
+    }
+
+    /// Zoomed to `to`, what's under `at` (in the view; None: its middle) kept there.
+    unsafe fn zoom_pdf(pdf: &PDFView, to: f64, at: Option<NSPoint>) {
+        unsafe {
+            bound(pdf);
+            let b = pdf.bounds();
+            let at = at.unwrap_or(NSPoint::new(b.origin.x + b.size.width / 2., b.origin.y + b.size.height / 2.));
+            let s = to.max(pdf.minScaleFactor()).min(pdf.maxScaleFactor());
+            let clip = pdf.documentView().and_then(|d| d.enclosingScrollView()).map(|v| v.contentView());
+            let (Some(page), Some(clip)) = (pdf.pageForPoint_nearest(at, true), clip) else {
+                pdf.setScaleFactor(s);
+                return;
+            };
+            let view: &NSView = pdf;
+            let spot = pdf.convertPoint_toPage(at, &page);
+            pdf.setScaleFactor(s);
+            pdf.layoutDocumentView();
+            let was = clip.convertPoint_fromView(at, Some(view));
+            let now = clip.convertPoint_fromView(pdf.convertPoint_fromPage(spot, &page), Some(view));
+            let mut r = clip.bounds();
+            r.origin.x += now.x - was.x;
+            r.origin.y += now.y - was.y;
+            clip.scrollToPoint(clip.constrainBoundsRect(r).origin);
+            if let Some(v) = clip.enclosingScrollView() {
+                v.reflectScrolledClipView(&clip);
+            }
+        }
+    }
+
+    pub fn zoom_key(id: &str, by: i32) -> bool {
+        let pdf = SLOTS
+            .with(|s| s.try_borrow().ok()?.get(id).filter(|sl| !sl.container.isHidden()).and_then(|sl| sl.pdf.clone()));
+        let Some(pdf) = pdf else { return false };
+        unsafe {
+            if by == 0 {
+                // fit, as a new size fits it
+                bound(&pdf);
+                pdf.setScaleFactor(pdf.scaleFactorForSizeToFit());
+            } else {
+                zoom_pdf(&pdf, pdf.scaleFactor() * if by > 0 { 1.5 } else { 1. / 1.5 }, None);
+            }
+        }
+        true
     }
 
     type Made = (Retained<NSView>, Option<Retained<AVPlayer>>, Option<Retained<PDFView>>);
@@ -268,6 +419,7 @@ mod imp {
                                 // its scale was worked out at the frame it was made with: fit its width again
                                 unsafe {
                                     pdf.layoutDocumentView();
+                                    bound(pdf);
                                     pdf.setScaleFactor(pdf.scaleFactorForSizeToFit());
                                     if first {
                                         pdf.goToFirstPage(None);

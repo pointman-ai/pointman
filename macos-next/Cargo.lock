@@ -3717,6 +3717,7 @@ dependencies = [
 name = "next-files"
 version = "0.0.0"
 dependencies = [
+ "block2 0.6.2",
  "buffa",
  "buffa-types",
  "gpui",
