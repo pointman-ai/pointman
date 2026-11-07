@@ -164,6 +164,8 @@ pub struct FilesView {
     playhead: Option<f64>,
     /// the status line as last seen, and since when: it goes after a few seconds
     status_seen: (String, Option<Instant>),
+    /// Esc in the note: give the keys back to the screen at the next render
+    leave_composer: bool,
 }
 
 /// The screen, on a thread's files (the first of them open).
@@ -173,6 +175,12 @@ pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView>
         let composer = cx.new(|cx| TextInput::new(cx, "Add a note…"));
         cx.subscribe(&composer, |v: &mut FilesView, _, e: &Submitted, cx| {
             v.add_note(&e.0, cx);
+        })
+        .detach();
+        // Esc in the note keeps what's typed and gives the keys back to the screen
+        cx.subscribe(&composer, |v: &mut FilesView, _, _: &next_ui::text_input::Escaped, cx| {
+            v.leave_composer = true;
+            cx.notify();
         })
         .detach();
         let mut v = FilesView {
@@ -200,6 +208,7 @@ pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView>
             viewer_size: Cell::new(None),
             playhead: None,
             status_seen: (String::new(), None),
+            leave_composer: false,
         };
         // a playing video's time, for the stamp: drawn again when it moves
         cx.spawn(async move |this, cx| {
@@ -1374,6 +1383,10 @@ impl Render for FilesView {
         self.viewer_box = self.rects.borrow().get(&A_VIEWER).copied();
         forget(&self.rects, A_ROOT..A_END);
         a11y::request(window, cx);
+        if self.leave_composer {
+            self.leave_composer = false;
+            window.focus(&self.focus);
+        }
         let p = palette(cx).clone();
         let left = self.left(cx);
         let page = self.page(window, cx);
@@ -1820,7 +1833,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn esc_in_the_note_keeps_the_note_and_the_keys_stay_there(cx: &mut TestAppContext) {
+    fn esc_in_the_note_keeps_the_note_and_leaves_the_input(cx: &mut TestAppContext) {
         cx.update(|cx| {
             next_theme::install(cx, "night");
             next_ui::text_input::bind_keys(cx);
@@ -1829,17 +1842,20 @@ mod tests {
         let v = host.read_with(cx, |h, _| h.0.clone());
         cx.update(|window, cx| window.focus(&v.read(cx).composer.focus_handle(cx)));
         cx.simulate_input("Brighter");
-        // before the reply box: the screen ignores Esc while you type a note; nothing is cleared, sent or closed
+        // while typing, the screen's keys don't fire
+        cx.simulate_keystrokes("l");
+        v.read_with(cx, |v, _| assert_eq!(v.file().unwrap().id, "file_9001"));
         cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
         v.read_with(cx, |v, cx| {
-            assert_eq!(v.composer.read(cx).value(), "Brighter");
+            assert_eq!(v.composer.read(cx).value(), "Brighterl", "the note is kept");
             assert_eq!(v.notes().len(), 3, "nothing was sent");
             assert_eq!(v.file().unwrap().id, "file_9001");
         });
-        cx.update(|window, cx| assert!(v.read(cx).composer.focus_handle(cx).is_focused(window)));
-        // the screen's keys still don't fire while typing
-        cx.simulate_keystrokes("l");
-        v.read_with(cx, |v, cx| assert_eq!(v.file().unwrap().id, "file_9001", "{}", v.composer.read(cx).value()));
+        cx.update(|window, cx| {
+            assert!(!v.read(cx).composer.focus_handle(cx).is_focused(window), "focus left the input");
+            assert!(v.read(cx).focus.contains_focused(window, cx), "the screen has the keys");
+        });
     }
 
     #[gpui::test]
