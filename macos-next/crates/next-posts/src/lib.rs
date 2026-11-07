@@ -603,7 +603,8 @@ mod tests {
             next_ui::a11y::attach_untethered(window, cx, "test");
             next_ui::a11y::add_screen(cx, &view);
             window.draw(cx).clear();
-            assert_eq!(next_ui::a11y::focused(cx, window), NodeId(0), "nothing of ours has the focus");
+            // nothing has GPUI's focus: the window's root view (here the posts), never the window's own node
+            assert_eq!(next_ui::a11y::focused(cx, window), NodeId(A_ROOT), "nothing has the focus: the root view");
         });
         view.update(cx, |v, cx| v.select(Some(3), cx));
         cx.update(|window, cx| {

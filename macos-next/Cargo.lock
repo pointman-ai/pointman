@@ -3896,6 +3896,7 @@ dependencies = [
 name = "next-ui"
 version = "0.0.0"
 dependencies = [
+ "accesskit_consumer",
  "accesskit_macos",
  "gpui",
  "gpui-a11y",

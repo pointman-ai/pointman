@@ -138,6 +138,8 @@ pub struct Root {
     pub refs: Option<refs::Refs>,
     /// a click on one of its rows from the accessibility tree, opened on the next draw
     refs_deferred: Option<refs::Ref>,
+    /// the node Root last said had the keys (`Screen::focus`): the tree is sent again when they move to another
+    a11y_focus: Option<NodeId>,
 }
 
 impl Root {
@@ -206,6 +208,7 @@ impl Root {
             deferred: None,
             refs: None,
             refs_deferred: None,
+            a11y_focus: None,
         };
         root.refresh_rows();
         root.open_place(Place::Today);
@@ -1082,6 +1085,12 @@ impl Render for Root {
         }
         a11y::show_only(cx, self.window_id, &shown);
         self.scope_thread_panels(cx);
+        // the keys moved between the sidebar, the list and the posts while GPUI's focus stayed on the window's handle:
+        // the tree's focused node moves with them
+        let focus = Screen::focus(self, window, cx);
+        if std::mem::replace(&mut self.a11y_focus, focus) != focus {
+            a11y::request(window, cx);
+        }
         a11y::request_if_changed(window, cx);
         let sidebar = div()
             .relative()
@@ -1385,6 +1394,22 @@ impl Root {
 impl Screen for Root {
     fn rects(&self) -> Rects {
         self.rects.clone()
+    }
+
+    /// While the window's own handle has the keys, where they act (`area`): the sidebar, the thread list, or the open
+    /// thread's posts (the panels'). A screen that has GPUI's focus itself (the reply box, a terminal, a view) says so
+    /// instead; with neither, the tree's focus is Root's own top node, the window's root view (next-ui's fallback).
+    fn focus(&self, window: &Window, _cx: &App) -> Option<NodeId> {
+        if !self.focus.is_focused(window) {
+            return None;
+        }
+        let columns = !self.shows_view();
+        Some(match self.area {
+            Area::Sidebar if self.sidebar_shown => NodeId(A_SIDE),
+            Area::List if columns => NodeId(A_THREADS),
+            Area::Thread if columns => self.panels_focus(),
+            _ => NodeId(A_ROOT),
+        })
     }
 
     fn fragment(&self, _cx: &App) -> Fragment {
@@ -1818,6 +1843,75 @@ mod tests {
         assert_eq!(mode(cx), None);
         cx.simulate_input("o");
         assert_eq!(text(cx), "ho");
+    }
+
+    /// The node the window's tree says has the keys, and its role. It must be in the tree and not the window's own
+    /// node: for a window, macOS's adapter answers AXFocusedUIElement with nothing, and agent-desktop's headless `press`
+    /// then refuses to send keys ("no verified focused element").
+    fn ax_focus(cx: &mut gpui::VisualTestContext) -> (u64, Role) {
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.update(|window, cx| {
+            let id = a11y::focused(cx, window);
+            let nodes = a11y::nodes(cx, window.window_handle().window_id());
+            let role = nodes.iter().find(|(n, _)| *n == id).map(|(_, n)| n.role());
+            let role = role.unwrap_or_else(|| panic!("the focused node {} is in the tree", id.0));
+            assert_ne!(role, Role::Window, "the focused node is below the window");
+            (id.0, role)
+        })
+    }
+
+    #[gpui::test]
+    fn the_tree_has_a_focused_node_wherever_the_keys_are(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            next_theme::install(cx, "day");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let board = next_board::fixture();
+        let channel = {
+            let b = board.borrow();
+            b.channels().iter().find(|c| b.threads(&c.id).iter().any(|t| t.id == "thr_28818")).map(|c| c.id.clone()).expect("the planning thread's channel")
+        };
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(board, Settings::default(), window, cx)
+        });
+        cx.update(|_, cx| a11y::add_screen(cx, &root));
+        root.update(cx, |r, cx| r.reply.update(cx, |b, _| b.set_drafts(next_reply::drafts::Drafts::in_memory())));
+
+        // the window open, before main.rs gives it the keys: nothing has GPUI's focus, so the window's root view
+        assert_eq!(ax_focus(cx), (A_ROOT, Role::Group), "no focus: the root view");
+
+        // after launch: main.rs focuses the window's handle, and the keys are in the sidebar
+        root.update_in(cx, |r, window, _| window.focus(&r.focus));
+        assert_eq!(ax_focus(cx), (A_SIDE, Role::List), "after launch: the sidebar");
+
+        // the keys move to the list and back with GPUI's focus staying on the window's handle: the tree's focus follows
+        root.update_in(cx, |r, window, cx| r.run("focus.threads", window, cx));
+        assert_eq!(ax_focus(cx), (A_THREADS, Role::List), "the thread list");
+        root.update_in(cx, |r, window, cx| r.run("focus.sidebar", window, cx));
+        assert_eq!(ax_focus(cx), (A_SIDE, Role::List), "the sidebar again");
+
+        // a thread open and the reply box typing: its field
+        root.update(cx, |r, _| {
+            r.open_place(Place::Channel(channel));
+            let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("thr_28818")).expect("the thread");
+            r.open_item(ix);
+            r.area = Area::List;
+        });
+        assert_eq!(ax_focus(cx), (A_THREADS, Role::List), "the thread open, the keys in the list");
+        root.update_in(cx, |r, window, cx| r.run("list.reply", window, cx));
+        let (field, role) = ax_focus(cx);
+        assert!((110_000..120_000).contains(&field), "the reply box's field, not {field} ({role:?})");
+
+        // Esc out of the reply box: the keys go back to the posts, GPUI's focus to the window's handle
+        cx.simulate_keystrokes("escape");
+        assert_eq!(root.read_with(cx, |r, _| r.area), Area::Thread);
+        assert!(cx.update(|window, cx| root.read(cx).focus.is_focused(window)), "the window's handle has the keys");
+        assert_eq!(ax_focus(cx), (next_posts::post::A_ROOT, Role::List), "after Esc: the thread's posts");
+
+        // and the sidebar alone has them again
+        root.update_in(cx, |r, window, cx| r.run("focus.sidebar", window, cx));
+        assert_eq!(ax_focus(cx), (A_SIDE, Role::List), "the sidebar after the thread");
     }
 
     #[gpui::test]
