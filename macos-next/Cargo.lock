@@ -4832,6 +4832,7 @@ dependencies = [
  "next-trace",
  "next-ui",
  "next-workflows",
+ "serde_json",
 ]
 
 [[package]]

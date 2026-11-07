@@ -4,6 +4,7 @@
 mod menus;
 #[cfg(test)]
 mod esc_rule;
+mod layout;
 mod root;
 mod sidebar;
 mod terminals;
@@ -34,7 +35,11 @@ fn main() {
                 },
                 move |window, cx| {
                     next_ui::a11y::attach(window, cx, "Pointman Next");
-                    let root = cx.new(|cx| Root::new(board, settings, window, cx));
+                    let root = cx.new(|cx| {
+                        let mut root = Root::new(board, settings, window, cx);
+                        root.layouts = layout::Layouts::load_from(&layout::path());
+                        root
+                    });
                     next_ui::a11y::add_screen(cx, &root);
                     root
                 },
