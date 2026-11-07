@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::StreamExt;
-use next_board::{Board, Channel, Counts, DeviceState, Group, KeyCheck, Pane, Post, Project, Task, Terminal, TerminalStream, Thread, pb};
+use next_board::{Board, Channel, Counts, DeviceState, Group, KeyCheck, Node, Pane, Post, Project, Task, Terminal, TerminalStream, Thread, pb};
 use next_device::DeviceKey;
 use next_device::trust::MachineTrust;
 use pointman_client::{Client, Heard, Upstream};
@@ -34,6 +34,8 @@ enum Want {
     Read(String),
     /// your terminals open now (ListTerminals)
     Terminals,
+    /// the workspace's nodes, online or not (ListNodes)
+    Nodes,
     /// this Mac's device as core has it now (ListDevices)
     Device,
     Stop,
@@ -57,6 +59,8 @@ struct State {
     extra: HashMap<String, Thread>,
     /// your terminals open now, from all your devices
     terminals: Vec<Terminal>,
+    /// the workspace's nodes: whether each is online says whether its machine's terminals are Away
+    nodes: Vec<Node>,
     loaded: bool,
     error: Option<String>,
     asked: BTreeSet<Want>,
@@ -322,6 +326,13 @@ fn terminals_of(shared: &Shared, client: &Client) -> Result<(), String> {
     Ok(())
 }
 
+/// The workspace's nodes (ListNodes): a terminal on a machine none of whose nodes is online is Away.
+fn nodes_of(shared: &Shared, client: &Client) -> Result<(), String> {
+    let got: pb::ListNodesResponse = call(client, "ListNodes", json!({"page": {"limit": 200}}))?;
+    shared.state.lock().unwrap().nodes = got.nodes;
+    Ok(())
+}
+
 /// Whether core has this Mac's device in: its state in ListDevices, by its fingerprint.
 fn device_of(shared: &Shared, client: &Client) -> Result<(), String> {
     let Some(key) = shared.key.lock().unwrap().clone() else { return Ok(()) };
@@ -368,6 +379,9 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
             if let Err(e) = terminals_of(shared, client) {
                 eprintln!("pointman-next: your terminals: {e}");
             }
+            if let Err(e) = nodes_of(shared, client) {
+                eprintln!("pointman-next: the nodes: {e}");
+            }
             if shared.key.lock().unwrap().is_some() {
                 let _ = device_of(shared, client);
             }
@@ -375,6 +389,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
             Ok(())
         }
         Want::Terminals => terminals_of(shared, client),
+        Want::Nodes => nodes_of(shared, client),
         Want::Device => device_of(shared, client),
         Want::Lists => lists(shared, client),
         Want::Threads(c) => threads(shared, client, c),
@@ -531,6 +546,19 @@ fn apply(shared: &Shared, event: pb::Event) {
     match event.payload {
         // one of your devices changed: this Mac's may have been let in
         Some(P::DeviceUpdated(_)) => shared.want(Want::Device),
+        // a node came or went: its machine's terminals are Away or back
+        Some(P::NodeUpdated(n)) => match n.now.into_option() {
+            Some(now) => {
+                let mut st = shared.state.lock().unwrap();
+                match st.nodes.iter_mut().find(|x| x.id == now.id) {
+                    Some(slot) => *slot = now,
+                    None => st.nodes.push(now),
+                }
+                drop(st);
+                shared.changed();
+            }
+            None => shared.want(Want::Nodes),
+        },
         Some(P::PostCreated(p)) => {
             if let Some(post) = p.post.into_option() {
                 let mut st = shared.state.lock().unwrap();
@@ -664,6 +692,10 @@ impl Board for LiveBoard {
         self.shared.device.lock().unwrap().clone()
     }
 
+    fn nodes(&self) -> Vec<Node> {
+        self.shared.state.lock().unwrap().nodes.clone()
+    }
+
     fn holds_terminal(&self, id: &str) -> bool {
         self.shared.opened.lock().unwrap().contains_key(id)
     }
@@ -671,6 +703,9 @@ impl Board for LiveBoard {
     /// Only once this Mac's device is in; then on a thread of its own, since the person may be asked to check the
     /// machine's key first (`key_check()`). The new terminal is listed once core has it, and held here.
     fn open_terminal(&self, like: &Terminal) -> Result<(), String> {
+        if next_board::machine_away(&like.machine, &self.nodes()) {
+            return Err(format!("{} is away: it's offline.", like.machine.name));
+        }
         match self.device_state() {
             Some(DeviceState::In) => {}
             Some(DeviceState::Problem(why)) => return Err(why),
@@ -929,6 +964,11 @@ mod tests {
     /// A stand-in core for opening from a row: one terminal open on James's iPhone (`term_5`); this Mac's device is
     /// in `state`; and once CreateTerminal has run, `term_9` too, this app's.
     fn core_with_device(fingerprint: String, state: &'static str) -> (String, next_device::stand_in::Seen) {
+        core_with(fingerprint, state, None)
+    }
+
+    /// As `core_with_device`, and mac-m4's node online or not (None: core lists no nodes).
+    fn core_with(fingerprint: String, state: &'static str, mac_m4_online: Option<bool>) -> (String, next_device::stand_in::Seen) {
         let opened = std::sync::atomic::AtomicBool::new(false);
         next_device::stand_in::core(move |method, path, _| {
             let route = path.split('?').next().unwrap();
@@ -939,6 +979,10 @@ mod tests {
                 ("POST", "/v1/me/devices") => (201, json!({"device": {"id": "dev_9", "fingerprint": fingerprint, "state": state}})),
                 ("GET", "/v1/me/devices") => (200, json!({"devices": [{"id": "dev_9", "fingerprint": fingerprint, "state": state}]})),
                 ("GET", r) if r.ends_with("/machines") => (200, json!({"machines": [{"id": "machine_4", "name": "mac-m4", "key": MACHINE_PUBLIC}]})),
+                ("GET", r) if r.ends_with("/nodes") => match mac_m4_online {
+                    Some(online) => (200, json!({"nodes": [{"id": "node_4", "name": "mac-m4", "machine": {"id": "machine_4", "name": "mac-m4"}, "online": online}]})),
+                    None => (200, json!({})),
+                },
                 ("GET", r) if r.ends_with("/terminals") => {
                     let mut list = vec![theirs];
                     if opened.load(Ordering::Relaxed) {
@@ -968,8 +1012,8 @@ mod tests {
         let row = b.terminals()[0].clone();
         assert_eq!((row.id.as_str(), row.machine.name.as_str()), ("term_5", "mac-m4"));
         assert!(!b.holds_terminal("term_5"), "opened on the iPhone: its key is there");
-        assert_eq!(next_board::row_action(b.holds_terminal(&row.id), b.device_state().as_ref()), next_board::RowAction::Approve);
-        assert_eq!(next_board::row_state(&row, false, b.device_state().as_ref()).as_deref(), Some("On James's iPhone"));
+        assert_eq!(next_board::row_action(b.holds_terminal(&row.id), false, b.device_state().as_ref()), next_board::RowAction::Approve);
+        assert_eq!(next_board::row_state(&row, false, false, b.device_state().as_ref()).as_deref(), Some("On James's iPhone"));
         assert_eq!(b.open_terminal(&row), Err(next_board::APPROVE.to_string()));
         std::thread::sleep(Duration::from_millis(300));
         let asked = seen.lock().unwrap().clone();
@@ -989,7 +1033,7 @@ mod tests {
         wait_for("the device's state", || b.device_state() == Some(DeviceState::In));
         wait_for("the terminals", || !b.terminals().is_empty());
         let row = b.terminals()[0].clone();
-        assert_eq!(next_board::row_action(false, b.device_state().as_ref()), next_board::RowAction::OpenHere);
+        assert_eq!(next_board::row_action(false, false, b.device_state().as_ref()), next_board::RowAction::OpenHere);
         assert_eq!(b.open_terminal(&row), Ok(()));
         // the machine's key, never seen here: the person is asked first, and nothing is sealed meanwhile
         wait_for("the key check", || b.key_check().is_some());
@@ -1000,7 +1044,7 @@ mod tests {
         wait_for("this app's terminal", || b.holds_terminal("term_9") && b.terminals().iter().any(|t| t.id == "term_9"));
         assert_eq!(b.key_check(), None);
         assert_eq!(b.open_problem(), None);
-        assert_eq!(next_board::row_action(b.holds_terminal("term_9"), b.device_state().as_ref()), next_board::RowAction::Show);
+        assert_eq!(next_board::row_action(b.holds_terminal("term_9"), false, b.device_state().as_ref()), next_board::RowAction::Show);
         // what was opened: one like the iPhone's (its machine, kind and folder), signed by this Mac's device
         let asked = seen.lock().unwrap().clone();
         let (_, _, req) = asked.iter().find(|(m, p, _)| m == "POST" && p.ends_with("/terminals")).unwrap();
@@ -1023,6 +1067,37 @@ mod tests {
         wait_for("why", || b.open_problem().is_some());
         assert!(b.open_problem().unwrap().contains("wasn't confirmed"), "{:?}", b.open_problem());
         assert!(seen.lock().unwrap().iter().all(|(m, p, _)| !(m == "POST" && p.ends_with("/terminals"))));
+    }
+
+    #[test]
+    fn a_row_on_a_machine_thats_offline_is_away_and_opens_nothing_until_its_node_is_back() {
+        let key = DeviceKey::new(Arc::new(next_device::stand_in::StandIn::new()));
+        let (url, seen) = core_with(key.fingerprint().unwrap(), "STATE_JOINED", Some(false));
+        let b = LiveBoard::open(&url, "tok").with_trust(MachineTrust::in_memory());
+        b.register_device(key, "tok", mark("away"));
+        wait_for("the device's state", || b.device_state() == Some(DeviceState::In));
+        wait_for("the terminals and nodes", || !b.terminals().is_empty() && !b.nodes().is_empty());
+        let row = b.terminals()[0].clone();
+        let away = next_board::machine_away(&row.machine, &b.nodes());
+        assert!(away, "mac-m4's node is offline");
+        assert_eq!(next_board::row_action(false, away, b.device_state().as_ref()), next_board::RowAction::Away);
+        assert_eq!(next_board::row_state(&row, false, away, b.device_state().as_ref()).as_deref(), Some("Away"));
+        assert_eq!(b.open_terminal(&row), Err("mac-m4 is away: it's offline.".to_string()));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(seen.lock().unwrap().iter().all(|(m, p, _)| !(m == "POST" && p.ends_with("/terminals")) && !p.ends_with("/machines")),
+                "nothing sealed, nothing opened");
+
+        // the stream says it's back (NodeUpdated with the node as it is now): the row opens again, with no reload
+        let v = b.version();
+        let event: pb::Event = serde_json::from_value(json!({"nodeUpdated": {"node": {"id": "node_4"},
+            "now": {"id": "node_4", "name": "mac-m4", "machine": {"id": "machine_4", "name": "mac-m4"}, "online": true}}}))
+        .unwrap();
+        apply(&b.shared, event);
+        assert!(b.version() > v, "the view draws again");
+        let away = next_board::machine_away(&row.machine, &b.nodes());
+        assert!(!away);
+        assert_eq!(next_board::row_action(false, away, b.device_state().as_ref()), next_board::RowAction::OpenHere);
+        assert_eq!(b.nodes().len(), 1, "updated in place");
     }
 
     #[test]
