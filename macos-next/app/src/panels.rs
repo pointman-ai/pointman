@@ -86,7 +86,7 @@ pub const ROWS: [(Kind, &str, Option<&str>); 14] = [
     (Kind::Artifact, "Artifact", Some("from a post's file")),
     (Kind::Inbox, "Inbox", Some("not in Next yet")),
     (Kind::NeedsYou, "Needs you", Some("not in Next yet")),
-    (Kind::Machines, "Machines", Some("not in Next yet")),
+    (Kind::Machines, "Machines", None),
     (Kind::Usage, "Usage", Some("not in Next yet")),
     (Kind::Pinned, "Pinned", None),
     (Kind::Workflows, "Workflows", None),
@@ -119,6 +119,8 @@ pub enum Panel {
     Terminal(Entity<TerminalPanel>, Option<Map<String, Value>>),
     /// your pinned posts and side threads (PinnedListView.swift), read-only
     Pinned(Entity<next_pinned::PinnedView>),
+    /// your machines: what's wrong first, each with its nodes (ThreadListView.swift's MachinesListView), read-only
+    Machines(Entity<next_machines::MachinesView>),
     /// a panel the Mac app left that Next can't show yet (a terminal, a file, a page…): kept as it came, so saving the
     /// window doesn't lose it
     Kept(Map<String, Value>),
@@ -229,6 +231,7 @@ impl Panels {
             Panel::Panes(v) => Some(v.focus_handle(cx)),
             Panel::Terminal(v, _) => Some(v.focus_handle(cx)),
             Panel::Pinned(v) => Some(v.focus_handle(cx)),
+            Panel::Machines(v) => Some(v.focus_handle(cx)),
             Panel::Thread(_) | Panel::Kept(_) => None,
         }
     }
@@ -441,10 +444,11 @@ impl Root {
             window.focus(&self.focus);
             return;
         };
-        // Pinned: the keys on its selected pin, else the newest (PinnedListView's `asked`)
-        if let Some(Panel::Pinned(v)) = self.panels.held.get(&key) {
-            v.update(cx, |v, cx| v.take_keys(window, cx));
-            return;
+        // Pinned and Machines: the keys on their selected row, else the first (PinnedListView's `asked`)
+        match self.panels.held.get(&key) {
+            Some(Panel::Pinned(v)) => return v.update(cx, |v, cx| v.take_keys(window, cx)),
+            Some(Panel::Machines(v)) => return v.update(cx, |v, cx| v.take_keys(window, cx)),
+            _ => {}
         }
         if let Some(handle) = self.panels.focused_view(cx) {
             window.focus(&handle);
@@ -548,6 +552,12 @@ impl Root {
                 next_ui::a11y::add_screen_for(cx, wid, &v);
                 Root::watch_pinned(&v, window, cx);
                 Panel::Pinned(v)
+            }
+            Kind::Machines => {
+                let v = next_machines::view(board, cx);
+                next_ui::a11y::add_screen_for(cx, wid, &v);
+                Root::watch_machines(&v, window, cx);
+                Panel::Machines(v)
             }
             _ => return None,
         };
@@ -1046,6 +1056,7 @@ impl Root {
             Some(Panel::Panes(v)) => ("Extensions".into(), v.clone().into_any_element()),
             Some(Panel::Terminal(v, _)) => (terminals::panel_title(v, cx), v.clone().into_any_element()),
             Some(Panel::Pinned(v)) => ("Pinned".into(), v.clone().into_any_element()),
+            Some(Panel::Machines(v)) => ("Machines".into(), v.clone().into_any_element()),
             Some(Panel::Kept(c)) => {
                 let title = kept::title(c);
                 let body = div()
@@ -1239,6 +1250,7 @@ impl Root {
                 Panel::Trace(v, _) => (4, v.entity_id()),
                 Panel::Panes(v) => (5, v.entity_id()),
                 Panel::Pinned(v) => (6, v.entity_id()),
+                Panel::Machines(v) => (7, v.entity_id()),
                 // each terminal panel and its terminal, in its panel's scope (`scope_thread_panels`)
                 Panel::Terminal(v, _) => {
                     out.push(v.entity_id());
@@ -1314,6 +1326,7 @@ impl Root {
                 Some(Panel::Trace(_, thread)) => self.trace_title(thread),
                 Some(Panel::Panes(_)) => "Extensions".into(),
                 Some(Panel::Pinned(_)) => "Pinned".into(),
+                Some(Panel::Machines(_)) => "Machines".into(),
                 Some(Panel::Terminal(v, _)) => match terminals::panel_shows(v, cx) {
                     Some(_) => format!("Terminal: {}", terminals::panel_title(v, cx)),
                     None => "Terminal".into(),
@@ -1448,6 +1461,42 @@ impl Root {
             }
         }
         cx.notify();
+    }
+
+    /// What a Machines panel asks: a run's or a new agent's thread opens in the window's thread panel; Open terminal
+    /// opens a Terminal panel beside it, at its opener (opening that machine's shell straight from here: not yet);
+    /// Settings' item opens Settings; ← gives the keys to the sidebar.
+    pub(super) fn watch_machines(v: &Entity<next_machines::MachinesView>, window: &mut Window, cx: &mut Context<Self>) {
+        cx.subscribe_in(v, window, |r: &mut Root, _, e: &next_machines::MachinesEvent, window, cx| {
+            use next_machines::MachinesEvent;
+            r.status.clear();
+            match e {
+                MachinesEvent::OpenThread { thread } => {
+                    if !r.open_thread_found(thread) {
+                        r.status = "Couldn't find that thread on this board".into();
+                    }
+                }
+                MachinesEvent::OpenTerminal { machine } => {
+                    if let Some(panel) = r.terminal_panel(None, window, cx) {
+                        let axis = r.room_for_new();
+                        let tile = r.panels.tiles.split(axis);
+                        let key = r.panels.fresh_key();
+                        r.panels.held.insert(key.clone(), panel);
+                        r.panels.tiles.set_content(tile, Content::Host(key));
+                        r.panels.pickers.remove(&tile);
+                        r.enter_panel(false, window, cx);
+                        r.status = format!("A shell on {machine}: pick it in the new panel (opening it straight from Machines: not yet)");
+                    }
+                }
+                MachinesEvent::OpenSettings { .. } => r.open_settings(cx),
+                MachinesEvent::Left => {
+                    r.area = Area::Sidebar;
+                    window.focus(&r.focus);
+                }
+            }
+            cx.notify();
+        })
+        .detach();
     }
 
     pub(super) fn watch_navigator(v: &Entity<next_trace::NavigatorView>, window: &mut Window, cx: &mut Context<Self>) {
@@ -1671,6 +1720,7 @@ impl Root {
             Panel::Trace(_, thread) => What::Trace(thread.clone()),
             Panel::Panes(_) => What::Extensions,
             Panel::Pinned(_) => What::Pinned,
+            Panel::Machines(_) => What::Machines,
             Panel::Terminal(v, came) => {
                 let spec = terminals::panel_spec(v, cx);
                 // as the layout had it (the Mac app's session too) while it's on the same terminal
@@ -1902,6 +1952,7 @@ impl Root {
                     What::Workflows => self.make_panel(Kind::Workflows, window, cx),
                     What::Extensions => self.make_panel(Kind::Extensions, window, cx),
                     What::Pinned => self.make_panel(Kind::Pinned, window, cx),
+                    What::Machines => self.make_panel(Kind::Machines, window, cx),
                     What::Traces => self.make_panel(Kind::Traces, window, cx),
                     What::Trace(t) => Some(self.trace_panel(t.clone(), window, cx)),
                     What::Terminal(_) => self.terminal_panel(panel.content.clone(), window, cx),
@@ -2556,6 +2607,46 @@ mod tests {
         cx.simulate_mouse_down(chat, MouseButton::Right, none);
         draw(cx);
         assert!(rect(cx, A_LAYOUT_MENU_SAVE).is_some() && rect(cx, A_LAYOUT_MENU_DELETE).is_none(), "the last layout stays");
+    }
+
+    /// What goes here?'s Machines (the Mac app's Inbox panel on its Machines list): what's wrong first, with the keys;
+    /// ↓ ↩ on a failed run opens its thread in the window's thread panel; ← gives the keys to the sidebar; kept as the
+    /// Mac app keeps it.
+    #[gpui::test]
+    fn the_machines_row_shows_whats_wrong_and_opens_a_runs_thread(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        // somewhere other than the run's thread first
+        root.update(cx, |r, _| {
+            let other = r.board.borrow().threads(&r.board.borrow().channels()[0].id).iter().map(|t| t.id.clone()).find(|t| t != "thr_28818");
+            if let Some(t) = other {
+                assert!(r.open_thread_found(&t));
+            }
+            r.area = Area::Thread;
+        });
+        assert_ne!(thread(&root, cx).as_deref(), Some("thr_28818"));
+        act(&root, cx, "panels.split_right");
+        for k in ["m", "a", "c", "h", "enter"] {
+            cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&Keystroke::parse(k).unwrap(), window, cx)));
+        }
+        draw(cx);
+        let machines = root.read_with(cx, |r, _| match r.panels.focused_panel() {
+            Some(Panel::Machines(v)) => v.clone(),
+            _ => panic!("a Machines panel"),
+        });
+        cx.update(|window, cx| assert!(machines.read(cx).has_keys(window, cx), "the panel has the keys"));
+        let window = root.read_with(cx, |r, _| r.window_id);
+        let named = cx.update(|_, cx| next_ui::a11y::nodes(cx, window).iter().any(|(_, n)| n.label() == Some("Panel: Machines")));
+        assert!(named, "the panel is named in the window's tree");
+        // the first row is nixos offline; the next, a failed run in Planning
+        cx.simulate_keystrokes("down enter");
+        draw(cx);
+        assert_eq!(thread(&root, cx).as_deref(), Some("thr_28818"), "the run's thread, in the window's thread panel");
+        cx.update(|window, cx| machines.update(cx, |v, cx| v.take_keys(window, cx)));
+        cx.simulate_keystrokes("left");
+        draw(cx);
+        root.read_with(cx, |r, _| assert_eq!(r.area, Area::Sidebar, "← to the sidebar"));
+        let kept = root.read_with(cx, |r, cx| r.panels.tiles.leaves().iter().find_map(|t| r.panel_content(t, cx).filter(|c| c.get("list").is_some())));
+        assert_eq!(kept.map(serde_json::Value::Object), Some(serde_json::json!({"kind": "inbox", "list": "machines"})));
     }
 
     /// What goes here?'s Pinned (the Mac app's Inbox panel on its Pinned list): your pins, newest first, with the keys;

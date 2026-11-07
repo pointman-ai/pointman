@@ -4961,6 +4961,7 @@ dependencies = [
  "next-example",
  "next-files",
  "next-live",
+ "next-machines",
  "next-panes",
  "next-pinned",
  "next-posts",

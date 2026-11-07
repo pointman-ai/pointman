@@ -362,10 +362,12 @@ impl Root {
             self.terminal_config = tc;
         }
         self.today.update(cx, |t, cx| t.reload(cx));
-        // Pinned panels read the board's pins again
+        // Pinned and Machines panels read the board again
         for p in self.panels.held.values() {
-            if let panels::Panel::Pinned(v) = p {
-                v.update(cx, |v, cx| v.reload(cx));
+            match p {
+                panels::Panel::Pinned(v) => v.update(cx, |v, cx| v.reload(cx)),
+                panels::Panel::Machines(v) => v.update(cx, |v, cx| v.reload(cx)),
+                _ => {}
             }
         }
         self.refresh_rows();
