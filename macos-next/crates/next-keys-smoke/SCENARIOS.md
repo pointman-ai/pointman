@@ -5,7 +5,7 @@ of its default run (`main.swift`) and its 56 `KEYS_SMOKE_ONLY` groups. Each is o
 `src/scenarios.rs` (117 in all), named for it: `sNN_…` for a section, `g_<group>_…` for a group. A scenario Next has part
 of is split: what Next has is a test, the rest `#[ignore = "needs …"]`.
 
-Status on 2026-11-07 (round 4): **54 pass, 0 fail, 63 ignored** on the Mac (`cargo test -p next-keys-smoke`;
+Status on 2026-11-07 (round 4, and s08 by keys since): **55 pass, 0 fail, 63 ignored** on the Mac (`cargo test -p next-keys-smoke`;
 `-- --include-ignored` runs the ignored ones too, and each fails with what it needs). Round 4 sorted the ignored into
 (a) what Next has and only needs hosting or wiring, and (b) what Next doesn't have yet (below), and made every (a) pass:
 **(a) 10 pass, 0 fail, 0 ignored; (b) 63 ignored.** Round 3 (44 pass, 0 fail, 68 ignored) added the terminal beside the thread (vel29/term2's,
@@ -39,6 +39,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | 8 | main.swift:4605 | `opt+h` ×3 | right thread's reply box | ⌥H lands in the left thread, reply box to reply box | `s08_typing_goes_with_the_focus` | pass |
 | | | | | | `s08_from_a_terminal_to_the_left_reply_box` | pass (Mac) |
 | | | | two thread panels | both threads' posts and reply boxes in the tree, each named, scoped by its panel; a tree click reaches its own panel | `s08_two_thread_panels_both_in_the_tree` | pass |
+| | | `ctrl+w>v`, `1`, `ctrl+shift+cmd+left`, `ctrl+w>h`, `g>g`, `j` | the posts | the same two thread panels by keys alone, as keys-smoke-ax.sh presses them | `s08_two_thread_panels_by_keys` | pass |
 | 8b | main.swift:4638 | `escape`, drags | header | panels in the header; title click selects; no window drag | `s08b_panels_in_the_header` | ignored: panels raised into the window's title bar (a test window has none) |
 | 8c | main.swift:4732 | none |  | the title bar's drag region leaves out raised panels | `s08c_title_bar_drag_region` | ignored: panels raised into the window's title bar (a test window has none) |
 | 8d | main.swift:4753 | none |  | full screen: panels under the toolbar | `s08d_full_screen_panels` | pass: ⌃⌘F in and out, the panels' tops kept (Next raises no panels into a toolbar) |
