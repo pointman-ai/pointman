@@ -719,10 +719,13 @@ impl FilesView {
             self.set_zoom(self.zoom.stepped(by, fit, bx), cx);
             return true;
         }
-        // a PDF zooms in its own view (native::zoom_key); a video doesn't zoom yet
-        let pdf = self.file.as_ref().is_some_and(|f| kind_name(f) == "document")
-            && self.shown_version().and_then(main).is_some_and(|r| r.mime == "application/pdf");
-        pdf && self.comparing.is_none() && native::zoom_key(VIEWER, by)
+        // a PDF or a video zooms in its own view (native::zoom_key)
+        let native = match self.file.as_ref().map(kind_name) {
+            Some("video" | "timeline") => true,
+            Some("document") => self.shown_version().and_then(main).is_some_and(|r| r.mime == "application/pdf"),
+            _ => false,
+        };
+        native && self.comparing.is_none() && native::zoom_key(VIEWER, by)
     }
 
     /// The point is over what shows of the image: the page cuts off what it has scrolled away.
@@ -1131,6 +1134,8 @@ impl FilesView {
                     .into_any_element()
             }
             "video" | "timeline" => {
+                // the page scrolled part-way past the video: a scroll over it goes on scrolling the page
+                native::set_page_scrolled(f32::from(self.page.offset().y) < -2.);
                 boxed(div()).child(native::slot(VIEWER, native::Content::Video(path))).into_any_element()
             }
             "document" if main_r.is_some_and(|r| r.mime == "application/pdf") => boxed(div())

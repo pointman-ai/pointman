@@ -12,6 +12,11 @@
 //! gesture's use kept to its end (zoom::ScrollLatch). The same monitor reads the window's pinches, which GPUI has no
 //! event for, and hands them on (`pinches`): over an image, the files screen zooms with them.
 //!
+//! A video zooms into its frame, playing or paused, as ZoomingPlayerView does: a scroll or a pinch zooms at the pointer
+//! (by zoom::ScrollUse::over_media, as an image), a drag on the picture pans once zoomed in and a double-click there
+//! fits it again, and `zoom_key` steps it. AVKit's own player and controls: its picture drawn bigger by the
+//! AVPlayerLayer it's drawn in (found in its layers; with none there it doesn't zoom).
+//!
 //! One window: `attach(window)` once, when it opens. Elsewhere than a Mac, a slot draws nothing.
 
 use std::path::{Path, PathBuf};
@@ -114,6 +119,11 @@ pub fn zoom_key(id: &str, by: i32) -> bool {
     imp::zoom_key(id, by)
 }
 
+/// The page the slots are on has scrolled them part-way out of sight: a scroll over a video goes on scrolling it.
+pub fn set_page_scrolled(scrolled: bool) {
+    imp::set_page_scrolled(scrolled)
+}
+
 /// A pinch in the window: how much bigger it makes things (0.1: a tenth), and where, in GPUI's window points (from
 /// the top left).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -151,6 +161,7 @@ mod imp {
     pub async fn pinches() -> Vec<Pinch> {
         std::future::pending().await
     }
+    pub fn set_page_scrolled(_: bool) {}
 }
 
 #[cfg(target_os = "macos")]
@@ -160,13 +171,15 @@ mod imp {
     use block2::RcBlock;
     use objc2::MainThreadMarker;
     use objc2::rc::Retained;
-    use objc2::runtime::{AnyObject, ProtocolObject};
+    use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
+    use objc2::{Message, sel};
     use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags, NSEventPhase, NSEventType, NSView, NSWorkspace};
-    use objc2_av_foundation::AVPlayer;
+    use objc2_av_foundation::{AVPlayer, AVPlayerLayer};
     use objc2_av_kit::{AVPlayerView, AVPlayerViewControlsStyle};
     use objc2_core_media::CMTime;
     use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString, NSURL};
     use objc2_pdf_kit::{PDFDocument, PDFView};
+    use objc2_quartz_core::{CALayer, CATransaction, CATransform3D};
     use objc2_quick_look_ui::{QLPreviewView, QLPreviewViewStyle};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use std::cell::{Cell, RefCell};
@@ -180,6 +193,9 @@ mod imp {
         player: Option<Retained<AVPlayer>>,
         /// a PDF's view: shown from its first page once it has its size (it opens at the bottom of a resized page)
         pdf: Option<Retained<PDFView>>,
+        /// a video's view, and how far into its frame you've looked
+        video: Option<Retained<AVPlayerView>>,
+        zoom: zoom::ImageZoom,
         stamp: u64,
         last: Option<([f32; 4], [f32; 4])>,
     }
@@ -194,6 +210,14 @@ mod imp {
         static LATCH: RefCell<zoom::ScrollLatch> = RefCell::new(zoom::ScrollLatch::default());
         /// the pinches not yet handed on, and who's waiting for them
         static PINCHES: RefCell<(Vec<Pinch>, Option<std::task::Waker>)> = const { RefCell::new((Vec::new(), None)) };
+        /// the slot a scroll gesture zooms or pans, and the video a drag pans (with where it was, from the top left)
+        static TARGET: RefCell<Option<String>> = const { RefCell::new(None) };
+        static DRAG: RefCell<Option<(String, NSPoint)>> = const { RefCell::new(None) };
+        static PAGE_SCROLLED: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub fn set_page_scrolled(scrolled: bool) {
+        PAGE_SCROLLED.with(|p| p.set(scrolled));
     }
 
     pub fn set_muted(muted: bool) {
@@ -224,16 +248,27 @@ mod imp {
             if m.borrow().is_some() {
                 return;
             }
-            // nil: taken, the view doesn't scroll; a pinch goes on as well as being handed on
+            // nil: taken, the view under it doesn't have it; a pinch not over a video goes on as well as being handed on
             let block = RcBlock::new(|e: NonNull<NSEvent>| -> *mut NSEvent {
                 let ev = unsafe { e.as_ref() };
-                if ev.r#type() == NSEventType::Magnify {
-                    pinched(ev);
-                    return e.as_ptr();
-                }
-                if scrolled(ev) { std::ptr::null_mut() } else { e.as_ptr() }
+                let taken = match ev.r#type() {
+                    NSEventType::ScrollWheel => scrolled(ev),
+                    NSEventType::Magnify => {
+                        let zoomed = pinched_video(ev);
+                        if !zoomed {
+                            pinched(ev);
+                        }
+                        zoomed
+                    }
+                    _ => pressed(ev),
+                };
+                if taken { std::ptr::null_mut() } else { e.as_ptr() }
             });
-            let mask = NSEventMask::ScrollWheel | NSEventMask::Magnify;
+            let mask = NSEventMask::ScrollWheel
+                | NSEventMask::Magnify
+                | NSEventMask::LeftMouseDown
+                | NSEventMask::LeftMouseDragged
+                | NSEventMask::LeftMouseUp;
             *m.borrow_mut() = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &block) };
         });
     }
@@ -284,30 +319,53 @@ mod imp {
         Pinches.await
     }
 
-    /// A scroll in the app, before any view has it: over a PDF that shows, ⌘ at its gesture's first move zooms it at
-    /// the pointer (not its momentum: a zoom doesn't coast); anything else goes on. True: taken.
-    fn scrolled(e: &NSEvent) -> bool {
-        let Some(m) = mtm() else { return false };
-        // the PDF under the pointer, in the window the slots are in (None: the slots are busy being placed)
-        let Some((in_window, pdf)) = PARENT.with(|p| {
+    /// The slot whose PDF or video shows under an event, in the slots' window: Some(None) over neither, None out of
+    /// that window (or while the slots are being placed).
+    fn under(e: &NSEvent) -> Option<Option<String>> {
+        let m = mtm()?;
+        PARENT.with(|p| {
             let p = p.try_borrow().ok()?;
             let parent = p.as_ref()?;
-            let here = e.window(m).zip(parent.window()).is_some_and(|(a, b)| std::ptr::eq(&*a, &*b));
+            if !e.window(m).zip(parent.window()).is_some_and(|(a, b)| std::ptr::eq(&*a, &*b)) {
+                return None;
+            }
             let at = parent.convertPoint_fromView(e.locationInWindow(), None);
             SLOTS.with(|s| {
                 let s = s.try_borrow().ok()?;
-                let pdf = s.values().find_map(|sl| {
-                    let shows = !sl.container.isHidden() && contains(sl.container.frame(), at);
-                    sl.pdf.clone().filter(|_| shows && here)
+                let hit = s.iter().find(|(_, sl)| {
+                    (sl.pdf.is_some() || sl.video.is_some())
+                        && !sl.container.isHidden()
+                        && contains(sl.container.frame(), at)
                 });
-                Some((here, pdf))
+                Some(hit.map(|(id, _)| id.clone()))
             })
-        }) else {
-            return false;
-        };
-        if !in_window {
-            return false;
-        }
+        })
+    }
+
+    /// A slot's PDF, its video and the video's zoom.
+    type Views = (Option<Retained<PDFView>>, Option<Retained<AVPlayerView>>, zoom::ImageZoom);
+
+    /// A slot's views, for a moment (not borrowed while they're used).
+    fn views(id: &str) -> Option<Views> {
+        SLOTS.with(|s| s.try_borrow().ok()?.get(id).map(|sl| (sl.pdf.clone(), sl.video.clone(), sl.zoom)))
+    }
+
+    /// A video's zoom kept, once drawn.
+    fn keep_zoom(id: &str, z: zoom::ImageZoom) {
+        SLOTS.with(|s| {
+            if let Ok(mut s) = s.try_borrow_mut()
+                && let Some(sl) = s.get_mut(id)
+            {
+                sl.zoom = z;
+            }
+        });
+    }
+
+    /// A scroll in the app, before any view has it, as its gesture's first move over a PDF or a video decided: ⌘ zooms
+    /// a PDF at the pointer (a scroll scrolls it); a video zooms at the pointer or pans as an image does. A zoom doesn't
+    /// coast. Anything else goes on. True: taken.
+    fn scrolled(e: &NSEvent) -> bool {
+        let Some(hit) = under(e) else { return false };
         let phase = e.phase();
         let phase = if phase.contains(NSEventPhase::Began) || phase.contains(NSEventPhase::MayBegin) {
             Phase::Started
@@ -319,26 +377,202 @@ mod imp {
         let precise = e.hasPreciseScrollingDeltas();
         let k = if precise { 1. } else { 12. }; // a wheel's click: 12 points
         let (dx, dy) = (e.scrollingDeltaX() * k, e.scrollingDeltaY() * k);
-        let command = e.modifierFlags().contains(NSEventModifierFlags::Command);
+        let keys = e.modifierFlags();
+        let (command, option) =
+            (keys.contains(NSEventModifierFlags::Command), keys.contains(NSEventModifierFlags::Option));
+        let found = hit.as_deref().and_then(views);
+        let mut decided = false;
         let Ok(taken) = LATCH.with(|l| {
             l.try_borrow_mut().map(|mut l| {
-                l.take(phase, precise, dx != 0. || dy != 0., pdf.is_some(), e.timestamp(), || {
-                    if command { ScrollUse::Zoom } else { ScrollUse::Pass }
+                l.take(phase, precise, dx != 0. || dy != 0., hit.is_some(), e.timestamp(), || {
+                    decided = true;
+                    match &found {
+                        Some((Some(_), _, _)) => {
+                            if command {
+                                ScrollUse::Zoom
+                            } else {
+                                ScrollUse::Pass
+                            }
+                        }
+                        Some((_, Some(v), z)) if unsafe { can_zoom(v) } => {
+                            let scrolled = PAGE_SCROLLED.with(|p| p.get());
+                            ScrollUse::over_media(dx as f32, dy as f32, option, command, z.zoomed_in(), scrolled)
+                        }
+                        _ => ScrollUse::Pass,
+                    }
                 })
             })
         }) else {
             return false;
         };
-        if taken.used != ScrollUse::Zoom {
+        if decided {
+            TARGET.with(|t| *t.borrow_mut() = hit.clone());
+        }
+        if taken.used == ScrollUse::Pass {
             return false;
         }
-        if let Some(pdf) = pdf.filter(|_| !taken.momentum) {
-            unsafe {
-                let at = pdf.convertPoint_fromView(e.locationInWindow(), None);
-                zoom_pdf(&pdf, pdf.scaleFactor() * zoom::scrolled(dy as f32) as f64, Some(at));
+        // the gesture's view, under the pointer or not now
+        let Some(id) = TARGET.with(|t| t.borrow().clone()) else { return true };
+        let Some((pdf, video, z)) = views(&id) else { return true };
+        unsafe {
+            match (taken.used, pdf, video) {
+                (ScrollUse::Zoom, Some(pdf), _) if !taken.momentum => {
+                    let at = pdf.convertPoint_fromView(e.locationInWindow(), None);
+                    zoom_pdf(&pdf, pdf.scaleFactor() * zoom::scrolled(dy as f32) as f64, Some(at));
+                }
+                (ScrollUse::Zoom, _, Some(v)) if !taken.momentum => {
+                    let (fit, bx) = video_geometry(&v);
+                    let at = from_centre(&v, e, bx);
+                    keep_zoom(&id, show_zoom(&v, z.zoomed(z.scale * zoom::scrolled(dy as f32), at, fit, bx)));
+                }
+                (ScrollUse::Pan, _, Some(v)) => {
+                    let (fit, bx) = video_geometry(&v);
+                    keep_zoom(&id, show_zoom(&v, z.panned((dx as f32, dy as f32), fit, bx)));
+                }
+                _ => {}
             }
         }
         true
+    }
+
+    /// A pinch over a video that can zoom: zoomed at the pointer (true: taken).
+    fn pinched_video(e: &NSEvent) -> bool {
+        let Some(Some(id)) = under(e) else { return false };
+        let Some((_, Some(v), z)) = views(&id) else { return false };
+        unsafe {
+            if !can_zoom(&v) {
+                return false;
+            }
+            let (fit, bx) = video_geometry(&v);
+            let at = from_centre(&v, e, bx);
+            keep_zoom(&id, show_zoom(&v, z.zoomed(z.scale * (1. + e.magnification() as f32), at, fit, bx)));
+        }
+        true
+    }
+
+    /// A press, drag or release: zoomed in, a press on a video's picture (not its controls) pans it and a double-click
+    /// fits it again; at fit they're AVKit's, as before. True: taken.
+    fn pressed(e: &NSEvent) -> bool {
+        match e.r#type() {
+            NSEventType::LeftMouseDown => {
+                let Some(Some(id)) = under(e) else { return false };
+                let Some((_, Some(v), z)) = views(&id) else { return false };
+                if !z.zoomed_in() || !unsafe { on_picture(&v, e) } {
+                    return false;
+                }
+                if e.clickCount() >= 2 {
+                    keep_zoom(&id, unsafe { show_zoom(&v, zoom::ImageZoom::default()) });
+                }
+                let at = top_left(&v, e);
+                DRAG.with(|d| *d.borrow_mut() = Some((id, at))); // its release is ours too
+                true
+            }
+            NSEventType::LeftMouseDragged => {
+                let Some((id, from)) = DRAG.with(|d| d.borrow().clone()) else { return false };
+                let Some((_, Some(v), z)) = views(&id) else { return false };
+                let at = top_left(&v, e);
+                let (fit, bx) = unsafe { video_geometry(&v) };
+                let by = ((at.x - from.x) as f32, (at.y - from.y) as f32);
+                keep_zoom(&id, unsafe { show_zoom(&v, z.panned(by, fit, bx)) });
+                DRAG.with(|d| *d.borrow_mut() = Some((id, at)));
+                true
+            }
+            NSEventType::LeftMouseUp => DRAG.with(|d| d.borrow_mut().take()).is_some(),
+            _ => false,
+        }
+    }
+
+    /// Where an event is in a view, from its top left.
+    fn top_left(v: &NSView, e: &NSEvent) -> NSPoint {
+        let p = v.convertPoint_fromView(e.locationInWindow(), None);
+        if v.isFlipped() { p } else { NSPoint::new(p.x, v.bounds().size.height - p.y) }
+    }
+
+    fn from_centre(v: &NSView, e: &NSEvent, bx: (f32, f32)) -> (f32, f32) {
+        let p = top_left(v, e);
+        (p.x as f32 - bx.0 / 2., p.y as f32 - bx.1 / 2.)
+    }
+
+    /// The picture fitted in the player (AVKit's videoBounds), and the player's size.
+    unsafe fn video_geometry(v: &AVPlayerView) -> ((f32, f32), (f32, f32)) {
+        let (fit, b) = (unsafe { v.videoBounds() }.size, v.bounds().size);
+        ((fit.width as f32, fit.height as f32), (b.width as f32, b.height as f32))
+    }
+
+    unsafe fn can_zoom(v: &AVPlayerView) -> bool {
+        let (fit, _) = unsafe { video_geometry(v) };
+        picture_layer(v).is_some() && fit.0 > 0. && fit.1 > 0.
+    }
+
+    /// The layer AVKit draws the picture in.
+    fn picture_layer(v: &AVPlayerView) -> Option<Retained<AVPlayerLayer>> {
+        fn find(l: &CALayer) -> Option<Retained<AVPlayerLayer>> {
+            if let Ok(p) = l.retain().downcast::<AVPlayerLayer>() {
+                return Some(p);
+            }
+            unsafe { l.sublayers() }?.iter().find_map(|s| find(&s))
+        }
+        let top = v.layer()?;
+        find(&top)
+    }
+
+    /// Kept over the box and drawn: the picture's layer scaled and moved, cut to the player, its frame analysis (Live
+    /// Text over a paused frame, which would sit where the frame was) off while zoomed in. The zoom as kept.
+    unsafe fn show_zoom(v: &AVPlayerView, z: zoom::ImageZoom) -> zoom::ImageZoom {
+        let (fit, bx) = unsafe { video_geometry(v) };
+        let z = if fit.0 > 0. && fit.1 > 0. { z.clamped(fit, bx) } else { zoom::ImageZoom::default() };
+        let Some(layer) = picture_layer(v) else { return z };
+        let b = layer.bounds();
+        let a = layer.anchorPoint();
+        let (k, tx, ty) =
+            z.transform((b.origin.x, b.origin.y, b.size.width, b.size.height), (a.x, a.y), layer.contentsAreFlipped());
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        layer.setMasksToBounds(true);
+        layer.setSublayerTransform(CATransform3D {
+            m11: k,
+            m12: 0.,
+            m13: 0.,
+            m14: 0.,
+            m21: 0.,
+            m22: k,
+            m23: 0.,
+            m24: 0.,
+            m31: 0.,
+            m32: 0.,
+            m33: 1.,
+            m34: 0.,
+            m41: tx,
+            m42: ty,
+            m43: 0.,
+            m44: 1.,
+        });
+        CATransaction::commit();
+        let zoomed_in = z.zoomed_in();
+        if v.respondsToSelector(sel!(allowsVideoFrameAnalysis)) && unsafe { v.allowsVideoFrameAnalysis() } == zoomed_in
+        {
+            unsafe { v.setAllowsVideoFrameAnalysis(!zoomed_in) };
+        }
+        z
+    }
+
+    /// The press is on the picture, not on the controls over it: what's under it is the picture's view or holds it.
+    /// Asked of the player's own views, by AppKit's sums (ZoomingPlayerView.onPicture).
+    unsafe fn on_picture(v: &AVPlayerView, e: &NSEvent) -> bool {
+        fn all(v: &NSView) -> Vec<Retained<NSView>> {
+            let mut out = vec![v.retain()];
+            for s in v.subviews().iter() {
+                out.extend(all(&s));
+            }
+            out
+        }
+        let Some(host) = picture_layer(v).and_then(|l| l.superlayer()) else { return false };
+        let Some(view) = all(v).into_iter().find(|s| s.layer().is_some_and(|l| std::ptr::eq(&*l, &*host))) else {
+            return false;
+        };
+        let Some(outer) = (unsafe { v.superview() }) else { return false };
+        let Some(hit) = v.hitTest(outer.convertPoint_fromView(e.locationInWindow(), None)) else { return false };
+        hit.isDescendantOf(&view) || (view.isDescendantOf(&hit) && hit.isDescendantOf(v))
     }
 
     fn contains(r: NSRect, p: NSPoint) -> bool {
@@ -392,7 +626,7 @@ mod imp {
     pub fn zoom_key(id: &str, by: i32) -> bool {
         let pdf = SLOTS
             .with(|s| s.try_borrow().ok()?.get(id).filter(|sl| !sl.container.isHidden()).and_then(|sl| sl.pdf.clone()));
-        let Some(pdf) = pdf else { return false };
+        let Some(pdf) = pdf else { return zoom_video_key(id, by) };
         unsafe {
             if by == 0 {
                 // fit, as a new size fits it
@@ -405,7 +639,8 @@ mod imp {
         true
     }
 
-    type Made = (Retained<NSView>, Option<Retained<AVPlayer>>, Option<Retained<PDFView>>);
+    type Made =
+        (Retained<NSView>, Option<Retained<AVPlayer>>, Option<Retained<PDFView>>, Option<Retained<AVPlayerView>>);
 
     fn make(content: &Content, m: MainThreadMarker) -> Made {
         let f = rect([0., 0., 100., 100.]);
@@ -417,7 +652,7 @@ mod imp {
                 v.setPlayer(Some(&player));
                 v.setControlsStyle(AVPlayerViewControlsStyle::Floating);
                 v.setShowsFullScreenToggleButton(true);
-                (Retained::into_super(v), Some(player), None)
+                (Retained::into_super(v.clone()), Some(player), None, Some(v))
             },
             Content::Pdf(p) => unsafe {
                 let v = PDFView::initWithFrame(m.alloc(), f);
@@ -425,7 +660,7 @@ mod imp {
                     v.setDocument(Some(&doc));
                 }
                 v.setDisplayMode(objc2_pdf_kit::PDFDisplayMode::SinglePageContinuous);
-                (Retained::into_super(v.clone()), None, Some(v))
+                (Retained::into_super(v.clone()), None, Some(v), None)
             },
             Content::QuickLook(p) => unsafe {
                 let v = QLPreviewView::initWithFrame_style(m.alloc(), f, QLPreviewViewStyle::Normal);
@@ -433,9 +668,9 @@ mod imp {
                     Some(v) => {
                         let u = url(p);
                         v.setPreviewItem(Some(ProtocolObject::from_ref(&*u)));
-                        (Retained::into_super(v), None, None)
+                        (Retained::into_super(v), None, None, None)
                     }
-                    None => (NSView::initWithFrame(m.alloc(), f), None, None),
+                    None => (NSView::initWithFrame(m.alloc(), f), None, None, None),
                 }
             },
         }
@@ -462,12 +697,13 @@ mod imp {
                     remove(&old);
                 }
                 let slot = s.entry(id.to_string()).or_insert_with(|| {
-                    let (child, player, pdf) = make(content, m);
+                    let (child, player, pdf, video) = make(content, m);
                     let container = NSView::initWithFrame(m.alloc(), rect([0., 0., 1., 1.]));
                     container.setClipsToBounds(true);
                     container.addSubview(&child);
                     parent.addSubview(&container);
-                    Slot { content: content.clone(), container, child, player, pdf, stamp: 0, last: None }
+                    let zoom = zoom::ImageZoom::default();
+                    Slot { content: content.clone(), container, child, player, pdf, video, zoom, stamp: 0, last: None }
                 });
                 slot.stamp = frame;
                 let ph = parent.bounds().size.height as f32;
@@ -485,6 +721,10 @@ mod imp {
                             slot.container.setFrame(rect(fr.0));
                             slot.child.setFrame(rect(fr.1));
                             slot.container.setHidden(false);
+                            if let Some(v) = &slot.video {
+                                // a new size: still over the box, and drawn so
+                                slot.zoom = unsafe { show_zoom(v, slot.zoom) };
+                            }
                             if let (true, Some(pdf)) = (resized, &slot.pdf) {
                                 // its scale was worked out at the frame it was made with: fit its width again
                                 unsafe {
@@ -519,6 +759,20 @@ mod imp {
                 keep
             });
         });
+    }
+
+    /// A zoom key on a video slot that shows: stepped about its middle (true even when its picture can't zoom: the key
+    /// was its).
+    fn zoom_video_key(id: &str, by: i32) -> bool {
+        let shows = SLOTS.with(|s| s.try_borrow().ok().and_then(|s| s.get(id).map(|sl| !sl.container.isHidden())));
+        let Some((_, Some(v), z)) = views(id).filter(|_| shows == Some(true)) else { return false };
+        unsafe {
+            if can_zoom(&v) {
+                let (fit, bx) = video_geometry(&v);
+                keep_zoom(id, show_zoom(&v, z.stepped(by, fit, bx)));
+            }
+        }
+        true
     }
 
     pub fn time(id: &str) -> Option<f64> {

@@ -79,6 +79,17 @@ impl ImageZoom {
         ((0. ..=1.).contains(&x) && (0. ..=1.).contains(&y)).then_some((x, y))
     }
 
+    /// The zoom as a transform of a layer whose own drawing fits the media to `bounds` (x, y, width, height: a
+    /// video's, from AVKit), about the layer's `anchor` (0…1, as CALayer's): its y goes up unless `flipped`, where the
+    /// offset's goes down. The scale, and the move after it (an affine transform's a and d, tx and ty).
+    pub fn transform(&self, bounds: (f64, f64, f64, f64), anchor: (f64, f64), flipped: bool) -> (f64, f64, f64) {
+        let (bx, by, bw, bh) = bounds;
+        let a = (bx + anchor.0 * bw, by + anchor.1 * bh);
+        let c = (bx + bw / 2., by + bh / 2.);
+        let (s, ox, oy) = (self.scale as f64, self.offset.0 as f64, self.offset.1 as f64);
+        (s, (1. - s) * (c.0 - a.0) + ox, (1. - s) * (c.1 - a.1) + if flipped { oy } else { -oy })
+    }
+
     /// Where the zoomed image is drawn in the box: its (x, y, width, height) from the box's top left.
     pub fn rect(&self, fit: (f32, f32), bx: (f32, f32)) -> (f32, f32, f32, f32) {
         let (w, h) = (fit.0 * self.scale, fit.1 * self.scale);
@@ -278,6 +289,20 @@ mod tests {
         assert_eq!(z2.rect(FIT, BOX), (-300., -150., 1600., 900.));
         assert_eq!(z2.spot((400., 300.), FIT, BOX), Some((0.4375, 0.5)));
         assert_eq!(z.spot((1., 1.), (0., 0.), BOX), None);
+    }
+
+    #[test]
+    fn a_video_layers_transform() {
+        // about its middle (AVKit's anchor): only the offset moves it, y up unless flipped
+        let z = ImageZoom { scale: 2., offset: (30., 20.) };
+        assert_eq!(z.transform((0., 0., 640., 360.), (0.5, 0.5), false), (2., 30., -20.));
+        assert_eq!(z.transform((0., 0., 640., 360.), (0.5, 0.5), true), (2., 30., 20.));
+        // about its corner: moved back so its middle stays put
+        let z = ImageZoom { scale: 2., offset: (0., 0.) };
+        let (s, tx, ty) = z.transform((0., 0., 100., 50.), (0., 0.), false);
+        assert_eq!((s, tx, ty), (2., -50., -25.));
+        assert_eq!((50. * s + tx, 25. * s + ty), (50., 25.), "the middle where it was");
+        assert_eq!(ImageZoom::default().transform((10., 10., 100., 50.), (0.3, 0.7), false), (1., 0., 0.));
     }
 
     #[test]
