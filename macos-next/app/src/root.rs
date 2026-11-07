@@ -63,6 +63,7 @@ pub struct Root {
     /// the trace navigator and the telemetry board, made when their sidebar row is first opened
     traces: Option<Entity<next_trace::NavigatorView>>,
     telemetry: Option<Entity<next_trace::TelemetryView>>,
+    projects: Option<Entity<next_projects::ProjectsView>>,
     /// a view to give the keyboard to on the next draw
     focus_view: bool,
     /// next-posts' thread view for the open thread, made when the first thread is drawn
@@ -102,6 +103,7 @@ impl Root {
         keys.register(next_settings::actions());
         keys.register(next_trace::actions());
         keys.register(next_posts::actions());
+        keys.register(next_projects::actions());
         keys.adopt(&settings.keys);
         let zoom = settings.zoom;
         let version = board.borrow().version();
@@ -111,6 +113,7 @@ impl Root {
             window_id: window.window_handle().window_id(),
             traces: None,
             telemetry: None,
+            projects: None,
             focus_view: false,
             posts_view: None,
             posts_thread: None,
@@ -159,7 +162,7 @@ impl Root {
         match place {
             Place::Today | Place::NeedsYou => b.needs_you().iter().map(Item::of).collect(),
             Place::Inbox => b.inbox().iter().map(Item::of).collect(),
-            Place::Traces | Place::Telemetry => vec![],
+            Place::Traces | Place::Telemetry | Place::Projects => vec![],
             Place::Channel(id) => b.threads(id).iter().map(Item::of).collect(),
             Place::Project(key) => b
                 .tasks(key)
@@ -750,7 +753,7 @@ impl Render for Root {
 impl Root {
     /// whether the middle and right columns are one trace or telemetry view
     fn shows_view(&self) -> bool {
-        matches!(self.place, Place::Traces | Place::Telemetry)
+        matches!(self.place, Place::Traces | Place::Telemetry | Place::Projects)
     }
 
     /// The trace navigator or the telemetry board for the place, made the first time it's wanted and given to the
@@ -774,6 +777,15 @@ impl Root {
                     self.telemetry = Some(v);
                 }
                 let v = self.telemetry.clone()?;
+                (v.clone().into(), v.focus_handle(cx))
+            }
+            Place::Projects => {
+                if self.projects.is_none() {
+                    let v = next_projects::view(self.board.clone(), cx);
+                    a11y::add_screen_for(cx, id, &v);
+                    self.projects = Some(v);
+                }
+                let v = self.projects.clone()?;
                 (v.clone().into(), v.focus_handle(cx))
             }
             _ => return None,
@@ -825,6 +837,7 @@ impl Root {
             Place::NeedsYou => "Needs you".into(),
             Place::Traces => "Traces".into(),
             Place::Telemetry => "Telemetry".into(),
+            Place::Projects => "Projects".into(),
             Place::Project(k) => format!("{k} tasks"),
             Place::Channel(id) => self
                 .board

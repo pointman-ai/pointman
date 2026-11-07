@@ -17,6 +17,8 @@ pub enum Place {
     Traces,
     /// the telemetry board
     Telemetry,
+    /// the projects screens (next-projects): the list, a board, a task, the Gantt
+    Projects,
     /// a project's key
     Project(String),
     /// a channel or DM's id
@@ -70,6 +72,7 @@ pub fn rows(board: &dyn Board, folded: &HashSet<String>) -> Vec<Row> {
         Row::Item { place: Place::NeedsYou, title: "Needs you".into(), badge: badge(counts.needs_you), tone: Tone::NeedsYou, icon: "!".into(), indent: 0 },
         Row::Item { place: Place::Traces, title: "Traces".into(), badge: None, tone: Tone::Plain, icon: "≋".into(), indent: 0 },
         Row::Item { place: Place::Telemetry, title: "Telemetry".into(), badge: None, tone: Tone::Plain, icon: "▥".into(), indent: 0 },
+        Row::Item { place: Place::Projects, title: "Project boards".into(), badge: None, tone: Tone::Plain, icon: "▦".into(), indent: 0 },
     ];
     let projects = board.projects();
     if !projects.is_empty() {
@@ -167,7 +170,7 @@ mod tests {
         assert_eq!(
             titles(&r),
             [
-                "Today", "Inbox", "Needs you", "Traces", "Telemetry", "Projects", "Velocity", "Message Board", "Agent clients", "Go to market", "Board",
+                "Today", "Inbox", "Needs you", "Traces", "Telemetry", "Project boards", "Projects", "Velocity", "Message Board", "Agent clients", "Go to market", "Board",
                 "Work", "pm-velocity", "pm-pointman", "Team", "general", "random", "releases", "Direct messages",
                 "james-briggs", "airlane"
             ]

@@ -17,6 +17,7 @@ next-example.workspace = true
 next-settings.workspace = true
 next-trace.workspace = true
 next-posts.workspace = true
+next-projects.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
