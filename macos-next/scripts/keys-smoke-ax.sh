@@ -54,6 +54,7 @@ failures=()
 #   has <name-prefix>        whether a node's name starts with it
 #   focused                  the focused node: role, name and value, tab-separated
 #   value <role>             the value of the first node of that role (textfield: the reply box)
+#   children <name-prefix>   the names of the node's children, one a line (the panels, in reading order)
 axq() {
     python3 -I -c '
 import json, sys
@@ -83,6 +84,13 @@ if q[0] == "focused":
     for n in walk(tree):
         if "focused" in states(n):
             print("\t".join([n.get("role") or "", n.get("name") or "", str(n.get("value") or "")]))
+            sys.exit(0)
+    sys.exit(1)
+if q[0] == "children":
+    for n in walk(tree):
+        if (n.get("name") or "").startswith(q[1]):
+            for c in n.get("children") or []:
+                print(c.get("name") or "")
             sys.exit(0)
     sys.exit(1)
 if q[0] == "value":
@@ -397,6 +405,59 @@ g_clicks_on_a_thread_rows_words() {
     skip "a click on a row's words needs a pointer (headed): the GPUI test clicks"
 }
 
+# ---- panels: the "Panels: N" group holds one "Panel: <what>" group a panel, a picker's field "Find what goes here"
+
+focused_name() { focused | cut -f2; }
+panels() { snap | axq children "Panels: "; }
+
+s03_ctrl_w_v_and_h_panels() {
+    to_a_long_channel
+    key "opt+cmd+up" "ctrl+w>v"
+    ok "⌃W v opens a panel" has "Panels: 2"
+    ok "its picker's field has the keys" eq "$(focused_name)" "Find what goes here"
+    key "ctrl+w>h"
+    ok "⌃W h: the keys leave it for the panel on the left" ne "$(focused_name)" "Find what goes here"
+}
+
+s04_cmd_d_new_panel() {
+    to_a_long_channel
+    key "opt+cmd+up" "cmd+d"
+    ok "⌘D opens a panel" has "Panels: 2"
+}
+
+s08c_empty_panel_moves() {
+    to_a_long_channel
+    key "opt+cmd+up" "ctrl+w>v" "ctrl+shift+cmd+left"
+    ok "⌃⇧⌘← moves the empty panel to the left" eq "$(panels | head -1)" "Panel: What goes here?"
+    ok "and its picker keeps the keys" eq "$(focused_name)" "Find what goes here"
+}
+
+s08d_picker_numbers() {
+    to_a_long_channel
+    key "opt+cmd+up" "ctrl+w>v" 2
+    ok "2: a project" eq "$(panels | tail -1)" "Panel: Project"
+    key "cmd+w" "ctrl+w>v" "ctrl+w>h" "ctrl+w>l" 1
+    ok "1, with the keys back in the panel: a thread" starts "$(panels | tail -1)" "Panel: Thread"
+}
+
+g_tracefocus_trace_panel_keeps_keys() {
+    to_a_long_channel
+    key "opt+cmd+up" "ctrl+w>s" t r a enter
+    ok "the traces, in a panel below" eq "$(panels | tail -1)" "Panel: Traces"
+    local first
+    first="$(snap | axq selected "Traces: ")"
+    key down j
+    local moved
+    moved="$(snap | axq selected "Traces: ")"
+    ok "↓ and j move the traces" ne "$moved" "$first"
+    key "opt+cmd+up" j
+    ok "⌥⌘↑ then j: the thread's posts move, not the traces" eq "$(snap | axq selected "Traces: ")" "$moved"
+}
+
+g_panelfocus_one_mark() {
+    skip "the one mark is each panel's selected state: the GPUI test reads it (g_panelfocus_one_mark)"
+}
+
 g_settings_window() {
     key "cmd+,"
     sleep 1
@@ -423,10 +484,12 @@ all=(
     s11_opt_cmd_r_replies_and_shift_cmd_i_is_the_inbox g_sidebar_keys g_navkeys_columns g_tracenav_keys
     g_tracenav_tree_follows_the_keys_into_the_trace g_trace_keys g_workflows_list_keys g_graph_keys g_projects_board_keys
     g_clicks_on_a_thread_rows_words g_settings_window g_settings_keys
+    s03_ctrl_w_v_and_h_panels s04_cmd_d_new_panel s08c_empty_panel_moves s08d_picker_numbers
+    g_tracefocus_trace_panel_keeps_keys g_panelfocus_one_mark
 )
 
 tree_less=(s01d_a_paste_goes_in_whole s11_the_view_menu s11_the_view_keys s11_zoom_steps g_trace_keys g_graph_keys
-    g_projects_board_keys g_clicks_on_a_thread_rows_words)
+    g_projects_board_keys g_clicks_on_a_thread_rows_words g_panelfocus_one_mark)
 
 for s in "${all[@]}"; do
     if [[ $# -gt 0 ]]; then
