@@ -396,6 +396,8 @@ pub(crate) struct LineLayoutCache {
     /// back to, doesn't shape its text again. Keyed by the text, size and runs, so it can't be stale. Bounded: emptied
     /// when it holds more than RETAINED_MAX lines.
     retained: Mutex<FxHashMap<Arc<CacheKey>, Arc<LineLayout>>>,
+    /// the same for wrapped lines (a post's paragraphs at the width they were wrapped to)
+    retained_wrapped: Mutex<FxHashMap<Arc<CacheKey>, Arc<WrappedLineLayout>>>,
     platform_text_system: Arc<dyn PlatformTextSystem>,
 }
 
@@ -427,6 +429,7 @@ impl LineLayoutCache {
             previous_frame: Mutex::default(),
             current_frame: RwLock::default(),
             retained: Mutex::default(),
+            retained_wrapped: Mutex::default(),
             platform_text_system,
         }
     }
@@ -480,6 +483,10 @@ impl LineLayoutCache {
         if retained.len() > RETAINED_MAX {
             retained.clear();
         }
+        let mut rw = self.retained_wrapped.lock();
+        if rw.len() > RETAINED_MAX {
+            rw.clear();
+        }
     }
 
     pub fn layout_wrapped_line<Text>(
@@ -515,8 +522,16 @@ impl LineLayoutCache {
                 .insert(key.clone(), layout.clone());
             current_frame.used_wrapped_lines.push(key);
             layout
+        } else if let Some((key, layout)) = keep().then(|| self.retained_wrapped.lock().get_key_value(key).map(|(k, v)| (k.clone(), v.clone()))).flatten() {
+            crate::frame_stats::count("text: wrapped line from the kept cache");
+            let mut current_frame = RwLockUpgradableReadGuard::upgrade(current_frame);
+            current_frame.wrapped_lines.insert(key.clone(), layout.clone());
+            current_frame.used_wrapped_lines.push(key);
+            layout
         } else {
             drop(current_frame);
+            crate::frame_stats::count("text: wrapped line laid out (not kept)");
+            let _s = crate::frame_stats::span("text: wrapped line laid out (shape + wrap)");
             let text = SharedString::from(text);
             let unwrapped_layout = self.layout_line::<&SharedString>(&text, font_size, runs, None);
             let wrap_boundaries = if let Some(wrap_width) = wrap_width {
@@ -537,6 +552,9 @@ impl LineLayoutCache {
                 force_width: None,
             });
 
+            if keep() {
+                self.retained_wrapped.lock().insert(key.clone(), layout.clone());
+            }
             let mut current_frame = self.current_frame.write();
             current_frame
                 .wrapped_lines

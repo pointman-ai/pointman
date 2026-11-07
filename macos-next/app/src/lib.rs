@@ -13,6 +13,7 @@ pub mod menus;
 pub mod root;
 pub mod sidebar;
 pub mod terminals;
+pub mod warm;
 pub mod thread;
 
 #[cfg(test)]

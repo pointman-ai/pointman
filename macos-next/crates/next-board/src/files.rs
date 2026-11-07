@@ -219,7 +219,7 @@ impl FixtureBoard {
     pub(crate) fn fixture_thread_files(&self, thread: &str) -> ListThreadFilesResponse {
         let mut out: Vec<ThreadFile> = vec![];
         let mut linked: Vec<FileSummary> = vec![];
-        for p in self.posts.iter().filter(|(t, _)| t == thread).flat_map(|(_, ps)| ps) {
+        for p in self.posts.iter().filter(|(t, _)| t == thread).flat_map(|(_, ps)| ps.iter()) {
             for (file, ver) in attached(p) {
                 let Some(s) = self.files.summary(&file, ver.as_deref()) else { continue };
                 let v = s.version.as_option().map(|v| v.id.clone());

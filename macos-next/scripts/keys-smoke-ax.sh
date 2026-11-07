@@ -86,6 +86,17 @@ if q[0] == "selected":
     sys.exit(1)
 if q[0] == "has":
     sys.exit(0 if any((n.get("name") or "").startswith(q[1]) for n in walk(tree)) else 1)
+if q[0] == "ident":
+    # a node with this AXIdentifier (native_id) in the tree: a read-only row has one but no ref
+    sys.exit(0 if any((n.get("native_id") or {}).get("value") == q[1] for n in walk(tree)) else 1)
+if q[0] == "where":
+    # the node with this identifier and the window root, with their bounds, for a failed click report
+    root = {k: v for k, v in tree.items() if k != "children"}
+    for n in walk(tree):
+        if (n.get("native_id") or {}).get("value") == q[1]:
+            print(json.dumps({"node": {k: v for k, v in n.items() if k != "children"}, "root": root}))
+            sys.exit(0)
+    sys.exit(1)
 if q[0] == "focused":
     for n in walk(tree):
         if "focused" in states(n):
@@ -595,14 +606,29 @@ except Exception:
 print(next((x.get("ref_id") for x in m if x.get("ref_id")), ""))
 '
 }
-has_id() { [[ -n "$(ref_of "$1")" ]]; }
+# a node with the identifier: a control by `find` (it has a ref), else read from the tree (the credential row is text)
+has_id() { [[ -n "$(ref_of "$1")" ]] || snap | axq ident "$1"; }
 
 # Presses the node whose AXIdentifier is $1: a headless click (AXPress), no pointer.
 click_id() {
     local ref
     ref="$(ref_of "$1")"
     [[ -n "$ref" ]] || { echo "  (no node $1)"; return 1; }
-    "$AD" click "$ref" >/dev/null 2>&1 || { echo "  (click on $1 failed)"; return 1; }
+    local out
+    out="$("$AD" click "$ref" 2>&1)" || {
+        # the error as agent-desktop says it: code, message, disposition
+        echo "  (click on $1 failed: $(printf '%s' "$out" | python3 -I -c '
+import json, sys
+t = sys.stdin.read()
+try:
+    e = json.loads(t).get("error") or {}
+    print(e.get("code"), "|", e.get("message"), "|", json.dumps(e.get("disposition")))
+except Exception:
+    print(t.strip()[:300])
+'))"
+        BOUNDS=--include-bounds snap | { cat > "$work/where.json"; axq where "$1" < "$work/where.json"; axq where pane-pane_6 < "$work/where.json"; axq where pane-credential-token < "$work/where.json"; } | sed 's/^/  where: /'
+        return 1
+    }
     sleep 0.4
 }
 
@@ -626,6 +652,9 @@ tab_to() {
 
 g_panes_tap_an_action() {
     to_release_18
+    # Ship sits below the window's fold in the 800 px window (its y is past the window's bottom), and AXPress refuses
+    # a node whose offscreen state is on: Tab to it first, which scrolls the pane to it, as a person would
+    tab_to "Ship"
     click_id "pane-button-go-ship"
     sleep 1
     ok "a click on Ship taps it, and the fixture's extension takes it" has "✓ Done"

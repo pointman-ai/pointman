@@ -88,6 +88,7 @@ async fn timed_key(cx: &mut AsyncApp, h: WindowHandle<Root>, key: &'static str) 
     let mark = cx.update_window(any, |_, w, cx| {
         let n0 = gpui::frame_stats::last().n;
         let t0 = Instant::now();
+        crate::warm::touch(); // the app does this for every key (main.rs)
         w.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
         (t0, n0)
     });
@@ -254,6 +255,28 @@ pub async fn run(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, n: usize
     let per_key: Vec<(&str, f64)> = renders.iter().map(|(v, c)| (*v, *c as f64 / n as f64)).collect();
     rows.push(serde_json::json!({"name": "render() calls per keystroke, by view", "per_keystroke": per_key}));
 
+    // the same keystroke on a draft of a fixed length: 40 letters beside 300
+    for len in [40usize, 300] {
+        let mut v = vec![];
+        for i in 0..n {
+            let draft: String = "lorem ipsum dolor sit amet ".chars().cycle().take(len - 1).collect();
+            let any: gpui::AnyWindowHandle = h.into();
+            let _ = cx.update_window(any, |_, _, cx| {
+                let input = h.read(cx).ok().map(|r| r.reply.read(cx).input().clone());
+                if let Some(input) = input {
+                    input.update(cx, |t, cx| t.set_text(&draft, cx));
+                }
+            });
+            settle(cx, 60).await;
+            let key = ["a", "b", "c", "d", "e", "f", "g", "h"][i % 8];
+            v.push(timed_key(cx, h, key).await);
+            settle(cx, 40).await;
+        }
+        let name = format!("keystroke to glyph, {len}-letter draft");
+        rows.push(row(&name, &v));
+        stalls(&name, &v, &mut stall_log);
+    }
+
     // scroll fling on the 1,000-post thread: 60 wheel events, one per frame, decaying; each timed to its frame
     let _ = h.update(cx, |r, w, _| w.focus(&r.focus));
     let mut fr = vec![];
@@ -290,8 +313,22 @@ pub async fn run(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, n: usize
     // the display link stops a second after the last input: the first frame after that
     let mut idle = vec![];
     let mut idle_renders: std::collections::BTreeMap<&'static str, u64> = Default::default();
+    // POINTMAN_NEXT_BENCH_WARM=1: a thread spins through the idle wait, to tell a cold CPU from a cold app
+    let warm_stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    if std::env::var("POINTMAN_NEXT_BENCH_WARM").is_ok_and(|v| v == "1") {
+        for _ in 0..2 {
+            let stop = warm_stop.clone();
+            std::thread::spawn(move || {
+                let mut x = 1u64;
+                while !stop.load(Ordering::Relaxed) {
+                    x = std::hint::black_box(x.wrapping_mul(6364136223846793005).wrapping_add(1));
+                }
+            });
+        }
+    }
+    let idle_ms: u64 = std::env::var("POINTMAN_NEXT_BENCH_IDLE_MS").ok().and_then(|s| s.parse().ok()).unwrap_or(1500);
     for k in 0..(n / 2).max(10) {
-        settle(cx, 1500).await;
+        settle(cx, idle_ms).await;
         let sign = if k % 2 == 0 { 1.0 } else { -1.0 };
         let _ = gpui::frame_stats::take_renders();
         idle.push(timed(cx, h, move |r, _, cx| r.bench_scroll(sign * 40.0, cx)).await);
@@ -299,6 +336,19 @@ pub async fn run(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, n: usize
             *idle_renders.entry(v).or_default() += c;
         }
     }
+    warm_stop.store(true, Ordering::Relaxed);
+    // the same wait, the pointer moves (as it does before a scroll starts), 40 ms later the wheel turns
+    let mut idle_pre = vec![];
+    for k in 0..(n / 2).max(10) {
+        settle(cx, idle_ms).await;
+        let sign = if k % 2 == 0 { 1.0 } else { -1.0 };
+        let y = if k % 2 == 0 { 260.0 } else { 520.0 };
+        let _ = h.update(cx, |r, _, cx| r.bench_hover(y, cx));
+        settle(cx, 40).await;
+        idle_pre.push(timed(cx, h, move |r, _, cx| r.bench_scroll(sign * 40.0, cx)).await);
+    }
+    rows.push(row("first scroll frame after 1.5 s idle, pointer moved 40 ms before", &idle_pre));
+    stalls("first scroll frame after 1.5 s idle, pointer moved 40 ms before", &idle_pre, &mut stall_log);
     // the same wait, then the pointer moves to another row: is it the pause or the scroll that costs?
     let mut idle_hover = vec![];
     for k in 0..(n / 2).max(10) {

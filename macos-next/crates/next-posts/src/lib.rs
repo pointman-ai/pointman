@@ -47,7 +47,7 @@ type Handler = Rc<std::cell::RefCell<Rc<dyn Fn(PostEvent, &mut App)>>>;
 pub struct ThreadView {
     board: SharedBoard,
     thread: Option<Thread>,
-    posts: Vec<Post>,
+    posts: std::sync::Arc<Vec<Post>>,
     activity: Vec<PostActivity>,
     status: Vec<StatusLine>,
     ctx: Rc<PostCtx>,
@@ -107,7 +107,7 @@ impl ThreadView {
         let mut v = ThreadView {
             board,
             thread: None,
-            posts: vec![],
+            posts: Default::default(),
             activity: vec![],
             status: vec![],
             ctx: Rc::new(ctx),
@@ -181,7 +181,7 @@ impl ThreadView {
         self.thread = b.channels().iter().flat_map(|c| b.threads(&c.id)).find(|t| t.id == thread);
         drop(s1);
         let s1 = gpui::frame_stats::span("load: board.posts");
-        self.posts = b.posts(thread);
+        self.posts = b.posts_shared(thread);
         drop(s1);
         let s1 = gpui::frame_stats::span("load: activity + status");
         self.activity = b.activity(thread);
