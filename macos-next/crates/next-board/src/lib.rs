@@ -369,7 +369,7 @@ mod tests {
         let board = serde_json::to_value(panes[0].snapshot.as_option().unwrap().board.as_option().unwrap()).unwrap();
         assert_eq!(board["items"].as_array().unwrap().len(), 6);
         assert_eq!(panes[1].snapshot.as_option().unwrap().blocks.len(), 4);
-        assert_eq!(panes[4].state, pb::pane::State::STATE_AWAY.into());
+        assert_eq!(panes[4].state, pb::pane::State::STATE_AWAY);
     }
 
     #[test]
