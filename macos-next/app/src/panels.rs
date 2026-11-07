@@ -559,6 +559,17 @@ impl Root {
 
     // ---- drawing
 
+    /// Where the panels' keys act while the window's handle holds them (the tree's focused node): the open thread's
+    /// posts, in its panel's scope, or with several panels another focused panel's own node (an empty one's, a screen's).
+    pub(super) fn panels_focus(&self) -> NodeId {
+        let focused = self.panels.tiles.focused;
+        let active = self.panels.active_tile();
+        if self.panels.count() > 1 && active != Some(focused) {
+            return NodeId(panel_node(focused, P_PANEL));
+        }
+        next_ui::a11y::scoped(active.map_or(0, |t| self.scope_of(t)), NodeId(next_posts::post::A_ROOT))
+    }
+
     /// The panel with the one mark: the focused one, while the panels have the keys.
     pub fn marked_panel(&self) -> Option<TileId> {
         (self.area == Area::Thread && !self.shows_view()).then_some(self.panels.tiles.focused)
