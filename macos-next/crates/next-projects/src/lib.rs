@@ -1,0 +1,1296 @@
+//! The project screens of Pointman Next: the projects list, a project's board (columns by state, drag a card to move
+//! it), a task's detail, and the Gantt (the Timeline and the Schedule), ported from the SwiftUI app's
+//! ProjectViews.swift, ProjectBoard.swift, Gantt.swift and GanttSchedule.swift. The Gantt's maths is in `gantt`
+//! (pure, tested); `model` reads the API's types into it. Data comes from `Board` only.
+//!
+//!   - `view(board, cx)`: the screen. It opens on the projects list; `open_project` goes to a board.
+//!   - `actions()`: its own actions (`projects.back`, `projects.move_next`, `projects.zoom_in`, …) for the app to wire.
+//!   - an accessibility tree in node ids 120_000–129_999, so agent-desktop can read and click it.
+//! Sizes are rems, colours come from `palette(cx)`.
+
+pub mod gantt;
+pub mod model;
+
+use std::collections::HashMap;
+
+use gpui::{
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, Hsla, IntoElement, KeyDownEvent, Render, Rgba, Window, div,
+    prelude::*, relative, rems,
+};
+use next_actions::Action;
+use next_board::{Epic, Project, SharedBoard, Task};
+use next_theme::{Palette, palette};
+use next_ui::a11y::{self, Fragment, Screen};
+use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
+use next_ui::{Rects, arect, forget, track};
+
+use gantt::{Cat, Day, Item, Look, Mark, Plan, RowKind, Sprint, Stop, words};
+
+/// this screen's node ids (120_000–129_999)
+const A_ROOT: u64 = 120_000;
+const A_HEAD: u64 = 120_001;
+const A_NOTICE: u64 = 120_002;
+const A_UNDO: u64 = 120_003;
+const A_BACK: u64 = 120_010;
+const A_TAB0: u64 = 120_020;
+const A_STOP0: u64 = 120_030;
+const A_ZOOM_OUT: u64 = 120_040;
+const A_ZOOM_IN: u64 = 120_041;
+const A_TODAY: u64 = 120_042;
+const A_EARLIER: u64 = 120_043;
+const A_LATER: u64 = 120_044;
+const A_UNSCHED: u64 = 120_050;
+const A_BURN: u64 = 120_060;
+const A_PROJ0: u64 = 120_100;
+const A_COL0: u64 = 120_200;
+const A_CARD0: u64 = 121_000;
+const A_FIELD0: u64 = 122_000;
+const A_MOVE0: u64 = 122_100;
+const A_GROW0: u64 = 123_000;
+const A_SROW0: u64 = 124_000;
+const A_END: u64 = 130_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    Board,
+    Timeline,
+    Schedule,
+}
+
+impl Tab {
+    const ALL: [Tab; 3] = [Tab::Board, Tab::Timeline, Tab::Schedule];
+
+    fn title(self) -> &'static str {
+        match self {
+            Tab::Board => "Board",
+            Tab::Timeline => "Timeline",
+            Tab::Schedule => "Schedule",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Page {
+    List,
+    Project,
+    Task(String),
+}
+
+/// What a node says, noted as the view draws it, for the accessibility tree.
+struct Meta {
+    role: Role,
+    label: String,
+    selected: bool,
+    click: bool,
+}
+
+/// A card being dragged to another column.
+#[derive(Clone)]
+struct DragCard {
+    id: String,
+    label: String,
+}
+
+struct DragGhost(String);
+
+impl Render for DragGhost {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = palette(cx).clone();
+        div().px_2().py_1().rounded_md().bg(p.surface).border_1().border_color(p.accent).text_color(p.text).child(self.0.clone())
+    }
+}
+
+/// One move on screen, so Undo can take it back.
+struct Moved {
+    task: String,
+    r#ref: String,
+    from: String,
+    to: String,
+}
+
+pub struct ProjectsView {
+    board: SharedBoard,
+    today: Day,
+    page: Page,
+    tab: Tab,
+    projects: Vec<Project>,
+    /// the open project's key
+    key: String,
+    tasks: Vec<Task>,
+    epics: Vec<Epic>,
+    items: Vec<Item>,
+    sprints: Vec<Sprint>,
+    /// the picked project (list) or card (board)
+    picked: usize,
+    card: Option<String>,
+    unscheduled: bool,
+    /// the Gantt's window: its first day and how many days fit across
+    origin: Day,
+    days: f64,
+    moved: Option<Moved>,
+    notice: Option<String>,
+    rects: Rects,
+    meta: HashMap<u64, Meta>,
+    focus: FocusHandle,
+}
+
+/// The screen: the projects list.
+pub fn view(board: SharedBoard, cx: &mut App) -> Entity<ProjectsView> {
+    cx.new(|cx| {
+        let projects = board.borrow().projects();
+        ProjectsView {
+            board,
+            today: gantt::today(),
+            page: Page::List,
+            tab: Tab::Board,
+            projects,
+            key: String::new(),
+            tasks: vec![],
+            epics: vec![],
+            items: vec![],
+            sprints: vec![],
+            picked: 0,
+            card: None,
+            unscheduled: false,
+            origin: Day(0),
+            days: 35.0,
+            moved: None,
+            notice: None,
+            rects: Rects::default(),
+            meta: HashMap::new(),
+            focus: cx.focus_handle(),
+        }
+    })
+}
+
+/// Its own actions: ids are `<group>.<name>`, and the group is the screen's.
+pub fn actions() -> Vec<Action> {
+    vec![
+        Action::custom("projects.back", "Back to Projects", &["escape"]),
+        Action::custom("projects.move_next", "Move Task to Next Column", &["cmd+right"]),
+        Action::custom("projects.zoom_in", "Zoom Timeline In", &["cmd+="]),
+        Action::custom("projects.zoom_out", "Zoom Timeline Out", &["cmd+-"]),
+        Action::custom("projects.today", "Timeline to Today", &[]),
+    ]
+}
+
+fn fade(c: Rgba, alpha: f32) -> Hsla {
+    let h: Hsla = c.into();
+    h.opacity(alpha)
+}
+
+fn task_key(t: &Task) -> String {
+    t.id.clone()
+}
+
+impl ProjectsView {
+    // MARK: what the actions do
+
+    /// Opens a project's board (by key or id).
+    pub fn open_project(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(p) = self.projects.iter().find(|p| p.key == key || p.id == key) else { return };
+        self.key = p.key.clone();
+        self.page = Page::Project;
+        self.tab = Tab::Board;
+        self.card = None;
+        self.moved = None;
+        self.notice = None;
+        self.unscheduled = false;
+        self.load();
+        cx.notify();
+    }
+
+    pub fn set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        if self.page == Page::List {
+            return;
+        }
+        self.page = Page::Project;
+        self.tab = tab;
+        if tab == Tab::Timeline {
+            self.fit();
+        }
+        cx.notify();
+    }
+
+    /// `projects.back`: from a task to its board, from a board to the list.
+    pub fn back(&mut self, cx: &mut Context<Self>) {
+        self.page = match self.page {
+            Page::Task(_) => Page::Project,
+            _ => Page::List,
+        };
+        cx.notify();
+    }
+
+    pub fn open_task(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.tasks.iter().any(|t| t.id == id) {
+            self.card = Some(id.to_string());
+            self.page = Page::Task(id.to_string());
+            cx.notify();
+        }
+    }
+
+    /// Moves a task to a column, in the board; the toast says so and Undo puts it back.
+    pub fn move_to(&mut self, id: &str, cat: Cat, cx: &mut Context<Self>) {
+        let Some(t) = self.tasks.iter().find(|t| t.id == id) else { return };
+        let from = model::state_name(t);
+        if model::task_cat(t) == cat {
+            return;
+        }
+        let r#ref = t.r#ref.clone();
+        let moved = self.board.borrow_mut().move_task(id, cat.title());
+        match moved {
+            Some(_) => {
+                self.notice = Some(format!("{} moved to {}", r#ref, cat.title()));
+                self.moved = Some(Moved { task: id.to_string(), r#ref, from, to: cat.title().to_string() });
+                self.load();
+            }
+            None => self.notice = Some(format!("Couldn't move {}", r#ref)),
+        }
+        cx.notify();
+    }
+
+    /// `projects.move_next` (⌘→): the picked card to the column after its own.
+    pub fn move_next(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.card.clone() else { return };
+        let Some(t) = self.tasks.iter().find(|t| t.id == id) else { return };
+        if let Some(next) = model::task_cat(t).next() {
+            self.move_to(&id, next, cx);
+        }
+    }
+
+    pub fn undo(&mut self, cx: &mut Context<Self>) {
+        let Some(m) = self.moved.take() else { return };
+        // the state it left may be a state of its own kind (its name), or one of the columns
+        let back = Cat::COLUMNS.iter().find(|c| c.title() == m.from).map(|c| c.title()).unwrap_or("Backlog");
+        let ok = self.board.borrow_mut().move_task(&m.task, back).is_some();
+        self.notice = Some(if ok { format!("{} is back in {}", m.r#ref, m.from) } else { format!("Couldn't undo {}'s move to {}", m.r#ref, m.to) });
+        self.load();
+        cx.notify();
+    }
+
+    /// `projects.zoom_in` / `projects.zoom_out`: the Timeline's days across, one step.
+    pub fn zoom_by(&mut self, factor: f64, cx: &mut Context<Self>) {
+        let mid = self.origin.adding((self.days / 2.0) as i32);
+        self.days = gantt::zoom::clamp(self.days * factor, false);
+        self.origin = mid.adding(-((self.days / 2.0) as i32));
+        cx.notify();
+    }
+
+    pub fn set_stop(&mut self, stop: Stop, cx: &mut Context<Self>) {
+        let mid = self.origin.adding((self.days / 2.0) as i32);
+        self.days = gantt::zoom::clamp(stop.days(), false);
+        self.origin = mid.adding(-((self.days / 2.0) as i32));
+        cx.notify();
+    }
+
+    /// `projects.today`: the Timeline's window around today.
+    pub fn go_today(&mut self, cx: &mut Context<Self>) {
+        self.origin = self.today.adding(-((self.days / 3.0) as i32));
+        cx.notify();
+    }
+
+    fn shift(&mut self, quarters: i32, cx: &mut Context<Self>) {
+        self.origin = self.origin.adding((self.days / 4.0) as i32 * quarters);
+        cx.notify();
+    }
+
+    /// asks the board again
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
+        self.board.borrow_mut().refresh();
+        self.projects = self.board.borrow().projects();
+        if self.page != Page::List {
+            self.load();
+        }
+        cx.notify();
+    }
+
+    fn load(&mut self) {
+        let b = self.board.borrow();
+        self.tasks = b.tasks(&self.key);
+        self.epics = b.epics(&self.key);
+        self.sprints = b.sprints(&self.key).iter().filter_map(model::sprint).collect();
+        drop(b);
+        self.items = self.epics.iter().map(model::epic_item).chain(self.tasks.iter().map(model::task_item)).collect();
+        self.fit();
+    }
+
+    /// the Timeline opens fitted to the work
+    fn fit(&mut self) {
+        let rows = Plan { items: &self.items, sprints: &self.sprints }.timeline(self.today, self.unscheduled);
+        let (a, b) = Plan::span(&rows, self.today);
+        self.days = gantt::zoom::fitted(a, b, false);
+        self.origin = a;
+    }
+
+    fn plan(&self) -> Plan<'_> {
+        Plan { items: &self.items, sprints: &self.sprints }
+    }
+
+    pub fn page_title(&self) -> String {
+        match &self.page {
+            Page::List => "Projects".into(),
+            Page::Project => format!("{} · {}", self.key, self.tab.title()),
+            Page::Task(id) => self.tasks.iter().find(|t| &t.id == id).map(|t| t.r#ref.clone()).unwrap_or_default(),
+        }
+    }
+
+    /// The task the detail shows, or the picked card.
+    pub fn task(&self) -> Option<&Task> {
+        let id = match &self.page {
+            Page::Task(id) => Some(id),
+            _ => self.card.as_ref(),
+        }?;
+        self.tasks.iter().find(|t| &t.id == id)
+    }
+
+    pub fn tasks(&self) -> &[Task] {
+        &self.tasks
+    }
+
+    pub fn in_list(&self) -> bool {
+        self.page == Page::List
+    }
+
+    // MARK: drawing
+
+    fn node(&mut self, id: u64, role: Role, label: String, selected: bool, click: bool) -> impl IntoElement + use<> {
+        self.meta.insert(id, Meta { role, label: label.into(), selected, click });
+        track(&self.rects, id)
+    }
+
+    fn button(
+        &mut self,
+        aid: u64,
+        text: &str,
+        on: bool,
+        p: &Palette,
+        cx: &mut Context<Self>,
+        f: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> AnyElement {
+        let tag = self.node(aid, if on { Role::Tab } else { Role::Button }, text.to_string(), on, true);
+        div()
+            .id(("projects-button", aid as usize))
+            .relative()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .cursor_pointer()
+            .text_color(if on { p.text } else { p.dim })
+            .when(on, |d| d.bg(p.surface).border_1().border_color(p.edge))
+            .child(tag)
+            .child(text.to_string())
+            .on_click(cx.listener(move |v, _, _, cx| f(v, cx)))
+            .into_any_element()
+    }
+
+    fn header(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let title = match &self.page {
+            Page::List => "Projects".to_string(),
+            Page::Project => self.projects.iter().find(|x| x.key == self.key).map(|x| format!("{} · {}", x.key, title_of(x))).unwrap_or_default(),
+            Page::Task(_) => self.task().map(|t| format!("{} · {}", t.r#ref, task_title(t))).unwrap_or_default(),
+        };
+        let head = self.node(A_HEAD, Role::Heading, title.clone(), false, false);
+        let mut row = div().flex().items_center().gap_2().px_3().py_2().border_b_1().border_color(p.edge);
+        if self.page != Page::List {
+            row = row.child(self.button(A_BACK, "Back", false, p, cx, |v, cx| v.back(cx)));
+        }
+        row = row.child(
+            div().relative().flex_1().min_w_0().truncate().font_weight(gpui::FontWeight::SEMIBOLD).text_size(rems(1.1)).child(head).child(title),
+        );
+        if self.page == Page::Project {
+            for (i, tab) in Tab::ALL.into_iter().enumerate() {
+                row = row.child(self.button(A_TAB0 + i as u64, tab.title(), self.tab == tab, p, cx, move |v, cx| v.set_tab(tab, cx)));
+            }
+        }
+        row.into_any_element()
+    }
+
+    fn toast(&mut self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let text = self.notice.clone()?;
+        let tag = self.node(A_NOTICE, Role::Status, text.clone(), false, false);
+        let mut row = div()
+            .relative()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .py_1()
+            .bg(p.surface)
+            .border_t_1()
+            .border_color(p.edge)
+            .child(tag)
+            .child(div().flex_1().child(text));
+        if self.moved.is_some() {
+            row = row.child(self.button(A_UNDO, "Undo", false, p, cx, |v, cx| v.undo(cx)));
+        }
+        Some(row.into_any_element())
+    }
+
+    // the projects list
+
+    fn list(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let mut col = div().id("projects-list").flex().flex_col().gap_1().p_3().size_full().overflow_y_scroll();
+        for (ix, pr) in self.projects.clone().iter().enumerate() {
+            let w = pr.work.as_option();
+            let state = w.and_then(|w| w.state.as_option()).map(|s| s.name.clone()).unwrap_or_default();
+            let progress = pr.progress.as_option().map(model::progress_line);
+            let lead = pr.lead.as_option().map(|l| l.name.clone()).filter(|n| !n.is_empty());
+            let line = [Some(state), progress, lead.map(|l| format!("led by {l}"))].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+            let share = pr.progress.as_option().map(|g| {
+                let total = g.triage + g.backlog + g.todo + g.active + g.review + g.done;
+                if total == 0 { 0.0 } else { g.done as f32 / total as f32 }
+            });
+            let label = format!("{}, {}, {}", pr.key, title_of(pr), line);
+            let tag = self.node(A_PROJ0 + ix as u64, Role::ListItem, label, ix == self.picked, true);
+            let key = pr.key.clone();
+            col = col.child(
+                div()
+                    .id(("project-row", ix))
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .when(ix == self.picked, |d| d.bg(p.surface).border_1().border_color(p.edge))
+                    .child(tag)
+                    .child(
+                        div()
+                            .w(rems(3.))
+                            .py_1()
+                            .rounded_md()
+                            .bg(fade(p.accent, 0.2))
+                            .text_color(p.accent)
+                            .text_size(rems(0.75))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .flex()
+                            .justify_center()
+                            .child(pr.key.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(div().truncate().font_weight(gpui::FontWeight::SEMIBOLD).child(title_of(pr)))
+                            .child(div().truncate().text_size(rems(0.75)).text_color(p.dim).child(line)),
+                    )
+                    .when_some(share, |d, s| d.child(self.ring(s, p)))
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        v.picked = ix;
+                        v.open_project(&key, cx);
+                    })),
+            );
+        }
+        if self.projects.is_empty() {
+            col = col.child(div().p_4().text_color(p.dim).child("No projects yet"));
+        }
+        col.into_any_element()
+    }
+
+    /// done share as a small bar and a percentage
+    fn ring(&self, share: f32, p: &Palette) -> AnyElement {
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .w(rems(3.))
+                    .h(rems(0.4))
+                    .rounded_full()
+                    .bg(fade(p.dim, 0.25))
+                    .child(div().h_full().w(relative(share.clamp(0., 1.))).rounded_full().bg(p.done)),
+            )
+            .child(div().w(rems(2.5)).text_size(rems(0.75)).text_color(p.dim).child(format!("{}%", (share * 100.0).round() as i32)))
+            .into_any_element()
+    }
+
+    // a project's board
+
+    fn board(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let today = self.today;
+        let mut cols = div().flex().gap_2().p_3().size_full();
+        let mut card_ix = 0usize;
+        for (ci, cat) in Cat::COLUMNS.into_iter().enumerate() {
+            let mine: Vec<Task> = self.tasks.iter().filter(|t| model::task_cat(t) == cat).cloned().collect();
+            let ctag = self.node(A_COL0 + ci as u64, Role::Group, format!("{}, {} tasks", cat.title(), mine.len()), false, false);
+            let mut stack = div().id(("projects-column", ci)).flex().flex_col().gap_2().flex_1().overflow_y_scroll();
+            for t in &mine {
+                let ix = card_ix;
+                card_ix += 1;
+                stack = stack.child(self.card(t, ix, today, p, cx));
+            }
+            let target = cat;
+            cols = cols.child(
+                div()
+                    .id(("projects-drop", ci))
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .flex_1()
+                    .min_w_0()
+                    .p_2()
+                    .rounded_md()
+                    .bg(fade(p.surface, 0.5))
+                    .drag_over::<DragCard>({
+                        let hi = fade(p.accent, 0.18);
+                        move |s, _, _, _| s.bg(hi)
+                    })
+                    .on_drop(cx.listener(move |v, d: &DragCard, _, cx| v.move_to(&d.id, target, cx)))
+                    .child(ctag)
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .px_1()
+                            .text_size(rems(0.75))
+                            .text_color(p.dim)
+                            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(cat.title().to_uppercase()))
+                            .child(format!("{}", mine.len())),
+                    )
+                    .child(stack),
+            );
+        }
+        cols.into_any_element()
+    }
+
+    fn card(&mut self, t: &Task, ix: usize, today: Day, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let item = model::task_item(t);
+        let sprint_start = item.sprint.as_ref().and_then(|id| self.sprints.iter().find(|s| &s.id == id)).map(|s| s.start);
+        let bar = item.bar(today, sprint_start, &[]);
+        let (said, word) = words::status(&bar, today);
+        let open = !matches!(item.cat, Cat::Done | Cat::Dropped);
+        let word_color = match word {
+            words::Word::Late => p.alert,
+            words::Word::Today => p.accent,
+            words::Word::Done => p.done,
+            words::Word::Quiet => p.dim,
+        };
+        let on = self.card.as_deref() == Some(t.id.as_str());
+        let owner = item.owner.clone();
+        let label = [Some(task_title(t)), Some(t.r#ref.clone()), owner.clone(), Some(said.clone())].into_iter().flatten().collect::<Vec<_>>().join(", ");
+        let tag = self.node(A_CARD0 + ix as u64, Role::ListItem, label.clone(), on, true);
+        let id = task_key(t);
+        let drag = DragCard { id: id.clone(), label: format!("{} {}", t.r#ref, task_title(t)) };
+        div()
+            .id(("projects-card", ix))
+            .relative()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_2()
+            .rounded_md()
+            .bg(p.surface)
+            .border_1()
+            .border_color(if on { p.accent } else { p.edge })
+            .cursor_pointer()
+            .child(tag)
+            .child(div().text_size(rems(0.7)).text_color(p.dim).child(t.r#ref.clone()))
+            .child(div().font_weight(gpui::FontWeight::MEDIUM).child(task_title(t)))
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .text_size(rems(0.7))
+                    .text_color(p.dim)
+                    .when_some(owner, |d, o| d.child(format!("@{o}")))
+                    .when_some(model::priority(t), |d, pr| d.child(pr))
+                    .when(open || word == words::Word::Done, |d| d.child(div().text_color(word_color).child(said))),
+            )
+            .on_drag(drag, |d, _, _, cx| cx.new(|_| DragGhost(d.label.clone())))
+            .on_click(cx.listener(move |v, _, _, cx| {
+                v.card = Some(id.clone());
+                v.open_task(&id, cx);
+            }))
+            .into_any_element()
+    }
+
+    // a task's detail
+
+    fn detail(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let Some(t) = self.task().cloned() else { return div().p_4().child("No such task").into_any_element() };
+        let w = t.work.as_option().cloned().unwrap_or_default();
+        let cat = model::task_cat(&t);
+        let mut fields: Vec<(&str, String)> = vec![("State", model::state_name(&t))];
+        if let Some(o) = w.owner.as_option().filter(|o| !o.name.is_empty()) {
+            fields.push(("Owner", format!("@{}", o.name)));
+        }
+        if !w.doers.is_empty() {
+            fields.push(("Doing it", w.doers.iter().map(|m| format!("@{}", m.name)).collect::<Vec<_>>().join(", ")));
+        }
+        if !w.reviewers.is_empty() {
+            fields.push(("Reviewing", w.reviewers.iter().map(|m| format!("@{}", m.name)).collect::<Vec<_>>().join(", ")));
+        }
+        if let Some(pr) = model::priority(&t) {
+            fields.push(("Priority", pr.to_string()));
+        }
+        if let Some(e) = t.epic.as_option().filter(|e| !e.name.is_empty()) {
+            let title = self.epics.iter().find(|x| x.id == e.id).and_then(|x| x.work.as_option()).map(|w| w.title.clone());
+            fields.push(("Epic", match title { Some(ti) => format!("{} {}", e.name, ti), None => e.name.clone() }));
+        }
+        if let Some(s) = t.sprint.as_option().and_then(|s| self.sprints.iter().find(|x| x.id == s.id)) {
+            fields.push(("Sprint", s.name.clone()));
+        }
+        for (name, d) in [("Start", w.start.as_option()), ("Target", w.target.as_option()), ("Deadline", w.deadline.as_option())] {
+            if let Some(text) = model::date_text(d) {
+                fields.push((name, text));
+            }
+        }
+        let bar = model::task_item(&t).bar(self.today, None, &[]);
+        fields.push(("Where it stands", words::status(&bar, self.today).0));
+        if !w.labels.is_empty() {
+            fields.push(("Labels", w.labels.join(", ")));
+        }
+        if !w.needs.is_empty() {
+            fields.push(("Needs", w.needs.iter().map(|n| n.name.clone()).collect::<Vec<_>>().join(", ")));
+        }
+        if !w.done_when.is_empty() {
+            fields.push(("Done when", w.done_when.join(", ")));
+        }
+        if let Some(why) = w.why.as_ref() {
+            fields.push(("Why", why.clone()));
+        }
+        for l in &w.links {
+            fields.push(("Link", l.clone()));
+        }
+        let mut col = div().id("projects-task").flex().flex_col().gap_3().p_4().size_full().overflow_y_scroll();
+        col = col.child(div().flex().flex_col().gap_1().child(div().text_size(rems(1.25)).font_weight(gpui::FontWeight::BOLD).child(task_title(&t))).child(
+            div().text_color(p.dim).child(format!("{} · {}", t.r#ref, model::state_name(&t))),
+        ));
+        if let Some(body) = w.body.clone() {
+            col = col.child(div().child(body));
+        }
+        let mut grid = div().flex().flex_col().gap_1().p_3().rounded_md().bg(p.surface).border_1().border_color(p.edge);
+        for (i, (name, value)) in fields.into_iter().enumerate() {
+            let tag = self.node(A_FIELD0 + i as u64, Role::Label, format!("{name}: {value}"), false, false);
+            grid = grid.child(
+                div()
+                    .relative()
+                    .flex()
+                    .gap_3()
+                    .child(tag)
+                    .child(div().w(rems(9.)).text_color(p.dim).child(name.to_string()))
+                    .child(div().flex_1().min_w_0().child(value)),
+            );
+        }
+        col = col.child(grid);
+        let mut moves = div().flex().flex_wrap().gap_1().items_center().child(div().text_color(p.dim).pr_2().child("Move to"));
+        for (i, c) in Cat::COLUMNS.into_iter().enumerate() {
+            let id = t.id.clone();
+            let here = c == cat;
+            moves = moves.child(self.button(A_MOVE0 + i as u64, c.title(), here, p, cx, move |v, cx| v.move_to(&id, c, cx)));
+        }
+        col.child(moves).into_any_element()
+    }
+
+    // the Timeline (A)
+
+    fn frac(&self, d: Day) -> f32 {
+        (Day::between(self.origin, d) as f64 / self.days) as f32
+    }
+
+    /// A mark on a track: positions are fractions of the track's width, so a zoom is just a different window.
+    fn mark_el(&self, m: &Mark, band: f32, p: &Palette) -> Option<AnyElement> {
+        let l = self.frac(m.span.0);
+        let r = self.frac(m.span.1.adding(1));
+        if r <= 0.0 || l >= 1.0 {
+            return None;
+        }
+        let colour = match m.look {
+            Look::Done => p.done,
+            Look::AtWork => p.accent,
+            Look::Planned => p.dim,
+            Look::Late => p.alert,
+        };
+        let top = (band - 0.9) / 2.0;
+        if m.summary {
+            return Some(
+                div()
+                    .absolute()
+                    .top(rems((band - 0.25) / 2.0))
+                    .left(relative(l))
+                    .w(relative(r - l))
+                    .h(rems(0.25))
+                    .rounded_full()
+                    .bg(fade(colour, if m.look == Look::Planned { 0.6 } else { 0.9 }))
+                    .into_any_element(),
+            );
+        }
+        if m.dot() {
+            return Some(div().absolute().top(rems((band - 0.6) / 2.0)).left(relative(l)).w(rems(0.6)).h(rems(0.6)).rounded_full().bg(colour).into_any_element());
+        }
+        let len = (Day::between(m.span.0, m.span.1) + 1) as f32;
+        let mut bar = div().absolute().top(rems(top)).left(relative(l)).w(relative(r - l)).h(rems(0.9)).rounded_md();
+        bar = match m.look {
+            Look::Done => bar.bg(fade(colour, 0.5)),
+            Look::Planned => bar.border_1().border_color(colour),
+            Look::AtWork | Look::Late => bar.bg(fade(colour, 0.25)),
+        };
+        // at work: the days worked so far (or an epic's done share) filled in
+        let fill = match (m.worked, m.share) {
+            (_, Some(s)) => Some((0.0, s as f32)),
+            (Some((a, b)), None) => Some((Day::between(m.span.0, a) as f32 / len, (Day::between(a, b) + 1) as f32 / len)),
+            _ => None,
+        };
+        if let (Some((x, w)), Look::AtWork | Look::Late) = (fill, m.look) {
+            bar = bar.child(div().absolute().top_0().h_full().left(relative(x)).w(relative(w.min(1.0 - x))).rounded_md().bg(colour));
+        }
+        Some(bar.into_any_element())
+    }
+
+    fn timeline(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let today = self.today;
+        let rows = self.plan().timeline(today, self.unscheduled);
+        const LABEL: f32 = 16.0;
+        // the zoom's stops and the window's moves
+        let mut bar = div().flex().items_center().gap_1().px_3().py_1();
+        for (i, stop) in [Stop::Week, Stop::Month, Stop::Quarter].into_iter().enumerate() {
+            let on = gantt::Stop::at(self.days, false) == Some(stop);
+            bar = bar.child(self.button(A_STOP0 + i as u64, stop.title(), on, p, cx, move |v, cx| v.set_stop(stop, cx)));
+        }
+        bar = bar
+            .child(self.button(A_ZOOM_OUT, "Zoom out", false, p, cx, |v, cx| v.zoom_by(gantt::zoom::STEP, cx)))
+            .child(self.button(A_ZOOM_IN, "Zoom in", false, p, cx, |v, cx| v.zoom_by(1.0 / gantt::zoom::STEP, cx)))
+            .child(div().flex_1())
+            .child(self.button(A_EARLIER, "Earlier", false, p, cx, |v, cx| v.shift(-1, cx)))
+            .child(self.button(A_TODAY, "Today", false, p, cx, |v, cx| v.go_today(cx)))
+            .child(self.button(A_LATER, "Later", false, p, cx, |v, cx| v.shift(1, cx)));
+        // the axis: each Monday in the window
+        let mut axis = div().relative().h(rems(1.25)).flex_1().overflow_hidden();
+        let last = self.origin.adding(self.days as i32 + 1);
+        let mut d = self.origin.week();
+        let every = if self.days > 100.0 { 4 } else if self.days > 50.0 { 2 } else { 1 };
+        let mut n = 0;
+        while d <= last {
+            if d >= self.origin && n % every == 0 {
+                axis = axis.child(
+                    div().absolute().left(relative(self.frac(d))).text_size(rems(0.65)).text_color(p.dim).child(format!("{} {}", d.civil().2, d.month_name())),
+                );
+            }
+            d = d.adding(7);
+            n += 1;
+        }
+        let today_x = self.frac(today);
+        let mut body = div().id("projects-gantt").flex().flex_col().flex_1().overflow_y_scroll();
+        for (ix, r) in rows.iter().enumerate() {
+            let h = r.height();
+            let words = r.words.clone().unwrap_or_default();
+            let label = match r.kind {
+                RowKind::Unscheduled => format!("{}, {} tasks, {}", r.title, r.count, if r.open { "shown" } else { "hidden" }),
+                _ => [Some(r.title.clone()), r.r#ref.clone(), Some(words.clone())].into_iter().flatten().collect::<Vec<_>>().join(", "),
+            };
+            let aid = if r.kind == RowKind::Unscheduled { A_UNSCHED } else { A_GROW0 + ix as u64 };
+            let tag = self.node(aid, if r.kind == RowKind::Unscheduled { Role::Button } else { Role::ListItem }, label, false, true);
+            let mut track_el = div().relative().flex_1().h_full().overflow_hidden();
+            if let Some(m) = r.mark.as_ref().and_then(|m| self.mark_el(m, h, p)) {
+                track_el = track_el.child(m);
+            }
+            if (0.0..1.0).contains(&today_x) {
+                track_el = track_el.child(div().absolute().top_0().h_full().left(relative(today_x)).w(rems(0.1)).bg(fade(p.accent, 0.8)));
+            }
+            let id = r.id.clone();
+            let kind = r.kind;
+            let heading = r.kind == RowKind::Epic || r.kind == RowKind::Unscheduled;
+            let text = match r.kind {
+                RowKind::Unscheduled => format!("{} ({}) {}", r.title, r.count, if r.open { "▾" } else { "▸" }),
+                _ => r.title.clone(),
+            };
+            body = body.child(
+                div()
+                    .id(("projects-grow", ix))
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .h(rems(h))
+                    .cursor_pointer()
+                    .child(tag)
+                    .child(
+                        div()
+                            .w(rems(LABEL))
+                            .pl(rems(if r.kind == RowKind::Task { 1.25 } else { 0.5 }))
+                            .pr_2()
+                            .truncate()
+                            .text_size(rems(0.8))
+                            .when(heading, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
+                            .when(r.mark.is_none() && kind == RowKind::Task, |d| d.text_color(p.dim))
+                            .child(text),
+                    )
+                    .child(track_el)
+                    .on_click(cx.listener(move |v, _, _, cx| match kind {
+                        RowKind::Unscheduled => {
+                            v.unscheduled = !v.unscheduled;
+                            cx.notify();
+                        }
+                        RowKind::Task => v.open_task(&id, cx),
+                        RowKind::Epic => {}
+                    })),
+            );
+        }
+        if rows.is_empty() {
+            body = body.child(div().p_4().text_color(p.dim).child("Nothing scheduled yet"));
+        }
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(bar)
+            .child(div().flex().child(div().w(rems(LABEL))).child(axis).px_0())
+            .child(body)
+            .into_any_element()
+    }
+
+    // the Schedule (C)
+
+    fn schedule(&mut self, p: &Palette, _cx: &mut Context<Self>) -> AnyElement {
+        let today = self.today;
+        let (groups, window, burn) = {
+            let plan = self.plan();
+            let groups = plan.schedule(today);
+            let window = gantt::window(&groups, today);
+            let burn = gantt::sprint_on(&self.sprints, today).map(|s| plan.burn_up(s, today));
+            (groups, window, burn)
+        };
+        let mut col = div().id("projects-schedule").flex().flex_col().gap_2().p_3().size_full().overflow_y_scroll();
+        if let Some(b) = burn {
+            col = col.child(self.burn_up(&b, p));
+        }
+        let total = (Day::between(window.0, window.1) + 1) as f32;
+        let at = |d: Day| Day::between(window.0, d) as f32 / total;
+        let mut ix = 0usize;
+        for g in &groups {
+            col = col.child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .pt_2()
+                    .px_1()
+                    .text_size(rems(0.75))
+                    .text_color(p.dim)
+                    .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(g.title.to_uppercase()))
+                    .child(format!("{}", g.rows.len())),
+            );
+            let mut card = div().flex().flex_col().rounded_md().bg(p.surface).border_1().border_color(p.edge);
+            for (i, r) in g.rows.iter().enumerate() {
+                let (said, word) = words::status(&r.bar, today);
+                let colour = match word {
+                    words::Word::Late => p.alert,
+                    words::Word::Today => p.accent,
+                    words::Word::Done => p.done,
+                    words::Word::Quiet => p.dim,
+                };
+                let label = [Some(r.item.title.clone()), Some(r.item.r#ref.clone()), r.item.owner.clone(), Some(said.clone())]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let tag = self.node(A_SROW0 + ix as u64, Role::ListItem, label, false, true);
+                // its bar on the one scale every row shares, today a tick
+                let mut strip = div().relative().w(rems(6.)).h(rems(0.8)).flex_none().overflow_hidden().child(
+                    div().absolute().top(rems(0.35)).left_0().w_full().h(rems(0.1)).bg(fade(p.dim, 0.3)),
+                );
+                if r.item.scheduled() {
+                    let m = r.bar.mark(today, None);
+                    let (l, rr) = (at(m.span.0), at(m.span.1.adding(1)));
+                    let colour = match m.look {
+                        Look::Done => fade(p.done, 0.6),
+                        Look::AtWork => fade(p.accent, 0.9),
+                        Look::Planned => fade(p.dim, 0.7),
+                        Look::Late => fade(p.alert, 0.9),
+                    };
+                    strip = strip.child(div().absolute().top(rems(0.2)).left(relative(l)).w(relative((rr - l).max(0.04))).h(rems(0.4)).rounded_full().bg(colour));
+                }
+                if window.0 <= today && today <= window.1 {
+                    strip = strip.child(div().absolute().top_0().h_full().left(relative(at(today))).w(rems(0.1)).bg(p.accent));
+                }
+                let id = r.item.id.clone();
+                card = card.child(
+                    div()
+                        .id(("projects-srow", ix))
+                        .relative()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .px_3()
+                        .py_2()
+                        .cursor_pointer()
+                        .when(i > 0, |d| d.border_t_1().border_color(p.edge))
+                        .child(tag)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(div().truncate().font_weight(gpui::FontWeight::SEMIBOLD).child(r.item.title.clone()))
+                                .child(div().truncate().text_size(rems(0.7)).text_color(p.dim).child(
+                                    [Some(r.item.r#ref.clone()), r.item.owner.clone().map(|o| format!("@{o}"))].into_iter().flatten().collect::<Vec<_>>().join(" · "),
+                                )),
+                        )
+                        .child(strip)
+                        .child(
+                            div()
+                                .px_2()
+                                .py_0p5()
+                                .rounded_md()
+                                .text_size(rems(0.7))
+                                .text_color(colour)
+                                .bg(fade(colour, 0.15))
+                                .child(said),
+                        )
+                        .on_click(_cx.listener(move |v, _, _, cx| v.open_task(&id, cx))),
+                );
+                ix += 1;
+            }
+            col = col.child(card);
+        }
+        if groups.is_empty() {
+            col = col.child(div().p_4().text_color(p.dim).child("Nothing scheduled: tasks with a target or a deadline show here"));
+        }
+        col.into_any_element()
+    }
+
+    /// The sprint's burn-up: a column a day for what is done, the scope along the top, the straight line to it in dots.
+    fn burn_up(&mut self, b: &gantt::BurnUp, p: &Palette) -> AnyElement {
+        let label = format!("{}, {} of {} done, {}", b.name, b.count, b.scope, b.pace);
+        let tag = self.node(A_BURN, Role::Figure, label, false, false);
+        let scope = b.scope.max(1) as f32;
+        let mut chart = div().relative().flex().items_end().gap_0p5().w(rems(10.)).h(rems(2.6)).border_t_1().border_color(fade(p.dim, 0.6));
+        for day in 0..b.days {
+            let done = b.done.get(day as usize).copied();
+            let ideal = b.scope as f32 * (day + 1) as f32 / b.days.max(1) as f32 / scope;
+            chart = chart.child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .h_full()
+                    .flex()
+                    .items_end()
+                    .child(div().w_full().h(relative(done.map(|d| d as f32 / scope).unwrap_or(0.0))).bg(p.done))
+                    .child(div().absolute().bottom(relative(ideal.min(1.0))).left_0().w_full().h(rems(0.08)).bg(fade(p.dim, 0.7))),
+            );
+        }
+        div()
+            .relative()
+            .flex()
+            .items_center()
+            .gap_3()
+            .p_3()
+            .rounded_md()
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.edge)
+            .child(tag)
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(format!(
+                        "{} · {}–{} {}",
+                        b.name,
+                        b.start.civil().2,
+                        b.finish.civil().2,
+                        b.finish.month_name()
+                    )))
+                    .child(div().text_size(rems(0.75)).text_color(p.dim).child(format!("{} of {} done · {}", b.count, b.scope, b.pace))),
+            )
+            .child(chart)
+            .into_any_element()
+    }
+
+    // MARK: keys
+
+    fn key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
+        let k = e.keystroke.key.as_str();
+        let cmd = e.keystroke.modifiers.platform;
+        match (k, cmd, self.page.clone()) {
+            ("escape", _, Page::List) => {}
+            ("escape", _, _) => self.back(cx),
+            ("right", true, Page::Project) | ("right", true, Page::Task(_)) => self.move_next(cx),
+            ("=", true, _) | ("+", true, _) => self.zoom_by(1.0 / gantt::zoom::STEP, cx),
+            ("-", true, _) => self.zoom_by(gantt::zoom::STEP, cx),
+            ("down", false, Page::List) => {
+                self.picked = (self.picked + 1).min(self.projects.len().saturating_sub(1));
+                cx.notify();
+            }
+            ("up", false, Page::List) => {
+                self.picked = self.picked.saturating_sub(1);
+                cx.notify();
+            }
+            ("enter", _, Page::List) => {
+                if let Some(key) = self.projects.get(self.picked).map(|p| p.key.clone()) {
+                    self.open_project(&key, cx);
+                }
+            }
+            ("enter", _, Page::Project) if self.tab == Tab::Board => {
+                if let Some(id) = self.card.clone() {
+                    self.open_task(&id, cx);
+                }
+            }
+            ("down", false, Page::Project) | ("up", false, Page::Project) if self.tab == Tab::Board => {
+                let ids: Vec<String> = Cat::COLUMNS
+                    .iter()
+                    .flat_map(|c| self.tasks.iter().filter(move |t| model::task_cat(t) == *c).map(task_key))
+                    .collect();
+                let at = self.card.as_ref().and_then(|c| ids.iter().position(|i| i == c));
+                let next = match (at, k) {
+                    (None, _) => 0,
+                    (Some(i), "down") => (i + 1).min(ids.len().saturating_sub(1)),
+                    (Some(i), _) => i.saturating_sub(1),
+                };
+                self.card = ids.get(next).cloned();
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
+}
+
+fn title_of(p: &Project) -> String {
+    p.work.as_option().map(|w| w.title.clone()).unwrap_or_default()
+}
+
+fn task_title(t: &Task) -> String {
+    t.work.as_option().map(|w| w.title.clone()).unwrap_or_default()
+}
+
+impl Focusable for ProjectsView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for ProjectsView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        forget(&self.rects, A_ROOT..A_END);
+        self.meta.clear();
+        a11y::request(window, cx);
+        let p = palette(cx).clone();
+        let head = self.header(&p, cx);
+        let body = match (&self.page, self.tab) {
+            (Page::List, _) => self.list(&p, cx),
+            (Page::Task(_), _) => self.detail(&p, cx),
+            (Page::Project, Tab::Board) => self.board(&p, cx),
+            (Page::Project, Tab::Timeline) => self.timeline(&p, cx),
+            (Page::Project, Tab::Schedule) => self.schedule(&p, cx),
+        };
+        let toast = self.toast(&p, cx);
+        let root = self.node(A_ROOT, Role::Group, self.page_title(), false, false);
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .size_full()
+            .key_context("Projects")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|v, e: &KeyDownEvent, _, cx| v.key(e, cx)))
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(|v, _, window, _| window.focus(&v.focus)))
+            .child(root)
+            .child(head)
+            .child(div().flex_1().min_h_0().child(body))
+            .children(toast)
+    }
+}
+
+impl Screen for ProjectsView {
+    fn rects(&self) -> Rects {
+        self.rects.clone()
+    }
+
+    fn fragment(&self, _cx: &App) -> Fragment {
+        let rects = self.rects.borrow();
+        let mut ids: Vec<u64> = self.meta.keys().copied().filter(|id| rects.contains_key(id)).collect();
+        ids.sort();
+        let mut nodes = vec![];
+        for id in &ids {
+            let m = &self.meta[id];
+            let mut n = Node::new(m.role);
+            n.set_label(m.label.clone());
+            if m.selected {
+                n.set_selected(true);
+            }
+            if m.click {
+                n.add_action(A11yAction::Click);
+            }
+            if let Some(b) = rects.get(id) {
+                n.set_bounds(arect(*b));
+            }
+            nodes.push((NodeId(*id), n));
+        }
+        let mut root = Node::new(Role::Group);
+        root.set_label(self.page_title());
+        root.set_children(ids.iter().filter(|i| **i != A_ROOT).map(|i| NodeId(*i)).collect::<Vec<_>>());
+        if let Some(b) = rects.get(&A_ROOT) {
+            root.set_bounds(arect(*b));
+        }
+        nodes.retain(|(id, _)| id.0 != A_ROOT);
+        nodes.push((NodeId(A_ROOT), root));
+        Fragment { root: NodeId(A_ROOT), nodes, focus: None }
+    }
+
+    fn act(&mut self, req: &accesskit::ActionRequest, cx: &mut Context<Self>) -> bool {
+        let id = req.target_node.0;
+        if !(A_ROOT..A_END).contains(&id) || req.action != A11yAction::Click {
+            return false;
+        }
+        match id {
+            A_BACK => self.back(cx),
+            A_UNDO => self.undo(cx),
+            A_ZOOM_OUT => self.zoom_by(gantt::zoom::STEP, cx),
+            A_ZOOM_IN => self.zoom_by(1.0 / gantt::zoom::STEP, cx),
+            A_TODAY => self.go_today(cx),
+            A_EARLIER => self.shift(-1, cx),
+            A_LATER => self.shift(1, cx),
+            A_UNSCHED => {
+                self.unscheduled = !self.unscheduled;
+                cx.notify();
+            }
+            i if (A_TAB0..A_TAB0 + 3).contains(&i) => self.set_tab(Tab::ALL[(i - A_TAB0) as usize], cx),
+            i if (A_STOP0..A_STOP0 + 3).contains(&i) => self.set_stop([Stop::Week, Stop::Month, Stop::Quarter][(i - A_STOP0) as usize], cx),
+            i if (A_PROJ0..A_PROJ0 + 100).contains(&i) => {
+                if let Some(key) = self.projects.get((i - A_PROJ0) as usize).map(|p| p.key.clone()) {
+                    self.picked = (i - A_PROJ0) as usize;
+                    self.open_project(&key, cx);
+                }
+            }
+            i if (A_CARD0..A_CARD0 + 1000).contains(&i) => {
+                // cards are numbered in the board's order: column by column
+                let ids: Vec<String> = Cat::COLUMNS
+                    .iter()
+                    .flat_map(|c| self.tasks.iter().filter(move |t| model::task_cat(t) == *c).map(task_key))
+                    .collect();
+                if let Some(id) = ids.get((i - A_CARD0) as usize).cloned() {
+                    self.open_task(&id, cx);
+                }
+            }
+            i if (A_MOVE0..A_MOVE0 + 6).contains(&i) => {
+                if let Page::Task(id) = self.page.clone() {
+                    self.move_to(&id, Cat::COLUMNS[(i - A_MOVE0) as usize], cx);
+                }
+            }
+            i if (A_GROW0..A_GROW0 + 1000).contains(&i) => {
+                let rows = self.plan().timeline(self.today, self.unscheduled);
+                if let Some(r) = rows.get((i - A_GROW0) as usize).filter(|r| r.kind == RowKind::Task) {
+                    let id = r.id.clone();
+                    self.open_task(&id, cx);
+                }
+            }
+            i if (A_SROW0..A_SROW0 + 1000).contains(&i) => {
+                let groups = self.plan().schedule(self.today);
+                if let Some(r) = groups.iter().flat_map(|g| &g.rows).nth((i - A_SROW0) as usize) {
+                    let id = r.item.id.clone();
+                    self.open_task(&id, cx);
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::TestAppContext;
+
+    fn setup(cx: &mut TestAppContext) -> Entity<ProjectsView> {
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let board = next_board::fixture();
+        let day = Day::ymd(2026, 11, 7);
+        let v = cx.update(|cx| view(board, cx));
+        v.update(cx, |v, _| v.today = day);
+        v
+    }
+
+    #[gpui::test]
+    fn the_list_opens_a_projects_board(cx: &mut TestAppContext) {
+        let v = setup(cx);
+        v.read_with(cx, |v, _| {
+            assert!(v.in_list());
+            assert_eq!(v.projects.len(), 4);
+        });
+        v.update(cx, |v, cx| v.open_project("VEL", cx));
+        v.read_with(cx, |v, _| {
+            assert_eq!(v.page_title(), "VEL · Board");
+            assert_eq!(v.tasks().len(), 14);
+        });
+        v.update(cx, |v, cx| v.back(cx));
+        v.read_with(cx, |v, _| assert!(v.in_list()));
+    }
+
+    #[gpui::test]
+    fn dropping_a_card_moves_its_task_and_undo_puts_it_back(cx: &mut TestAppContext) {
+        let v = setup(cx);
+        v.update(cx, |v, cx| v.open_project("VEL", cx));
+        v.update(cx, |v, cx| v.move_to("task_1838", Cat::Active, cx));
+        v.read_with(cx, |v, _| {
+            let t = v.tasks().iter().find(|t| t.id == "task_1838").unwrap();
+            assert_eq!(model::task_cat(t), Cat::Active);
+            assert_eq!(v.notice.as_deref(), Some("VEL-38 moved to In progress"));
+        });
+        v.update(cx, |v, cx| v.undo(cx));
+        v.read_with(cx, |v, _| {
+            let t = v.tasks().iter().find(|t| t.id == "task_1838").unwrap();
+            assert_eq!(model::task_cat(t), Cat::Todo);
+            assert_eq!(v.notice.as_deref(), Some("VEL-38 is back in Todo"));
+        });
+        // ⌘→ moves the picked card one column on
+        v.update(cx, |v, cx| {
+            v.card = Some("task_1838".into());
+            v.move_next(cx);
+        });
+        v.read_with(cx, |v, _| assert_eq!(model::task_cat(v.task().unwrap()), Cat::Active));
+        // moving to where it is does nothing
+        v.update(cx, |v, cx| {
+            v.notice = None;
+            v.move_to("task_1838", Cat::Active, cx);
+        });
+        v.read_with(cx, |v, _| assert!(v.notice.is_none()));
+    }
+
+    #[gpui::test]
+    fn a_task_opens_its_detail_and_the_gantt_follows_the_zoom(cx: &mut TestAppContext) {
+        let v = setup(cx);
+        v.update(cx, |v, cx| {
+            v.open_project("VEL", cx);
+            v.open_task("task_1837", cx);
+        });
+        v.read_with(cx, |v, _| {
+            assert_eq!(v.page_title(), "VEL-37");
+            assert_eq!(v.task().unwrap().r#ref, "VEL-37");
+        });
+        v.update(cx, |v, cx| {
+            v.back(cx);
+            v.set_tab(Tab::Timeline, cx);
+        });
+        let (days, origin) = v.read_with(cx, |v, _| (v.days, v.origin));
+        assert!((7.0..=104.7).contains(&days));
+        v.update(cx, |v, cx| v.zoom_by(gantt::zoom::STEP, cx));
+        v.read_with(cx, |v, _| assert!(v.days > days || v.days == gantt::Stop::Quarter.days() * 1.15));
+        v.update(cx, |v, cx| v.set_stop(Stop::Week, cx));
+        v.read_with(cx, |v, _| assert_eq!(v.days, 14.0));
+        v.update(cx, |v, cx| v.go_today(cx));
+        v.read_with(cx, |v, _| assert!(v.origin <= v.today && v.today <= v.origin.adding(14)));
+        let _ = origin;
+    }
+
+    #[test]
+    fn its_actions_are_named() {
+        let ids: Vec<String> = actions().into_iter().map(|a| a.id).collect();
+        assert!(ids.iter().all(|i| i.starts_with("projects.")));
+        assert!(ids.contains(&"projects.move_next".to_string()));
+    }
+
+    #[test]
+    fn its_node_ids_stay_in_its_range() {
+        for id in [A_ROOT, A_BACK, A_UNDO, A_PROJ0, A_COL0, A_CARD0 + 999, A_FIELD0, A_MOVE0 + 5, A_GROW0 + 999, A_SROW0 + 999] {
+            assert!((120_000..130_000).contains(&id), "{id}");
+        }
+        assert_eq!(A_END, 130_000);
+    }
+}
