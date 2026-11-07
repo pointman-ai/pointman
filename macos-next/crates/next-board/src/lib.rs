@@ -21,6 +21,7 @@ mod workflows;
 pub use pb::{CreateNoteRequest, File, FilePost, FileSummary, FileVersion, Folder, ListThreadFilesResponse, Note, Rendition};
 
 pub mod files;
+pub mod machines;
 
 pub mod pane_input;
 pub mod pins;
@@ -615,6 +616,29 @@ pub trait Board {
     fn machine_keys(&self) -> Vec<Machine> {
         vec![]
     }
+    // Machines (next-machines; machines.rs). Defaults say "not yet", so a board that hasn't these still builds.
+    /// core and the workspace, with core's time now (`GetWorkspaceStatus`); None until it's read
+    fn workspace_status(&self) -> Option<pb::WorkspaceStatus> {
+        None
+    }
+    /// agents' latest runs, newest first (`ListRuns`, 30 of them): Machines lists those that failed today
+    fn recent_runs(&self) -> Vec<pb::Run> {
+        vec![]
+    }
+    /// every machine's parts, each with what it needs (`ListHealth {all: true}`); None until it's read
+    fn health(&self) -> Option<Vec<pb::Health>> {
+        None
+    }
+    /// a machine's permission rules, by its name (`ListPermissionRules {machine}`: its node reads them); None until
+    /// they're read
+    fn permission_rules(&self, _machine: &str) -> Option<machines::Rules> {
+        None
+    }
+    /// a telemetry panel's events (`ListTelemetryEvents {events}`, `agents` for who arrived) for the last `days` days,
+    /// today the last of them; None until they're read
+    fn telemetry_events(&self, _events: &str, _days: i32) -> Option<Vec<pb::TelemetryEvent>> {
+        None
+    }
     /// everything added to Pointman: extensions, MCP servers, clients, behaviours, profiles (`ListExtensions`)
     fn extensions(&self) -> Vec<Extension> {
         vec![]
@@ -825,6 +849,8 @@ pub struct FixtureBoard {
     pane_given: std::cell::RefCell<std::collections::HashSet<u64>>,
     /// your pins, the newest first (fixtures/pins.json); None: not read yet
     pub pins: Option<Vec<Pin>>,
+    /// Machines' status, runs, parts, permission rules and new agents (machines.rs)
+    pub machines: machines::MachinesFixture,
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -982,7 +1008,8 @@ impl FixtureBoard {
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
             ("thr_30003".to_string(), response_of(BLOCKS))];
         FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), mac_updates: true,
-            pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()) }
+            pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
+            machines: Default::default() }
     }
 
     /// The inputs answered as taken so far, applied to the panes' content as an extension would: a row ticked, a form's
@@ -1544,6 +1571,26 @@ impl Board for FixtureBoard {
 
     fn machine_keys(&self) -> Vec<Machine> {
         settings_fixture::machine_keys()
+    }
+
+    fn workspace_status(&self) -> Option<pb::WorkspaceStatus> {
+        self.machines.status.clone()
+    }
+
+    fn recent_runs(&self) -> Vec<pb::Run> {
+        self.machines.runs.clone()
+    }
+
+    fn health(&self) -> Option<Vec<pb::Health>> {
+        self.machines.health.clone()
+    }
+
+    fn permission_rules(&self, machine: &str) -> Option<machines::Rules> {
+        self.machines.permission_rules(machine)
+    }
+
+    fn telemetry_events(&self, events: &str, days: i32) -> Option<Vec<pb::TelemetryEvent>> {
+        self.machines.telemetry_events(events, days)
     }
 
     fn extensions(&self) -> Vec<Extension> {
