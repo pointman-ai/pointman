@@ -2172,8 +2172,10 @@ needs! {
     g_tasks_task_card_from_a_post => "needs the task card from a post (post.task)";
     /// search: ⌘F, AGC-16 ↩ opens the task card, ↓ gives the results the keys (⌘K's half: g_search_jump_to)
     g_search_tasks_and_jump => "needs search (go.search): Jump To's half passes as g_search_jump_to";
-    /// jumps: a post link lands on the post, marked, in other panels and side threads; ⌥⌘U to the side thread's post
-    g_jumps_post_links => "needs post links (pointman://) and thread.side_root";
+    /// jumps, the side threads' half: a link to a post in a side thread opens its side thread at it; a side
+    /// thread's panel is named for its post; ⌥⌘U (thread.side_root) goes to that post in the thread (the rest:
+    /// g_jumps_post_links)
+    g_jumps_side_threads => "needs side threads (vel29/term2's round 18)";
     /// pickers: What goes here?'s 4 swaps in the Terminal picker; ↓↓↩ picks a machine; Esc back
     g_pickers_what_goes_here => "needs terminals as panels of their own and the Terminal picker (machines): Next's terminal sits beside the panels, so What goes here?'s 4 says so";
     /// opens: an opened thread lands on its newest or first unread post, marked; layouts mark only new posts
@@ -2310,6 +2312,115 @@ fn g_statuspill_status_lines(cx: &mut TestAppContext) {
     assert_eq!((pill(&mut s), rows(&mut s)), (None, 1), "one line is its own row");
     s.press("opt+cmd+s");
     assert_eq!(s.read(|r| r.status.clone()), "Only one line here, already in full", "⌥⌘S says there's nothing to fold");
+}
+
+// ---- jumps (main.swift's jumpChecks; James, thread 649 [14218]: "they don't always take me to the message … even
+// worse when I've clicked one of those alerts, then I scroll, lose the message, then click again"), on the fixture's
+// own core for them (`add_jump_threads`): thread 5000 of 300 posts, 6000 of 30, post 5401 gone
+
+/// Where post `id` is drawn in the window's posts view this frame: its row's bounds, and its list's.
+fn drawn_post(s: &mut harness::Smoke, id: &str) -> Option<(gpui::Bounds<gpui::Pixels>, gpui::Bounds<gpui::Pixels>)> {
+    let v = s.read(|r| r.posts_view())?;
+    s.cx.read_entity(&v, |v, _| {
+        let ix = v.posts().iter().position(|p| p.id == id)?;
+        let base = v.ctx().seen.borrow().iter().find(|(_, i)| **i == ix).map(|(b, _)| *b)?;
+        let row = v.ctx().rects.borrow().get(&base).copied()?;
+        Some((row, v.list_viewport()))
+    })
+}
+
+/// On screen, as Swift's `visible`: drawn, and inside the visible part of its scroll view (12 px in from each end).
+fn shown(s: &mut harness::Smoke, id: &str) -> bool {
+    drawn_post(s, id).is_some_and(|(row, list)| row.bottom() > list.top() + gpui::px(12.) && row.top() < list.bottom() - gpui::px(12.))
+}
+
+/// Landed on: the posts view's selected post (the keys' too, in the posts), on screen.
+fn landed(s: &mut harness::Smoke, id: &str) -> bool {
+    let Some(v) = s.read(|r| r.posts_view()) else { return false };
+    let selected = s.cx.read_entity(&v, |v, _| v.selected().and_then(|i| v.posts().get(i)).is_some_and(|p| p.id == id));
+    let keys = s.read(|r| r.post_ix) == s.cx.read_entity(&v, |v, _| v.selected());
+    selected && keys && s.area() == Area::Thread && shown(s, id)
+}
+
+/// A link tapped in a post, as a post's words write it.
+fn tap_link(s: &mut harness::Smoke, link: &str) {
+    s.update(|r, cx| r.open_link(link, cx));
+}
+
+/// The thread panel's place in the open channel's list, by thread id.
+fn item_of(s: &mut harness::Smoke, thread: &str) -> usize {
+    s.read(|r| r.items.iter().position(|i| i.thread.as_deref() == Some(thread))).unwrap_or_else(|| panic!("{thread} in the list"))
+}
+
+/// jumps: a link to a post (pointman://thread/N?post=M, messageboard:// too) lands on it, on screen in its scroll
+/// view, marked with the bar on its leading edge: in the thread that's open; the same link again after ⌘J scrolled it
+/// away; a post further back than a page of ListPosts, and forward again; a post in another panel's thread (that
+/// panel focused); a post that's gone (the status line says so). The side threads' half: g_jumps_side_threads
+#[gpui::test]
+fn g_jumps_post_links(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    s.fixture.borrow_mut().add_jump_threads();
+    // one panel, on thread 5000, at its newest post, the keys in its posts
+    s.update(|r, _| r.open_place(Place::Channel("ch_3".into())));
+    let jumps = item_of(&mut s, "thr_5000");
+    s.update(|r, _| r.open_item(jumps));
+    s.press("opt+cmd+up");
+    assert_eq!(s.thread().as_deref(), Some("thr_5000"));
+    assert!(shown(&mut s, "post_5299"), "the thread opens at its newest post");
+
+    // a link to a post in the open thread, not on screen: there
+    assert!(!shown(&mut s, "post_5262"), "post 5262 is out of sight to start");
+    tap_link(&mut s, "pointman://thread/5000?post=5262");
+    assert!(landed(&mut s, "post_5262"), "jump: a link to a post in the open thread scrolls to it");
+
+    // scrolled away, the same link again: back to it
+    s.press("cmd+j");
+    assert!(shown(&mut s, "post_5299") && !shown(&mut s, "post_5262"), "⌘J: to the newest post, 5262 out of sight");
+    tap_link(&mut s, "pointman://thread/5000?post=5262");
+    assert!(landed(&mut s, "post_5262"), "jump: the same link again, after scrolling away, goes back to it");
+
+    // the post it lands on is marked: the bar on its leading edge, which the post beside it hasn't (its row stands the
+    // bar's 2 px in from the next post's), and selected as the accessibility tree has it
+    let (marked, _) = drawn_post(&mut s, "post_5262").expect("5262 drawn");
+    let (beside, _) = drawn_post(&mut s, "post_5263").expect("5263 drawn");
+    assert_eq!(marked.left() - beside.left(), gpui::px(2.), "jump: the post it lands on has a bar on its leading edge");
+    let selected: Vec<String> = s
+        .nodes()
+        .into_iter()
+        .filter(|(_, n)| n.role() == Role::ListItem && n.is_selected() == Some(true))
+        .filter_map(|(_, n)| n.label().map(str::to_string))
+        .filter(|l| l.contains("of the long thread"))
+        .collect();
+    assert!(selected.len() == 1 && selected[0].contains("Post 5262 of"), "the one selected post: {selected:?}");
+
+    // a post further back than a page of ListPosts (200: 290 posts after it), by an older post's messageboard://: there
+    tap_link(&mut s, "messageboard://thread/5000?post=5010");
+    assert!(landed(&mut s, "post_5010"), "jump: a post further back than what's loaded loads back to it and lands");
+    // and from there forward again, over 250 posts not drawn yet
+    tap_link(&mut s, "pointman://thread/5000?post=5262");
+    assert!(landed(&mut s, "post_5262"), "jump: forward from far back, over posts not drawn yet, lands");
+
+    // a post in another panel's thread: that panel focused, at the post
+    s.press("ctrl+w>v");
+    s.press("1");
+    let another = item_of(&mut s, "thr_6000");
+    s.update(|r, _| r.open_item(another));
+    let ps = s.panels();
+    assert_eq!((ps.len(), s.thread().as_deref()), (2, Some("thr_6000")), "a second panel, on thread 6000");
+    s.press("ctrl+w>h");
+    assert_eq!((s.focused_panel(), s.thread().as_deref()), (ps[0], Some("thr_5000")), "⌃W h: back to Jumps' panel");
+    tap_link(&mut s, "pointman://thread/6000?post=6003");
+    assert_eq!(
+        (s.panels(), s.focused_panel(), s.thread().as_deref()),
+        (ps.clone(), ps[1], Some("thr_6000")),
+        "jump: a post in another panel's thread focuses that panel, opening none"
+    );
+    assert!(landed(&mut s, "post_6003"), "jump: a post in another panel's thread, at the post");
+
+    // a post that's gone: a line says so
+    tap_link(&mut s, "pointman://thread/5000?post=5401");
+    assert_eq!(s.read(|r| r.status.clone()), "Post 5401 isn't there: it was deleted, or isn't yours to see", "jump: a post that's gone says so");
+    assert_eq!((s.focused_panel(), s.thread().as_deref()), (ps[0], Some("thr_5000")), "in its thread's panel");
 }
 
 // ---- panels: the KEYS_SMOKE_ONLY groups and 13's lead that Next has

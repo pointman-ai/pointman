@@ -262,10 +262,20 @@ impl ThreadView {
         cx.notify();
     }
 
-    pub fn jump_to_latest(&mut self, cx: &mut Context<Self>) {
-        if !self.posts.is_empty() {
-            self.list.scroll_to_reveal_item(self.posts.len() - 1);
+    /// A jump's post (a link to it): selected, at the top of the posts (the list fills from the bottom when it's one of
+    /// the newest). Put there exactly, whatever rows between have been drawn: `scroll_to_reveal_item` counts a row not
+    /// drawn yet as no height, so going far down a long thread it stops short.
+    pub fn land(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if ix < self.posts.len() {
+            self.selected = Some(ix);
+            self.list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: px(0.) });
         }
+        cx.notify();
+    }
+
+    /// To the newest post: the list's end, exactly (as `land`)
+    pub fn jump_to_latest(&mut self, cx: &mut Context<Self>) {
+        self.list.scroll_to(gpui::ListOffset { item_ix: self.posts.len(), offset_in_item: px(0.) });
         cx.notify();
     }
 
