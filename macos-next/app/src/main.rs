@@ -1,23 +1,13 @@
-//! Pointman Next: the Mac app on GPUI, beside the SwiftUI one. The window is root.rs, the sidebar's rows sidebar.rs,
-//! the menu bar menus.rs; keys come from keys/keys.toml (next-actions), themes from themes/*.toml (next-theme).
-
-#[cfg(feature = "bench")]
-mod bench;
-mod menus;
-#[cfg(test)]
-mod esc_rule;
-mod layout;
-mod root;
-mod sidebar;
-mod terminals;
-mod thread;
+//! Pointman Next: the Mac app on GPUI, beside the SwiftUI one. This opens the window; the window itself is the library
+//! (lib.rs): root.rs, the sidebar's rows sidebar.rs, the menu bar menus.rs. Keys come from keys/keys.toml (next-actions),
+//! themes from themes/*.toml (next-theme).
 
 use std::time::Duration;
 
 use gpui::{App, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
 use next_theme::settings::Settings;
 
-use crate::root::Root;
+use pointman_next::{layout, menus, root::Root};
 
 fn main() {
     #[cfg(feature = "bench")]
@@ -30,7 +20,7 @@ fn main() {
         cx.on_action(|_: &menus::About, _| {});
         let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
         #[cfg(feature = "bench")]
-        let bench_out = bench::enabled();
+        let bench_out = pointman_next::bench::enabled();
         #[cfg(feature = "bench")]
         let board = if bench_out.is_some() { next_board::bench_fixture(1000) } else { next_live::open_from_env() };
         #[cfg(not(feature = "bench"))]
@@ -48,7 +38,7 @@ fn main() {
                     // callbacks run at the top of a tick, before it draws: the second hop is after the first frame is presented
                     window.on_next_frame(move |w, _| {
                         w.on_next_frame(move |_, _| {
-                            bench::LAUNCH_NS.store(started.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed)
+                            pointman_next::bench::LAUNCH_NS.store(started.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed)
                         })
                     });
                     let root = cx.new(|cx| {
@@ -68,21 +58,14 @@ fn main() {
                 cx.activate(true);
             })
             .unwrap();
-        // every key goes to the window's key monitor first
+        // every key in this window goes to its key monitor first
         let handle = window;
         let root = window.entity(cx).unwrap();
-        cx.intercept_keystrokes(move |ev, window, cx| {
-            let ks = ev.keystroke.clone();
-            let handled = root.update(cx, |r, cx| r.on_key(&ks, window, cx));
-            if handled {
-                cx.stop_propagation();
-            }
-        })
-        .detach();
+        pointman_next::monitor_keys(root, window.window_id(), cx).detach();
         #[cfg(feature = "bench")]
         if let Some(out) = bench_out {
             let n = std::env::var("POINTMAN_NEXT_BENCH_N").ok().and_then(|s| s.parse().ok()).unwrap_or(50);
-            cx.spawn(async move |cx| bench::run(cx, handle, out, n).await).detach();
+            cx.spawn(async move |cx| pointman_next::bench::run(cx, handle, out, n).await).detach();
         }
         // a live board changes by itself: look at its version twice a second
         cx.spawn(async move |cx| {

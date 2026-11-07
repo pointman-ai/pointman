@@ -3692,6 +3692,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "next-keys-smoke"
+version = "0.0.0"
+dependencies = [
+ "gpui",
+ "gpui-a11y",
+ "next-actions",
+ "next-board",
+ "next-files",
+ "next-panes",
+ "next-posts",
+ "next-projects",
+ "next-reply",
+ "next-settings",
+ "next-terminal",
+ "next-theme",
+ "next-trace",
+ "next-ui",
+ "next-workflows",
+ "pointman-next",
+]
+
+[[package]]
 name = "next-live"
 version = "0.0.0"
 dependencies = [
@@ -4826,6 +4848,7 @@ dependencies = [
  "next-example",
  "next-files",
  "next-live",
+ "next-panes",
  "next-posts",
  "next-projects",
  "next-reply",
