@@ -52,6 +52,13 @@ pub struct Connection {
 /// What views hold: one board, shared on the main thread.
 pub type SharedBoard = std::rc::Rc<std::cell::RefCell<dyn Board>>;
 
+/// The fixture with `thread` (the Planning thread) at `n` posts: the latency bench's board.
+pub fn bench_fixture(n: usize) -> SharedBoard {
+    let mut b = FixtureBoard::new();
+    b.inflate("thr_28818", n);
+    std::rc::Rc::new(std::cell::RefCell::new(b))
+}
+
 pub fn fixture() -> SharedBoard {
     std::rc::Rc::new(std::cell::RefCell::new(FixtureBoard::new()))
 }
@@ -440,6 +447,24 @@ impl FixtureBoard {
 }
 
 impl FixtureBoard {
+    /// Bench fixture: makes `thread` hold `n` posts (its own, repeated with fresh ids), for the latency bench.
+    pub fn inflate(&mut self, thread: &str, n: usize) {
+        let Some((_, posts)) = self.posts.iter_mut().find(|(t, _)| t == thread) else { return };
+        let base = posts.clone();
+        if base.is_empty() {
+            return;
+        }
+        let mut out = Vec::with_capacity(n);
+        for i in 0..n {
+            let mut p = base[i % base.len()].clone();
+            p.id = format!("post_b{i}");
+            p.reply_to = Default::default();
+            p.side_of = Default::default();
+            out.push(p);
+        }
+        *posts = out;
+    }
+
     /// a project's key, from its id or key
     fn key_of(&self, project: &str) -> String {
         self.projects.iter().find(|p| p.id == project || p.key == project).map(|p| p.key.clone()).unwrap_or_else(|| project.to_string())

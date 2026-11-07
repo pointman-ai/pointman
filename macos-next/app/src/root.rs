@@ -911,6 +911,14 @@ impl Root {
         self.posts_view.clone().map(Into::into)
     }
 
+    /// the latency bench's wheel: scrolls the open thread's posts
+    #[cfg(feature = "bench")]
+    pub fn bench_scroll(&mut self, dy: f32, cx: &mut Context<Self>) {
+        if let Some(v) = self.posts_view.clone() {
+            v.update(cx, |v, cx| v.scroll_by(px(dy), cx));
+        }
+    }
+
     fn select_in_view(&mut self, ix: usize, cx: &mut Context<Self>) {
         if let Some(v) = self.posts_view.clone() {
             v.update(cx, |v, cx| v.select(Some(ix), cx));

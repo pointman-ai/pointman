@@ -1,6 +1,8 @@
 //! Pointman Next: the Mac app on GPUI, beside the SwiftUI one. The window is root.rs, the sidebar's rows sidebar.rs,
 //! the menu bar menus.rs; keys come from keys/keys.toml (next-actions), themes from themes/*.toml (next-theme).
 
+#[cfg(feature = "bench")]
+mod bench;
 mod menus;
 #[cfg(test)]
 mod esc_rule;
@@ -16,13 +18,20 @@ use next_theme::settings::Settings;
 use crate::root::Root;
 
 fn main() {
-    Application::new().run(|cx: &mut App| {
+    #[cfg(feature = "bench")]
+    let started = std::time::Instant::now();
+    Application::new().run(move |cx: &mut App| {
         let settings = Settings::load();
         let theme = std::env::var("POINTMAN_NEXT_THEME").unwrap_or_else(|_| settings.theme.clone());
         next_theme::install(cx, &theme);
         cx.on_action(|_: &menus::Quit, cx| cx.quit());
         cx.on_action(|_: &menus::About, _| {});
         let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
+        #[cfg(feature = "bench")]
+        let bench_out = bench::enabled();
+        #[cfg(feature = "bench")]
+        let board = if bench_out.is_some() { next_board::bench_fixture(1000) } else { next_live::open_from_env() };
+        #[cfg(not(feature = "bench"))]
         let board = next_live::open_from_env();
         let window = cx
             .open_window(
@@ -33,6 +42,10 @@ fn main() {
                 },
                 move |window, cx| {
                     next_ui::a11y::attach(window, cx, "Pointman Next");
+                    #[cfg(feature = "bench")]
+                    window.on_next_frame(move |_, _| {
+                        bench::LAUNCH_NS.store(started.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed)
+                    });
                     let root = cx.new(|cx| Root::new(board, settings, window, cx));
                     next_ui::a11y::add_screen(cx, &root);
                     root
@@ -57,6 +70,11 @@ fn main() {
             }
         })
         .detach();
+        #[cfg(feature = "bench")]
+        if let Some(out) = bench_out {
+            let n = std::env::var("POINTMAN_NEXT_BENCH_N").ok().and_then(|s| s.parse().ok()).unwrap_or(50);
+            cx.spawn(async move |cx| bench::run(cx, handle, out, n).await).detach();
+        }
         // a live board changes by itself: look at its version twice a second
         cx.spawn(async move |cx| {
             loop {
