@@ -7,8 +7,8 @@ use std::collections::HashSet;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, Keystroke, ListAlignment, ListOffset, ListState,
-    ObjectFit, Render, Window, div, img, list, prelude::*, px, rems,
+    AnyElement, AnyWindowHandle, App, Bounds, Context, Entity, FocusHandle, Focusable, IntoElement, Keystroke, ListAlignment, ListOffset, ListState,
+    ObjectFit, Render, TitlebarOptions, Window, WindowBounds, WindowOptions, div, img, list, prelude::*, px, rems, size,
 };
 use next_actions::{Keys, Outcome, Stroke};
 use next_board::{SharedBoard, Thread};
@@ -58,6 +58,7 @@ impl Item {
 pub struct Root {
     pub board: SharedBoard,
     pub board_version: Cell<u64>,
+    settings_window: Option<AnyWindowHandle>,
     pub keys: Keys,
     pub settings: Settings,
     pub settings_seen: Option<std::time::SystemTime>,
@@ -88,11 +89,13 @@ impl Root {
         cx.subscribe(&reply, |r: &mut Root, _, e: &Submitted, cx| r.send(e.0.clone(), cx)).detach();
         cx.observe(&reply, |_, _, cx| cx.notify()).detach();
         let mut keys = Keys::builtin();
+        keys.register(next_settings::actions());
         keys.adopt(&settings.keys);
         let zoom = settings.zoom;
         let version = board.borrow().version();
         let mut root = Root {
             board_version: Cell::new(version),
+            settings_window: None,
             board,
             keys,
             settings_seen: Settings::mtime(),
@@ -283,6 +286,36 @@ impl Root {
         crate::menus::install(cx, &self.keys, &names);
     }
 
+    /// The Settings window (⌘,): one at a time; asking again brings the open one to the front. It reads and writes the
+    /// settings file this window's `check_settings` watches, so a change there shows here within two seconds.
+    fn open_settings(&mut self, cx: &mut Context<Self>) {
+        if let Some(w) = self.settings_window {
+            if w.update(cx, |_, window, _| window.activate_window()).is_ok() {
+                return;
+            }
+            self.settings_window = None;
+        }
+        let board = self.board.clone();
+        let bounds = Bounds::centered(None, size(px(860.), px(640.)), cx);
+        let opened = cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions { title: Some("Settings".into()), ..Default::default() }),
+                ..Default::default()
+            },
+            move |window, cx| {
+                let view = next_settings::view(board, cx);
+                next_ui::a11y::attach(window, cx, "Settings");
+                next_ui::a11y::add_screen(cx, &view);
+                view
+            },
+        );
+        match opened {
+            Ok(w) => self.settings_window = Some(w.into()),
+            Err(e) => self.status = format!("Settings: {e}"),
+        }
+    }
+
     fn set_zoom(&mut self, z: f32, window: &mut Window, save: bool) {
         self.zoom = zoom::snap(z);
         zoom::apply(window, self.zoom);
@@ -351,6 +384,10 @@ impl Root {
             "view.zoom_out" => zoom::step(-1, self.zoom).map(|z| self.set_zoom(z, window, true)).is_some(),
             "view.actual_size" => {
                 self.set_zoom(1.0, window, true);
+                true
+            }
+            "settings.open" => {
+                self.open_settings(cx);
                 true
             }
             "view.sidebar" => {

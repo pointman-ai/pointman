@@ -87,6 +87,8 @@ pub fn install(cx: &mut App, keys: &Keys, channel_names: &[String]) {
             MenuItem::action("About Pointman Next", About),
             MenuItem::action("Check for Updates…", Run { id: "app.check_updates".into() }),
             MenuItem::separator(),
+            MenuItem::action("Settings…", Run { id: "settings.open".into() }),
+            MenuItem::separator(),
             MenuItem::os_submenu("Services", SystemMenuType::Services),
             MenuItem::separator(),
             MenuItem::action("Quit Pointman Next", Quit),
@@ -109,6 +111,9 @@ pub fn install(cx: &mut App, keys: &Keys, channel_names: &[String]) {
             }
         }
         menus.push(Menu { name: name.into(), items: out });
+    }
+    if let Some(k) = keys.menu_key("settings.open") {
+        bindings.push(KeyBinding::new(&k.gpui(), Run { id: "settings.open".into() }, None));
     }
     cx.clear_key_bindings();
     next_ui::text_input::bind_keys(cx);
