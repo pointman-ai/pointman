@@ -229,7 +229,8 @@ impl Root {
                     .child(div().flex_1().text_xs().text_color(p.dim).when(self.updater.busy(), |d| d.child("Checking…")))
                     .child(button),
             );
-        Some(div().absolute().top_0().left_0().size_full().flex().justify_center().child(sheet).into_any_element())
+        // its own height, at the top: not stretched to the window's foot
+        Some(div().absolute().top_0().left_0().size_full().flex().justify_center().items_start().child(sheet).into_any_element())
     }
 
     /// The prompt's nodes, while it's up: a dialog with its title and words, and its button.
