@@ -1332,6 +1332,24 @@ impl Root {
         }
     }
 
+    /// the latency bench: opens a thread's trace in the navigator
+    #[cfg(feature = "bench")]
+    pub fn bench_open_trace(&mut self, thread: &str, cx: &mut Context<Self>) {
+        self.open_place(Place::Traces);
+        if let Some(n) = self.traces.clone() {
+            n.update(cx, |n, cx| n.open(thread, true, cx));
+        }
+    }
+
+    /// the latency bench's wheel over the open trace: `by` rows down (up when negative)
+    #[cfg(feature = "bench")]
+    pub fn bench_trace_step(&mut self, by: isize, cx: &mut Context<Self>) {
+        if let Some(n) = self.traces.clone() {
+            let t = n.read(cx).trace().clone();
+            t.update(cx, |t, cx| t.step(by, cx));
+        }
+    }
+
     fn select_in_view(&mut self, ix: usize, cx: &mut Context<Self>) {
         if let Some(v) = self.posts_view.clone() {
             v.update(cx, |v, cx| v.select(Some(ix), cx));
