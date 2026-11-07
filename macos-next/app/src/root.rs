@@ -65,6 +65,12 @@ pub struct Root {
     traces: Option<Entity<next_trace::NavigatorView>>,
     telemetry: Option<Entity<next_trace::TelemetryView>>,
     projects: Option<Entity<next_projects::ProjectsView>>,
+    files: Option<Entity<next_files::FilesView>>,
+    workflows: Option<Entity<next_workflows::WorkflowsView>>,
+    /// the thread that was open last, for Files to show
+    last_thread: Option<String>,
+    /// the thread the Files view is on
+    files_thread: Option<String>,
     /// a view to give the keyboard to on the next draw
     focus_view: bool,
     /// next-posts' thread view for the open thread, made when the first thread is drawn
@@ -114,6 +120,8 @@ impl Root {
         keys.register(next_trace::actions());
         keys.register(next_posts::actions());
         keys.register(next_projects::actions());
+        keys.register(next_files::actions());
+        keys.register(next_workflows::actions());
         keys.register(next_reply::actions());
         keys.adopt(&settings.keys);
         let zoom = settings.zoom;
@@ -125,6 +133,10 @@ impl Root {
             traces: None,
             telemetry: None,
             projects: None,
+            files: None,
+            workflows: None,
+            last_thread: None,
+            files_thread: None,
             focus_view: false,
             posts_view: None,
             posts_thread: None,
@@ -173,7 +185,7 @@ impl Root {
         match place {
             Place::Today | Place::NeedsYou => b.needs_you().iter().map(Item::of).collect(),
             Place::Inbox => b.inbox().iter().map(Item::of).collect(),
-            Place::Traces | Place::Telemetry | Place::Projects => vec![],
+            Place::Traces | Place::Telemetry | Place::Projects | Place::Files | Place::Workflows => vec![],
             Place::Channel(id) => b.threads(id).iter().map(Item::of).collect(),
             Place::Project(key) => b
                 .tasks(key)
@@ -191,6 +203,9 @@ impl Root {
 
     /// Takes the middle column to a place: its threads (a project's: its tasks), the first one open.
     pub fn open_place(&mut self, place: Place) {
+        if let Some(t) = self.current_thread() {
+            self.last_thread = Some(t);
+        }
         self.items = self.place_items(&place);
         self.place = place;
         self.items_list.reset(self.items.len());
@@ -266,6 +281,19 @@ impl Root {
             self.cursor = ix;
         }
         self.open_place(Place::Channel(id.into()));
+    }
+
+    /// Opens a thread wherever it is: its channel, then the thread.
+    fn open_thread_by_id(&mut self, thread: &str) {
+        let channel = {
+            let b = self.board.borrow();
+            b.channels().iter().find(|c| b.threads(&c.id).iter().any(|t| t.id == thread)).map(|c| c.id.clone())
+        };
+        let Some(channel) = channel else { return };
+        self.open_channel_by_id(&channel);
+        if let Some(ix) = self.items.iter().position(|i| i.thread.as_deref() == Some(thread)) {
+            self.open_item(ix);
+        }
     }
 
     fn current_thread(&self) -> Option<String> {
@@ -774,7 +802,7 @@ impl Render for Root {
 impl Root {
     /// whether the middle and right columns are one trace or telemetry view
     fn shows_view(&self) -> bool {
-        matches!(self.place, Place::Traces | Place::Telemetry | Place::Projects)
+        matches!(self.place, Place::Traces | Place::Telemetry | Place::Projects | Place::Files | Place::Workflows)
     }
 
     /// The trace navigator or the telemetry board for the place, made the first time it's wanted and given to the
@@ -807,6 +835,39 @@ impl Root {
                     self.projects = Some(v);
                 }
                 let v = self.projects.clone()?;
+                (v.clone().into(), v.focus_handle(cx))
+            }
+            Place::Files => {
+                let thread = self.last_thread.clone().unwrap_or_default();
+                if self.files.is_none() {
+                    #[cfg(not(test))] // a test window has no platform view
+                    next_files::native::attach(window);
+                    let v = next_files::view(self.board.clone(), &thread, cx);
+                    cx.subscribe(&v, |r: &mut Root, _, e: &next_files::FilesEvent, cx| {
+                        let next_files::FilesEvent::OpenPost { thread, .. } = e;
+                        r.open_thread_by_id(thread);
+                        cx.notify();
+                    })
+                    .detach();
+                    a11y::add_screen_for(cx, id, &v);
+                    self.files = Some(v);
+                    self.files_thread = Some(thread.clone());
+                } else if self.files_thread.as_ref() != Some(&thread) && !thread.is_empty() {
+                    if let Some(v) = &self.files {
+                        v.update(cx, |v, cx| v.open_thread(&thread, cx));
+                    }
+                    self.files_thread = Some(thread);
+                }
+                let v = self.files.clone()?;
+                (v.clone().into(), v.focus_handle(cx))
+            }
+            Place::Workflows => {
+                if self.workflows.is_none() {
+                    let v = next_workflows::view(self.board.clone(), cx);
+                    a11y::add_screen_for(cx, id, &v);
+                    self.workflows = Some(v);
+                }
+                let v = self.workflows.clone()?;
                 (v.clone().into(), v.focus_handle(cx))
             }
             _ => return None,
@@ -864,6 +925,8 @@ impl Root {
             Place::Traces => "Traces".into(),
             Place::Telemetry => "Telemetry".into(),
             Place::Projects => "Projects".into(),
+            Place::Files => "Files".into(),
+            Place::Workflows => "Workflows".into(),
             Place::Project(k) => format!("{k} tasks"),
             Place::Channel(id) => self
                 .board
@@ -1029,5 +1092,33 @@ mod tests {
         root.update(cx, |r, _| r.open_place(Place::Channel(channel.clone())));
         cx.update(|window, cx| window.draw(cx).clear());
         assert!(ids(cx, window).iter().any(in_posts));
+    }
+
+    #[gpui::test]
+    fn files_and_workflows_fill_the_window_and_only_the_open_one_is_in_the_tree(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(next_board::fixture(), Settings::default(), window, cx)
+        });
+        cx.update(|_, cx| a11y::add_screen(cx, &root));
+        let window = cx.update(|window, _| window.window_handle().window_id());
+        let has = |ids: &[u64], r: std::ops::Range<u64>| ids.iter().any(|id| r.contains(id));
+        let (workflows, files) = (170_000..180_000, 180_000..190_000);
+
+        root.update(cx, |r, _| r.open_place(Place::Files));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let open = ids(cx, window);
+        assert!(has(&open, files.clone()), "Files' own nodes are there");
+        assert!(!has(&open, workflows.clone()), "no Workflows nodes with Files open");
+        assert!(!open.contains(&A_THREADS), "no thread list");
+        assert!(!has(&open, 110_000..120_000), "no reply box");
+
+        root.update(cx, |r, _| r.open_place(Place::Workflows));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let open = ids(cx, window);
+        assert!(has(&open, workflows), "Workflows' own nodes are there");
+        assert!(!has(&open, files), "no Files nodes with Workflows open");
+        assert!(!open.contains(&A_THREADS) && !has(&open, 110_000..120_000));
     }
 }
