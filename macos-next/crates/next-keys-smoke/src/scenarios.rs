@@ -1400,6 +1400,65 @@ fn g_settings_window(cx: &mut TestAppContext) {
     assert_eq!(windows(&mut s), 2, "⌘, again: the same window");
 }
 
+/// tracekeep, a member's half (TraceKeep.swift): Settings › Privacy & Security, → into the page, ↓ to Traces kept for: it
+/// reads the workspace's 90 days; → changes nothing and sends nothing; ← goes back to the sidebar
+#[gpui::test]
+fn g_tracekeep_a_members_row_reads(cx: &mut TestAppContext) {
+    use next_settings::Side;
+    let mut s = harness::open(cx);
+    let board = s.read(|r| r.board.clone());
+    assert_eq!(board.borrow().trace_days(), Some(90), "the fixture's workspace keeps traces 90 days");
+    s.press("cmd+,");
+    let handle = s.cx.update(|_, cx| cx.windows().into_iter().nth(1)).expect("the Settings window");
+    let view =
+        s.cx.update(|_, cx| handle.downcast::<next_settings::SettingsView>().and_then(|h| h.entity(cx).ok())).expect("Settings' view");
+    let mut w = VisualTestContext::from_window(handle, s.cx);
+    let settle = |w: &mut VisualTestContext| {
+        w.run_until_parked();
+        w.update(|window, cx| window.draw(cx).clear());
+    };
+    let stop = |w: &mut VisualTestContext| w.update(|_, cx| view.read(cx).stop_id().map(str::to_string));
+    let page = |w: &mut VisualTestContext| w.update(|_, cx| format!("{:?}", view.read(cx).page()));
+    settle(&mut w);
+    for _ in 0..10 {
+        if page(&mut w) == "Security" {
+            break;
+        }
+        w.simulate_keystrokes("down");
+        settle(&mut w);
+    }
+    assert_eq!(page(&mut w), "Security", "↓ through the pages to Privacy & Security");
+    w.simulate_keystrokes("right");
+    settle(&mut w);
+    assert_eq!(w.update(|_, cx| view.read(cx).side()), Side::Page, "→: into the page");
+    for _ in 0..20 {
+        if stop(&mut w).as_deref() == Some("security.traces") {
+            break;
+        }
+        w.simulate_keystrokes("down");
+        settle(&mut w);
+    }
+    assert_eq!(stop(&mut w).as_deref(), Some("security.traces"), "↓ to Traces kept for");
+    let reads = |w: &mut VisualTestContext| {
+        w.update(|_, cx| {
+            view.read(cx).rows().iter().find(|r| r.id.as_deref() == Some("security.traces")).map(|r| match &r.kind {
+                next_settings::rows::Kind::Info { title, lines, .. } => format!("{title}: {}", lines.join(", ")),
+                k => format!("{k:?}"),
+            })
+        })
+    };
+    assert_eq!(reads(&mut w).as_deref(), Some("Traces kept for: 90 days"), "the row reads the workspace's days");
+    w.simulate_keystrokes("right");
+    settle(&mut w);
+    assert_eq!(board.borrow().trace_days(), Some(90), "→ changes nothing (and Next sends nothing: it has no write)");
+    assert_eq!(stop(&mut w).as_deref(), Some("security.traces"), "and the keys stay on the row");
+    assert_eq!(reads(&mut w).as_deref(), Some("Traces kept for: 90 days"), "it still reads 90 days");
+    w.simulate_keystrokes("left");
+    settle(&mut w);
+    assert_eq!(w.update(|_, cx| view.read(cx).side()), Side::Pages, "← goes back to the sidebar (its pages)");
+    assert_ne!(stop(&mut w).as_deref(), Some("security.traces"));
+}
+
 /// settings (rows): → into General, ↓ to Zoom, → a step up and ← back, to Notifications (above Zoom in Next) and Space
 /// turns the banners off, each written to the settings file; Esc back to the pages
 #[gpui::test]
@@ -1506,6 +1565,55 @@ fn g_clicks_on_inbox_rows(cx: &mut TestAppContext) {
     assert!(s.thread().is_some(), "its thread is open");
 }
 
+/// clicks (Today's part, CardClicks.swift's todayCardClicks): a Waiting on you card and a Done today line open their
+/// link on a click on their words and on their padding alike
+#[gpui::test]
+fn g_clicks_on_todays_cards(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    assert_eq!(s.place(), Place::Today, "the window opens on Today");
+    let cards: Vec<String> = s.read(|r| r.items.iter().filter_map(|i| i.thread.clone()).collect());
+    assert!(cards.len() >= 2, "Waiting on you's threads: {cards:?}");
+    let bounds = |s: &mut harness::Smoke, label: &str| {
+        s.nodes()
+            .into_iter()
+            .find(|(id, n)| (next_today::A_ROOT..next_today::A_ROOT + 10_000).contains(id) && n.role() == Role::List && n.label().is_some_and(|l| l.starts_with(label)))
+            .and_then(|(_, n)| n.bounds())
+            .unwrap_or_else(|| panic!("Today's list {label} is drawn"))
+    };
+    let first_title = s.read(|r| r.items[0].title.clone());
+    let waiting = bounds(&mut s, &first_title);
+    // the other card's thread first, so what a click opens is its own
+    let other = cards.iter().position(|t| t != "thr_28818").expect("a card on another thread");
+    let click = |s: &mut harness::Smoke, from: usize, x: f64, y: f64| {
+        s.update(|r, _| r.open_item(from));
+        s.draw();
+        s.cx.simulate_click(gpui::point(gpui::px(x as f32), gpui::px(y as f32)), gpui::Modifiers::none());
+        s.draw();
+        s.thread()
+    };
+    // a card: its badge's line, then its title (the words, 40 points down as the Mac app's check has it); its padding at
+    // its top right
+    for (what, x, y) in [("words", waiting.x0 + 24., waiting.y0 + 40.), ("padding", waiting.x1 - 6., waiting.y0 + 5.)] {
+        assert_eq!(click(&mut s, 1, x, y).as_deref(), Some(cards[0].as_str()), "a Today card's {what} at {x},{y} opened its thread");
+        assert_eq!(s.place(), Place::Today, "Today stays");
+    }
+    // Done today's line with a link (a done todo above it has none), scrolled into sight: found by its words, down the
+    // list's left; then its right end
+    let middle = gpui::point(gpui::px(((waiting.x0 + waiting.x1) / 2.) as f32), gpui::px(500.));
+    s.cx.simulate_event(gpui::ScrollWheelEvent { position: middle, delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-700.))), ..Default::default() });
+    s.draw();
+    let done = bounds(&mut s, "Merge round 12");
+    assert!(done.y1 <= 1080., "Done today scrolled up into sight: {done:?}");
+    let bottom = done.y1.min(1070.);
+    let at = (0..)
+        .map(|n| done.y0 + 3. + 5. * n as f64)
+        .take_while(|y| *y < bottom)
+        .find(|y| click(&mut s, other, done.x0 + 24., *y).as_deref() == Some("thr_28818"))
+        .expect("a click on a Done today line's words opened its thread");
+    assert_eq!(s.place(), Place::Today, "Today stays");
+    assert_eq!(click(&mut s, other, done.x1 - 4., at).as_deref(), Some("thr_28818"), "the line's right end opens it too");
+}
+
 /// clicks (the thread list's part): a click on a row's words opens it as a click on its padding does
 #[gpui::test]
 fn g_clicks_on_a_thread_rows_words(cx: &mut TestAppContext) {
@@ -1546,8 +1654,8 @@ needs! {
     g_sideinpanel_side_thread_keys => "needs side threads inside a thread's panel";
     /// signinkeep: /github add opens a sign-in form; ↩ opens its page; the code closes both
     g_signinkeep_sign_in_form => "needs the reply box's sign-in form and the page panel";
-    /// tracekeep: Settings › Privacy's trace retention by → ←, with a confirm on shorter
-    g_tracekeep_trace_retention => "needs Settings › Privacy & Security's trace retention";
+    /// tracekeep, an owner's half: Traces kept for by → ← (a year, Forever, no wrap), shorter asking first
+    g_tracekeep_an_owners_changes => "needs changing Traces kept for (UpdateWorkspace: a write, VEL-46); a member's half passes as g_tracekeep_a_members_row_reads";
     /// awake: Settings › Machines › Keep awake: 2 and 4 pick modes, Z sleeps, Esc back
     g_awake_keep_awake_keys => "needs Keep awake's keys (modes, Z) in Settings › Machines";
     /// settings: the General rows change zoom and notifications by keys; the GitHub sheet; MCP servers' form
@@ -1566,8 +1674,8 @@ needs! {
     g_opens_open_marks => "needs saved layouts (the pane area's: vel29/term2) and the post mark";
     /// read: a read approval's card: ↩ approves after the owner's check, Esc closes, ⌫ denies
     g_read_approval_card => "needs approvals (the read card)";
-    /// clicks: inbox, Needs you, search results, project and Today cards open on a click on their words
-    g_clicks_on_other_cards => "needs Needs you's records, search results, task cards and Today's cards (the inbox's rows: g_clicks_on_inbox_rows)";
+    /// clicks: Needs you, search results and project cards open on a click on their words
+    g_clicks_on_other_cards => "needs Needs you's records, search results and task cards (the inbox's rows: g_clicks_on_inbox_rows; Today's cards: g_clicks_on_todays_cards)";
     /// refposts: @ on a channel row opens its next mention; P the author, U the post answered, T task, W workflow
     g_refposts_mentions_and_post_refs => "needs sidebar.mention and post.author, replied_to, task, workflow";
     /// refs (2). ⌥⌘L in the sidebar lists its row's references and you; typing you and ↩ opens your profile
@@ -2066,3 +2174,4 @@ fn g_panels_terminal_by_keys(cx: &mut TestAppContext) {
     s.press("1");
     assert_eq!(name(&mut s).as_deref(), Some("Panel: Terminal: ~/vel29 on mac-m4"), "1: the board's first terminal, in the panel");
 }
+
