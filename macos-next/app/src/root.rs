@@ -484,6 +484,10 @@ impl Root {
     /// (PanelKeys.swift): what you type goes on unasked, a sequence waits for its next key, a place's keys (sidebar.*,
     /// list.*, post.*) are taken only while that place has the keys, never while you type. True: it was ours.
     pub fn on_key(&mut self, ks: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // Esc while a panel is dragged by its bar: the drag ends, nothing moved
+        if ks.key == "escape" && cx.has_active_drag() && self.cancel_panel_drag(window, cx) {
+            return true;
+        }
         // Open a Reference…'s picker is over the window: its keys first (⌘ keys go on)
         if self.refs.is_some() && self.references_key(ks, window, cx) {
             return true;
@@ -611,6 +615,24 @@ impl Root {
                 self.open_place(Place::Inbox);
                 true
             }
+            // ⇧⌘E: to a Workflows panel if one is open, else the Workflows screen, with the keys either way
+            "go.workflows" => {
+                let tile = self.panels.tiles.leaves().iter().map(|t| t.id).find(|t| {
+                    matches!(self.panels.key_of(*t).and_then(|k| self.panels.held.get(&k)), Some(panels::Panel::Workflows(_)))
+                });
+                if let Some(t) = tile.filter(|_| !self.shows_view()) {
+                    self.panels.tiles.focus(t);
+                    self.enter_panel(false, window, cx);
+                    return true;
+                }
+                if let Some(ix) = self.rows.iter().position(|r| r.place() == Some(&Place::Workflows)) {
+                    self.cursor = ix;
+                }
+                self.open_place(Place::Workflows);
+                self.area = Area::List;
+                self.focus_view = true;
+                true
+            }
             "go.next_channel" | "go.previous_channel" => {
                 let by: i32 = if id == "go.next_channel" { 1 } else { -1 };
                 let n = channels.len() as i32;
@@ -715,13 +737,18 @@ impl Root {
                 true
             }
             p if p.starts_with("panels.") => self.run_panels(p, window, cx),
+            "view.full_screen" => {
+                window.toggle_fullscreen();
+                true
+            }
             "view.terminal" => self.show_terminal(window, cx),
             "task.references" => self.open_references(window, cx),
             t if t.starts_with("terminal.") => {
                 let (on, other) = (self.place == Place::Terminals, self.shows_view() && self.place != Place::Terminals);
                 self.terminals.run(t, on, other, window, cx)
             }
-            "thread.select_post" => {
+            // the list's l and → (Into Its Posts) are the thread's Select Post: its newest post
+            "thread.select_post" | "list.select_post" => {
                 self.area = Area::Thread;
                 self.post_ix = self.posts.len().checked_sub(1);
                 if let Some(i) = self.post_ix {

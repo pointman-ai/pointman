@@ -69,6 +69,47 @@ fn s01_shift_enter_and_opt_enter_break_the_line(cx: &mut TestAppContext) {
     assert_eq!(s.read(|r| r.posts.len()), posts, "nothing sent");
 }
 
+/// 1b (vim on). Esc goes to normal mode, the cursor a block on the last letter, and the box keeps the keys; b d w u 0 c w y w p edit as Vim does; ↩ sends from
+/// normal mode
+#[gpui::test]
+fn s01b_vim_keys_in_the_reply_box(cx: &mut TestAppContext) {
+    use next_reply::vim::Mode;
+    let mut s = harness::open(cx);
+    s.settings("[compose]\nvim = true");
+    s.channel_with_threads(1);
+    s.press("opt+cmd+r");
+    let mode = |s: &mut harness::Smoke| {
+        let reply = s.read(|r| r.reply.clone());
+        s.cx.read_entity(&reply, |r, _| r.vim_mode())
+    };
+    assert_eq!(mode(&mut s), Some(Mode::Insert), "the box opens typing");
+    s.type_text("hello big world");
+    let selection = |s: &mut harness::Smoke| {
+        let reply = s.read(|r| r.reply.clone());
+        let input = s.cx.read_entity(&reply, |r, _| r.input().clone());
+        s.cx.read_entity(&input, |i, _| i.selection())
+    };
+    assert_eq!(selection(&mut s), 15..15, "insert mode: a line at the end");
+    s.press("escape");
+    assert_eq!(mode(&mut s), Some(Mode::Normal), "Esc: normal mode");
+    assert_eq!(selection(&mut s), 14..15, "a block: the last letter, the d, selected");
+    assert!(s.typing(), "and the box keeps the keys");
+    s.press("b d w");
+    assert_eq!(s.reply_text(), "hello big ", "b then dw: the last word gone");
+    s.press("u");
+    assert_eq!(s.reply_text(), "hello big world", "u: back");
+    s.press("0 c w");
+    assert_eq!(mode(&mut s), Some(Mode::Insert), "cw: typing in its place");
+    s.type_text("howdy");
+    assert_eq!(s.reply_text(), "howdy big world");
+    s.press("escape 0 y w p");
+    assert_eq!(s.reply_text(), "hhowdy owdy big world", "yw then p: the word and its space put after the cursor's letter, as Vim does");
+    let posts = s.read(|r| r.posts.len());
+    s.press("enter");
+    assert_eq!(s.reply_text(), "", "↩ from normal mode sends, and the box empties");
+    assert_eq!(s.read(|r| r.posts.len()), posts + 1, "the post is in the thread");
+}
+
 /// 1b (vim off). Esc in the reply box gives the keys to the posts, the draft kept
 #[gpui::test]
 fn s01b_esc_leaves_the_reply_box(cx: &mut TestAppContext) {
@@ -101,8 +142,6 @@ fn s01d_a_paste_goes_in_whole(cx: &mut TestAppContext) {
 }
 
 needs! {
-    /// 1b. vim keys in the reply box: Esc for normal mode, a block cursor, b d w u 0 c w y i w p, ↩ sends
-    s01b_vim_keys_in_the_reply_box => "needs vim mode in the reply box";
     /// 1c. Show more opens a long post and stays open through an edit, a new post and reopening
     s01c_show_more_stays_open => "needs Show more on long posts";
     /// 1e. a click on a decision card's Other… opens its field, not the picture under it; a face opens the profile
@@ -112,6 +151,23 @@ needs! {
 }
 
 // ---- 2. the thread list (main.swift:4446)
+
+/// 2. l (and →) on the thread list goes into the thread's posts, on its newest
+#[gpui::test]
+fn s02_l_goes_into_the_posts(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    s.channel_with_threads(2);
+    s.press("g g");
+    let thread = s.thread();
+    s.press("l");
+    let last = s.read(|r| r.posts.len().checked_sub(1));
+    assert_eq!((s.area(), s.thread(), s.read(|r| r.post_ix)), (Area::Thread, thread.clone(), last), "l: its newest post");
+    s.press("opt+cmd+left");
+    assert_eq!(s.area(), Area::List);
+    s.update(|r, _| r.post_ix = None);
+    s.press("right");
+    assert_eq!((s.area(), s.read(|r| r.post_ix)), (Area::Thread, last), "→ too");
+}
 
 /// 2. j and k move, ⇧G to the bottom, gg to the top, with nothing typed
 #[gpui::test]
@@ -144,14 +200,10 @@ fn s02_enter_on_the_list_replies(cx: &mut TestAppContext) {
 }
 
 needs! {
-    /// 2. l on the thread list goes into the thread's posts
-    s02_l_goes_into_the_posts => "needs list.select_post (l) in Root::run";
     /// 8b. raised panels in the window's header: buttons clear, a title click selects, no window drag
     s08b_panels_in_the_header => "needs panels raised into the window's title bar (a test window has none)";
     /// 8c. the title bar's drag region leaves out raised panels
     s08c_title_bar_drag_region => "needs panels raised into the window's title bar (a test window has none)";
-    /// 8d. full screen: panels stay under the toolbar
-    s08d_full_screen_panels => "needs full screen (view.full_screen)";
     /// 8e. 4 picks Terminal with a terminal panel open; two terminal panels draw their own shells
     s08e_many_terminal_panels => "needs terminals as panels of their own: Next's one terminal sits beside the panels (vel29/term2's), not in a tile, so What goes here?'s 4 can't place one";
     /// 9. app.links.open: a web link opens a page panel beside the thread, or the browser
@@ -343,6 +395,78 @@ fn s08_two_thread_panels_both_in_the_tree(cx: &mut TestAppContext) {
     let nodes = s.nodes();
     assert!(nodes.iter().any(|(id, _)| *id == 100_000), "the posts at 100_000");
     assert!(!nodes.iter().any(|(id, _)| *id >= SCOPE), "no scoped ids with one panel");
+}
+
+/// paneldrag: every kind of panel (an empty one, a thread, Project, Workflows, Traces), opened right of the thread and
+/// picked up by its bar, lands on the thread's left half; Esc mid-drag leaves the panels as they were
+#[gpui::test]
+fn g_paneldrag_every_panel(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, point, px};
+    let mut s = harness::open(cx);
+    in_the_posts(&mut s, 1);
+    let kinds = |s: &mut harness::Smoke| s.panels().into_iter().map(|t| panel_kind(s, t)).collect::<Vec<_>>();
+    let rect = |s: &mut harness::Smoke, t: u64| {
+        s.read(|r| r.rects.borrow().get(&panels::panel_node(t, panels::P_PANEL)).copied()).expect("the panel is drawn")
+    };
+    // from the middle of the dragged panel's bar to the left edge of the thread's
+    let drag = |s: &mut harness::Smoke, moved: u64, onto: u64, esc: bool| {
+        let (m, o) = (rect(s, moved), rect(s, onto));
+        let from = point(m.center().x, m.top() + px(8.));
+        let to = point(o.left() + px(12.), o.center().y);
+        let none = Modifiers::default();
+        s.cx.simulate_mouse_down(from, MouseButton::Left, none);
+        s.cx.simulate_mouse_move(point(from.x - px(10.), from.y + px(2.)), Some(MouseButton::Left), none);
+        s.draw();
+        s.cx.simulate_mouse_move(to, Some(MouseButton::Left), none);
+        s.draw();
+        if esc {
+            s.press("escape");
+        }
+        s.cx.simulate_mouse_up(to, MouseButton::Left, none);
+        s.draw();
+    };
+    for (pick, kind) in [("", "picker"), ("1", "thread"), ("2", "project"), ("w o r k enter", "workflows"), ("t r a enter", "traces")] {
+        s.press("ctrl+w>v");
+        if !pick.is_empty() {
+            s.press(pick);
+        }
+        let row = s.panels();
+        assert_eq!(kinds(&mut s), ["thread", kind], "{kind} opened right of the thread");
+        drag(&mut s, row[1], row[0], false);
+        assert_eq!(kinds(&mut s), [kind, "thread"], "{kind}, dragged by its bar, landed on the thread's left");
+        assert_eq!(s.read(|r| r.panels.drop_at), None);
+        s.update(|r, _| r.panels.tiles.focus(row[1]));
+        s.press("cmd+w");
+        assert_eq!(kinds(&mut s), ["thread"], "{kind} closed");
+    }
+    s.press("ctrl+w>v");
+    let row = s.panels();
+    drag(&mut s, row[1], row[0], true);
+    assert_eq!(kinds(&mut s), ["thread", "picker"], "Esc mid-drag: nothing moved");
+}
+
+/// 8d. full screen: ⌃⌘F puts the window in full screen and back (the View menu's Toggle Full Screen); the panels' tops
+/// stay where they were, in it and after (Next raises no panels into a toolbar, so there's no header for them to go under)
+#[gpui::test]
+fn s08d_full_screen_panels(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    in_the_posts(&mut s, 1);
+    s.press("ctrl+w>v");
+    let row = s.panels();
+    let tops = |s: &mut harness::Smoke| {
+        row.iter()
+            .map(|t| s.read(|r| r.rects.borrow().get(&panels::panel_node(*t, panels::P_PANEL)).map(|b| f32::from(b.top()))).expect("drawn"))
+            .collect::<Vec<_>>()
+    };
+    let full = |s: &mut harness::Smoke| s.cx.update(|window, _| window.is_fullscreen());
+    let before = tops(&mut s);
+    assert!(!full(&mut s));
+    s.press("ctrl+cmd+f");
+    assert!(full(&mut s), "⌃⌘F: full screen");
+    assert_eq!(tops(&mut s), before, "the panels' tops stay in full screen");
+    s.press("ctrl+cmd+f");
+    assert!(!full(&mut s), "⌃⌘F again: back");
+    assert_eq!(tops(&mut s), before, "and after");
 }
 
 /// 8c (2). an empty panel moves as any other: ⌃⇧⌘← from its picker; a click on its bar's × closes it
@@ -724,6 +848,30 @@ fn s11_zoom_steps(cx: &mut TestAppContext) {
     assert_eq!(s.read(|r| r.zoom), 1.0, "⌘0 is Actual Size");
 }
 
+/// the lead of the last checks (clicks at a zoom). at 150% a click on a thread row's words opens it, and one on a
+/// sidebar row opens its place: what's drawn and what's clicked agree
+#[gpui::test]
+fn s13x_clicks_at_150(cx: &mut TestAppContext) {
+    use pointman_next::root::{A_SIDE_ROW, A_THREAD_ROW};
+    let mut s = harness::open(cx);
+    s.settings("zoom = 1.5\n");
+    assert_eq!(s.read(|r| r.zoom), 1.5, "the window at 150%");
+    s.channel_with_threads(3);
+    let rect = |s: &mut harness::Smoke, id: u64| s.read(|r| r.rects.borrow().get(&id).copied());
+    let row = rect(&mut s, A_THREAD_ROW + 2).expect("the third thread row is drawn");
+    s.cx.simulate_click(row.center(), gpui::Modifiers::none());
+    s.draw();
+    assert_eq!(s.read(|r| r.item_ix), Some(2), "a click on the third row's words opened it");
+    let here = s.place();
+    let (ix, place) = s
+        .read(|r| r.rows.iter().enumerate().find_map(|(i, x)| x.place().filter(|p| matches!(p, Place::Channel(_)) && **p != here).map(|p| (i, p.clone()))))
+        .expect("another channel in the sidebar");
+    let side = rect(&mut s, A_SIDE_ROW + ix as u64).expect("its sidebar row is drawn");
+    s.cx.simulate_click(side.center(), gpui::Modifiers::none());
+    s.draw();
+    assert_eq!(s.place(), place, "a click on a sidebar row opened its channel");
+}
+
 /// 11. ⌥⌘R goes to the reply box from the list; ⇧⌘I opens the inbox
 #[gpui::test]
 fn s11_opt_cmd_r_replies_and_shift_cmd_i_is_the_inbox(cx: &mut TestAppContext) {
@@ -741,8 +889,8 @@ needs! {
     s12_select_and_copy_post_text => "needs text selection in posts and post.copy_text (y)";
     /// 13. Needs you's records: j through posts and records, ↩ presses a record's button, e keeps or dismisses
     s13_needs_you_records_by_keys => "needs Needs you's records (need records, needs.complete, list.done)";
-    /// the lead of the last checks (the rest): the sidebar's look behind other windows, clicks at a zoom
-    s13x_sidebar_look_and_zoomed_clicks => "needs the sidebar's look in a window behind others, and clicks at 150%";
+    /// the lead of the last checks (the rest): the sidebar's look in a window behind others
+    s13x_sidebar_look_behind_other_windows => "needs a window behind others and its look read from a frame (a test window is always in front): the Air's";
     /// 14. an approval: j onto its card, ↩ approves after the owner's check, ⌫ denies, e dismisses a decided one
     s14_approvals_by_keys => "needs approvals in Needs you";
 }
@@ -890,6 +1038,82 @@ fn g_workflows_list_keys(cx: &mut TestAppContext) {
     assert!(s.nodes().iter().any(|(id, _)| *id == 170_003), "↩ opens its steps");
 }
 
+/// newest: the longest thread opens at its newest post, drawn (in sight), and it stays in sight through a resize; your
+/// own new post comes into view. Read from the tree: a post on screen has its own nodes (100_100 up), one off screen a
+/// single one at 1_000_000 + its index
+#[gpui::test]
+fn g_newest_post_in_sight(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    let (channel, thread) = s.read(|r| {
+        let b = r.board.borrow();
+        b.channels()
+            .iter()
+            .flat_map(|c| b.threads(&c.id).iter().map(|t| (c.id.clone(), t.id.clone())).collect::<Vec<_>>())
+            .max_by_key(|(_, t)| b.posts(t).len())
+            .expect("a thread")
+    });
+    s.update(|r, _| {
+        r.open_place(Place::Channel(channel));
+        let ix = r.items.iter().position(|i| i.thread.as_deref() == Some(thread.as_str())).expect("the long thread");
+        r.open_item(ix);
+    });
+    let newest_in_sight = |s: &mut harness::Smoke| {
+        let nodes = s.nodes();
+        let list = nodes.iter().find(|(id, _)| *id == 100_000).map(|(_, n)| n.children().to_vec()).unwrap_or_default();
+        let last = list.iter().filter(|c| c.0 >= 100_100 && c.0 < 109_000 || c.0 >= 1_000_000).last().copied();
+        (list.iter().any(|c| c.0 >= 1_000_000), last.is_some_and(|c| c.0 < 1_000_000))
+    };
+    let (some_off_screen, in_sight) = newest_in_sight(&mut s);
+    assert!(some_off_screen, "the thread is long enough that its first posts are off screen");
+    assert!(in_sight, "it opens on its newest post, drawn");
+    s.cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(500.)));
+    s.draw();
+    assert!(newest_in_sight(&mut s).1, "still in sight, smaller");
+    s.cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(900.)));
+    s.draw();
+    assert!(newest_in_sight(&mut s).1, "and larger");
+    let posts = s.read(|r| r.posts.len());
+    s.press("opt+cmd+r");
+    s.type_text("mine, the newest");
+    s.press("enter");
+    assert_eq!(s.read(|r| r.posts.len()), posts + 1, "sent");
+    let nodes = s.nodes();
+    let mine = nodes.iter().any(|(id, n)| (100_100..109_000).contains(id) && n.label().is_some_and(|l| l.contains("mine, the newest")));
+    assert!(mine, "your new post is drawn, in sight");
+}
+
+/// workflows (⇧⌘E). Go to Workflows from the posts: the Workflows screen with its keys; j moves its list
+#[gpui::test]
+fn g_workflows_go_workflows_by_keys(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    in_the_posts(&mut s, 1);
+    s.press("shift+cmd+e");
+    assert_eq!(s.place(), Place::Workflows, "⇧⌘E: Workflows");
+    assert_eq!(s.sidebar_row(), "Workflows", "the sidebar on its row");
+    let rows = 170_100..171_000;
+    let first = s.selected_in(rows.clone());
+    assert!(first.is_some(), "a workflow is selected");
+    s.press("j");
+    assert_ne!(s.selected_in(rows), first, "j is the workflows' now");
+}
+
+/// workflows (⇧⌘E with a Workflows panel). the keys go to that panel
+#[gpui::test]
+fn g_workflows_go_workflows_to_its_panel(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    in_the_posts(&mut s, 1);
+    s.press("ctrl+w>v");
+    s.press("w o r k");
+    s.press("enter");
+    let flows = s.focused_panel();
+    assert_eq!(panel_kind(&mut s, flows), "workflows");
+    s.press("ctrl+w>h");
+    assert_ne!(s.focused_panel(), flows);
+    s.press("shift+cmd+e");
+    assert_eq!((s.focused_panel(), s.area()), (flows, Area::Thread), "⇧⌘E: the Workflows panel has the keys");
+    assert_ne!(s.place(), Place::Workflows, "the window stays on its place");
+}
+
 /// graph (from the sidebar): a workflow opens on its graph; l and h step through its steps; Esc gives the list its keys
 #[gpui::test]
 fn g_graph_keys(cx: &mut TestAppContext) {
@@ -953,6 +1177,64 @@ fn g_settings_window(cx: &mut TestAppContext) {
     assert_eq!(windows(&mut s), 2, "⌘, again: the same window");
 }
 
+/// settings (rows): → into General, ↓ to Zoom, → a step up and ← back, to Notifications (above Zoom in Next) and Space
+/// turns the banners off, each written to the settings file; Esc back to the pages
+#[gpui::test]
+fn g_settings_rows_by_keys(cx: &mut TestAppContext) {
+    use next_settings::Side;
+    use next_theme::settings::Settings;
+    let mut s = harness::open(cx);
+    s.settings("zoom = 1\n");
+    s.press("cmd+,");
+    let handle = s.cx.update(|_, cx| cx.windows().into_iter().nth(1)).expect("the Settings window");
+    let view =
+        s.cx.update(|_, cx| handle.downcast::<next_settings::SettingsView>().and_then(|h| h.entity(cx).ok())).expect("Settings' view");
+    let mut w = VisualTestContext::from_window(handle, s.cx);
+    let settle = |w: &mut VisualTestContext| {
+        w.run_until_parked();
+        w.update(|window, cx| window.draw(cx).clear());
+    };
+    let stop = |w: &mut VisualTestContext| w.update(|_, cx| view.read(cx).stop_id().map(str::to_string));
+    settle(&mut w);
+    let page = |w: &mut VisualTestContext| w.update(|_, cx| format!("{:?}", view.read(cx).page()));
+    for _ in 0..10 {
+        if page(&mut w) == "General" {
+            break;
+        }
+        w.simulate_keystrokes("down");
+        settle(&mut w);
+    }
+    assert_eq!(page(&mut w), "General", "↓ through the pages to General");
+    w.simulate_keystrokes("right");
+    settle(&mut w);
+    assert_eq!(w.update(|_, cx| view.read(cx).side()), Side::Page, "→: into the page");
+    let to = |w: &mut VisualTestContext, id: &str, key: &str| {
+        for _ in 0..12 {
+            if stop(w).as_deref() == Some(id) {
+                return;
+            }
+            w.simulate_keystrokes(key);
+            settle(w);
+        }
+        panic!("{key} never reached {id}: on {:?}", stop(w));
+    };
+    to(&mut w, "general.zoom", "down");
+    w.simulate_keystrokes("right");
+    settle(&mut w);
+    assert_eq!(Settings::load().zoom, 1.125, "→ on Zoom: a step up, in the file");
+    w.simulate_keystrokes("left");
+    settle(&mut w);
+    assert_eq!(Settings::load().zoom, 1.0, "← a step back");
+    to(&mut w, "general.notifications", "up");
+    assert!(Settings::load().notifications);
+    w.simulate_keystrokes("space");
+    settle(&mut w);
+    assert!(!Settings::load().notifications, "Space turned the banners off");
+    w.simulate_keystrokes("escape");
+    settle(&mut w);
+    assert_ne!(w.update(|_, cx| view.read(cx).side()), Side::Page, "Esc: back to the pages");
+}
+
 /// settings: the keys go through its pages as soon as it opens: ↓ and j to the next, ↑ and k back
 #[gpui::test]
 fn g_settings_keys(cx: &mut TestAppContext) {
@@ -984,6 +1266,23 @@ fn g_settings_keys(cx: &mut TestAppContext) {
     assert_eq!(page(&mut w), first, "k moves up");
 }
 
+/// clicks (the inbox). a click on an inbox row's words opens its thread
+#[gpui::test]
+fn g_clicks_on_inbox_rows(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    s.press("shift+cmd+i");
+    assert_eq!(s.place(), Place::Inbox);
+    let n = s.read(|r| r.items.len());
+    assert!(n >= 2, "the inbox has rows: {n}");
+    let ix = n.min(3) - 1;
+    let rect = s.read(|r| r.rects.borrow().get(&(crate::root::A_THREAD_ROW + ix as u64)).copied()).expect("the row is drawn");
+    let words = gpui::point(rect.origin.x + gpui::px(24.), rect.origin.y + gpui::px(12.));
+    s.cx.simulate_click(words, gpui::Modifiers::none());
+    s.draw();
+    assert_eq!(s.read(|r| r.item_ix), Some(ix), "the click on its words opened it");
+    assert!(s.thread().is_some(), "its thread is open");
+}
+
 /// clicks (the thread list's part): a click on a row's words opens it as a click on its padding does
 #[gpui::test]
 fn g_clicks_on_a_thread_rows_words(cx: &mut TestAppContext) {
@@ -1002,8 +1301,6 @@ needs! {
     g_sidebar_editing => "needs sidebar editing (sidebar.new_group, move, rename, delete, undo) and Extensions";
     /// navkeys (the rest): ↩ opens a side thread; ⇧↩ quotes; h l ring a post's items
     g_navkeys_side_threads_and_post_items => "needs side threads and post.item_next/previous";
-    /// newest: a long thread opens at its newest post and stays there through resizes; your own new post comes into view
-    g_newest_post_in_sight => "needs the thread view's scroll position to read (newest post in sight)";
     /// drop: Rota dropped on each half of a page panel at 100% and 150%
     g_drop_on_a_page_panel => "needs the page panel (a native web view in a panel) and dropping on it";
     /// media: scroll and ⌘= ⌘0 zoom an image or video at the pointer; a PDF's ⌘-scroll
@@ -1033,7 +1330,7 @@ needs! {
     /// awake: Settings › Machines › Keep awake: 2 and 4 pick modes, Z sleeps, Esc back
     g_awake_keep_awake_keys => "needs Keep awake's keys (modes, Z) in Settings › Machines";
     /// settings: the General rows change zoom and notifications by keys; the GitHub sheet; MCP servers' form
-    g_settings_rows_and_sheets => "needs Settings' row keys (space, →) and its GitHub and MCP sheets";
+    g_settings_github_and_mcp_sheets => "needs Settings' GitHub sheet and MCP servers' form (Extensions says adding and signing in aren't in Next yet)";
     /// sideheader: a side thread's header stays at its panel's top while replies scroll
     g_sideheader_stays_put => "needs side threads in their own panel";
     /// tasks: T on a post opens its task card; ↩ opens the newest post; ⌘I project settings
@@ -1049,7 +1346,7 @@ needs! {
     /// read: a read approval's card: ↩ approves after the owner's check, Esc closes, ⌫ denies
     g_read_approval_card => "needs approvals (the read card)";
     /// clicks: inbox, Needs you, search results, project and Today cards open on a click on their words
-    g_clicks_on_other_cards => "needs inbox and Needs you panels, search and Today cards";
+    g_clicks_on_other_cards => "needs Needs you's records, search results, task cards and Today's cards (the inbox's rows: g_clicks_on_inbox_rows)";
     /// refposts: @ on a channel row opens its next mention; P the author, U the post answered, T task, W workflow
     g_refposts_mentions_and_post_refs => "needs sidebar.mention and post.author, replied_to, task, workflow";
     /// refs (2). ⌥⌘L in the sidebar lists its row's references and you; typing you and ↩ opens your profile
@@ -1072,8 +1369,6 @@ needs! {
     g_threadmenu_row_menu_and_keys => "needs the thread row's menu (needs.dismiss, needs.complete on a row)";
     /// pinned: ⇧P pins, ⌥⇧P pins a side thread's root; the Pinned panel, ↩ opens, ⌫ unpins
     g_pinned_posts => "needs pinned posts (post.pin) and the Pinned panel";
-    /// paneldrag: every kind of panel drags onto the thread's half; Esc cancels
-    g_paneldrag_every_panel => "needs dragging a panel onto another (the pane area's layout: vel29/term2)";
     /// taskclose: ⌥⌘X closes a task as not needed, ⌥⌘O as a duplicate, ⌥⌘⌫ deletes it
     g_taskclose_close_and_delete => "needs task closing keys on the project board (⌥⌘X ⌥⌘O ⌥⌘⌫)";
     /// termcopy: a drag in a terminal panel copies on mouse-up; a double-click copies a word
@@ -1085,9 +1380,9 @@ needs! {
     /// refcards: ⌥⌘L on a board's card lists its references; ↩ opens a task or a profile
     g_refcards_card_references => "needs a card's references on the project board (what a task needs, is under, its people): task cards and profiles";
     /// graph: a workflow's graph by keys: hjkl, gg G, ↩ details, o d wires, f fits, [ ] passes, v values
-    g_graph_go_workflows_and_graph_extras => "needs go.workflows (⇧⌘E) in Root, and the graph's Test pass, draft diff and reject";
+    g_graph_go_workflows_and_graph_extras => "needs the graph's Test pass, draft diff and reject";
     /// workflows: ⇧⌘E opens Workflows; ⌃⌘↩ dry run; ⌃⌘O and ⌘↩ the summary; Space; d d deletes
-    g_workflows_editor_keys => "needs go.workflows (⇧⌘E) in Root, and the editor's keys (toggle, test, delete, save, run_test say not built yet)";
+    g_workflows_editor_keys => "needs the workflow editor's keys (toggle, test, delete, save, run_test say not built yet)";
     /// instructions: a pane's instructions card; Esc hides it; ⌘↩ marks it done
     g_instructions_pane_card => "needs panes' instructions cards";
     /// voice: an agent's voice picker: ↑↓ jk, Space plays, ⌥← ⌥→ speed, ↩ saves, ⌥⌘V from a profile

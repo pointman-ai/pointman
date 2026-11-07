@@ -130,6 +130,15 @@ impl Smoke<'_> {
         });
     }
 
+    /// The settings file as `toml` (`[compose]\nvim = true`), taken as the window takes a change to it.
+    pub fn settings(&mut self, toml: &str) {
+        std::fs::write(next_theme::settings::path(), toml).expect("the scratch settings file");
+        self.with_window(|r, window, cx| {
+            r.settings_seen = None;
+            r.check_settings(window, cx);
+        });
+    }
+
     /// The panels' tile ids, in reading order.
     pub fn panels(&mut self) -> Vec<u64> {
         self.read(|r| r.panels.tiles.leaves().iter().map(|t| t.id).collect())

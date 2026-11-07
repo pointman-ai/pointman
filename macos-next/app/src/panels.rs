@@ -5,7 +5,8 @@
 //!
 //! A thread panel's posts and reply box: the focused thread panel's are the window's own (`Root::posts_view`,
 //! `Root::reply`, the list's selection), so every key and the list work on the panel with the focus. The others keep
-//! theirs in their `Slot` until they're focused again. Dragging a divider is the pane area's (not here): keys resize.
+//! theirs in their `Slot` until they're focused again. A panel drags by its bar onto another, landing on the side the
+//! pointer is nearest (Esc cancels). Dragging a divider is the pane area's (not here): keys resize.
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
 
@@ -13,7 +14,7 @@ use std::collections::HashMap;
 
 use gpui::{AnyElement, Context, Entity, Focusable, IntoElement, Window, div, prelude::*, relative, rems};
 use next_actions::Stroke;
-use next_panes::tiles::{Axis, Content, Dir, Node as TreeNode, Tile, TileId, Tiles};
+use next_panes::tiles::{Axis, Content, Dir, Node as TreeNode, Tile, TileId, Tiles, Zone};
 use next_reply::ReplyBox;
 use next_theme::palette;
 use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
@@ -108,6 +109,8 @@ pub struct Panels {
     pub pickers: HashMap<TileId, Picker>,
     /// the reply box had the keys when the terminal beside the panels took them: Focus Left gives them back to it
     pub typing_before_terminal: bool,
+    /// while a panel is dragged by its bar: the panel under the pointer and the side of it the pointer is nearest
+    pub drop_at: Option<(TileId, Zone)>,
     next: u64,
 }
 
@@ -118,7 +121,7 @@ impl Panels {
         tiles.set_content(tiles.focused, Content::Host("panel:1".into()));
         let mut held = HashMap::new();
         held.insert("panel:1".to_string(), Panel::Thread(None));
-        Panels { tiles, held, active: Some("panel:1".into()), pickers: HashMap::new(), typing_before_terminal: false, next: 2 }
+        Panels { tiles, held, active: Some("panel:1".into()), pickers: HashMap::new(), typing_before_terminal: false, drop_at: None, next: 2 }
     }
 
     pub fn count(&self) -> usize {
@@ -631,6 +634,11 @@ impl Root {
             Some(Panel::Traces(v)) => ("Traces".into(), v.clone().into_any_element()),
         };
         let bar = div()
+            .id(("panel-bar", id as usize))
+            .on_drag(PanelDrag(id), {
+                let title = title.clone();
+                move |_, _, _, cx| cx.new(|_| PanelDragView(title.clone()))
+            })
             .flex()
             .items_center()
             .gap_1()
@@ -671,6 +679,36 @@ impl Root {
             .child(track(&self.rects, panel_node(id, P_PANEL)))
             .child(bar)
             .child(div().relative().flex_1().min_h_0().flex().child(body))
+            // a panel dragged by its bar lands beside this one, on the side the pointer is nearest
+            .on_drag_move(cx.listener(move |r, e: &gpui::DragMoveEvent<PanelDrag>, _, cx| {
+                let (b, at) = (e.bounds, e.event.position);
+                if !b.contains(&at) {
+                    if r.panels.drop_at.is_some_and(|(t, _)| t == id) {
+                        r.panels.drop_at = None;
+                    }
+                    return;
+                }
+                let x = f32::from(at.x - b.origin.x) / f32::from(b.size.width).max(1.);
+                let y = f32::from(at.y - b.origin.y) / f32::from(b.size.height).max(1.);
+                let zone = [(x, Zone::Left), (1. - x, Zone::Right), (y, Zone::Top), (1. - y, Zone::Bottom)]
+                    .into_iter()
+                    .min_by(|a, b| a.0.total_cmp(&b.0))
+                    .map(|(_, z)| z)
+                    .unwrap_or(Zone::Right);
+                if r.panels.drop_at != Some((id, zone)) {
+                    r.panels.drop_at = Some((id, zone));
+                    cx.notify();
+                }
+            }))
+            .on_drop(cx.listener(move |r, d: &PanelDrag, window, cx| {
+                let at = r.panels.drop_at.take();
+                if let Some((target, zone)) = at.filter(|(t, _)| *t == id)
+                    && r.panels.tiles.move_onto(d.0, target, zone)
+                {
+                    r.enter_panel(false, window, cx);
+                }
+                cx.notify();
+            }))
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(move |r, _, window, cx| {
@@ -682,6 +720,12 @@ impl Root {
                 }),
             )
             .into_any_element()
+    }
+
+    /// Esc while a panel is dragged: the drag ends where it began.
+    pub(super) fn cancel_panel_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.panels.drop_at = None;
+        cx.stop_active_drag(window)
     }
 
     fn picker_element(&self, tile: TileId, cx: &mut Context<Self>) -> AnyElement {
@@ -1013,5 +1057,18 @@ mod tests {
         assert_eq!(Panels::rows("").len(), ROWS.len());
         assert_eq!(roomy_axis(800., 400.), Axis::H);
         assert_eq!(roomy_axis(300., 700.), Axis::V);
+    }
+}
+
+/// A panel picked up by its bar.
+pub struct PanelDrag(pub TileId);
+
+/// What follows the pointer while a panel is dragged: its title.
+pub struct PanelDragView(String);
+
+impl gpui::Render for PanelDragView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = palette(cx).clone();
+        div().px_2().py_1().rounded_md().border_1().border_color(p.accent).bg(p.top).text_xs().child(self.0.clone())
     }
 }
