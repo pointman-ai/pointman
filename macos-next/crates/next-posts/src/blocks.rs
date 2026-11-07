@@ -102,7 +102,12 @@ pub fn block_view(b: &pb::Block, bx: &Bx, block_ix: usize) -> AnyElement {
 
 /// core's references for one text block, as links
 fn refs_in(block: &str, bx: &Bx) -> Vec<md::Ref> {
-    let Some(a) = bx.ctx.board.borrow().activity(&bx.ctx.thread).into_iter().find(|a| a.post.as_option().is_some_and(|p| p.id == bx.post)) else {
+    block_refs(bx.ctx, bx.post, block)
+}
+
+/// core's references for one text block of a post, as links (h/l ring them too)
+pub(crate) fn block_refs(ctx: &PostCtx, post: &str, block: &str) -> Vec<md::Ref> {
+    let Some(a) = ctx.board.borrow().activity(&ctx.thread).into_iter().find(|a| a.post.as_option().is_some_and(|p| p.id == post)) else {
         return vec![];
     };
     a.refs
@@ -113,7 +118,7 @@ fn refs_in(block: &str, bx: &Bx) -> Vec<md::Ref> {
                 start: r.start.max(0) as usize,
                 end: r.end.max(0) as usize,
                 written: r.written.clone(),
-                target: object_target(r.object.as_option()?, bx.ctx)?,
+                target: object_target(r.object.as_option()?, ctx)?,
             })
         })
         .collect()
@@ -686,7 +691,8 @@ pub fn files_view(f: &Files, bx: &Bx, block_ix: usize) -> AnyElement {
             .relative()
             .cursor_pointer()
             .on_click(move |_, _, cx| c2.emit(PostEvent::OpenFile(f2.clone()), cx))
-            .child(track(&ctx.rects, node));
+            .child(track(&ctx.rects, node))
+            .when(crate::ring::is_ringed(ctx, bx.post, &format!("file {file}")), |d| d.child(crate::ring::mark(ctx, p, false)));
         let el = if is_image {
             match ctx.image(&file) {
                 Some(image) => {

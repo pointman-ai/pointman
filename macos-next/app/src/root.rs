@@ -887,6 +887,25 @@ impl Root {
         } else {
             place
         };
+        // an item ringed on the selected post (h/l): ↩ opens it as a click does, Esc goes back to the post, whatever the
+        // posts' own keys are (the Mac's postKey)
+        if scope == "post"
+            && !waiting
+            && ks.modifiers.number_of_modifiers() == 0
+            && matches!(ks.key.as_str(), "enter" | "escape")
+            && let Some(v) = self.posts_view.clone()
+            && v.read(cx).ringed().is_some()
+        {
+            self.status = if ks.key == "enter" {
+                v.update(cx, |v, cx| v.ring_open(cx));
+                String::new()
+            } else {
+                v.update(cx, |v, cx| v.ring_off(cx));
+                "Back to the post".into()
+            };
+            cx.notify();
+            return true;
+        }
         match self.keys.feed(&stroke, scope, several, false, now) {
             // Return in the sidebar (the Mac app's sidebarKey): a heading folds or unfolds, else as sidebar.open (a panel
             // row's panel, a place's list)
@@ -1044,8 +1063,37 @@ impl Root {
                 true
             }
             "thread.reply" | "post.to_reply" | "list.reply" => {
+                self.ring_off(cx);
                 self.area = Area::Thread;
                 self.reply.update(cx, |r, cx| r.focus(cx));
+                true
+            }
+            // ⇧↩ and q: the selected post answered in the thread itself, its quote over the reply box, which has the keys
+            // (the Mac's quoteInThread); with none picked, the newest is picked first (PostKeys.picksFirst)
+            "post.quote" => {
+                let Some(t) = self.current_thread() else { return false };
+                let Some(ix) = self.post_ix else { return self.run("thread.select_post", window, cx) };
+                let Some(post) = self.board.borrow().posts(&t).get(ix).map(|p| p.id.clone()) else { return false };
+                self.ring_off(cx);
+                self.area = Area::Thread;
+                self.reply.update(cx, |r, cx| {
+                    r.open(Target::answering(&t, &post), cx);
+                    r.focus(cx);
+                });
+                true
+            }
+            // h and l: the selected post's items ringed one at a time, what's ringed said in the status line (the Mac's
+            // VoiceOver announcement); with none picked, the newest first
+            "post.item_next" | "post.item_previous" => {
+                let Some(v) = self.posts_view.clone() else { return false };
+                if self.post_ix.is_none() {
+                    return self.run("thread.select_post", window, cx);
+                }
+                let by = if id == "post.item_next" { 1 } else { -1 };
+                self.status = match v.update(cx, |v, cx| v.ring_step(by, cx)) {
+                    Ok(said) => said,
+                    Err(why) => why.into(),
+                };
                 true
             }
             // ⌥⌘S: the open thread's status lines opened from their pill, or folded back into it; with one line or
@@ -1703,6 +1751,10 @@ impl Root {
         let _s = gpui::frame_stats::span("Root::posts_here");
         let Some(id) = self.current_thread() else { return self.posts_view.clone().map(Into::into) };
         let stale = std::mem::take(&mut self.posts_stale);
+        // the ring (h/l) is while the posts have the keys
+        if self.area != Area::Thread {
+            self.ring_off(cx);
+        }
         match self.posts_view.clone() {
             None => {
                 let v = cx.new(|cx| next_posts::ThreadView::new(self.board.clone(), &id, cx));
@@ -1830,6 +1882,13 @@ impl Root {
     fn select_in_view(&mut self, ix: usize, cx: &mut Context<Self>) {
         if let Some(v) = self.posts_view.clone() {
             v.update(cx, |v, cx| v.select(Some(ix), cx));
+        }
+    }
+
+    /// The item h/l ringed on the selected post, let go: the keys have left the posts.
+    pub(crate) fn ring_off(&mut self, cx: &mut Context<Self>) {
+        if let Some(v) = self.posts_view.clone() {
+            v.update(cx, |v, cx| v.ring_off(cx));
         }
     }
 

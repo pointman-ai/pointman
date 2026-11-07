@@ -10,7 +10,7 @@ use next_board::pb::__buffa::oneof::block::Family;
 
 use crate::blocks::{self, Bx, OFF_REACT, OFF_SIDE};
 use crate::ctx::{PostEvent, PostItem};
-use crate::{fmt, fold};
+use crate::{fmt, fold, ring};
 use crate::text::{MONO, with_alpha};
 
 /// Where a post's accessibility nodes start: the range is 100_000..110_000, 20 ids a post, and the index wraps
@@ -158,7 +158,8 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
 
     let gutter = if item.show_header {
         // the face is 2.0 rem and the column 2.2: the margin takes the rest, so the gutter is one node, not two
-        avatar(&name, agent, &p).flex_none().mr(rems(0.2)).into_any_element()
+        let ringed = ring::is_ringed(ctx, &post.id, "author");
+        avatar(&name, agent, &p).flex_none().mr(rems(0.2)).when(ringed, |d| d.child(ring::mark(ctx, &p, true))).into_any_element()
     } else {
         div()
             .flex_none()
@@ -215,9 +216,11 @@ fn chips(item: &PostItem, p: &Palette) -> Vec<AnyElement> {
     for t in post.tasks.iter().take(3) {
         let (c2, target) = (ctx.clone(), format!("pm:task:{}", t.id));
         let title = ctx.task(&t.id).map(|x| x.title.clone());
+        let ringed = ring::is_ringed(ctx, &post.id, &format!("task {}", t.id));
         out.push(
             div()
                 .id(SharedString::from(format!("{}-chip-{}", post.id, t.id)))
+                .relative()
                 .px(rems(0.45))
                 .py(rems(0.02))
                 .rounded_full()
@@ -228,19 +231,32 @@ fn chips(item: &PostItem, p: &Palette) -> Vec<AnyElement> {
                 .cursor_pointer()
                 .child(t.name.clone())
                 .when_some(title, |d, _| d)
+                .when(ringed, |d| d.child(ring::mark(ctx, p, true)))
                 .on_click(move |_, _, cx| c2.emit(PostEvent::Open(target.clone()), cx))
                 .into_any_element(),
         );
     }
     if post.tasks.len() > 3 {
-        out.push(div().text_size(rems(0.72)).text_color(p.dim).child(format!("+{}", post.tasks.len() - 3)).into_any_element());
+        // a task behind "+N" rings "+N"
+        let ringed = post.tasks.iter().skip(3).any(|t| ring::is_ringed(ctx, &post.id, &format!("task {}", t.id)));
+        out.push(
+            div()
+                .relative()
+                .text_size(rems(0.72))
+                .text_color(p.dim)
+                .child(format!("+{}", post.tasks.len() - 3))
+                .when(ringed, |d| d.child(ring::mark(ctx, p, true)))
+                .into_any_element(),
+        );
     }
     for (i, l) in post.links.iter().enumerate() {
         let (c2, url) = (ctx.clone(), l.clone());
         let host = l.split("//").nth(1).and_then(|r| r.split('/').next()).unwrap_or(l).to_string();
+        let ringed = ring::is_ringed(ctx, &post.id, &format!("link {l}"));
         out.push(
             div()
                 .id(SharedString::from(format!("{}-link-{i}", post.id)))
+                .relative()
                 .px(rems(0.45))
                 .py(rems(0.02))
                 .rounded_full()
@@ -248,6 +264,7 @@ fn chips(item: &PostItem, p: &Palette) -> Vec<AnyElement> {
                 .text_size(rems(0.72))
                 .cursor_pointer()
                 .child(format!("↗ {host}"))
+                .when(ringed, |d| d.child(ring::mark(ctx, p, true)))
                 .on_click(move |_, _, cx| c2.emit(PostEvent::Open(url.clone()), cx))
                 .into_any_element(),
         );

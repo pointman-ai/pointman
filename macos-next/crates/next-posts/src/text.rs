@@ -160,11 +160,48 @@ pub fn rich(
             _ => {}
         }
     }
+    // the link or @name h/l have ringed on this post (ring.rs): a ring round its words, where they were laid out
+    let ringed = region.and_then(|(post, _)| {
+        let r = ctx.ring.borrow();
+        let (_, item) = r.as_ref().filter(|(on, _)| on == post)?;
+        let want = item.strip_prefix("words ")?;
+        inl.spans.iter().find(|s| crate::ring::target(&s.kind).as_deref() == Some(want)).map(|s| s.range.clone())
+    });
+    let layout = styled.layout().clone();
     let c = ctx.clone();
     let text = InteractiveText::new(id, styled).on_click(ranges, move |ix, _, cx: &mut App| {
         c.emit(PostEvent::Open(targets[ix].clone()), cx);
     });
     let mut el = div().relative().child(text);
+    if let Some(range) = ringed {
+        let (rects, color) = (ctx.rects.clone(), p.accent);
+        el = el.child(
+            canvas(
+                move |whole, _, _| {
+                    let (a, b) = (layout.position_for_index(range.start)?, layout.position_for_index(range.end));
+                    let lh = layout.line_height();
+                    let pad = px(2.);
+                    let r = match b.filter(|b| b.y == a.y) {
+                        Some(b) => gpui::Bounds::from_corners(gpui::point(a.x - pad, a.y), gpui::point(b.x + pad, a.y + lh)),
+                        // wrapped: from its first line to its last, the text's width
+                        None => {
+                            let end = b.map_or(a.y, |b| b.y);
+                            gpui::Bounds::from_corners(gpui::point(whole.left() - pad, a.y), gpui::point(whole.right() + pad, end + lh))
+                        }
+                    };
+                    rects.borrow_mut().insert(crate::ring::A_RING, r);
+                    Some(r)
+                },
+                move |_, r, window, _| {
+                    if let Some(r) = r {
+                        window.paint_quad(gpui::outline(r, color, gpui::BorderStyle::Solid).border_widths(px(2.)).corner_radii(px(4.)));
+                    }
+                },
+            )
+            .absolute()
+            .size_full(),
+        );
+    }
     if let Some((post, block)) = region {
         el = el.child(track_text(ctx, post, block, inl.text.clone()));
     }
