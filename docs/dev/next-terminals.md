@@ -24,7 +24,13 @@ change in core or the node.
   - one opened elsewhere offers **Open here**: a new terminal like it (same machine, kind, agent and folder; never its
     command), signed by this Mac;
   - while this Mac's device is waiting, the row says **Approve this Mac in Settings › Devices** and opens nothing;
-  - a device key that couldn't be made or registered says why.
+  - a device key that couldn't be made or registered says why;
+  - first of all, a row whose machine is offline says **Away** and opens nothing (`next_board::machine_away`: the
+    board has a node on the machine and none of them is online). A pane showing when its machine goes is hidden, and
+    kept for when the machine is back.
+- **Nodes** come from `ListNodes` at load, and each `node.updated` event puts the node as it is now in place (or asks
+  again when it carries none), so a row goes Away and back without a reload. `open_terminal` also refuses a machine
+  that's away.
 - **The device's state** comes from `ListDevices` (this Mac's fingerprint: waiting, or root/joined = in). It's asked
   again on each `device.updated` event, so the row changes once someone lets this Mac in.
 - **The machine's key (§6):** before the first seal to a machine key this Mac hasn't confirmed, the screen shows
@@ -58,4 +64,3 @@ what reattach can give without a node change.
 
 - Nothing opens for real until Next's device is let in on a test board.
 - A terminal opened from another app can't be shown here: only the opener holds its key. Open here makes a new one.
-- `Away` (its node went) isn't shown on the row yet; the pane keeps its last screen until `resumed`.

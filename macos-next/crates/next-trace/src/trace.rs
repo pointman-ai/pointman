@@ -5,6 +5,9 @@
 //! the trace is live a playhead marks now and running bars grow to it. ↩ or a click opens a span's card. Only the rows
 //! that show are laid out (a `list`), so a thousand calls under a folded agent cost nothing.
 //!
+//! The board sends the newest day of work first (`Board::trace`). Scrolled up to its top, the trace asks for the day
+//! before (`Board::trace_before`) and puts it in above, keeping the rows on screen where they were; until there's none.
+//!
 //! Keys are keys.toml's `trace.*` (j/k, h/l, ↩, Esc, z, /, ⇧H, gg/G) once it has the focus.
 
 use std::cell::RefCell;
@@ -14,11 +17,11 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, BorderStyle, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
-    IntoElement, KeyDownEvent, ListAlignment, ListState, Pixels, Render, Rgba, SharedString, Window, canvas, div, fill,
-    list, point, prelude::*, px, quad, relative, rems, size,
+    IntoElement, KeyDownEvent, ListAlignment, ListOffset, ListState, Pixels, Render, Rgba, SharedString, Window, canvas,
+    div, fill, list, point, prelude::*, px, quad, relative, rems, size,
 };
 use next_actions::{Keys, Outcome, Stroke};
-use next_board::SharedBoard;
+use next_board::{SharedBoard, TracePage};
 use next_theme::{Palette, palette};
 use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
@@ -48,6 +51,19 @@ pub const A_END: u64 = 165_000;
 
 /// the lane width ticks are worked out for before the first frame says what it is
 const TICK_WIDTH: f64 = 600.;
+/// scrolled up to within this many rows of the top, the trace asks for the page before
+pub const PREFETCH: usize = 8;
+
+/// Whether there's older work to ask the board for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Older {
+    /// maybe: ask when it's scrolled up to the top
+    Ask,
+    /// asked; a live board is getting it (asked again on the next tick)
+    Asking,
+    /// the board has none
+    None,
+}
 
 /// What the trace tells whoever holds it.
 pub enum TraceEvent {
@@ -83,6 +99,11 @@ pub struct TraceView {
     lane_width: Rc<std::cell::Cell<f64>>,
     /// a row to scroll to over the next frames, once the list has measured it (a card under it changes its height)
     reveal: Option<(usize, u8)>,
+    /// the older pages put in so far, newest first (`reload` puts them under the newest again)
+    pages: Vec<Trace>,
+    older: Older,
+    /// where the list's top was at the last scroll: a scroll that doesn't go down from it, near the top, asks for more
+    last_top: (usize, f32),
     _ticker: gpui::Task<()>,
 }
 
@@ -126,6 +147,9 @@ pub fn new(board: SharedBoard, thread: Option<String>, cx: &mut App) -> Entity<T
             loop {
                 cx.background_executor().timer(Duration::from_millis(250)).await;
                 let Ok(live) = this.update(cx, |v, cx| {
+                    if v.older == Older::Asking {
+                        v.load_older(cx);
+                    }
                     let live = v.tree.as_ref().is_some_and(|t| t.trace.live);
                     if live {
                         cx.notify();
@@ -139,6 +163,15 @@ pub fn new(board: SharedBoard, thread: Option<String>, cx: &mut App) -> Entity<T
                 }
             }
         });
+        let list = ListState::new(0, ListAlignment::Top, px(400.));
+        // a scroll near the top asks for older work: after the scroll, as the list is busy with it now
+        let me = cx.weak_entity();
+        list.set_scroll_handler(move |_, _, cx| {
+            let me = me.clone();
+            cx.defer(move |cx| {
+                let _ = me.update(cx, |v, cx| v.scrolled(cx));
+            });
+        });
         let mut v = TraceView {
             board,
             thread: None,
@@ -150,7 +183,7 @@ pub fn new(board: SharedBoard, thread: Option<String>, cx: &mut App) -> Entity<T
             pinned: None,
             filter,
             filter_text: String::new(),
-            list: ListState::new(0, ListAlignment::Top, px(400.)),
+            list,
             rects: Rects::default(),
             row_nodes: Rc::default(),
             focus: cx.focus_handle(),
@@ -160,6 +193,9 @@ pub fn new(board: SharedBoard, thread: Option<String>, cx: &mut App) -> Entity<T
             want_rows_focus: false,
             lane_width: Rc::new(std::cell::Cell::new(TICK_WIDTH)),
             reveal: None,
+            pages: vec![],
+            older: Older::Ask,
+            last_top: (0, 0.),
         };
         if let Some(t) = thread {
             v.show(&t, cx);
@@ -180,6 +216,9 @@ impl TraceView {
         self.pinned = None;
         self.filter_text.clear();
         self.filter.update(cx, |f, cx| f.set_text("", cx));
+        self.pages.clear();
+        self.older = Older::Ask;
+        self.last_top = (0, 0.);
         let old = self.list.item_count();
         self.rows.clear();
         self.list.splice(0..old, 0);
@@ -187,13 +226,126 @@ impl TraceView {
         self.list.scroll_to(gpui::ListOffset::default());
     }
 
-    /// Asks the board again, keeping what's open.
+    /// Asks the board again, keeping what's open, and the older pages under the newest.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         let Some(thread) = self.thread.clone() else { return };
         self.board.borrow_mut().refresh();
         let trace = self.board.borrow().trace(&thread).map(|v| Trace::from_pb(&v));
+        let trace = trace.map(|t| self.pages.iter().cloned().fold(t, Trace::with_older));
         self.tree = trace.map(|t| Rc::new(Tree::new(t)));
         self.relayout(cx);
+    }
+
+    /// whether there's older work to ask for
+    pub fn older(&self) -> Older {
+        self.older
+    }
+
+    /// how many pages it shows: the newest and the older ones put in
+    pub fn pages(&self) -> usize {
+        usize::from(self.tree.is_some()) + self.pages.len()
+    }
+
+    /// A scroll: up to near the top (or at it, and up again), the page before is asked for.
+    fn scrolled(&mut self, cx: &mut Context<Self>) {
+        let top = self.list.logical_scroll_top();
+        let at = (top.item_ix, f32::from(top.offset_in_item));
+        let up = at <= self.last_top;
+        self.last_top = at;
+        if up && top.item_ix < PREFETCH {
+            self.load_older(cx);
+        }
+    }
+
+    /// Asks the board for the page before the oldest shown and puts it in above, keeping what's on screen where it
+    /// is. True: a page came.
+    pub fn load_older(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.older == Older::None {
+            return false;
+        }
+        let (Some(thread), Some(tree)) = (self.thread.clone(), self.tree.clone()) else { return false };
+        let Some(started) = tree.trace.started else {
+            self.older = Older::None;
+            return false;
+        };
+        let got = self.board.borrow().trace_before(&thread, started as i64);
+        match got {
+            TracePage::End => {
+                self.older = Older::None;
+                cx.notify();
+                false
+            }
+            TracePage::Loading => {
+                self.older = Older::Asking;
+                false
+            }
+            TracePage::Page(v) => {
+                let page = Trace::from_pb(&v);
+                // a page that doesn't start before what's shown can't go above it
+                if page.started.is_none_or(|s| s >= started) {
+                    self.older = Older::None;
+                    return false;
+                }
+                self.older = Older::Ask;
+                self.pages.push(page.clone());
+                self.tree = Some(Rc::new(Tree::new(tree.trace.clone().with_older(page))));
+                self.land(cx);
+                true
+            }
+        }
+    }
+
+    /// Lays the rows out again after older work came in above, keeping what's on screen where it was. Rows come in only
+    /// between the rows there were (older agents above them; older runs at the top of an open agent, above its first),
+    /// so the first row on screen that isn't open stays put, and the rows above it are the ones that came.
+    fn land(&mut self, cx: &mut Context<Self>) {
+        let Some(tree) = self.tree.clone() else { return };
+        let old = std::mem::take(&mut self.rows);
+        self.rows = tree.rows(&self.open, &self.filter_text);
+        self.reveal = None;
+        let top = self.list.logical_scroll_top();
+        // each old row's place now, while they're all there in their order
+        let mut map = Vec::with_capacity(old.len());
+        let mut j = 0;
+        for r in &old {
+            while j < self.rows.len() && self.rows[j].id != r.id {
+                j += 1;
+            }
+            if j == self.rows.len() {
+                break;
+            }
+            map.push(j);
+            j += 1;
+        }
+        let to = if map.len() == old.len() && !old.is_empty() {
+            // the new rows go in run by run, last first, so the rows measured already keep their heights
+            let mut runs = vec![];
+            for (i, &now) in map.iter().enumerate() {
+                let after = if i == 0 { 0 } else { map[i - 1] + 1 };
+                if now > after {
+                    runs.push((i, now - after));
+                }
+            }
+            let tail = self.rows.len() - (map[map.len() - 1] + 1);
+            if tail > 0 {
+                runs.push((old.len(), tail));
+            }
+            for (at, n) in runs.into_iter().rev() {
+                self.list.splice(at..at, n);
+            }
+            let top_ix = top.item_ix.min(old.len() - 1);
+            let anchor = (top_ix..old.len()).find(|&i| !old[i].open).unwrap_or(top_ix);
+            ListOffset { item_ix: map[anchor] - (anchor - top_ix), offset_in_item: top.offset_in_item }
+        } else {
+            // they moved about (an agent now under the one that spawned it): keep the top row, by its id
+            let n = self.list.item_count();
+            self.list.splice(0..n, self.rows.len());
+            let ix = old.get(top.item_ix).and_then(|r| self.rows.iter().position(|x| x.id == r.id));
+            ListOffset { item_ix: ix.unwrap_or(0), offset_in_item: if ix.is_some() { top.offset_in_item } else { px(0.) } }
+        };
+        self.list.scroll_to(to);
+        self.last_top = (to.item_ix, f32::from(to.offset_in_item));
+        cx.notify();
     }
 
     pub fn thread(&self) -> Option<&str> {
@@ -289,7 +441,14 @@ impl TraceView {
         if self.rows.is_empty() {
             return;
         }
-        let next = (self.at() as isize + by).clamp(0, self.rows.len() as isize - 1) as usize;
+        let mut next = (self.at() as isize + by).clamp(0, self.rows.len() as isize - 1) as usize;
+        // up to near the top: the page before comes in above first, and the selection stays on its row
+        if by < 0 && next < PREFETCH {
+            let id = self.rows[next].id.clone();
+            if self.load_older(cx) {
+                next = self.rows.iter().position(|r| r.id == id).unwrap_or(next);
+            }
+        }
         self.select_ix(next, cx);
     }
 
@@ -1108,9 +1267,22 @@ fn paint_lane(l: &Look, c: &LaneColors, b: Bounds<Pixels>, window: &mut Window) 
             window.paint_quad(fill(rect((tx / l.tick_width) as f32 * w, 0., 1., h), c.grid));
         }
     }
+    // the breaks' slivers, those less than a point apart as one: a trace of many days has hundreds, a hair apart
+    let mut sliver: Option<(f32, f32)> = None;
     for brk in &l.axis.breaks {
         let (a, z) = l.axis.place(brk);
-        window.paint_quad(fill(rect(a as f32 * w, 0., ((z - a) as f32 * w).max(3.), h), c.brk));
+        let (a, z) = (a as f32 * w, a as f32 * w + ((z - a) as f32 * w).max(3.));
+        sliver = match sliver {
+            Some((s, e)) if a <= e + 1. => Some((s, e.max(z))),
+            Some((s, e)) => {
+                window.paint_quad(fill(rect(s, 0., e - s, h), c.brk));
+                Some((a, z))
+            }
+            None => Some((a, z)),
+        };
+    }
+    if let Some((s, e)) = sliver {
+        window.paint_quad(fill(rect(s, 0., e - s, h), c.brk));
     }
     let x0 = l.axis.x(l.start) as f32 * w;
     let x1 = (l.axis.x(l.end.max(l.start)) as f32 * w).max(x0 + 2.);
@@ -1185,9 +1357,18 @@ fn axis_header(p: &Palette, axis: &Axis, lane_width: Rc<std::cell::Cell<f64>>) -
                             lane_width.set(w as f64);
                             window.refresh();
                         }
+                        // as the lanes' slivers: those less than a point apart as one
+                        let mut marks: Vec<(f32, f32)> = vec![];
                         for brk in &ticks_axis.breaks {
                             let (a, z) = ticks_axis.place(brk);
-                            let r = Bounds::new(point(b.origin.x + px(a as f32 * w), b.origin.y + px(4.)), size(px(((z - a) as f32 * w).max(3.)), px(h - 8.)));
+                            let (a, z) = (a as f32 * w, a as f32 * w + ((z - a) as f32 * w).max(3.));
+                            match marks.last_mut() {
+                                Some((_, e)) if a <= *e + 1. => *e = e.max(z),
+                                _ => marks.push((a, z)),
+                            }
+                        }
+                        for (a, z) in marks {
+                            let r = Bounds::new(point(b.origin.x + px(a), b.origin.y + px(4.)), size(px(z - a), px(h - 8.)));
                             window.paint_quad(quad(r, px(2.), grid, px(0.), grid, BorderStyle::Solid));
                         }
                     })
@@ -1640,6 +1821,141 @@ mod tests {
             assert!(v.read(cx).filter.focus_handle(cx).is_focused(window));
             assert_eq!(v.read(cx).filter.read(cx).value(), "openrouter");
         });
+    }
+
+    /// Every row that folds, opened: the whole tree shows.
+    fn open_all(v: &mut TraceView) {
+        let tree = v.tree.clone().unwrap();
+        for (i, kids) in tree.items.iter().enumerate() {
+            if !kids.is_empty() {
+                v.open.insert(tree.spans()[i].id.clone());
+            }
+        }
+        v.open.extend(tree.groups.iter().map(|g| g.id.clone()));
+    }
+
+    /// Where a row is drawn, from the top of the list's viewport.
+    fn row_y(v: &TraceView, ix: usize) -> f32 {
+        let b = v.list.bounds_for_item(ix).expect("the row is drawn");
+        f32::from(b.origin.y - v.list.viewport_bounds().origin.y)
+    }
+
+    fn pct(v: &mut [f64], q: f64) -> f64 {
+        v.sort_by(f64::total_cmp);
+        v[((v.len() - 1) as f64 * q).round() as usize]
+    }
+
+    #[gpui::test]
+    fn older_days_come_in_above_as_its_scrolled_up_and_the_rows_on_screen_stay_put(cx: &mut TestAppContext) {
+        use gpui::{ScrollDelta, ScrollWheelEvent};
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let thread = next_board::trace_pages::THREAD;
+        let (host, cx) = cx.add_window_view(|_, cx| TraceViewHost(new(next_board::fixture(), Some(thread.into()), cx)));
+        let v = host.read_with(cx, |h, _| h.0.clone());
+        let draw = |cx: &mut gpui::VisualTestContext| cx.update(|window, cx| window.draw(cx).clear());
+        // the newest day, its agents and runs open: 2 agents, 50 runs, 450 calls
+        v.update(cx, |v, cx| {
+            open_all(v);
+            v.relayout(cx);
+        });
+        draw(cx);
+        let (rows, anchor_id, y0, middle) = v.read_with(cx, |v, _| {
+            assert_eq!(v.pages(), 1);
+            assert_eq!(v.older(), Older::Ask);
+            let ids: Vec<&str> = v.rows().iter().take(3).map(|r| r.id.as_str()).collect();
+            assert_eq!(ids, ["a:vel29-term2", "r:0.0", "l:0.0.0"], "an open agent, its open run, then a call");
+            (v.rows().len(), v.rows()[2].id.clone(), row_y(v, 2), v.list.viewport_bounds().center())
+        });
+        assert_eq!(rows, 502);
+        let wheel = |cx: &mut gpui::VisualTestContext, dy: f32| {
+            cx.simulate_event(ScrollWheelEvent { position: middle, delta: ScrollDelta::Pixels(point(px(0.), px(dy))), ..Default::default() });
+            cx.run_until_parked();
+        };
+        // frame time, headless: a 120 px scroll and its frame (layout, prepaint, paint; GPUI's test platform shapes no
+        // text and has no GPU, so the real window's is more), down then back, never up to the top
+        let time = |cx: &mut gpui::VisualTestContext, n: usize| -> Vec<f64> {
+            (0..n)
+                .map(|i| {
+                    wheel(cx, if (i / 20) % 2 == 0 { -120. } else { 120. });
+                    let t = Instant::now();
+                    draw(cx);
+                    t.elapsed().as_secs_f64() * 1000.
+                })
+                .collect()
+        };
+        // the newest day alone, for comparison
+        // (the selected row's reveal, from opening them all, would put it back at the top)
+        v.update(cx, |v, _| {
+            v.reveal = None;
+            v.list.scroll_to(ListOffset { item_ix: 250, offset_in_item: px(0.) });
+        });
+        draw(cx);
+        let mut small = time(cx, 80);
+        assert!(v.read_with(cx, |v, _| v.list.logical_scroll_top().item_ix) > 200, "timed in the middle");
+        v.update(cx, |v, cx| {
+            v.list.scroll_to(ListOffset::default());
+            v.last_top = (0, 0.);
+            cx.notify();
+        });
+        draw(cx);
+        assert_eq!(v.read_with(cx, |v, _| (v.pages(), v.list.logical_scroll_top().item_ix)), (1, 0));
+
+        // at the top, scrolled up: the day before comes in above; the first row on screen that isn't open stays put
+        wheel(cx, 200.);
+        draw(cx);
+        v.read_with(cx, |v, _| {
+            assert_eq!(v.pages(), 2);
+            assert_eq!(v.rows().len(), 552, "the day before's 50 runs, folded, under the agents they're of");
+            let ix = v.rows().iter().position(|r| r.id == anchor_id).unwrap();
+            assert_eq!(ix, 27, "the first agent's 25 older runs came in above its newest run");
+            assert_eq!(v.list.logical_scroll_top().item_ix, 25);
+            assert!((row_y(v, ix) - y0).abs() < 0.5, "{anchor_id} was at {y0}, now at {}", row_y(v, ix));
+            assert_eq!(v.rows()[0].id, "a:vel29-term2", "the agent now starts a day earlier, above");
+        });
+
+        // down asks for nothing
+        wheel(cx, -100.);
+        assert_eq!(v.read_with(cx, |v, _| v.pages()), 2);
+
+        // up and up: a day at a time, until the board has no more
+        for _ in 0..40 {
+            if v.read_with(cx, |v, _| v.older()) == Older::None {
+                break;
+            }
+            wheel(cx, 4_000.);
+            draw(cx);
+        }
+        v.read_with(cx, |v, _| {
+            assert_eq!(v.older(), Older::None);
+            assert_eq!(v.pages(), 10);
+            assert_eq!(v.rows().len(), 502 + 9 * 50);
+            assert_eq!(v.tree().unwrap().spans().len(), 5_002, "5,000 runs and calls, and the 2 agents, once each");
+        });
+
+        // the whole of it open: 5,002 rows, and only those on screen are drawn
+        v.update(cx, |v, cx| {
+            open_all(v);
+            v.relayout(cx);
+            v.reveal = None;
+            v.list.scroll_to(ListOffset { item_ix: 2_500, offset_in_item: px(0.) });
+        });
+        draw(cx);
+        let (drawn, on_screen) = v.read_with(cx, |v, _| {
+            assert_eq!(v.rows().len(), 5_002);
+            let on_screen = (f32::from(v.list.viewport_bounds().size.height) / 32.).ceil() as usize;
+            (v.row_nodes.borrow().len(), on_screen)
+        });
+        // the list draws what's on screen and 400 px more (overdraw, 12½ rows)
+        assert!(drawn >= on_screen && drawn <= on_screen + 14, "{drawn} rows drawn, {on_screen} fit on screen");
+
+        let mut big = time(cx, 80);
+        assert!(v.read_with(cx, |v, _| v.list.logical_scroll_top().item_ix) > 2_400, "timed in the middle");
+        let (p50, p95, max) = (pct(&mut big, 0.5), pct(&mut big, 0.95), pct(&mut big, 1.));
+        let (s50, s95) = (pct(&mut small, 0.5), pct(&mut small, 0.95));
+        eprintln!("trace frame, headless: 502 rows p50 {s50:.2} ms p95 {s95:.2} ms; 5,002 rows ({drawn} drawn) p50 {p50:.2} ms p95 {p95:.2} ms max {max:.2} ms");
+        assert_eq!(v.read_with(cx, |v, _| v.pages()), 10, "scrolling in the middle asks for nothing");
+        // generous, for a busy machine: it was 2.2 s before the axis kept its sums and the slivers were merged
+        assert!(p95 < 100., "a frame of 5,002 rows takes {p95:.1} ms at p95");
     }
 
     struct TraceViewHost(Entity<TraceView>);

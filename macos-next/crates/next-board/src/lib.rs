@@ -23,6 +23,7 @@ pub use pb::{CreateNoteRequest, File, FilePost, FileSummary, FileVersion, Folder
 pub mod files;
 
 pub mod terminal_stream;
+pub mod trace_pages;
 pub use terminal_stream::{TermFrame, TermInput, TerminalStream};
 
 /// What the sidebar's badges say.
@@ -89,6 +90,17 @@ pub enum DeviceState {
     In,
     /// it couldn't be made or registered: why
     Problem(String),
+}
+
+/// What [`Board::trace_before`] gives: a page of older work, word that it's on its way, or that there's none.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TracePage {
+    /// the work before then; its spans count from its own `started`
+    Page(pb::WaterfallView),
+    /// a live board asking core: ask again once `version()` goes up
+    Loading,
+    /// nothing older
+    End,
 }
 
 /// A machine's key to compare with what the machine shows before anything is sealed to it (terminals-signing.md §6).
@@ -299,9 +311,15 @@ pub trait Board {
 
     // Traces and telemetry (next-trace). Defaults say "nothing yet", so a board that hasn't these still builds.
 
-    /// a thread's agent work as a waterfall (`GetTrace {thread}`); none when agents haven't worked in it
+    /// a thread's agent work as a waterfall (`GetTrace {thread}`); none when agents haven't worked in it. It's the
+    /// newest page: core's last day of work in the thread. `trace_before` has the days before it.
     fn trace(&self, _thread: &str) -> Option<pb::WaterfallView> {
         None
+    }
+    /// the page of a thread's trace before `until_ms` (unix ms), as `GetTrace {thread, since, until}` gives it: the day
+    /// of work up to then. A view asks for the page before the oldest it has as it's scrolled up to it.
+    fn trace_before(&self, _thread: &str, _until_ms: i64) -> TracePage {
+        TracePage::End
     }
     /// the traces list (`ListTraces {days}`): a row per thread agents worked in, running ones first
     fn traces(&self, _days: i32) -> pb::TracesView {
@@ -903,8 +921,15 @@ impl Board for FixtureBoard {
             v["started"] = json!(iso(self.made - last / 1000 - 2));
             return Some(from(v));
         }
+        if thread == trace_pages::THREAD {
+            return Some(trace_pages::page(self.made, 0));
+        }
         let row = self.traces(7).items.into_iter().find(|r| r.thread.as_option().is_some_and(|t| t.id == thread))?;
         Some(synth_trace(&row))
+    }
+
+    fn trace_before(&self, thread: &str, until_ms: i64) -> TracePage {
+        if thread == trace_pages::THREAD { trace_pages::before(self.made, until_ms) } else { TracePage::End }
     }
 
     fn traces(&self, days: i32) -> pb::TracesView {

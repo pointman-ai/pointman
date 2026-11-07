@@ -162,9 +162,81 @@ impl Trace {
         }
     }
 
+    /// This trace with an older page of the same thread's work before it (`GetTrace {since, until}`): one trace that
+    /// counts from the older page's start. A span both pages have (an agent, or a run across the pages' boundary) is
+    /// kept once, where the older page has it, as the newer page has it, over both pages' time; the totals count it
+    /// once. A page with no start can't be placed, and changes nothing.
+    pub fn with_older(self, older: Trace) -> Trace {
+        let (Some(new_start), Some(old_start)) = (self.started, older.started) else { return self };
+        let shift = new_start - old_start;
+        let index: HashMap<&str, usize> = self.spans.iter().enumerate().map(|(i, s)| (s.id.as_str(), i)).collect();
+        let mut taken = vec![false; self.spans.len()];
+        let mut twice = Totals::default();
+        let mut spans = Vec::with_capacity(older.spans.len() + self.spans.len());
+        for o in &older.spans {
+            let Some(&j) = index.get(o.id.as_str()) else {
+                spans.push(o.clone());
+                continue;
+            };
+            taken[j] = true;
+            let mut n = self.spans[j].clone();
+            n.start = (n.start + shift).min(o.start);
+            n.end = n.end.map(|e| e + shift);
+            if n.kind != Kind::Agent {
+                // the same work, sent twice: count it once
+                add(&mut twice, o, -1.);
+            }
+            spans.push(n);
+        }
+        for (j, mut n) in self.spans.into_iter().enumerate() {
+            if !taken[j] {
+                n.start += shift;
+                n.end = n.end.map(|e| e + shift);
+                spans.push(n);
+            }
+        }
+        let sum = |a: Option<f64>, b: Option<f64>, c: Option<f64>| match (a, b) {
+            (None, None) => None,
+            _ => Some(a.unwrap_or(0.) + b.unwrap_or(0.) + c.unwrap_or(0.)),
+        };
+        let (n, o) = (&self.totals, &older.totals);
+        let totals = Totals {
+            ms: n.ms.map(|ms| ms + shift).or(o.ms),
+            cost: sum(n.cost, o.cost, twice.cost),
+            tokens: sum(n.tokens, o.tokens, twice.tokens),
+            tokens_cached: sum(n.tokens_cached, o.tokens_cached, twice.tokens_cached),
+            llm_calls: sum(n.llm_calls, o.llm_calls, twice.llm_calls),
+            tool_calls: sum(n.tool_calls, o.tool_calls, twice.tool_calls),
+            errors: sum(n.errors, o.errors, twice.errors),
+        };
+        Trace { started: Some(old_start), totals, spans, ..self }
+    }
+
     /// the thread's number: `thr_21420` → 21420
     pub fn thread_number(&self) -> Option<u64> {
         self.thread.as_deref().and_then(|t| t.trim_start_matches("thr_").parse().ok())
+    }
+}
+
+/// Adds what a span counts in a trace's totals to `t`, `by` times (-1: takes it off).
+fn add(t: &mut Totals, s: &Span, by: f64) {
+    let put = |slot: &mut Option<f64>, v: f64| *slot = Some(slot.unwrap_or(0.) + v * by);
+    match s.kind {
+        Kind::Llm => {
+            put(&mut t.llm_calls, 1.);
+            put(&mut t.tokens, s.tokens_in.unwrap_or(0.) + s.tokens_out.unwrap_or(0.));
+            put(&mut t.tokens_cached, s.tokens_cached.unwrap_or(0.));
+        }
+        Kind::Tool => put(&mut t.tool_calls, 1.),
+        _ => {}
+    }
+    if s.kind != Kind::Agent {
+        if let Some(c) = s.cost {
+            put(&mut t.cost, c);
+        }
+    }
+    if s.state == State::Error && s.is_call() {
+        put(&mut t.errors, 1.);
     }
 }
 
@@ -624,6 +696,11 @@ pub struct Axis {
     pub breaks: Vec<Break>,
     /// how much of the axis each break takes, in the ms it stands for
     pub break_width: f64,
+    /// the axis's length in its own units (`units`), worked out once
+    units: f64,
+    /// before each break, the ms the breaks before it take out (each its length less its sliver): `x` adds up no
+    /// breaks, as a trace of many days has hundreds and every bar, mark and tick asks for an `x`
+    cut: Vec<f64>,
 }
 
 impl Axis {
@@ -631,30 +708,35 @@ impl Axis {
         let to = to.max(from + 1.);
         let kept = (to - from - breaks.iter().map(Break::length).sum::<f64>()).max(1.);
         let break_width = if breaks.is_empty() { 0. } else { (kept * 0.025).max(1.) };
-        Axis { from, to, breaks, break_width }
+        let units = to - from - breaks.iter().map(Break::length).sum::<f64>() + break_width * breaks.len() as f64;
+        let mut cut = Vec::with_capacity(breaks.len() + 1);
+        let mut sum = 0.;
+        cut.push(0.);
+        for b in &breaks {
+            sum += b.length() - break_width;
+            cut.push(sum);
+        }
+        Axis { from, to, breaks, break_width, units, cut }
     }
 
     /// the axis's length in its own units: the time kept, and a sliver for each break
     pub fn units(&self) -> f64 {
-        self.to - self.from - self.breaks.iter().map(Break::length).sum::<f64>() + self.break_width * self.breaks.len() as f64
+        self.units
     }
 
     /// A time's place across the axis, 0 at `from` and 1 at `to` (beyond them outside): a time in a break is in its
     /// sliver.
     pub fn x(&self, t: f64) -> f64 {
-        let mut u = t - self.from;
-        for b in &self.breaks {
-            if t >= b.to {
-                u -= b.length() - self.break_width;
-            } else if t > b.from {
-                u -= t - b.from;
-                u += self.break_width * (t - b.from) / b.length();
-                break;
-            } else {
-                break;
-            }
+        // the breaks it's past (by start, they don't overlap), then whether it's in the next
+        let k = self.breaks.partition_point(|b| t >= b.to);
+        let mut u = t - self.from - self.cut[k];
+        if let Some(b) = self.breaks.get(k)
+            && t > b.from
+        {
+            u -= t - b.from;
+            u += self.break_width * (t - b.from) / b.length();
         }
-        u / self.units()
+        u / self.units
     }
 
     /// Where a break's sliver starts and ends, 0…1.
@@ -675,21 +757,30 @@ impl Axis {
         let step = STEPS.iter().copied().find(|s| *s >= per_unit).unwrap_or(STEPS[STEPS.len() - 1]);
         let mut times: Vec<f64> = vec![self.from];
         times.extend(self.breaks.iter().map(|b| b.to));
-        let mut t = (self.from / step).ceil() * step;
-        while t <= self.to {
-            times.push(t);
-            t += step;
+        // round times in each stretch the axis keeps, never through a break: a break folds hours (days, once older
+        // pages are in), and stepping through them at the kept stretches' step was most of a frame
+        let mut kept_from = self.from;
+        for (b_from, b_to) in self.breaks.iter().map(|b| (b.from, b.to)).chain(std::iter::once((self.to, self.to))) {
+            let mut t = (kept_from / step).ceil() * step;
+            while t <= b_from.min(self.to) {
+                times.push(t);
+                t += step;
+            }
+            kept_from = kept_from.max(b_to);
         }
         times.sort_by(f64::total_cmp);
         times.dedup();
         let mut out = vec![];
         let mut last_x = f64::NEG_INFINITY;
+        // where each break starts across the width: in order, as the breaks are, so a tick finds its neighbours by halving
+        let bxs: Vec<f64> = self.breaks.iter().map(|b| self.x(b.from) * width).collect();
         for t in times {
             let px = self.x(t) * width;
-            let blocked = self.breaks.iter().any(|b| {
-                let bx = self.x(b.from) * width;
-                (t > b.from && t < b.to) || (bx > px - 4. && bx < px + room)
-            });
+            let k = self.breaks.partition_point(|b| b.to <= t);
+            let in_break = self.breaks.get(k).is_some_and(|b| t > b.from && t < b.to);
+            let j = bxs.partition_point(|&bx| bx <= px - 4.);
+            let crowded = bxs.get(j).is_some_and(|&bx| bx < px + room);
+            let blocked = in_break || crowded;
             if !blocked && px - last_x >= every * 0.6 && px <= width - room {
                 out.push((t, px));
                 last_x = px;
@@ -1020,6 +1111,120 @@ mod tests {
         let ticks = a.ticks(600., 90., 44.);
         assert!(ticks.len() >= 3);
         assert!(ticks.windows(2).all(|w| w[1].1 - w[0].1 >= 54.));
+    }
+
+    /// Ticks as they were worked out before: every round time from the axis's start to its end, breaks and all.
+    fn ticks_through_breaks(a: &Axis, width: f64, every: f64, room: f64) -> Vec<(f64, f64)> {
+        let want = (width / every).max(2.);
+        const STEPS: [f64; 18] =
+            [100., 200., 500., 1e3, 2e3, 5e3, 1e4, 15e3, 3e4, 6e4, 12e4, 3e5, 6e5, 9e5, 18e5, 36e5, 72e5, 144e5];
+        let per_unit = a.units() / want;
+        let step = STEPS.iter().copied().find(|s| *s >= per_unit).unwrap_or(STEPS[STEPS.len() - 1]);
+        let mut times: Vec<f64> = vec![a.from];
+        times.extend(a.breaks.iter().map(|b| b.to));
+        let mut t = (a.from / step).ceil() * step;
+        while t <= a.to {
+            times.push(t);
+            t += step;
+        }
+        times.sort_by(f64::total_cmp);
+        times.dedup();
+        let (mut out, mut last_x) = (vec![], f64::NEG_INFINITY);
+        for t in times {
+            let px = a.x(t) * width;
+            let blocked = a.breaks.iter().any(|b| {
+                let bx = a.x(b.from) * width;
+                (t > b.from && t < b.to) || (bx > px - 4. && bx < px + room)
+            });
+            if !blocked && px - last_x >= every * 0.6 && px <= width - room {
+                out.push((t, px));
+                last_x = px;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn ticks_skip_the_breaks_hours_and_come_out_as_before() {
+        // a day: a 20 s call every 10 minutes, so each gap between them is a break
+        let calls: Vec<(f64, f64)> = (0..144).map(|i| (i as f64 * 600_000., i as f64 * 600_000. + 20_000.)).collect();
+        let a = Axis::fitted(&calls, 0., 86_400_000., 86_400_000.);
+        assert_eq!(a.breaks.len(), 144);
+        // x as it was: walking the breaks and adding up their lengths
+        let walked = |t: f64| {
+            let units = a.to - a.from - a.breaks.iter().map(Break::length).sum::<f64>() + a.break_width * a.breaks.len() as f64;
+            let mut u = t - a.from;
+            for b in &a.breaks {
+                if t >= b.to {
+                    u -= b.length() - a.break_width;
+                } else if t > b.from {
+                    u -= t - b.from;
+                    u += a.break_width * (t - b.from) / b.length();
+                    break;
+                } else {
+                    break;
+                }
+            }
+            u / units
+        };
+        for i in -10..=8_650 {
+            let t = i as f64 * 10_000. + 3.;
+            assert!((a.x(t) - walked(t)).abs() < 1e-9, "x({t})");
+        }
+        for b in &a.breaks {
+            for t in [b.from, b.to, (b.from + b.to) / 2.] {
+                assert!((a.x(t) - walked(t)).abs() < 1e-9, "x({t}) at a break");
+            }
+        }
+        for (width, every, room) in [(600., 90., 44.), (1200., 90., 44.), (300., 60., 20.)] {
+            assert_eq!(a.ticks(width, every, room), ticks_through_breaks(&a, width, every, room));
+        }
+        // and with none, and one
+        for a in [Axis::fitted(&[(0., 50_000.)], 0., 50_000., 50_000.), Axis::fitted(&[(0., 1000.), (100_000., 101_000.)], 0., 101_000., 101_000.)] {
+            assert_eq!(a.ticks(600., 90., 44.), ticks_through_breaks(&a, 600., 90., 44.));
+        }
+    }
+
+    #[test]
+    fn an_older_page_goes_under_the_newer_counted_from_its_start() {
+        let mut older = trace(
+            vec![
+                span("a:x", None, Kind::Agent, "@x", 0., Some(5_000.)),
+                span("r:1", Some("a:x"), Kind::Run, "Run 1", 0., Some(5_000.)),
+                span("l:1", Some("r:1"), Kind::Llm, "Model call", 0., Some(2_000.)),
+                span("r:2", Some("a:x"), Kind::Run, "Run 2", 4_000., Some(9_000.)),
+                span("t:2", Some("r:2"), Kind::Tool, "Bash", 4_000., Some(4_500.)),
+            ],
+            false,
+        );
+        older.started = Some(1_000_000.);
+        older.totals = Totals { ms: Some(9_000.), llm_calls: Some(1.), tool_calls: Some(1.), ..Totals::default() };
+        // the newer page starts 8 s later; run 2 crosses the pages' boundary, so both have it and its Bash
+        let mut newer = trace(
+            vec![
+                span("a:x", None, Kind::Agent, "@x", 0., Some(20_000.)),
+                span("r:2", Some("a:x"), Kind::Run, "Run 2", -4_000., Some(1_000.)),
+                span("t:2", Some("r:2"), Kind::Tool, "Bash", -4_000., Some(-3_500.)),
+                span("r:3", Some("a:x"), Kind::Run, "Run 3", 10_000., Some(20_000.)),
+                span("l:3", Some("r:3"), Kind::Llm, "Model call", 10_000., Some(12_000.)),
+            ],
+            false,
+        );
+        newer.started = Some(1_008_000.);
+        newer.totals = Totals { ms: Some(20_000.), llm_calls: Some(1.), tool_calls: Some(1.), ..Totals::default() };
+        let t = newer.with_older(older);
+        assert_eq!(t.started, Some(1_000_000.));
+        let ids: Vec<&str> = t.spans.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["a:x", "r:1", "l:1", "r:2", "t:2", "r:3", "l:3"], "once each, the older page's first");
+        let at = |id: &str| t.spans.iter().find(|s| s.id == id).map(|s| (s.start, s.end)).unwrap();
+        assert_eq!(at("a:x"), (0., Some(28_000.)), "the agent over both pages");
+        assert_eq!(at("r:2"), (4_000., Some(9_000.)));
+        assert_eq!(at("l:3"), (18_000., Some(20_000.)), "the newer page's times, from the older page's start");
+        assert_eq!(t.totals.ms, Some(28_000.));
+        assert_eq!((t.totals.llm_calls, t.totals.tool_calls), (Some(2.), Some(1.)), "the Bash both pages sent counts once");
+        let tree = Tree::new(t);
+        assert_eq!(tree.roots.len(), 1);
+        assert_eq!(tree.children[0].len(), 3, "the agent's three runs, by start");
     }
 
     #[test]
