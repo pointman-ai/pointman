@@ -131,12 +131,18 @@ pub async fn run(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, n: usize
 
     // click a thread until the first frame of its posts
     let (mut t_small, mut t_big) = (vec![], vec![]);
+    let mut click_renders: std::collections::BTreeMap<&'static str, u64> = Default::default();
     for _ in 0..n_other {
         t_small.push(timed(cx, h, move |r, _, _| r.open_item(small)).await);
         settle(cx, 120).await;
+        let _ = gpui::frame_stats::take_renders();
         t_big.push(timed(cx, h, move |r, _, _| r.open_item(big)).await);
+        for (v, c) in gpui::frame_stats::take_renders() {
+            *click_renders.entry(v).or_default() += c;
+        }
         settle(cx, 120).await;
     }
+    rows.push(serde_json::json!({"name": "per click on the 1,000-post thread: render() calls and post items built", "per_click": click_renders.iter().map(|(v, c)| (*v, *c as f64 / n_other as f64)).collect::<Vec<_>>()}));
     rows.push(row("thread click, small thread", &t_small));
     rows.push(row("thread click, 1,000-post thread", &t_big));
 

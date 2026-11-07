@@ -392,8 +392,14 @@ impl WrappedLineLayout {
 pub(crate) struct LineLayoutCache {
     previous_frame: Mutex<FrameCache>,
     current_frame: RwLock<FrameCache>,
+    /// Local patch (VEL-56 round 3): shaped lines kept past the two-frame window, so a thread opened again, or scrolled
+    /// back to, doesn't shape its text again. Keyed by the text, size and runs, so it can't be stale. Bounded: emptied
+    /// when it holds more than RETAINED_MAX lines.
+    retained: Mutex<FxHashMap<Arc<CacheKey>, Arc<LineLayout>>>,
     platform_text_system: Arc<dyn PlatformTextSystem>,
 }
+
+const RETAINED_MAX: usize = 20_000;
 
 #[derive(Default)]
 struct FrameCache {
@@ -414,6 +420,7 @@ impl LineLayoutCache {
         Self {
             previous_frame: Mutex::default(),
             current_frame: RwLock::default(),
+            retained: Mutex::default(),
             platform_text_system,
         }
     }
@@ -463,6 +470,10 @@ impl LineLayoutCache {
         curr_frame.wrapped_lines.clear();
         curr_frame.used_lines.clear();
         curr_frame.used_wrapped_lines.clear();
+        let mut retained = self.retained.lock();
+        if retained.len() > RETAINED_MAX {
+            retained.clear();
+        }
     }
 
     pub fn layout_wrapped_line<Text>(
@@ -559,7 +570,13 @@ impl LineLayoutCache {
             current_frame.lines.insert(key.clone(), layout.clone());
             current_frame.used_lines.push(key);
             layout
+        } else if let Some((key, layout)) = self.retained.lock().get_key_value(key).map(|(k, v)| (k.clone(), v.clone())) {
+            crate::frame_stats::count("text: line from the kept cache");
+            current_frame.lines.insert(key.clone(), layout.clone());
+            current_frame.used_lines.push(key);
+            layout
         } else {
+            crate::frame_stats::count("text: line shaped (CoreText)");
             let text = SharedString::from(text);
             let mut layout = self
                 .platform_text_system
@@ -585,6 +602,7 @@ impl LineLayoutCache {
                 force_width,
             });
             let layout = Arc::new(layout);
+            self.retained.lock().insert(key.clone(), layout.clone());
             current_frame.lines.insert(key.clone(), layout.clone());
             current_frame.used_lines.push(key);
             layout
