@@ -2,7 +2,7 @@
 //! newest pin first) with what each names from its answer's `linked`, as the Swift app's `PostPin` reads it
 //! (ios/MessageBoard/Support/PostPins.swift). Yours alone, like bookmarks: a post, or a side thread's root with its side
 //! thread. A pin whose post was deleted since stays, `missing`, its excerpt empty; one by someone who's gone has no
-//! author. Pinning and unpinning are writes, VEL-46's: not here yet.
+//! author. Pinning and unpinning are writes: `Board::pin_post` and `unpin_post` (writes.rs).
 
 use crate::pb;
 

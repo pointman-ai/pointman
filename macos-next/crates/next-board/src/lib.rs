@@ -29,6 +29,7 @@ pub mod pins;
 pub mod terminal_stream;
 pub mod today;
 pub mod trace_pages;
+pub mod writes;
 pub use pane_input::{PaneAnswer, PaneInput, WAITS, pane_closed};
 pub use terminal_stream::{TermFrame, TermInput, TerminalStream};
 pub use today::TodayAnswer;
@@ -731,12 +732,45 @@ pub trait Board {
         false
     }
 
-    // Pinned (docs/dev/pins.md; next-pinned). Read-only here: pinning and unpinning are VEL-46's.
+    // Pinned (docs/dev/pins.md; next-pinned).
 
     /// your pinned posts and side threads, the newest pin first (`ListPostPins`, kept current by `pin.added` and
     /// `pin.removed`); None until they're read
     fn pins(&self) -> Option<Vec<Pin>> {
         None
+    }
+
+    // Writes (VEL-46; writes.rs). Each shows at once and core is told after; one core turns down is put back as it
+    // was, and its line waits in `take_refused`. An Err: the board can't do it, and nothing changed.
+
+    /// whether you've pinned the post: Some(true) with its side thread, None not pinned (or not known)
+    fn pinned(&self, post: &str) -> Option<bool> {
+        self.pins().and_then(|l| l.iter().find(|p| p.post == post).map(|p| p.side))
+    }
+    /// pins it (`PinPost {post, side}`), with its side thread when `side`: pinned already, only its side changes
+    fn pin_post(&mut self, _post: &str, _side: bool) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// unpins it (`UnpinPost {post}`); one core says wasn't pinned is unpinned all the same
+    fn unpin_post(&mut self, _post: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// whether you follow the side thread of `root` (a post in its thread's main stream); None until your follows
+    /// are read (`ListFollows`, kept current by `follow.updated`)
+    fn following(&self, _root: &str) -> Option<bool> {
+        None
+    }
+    /// follows its side thread (`CreateFollow {post}`), or stops (`DeleteFollow {post}`)
+    fn follow(&mut self, _root: &str, _on: bool) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Stop on the banner: the pane's grant ends (`ControlPane {pane}` with no grant)
+    fn stop_control(&mut self, _pane: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// the lines of writes core turned down since last asked, each put back already ("Couldn't pin it: …")
+    fn take_refused(&mut self) -> Vec<String> {
+        vec![]
     }
 
     // Traces and telemetry (next-trace). Defaults say "nothing yet", so a board that hasn't these still builds.
@@ -887,6 +921,8 @@ pub struct FixtureBoard {
     sides: Vec<(String, String, Vec<Post>)>,
     /// posts core answers GetPost for with not found (`post_gone`): a link may name one (`add_jump_threads`)
     gone: std::collections::HashSet<String>,
+    /// your follows, and what writes have asked of core (writes.rs)
+    pub writes: writes::WritesFixture,
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -1045,7 +1081,7 @@ impl FixtureBoard {
             ("thr_30003".to_string(), response_of(BLOCKS))];
         FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), mac_updates: true,
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
-            machines: Default::default(), controlled: controlled_from_env(), status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![] }
+            machines: Default::default(), controlled: controlled_from_env(), status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default() }
     }
 
     /// The inputs answered as taken so far, applied to the panes' content as an extension would: a row ticked, a form's
@@ -1718,7 +1754,10 @@ impl Board for FixtureBoard {
         let post: Post = from(v);
         match &out.side_of {
             // a side thread's reply: in its side thread, not the main stream (as core keeps it)
-            Some(root) => self.side_reply(thread, root, post.clone()),
+            Some(root) => {
+                self.side_reply(thread, root, post.clone());
+                self.replied_in(root);
+            }
             None => {
                 if let Some((_, list)) = self.posts.iter_mut().find(|(t, _)| t == thread) {
                     std::sync::Arc::make_mut(list).push(post.clone());
@@ -1803,6 +1842,34 @@ impl Board for FixtureBoard {
 
     fn pins(&self) -> Option<Vec<Pin>> {
         self.pins.clone()
+    }
+
+    fn pinned(&self, post: &str) -> Option<bool> {
+        self.pins.as_ref()?.iter().find(|p| p.post == post).map(|p| p.side)
+    }
+
+    fn pin_post(&mut self, post: &str, side: bool) -> Result<(), String> {
+        self.write_pin(post, side)
+    }
+
+    fn unpin_post(&mut self, post: &str) -> Result<(), String> {
+        self.write_unpin(post)
+    }
+
+    fn following(&self, root: &str) -> Option<bool> {
+        Some(self.writes.follows.iter().any(|r| r == root))
+    }
+
+    fn follow(&mut self, root: &str, on: bool) -> Result<(), String> {
+        self.write_follow(root, on)
+    }
+
+    fn stop_control(&mut self, pane: &str) -> Result<(), String> {
+        self.write_stop(pane)
+    }
+
+    fn take_refused(&mut self) -> Vec<String> {
+        self.take_turned_down()
     }
 
     fn today(&self) -> Option<today::Today> {

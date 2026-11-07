@@ -17,6 +17,7 @@ mod settings;
 mod sides;
 pub mod terminal;
 mod traces;
+mod writes;
 /// The API's types where the node's files look for them (`crate::types`), for `pane_edits`.
 mod types {
     pub use pointman_types::*;
@@ -67,6 +68,8 @@ enum Want {
     PostThread(String),
     /// a post's side thread (thread, root): ListPosts with `side_of` (sides.rs)
     Side(String, String),
+    /// the side threads you follow (ListFollows; writes.rs)
+    Follows,
     Stop,
 }
 
@@ -121,6 +124,10 @@ struct State {
     post_sides: HashMap<String, String>,
     /// your pins, the newest first (ListPostPins); None until core has said
     pins: Option<Vec<next_board::Pin>>,
+    /// the roots whose side threads you follow (ListFollows); None until core has said
+    follows: Option<Vec<String>>,
+    /// lines for writes core turned down, each put back already (writes.rs), until the app takes them
+    refused: Vec<String>,
 }
 
 struct Shared {
@@ -153,6 +160,8 @@ struct Shared {
     local: Mutex<Option<next_board::machines::LocalFacts>>,
     /// the session with it, once the workspace is known
     local_node: Mutex<Option<local::LocalNode>>,
+    /// where writes go to core, in order (writes.rs)
+    writer: writes::Writer,
 }
 
 impl Shared {
@@ -244,6 +253,7 @@ impl LiveBoard {
             stream_gone: AtomicBool::new(false),
             local: Mutex::new(None),
             local_node: Mutex::new(None),
+            writer: Mutex::new(None),
         });
         shared.want(Want::Everything);
         let (s, c) = (shared.clone(), client.clone());
@@ -512,7 +522,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
                 let _ = device_of(shared, client);
             }
             // Settings' and your pins (a refusal there isn't the board's either: a core before pins has none)
-            for w in [Want::Workspace, Want::Secrets, Want::Config, Want::Pins] {
+            for w in [Want::Workspace, Want::Secrets, Want::Config, Want::Pins, Want::Follows] {
                 if let Err(e) = serve(shared, client, &w) {
                     eprintln!("pointman-next: {w:?}: {e}");
                 }
@@ -527,6 +537,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::Secrets => settings::secrets_of(shared, client),
         Want::Config => settings::config_of(shared, client),
         Want::Pins => pins::pins_of(shared, client),
+        Want::Follows => writes::follows_of(shared, client),
         Want::PostThread(p) => settings::post_thread_of(shared, client, p),
         Want::Lists => lists(shared, client),
         Want::Threads(c) => threads(shared, client, c),
@@ -686,6 +697,8 @@ fn apply(shared: &Shared, event: pb::Event) {
         Some(P::ConfigUpdated(_)) => shared.want(Want::Config),
         // pinned or unpinned, here or on another device: your pins again (an event's pin has no names for its row)
         Some(P::PinAdded(_) | P::PinRemoved(_)) => shared.want(Want::Pins),
+        // a side thread followed or unfollowed, here or on another device
+        Some(P::FollowUpdated(f)) => writes::follow_updated(shared, &f),
         // a pane of yours controlled from a device, or no longer: this Mac's banner, if it names this Mac (EXT-60)
         Some(P::PaneControlled(c)) => {
             shared.state.lock().unwrap().controlled.take(&c, next_board::unix_now());
@@ -1102,6 +1115,34 @@ impl Board for LiveBoard {
 
     fn pins(&self) -> Option<Vec<next_board::Pin>> {
         self.shared.state.lock().unwrap().pins.clone()
+    }
+
+    fn pinned(&self, post: &str) -> Option<bool> {
+        self.shared.state.lock().unwrap().pins.as_ref()?.iter().find(|p| p.post == post).map(|p| p.side)
+    }
+
+    fn pin_post(&mut self, post: &str, side: bool) -> Result<(), String> {
+        writes::pin(&self.shared, &self.client, post, side)
+    }
+
+    fn unpin_post(&mut self, post: &str) -> Result<(), String> {
+        writes::unpin(&self.shared, &self.client, post)
+    }
+
+    fn following(&self, root: &str) -> Option<bool> {
+        self.shared.state.lock().unwrap().follows.as_ref().map(|l| l.iter().any(|r| r == root))
+    }
+
+    fn follow(&mut self, root: &str, on: bool) -> Result<(), String> {
+        writes::follow(&self.shared, &self.client, root, on)
+    }
+
+    fn stop_control(&mut self, pane: &str) -> Result<(), String> {
+        writes::stop(&self.shared, &self.client, pane)
+    }
+
+    fn take_refused(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.shared.state.lock().unwrap().refused)
     }
 
     fn secrets(&self) -> Vec<pb::Secret> {

@@ -1,6 +1,6 @@
 //! Your pins (ListPostPins), read as the Swift app's `API.pins` reads them: pages of 200, the newest pin first, up to
 //! 800; read again on `pin.added` and `pin.removed` (an event's pin comes without the names its row needs) and with
-//! everything. Read-only: pinning and unpinning are VEL-46's. A core without pins (before MB-624) refuses the call:
+//! everything. Pinning and unpinning are writes.rs's. A core without pins (before MB-624) refuses the call:
 //! they stay not known and the board works on.
 
 use next_board::{Pin, pb};
