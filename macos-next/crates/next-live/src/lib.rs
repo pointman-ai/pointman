@@ -44,6 +44,10 @@ enum Want {
     Workspace,
     /// the vault's items by name (ListSecrets)
     Secrets,
+    /// your settings as this device has them: where web links open (GetConfig)
+    Config,
+    /// the thread a post is in, for a link that names the post alone (GetPost)
+    PostThread(String),
     Stop,
 }
 
@@ -74,6 +78,10 @@ struct State {
     trace_days: Option<i32>,
     /// the vault's items: names, kinds, notes, expiry (never a value)
     secrets: Vec<pb::Secret>,
+    /// your `app.links.open` (GetConfig)
+    links_open: next_board::LinksOpen,
+    /// post id -> its thread, as GetPost said; None: core didn't give one (gone, not yours), so it isn't asked again
+    post_threads: HashMap<String, Option<String>>,
 }
 
 struct Shared {
@@ -404,7 +412,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
                 let _ = device_of(shared, client);
             }
             // Settings' (a refusal there isn't the board's either)
-            for w in [Want::Workspace, Want::Secrets] {
+            for w in [Want::Workspace, Want::Secrets, Want::Config] {
                 if let Err(e) = serve(shared, client, &w) {
                     eprintln!("pointman-next: {w:?}: {e}");
                 }
@@ -417,6 +425,8 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::Device => device_of(shared, client),
         Want::Workspace => settings::workspace_of(shared, client),
         Want::Secrets => settings::secrets_of(shared, client),
+        Want::Config => settings::config_of(shared, client),
+        Want::PostThread(p) => settings::post_thread_of(shared, client, p),
         Want::Lists => lists(shared, client),
         Want::Threads(c) => threads(shared, client, c),
         Want::Posts(t) => posts_of(shared, client, t),
@@ -576,6 +586,8 @@ fn apply(shared: &Shared, event: pb::Event) {
     match event.payload {
         // one of your devices changed: this Mac's may have been let in
         Some(P::DeviceUpdated(_)) => shared.want(Want::Device),
+        // your settings changed elsewhere: where web links open, as this device has it now
+        Some(P::ConfigUpdated(_)) => shared.want(Want::Config),
         // a held trace's run did more, or one started or ended: its newest page again
         Some(P::RunEvents(_)) => traces::heard(shared, Some(thread.as_str()).filter(|t| !t.is_empty())),
         Some(P::RunUpdated(r)) => {
@@ -898,6 +910,24 @@ impl Board for LiveBoard {
 
     fn secrets(&self) -> Vec<pb::Secret> {
         self.shared.state.lock().unwrap().secrets.clone()
+    }
+
+    fn links_open(&self) -> next_board::LinksOpen {
+        self.shared.state.lock().unwrap().links_open
+    }
+
+    fn post_thread(&self, post: &str) -> Option<String> {
+        {
+            let st = self.shared.state.lock().unwrap();
+            if let Some((t, _)) = st.posts.iter().find(|(_, ps)| ps.iter().any(|p| p.id == post)) {
+                return Some(t.clone());
+            }
+            if let Some(known) = st.post_threads.get(post) {
+                return known.clone();
+            }
+        }
+        self.shared.want_once(Want::PostThread(post.to_string()));
+        None
     }
 }
 

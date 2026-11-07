@@ -67,6 +67,13 @@ pub fn fixture() -> SharedBoard {
     std::rc::Rc::new(std::cell::RefCell::new(FixtureBoard::new()))
 }
 
+/// The fixture, changed first: a test's own settings (`links_open`…).
+pub fn fixture_with(f: impl FnOnce(&mut FixtureBoard)) -> SharedBoard {
+    let mut b = FixtureBoard::new();
+    f(&mut b);
+    std::rc::Rc::new(std::cell::RefCell::new(b))
+}
+
 /// A file on a reply (picked, dropped or pasted): what the board needs to upload it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Attachment {
@@ -219,6 +226,29 @@ pub struct Outgoing {
     /// the post whose side thread it goes in
     pub side_of: Option<String>,
     pub files: Vec<Attachment>,
+}
+
+/// Where a web link you tap opens: your setting `app.links.open` (settings/app.toml; the Mac's "Open web links in").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LinksOpen {
+    /// in the app, a page beside the thread: app.toml's default
+    #[default]
+    Pane,
+    /// in your default browser
+    Browser,
+}
+
+/// its key in GetConfig's values
+pub const LINKS_KEY: &str = "app.links.open";
+
+impl LinksOpen {
+    /// GetConfig's value for `app.links.open`; another word, or none, is the default, as AppConfig.swift reads it
+    pub fn from_config(v: Option<&str>) -> LinksOpen {
+        match v {
+            Some("browser") => LinksOpen::Browser,
+            _ => LinksOpen::Pane,
+        }
+    }
 }
 
 /// This Mac's device key as a live board knows it (terminals-signing.md, "One check per device").
@@ -478,6 +508,15 @@ pub trait Board {
     fn secrets(&self) -> Vec<pb::Secret> {
         vec![]
     }
+    /// where a web link opens (`GetConfig`'s `app.links.open`); the default until it's loaded
+    fn links_open(&self) -> LinksOpen {
+        LinksOpen::default()
+    }
+    /// the thread a post is in, as far as this board knows (a link names a post alone): None until it's found. A
+    /// live board asks core for one it hasn't loaded, and its version goes up when the answer comes.
+    fn post_thread(&self, _post: &str) -> Option<String> {
+        None
+    }
 
     // Traces and telemetry (next-trace). Defaults say "nothing yet", so a board that hasn't these still builds.
 
@@ -587,6 +626,8 @@ pub struct FixtureBoard {
     uploads: Vec<(String, Attachment, Vec<u8>)>,
     /// the commands run (`run_command`): (its name, the rest of its line, its thread)
     pub runs: Vec<(String, String, Option<String>)>,
+    /// your `app.links.open`
+    pub links_open: LinksOpen,
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -743,7 +784,7 @@ impl FixtureBoard {
         }
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
             ("thr_30003".to_string(), response_of(BLOCKS))];
-        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![] }
+        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane }
     }
 }
 
@@ -1153,6 +1194,14 @@ impl Board for FixtureBoard {
 
     fn secrets(&self) -> Vec<pb::Secret> {
         settings_fixture::secrets()
+    }
+
+    fn links_open(&self) -> LinksOpen {
+        self.links_open
+    }
+
+    fn post_thread(&self, post: &str) -> Option<String> {
+        self.posts.iter().find(|(_, ps)| ps.iter().any(|p| p.id == post)).map(|(t, _)| t.clone())
     }
 
     fn trace(&self, thread: &str) -> Option<pb::WaterfallView> {
@@ -1582,6 +1631,21 @@ mod tests {
             fn read(&mut self, _: &str) {}
         }
         assert_eq!((Bare.trace_days(), Bare.secrets().len()), (None, 0));
+    }
+
+    #[test]
+    fn where_web_links_open_reads_app_toml_words_and_a_post_finds_its_thread() {
+        assert_eq!(LinksOpen::from_config(Some("browser")), LinksOpen::Browser);
+        assert_eq!(LinksOpen::from_config(Some("pane")), LinksOpen::Pane);
+        assert_eq!(LinksOpen::from_config(Some("safari")), LinksOpen::Pane, "another word: the default");
+        assert_eq!(LinksOpen::from_config(None), LinksOpen::Pane, "not set: app.toml's default");
+        let b = FixtureBoard::new();
+        assert_eq!(b.links_open(), LinksOpen::Pane);
+        let first = b.posts("thr_28818")[0].id.clone();
+        assert_eq!(b.post_thread(&first).as_deref(), Some("thr_28818"));
+        assert_eq!(b.post_thread("post_1"), None, "not on this board");
+        let set = fixture_with(|f| f.links_open = LinksOpen::Browser);
+        assert_eq!(set.borrow().links_open(), LinksOpen::Browser);
     }
 
     #[test]

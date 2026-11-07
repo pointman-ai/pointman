@@ -1,5 +1,6 @@
-//! Settings' reads (VEL-47): the workspace's Traces kept for (GetWorkspace's `trace_days`) and the vault's items by
-//! name (ListSecrets). Read-only: changing them is VEL-46's.
+//! Settings' reads (VEL-47): the workspace's Traces kept for (GetWorkspace's `trace_days`), the vault's items by
+//! name (ListSecrets) and where web links open (GetConfig's `app.links.open`). Read-only: changing them is VEL-46's.
+//! Also where a post is (GetPost), for a link to it.
 //!
 //! The vault is names only. ListSecrets never carries a value (core has none: values are sealed to machines' keys), and
 //! nothing here calls GetSecret, RevealSecret, UseSecret or any other call that opens one.
@@ -21,6 +22,30 @@ pub(crate) fn workspace_of(shared: &Shared, client: &Client) -> Result<(), Strin
 pub(crate) fn secrets_of(shared: &Shared, client: &Client) -> Result<(), String> {
     let got: pb::ListSecretsResponse = call(client, "ListSecrets", json!({}))?;
     shared.state.lock().unwrap().secrets = got.secrets;
+    Ok(())
+}
+
+/// Your settings as this device has them (GetConfig): where web links open. Read as JSON, as a value there is
+/// whatever app.toml's setting takes.
+pub(crate) fn config_of(shared: &Shared, client: &Client) -> Result<(), String> {
+    let got: serde_json::Value = call(client, "GetConfig", json!({}))?;
+    let open = got.pointer("/config/values").and_then(|v| v.get(next_board::LINKS_KEY)).and_then(|v| v.as_str());
+    shared.state.lock().unwrap().links_open = next_board::LinksOpen::from_config(open);
+    Ok(())
+}
+
+/// The thread a post is in (GetPost), for a link that names the post alone. A refusal or a post that's gone is kept
+/// as none, not the board's problem: the link says so.
+pub(crate) fn post_thread_of(shared: &Shared, client: &Client, post: &str) -> Result<(), String> {
+    let got: Result<pb::GetPostResponse, String> = call(client, "GetPost", json!({"post": {"id": post}}));
+    let thread = match got {
+        Ok(r) => r.post.as_option().map(|p| p.thread.id.clone()).filter(|t| !t.is_empty()),
+        Err(e) => {
+            eprintln!("pointman-next: where {post} is: {e}");
+            None
+        }
+    };
+    shared.state.lock().unwrap().post_threads.insert(post.to_string(), thread);
     Ok(())
 }
 
@@ -121,5 +146,70 @@ mod tests {
         for p in ["/v1/workspaces/ws_1", "/v1/workspaces/ws_1/secrets"] {
             assert!(asked.iter().any(|(_, x)| x.split('?').next() == Some(p)), "{p} asked: {asked:?}");
         }
+    }
+
+    /// A stand-in core whose GetConfig says `open` for app.links.open (none: not set), and whose GetPost knows
+    /// post_77 (in thr_9) and nothing else.
+    fn config_core(open: Option<&'static str>) -> (String, next_device::stand_in::Seen) {
+        next_device::stand_in::core(move |method, path, _| {
+            let route = path.split('?').next().unwrap();
+            match (method, route) {
+                ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                ("GET", r) if r.ends_with("/config") => {
+                    let mut values = json!({"app.panes.bar": true});
+                    if let Some(o) = open {
+                        values["app.links.open"] = json!(o);
+                    }
+                    (200, json!({"config": {"version": 3, "values": values}}))
+                }
+                ("GET", "/v1/workspaces/ws_1/posts/post_77") => (200, json!({"post": {"id": "post_77", "thread": {"id": "thr_9"}}})),
+                ("GET", r) if r.starts_with("/v1/workspaces/ws_1/posts/") => (404, json!({"code": "not_found", "message": "no such post"})),
+                _ => (200, json!({})),
+            }
+        })
+    }
+
+    #[test]
+    fn where_web_links_open_loads_with_everything_and_again_when_your_settings_change() {
+        use next_board::LinksOpen;
+        let (url, seen) = config_core(Some("browser"));
+        let b = LiveBoard::open(&url, "tok");
+        assert_eq!(b.links_open(), LinksOpen::Pane, "app.toml's default until core says");
+        until("the first load", || b.loaded());
+        assert_eq!(b.links_open(), LinksOpen::Browser);
+        let configs = |s: &next_device::stand_in::Seen| asked(s).iter().filter(|(_, p)| p.split('?').next().unwrap().ends_with("/config")).count();
+        assert_eq!(configs(&seen), 1);
+        // config.updated: asked again, as this device has it now
+        let event = serde_json::from_value::<next_board::pb::Event>(json!({"configUpdated": {"config": {"version": 4}}})).unwrap();
+        crate::apply(&b.shared, event);
+        until("GetConfig again", || configs(&seen) == 2);
+        // not set: the default
+        let (url, _) = config_core(None);
+        let b = LiveBoard::open(&url, "tok");
+        until("the first load", || b.loaded());
+        assert_eq!(b.links_open(), LinksOpen::Pane);
+    }
+
+    #[test]
+    fn a_post_named_alone_finds_its_thread_once_and_a_gone_one_is_not_asked_again() {
+        let (url, seen) = config_core(None);
+        let b = LiveBoard::open(&url, "tok");
+        until("the first load", || b.loaded());
+        let gets = |s: &next_device::stand_in::Seen, post: &str| {
+            asked(s).iter().filter(|(m, p)| m == "GET" && p.split('?').next() == Some(&format!("/v1/workspaces/ws_1/posts/{post}"))).count()
+        };
+        assert_eq!(b.post_thread("post_77"), None, "not known yet: asked");
+        until("GetPost's answer", || b.post_thread("post_77").is_some());
+        assert_eq!(b.post_thread("post_77").as_deref(), Some("thr_9"));
+        assert_eq!(gets(&seen, "post_77"), 1, "asked once");
+        // one core hasn't (gone, or not yours): none, kept, and not the board's problem
+        assert_eq!(b.post_thread("post_5"), None);
+        until("GetPost's refusal", || gets(&seen, "post_5") >= 1 && b.shared.state.lock().unwrap().post_threads.contains_key("post_5"));
+        for _ in 0..3 {
+            assert_eq!(b.post_thread("post_5"), None);
+        }
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(gets(&seen, "post_5"), 1, "not asked again");
+        assert_eq!(b.error(), None, "a post that's gone isn't the board's problem");
     }
 }
