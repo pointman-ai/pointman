@@ -22,7 +22,7 @@ pub mod text;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, ListAlignment, ListState, Render, Window, div, list,
+    App, Context, Entity, FocusHandle, Focusable, IntoElement, ListAlignment, ListState, Render, Window, div, list,
     prelude::*, px, rems,
 };
 use next_actions::Action;
@@ -36,7 +36,7 @@ pub use ctx::{PostCtx, PostEvent, PostItem, TextRegion};
 pub use post::post_view;
 
 use blocks::{OFF_APPROVE, OFF_DECLINE, OFF_FILE, OFF_OPTION, OFF_REACT, OFF_SIDE};
-use post::{A_POST0, A_ROOT, A_STATUS0, PER_POST, base_of};
+use post::{A_POST0, A_ROOT, A_STATUS0, PER_POST};
 
 /// A post by the same person within this many seconds of the one before it has no name or face of its own.
 const GROUP_SECONDS: i64 = 5 * 60;
@@ -428,5 +428,39 @@ impl ThreadView {
             }
         }
         String::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::TestAppContext;
+
+    #[gpui::test]
+    fn every_block_draws_and_words_are_mapped(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let board = next_board::fixture();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.posts().len(), 11);
+            let seen = v.ctx().seen.borrow().len();
+            assert!(seen > 0, "posts were drawn");
+            assert!(!v.ctx().text_regions().is_empty(), "the text map has the words on screen");
+        });
+    }
+
+    #[gpui::test]
+    fn the_planning_thread_draws(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        view.read_with(cx, |v, _| assert!(v.posts().len() > 50));
+    }
+
+    #[test]
+    fn its_actions_are_named() {
+        assert_eq!(actions()[0].id, "posts.jump_to_latest");
     }
 }
