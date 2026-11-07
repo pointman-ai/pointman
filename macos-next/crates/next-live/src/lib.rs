@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::StreamExt;
-use next_board::{Board, Channel, Counts, Group, Pane, Post, Project, Task, TerminalStream, Thread, pb};
+use next_board::{Board, Channel, Counts, DeviceState, Group, KeyCheck, Pane, Post, Project, Task, Terminal, TerminalStream, Thread, pb};
 use next_device::DeviceKey;
 use next_device::trust::MachineTrust;
 use pointman_client::{Client, Heard, Upstream};
@@ -32,6 +32,10 @@ enum Want {
     Tasks(String),
     Attention,
     Read(String),
+    /// your terminals open now (ListTerminals)
+    Terminals,
+    /// this Mac's device as core has it now (ListDevices)
+    Device,
     Stop,
 }
 
@@ -51,6 +55,8 @@ struct State {
     needs_you: Vec<String>,
     /// Threads asked for from outside the cached channels (an inbox's thread of a channel not loaded yet).
     extra: HashMap<String, Thread>,
+    /// your terminals open now, from all your devices
+    terminals: Vec<Terminal>,
     loaded: bool,
     error: Option<String>,
     asked: BTreeSet<Want>,
@@ -62,11 +68,25 @@ struct Shared {
     stopped: AtomicBool,
     wants: Mutex<Sender<Want>>,
     /// the terminals opened from here, by id
-    terminals: Mutex<HashMap<String, Live>>,
+    opened: Mutex<HashMap<String, Live>>,
     /// frames for a terminal not known here yet: one just opened whose first frames beat CreateTerminal's answer
     early: Mutex<HashMap<String, Vec<Value>>>,
-    /// why this Mac's device key isn't on the board, for the app to show
-    device: Mutex<Option<String>>,
+    /// where terminals' frames go up the stream
+    up: Upstream,
+    /// this Mac's device key, and how core has it
+    key: Mutex<Option<DeviceKey>>,
+    device: Mutex<Option<DeviceState>>,
+    /// the machine keys the person confirmed here (the Keychain's, read the first time an open needs it)
+    trust: Mutex<Option<Arc<MachineTrust>>>,
+    /// a machine key waiting for the person to compare, and where their answer goes
+    key_check: Mutex<Option<(KeyCheck, Sender<bool>)>>,
+    open_problem: Mutex<Option<String>>,
+}
+
+impl Shared {
+    fn trust(&self) -> Arc<MachineTrust> {
+        self.trust.lock().unwrap().get_or_insert_with(|| Arc::new(MachineTrust::keychain())).clone()
+    }
 }
 
 /// A terminal opened from here: its frames go to its hub, which reads them for whichever view shows it.
@@ -99,8 +119,6 @@ impl Shared {
 pub struct LiveBoard {
     shared: Arc<Shared>,
     client: Client,
-    /// where terminals' frames go up the stream
-    up: Upstream,
 }
 
 fn ws(id: &str) -> Value {
@@ -124,46 +142,62 @@ impl LiveBoard {
 
     pub fn with_client(client: Client) -> LiveBoard {
         let (tx, rx) = channel();
+        let (events, up) = client.stream(None);
         let shared = Arc::new(Shared {
             state: Mutex::new(State::default()),
             version: AtomicU64::new(1),
             stopped: AtomicBool::new(false),
             wants: Mutex::new(tx),
-            terminals: Mutex::default(),
+            opened: Mutex::default(),
             early: Mutex::default(),
+            up,
+            key: Mutex::new(None),
             device: Mutex::new(None),
+            trust: Mutex::new(None),
+            key_check: Mutex::new(None),
+            open_problem: Mutex::new(None),
         });
         shared.want(Want::Everything);
         let (s, c) = (shared.clone(), client.clone());
         std::thread::Builder::new().name("live-loader".into()).spawn(move || load_loop(s, c, rx)).unwrap();
-        let (events, up) = client.stream(None);
         let s = shared.clone();
         std::thread::Builder::new().name("live-events".into()).spawn(move || follow_events(s, events)).unwrap();
-        LiveBoard { shared, client, up }
+        LiveBoard { shared, client }
     }
 
     /// At launch: this Mac's device key, made if there's none, and core told its public half once per key and sign-in
-    /// (`token`, this board's), as the Mac app does. What went wrong stays in `device_problem()`, for the app to show.
+    /// (`token`, this board's), as the Mac app does; then whether it's in (`device_state()`). What went wrong stays
+    /// there too, for the app to show.
     pub fn register_device(&self, key: DeviceKey, token: &str, mark: std::path::PathBuf) {
+        *self.shared.key.lock().unwrap() = Some(key.clone());
+        *self.shared.device.lock().unwrap() = Some(DeviceState::Registering);
         let (shared, client, token) = (self.shared.clone(), self.client.clone(), token.to_string());
         std::thread::Builder::new()
             .name("live-device".into())
             .spawn(move || {
                 let label = next_device::registration::label();
-                let problem = next_device::registration::ensure(&client, &key, &token, &label, &mark).err();
-                if let Some(why) = &problem {
-                    eprintln!("pointman-next: this Mac's device key: {why}");
+                match next_device::registration::ensure(&client, &key, &token, &label, &mark) {
+                    Ok(_) => shared.want(Want::Device),
+                    Err(why) => {
+                        eprintln!("pointman-next: this Mac's device key: {why}");
+                        *shared.device.lock().unwrap() = Some(DeviceState::Problem(why));
+                        shared.changed();
+                    }
                 }
-                *shared.device.lock().unwrap() = problem;
-                shared.changed();
             })
             .unwrap();
+    }
+
+    /// Uses `trust` for the machine keys the person confirms, in place of the Keychain's list (tests).
+    pub fn with_trust(self, trust: MachineTrust) -> LiveBoard {
+        *self.shared.trust.lock().unwrap() = Some(Arc::new(trust));
+        self
     }
 
     /// Opens a terminal signed by `device` (open::open): its key sealed to the machine's key once the person has
     /// confirmed it (`confirm(machine, fingerprint)`), its frames then by `terminal_stream(id)`. The terminal's id, or
     /// why it didn't open.
-    pub fn open_terminal(
+    pub fn open_signed(
         &self,
         device: &DeviceKey,
         trust: &MachineTrust,
@@ -175,22 +209,13 @@ impl LiveBoard {
         let me: Value = call(&self.client, "GetMe", json!({}))?;
         let ws = me["me"]["workspaces"][0]["id"].as_str().filter(|w| !w.is_empty()).ok_or("You're in no workspace here.")?;
         let opened = open::open(&self.client, ws, device, trust, confirm, target, cols, rows)?;
-        self.keep_opened(&opened.id, opened.key);
+        keep_opened(&self.shared, &opened.id, opened.key);
         Ok(opened.id)
     }
 
-    /// A terminal just opened from here: its key kept, with the frames that came for it before its answer did.
+    #[cfg(test)]
     fn keep_opened(&self, id: &str, key: Zeroizing<[u8; 32]>) {
-        let (incoming, rx) = channel();
-        for f in self.shared.early.lock().unwrap().remove(id).unwrap_or_default() {
-            let _ = incoming.send(f);
-        }
-        let up = self.up.clone();
-        let send: terminal::Send = Arc::new(move |f: Value| {
-            up.send(&f);
-        });
-        let hub = terminal::Hub::new(id, &key, 0, true, rx, send);
-        self.shared.terminals.lock().unwrap().insert(id.to_string(), Live { incoming, hub });
+        keep_opened(&self.shared, id, key);
     }
 
     /// Whether the first load is in.
@@ -208,6 +233,46 @@ impl Drop for LiveBoard {
     fn drop(&mut self) {
         self.shared.stopped.store(true, Ordering::Relaxed);
         self.shared.want(Want::Stop);
+    }
+}
+
+/// A terminal just opened from here: its hub, fed the frames that came for it before its answer did.
+fn keep_opened(shared: &Shared, id: &str, key: Zeroizing<[u8; 32]>) {
+    let (incoming, rx) = channel();
+    for f in shared.early.lock().unwrap().remove(id).unwrap_or_default() {
+        let _ = incoming.send(f);
+    }
+    let up = shared.up.clone();
+    let send: terminal::Send = Arc::new(move |f: Value| {
+        up.send(&f);
+    });
+    let hub = terminal::Hub::new(id, &key, 0, true, rx, send);
+    shared.opened.lock().unwrap().insert(id.to_string(), Live { incoming, hub });
+}
+
+/// The person compares `fingerprint` with what `machine` shows (`key_check()`), while the open waits; no answer in 10
+/// minutes is a no.
+fn ask(shared: &Shared, machine: &str, fingerprint: &str) -> bool {
+    let (tx, rx) = channel();
+    *shared.key_check.lock().unwrap() = Some((KeyCheck { machine: machine.into(), fingerprint: fingerprint.into() }, tx));
+    shared.changed();
+    let yes = rx.recv_timeout(Duration::from_secs(600)).unwrap_or(false);
+    *shared.key_check.lock().unwrap() = None;
+    shared.changed();
+    yes
+}
+
+/// What opening one like `t` opens: the same machine, kind, agent and folder (never its command: one line a shell
+/// runs is signed for its own open, and a row doesn't show it).
+fn target_like(t: &Terminal) -> open::Target {
+    let machine = if t.machine.id.is_empty() { t.machine.name.clone() } else { t.machine.id.clone() };
+    let session = t.kind == pb::terminal::Kind::KIND_SESSION;
+    open::Target {
+        machine,
+        kind: if session { open::Kind::Session } else { open::Kind::Shell },
+        handle: t.agent.as_option().map(|a| a.name.clone()).filter(|n| !n.is_empty()),
+        folder: if session { None } else { t.folder.clone() },
+        command: None,
     }
 }
 
@@ -241,6 +306,29 @@ fn load_loop(shared: Arc<Shared>, client: Client, rx: Receiver<Want>) {
     }
 }
 
+/// Your terminals open now, from all your devices (ListTerminals).
+fn terminals_of(shared: &Shared, client: &Client) -> Result<(), String> {
+    let got: pb::ListTerminalsResponse = call(client, "ListTerminals", json!({"page": {"limit": 200}}))?;
+    shared.state.lock().unwrap().terminals = got.terminals;
+    Ok(())
+}
+
+/// Whether core has this Mac's device in: its state in ListDevices, by its fingerprint.
+fn device_of(shared: &Shared, client: &Client) -> Result<(), String> {
+    let Some(key) = shared.key.lock().unwrap().clone() else { return Ok(()) };
+    let fp = key.fingerprint().map_err(|e| e.to_string())?;
+    let mine: Value = call(client, "ListDevices", json!({"page": {"limit": 200}}))?;
+    let this = mine["devices"].as_array().into_iter().flatten().find(|d| d["fingerprint"].as_str().is_some_and(|f| next_device::trust::same(f, &fp)));
+    let state = match this.and_then(|d| d["state"].as_str()) {
+        Some("STATE_ROOT" | "STATE_JOINED") => DeviceState::In,
+        Some(_) => DeviceState::Waiting,
+        None => DeviceState::Problem(format!("Core doesn't list this Mac's device ({fp}).")),
+    };
+    *shared.device.lock().unwrap() = Some(state);
+    shared.changed();
+    Ok(())
+}
+
 fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
     match want {
         Want::Everything => {
@@ -267,9 +355,18 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
             for p in tasks {
                 tasks_of(shared, client, &p)?;
             }
+            // terminals and the device are owners' and a device's app's: a refusal there isn't the board's
+            if let Err(e) = terminals_of(shared, client) {
+                eprintln!("pointman-next: your terminals: {e}");
+            }
+            if shared.key.lock().unwrap().is_some() {
+                let _ = device_of(shared, client);
+            }
             shared.state.lock().unwrap().loaded = true;
             Ok(())
         }
+        Want::Terminals => terminals_of(shared, client),
+        Want::Device => device_of(shared, client),
         Want::Lists => lists(shared, client),
         Want::Threads(c) => threads(shared, client, c),
         Want::Posts(t) => posts_of(shared, client, t),
@@ -401,8 +498,11 @@ fn follow_events(
 /// little while (one just opened, its answer still on the way).
 fn route(shared: &Shared, frame: Value) {
     let Some(id) = terminal::frame_terminal(&frame).map(str::to_string) else { return };
-    let mut terminals = shared.terminals.lock().unwrap();
-    let Some(live) = terminals.get_mut(&id) else {
+    if frame["termCtl"].get("closed").is_some() {
+        shared.want(Want::Terminals);
+    }
+    let mut opened = shared.opened.lock().unwrap();
+    let Some(live) = opened.get_mut(&id) else {
         let mut early = shared.early.lock().unwrap();
         if early.len() < MOST_EARLY || early.contains_key(&id) {
             let kept = early.entry(id).or_default();
@@ -420,6 +520,8 @@ fn apply(shared: &Shared, event: pb::Event) {
     let thread = event.thread.as_option().map(|t| t.id.clone()).unwrap_or_default();
     let channel = event.channel.as_option().map(|c| c.id.clone()).unwrap_or_default();
     match event.payload {
+        // one of your devices changed: this Mac's may have been let in
+        Some(P::DeviceUpdated(_)) => shared.want(Want::Device),
         Some(P::PostCreated(p)) => {
             if let Some(post) = p.post.into_option() {
                 let mut st = shared.state.lock().unwrap();
@@ -542,11 +644,67 @@ impl Board for LiveBoard {
     /// terminal, its screen drawn again by the node (terminal::Hub). None for one opened elsewhere, whose key this Mac
     /// doesn't hold.
     fn terminal_stream(&self, id: &str) -> Option<TerminalStream> {
-        self.shared.terminals.lock().unwrap().get(id).map(|live| live.hub.view())
+        self.shared.opened.lock().unwrap().get(id).map(|live| live.hub.view())
     }
 
-    fn device_problem(&self) -> Option<String> {
+    fn terminals(&self) -> Vec<Terminal> {
+        self.shared.state.lock().unwrap().terminals.clone()
+    }
+
+    fn device_state(&self) -> Option<DeviceState> {
         self.shared.device.lock().unwrap().clone()
+    }
+
+    fn holds_terminal(&self, id: &str) -> bool {
+        self.shared.opened.lock().unwrap().contains_key(id)
+    }
+
+    /// Only once this Mac's device is in; then on a thread of its own, since the person may be asked to check the
+    /// machine's key first (`key_check()`). The new terminal is listed once core has it, and held here.
+    fn open_terminal(&self, like: &Terminal) -> Result<(), String> {
+        match self.device_state() {
+            Some(DeviceState::In) => {}
+            Some(DeviceState::Problem(why)) => return Err(why),
+            _ => return Err(next_board::APPROVE.into()),
+        }
+        let key = self.shared.key.lock().unwrap().clone().ok_or(next_board::APPROVE)?;
+        let target = target_like(like);
+        *self.shared.open_problem.lock().unwrap() = None;
+        let (shared, client) = (self.shared.clone(), self.client.clone());
+        std::thread::Builder::new()
+            .name("live-open".into())
+            .spawn(move || {
+                let trust = shared.trust();
+                let opened = (|| {
+                    let me: Value = call(&client, "GetMe", json!({}))?;
+                    let ws = me["me"]["workspaces"][0]["id"].as_str().filter(|w| !w.is_empty()).ok_or("You're in no workspace here.")?;
+                    open::open(&client, ws, &key, &trust, &mut |m, f| ask(&shared, m, f), &target, 100, 30)
+                })();
+                match opened {
+                    Ok(o) => {
+                        keep_opened(&shared, &o.id, o.key);
+                        shared.want(Want::Terminals);
+                    }
+                    Err(why) => *shared.open_problem.lock().unwrap() = Some(why),
+                }
+                shared.changed();
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    fn key_check(&self) -> Option<KeyCheck> {
+        self.shared.key_check.lock().unwrap().as_ref().map(|(k, _)| k.clone())
+    }
+
+    fn answer_key_check(&self, trust: bool) {
+        if let Some((_, tx)) = self.shared.key_check.lock().unwrap().take() {
+            let _ = tx.send(trust);
+        }
+    }
+
+    fn open_problem(&self) -> Option<String> {
+        self.shared.open_problem.lock().unwrap().clone()
     }
 
     fn panes(&self) -> Vec<Pane> {
@@ -641,7 +799,7 @@ pub fn open_from_env() -> next_board::SharedBoard {
             let board = LiveBoard::open(&server, &token);
             match DeviceKey::this_mac() {
                 Some(key) => board.register_device(key, &token, device_mark()),
-                None => *board.shared.device.lock().unwrap() = Some(next_device::Problem::NoEnclave.to_string()),
+                None => *board.shared.device.lock().unwrap() = Some(DeviceState::Problem(next_device::Problem::NoEnclave.to_string())),
             }
             std::rc::Rc::new(std::cell::RefCell::new(board))
         }
@@ -711,20 +869,132 @@ mod tests {
         assert_eq!(early["term_0"].len(), MOST_PENDING);
     }
 
+    fn wait_for(what: &str, mut ok: impl FnMut() -> bool) {
+        let end = std::time::Instant::now() + Duration::from_secs(30);
+        while !ok() {
+            assert!(std::time::Instant::now() < end, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn mark(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("next-live-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir.join("device-registered")
+    }
+
     #[test]
     fn a_device_key_core_refused_is_the_boards_to_show() {
         let b = board();
-        assert_eq!(b.device_problem(), None);
+        assert_eq!(b.device_state(), None);
         let v = b.version();
         // core isn't there: the registration fails, and says so
-        b.register_device(DeviceKey::new(Arc::new(next_device::stand_in::StandIn::new())), "tok",
-                          std::env::temp_dir().join(format!("next-live-{}-device-registered", std::process::id())));
-        let end = std::time::Instant::now() + Duration::from_secs(30);
-        while b.device_problem().is_none() {
-            assert!(std::time::Instant::now() < end, "no word on the device key");
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        assert!(b.device_problem().unwrap().starts_with("Core didn't take this device's key:"), "{:?}", b.device_problem());
+        b.register_device(DeviceKey::new(Arc::new(next_device::stand_in::StandIn::new())), "tok", mark("refused"));
+        wait_for("word on the device key", || matches!(b.device_state(), Some(DeviceState::Problem(_))));
+        let Some(DeviceState::Problem(why)) = b.device_state() else { unreachable!() };
+        assert!(why.starts_with("Core didn't take this device's key:"), "{why}");
         assert!(b.version() > v, "the view draws again to show it");
+    }
+
+    /// The machine's vault key (its private key is 32 nines), as open.rs's tests have it.
+    const MACHINE_PUBLIC: &str = "V9tLNZ8jrl4Ubk4lEgVnBHIlBjSMFQwUdT0Mkz0E1CE=";
+
+    /// A stand-in core for opening from a row: one terminal open on James's iPhone (`term_5`); this Mac's device is
+    /// in `state`; and once CreateTerminal has run, `term_9` too, this app's.
+    fn core_with_device(fingerprint: String, state: &'static str) -> (String, next_device::stand_in::Seen) {
+        let opened = std::sync::atomic::AtomicBool::new(false);
+        next_device::stand_in::core(move |method, path, _| {
+            let route = path.split('?').next().unwrap();
+            let theirs = json!({"id": "term_5", "machine": {"id": "machine_4", "name": "mac-m4"}, "kind": "KIND_SHELL",
+                                "folder": "~/vel29", "device": {"id": "dev_2", "name": "James's iPhone", "current": false}});
+            match (method, route) {
+                ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                ("POST", "/v1/me/devices") => (201, json!({"device": {"id": "dev_9", "fingerprint": fingerprint, "state": state}})),
+                ("GET", "/v1/me/devices") => (200, json!({"devices": [{"id": "dev_9", "fingerprint": fingerprint, "state": state}]})),
+                ("GET", r) if r.ends_with("/machines") => (200, json!({"machines": [{"id": "machine_4", "name": "mac-m4", "key": MACHINE_PUBLIC}]})),
+                ("GET", r) if r.ends_with("/terminals") => {
+                    let mut list = vec![theirs];
+                    if opened.load(Ordering::Relaxed) {
+                        list.push(json!({"id": "term_9", "machine": {"id": "machine_4", "name": "mac-m4"}, "kind": "KIND_SHELL",
+                                         "folder": "~/vel29", "device": {"id": "dev_9", "name": "Pointman on this Mac", "current": true}}));
+                    }
+                    (200, json!({"terminals": list}))
+                }
+                ("POST", r) if r.ends_with("/terminals") => {
+                    opened.store(true, Ordering::Relaxed);
+                    (200, json!({"terminal": {"id": "term_9", "kind": "KIND_SHELL"}}))
+                }
+                _ => (200, json!({})),
+            }
+        })
+    }
+
+    #[test]
+    fn while_this_macs_device_waits_a_row_asks_for_it_to_be_approved_and_opens_nothing() {
+        let signer = Arc::new(next_device::stand_in::StandIn::new());
+        let key = DeviceKey::new(signer);
+        let (url, seen) = core_with_device(key.fingerprint().unwrap(), "STATE_WAITING");
+        let b = LiveBoard::open(&url, "tok").with_trust(MachineTrust::in_memory());
+        b.register_device(key, "tok", mark("waiting"));
+        wait_for("the device's state", || b.device_state() == Some(DeviceState::Waiting));
+        wait_for("the terminals", || !b.terminals().is_empty());
+        let row = b.terminals()[0].clone();
+        assert_eq!((row.id.as_str(), row.machine.name.as_str()), ("term_5", "mac-m4"));
+        assert!(!b.holds_terminal("term_5"), "opened on the iPhone: its key is there");
+        assert_eq!(next_board::row_action(b.holds_terminal(&row.id), b.device_state().as_ref()), next_board::RowAction::Approve);
+        assert_eq!(next_board::row_state(&row, false, b.device_state().as_ref()).as_deref(), Some("On James's iPhone"));
+        assert_eq!(b.open_terminal(&row), Err(next_board::APPROVE.to_string()));
+        std::thread::sleep(Duration::from_millis(300));
+        let asked = seen.lock().unwrap().clone();
+        assert!(asked.iter().all(|(m, p, _)| !(m == "POST" && p.ends_with("/terminals")) && !p.ends_with("/machines")),
+                "nothing sealed, nothing opened: {asked:?}");
+        assert_eq!(b.key_check(), None);
+    }
+
+    #[test]
+    fn once_this_macs_device_is_in_a_row_opens_one_like_it_here_after_its_machine_key_is_checked() {
+        let signer = Arc::new(next_device::stand_in::StandIn::new());
+        let key = DeviceKey::new(signer);
+        let fp = key.fingerprint().unwrap();
+        let (url, seen) = core_with_device(fp.clone(), "STATE_JOINED");
+        let b = LiveBoard::open(&url, "tok").with_trust(MachineTrust::in_memory());
+        b.register_device(key, "tok", mark("in"));
+        wait_for("the device's state", || b.device_state() == Some(DeviceState::In));
+        wait_for("the terminals", || !b.terminals().is_empty());
+        let row = b.terminals()[0].clone();
+        assert_eq!(next_board::row_action(false, b.device_state().as_ref()), next_board::RowAction::OpenHere);
+        assert_eq!(b.open_terminal(&row), Ok(()));
+        // the machine's key, never seen here: the person is asked first, and nothing is sealed meanwhile
+        wait_for("the key check", || b.key_check().is_some());
+        let check = b.key_check().unwrap();
+        assert_eq!(check, KeyCheck { machine: "mac-m4".into(), fingerprint: next_device::trust::fingerprint_of_key(MACHINE_PUBLIC).unwrap() });
+        assert!(seen.lock().unwrap().iter().all(|(m, p, _)| !(m == "POST" && p.ends_with("/terminals"))));
+        b.answer_key_check(true);
+        wait_for("this app's terminal", || b.holds_terminal("term_9") && b.terminals().iter().any(|t| t.id == "term_9"));
+        assert_eq!(b.key_check(), None);
+        assert_eq!(b.open_problem(), None);
+        assert_eq!(next_board::row_action(b.holds_terminal("term_9"), b.device_state().as_ref()), next_board::RowAction::Show);
+        // what was opened: one like the iPhone's (its machine, kind and folder), signed by this Mac's device
+        let asked = seen.lock().unwrap().clone();
+        let (_, _, req) = asked.iter().find(|(m, p, _)| m == "POST" && p.ends_with("/terminals")).unwrap();
+        assert_eq!((req["machine"]["id"].as_str(), req["kind"].as_str(), req["folder"].as_str()), (Some("machine_4"), Some("KIND_SHELL"), Some("~/vel29")));
+        assert_eq!(req["signed"]["device"].as_str(), Some(fp.as_str()));
+        assert!(b.terminal_stream("term_9").is_some());
+    }
+
+    #[test]
+    fn a_machine_key_the_person_turns_down_opens_nothing_and_says_why() {
+        let key = DeviceKey::new(Arc::new(next_device::stand_in::StandIn::new()));
+        let (url, seen) = core_with_device(key.fingerprint().unwrap(), "STATE_ROOT");
+        let b = LiveBoard::open(&url, "tok").with_trust(MachineTrust::in_memory());
+        b.register_device(key, "tok", mark("declined"));
+        wait_for("the device's state", || b.device_state() == Some(DeviceState::In));
+        wait_for("the terminals", || !b.terminals().is_empty());
+        b.open_terminal(&b.terminals()[0]).unwrap();
+        wait_for("the key check", || b.key_check().is_some());
+        b.answer_key_check(false);
+        wait_for("why", || b.open_problem().is_some());
+        assert!(b.open_problem().unwrap().contains("wasn't confirmed"), "{:?}", b.open_problem());
+        assert!(seen.lock().unwrap().iter().all(|(m, p, _)| !(m == "POST" && p.ends_with("/terminals"))));
     }
 }

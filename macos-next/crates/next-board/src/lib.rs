@@ -78,6 +78,67 @@ pub struct Outgoing {
     pub files: Vec<Attachment>,
 }
 
+/// This Mac's device key as a live board knows it (terminals-signing.md, "One check per device").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeviceState {
+    /// being made, or told to core
+    Registering,
+    /// core has it; none of your devices that's in has let it in yet
+    Waiting,
+    /// let in: your machines take what it signs
+    In,
+    /// it couldn't be made or registered: why
+    Problem(String),
+}
+
+/// A machine's key to compare with what the machine shows before anything is sealed to it (terminals-signing.md §6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyCheck {
+    pub machine: String,
+    pub fingerprint: String,
+}
+
+/// What picking a terminal's row does (the Terminals screen).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RowAction {
+    /// its bytes are here: show it
+    Show,
+    /// opened elsewhere: one like it can be opened here
+    OpenHere,
+    /// nothing opens until this Mac's device is let in ([`APPROVE`])
+    Approve,
+    /// it can't be opened here: why
+    Blocked(String),
+}
+
+/// What a row says while this Mac's device waits to be let in.
+pub const APPROVE: &str = "Approve this Mac in Settings › Devices";
+
+/// What picking a terminal does: shown when this app holds it (`here`) or the board signs nothing; otherwise opened
+/// here, once this Mac's device is in.
+pub fn row_action(here: bool, device: Option<&DeviceState>) -> RowAction {
+    match device {
+        None => RowAction::Show,
+        Some(_) if here => RowAction::Show,
+        Some(DeviceState::In) => RowAction::OpenHere,
+        Some(DeviceState::Waiting | DeviceState::Registering) => RowAction::Approve,
+        Some(DeviceState::Problem(why)) => RowAction::Blocked(why.clone()),
+    }
+}
+
+/// Where a terminal is, for its row on a board that signs: here, or the device that opened it. None on one that
+/// doesn't (the fixture's rows say only their machine).
+pub fn row_state(t: &Terminal, here: bool, device: Option<&DeviceState>) -> Option<String> {
+    device?;
+    if here {
+        return Some("Here".into());
+    }
+    Some(match t.device.as_option().map(|d| d.name.as_str()).filter(|n| !n.is_empty()) {
+        Some(name) => format!("On {name}"),
+        None => "Opened elsewhere".into(),
+    })
+}
+
 pub trait Board {
     /// who you are, as posts say it
     fn me(&self) -> String;
@@ -123,9 +184,28 @@ pub trait Board {
     fn terminal_stream(&self, _id: &str) -> Option<TerminalStream> {
         None
     }
-    /// why this Mac's device key isn't on the board (core refused it, or it couldn't be made): shown where terminals
-    /// are, since every open is signed with it. None when it's fine, or the board has no device key.
-    fn device_problem(&self) -> Option<String> {
+    /// this Mac's device key as the board knows it, on a board that signs what it opens (a live one); None for one that
+    /// signs nothing (the fixture), whose terminals all show as they are
+    fn device_state(&self) -> Option<DeviceState> {
+        None
+    }
+    /// whether this app holds a terminal's key, so its bytes can be shown here (a board that signs nothing: all)
+    fn holds_terminal(&self, _id: &str) -> bool {
+        true
+    }
+    /// opens a terminal like `like` (its machine, kind, agent and folder) here, signed by this Mac's device: started
+    /// now, and listed as this app's once core has it. Err at once when it can't be (the device isn't in).
+    fn open_terminal(&self, _like: &Terminal) -> Result<(), String> {
+        Err("This board opens no terminals.".into())
+    }
+    /// a machine's key for the person to compare with what the machine shows, while an open waits on it (§6)
+    fn key_check(&self) -> Option<KeyCheck> {
+        None
+    }
+    /// their answer: it matches (trust it from now on), or not (nothing is sealed to it)
+    fn answer_key_check(&self, _trust: bool) {}
+    /// the last open that didn't work, and why
+    fn open_problem(&self) -> Option<String> {
         None
     }
     /// a thread's posts, oldest first
@@ -1013,6 +1093,29 @@ mod tests {
         assert!(b.status("thr_30001").is_empty());
         assert!(b.image("file_3711").is_some_and(|i| i.starts_with(b"\x89PNG")));
         assert!(b.image("file_1").is_none());
+    }
+
+    #[test]
+    fn a_terminals_row_opens_only_once_this_macs_device_is_in() {
+        let b = FixtureBoard::new();
+        let shell = b.terminals().into_iter().find(|t| t.id == "term_12").unwrap();
+        // a board that signs nothing (the fixture): every row shows, as before
+        assert_eq!(b.device_state(), None);
+        assert_eq!(row_action(b.holds_terminal("term_12"), b.device_state().as_ref()), RowAction::Show);
+        assert_eq!(row_state(&shell, true, None), None, "the fixture's rows say only their machine");
+        // a live board's
+        let waiting = DeviceState::Waiting;
+        assert_eq!(row_action(false, Some(&waiting)), RowAction::Approve);
+        assert_eq!(row_action(false, Some(&DeviceState::Registering)), RowAction::Approve);
+        assert_eq!(APPROVE, "Approve this Mac in Settings › Devices");
+        assert_eq!(row_action(false, Some(&DeviceState::In)), RowAction::OpenHere);
+        assert_eq!(row_action(true, Some(&waiting)), RowAction::Show, "one this app holds shows, whatever the device");
+        assert_eq!(row_action(false, Some(&DeviceState::Problem("no enclave".into()))), RowAction::Blocked("no enclave".into()));
+        assert_eq!(row_state(&shell, false, Some(&DeviceState::In)).as_deref(), Some("On James's MacBook Pro"));
+        assert_eq!(row_state(&shell, true, Some(&DeviceState::In)).as_deref(), Some("Here"));
+        let session = b.terminals().into_iter().find(|t| t.id == "term_11").unwrap();
+        assert_eq!(row_state(&session, false, Some(&DeviceState::In)).as_deref(), Some("Opened elsewhere"));
+        assert!(b.open_terminal(&shell).is_err(), "the fixture opens nothing");
     }
 
     #[test]
