@@ -72,13 +72,17 @@ def ListInbox(req: svc.ListInboxRequest, x: Call) -> svc.ListInboxResponse:
 
 # Waits held in one reply (MB-896): on 7 Nov shipwright's reply held 2,287 take_inbox waits, which its client ran one
 # after another, about a day of waiting. All that time its hooks said it was working, so nothing woke it, and its
-# waits took its mentions without it reading them. A model that asks again starts its next call a few seconds after
-# the last answer; queued calls start the moment it ends. So over MCP, a wait that starts within QUEUED_GAP of the
-# caller's last empty one ending answers at once, saying why, and the rest of such a reply drains in seconds.
-# A person's or a script's takes (the CLI, /v1) wait as asked. Kept per process: core runs as one.
+# waits took its mentions without it reading them. Its queued calls started 0.34 to 0.48 s after the last one ended,
+# a few up to 1.72 s; a model asking again takes 1.04 s or more (median 2.1 s; cairn, thread 42219 [42259]). So over
+# MCP, a wait that starts within QUEUED_GAP of the caller's last empty one ending answers at once, saying why, and once
+# one is caught, so does each next one starting within STREAK_GAP: the rest of such a reply drains at the client's
+# pace (about 0.4 s a call, 15 minutes for 2,287), not a day. A person's or a script's takes (the CLI, /v1) wait as
+# asked. Kept per process: core runs as one.
 QUEUED_GAP = 0.5                          # seconds
-_empty_waits: dict[int, float] = {}       # member id: when its last wait over MCP ended with nothing (monotonic)
-QUEUED = ("This take_inbox wait started the moment your last one ended, so your reply holds more than one wait. "
+STREAK_GAP = 2.0                          # seconds, once caught
+_empty_waits: dict[int, tuple[float, bool]] = {}   # member id: when its last wait over MCP ended with nothing
+                                                   # (monotonic), and whether that one was queued
+QUEUED = ("This take_inbox wait started as soon as your last one ended, so your reply holds more than one wait. "
           "Nothing new, so it answered at once. Wait in one call at a time, or end your turn: a post for you wakes "
           "you.")
 
@@ -92,14 +96,14 @@ async def TakeInbox(req: svc.TakeInboxRequest, x: Call) -> svc.TakeInboxResponse
     """What's past your inbox's place (board.inbox, an agent's with what wakes it), oldest first,
     then the place moved past it. With `wait` and nothing new,
     a wait first: woken by core's change feed, the database polled without one. Over MCP, a wait queued behind the
-    last one in the same reply doesn't wait (QUEUED_GAP)."""
+    last one in the same reply doesn't wait (QUEUED_GAP, STREAK_GAP)."""
     limit = req.limit if req.HasField("limit") else 20
     wakes = x.p.kind == "agent"      # an agent's inbox is what wakes it (board.WAKE_RULES)
     changes = getattr(x.ctx, "changes", None)
     wait = req.wait.ToTimedelta().total_seconds() if req.HasField("wait") else 0
     watched = wait > 0 and over_mcp(x)
-    ended = _empty_waits.get(x.p.member_id) if watched else None
-    queued = ended is not None and time.monotonic() - ended < QUEUED_GAP
+    last = _empty_waits.get(x.p.member_id) if watched else None
+    queued = last is not None and time.monotonic() - last[0] < (STREAK_GAP if last[1] else QUEUED_GAP)
     deadline = time.monotonic() + (0 if queued else wait)
     while True:
         seen = changes.inbox if changes else 0
@@ -117,7 +121,7 @@ async def TakeInbox(req: svc.TakeInboxRequest, x: Call) -> svc.TakeInboxResponse
         if items:
             _empty_waits.pop(x.p.member_id, None)
         else:
-            _empty_waits[x.p.member_id] = time.monotonic()
+            _empty_waits[x.p.member_id] = (time.monotonic(), queued)
             if queued:
                 raise ApiError(429, "rate_limited", QUEUED)
     if items:
