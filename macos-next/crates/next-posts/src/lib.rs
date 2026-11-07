@@ -1,0 +1,466 @@
+//! The post views of Pointman Next (VEL-29, wave 2): every block a post can hold as the Mac app draws it, and the
+//! thread view that lists them.
+//!
+//!   - `post_view(&PostItem, cx)`: one post as a row (post.rs); its blocks are in blocks.rs, its words in text.rs
+//!     (markdown with @mentions, task refs and links), the working rows under the last post in status.rs.
+//!   - `view(board, cx)` / `ThreadView`: the thread in a GPUI `list`, oldest first, opening at the newest.
+//!   - `PostCtx::text_regions()`: the hook for text selection across blocks (vel29-risks' check 2): every run of
+//!     words on screen, with its post, block, plain text and bounds. This crate doesn't select.
+//!   - `PostEvent`s: what a click asks (open a link, react, open the side thread, answer an ask…); the app
+//!     answers them through `ThreadView::on_event`.
+//!   - an accessibility tree, node ids 100_000-109_999 (post.rs's `A_*`).
+//! Sizes are rems; colours come from `next_theme::palette(cx)`; data comes only from `Board`.
+
+pub mod blocks;
+pub mod ctx;
+pub mod fmt;
+pub mod md;
+pub mod post;
+pub mod status;
+pub mod text;
+
+use std::rc::Rc;
+
+use gpui::{
+    App, Context, Entity, FocusHandle, Focusable, IntoElement, ListAlignment, ListState, Render, Window, div, list,
+    prelude::*, px, rems,
+};
+use next_actions::Action;
+use next_board::{Post, PostActivity, SharedBoard, StatusLine, Thread};
+use next_theme::palette;
+use next_ui::a11y::{self, Fragment, Screen};
+use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
+use next_ui::{Rects, arect, forget};
+
+pub use ctx::{PostCtx, PostEvent, PostItem, TextRegion};
+pub use post::post_view;
+
+use blocks::{OFF_APPROVE, OFF_DECLINE, OFF_FILE, OFF_OPTION, OFF_REACT, OFF_SIDE};
+use post::{A_POST0, A_ROOT, A_STATUS0, PER_POST};
+
+/// A post by the same person within this many seconds of the one before it has no name or face of its own.
+const GROUP_SECONDS: i64 = 5 * 60;
+
+type Handler = Rc<std::cell::RefCell<Rc<dyn Fn(PostEvent, &mut App)>>>;
+
+pub struct ThreadView {
+    board: SharedBoard,
+    thread: Option<Thread>,
+    posts: Vec<Post>,
+    activity: Vec<PostActivity>,
+    status: Vec<StatusLine>,
+    ctx: Rc<PostCtx>,
+    selected: Option<usize>,
+    list: ListState,
+    focus: FocusHandle,
+    handler: Handler,
+}
+
+/// The screen: a thread's posts (the first thread of the first channel, until the app says which; the
+/// `POINTMAN_NEXT_THREAD` variable picks another for the demo).
+pub fn view(board: SharedBoard, cx: &mut App) -> Entity<ThreadView> {
+    let thread = std::env::var("POINTMAN_NEXT_THREAD").ok().unwrap_or_else(|| {
+        let b = board.borrow();
+        b.channels().first().and_then(|c| b.threads(&c.id).first().map(|t| t.id.clone())).unwrap_or_default()
+    });
+    cx.new(|cx| ThreadView::new(board, &thread, cx))
+}
+
+/// Its own actions: ids are `<group>.<name>`.
+pub fn actions() -> Vec<Action> {
+    vec![Action::custom("posts.jump_to_latest", "Jump to the Newest Post", &[])]
+}
+
+impl ThreadView {
+    pub fn new(board: SharedBoard, thread: &str, cx: &mut Context<Self>) -> ThreadView {
+        let weak = cx.entity().downgrade();
+        let list = ListState::new(0, ListAlignment::Bottom, px(600.));
+        let mut ctx = PostCtx::new(board.clone(), thread);
+        // a tab or "Show all" changes a post's height: measure that row again
+        let (l2, w2) = (list.clone(), weak.clone());
+        ctx.refresh = Rc::new(move |ix, cx| {
+            l2.splice(ix..ix + 1, 1);
+            if let Some(v) = w2.upgrade() {
+                v.update(cx, |_, cx| cx.notify());
+            }
+        });
+        let handler: Handler = Rc::new(std::cell::RefCell::new(Rc::new(|_, _| {})));
+        let h2 = handler.clone();
+        let (l3, w3) = (list.clone(), weak);
+        ctx.on_event = Rc::new(move |e, cx| {
+            if let PostEvent::GoTo(post) = &e {
+                if let Some(v) = w3.upgrade() {
+                    v.update(cx, |v, cx| {
+                        if let Some(ix) = v.posts.iter().position(|p| p.id == *post) {
+                            l3.scroll_to_reveal_item(ix);
+                            v.selected = Some(ix);
+                            cx.notify();
+                        }
+                    });
+                }
+            }
+            let f = h2.borrow().clone();
+            f(e, cx)
+        });
+        let mut v = ThreadView {
+            board,
+            thread: None,
+            posts: vec![],
+            activity: vec![],
+            status: vec![],
+            ctx: Rc::new(ctx),
+            selected: None,
+            list,
+            focus: cx.focus_handle(),
+            handler,
+        };
+        v.load(thread);
+        v
+    }
+
+    /// Where `PostEvent`s go: the app opens links, sends reactions and answers asks.
+    pub fn on_event(&mut self, f: impl Fn(PostEvent, &mut App) + 'static) {
+        *self.handler.borrow_mut() = Rc::new(f);
+    }
+
+    /// shows another thread
+    pub fn open(&mut self, thread: &str, cx: &mut Context<Self>) {
+        self.ctx = Rc::new(self.fresh_ctx(thread));
+        self.load(thread);
+        cx.notify();
+    }
+
+    fn fresh_ctx(&self, thread: &str) -> PostCtx {
+        let mut c = PostCtx::new(self.board.clone(), thread);
+        c.on_event = self.ctx.on_event.clone();
+        c.refresh = self.ctx.refresh.clone();
+        c
+    }
+
+    fn load(&mut self, thread: &str) {
+        let b = self.board.borrow();
+        self.thread = b.channels().iter().flat_map(|c| b.threads(&c.id)).find(|t| t.id == thread);
+        self.posts = b.posts(thread);
+        self.activity = b.activity(thread);
+        self.status = b.status(thread);
+        drop(b);
+        self.list.reset(self.posts.len());
+        self.selected = None;
+    }
+
+    /// asks the board again
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
+        self.board.borrow_mut().refresh();
+        let id = self.ctx.thread.clone();
+        self.load(&id);
+        cx.notify();
+    }
+
+    pub fn select(&mut self, ix: Option<usize>, cx: &mut Context<Self>) {
+        self.selected = ix.filter(|i| *i < self.posts.len());
+        if let Some(i) = self.selected {
+            self.list.scroll_to_reveal_item(i);
+        }
+        cx.notify();
+    }
+
+    pub fn jump_to_latest(&mut self, cx: &mut Context<Self>) {
+        if !self.posts.is_empty() {
+            self.list.scroll_to_reveal_item(self.posts.len() - 1);
+        }
+        cx.notify();
+    }
+
+    pub fn posts(&self) -> &[Post] {
+        &self.posts
+    }
+
+    pub fn ctx(&self) -> &Rc<PostCtx> {
+        &self.ctx
+    }
+
+    fn item(&self, ix: usize) -> Option<PostItem> {
+        let post = self.posts.get(ix)?.clone();
+        let author = |p: &Post| p.author.as_option().map(|a| a.id.clone());
+        let at = |p: &Post| p.created_at.as_option().map(|t| t.seconds).unwrap_or(0);
+        let same_before = ix > 0 && {
+            let before = &self.posts[ix - 1];
+            author(before) == author(&post)
+                && at(&post) - at(before) < GROUP_SECONDS
+                && before.reply_to.as_option().map(|r| &r.id) == post.reply_to.as_option().map(|r| &r.id)
+        };
+        let quote = post.reply_to.as_option().and_then(|r| {
+            let q = self.posts.iter().find(|p| p.id == r.id)?;
+            let who = q.author.as_option().map(|a| self.ctx.member_handle(&a.id, &a.name)).unwrap_or_default();
+            let words: String = next_board::post_text(q).replace('\n', " ").chars().take(90).collect();
+            Some((who, words))
+        });
+        let activity = self.activity.iter().find(|a| a.post.as_option().is_some_and(|p| p.id == post.id)).cloned();
+        Some(PostItem { post, activity, index: ix, show_header: !same_before || quote.is_some(), quote, ctx: self.ctx.clone() })
+    }
+}
+
+impl Focusable for ThreadView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for ThreadView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        forget(&self.ctx.rects, A_ROOT..A_POST0 + 10_000);
+        self.ctx.seen.borrow_mut().clear();
+        self.ctx.text_map.borrow_mut().clear();
+        a11y::request(window, cx);
+        let p = palette(cx);
+        let me = cx.entity();
+        let title = self.thread.as_ref().map(|t| t.title.clone()).unwrap_or_default();
+        let count = self.posts.len();
+        let status = status::status_rows(&self.status, &self.ctx, &p);
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap(rems(0.6))
+                    .px(rems(1.0))
+                    .py(rems(0.6))
+                    .border_b_1()
+                    .border_color(p.edge)
+                    .child(div().text_size(rems(1.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(title))
+                    .child(div().text_size(rems(0.75)).text_color(p.dim).child(format!("{count} posts"))),
+            )
+            .child(
+                list(self.list.clone(), move |ix, _, cx| {
+                    let Some(item) = me.read(cx).item(ix) else { return div().into_any_element() };
+                    let selected = me.read(cx).selected == Some(ix);
+                    let el = post_view(&item, cx);
+                    if selected {
+                        let p = palette(cx);
+                        div().border_l_2().border_color(p.accent).child(el).into_any_element()
+                    } else {
+                        el
+                    }
+                })
+                .flex_1()
+                .w_full(),
+            )
+            .when(!status.is_empty(), |d| {
+                d.child(div().flex().flex_col().items_center().gap(rems(0.4)).px(rems(1.0)).py(rems(0.5)).children(status))
+            })
+    }
+}
+
+fn text_of(p: &Post) -> String {
+    next_board::post_text(p)
+}
+
+impl Screen for ThreadView {
+    fn rects(&self) -> Rects {
+        self.ctx.rects.clone()
+    }
+
+    fn fragment(&self, _cx: &App) -> Fragment {
+        let rects = self.ctx.rects.borrow();
+        let seen = self.ctx.seen.borrow();
+        let mut bases: Vec<(u64, usize)> = seen.iter().map(|(b, i)| (*b, *i)).collect();
+        bases.sort_by_key(|(_, i)| *i);
+        let mut nodes: Vec<(NodeId, Node)> = vec![];
+        let mut top: Vec<NodeId> = vec![];
+        let now = fmt::now();
+        for (base, ix) in bases {
+            let Some(post) = self.posts.get(ix) else { continue };
+            let who = post.author.as_option().map(|a| self.ctx.member_handle(&a.id, &a.name)).unwrap_or_default();
+            let at = post.created_at.as_option().map(|t| t.seconds).unwrap_or(0);
+            let mut n = Node::new(Role::Article);
+            n.set_label(format!("{who}, {}: {}", fmt::time(at, now), text_of(post)));
+            n.set_selected(self.selected == Some(ix));
+            if let Some(b) = rects.get(&base) {
+                n.set_bounds(arect(*b));
+            }
+            let act = self.activity.iter().find(|a| a.post.as_option().is_some_and(|p| p.id == post.id));
+            let mut kids: Vec<NodeId> = vec![];
+            for off in 1..PER_POST {
+                let id = base + off;
+                let Some(b) = rects.get(&id) else { continue };
+                let mut k = Node::new(Role::Button);
+                k.add_action(A11yAction::Click);
+                k.set_bounds(arect(*b));
+                match off {
+                    OFF_SIDE => {
+                        let s = act.and_then(|a| a.side.as_option());
+                        k.set_label(match s {
+                            Some(s) => format!(
+                                "{}{}, opens the side thread",
+                                if s.count == 1 { "1 reply".to_string() } else { format!("{} replies", s.count) },
+                                if s.unread > 0 { format!(", {} new", s.unread) } else { String::new() }
+                            ),
+                            None => "Side thread".into(),
+                        });
+                    }
+                    o if (OFF_REACT..OFF_REACT + 6).contains(&o) => {
+                        let r = act.and_then(|a| a.reactions.get((o - OFF_REACT) as usize));
+                        k.set_label(match r {
+                            Some(r) => format!(
+                                "{} from {}",
+                                r.emoji,
+                                r.by.iter().map(|m| m.name.clone()).collect::<Vec<_>>().join(", ")
+                            ),
+                            None => "Reaction".into(),
+                        });
+                    }
+                    o if (OFF_OPTION..OFF_OPTION + 5).contains(&o) => k.set_label(self.option_label(post, (o - OFF_OPTION) as usize)),
+                    OFF_APPROVE => k.set_label("Approve"),
+                    OFF_DECLINE => k.set_label("Decline"),
+                    o if (OFF_FILE..OFF_FILE + 5).contains(&o) => {
+                        k.set_role(Role::Image);
+                        k.set_label(self.file_label(post, (o - OFF_FILE) as usize));
+                    }
+                    _ => continue,
+                }
+                nodes.push((NodeId(id), k));
+                kids.push(NodeId(id));
+            }
+            n.set_children(kids);
+            nodes.push((NodeId(base), n));
+            top.push(NodeId(base));
+        }
+        let now = fmt::now();
+        for (i, l) in self.status.iter().enumerate() {
+            let id = A_STATUS0 + i as u64;
+            let Some(b) = rects.get(&id) else { continue };
+            let (headline, detail, _) = status::words(l, now);
+            let who = l.member.as_option().map(|m| m.name.clone()).unwrap_or_default();
+            let mut n = Node::new(Role::Status);
+            n.set_label(format!("{who}: {headline}, {detail}"));
+            n.set_bounds(arect(*b));
+            nodes.push((NodeId(id), n));
+            top.push(NodeId(id));
+        }
+        let mut list = Node::new(Role::List);
+        list.set_label(format!("Posts in {}", self.thread.as_ref().map(|t| t.title.as_str()).unwrap_or("the thread")));
+        list.set_children(top);
+        nodes.push((NodeId(A_ROOT), list));
+        Fragment { root: NodeId(A_ROOT), nodes, focus: None }
+    }
+
+    fn act(&mut self, req: &accesskit::ActionRequest, cx: &mut Context<Self>) -> bool {
+        let id = req.target_node.0;
+        if !(A_POST0..A_POST0 + 9_900).contains(&id) {
+            return false;
+        }
+        let base = A_POST0 + (id - A_POST0) / PER_POST * PER_POST;
+        let off = id - base;
+        let Some(ix) = self.ctx.seen.borrow().get(&base).copied() else { return false };
+        let Some(post) = self.posts.get(ix).cloned() else { return false };
+        if req.action != A11yAction::Click {
+            return false;
+        }
+        let act = self.activity.iter().find(|a| a.post.as_option().is_some_and(|p| p.id == post.id)).cloned();
+        let event = match off {
+            OFF_SIDE => PostEvent::OpenSide(post.id.clone()),
+            o if (OFF_REACT..OFF_REACT + 6).contains(&o) => {
+                let Some(r) = act.and_then(|a| a.reactions.get((o - OFF_REACT) as usize).cloned()) else { return false };
+                PostEvent::React { post: post.id.clone(), emoji: r.emoji }
+            }
+            o if (OFF_OPTION..OFF_OPTION + 5).contains(&o) => PostEvent::Answer { post: post.id.clone(), option: (o - OFF_OPTION) as i32 + 1 },
+            OFF_APPROVE => PostEvent::Decide { post: post.id.clone(), approve: true },
+            OFF_DECLINE => PostEvent::Decide { post: post.id.clone(), approve: false },
+            o if (OFF_FILE..OFF_FILE + 5).contains(&o) => match self.file_id(&post, (o - OFF_FILE) as usize) {
+                Some(f) => PostEvent::OpenFile(f),
+                None => return false,
+            },
+            _ => return false,
+        };
+        let on = self.ctx.on_event.clone();
+        cx.defer(move |cx| on(event, cx));
+        true
+    }
+}
+
+impl ThreadView {
+    fn option_label(&self, post: &Post, i: usize) -> String {
+        use next_board::pb::__buffa::oneof::{ask::Kind, block::Family};
+        for b in &post.blocks {
+            if let Some(Family::Ask(a)) = &b.family {
+                match &a.kind {
+                    Some(Kind::Choice(c)) => return c.options.get(i).cloned().unwrap_or_default(),
+                    Some(Kind::Question(q)) => return q.options.get(i).map(|o| o.label.clone()).unwrap_or_default(),
+                    _ => {}
+                }
+            }
+        }
+        String::new()
+    }
+
+    fn file_id(&self, post: &Post, i: usize) -> Option<String> {
+        use next_board::pb::__buffa::oneof::block::Family;
+        let mut n = 0;
+        for b in &post.blocks {
+            if let Some(Family::Files(f)) = &b.family {
+                for fr in &f.files {
+                    if n == i {
+                        return fr.file.as_option().map(|x| x.id.clone());
+                    }
+                    n += 1;
+                }
+            }
+        }
+        None
+    }
+
+    fn file_label(&self, post: &Post, i: usize) -> String {
+        use next_board::pb::__buffa::oneof::block::Family;
+        let mut n = 0;
+        for b in &post.blocks {
+            if let Some(Family::Files(f)) = &b.family {
+                for fr in &f.files {
+                    if n == i {
+                        let id = fr.file.as_option().map(|x| x.id.clone()).unwrap_or_default();
+                        return fr.alt.clone().or_else(|| self.ctx.file_name(&id)).unwrap_or(id);
+                    }
+                    n += 1;
+                }
+            }
+        }
+        String::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::TestAppContext;
+
+    #[gpui::test]
+    fn every_block_draws_and_words_are_mapped(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let board = next_board::fixture();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.posts().len(), 11);
+            let seen = v.ctx().seen.borrow().len();
+            assert!(seen > 0, "posts were drawn");
+            assert!(!v.ctx().text_regions().is_empty(), "the text map has the words on screen");
+        });
+    }
+
+    #[gpui::test]
+    fn the_planning_thread_draws(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        view.read_with(cx, |v, _| assert!(v.posts().len() > 50));
+    }
+
+    #[test]
+    fn its_actions_are_named() {
+        assert_eq!(actions()[0].id, "posts.jump_to_latest");
+    }
+}

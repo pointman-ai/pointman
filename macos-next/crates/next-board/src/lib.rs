@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 /// The API's own types (crates/pointman-types: buffa's code for proto/pointman/v1).
 pub use pointman_types as types;
 pub use pointman_types::pb;
-pub use pb::{Channel, Epic, ListPostsResponse, Pane, Post, Project, Sprint, Task, Thread};
+pub use pb::{Channel, Epic, Linked, ListPostsResponse, Pane, Post, PostActivity, Project, Sprint, StatusLine, Task, Thread};
 
 /// What the sidebar's badges say.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -70,6 +70,16 @@ pub trait Board {
     fn panes(&self) -> Vec<Pane>;
     /// a thread's posts, oldest first
     fn posts(&self, thread: &str) -> Vec<Post>;
+    /// what's around a thread's posts (ListPosts' `activity`): each post's reactions, side thread and the references its
+    /// words name. A post with none has no entry.
+    fn activity(&self, thread: &str) -> Vec<PostActivity>;
+    /// the summaries of everything a thread's posts link, once each (ListPosts' `linked`): members, tasks, files…
+    fn linked(&self, thread: &str) -> Linked;
+    /// who's at work in a thread, one line each (thread.status): working, quiet, waiting, overdue, offline
+    fn status(&self, thread: &str) -> Vec<StatusLine>;
+    /// an image file's bytes (PNG, JPEG, WebP…), once the board has them; a live one starts the download and answers
+    /// None until it's in
+    fn image(&self, file: &str) -> Option<Vec<u8>>;
     /// sends a reply; the post as the board has it
     fn reply(&mut self, thread: &str, text: &str) -> Option<Post>;
     /// marks a thread read
@@ -92,6 +102,7 @@ pub struct FixtureBoard {
     tasks: Vec<Task>,
     epics: Vec<Epic>,
     sprints: Vec<Sprint>,
+    context: Vec<(String, ListPostsResponse)>, // (thread id, its activity and linked)
     next_post: u64,
 }
 
@@ -112,6 +123,26 @@ pub const STATES: [(&str, &str); 6] = [
     ("In review", "CATEGORY_REVIEW"),
     ("Done", "CATEGORY_DONE"),
 ];
+
+/// one of every block a post can hold (made up, in the API's own JSON)
+const BLOCKS: &str = include_str!("../fixtures/blocks.json");
+
+/// the pictures the two threads' image posts name, by file id
+const IMAGES: &[(&str, &[u8])] = &[
+    ("file_2610", include_bytes!("../fixtures/img/file_2610.png")),
+    ("file_2618", include_bytes!("../fixtures/img/file_2618.png")),
+    ("file_2626", include_bytes!("../fixtures/img/file_2626.png")),
+    ("file_3711", include_bytes!("../fixtures/img/file_3711.png")),
+    ("file_3723", include_bytes!("../fixtures/img/file_3723.png")),
+    ("file_3753", include_bytes!("../fixtures/img/file_3753.png")),
+    ("file_3766", include_bytes!("../fixtures/img/file_3766.png")),
+    ("file_3820", include_bytes!("../fixtures/img/file_3820.png")),
+    ("file_4012", include_bytes!("../fixtures/img/file_4012.png")),
+];
+
+fn response_of(text: &str) -> ListPostsResponse {
+    serde_json::from_str(text).expect("a ListPosts response the API's types read")
+}
 
 fn posts_of(text: &str) -> Vec<Post> {
     serde_json::from_str::<ListPostsResponse>(text).expect("posts the API's types read").posts
@@ -190,12 +221,15 @@ impl FixtureBoard {
         add("ch_3", "thr_31003", "Ideas", "james", 0, 0, synth("james", &["A second app beside today's."]));
         add("ch_1", "thr_32001", "Welcome", "james", 0, 0, synth("james", &["Welcome to the board."]));
         add("ch_1", "thr_32002", "Lunch", "james-briggs", 0, 0, synth("james-briggs", &["Anyone for lunch?"]));
+        add("ch_5", "thr_30003", "Every block", "velocity", 0, 0, posts_of(BLOCKS));
         add("ch_5", "thr_33001", "Links", "james", 0, 0, synth("james", &["https://spacesheep.dev"]));
         add("ch_4", "thr_34001", "Release 17", "airlane", 0, 0, synth("airlane", &["Release 17."]));
         add("ch_4", "thr_34002", "Release 16", "airlane", 0, 0, synth("airlane", &["Release 16."]));
         add("ch_10", "thr_35001", "Direct", "james-briggs", 2, 1, synth("james-briggs", &["Can you look at the sidebar?", "Thanks."]));
         add("ch_11", "thr_36001", "Direct", "airlane", 0, 0, synth("airlane", &["Build is queued."]));
-        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, next_post: 99_000 }
+        let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
+            ("thr_30003".to_string(), response_of(BLOCKS))];
+        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000 }
     }
 }
 
@@ -365,6 +399,33 @@ impl Board for FixtureBoard {
         self.posts.iter().find(|(t, _)| t == thread).map(|(_, p)| p.clone()).unwrap_or_default()
     }
 
+    fn activity(&self, thread: &str) -> Vec<PostActivity> {
+        self.context.iter().find(|(t, _)| t == thread).map(|(_, r)| r.activity.clone()).unwrap_or_default()
+    }
+
+    fn linked(&self, thread: &str) -> Linked {
+        self.context.iter().find(|(t, _)| t == thread).and_then(|(_, r)| r.linked.as_option().cloned()).unwrap_or_default()
+    }
+
+    fn status(&self, thread: &str) -> Vec<StatusLine> {
+        let line = |name: &str, state: &str, doing: Option<&str>, since: &str, waiting: &[&str]| -> StatusLine {
+            from(json!({"member": {"id": "mem_9", "name": name}, "state": state, "doing": doing, "since": since,
+                        "waitingOn": waiting.iter().map(|w| json!({"id": "mem_2", "name": w})).collect::<Vec<_>>()}))
+        };
+        match thread {
+            "thr_28818" | "thr_30003" => vec![
+                line("vel29-posts", "STATE_WORKING", Some("Writing the chart blocks"), "2026-11-07T08:00:00Z", &[]),
+                line("vel29-risks", "STATE_QUIET", Some("Waiting on a build"), "2026-11-07T07:20:00Z", &[]),
+                line("vel29-client", "STATE_WAITING", None, "2026-11-07T07:50:00Z", &["james"]),
+            ],
+            _ => vec![],
+        }
+    }
+
+    fn image(&self, file: &str) -> Option<Vec<u8>> {
+        IMAGES.iter().find(|(id, _)| *id == file).map(|(_, b)| b.to_vec())
+    }
+
     fn reply(&mut self, thread: &str, text: &str) -> Option<Post> {
         self.next_post += 1;
         let post: Post = from(json!({"id": format!("post_{}", self.next_post), "thread": {"id": thread},
@@ -472,6 +533,22 @@ mod tests {
         assert_eq!(board["items"].as_array().unwrap().len(), 6);
         assert_eq!(panes[1].snapshot.as_option().unwrap().blocks.len(), 4);
         assert_eq!(panes[4].state, pb::pane::State::STATE_AWAY);
+    }
+
+    #[test]
+    fn the_fixture_has_what_is_around_its_posts() {
+        let b = FixtureBoard::new();
+        let a = b.activity("thr_28818");
+        assert!(a.iter().any(|a| !a.reactions.is_empty()), "reactions");
+        assert!(a.iter().any(|a| a.side.as_option().is_some()), "side threads");
+        assert!(!b.linked("thr_28818").members.is_empty());
+        assert!(b.activity("thr_30001").is_empty());
+        assert_eq!(b.posts("thr_30003").len(), 11, "every block");
+        assert!(b.activity("thr_30003").len() >= 3);
+        assert_eq!(b.status("thr_28818").len(), 3);
+        assert!(b.status("thr_30001").is_empty());
+        assert!(b.image("file_3711").is_some_and(|i| i.starts_with(b"\x89PNG")));
+        assert!(b.image("file_1").is_none());
     }
 
     #[test]

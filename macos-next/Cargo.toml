@@ -8,6 +8,7 @@
 #   crates/next-ui        shared widgets: the text input, the accessibility-tree helpers
 #   crates/next-panes     the pane area beside a thread: tiles, open/close/move, extension panes
 #   crates/next-example   the template for a screen crate: `view(board, cx)` + examples/demo.rs
+#   crates/next-posts     every post block as the Mac app draws it, and the thread view (VEL-29)
 #
 # Build every worktree into one folder, so GPUI compiles once:
 #   CARGO_TARGET_DIR=$HOME/lane/target-next sh ~/lane/heavy.sh run <handle> "<job>" -- cargo build
@@ -39,3 +40,4 @@ next-actions = { path = "crates/next-actions" }
 next-ui = { path = "crates/next-ui" }
 next-example = { path = "crates/next-example" }
 next-panes = { path = "crates/next-panes" }
+next-posts = { path = "crates/next-posts" }
