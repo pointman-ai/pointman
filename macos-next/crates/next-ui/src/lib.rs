@@ -17,6 +17,19 @@ use gpui::{Bounds, IntoElement, Pixels, canvas, prelude::*};
 pub use gpui_a11y::accesskit;
 pub use text_input::{Submitted, TextInput};
 
+/// Accessibility node id bands, one per screen, so two screens never share an id:
+///
+/// | band | screen |
+/// |---|---|
+/// | 100_000..110_000 | posts (next-posts): the on-screen posts, 20 ids a post, wrapped |
+/// | 110_000..120_000 | reply box (next-reply) |
+/// | 120_000..130_000 | projects (next-projects) |
+/// | 130_000..140_000 | panes (next-panes) |
+/// | 140_000..190_000 | later screens, 10_000 each |
+/// | 1_000_000..2_000_000 | post rows (next-posts): one node per post in a thread, at 1_000_000 + its index |
+///
+/// Nobody else uses 1_000_000..2_000_000.
+///
 /// where elements ended up (window points), by node id
 pub type Rects = Rc<RefCell<HashMap<u64, Bounds<Pixels>>>>;
 
