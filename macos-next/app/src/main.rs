@@ -14,6 +14,12 @@ fn main() {
     let started = std::time::Instant::now();
     Application::new().run(move |cx: &mut App| {
         let settings = Settings::load();
+        // James's own board (VEL-44): every client in this process held to [board] writes (read-only unless it names a
+        // thread) before any is made, and nothing can loosen it after
+        let board_mode = settings.board_url.as_ref().map(|_| next_live::board::writes(settings.board_writes.as_deref()));
+        if let Some(w) = &board_mode {
+            let _ = next_live::board::lock_process(w.clone());
+        }
         pointman_next::warm::set_enabled(settings.warm_up);
         let theme = std::env::var("POINTMAN_NEXT_THEME").unwrap_or_else(|_| settings.theme.clone());
         next_theme::install(cx, &theme);
@@ -64,7 +70,12 @@ fn main() {
                         root.machine_here = pointman_next::sidebar::machine_here();
                         // which test board this is, or why the fixture's open in its place
                         if let Some(line) = status {
-                            root.status = line;
+                            // the board's mode stays on the status line (VEL-44); a test board's line is said once
+                            if board_mode.is_some() {
+                                root.mode = Some(line);
+                            } else {
+                                root.status = line;
+                            }
                         }
                         root.refresh_rows();
                         root

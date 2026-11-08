@@ -19,7 +19,7 @@ use serde::Serialize;
 
 pub use error::Error;
 pub use events::{Heard, Upstream};
-pub use guard::Writes;
+pub use guard::{Writes, lock_process, stricter};
 pub use pointman_types::pb;
 
 /// A connection's settings and the runtime its I/O runs on. Cheap to clone; its calls and streams end with the last
@@ -34,8 +34,16 @@ pub(crate) struct Inner {
     pub(crate) token: String,
     /// The caller's workspace, found once (`GetMe`) for a method that acts in one.
     pub(crate) workspace: Mutex<Option<String>>,
+    /// what it may write (guard.rs); the process's lock holds it too
+    pub(crate) writes: Arc<Mutex<Writes>>,
     pub(crate) agent: OnceLock<Result<ureq::Agent, Error>>,
     pub(crate) rt: tokio::runtime::Runtime,
+}
+
+impl Inner {
+    pub(crate) fn effective_writes(&self) -> Writes {
+        guard::stricter(&self.writes.lock().unwrap(), &guard::process())
+    }
 }
 
 impl Client {
@@ -53,6 +61,7 @@ impl Client {
                 base: base_url.trim().trim_end_matches('/').to_string(),
                 token: token.to_string(),
                 workspace: Mutex::new(None),
+                writes: Arc::new(Mutex::new(Writes::All)),
                 agent: OnceLock::new(),
                 rt,
             }),
@@ -63,6 +72,22 @@ impl Client {
     pub fn with_workspace(self, id: &str) -> Client {
         *self.inner.workspace.lock().unwrap() = Some(id.to_string());
         self
+    }
+
+    /// Holds this client to `writes` (guard.rs): with [`Writes::None`] only the named reads go out, with a thread only
+    /// they and that thread's own writes. It can only tighten what it had (the stricter wins); the process's lock
+    /// ([`lock_process`]) holds it as well.
+    pub fn with_writes(self, writes: Writes) -> Client {
+        {
+            let mut w = self.inner.writes.lock().unwrap();
+            *w = guard::stricter(&w, &writes);
+        }
+        self
+    }
+
+    /// What this client may write now: its own and the process's, the stricter.
+    pub fn writes(&self) -> Writes {
+        self.inner.effective_writes()
     }
 
     /// One /v1 call by its method's name (`"ListThreads"`, or `"ThreadService.ListThreads"`): `req` is checked against

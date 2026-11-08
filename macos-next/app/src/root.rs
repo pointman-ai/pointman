@@ -154,6 +154,9 @@ pub struct Root {
     pub rects: Rects,
     pub focus: FocusHandle,
     pub status: String,
+    /// what the status line says when it has nothing else to (VEL-44): the board's mode, "Read-only: …" or "Writes
+    /// only in thr_…: …"; None: "Pointman Next"
+    pub mode: Option<String>,
     /// a link's post, selected in the posts once they're drawn (its index there)
     reveal_post: Option<usize>,
     /// a link's task: (its project's key, its id), opened in Projects once it's drawn
@@ -275,6 +278,7 @@ impl Root {
             rects: Rects::default(),
             focus: cx.focus_handle(),
             status: String::new(),
+            mode: None,
             reveal_post: None,
             reveal_task: None,
             pending_link: None,
@@ -1495,6 +1499,15 @@ impl Root {
             .into_any_element()
     }
 
+    /// The status line: the last thing said, else the board's mode (VEL-44's read-only), else the app's name.
+    pub fn status_line(&self) -> String {
+        match (&self.status, &self.mode) {
+            (s, _) if !s.is_empty() => s.clone(),
+            (_, Some(m)) => m.clone(),
+            _ => "Pointman Next".to_string(),
+        }
+    }
+
     /// the sidebar's element (the `Column` view draws it)
     pub fn sidebar_element(&self, cx: &mut Context<Self>) -> AnyElement {
         forget(&self.rects, A_SIDE..A_THREADS);
@@ -1516,7 +1529,7 @@ impl Root {
                     .py_1()
                     .text_xs()
                     .text_color(p.dim)
-                    .child(if self.status.is_empty() { "Pointman Next".to_string() } else { self.status.clone() }),
+                    .child(self.status_line()),
             ).into_any_element()
     }
 
@@ -2393,6 +2406,20 @@ mod tests {
 
     fn ids(cx: &mut gpui::VisualTestContext, window: gpui::WindowId) -> Vec<u64> {
         cx.update(|_, cx| a11y::nodes(cx, window).iter().map(|(id, _)| id.0).collect())
+    }
+
+    /// VEL-44: the board's mode stays on the status line whenever nothing else is said there.
+    #[gpui::test]
+    fn the_status_line_keeps_the_boards_mode_between_other_lines(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let (root, cx) = cx.add_window_view(|window, cx| Root::new(next_board::fixture(), next_theme::settings::Settings::default(), window, cx));
+        assert_eq!(root.read_with(cx, |r, _| r.status_line()), "Pointman Next");
+        root.update(cx, |r, _| r.mode = Some("Read-only: james.pointman.network".into()));
+        assert_eq!(root.read_with(cx, |r, _| r.status_line()), "Read-only: james.pointman.network");
+        root.update(cx, |r, _| r.status = "Not sent: Next is read-only (your post)".into());
+        assert_eq!(root.read_with(cx, |r, _| r.status_line()), "Not sent: Next is read-only (your post)");
+        root.update(cx, |r, _| r.status.clear());
+        assert_eq!(root.read_with(cx, |r, _| r.status_line()), "Read-only: james.pointman.network", "back once it's said");
     }
 
     /// VEL-61: a click into a thread draws its posts in the click's own frame. The posts view is cached and pointed at

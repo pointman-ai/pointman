@@ -70,13 +70,16 @@ impl futures_core::Stream for Both {
 /// Where the app's frames go up its stream: each one as it's given, in order. One given while the stream is
 /// reconnecting waits for it, and goes once core has welcomed it again.
 #[derive(Clone)]
-pub struct Upstream(mpsc::UnboundedSender<String>);
+pub struct Upstream(mpsc::UnboundedSender<String>, Arc<std::sync::Mutex<crate::Writes>>);
 
 impl Upstream {
     /// Sends `frame` (a Frame in protobuf's standard JSON: `{"term": …}`, `{"termCtl": …}`, `{"pane": …}`). False once
     /// the stream has ended.
+    /// A client that may not write everything (guard.rs) sends none: a terminal's keys and a pane's edits are writes
+    /// on someone's machine, in no thread. False then too.
     pub fn send(&self, frame: &Value) -> bool {
-        self.0.send(frame.to_string()).is_ok()
+        let writes = crate::guard::stricter(&self.1.lock().unwrap(), &crate::guard::process());
+        crate::guard::frames(&writes) && self.0.send(frame.to_string()).is_ok()
     }
 }
 
@@ -101,7 +104,7 @@ pub(crate) fn stream(
     let url = stream_url(&inner.base);
     let token = inner.token.clone();
     inner.rt.spawn(async move { run(url, token, since, tx, Some(up_rx)).await });
-    (Both(rx), Upstream(up))
+    (Both(rx), Upstream(up, inner.writes.clone()))
 }
 
 /// `wss://host/v1/stream` for `https://host`.

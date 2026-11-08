@@ -48,7 +48,7 @@ use next_board::{
 };
 use next_device::DeviceKey;
 use next_device::trust::MachineTrust;
-use pointman_client::{Client, Heard, Upstream};
+use pointman_client::{Client, Heard, Upstream, Writes};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
@@ -259,6 +259,9 @@ pub struct LiveBoard {
     client: Client,
     /// the board's address, as it was opened (`web_url` puts core's paths on it); "" from `with_client`
     address: String,
+    /// what it may write (VEL-44, board.rs): a write it may not make is refused here, before it changes anything, with
+    /// a line saying so; its client is held to the same, on its own
+    writes: Writes,
 }
 
 fn ws(id: &str) -> Value {
@@ -286,9 +289,13 @@ fn secs(t: &pb::Thread) -> i64 {
 impl LiveBoard {
     /// A board at `server` (`https://…`) with `token`. Returns at once; the data arrives behind it.
     pub fn open(server: &str, token: &str) -> LiveBoard {
-        let mut b = LiveBoard::with_client(Client::new(server, token));
-        b.address = server.trim_end_matches('/').to_string();
-        b
+        LiveBoard::with_client(Client::new(server, token)).with_address(server)
+    }
+
+    /// Its address as it was opened, for `web_url`.
+    pub fn with_address(mut self, server: &str) -> LiveBoard {
+        self.address = server.trim().trim_end_matches('/').to_string();
+        self
     }
 
     pub fn with_client(client: Client) -> LiveBoard {
@@ -324,7 +331,7 @@ impl LiveBoard {
         std::thread::Builder::new().name("live-traces".into()).spawn(move || traces::load_loop(s, c, trace_rx)).unwrap();
         let s = shared.clone();
         std::thread::Builder::new().name("live-events".into()).spawn(move || follow_events(s, events)).unwrap();
-        LiveBoard { shared, client, address: String::new() }
+        LiveBoard { shared, client, address: String::new(), writes: Writes::All }
     }
 
     /// At launch: this Mac's device key, made if there's none, and core told its public half once per key and sign-in
@@ -411,6 +418,33 @@ impl LiveBoard {
     pub fn with_image_dir(self, dir: std::path::PathBuf) -> LiveBoard {
         self.shared.media.copies.set_dir(dir);
         self
+    }
+
+    /// Holds it to `writes` (VEL-44, board.rs): its own writes refused before they're made, and its client's calls
+    /// withheld by the client too. Only tightens.
+    pub fn with_writes(mut self, writes: Writes) -> LiveBoard {
+        self.writes = pointman_client::stricter(&self.writes, &writes);
+        self.client = self.client.clone().with_writes(writes);
+        self
+    }
+
+    /// What it may write.
+    pub fn writes(&self) -> &Writes {
+        &self.writes
+    }
+
+    /// None: `what` may be written (in `thread`, when it's in one). Else the line saying it wasn't, also put on the
+    /// status line (`take_refused`).
+    fn withheld(&self, what: &str, thread: Option<&str>) -> Option<String> {
+        let line = match &self.writes {
+            Writes::All => return None,
+            Writes::Thread(t) if thread == Some(t.as_str()) => return None,
+            Writes::Thread(t) => format!("Not sent: Next writes only in {t} ({what})"),
+            Writes::None => format!("Not sent: Next is read-only ({what})"),
+        };
+        self.shared.state.lock().unwrap().refused.push(line.clone());
+        self.shared.changed();
+        Some(line)
     }
 
     /// Uses `trust` for the machine keys the person confirms, in place of the Keychain's list (tests).
@@ -1006,10 +1040,16 @@ impl Board for LiveBoard {
     }
 
     fn switch_workflow(&mut self, name: &str, on: bool) -> Result<(), String> {
+        if let Some(why) = self.withheld("switching a workflow", None) {
+            return Err(why);
+        }
         workflow_writes::switch(&self.shared, &self.client, name, on)
     }
 
     fn test_workflow(&mut self, name: &str, on: Option<bool>) -> Result<u64, String> {
+        if let Some(why) = self.withheld("a workflow's test", None) {
+            return Err(why);
+        }
         let tried = match on {
             Some(on) => workflow_writes::Tried::Switched(on),
             None => workflow_writes::Tried::Saved,
@@ -1022,6 +1062,9 @@ impl Board for LiveBoard {
     }
 
     fn delete_workflow(&mut self, name: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("deleting a workflow", None) {
+            return Err(why);
+        }
         workflow_writes::delete(&self.shared, &self.client, name)
     }
 
@@ -1041,14 +1084,23 @@ impl Board for LiveBoard {
     }
 
     fn test_workflow_text(&mut self, name: &str, text: &str) -> Result<u64, String> {
+        if let Some(why) = self.withheld("a workflow's test", None) {
+            return Err(why);
+        }
         Ok(workflow_writes::test(&self.shared, &self.client, name, workflow_writes::Tried::Typed(text.to_string())))
     }
 
     fn save_workflow(&mut self, name: &str, text: &str, revision: i32) -> Result<u64, String> {
+        if let Some(why) = self.withheld("saving a workflow", None) {
+            return Err(why);
+        }
         Ok(workflow_writes::save(&self.shared, &self.client, name, text, revision))
     }
 
     fn reject_workflow(&mut self, name: &str, revision: i32) -> Result<u64, String> {
+        if let Some(why) = self.withheld("rejecting a workflow", None) {
+            return Err(why);
+        }
         Ok(workflow_writes::reject(&self.shared, &self.client, name, revision))
     }
 
@@ -1097,6 +1149,9 @@ impl Board for LiveBoard {
     /// Only once this Mac's device is in; then on a thread of its own, since the person may be asked to check the
     /// machine's key first (`key_check()`). The new terminal is listed once core has it, and held here.
     fn open_terminal(&self, like: &Terminal) -> Result<(), String> {
+        if let Some(why) = self.withheld("opening a terminal", None) {
+            return Err(why);
+        }
         if next_board::machine_away(&like.machine, &self.nodes()) {
             return Err(format!("{} is away: it's offline.", like.machine.name));
         }
@@ -1151,6 +1206,9 @@ impl Board for LiveBoard {
 
     /// Up the stream as the Swift app sends it; the node's answer comes back on it (panes.rs), its content into `panes`.
     fn pane_input(&mut self, pane: &str, input: PaneInput) -> Result<u64, String> {
+        if let Some(why) = self.withheld("a pane's input", None) {
+            return Err(why);
+        }
         panes::send(&self.shared, pane, input)
     }
 
@@ -1232,6 +1290,9 @@ impl Board for LiveBoard {
     }
 
     fn reply(&mut self, thread: &str, text: &str) -> Option<Post> {
+        if self.withheld("your reply", Some(thread)).is_some() {
+            return None;
+        }
         self.send(thread, Outgoing { text: text.into(), ..Default::default() }).ok()
     }
 
@@ -1239,6 +1300,9 @@ impl Board for LiveBoard {
     /// for core's answer (one round trip): the post as core has it, kept where it belongs (sides::keep). Files can't
     /// go up from here yet.
     fn send(&mut self, thread: &str, out: Outgoing) -> Result<Post, SendError> {
+        if let Some(why) = self.withheld("your post", Some(thread)) {
+            return Err(SendError(why));
+        }
         if !out.files.is_empty() {
             return Err(SendError("this board can't take files yet".into()));
         }
@@ -1270,6 +1334,10 @@ impl Board for LiveBoard {
     /// Runs a slash command on core (RunCommand) and answers its reply, for you only. Core's refusal comes back as the
     /// error, so the text stays in the box to fix.
     fn run_command(&mut self, command: &str, args: &str, thread: Option<&str>) -> Result<String, next_board::SendError> {
+        // a command can do anything (spawn, run a job): never in a thread alone
+        if let Some(why) = self.withheld(&format!("/{command}"), None) {
+            return Err(next_board::SendError(why));
+        }
         let done: Result<pb::RunCommandResponse, String> = call(&self.client, "RunCommand", run_command_request(command, args, thread));
         match done {
             Ok(r) => {
@@ -1309,7 +1377,15 @@ impl Board for LiveBoard {
             st.needs_you.retain(|id| id != thread);
         }
         self.shared.changed();
-        self.shared.want(Want::Read(thread.to_string()));
+        // marking it read is a write on core: not while it may not write there, and quietly (nobody asked for it)
+        let may = match &self.writes {
+            Writes::All => true,
+            Writes::Thread(t) => t == thread,
+            Writes::None => false,
+        };
+        if may {
+            self.shared.want(Want::Read(thread.to_string()));
+        }
     }
 
     /// Read when first asked for (the New Direct Message sheet), then kept.
@@ -1322,14 +1398,23 @@ impl Board for LiveBoard {
     }
 
     fn start_thread(&mut self, channel: &str, title: &str, text: &str) -> Result<Thread, String> {
+        if let Some(why) = self.withheld("a new thread", None) {
+            return Err(why);
+        }
         create::start_thread(&self.shared, &self.client, channel, title, text)
     }
 
     fn create_channel(&mut self, name: &str, topic: Option<&str>) -> Result<Channel, String> {
+        if let Some(why) = self.withheld("a new channel", None) {
+            return Err(why);
+        }
         create::create_channel(&self.shared, &self.client, name, topic)
     }
 
     fn open_dm(&mut self, handle: &str) -> Result<Channel, String> {
+        if let Some(why) = self.withheld("a new DM", None) {
+            return Err(why);
+        }
         create::open_dm(&self.shared, &self.client, handle)
     }
 
@@ -1351,6 +1436,9 @@ impl Board for LiveBoard {
     }
 
     fn set_trace_days(&mut self, days: i32) -> Result<(), String> {
+        if let Some(why) = self.withheld("how long traces are kept", None) {
+            return Err(why);
+        }
         settings::set_trace_days(&self.shared, &self.client, days)
     }
 
@@ -1363,6 +1451,9 @@ impl Board for LiveBoard {
     }
 
     fn keep_awake(&mut self, machine: &str, edit: next_board::awake::Edit) -> Result<(), String> {
+        if let Some(why) = self.withheld("keeping a machine awake", None) {
+            return Err(why);
+        }
         awake::keep_awake(&self.shared, &self.client, machine, edit)
     }
 
@@ -1379,10 +1470,16 @@ impl Board for LiveBoard {
     }
 
     fn pin_post(&mut self, post: &str, side: bool) -> Result<(), String> {
+        if let Some(why) = self.withheld("the pin", self.post_thread(post).as_deref()) {
+            return Err(why);
+        }
         writes::pin(&self.shared, &self.client, post, side)
     }
 
     fn unpin_post(&mut self, post: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("the unpin", self.post_thread(post).as_deref()) {
+            return Err(why);
+        }
         writes::unpin(&self.shared, &self.client, post)
     }
 
@@ -1391,10 +1488,16 @@ impl Board for LiveBoard {
     }
 
     fn follow(&mut self, root: &str, on: bool) -> Result<(), String> {
+        if let Some(why) = self.withheld("following", self.post_thread(root).as_deref()) {
+            return Err(why);
+        }
         writes::follow(&self.shared, &self.client, root, on)
     }
 
     fn stop_control(&mut self, pane: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("stopping control", None) {
+            return Err(why);
+        }
         writes::stop(&self.shared, &self.client, pane)
     }
 
@@ -1403,22 +1506,41 @@ impl Board for LiveBoard {
     }
 
     fn save_mcp_server(&mut self, draft: next_board::McpDraft, adding: bool) -> Result<(), String> {
+        if let Some(why) = self.withheld("an MCP server", None) {
+            return Err(why);
+        }
         mcp_writes::save(&self.shared, &self.client, draft, adding)
     }
 
     fn remove_mcp_server(&mut self, name: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("removing an MCP server", None) {
+            return Err(why);
+        }
         mcp_writes::remove(&self.shared, &self.client, name)
     }
 
     fn delete_file(&mut self, file: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("deleting a file", None) {
+            return Err(why);
+        }
         file_writes::delete(&self.shared, &self.client, file)
     }
 
     fn share_file(&mut self, file: &str, version: Option<&str>, to: next_board::ShareTo, text: &str) -> Result<(), String> {
+        let into = match &to {
+            next_board::ShareTo::Thread(t) => Some(t.as_str()),
+            next_board::ShareTo::NewThread { .. } => None,
+        };
+        if let Some(why) = self.withheld("sharing a file", into) {
+            return Err(why);
+        }
         file_writes::share(&self.shared, &self.client, file, version, to, text)
     }
 
     fn create_request(&mut self, kind: &str, params: Value) -> Result<(), String> {
+        if let Some(why) = self.withheld("asking the Mac", None) {
+            return Err(why);
+        }
         file_writes::request(&self.shared, &self.client, kind, params)
     }
 
@@ -1479,14 +1601,23 @@ impl Board for LiveBoard {
     }
 
     fn move_task(&mut self, task: &str, state: &str) -> Option<Task> {
+        if self.withheld("moving a task", None).is_some() {
+            return None;
+        }
         task_writes::move_task(&self.shared, &self.client, task, state, false)
     }
 
     fn undo_move(&mut self, task: &str, back: &str) -> Option<Task> {
+        if self.withheld("undoing a move", None).is_some() {
+            return None;
+        }
         task_writes::move_task(&self.shared, &self.client, task, back, true)
     }
 
     fn replan(&mut self, item: &str, end: next_board::PlanEnd, day: Option<next_board::Ymd>) -> Result<(), String> {
+        if let Some(why) = self.withheld("the plan's dates", None) {
+            return Err(why);
+        }
         task_writes::replan(&self.shared, &self.client, item, end, day)
     }
 
@@ -1511,6 +1642,9 @@ impl Board for LiveBoard {
     }
 
     fn set_config(&mut self, values: Vec<(String, serde_json::Value)>) -> Result<(), String> {
+        if let Some(why) = self.withheld("a setting", None) {
+            return Err(why);
+        }
         config_writes::set_config(&self.shared, &self.client, values)
     }
 

@@ -177,6 +177,8 @@ pub(crate) fn call(inner: &Inner, method: &str, mut req: Value) -> Result<Value,
     if !req.is_object() {
         return Err(Error::Request(format!("{method}: a request is an object, not {req}")));
     }
+    // before anything is asked of core, even the workspace: a write it may not send never leaves (guard.rs)
+    crate::guard::check(&inner.effective_writes(), &d.method, &req, &inner.token, &|m, r| call(inner, m, r))?;
     if in_workspace(d).map_err(bad)? && req.get("workspace").is_none() {
         req["workspace"] = json!({"id": workspace(inner)?});
     }

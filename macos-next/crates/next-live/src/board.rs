@@ -7,7 +7,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-pub use pointman_client::Writes;
+pub use pointman_client::{Writes, lock_process};
 
 use crate::{Launch, LiveBoard};
 
@@ -35,13 +35,128 @@ pub fn status(url: &str, writes: &Writes) -> String {
 /// The board at `url`, signed in with `token`, under `writes`. No device key is registered while it's read-only
 /// (terminals need it, and they're writes).
 pub fn open(url: &str, token: &str, writes: &Writes) -> Launch {
-    let board = LiveBoard::open(url.trim(), token);
+    let board = open_board(url, token, writes);
     Launch { board: Rc::new(RefCell::new(board)), status: Some(status(url, writes)), test_board: None, sign_in: None }
+}
+
+/// The board itself: its client held to `writes` before it makes a single call, and the board to the same.
+pub fn open_board(url: &str, token: &str, writes: &Writes) -> LiveBoard {
+    let client = pointman_client::Client::new(url.trim(), token).with_writes(writes.clone());
+    LiveBoard::with_client(client).with_address(url).with_writes(writes.clone())
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
+    use next_board::{Board, Outgoing, ShareTo};
+    use serde_json::{Value, json};
+
     use super::*;
+
+    fn until(what: &str, mut ok: impl FnMut() -> bool) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !ok() {
+            assert!(Instant::now() < end, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    }
+
+    /// A stand-in core with one channel and two threads (thr_9 and thr_8), that takes any write; every request it
+    /// gets is kept.
+    fn core() -> (String, next_device::stand_in::Seen) {
+        next_device::stand_in::core(|method, path, req| {
+            let (route, _) = path.split_once('?').unwrap_or((path, ""));
+            match (method, route) {
+                ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                ("GET", "/v1/workspaces/ws_1/channels") => {
+                    (200, json!({"channels": [{"id": "ch_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}]}))
+                }
+                ("GET", "/v1/workspaces/ws_1/threads") => (
+                    200,
+                    json!({"threads": [{"id": "thr_9", "title": "Scratch", "channel": {"id": "ch_2"}, "unread": 2},
+                                       {"id": "thr_8", "title": "Planning", "channel": {"id": "ch_2"}, "unread": 1}]}),
+                ),
+                ("GET", "/v1/workspaces/ws_1/posts") => (
+                    200,
+                    json!({"posts": [{"id": "post_1", "thread": {"id": "thr_9"}, "author": {"id": "mem_5", "name": "velocity"},
+                                      "blocks": [{"text": {"markdown": "first"}}]}]}),
+                ),
+                ("POST", "/v1/workspaces/ws_1/posts") => (
+                    201,
+                    json!({"post": {"id": "post_3", "thread": req["thread"], "author": {"id": "mem_1", "name": "james"}, "blocks": req["blocks"]}}),
+                ),
+                _ => (200, json!({})),
+            }
+        })
+    }
+
+    fn heard(seen: &next_device::stand_in::Seen) -> Vec<(String, String, Value)> {
+        seen.lock().unwrap().iter().filter(|(m, _, _)| m != "GET").cloned().collect()
+    }
+
+    fn loaded(writes_: &Writes) -> (LiveBoard, next_device::stand_in::Seen) {
+        let (url, seen) = core();
+        let b = open_board(&url, "tok", writes_);
+        until("the first load", || b.loaded());
+        b.threads("ch_2");
+        until("the channel's threads", || b.threads("ch_2").len() == 2);
+        b.posts("thr_9");
+        until("the thread's posts", || b.posts("thr_9").len() == 1);
+        (b, seen)
+    }
+
+    /// VEL-44's lock: read-only on by default. A send, an edit (a task's move, a setting) and a delete are each refused
+    /// by the board before anything changes, saying so on the status line, and none reaches core; marking a thread read
+    /// zeroes it here and tells core nothing. Reads still load.
+    #[test]
+    fn read_only_refuses_a_send_an_edit_and_a_delete_and_core_hears_none() {
+        let (mut b, seen) = loaded(&writes(None));
+        assert_eq!(b.writes(), &Writes::None);
+        let before = b.posts("thr_9");
+        let sent = b.send("thr_9", Outgoing { text: "hi".into(), ..Default::default() });
+        assert_eq!(sent.unwrap_err().0, "Not sent: Next is read-only (your post)");
+        assert!(b.reply("thr_9", "hi").is_none());
+        assert_eq!(b.posts("thr_9"), before, "nothing shown as sent");
+        assert!(b.move_task("VEL-44", "Done").is_none(), "an edit");
+        assert!(b.set_config(vec![("app.theme".into(), json!("night"))]).unwrap_err().contains("read-only"), "an edit");
+        assert!(b.delete_file("file_7").unwrap_err().contains("read-only"), "a delete");
+        assert!(b.share_file("file_7", None, ShareTo::Thread("thr_9".into()), "look").is_err());
+        assert!(b.start_thread("ch_2", "New", "words").is_err());
+        assert!(b.run_command("spawn", "x claude", Some("thr_9")).is_err());
+        b.read("thr_9");
+        assert_eq!(b.threads("ch_2").iter().find(|t| t.id == "thr_9").unwrap().unread, 0, "read here");
+        let said = b.take_refused();
+        assert_eq!(said.len(), 8, "{said:?}");
+        assert!(said.iter().all(|l| l.starts_with("Not sent: Next is read-only (")), "{said:?}");
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(heard(&seen).is_empty(), "core heard no write: {:?}", heard(&seen));
+        b.refresh();
+        until("a read after", || seen.lock().unwrap().len() > 4);
+        assert!(heard(&seen).is_empty());
+    }
+
+    /// With [board] writes naming a thread: a send there reaches core and shows; a send anywhere else, and every write
+    /// that isn't in a thread, is refused; a read mark goes only for that thread.
+    #[test]
+    fn a_writes_thread_lets_through_its_own_sends_and_nothing_else() {
+        let (mut b, seen) = loaded(&writes(Some("thr_9")));
+        assert!(b.send("thr_8", Outgoing { text: "hi".into(), ..Default::default() }).is_err(), "another thread");
+        assert!(b.delete_file("file_7").is_err(), "not in a thread");
+        assert!(b.move_task("VEL-44", "Done").is_none());
+        let said = b.take_refused();
+        assert!(said.iter().all(|l| l.starts_with("Not sent: Next writes only in thr_9 (")) && said.len() == 3, "{said:?}");
+        b.read("thr_8");
+        let post = b.send("thr_9", Outgoing { text: "hello".into(), ..Default::default() }).expect("its own thread");
+        assert_eq!(post.id, "post_3");
+        b.read("thr_9");
+        until("the read mark", || heard(&seen).len() == 2);
+        std::thread::sleep(Duration::from_millis(200));
+        let w = heard(&seen);
+        assert_eq!(w.len(), 2, "{w:?}");
+        assert_eq!((w[0].0.as_str(), w[0].1.as_str(), &w[0].2["thread"]["id"]), ("POST", "/v1/workspaces/ws_1/posts", &json!("thr_9")));
+        assert!(w[1].1.contains("thr_9"), "the read mark is thr_9's: {w:?}");
+    }
 
     #[test]
     fn writes_are_off_unless_a_thread_is_named() {

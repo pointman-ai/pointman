@@ -1,6 +1,21 @@
 //! What a client may send (VEL-44: Pointman Next on James's own board). A client writes whatever it's asked unless
-//! it's given [`Writes::None`] (only named reads go out) or [`Writes::Thread`] (named reads, and the writes that land
-//! in that one thread).
+//! it's given [`Writes::None`] (only the named reads in [`READS`] go out) or [`Writes::Thread`] (those reads, and the
+//! few writes that land in that one thread). A call that isn't let through never leaves the machine: it comes back as
+//! [`Error::Withheld`].
+//!
+//! Reads are let through by name, never by HTTP method: some reads go out as POST, and some calls that look like reads
+//! change something (TakeInbox takes your inbox's items, UpdateThreadReadState marks a thread read). A method that
+//! isn't in [`READS`] is a write, whatever its verb.
+//!
+//! Two places can say it, and the stricter wins: the client's own ([`crate::Client::with_writes`]), and the process's
+//! ([`lock_process`]), which an app sets once at launch and nothing can loosen after, so a client made anywhere in it
+//! (a crate that makes its own) is held too.
+
+use std::sync::OnceLock;
+
+use serde_json::{Value, json};
+
+use crate::Error;
 
 /// What a [`crate::Client`] may write.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -12,4 +27,217 @@ pub enum Writes {
     None,
     /// the named reads, and writes in this thread only (its id)
     Thread(String),
+}
+
+/// The methods that only read: each one's handler in core read through (VEL-44's audit), none changing what anyone
+/// sees as it answers. Two do write something of core's own: GetTrace keeps the runs it works out in a cache table
+/// (`run_turns`, as it does for every app that opens Traces), and ListNeedsYou notes an audit row, but only for a
+/// node's token sending `Pointman-Reads-As: owner`, which this client never sends. Every call with a token also
+/// stamps its last use (core's sign-in check), whatever the method. Anything not here is a write.
+pub const READS: &[&str] = &[
+    "GetConfig",
+    "GetFile",
+    "GetMe",
+    "GetPost",
+    "GetThread",
+    "GetTrace",
+    "GetWorkflow",
+    "GetWorkflowSchema",
+    "GetWorkspace",
+    "ListChannels",
+    "ListDevices",
+    "ListEpics",
+    "ListExtensions",
+    "ListFilePosts",
+    "ListFollows",
+    "ListInbox",
+    "ListMachines",
+    "ListMembers",
+    "ListNeedsYou",
+    "ListNodes",
+    "ListNotes",
+    "ListPanes",
+    "ListPostPins",
+    "ListPosts",
+    "ListProjects",
+    "ListSecrets",
+    "ListTasks",
+    "ListTerminals",
+    "ListThreadFiles",
+    "ListThreads",
+    "ListWorkflowEvents",
+    "ListWorkflows",
+];
+
+/// The writes [`Writes::Thread`] lets through, when they land in its thread: by the thread they name, or by their
+/// post's thread (asked of core first, with GetPost).
+const BY_THREAD: &[&str] = &["CreatePost", "UpdateThreadReadState"];
+const BY_POST: &[&str] = &["UpdatePost", "DeletePost", "CreateReaction", "DeleteReaction"];
+
+static PROCESS: OnceLock<Writes> = OnceLock::new();
+
+/// Holds every client in this process to `writes` from now on, its own setting or not. Once only: a second lock, even
+/// the same, is refused (Err: the one that holds), so nothing can loosen it.
+pub fn lock_process(writes: Writes) -> Result<(), Writes> {
+    PROCESS.set(writes).map_err(|_| PROCESS.get().cloned().unwrap_or_default())
+}
+
+/// What the process is held to; All until [`lock_process`].
+pub fn process() -> Writes {
+    PROCESS.get().cloned().unwrap_or_default()
+}
+
+/// The stricter of two: nothing beats a thread, which beats anything; two different threads are nothing.
+pub fn stricter(a: &Writes, b: &Writes) -> Writes {
+    match (a, b) {
+        (Writes::None, _) | (_, Writes::None) => Writes::None,
+        (Writes::Thread(x), Writes::Thread(y)) if x != y => Writes::None,
+        (Writes::Thread(x), _) | (_, Writes::Thread(x)) => Writes::Thread(x.clone()),
+        (Writes::All, Writes::All) => Writes::All,
+    }
+}
+
+/// Why it wasn't sent, as the app shows it.
+fn withheld(method: &str, writes: &Writes) -> Error {
+    Error::Withheld(match writes {
+        Writes::Thread(t) => format!("{method} not sent: Next writes only in {t}"),
+        _ => format!("{method} not sent: Next is read-only"),
+    })
+}
+
+/// The thread a request names (`{"thread": {"id"}}`, or its `post`'s thread when it carries one).
+fn thread_of(req: &Value) -> Option<&str> {
+    req.pointer("/thread/id").and_then(Value::as_str)
+}
+
+fn post_of(req: &Value) -> Option<&str> {
+    req.pointer("/post/id").and_then(Value::as_str)
+}
+
+/// Whether `method` with `req` may go out under `writes`, on a client signed in with `token`. `ask` reads a post's
+/// thread from core (GetPost), for the writes that name only a post. Ok: send it; Err: it's withheld.
+pub fn check(
+    writes: &Writes,
+    method: &str,
+    req: &Value,
+    token: &str,
+    ask: &dyn Fn(&str, Value) -> Result<Value, Error>,
+) -> Result<(), Error> {
+    if *writes == Writes::All || READS.contains(&method) {
+        return Ok(());
+    }
+    // the trade of a pairing code for this app's own token: nothing is signed in to write with yet
+    if method == "CreateApp" && token.is_empty() && req.get("grant").is_none() {
+        return Ok(());
+    }
+    let Writes::Thread(only) = writes else { return Err(withheld(method, writes)) };
+    let lands = if BY_THREAD.contains(&method) {
+        thread_of(req) == Some(only.as_str())
+    } else if BY_POST.contains(&method) {
+        match post_of(req) {
+            Some(post) => {
+                let got = ask("GetPost", json!({"post": {"id": post}}))?;
+                let thread = got.pointer("/post/thread/id").or_else(|| got.pointer("/thread/id")).and_then(Value::as_str);
+                thread == Some(only.as_str())
+            }
+            None => false,
+        }
+    } else {
+        false
+    };
+    if lands { Ok(()) } else { Err(withheld(method, writes)) }
+}
+
+/// Whether frames may go up the stream (a terminal's keys, a pane's edits): only with every write allowed.
+pub fn frames(writes: &Writes) -> bool {
+    *writes == Writes::All
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use super::*;
+
+    fn no_ask(_: &str, _: Value) -> Result<Value, Error> {
+        panic!("asked core")
+    }
+
+    fn is_withheld(r: Result<(), Error>) -> bool {
+        matches!(r, Err(Error::Withheld(_)))
+    }
+
+    /// Every read Next makes is in READS and is a method of the API; nothing that writes is.
+    #[test]
+    fn the_reads_are_the_apis_and_none_of_them_writes() {
+        for r in READS {
+            assert!(crate::http::door_of(r).is_ok(), "{r} isn't a method of the API");
+        }
+        for w in ["TakeInbox", "UpdateThreadReadState", "CreatePost", "UpdatePost", "DeletePost", "OpenDm", "TestWorkflow", "CreateDevice", "RunCommand", "CreateJob"] {
+            assert!(!READS.contains(&w), "{w} writes");
+        }
+    }
+
+    /// Read-only: a send, an edit and a delete are withheld, and so is a call that looks like a read but takes
+    /// something (TakeInbox) or marks something (UpdateThreadReadState); reads go.
+    #[test]
+    fn read_only_withholds_every_write_and_lets_reads_go() {
+        let w = Writes::None;
+        let send = json!({"thread": {"id": "thr_1"}, "blocks": [{"text": {"markdown": "hi"}}]});
+        assert!(is_withheld(check(&w, "CreatePost", &send, "tok", &no_ask)), "a send");
+        assert!(is_withheld(check(&w, "UpdatePost", &json!({"post": {"id": "post_1"}}), "tok", &no_ask)), "an edit");
+        assert!(is_withheld(check(&w, "DeletePost", &json!({"post": {"id": "post_1"}}), "tok", &no_ask)), "a delete");
+        assert!(is_withheld(check(&w, "TakeInbox", &json!({}), "tok", &no_ask)), "looks like a read, takes the inbox");
+        assert!(is_withheld(check(&w, "UpdateThreadReadState", &json!({"thread": {"id": "thr_1"}}), "tok", &no_ask)));
+        assert!(is_withheld(check(&w, "NoSuchMethod", &json!({}), "tok", &no_ask)), "not named: a write");
+        assert!(check(&w, "ListPosts", &json!({"thread": {"id": "thr_1"}}), "tok", &no_ask).is_ok());
+        assert!(check(&w, "GetMe", &json!({}), "tok", &no_ask).is_ok());
+        let said = check(&w, "CreatePost", &send, "tok", &no_ask).unwrap_err().to_string();
+        assert_eq!(said, "CreatePost not sent: Next is read-only");
+    }
+
+    /// A pairing code's trade for a token goes while read-only, and only with no token and no grant.
+    #[test]
+    fn only_a_pairing_with_no_token_goes_while_read_only() {
+        let w = Writes::None;
+        let pair = json!({"app": {"name": "Mac (Pointman Next)"}, "pairingCode": "abcdefgh"});
+        assert!(check(&w, "CreateApp", &pair, "", &no_ask).is_ok());
+        assert!(is_withheld(check(&w, "CreateApp", &pair, "tok", &no_ask)), "signed in already: a new app is a write");
+        assert!(is_withheld(check(&w, "CreateApp", &json!({"app": {}, "grant": "jwt"}), "", &no_ask)));
+    }
+
+    /// One thread: its sends and its posts' edits go; another thread's, and every other write, are withheld.
+    #[test]
+    fn a_thread_lets_through_only_its_own_writes() {
+        let w = Writes::Thread("thr_9".into());
+        let asked = RefCell::new(vec![]);
+        let ask = |m: &str, req: Value| -> Result<Value, Error> {
+            asked.borrow_mut().push((m.to_string(), req.clone()));
+            let thread = if req["post"]["id"] == "post_in" { "thr_9" } else { "thr_1" };
+            Ok(json!({"post": {"id": req["post"]["id"], "thread": {"id": thread}}}))
+        };
+        assert!(check(&w, "CreatePost", &json!({"thread": {"id": "thr_9"}}), "tok", &ask).is_ok());
+        assert!(is_withheld(check(&w, "CreatePost", &json!({"thread": {"id": "thr_1"}}), "tok", &ask)));
+        assert!(is_withheld(check(&w, "CreatePost", &json!({}), "tok", &ask)), "no thread named");
+        assert!(check(&w, "UpdatePost", &json!({"post": {"id": "post_in"}}), "tok", &ask).is_ok());
+        assert!(is_withheld(check(&w, "DeletePost", &json!({"post": {"id": "post_out"}}), "tok", &ask)));
+        assert_eq!(asked.borrow()[0], ("GetPost".to_string(), json!({"post": {"id": "post_in"}})));
+        assert!(is_withheld(check(&w, "TakeInbox", &json!({}), "tok", &ask)));
+        assert!(is_withheld(check(&w, "CreateTask", &json!({"thread": {"id": "thr_9"}}), "tok", &ask)), "only a post's writes");
+        let said = check(&w, "CreatePost", &json!({"thread": {"id": "thr_1"}}), "tok", &ask).unwrap_err().to_string();
+        assert_eq!(said, "CreatePost not sent: Next writes only in thr_9");
+    }
+
+    #[test]
+    fn the_stricter_of_two_wins() {
+        let t = |s: &str| Writes::Thread(s.into());
+        assert_eq!(stricter(&Writes::All, &Writes::All), Writes::All);
+        assert_eq!(stricter(&Writes::All, &Writes::None), Writes::None);
+        assert_eq!(stricter(&t("a"), &Writes::All), t("a"));
+        assert_eq!(stricter(&Writes::All, &t("a")), t("a"));
+        assert_eq!(stricter(&t("a"), &Writes::None), Writes::None);
+        assert_eq!(stricter(&t("a"), &t("a")), t("a"));
+        assert_eq!(stricter(&t("a"), &t("b")), Writes::None);
+        assert!(frames(&Writes::All) && !frames(&Writes::None) && !frames(&t("a")));
+    }
 }

@@ -16,12 +16,14 @@ pub enum Error {
     Stream(String),
     /// The events stream was too far behind to replay: reload what it shows; it follows from this event on.
     Gap(String),
+    /// Not sent: the client may not write it (guard.rs's [`crate::Writes`]). Nothing left the machine.
+    Withheld(String),
 }
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Error::Request(m) | Error::Network(m) | Error::Decode(m) | Error::Refused(m) | Error::Stream(m) => {
+            Error::Request(m) | Error::Network(m) | Error::Decode(m) | Error::Refused(m) | Error::Stream(m) | Error::Withheld(m) => {
                 f.write_str(m)
             }
             Error::Status { status, message, .. } => write!(f, "core: {status} {message}"),
