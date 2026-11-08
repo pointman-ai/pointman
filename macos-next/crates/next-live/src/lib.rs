@@ -9,6 +9,7 @@ mod awake;
 mod config_writes;
 mod create;
 mod file_writes;
+mod files;
 pub mod local;
 mod mcp_writes;
 mod media;
@@ -91,6 +92,10 @@ enum Want {
     Workflow(String),
     /// a kept revision of a workflow's file (GetWorkflow {revision}): (name, revision)
     WorkflowRevision(String, i32),
+    /// a thread's files (ListThreadFiles; files.rs)
+    ThreadFiles(String),
+    /// a file, its notes and the posts it's on (GetFile, ListNotes, ListFilePosts; files.rs)
+    File(String),
     Stop,
 }
 
@@ -168,6 +173,10 @@ struct State {
     epics: HashMap<String, Vec<Epic>>,
     /// everything added to the workspace (ListExtensions), MCP servers' saves shown at once; None until core has said
     extensions: Option<Vec<pb::Extension>>,
+    /// thread id -> its files, as ListThreadFiles gave them (files.rs)
+    thread_files: HashMap<String, pb::ListThreadFilesResponse>,
+    /// file id -> it, its notes and the posts it's on, as last read (files.rs)
+    files: HashMap<String, files::Read>,
 }
 
 struct Shared {
@@ -373,6 +382,19 @@ impl LiveBoard {
             .unwrap();
     }
 
+    /// A file as last read (files.rs); None until it's come, asked for then.
+    fn file_read(&self, id: &str) -> Option<files::Read> {
+        let st = self.shared.state.lock().unwrap();
+        match st.files.get(id) {
+            Some(r) => Some(r.clone()),
+            None => {
+                drop(st);
+                self.shared.want_once(Want::File(id.to_string()));
+                None
+            }
+        }
+    }
+
     /// Keeps files' bytes in `dir` in place of `~/Library/Application Support/Pointman Next/offline` (tests).
     pub fn with_media_dir(self, dir: std::path::PathBuf) -> LiveBoard {
         self.shared.media.set_dir(dir);
@@ -568,6 +590,13 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
                     eprintln!("pointman-next: {root}'s side thread: {e}");
                 }
             }
+            // and the threads' files it read (a thread that's gone isn't the board's failing either)
+            let kept = files::reload(&mut shared.state.lock().unwrap());
+            for w in kept {
+                if let Err(e) = serve(shared, client, &w) {
+                    eprintln!("pointman-next: {w:?}: {e}");
+                }
+            }
             // terminals and the device are owners' and a device's app's: a refusal there isn't the board's
             if let Err(e) = terminals_of(shared, client) {
                 eprintln!("pointman-next: your terminals: {e}");
@@ -607,6 +636,8 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::WorkflowRevision(n, r) => workflow_writes::revision_of(shared, client, n, *r),
         Want::Tasks(p) => tasks_of(shared, client, p),
         Want::Epics(p) => task_writes::epics_of(shared, client, p),
+        Want::ThreadFiles(t) => files::thread_files_of(shared, client, t),
+        Want::File(f) => files::file_of(shared, client, f),
         Want::Attention => attention(shared, client),
         Want::Read(t) => {
             let _: Value = call(client, "UpdateThreadReadState", json!({"thread": ws(t)}))?;
@@ -795,6 +826,8 @@ fn apply(shared: &Shared, event: pb::Event) {
         Some(P::PostCreated(p)) => {
             let p = *p;
             if let Some(post) = p.post.into_option() {
+                // its thread's files, and the files it shows, again (files.rs)
+                files::post_moved(shared, &thread, Some(&post));
                 sides::keep(shared, post, p.activity.into_option());
             }
             shared.changed();
@@ -808,6 +841,7 @@ fn apply(shared: &Shared, event: pb::Event) {
         // in place, wherever it's shown: the main stream, its side thread
         Some(P::PostEdited(p)) => {
             let p = *p;
+            files::post_moved(shared, &thread, p.post.as_option());
             sides::changed(shared, p.post.into_option(), p.activity.into_option());
             shared.changed();
         }
@@ -824,6 +858,7 @@ fn apply(shared: &Shared, event: pb::Event) {
             }
         }
         Some(P::PostDeleted(p)) => {
+            files::post_moved(shared, &thread, None);
             let again = {
                 let st = shared.state.lock().unwrap();
                 let mut again = p.post.as_option().map(|d| sides::holding(&st, &d.id)).unwrap_or_default();
@@ -1359,6 +1394,31 @@ impl Board for LiveBoard {
 
     fn web_url(&self, url: &str) -> Option<String> {
         next_board::file_writes::absolute(&self.address, url)
+    }
+
+    /// A thread's files as ListThreadFiles gave them; none until they've come (files.rs).
+    fn thread_files(&self, thread: &str) -> pb::ListThreadFilesResponse {
+        let st = self.shared.state.lock().unwrap();
+        match st.thread_files.get(thread) {
+            Some(got) => got.clone(),
+            None => {
+                drop(st);
+                self.shared.want_once(Want::ThreadFiles(thread.to_string()));
+                pb::ListThreadFilesResponse::default()
+            }
+        }
+    }
+
+    fn file(&self, id: &str) -> Option<pb::File> {
+        self.file_read(id).and_then(|r| r.file)
+    }
+
+    fn notes(&self, file: &str) -> Vec<pb::Note> {
+        self.file_read(file).map(|r| r.notes).unwrap_or_default()
+    }
+
+    fn file_posts(&self, file: &str) -> Vec<pb::FilePost> {
+        self.file_read(file).map(|r| r.posts).unwrap_or_default()
     }
 
     /// The bytes once they're here; until then one fetch starts behind it (media.rs).
