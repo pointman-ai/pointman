@@ -191,12 +191,18 @@ impl ThreadView {
 
     /// shows another thread
     pub fn open(&mut self, thread: &str, cx: &mut Context<Self>) {
+        self.open_in_draw(thread, cx);
+        cx.notify();
+    }
+
+    /// `open`, from inside a frame's draw that draws this view afresh after it (the app's `Window::redraw_in_this_frame`):
+    /// no notify, which made mid-draw would draw it once more in the next frame
+    pub fn open_in_draw(&mut self, thread: &str, cx: &mut Context<Self>) {
         let s1 = gpui::frame_stats::span("open: fresh_ctx");
         self.ctx = Rc::new(self.fresh_ctx(thread));
         drop(s1);
         self.load(thread);
         self.status_changed(cx);
-        cx.notify();
     }
 
     /// the thread's status lines as loaded: an open pill whose lines changed folds
@@ -256,12 +262,17 @@ impl ThreadView {
     /// shows the open thread again from what the board holds now, keeping the selection (the app has refreshed the
     /// board already)
     pub fn reload_quiet(&mut self, cx: &mut Context<Self>) {
+        self.reload_in_draw(cx);
+        cx.notify();
+    }
+
+    /// `reload_quiet` from inside a draw that draws this view afresh after it (see `open_in_draw`)
+    pub fn reload_in_draw(&mut self, cx: &mut Context<Self>) {
         let id = self.ctx.thread.clone();
         let sel = self.selected;
         self.load(&id);
         self.status_changed(cx);
         self.selected = sel.filter(|i| *i < self.posts.len());
-        cx.notify();
     }
 
     pub fn select(&mut self, ix: Option<usize>, cx: &mut Context<Self>) {
@@ -292,11 +303,16 @@ impl ThreadView {
     /// the newest). Put there exactly, whatever rows between have been drawn: `scroll_to_reveal_item` counts a row not
     /// drawn yet as no height, so going far down a long thread it stops short.
     pub fn land(&mut self, ix: usize, cx: &mut Context<Self>) {
+        self.land_in_draw(ix);
+        cx.notify();
+    }
+
+    /// `land` from inside a draw that draws this view afresh after it (see `open_in_draw`)
+    pub fn land_in_draw(&mut self, ix: usize) {
         if ix < self.posts.len() {
             self.selected = Some(ix);
             self.list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: px(0.) });
         }
-        cx.notify();
     }
 
     /// To the newest post: the list's end, exactly (as `land`)
@@ -780,6 +796,42 @@ mod tests {
             assert!(seen > 0, "posts were drawn");
             assert!(!v.ctx().text_regions().is_empty(), "the text map has the words on screen");
         });
+    }
+
+    /// VEL-61: a frame builds the posts it shows, never the thread. Opening a 1,000-post thread (a click) builds those on
+    /// screen and at most 2 more; a jump to its middle or its oldest may also build, once, the posts in the list's 600 pt
+    /// overdraw above and below, to measure them; drawn again, exactly those on screen. A view that built every post, a
+    /// list told to measure all, or a much bigger overdraw fails.
+    #[gpui::test]
+    fn a_1000_post_thread_builds_only_the_posts_in_view(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::bench_fixture(1000);
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        cx.simulate_resize(gpui::size(px(900.), px(800.)));
+        // `act` draws its own frame (GPUI's test platform draws a window as an update's effects flush): what it built,
+        // against the posts it put on screen, with `more` allowed besides
+        let frame = |cx: &mut gpui::VisualTestContext, near: usize, more: usize, at: &str, act: &dyn Fn(&mut gpui::VisualTestContext)| {
+            let _ = gpui::frame_stats::take_renders();
+            act(cx);
+            let built = gpui::frame_stats::take_renders().into_iter().find(|(n, _)| *n == "posts: item built").map_or(0, |(_, c)| c as usize);
+            view.read_with(cx, |v, _| {
+                assert_eq!(v.posts().len(), 1000);
+                let viewport = v.list_viewport();
+                let rects = v.ctx().rects.borrow();
+                let seen = v.ctx().seen.borrow();
+                let in_view = seen.keys().filter(|b| rects.get(b).is_some_and(|r| r.intersects(&viewport))).count();
+                assert!(built > 0 && in_view > 0, "{at}: the frame drew posts ({built} built, {in_view} on screen)");
+                assert!(built <= in_view + more, "{at}: {built} posts built for {in_view} on screen");
+                let far: Vec<usize> = seen.values().copied().filter(|i| i.abs_diff(near) > 12).collect();
+                assert!(far.is_empty(), "{at}: posts built far from the ones shown: {far:?}");
+            });
+        };
+        frame(cx, 999, 2, "opened at the newest", &|cx| view.update(cx, |v, cx| v.open("thr_28818", cx)));
+        frame(cx, 999, 0, "the newest drawn again", &|cx| cx.update(|window, cx| window.draw(cx).clear()));
+        frame(cx, 500, 8, "a jump to the middle", &|cx| view.update(cx, |v, cx| v.land(500, cx)));
+        frame(cx, 500, 0, "the middle drawn again", &|cx| cx.update(|window, cx| window.draw(cx).clear()));
+        frame(cx, 0, 8, "a jump to the oldest", &|cx| view.update(cx, |v, cx| v.land(0, cx)));
+        frame(cx, 0, 0, "the oldest drawn again", &|cx| cx.update(|window, cx| window.draw(cx).clear()));
     }
 
     #[gpui::test]

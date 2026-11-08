@@ -1646,7 +1646,7 @@ impl Render for Root {
             window.focus(&self.focus); // Today's gone from the column: its keys come back to the window
         }
         let view = self.view_here(window, cx);
-        let posts_view = self.posts_here(cx);
+        let posts_view = self.posts_here(window, cx);
         let beside = if view.is_none() { self.terminals.beside(cx) } else { None };
         let (on_screen, other_view) = (self.place == Place::Terminals, self.shows_view() && self.place != Place::Terminals);
         let (_, panel_panes) = self.panel_terminals(cx);
@@ -1918,7 +1918,7 @@ impl Root {
     /// next-posts' thread view for the open thread: made the first time a thread is open, given to the window's
     /// accessibility tree, and pointed at the thread again when it changes or the board has new posts. The reply box is
     /// pointed at the thread too (without taking the keys: they stay where they were).
-    fn posts_here(&mut self, cx: &mut Context<Self>) -> Option<gpui::AnyView> {
+    fn posts_here(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::AnyView> {
         let _s = gpui::frame_stats::span("Root::posts_here");
         let Some(id) = self.current_thread() else { return self.posts_view.clone().map(Into::into) };
         let stale = std::mem::take(&mut self.posts_stale);
@@ -1926,6 +1926,8 @@ impl Root {
         if self.area != Area::Thread {
             self.ring_off(cx);
         }
+        // the view was pointed elsewhere in this frame (another thread, new posts, a post to land on): drawn afresh below
+        let mut moved = false;
         match self.posts_view.clone() {
             None => {
                 let v = cx.new(|cx| next_posts::ThreadView::new(self.board.clone(), &id, cx));
@@ -1950,32 +1952,46 @@ impl Root {
                     })
                 });
                 self.posts_view = Some(v);
+                moved = true;
             }
             Some(v) if stale || self.posts_thread.as_deref() != Some(&id) => {
+                moved = true;
                 let same = self.posts_thread.as_deref() == Some(&id);
+                // mid-draw: no notify (it would draw the posts again next frame); this frame draws them, below
                 v.update(cx, |v, cx| {
                     if same {
-                        v.reload_quiet(cx)
+                        v.reload_in_draw(cx)
                     } else {
-                        v.open(&id, cx)
+                        v.open_in_draw(&id, cx)
                     }
                 });
             }
             Some(_) => {}
         }
+        // The reply box follows the thread once this frame is out: its draft and picker aren't what a click waits to see
+        // (VEL-61: 0.66 ms of the click's frame on the Air). Keys typed after the click come after it.
         if self.reply_thread.as_deref() != Some(&id) {
-            let _s = gpui::frame_stats::span("posts_here: reply.open_quiet");
-            self.reply.update(cx, |r, cx| r.open_quiet(Target::thread(&id), cx));
+            let (reply, target) = (self.reply.clone(), Target::thread(&id));
+            cx.defer(move |cx| {
+                let _s = gpui::frame_stats::span("posts_here: reply.open_quiet");
+                reply.update(cx, |r, cx| r.open_quiet(target, cx));
+            });
             self.reply_thread = Some(id.clone());
         }
         self.posts_thread = Some(id);
         if let (Some(ix), Some(v)) = (self.reveal_post.take(), self.posts_view.clone()) {
-            v.update(cx, |v, cx| v.land(ix, cx));
+            v.update(cx, |v, _| v.land_in_draw(ix));
+            moved = true;
         }
         // The posts are drawn again only when they change or the window refreshes, so a keystroke in the reply box no longer
-        // draws the thread (VEL-56: typing's draw 12.8 ms to 6.6 ms). POINTMAN_NEXT_CACHE=0 turns it off.
+        // draws the thread (VEL-56: typing's draw 12.8 ms to 6.6 ms). POINTMAN_NEXT_CACHE=0 turns it off. Pointed elsewhere
+        // just now, they're drawn afresh in this very frame (VEL-61): changed mid-draw, a cached view would otherwise show
+        // what it showed before (the last thread's posts) for a frame.
         static CACHE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let cache = *CACHE.get_or_init(|| !std::env::var("POINTMAN_NEXT_CACHE").is_ok_and(|v| v == "0"));
+        if let (true, Some(v)) = (moved, &self.posts_view) {
+            window.redraw_in_this_frame(v.entity_id());
+        }
         self.posts_view.clone().map(|v| {
             let v = gpui::AnyView::from(v);
             if cache { v.cached(gpui::StyleRefinement::default().size_full()) } else { v }
@@ -2377,6 +2393,49 @@ mod tests {
 
     fn ids(cx: &mut gpui::VisualTestContext, window: gpui::WindowId) -> Vec<u64> {
         cx.update(|_, cx| a11y::nodes(cx, window).iter().map(|(id, _)| id.0).collect())
+    }
+
+    /// VEL-61: a click into a thread draws its posts in the click's own frame. The posts view is cached and pointed at
+    /// the thread while the frame draws; without `redraw_in_this_frame` that frame showed the last thread's posts.
+    #[gpui::test]
+    fn a_thread_click_shows_its_posts_in_its_own_frame(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(next_board::bench_fixture(1000), next_theme::settings::Settings::default(), window, cx)
+        });
+        cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+        };
+        root.update(cx, |r, _| r.open_place(Place::Channel("ch_2".into())));
+        draw(cx);
+        let ix = |t: &str| root.read_with(cx, |r, _| r.items.iter().position(|i| i.thread.as_deref() == Some(t)).unwrap());
+        let (big, small) = (ix("thr_28818"), ix("thr_30001"));
+        // the thread the posts view is on, and the posts it built in its last draw
+        let drawn = |cx: &mut gpui::VisualTestContext| {
+            root.read_with(cx, |r, cx| {
+                let v = r.posts_view().expect("the posts view").read(cx);
+                (v.thread_id().to_string(), v.ctx().seen.borrow().values().map(|i| v.posts()[*i].id.clone()).collect::<Vec<_>>())
+            })
+        };
+        for (to, newest) in [(small, None), (big, Some("post_b999")), (small, None), (big, Some("post_b999"))] {
+            // the click: its update ends with the frame GPUI's test platform draws for it
+            root.update(cx, |r, cx| {
+                r.open_item(to);
+                cx.notify();
+            });
+            let (thread, posts) = drawn(cx);
+            let want = root.read_with(cx, |r, _| r.current_thread()).unwrap();
+            assert_eq!(thread, want, "the view is on the clicked thread");
+            assert!(!posts.is_empty(), "{want}: the click's frame drew its posts");
+            if let Some(newest) = newest {
+                assert!(posts.iter().any(|p| p == newest), "{want}: its newest post on screen: {posts:?}");
+            }
+            draw(cx);
+        }
     }
 
     #[gpui::test]

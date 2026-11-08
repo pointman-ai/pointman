@@ -1304,6 +1304,13 @@ impl ContentMask<Pixels> {
 }
 
 impl Window {
+    /// Local patch (VEL-61): a view changed while this frame is being drawn, before its own turn to draw. A cached view
+    /// (`AnyView::cached`) then draws afresh in this frame instead of reusing what it drew last; a `notify` made during a
+    /// draw reaches a cached view only in the next frame, so it would show its old content for one frame.
+    pub fn redraw_in_this_frame(&mut self, view_id: EntityId) {
+        self.mark_view_dirty(view_id);
+    }
+
     fn mark_view_dirty(&mut self, view_id: EntityId) {
         // Mark ancestor views as dirty. If already in the `dirty_views` set, then all its ancestors
         // should already be dirty.
