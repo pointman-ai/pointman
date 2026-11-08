@@ -25,6 +25,7 @@ mod settings;
 mod sides;
 mod task_writes;
 pub mod board;
+pub mod sign_in;
 pub mod test_board;
 pub mod terminal;
 mod traces;
@@ -1570,6 +1571,21 @@ pub struct Launch {
 /// board when it knows a server and a token (`POINTMAN_SERVER` and `POINTMAN_TOKEN`), else the fixture.
 pub fn open_from_env(test_board: Option<&str>) -> Launch {
     open_from(test_board, &test_board::ThisMac)
+}
+
+/// The board the app opens, from the settings file. `[board] url` (`board`) comes first: James's own board as the app,
+/// signed in with the token Next kept when it was paired (sign_in.rs), under `[board] writes` (`writes`, board.rs);
+/// with no token yet, the fixture and `sign_in`, for the app to ask for a pairing link. Unset, as [`open_from_env`]:
+/// the test board, else POINTMAN_SERVER and POINTMAN_TOKEN, else the fixture.
+pub fn open_from_settings(board: Option<&str>, writes: Option<&str>, test_board: Option<&str>) -> Launch {
+    open_with(board, writes, test_board, &test_board::ThisMac)
+}
+
+fn open_with(board: Option<&str>, writes: Option<&str>, test_board: Option<&str>, here: &dyn test_board::Here) -> Launch {
+    match board.map(str::trim).filter(|u| !u.is_empty()) {
+        Some(url) => sign_in::launch(url, writes, here),
+        None => open_from(test_board, here),
+    }
 }
 
 fn open_from(test_board: Option<&str>, here: &dyn test_board::Here) -> Launch {
