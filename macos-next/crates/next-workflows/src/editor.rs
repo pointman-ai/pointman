@@ -9,7 +9,7 @@
 //! Saves wait for core's answer (`Board::save_workflow`, `saved`), as Swift's do: nothing shows as saved before it.
 
 use gpui::{AnyElement, Context, Entity, Focusable, FontWeight, Rgba, Window, div, prelude::*, rems};
-use next_board::workflow_writes::{CHANGED_SINCE, naming, says_on, setting, step_line, top_value};
+use next_board::workflow_writes::{naming, says_on, setting, step_line, top_value};
 use next_board::{Board, Workflow, WorkflowRun};
 use next_theme::Palette;
 use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
@@ -364,7 +364,7 @@ impl Editor {
     /// The summary's steps, once its dry run's in: None while it's on its way; Err what's wrong with the file.
     pub fn summary_steps(&self, board: &dyn Board) -> Option<Result<Vec<String>, String>> {
         let t = self.summary?;
-        board.tested(t).map(|r| r.map(|d| d.steps.iter().enumerate().map(|(i, s)| format!("{}. {}", i + 1, step_line(&s.would))).collect()))
+        board.tested(t).map(|r| r.map(|d| d.steps.iter().enumerate().map(|(i, s)| format!("{}. {}", i + 1, step_line(&s.would))).collect()).map_err(|r| r.line()))
     }
 
     /// Return on the summary: saved as you, once its steps are in.
@@ -427,7 +427,7 @@ impl Editor {
             }
             Err(e) => {
                 self.accepting = false;
-                self.message = Some(if e == CHANGED_SINCE { e } else { format!("Couldn't save it: {e}") });
+                self.message = Some(if e.status == 409 { e.line() } else { format!("Couldn't save it: {}", e.line()) });
                 None
             }
         }
@@ -438,7 +438,7 @@ impl Editor {
         let Some(t) = self.dry_run else { return vec!["⌃⌘↩ tries the file as it's typed: what each step would do, nothing done.".into()] };
         match board.tested(t) {
             None => vec!["Trying what each step would do…".into()],
-            Some(Err(why)) => vec![why],
+            Some(Err(why)) => vec![why.line()],
             Some(Ok(d)) if d.steps.is_empty() => vec!["A dry run. Nothing was done.".into(), "It has no steps to try.".into()],
             Some(Ok(d)) => std::iter::once("A dry run with a sample event. Nothing was done.".to_string())
                 .chain(d.steps.iter().enumerate().map(|(i, s)| format!("{}. {}", i + 1, step_line(&s.would))))

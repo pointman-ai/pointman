@@ -4,8 +4,17 @@
 //! nothing done), d d deletes it once asked ("Delete canary?"). Return says yes, Esc cancels; while one is up the other
 //! keys do nothing. Each change goes to the board (`Board::switch_workflow`, `delete_workflow`), shown at once.
 
-use next_board::workflow_writes::{DryRun, step_line, title_of};
+use next_board::workflow_writes::{DryRun, Refused, step_line, title_of};
 use next_board::{Board, pb::Workflow};
+
+/// A refused dry run's words, as Swift's switch sheet shows them: core's line, then each problem where it is.
+fn refused_words(r: &Refused) -> Vec<String> {
+    let problems = r.problems.iter().map(|p| match p.at.as_deref() {
+        Some(at) if !at.is_empty() => format!("{at}  {}", p.message),
+        _ => p.message.clone(),
+    });
+    std::iter::once(r.line()).chain(problems).collect()
+}
 
 /// A question or a dry run over the list.
 #[derive(Clone, Debug, PartialEq)]
@@ -91,7 +100,7 @@ impl Ask {
                 let title = format!("Switch on {}?", one_line(title));
                 match answer.flatten() {
                     None => Shown { title, words: vec!["Trying what each step would do…".into()], no: "Cancel", waiting: true, ..Default::default() },
-                    Some(Err(why)) => Shown { title, words: vec![why], no: "Cancel", ..Default::default() },
+                    Some(Err(why)) => Shown { title, words: refused_words(&why), no: "Cancel", ..Default::default() },
                     Some(Ok(d)) => Shown {
                         title,
                         words: vec!["What each step would do with the last event its trigger saw. Its runs act as you.".into()],
@@ -106,7 +115,7 @@ impl Ask {
                 let title = format!("Test {}", one_line(title));
                 match answer.flatten() {
                     None => Shown { title, words: vec!["Trying what each step would do…".into()], no: "Close", waiting: true, ..Default::default() },
-                    Some(Err(why)) => Shown { title, words: vec![why], no: "Close", ..Default::default() },
+                    Some(Err(why)) => Shown { title, words: refused_words(&why), no: "Close", ..Default::default() },
                     Some(Ok(d)) => {
                         let with = if d.event.is_empty() { "a sample event".to_string() } else { format!("this event: {}", step_line(&d.event)) };
                         let mut words = vec![format!("A dry run with {with}. Nothing was done.")];
@@ -138,4 +147,17 @@ impl Ask {
 /// Whitespace collapsed and `@`s broken, as Swift's `Workflows.name` does a title.
 fn one_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ").replace('@', "@\u{2060}")
+}
+
+#[cfg(test)]
+mod tests {
+    use next_board::workflow_writes::{Problem, Refused};
+
+    #[test]
+    fn a_refused_dry_run_says_cores_line_then_each_problem_where_it_is() {
+        let p = |at: &str, message: &str| Problem { at: Some(at.into()), message: message.into(), ..Default::default() };
+        let r = Refused::problems(vec![p("t", "Unknown kind trigger.cron."), p("", "No trigger node.")]);
+        assert_eq!(super::refused_words(&r), ["t: Unknown kind trigger.cron.; No trigger node.", "t  Unknown kind trigger.cron.", "No trigger node."]);
+        assert_eq!(super::refused_words(&Refused::from("core is down".to_string())), ["core is down"]);
+    }
 }
