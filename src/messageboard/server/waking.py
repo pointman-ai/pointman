@@ -791,7 +791,10 @@ def end_unreachable(conn, now: float | None = None) -> list[int]:
 
 def put_away(conn, agents: dict[str, dict]) -> list[tuple[str, int]]:
     """Resident sessions idle past their agent's limit, with no run going, are stopped; the next post
-    resumes them."""
+    resumes them. One grown past ROTATE_AT is stopped as soon as it's idle, and the next post starts it fresh
+    (MB-897: its node says its size at its run's end, as a `-p` run's, MB-684; shipwright's had reached 949k and
+    loupe's 735k, every call re-reading all of it). Its posts meanwhile wait for its channel, which is open no
+    longer, or go in the new session."""
     out = []
     moving = agent_moves.moving(conn)
     for s in conn.execute("""SELECT r.*, mc.name AS machine, m.handle FROM resident_sessions r
@@ -801,7 +804,8 @@ def put_away(conn, agents: dict[str, dict]) -> list[tuple[str, int]]:
         if a is None or a.get("machine") != s["machine"] or s["handle"] in moving:
             continue      # (one being moved is its nodes' to end and start)
         idle = float(a.get("idle_minutes") if a.get("idle_minutes") is not None else 30) * 60
-        if db.now() - (s["state_since"] or s["updated_at"]) < idle:
+        long = outgrown(conn, s["session_id"])
+        if not long and db.now() - (s["state_since"] or s["updated_at"]) < idle:
             continue
         busy = conn.execute("""SELECT 1 FROM agent_runs r JOIN members m ON m.id = r.member_id WHERE m.handle = ?
                                AND r.status IN ('running', 'cancelling')""", (s["handle"],)).fetchone()
@@ -811,5 +815,8 @@ def put_away(conn, agents: dict[str, dict]) -> list[tuple[str, int]]:
             rid = _queue(conn, "agent.stop", {"handle": s["handle"]}, s["machine"], None)
             conn.execute("UPDATE resident_sessions SET state = 'stopping' WHERE machine_id = ? AND member_id = ?",
                          (s["machine_id"], s["member_id"]))
+        if long:
+            log.info("waking: @%s's session is past %s tokens: stopped, its next post starts it fresh", s["handle"],
+                     ROTATE_AT)
         out.append((s["handle"], rid))
     return out

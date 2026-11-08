@@ -1640,11 +1640,19 @@ impl Waker {
     }
 
     fn finish_run(&self, run_id: i64, status: &'static str, error: Option<String>) {
-        self.finish(run_id, status, error, None)
+        self.finish(run_id, status, error, None, None)
     }
 
-    /// A run's end to core: with `limit` when it stopped at its account's limit (limits.rs).
-    fn finish(&self, run_id: i64, status: &'static str, error: Option<String>, limit: Option<crate::limits::Limit>) {
+    /// A run's end to core: with `limit` when it stopped at its account's limit (limits.rs), and `context`, its
+    /// session's size then (MB-897: core starts the next one fresh past 200k, as a `-p` run's, MB-684).
+    fn finish(
+        &self,
+        run_id: i64,
+        status: &'static str,
+        error: Option<String>,
+        limit: Option<crate::limits::Limit>,
+        context: Option<u64>,
+    ) {
         self.live.lock().unwrap().remove(&run_id);
         self.keep();
         let mut body = json!({"status": status});
@@ -1653,6 +1661,9 @@ impl Waker {
         }
         if let Some(l) = &limit {
             body["limit"] = l.json();
+        }
+        if let Some(tokens) = context {
+            body["context_tokens"] = tokens.into();
         }
         match &error {
             Some(e) => info!("run {run_id} {status}: {e}"),
@@ -2702,6 +2713,20 @@ impl Waker {
     }
 
     /// The conversation a kept session resumes: the id it was woken with, else its command line's `--resume`.
+    /// The context its session's last model call read, from its transcript (MB-897): a Claude Code session's,
+    /// which core rotates by. None when it can't tell (another client, no transcript yet).
+    fn context_of(&self, handle: &str, view: Option<&sessions::View>) -> Option<u64> {
+        let l = self.launched.lock().unwrap().get(handle).cloned();
+        if l.as_ref().is_some_and(|l| l.client != claude::CLIENT.name) {
+            return None;
+        }
+        let id = view.and_then(|v| v.session_id.clone()).or_else(|| l.as_ref().and_then(|l| self.session_of(l)))?;
+        let folder = l.map(|l| l.folder);
+        crate::runs::off_runtime(move || {
+            claude::last_context(&crate::moves::transcript(&crate::moves::claude_dir(), folder.as_deref(), &id)?)
+        })
+    }
+
     fn session_of(&self, l: &Launched) -> Option<String> {
         self.known.lock().unwrap().get(&l.handle).cloned().or_else(|| {
             l.argv.windows(2).find(|w| w[0] == "--resume").map(|w| w[1].clone()).filter(|id| valid_uuid(id))
@@ -2975,7 +3000,7 @@ impl Waker {
             // its shell never started its program (MB-801): the run fails saying what its terminal showed, though a
             // session that hadn't reported counted as working (starting), which would have ended it done
             if let Some(why) = view.and_then(|v| v.never_started.clone()) {
-                self.finish(r.run_id, "failed", Some(format!("@{}'s shell {why}", r.handle)), None);
+                self.finish(r.run_id, "failed", Some(format!("@{}'s shell {why}", r.handle)), None, None);
                 continue;
             }
             if matches!(state, State::Working | State::Blocked) && !r.seen_working {
@@ -3005,7 +3030,8 @@ impl Waker {
                         continue; // stopped, or given another turn, while its screen was read
                     }
                 }
-                self.finish(r.run_id, status, error, limit);
+                let context = self.context_of(&r.handle, view);
+                self.finish(r.run_id, status, error, limit, context);
             }
         }
         if changed {
