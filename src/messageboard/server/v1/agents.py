@@ -721,8 +721,9 @@ def node_agent_live(handle: str, body: NodeLiveSession, request: Request,
                     machine: str = Query(min_length=1, max_length=64), p=Depends(caller),
                     c: sqlite3.Connection = Depends(conn)) -> dict:
     """An agent's live session in a voice call (VOICE-6, docs/dev/call.md "Live sessions"), as the voice extension
-    starts it through its node: a run, in the call's thread, for the person whose call pane it joins. The answer is
-    what an `agent.wake` carries but its prompt and `resident` (waking.wake_params), with the agent's voice. While
+    starts it through its node: a run, in the call's thread, for the person whose call pane it joins, in a fresh
+    session (VOICE-49). The answer is what an `agent.wake` carries but `resident` (waking.wake_params), with the agent's
+    voice; its `prompt` is the call's primer (waking.call_primer), first in the session's system prompt. While
     the run goes, the agent's new posts wait (waking.tick); its node ends it as any run, and a person's Stop stops it.
     Only one of the node's own machine's agents, registered and not despawned (else 404), in an open call pane on
     that machine (else 404) whose person can see the thread (else 403), on a client that can go live and with no run
@@ -788,11 +789,15 @@ def node_agent_live(handle: str, body: NodeLiveSession, request: Request,
                              AND status IN ('running', 'cancelling') ORDER BY id DESC LIMIT 1""",
                           (agent["id"],)).fetchone()
         if going is None:
-            session = waking.start_session(c, h, waking.session_of(c, h), core_db.now())
+            # a fresh session for every call (VOICE-49; James, 22556 [42608]): resuming the agent's own made its first
+            # words wait while all of it loaded (735k tokens: 36 of call_15's first 39 s). It starts from the agent's
+            # newest posts instead, and is kept as its one session from then on, as MB-684's fresh ones are
+            session = waking.start_session(c, h, None, core_db.now())
             run = waking.create_live_run(c, agent["id"], ch["id"], root, session[0],
                                          "In a call in a DM" if ch["kind"] == "dm" else f"In a call in #{ch['name']}",
                                          where, person, machine)
-            params = waking.wake_params(c, agent["id"], h, a, run, root, session)
+            params = {**waking.wake_params(c, agent["id"], h, a, run, root, session),
+                      "prompt": waking.call_primer(c, agent["id"], h, ws)}
     if going is not None:
         # it joins once that run ends, as the words say: core's tick invites it then (VOICE-39; James, 22556 [23195])
         from ...typed import calls as typed_calls
