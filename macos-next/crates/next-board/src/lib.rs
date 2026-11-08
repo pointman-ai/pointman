@@ -929,6 +929,35 @@ pub trait Board {
         Err(writes::CANT.into())
     }
 
+    // ---- the workflow editor's (Swift's WorkflowEditor: Make, Test and Log over one workflow's file)
+
+    /// A revision of a workflow's file (`GetWorkflow {workflow, revision}`): the one that runs, read beside an agent's
+    /// draft. None until it's been read (asking for it reads it), or when there's none.
+    fn workflow_revision(&self, _name: &str, _revision: i32) -> Option<GetWorkflowResponse> {
+        None
+    }
+    /// A dry run of a file as typed, saved or not (`TestWorkflow {workflow, text}`; a new one's name is "new"): what
+    /// each step would do with the last event its trigger saw, nothing done. Its answer by the ticket (`tested`).
+    fn test_workflow_text(&mut self, _name: &str, _text: &str) -> Result<u64, String> {
+        Err(writes::CANT.into())
+    }
+    /// A person's save (`SaveWorkflow {workflow, text, revision}`, revision 0 for a new one): saved, a file that says
+    /// `on = true` runs as you. Not shown before core answers (the editor waits, as Swift's): its answer comes by the
+    /// ticket (`saved`), and `workflows()` and `workflow()` have it after.
+    fn save_workflow(&mut self, _name: &str, _text: &str, _revision: i32) -> Result<u64, String> {
+        Err(writes::CANT.into())
+    }
+    /// Turns an agent's draft down (`RejectWorkflow {workflow, revision}`): it stays a revision, stops waiting, and its
+    /// agent is told. Its answer by the ticket (`saved`).
+    fn reject_workflow(&mut self, _name: &str, _revision: i32) -> Result<u64, String> {
+        Err(writes::CANT.into())
+    }
+    /// A save's or a rejection's answer, by its ticket: the workflow as core has it after, or why not in words to show
+    /// ("It's changed since you opened it…" for a 409). None while it's on its way.
+    fn saved(&self, _ticket: u64) -> Option<Result<Workflow, String>> {
+        None
+    }
+
     // ---- files (next-files). A board without files has none.
 
     /// a thread's files, in its posts' order, each at the version its post attached, with their summaries in
@@ -2252,7 +2281,36 @@ impl Board for FixtureBoard {
     }
 
     fn workflow(&self, name: &str) -> Option<GetWorkflowResponse> {
-        workflows::fixture().details.get(name).cloned()
+        let f = workflows::fixture();
+        self.wf.file(&f.workflows, &f.details, name)
+    }
+
+    fn workflow_revision(&self, name: &str, revision: i32) -> Option<GetWorkflowResponse> {
+        let f = workflows::fixture();
+        self.wf.revision_of(&f.workflows, &f.details, name, revision)
+    }
+
+    fn test_workflow_text(&mut self, name: &str, text: &str) -> Result<u64, String> {
+        let t = self.wf.test_text(name, text);
+        self.changes += 1;
+        Ok(t)
+    }
+
+    fn save_workflow(&mut self, name: &str, text: &str, revision: i32) -> Result<u64, String> {
+        let me = self.me();
+        let t = self.wf.save(&workflows::fixture().workflows, name, text, revision, &me);
+        self.changes += 1;
+        Ok(t)
+    }
+
+    fn reject_workflow(&mut self, name: &str, revision: i32) -> Result<u64, String> {
+        let t = self.wf.reject(&workflows::fixture().workflows, name, revision);
+        self.changes += 1;
+        Ok(t)
+    }
+
+    fn saved(&self, ticket: u64) -> Option<Result<Workflow, String>> {
+        self.wf.saved(ticket)
     }
 
     fn workflow_layout(&self, name: &str) -> Option<WorkflowLayout> {
