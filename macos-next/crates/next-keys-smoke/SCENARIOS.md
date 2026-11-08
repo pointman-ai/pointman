@@ -2,10 +2,10 @@
 
 The SwiftUI app's keys-smoke (`macos/Tools/keys-smoke`) has **83 scenarios**: the 27 numbered sections
 of its default run (`main.swift`) and its 56 `KEYS_SMOKE_ONLY` groups. Each is one or more GPUI tests in
-`src/scenarios.rs` (139 in all), named for it: `sNN_…` for a section, `g_<group>_…` for a group. A scenario Next has part
+`src/scenarios.rs` (140 in all), named for it: `sNN_…` for a section, `g_<group>_…` for a group. A scenario Next has part
 of is split: what Next has is a test, the rest `#[ignore = "needs …"]`.
 
-Status on 2026-11-07 (round 4, s08 by keys, and the rounds since; round 17 took 8 off ignore: Show more, the status pill, ⇧F Show in Finder, the image's zoom, a pane's instructions, a post's machine by ⌥⌘L, a member's Traces kept for and Today's cards by clicks; round 18: side threads (inside their thread's panel or in their own, read, answered, kept), h/l ring a post's items, ⇧↩ and q quote it, a link lands on its post; round 19, the first writes: pinning and unpinning with Undo, following a side thread, the banner's Stop, and the New Thread, New Channel and New Direct Message sheets; round 20: a task's move and a Timeline bar's ends, with Undo, and an owner's Traces kept for; round 21: Settings › Extensions' GitHub sheet and MCP server form, and a machine's Keep awake by keys, the owner's and a member's; round 22: a workflow's Space and d d from the list; round 23: switching a workflow on and off, T's dry run, a file's Share… and Delete…, and their refusals): **92 pass, 0 fail, 47 ignored** on the Mac (`cargo test -p next-keys-smoke`;
+Status on 2026-11-07 (round 4, s08 by keys, and the rounds since; round 17 took 8 off ignore: Show more, the status pill, ⇧F Show in Finder, the image's zoom, a pane's instructions, a post's machine by ⌥⌘L, a member's Traces kept for and Today's cards by clicks; round 18: side threads (inside their thread's panel or in their own, read, answered, kept), h/l ring a post's items, ⇧↩ and q quote it, a link lands on its post; round 19, the first writes: pinning and unpinning with Undo, following a side thread, the banner's Stop, and the New Thread, New Channel and New Direct Message sheets; round 20: a task's move and a Timeline bar's ends, with Undo, and an owner's Traces kept for; round 21: Settings › Extensions' GitHub sheet and MCP server form, and a machine's Keep awake by keys, the owner's and a member's; round 22: a workflow's Space and d d from the list; round 23: switching a workflow on and off, T's dry run, a file's Share… and Delete…, and their refusals, the workflow editor, and Files' More menu): **94 pass, 0 fail, 46 ignored** on the Mac (`cargo test -p next-keys-smoke`;
 `-- --include-ignored` runs the ignored ones too, and each fails with what it needs). Round 4 sorted the ignored into
 (a) what Next has and only needs hosting or wiring, and (b) what Next doesn't have yet (below), and made every (a) pass:
 **(a) 10 pass, 0 fail, 0 ignored; (b) 63 ignored.** Round 3 (44 pass, 0 fail, 68 ignored) added the terminal beside the thread (vel29/term2's,
@@ -136,7 +136,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | | | | | | `g_workflows_go_workflows_to_its_panel` | pass |
 | | | | | | `g_workflows_space_and_d_d_from_the_list` | pass: Space on a row that's off asks first with every step (a dry run of the file as it'd be saved), Esc leaves it off; d d asks, Return deletes (DeleteWorkflow) |
 | | | | | | `g_workflows_switch_test_and_refusals_by_keys` | pass: Space on one that's on asks "Switch off …?" and ↩ switches it off (SaveWorkflow, its on line false); Space again shows each step and ↩ switches it on; T tries the saved file (TestWorkflow), Close only, j waits, Esc closes it, nothing saved; a switch and a deletion core turns down go back at the next poll, why in the status line |
-| | | | | | `g_workflows_editor_keys` | ignored: the editor (its sheet, typing, ⌃⌘↩'s dry run, ⌃⌘O and ⌘↩'s save, accepting a draft) |
+| | | | | | `g_workflows_editor_keys` | pass: ↩ opens its editor, a sheet over the list, the Name with the keys; typing goes into the file; ⌃⌘↩ tries the file as typed (TestWorkflow with its text), nothing saved; ⌃⇥ ⌃⇥ back to Make; ⌃⌘O then ⌘↩ shows every step and ↩ saves it on, as you, from revision 2; Space on one that's off asks, Esc leaves it; an agent's draft shows as a diff beside the revision that runs, and ⌘↩ ↩ accepts its own text from its revision. Next's Make edits the file as text: Swift's fields, step cards and graph editing aren't here |
 | graph | GraphKeys.swift:98 | `opt+cmd+g`, `h j k l`, `g g`, `enter`, `o d f [ ] v` | workflow graph | the graph by keys | `g_graph_keys` | pass |
 | | | | | | `g_graph_go_workflows_and_graph_extras` | ignored: the graph's Test pass, draft diff and reject |
 | instructions | Instructions.swift:11 | `escape`, `cmd+enter` | a pane | a pane's instructions card | `g_instructions_pane_card` | pass: a layout's thread panel with `instructions` from @board shows the card (`pane-instructions`, -text, -done, -hide); another panel's Esc leaves it; Esc with its panel's keys puts it away, kept in the layout, its tab (`pane-instructions-show`) brings it back; in its reply box Esc is the box's and ⌘↩ is Done (left out of the next save, the thread and @board kept); new ones show again; cut to 4,000 characters; Hide, the tab and Done by AX clicks. Its AX twin opens on a kept panels.json with the card |
@@ -171,7 +171,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | `s08d_full_screen_panels` | `view.full_screen` (⌃⌘F) in `Root::run`; the menu had it |
 | `g_clicks_on_inbox_rows` | nothing in the app: the inbox's rows were there |
 
-**(b) Next doesn't have it yet: 47, ignored, each with what it needs** (s10, Today by keys, passes since VEL-48; the updates prompt since round 14; round 17's 8 since then; round 18's side threads; round 19's pins and following; round 21's MCP form and Keep awake). A screen, or a feature on a screen Next has
+**(b) Next doesn't have it yet: 46, ignored, each with what it needs** (s10, Today by keys, passes since VEL-48; the updates prompt since round 14; round 17's 8 since then; round 18's side threads; round 19's pins and following; round 21's MCP form and Keep awake; round 23's workflow editor). A screen, or a feature on a screen Next has
 (the project board's task keys, the workflow editor's keys).
 
 | what's missing | n | what it is | tests |
@@ -186,7 +186,7 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | Window chrome | 4 | panels in the title bar, a window behind others, the themes' chrome | `s08b_panels_in_the_header`, `s08c_title_bar_drag_region`, `s13x_sidebar_look_behind_other_windows`, `g_chrome_theme_chrome` |
 | The page panel | 3 | a native web view in a panel, the reply box's sign-in form | `s09_links_open_in_a_page_panel`, `g_drop_on_a_page_panel`, `g_signinkeep_sign_in_form` |
 | Terminals as panels | 3 | terminals in tiles of their own, copy on select | `s08e_many_terminal_panels`, `g_pickers_what_goes_here`, `g_termcopy_copy_on_select` |
-| Workflows' editor | 2 | the editor's and the graph's own keys (they say not built yet) | `g_workflows_editor_keys`, `g_graph_go_workflows_and_graph_extras` |
+| Workflows' graph extras | 1 | the graph's Test pass, draft diff and reject (round 23 built the editor: `g_workflows_editor_keys` passes) | `g_graph_go_workflows_and_graph_extras` |
 | Other | 2 | a video's and a PDF's zoom (AVKit's and PDFKit's views: a test window has none), the voice picker | `g_media_zoom_video_and_pdf`, `g_voice_picker` |
 
 Off the Mac, the 5 terminal tests (5, 7, 8, 8f, 11's zoom) are ignored too: Ghostty's view is the Mac's.

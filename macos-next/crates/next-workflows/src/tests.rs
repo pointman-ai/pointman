@@ -46,11 +46,16 @@ fn keys_move_open_and_page(cx: &mut TestAppContext) {
     let (v, cx) = open(cx);
     cx.simulate_keystrokes("j j");
     v.read_with(cx, |v, _| assert_eq!(v.selected().unwrap().name, "daily-dead-code-cleanup"));
+    // Return: its editor over the list, as Swift's; Esc closes it; ⌥⌘G gives its graph beside the list the keys
     cx.simulate_keystrokes("k enter");
     v.read_with(cx, |v, _| {
         assert_eq!(v.open.as_ref().unwrap().name, "cve-scan-fix");
-        assert_eq!(v.area, Area::Detail);
+        assert_eq!(v.editor.as_ref().map(|e| e.name.as_str()), Some("cve-scan-fix"), "Return opens its editor");
     });
+    cx.simulate_keystrokes("escape");
+    v.read_with(cx, |v, _| assert!(v.editor.is_none() && v.area == Area::List, "Esc closes it"));
+    cx.simulate_keystrokes("alt-cmd-g");
+    v.read_with(cx, |v, _| assert_eq!(v.area, Area::Detail, "⌥⌘G: the graph has the keys"));
     // on the graph: l moves along the columns from the trigger
     cx.simulate_keystrokes("l l");
     v.read_with(cx, |v, _| {
@@ -320,4 +325,127 @@ fn a_delete_core_turns_down_comes_back_and_says_why_at_the_foot(cx: &mut TestApp
         assert_eq!(v.rows.len(), 14, "back");
         assert_eq!(v.status, "Couldn't delete Canary fired: canary isn't archived: archive it first");
     });
+}
+
+/// Puts the list's keys on a workflow by its name.
+fn select_named(v: &Entity<WorkflowsView>, cx: &mut VisualTestContext, name: &str) {
+    v.update(cx, |v, cx| {
+        let ix = v.shown.iter().position(|i| v.rows[*i].name == name).expect("listed");
+        v.select(ix, cx);
+    });
+}
+
+fn node_label(v: &Entity<WorkflowsView>, cx: &mut VisualTestContext, id: u64) -> Option<String> {
+    let frag = cx.update(|_, cx| v.read(cx).fragment(cx));
+    frag.nodes.iter().find(|(n, _)| n.0 == id).and_then(|(_, n)| n.label().map(str::to_string))
+}
+
+/// The editor by keys, on the fixture (Swift's WorkflowKeys.swift, its editor half): Return on a row opens it, the Name
+/// with the keys; what's typed goes into the file; ⌃⌘↩ is a dry run of the file as typed, on Test, nothing saved; ⌃⇥
+/// goes round the pages; ⌃⌘O sets its on line, and ⌘↩ saves as you from the revision read (straight away when it
+/// leaves it off, else every step shows first and Return saves)
+#[gpui::test]
+fn the_editor_types_tries_and_saves_by_keys(cx: &mut TestAppContext) {
+    let (v, f, cx) = open_with(cx);
+    assert_eq!(v.read_with(cx, |v, _| v.selected().unwrap().name.clone()), "canary");
+    press(cx, "enter");
+    assert_eq!(node_label(&v, cx, editor::A_SHEET).as_deref(), Some("Canary fired"), "Return opens its editor");
+    assert_eq!(cx.update(|window, cx| Screen::focus(v.read(cx), window, cx)), Some(NodeId(editor::A_NAME)), "the Name has the keys");
+    cx.simulate_input(" now");
+    cx.run_until_parked();
+    let text = v.read_with(cx, |v, _| v.editor.as_ref().unwrap().text.clone());
+    assert!(text.starts_with("name = \"Canary fired now\"\non = true"), "what's typed goes into the file: {text}");
+    let file = v.read_with(cx, |v, cx| v.fields.as_ref().unwrap().file.read(cx).value().to_string());
+    assert_eq!(file, text, "the file's field too");
+    // ⌃⌘↩: a dry run of the file as typed, on Test; nothing saved
+    press(cx, "ctrl-cmd-enter");
+    assert_eq!(v.read_with(cx, |v, _| v.editor.as_ref().unwrap().page), editor::Page::Test);
+    assert_eq!(f.borrow().wf.tried.last().map(|t| t.1.clone()), Some(text.clone()));
+    assert!(f.borrow().wf.saves.is_empty(), "nothing saved");
+    assert_eq!(node_label(&v, cx, editor::A_LINE).as_deref(), Some("A dry run with a sample event. Nothing was done."));
+    assert_eq!(node_label(&v, cx, editor::A_LINE + 1).as_deref(), Some("1. would run say"));
+    // ⌃⇥ ⌃⇥: the Log, then Make
+    press(cx, "ctrl-tab");
+    assert_eq!(v.read_with(cx, |v, _| v.editor.as_ref().unwrap().page), editor::Page::Log);
+    press(cx, "ctrl-tab");
+    assert_eq!(v.read_with(cx, |v, _| v.editor.as_ref().unwrap().page), editor::Page::Make);
+    // ⌃⌘O: off when saved; ⌘↩ saves it straight away, from revision 2
+    press(cx, "ctrl-cmd-o");
+    assert_eq!(node_label(&v, cx, editor::A_SAVE).as_deref(), Some("Save and switch off"));
+    press(cx, "cmd-enter");
+    let (name, rev, saved) = f.borrow().wf.saves.last().cloned().expect("saved");
+    assert_eq!((name.as_str(), rev), ("canary", 2));
+    assert!(saved.contains("name = \"Canary fired now\"") && saved.contains("on = false"), "{saved}");
+    v.read_with(cx, |v, _| {
+        assert!(v.editor.is_none(), "the sheet goes");
+        assert_eq!(v.status, "Saved: off.");
+        let row = v.rows.iter().find(|w| w.name == "canary").unwrap();
+        assert_eq!((row.on, row.revision), (false, 3));
+    });
+
+    // one that's off: ⌃⌘O, then ⌘↩ shows every step first; Esc saves nothing, Return saves it on, as you
+    select_named(&v, cx, "spark-invoice-monthly");
+    press(cx, "enter ctrl-cmd-o");
+    assert_eq!(node_label(&v, cx, editor::A_SAVE).as_deref(), Some("Save and switch on · runs as you"));
+    press(cx, "cmd-enter");
+    assert_eq!(node_label(&v, cx, editor::A_SUMMARY).as_deref(), Some("Switch on spark-invoice-monthly?"), "every step first");
+    assert_eq!(cx.update(|_, cx| v.read(cx).fragment(cx)).focus, Some(NodeId(editor::A_SUMMARY_YES)));
+    let saves = f.borrow().wf.saves.len();
+    press(cx, "escape");
+    assert!(node_label(&v, cx, editor::A_SUMMARY).is_none() && f.borrow().wf.saves.len() == saves, "Esc: nothing saved");
+    assert!(v.read_with(cx, |v, _| v.editor.is_some()), "the sheet stays");
+    press(cx, "cmd-enter enter");
+    let (name, rev, saved) = f.borrow().wf.saves.last().cloned().unwrap();
+    assert_eq!((name.as_str(), rev, next_board::workflow_writes::says_on(&saved)), ("spark-invoice-monthly", 2, true));
+    assert_eq!(v.read_with(cx, |v, _| v.status.clone()), "Saved: on, running as you.");
+}
+
+/// An agent's draft (gtm-traffic-refresh's revision 14, beside 13 that runs): the editor shows the two as a diff, its
+/// save is Accept beside Reject, and ⌃⌘⌫ turns it down: the sheet stays, saying so
+#[gpui::test]
+fn a_draft_shows_as_a_diff_and_is_turned_down(cx: &mut TestAppContext) {
+    let (v, f, cx) = open_with(cx);
+    select_named(&v, cx, "gtm-traffic-refresh");
+    press(cx, "enter");
+    let frag = cx.update(|_, cx| v.read(cx).fragment(cx));
+    let labels: Vec<String> = frag.nodes.iter().filter(|(n, _)| (editor::A_LINE..editor::A_LINE + 100).contains(&n.0)).filter_map(|(_, n)| n.label().map(str::to_string)).collect();
+    assert!(labels.iter().any(|l| l.starts_with("gone: wake = { agent = \"gtm\", instructions = \"Refresh last week's traffic numbers.\"")), "{labels:?}");
+    assert!(labels.iter().any(|l| l.starts_with("added: id = \"tell\"")), "{labels:?}");
+    assert_eq!(node_label(&v, cx, editor::A_SAVE).as_deref(), Some("Accept · runs as you"));
+    assert_eq!(node_label(&v, cx, editor::A_REJECT).as_deref(), Some("Reject"));
+    // ⌃⌘⌫: turned down; the sheet stays, saying so
+    press(cx, "ctrl-cmd-backspace");
+    assert_eq!(f.borrow().wf.acts.last().map(String::as_str), Some("RejectWorkflow gtm-traffic-refresh revision=14"));
+    v.read_with(cx, |v, _| {
+        let e = v.editor.as_ref().unwrap();
+        assert!(!e.draft_waiting(), "no longer waiting");
+        assert_eq!(e.message.as_deref(), Some("Rejected: revision 14 stays a revision, and doesn't run. Its agent is told."));
+    });
+    press(cx, "escape");
+    assert!(v.read_with(cx, |v, _| v.editor.is_none()));
+}
+
+/// Accept is the draft's own text, from its revision, after its steps show. N makes a new one, its id following its
+/// title, saved at revision 0
+#[gpui::test]
+fn a_draft_is_accepted_as_it_is_and_n_makes_one(cx: &mut TestAppContext) {
+    let (v, f, cx) = open_with(cx);
+    select_named(&v, cx, "gtm-traffic-refresh");
+    press(cx, "enter cmd-enter");
+    assert!(node_label(&v, cx, editor::A_SUMMARY).is_some(), "the draft says on: its steps first");
+    press(cx, "enter");
+    let (name, rev, saved) = f.borrow().wf.saves.last().cloned().expect("accepted");
+    assert_eq!((name.as_str(), rev, saved.as_str()), ("gtm-traffic-refresh", 14, next_board::workflow_writes::GTM_DRAFT));
+    assert_eq!(v.read_with(cx, |v, _| v.status.clone()), "Saved: on, running as you.");
+
+    // N: a new one; its id follows the title typed; ⌘↩ saves it off, at revision 0
+    press(cx, "n");
+    assert_eq!(node_label(&v, cx, editor::A_SHEET).as_deref(), Some("A new workflow"));
+    cx.simulate_input("PR opened review");
+    cx.run_until_parked();
+    assert_eq!(v.read_with(cx, |v, _| v.editor.as_ref().unwrap().name.clone()), "pr-opened-review");
+    press(cx, "cmd-enter");
+    let (name, rev, _) = f.borrow().wf.saves.last().cloned().unwrap();
+    assert_eq!((name.as_str(), rev), ("pr-opened-review", 0));
+    assert!(v.read_with(cx, |v, _| v.rows.iter().any(|w| w.name == "pr-opened-review" && !w.on)), "in the list, off");
 }

@@ -11,6 +11,7 @@
 
 pub mod ask;
 mod canvas;
+pub mod editor;
 pub mod graph;
 pub mod words;
 
@@ -196,6 +197,9 @@ pub struct WorkflowsView {
     pub status: String,
     /// a question or a dry run over the list (ask.rs): Return says yes, Esc cancels
     pub ask: Option<ask::Ask>,
+    /// the editor over the list (editor.rs), and its fields
+    pub editor: Option<editor::Editor>,
+    pub(crate) fields: Option<editor::Fields>,
     /// now, for "3 h ago": the clock's, or a test's
     pub now: i64,
     pub(crate) scroll: ScrollHandle,
@@ -248,6 +252,8 @@ pub fn view(board: SharedBoard, cx: &mut App) -> Entity<WorkflowsView> {
             focus_rows: false,
             status: String::new(),
             ask: None,
+            editor: None,
+            fields: None,
             now,
             scroll: ScrollHandle::new(),
             rects: Rects::default(),
@@ -257,7 +263,7 @@ pub fn view(board: SharedBoard, cx: &mut App) -> Entity<WorkflowsView> {
         };
         v.keys.register(actions());
         // the first with a graph, as the list opens: there's something to see beside it
-        let first = v.shown.iter().position(|i| v.board.borrow().workflow(&v.rows[*i].name).is_some()).unwrap_or(0);
+        let first = v.shown.iter().position(|i| v.board.borrow().workflow(&v.rows[*i].name).is_some_and(|g| g.graph.as_option().is_some())).unwrap_or(0);
         v.cursor = first;
         v.open_row(first, cx);
         v
@@ -303,6 +309,8 @@ impl WorkflowsView {
         if keep.is_some() && self.selected().map(|w| &w.name) != keep.as_ref() {
             self.cursor = at.min(self.shown.len().saturating_sub(1));
         }
+        // the list starts again at its top (refilter): the row with the keys back in sight
+        self.list.scroll_to_reveal_item(self.cursor);
         if let Some(o) = &self.open
             && !self.rows.iter().any(|w| w.name == o.name)
         {
@@ -373,7 +381,11 @@ impl WorkflowsView {
         let keep = self.selected().map(|w| w.name.clone());
         self.shown = (0..self.rows.len()).filter(|i| w::found(&self.rows[*i], &self.searched)).collect();
         self.cursor = keep.and_then(|n| self.shown.iter().position(|i| self.rows[*i].name == n)).unwrap_or(0);
-        self.list.reset(self.shown.len());
+        // the same number of rows (a write shown or put back): kept where it was, its rows measured, so the one with the
+        // keys can be brought into sight; else from the top
+        if self.list.item_count() != self.shown.len() {
+            self.list.reset(self.shown.len());
+        }
     }
 
     pub fn set_search(&mut self, text: &str, cx: &mut Context<Self>) {
@@ -467,6 +479,9 @@ impl WorkflowsView {
     /// letter typed in the list goes to the search. True: it was ours.
     pub fn on_key(&mut self, ks: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(stroke) = Stroke::from_gpui(ks) else { return false };
+        if self.editor.is_some() {
+            return self.editor_key(&stroke, window, cx);
+        }
         if self.ask.is_some() {
             // modal, as Swift's alert and sheet: Return says yes, Esc cancels, the rest do nothing
             match stroke.key.as_str() {
@@ -615,8 +630,11 @@ impl WorkflowsView {
                 true
             }
             "workflows.open" => {
+                // Swift's: Return on a row opens its editor, a sheet over the list (its graph stays beside it here)
                 self.open_row(self.cursor, cx);
-                self.area = Area::Detail;
+                let Some(w) = self.selected().cloned() else { return false };
+                let e = editor::Editor::open(&*self.board.borrow(), &w);
+                self.open_editor(e, window, cx);
                 true
             }
             "workflows.log" => {
@@ -641,9 +659,12 @@ impl WorkflowsView {
                 }
                 true
             }
-            "workflows.new" => not_yet(self, "Making a workflow"),
+            "workflows.new" => {
+                self.open_editor(editor::Editor::new_one(), window, cx);
+                true
+            }
             "workflows.save" | "workflows.run_test" | "workflows.add_step" | "workflows.trigger" | "workflows.as_text"
-            | "workflows.switch_file" | "workflows.reject" => not_yet(self, "That"),
+            | "workflows.switch_file" | "workflows.reject" => not_yet(self, "That, outside a workflow's editor,"),
             _ if id.starts_with("graph.") => self.graph_key(id),
             _ => false,
         }
@@ -1412,6 +1433,7 @@ impl Render for WorkflowsView {
             .child(div().flex().flex_1().min_h_0().child(list).child(detail))
             .when(!status.is_empty(), |d| d.child(div().px(rems(0.75)).py(rems(0.25)).border_t_1().border_color(p.edge).text_xs().text_color(p.warm).child(status)))
             .children(self.ask_el(&p, cx))
+            .children(self.editor_el(&p, cx))
     }
 }
 
@@ -1491,6 +1513,14 @@ impl Screen for WorkflowsView {
     }
 
     fn focus(&self, window: &Window, cx: &App) -> Option<NodeId> {
+        if let Some(f) = &self.fields {
+            if f.name.focus_handle(cx).is_focused(window) {
+                return Some(NodeId(editor::A_NAME));
+            }
+            if f.file.focus_handle(cx).is_focused(window) {
+                return Some(NodeId(editor::A_FILE));
+            }
+        }
         if self.search.focus_handle(cx).is_focused(window) {
             return Some(NodeId(A_SEARCH));
         }
@@ -1504,7 +1534,12 @@ impl Screen for WorkflowsView {
     }
 
     fn focus_handles(&self, cx: &App) -> Vec<(NodeId, gpui::FocusHandle)> {
-        vec![(NodeId(A_SEARCH), self.search.focus_handle(cx))]
+        let mut v = vec![(NodeId(A_SEARCH), self.search.focus_handle(cx))];
+        if let Some(f) = &self.fields {
+            v.push((NodeId(editor::A_NAME), f.name.focus_handle(cx)));
+            v.push((NodeId(editor::A_FILE), f.file.focus_handle(cx)));
+        }
+        v
     }
 
     fn fragment(&self, cx: &App) -> Fragment {
@@ -1677,6 +1712,10 @@ impl Screen for WorkflowsView {
             // its default has the focus, as an alert's: the yes, else Cancel or Close
             focus = Some(NodeId(if shown.yes.is_some() { A_ASK_YES } else { A_ASK_NO }));
         }
+        if let Some((ids, f)) = self.editor_nodes(focus, &mut nodes, cx) {
+            root_kids.extend(ids);
+            focus = f;
+        }
         let mut root = Node::new(Role::Group);
         root.set_label("Workflows");
         root.set_children(root_kids);
@@ -1689,6 +1728,9 @@ impl Screen for WorkflowsView {
         let id = req.target_node.0;
         if !(A_ROOT..A_END).contains(&id) {
             return false;
+        }
+        if self.editor.is_some() {
+            return req.action == A11yAction::Click && self.editor_act(id, None, cx);
         }
         match (req.action, id) {
             (A11yAction::Click, A_ASK_YES) if self.ask.is_some() => self.ask_yes(cx),

@@ -1582,7 +1582,7 @@ fn g_trace_keys(cx: &mut TestAppContext) {
     assert_eq!(filter.as_deref(), Some("web"), "/ filters: what's typed goes in the trace's filter");
 }
 
-/// workflows (the list's part): from the sidebar into Workflows, j and k move, ↩ opens one
+/// workflows (the list's part): from the sidebar into Workflows, j and k move, ↩ opens one's editor
 #[gpui::test]
 fn g_workflows_list_keys(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
@@ -1595,8 +1595,9 @@ fn g_workflows_list_keys(cx: &mut TestAppContext) {
     assert_ne!(s.selected_in(rows.clone()), first, "j moves down");
     s.press("k");
     assert_eq!(s.selected_in(rows.clone()), first, "k moves up");
+    assert!(s.nodes().iter().any(|(id, _)| *id == 170_003), "its steps beside the list");
     s.press("enter");
-    assert!(s.nodes().iter().any(|(id, _)| *id == 170_003), "↩ opens its steps");
+    assert!(s.nodes().iter().any(|(id, _)| *id == 178_000), "↩ opens its editor, a sheet over the list");
 }
 
 /// newest: the longest thread opens at its newest post, drawn (in sight), and it stays in sight through a resize; your
@@ -1661,7 +1662,7 @@ fn g_workflows_go_workflows_by_keys(cx: &mut TestAppContext) {
 /// workflows, the list's half (WorkflowKeys.swift:136, its Space and d d checks): Space on a row that's off asks first,
 /// with every step it would do (a dry run of the file as switching would save it), and Esc leaves it off, nothing saved;
 /// d d asks before deleting, and Return deletes it (DeleteWorkflow). The editor's half (its sheet, typing, ⌃⌘↩'s dry
-/// run, ⌃⌘O and ⌘↩'s save, accepting a draft) stays ignored as g_workflows_editor_keys.
+/// run, ⌃⌘O and ⌘↩'s save, accepting a draft) is g_workflows_editor_keys.
 #[gpui::test]
 fn g_workflows_space_and_d_d_from_the_list(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
@@ -1765,6 +1766,71 @@ fn g_workflows_switch_test_and_refusals_by_keys(cx: &mut TestAppContext) {
     assert_eq!(s.read(|r| r.status.clone()), "Couldn't delete Canary fired: it changed since you read it");
 }
 
+/// workflows, the editor's half (WorkflowKeys.swift:136, its editor checks), on the fixture: ↩ on a row opens its
+/// editor, a sheet over the list, the Name with the keys; what's typed goes into the file; ⌃⌘↩ is a dry run of the
+/// file as typed (TestWorkflow with its text), nothing saved; ⌃⇥ ⌃⇥ back to Make; ⌃⌘O then ⌘↩ shows every step first,
+/// and Return saves the file as typed, on, as you, from the revision read. Space on a row that's off asks first and
+/// Esc leaves it off. An agent's draft opens beside the revision that runs (read by its revision), and ⌘↩ accepts the
+/// draft's own text, from its revision. Next's Make edits the file as text: Swift's fields, step cards and graph
+/// editing aren't here
+#[gpui::test]
+fn g_workflows_editor_keys(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    in_the_posts(&mut s, 1);
+    s.press("shift+cmd+e");
+    assert_eq!(s.place(), Place::Workflows);
+    let rows = 170_100..171_000;
+    let label = |s: &mut harness::Smoke, id: u64| s.nodes().into_iter().find(|(i, _)| *i == id).and_then(|(_, n)| n.label().map(String::from));
+    let saves = |s: &harness::Smoke| s.fixture.borrow().wf.saves.clone();
+    // G k: spark-invoice-monthly, off; ↩ its editor, read from core
+    s.press("shift+g k");
+    assert!(s.selected_in(rows.clone()).is_some_and(|l| l.starts_with("spark-invoice-monthly") && l.contains(", off,")), "{:?}", s.selected_in(rows.clone()));
+    s.press("enter");
+    assert_eq!(label(&mut s, 178_000).as_deref(), Some("spark-invoice-monthly"), "↩ opens its editor as a sheet");
+    assert_eq!(s.focused(), next_ui::accesskit::NodeId(178_010), "the Name has the keys");
+    // typing: into the file
+    s.type_text(" now");
+    let file = s.nodes().into_iter().find(|(i, _)| *i == 178_011).and_then(|(_, n)| n.value().map(String::from)).unwrap_or_default();
+    assert!(file.starts_with("name = \"spark-invoice-monthly now\""), "what's typed goes into the file: {file}");
+    // ⌃⌘↩: a dry run of the file as typed, nothing saved
+    s.press("ctrl+cmd+enter");
+    assert_eq!(s.fixture.borrow().wf.tried.last().map(|t| (t.0.clone(), t.1.clone())), Some(("spark-invoice-monthly".to_string(), file.clone())), "⌃⌘↩ tries the file as typed");
+    assert!(saves(&s).is_empty(), "and nothing's saved");
+    // ⌃⇥ to the Log, ⌃⇥ to Make; ⌃⌘O on, then ⌘↩: every step first; Return saves it on, as you, from revision 2
+    s.press("ctrl+tab");
+    s.press("ctrl+tab");
+    s.press("ctrl+cmd+o");
+    s.press("cmd+enter");
+    assert_eq!(label(&mut s, 178_500).as_deref(), Some("Switch on spark-invoice-monthly now?"), "⌘↩: every step shows first");
+    assert!(saves(&s).is_empty(), "not saved yet");
+    s.press("enter");
+    let (name, revision, text) = saves(&s).last().cloned().expect("Return saves it");
+    assert_eq!((name.as_str(), revision), ("spark-invoice-monthly", 2), "from the revision read");
+    assert!(text.contains("name = \"spark-invoice-monthly now\"") && text.contains("on = true"), "{text}");
+    assert_eq!(label(&mut s, 178_000), None, "the sheet goes");
+    assert!(s.selected_in(rows.clone()).is_some_and(|l| l.starts_with("spark-invoice-monthly") && l.contains(", on,")), "on in the list: {:?}", s.selected_in(rows.clone()));
+    // Space on a row that's off: asks first, with every step; Esc leaves it off
+    s.press("j");
+    assert!(s.selected_in(rows.clone()).is_some_and(|l| l.starts_with("Spark PR cleanup") && l.contains(", off,")));
+    s.press("space");
+    assert!(label(&mut s, 177_000).is_some_and(|l| l.starts_with("Switch on Spark PR cleanup")), "asks first: {:?}", label(&mut s, 177_000));
+    s.press("escape");
+    assert_eq!(label(&mut s, 177_000), None);
+    assert_eq!(saves(&s).len(), 1, "nothing saved");
+    // gtm-traffic-refresh: an agent's draft beside the revision that runs; ⌘↩ accepts the draft's own text
+    s.press("g>g j j j");
+    assert!(s.selected_in(rows.clone()).is_some_and(|l| l.contains("draft waiting")), "{:?}", s.selected_in(rows.clone()));
+    s.press("enter");
+    let diff: Vec<String> = s.nodes().into_iter().filter(|(i, _)| (178_100..178_200).contains(i)).filter_map(|(_, n)| n.label().map(String::from)).collect();
+    assert!(diff.iter().any(|l| l.starts_with("added: ")) && diff.iter().any(|l| l.starts_with("same: ")), "the draft beside the revision that runs: {diff:?}");
+    assert_eq!(label(&mut s, 178_022).as_deref(), Some("Accept · runs as you"));
+    s.press("cmd+enter");
+    s.press("enter");
+    let (name, revision, text) = saves(&s).last().cloned().expect("accepted");
+    assert_eq!((name.as_str(), revision, text.as_str()), ("gtm-traffic-refresh", 14, next_board::workflow_writes::GTM_DRAFT), "the draft's own text, from its revision");
+    assert_eq!(label(&mut s, 178_000), None);
+}
+
 /// workflows (⇧⌘E with a Workflows panel). the keys go to that panel
 #[gpui::test]
 fn g_workflows_go_workflows_to_its_panel(cx: &mut TestAppContext) {
@@ -1782,15 +1848,15 @@ fn g_workflows_go_workflows_to_its_panel(cx: &mut TestAppContext) {
     assert_ne!(s.place(), Place::Workflows, "the window stays on its place");
 }
 
-/// graph (from the sidebar): a workflow opens on its graph; l and h step through its steps; Esc gives the list its keys
+/// graph (from the sidebar, GraphKeys.swift's ⌥⌘G): the workflow's graph takes the keys; l and h step through its steps; Esc gives the list its keys
 #[gpui::test]
 fn g_graph_keys(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
     s.sidebar_to("Workflows");
     s.press("l");
-    s.press("enter");
+    s.press("opt+cmd+g");
     let nodes = 171_000..172_000;
-    assert!(s.nodes().iter().any(|(id, _)| nodes.contains(id)), "↩ opens the workflow on its graph");
+    assert!(s.nodes().iter().any(|(id, _)| nodes.contains(id)), "⌥⌘G: the workflow's graph, with the keys");
     s.press("l");
     let first = s.selected_id_in(nodes.clone());
     assert!(first.is_some(), "l selects a step");
@@ -2817,8 +2883,6 @@ needs! {
     g_refcards_card_references => "needs a card's references on the project board (what a task needs, is under, its people): task cards and profiles";
     /// graph: a workflow's graph by keys: hjkl, gg G, ↩ details, o d wires, f fits, [ ] passes, v values
     g_graph_go_workflows_and_graph_extras => "needs the graph's Test pass, draft diff and reject";
-    /// workflows: the editor's half: its sheet, typing, ⌃⌘↩ dry run, ⌃⌘O and ⌘↩ the summary, accepting a draft
-    g_workflows_editor_keys => "needs the workflow editor (its sheet, typing, ⌃⌘↩'s dry run, ⌃⌘O and ⌘↩'s save, accepting a draft): the list's Space and d d pass as g_workflows_space_and_d_d_from_the_list";
     /// voice: an agent's voice picker: ↑↓ jk, Space plays, ⌥← ⌥→ speed, ↩ saves, ⌥⌘V from a profile
     g_voice_picker => "needs the voice picker";
     /// call: a call's pane: M mutes, H raises a hand; F and ↩ force-invite; ⌥⇧⌘H ends
