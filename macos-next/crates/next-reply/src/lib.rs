@@ -1217,7 +1217,8 @@ mod tests {
         assert_eq!(w.read_with(cx, |r, _| r.placeholder()).unwrap(), "Comment on the post");
         type_text(&w, cx, "aside");
         press_send(&w, cx);
-        let sent = board.borrow().posts("thr_30001").pop().unwrap();
+        // a side reply is kept in its root's side thread, not in the main stream
+        let sent = board.borrow().side_posts("thr_30001", &first).pop().unwrap();
         assert_eq!(sent.side_of.as_option().map(|r| r.id.clone()), Some(first.clone()));
         // dropping a quote keeps the words
         open(&w, cx, Target::answering("thr_30001", &first));

@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{AnyElement, Context, div, prelude::*, rems};
 use next_theme::palette;
-use next_ui::accesskit::{Node, NodeId, Role};
+use next_ui::accesskit::{Action, Node, NodeId, Role};
 use next_ui::{arect, track};
 
 use super::Root;
@@ -251,6 +251,8 @@ impl Root {
         let mut undo = Node::new(Role::Button);
         undo.set_label("Undo");
         undo.set_author_id("pins-undo");
+        // pressable from outside the window, as Swift's Undo button is (the tree's press reaches `act`)
+        undo.add_action(Action::Click);
         if let Some(b) = rects.get(&A_TOAST_UNDO) {
             undo.set_bounds(arect(*b));
         }

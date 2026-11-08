@@ -174,6 +174,11 @@ pub async fn run(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, n: usize
         .unwrap_or((None, None));
     let (big, small) = (big.expect("Planning in ch_2"), small.expect("a small thread in ch_2"));
 
+    if let Some(secs) = std::env::var("POINTMAN_NEXT_BENCH_SESSION").ok().and_then(|s| s.parse::<u64>().ok()) {
+        session(cx, h, out, secs, big, small).await;
+        return;
+    }
+
     // click a thread until the first frame of its posts
     let (mut t_small, mut t_big) = (vec![], vec![]);
     let mut click_renders: std::collections::BTreeMap<&'static str, u64> = Default::default();
@@ -379,6 +384,141 @@ pub async fn run(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, n: usize
     stalls("trace thr_47000 scrolling (rows stepped per frame)", &tr, &mut stall_log);
 
     let json = serde_json::json!({"n": n, "rows": rows, "stalls_over_33ms": stall_log, "build": if cfg!(debug_assertions) { "debug" } else { "release" }});
+    let _ = std::fs::write(&out, serde_json::to_string_pretty(&json).unwrap());
+    println!("{}", serde_json::to_string_pretty(&json).unwrap());
+    let _ = cx.update(|cx| cx.quit());
+}
+
+// ---- the energy A/B (round 7) ----
+
+#[cfg(target_os = "macos")]
+#[repr(C)]
+#[derive(Default)]
+struct RusageV4 {
+    uuid: [u8; 16],
+    user_time: u64,
+    system_time: u64,
+    pkg_idle_wkups: u64,
+    interrupt_wkups: u64,
+    pageins: u64,
+    wired_size: u64,
+    resident_size: u64,
+    phys_footprint: u64,
+    proc_start_abstime: u64,
+    proc_exit_abstime: u64,
+    child_user_time: u64,
+    child_system_time: u64,
+    child_pkg_idle_wkups: u64,
+    child_interrupt_wkups: u64,
+    child_pageins: u64,
+    child_elapsed_abstime: u64,
+    diskio_bytesread: u64,
+    diskio_byteswritten: u64,
+    cpu_time_qos: [u64; 6],
+    billed_system_time: u64,
+    serviced_system_time: u64,
+    logical_writes: u64,
+    lifetime_max_phys_footprint: u64,
+    instructions: u64,
+    cycles: u64,
+    billed_energy: u64,
+    serviced_energy: u64,
+    interval_max_phys_footprint: u64,
+    runnable_time: u64,
+}
+
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut RusageV4) -> i32;
+    fn mach_timebase_info(info: *mut [u32; 2]) -> i32;
+}
+
+/// the process's CPU time (ms), cycles, instructions and wakeups so far, every thread of it
+#[cfg(target_os = "macos")]
+fn usage() -> (f64, f64, f64, f64, f64) {
+    let mut r = RusageV4::default();
+    let mut tb = [0u32; 2];
+    unsafe {
+        proc_pid_rusage(std::process::id() as i32, 4, &mut r);
+        mach_timebase_info(&mut tb);
+    }
+    let to_ms = |t: u64| t as f64 * tb[0] as f64 / tb[1].max(1) as f64 / 1e6;
+    (to_ms(r.user_time), to_ms(r.system_time), r.cycles as f64, r.instructions as f64, r.interrupt_wkups as f64 + r.pkg_idle_wkups as f64)
+}
+#[cfg(not(target_os = "macos"))]
+fn usage() -> (f64, f64, f64, f64, f64) {
+    (0.0, 0.0, 0.0, 0.0, 0.0)
+}
+
+/// A scripted session of `secs` seconds: the pointer rests and moves over the posts, flings, thread clicks, and typing in
+/// bursts with pauses, the same every run (a fixed seed), then the process's CPU use and the warm-up's bursts.
+async fn session(cx: &mut AsyncApp, h: WindowHandle<Root>, out: String, secs: u64, big: usize, small: usize) {
+    let mut seed = 0x9e3779b97f4a7c15u64;
+    let mut rnd = move |lo: u64, hi: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        lo + seed % (hi - lo + 1)
+    };
+    let _ = h.update(cx, |r, _, _| r.open_item(big));
+    settle(cx, 1000).await;
+    let _ = h.update(cx, |r, w, cx| {
+        let f = r.reply.focus_handle(cx);
+        w.focus(&f);
+    });
+    let (u0, s0, c0, i0, w0) = usage();
+    let t0 = Instant::now();
+    let (mut moves, mut flings, mut clicks, mut keys) = (0u32, 0u32, 0u32, 0u32);
+    let mut round = 0u32;
+    while t0.elapsed() < Duration::from_secs(secs) {
+        round += 1;
+        // the pointer rests, then moves over a few rows, each after a rest
+        for _ in 0..rnd(2, 4) {
+            let y = rnd(150, 600) as f32;
+            let _ = h.update(cx, |r, _, cx| r.bench_hover(y, cx));
+            moves += 1;
+            settle(cx, rnd(300, 2500)).await;
+        }
+        // a fling: 40 wheel ticks, one a frame, decaying
+        if round % 2 == 0 {
+            let sign = if round % 4 == 0 { 1.0 } else { -1.0 };
+            for k in 0..40 {
+                let dy = sign * (120.0 * (1.0 - k as f32 / 40.0) + 4.0);
+                let _ = h.update(cx, |r, _, cx| r.bench_scroll(-dy, cx));
+                settle(cx, 16).await;
+            }
+            flings += 1;
+            settle(cx, rnd(500, 3000)).await;
+        }
+        // a thread click, there and back
+        if round % 5 == 0 {
+            let _ = h.update(cx, |r, _, _| r.open_item(small));
+            settle(cx, rnd(1500, 4000)).await;
+            let _ = h.update(cx, |r, _, _| r.open_item(big));
+            clicks += 2;
+            settle(cx, rnd(1000, 3000)).await;
+        }
+        // typing: a short burst at a person's pace, then a long pause
+        if round % 3 == 0 {
+            for k in 0..rnd(8, 20) {
+                let key = ["a", "b", "c", "d", "e", "f", "g", "h"][k as usize % 8];
+                let _ = timed_key(cx, h, key).await;
+                keys += 1;
+                settle(cx, rnd(80, 220)).await;
+            }
+            settle(cx, rnd(2000, 6000)).await;
+        }
+    }
+    let wall = t0.elapsed().as_secs_f64();
+    let (u1, s1, c1, i1, w1) = usage();
+    let (bursts, lpm_skips) = crate::warm::stats();
+    let json = serde_json::json!({
+        "session_secs": wall, "warm": std::env::var("POINTMAN_NEXT_WARM").unwrap_or_default(),
+        "bursts": bursts, "low_power_skips": lpm_skips,
+        "actions": {"pointer_moves": moves, "flings": flings, "thread_clicks": clicks, "keys": keys},
+        "cpu_ms_user": u1 - u0, "cpu_ms_system": s1 - s0, "cpu_ms_total": (u1 - u0) + (s1 - s0),
+        "cycles_g": (c1 - c0) / 1e9, "instructions_g": (i1 - i0) / 1e9, "wakeups": w1 - w0,
+    });
     let _ = std::fs::write(&out, serde_json::to_string_pretty(&json).unwrap());
     println!("{}", serde_json::to_string_pretty(&json).unwrap());
     let _ = cx.update(|cx| cx.quit());

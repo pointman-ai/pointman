@@ -3588,6 +3588,10 @@ fn g_pinned_posts(cx: &mut TestAppContext) {
     let nodes = s.nodes();
     assert!(nodes.iter().any(|(_, n)| n.role() == Role::ListItem && n.description() == Some("Pinned")), "its node says it's pinned");
     assert!(nodes.iter().any(|(id, n)| *id == A_TOAST_UNDO && n.label() == Some("Undo")), "Undo in the toast");
+    assert!(
+        nodes.iter().any(|(id, n)| *id == A_TOAST_UNDO && n.supports_action(next_ui::accesskit::Action::Click)),
+        "Undo can be pressed from the tree (agent-desktop's click needs the action)"
+    );
 
     // 2. ⇧P again: unpinned, UnpinPost
     s.press("shift+p");
