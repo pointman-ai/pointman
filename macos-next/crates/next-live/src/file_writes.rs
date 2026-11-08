@@ -4,7 +4,7 @@
 //! (next_board::file_writes::share_blocks).
 //!
 //! Each shows here at once, then goes to core on the writer (writes.rs), after the writes made before it. A deletion
-//! takes the file out of the posts here that show it; a share puts a post of yours at its thread's end (a new thread
+//! takes the file out of the posts here that show it and out of the files lists (files.rs); a share puts a post of yours at its thread's end (a new thread
 //! first in its channel, its first post the share) until core's own comes. One core turns down is put back (each post
 //! as it was unless it's changed since; the shared post, and the thread it made, taken away), and its line ("Couldn't
 //! delete it: …", "Couldn't share it: …", core's words) waits for the app.
@@ -66,8 +66,14 @@ fn put_back(st: &mut State, changed: Vec<(Post, Post)>) {
 }
 
 pub(crate) fn delete(shared: &Arc<Shared>, client: &Client, file: &str) -> Result<(), String> {
-    let changed = strip(&mut shared.state.lock().unwrap(), file);
+    let changed = {
+        let mut st = shared.state.lock().unwrap();
+        // out of the files lists too (files.rs)
+        crate::files::forget(&mut st, file);
+        strip(&mut st, file)
+    };
     shared.changed();
+    let (again, gone) = (shared.clone(), file.to_string());
     send(
         shared,
         client,
@@ -77,6 +83,10 @@ pub(crate) fn delete(shared: &Arc<Shared>, client: &Client, file: &str) -> Resul
             late: None,
             back: Box::new(move |st, e| {
                 put_back(st, changed);
+                // the files lists and the file as core has them, read again
+                for w in crate::files::kept(st).into_iter().chain([Want::File(gone)]) {
+                    again.want(w);
+                }
                 Some(format!("{DELETE_REFUSED}: {}", words(e)))
             }),
             took: Box::new(|_, _| {}),

@@ -261,7 +261,7 @@ pub(crate) struct Removed {
 }
 
 /// The files a post attaches, in order: (file, the version it pins).
-fn attached(p: &Post) -> impl Iterator<Item = (String, Option<String>)> + '_ {
+pub fn attached(p: &Post) -> impl Iterator<Item = (String, Option<String>)> + '_ {
     p.blocks
         .iter()
         .filter_map(|b| match &b.family {

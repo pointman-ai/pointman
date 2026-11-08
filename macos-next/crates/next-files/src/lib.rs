@@ -272,6 +272,10 @@ pub struct FilesView {
     save_answer: Option<SaveAnswer>,
     /// Save As… waiting for the file's bytes to be on this Mac: what, where to, since when
     saving: Option<(Rendition, PathBuf, Instant)>,
+    /// the board's version as the list and the open file were last read at (`follow_board`)
+    board_seen: u64,
+    /// a file asked for that the board hadn't got yet (a live board reads it behind): it, its version, since when
+    opening: Option<(String, Option<String>, Instant)>,
 }
 
 /// Where Save As… saves a file, given its name: a test's answer to the save panel (None: cancelled).
@@ -279,6 +283,21 @@ pub type SaveAnswer = Rc<dyn Fn(&str) -> Option<PathBuf>>;
 
 /// How long Save As… waits for a file's bytes to come before it says they didn't.
 const SAVE_WAIT_SECS: u64 = 60;
+
+/// The status line while a file asked for comes.
+const OPENING: &str = "Opening…";
+
+/// How long a file asked for may take to come before the screen says it isn't on the board.
+const OPEN_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The same row of the list, read again: the same file on the same post, or the same file of the Mac's.
+fn same_row(a: &Item, b: &Item) -> bool {
+    match (a, b) {
+        (Item::Posted { summary: a, post: p }, Item::Posted { summary: b, post: q }) => a.id == b.id && p == q,
+        (Item::Local { path: a, .. }, Item::Local { path: b, .. }) => a == b,
+        _ => false,
+    }
+}
 
 /// The actions the app forwards to the screen from Jump To and the menus: its page's (Share…, Delete…, More's).
 pub fn page_action(id: &str) -> bool {
@@ -346,6 +365,8 @@ pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView>
             mac_online: false,
             save_answer: None,
             saving: None,
+            board_seen: 0,
+            opening: None,
         };
         // a playing video's time, for the stamp: drawn again when it moves
         cx.spawn(async move |this, cx| {
@@ -358,6 +379,7 @@ pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView>
                         cx.notify();
                     }
                     v.age_status(Instant::now(), cx);
+                    v.follow_board(cx);
                     v.finish_save(cx);
                 });
                 if ok.is_err() {
@@ -382,6 +404,7 @@ pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView>
         })
         .detach();
         v.load_items();
+        v.board_seen = v.board.borrow().version();
         if !v.items.is_empty() {
             v.select(0, cx);
         }
@@ -586,7 +609,9 @@ impl FilesView {
         self.panning = None;
         self.comparing = None;
         self.here = self.file.as_ref().and_then(|f| local::find(&*self.board.borrow(), f));
-        self.status = if self.file.is_some() { String::new() } else { format!("{id} isn't on the board any more") };
+        // not here yet: a live board reads it behind, and `follow_board` opens it when it's come
+        self.opening = self.file.is_none().then(|| (id.to_string(), self.version.clone(), Instant::now()));
+        self.status = if self.file.is_some() { String::new() } else { OPENING.into() };
         self.page.set_offset(gpui::point(px(0.), px(0.)));
         cx.notify();
     }
@@ -1088,13 +1113,7 @@ impl FilesView {
         let at = self.selected;
         let version = self.version.clone();
         self.load_items();
-        let same = was.as_ref().and_then(|w| {
-            self.items.iter().position(|i| match (i, w) {
-                (Item::Posted { summary: a, post: p }, Item::Posted { summary: b, post: q }) => a.id == b.id && p == q,
-                (Item::Local { path: a, .. }, Item::Local { path: b, .. }) => a == b,
-                _ => false,
-            })
-        });
+        let same = was.as_ref().and_then(|w| self.items.iter().position(|i| same_row(i, w)));
         match (same, at) {
             (Some(i), _) => {
                 self.selected = Some(i);
@@ -1116,7 +1135,62 @@ impl FilesView {
         }
     }
 
+    /// What the board says now, when it's moved on since it was last read (a live board's answers come after it's
+    /// asked, and others' changes with its events): the list again, the same row selected (the thread's first when
+    /// nothing is open yet, as when the screen opens); a file asked for opened once it's come; the open file's
+    /// versions, notes and posts as they are now, the page staying where it is. A file asked for that hasn't come
+    /// after a moment isn't on the board.
+    fn follow_board(&mut self, cx: &mut Context<Self>) {
+        let now = self.board.borrow().version();
+        if now != self.board_seen {
+            self.board_seen = now;
+            self.board_moved(cx);
+        }
+        if let Some((id, _, since)) = &self.opening
+            && since.elapsed() >= OPEN_WAIT
+            && self.status == OPENING
+        {
+            self.status = format!("{id} isn't on the board any more");
+            cx.notify();
+        }
+    }
+
+    fn board_moved(&mut self, cx: &mut Context<Self>) {
+        let was = self.selected().cloned();
+        let before = self.items.clone();
+        self.load_items();
+        if self.items != before {
+            self.selected = was.as_ref().and_then(|w| self.items.iter().position(|i| same_row(i, w)));
+            cx.notify();
+        }
+        if let Some((id, version, _)) = self.opening.clone() {
+            if self.board.borrow().file(&id).is_some() {
+                self.open_file(&id, version, cx);
+            }
+            return;
+        }
+        if self.file.is_none() {
+            if self.selected.is_none() && self.source == Source::Thread && !self.items.is_empty() {
+                self.select(0, cx);
+            }
+            return;
+        }
+        let Some(id) = self.file.as_ref().map(|f| f.id.clone()) else { return };
+        let board = self.board.borrow();
+        // gone from the board while it's open: it stays shown as it was
+        let Some(file) = board.file(&id) else { return };
+        let (notes, posts) = (board.notes(&id), board.file_posts(&id));
+        drop(board);
+        if self.file.as_ref() != Some(&file) || self.notes != notes || self.posts != posts {
+            self.file = Some(file);
+            self.notes = notes;
+            self.posts = posts;
+            cx.notify();
+        }
+    }
+
     fn close_file(&mut self) {
+        self.opening = None;
         self.file = None;
         self.version = None;
         self.notes.clear();
@@ -1328,11 +1402,17 @@ impl FilesView {
     }
 
     /// Save As… waiting: its bytes copied to the place chosen once they're on this Mac (off the main thread), what was
-    /// there replaced, as the save panel asked; after a minute without them, says so.
+    /// there replaced, as the save panel asked; a fetch that failed says why at once (`media_problem`), and after a
+    /// minute without them, says so.
     fn finish_save(&mut self, cx: &mut Context<Self>) {
         let Some((r, _, since)) = &self.saving else { return };
         let Some(from) = self.media(r) else {
-            if since.elapsed().as_secs() >= SAVE_WAIT_SECS {
+            let problem = self.board.borrow().media_problem(r);
+            if let Some(problem) = problem {
+                self.saving = None;
+                self.status = format!("Couldn't save it: {problem}");
+                cx.notify();
+            } else if since.elapsed().as_secs() >= SAVE_WAIT_SECS {
                 self.saving = None;
                 self.status = "Couldn't save it: its bytes didn't come to this Mac".into();
                 cx.notify();
@@ -4087,6 +4167,140 @@ mod tests {
         assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "Saved cut.jpg");
         assert_eq!(std::fs::read(&other).unwrap(), std::fs::read(&media).unwrap());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui::test]
+    fn save_as_says_at_once_why_the_bytes_didnt_come(cx: &mut TestAppContext) {
+        let (v, board, cx) = on_fixture(cx);
+        let dir = std::env::temp_dir().join(format!("next-files-save-problem-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let to = dir.join("halo.jpg");
+        let _ = std::fs::remove_file(&to);
+        let t = to.clone();
+        v.update(cx, |v, _| v.answer_save_panel(move |_| Some(t.clone())));
+        // the board's fetch of this version's file failed: a live board's words for a 404
+        let sha = v.read_with(cx, |v, _| main(v.shown_version().unwrap()).unwrap().sha256.clone());
+        board.borrow_mut().media_problems.insert(sha, "download failed".into());
+        assert!(v.update(cx, |v, cx| v.run("files.save_as", cx)));
+        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "Couldn't save it: download failed", "at once, not after a minute");
+        cx.run_until_parked();
+        assert!(!to.exists(), "nothing saved");
+        assert!(v.read_with(cx, |v, _| v.saving.is_none()), "no longer waiting");
+        // fetched after all: the next Save As saves
+        board.borrow_mut().media_problems.clear();
+        v.update(cx, |v, cx| v.say("", cx));
+        assert!(v.update(cx, |v, cx| v.run("files.save_as", cx)));
+        cx.run_until_parked();
+        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "Saved halo.jpg");
+        assert!(to.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The fixture, its files given only once `ready`, as a live board's come after they're asked, its version moving
+    /// on then.
+    struct Later {
+        fixture: next_board::FixtureBoard,
+        ready: bool,
+        version: u64,
+    }
+
+    impl next_board::Board for Later {
+        fn me(&self) -> String { self.fixture.me() }
+        fn counts(&self) -> next_board::Counts { self.fixture.counts() }
+        fn projects(&self) -> Vec<next_board::Project> { self.fixture.projects() }
+        fn channels(&self) -> Vec<next_board::Channel> { self.fixture.channels() }
+        fn groups(&self) -> Vec<next_board::Group> { self.fixture.groups() }
+        fn threads(&self, c: &str) -> Vec<next_board::Thread> { self.fixture.threads(c) }
+        fn inbox(&self) -> Vec<next_board::Thread> { self.fixture.inbox() }
+        fn needs_you(&self) -> Vec<next_board::Thread> { self.fixture.needs_you() }
+        fn tasks(&self, p: &str) -> Vec<next_board::Task> { self.fixture.tasks(p) }
+        fn panes(&self) -> Vec<next_board::Pane> { self.fixture.panes() }
+        fn posts(&self, t: &str) -> Vec<next_board::Post> { self.fixture.posts(t) }
+        fn reply(&mut self, t: &str, text: &str) -> Option<next_board::Post> { self.fixture.reply(t, text) }
+        fn read(&mut self, t: &str) { self.fixture.read(t) }
+        fn version(&self) -> u64 { self.version }
+        fn thread_files(&self, t: &str) -> next_board::ListThreadFilesResponse {
+            if self.ready { self.fixture.thread_files(t) } else { Default::default() }
+        }
+        fn file(&self, id: &str) -> Option<next_board::File> { self.ready.then(|| self.fixture.file(id)).flatten() }
+        fn notes(&self, f: &str) -> Vec<next_board::Note> { if self.ready { self.fixture.notes(f) } else { vec![] } }
+        fn file_posts(&self, f: &str) -> Vec<next_board::FilePost> { if self.ready { self.fixture.file_posts(f) } else { vec![] } }
+        fn media(&self, r: &Rendition) -> Option<PathBuf> { self.fixture.media(r) }
+    }
+
+    fn on_later(cx: &mut TestAppContext) -> (Entity<FilesView>, std::rc::Rc<std::cell::RefCell<Later>>, &mut gpui::VisualTestContext) {
+        cx.update(|cx| {
+            next_theme::install(cx, "night");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let later = std::rc::Rc::new(std::cell::RefCell::new(Later { fixture: next_board::FixtureBoard::new(), ready: false, version: 1 }));
+        let board: SharedBoard = later.clone();
+        let (host, cx) = cx.add_window_view(|_, cx| Host(view(board, "thr_30002", cx)));
+        cx.simulate_resize(gpui::size(px(1000.), px(600.)));
+        cx.run_until_parked();
+        let v = host.read_with(cx, |h, _| h.0.clone());
+        (v, later, cx)
+    }
+
+    #[gpui::test]
+    fn a_boards_files_that_come_later_show_when_they_come_and_save_as_reaches_them(cx: &mut TestAppContext) {
+        let (v, later, cx) = on_later(cx);
+        assert!(v.read_with(cx, |v, _| v.items().is_empty() && v.file().is_none()), "nothing yet");
+        // the board moves on without them: still nothing, nothing opened
+        later.borrow_mut().version += 1;
+        v.update(cx, |v, cx| v.follow_board(cx));
+        assert!(v.read_with(cx, |v, _| v.items().is_empty() && v.file().is_none()));
+        // they come: the list, its first open, as when the screen opens on a board that has them
+        later.borrow_mut().ready = true;
+        later.borrow_mut().version += 1;
+        v.update(cx, |v, cx| v.follow_board(cx));
+        cx.run_until_parked();
+        let first = file_ids(&v, cx);
+        assert!(!first.is_empty());
+        assert_eq!(v.read_with(cx, |v, _| (v.selected, v.file().map(|f| f.id.clone()))), (Some(0), Some(first[0].clone())));
+        assert!(!v.read_with(cx, |v, _| v.notes().is_empty()), "with its notes");
+        // Save As… reaches it now
+        let dir = std::env::temp_dir().join(format!("next-files-later-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let to = dir.join("saved");
+        let t = to.clone();
+        v.update(cx, |v, _| v.answer_save_panel(move |_| Some(t.clone())));
+        assert!(v.update(cx, |v, cx| v.run("files.save_as", cx)));
+        cx.run_until_parked();
+        assert!(v.read_with(cx, |v, _| v.status().starts_with("Saved")), "{}", v.read_with(cx, |v, _| v.status().to_string()));
+        assert!(to.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui::test]
+    fn a_file_asked_for_opens_when_it_comes_and_the_open_one_follows_the_board(cx: &mut TestAppContext) {
+        let (v, later, cx) = on_later(cx);
+        // a link to a file the board hasn't read yet
+        v.update(cx, |v, cx| v.open_file("file_9001", None, cx));
+        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "Opening…", "not \"isn't on the board\" while it comes");
+        assert!(v.read_with(cx, |v, _| v.file().is_none()));
+        later.borrow_mut().ready = true;
+        later.borrow_mut().version += 1;
+        v.update(cx, |v, cx| v.follow_board(cx));
+        assert_eq!(v.read_with(cx, |v, _| v.file().map(|f| f.id.clone())), Some("file_9001".into()), "opened once it came");
+        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "");
+        // a note added elsewhere: the open file's notes as the board has them, the page where it was
+        let notes = v.read_with(cx, |v, _| v.notes().len());
+        let req = next_board::CreateNoteRequest { text: "from the phone".into(), file: next_board::pb::FileRef { id: "file_9001".into(), ..Default::default() }.into(), ..Default::default() };
+        later.borrow_mut().fixture.add_note(req);
+        v.update(cx, |v, _| v.page.set_offset(gpui::point(px(0.), px(-40.))));
+        later.borrow_mut().version += 1;
+        v.update(cx, |v, cx| v.follow_board(cx));
+        assert_eq!(v.read_with(cx, |v, _| v.notes().len()), notes + 1);
+        assert_eq!(v.read_with(cx, |v, _| v.page.offset().y), px(-40.), "the page stays where it is");
+        // one the board never gives: after a moment, it isn't there
+        v.update(cx, |v, cx| v.open_file("file_none", None, cx));
+        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "Opening…");
+        v.update(cx, |v, cx| {
+            v.opening.as_mut().unwrap().2 -= OPEN_WAIT;
+            v.follow_board(cx);
+        });
+        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "file_none isn't on the board any more");
     }
 
     #[gpui::test]
