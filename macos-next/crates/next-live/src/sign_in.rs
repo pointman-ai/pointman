@@ -249,11 +249,14 @@ mod tests {
         assert!(parse(&link("http://board.test", &format!("&code={CODE}")), "http://board.test").unwrap_err().contains("needs https"));
     }
 
+    /// What a stand-in core was sent: each request's line, its headers (names lowercased) and its body.
+    type Seen = Arc<Mutex<Vec<(String, Vec<(String, String)>, Value)>>>;
+
     /// A stand-in core that keeps each request's line, headers and body, and answers `answer`.
-    fn core(status: u16, answer: Value) -> (String, Arc<Mutex<Vec<(String, Vec<(String, String)>, Value)>>>) {
+    fn core(status: u16, answer: Value) -> (String, Seen) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
-        let seen: Arc<Mutex<Vec<(String, Vec<(String, String)>, Value)>>> = Arc::default();
+        let seen: Seen = Arc::default();
         let log = seen.clone();
         std::thread::spawn(move || {
             for conn in listener.incoming() {

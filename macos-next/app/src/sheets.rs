@@ -1114,7 +1114,7 @@ mod tests {
         // mb pair's link, with a token: refused at once, nothing sent
         let token_link = format!("pointman://pair?url={escaped}&token=mb_secret");
         paste(cx, token_link.clone());
-        assert_eq!(values(&root, cx), [token_link.clone()], "⌘V pasted it");
+        assert_eq!(values(&root, cx), std::slice::from_ref(&token_link), "⌘V pasted it");
         press(cx, "enter");
         let err = error(&root, cx).unwrap_or_default();
         assert!(err.contains("carries a token") && !err.contains("mb_secret"), "{err}");
