@@ -3722,6 +3722,7 @@ dependencies = [
  "buffa-types",
  "gpui",
  "gpui-a11y",
+ "image",
  "next-actions",
  "next-board",
  "next-theme",
