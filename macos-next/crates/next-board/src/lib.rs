@@ -44,7 +44,7 @@ pub use terminal_stream::{TermFrame, TermInput, TerminalStream};
 pub use today::TodayAnswer;
 pub use pins::Pin;
 pub use mcp_writes::McpDraft;
-pub use file_writes::{DELETE_REFUSED, SHARE_REFUSED, ShareTo};
+pub use file_writes::{DELETE_REFUSED, REQUEST_REFUSED, SHARE_REFUSED, ShareTo};
 pub use task_writes::{PlanEnd, Ymd};
 
 /// What the sidebar's badges say.
@@ -1005,6 +1005,17 @@ pub trait Board {
     /// ("Couldn't share it: …") waits in `take_refused`. An Err: nothing changed or sent.
     fn share_file(&mut self, _file: &str, _version: Option<&str>, _to: ShareTo, _text: &str) -> Result<(), String> {
         Err(writes::CANT.into())
+    }
+    /// Files' Republish from the Mac and Render a Fresh Preview (CreateJob; file_writes.rs): asks a machine for work,
+    /// a `kind` with its `params` (Swift's `createRequest`: `publish {path}`, `resolve_render {timeline}`). Nothing shows
+    /// for it here; one core turns down says why ("Couldn't ask the Mac: …") in `take_refused`. An Err: nothing sent.
+    fn create_request(&mut self, _kind: &str, _params: Value) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// A file's address as a browser opens it (Files' Open in Browser; Swift's `api.url`): one of core's own paths
+    /// (`/media/…`) on the board's address, a whole one as it is. None: a path, and no address to put it on.
+    fn web_url(&self, url: &str) -> Option<String> {
+        file_writes::absolute(&self.connection().board, url)
     }
 }
 
@@ -2225,6 +2236,10 @@ impl Board for FixtureBoard {
 
     fn share_file(&mut self, file: &str, version: Option<&str>, to: ShareTo, text: &str) -> Result<(), String> {
         self.write_share_file(file, version, to, text)
+    }
+
+    fn create_request(&mut self, kind: &str, params: Value) -> Result<(), String> {
+        self.write_create_request(kind, params)
     }
 
     fn read(&mut self, thread: &str) {

@@ -17,23 +17,29 @@
 //! Share to a Thread… posts the open file in a thread with a few words, and Delete from Board… deletes it after asking
 //! (`share`): each written to the board, shown at once, and put back with core's words if core turns it down.
 //!
+//! More (`more`) has the rest of the Mac's More menu: Save As… (the Mac's save panel, then the file's bytes copied
+//! there), Open in Browser, Copy Link (at the playhead's moment too), Copy Path, and Republish from the Mac or Render a
+//! Fresh Preview, which ask the Mac for work (`Board::create_request`).
+//!
 //! Keys: keys.toml's files.* (← → or h l step through the thread's files, ⇧F shows the file in Finder) while the screen
 //! has the keys, never while you type a note. Node ids: 180000–189999.
 
 pub mod compare;
 pub mod fmt;
 pub mod local;
+pub mod more;
 pub mod native;
 pub mod share;
 pub mod zoom;
 
 use std::cell::Cell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::Instant;
 
 use buffa_types::google::protobuf::__buffa::oneof::value::Kind as ValueKind;
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Context, DispatchPhase, Entity, EventEmitter, FocusHandle, Focusable,
+    AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context, DispatchPhase, Entity, EventEmitter, FocusHandle, Focusable,
     FontWeight, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
     Pixels, Point, Render, ScrollDelta, ScrollHandle, ScrollWheelEvent, Size, TouchPhase, Window, canvas, div, img,
     prelude::*, px, rems,
@@ -45,6 +51,8 @@ use next_theme::palette;
 use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, ActionData, Node, NodeId, Role};
 use next_ui::{Rects, Submitted, TextInput, arect, forget, track};
+
+pub use more::More;
 
 // this screen's node ids (180000–189999)
 const A_ROOT: u64 = 180_000;
@@ -100,6 +108,16 @@ pub const A_SHEET_PROBLEM: u64 = 182_207;
 pub const A_SHEET_KEYS: u64 = 182_208;
 pub const A_SHEET_THREADS: u64 = 182_210;
 pub const A_SHEET_THREAD0: u64 = 182_220;
+/// More: its button, its menu, and each of its rows (`more::More::node`)
+pub const A_MORE: u64 = 182_300;
+pub const A_MORE_MENU: u64 = 182_301;
+pub const A_SAVE_AS: u64 = 182_310;
+pub const A_OPEN_IN_BROWSER: u64 = 182_311;
+pub const A_COPY_LINK: u64 = 182_312;
+pub const A_COPY_LINK_AT: u64 = 182_313;
+pub const A_COPY_PATH: u64 = 182_314;
+pub const A_RENDER: u64 = 182_315;
+pub const A_REPUBLISH: u64 = 182_316;
 const A_END: u64 = 190_000;
 
 /// the Mac view the open file plays in
@@ -246,6 +264,25 @@ pub struct FilesView {
     sheet_problem: Option<String>,
     /// one of the sheet's fields takes the keys at the next render: true its words, false the title
     focus_field: Option<bool>,
+    /// More's menu is open under its button
+    more_open: bool,
+    /// this Mac's node is online (the app's footer says so): a request says when the Mac will see it
+    mac_online: bool,
+    /// set: Save As… asks this where to save (a test's answer) in place of the Mac's save panel
+    save_answer: Option<SaveAnswer>,
+    /// Save As… waiting for the file's bytes to be on this Mac: what, where to, since when
+    saving: Option<(Rendition, PathBuf, Instant)>,
+}
+
+/// Where Save As… saves a file, given its name: a test's answer to the save panel (None: cancelled).
+pub type SaveAnswer = Rc<dyn Fn(&str) -> Option<PathBuf>>;
+
+/// How long Save As… waits for a file's bytes to come before it says they didn't.
+const SAVE_WAIT_SECS: u64 = 60;
+
+/// The actions the app forwards to the screen from Jump To and the menus: its page's (Share…, Delete…, More's).
+pub fn page_action(id: &str) -> bool {
+    matches!(id, "files.share" | "files.delete") || More::of_action(id).is_some()
 }
 
 /// The screen, on a thread's files (the first of them open).
@@ -305,6 +342,10 @@ pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView>
             title,
             sheet_problem: None,
             focus_field: None,
+            more_open: false,
+            mac_online: false,
+            save_answer: None,
+            saving: None,
         };
         // a playing video's time, for the stamp: drawn again when it moves
         cx.spawn(async move |this, cx| {
@@ -317,6 +358,7 @@ pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView>
                         cx.notify();
                     }
                     v.age_status(Instant::now(), cx);
+                    v.finish_save(cx);
                 });
                 if ok.is_err() {
                     break;
@@ -349,12 +391,13 @@ pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView>
 
 /// Its own actions. Its keys are keys.toml's files.* (the app has them already); this is what the menus add.
 pub fn actions() -> Vec<Action> {
-    vec![
-        Action::custom("files.copy_link", "Copy Link to the File", &[]),
+    let mut all = vec![
         Action::custom("files.mac_folder", "Show the Mac's Folder", &[]),
         Action::custom("files.share", "Share to a Thread…", &[]),
         Action::custom("files.delete", "Delete from Board…", &[]),
-    ]
+    ];
+    all.extend(More::ALL.iter().map(|m| Action::custom(m.action(), m.title(), &[])));
+    all
 }
 
 impl FilesView {
@@ -538,6 +581,7 @@ impl FilesView {
         self.version = version;
         self.pin_mode = false;
         self.pending_pin = None;
+        self.more_open = false;
         self.zoom = zoom::ImageZoom::default();
         self.panning = None;
         self.comparing = None;
@@ -898,6 +942,7 @@ impl FilesView {
         };
         self.asking_delete = Some((f.id.clone(), f.name.clone()));
         self.sharing = None;
+        self.more_open = false;
         self.leave_composer = true; // the question has the keys
         cx.notify();
         true
@@ -952,6 +997,7 @@ impl FilesView {
         self.title.update(cx, |t, cx| t.set_text(&name, cx));
         self.sharing = Some(sheet);
         self.asking_delete = None;
+        self.more_open = false;
         self.sheet_problem = None;
         self.focus_field = Some(true);
         cx.notify();
@@ -1100,7 +1146,10 @@ impl FilesView {
             }
             "files.share" => self.open_share(cx),
             "files.delete" => self.ask_delete(cx),
-            _ => false,
+            _ => match More::of_action(id) {
+                Some(m) => self.more(m, cx),
+                None => false,
+            },
         }
     }
 
@@ -1119,6 +1168,240 @@ impl FilesView {
     /// Where the open file is on this Mac, as last looked at (its page's Show in Finder shows while it is).
     pub fn here(&self) -> Option<&std::path::Path> {
         self.here.as_deref()
+    }
+
+    // ---- More (more.rs)
+
+    /// More's button: its menu opens under it, or closes.
+    pub fn toggle_more(&mut self, cx: &mut Context<Self>) {
+        self.more_open = !self.more_open && self.file.is_some();
+        cx.notify();
+    }
+
+    pub fn more_open(&self) -> bool {
+        self.more_open
+    }
+
+    /// The menu's rows for the open file, each with its words, under the Mac menu's conditions: Save As… and Open in
+    /// Browser with a version that has a file to give, Copy Link at the playhead past half a second into a video or
+    /// audio file, Render a Fresh Preview on a Resolve timeline, else Republish from the Mac on a file the Mac published.
+    pub fn more_items(&self) -> Vec<(More, String)> {
+        if self.file.is_none() {
+            return vec![];
+        }
+        let mut rows = vec![];
+        if self.shown_version().and_then(main).is_some() {
+            rows.push((More::SaveAs, "Save As…".to_string()));
+            rows.push((More::OpenInBrowser, "Open in Browser".to_string()));
+        }
+        rows.push((More::CopyLink, "Copy Link".to_string()));
+        if let Some(t) = self.moment() {
+            rows.push((More::CopyLinkAt, format!("Copy Link at {}", fmt::timecode(t))));
+        }
+        rows.push((More::CopyPath, "Copy Path".to_string()));
+        match self.mac_item() {
+            Some(More::Render) => rows.push((More::Render, "Render a Fresh Preview".to_string())),
+            Some(More::Republish) => rows.push((More::Republish, "Republish from the Mac".to_string())),
+            _ => {}
+        }
+        rows
+    }
+
+    /// The playhead's moment, on a video or audio file past half a second (Copy Link at …).
+    fn moment(&self) -> Option<f64> {
+        self.playhead.filter(|t| self.is_timed() && t.is_finite() && *t > 0.5)
+    }
+
+    /// What the Mac can be asked to do with the open file: render a timeline again, else publish it again.
+    fn mac_item(&self) -> Option<More> {
+        let f = self.file.as_ref()?;
+        if kind_name(f) == "timeline" && self.shown_version().and_then(more::timeline_name).is_some() {
+            Some(More::Render)
+        } else if more::republishable(&f.path) {
+            Some(More::Republish)
+        } else {
+            None
+        }
+    }
+
+    /// One of More's rows (or its action, from Jump To or a menu): the menu closes and it's done. False: no file open,
+    /// or the open file hasn't that row (the status says why).
+    pub fn more(&mut self, item: More, cx: &mut Context<Self>) -> bool {
+        self.more_open = false;
+        cx.notify();
+        if self.file.is_none() {
+            self.status = "Open a file first".into();
+            return false;
+        }
+        match item {
+            More::CopyLink => self.copy_link(None, cx),
+            More::CopyLinkAt => match self.moment() {
+                Some(t) => self.copy_link(Some(t), cx),
+                None => {
+                    self.status = "Play the video or audio past its start to copy a link to a moment".into();
+                    false
+                }
+            },
+            More::CopyPath => self.copy_path(cx),
+            More::SaveAs => self.save_as(cx),
+            More::OpenInBrowser => self.open_in_browser(cx),
+            More::Render | More::Republish => self.ask_mac(item, cx),
+        }
+    }
+
+    /// Copy Link: the file's link at the version shown (and the moment, when given) on the clipboard (Swift's
+    /// `copyLink`).
+    fn copy_link(&mut self, time: Option<f64>, cx: &mut Context<Self>) -> bool {
+        let Some(f) = &self.file else { return false };
+        let link = more::link(&f.id, self.shown_version().map(|v| v.id.as_str()), time);
+        cx.write_to_clipboard(ClipboardItem::new_string(link));
+        self.status = match time {
+            Some(t) => format!("Link at {} copied", fmt::timecode(t)),
+            None => "Link copied: paste it in a post".into(),
+        };
+        true
+    }
+
+    /// Copy Path: where the file is on the machine it came from.
+    fn copy_path(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(f) = &self.file else { return false };
+        cx.write_to_clipboard(ClipboardItem::new_string(f.path.clone()));
+        self.status = "Path copied".into();
+        true
+    }
+
+    /// Open in Browser: the version's page, else its file, on the board's address (`Board::web_url`).
+    fn open_in_browser(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(v) = self.shown_version() else { return false };
+        let to = v.page_url.clone().filter(|u| !u.is_empty()).or_else(|| main(v).map(|r| r.url.clone()));
+        let url = to.and_then(|u| self.board.borrow().web_url(&u));
+        match url {
+            Some(u) => {
+                cx.open_url(&u);
+                true
+            }
+            None => {
+                self.status = "Couldn't open it: the board's address isn't known".into();
+                false
+            }
+        }
+    }
+
+    /// Save As…'s place is asked of `answer` from now on, in place of the Mac's save panel (a test's seam: no panel
+    /// opens).
+    pub fn answer_save_panel(&mut self, answer: impl Fn(&str) -> Option<PathBuf> + 'static) {
+        self.save_answer = Some(Rc::new(answer));
+    }
+
+    /// Save As…: the Mac's save panel, named for the version's file; then its bytes copied there ("Downloading…",
+    /// "Saved …"), once they're on this Mac (Swift's `saveAs`).
+    fn save_as(&mut self, cx: &mut Context<Self>) -> bool {
+        let (Some(f), Some(r)) = (&self.file, self.shown_version().and_then(main).cloned()) else {
+            self.status = "There's no file in this version to save".into();
+            return false;
+        };
+        let name = if r.name.is_empty() { f.name.clone() } else { r.name.clone() };
+        if let Some(answer) = self.save_answer.clone() {
+            if let Some(to) = answer(&name) {
+                self.save_to(r, to, cx);
+            }
+            return true;
+        }
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"));
+        let dir = Some(home.join("Downloads")).filter(|d| d.is_dir()).unwrap_or(home);
+        let asked = cx.prompt_for_new_path(&dir, Some(&name));
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(to))) = asked.await {
+                this.update(cx, |v, cx| v.save_to(r, to, cx)).ok();
+            }
+        })
+        .detach();
+        true
+    }
+
+    /// The place chosen: the copy starts once the bytes are here (at once, with the fixture's).
+    fn save_to(&mut self, r: Rendition, to: PathBuf, cx: &mut Context<Self>) {
+        self.status = "Downloading…".into();
+        self.saving = Some((r, to, Instant::now()));
+        self.finish_save(cx);
+        cx.notify();
+    }
+
+    /// Save As… waiting: its bytes copied to the place chosen once they're on this Mac (off the main thread), what was
+    /// there replaced, as the save panel asked; after a minute without them, says so.
+    fn finish_save(&mut self, cx: &mut Context<Self>) {
+        let Some((r, _, since)) = &self.saving else { return };
+        let Some(from) = self.media(r) else {
+            if since.elapsed().as_secs() >= SAVE_WAIT_SECS {
+                self.saving = None;
+                self.status = "Couldn't save it: its bytes didn't come to this Mac".into();
+                cx.notify();
+            }
+            return;
+        };
+        let Some((_, to, _)) = self.saving.take() else { return };
+        let copy = cx.background_spawn(async move {
+            let _ = std::fs::remove_file(&to);
+            std::fs::copy(&from, &to).map(|_| to)
+        });
+        cx.spawn(async move |this, cx| {
+            let done = copy.await;
+            this.update(cx, |v, cx| {
+                v.status = match done {
+                    Ok(to) => format!("Saved {}", to.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()),
+                    Err(e) => format!("Couldn't save it: {e}"),
+                };
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The app's footer's "Mac online", for what a request says.
+    pub fn set_mac_online(&mut self, online: bool) {
+        self.mac_online = online;
+    }
+
+    pub fn mac_online(&self) -> bool {
+        self.mac_online
+    }
+
+    /// The player's time, as the screen last read it (a test has no player: it says).
+    pub fn set_playhead(&mut self, t: Option<f64>, cx: &mut Context<Self>) {
+        self.playhead = t;
+        cx.notify();
+    }
+
+    /// Render a Fresh Preview (`resolve_render {timeline}`) or Republish from the Mac (`publish {path}`): the Mac asked
+    /// (`Board::create_request`), as Swift's `request`; a refusal comes back as "Couldn't ask the Mac: …".
+    fn ask_mac(&mut self, item: More, cx: &mut Context<Self>) -> bool {
+        let Some(f) = &self.file else { return false };
+        let ask = match (item, self.mac_item()) {
+            (More::Render, Some(More::Render)) => {
+                let name = self.shown_version().and_then(more::timeline_name).unwrap_or_default();
+                ("resolve_render", serde_json::json!({"timeline": name}), "Render queued on the Mac")
+            }
+            (More::Republish, Some(More::Republish)) => {
+                ("publish", serde_json::json!({"path": f.path}), "Asked the Mac to republish")
+            }
+            (More::Render, _) => {
+                self.status = "Only a Resolve timeline renders a fresh preview".into();
+                return false;
+            }
+            _ => {
+                self.status = format!("{} isn't one the Mac publishes again", f.name);
+                return false;
+            }
+        };
+        let (kind, params, words) = ask;
+        let done = self.board.borrow_mut().create_request(kind, params);
+        self.status = match done {
+            Ok(()) => more::said(words, self.mac_online),
+            Err(why) => format!("{}: {why}", next_board::REQUEST_REFUSED),
+        };
+        cx.notify();
+        true
     }
 
     /// ⇥ in the sheet: between the words and a new thread's title.
@@ -1179,6 +1462,12 @@ impl FilesView {
         }
         if self.composer.focus_handle(cx).is_focused(window) {
             return; // what you type goes in the note
+        }
+        // More's menu open: Esc closes it, as a menu's
+        if self.more_open && key == "escape" && mods == 0 {
+            self.toggle_more(cx);
+            cx.stop_propagation();
+            return;
         }
         // comparing: ↩ (Done) or Esc goes back to the page
         if self.comparing.is_some()
@@ -1599,6 +1888,46 @@ impl FilesView {
         let delete = act("files-delete", A_DELETE, "Delete…", p.alert).on_click(cx.listener(|v, _: &ClickEvent, _, cx| {
             v.ask_delete(cx);
         }));
+        // the rest of the Mac's More menu (more.rs): its rows under the button while it's open, in the page's flow
+        let more = act("files-more", A_MORE, if self.more_open { "More ▴" } else { "More ▾" }, p.text)
+            .when(self.more_open, |d| d.border_color(p.accent))
+            .on_click(cx.listener(|v, _: &ClickEvent, _, cx| v.toggle_more(cx)));
+        let menu = self.more_open.then(|| {
+            let rows: Vec<AnyElement> = self
+                .more_items()
+                .into_iter()
+                .map(|(item, label)| {
+                    div()
+                        .id(item.action())
+                        .relative()
+                        .px_2()
+                        .py_0p5()
+                        .rounded_sm()
+                        .text_sm()
+                        .cursor_pointer()
+                        .hover(|d| d.bg(p.surface))
+                        .child(track(&self.rects, item.node()))
+                        .child(label)
+                        .on_click(cx.listener(move |v, _: &ClickEvent, _, cx| {
+                            v.more(item, cx);
+                        }))
+                        .into_any_element()
+                })
+                .collect();
+            div().flex().justify_end().child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .min_w(px(200.))
+                    .p_1()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(p.edge)
+                    .child(track(&self.rects, A_MORE_MENU))
+                    .children(rows),
+            )
+        });
         div()
             .flex()
             .flex_col()
@@ -1644,6 +1973,7 @@ impl FilesView {
                     .children(pager)
                     .child(share)
                     .child(delete)
+                    .child(more)
                     .child(
                         div()
                             .px_2()
@@ -1656,6 +1986,7 @@ impl FilesView {
                             .child(kind_name(f).to_string()),
                     ),
             )
+            .children(menu)
             .when(!chips.is_empty(), |d| {
                 d.child(
                     div()
@@ -2630,6 +2961,32 @@ impl Screen for FilesView {
                     page.push(NodeId(id));
                 }
             }
+            // More, and its menu's rows while it's open
+            if let Some(b) = rects.get(&A_MORE) {
+                let mut n = Node::new(Role::Button);
+                n.set_label("More");
+                n.set_expanded(self.more_open);
+                n.add_action(A11yAction::Click);
+                n.set_bounds(arect(*b));
+                nodes.push((NodeId(A_MORE), n));
+                page.push(NodeId(A_MORE));
+            }
+            if self.more_open
+                && let Some(b) = rects.get(&A_MORE_MENU)
+            {
+                let mut rows = vec![];
+                for (item, label) in self.more_items() {
+                    if add(item.node(), Role::MenuItem, label, true, &mut nodes) {
+                        rows.push(NodeId(item.node()));
+                    }
+                }
+                let mut n = Node::new(Role::Menu);
+                n.set_label("More");
+                n.set_children(rows);
+                n.set_bounds(arect(*b));
+                nodes.push((NodeId(A_MORE_MENU), n));
+                page.push(NodeId(A_MORE_MENU));
+            }
             if let Some(other) = self.compare_target()
                 && add(A_COMPARE, Role::Button, format!("Compare with v{}", other.number), true, &mut nodes)
             {
@@ -2931,6 +3288,12 @@ impl Screen for FilesView {
         match (req.action, id) {
             (A11yAction::Click, A_SHARE) => {
                 self.open_share(cx);
+            }
+            (A11yAction::Click, A_MORE) => self.toggle_more(cx),
+            (A11yAction::Click, i) if self.more_open && More::of_node(i).is_some() => {
+                if let Some(item) = More::of_node(i) {
+                    self.more(item, cx);
+                }
             }
             (A11yAction::Click, A_DELETE) => {
                 self.ask_delete(cx);
@@ -3581,5 +3944,231 @@ mod tests {
         let before = v.read_with(cx, |v, _| v.sharing().unwrap().channel);
         cx.simulate_keystrokes("alt-down");
         assert_eq!(v.read_with(cx, |v, _| v.sharing().unwrap().channel), before + 1);
+    }
+
+    // ---- More (more.rs)
+
+    /// A file of a test's own: a Resolve timeline (named in Resolve when `name`), or one at `path`, on the fixture.
+    fn own_file(board: &std::rc::Rc<std::cell::RefCell<next_board::FixtureBoard>>, id: &str, kind: &str, path: &str, version: serde_json::Value) {
+        let mut f = serde_json::json!({"id": id, "name": path.rsplit('/').next().unwrap(), "path": path, "versionCount": 1,
+            "versions": [version]});
+        f[kind] = serde_json::json!({});
+        board.borrow_mut().add_file(serde_json::from_value(f).expect("a file the API's types read"));
+    }
+
+    fn clipboard(cx: &mut gpui::VisualTestContext) -> Option<String> {
+        cx.read_from_clipboard().and_then(|c| c.text())
+    }
+
+    fn rows(v: &Entity<FilesView>, cx: &mut gpui::VisualTestContext) -> Vec<String> {
+        v.read_with(cx, |v, _| v.more_items().into_iter().map(|(_, l)| l).collect())
+    }
+
+    /// A click on a node, as VoiceOver's press.
+    fn press(v: &Entity<FilesView>, cx: &mut gpui::VisualTestContext, id: u64) -> bool {
+        let req = accesskit::ActionRequest {
+            action: A11yAction::Click,
+            target_tree: accesskit::TreeId::ROOT,
+            target_node: NodeId(id),
+            data: None,
+        };
+        let done = v.update(cx, |v, cx| v.act(&req, cx));
+        cx.run_until_parked();
+        done
+    }
+
+    #[gpui::test]
+    fn more_opens_its_menu_and_copy_link_puts_the_files_link_at_the_version_shown_on_the_clipboard(cx: &mut TestAppContext) {
+        let (v, _board, cx) = on_fixture(cx);
+        assert!(node(&v, cx, A_MORE_MENU).is_none(), "closed at first");
+        let more = rect(&v, cx, A_MORE).expect("More on the page");
+        cx.simulate_click(more.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert!(v.read_with(cx, |v, _| v.more_open()));
+        let menu = node(&v, cx, A_MORE_MENU).expect("its menu");
+        assert_eq!(menu.role(), Role::Menu);
+        assert_eq!(node(&v, cx, A_MORE).and_then(|n| n.is_expanded()), Some(true));
+        assert_eq!(rows(&v, cx), ["Save As…", "Open in Browser", "Copy Link", "Copy Path", "Republish from the Mac"], "an image the Mac published");
+        let copy = node(&v, cx, A_COPY_LINK).expect("Copy Link's row");
+        assert_eq!((copy.role(), copy.label()), (Role::MenuItem, Some("Copy Link")));
+        assert!(menu.children().contains(&NodeId(A_COPY_LINK)));
+        // its row, clicked: the link at the version shown, and the menu closes
+        let row = rect(&v, cx, A_COPY_LINK).expect("the row on screen");
+        cx.simulate_click(row.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(clipboard(cx).as_deref(), Some("pointman://asset/9001?v=9102"));
+        v.read_with(cx, |v, _| {
+            assert_eq!(v.status(), "Link copied: paste it in a post");
+            assert!(!v.more_open(), "the menu closes");
+        });
+        assert!(node(&v, cx, A_MORE_MENU).is_none() && node(&v, cx, A_COPY_LINK).is_none());
+        // the action (Jump To, a menu) at another version: that one's
+        v.update(cx, |v, cx| v.choose_version("ver_9101", cx));
+        assert!(v.update(cx, |v, cx| v.run("files.copy_link", cx)));
+        assert_eq!(clipboard(cx).as_deref(), Some("pointman://asset/9001?v=9101"));
+        // Esc closes the menu, nothing done
+        assert!(press(&v, cx, A_MORE));
+        cx.simulate_keystrokes("escape");
+        assert!(!v.read_with(cx, |v, _| v.more_open()));
+        assert_eq!(v.read_with(cx, |v, _| v.file().unwrap().id.clone()), "file_9001", "Esc only closed it");
+    }
+
+    #[gpui::test]
+    fn copy_link_at_the_playhead_on_a_video_past_half_a_second(cx: &mut TestAppContext) {
+        let (v, _board, cx) = on_fixture(cx);
+        // an image: no moment, whatever the player says
+        v.update(cx, |v, cx| v.set_playhead(Some(12.), cx));
+        assert!(!rows(&v, cx).iter().any(|r| r.starts_with("Copy Link at")));
+        assert!(!v.update(cx, |v, cx| v.run("files.copy_link_at", cx)));
+        v.update(cx, |v, cx| {
+            v.run("files.next", cx);
+            assert_eq!(v.file().unwrap().name, "demo-cut.mp4");
+            v.set_playhead(Some(0.4), cx);
+        });
+        assert!(!rows(&v, cx).iter().any(|r| r.starts_with("Copy Link at")), "at its start: none");
+        v.update(cx, |v, cx| v.set_playhead(Some(83.44), cx));
+        assert_eq!(rows(&v, cx)[3], "Copy Link at 1:23.4", "after Copy Link");
+        assert!(press(&v, cx, A_MORE));
+        assert_eq!(node(&v, cx, A_COPY_LINK_AT).and_then(|n| n.label().map(str::to_string)).as_deref(), Some("Copy Link at 1:23.4"));
+        assert!(press(&v, cx, A_COPY_LINK_AT));
+        assert_eq!(clipboard(cx).as_deref(), Some("pointman://asset/9002?v=9201&t=83.4"));
+        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "Link at 1:23.4 copied");
+    }
+
+    #[gpui::test]
+    fn copy_path_copies_where_the_file_came_from(cx: &mut TestAppContext) {
+        let (v, board, cx) = on_fixture(cx);
+        assert!(press(&v, cx, A_MORE));
+        assert!(press(&v, cx, A_COPY_PATH));
+        assert_eq!(clipboard(cx).as_deref(), Some("renders/render.jpg"));
+        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "Path copied");
+        assert!(board.borrow().acts().is_empty(), "nothing asked of core");
+        // a row only works while its menu's open, as a menu's
+        assert!(!press(&v, cx, A_COPY_PATH));
+    }
+
+    #[gpui::test]
+    fn save_as_asks_where_named_for_the_file_then_copies_its_bytes_there(cx: &mut TestAppContext) {
+        let (v, _board, cx) = on_fixture(cx);
+        let dir = std::env::temp_dir().join(format!("next-files-save-as-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let to = dir.join("halo.jpg");
+        std::fs::write(&to, b"what was there").unwrap();
+        let asked: Rc<std::cell::RefCell<Vec<String>>> = Rc::default();
+        let (a, t) = (asked.clone(), to.clone());
+        v.update(cx, |v, _| v.answer_save_panel(move |name| {
+            a.borrow_mut().push(name.to_string());
+            Some(t.clone())
+        }));
+        assert!(press(&v, cx, A_MORE));
+        let media = v.read_with(cx, |v, _| v.media(main(v.shown_version().unwrap()).unwrap()).unwrap());
+        let req = accesskit::ActionRequest { action: A11yAction::Click, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(A_SAVE_AS), data: None };
+        assert!(v.update(cx, |v, cx| v.act(&req, cx)));
+        assert_eq!(asked.borrow().as_slice(), ["render-v2.jpg"], "the panel named for the version's file");
+        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "Downloading…", "before the copy's done");
+        cx.run_until_parked();
+        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "Saved halo.jpg");
+        assert_eq!(std::fs::read(&to).unwrap(), std::fs::read(&media).unwrap(), "its bytes, in place of what was there");
+        // cancelled: nothing
+        v.update(cx, |v, cx| {
+            v.answer_save_panel(|_| None);
+            v.say("", cx);
+            assert!(v.run("files.save_as", cx));
+            assert_eq!(v.status(), "");
+        });
+        // no answer of a test's: GPUI's save panel (the test platform's, so none opens), answered there
+        v.update(cx, |v, _| v.save_answer = None);
+        let other = dir.join("cut.jpg");
+        assert!(v.update(cx, |v, cx| v.run("files.save_as", cx)));
+        assert!(cx.did_prompt_for_new_path(), "the save panel asked");
+        let o = other.clone();
+        cx.simulate_new_path_selection(move |_| Some(o));
+        cx.run_until_parked();
+        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "Saved cut.jpg");
+        assert_eq!(std::fs::read(&other).unwrap(), std::fs::read(&media).unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui::test]
+    fn open_in_browser_opens_the_versions_page_else_its_file_on_the_boards_address(cx: &mut TestAppContext) {
+        let (v, board, cx) = on_fixture(cx);
+        let url = v.read_with(cx, |v, _| main(v.shown_version().unwrap()).unwrap().url.clone());
+        assert!(url.starts_with("/media/"), "core's path: {url}");
+        assert!(press(&v, cx, A_MORE));
+        assert!(press(&v, cx, A_OPEN_IN_BROWSER));
+        assert_eq!(cx.opened_url(), Some(format!("https://pointman.ai{url}")));
+        // a page: its page, not its file
+        own_file(&board, "file_9600", "page", "site/index.html", serde_json::json!({"id": "ver_9601", "number": 1,
+            "pageUrl": "/pages/9601/index.html",
+            "renditions": [{"role": "page", "name": "index.html", "url": "/media/abc/index.html", "sha256": "abc"}]}));
+        v.update(cx, |v, cx| v.open_file("file_9600", None, cx));
+        assert!(v.update(cx, |v, cx| v.run("files.open_in_browser", cx)));
+        assert_eq!(cx.opened_url().as_deref(), Some("https://pointman.ai/pages/9601/index.html"));
+    }
+
+    #[gpui::test]
+    fn republish_asks_the_mac_and_says_when_it_will_see_it(cx: &mut TestAppContext) {
+        let (v, board, cx) = on_fixture(cx);
+        assert!(press(&v, cx, A_MORE));
+        assert!(node(&v, cx, A_RENDER).is_none(), "not a timeline");
+        assert!(press(&v, cx, A_REPUBLISH));
+        assert_eq!(board.borrow().acts(), [r#"CreateJob publish {"path":"renders/render.jpg"}"#]);
+        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "Asked the Mac to republish (when it's back online)");
+        v.update(cx, |v, cx| {
+            v.set_mac_online(true);
+            assert!(v.run("files.republish", cx));
+            assert_eq!(v.status(), "Asked the Mac to republish");
+        });
+        // core turns it down: the app's poll hands its line here
+        board.borrow_mut().refuse_writes(Some("no machine can publish"));
+        v.update(cx, |v, cx| v.run("files.republish", cx));
+        let lines = board.borrow_mut().take_refused();
+        assert_eq!(lines, ["Couldn't ask the Mac: no machine can publish"]);
+        v.update(cx, |v, cx| v.refused(lines[0].clone(), cx));
+        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), lines[0]);
+        // one the board made: no Republish, and its action says why
+        own_file(&board, "file_9700", "image", "board/upload.png", serde_json::json!({"id": "ver_9701", "number": 1,
+            "renditions": [{"role": "image", "name": "upload.png", "url": "/media/u/upload.png", "sha256": "u"}]}));
+        v.update(cx, |v, cx| v.open_file("file_9700", None, cx));
+        assert!(!rows(&v, cx).iter().any(|r| r == "Republish from the Mac"));
+        assert!(!v.update(cx, |v, cx| v.run("files.republish", cx)));
+        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "upload.png isn't one the Mac publishes again");
+        assert_eq!(board.borrow().acts().len(), 3, "nothing more asked");
+    }
+
+    #[gpui::test]
+    fn render_a_fresh_preview_on_a_resolve_timeline(cx: &mut TestAppContext) {
+        let (v, board, cx) = on_fixture(cx);
+        own_file(&board, "file_9800", "timeline", "resolve/Edit 3.mov", serde_json::json!({"id": "ver_9801", "number": 1,
+            "timeline": {"name": "Edit 3", "fps": 25},
+            "renditions": [{"role": "video", "name": "Edit 3.mov", "url": "/media/e3/Edit 3.mov", "sha256": "e3"}]}));
+        v.update(cx, |v, cx| {
+            v.open_file("file_9800", None, cx);
+            v.set_mac_online(true);
+        });
+        assert_eq!(rows(&v, cx), ["Save As…", "Open in Browser", "Copy Link", "Copy Path", "Render a Fresh Preview"]);
+        assert!(press(&v, cx, A_MORE));
+        assert!(press(&v, cx, A_RENDER));
+        assert_eq!(board.borrow().acts(), [r#"CreateJob resolve_render {"timeline":"Edit 3"}"#]);
+        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "Render queued on the Mac");
+        // a timeline without Resolve's details, from Resolve: neither (as the Mac's menu)
+        own_file(&board, "file_9900", "timeline", "resolve/Old.mov", serde_json::json!({"id": "ver_9901", "number": 1,
+            "renditions": [{"role": "video", "name": "Old.mov", "url": "/media/o/Old.mov", "sha256": "o"}]}));
+        v.update(cx, |v, cx| v.open_file("file_9900", None, cx));
+        assert_eq!(rows(&v, cx), ["Save As…", "Open in Browser", "Copy Link", "Copy Path"]);
+        assert!(!v.update(cx, |v, cx| v.run("files.render", cx)));
+        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "Only a Resolve timeline renders a fresh preview");
+        assert_eq!(board.borrow().acts().len(), 1);
+    }
+
+    #[test]
+    fn the_app_forwards_the_pages_actions_and_jump_to_has_each() {
+        let ids: Vec<String> = actions().into_iter().map(|a| a.id.to_string()).collect();
+        for m in More::ALL {
+            assert!(page_action(m.action()), "{}", m.action());
+            assert!(ids.iter().any(|i| i == m.action()), "{} in Jump To", m.action());
+        }
+        assert!(page_action("files.share") && page_action("files.delete"));
+        assert!(!page_action("files.next") && !page_action("files.mac_folder"), "those are the screen's keys");
     }
 }

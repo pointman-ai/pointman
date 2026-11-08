@@ -27,9 +27,12 @@ pub const A_TOAST_UNDO: u64 = 69_001;
 /// how long Undo is offered (Swift's `undoFor`)
 pub const UNDO_FOR: Duration = Duration::from_secs(5);
 
-/// A file's share or deletion turned down ("Couldn't share it: …", "Couldn't delete it: …"): Files' line.
+/// A file's share or deletion, or a request of the Mac from its page, turned down ("Couldn't share it: …", "Couldn't
+/// delete it: …", "Couldn't ask the Mac: …"): Files' line.
 fn file_line(l: &str) -> bool {
-    [next_board::SHARE_REFUSED, next_board::DELETE_REFUSED].iter().any(|s| l.strip_prefix(s).is_some_and(|r| r.starts_with(':')))
+    [next_board::SHARE_REFUSED, next_board::DELETE_REFUSED, next_board::REQUEST_REFUSED]
+        .iter()
+        .any(|s| l.strip_prefix(s).is_some_and(|r| r.starts_with(':')))
 }
 
 /// A workflow's switch or deletion turned down ("Couldn't switch canary off: …", "Couldn't delete canary: …"),
@@ -272,6 +275,8 @@ mod tests {
         let file = "Couldn't delete it: only its uploader or an admin can delete it";
         assert!(file_line(file) && !workflow_line(file));
         assert!(file_line("Couldn't share it: no such thread") && !workflow_line("Couldn't share it: no such thread"));
+        let asked = "Couldn't ask the Mac: no machine can publish";
+        assert!(file_line(asked) && !workflow_line(asked), "a request from a file's page: Files'");
         // a workflow whose name starts with "it" is still a workflow's
         for wf in ["Couldn't delete Canary fired: canary isn't archived: archive it first", "Couldn't delete items sync: archive it first", "Couldn't switch canary off: changed since"] {
             assert!(workflow_line(wf) && !file_line(wf), "{wf}");

@@ -54,6 +54,8 @@ pub(crate) enum Back {
     File(Box<crate::file_writes::Deleted>),
     /// a file shared: its post, and the thread it made (file_writes.rs)
     Share(crate::file_writes::Shared),
+    /// a machine asked for work (CreateJob, file_writes.rs): nothing showed for it, so nothing to put back but its line
+    Request,
 }
 
 /// A pin as it shows at once, before core's answer: from the post as the thread draws it (Swift's `PostPin(m, side:,
@@ -230,6 +232,7 @@ impl FixtureBoard {
                         lines.push(line);
                     }
                 }
+                Back::Request => lines.push(line),
             }
         }
         lines.reverse();

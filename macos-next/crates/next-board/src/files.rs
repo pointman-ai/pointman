@@ -283,6 +283,14 @@ impl FixtureBoard {
         }
     }
 
+    /// A file of a test's own (a timeline, one published by the board), to open by its id: in no thread's list, its
+    /// bytes not on this Mac.
+    pub fn add_file(&mut self, file: File) {
+        self.files.files.retain(|f| f.id != file.id);
+        self.files.files.push(file);
+        self.changes += 1;
+    }
+
     pub(crate) fn fixture_thread_files(&self, thread: &str) -> ListThreadFilesResponse {
         let mut out: Vec<ThreadFile> = vec![];
         let mut linked: Vec<FileSummary> = vec![];
