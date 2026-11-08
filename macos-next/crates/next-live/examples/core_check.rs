@@ -277,7 +277,7 @@ fn mcp_server(c: &mut Ctx) -> Outcome {
 fn edits_a_workflow(c: &mut Ctx) -> Outcome {
     let name = format!("next-core-check-{}", c.stamp.replace(':', ""));
     let text = format!("name = \"{name}\"\non = false\n\n[trigger]\nkind = \"webhook\"\n");
-    let wait = |b: &LiveBoard, t: u64| -> Option<Result<next_board::Workflow, String>> {
+    let wait = |b: &LiveBoard, t: u64| -> Option<Result<next_board::Workflow, next_board::workflow_writes::Refused>> {
         let mut got = None;
         until(15, || {
             got = b.saved(t);
@@ -294,7 +294,7 @@ fn edits_a_workflow(c: &mut Ctx) -> Outcome {
         return Outcome::Fail("TestWorkflow didn't answer in 15 s".into());
     }
     if let Some(Err(e)) = c.b.tested(t) {
-        return Outcome::Fail(format!("TestWorkflow: {e}"));
+        return Outcome::Fail(format!("TestWorkflow: {e:?}"));
     }
     // a new one, off, at revision 0
     let t = match c.b.save_workflow(&name, &text, 0) {
@@ -303,7 +303,7 @@ fn edits_a_workflow(c: &mut Ctx) -> Outcome {
     };
     let row = match wait(&c.b, t) {
         Some(Ok(w)) => w,
-        Some(Err(e)) => return Outcome::Fail(format!("SaveWorkflow: {e}")),
+        Some(Err(e)) => return Outcome::Fail(format!("SaveWorkflow: {e:?}")),
         None => return Outcome::Fail("SaveWorkflow didn't answer in 15 s".into()),
     };
     // saved again from the revision read: the next revision
@@ -314,16 +314,16 @@ fn edits_a_workflow(c: &mut Ctx) -> Outcome {
     };
     let row2 = match wait(&c.b, t) {
         Some(Ok(w)) => w,
-        Some(Err(e)) => return Outcome::Fail(format!("SaveWorkflow from revision {}: {e}", row.revision)),
+        Some(Err(e)) => return Outcome::Fail(format!("SaveWorkflow from revision {}: {e:?}", row.revision)),
         None => return Outcome::Fail("the second SaveWorkflow didn't answer in 15 s".into()),
     };
-    // from the old revision now: core's 409
+    // from the old revision now: core's 409, with the revision it has
     let t = match c.b.save_workflow(&name, &again, row.revision) {
         Ok(t) => t,
         Err(e) => return Outcome::Fail(e),
     };
     match wait(&c.b, t) {
-        Some(Err(e)) if e == next_board::workflow_writes::CHANGED_SINCE => {}
+        Some(Err(e)) if e.status == 409 && e.revision == Some(row2.revision) => {}
         other => return Outcome::Fail(format!("a save from revision {} after {} wasn't core's 409: {other:?}", row.revision, row2.revision)),
     }
     // Delete: core deletes only an archived one, so Next's Delete is put back saying so

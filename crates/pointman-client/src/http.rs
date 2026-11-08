@@ -133,7 +133,7 @@ fn not_sent(e: &ureq::Error) -> bool {
     matches!(e, ureq::Error::ConnectionFailed | ureq::Error::HostNotFound)
 }
 
-/// /v1's `{"error": {"code", "message"}}`, else FastAPI's `detail`, else the text.
+/// /v1's `{"error": {"code", "message", …}}` (what else it says in `more`), else FastAPI's `detail`, else the text.
 fn status_error(status: u16, text: &str) -> Error {
     let v: Value = serde_json::from_str(text).unwrap_or(Value::Null);
     let code = v["error"]["code"].as_str().unwrap_or("").to_string();
@@ -143,7 +143,10 @@ fn status_error(status: u16, text: &str) -> Error {
         (None, Value::Null) => text.chars().take(300).collect(),
         (None, d) => d.to_string(),
     };
-    Error::Status { status, code, message }
+    let mut more = v["error"].as_object().cloned().unwrap_or_default();
+    more.retain(|k, _| k != "code" && k != "message");
+    let more = if more.is_empty() { Value::Null } else { Value::Object(more) };
+    Error::Status { status, code, message, more }
 }
 
 /// The caller's workspace: the one given, else the token's person's first (`GetMe`), kept.
@@ -247,10 +250,17 @@ mod tests {
     #[test]
     fn core_errors_say_what_core_said() {
         let e = status_error(404, r#"{"error": {"code": "not_found", "message": "no such thread"}}"#);
-        assert_eq!(e, Error::Status { status: 404, code: "not_found".into(), message: "no such thread".into() });
+        assert_eq!(e, Error::Status { status: 404, code: "not_found".into(), message: "no such thread".into(), more: Value::Null });
         let e = status_error(403, r#"{"detail": "agents use MCP"}"#);
         assert!(matches!(e, Error::Status { ref message, .. } if message == "agents use MCP"));
         assert!(matches!(status_error(502, "<html>Bad Gateway</html>"), Error::Status { ref message, .. } if message.starts_with("<html>")));
+        // what else the error says: a file's problems, a conflict's revision
+        let e = status_error(422, r#"{"error": {"code": "invalid_request", "message": "t: Unknown kind trigger.x.", "problems": [{"code": "E_UNKNOWN_KIND", "at": "t", "message": "Unknown kind trigger.x.", "fix": "Did you mean trigger.event?"}]}}"#);
+        assert!(matches!(e, Error::Status { ref more, .. } if more["problems"][0]["at"] == "t" && more.as_object().unwrap().len() == 1), "{e:?}");
+        let e = status_error(409, r#"{"error": {"code": "conflict", "message": "the workflow has changed since revision 6: read it again", "revision": 7}}"#);
+        assert!(matches!(e, Error::Status { ref more, .. } if *more == json!({"revision": 7})), "{e:?}");
+        assert_eq!(e.to_string(), "core: 409 the workflow has changed since revision 6: read it again", "Display as it was");
+        assert!(matches!(status_error(500, ""), Error::Status { more: Value::Null, .. }));
     }
 
     #[test]

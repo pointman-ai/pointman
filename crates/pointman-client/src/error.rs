@@ -5,8 +5,9 @@ pub enum Error {
     Request(String),
     /// Core couldn't be reached (the call was not sent, or its answer didn't come).
     Network(String),
-    /// Core answered with an error (/v1's `{"error": {"code", "message"}}`).
-    Status { status: u16, code: String, message: String },
+    /// Core answered with an error (/v1's `{"error": {"code", "message"}}`). `more`: the error object's other fields
+    /// (a file's `problems`, a conflict's `revision`), as an object; Null when there are none.
+    Status { status: u16, code: String, message: String, more: serde_json::Value },
     /// Core's answer isn't the method's response.
     Decode(String),
     /// Core refused the token (401, 403 or a close 4401/4403): trying again won't help.

@@ -919,8 +919,8 @@ pub trait Board {
     fn test_workflow(&mut self, _name: &str, _on: Option<bool>) -> Result<u64, String> {
         Err(writes::CANT.into())
     }
-    /// a dry run's answer, by its ticket: None while it's on its way
-    fn tested(&self, _ticket: u64) -> Option<Result<workflow_writes::DryRun, String>> {
+    /// a dry run's answer, by its ticket: None while it's on its way; refused, what core sent (a 422's problems)
+    fn tested(&self, _ticket: u64) -> Option<Result<workflow_writes::DryRun, workflow_writes::Refused>> {
         None
     }
     /// Deletes a workflow (`DeleteWorkflow`; Swift asks first): gone from `workflows()` at once; one core turns down
@@ -952,9 +952,10 @@ pub trait Board {
     fn reject_workflow(&mut self, _name: &str, _revision: i32) -> Result<u64, String> {
         Err(writes::CANT.into())
     }
-    /// A save's or a rejection's answer, by its ticket: the workflow as core has it after, or why not in words to show
-    /// ("It's changed since you opened it…" for a 409). None while it's on its way.
-    fn saved(&self, _ticket: u64) -> Option<Result<Workflow, String>> {
+    /// A save's or a rejection's answer, by its ticket: the workflow as core has it after, or what core sent refusing
+    /// it (a 422's problems, a 409's revision; `Refused::line` says it as Swift's editor does). None while it's on its
+    /// way.
+    fn saved(&self, _ticket: u64) -> Option<Result<Workflow, workflow_writes::Refused>> {
         None
     }
 
@@ -2285,7 +2286,7 @@ impl Board for FixtureBoard {
         Ok(t)
     }
 
-    fn tested(&self, ticket: u64) -> Option<Result<workflow_writes::DryRun, String>> {
+    fn tested(&self, ticket: u64) -> Option<Result<workflow_writes::DryRun, workflow_writes::Refused>> {
         self.wf.tested(ticket)
     }
 
@@ -2324,7 +2325,7 @@ impl Board for FixtureBoard {
         Ok(t)
     }
 
-    fn saved(&self, ticket: u64) -> Option<Result<Workflow, String>> {
+    fn saved(&self, ticket: u64) -> Option<Result<Workflow, workflow_writes::Refused>> {
         self.wf.saved(ticket)
     }
 

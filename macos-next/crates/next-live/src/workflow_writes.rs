@@ -13,15 +13,18 @@
 //! revision doesn't change), a dry run of the file as typed (`TestWorkflow {workflow, text}`), a person's save
 //! (`SaveWorkflow {workflow, text, revision}`, 0 for a new one) and a draft turned down (`RejectWorkflow {workflow,
 //! revision}`). A save or a rejection isn't shown before core answers, as Swift's editor waits: it goes on the writer
-//! in its turn, and its answer waits by its ticket (core's workflow, or core's whole words; a 409 in Swift's), with
-//! core's workflow in the list after and the file read again.
+//! in its turn, and its answer waits by its ticket (core's workflow, or what core sent refusing it), with core's
+//! workflow in the list after and the file read again.
+//!
+//! A refused save, rejection or dry run keeps what core sent (Swift's `WorkflowCalls.refused`): its status and words, a
+//! 422's problems and a 409's revision, read from the client's error before it's made words (these writes only).
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use next_board::pb::{GetWorkflowResponse, ListWorkflowsResponse, Workflow};
-use next_board::workflow_writes::{self, CHANGED_SINCE, DELETE_REFUSED, DryRun, SWITCH_REFUSED, title_of};
-use pointman_client::Client;
+use next_board::workflow_writes::{self, DELETE_REFUSED, DryRun, Refused, SWITCH_REFUSED, title_of};
+use pointman_client::{Client, Error};
 use serde_json::{Value, json};
 
 use crate::awake::{message, status};
@@ -35,11 +38,46 @@ pub(crate) struct FlowsState {
     pub(crate) list: Option<Vec<Workflow>>,
     pub(crate) details: HashMap<String, GetWorkflowResponse>,
     /// dry runs' answers, by ticket (from 1): None while on their way
-    pub(crate) tests: Vec<Option<Result<DryRun, String>>>,
+    pub(crate) tests: Vec<Option<Result<DryRun, Refused>>>,
     /// kept revisions' files, by (name, revision), once read: None, core has no such revision
     pub(crate) revisions: HashMap<(String, i32), Option<GetWorkflowResponse>>,
     /// saves' and rejections' answers, by ticket (from 1): None while on their way
-    pub(crate) saves: Vec<Option<Result<Workflow, String>>>,
+    pub(crate) saves: Vec<Option<Result<Workflow, Refused>>>,
+}
+
+/// What core sent refusing a save, a rejection or a dry run, as Swift's `WorkflowCalls.refused` reads it: its status,
+/// its words (an answer that isn't /v1's error, Swift's "Core answered 500."), a 422's `problems` and a 409's
+/// `revision`. Not core's answer (it couldn't be reached): the words alone, status 0.
+pub(crate) fn refused_of(e: &Error) -> Refused {
+    match e {
+        Error::Status { status, code, message, more } => Refused {
+            status: *status,
+            message: match (code.is_empty(), *status) {
+                (false, _) => message.clone(),
+                (true, 404) => "That workflow isn't there.".into(),
+                (true, s) => format!("Core answered {s}."),
+            },
+            problems: serde_json::from_value(more["problems"].clone()).unwrap_or_default(),
+            revision: more["revision"].as_i64().and_then(|r| i32::try_from(r).ok()),
+        },
+        e => Refused::from(message(&e.to_string())),
+    }
+}
+
+/// Where a call's refusal is kept, as core sent it, for its `back` (which has only its words).
+type Kept = Arc<Mutex<Option<Refused>>>;
+
+/// A call whose refusal is kept whole in `kept`, besides its words.
+fn kept_call(c: &Client, method: &str, req: Value, kept: &Kept) -> Result<Value, String> {
+    futures::executor::block_on(c.call::<Value, Value>(method, &req)).map_err(|e| {
+        *kept.lock().unwrap() = Some(refused_of(&e));
+        e.to_string()
+    })
+}
+
+/// The refusal kept for `back`; none (a call before it failed, as a file read): its words.
+fn kept_or(kept: &Kept, e: &str) -> Refused {
+    kept.lock().unwrap().take().unwrap_or_else(|| Refused::from(message(e)))
 }
 
 fn flow(name: &str) -> Value {
@@ -148,12 +186,14 @@ pub(crate) fn test(shared: &Arc<Shared>, client: &Client, name: &str, tried: Tri
         st.flows.tests.len()
     };
     let n1 = name.to_string();
-    let answer = move |st: &mut State, r: Result<DryRun, String>| {
+    let answer = move |st: &mut State, r: Result<DryRun, Refused>| {
         if let Some(slot) = st.flows.tests.get_mut(ticket - 1) {
             *slot = Some(r);
         }
     };
     let answer2 = answer;
+    let kept = Kept::default();
+    let k1 = kept.clone();
     send_work(shared, client, Work::Run {
         run: Box::new(move |_, c| {
             let mut req = json!({"workflow": flow(&n1)});
@@ -165,10 +205,10 @@ pub(crate) fn test(shared: &Arc<Shared>, client: &Client, name: &str, tried: Tri
                 }
                 Tried::Typed(text) => req["text"] = json!(text),
             }
-            call(c, "TestWorkflow", req)
+            kept_call(c, "TestWorkflow", req, &k1)
         }),
         back: Box::new(move |st, e| {
-            answer(st, Err(message(e)));
+            answer(st, Err(kept_or(&kept, e)));
             None
         }),
         took: Box::new(move |st, v| answer2(st, Ok(workflow_writes::dry_run_of(&v)))),
@@ -221,19 +261,19 @@ fn answered(shared: &Arc<Shared>, client: &Client, name: &str, new: bool, method
         st.flows.saves.push(None);
         st.flows.saves.len()
     };
-    let answer = move |st: &mut State, r: Result<Workflow, String>| {
+    let answer = move |st: &mut State, r: Result<Workflow, Refused>| {
         if let Some(slot) = st.flows.saves.get_mut(ticket - 1) {
             *slot = Some(r);
         }
     };
     let answer2 = answer;
     let n = name.to_string();
-    send(shared, client, Job {
-        method,
-        req,
-        late: None,
+    let kept = Kept::default();
+    let k1 = kept.clone();
+    send_work(shared, client, Work::Run {
+        run: Box::new(move |_, c| kept_call(c, method, req, &k1)),
         back: Box::new(move |st, e| {
-            answer(st, Err(if status(e) == 409 { CHANGED_SINCE.to_string() } else { message(e) }));
+            answer(st, Err(kept_or(&kept, e)));
             None
         }),
         took: Box::new(move |st, v| {
@@ -394,7 +434,7 @@ mod editor {
 
     use next_board::Board;
     use next_board::pb::Workflow;
-    use next_board::workflow_writes::CHANGED_SINCE;
+    use next_board::workflow_writes::{Problem, Refused};
     use serde_json::{Value, json};
 
     use crate::LiveBoard;
@@ -412,6 +452,15 @@ mod editor {
     const GTM_DRAFT: &str = "name = \"GTM traffic refresh\"\non = true\n\n[trigger]\nkind = \"schedule\"\n\n[[step]]\nid = \"tell\"\n";
     /// what core says to a file whose trigger it doesn't know: its whole words, colons and all
     const NOPE: &str = "line 4: trigger: no kind \"nope\": one of schedule, webhook, canary";
+    /// core's 422 for a file with two kinds it doesn't know (`workflow_graph.validate`'s, as core read CANARY so changed)
+    const TWO: &str = "t: Unknown kind trigger.cron.; say: Unknown kind posst.";
+
+    fn two() -> Value {
+        json!([
+            {"code": "E_UNKNOWN_KIND", "at": "t", "message": "Unknown kind trigger.cron.", "fix": "Did you mean trigger.event?"},
+            {"code": "E_UNKNOWN_KIND", "at": "say", "message": "Unknown kind posst.", "fix": "Did you mean post?"},
+        ])
+    }
 
     /// A workflow as the stand-in core keeps it: its revisions' files, the one that runs, and a draft turned down.
     struct Flow {
@@ -444,7 +493,8 @@ mod editor {
 
     /// canary at revision 12, which runs (11 kept before it); gtm-traffic-refresh at 14, an agent's draft beside 13,
     /// which runs. A save from the newest revision (0: a new one) makes the next, which runs when it says on, else
-    /// it's core's 409; a file with an unknown trigger is its 422. A rejection takes the draft waiting, a 409 for an
+    /// it's core's 409 with the revision it has; a file with an unknown trigger is its 422, one with `posst` its 422
+    /// with two problems, and `boom` a 500 with no error in it. A rejection takes the draft waiting, a 409 for an
     /// older one, else its 422.
     fn core() -> (String, next_device::stand_in::Seen) {
         let flows = Arc::new(Mutex::new(BTreeMap::from([
@@ -466,6 +516,12 @@ mod editor {
             let mut flows = flows.lock().unwrap();
             let named = body["workflow"]["name"].as_str().unwrap_or_default().to_string();
             let refused = |status: u16, code: &str, message: &str| (status, json!({"error": {"code": code, "message": message}}));
+            let bad_file = |text: &str| match text {
+                t if t.contains("\"nope\"") => Some(refused(422, "invalid_argument", NOPE)),
+                t if t.contains("posst") => Some((422, json!({"error": {"code": "invalid_request", "message": TWO, "problems": two()}}))),
+                "boom" => Some((500, Value::Null)),
+                _ => None,
+            };
             match (method, route) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
                 ("GET", "/v1/workspaces/ws_1/workflows") => (200, json!({"workflows": flows.iter().map(|(n, f)| f.row(n)).collect::<Vec<_>>()})),
@@ -481,16 +537,16 @@ mod editor {
                 ("POST", "/v1/workspaces/ws_1/workflows:test") => {
                     std::thread::sleep(Duration::from_millis(100));
                     let text = body["text"].as_str().unwrap_or_default();
-                    if text.contains("\"nope\"") {
-                        return refused(422, "invalid_argument", NOPE);
+                    if let Some(no) = bad_file(text) {
+                        return no;
                     }
                     (200, json!({"event": {"sample": true}, "steps": [{"step": "say", "kind": "WORKFLOW_STEP_KIND_POST", "would": format!("post {} lines", text.lines().count())}]}))
                 }
                 ("POST", "/v1/workspaces/ws_1/workflows:save") => {
                     std::thread::sleep(Duration::from_millis(150));
                     let text = body["text"].as_str().unwrap_or_default().to_string();
-                    if text.contains("\"nope\"") {
-                        return refused(422, "invalid_argument", NOPE);
+                    if let Some(no) = bad_file(&text) {
+                        return no;
                     }
                     let from = body["revision"].as_i64().map(|r| r as i32);
                     let at = flows.get(&named).map(Flow::revision);
@@ -605,7 +661,7 @@ mod editor {
         let bad = b.test_workflow_text("canary", "name = \"Canary fired\"\n\n[trigger]\nkind = \"nope\"\n").unwrap();
         assert_ne!(bad, t, "each its own ticket");
         until("the refusal", || b.tested(bad).is_some());
-        assert_eq!(b.tested(bad), Some(Err(NOPE.to_string())));
+        assert_eq!(b.tested(bad), Some(Err(Refused { status: 422, message: NOPE.into(), ..Default::default() })));
         assert_eq!(sent(&seen, ":test")[1]["workflow"], json!({"name": "canary"}));
         assert!(b.take_refused().is_empty(), "the editor says it");
         assert_eq!(b.saved(t), None, "a dry run's ticket isn't a save's");
@@ -634,15 +690,15 @@ mod editor {
         assert_eq!(reads(&seen, newest), 2, "once before, once after");
         until("revision 11 read again", || b.workflow_revision("canary", 11).is_some_and(|g| g.workflow.as_option().is_some_and(|w| w.live_revision == Some(13))));
         assert!(b.take_refused().is_empty());
-        // from the revision before: core's 409, in Swift's words; nothing changes
+        // from the revision before: core's 409, with the revision it has; nothing changes
         let stale = b.save_workflow("canary", &edited, 12).unwrap();
         until("the 409", || b.saved(stale).is_some());
-        assert_eq!(b.saved(stale), Some(Err(CHANGED_SINCE.to_string())));
+        assert_eq!(b.saved(stale), Some(Err(Refused { status: 409, message: "canary is at revision 13 now".into(), revision: Some(13), ..Default::default() })));
         assert_eq!(row(&b, "canary").revision, 13);
         // a file core can't take: its whole words
         let bad = b.save_workflow("canary", "name = \"Canary fired\"\n\n[trigger]\nkind = \"nope\"\n", 13).unwrap();
         until("the refusal", || b.saved(bad).is_some());
-        assert_eq!(b.saved(bad), Some(Err(NOPE.to_string())));
+        assert_eq!(b.saved(bad), Some(Err(Refused { status: 422, message: NOPE.into(), ..Default::default() })));
         assert_eq!(row(&b, "canary").revision, 13);
         assert!(b.take_refused().is_empty(), "the editor says it, not the list");
         assert_eq!(b.saved(99), None);
@@ -663,7 +719,7 @@ mod editor {
         // again at 0: it's there now (core's 409)
         let again = b.save_workflow("fresh", text, 0).unwrap();
         until("the 409", || b.saved(again).is_some());
-        assert_eq!(b.saved(again), Some(Err(CHANGED_SINCE.to_string())));
+        assert_eq!(b.saved(again).unwrap().unwrap_err().revision, Some(1));
         assert_eq!(b.workflows().len(), 3, "once");
     }
 
@@ -689,12 +745,67 @@ mod editor {
         // the one that runs isn't a draft: core's whole words
         let live = b.reject_workflow(name, 13).unwrap();
         until("the refusal", || b.saved(live).is_some());
-        assert_eq!(b.saved(live), Some(Err(format!("Revision 13 of {name} isn't a draft waiting: it's the one that runs"))));
-        // an older one: core's 409, in Swift's words
+        let r = b.saved(live).unwrap().unwrap_err();
+        assert_eq!((r.status, r.message.as_str()), (422, format!("Revision 13 of {name} isn't a draft waiting: it's the one that runs").as_str()));
+        // an older one: core's 409, no revision in it
         let old = b.reject_workflow("canary", 11).unwrap();
         until("the 409", || b.saved(old).is_some());
-        assert_eq!(b.saved(old), Some(Err(CHANGED_SINCE.to_string())));
+        assert_eq!(b.saved(old), Some(Err(Refused { status: 409, message: "canary has a newer revision, 12".into(), ..Default::default() })));
         assert_eq!(row(&b, "canary").rejected_revision, None);
         assert!(b.take_refused().is_empty());
+    }
+
+    #[test]
+    fn a_refusal_keeps_what_core_sent_a_409s_revision_a_422s_problems_and_a_500s_status() {
+        let (mut b, _) = board();
+        // a save from an older revision: core's 409, with the one it has
+        let t = b.save_workflow("canary", CANARY, 11).unwrap();
+        until("the 409", || b.saved(t).is_some());
+        let r = b.saved(t).unwrap().unwrap_err();
+        assert_eq!(r, Refused { status: 409, message: "canary is at revision 12 now".into(), problems: vec![], revision: Some(12) });
+        assert_eq!(r.line(), "It's changed since you opened it (revision 12). Open it again to see what changed.");
+        // a file with two problems: core's 422, each where it is, to a dry run and a save alike
+        let bad = CANARY.replace("kind = \"canary\"", "kind = \"cron\"").replace("post = {", "posst = {");
+        let tried = b.test_workflow_text("canary", &bad).unwrap();
+        let saved = b.save_workflow("canary", &bad, 12).unwrap();
+        until("both", || b.tested(tried).is_some() && b.saved(saved).is_some());
+        let problem = |at: &str, message: &str, fix: &str| Problem {
+            at: Some(at.into()),
+            message: message.into(),
+            code: Some("E_UNKNOWN_KIND".into()),
+            fix: Some(fix.into()),
+            warning: false,
+        };
+        let want = Refused {
+            status: 422,
+            message: TWO.into(),
+            problems: vec![problem("t", "Unknown kind trigger.cron.", "Did you mean trigger.event?"), problem("say", "Unknown kind posst.", "Did you mean post?")],
+            revision: None,
+        };
+        assert_eq!(b.tested(tried), Some(Err(want.clone())));
+        assert_eq!(b.saved(saved), Some(Err(want.clone())));
+        assert_eq!(want.line(), TWO, "not a 409: core's words");
+        // a 500 with no error in it: its status, in Swift's words
+        let tried = b.test_workflow_text("canary", "boom").unwrap();
+        let saved = b.save_workflow("canary", "boom", 12).unwrap();
+        until("both", || b.tested(tried).is_some() && b.saved(saved).is_some());
+        let want = Refused { status: 500, message: "Core answered 500.".into(), ..Default::default() };
+        assert_eq!(b.tested(tried), Some(Err(want.clone())));
+        assert_eq!(b.saved(saved), Some(Err(want)));
+        assert_eq!(row(&b, "canary").revision, 12, "nothing saved");
+        assert!(b.take_refused().is_empty(), "the editor says it");
+    }
+
+    #[test]
+    fn a_clients_error_reads_as_swift_reads_cores() {
+        use pointman_client::Error;
+        let status = |status: u16, code: &str, more: Value| Error::Status { status, code: code.into(), message: "m".into(), more };
+        let r = super::refused_of(&status(422, "invalid_request", json!({"problems": [{"message": "only a warning", "warning": true}]})));
+        assert_eq!(r.problems, [Problem { message: "only a warning".into(), warning: true, ..Default::default() }]);
+        assert_eq!(super::refused_of(&status(409, "conflict", json!({"revision": 7}))).revision, Some(7));
+        assert_eq!(super::refused_of(&status(404, "", Value::Null)).message, "That workflow isn't there.");
+        assert_eq!(super::refused_of(&status(403, "forbidden", Value::Null)), Refused { status: 403, message: "m".into(), ..Default::default() });
+        let r = super::refused_of(&Error::Network("can't reach http://x: connection refused".into()));
+        assert_eq!((r.status, r.message.as_str()), (0, "connection refused"), "not core's: its words, as before");
     }
 }

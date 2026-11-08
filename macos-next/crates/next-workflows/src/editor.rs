@@ -14,7 +14,7 @@
 use std::cell::Cell;
 
 use gpui::{AnyElement, Context, Entity, Focusable, FontWeight, Rgba, ScrollHandle, Window, div, point, prelude::*, px, rems};
-use next_board::workflow_writes::{CHANGED_SINCE, naming, says_on, setting, step_line, top_value};
+use next_board::workflow_writes::{Problem, naming, says_on, setting, step_line, top_value};
 use next_board::{Board, Workflow, WorkflowRun};
 use next_theme::Palette;
 use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
@@ -249,6 +249,10 @@ pub struct Editor {
     /// core's GetWorkflowSchema: each trigger's and step's fields
     pub schema: Schema,
     pub picker: Option<Picker>,
+    /// core's problems with the file, from the last dry run or save it turned down (Swift's WorkflowProblems)
+    pub problems: Vec<Problem>,
+    /// a dry run whose answer sets `problems` (none when it went, none left when it's turned down)
+    pub problems_from: Option<u64>,
 }
 
 impl Editor {
@@ -281,6 +285,8 @@ impl Editor {
             unreadable: None,
             schema: Schema::of(&board.workflow_schema()),
             picker: None,
+            problems: vec![],
+            problems_from: None,
         };
         e.read(board);
         e
@@ -315,6 +321,8 @@ impl Editor {
             unreadable: None,
             schema: Schema::default(),
             picker: None,
+            problems: vec![],
+            problems_from: None,
         }
     }
 
@@ -656,10 +664,24 @@ impl Editor {
         match board.test_workflow_text(&name, &self.text) {
             Ok(t) => {
                 self.dry_run = Some(t);
+                self.problems_from = Some(t);
                 self.message = None;
             }
             Err(e) => self.message = Some(e),
         }
+    }
+
+    /// A dry run's answer, once it's in: core's problems with the file (none when it went). True: they changed.
+    pub fn read_problems(&mut self, board: &dyn Board) -> bool {
+        let Some(answer) = self.problems_from.and_then(|t| board.tested(t)) else { return false };
+        self.problems_from = None;
+        let problems = match answer {
+            Ok(_) => vec![],
+            Err(r) => r.problems,
+        };
+        let changed = problems != self.problems;
+        self.problems = problems;
+        changed
     }
 
     /// ⌘↩: Accept for a draft as it is, else a save; one that leaves it on shows every step first.
@@ -685,7 +707,10 @@ impl Editor {
         }
         let name = if self.is_new { "new".to_string() } else { self.name.clone() };
         match board.test_workflow_text(&name, &self.text) {
-            Ok(t) => self.summary = Some(t),
+            Ok(t) => {
+                self.summary = Some(t);
+                self.problems_from = Some(t);
+            }
             Err(e) => self.message = Some(e),
         }
     }
@@ -693,7 +718,7 @@ impl Editor {
     /// The summary's steps, once its dry run's in: None while it's on its way; Err what's wrong with the file.
     pub fn summary_steps(&self, board: &dyn Board) -> Option<Result<Vec<String>, String>> {
         let t = self.summary?;
-        board.tested(t).map(|r| r.map(|d| d.steps.iter().enumerate().map(|(i, s)| format!("{}. {}", i + 1, step_line(&s.would))).collect()))
+        board.tested(t).map(|r| r.map(|d| d.steps.iter().enumerate().map(|(i, s)| format!("{}. {}", i + 1, step_line(&s.would))).collect()).map_err(|r| r.line()))
     }
 
     /// Return on the summary: saved as you, once its steps are in.
@@ -746,6 +771,7 @@ impl Editor {
         match answer {
             Ok(row) if saving => {
                 self.accepting = false;
+                self.problems.clear();
                 Some(if row.on { "Saved: on, running as you.".into() } else { "Saved: off.".into() })
             }
             Ok(_) => {
@@ -755,9 +781,16 @@ impl Editor {
                 self.message = Some(format!("Rejected: revision {rev} stays a revision, and doesn't run. Its agent is told."));
                 None
             }
-            Err(e) => {
+            // a save turned down: Swift's words (a 409's revision, else core's), and core's problems with the file;
+            // one that didn't reach core says so. A rejection says core's words, as Swift's.
+            Err(e) if saving => {
                 self.accepting = false;
-                self.message = Some(if e == CHANGED_SINCE { e } else { format!("Couldn't save it: {e}") });
+                self.problems = e.problems.clone();
+                self.message = Some(if e.status == 0 { format!("Couldn't save it: {}", e.message) } else { e.line() });
+                None
+            }
+            Err(e) => {
+                self.message = Some(e.message);
                 None
             }
         }
@@ -768,7 +801,7 @@ impl Editor {
         let Some(t) = self.dry_run else { return vec!["⌃⌘↩ tries the file as it's typed: what each step would do, nothing done.".into()] };
         match board.tested(t) {
             None => vec!["Trying what each step would do…".into()],
-            Some(Err(why)) => vec![why],
+            Some(Err(why)) => vec![why.line()],
             Some(Ok(d)) if d.steps.is_empty() => vec!["A dry run. Nothing was done.".into(), "It has no steps to try.".into()],
             Some(Ok(d)) => std::iter::once("A dry run with a sample event. Nothing was done.".to_string())
                 .chain(d.steps.iter().enumerate().map(|(i, s)| format!("{}. {}", i + 1, step_line(&s.would))))
@@ -1132,6 +1165,7 @@ impl WorkflowsView {
         let was_loaded = e.loaded;
         let board = self.board.clone();
         let mut changed = e.read(&*board.borrow());
+        changed |= e.read_problems(&*board.borrow());
         if !was_loaded && e.loaded
             && let Some(f) = &self.fields
         {
@@ -1489,6 +1523,7 @@ impl WorkflowsView {
             .child(track(&self.rects, A_SHEET))
             .child(header)
             .child(div().flex().flex_col().flex_1().min_h_0().child(page))
+            .children(self.problems_el(e, p))
             .child(foot);
         let summary = self.summary_el(e, &*board, p, cx);
         let picker = self.picker_el(e, p, cx);
@@ -1792,6 +1827,37 @@ impl WorkflowsView {
         col.into_any_element()
     }
 
+    /// Core's problems with the file, each with where it is (Swift's WorkflowProblems), under Make and Test.
+    fn problems_el(&self, e: &Editor, p: &Palette) -> Option<AnyElement> {
+        if e.problems.is_empty() || e.page == Page::Log {
+            return None;
+        }
+        Some(
+            div()
+                .id("workflow-problems")
+                .max_h(rems(8.))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap(rems(0.25))
+                .p(rems(0.5))
+                .rounded_md()
+                .bg(Rgba { a: 0.15, ..p.alert })
+                .children(e.problems.iter().enumerate().take(20).map(|(i, pr)| {
+                    div()
+                        .relative()
+                        .flex()
+                        .gap(rems(0.5))
+                        .text_sm()
+                        .child(track(&self.rects, A_PROBLEM + i as u64))
+                        .child(div().flex_none().text_color(p.alert).child("!"))
+                        .when_some(pr.at.clone().filter(|a| !a.is_empty()), |d, at| d.child(div().flex_none().font_family("Menlo").text_color(p.dim).child(at)))
+                        .child(div().flex_1().child(pr.message.clone()))
+                }))
+                .into_any_element(),
+        )
+    }
+
     /// A picker over the sheet: its title, what's typed, and its rows (numbered while nothing's typed).
     fn picker_el(&self, e: &Editor, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let pk = e.picker.as_ref()?;
@@ -2067,6 +2133,12 @@ impl WorkflowsView {
                         kids.push(button(A_ADD + i as u64, format!("Add a step: {}", file::step_name(k)), None, nodes));
                     }
                 }
+            }
+        }
+        if e.page != Page::Log {
+            for (i, pr) in e.problems.iter().enumerate().take(20) {
+                let at = pr.at.as_deref().filter(|a| !a.is_empty()).map(|a| format!("{a}: ")).unwrap_or_default();
+                kids.push(line(A_PROBLEM + i as u64, format!("Problem: {at}{}", pr.message), nodes));
             }
         }
         if let Some(m) = &e.message {

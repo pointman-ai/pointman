@@ -628,3 +628,44 @@ fn only_if_and_only_when_add_conditions_their_tests_go_round_and_they_come_out(c
     cx.run_until_parked();
     assert!(text_of(&v, cx).contains("[trigger]\nkind = \"canary\"\nwhere = [\n  { field = \"event.src_ip\", is = \"10.0.0.1\" },\n]\n"), "{}", text_of(&v, cx));
 }
+
+/// Core's refusals as Swift shows them: a file core can't read gives its problems as a list, each with where it is, on
+/// Test after ⌃⌘↩ and on Make after ⌘↩ (nothing saved); a save from a revision someone has saved over since says
+/// core's revision now
+#[gpui::test]
+fn a_refused_file_lists_its_problems_and_a_stale_save_says_core_s_revision(cx: &mut TestAppContext) {
+    use editor::A_PROBLEM;
+    let (v, f, cx) = open_with(cx);
+    press(cx, "enter");
+    // a step core has no kind for, written in the file's text
+    press(cx, "alt-cmd-e");
+    v.update(cx, |v, cx| {
+        let input = v.fields.as_ref().unwrap().file.clone();
+        let text = next_board::workflow_writes::CANARY.replace("post = {", "posst = {");
+        input.update(cx, |i, cx| i.set_text(&text, cx));
+    });
+    press(cx, "ctrl-cmd-enter");
+    assert_eq!(node_label(&v, cx, editor::A_LINE).as_deref(), Some("say: Unknown kind posst."));
+    assert_eq!(node_label(&v, cx, A_PROBLEM).as_deref(), Some("Problem: say: Unknown kind posst."), "each problem, where it is");
+    assert!(node_label(&v, cx, A_PROBLEM + 1).is_none());
+    // ⌃⇥ ⌃⇥: Make lists them too; ⌘↩ (on: its steps first) can't go, and nothing's saved
+    press(cx, "ctrl-tab ctrl-tab");
+    assert_eq!(node_label(&v, cx, A_PROBLEM).as_deref(), Some("Problem: say: Unknown kind posst."));
+    press(cx, "cmd-enter");
+    assert!(f.borrow().wf.saves.is_empty());
+    // the file as it was: a dry run that goes clears them
+    v.update(cx, |v, cx| {
+        let input = v.fields.as_ref().unwrap().file.clone();
+        input.update(cx, |i, cx| i.set_text(next_board::workflow_writes::CANARY, cx));
+    });
+    press(cx, "escape");
+    press(cx, "ctrl-cmd-enter");
+    assert!(node_label(&v, cx, A_PROBLEM).is_none(), "gone once it goes");
+
+    // someone saves revision 3 over the 2 this editor read: ⌘↩ is core's 409, with its revision now
+    press(cx, "escape enter");
+    next_board::Board::save_workflow(&mut *f.borrow_mut(), "canary", next_board::workflow_writes::CANARY, 2).unwrap();
+    press(cx, "ctrl-cmd-o cmd-enter");
+    assert_eq!(node_label(&v, cx, editor::A_MESSAGE).as_deref(), Some("It's changed since you opened it (revision 3). Open it again to see what changed."));
+    assert!(v.read_with(cx, |v, _| v.editor.is_some()), "the sheet stays");
+}

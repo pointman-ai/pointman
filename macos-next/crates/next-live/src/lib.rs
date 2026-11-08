@@ -942,7 +942,7 @@ impl Board for LiveBoard {
         Ok(workflow_writes::test(&self.shared, &self.client, name, tried))
     }
 
-    fn tested(&self, ticket: u64) -> Option<Result<next_board::workflow_writes::DryRun, String>> {
+    fn tested(&self, ticket: u64) -> Option<Result<next_board::workflow_writes::DryRun, next_board::workflow_writes::Refused>> {
         self.shared.state.lock().unwrap().flows.tests.get((ticket as usize).checked_sub(1)?).cloned().flatten()
     }
 
@@ -977,7 +977,7 @@ impl Board for LiveBoard {
         Ok(workflow_writes::reject(&self.shared, &self.client, name, revision))
     }
 
-    fn saved(&self, ticket: u64) -> Option<Result<next_board::pb::Workflow, String>> {
+    fn saved(&self, ticket: u64) -> Option<Result<next_board::pb::Workflow, next_board::workflow_writes::Refused>> {
         self.shared.state.lock().unwrap().flows.saves.get((ticket as usize).checked_sub(1)?).cloned().flatten()
     }
 
