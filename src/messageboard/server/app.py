@@ -795,28 +795,28 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     log.exception("extensions: polling public repos failed")
                 await asyncio.sleep(extension_releases.POLL_SECONDS)
 
-        async def shadow_routing():
-            """Routing in shadow on the nodes (routing.py), when MB_ROUTER_NODES is on: each person's post with no
-            @mention goes to a node's router as a job, never waited for while posting, and its answer is logged
-            beside whom the post wakes today (routing.settle, as the node reports it). Changes nothing."""
-            if not settings.on("ROUTER_NODES"):
+        async def routing_on_the_nodes():
+            """The router on the nodes decides wakes (routing.py), when MB_ROUTER_NODES is on: each person's post with
+            no @mention goes to a node's router as a job as soon as it's posted (posting never waits), and its wakes
+            wait up to routing.LIMIT for the answer (routing.settle, as the node reports it; routing.wakes)."""
+            if not routing.deciding():
                 return
             try:
                 version = routing.input_version()
             except settings.SettingError:
-                log.exception("routing in shadow: not started")
+                log.exception("routing on the nodes: not started")
                 return
-            log.info("routing in shadow on the nodes: %s, input %s, posts from the apps on %s", routing.KIND,
-                     version, ", ".join(routing.app_nodes()) or "none")
+            log.info("routing on the nodes decides wakes: %s, input %s, posts from the apps on %s, wakes wait %d s",
+                     routing.KIND, version, ", ".join(routing.app_nodes()) or "none", routing.LIMIT)
             cursor = None
             while not changes.closing:
                 seen = changes.version
                 try:
-                    cursor, asked = await asyncio.to_thread(routing.shadow_once, db_path, cursor)
+                    cursor, asked = await asyncio.to_thread(routing.ask_once, db_path, cursor)
                     if asked:
                         await streams.kick_jobs()     # their nodes claim them now, not at the feed's next look
                 except Exception:
-                    log.exception("routing (shadow) failed")
+                    log.exception("routing on the nodes failed")
                 await changes.wait(seen, 30)
 
         async def search_indexing():
@@ -999,7 +999,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         jobs_watch = asyncio.create_task(streams.watch_jobs())     # the stream's job list (stream.py)
         terminal_sweep = asyncio.create_task(streams.terminals.run(changes))   # idle terminals close (terminals.py)
         pane_sweep = asyncio.create_task(streams.panes.run(changes))           # and idle panes (panes.py)
-        router = asyncio.create_task(shadow_routing())
+        router = asyncio.create_task(routing_on_the_nodes())
         indexer = asyncio.create_task(search_indexing())
         note_writer = asyncio.create_task(notes_writing())
         releases = asyncio.create_task(public_releases())
@@ -2416,7 +2416,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if r["kind"] == routing.KIND and r["created_by"] == routing.BY and body.status in ENDED_JOB \
                 and r["status"] != body.status:
             with db.transaction(conn):
-                routing.settle(conn, row)         # v1's answer on a post, in shadow: P1 decides, and it's logged
+                routing.settle(conn, row)         # the router's answer on a post: P1 decides, and its wakes go
         if r["kind"] == "spawn" and body.status == "failed" and r["status"] != "failed":
             spawning.failed(conn, row, body.message, body.result)
         if r["kind"] == "extension.install" and body.status == "failed" and r["status"] != "failed":
@@ -3197,8 +3197,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.get("/api/admin/routing")
     def admin_routing(limit: int = Query(100, ge=1, le=1000), p: Principal = Depends(admin_only), conn=Depends(get_db)):
-        """Routing in shadow: the latest decisions (whom each post wakes today, and v1's on its node) and who
-        actually answered each post (routing.report), with v1 counted against today's wakes (routing.counts)."""
+        """Routing on the nodes: the latest decisions (whom each post's router picked, what decided its wakes, and
+        whom today's rule would wake) and who actually answered each post (routing.report), counted (routing.counts)."""
         rows = routing.report(conn, limit)
         return {"decisions": rows, "counts": routing.counts(rows)}
 

@@ -106,9 +106,11 @@ SETTINGS: tuple[Setting, ...] = (
       "`agent.wake`.", "switches"),
     S("AGENT_REST", "bool", "", "Lets agent tokens use the REST API. Off, agents get 403 there and use MCP.",
       "switches"),
-    S("ROUTER_NODES", "bool", "", "Routing in shadow on the nodes: each person's post with no @mention goes to a "
-      "node's `router` extension as a `router.decide` job, and core logs whom it would wake beside whom today's rule "
-      "wakes (`GET /api/admin/routing`). It wakes no one.", "switches"),
+    S("ROUTER_NODES", "bool", "", "The router on the nodes decides wakes: each person's post with no @mention goes to "
+      "a node's `router` extension as a `router.decide` job, and the agents it would wake by today's rule wait up to "
+      "10 s for the answer: then its pick wakes (with a backup when the pick's machine is off), or no one when it says "
+      "no one needs to answer. With no answer in 10 s, today's rule wakes them, and health shows it on that node's "
+      "router. Each post's decision is logged (`GET /api/admin/routing`). Off: today's rule alone.", "switches"),
     S("ROUTER_APP_NODES", "list", "", "With ROUTER_NODES: the machines that judge posts from the apps "
       "(which have no machine), fastest first, comma-separated: the first one on with the `router` extension takes "
       "each. Empty: those posts keep today's rule alone, logged and not judged.", "switches"),

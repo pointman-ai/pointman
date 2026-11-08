@@ -7,7 +7,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from messageboard.server import board, db, ext_commands, names, needs, routing, settings, stream
+from messageboard.server import board, db, ext_commands, names, needs, node_health, routing, settings, stream, waking
 from messageboard.server.app import create_app
 from messageboard.typed import jobparams
 from tests.test_board import call, channel_id, line, num
@@ -182,11 +182,11 @@ def test_a_post_goes_to_its_node_and_p1_decides_when_it_answers(env, monkeypatch
     nodes(monkeypatch)
     path = env["data"] / "board.db"
     tid = thread(env)
-    cursor, _ = routing.shadow_once(path, None)             # starts at the newest post: no backfill
+    cursor, _ = routing.ask_once(path, None)             # starts at the newest post: no backfill
     reply(env, tid, "Relit the loft.", "scene")
     reply(env, tid, "Cut is ready.", "editor")
     mid = reply(env, tid, "what's the latest?")             # from the apps: mac-m4 has no router, so nixos
-    cursor, asked = routing.shadow_once(path, cursor)
+    cursor, asked = routing.ask_once(path, cursor)
     assert cursor >= mid and asked == 1
     job = job_of(env, mid)
     params = json.loads(job["params"])
@@ -201,7 +201,7 @@ def test_a_post_goes_to_its_node_and_p1_decides_when_it_answers(env, monkeypatch
     listed = env["c"].get("/api/requests", headers=env["james"]).json()
     assert [r["params"] for r in listed if r["id"] == job["id"]] == [{"post": f"post_{mid}"}]
     assert env["c"].get(f"/v1/workspaces/ws_1/jobs/job_{job['id']}", headers=env["james"]).status_code == 404
-    assert routing.shadow_once(path, cursor)[1] == 0        # asked once
+    assert routing.ask_once(path, cursor)[1] == 0        # asked once
 
     # the model's top is scene, but the combiner weighs editor's being the last to post: P1 picks editor
     answer(env, job["id"], p_reply=0.9, scores={"scene": 0.8, "editor": 0.3}, desc_source={"model": 1, "core": 1})
@@ -223,12 +223,12 @@ def test_the_gate_and_a_pick_whose_machine_is_off(env, monkeypatch):
     nodes(monkeypatch, online=("nixos",))                   # mac-m4 is off: scene's machine
     path = env["data"] / "board.db"
     tid = thread(env)                                       # (its first post is before the shadow starts)
-    cursor, _ = routing.shadow_once(path, None)
+    cursor, _ = routing.ask_once(path, None)
     reply(env, tid, "Cut is ready.", "editor")
     reply(env, tid, "Relit the loft.", "scene")
     asked = reply(env, tid, "brighter?")
     thanks = reply(env, tid, "thanks both")
-    routing.shadow_once(path, cursor)
+    routing.ask_once(path, cursor)
     answer(env, job_of(env, asked)["id"], p_reply=0.97, scores={"scene": 0.9, "editor": 0.2})
     answer(env, job_of(env, thanks)["id"], p_reply=0.01, scores={})
     row = logged(env, asked)
@@ -241,16 +241,16 @@ def test_where_a_post_is_judged_and_why_not(env, monkeypatch):
     nodes(monkeypatch, online=("nixos", "mac-m4"), router=("mac-m4",))
     path = env["data"] / "board.db"
     tid = thread(env)                                       # (its first post is before the shadow starts)
-    cursor, _ = routing.shadow_once(path, None)
+    cursor, _ = routing.ask_once(path, None)
     scene = reply(env, tid, "Relit the loft.", "scene")
     from_app = reply(env, tid, "and the rim?")                                      # mac-m4 first, as set
     from_nixos = side_reply(env, tid, scene, "softer", machine="nixos")             # its own machine, which hasn't
-    cursor, _ = routing.shadow_once(path, cursor)
+    cursor, _ = routing.ask_once(path, cursor)
     assert job_of(env, from_app)["machine"] == "mac-m4"
     assert job_of(env, from_nixos) is None and "nixos isn't on with the router extension" in logged(env, from_nixos)["error"]
     monkeypatch.setenv("MB_ROUTER_APP_NODES", "")                                    # James's call: today's rule
     rule_only = reply(env, tid, "one more")
-    routing.shadow_once(path, cursor)
+    routing.ask_once(path, cursor)
     row = logged(env, rule_only)
     assert row["job"] is None and "today's rule alone" in row["error"] and row["wakes"] == ["scene"]
 
@@ -259,13 +259,13 @@ def test_a_node_that_doesnt_answer(env, monkeypatch):
     nodes(monkeypatch)
     path = env["data"] / "board.db"
     tid = thread(env)                                       # (its first post is before the shadow starts)
-    cursor, _ = routing.shadow_once(path, None)
+    cursor, _ = routing.ask_once(path, None)
     reply(env, tid, "Relit the loft.", "scene")
     mid = reply(env, tid, "which is newer?")
-    cursor, _ = routing.shadow_once(path, cursor)
+    cursor, _ = routing.ask_once(path, cursor)
     rid = job_of(env, mid)["id"]
     env["conn"].execute("UPDATE requests SET created_at = created_at - ? WHERE id = ?", (routing.WAIT + 1, rid))
-    routing.shadow_once(path, cursor)
+    routing.ask_once(path, cursor)
     assert job_of(env, mid)["status"] == "cancelled"
     row = logged(env, mid)
     assert row["p_reply"] is None and row["error"] == f"cancelled: no node took it in {routing.WAIT} s"
@@ -273,7 +273,7 @@ def test_a_node_that_doesnt_answer(env, monkeypatch):
     assert logged(env, mid)["error"].startswith("cancelled")
     # a router that fails says why, its code first; the post keeps today's rule, as every post does
     failed = reply(env, tid, "and now?")
-    routing.shadow_once(path, cursor)
+    routing.ask_once(path, cursor)
     r = env["c"].patch(f"/api/requests/{job_of(env, failed)['id']}", headers=env["nixos"],
                        json={"status": "failed", "message": "no_weights: no model.safetensors in ~/models/ft-v1"})
     assert r.status_code == 200, r.text
@@ -287,10 +287,10 @@ def test_a_node_that_took_the_job_gets_time_for_a_cold_load(env, monkeypatch):
     nodes(monkeypatch)
     path = env["data"] / "board.db"
     tid = thread(env)
-    cursor, _ = routing.shadow_once(path, None)
+    cursor, _ = routing.ask_once(path, None)
     reply(env, tid, "Relit the loft.", "scene")
     slow, gone = reply(env, tid, "which is newer?"), reply(env, tid, "and the rim?")
-    cursor, _ = routing.shadow_once(path, cursor)
+    cursor, _ = routing.ask_once(path, cursor)
     for mid in (slow, gone):
         taken = env["c"].post("/api/requests/claim", json={"kinds": [routing.KIND], "machine": "nixos"},
                               headers=env["nixos"]).json()
@@ -299,7 +299,7 @@ def test_a_node_that_took_the_job_gets_time_for_a_cold_load(env, monkeypatch):
                         (routing.WAIT + 20, job_of(env, slow)["id"]))
     env["conn"].execute("UPDATE requests SET created_at = created_at - ? WHERE id = ?",
                         (routing.RUN_WAIT + 1, job_of(env, gone)["id"]))
-    routing.shadow_once(path, cursor)
+    routing.ask_once(path, cursor)
     assert job_of(env, slow)["status"] == "running" and logged(env, slow)["error"] is None
     assert job_of(env, gone)["status"] == "cancelled"
     assert logged(env, gone)["error"] == f"cancelled: no answer in {routing.RUN_WAIT} s"
@@ -322,13 +322,13 @@ def test_a_backup_from_outside_the_thread_on_a_machine_thats_on(env, monkeypatch
     nodes(monkeypatch, online=("nixos",))                   # mac-m4 is off: scene's machine, and boardsmith's
     path = env["data"] / "board.db"
     loft, solo = thread(env), thread(env, "Rim light")
-    cursor, _ = routing.shadow_once(path, None)
+    cursor, _ = routing.ask_once(path, None)
     reply(env, loft, "Cut is ready.", "editor")
     reply(env, loft, "Relit the loft.", "scene")
     several = reply(env, loft, "brighter?")                 # scene and editor: a pick among several
     reply(env, solo, "Rim's at 40%.", "scene")
     one = reply(env, solo, "warmer?")                       # scene alone: the rule picks, the router still runs
-    routing.shadow_once(path, cursor)
+    routing.ask_once(path, cursor)
     params = {mid: json.loads(job_of(env, mid)["params"]) for mid in (several, one)}
     # boardsmith's machine is off, and editor is a candidate already
     assert list(params[several]["candidates"]) == ["editor", "scene", "irohnix"] and params[several]["need_router"]
@@ -344,9 +344,9 @@ def test_a_backup_from_outside_the_thread_on_a_machine_thats_on(env, monkeypatch
     assert row["pick"] == ["scene"] and row["backup"] == "editor"
     # with every agent it's meant for online, no one is added
     nodes(monkeypatch, online=("nixos", "mac-m4"))
-    cursor, _ = routing.shadow_once(path, cursor)
+    cursor, _ = routing.ask_once(path, cursor)
     later = reply(env, loft, "and the rim?")
-    routing.shadow_once(path, cursor)
+    routing.ask_once(path, cursor)
     assert list(json.loads(job_of(env, later)["params"])["candidates"]) == ["editor", "scene"]
 
 
@@ -359,11 +359,11 @@ def test_a_long_thread_offers_the_agents_that_posted_last_in_join_order(env, mon
     conn, path = env["conn"], env["data"] / "board.db"
     wake = routing.wakeable(conn)
     loft = thread(env)
-    cursor, _ = routing.shadow_once(path, None)
+    cursor, _ = routing.ask_once(path, None)
     for who in ("scene", "spark-voice", "editor"):
         reply(env, loft, "Done.", who)
     mid = reply(env, loft, "what's next?")
-    routing.shadow_once(path, cursor)
+    routing.ask_once(path, cursor)
     p = routing.plan(conn, mid)
     assert p["today"] == p["candidates"] == ["scene", "spark-voice", "editor"]           # today: all of them
     # scene posted longest ago; the two left keep their join order, not newest first
@@ -409,11 +409,11 @@ def test_file_links_in_the_state_reach_the_node_as_written(env, monkeypatch):
     nodes(monkeypatch)
     path = env["data"] / "board.db"
     tid = thread(env)
-    cursor, _ = routing.shadow_once(path, None)
+    cursor, _ = routing.ask_once(path, None)
     reply(env, tid, "Relit the loft.", "scene")
     reply(env, tid, "Cut is ready: pointman://asset/12?v=3", "editor")
     mid = reply(env, tid, "is pointman://asset/9 newer than messageboard://asset/7?")
-    routing.shadow_once(path, cursor)
+    routing.ask_once(path, cursor)
     state = json.loads(job_of(env, mid)["params"])["state"]
     assert state.splitlines()[1:] == ["Previous post, by @editor: Cut is ready: pointman://asset/12?v=3",
                                       "New post, by @james: is pointman://asset/9 newer than messageboard://asset/7?"]
@@ -433,13 +433,13 @@ def test_v3_input_shows_up_to_ten_earlier_posts_of_the_posts_stream(env, monkeyp
     monkeypatch.setenv("MB_ROUTER_INPUT", "v3")
     path = env["data"] / "board.db"
     tid = thread(env)                                           # the opening post: the first of 12 before it
-    cursor, _ = routing.shadow_once(path, None)
+    cursor, _ = routing.ask_once(path, None)
     who = ("scene", "editor", "spark-voice")
     bodies = [f"Step {i}." + (" long" * 80 if i == 10 else "") for i in range(11)]
     posts = [reply(env, tid, body, who[i % 3]) for i, body in enumerate(bodies)]
     side_reply(env, tid, posts[3], "not in the main stream")
     mid = reply(env, tid, "what's next?")
-    routing.shadow_once(path, cursor)
+    routing.ask_once(path, cursor)
     lines = json.loads(job_of(env, mid)["params"])["state"].splitlines()
     previous = f"Previous post, by @editor: {bodies[10][:300]}"
     assert lines == ["Thread “Loft” in #general.",
@@ -472,6 +472,121 @@ def test_router_input_takes_v1_v2_or_v3(monkeypatch):
 
 
 FEATS = {"last": 0.0, "reply": 0.0, "recency": 0.1, "count": 0.0, "named": 0.0}
+
+
+# ---------------------------------------------------------------- the router decides wakes (JEV-58)
+
+def wake_state(env, mid, only=None):
+    """Each agent's item for a post among its pending wakes: held (its router may still answer), wakes, or skip."""
+    out = {}
+    for h, items in board.pending_wakes(env["conn"], only=only).items():
+        for i in items:
+            if i["id"] == mid:
+                out[h] = "held" if i.get("held") else "skip" if i.get("skip") else "wakes"
+    return out
+
+
+def member_id(env, handle):
+    return env["conn"].execute("SELECT id FROM members WHERE handle = ?", (handle,)).fetchone()[0]
+
+
+def test_a_post_waits_for_its_router_and_its_pick_wakes(env, monkeypatch):
+    """James, thread 25460 [43015] (JEV-59, option 1): a post waits up to 10 s for its router, and its pick wakes.
+    Today's rule would wake editor (the last to post); the router picks scene. A mention behind the held post waits
+    with it, in the waker and in the session's channel."""
+    monkeypatch.setenv("MB_ROUTER_NODES", "1")
+    nodes(monkeypatch)
+    path = env["data"] / "board.db"
+    tid = thread(env)
+    cursor, _ = routing.ask_once(path, None)
+    reply(env, tid, "Relit the loft.", "scene")
+    reply(env, tid, "Cut is ready.", "editor")
+    asked = reply(env, tid, "what's the latest?")
+    assert wake_state(env, asked) == {"scene": "held", "editor": "held"}       # not asked yet: it waits
+    routing.ask_once(path, cursor)
+    assert wake_state(env, asked) == {"scene": "held", "editor": "held"}       # asked, no answer yet
+    later = reply(env, tid, "@scene and warmer light")                         # a mention behind it waits too
+    posted = env["conn"].execute("SELECT created_at FROM messages WHERE id = ?", (asked,)).fetchone()[0]
+    items = board.pending_wakes(env["conn"], only={"scene"})["scene"]
+    cut, until = waking.held(items, {}, False, posted + 1)
+    assert items[cut]["id"] == asked and later in [i["id"] for i in items[cut:]]
+    assert until == pytest.approx(posted + routing.LIMIT)
+    looked, offered = board.channel_take(env["conn"], member_id(env, "scene"), 0, "S1")
+    assert looked == asked - 1 and offered == []                               # the channel stops before it too
+
+    answer(env, job_of(env, asked)["id"], p_reply=0.9, scores={"scene": 0.999, "editor": 0.01})
+    row = logged(env, asked)
+    assert row["pick"] == ["scene"] and row["wakes"] == ["editor"] and row["decided_by"] == "router"
+    assert wake_state(env, asked) == {"scene": "wakes", "editor": "skip"}
+    looked, offered = board.channel_take(env["conn"], member_id(env, "scene"), looked, "S1")
+    assert [i["id"] for i in offered] == [asked, later] and looked == later
+    counts = env["c"].get("/api/admin/routing", headers=env["admin"]).json()["counts"]
+    assert counts["decided_by"] == {"router": 1, "no answer": 0, "no machine": 0}
+    assert routing.health(env["conn"]) == {"nixos": {"posts": 1, "no_answer": 0}}
+
+
+def test_no_answer_in_time_wakes_todays_rule_and_shows_on_health(env, monkeypatch):
+    monkeypatch.setenv("MB_ROUTER_NODES", "1")
+    nodes(monkeypatch)
+    path = env["data"] / "board.db"
+    tid = thread(env)
+    cursor, _ = routing.ask_once(path, None)
+    reply(env, tid, "Relit the loft.", "scene")
+    reply(env, tid, "Cut is ready.", "editor")
+    asked = reply(env, tid, "what's the latest?")
+    routing.ask_once(path, cursor)
+    assert wake_state(env, asked) == {"scene": "held", "editor": "held"}
+    monkeypatch.setattr(routing, "LIMIT", 0)                                   # its time is up, with no answer
+    assert wake_state(env, asked) == {"scene": "skip", "editor": "wakes"}      # today's rule: the last to post
+    answer(env, job_of(env, asked)["id"], p_reply=0.9, scores={"scene": 0.999, "editor": 0.01})    # too late
+    row = logged(env, asked)
+    assert row["pick"] == ["scene"] and row["decided_by"] == "no answer"
+    assert wake_state(env, asked) == {"scene": "skip", "editor": "wakes"}      # what woke stands
+    monkeypatch.setattr(routing, "LIMIT", 10)
+    seen = routing.health(env["conn"])
+    assert seen == {"nixos": {"posts": 1, "no_answer": 1}}
+    router = {"id": "extension/router", "kind": "extension", "state": "ok", "needs": []}
+    other = {"id": "extension/blender", "kind": "extension", "state": "ok", "needs": []}
+    assert node_health._with_router([router, other], seen["nixos"]) == [
+        {**router, "state": "failing", "why": "1 of 1 posts in the last hour got no answer in 10 s: today's rule woke "
+                                              "them"}, other]
+    assert node_health._with_router([router], {"posts": 3, "no_answer": 0}) == [router]
+
+
+def test_no_machine_to_judge_it_wakes_todays_rule_at_once(env, monkeypatch):
+    monkeypatch.setenv("MB_ROUTER_NODES", "1")
+    nodes(monkeypatch, online=("mac-m4",), router=())                           # no machine runs the router
+    path = env["data"] / "board.db"
+    tid = thread(env)
+    cursor, _ = routing.ask_once(path, None)
+    reply(env, tid, "Relit the loft.", "scene")
+    reply(env, tid, "Cut is ready.", "editor")
+    asked = reply(env, tid, "what's the latest?")
+    routing.ask_once(path, cursor)
+    assert logged(env, asked)["decided_by"] == "no machine"
+    assert wake_state(env, asked) == {"scene": "skip", "editor": "wakes"}      # no wait
+
+
+def test_the_gate_wakes_no_one_and_a_new_threads_pick_is_woken_where_it_is(env, monkeypatch):
+    monkeypatch.setenv("MB_ROUTER_NODES", "1")
+    nodes(monkeypatch, online=("nixos", "mac-m4", "jamess-macbook-air"))
+    path = env["data"] / "board.db"
+    old = thread(env, "Voice", "voice work")
+    cursor, _ = routing.ask_once(path, None)
+    reply(env, old, "Barge-in fixed.", "spark-voice")
+    new = thread(env, "Crackly audio", "the agent voice sounds crackly on staging")
+    cursor, _ = routing.ask_once(path, cursor)
+    assert wake_state(env, new) == {}                   # in no agent's thread: nobody's to hold
+    answer(env, job_of(env, new)["id"], p_reply=0.9, scores={"spark-voice": 0.7})
+    assert logged(env, new)["pick"] == ["spark-voice"] and logged(env, new)["decided_by"] == "router"
+    items = board.pending_wakes(env["conn"])["spark-voice"]
+    assert [(i["id"], i["why"]) for i in items if i["id"] == new] == [(new, "routed")]
+    # the gate: nobody needs to answer, so nobody wakes, though today's rule would wake spark-voice
+    quiet = reply(env, old, "noted, it's on staging now")
+    routing.ask_once(path, cursor)
+    answer(env, job_of(env, quiet)["id"], p_reply=0.01, scores={})
+    assert logged(env, quiet)["pick"] == [] and logged(env, quiet)["wakes"] == ["spark-voice"]
+    assert wake_state(env, quiet) == {"spark-voice": "skip"}
 
 
 def test_p1_by_case():

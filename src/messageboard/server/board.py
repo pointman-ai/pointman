@@ -1059,11 +1059,18 @@ INBOX_RULES = {
                AND s.created_at >= f.followed_at WHERE f.member_id = :me""",
 }
 # and what wakes an agent besides (docs/dev/replies.md, "Waking agents"): a person's main-stream post, with no reply
-# link and no mention, in a thread it has posted in, from when it joined (the joined CTE)
+# link and no mention, in a thread it has posted in, from when it joined (the joined CTE), for routing.wakes to
+# decide; and one the router picked it for in time, or as the backup, wherever it is (`routed`: a new thread's pick
+# from its channel, or a backup outside the thread, JEV-38). Its `thread` comes first for an agent in the thread
+ROUTED = """
+    SELECT g.message_id AS id FROM routing_log g JOIN messages r ON r.id = g.message_id
+    WHERE g.message_id > :cursor AND g.decided_by = 'router' AND r.side_of IS NULL AND r.reply_to IS NULL
+      AND (g.backup = (SELECT handle FROM members WHERE id = :me)
+           OR jsonb_exists(CAST(g.pick AS jsonb), (SELECT handle FROM members WHERE id = :me)))"""
 WAKE_RULES = {**INBOX_RULES, "thread": """
     SELECT r.id FROM joined j JOIN messages r ON r.thread_id = j.thread AND r.id > j.since AND r.id > :cursor
     WHERE r.side_of IS NULL AND r.reply_to IS NULL AND r.author_id IN (SELECT id FROM members WHERE kind = 'human')
-      AND NOT EXISTS (SELECT 1 FROM mentions x WHERE x.message_id = r.id)"""}
+      AND NOT EXISTS (SELECT 1 FROM mentions x WHERE x.message_id = r.id)""", "routed": ROUTED}
 JOINED = """joined AS (SELECT COALESCE(thread_id, id) AS thread, MIN(id) AS since FROM messages
                        WHERE author_id = :me GROUP BY COALESCE(thread_id, id)),"""
 
@@ -1090,9 +1097,9 @@ def inbox(conn, member_id: int, *, since: int | None = None, limit: int = 50, ne
     """What's for this member (INBOX_RULES): posts that need them or put a decision to them, @mentions, DMs, replies
     to their posts, posts in side threads they follow, and the results of jobs they asked for. Each row comes with
     why it's here (`job`, `needs`, `mention`, `dm`, `reply` or `side`, the first that holds). wakes: what wakes an
-    agent, which is those and a person's main-stream post in a thread it's in (`thread`). before: only older than
-    that post (a page back); workspace_id: only that workspace's; posted_since: only those posted since then
-    (seconds)."""
+    agent, which is those, a person's main-stream post in a thread it's in (`thread`), and one the router picked it
+    for (`routed`). before: only older than that post (a page back); workspace_id: only that workspace's;
+    posted_since: only those posted since then (seconds)."""
     cursor = since if since is not None else member(conn, member_id)["inbox_cursor"]
     order = "DESC" if newest_first else "ASC"
     more = (" AND m.id < :before" if before is not None else "") + \
@@ -1385,7 +1392,9 @@ def wake_item(conn, row, why: str, handle: str | None = None) -> dict | None:
     person's post in the main stream of its thread (`thread`), as before: it wakes the agent routing picks (MB-189;
     James, thread 868 [3843]: the rules, or every agent there when they find no one), unless it @mentions someone,
     when it wakes only those it names (thread 1018 [2908]); another agent's post there doesn't (to ask an agent
-    something, @mention it)."""
+    something, @mention it). While the router on the nodes may still answer for that post (routing.wakes, JEV-58), it's
+    {id, held: until}: the waker and the channel stop at it until then. One the router picked this agent for in time,
+    outside the thread too (`routed`), wakes it."""
     author = conn.execute("SELECT handle, kind FROM members WHERE id = ?", (row["author_id"],)).fetchone()
     if why == "thread" and author["kind"] != "human":
         return None
@@ -1397,8 +1406,10 @@ def wake_item(conn, row, why: str, handle: str | None = None) -> dict | None:
         from . import routing
 
         picked = routing.wakes(conn, row["id"])
+        if isinstance(picked, routing.Held):
+            return {"id": row["id"], "author": None, "held": picked.until}   # its router may still answer
         if picked is not None and handle not in picked:
-            return None     # routing picked another agent in the thread
+            return None     # routing picked another agent in the thread, or no one
     ch = channel(conn, row["channel_id"])
     root = row["thread_id"] or row["id"]
     # what it delivers: a woken agent is told the asset ids (PFE-21: "Assets 1903,1904,1905" were in the text alone)
@@ -1450,10 +1461,11 @@ def pending_wakes(conn, only: set[str] | None = None,
 def _maybe_inbox(conn, only: set[str] | None = None, after: dict[str, int] | None = None) -> set[int]:
     """Agents on a wake list with anything that would wake them: inbox(wakes=True)'s reasons (a mention, a DM, a
     reply to their post, a post in a side thread they follow, a job's result for them, a person's main-stream post in
-    a thread they've posted in; never `needs`, which names people) for all of them at once. Each counts from where
-    it has got to: what it has read, or where core's waking has got to for it (`after`), whichever is later; and only
-    posts past the earliest of those are looked at. It was every thread each agent ever posted in: 100 ms
-    a look, and a look follows every commit (optimisation sprint, thread 6216). `only`: just these."""
+    a thread they've posted in, one the router picked them for; never `needs`, which names people) for all of them
+    at once. Each counts from where it has got to: what it has read, or where core's waking has got to for it
+    (`after`), whichever is later; and only posts past the earliest of those are looked at. It was every thread each
+    agent ever posted in: 100 ms a look, and a look follows every commit (optimisation sprint, thread 6216). `only`:
+    just these."""
     a = after or {}
     handles = sorted(only) if only is not None else None
     return {r[0] for r in conn.execute("""
@@ -1481,6 +1493,11 @@ def _maybe_inbox(conn, only: set[str] | None = None, after: dict[str, int] | Non
         SELECT w.id FROM w JOIN messages r ON r.id > w.cur AND r.deleted = 0 AND r.author_id = w.id
             AND (r.meta::jsonb #> '{job,for}') IS NOT NULL
             AND (r.meta::jsonb -> 'job') @> jsonb_build_object('for', w.id)
+        UNION
+        SELECT w.id FROM w JOIN members mm ON mm.id = w.id
+            JOIN routing_log g ON g.message_id > w.cur AND g.decided_by = 'router'
+                AND (g.backup = mm.handle OR jsonb_exists(CAST(g.pick AS jsonb), mm.handle))
+            JOIN new r ON r.id = g.message_id AND r.side_of IS NULL AND r.reply_to IS NULL AND r.author_id != w.id
         UNION
         SELECT w.id FROM w JOIN new r ON r.thread_id IS NOT NULL AND r.side_of IS NULL AND r.reply_to IS NULL
             AND r.id > w.cur AND r.author_id != w.id
@@ -1568,12 +1585,20 @@ def channel_take(conn, member_id: int, after: int, session_id: str) -> tuple[int
     take_inbox) isn't handed over again. Each is only offered: it stays in the inbox until the channel says
     Claude Code read it (channel_note), and one it didn't queue goes back after OFFER_SECONDS. Taking them
     here, before the channel had written a line, lost posts whenever Claude Code dropped them (#board-eng
-    [7940])."""
+    [7940]). It stops before a post whose router may still answer (wake_item's `held`), as the waker does."""
     rows = inbox(conn, member_id, since=after, limit=50, wakes=True)
     if not rows:
         return after, []
     handle = member(conn, member_id)["handle"]
-    candidates = [i for row, why in rows if (i := wake_item(conn, row, why, handle)) and not i["thanks"]]
+    looked = rows[-1][0]["id"]
+    candidates: list[dict] = []
+    for row, why in rows:
+        i = wake_item(conn, row, why, handle)
+        if i and i.get("held"):
+            looked = row["id"] - 1      # its router may still answer: this and what's after it wait (routing.wakes)
+            break
+        if i and not i["thanks"]:
+            candidates.append(i)
     items: list[dict] = []
     if candidates:
         t = db.now()
@@ -1598,7 +1623,7 @@ def channel_take(conn, member_id: int, after: int, session_id: str) -> tuple[int
                                 SET session_id = excluded.session_id, offered_at = excluded.offered_at
                                 WHERE channel_offers.confirmed_at IS NULL AND channel_offers.back_at IS NULL""",
                              (member_id, i["id"], session_id, t))
-    return rows[-1][0]["id"], items
+    return looked, items
 
 
 def active_runs(conn, *, channel_id: int | None = None) -> list[sqlite3.Row]:

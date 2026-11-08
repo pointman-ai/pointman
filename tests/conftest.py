@@ -131,6 +131,7 @@ def _fresh_routing():
     from messageboard.server import routing
 
     routing._DECIDED.clear()
+    routing._HELD.clear()
     yield
 
 

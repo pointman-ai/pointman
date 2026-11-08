@@ -1251,6 +1251,8 @@ ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS total_ms double precision;
 ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS load_ms double precision;    -- loading the model first, apart from model_ms
 ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS desc_source text;   -- {model, core}: whose descriptions it read
 ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS earlier integer;    -- earlier posts the model read, after the node's trim
+-- what decided the post's wakes (JEV-58, routing.decided_by): router, no answer (today's rule woke), no machine
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS decided_by text;
 CREATE INDEX IF NOT EXISTS routing_log_job ON routing_log(job) WHERE job IS NOT NULL;
 -- the October router's rows (GLiNER2.5-Decide over HTTP) kept its pick in `model`: it's in `pick` now, as v1's is
 UPDATE routing_log SET pick = json_build_array(model)::text, model = 'GLiNER2.5-Decide'
@@ -3728,6 +3730,10 @@ CREATE OR REPLACE TRIGGER mb_inbox_changed AFTER INSERT OR UPDATE ON messages
 CREATE OR REPLACE TRIGGER mb_inbox_changed AFTER INSERT OR UPDATE ON mentions
     FOR EACH STATEMENT EXECUTE FUNCTION mb_inbox_changed();
 CREATE OR REPLACE TRIGGER mb_inbox_changed AFTER INSERT OR UPDATE ON channel_members
+    FOR EACH STATEMENT EXECUTE FUNCTION mb_inbox_changed();
+-- a post's router answering, or no machine there to judge it, releases its held wakes, to its pick's inbox too
+-- (routing.wakes, board WAKE_RULES' routed)
+CREATE OR REPLACE TRIGGER mb_inbox_changed AFTER INSERT OR UPDATE ON routing_log
     FOR EACH STATEMENT EXECUTE FUNCTION mb_inbox_changed();
 -- the vault changed in a workspace (MB-730): an item revoked, a version made ready or gone, a grant or seal taken
 -- away. Its nodes stop using what they keep of it until core has checked it (stream.py's vault frame)

@@ -62,6 +62,12 @@ follows. One rule stays as now, so no conversation goes quiet: **a person's main
 reply link and no mention wakes the agents in that thread, as today. A reply in a side thread wakes only
 those who follow it.
 
+**Which of the thread's agents** that main-stream post wakes is decided (routing.py): with the router on the
+nodes (`MB_ROUTER_NODES`, JEV-58), its wakes wait up to 10 s for the node's answer, then its pick wakes, with
+a backup when the pick's machine is off, or no one when it says no one needs to answer. A pick outside the
+thread (a new thread's, from its channel) or a backup outside it is woken too. No answer in 10 s, or no
+machine to judge it: today's rule, the agents a post you're continuing named, else the last agent to post.
+
 **Whoever posts it** (PFE-20): a person, an agent, or a machine. A machine's post is its node's own member's
 (`@mac`, `@linux`): what scripts, renders and background jobs say through `pointman post` or `pointman push`.
 Core used to skip those, so @linux's deliveries never woke @editor. The loop guard (24 runs an hour from

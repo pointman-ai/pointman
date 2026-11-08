@@ -154,12 +154,22 @@ def on_node(data, handle: str, machine: str = "studio", folder: str | None = Non
 
 def pending(data) -> dict[str, list[dict]]:
     """What's waiting to wake each agent on the wake list, as core's wakes read it (board.pending_wakes),
-    without the posts they only move past."""
+    without the posts they only move past, and up to one its router may still answer for (waking.held)."""
     conn = db.connect(data / "board.db")
     try:
-        return {h: [i for i in items if not i.get("skip")] for h, items in board.pending_wakes(conn).items()}
+        return {h: ready(items) for h, items in board.pending_wakes(conn).items()}
     finally:
         conn.close()
+
+
+def ready(items: list[dict]) -> list[dict]:
+    out: list[dict] = []
+    for i in items:
+        if i.get("held"):
+            break
+        if not i.get("skip"):
+            out.append(i)
+    return out
 
 
 def open_run(data, handle: str, message_id: int, session_id: str | None = None,

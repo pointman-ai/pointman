@@ -459,8 +459,12 @@ def held(waiting: list[dict], offered: dict[int, tuple[float, float | None, floa
     session, or not yet past OFFER_SECONDS) or, while the channel's lease is live, one too new for the channel
     to have offered yet (CHANNEL_GRACE). Posts after it wait too, so the inbox never moves past one the channel
     may still lose. Returns where (an index into `waiting`, or None) and when to look again. Before, a live
-    lease skipped the agent outright, and every post Claude Code dropped was lost (#board-eng [7940])."""
+    lease skipped the agent outright, and every post Claude Code dropped was lost (#board-eng [7940]). It stops at a
+    post whose router may still answer (board.wake_item's `held`, routing.wakes) too, whatever the agent's session,
+    until its answer comes (a commit, which looks again) or its time is up."""
     for n, i in enumerate(waiting):
+        if i.get("held"):
+            return n, i["held"]
         if i.get("skip") or i.get("thanks"):
             continue        # not delivered anyway
         if i["id"] in offered:
@@ -540,7 +544,7 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
             back = [i for r, why in board.inbox(conn, m["id"], since=row["given_back"] - 1, limit=200, wakes=True)
                     if r["id"] <= row["last_id"] and r["id"] not in offered   # a channel's has had it
                     and (i := board.wake_item(conn, r, why, handle))
-                    and not i.get("thanks") and not i.get("skip")] if room > 0 else []
+                    and not i.get("thanks") and not i.get("skip") and not i.get("held")] if room > 0 else []
             named = [i for i in back if i.get("why") in NAMED]
             named = named[max(0, len(named) - room):]
             rest = [i for i in back if i.get("why") not in NAMED]

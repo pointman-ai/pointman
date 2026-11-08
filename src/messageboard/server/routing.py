@@ -1,13 +1,16 @@
-"""Which agent a person's post with no @mention wakes (thread 868). The rules decide since 7 Oct
-(James, [3843], after a week in shadow, [3838]): continuing your own post that @mentioned agents,
-them; otherwise the last agent to post in the thread. When they find no one, every agent in the
-thread wakes, as before (`wakes`).
+"""Which agent a person's post with no @mention wakes (thread 868). Today's rule (James, [3843], 7 Oct): continuing
+your own post that @mentioned agents, them; otherwise the last agent to post in the thread. When it finds no one,
+every agent in the thread wakes, as before.
 
-**In shadow on the nodes (MB_ROUTER_NODES, JEV-19):** the fine-tuned router, v1 (one model for both questions),
-judges each such post: should anyone answer it (the gate), and who (the router). Core asks with a `router.decide` job
-(`ask`) for the machine the post was written on, or, for a post from the apps (no machine), the first of
-MB_ROUTER_APP_NODES that's on and runs the `router` extension. Nothing waits for it while posting. When the node
-answers (`settle`), pipeline P1 (routing_p1.json, `decide`) makes the decision:
+**The router on the nodes decides (MB_ROUTER_NODES, JEV-58; James picked it, thread 25460 [42092]):** the
+fine-tuned router judges each such post: should anyone answer it (the gate), and who (the router). Core asks with a
+`router.decide` job (`ask`) for the machine the post was written on, or, for a post from the apps (no machine), the
+first of MB_ROUTER_APP_NODES that's on and runs the `router` extension. Posting never waits for it; the post's wakes
+do (`wakes`): up to LIMIT seconds after it was posted (James's call, JEV-59 [43015]: 10 s). Its answer in by then,
+the router's pick wakes, with the backup when the pick's machine is off, or no one when the gate says no one needs
+to answer. No answer by then (its node failed, was slow or isn't on), today's rule wakes, and the row says so
+(`decided_by`), as health does (`health`). When the node answers (`settle`), pipeline P1 (routing_p1.json,
+`decide`) makes the decision:
 - the gate: someone answers when p_reply >= its cutoff;
 - the rule's pick stands where it's near-certain (continuation, one agent);
 - among several agents, a logistic combiner of the model's score and the rule's signals picks one;
@@ -16,8 +19,13 @@ If a picked agent's machine is off, the backup is the online agent the model sco
 the backup agents of MB_ROUTER_BACKUPS (`backups`), which the node also scores whenever a candidate's machine is off
 (James's backup rule, JEV-38: the agent closest to the work on a machine that's on, even outside the thread).
 
-routing_log keeps, for each post, today's wakes (`woken`: everyone it really wakes now) beside v1's decision, which node
-judged it and how long it took. Nothing logged here changes who wakes. `report` reads it back.
+Only the posts today's rule decides are held for the router: a person's main-stream post with no @mention that replies
+to no one (board.WAKE_RULES' `thread`). A reply to an agent's post and a post in a side thread an agent follows wake
+it at once, as before. A pick or backup outside the thread is woken through its inbox (board.WAKE_RULES' `routed`).
+
+routing_log keeps, for each post, today's wakes (`woken`: everyone today's rule and the other wake rules would wake)
+beside the router's decision, which node judged it, how long it took, and what decided (`decided_by`). `report`
+reads it back.
 
 **What v1 reads is the bench's plan, not `plan`'s** (`bench_plan`): the previous post is the newest in the post's own
 stream (the main stream, or its side thread with that side thread's root), as v1 was trained and scored on WakeBench,
@@ -39,6 +47,7 @@ import json
 import logging
 import math
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 from ..env import env
@@ -55,7 +64,9 @@ EXTENSION = "router"
 BY = "routing"              # who asks for those jobs: core itself, so they're never listed (v1/jobs.SHOWN) or posted about
 WAIT = 120                  # seconds for a node to take a post's job; then it's cancelled and the post's row says so
 RUN_WAIT = 600              # seconds for an answer once a node has taken it: a cold model load (the Air's took 120 s)
-                            # is what the shadow times, so it's waited for; a node that drops it gets it again when back
+                            # is still logged, so it's waited for; a node that drops it gets it again when back
+LIMIT = 10                  # seconds a post's wakes wait for its router, from when it was posted (James, JEV-59)
+HEALTH_SECONDS = 3600       # health shows the posts of the last hour its router didn't answer in time (`health`)
 APP_NODES = ""              # MB_ROUTER_APP_NODES's default: where posts from the apps are judged, the first that's on
 BACKUPS = ""                # MB_ROUTER_BACKUPS's default: agents the backup can be beyond the post's candidates
 INPUTS = ("v1", "v2", "v3") # MB_ROUTER_INPUT: what the model reads (model_input)
@@ -115,23 +126,77 @@ def plan(conn, message_id: int) -> dict | None:
             "state": "\n".join(lines), "labels": {h: describe(wake[h]) for h in candidates}}
 
 
+@dataclass(frozen=True)
+class Held:
+    """A post whose router hasn't answered yet: its wakes wait until `until` (posted + LIMIT), or its answer."""
+    until: float
+
+
 _DECIDED: dict[int, tuple[str, ...] | None] = {}
+# a held post's rule, and whether routing decides it (its plan), while it waits: every agent's inbox looks at it on
+# every commit for up to LIMIT, and its plan only reads what was posted before it
+_HELD: dict[int, tuple[tuple[str, ...] | None, bool]] = {}
 
 
-def wakes(conn, message_id: int) -> tuple[str, ...] | None:
-    """Who a person's reply with no @mention wakes: the rules' agents, or None for every agent in the
-    thread (a post routing doesn't decide, or one the rules find no one for). A post's answer never
-    changes, so it's kept (per process: a core has one database): this runs for every agent's inbox
-    on every commit."""
+def deciding() -> bool:
+    """Whether the router decides wakes: MB_ROUTER_NODES (off: today's rule alone, and nothing is asked)."""
+    from . import settings
+
+    return settings.on("ROUTER_NODES")
+
+
+def wakes(conn, message_id: int, now: float | None = None) -> tuple[str, ...] | None | Held:
+    """Who a person's post with no @mention wakes: these agents, None for every agent in the thread (a post routing
+    doesn't decide, or one today's rule finds no one for), or Held while its router may still answer (`decided`). A
+    decided post's answer never changes, so it's kept (per process: a core has one database): this runs for every
+    agent's inbox on every commit."""
     if message_id not in _DECIDED:
+        if message_id in _HELD:
+            rule, routed = _HELD[message_id]
+        else:
+            p = plan(conn, message_id)
+            rule, routed = tuple(p["rules"]) if p and p["rules"] else None, p is not None
+        answer = decided(conn, message_id, rule, now) if routed and deciding() else rule
+        if isinstance(answer, Held):
+            if len(_HELD) > 500:
+                _HELD.clear()
+            _HELD[message_id] = (rule, routed)
+            return answer
+        _HELD.pop(message_id, None)
         if len(_DECIDED) > 5000:
             _DECIDED.clear()
-        p = plan(conn, message_id)
-        _DECIDED[message_id] = tuple(p["rules"]) if p and p["rules"] else None
+        _DECIDED[message_id] = answer
     return _DECIDED[message_id]
 
 
-# ---------------------------------------------------------------- in shadow on the nodes
+def decided_by(row) -> str | None:
+    """What decides a logged post's wakes: `router`, its answer in within LIMIT of the post; `no machine`, no node
+    could judge it when it was posted; `no answer`, its node failed, gave up or answered later than that; None while
+    it still may answer in time. A pure function of the row, so the wakes and the log always agree."""
+    if row["p_reply"] is not None:
+        return "router" if row["total_ms"] is not None and row["total_ms"] <= LIMIT * 1000 else "no answer"
+    if row["error"] is not None:
+        return "no machine" if row["node"] is None else "no answer"
+    return None
+
+
+def decided(conn, message_id: int, rule: tuple[str, ...] | None, now: float | None = None
+            ) -> tuple[str, ...] | None | Held:
+    """A post the router decides: its pick, with the backup when there's one (nobody when the gate says no one needs
+    to answer); today's rule (`rule`) when no answer came in time; Held until posted + LIMIT while one still may."""
+    row = conn.execute("""SELECT m.created_at AS posted, r.message_id, r.p_reply, r.total_ms, r.error, r.node, r.pick,
+                                 r.backup
+                          FROM messages m LEFT JOIN routing_log r ON r.message_id = m.id WHERE m.id = ?""",
+                       (message_id,)).fetchone()
+    by = decided_by(row) if row["message_id"] is not None else None
+    if by == "router":
+        return tuple(dict.fromkeys([*(json.loads(row["pick"] or "[]")), *([row["backup"]] if row["backup"] else [])]))
+    if by is None and (db.now() if now is None else now) < row["posted"] + LIMIT:
+        return Held(row["posted"] + LIMIT)
+    return rule
+
+
+# ---------------------------------------------------------------- asking the nodes
 
 def _stream(row) -> int | None:
     """Which stream of its thread a post is in: its side thread's root, or None for the main stream (boardlib.skey)."""
@@ -304,12 +369,12 @@ def ask(conn, message_id: int) -> int | None:
     t = db.now()
     with db.transaction(conn):
         if conn.execute("""INSERT INTO routing_log (message_id, created_at, today, rules, candidates, wakes, rule_case,
-                                                    input, signals, node, error)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (message_id) DO NOTHING
+                                                    input, signals, node, error, decided_by)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (message_id) DO NOTHING
                            RETURNING message_id""",
                         (message_id, t, json.dumps(p["today"]), json.dumps(p["rules"]), json.dumps(b["candidates"]),
                          json.dumps(today), b["case"], version, json.dumps(signals), node,
-                         why)).fetchone() is None or node is None:
+                         why, None if node else "no machine")).fetchone() is None or node is None:
             return None
         # the router runs where it picks, and wherever backups are added, so the backup is ranked by its scores
         params = {"post": f"post_{message_id}", "state": state,
@@ -321,7 +386,7 @@ def ask(conn, message_id: int) -> int | None:
                                                     updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                            (KIND, db.dumps(params), BY, names.known_machine(conn, node), workspace, t, t)).fetchone()[0]
         conn.execute("UPDATE routing_log SET job = ? WHERE message_id = ?", (rid, message_id))
-    log.info("routing (shadow) [%d]: %s, today wakes %s; asked %s (job %d)", message_id, b["case"], today, node, rid)
+    log.info("routing [%d]: %s, today's rule wakes %s; asked %s (job %d)", message_id, b["case"], today, node, rid)
     return rid
 
 
@@ -402,7 +467,8 @@ def settle(conn, job) -> None:
     answer, problem = _answer(db.loads(job["result"])) if job["status"] == "done" else \
         (None, job["message"] or "failed" if job["status"] == "failed" else f"cancelled: {job['message'] or 'by hand'}")
     if answer is None:
-        conn.execute("UPDATE routing_log SET error = ? WHERE message_id = ?", (problem[:300], row["message_id"]))
+        conn.execute("UPDATE routing_log SET error = ?, decided_by = 'no answer' WHERE message_id = ?",
+                     (problem[:300], row["message_id"]))
     else:
         signals = db.loads(row["signals"], {}) or {}
         wake, online = wakeable(conn), needs.online_machines(conn)
@@ -412,14 +478,17 @@ def settle(conn, job) -> None:
         d = decide(row["rule_case"], signals["rules"], signals["candidates"], signals["feats"], answer["p_reply"],
                    answer["scores"], up, extra)
         posted = conn.execute("SELECT created_at FROM messages WHERE id = ?", (row["message_id"],)).fetchone()[0]
+        total = (job["updated_at"] - posted) * 1000
         conn.execute("""UPDATE routing_log SET p_reply = ?, gate_says = CAST(? AS BIGINT) <> 0, pick = ?, backup = ?,
                             pick_online = CAST(? AS BIGINT) <> 0,
                             scores = ?, combined = ?, model = ?, weights = ?, device = ?, threads = ?, model_ms = ?,
-                            load_ms = ?, total_ms = ?, desc_source = ?, earlier = ? WHERE message_id = ?""",
+                            load_ms = ?, total_ms = ?, desc_source = ?, earlier = ?, decided_by = ?
+                        WHERE message_id = ?""",
                      (answer["p_reply"], d["says"], json.dumps(d["pick"]), d["backup"], d["pick_online"],
                       json.dumps(answer["scores"]), json.dumps(d["combined"]), answer["model"], answer["weights"],
-                      answer["device"], answer["threads"], answer["ms"], answer["load_ms"],
-                      (job["updated_at"] - posted) * 1000, db.dumps(answer["desc_source"]), answer["earlier"],
+                      answer["device"], answer["threads"], answer["ms"], answer["load_ms"], total,
+                      db.dumps(answer["desc_source"]), answer["earlier"],
+                      decided_by({"p_reply": answer["p_reply"], "total_ms": total, "error": None, "node": row["node"]}),
                       row["message_id"]))
     conn.execute("UPDATE requests SET params = ? WHERE id = ?",
                  (db.dumps({"post": f"post_{row['message_id']}"}), job["id"]))
@@ -445,9 +514,9 @@ def expire(conn) -> None:
                 settle(conn, job)
 
 
-def shadow_once(db_path, cursor: int | None) -> tuple[int, int]:
-    """Ask for v1's decision on the posts after `cursor` (None: start from the newest post, no backfill), and settle
-    the rows whose node didn't answer: the new cursor, and how many jobs it queued."""
+def ask_once(db_path, cursor: int | None) -> tuple[int, int]:
+    """Ask for the router's decision on the posts after `cursor` (None: start from the newest post, no backfill), and
+    settle the rows whose node didn't answer: the new cursor, and how many jobs it queued."""
     conn = db.connect(db_path)
     try:
         if cursor is None:
@@ -458,8 +527,8 @@ def shadow_once(db_path, cursor: int | None) -> tuple[int, int]:
             cursor = mid
             try:
                 asked += ask(conn, mid) is not None
-            except Exception:  # noqa: BLE001 - one post's failure mustn't stop the shadow for the rest
-                log.exception("routing (shadow) [%d] failed", mid)
+            except Exception:  # noqa: BLE001 - one post's failure mustn't stop the rest
+                log.exception("routing [%d] failed", mid)
         return cursor, asked
     finally:
         conn.close()
@@ -472,7 +541,7 @@ def _list(value) -> list | None:
 
 
 def report(conn, limit: int = 100) -> list[dict]:
-    """The latest shadow decisions, each with who actually answered (agents who posted after it in
+    """The latest router decisions, each with who actually answered (agents who posted after it in
     the thread before the next person did) and the post itself."""
     out = []
     for r in conn.execute("SELECT * FROM routing_log ORDER BY message_id DESC LIMIT ?", (limit,)).fetchall():
@@ -497,7 +566,7 @@ def report(conn, limit: int = 100) -> list[dict]:
                     "scores": json.loads(r["scores"] or "{}"), "candidates": json.loads(r["candidates"]),
                     "model_ms": r["model_ms"], "load_ms": r["load_ms"], "total_ms": r["total_ms"],
                     "desc_source": db.loads(r["desc_source"]), "earlier": r["earlier"], "error": r["error"],
-                    "answered": answered})
+                    "decided_by": r["decided_by"], "answered": answered})
     return out
 
 
@@ -537,4 +606,17 @@ def counts(rows: list[dict]) -> dict:
                          "p95": _pct([r["model_ms"] for r in judged if r["model_ms"] is not None], 0.95)},
             "total_ms": {"p50": _pct([r["total_ms"] for r in judged if r["total_ms"] is not None], 0.5),
                          "p95": _pct([r["total_ms"] for r in judged if r["total_ms"] is not None], 0.95)},
-            "nodes": sorted({r["node"] for r in judged if r["node"]})}
+            "nodes": sorted({r["node"] for r in judged if r["node"]}),
+            # what decided each post's wakes (None: logged before the router decided, or not decided yet)
+            "decided_by": {k: sum(r["decided_by"] == k for r in shadow) for k in ("router", "no answer", "no machine")}}
+
+
+def health(conn, now: float | None = None) -> dict[str, dict]:
+    """Each machine's router over the last HEALTH_SECONDS: {machine: {posts, no_answer}}, the posts it was asked to
+    judge and those of them that today's rule woke because its answer didn't come in LIMIT. Health shows it on the
+    machine's router part (node_health.nodes), so a router that's slow or failing can't hide behind the rule."""
+    since = (db.now() if now is None else now) - HEALTH_SECONDS
+    return {r["node"]: {"posts": r["posts"], "no_answer": r["no_answer"]} for r in conn.execute(
+        """SELECT node, COUNT(*) AS posts, COUNT(*) FILTER (WHERE decided_by = 'no answer') AS no_answer
+           FROM routing_log WHERE node IS NOT NULL AND decided_by IS NOT NULL AND created_at >= ? GROUP BY node""",
+        (since,))}
