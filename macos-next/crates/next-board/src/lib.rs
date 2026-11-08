@@ -1001,6 +1001,12 @@ pub trait Board {
     fn media_problem(&self, _rendition: &Rendition) -> Option<String> {
         None
     }
+    /// how many of a rendition's bytes are on this Mac so far while its fetch is under way; None when no fetch is
+    /// (here, failed, or not asked for). It moves without the board's version: Save As… reads it on its own timer, and
+    /// gives up only once it hasn't moved for a minute.
+    fn media_progress(&self, _rendition: &Rendition) -> Option<u64> {
+        None
+    }
     /// Files' Delete from Board… (DeleteFile; file_writes.rs): the file, every version and note, gone at once from the
     /// files lists and from posts' files, then core; the Mac's own file isn't touched. One core turns down is put back,
     /// and its line ("Couldn't delete it: …") waits in `take_refused`. An Err: nothing changed or sent.
@@ -1069,6 +1075,9 @@ pub struct FixtureBoard {
     pub pane_refuse: Option<String>,
     /// a rendition's sha256 -> why its bytes don't come (`media_problem`): set, `media` gives none for it
     pub media_problems: std::collections::HashMap<String, String>,
+    /// a rendition's sha256 -> its bytes on this Mac so far, a fetch under way (`media_progress`): set, `media` gives
+    /// none for it
+    pub media_coming: std::collections::HashMap<String, u64>,
     /// set: they never answer inputs sent from now on, so each lapses after `pane_delay`
     pub pane_lapse: bool,
     /// each input's ticket is its place here + 1: when it went, and what it'll get
@@ -1263,7 +1272,7 @@ impl FixtureBoard {
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
             ("thr_30003".to_string(), response_of(BLOCKS))];
         FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), mac_updates: true, config_device: Some("mac-m4".into()),
-            pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, media_problems: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
+            pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, media_problems: Default::default(), media_coming: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
             machines: Default::default(), controlled: controlled_from_env(), status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default(), extensions: settings_fixture::extensions(), wf: Default::default() }
     }
 
@@ -2236,7 +2245,7 @@ impl Board for FixtureBoard {
     }
 
     fn media(&self, rendition: &Rendition) -> Option<std::path::PathBuf> {
-        if self.media_problems.contains_key(&rendition.sha256) {
+        if self.media_problems.contains_key(&rendition.sha256) || self.media_coming.contains_key(&rendition.sha256) {
             return None;
         }
         self.files.media(rendition)
@@ -2244,6 +2253,10 @@ impl Board for FixtureBoard {
 
     fn media_problem(&self, rendition: &Rendition) -> Option<String> {
         self.media_problems.get(&rendition.sha256).cloned()
+    }
+
+    fn media_progress(&self, rendition: &Rendition) -> Option<u64> {
+        self.media_coming.get(&rendition.sha256).copied()
     }
 
     fn delete_file(&mut self, file: &str) -> Result<(), String> {

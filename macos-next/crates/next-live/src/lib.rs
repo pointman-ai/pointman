@@ -1441,6 +1441,10 @@ impl Board for LiveBoard {
         self.shared.media.problem(rendition)
     }
 
+    fn media_progress(&self, rendition: &pb::Rendition) -> Option<u64> {
+        self.shared.media.progress(rendition)
+    }
+
     fn take_refused(&mut self) -> Vec<String> {
         std::mem::take(&mut self.shared.state.lock().unwrap().refused)
     }
