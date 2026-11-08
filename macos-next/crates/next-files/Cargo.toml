@@ -37,3 +37,5 @@ objc2-image-io = "0.3"
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+# the thumbnails' timing on a live board whose stand-in core makes copies at sizes (lib.rs, ignored)
+next-live.workspace = true

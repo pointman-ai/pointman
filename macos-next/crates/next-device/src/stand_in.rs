@@ -68,6 +68,15 @@ pub type Seen = Arc<Mutex<Vec<(String, String, Value)>>>;
 
 /// A stand-in core at the URL it gives: `answer(method, path, body)` is the status and the JSON to send back.
 pub fn core(answer: impl Fn(&str, &str, &Value) -> (u16, Value) + Send + 'static) -> (String, Seen) {
+    core_bytes(move |method, path, body| {
+        let (status, out) = answer(method, path, body);
+        (status, "application/json".into(), out.to_string().into_bytes())
+    })
+}
+
+/// `core`, sending any bytes: `answer(method, path, body)` is the status, the content type and the bytes (a file's, an
+/// image's copy at a size).
+pub fn core_bytes(answer: impl Fn(&str, &str, &Value) -> (u16, String, Vec<u8>) + Send + 'static) -> (String, Seen) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let seen: Seen = Arc::default();
@@ -102,13 +111,13 @@ pub fn core(answer: impl Fn(&str, &str, &Value) -> (u16, Value) + Send + 'static
             let (method, path) = (line.next().unwrap_or("").to_string(), line.next().unwrap_or("").to_string());
             let req: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
             log.lock().unwrap().push((method.clone(), path.clone(), req.clone()));
-            let (status, out) = answer(&method, &path, &req);
-            let out = out.to_string();
+            let (status, kind, out) = answer(&method, &path, &req);
             let _ = write!(
                 conn,
-                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}",
+                "HTTP/1.1 {status} X\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 out.len()
-            );
+            )
+            .and_then(|_| conn.write_all(&out));
         }
     });
     (url, seen)

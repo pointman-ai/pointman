@@ -1705,7 +1705,8 @@ impl FilesView {
     }
 
     /// The rows drawn this frame (those with a place) ask for their thumbnails: those not kept or on their way ask
-    /// the board for their bytes, and are made off the main thread.
+    /// the board for their bytes, small (`media_sized`: the server's copy where it makes one), and are made off the
+    /// main thread.
     fn want_thumbs(&mut self, cx: &mut Context<Self>) {
         let shown: Vec<(thumbs::Key, Rendition)> = {
             let rects = self.rects.borrow();
@@ -1721,7 +1722,7 @@ impl FilesView {
             if self.thumbs.has(&key) {
                 continue;
             }
-            match self.media(&r) {
+            match self.board.borrow().media_sized(&r, thumbs::ASK) {
                 Some(path) => self.thumbs.queue(key, path),
                 None => waiting = true,
             }
@@ -4699,14 +4700,13 @@ mod tests {
     }
 
     /// `n` images of a test's own (made in a temp dir, each its own colour), on a post in a thread of their own, the
-    /// screen on them in a window 1000×600, drawn; with the log of the bytes it asked the board for, each row's
-    /// picture's sha256, and the dir (to remove).
-    #[allow(clippy::type_complexity)]
+    /// screen on them in a window 1000×600, drawn; with the log of the bytes it asked the board for (each rendition's
+    /// sha256 and the size asked: None for the original), each row's picture's sha256, and the dir (to remove).
     fn images<'a>(
         cx: &'a mut TestAppContext,
         n: usize,
         name: &str,
-    ) -> (Entity<FilesView>, &'a mut gpui::VisualTestContext, std::sync::Arc<std::sync::Mutex<Vec<String>>>, Vec<String>, PathBuf) {
+    ) -> (Entity<FilesView>, &'a mut gpui::VisualTestContext, next_board::files::AskedLog, Vec<String>, PathBuf) {
         let dir = std::env::temp_dir().join(format!("next-files-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let paths: Vec<PathBuf> = (0..n)
@@ -4766,8 +4766,15 @@ mod tests {
             let shown: HashSet<&String> = seen.iter().map(|i| &shas[*i]).collect();
             let asked = log.lock().unwrap().clone();
             let unshown: Vec<usize> =
-                asked.iter().filter(|s| !shown.contains(s)).filter_map(|s| shas.iter().position(|x| x == s)).collect();
+                asked.iter().filter(|(s, _)| !shown.contains(s)).filter_map(|(s, _)| shas.iter().position(|x| x == s)).collect();
             assert!(unshown.is_empty(), "step {step}: bytes asked of rows never shown: {unshown:?}");
+            // small: a thumbnail's bytes at 160 pixels (the server's smallest copy), never the original; the original's
+            // asked only for the file open in the viewer, the first
+            let whole: Vec<usize> =
+                asked.iter().filter(|(_, px)| px.is_none()).filter_map(|(s, _)| shas.iter().position(|x| x == s)).collect();
+            assert!(whole.iter().all(|i| *i == 0), "step {step}: originals asked for rows' thumbnails: {whole:?}");
+            let sizes: HashSet<Option<u32>> = asked.iter().map(|(_, px)| *px).filter(Option::is_some).collect();
+            assert_eq!(sizes, HashSet::from([Some(160)]), "step {step}: thumbnails' bytes asked at 160 pixels");
             v.read_with(cx, |v, _| {
                 for &i in &rows {
                     let (key, _) = thumb_of(&v.items[i]).unwrap();
@@ -4790,10 +4797,12 @@ mod tests {
         assert_eq!(made, 200, "each made once: those still on screen are kept from frame to frame");
         assert_eq!((kept, bytes), (thumbs::KEEP, thumbs::KEEP_BYTES), "200 made, the least recently used let go");
         assert_eq!(most, (thumbs::KEEP, thumbs::KEEP_BYTES));
-        // each row's bytes asked once (the open file's viewer asks for its own, the first row's, as it draws)
-        for (i, sha) in shas.iter().enumerate().skip(1) {
-            assert_eq!(asked.iter().filter(|s| *s == sha).count(), 1, "row {i}'s bytes asked once");
+        // each row's bytes asked once, small (the open file's viewer asks for its own original, the first row's, as it
+        // draws)
+        for (i, sha) in shas.iter().enumerate() {
+            assert_eq!(asked.iter().filter(|(s, px)| s == sha && px.is_some()).count(), 1, "row {i}'s thumbnail's bytes asked once");
         }
+        assert!(asked.iter().any(|(s, px)| *s == shas[0] && px.is_none()), "the viewer's original, through media");
         // back to the top: the first rows were let go, and are made again from bytes asked again
         v.update(cx, |v, cx| v.select(0, cx));
         cx.run_until_parked();
@@ -5067,5 +5076,238 @@ mod tests {
             "TIMING rows drawn {rows} of 200 · open to first screen drawn {open:.2?} · a frame {frame:.2?} · 60 scroll steps {scrolled:.2?}"
         );
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    mod wire {
+    //! The thumbnails' timing on a live board (ignored).
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use super::*;
+
+    /// The fixture's files on a live board's bytes: the list and its files are the fixture's, their bytes LiveBoard's,
+    /// fetched from a stand-in core. `sized`: thumbnails' asks go to `media_sized`, as now; else to `media` (the
+    /// original), as before it.
+    struct Wire {
+        fixture: next_board::FixtureBoard,
+        live: next_live::LiveBoard,
+        sized: bool,
+    }
+
+    impl next_board::Board for Wire {
+        fn me(&self) -> String { self.fixture.me() }
+        fn counts(&self) -> next_board::Counts { self.fixture.counts() }
+        fn projects(&self) -> Vec<next_board::Project> { self.fixture.projects() }
+        fn channels(&self) -> Vec<next_board::Channel> { self.fixture.channels() }
+        fn groups(&self) -> Vec<next_board::Group> { self.fixture.groups() }
+        fn threads(&self, c: &str) -> Vec<next_board::Thread> { self.fixture.threads(c) }
+        fn inbox(&self) -> Vec<next_board::Thread> { self.fixture.inbox() }
+        fn needs_you(&self) -> Vec<next_board::Thread> { self.fixture.needs_you() }
+        fn tasks(&self, p: &str) -> Vec<next_board::Task> { self.fixture.tasks(p) }
+        fn panes(&self) -> Vec<next_board::Pane> { self.fixture.panes() }
+        fn posts(&self, t: &str) -> Vec<next_board::Post> { self.fixture.posts(t) }
+        fn reply(&mut self, t: &str, text: &str) -> Option<next_board::Post> { self.fixture.reply(t, text) }
+        fn read(&mut self, t: &str) { self.fixture.read(t) }
+        fn version(&self) -> u64 { self.fixture.version() + self.live.version() }
+        fn thread_files(&self, t: &str) -> next_board::ListThreadFilesResponse { self.fixture.thread_files(t) }
+        fn file(&self, id: &str) -> Option<next_board::File> { self.fixture.file(id) }
+        fn notes(&self, f: &str) -> Vec<next_board::Note> { self.fixture.notes(f) }
+        fn file_posts(&self, f: &str) -> Vec<next_board::FilePost> { self.fixture.file_posts(f) }
+        fn media(&self, r: &Rendition) -> Option<PathBuf> { self.live.media(r) }
+        fn media_now(&self, r: &Rendition) -> Option<PathBuf> { self.live.media_now(r) }
+        fn media_sized(&self, r: &Rendition, px: u32) -> Option<PathBuf> {
+            if self.sized { self.live.media_sized(r, px) } else { self.live.media(r) }
+        }
+        fn media_problem(&self, r: &Rendition) -> Option<String> { self.live.media_problem(r) }
+        fn media_progress(&self, r: &Rendition) -> Option<u64> { self.live.media_progress(r) }
+    }
+
+    /// A board's media over a link: `/media/…` answers `original`, and with `w` asked, `copy`, each after `latency`,
+    /// its bytes then sent 16 KB at a time over one link of `bits_per_s` the answers share (0: as fast as loopback
+    /// goes); anything else, `{}`. Each answer on a thread of its own, as a server's. The link keeps its own clock: each
+    /// piece has the next slot on it, and waits for its slot's end (`until`). Its address, and the bytes of media sent so
+    /// far and their answers.
+    fn media_on_a_link(
+        original: Arc<Vec<u8>>,
+        copy: Arc<Vec<u8>>,
+        latency: Duration,
+        bits_per_s: u64,
+    ) -> (String, Arc<std::sync::atomic::AtomicU64>, Arc<std::sync::atomic::AtomicU64>) {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (sent, answers) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
+        // when the link is free next
+        let link = Arc::new(std::sync::Mutex::new(std::time::Instant::now()));
+        let (s, a) = (sent.clone(), answers.clone());
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let Ok(mut conn) = conn else { continue };
+                let (original, copy, sent, answers, link) = (original.clone(), copy.clone(), s.clone(), a.clone(), link.clone());
+                std::thread::spawn(move || {
+                    let (mut head, mut chunk) = (vec![], [0u8; 4096]);
+                    while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                        match conn.read(&mut chunk) {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => head.extend_from_slice(&chunk[..n]),
+                        }
+                    }
+                    let head = String::from_utf8_lossy(&head).to_string();
+                    let path = head.split(' ').nth(1).unwrap_or("").to_string();
+                    if !path.starts_with("/media/") {
+                        let _ = conn.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
+                        return;
+                    }
+                    let body = if path.split(['?', '&']).any(|p| p.starts_with("w=")) { copy } else { original };
+                    until(std::time::Instant::now() + latency);
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    if conn.write_all(head.as_bytes()).is_err() {
+                        return;
+                    }
+                    for piece in body.chunks(16 * 1024) {
+                        if bits_per_s > 0 {
+                            let ends = {
+                                let mut free = link.lock().unwrap();
+                                let now = std::time::Instant::now();
+                                // idle a while: the link starts now; else its slot follows the last, late sleeps or not
+                                let start = if *free + Duration::from_millis(50) < now { now } else { *free };
+                                *free = start + Duration::from_secs_f64(piece.len() as f64 * 8. / bits_per_s as f64);
+                                *free
+                            };
+                            until(ends);
+                        }
+                        if conn.write_all(piece).is_err() {
+                            return;
+                        }
+                        sent.fetch_add(piece.len() as u64, Ordering::Relaxed);
+                    }
+                    answers.fetch_add(1, Ordering::Relaxed);
+                });
+            }
+        });
+        (url, sent, answers)
+    }
+
+    /// Waits until `then`, on time: a busy Mac's sleeps run late (40 ms took 180 on this one), timers put together to
+    /// save power, so a stand-in's link waits by looking at the clock.
+    fn until(then: std::time::Instant) {
+        while std::time::Instant::now() < then {
+            std::thread::yield_now();
+        }
+    }
+
+    /// One look at the first screen: a live board on a link (`media_on_a_link`), the screen opened on 200 photos, until
+    /// every row on screen has its thumbnail; then until every fetch it started has landed. How long until the
+    /// thumbnails, and the bytes of media sent and their answers by the end.
+    fn first_screen(
+        cx: &mut TestAppContext,
+        photo: &(Arc<Vec<u8>>, Arc<Vec<u8>>, PathBuf),
+        sized: bool,
+        (latency, bits_per_s): (Duration, u64),
+        run: usize,
+    ) -> (Duration, u64, u64) {
+        use std::sync::atomic::Ordering;
+        use std::time::Instant;
+        let (original, copy, path) = photo;
+        let (url, sent, answers) = media_on_a_link(original.clone(), copy.clone(), latency, bits_per_s);
+        let dir = std::env::temp_dir().join(format!("next-files-wire-{}-{run}-{sized}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let live = next_live::LiveBoard::open(&url, "tok").with_media_dir(dir.join("offline")).with_image_dir(dir.join("images"));
+        let mut fixture = next_board::FixtureBoard::new();
+        fixture.post_images("thr_wire", &vec![path.clone(); 200]);
+        let board: SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(Wire { fixture, live, sized }));
+        let bounds = Bounds::new(gpui::point(px(0.), px(0.)), gpui::size(px(1000.), px(600.)));
+        let options = gpui::WindowOptions { window_bounds: Some(gpui::WindowBounds::Windowed(bounds)), ..Default::default() };
+        let t = Instant::now();
+        let window = cx.update(|cx| cx.open_window(options, |_, cx| cx.new(|cx| Host(view(board.clone(), "thr_wire", cx))))).unwrap();
+        let host = window.root(cx).unwrap();
+        let cx = gpui::VisualTestContext::from_window(window.into(), cx).into_mut();
+        let v = host.read_with(cx, |h, _| h.0.clone());
+        let thumbs_drawn = loop {
+            cx.run_until_parked();
+            v.update(cx, |v, cx| v.follow_board(cx));
+            cx.run_until_parked();
+            let done = v.read_with(cx, |v, _| {
+                let rects = v.rects.borrow();
+                let rows: Vec<usize> = (0..v.items.len()).filter(|i| rects.contains_key(&(A_ROW + *i as u64))).collect();
+                !rows.is_empty() && rows.iter().all(|i| thumb_of(&v.items[*i]).is_some_and(|(k, _)| v.thumbs.get(&k).is_some()))
+            });
+            if done {
+                break t.elapsed();
+            }
+            assert!(t.elapsed() < Duration::from_secs(120), "the first screen's thumbnails");
+            until(Instant::now() + Duration::from_millis(1));
+        };
+        // every fetch it started landed (the open file's picture, for its viewer, too)
+        let rs: Vec<Rendition> = v.read_with(cx, |v, _| v.items.iter().filter_map(|i| thumb_of(i).map(|(_, r)| r)).collect());
+        while rs.iter().any(|r| board.borrow().media_progress(r).is_some()) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        (thumbs_drawn, sent.load(Ordering::Relaxed), answers.load(Ordering::Relaxed))
+    }
+
+    /// Before and after (not run with the rest: `cargo test -p next-files --release -- --ignored timing_thumbnails`):
+    /// 200 phone photos (12 MP JPEGs, as thumbs.rs's timing makes them) on a live board whose stand-in core makes a
+    /// 160-pixel copy for `?w=` (a JPEG at 80%: the server's is a WebP at 80%, a little smaller). The thumbnails asked
+    /// through `media` (the original: before) and `media_sized` (now), each way 7 times, in turns: the median time from
+    /// opening the screen to its thumbnails drawn, and the bytes sent for it (its rows' thumbnails and the open file's
+    /// picture, which its viewer fetches either way). Over loopback, and over a far board's link (40 ms to answer, 50
+    /// Mbit/s shared).
+    #[gpui::test]
+    #[ignore]
+    fn timing_thumbnails_from_a_live_board(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            next_theme::install(cx, "night");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let dir = std::env::temp_dir().join(format!("next-files-wire-photo-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let picture = image::RgbImage::from_fn(4032, 3024, |x, y| {
+            let grain =
+                ((x.wrapping_mul(374_761_393) ^ y.wrapping_mul(668_265_263)).wrapping_mul(1_274_126_177) >> 28) as i32 - 8;
+            let (u, v) = (x as f32 / 4032., y as f32 / 3024.);
+            let wave = ((u * 23.).sin() * (v * 17.).cos() * 40.) as i32;
+            let c = |base: f32| (base as i32 + wave + grain).clamp(0, 255) as u8;
+            image::Rgb([c(60. + 150. * u), c(90. + 100. * v), c(160. - 90. * u * v)])
+        });
+        let jpeg = |p: &image::RgbImage, q: u8| {
+            let mut out = vec![];
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, q).encode_image(p).unwrap();
+            out
+        };
+        let original = jpeg(&picture, 90);
+        let small = image::imageops::resize(&picture, 160, 120, image::imageops::FilterType::Lanczos3);
+        let copy = jpeg(&small, 80);
+        let path = dir.join("photo.jpg");
+        std::fs::write(&path, &original).unwrap();
+        let photo = (Arc::new(original), Arc::new(copy), path);
+        eprintln!("TIMING a photo {} KB, its 160-pixel copy {} KB", photo.0.len() / 1024, photo.1.len() / 1024);
+        let median = |mut v: Vec<(Duration, u64, u64)>| {
+            v.sort_by_key(|x| x.0);
+            let t = v[v.len() / 2].0;
+            v.sort_by_key(|x| x.1);
+            (t, v[v.len() / 2].1, v[v.len() / 2].2)
+        };
+        for (name, link) in [("loopback", (Duration::ZERO, 0)), ("40 ms, 50 Mbit/s", (Duration::from_millis(40), 50_000_000))] {
+            let (mut before, mut now) = (vec![], vec![]);
+            for run in 0..7 {
+                before.push(first_screen(cx, &photo, false, link, run));
+                now.push(first_screen(cx, &photo, true, link, run));
+            }
+            for (way, runs) in [("before (media)", before), ("now (media_sized 160)", now)] {
+                let (t, bytes, answers) = median(runs);
+                eprintln!(
+                    "TIMING {name} · {way}: first screen's thumbnails {t:.2?} · {:.2} MB in {answers} answers",
+                    bytes as f64 / 1e6
+                );
+            }
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
     }
 }

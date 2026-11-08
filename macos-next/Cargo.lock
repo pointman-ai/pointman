@@ -3725,6 +3725,7 @@ dependencies = [
  "image",
  "next-actions",
  "next-board",
+ "next-live",
  "next-theme",
  "next-ui",
  "objc2 0.6.5",

@@ -10,8 +10,16 @@
 //! doesn't move for each). A big file takes as long as it takes while its bytes keep coming; one that gets none for a
 //! minute stops, its half file goes, and it says "The board isn't answering." (Swift's words for a request that timed
 //! out: URLSession gives up after 20 s without a byte).
+//!
+//! A picture drawn small (`Board::media_sized`: a Files row's thumbnail) asks for the server's copy at that size, as
+//! MediaCache.swift's `source` does: `url?w=<width>`, the width snapped up to the server's (`files::WIDTHS`), and
+//! nothing asked when the file is that small already or isn't an image the server makes copies of (then the original,
+//! as `media`). A copy already here is used, else the original or a bigger copy already here, without the network (in
+//! Swift's order). Copies are kept apart from the originals, under a cap (copies.rs). Where the server sends no copy
+//! (not a 200, or not an image), that rendition at that size asks for the original from then on. Its fetch is one of
+//! the few at once, and says how it's going and what went wrong as an original's does (`problem`, `progress`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -21,6 +29,7 @@ use next_board::pb::Rendition;
 use sha2::Digest;
 
 use crate::Shared;
+use crate::copies::Copies;
 
 /// How long a failed fetch's words stand before the next ask tries again.
 #[cfg(not(test))]
@@ -48,15 +57,20 @@ pub(crate) const NO_ADDRESS: &str = "its address isn't known";
 
 pub(crate) struct Media {
     state: Mutex<Fetches>,
+    /// images' copies at sizes (copies.rs)
+    pub(crate) copies: Copies,
 }
 
 struct Fetches {
     /// where the bytes are kept
     dir: PathBuf,
-    /// the renditions (by `key`) being fetched now, each with its bytes here so far
+    /// the fetches under way, by what they fetch (an original's `key`, a copy's `copy_name`), each with its bytes here
+    /// so far
     under_way: HashMap<String, Arc<AtomicU64>>,
-    /// the renditions whose last fetch failed: Swift's words, and when
+    /// those whose last fetch failed: Swift's words, and when
     failed: HashMap<String, (String, Instant)>,
+    /// the copies the server didn't make (not a 200, or not an image): the original's asked in their place
+    no_copy: HashSet<String>,
     /// how long a fetch goes without a byte before it stops (`IDLE`; a test's shorter)
     idle: Duration,
 }
@@ -69,7 +83,8 @@ impl Default for Media {
 
 impl Media {
     pub(crate) fn new(dir: PathBuf) -> Media {
-        Media { state: Mutex::new(Fetches { dir, under_way: HashMap::new(), failed: HashMap::new(), idle: IDLE }) }
+        let state = Fetches { dir, under_way: HashMap::new(), failed: HashMap::new(), no_copy: HashSet::new(), idle: IDLE };
+        Media { state: Mutex::new(state), copies: Copies::default() }
     }
 
     pub(crate) fn set_dir(&self, dir: PathBuf) {
@@ -81,17 +96,31 @@ impl Media {
         self.state.lock().unwrap().idle = idle;
     }
 
-    /// Why its last fetch failed, while that stands.
+    /// Why its last fetch failed (the original's, else a copy's), while that stands.
     pub(crate) fn problem(&self, r: &Rendition) -> Option<String> {
         let st = self.state.lock().unwrap();
-        st.failed.get(&key(r)).filter(|(_, at)| at.elapsed() < RETRY_AFTER).map(|(why, _)| why.clone())
+        let standing = |name: String| st.failed.get(&name).filter(|(_, at)| at.elapsed() < RETRY_AFTER);
+        names(&st.failed, &key(r)).into_iter().find_map(standing).map(|(why, _)| why.clone())
     }
 
-    /// Its bytes here so far while its fetch is under way; None when none is.
+    /// Its bytes here so far while its fetch is under way (the original's, else a copy's); None when none is.
     pub(crate) fn progress(&self, r: &Rendition) -> Option<u64> {
         let st = self.state.lock().unwrap();
-        st.under_way.get(&key(r)).map(|came| came.load(Ordering::Relaxed))
+        names(&st.under_way, &key(r)).first().map(|name| st.under_way[name].load(Ordering::Relaxed))
     }
+}
+
+/// The fetches of a rendition (by its `key`) in `of`: its original's first, then its copies', smallest first.
+fn names<V>(of: &HashMap<String, V>, key: &str) -> Vec<String> {
+    let copy = format!("{key}-");
+    let mut found: Vec<String> = of.keys().filter(|n| *n == key || n.starts_with(&copy)).cloned().collect();
+    found.sort_by_key(|n| (n != key, n.len(), n.clone()));
+    found
+}
+
+/// A copy's name, in the copies' folder and among the fetches: `<key>-<width>`, as Swift's `<sha256>-<width>`.
+fn copy_name(key: &str, width: u32) -> String {
+    format!("{key}-{width}")
 }
 
 /// `~/Library/Application Support/Pointman Next/offline`: the app's own folder (test_board.rs, next-theme's settings).
@@ -119,6 +148,15 @@ fn file_name(key: &str, r: &Rendition) -> String {
         .filter(|e| !e.is_empty() && e.chars().all(|c| c.is_ascii_alphanumeric()))
         .unwrap_or_else(|| "bin".into());
     format!("{key}.{ext}")
+}
+
+/// Where a copy of it `width` wide comes from (Swift's `source`): its `url` on the board's address with `w` asked (the
+/// bucket's `stream_url` makes no copies); None without one.
+fn copy_source(address: &str, r: &Rendition, width: u32) -> Option<String> {
+    let url = next_board::file_writes::absolute(address, &r.url)?;
+    let (url, fragment) = url.split_once('#').map_or((url.as_str(), None), |(u, f)| (u, Some(f)));
+    let joint = if url.contains('?') { '&' } else { '?' };
+    Some(format!("{url}{joint}w={width}{}", fragment.map(|f| format!("#{f}")).unwrap_or_default()))
 }
 
 /// Where its bytes come from (Swift's `api.media`): `stream_url`, else `url` on the board's address.
@@ -149,18 +187,81 @@ pub(crate) fn media(shared: &Arc<Shared>, address: &str, r: &Rendition, now: boo
         st.failed.insert(key, (NO_ADDRESS.into(), Instant::now()));
         return None;
     };
+    start(shared, st, key, url, path, false);
+    None
+}
+
+/// The rendition's bytes at most `max_px` on their long side where the server makes such a copy (`media_sized`, as the
+/// module says), else the original's (`media`); None while they aren't here, a fetch starting behind it as `media`'s.
+pub(crate) fn media_sized(shared: &Arc<Shared>, address: &str, r: &Rendition, max_px: u32) -> Option<PathBuf> {
+    let Some(width) = next_board::files::sized_width(r, max_px).filter(|_| !r.url.is_empty()) else {
+        return media(shared, address, r, false);
+    };
+    let key = key(r);
+    let name = copy_name(&key, width);
+    let (original, fetching) = {
+        let st = shared.media.state.lock().unwrap();
+        if st.no_copy.contains(&name) {
+            drop(st);
+            return media(shared, address, r, false);
+        }
+        let failed = st.failed.get(&name).is_some_and(|(_, at)| at.elapsed() < RETRY_AFTER);
+        (st.dir.join(file_name(&key, r)), st.under_way.contains_key(&name) || failed)
+    };
+    if fetching {
+        return None;
+    }
+    // this size, else the original or a bigger copy already here (Swift's order): no fetch
+    let copies = &shared.media.copies;
+    if let Some(here) = copies.hit(&name) {
+        return Some(here);
+    }
+    if original.is_file() {
+        return Some(original);
+    }
+    if let Some(bigger) = next_board::files::WIDTHS.into_iter().filter(|w| *w > width).find_map(|w| copies.hit(&copy_name(&key, w))) {
+        return Some(bigger);
+    }
+    let mut st = shared.media.state.lock().unwrap();
+    if st.under_way.contains_key(&name) || st.under_way.len() >= MOST_AT_ONCE {
+        return None;
+    }
+    st.failed.remove(&name);
+    let Some(url) = copy_source(address, r, width) else {
+        st.failed.insert(name, (NO_ADDRESS.into(), Instant::now()));
+        return None;
+    };
+    let to = copies.path(&name);
+    start(shared, st, name, url, to, true);
+    None
+}
+
+/// A fetch of `url` into `to` started on a thread of its own, as `name` among those under way (`st`, given up here);
+/// when it lands or fails the board's version goes up. `copy`: a copy at a size, which the server may not make.
+fn start(shared: &Arc<Shared>, mut st: std::sync::MutexGuard<'_, Fetches>, name: String, url: String, to: PathBuf, copy: bool) {
     let came = Arc::new(AtomicU64::new(0));
-    st.under_way.insert(key.clone(), came.clone());
+    st.under_way.insert(name.clone(), came.clone());
     let idle = st.idle;
     drop(st);
     let spawned = std::thread::Builder::new().name("live-media".into()).spawn({
-        let (shared, key) = (shared.clone(), key.clone());
+        let (shared, name) = (shared.clone(), name.clone());
         move || {
-            let got = fetch(&url, &path, &came, idle);
+            let got = fetch(&url, &to, &came, idle, copy);
+            if let Ok(len) = got
+                && copy
+            {
+                shared.media.copies.landed(&name, len);
+            }
             let mut st = shared.media.state.lock().unwrap();
-            st.under_way.remove(&key);
-            if let Err(why) = got {
-                st.failed.insert(key, (why, Instant::now()));
+            st.under_way.remove(&name);
+            match got {
+                Ok(_) => {}
+                Err(Fail::NoCopy) => {
+                    st.no_copy.insert(name);
+                }
+                Err(Fail::Words(why)) => {
+                    st.failed.insert(name, (why, Instant::now()));
+                }
             }
             drop(st);
             shared.changed();
@@ -168,23 +269,43 @@ pub(crate) fn media(shared: &Arc<Shared>, address: &str, r: &Rendition, now: boo
     });
     if let Err(e) = spawned {
         let mut st = shared.media.state.lock().unwrap();
-        st.under_way.remove(&key);
-        st.failed.insert(key, (e.to_string(), Instant::now()));
+        st.under_way.remove(&name);
+        st.failed.insert(name, (e.to_string(), Instant::now()));
     }
-    None
 }
 
-/// One plain GET of `url` into `to`, written aside a chunk at a time (each counted into `came`) and moved in; what went
-/// wrong in Swift's words. A connection that sends nothing for `idle` stops it, and its half file goes.
-fn fetch(url: &str, to: &Path, came: &AtomicU64, idle: Duration) -> Result<(), String> {
+/// Why a fetch brought nothing.
+#[derive(Debug, PartialEq)]
+enum Fail {
+    /// what went wrong, in Swift's words
+    Words(String),
+    /// a copy asked for that the server didn't send (not a 200, or not an image)
+    NoCopy,
+}
+
+impl From<String> for Fail {
+    fn from(why: String) -> Fail {
+        Fail::Words(why)
+    }
+}
+
+/// One plain GET of `url` into `to`, written aside a chunk at a time (each counted into `came`) and moved in: its bytes,
+/// or what went wrong in Swift's words. A connection that sends nothing for `idle` stops it, and its half file goes.
+/// `copy`: an image's copy at a size, so anything but a 200 with an image in it is the server not making one.
+fn fetch(url: &str, to: &Path, came: &AtomicU64, idle: Duration, copy: bool) -> Result<u64, Fail> {
     use std::io::{Read, Write};
     static PARTS: AtomicU64 = AtomicU64::new(0);
     let agent = agent();
     let mut got = agent.get(url).config().timeout_per_read(Some(idle)).build().call().map_err(|e| words(&e))?;
+    let image = got.headers().get("content-type").and_then(|t| t.to_str().ok()).is_some_and(|t| {
+        t.trim_start().get(..6).is_some_and(|p| p.eq_ignore_ascii_case("image/"))
+    });
     match got.status().as_u16() {
+        200 if copy && !image => return Err(Fail::NoCopy),
         200 => {}
-        401 => return Err(TOKEN.into()),
-        _ => return Err(FAILED.into()),
+        _ if copy => return Err(Fail::NoCopy),
+        401 => return Err(TOKEN.to_string().into()),
+        _ => return Err(FAILED.to_string().into()),
     }
     let dir = to.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir).map_err(|e| io_words(&e))?;
@@ -209,9 +330,9 @@ fn fetch(url: &str, to: &Path, came: &AtomicU64, idle: Duration) -> Result<(), S
     })();
     if let Err(e) = written {
         let _ = std::fs::remove_file(&part);
-        return Err(io_words(&e));
+        return Err(io_words(&e).into());
     }
-    Ok(())
+    Ok(came.load(Ordering::Relaxed))
 }
 
 /// The one agent for files' bytes: the system's root certificates and ring, as pointman-client's; no token, and a
@@ -474,7 +595,7 @@ mod tests {
                     Ok(n) => asked.extend_from_slice(&b[..n]),
                 }
             }
-            let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n");
+            let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: image/webp\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n");
             for p in pieces {
                 if s.write_all(&p).and_then(|_| s.flush()).is_err() {
                     return;
@@ -579,6 +700,249 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    // ---- copies at sizes (`media_sized`)
+
+    const SHA: &str = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+
+    /// The bytes the stand-in sends for a copy `w` wide: a kilobyte.
+    fn copy_bytes(w: &str) -> Vec<u8> {
+        let mut b = format!("webp {w} wide").into_bytes();
+        b.resize(1000, b'.');
+        b
+    }
+
+    /// What the stand-in answers when a copy is asked for: a status and a content type (the copy's bytes on a 200).
+    type CopyAnswer = Arc<Mutex<(u16, String)>>;
+
+    /// A stand-in core whose `/media/…` answers the original (`bytes()`, a JPEG) a moment after it's asked, or, with
+    /// `w` asked, `copy`'s answer.
+    fn copies_core(copy: CopyAnswer) -> (String, next_device::stand_in::Seen) {
+        next_device::stand_in::core_bytes(move |_, path, _| {
+            if !path.starts_with("/media/") {
+                return (200, "application/json".into(), b"{}".to_vec());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            if let Some(w) = path.split(['?', '&']).find_map(|p| p.strip_prefix("w=")) {
+                let (status, kind) = copy.lock().unwrap().clone();
+                let body = if status == 200 { copy_bytes(w) } else { b"{\"error\": {\"code\": \"not_found\"}}".to_vec() };
+                return (status, kind, body);
+            }
+            (200, "image/jpeg".into(), bytes().to_string().into_bytes())
+        })
+    }
+
+    /// A board on `copies_core`, its originals and its copies each in a folder of the test's own.
+    fn sized_board(name: &str, status: u16, kind: &str) -> (LiveBoard, next_device::stand_in::Seen, CopyAnswer, PathBuf, PathBuf) {
+        let copy: CopyAnswer = Arc::new(Mutex::new((status, kind.to_string())));
+        let (url, seen) = copies_core(copy.clone());
+        let (offline, images) = (dir(&format!("{name}-offline")), dir(&format!("{name}-images")));
+        let b = LiveBoard::open(&url, "tok").with_media_dir(offline.clone()).with_image_dir(images.clone());
+        (b, seen, copy, offline, images)
+    }
+
+    fn names_in(d: &Path) -> Vec<String> {
+        let mut names: Vec<String> =
+            std::fs::read_dir(d).map(|r| r.map(|e| e.unwrap().file_name().to_string_lossy().to_string()).collect()).unwrap_or_default();
+        names.sort();
+        names
+    }
+
+    fn sized(sha: &str, url: &str) -> Rendition {
+        Rendition { sha256: sha.into(), url: url.into(), ..render() }
+    }
+
+    #[test]
+    fn a_picture_drawn_small_asks_for_the_servers_copy_at_swifts_width_once_kept_in_caches() {
+        let (b, seen, _, offline, images) = sized_board("width", 200, "image/webp");
+        let r = render();
+        let before = b.version();
+        assert_eq!(b.media_sized(&r, 80), None, "not here yet: the fetch starts behind it");
+        for _ in 0..5 {
+            assert_eq!(b.media_sized(&r, 80), None);
+            assert_eq!(b.media_problem(&r), None, "on its way: no problem");
+        }
+        assert!(b.media_progress(&r).is_some(), "under way, as an original's is");
+        until("its copy", || b.media_sized(&r, 80).is_some());
+        let path = b.media_sized(&r, 80).unwrap();
+        assert_eq!(path, images.join(format!("{SHA}-160")), "Swift's <sha256>-<width>, apart from the originals");
+        assert_eq!(std::fs::read(&path).unwrap(), copy_bytes("160"), "the copy core sent");
+        assert!(b.version() > before, "the board said so");
+        assert_eq!(b.media_progress(&r), None);
+        // 80 and 160 are both the 160 copy: here, nothing asked again
+        for px in [1, 80, 100, 160] {
+            assert_eq!(b.media_sized(&r, px).as_deref(), Some(path.as_path()), "{px}");
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(fetches(&seen, "/media/"), ["GET /media/9f86d081?sig=abc&w=160"], "w on core's query, snapped up from 80");
+        assert!(names_in(&offline).is_empty(), "the original isn't fetched");
+        // bigger: snapped up to the next of the server's widths, and past the biggest, the biggest
+        for (px, w) in [(161, 320), (1000, 1280), (9000, 2560)] {
+            until("the bigger copy", || b.media_sized(&r, px).is_some());
+            assert_eq!(b.media_sized(&r, px).unwrap(), images.join(format!("{SHA}-{w}")), "{px}");
+            assert_eq!(fetches(&seen, "/media/").last().unwrap(), &format!("GET /media/9f86d081?sig=abc&w={w}"));
+        }
+        // a url with no query of its own
+        let other = sized(&format!("{:064x}", 7), "/media/7/plan.png");
+        until("its copy", || b.media_sized(&other, 160).is_some());
+        assert_eq!(fetches(&seen, "/media/").last().unwrap(), "GET /media/7/plan.png?w=160");
+        assert_eq!(names_in(&images).len(), 5, "each copy once, nothing half-written beside them: {:?}", names_in(&images));
+        let _ = (std::fs::remove_dir_all(&offline), std::fs::remove_dir_all(&images));
+    }
+
+    #[test]
+    fn a_file_thats_small_already_or_not_one_the_server_resizes_is_asked_for_as_it_is() {
+        let (b, seen, _, offline, images) = sized_board("as-is", 200, "image/webp");
+        let cases = [
+            ("small", Rendition { mime: "image/png".into(), width: Some(160), height: Some(120), ..render() }, "jpg"),
+            ("heic", Rendition { mime: "image/heic".into(), name: "IMG_1.HEIC".into(), ..render() }, "heic"),
+            ("svg", Rendition { mime: "image/svg+xml".into(), name: "logo.svg".into(), ..render() }, "svg"),
+            ("video", Rendition { mime: "video/mp4".into(), name: "cut.mp4".into(), ..render() }, "mp4"),
+            ("pdf, by its name", Rendition { name: "brief.pdf".into(), ..render() }, "pdf"),
+        ];
+        for (i, (what, r, ext)) in cases.into_iter().enumerate() {
+            let r = Rendition { sha256: format!("{i:064x}"), url: format!("/media/{i}?sig=abc"), ..r };
+            until(what, || b.media_sized(&r, 160).is_some());
+            assert_eq!(b.media_sized(&r, 160).unwrap(), offline.join(format!("{i:064x}.{ext}")), "{what}: the original, as media keeps it");
+            assert_eq!(fetches(&seen, "/media/").last().unwrap(), &format!("GET /media/{i}?sig=abc"), "{what}: no w");
+        }
+        assert!(fetches(&seen, "/media/").iter().all(|f| !f.contains("w=")));
+        assert!(names_in(&images).is_empty(), "no copies");
+        let _ = (std::fs::remove_dir_all(&offline), std::fs::remove_dir_all(&images));
+    }
+
+    #[test]
+    fn no_copy_from_the_server_a_404_or_not_an_image_falls_back_to_the_original() {
+        for (status, kind) in [(404, "application/json"), (500, "application/json"), (200, "application/json"), (200, "text/html")] {
+            let (b, seen, _, offline, images) = sized_board(&format!("no-copy-{status}-{}", kind.len()), status, kind);
+            let r = render();
+            until("the original", || b.media_sized(&r, 160).is_some());
+            let path = b.media_sized(&r, 160).unwrap();
+            assert_eq!(path, offline.join(format!("{SHA}.jpg")), "{status} {kind}: the original, through media");
+            assert_eq!(std::fs::read(&path).unwrap(), bytes().to_string().into_bytes());
+            assert_eq!(b.media_problem(&r), None, "{status} {kind}: no problem to say");
+            // asked again and again: the copy isn't asked for again
+            for _ in 0..5 {
+                assert_eq!(b.media_sized(&r, 160).as_deref(), Some(path.as_path()));
+            }
+            std::thread::sleep(Duration::from_millis(200));
+            assert_eq!(
+                fetches(&seen, "/media/"),
+                ["GET /media/9f86d081?sig=abc&w=160", "GET /media/9f86d081?sig=abc"],
+                "{status} {kind}: the copy, then the original, each once"
+            );
+            assert!(names_in(&images).is_empty(), "{status} {kind}: nothing kept as a copy: {:?}", names_in(&images));
+            let _ = (std::fs::remove_dir_all(&offline), std::fs::remove_dir_all(&images));
+        }
+    }
+
+    #[test]
+    fn the_original_or_a_bigger_copy_already_here_is_used_without_a_fetch() {
+        let (b, seen, _, offline, images) = sized_board("here", 200, "image/webp");
+        let r = render();
+        // the original here (Save As fetched it, or the viewer): used as it is
+        std::fs::create_dir_all(&offline).unwrap();
+        let original = offline.join(format!("{SHA}.jpg"));
+        std::fs::write(&original, b"the original").unwrap();
+        assert_eq!(b.media_sized(&r, 160), Some(original.clone()));
+        // a bigger copy here too: the original first, as Swift's order is
+        std::fs::create_dir_all(&images).unwrap();
+        std::fs::write(images.join(format!("{SHA}-640")), b"640").unwrap();
+        assert_eq!(b.media_sized(&r, 160), Some(original.clone()));
+        std::fs::remove_file(&original).unwrap();
+        // no original: the bigger copy, for any size below it
+        for px in [80, 160, 320, 640] {
+            assert_eq!(b.media_sized(&r, px), Some(images.join(format!("{SHA}-640"))), "{px}");
+        }
+        // the copy at its size beats a bigger one
+        std::fs::write(images.join(format!("{SHA}-160")), b"160").unwrap();
+        assert_eq!(b.media_sized(&r, 160), Some(images.join(format!("{SHA}-160"))));
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(fetches(&seen, "/media/").is_empty(), "nothing fetched: {:?}", fetches(&seen, "/media/"));
+        // a smaller copy doesn't do for a bigger size: that one's fetched
+        until("the 1280 copy", || b.media_sized(&r, 1000).is_some());
+        assert_eq!(fetches(&seen, "/media/"), ["GET /media/9f86d081?sig=abc&w=1280"]);
+        let _ = (std::fs::remove_dir_all(&offline), std::fs::remove_dir_all(&images));
+    }
+
+    #[test]
+    fn a_copys_fetch_says_how_its_going_and_what_went_wrong_as_an_originals_does() {
+        // a board that isn't there
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = closed.local_addr().unwrap().port();
+        drop(closed);
+        let (images, offline) = (dir("closed-images"), dir("closed-offline"));
+        let b = LiveBoard::open(&format!("http://127.0.0.1:{port}"), "tok").with_media_dir(offline.clone()).with_image_dir(images.clone());
+        let r = render();
+        assert_eq!(b.media_sized(&r, 160), None);
+        until("its problem", || b.media_problem(&r).is_some());
+        assert_eq!(b.media_problem(&r).as_deref(), Some(NOT_ANSWERING));
+        assert_eq!(b.media_sized(&r, 160), None, "no fetch again at once");
+        std::thread::sleep(RETRY_AFTER);
+        assert_eq!(b.media_problem(&r), None, "its words stand only a while");
+        // a copy that comes slowly: counted as it comes
+        let (b, _, _, offline, images) = sized_board("slow", 200, "image/webp");
+        let pieces: Vec<Vec<u8>> = (0..5u8).map(|i| vec![b'a' + i; 1000]).collect();
+        let whole = pieces.concat();
+        let url = trickle(whole.len(), pieces, Duration::from_millis(100), Duration::ZERO);
+        let r = Rendition { url: url.replace("/bucket/big.mov", "/media/big.png"), ..render() };
+        assert_eq!(b.media_sized(&r, 160), None);
+        assert!(b.media_progress(&r).is_some(), "under way from the ask");
+        let mut came = vec![];
+        until("the copy", || {
+            if let Some(n) = b.media_progress(&r)
+                && came.last() != Some(&n)
+            {
+                came.push(n);
+            }
+            b.media_sized(&r, 160).is_some()
+        });
+        assert!(came.iter().filter(|n| **n > 0 && (**n as usize) < whole.len()).count() >= 2, "counted as it came: {came:?}");
+        assert_eq!(std::fs::read(b.media_sized(&r, 160).unwrap()).unwrap(), whole);
+        assert_eq!(b.media_progress(&r), None);
+        let _ = (std::fs::remove_dir_all(&offline), std::fs::remove_dir_all(&images));
+    }
+
+    #[test]
+    fn past_the_cap_the_least_recently_used_copies_go_never_one_used_a_moment_ago() {
+        let (b, seen, _, offline, images) = sized_board("cap", 200, "image/webp");
+        // room for two and a half copies of a kilobyte; none kept for being used a moment ago
+        b.shared.media.copies.set_cap(2500, Duration::ZERO);
+        let rs: Vec<Rendition> = (0..4).map(|i| sized(&format!("{i:064x}"), &format!("/media/{i}"))).collect();
+        let name = |i: usize| format!("{i:064x}-160");
+        let fetch = |r: &Rendition| until("its copy", || b.media_sized(r, 160).is_some());
+        for r in &rs[..3] {
+            fetch(r);
+        }
+        // three: past the cap, so down to four fifths of it, the first fetched (the least recently used) gone
+        assert_eq!(names_in(&images), [name(1), name(2)]);
+        assert_eq!(b.shared.media.copies.counted(), (2, 2000));
+        // the older of those two used again (a row scrolled back on screen): the other's the least recently used now
+        assert!(b.media_sized(&rs[1], 160).is_some());
+        fetch(&rs[3]);
+        assert_eq!(names_in(&images), [name(1), name(3)]);
+        // the first, asked again: fetched again
+        let asked = |i: usize| fetches(&seen, "/media/").iter().filter(|f| **f == format!("GET /media/{i}?w=160")).count();
+        assert_eq!(asked(0), 1);
+        fetch(&rs[0]);
+        assert_eq!(asked(0), 2);
+        assert_eq!(names_in(&images), [name(0), name(3)], "and the least recently used went for it");
+        let _ = (std::fs::remove_dir_all(&offline), std::fs::remove_dir_all(&images));
+
+        // each used a moment ago (on screen): none goes, whatever the cap
+        let (b, _, _, offline, images) = sized_board("cap-recent", 200, "image/webp");
+        b.shared.media.copies.set_cap(2500, Duration::from_secs(3600));
+        for r in &rs {
+            fetch_on(&b, r);
+        }
+        assert_eq!(names_in(&images).len(), 4, "over the cap, and kept");
+        assert_eq!(b.shared.media.copies.counted(), (4, 4000));
+        let _ = (std::fs::remove_dir_all(&offline), std::fs::remove_dir_all(&images));
+    }
+
+    fn fetch_on(b: &LiveBoard, r: &Rendition) {
+        until("its copy", || b.media_sized(r, 160).is_some());
+    }
+
     #[test]
     fn swifts_words_for_what_went_wrong() {
         assert_eq!(first_sentence("No space left on device (os error 28)"), "No space left on device");
@@ -590,5 +954,10 @@ mod tests {
         assert_eq!(file_name("ab", &Rendition { name: "notes".into(), ..Default::default() }), "ab.bin", "no extension: bin");
         assert_eq!(file_name("ab", &Rendition { name: "a.b/../x".into(), ..Default::default() }), "ab.bin");
         assert_eq!(key(&Rendition { sha256: "../../etc".into(), ..Default::default() }).len(), 64, "never a path");
+        let at = |url: &str| copy_source("https://b.example/x", &Rendition { url: url.into(), ..Default::default() }, 160);
+        assert_eq!(at("/media/a?sig=1").as_deref(), Some("https://b.example/media/a?sig=1&w=160"));
+        assert_eq!(at("/media/a").as_deref(), Some("https://b.example/media/a?w=160"));
+        assert_eq!(at("https://c.example/m/a#top").as_deref(), Some("https://c.example/m/a?w=160#top"));
+        assert_eq!(at(""), None);
     }
 }

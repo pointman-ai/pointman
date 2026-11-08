@@ -2,7 +2,8 @@
 //! badge): an image file's picture made small, off the main thread, for the rows on screen only, and kept by its file
 //! and version.
 //!
-//! A row shown with no thumbnail asks the board for its picture's bytes (`Board::media`). They're decoded, turned as
+//! A row shown with no thumbnail asks the board for its picture's bytes at `ASK` pixels (`Board::media_sized`: the
+//! server's small copy where it makes one, as Swift's Files rows ask `maxPixel: 160`). They're decoded, turned as
 //! their EXIF says, and made to fill at most twice the badge in pixels (`MAX`: a Retina screen's), in BGRA as GPUI
 //! draws, on the background executor, a few at a time (`WORKERS`): on a Mac by ImageIO, at about that size, as
 //! MediaCache.swift's `decode` does; elsewhere, or where ImageIO can't, by the image crate, whole. A wish whose row has
@@ -21,6 +22,9 @@ use image::{DynamicImage, Frame, ImageDecoder, ImageReader};
 pub const BADGE: (u32, u32) = (40, 32);
 /// The most pixels a thumbnail has across and down: twice the badge, for a Retina screen.
 pub const MAX: (u32, u32) = (BADGE.0 * 2, BADGE.1 * 2);
+/// The most pixels on its long side a thumbnail's bytes are asked at (`Board::media_sized`): `MAX`'s 80, snapped up to
+/// the server's smallest copy, as Swift's rows ask.
+pub const ASK: u32 = 160;
 /// How many are kept at most.
 pub const KEEP: usize = 128;
 /// Their decoded bytes at most (one is at most 80 × 64 × 4 bytes, 20 KB: 2.5 MB in all).
