@@ -1691,6 +1691,80 @@ fn g_workflows_space_and_d_d_from_the_list(cx: &mut TestAppContext) {
     assert!(!s.selected_in(rows).is_some_and(|l| l.starts_with("Canary fired")), "gone from the list");
 }
 
+/// workflows' writes by keys (VEL-46), on the fixture, the rest of WorkflowKeys.swift's list checks: Space on a row
+/// that's on asks "Switch off …?" and Return switches it off (SaveWorkflow, its on line false); Space again shows each
+/// step it would do and Return switches it on. T tries the saved file (TestWorkflow, nothing saved): a dry run whose
+/// only button is Close, the list's keys waiting while it's up, Esc closing it. A switch or a deletion core turns down
+/// shows at once and is back at the next poll, the status saying why in core's words
+#[gpui::test]
+fn g_workflows_switch_test_and_refusals_by_keys(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    in_the_posts(&mut s, 1);
+    s.press("shift+cmd+e");
+    assert_eq!(s.place(), Place::Workflows);
+    let rows = 170_100..171_000;
+    let row = |s: &mut harness::Smoke| s.selected_in(170_100..171_000).unwrap_or_default();
+    let acts = |s: &harness::Smoke| s.fixture.borrow().wf.acts.clone();
+    let dialog = |s: &mut harness::Smoke| {
+        s.nodes().into_iter().find(|(id, _)| *id == 177_000).map(|(_, n)| (n.label().unwrap_or_default().to_string(), n.description().unwrap_or_default().to_string()))
+    };
+    let button = |s: &mut harness::Smoke, id: u64| s.nodes().into_iter().find(|(i, _)| *i == id).and_then(|(_, n)| n.label().map(String::from));
+    let steps = |s: &mut harness::Smoke| s.nodes().into_iter().filter(|(id, _)| (177_100..177_200).contains(id)).count();
+    let first = row(&mut s);
+    assert!(first.starts_with("Canary fired") && first.contains(", on,"), "{first}");
+
+    // 1. Space on one that's on: asks, Return switches it off
+    s.press("space");
+    assert_eq!(dialog(&mut s).map(|d| d.0).as_deref(), Some("Switch off Canary fired?"), "Space on a row that's on asks first");
+    assert_eq!(button(&mut s, 177_001).as_deref(), Some("Switch off"));
+    s.press("enter");
+    assert_eq!(dialog(&mut s), None, "Return: done");
+    assert!(acts(&s).last().is_some_and(|a| a.starts_with("SaveWorkflow canary on=false")), "{:?}", acts(&s));
+    assert!(row(&mut s).contains(", off,"), "off at once: {}", row(&mut s));
+
+    // 2. Space again: each step it would do first, Return switches it on as you
+    s.press("space");
+    assert_eq!(dialog(&mut s).map(|d| d.0).as_deref(), Some("Switch on Canary fired?"));
+    assert!(steps(&mut s) > 0, "with each step it would do");
+    assert_eq!(button(&mut s, 177_001).as_deref(), Some("Switch on · runs as you"));
+    s.press("enter");
+    assert!(acts(&s).last().is_some_and(|a| a.starts_with("SaveWorkflow canary on=true")), "{:?}", acts(&s));
+    assert!(row(&mut s).contains(", on,"), "on: {}", row(&mut s));
+
+    // 3. T: a dry run of the saved file, nothing saved; the list's keys wait; Esc closes it
+    let saves = acts(&s).iter().filter(|a| a.starts_with("SaveWorkflow")).count();
+    s.press("t");
+    assert_eq!(acts(&s).last().map(String::as_str), Some("TestWorkflow canary"), "T tries the file as it's saved");
+    let (title, words) = dialog(&mut s).expect("the dry run");
+    assert_eq!(title, "Test Canary fired");
+    assert!(words.contains("Nothing was done."), "{words}");
+    assert!(steps(&mut s) > 0, "each step's line");
+    assert_eq!((button(&mut s, 177_001), button(&mut s, 177_002).as_deref()), (None, Some("Close")), "Close only");
+    s.press("j");
+    assert_eq!(row(&mut s), first, "j waits while it's up");
+    s.press("escape");
+    assert_eq!(dialog(&mut s), None, "Esc closes it");
+    assert_eq!(acts(&s).iter().filter(|a| a.starts_with("SaveWorkflow")).count(), saves, "nothing saved");
+
+    // 4. core turns them down: back at the next poll, saying why
+    s.fixture.borrow_mut().wf.refuse = Some("it changed since you read it".into());
+    s.press("space");
+    s.press("enter");
+    assert!(row(&mut s).contains(", off,"), "off at once");
+    s.update(|r, cx| r.sync_board(cx));
+    s.draw();
+    assert!(row(&mut s).contains(", on,"), "back on: {}", row(&mut s));
+    assert_eq!(s.read(|r| r.status.clone()), "Couldn't switch Canary fired off: it changed since you read it");
+    s.press("d d");
+    s.press("enter");
+    assert!(!s.selected_in(rows.clone()).is_some_and(|l| l.starts_with("Canary fired")), "gone at once");
+    s.update(|r, cx| r.sync_board(cx));
+    s.draw();
+    let back = s.nodes().into_iter().any(|(id, n)| rows.contains(&id) && n.label().is_some_and(|l| l.starts_with("Canary fired")));
+    assert!(back, "back in the list");
+    assert_eq!(s.read(|r| r.status.clone()), "Couldn't delete Canary fired: it changed since you read it");
+}
+
 /// workflows (⇧⌘E with a Workflows panel). the keys go to that panel
 #[gpui::test]
 fn g_workflows_go_workflows_to_its_panel(cx: &mut TestAppContext) {
@@ -2463,6 +2537,98 @@ fn g_finder_show_in_finder(cx: &mut TestAppContext) {
     assert!(!labelled(&mut s, page, "Show in Finder"), "and Show in Finder goes");
     next_files::local::set_home(None);
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+/// files' writes (VEL-46), from a file's page on the fixture. Share… opens the share sheet (iOS's Share to a Thread…)
+/// on the channel you came from, a new thread picked, its title the file's name, the words with the keys; ↓ picks the
+/// channel's newest thread and Return posts the words with the file at the version shown (CreatePost): the sheet goes and
+/// the status says where. Esc sends nothing. Delete… asks first ("Delete this from the board?", Delete All Versions),
+/// the screen's keys waiting: Esc sends nothing, Return deletes it (DeleteFile), gone from the list at once and the next
+/// file open. One core turns down is back at the next poll, saying why. The Mac has no keys for either (they're its More
+/// menu's), so their buttons are pressed as the accessibility tree presses them, and the rest is keys
+#[gpui::test]
+fn g_files_share_and_delete(cx: &mut TestAppContext) {
+    use next_board::pb::__buffa::oneof::block::Family;
+    use next_files::{A_ASK, A_ASK_YES, A_DELETE, A_SHARE, A_SHEET, A_SHEET_CHANNEL, A_SHEET_THREAD0, A_SHEET_TITLE, Item};
+    use next_ui::accesskit::{Action, ActionRequest, NodeId, TreeId};
+    let mut s = harness::open(cx);
+    let channel = spike_results(&mut s);
+    let files = files_screen(&mut s);
+    let press = |s: &mut harness::Smoke, id: u64| {
+        let req = ActionRequest { action: Action::Click, target_tree: TreeId::ROOT, target_node: NodeId(id), data: None };
+        s.cx.update(|window, cx| next_ui::a11y::perform(cx, window, req));
+        s.draw();
+    };
+    let node = |s: &mut harness::Smoke, id: u64| s.nodes().into_iter().find(|(i, _)| *i == id).map(|(_, n)| n);
+    let label = |s: &mut harness::Smoke, id: u64| node(s, id).and_then(|n| n.label().map(String::from));
+    let acts = |s: &harness::Smoke| s.fixture.borrow().acts().to_vec();
+    let ids = |s: &mut harness::Smoke| {
+        s.cx.read_entity(&files, |f, _| {
+            f.items().iter().filter_map(|i| if let Item::Posted { summary, .. } = i { Some(summary.id.clone()) } else { None }).collect::<Vec<_>>()
+        })
+    };
+    let open = |s: &mut harness::Smoke| s.cx.read_entity(&files, |f, _| f.file().map(|f| f.id.clone()));
+    let status = |s: &mut harness::Smoke| s.cx.read_entity(&files, |f, _| f.status().to_string());
+    let channel_name = s.read(|r| next_board::title(&r.board.borrow().channels().into_iter().find(|c| c.id == channel).unwrap()));
+
+    // 1. Share…: the sheet, on this channel, a new thread named for the file
+    press(&mut s, A_SHARE);
+    assert_eq!(label(&mut s, A_SHEET).as_deref(), Some("Share render.jpg"), "Share… opens the sheet");
+    assert_eq!(label(&mut s, A_SHEET_CHANNEL), Some(format!("Channel: #{channel_name}")), "on the channel you came from");
+    assert_eq!(node(&mut s, A_SHEET_TITLE).and_then(|n| n.value().map(String::from)).as_deref(), Some("render.jpg"), "a new thread, the file's name");
+    let (version, to) = s.cx.read_entity(&files, |f, _| {
+        let sh = f.sharing().expect("the sheet");
+        (sh.version.clone(), sh.threads[0].clone())
+    });
+    assert!(version.is_some(), "the version shown");
+    s.type_text("The halo's gone");
+    s.press("down");
+    assert_eq!(node(&mut s, A_SHEET_THREAD0).and_then(|n| n.is_selected()), Some(true), "↓: the channel's newest thread");
+    assert!(node(&mut s, A_SHEET_TITLE).is_none(), "no title for a thread that's there");
+    s.press("enter");
+    assert_eq!(acts(&s), [format!("CreatePost {} file_9001", to.0)], "Return posts it");
+    let posted = s.read(|r| r.board.borrow().posts(&to.0).last().cloned()).expect("the post");
+    assert!(next_board::post_text(&posted).starts_with("The halo's gone"), "{}", next_board::post_text(&posted));
+    let at = posted.blocks.iter().find_map(|b| match &b.family {
+        Some(Family::Files(f)) => f.files.iter().find(|x| x.file.as_option().is_some_and(|r| r.id == "file_9001")).map(|x| x.version.as_option().map(|v| v.id.clone())),
+        _ => None,
+    });
+    assert_eq!(at, Some(version.clone()), "the file at the version shown");
+    assert!(node(&mut s, A_SHEET).is_none(), "the sheet goes");
+    assert_eq!(status(&mut s), format!("Shared to {} in #{channel_name}", to.1));
+    press(&mut s, A_SHARE);
+    s.press("escape");
+    assert!(node(&mut s, A_SHEET).is_none(), "Esc: the sheet goes");
+    assert_eq!(acts(&s).len(), 1, "and nothing's sent");
+
+    // 2. Delete…: asks first; the screen's keys wait; Esc sends nothing
+    press(&mut s, A_DELETE);
+    assert_eq!(label(&mut s, A_ASK).as_deref(), Some("Delete this from the board?"), "Delete… asks first");
+    assert_eq!(label(&mut s, A_ASK_YES).as_deref(), Some("Delete All Versions"));
+    s.press("j");
+    assert_eq!(open(&mut s).as_deref(), Some("file_9001"), "j waits while it asks");
+    s.press("escape");
+    assert!(node(&mut s, A_ASK).is_none(), "Esc: no question");
+    assert_eq!(acts(&s).len(), 1, "nothing sent");
+    // Return: every version gone, the next file open
+    press(&mut s, A_DELETE);
+    s.press("enter");
+    assert_eq!(acts(&s).last().map(String::as_str), Some("DeleteFile file_9001"), "Return deletes it");
+    assert!(!ids(&mut s).contains(&"file_9001".to_string()), "gone from the list at once: {:?}", ids(&mut s));
+    let next = open(&mut s).expect("the next file open");
+    assert_ne!(next, "file_9001");
+    assert_eq!(status(&mut s), "Deleted render.jpg from the board");
+
+    // 3. core turns one down: back at the next poll, saying why
+    s.fixture.borrow_mut().refuse_writes(Some("only its uploader or an admin can delete it"));
+    press(&mut s, A_DELETE);
+    s.press("enter");
+    assert!(!ids(&mut s).contains(&next), "gone at once");
+    s.update(|r, cx| r.sync_board(cx));
+    s.draw();
+    assert!(ids(&mut s).contains(&next), "back at the next poll: {:?}", ids(&mut s));
+    let line = "Couldn't delete it: only its uploader or an admin can delete it";
+    assert_eq!((status(&mut s), s.read(|r| r.status.clone())), (line.to_string(), line.to_string()), "saying why");
 }
 
 /// A scroll on the trackpad at `at`: its start, `steps` moves of `dy` points (more than 0: towards zooming in), its end.
