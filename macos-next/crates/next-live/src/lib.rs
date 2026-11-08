@@ -87,6 +87,8 @@ enum Want {
     Workflows,
     /// a workflow's newest revision (GetWorkflow)
     Workflow(String),
+    /// a kept revision of a workflow's file (GetWorkflow {revision}): (name, revision)
+    WorkflowRevision(String, i32),
     Stop,
 }
 
@@ -587,6 +589,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::Extensions => mcp_writes::extensions_of(shared, client),
         Want::Workflows => workflow_writes::workflows_of(shared, client),
         Want::Workflow(n) => workflow_writes::workflow_of(shared, client, n),
+        Want::WorkflowRevision(n, r) => workflow_writes::revision_of(shared, client, n, *r),
         Want::Tasks(p) => tasks_of(shared, client, p),
         Want::Epics(p) => task_writes::epics_of(shared, client, p),
         Want::Attention => attention(shared, client),
@@ -927,7 +930,11 @@ impl Board for LiveBoard {
     }
 
     fn test_workflow(&mut self, name: &str, on: Option<bool>) -> Result<u64, String> {
-        Ok(workflow_writes::test(&self.shared, &self.client, name, on))
+        let tried = match on {
+            Some(on) => workflow_writes::Tried::Switched(on),
+            None => workflow_writes::Tried::Saved,
+        };
+        Ok(workflow_writes::test(&self.shared, &self.client, name, tried))
     }
 
     fn tested(&self, ticket: u64) -> Option<Result<next_board::workflow_writes::DryRun, String>> {
@@ -936,6 +943,37 @@ impl Board for LiveBoard {
 
     fn delete_workflow(&mut self, name: &str) -> Result<(), String> {
         workflow_writes::delete(&self.shared, &self.client, name)
+    }
+
+    fn workflow_revision(&self, name: &str, revision: i32) -> Option<next_board::pb::GetWorkflowResponse> {
+        if revision < 1 {
+            return None;
+        }
+        let st = self.shared.state.lock().unwrap();
+        match st.flows.revisions.get(&(name.to_string(), revision)) {
+            Some(got) => got.clone(),
+            None => {
+                drop(st);
+                self.shared.want_once(Want::WorkflowRevision(name.to_string(), revision));
+                None
+            }
+        }
+    }
+
+    fn test_workflow_text(&mut self, name: &str, text: &str) -> Result<u64, String> {
+        Ok(workflow_writes::test(&self.shared, &self.client, name, workflow_writes::Tried::Typed(text.to_string())))
+    }
+
+    fn save_workflow(&mut self, name: &str, text: &str, revision: i32) -> Result<u64, String> {
+        Ok(workflow_writes::save(&self.shared, &self.client, name, text, revision))
+    }
+
+    fn reject_workflow(&mut self, name: &str, revision: i32) -> Result<u64, String> {
+        Ok(workflow_writes::reject(&self.shared, &self.client, name, revision))
+    }
+
+    fn saved(&self, ticket: u64) -> Option<Result<next_board::pb::Workflow, String>> {
+        self.shared.state.lock().unwrap().flows.saves.get((ticket as usize).checked_sub(1)?).cloned().flatten()
     }
 
     fn epics(&self, project: &str) -> Vec<Epic> {

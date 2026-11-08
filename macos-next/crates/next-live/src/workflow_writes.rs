@@ -8,16 +8,23 @@
 //! changed again since, and its line waits in `take_refused` ("Couldn't switch canary off: …", "Couldn't delete
 //! canary: …", core's whole words). A dry run's answer waits by its ticket. Core sends no event when a workflow
 //! changes, so the list is core's as last read, with the writes' answers in it.
+//!
+//! The editor's (Swift's WorkflowEditor): a kept revision's file (`GetWorkflow {workflow, revision}`, read once: a
+//! revision doesn't change), a dry run of the file as typed (`TestWorkflow {workflow, text}`), a person's save
+//! (`SaveWorkflow {workflow, text, revision}`, 0 for a new one) and a draft turned down (`RejectWorkflow {workflow,
+//! revision}`). A save or a rejection isn't shown before core answers, as Swift's editor waits: it goes on the writer
+//! in its turn, and its answer waits by its ticket (core's workflow, or core's whole words; a 409 in Swift's), with
+//! core's workflow in the list after and the file read again.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use next_board::pb::{GetWorkflowResponse, ListWorkflowsResponse, Workflow};
-use next_board::workflow_writes::{self, DELETE_REFUSED, DryRun, SWITCH_REFUSED, title_of};
+use next_board::workflow_writes::{self, CHANGED_SINCE, DELETE_REFUSED, DryRun, SWITCH_REFUSED, title_of};
 use pointman_client::Client;
 use serde_json::{Value, json};
 
-use crate::awake::message;
+use crate::awake::{message, status};
 use crate::writes::{Job, Work, send, send_work};
 use crate::{Shared, State, call};
 
@@ -29,6 +36,10 @@ pub(crate) struct FlowsState {
     pub(crate) details: HashMap<String, GetWorkflowResponse>,
     /// dry runs' answers, by ticket (from 1): None while on their way
     pub(crate) tests: Vec<Option<Result<DryRun, String>>>,
+    /// kept revisions' files, by (name, revision), once read: None, core has no such revision
+    pub(crate) revisions: HashMap<(String, i32), Option<GetWorkflowResponse>>,
+    /// saves' and rejections' answers, by ticket (from 1): None while on their way
+    pub(crate) saves: Vec<Option<Result<Workflow, String>>>,
 }
 
 fn flow(name: &str) -> Value {
@@ -46,6 +57,18 @@ pub(crate) fn workflows_of(shared: &Shared, client: &Client) -> Result<(), Strin
 pub(crate) fn workflow_of(shared: &Shared, client: &Client, name: &str) -> Result<(), String> {
     let got: GetWorkflowResponse = call(client, "GetWorkflow", json!({"workflow": flow(name)}))?;
     shared.state.lock().unwrap().flows.details.insert(name.to_string(), got);
+    Ok(())
+}
+
+/// A kept revision of a workflow's file (GetWorkflow {workflow, revision}). One core hasn't (its 404) is kept as none,
+/// so it isn't asked again.
+pub(crate) fn revision_of(shared: &Shared, client: &Client, name: &str, revision: i32) -> Result<(), String> {
+    let got = match call::<GetWorkflowResponse>(client, "GetWorkflow", json!({"workflow": flow(name), "revision": revision})) {
+        Ok(got) => Some(got),
+        Err(e) if status(&e) == 404 => None,
+        Err(e) => return Err(e),
+    };
+    shared.state.lock().unwrap().flows.revisions.insert((name.to_string(), revision), got);
     Ok(())
 }
 
@@ -107,8 +130,18 @@ pub(crate) fn switch(shared: &Arc<Shared>, client: &Client, name: &str, on: bool
     Ok(())
 }
 
+/// What a dry run tries.
+pub(crate) enum Tried {
+    /// the saved file
+    Saved,
+    /// the saved file as switching it on or off would save it
+    Switched(bool),
+    /// a file as typed in the editor, saved or not
+    Typed(String),
+}
+
 /// A dry run: its ticket now, its answer by it later.
-pub(crate) fn test(shared: &Arc<Shared>, client: &Client, name: &str, on: Option<bool>) -> u64 {
+pub(crate) fn test(shared: &Arc<Shared>, client: &Client, name: &str, tried: Tried) -> u64 {
     let ticket = {
         let mut st = shared.state.lock().unwrap();
         st.flows.tests.push(None);
@@ -124,9 +157,13 @@ pub(crate) fn test(shared: &Arc<Shared>, client: &Client, name: &str, on: Option
     send_work(shared, client, Work::Run {
         run: Box::new(move |_, c| {
             let mut req = json!({"workflow": flow(&n1)});
-            if let Some(on) = on {
-                let (text, _) = file(c, &n1)?;
-                req["text"] = json!(workflow_writes::setting(on, &text));
+            match tried {
+                Tried::Saved => {}
+                Tried::Switched(on) => {
+                    let (text, _) = file(c, &n1)?;
+                    req["text"] = json!(workflow_writes::setting(on, &text));
+                }
+                Tried::Typed(text) => req["text"] = json!(text),
             }
             call(c, "TestWorkflow", req)
         }),
@@ -163,6 +200,63 @@ pub(crate) fn delete(shared: &Arc<Shared>, client: &Client, name: &str) -> Resul
         took: Box::new(|_, _| {}),
     });
     Ok(())
+}
+
+/// A person's save of the file as typed (`SaveWorkflow {workflow, text, revision}`; 0: only if it's new): its ticket.
+pub(crate) fn save(shared: &Arc<Shared>, client: &Client, name: &str, text: &str, revision: i32) -> u64 {
+    answered(shared, client, name, revision == 0, "SaveWorkflow", json!({"workflow": flow(name), "text": text, "revision": revision}))
+}
+
+/// An agent's draft turned down (`RejectWorkflow {workflow, revision}`): its ticket.
+pub(crate) fn reject(shared: &Arc<Shared>, client: &Client, name: &str, revision: i32) -> u64 {
+    answered(shared, client, name, false, "RejectWorkflow", json!({"workflow": flow(name), "revision": revision}))
+}
+
+/// A write the editor waits for: on the writer in its turn, nothing shown before core answers. Taken, core's workflow
+/// replaces its row (a new one's added) and its files are dropped, to be read again; either way the answer waits by
+/// the ticket, and no line goes to `take_refused` (the editor says it).
+fn answered(shared: &Arc<Shared>, client: &Client, name: &str, new: bool, method: &'static str, req: Value) -> u64 {
+    let ticket = {
+        let mut st = shared.state.lock().unwrap();
+        st.flows.saves.push(None);
+        st.flows.saves.len()
+    };
+    let answer = move |st: &mut State, r: Result<Workflow, String>| {
+        if let Some(slot) = st.flows.saves.get_mut(ticket - 1) {
+            *slot = Some(r);
+        }
+    };
+    let answer2 = answer;
+    let n = name.to_string();
+    send(shared, client, Job {
+        method,
+        req,
+        late: None,
+        back: Box::new(move |st, e| {
+            answer(st, Err(if status(e) == 409 { CHANGED_SINCE.to_string() } else { message(e) }));
+            None
+        }),
+        took: Box::new(move |st, v| {
+            let w = v
+                .get("workflow")
+                .cloned()
+                .and_then(|w| serde_json::from_value::<Workflow>(w).ok())
+                .filter(|w| !w.name.is_empty())
+                .unwrap_or_else(|| serde_json::from_value(json!({"name": n})).unwrap_or_default());
+            if let Some(list) = st.flows.list.as_mut() {
+                match list.iter_mut().find(|x| x.name == w.name) {
+                    Some(slot) => *slot = w.clone(),
+                    None if new => list.push(w.clone()),
+                    None => {}
+                }
+            }
+            // its newest file, and the kept ones (each with the row and the diff as they were), read again when asked
+            st.flows.details.remove(&w.name);
+            st.flows.revisions.retain(|(name, _), _| *name != w.name);
+            answer2(st, Ok(w));
+        }),
+    });
+    ticket as u64
 }
 
 #[cfg(test)]
@@ -287,6 +381,322 @@ mod tests {
         b.delete_workflow("release-core").unwrap();
         std::thread::sleep(Duration::from_millis(400));
         assert_eq!(b.workflows().len(), 1);
+        assert!(b.take_refused().is_empty());
+    }
+}
+
+/// The editor's calls against a stand-in core: a kept revision, a dry run of the file as typed, a save and a rejection.
+#[cfg(test)]
+mod editor {
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    use next_board::Board;
+    use next_board::pb::Workflow;
+    use next_board::workflow_writes::CHANGED_SINCE;
+    use serde_json::{Value, json};
+
+    use crate::LiveBoard;
+
+    fn until(what: &str, ok: impl Fn() -> bool) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !ok() {
+            assert!(Instant::now() < end, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    }
+
+    const CANARY: &str = "name = \"Canary fired\"\non = true\n\n[trigger]\nkind = \"canary\"\n\n[[step]]\nid = \"say\"\npost = { channel = \"#security\", text = \"fired\" }\n";
+    const GTM_LIVE: &str = "name = \"GTM traffic refresh\"\non = true\n\n[trigger]\nkind = \"schedule\"\n";
+    const GTM_DRAFT: &str = "name = \"GTM traffic refresh\"\non = true\n\n[trigger]\nkind = \"schedule\"\n\n[[step]]\nid = \"tell\"\n";
+    /// what core says to a file whose trigger it doesn't know: its whole words, colons and all
+    const NOPE: &str = "line 4: trigger: no kind \"nope\": one of schedule, webhook, canary";
+
+    /// A workflow as the stand-in core keeps it: its revisions' files, the one that runs, and a draft turned down.
+    struct Flow {
+        title: String,
+        files: BTreeMap<i32, String>,
+        live: Option<i32>,
+        rejected: Option<i32>,
+    }
+
+    impl Flow {
+        fn revision(&self) -> i32 {
+            *self.files.keys().last().unwrap()
+        }
+
+        fn row(&self, name: &str) -> Value {
+            let mut w = json!({"id": format!("flow_{name}"), "name": name, "title": self.title, "on": self.live.is_some(), "revision": self.revision()});
+            if let Some(l) = self.live {
+                w["liveRevision"] = json!(l);
+            }
+            if let Some(r) = self.rejected {
+                w["rejectedRevision"] = json!(r);
+            }
+            w
+        }
+    }
+
+    fn q(path: &str, key: &str) -> Option<String> {
+        path.split_once('?')?.1.split('&').find_map(|kv| kv.strip_prefix(&format!("{key}=")).map(str::to_string))
+    }
+
+    /// canary at revision 12, which runs (11 kept before it); gtm-traffic-refresh at 14, an agent's draft beside 13,
+    /// which runs. A save from the newest revision (0: a new one) makes the next, which runs when it says on, else
+    /// it's core's 409; a file with an unknown trigger is its 422. A rejection takes the draft waiting, a 409 for an
+    /// older one, else its 422.
+    fn core() -> (String, next_device::stand_in::Seen) {
+        let flows = Arc::new(Mutex::new(BTreeMap::from([
+            ("canary".to_string(), Flow {
+                title: "Canary fired".into(),
+                files: BTreeMap::from([(11, CANARY.replace("fired\"", "went off\"")), (12, CANARY.to_string())]),
+                live: Some(12),
+                rejected: None,
+            }),
+            ("gtm-traffic-refresh".to_string(), Flow {
+                title: "GTM traffic refresh".into(),
+                files: BTreeMap::from([(13, GTM_LIVE.to_string()), (14, GTM_DRAFT.to_string())]),
+                live: Some(13),
+                rejected: None,
+            }),
+        ])));
+        next_device::stand_in::core(move |method, path, body| {
+            let route = path.split('?').next().unwrap();
+            let mut flows = flows.lock().unwrap();
+            let named = body["workflow"]["name"].as_str().unwrap_or_default().to_string();
+            let refused = |status: u16, code: &str, message: &str| (status, json!({"error": {"code": code, "message": message}}));
+            match (method, route) {
+                ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                ("GET", "/v1/workspaces/ws_1/workflows") => (200, json!({"workflows": flows.iter().map(|(n, f)| f.row(n)).collect::<Vec<_>>()})),
+                ("GET", "/v1/workspaces/ws_1/workflows:get") => {
+                    let name = q(path, "workflow").unwrap_or_default();
+                    let Some(f) = flows.get(&name) else { return refused(404, "not_found", "no such workflow") };
+                    let rev = q(path, "revision").map_or(f.revision(), |r| r.parse().unwrap());
+                    match f.files.get(&rev) {
+                        Some(text) => (200, json!({"workflow": f.row(&name), "file": {"revision": rev, "text": text}})),
+                        None => refused(404, "not_found", &format!("{name} has no revision {rev}")),
+                    }
+                }
+                ("POST", "/v1/workspaces/ws_1/workflows:test") => {
+                    std::thread::sleep(Duration::from_millis(100));
+                    let text = body["text"].as_str().unwrap_or_default();
+                    if text.contains("\"nope\"") {
+                        return refused(422, "invalid_argument", NOPE);
+                    }
+                    (200, json!({"event": {"sample": true}, "steps": [{"step": "say", "kind": "WORKFLOW_STEP_KIND_POST", "would": format!("post {} lines", text.lines().count())}]}))
+                }
+                ("POST", "/v1/workspaces/ws_1/workflows:save") => {
+                    std::thread::sleep(Duration::from_millis(150));
+                    let text = body["text"].as_str().unwrap_or_default().to_string();
+                    if text.contains("\"nope\"") {
+                        return refused(422, "invalid_argument", NOPE);
+                    }
+                    let from = body["revision"].as_i64().map(|r| r as i32);
+                    let at = flows.get(&named).map(Flow::revision);
+                    match (at, from) {
+                        (Some(at), Some(from)) if at != from => {
+                            (409, json!({"error": {"code": "conflict", "message": format!("{named} is at revision {at} now"), "revision": at}}))
+                        }
+                        (None, Some(r)) if r != 0 => refused(404, "not_found", "no such workflow"),
+                        _ => {
+                            let on = text.contains("on = true");
+                            let f = flows.entry(named.clone()).or_insert_with(|| Flow { title: named.clone(), files: BTreeMap::from([(0, String::new())]), live: None, rejected: None });
+                            f.files.remove(&0);
+                            let next = f.files.keys().last().map_or(1, |r| r + 1);
+                            f.files.insert(next, text);
+                            f.live = if on { Some(next) } else { None };
+                            (200, json!({"workflow": f.row(&named), "saved": true}))
+                        }
+                    }
+                }
+                ("POST", "/v1/workspaces/ws_1/workflows:reject") => {
+                    std::thread::sleep(Duration::from_millis(150));
+                    let rev = body["revision"].as_i64().unwrap_or_default() as i32;
+                    let Some(f) = flows.get_mut(&named) else { return refused(404, "not_found", "no such workflow") };
+                    if rev == f.revision() && f.live != Some(rev) && f.rejected != Some(rev) {
+                        f.rejected = Some(rev);
+                        (200, json!({"workflow": f.row(&named)}))
+                    } else if rev < f.revision() && f.live != Some(rev) {
+                        refused(409, "conflict", &format!("{named} has a newer revision, {}", f.revision()))
+                    } else {
+                        refused(422, "failed_precondition", &format!("Revision {rev} of {named} isn't a draft waiting: it's the one that runs"))
+                    }
+                }
+                _ => (200, json!({})),
+            }
+        })
+    }
+
+    fn board() -> (LiveBoard, next_device::stand_in::Seen) {
+        let (url, seen) = core();
+        let b = LiveBoard::open(&url, "tok");
+        until("the first load", || b.loaded());
+        until("the workflows", || b.workflows().len() == 2);
+        (b, seen)
+    }
+
+    /// The writes sent to a route (`:save`), their bodies without the workspace the client puts in.
+    fn sent(seen: &next_device::stand_in::Seen, verb: &str) -> Vec<Value> {
+        let all = seen.lock().unwrap().clone();
+        all.into_iter()
+            .filter(|(m, p, _)| m == "POST" && p == &format!("/v1/workspaces/ws_1/workflows{verb}"))
+            .map(|(_, _, mut b)| {
+                b.as_object_mut().unwrap().remove("workspace");
+                b
+            })
+            .collect()
+    }
+
+    /// How many times a path (with its query) was read.
+    fn reads(seen: &next_device::stand_in::Seen, path: &str) -> usize {
+        seen.lock().unwrap().iter().filter(|(m, p, _)| m == "GET" && p == path).count()
+    }
+
+    fn row(b: &LiveBoard, name: &str) -> Workflow {
+        b.workflows().into_iter().find(|w| w.name == name).unwrap_or_else(|| panic!("no {name} in the list"))
+    }
+
+    fn file(got: &next_board::pb::GetWorkflowResponse) -> (i32, String) {
+        let f = got.file.as_option().unwrap();
+        (f.revision, f.text.clone())
+    }
+
+    #[test]
+    fn a_kept_revision_is_read_once_when_first_asked_for_and_one_core_hasnt_isnt_asked_again() {
+        let (b, seen) = board();
+        let at = |r: i32| format!("/v1/workspaces/ws_1/workflows:get?workflow=gtm-traffic-refresh&revision={r}");
+        assert_eq!(b.workflow_revision("gtm-traffic-refresh", 13), None, "asked for, not here yet");
+        until("revision 13", || b.workflow_revision("gtm-traffic-refresh", 13).is_some());
+        assert_eq!(file(&b.workflow_revision("gtm-traffic-refresh", 13).unwrap()), (13, GTM_LIVE.to_string()), "the one that runs, beside the draft");
+        assert_eq!(file(&b.workflow("gtm-traffic-refresh").map_or_else(|| {
+            until("the newest", || b.workflow("gtm-traffic-refresh").is_some());
+            b.workflow("gtm-traffic-refresh").unwrap()
+        }, |g| g)), (14, GTM_DRAFT.to_string()), "workflow(): still the newest");
+        for _ in 0..5 {
+            b.workflow_revision("gtm-traffic-refresh", 13);
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(reads(&seen, &at(13)), 1, "read once: a revision doesn't change");
+        // one core hasn't: none, and not asked again
+        assert_eq!(b.workflow_revision("gtm-traffic-refresh", 99), None);
+        until("core's 404", || reads(&seen, &at(99)) == 1);
+        std::thread::sleep(Duration::from_millis(300));
+        for _ in 0..5 {
+            assert_eq!(b.workflow_revision("gtm-traffic-refresh", 99), None);
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(reads(&seen, &at(99)), 1, "none, kept");
+        assert_eq!(b.error(), None, "a revision that isn't there isn't the board failing");
+        assert_eq!(b.workflow_revision("gtm-traffic-refresh", 0), None, "no revision 0");
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(reads(&seen, &at(0)), 0, "not asked: core reads revisions from 1");
+    }
+
+    #[test]
+    fn a_dry_run_of_the_file_as_typed_comes_by_its_ticket_and_a_refusal_in_cores_whole_words() {
+        let (mut b, seen) = board();
+        let typed = "name = \"Fresh\"\non = false\n\n[trigger]\nkind = \"schedule\"\n";
+        let t = b.test_workflow_text("new", typed).unwrap();
+        assert_eq!(b.tested(t), None, "on its way");
+        until("the answer", || b.tested(t).is_some());
+        let d = b.tested(t).unwrap().unwrap();
+        assert_eq!((d.steps[0].step.as_str(), d.steps[0].kind.as_str(), d.steps[0].would.as_str()), ("say", "post", "post 5 lines"));
+        assert_eq!(d.event, r#"{"sample":true}"#);
+        assert_eq!(sent(&seen, ":test"), [json!({"workflow": {"name": "new"}, "text": typed})], "TestWorkflow {{workflow, text}}, no event: the last its trigger saw");
+        let bad = b.test_workflow_text("canary", "name = \"Canary fired\"\n\n[trigger]\nkind = \"nope\"\n").unwrap();
+        assert_ne!(bad, t, "each its own ticket");
+        until("the refusal", || b.tested(bad).is_some());
+        assert_eq!(b.tested(bad), Some(Err(NOPE.to_string())));
+        assert_eq!(sent(&seen, ":test")[1]["workflow"], json!({"name": "canary"}));
+        assert!(b.take_refused().is_empty(), "the editor says it");
+        assert_eq!(b.saved(t), None, "a dry run's ticket isn't a save's");
+    }
+
+    #[test]
+    fn a_save_waits_for_core_then_its_workflow_is_the_rows_and_its_file_is_read_again() {
+        let (mut b, seen) = board();
+        let newest = "/v1/workspaces/ws_1/workflows:get?workflow=canary";
+        until("canary's file", || b.workflow("canary").is_some());
+        until("revision 11", || b.workflow_revision("canary", 11).is_some());
+        let edited = CANARY.replace("#security", "#ops");
+        let t = b.save_workflow("canary", &edited, 12).unwrap();
+        assert_eq!(b.saved(t), None, "on its way");
+        assert_eq!(row(&b, "canary").revision, 12, "not shown before core answers");
+        assert_eq!(file(&b.workflow("canary").unwrap()).0, 12, "the file as read, till then");
+        until("the answer", || b.saved(t).is_some());
+        let w = b.saved(t).unwrap().unwrap();
+        assert_eq!((w.name.as_str(), w.revision, w.live_revision, w.on), ("canary", 13, Some(13), true), "core's workflow");
+        let r = row(&b, "canary");
+        assert_eq!((r.revision, r.live_revision), (13, Some(13)), "core's row in the list");
+        assert_eq!(b.workflows().len(), 2);
+        assert_eq!(sent(&seen, ":save"), [json!({"workflow": {"name": "canary"}, "text": edited, "revision": 12})]);
+        until("the file read again", || b.workflow("canary").is_some_and(|g| file(&g).0 == 13));
+        assert_eq!(file(&b.workflow("canary").unwrap()), (13, edited.clone()));
+        assert_eq!(reads(&seen, newest), 2, "once before, once after");
+        until("revision 11 read again", || b.workflow_revision("canary", 11).is_some_and(|g| g.workflow.as_option().is_some_and(|w| w.live_revision == Some(13))));
+        assert!(b.take_refused().is_empty());
+        // from the revision before: core's 409, in Swift's words; nothing changes
+        let stale = b.save_workflow("canary", &edited, 12).unwrap();
+        until("the 409", || b.saved(stale).is_some());
+        assert_eq!(b.saved(stale), Some(Err(CHANGED_SINCE.to_string())));
+        assert_eq!(row(&b, "canary").revision, 13);
+        // a file core can't take: its whole words
+        let bad = b.save_workflow("canary", "name = \"Canary fired\"\n\n[trigger]\nkind = \"nope\"\n", 13).unwrap();
+        until("the refusal", || b.saved(bad).is_some());
+        assert_eq!(b.saved(bad), Some(Err(NOPE.to_string())));
+        assert_eq!(row(&b, "canary").revision, 13);
+        assert!(b.take_refused().is_empty(), "the editor says it, not the list");
+        assert_eq!(b.saved(99), None);
+        assert_eq!(b.saved(0), None);
+    }
+
+    #[test]
+    fn a_new_workflow_saved_at_revision_0_is_added_to_the_list() {
+        let (mut b, seen) = board();
+        let text = "name = \"Fresh\"\non = false\n\n[trigger]\nkind = \"schedule\"\n";
+        let t = b.save_workflow("fresh", text, 0).unwrap();
+        assert_eq!(b.workflows().len(), 2, "not shown before core answers");
+        until("the answer", || b.saved(t).is_some());
+        let w = b.saved(t).unwrap().unwrap();
+        assert_eq!((w.name.as_str(), w.revision, w.on), ("fresh", 1, false));
+        assert_eq!(b.workflows().iter().map(|w| w.name.as_str()).collect::<Vec<_>>(), ["canary", "gtm-traffic-refresh", "fresh"]);
+        assert_eq!(sent(&seen, ":save")[0], json!({"workflow": {"name": "fresh"}, "text": text, "revision": 0}), "0 sent: only if it's new");
+        // again at 0: it's there now (core's 409)
+        let again = b.save_workflow("fresh", text, 0).unwrap();
+        until("the 409", || b.saved(again).is_some());
+        assert_eq!(b.saved(again), Some(Err(CHANGED_SINCE.to_string())));
+        assert_eq!(b.workflows().len(), 3, "once");
+    }
+
+    #[test]
+    fn a_draft_turned_down_comes_back_from_core_with_its_row_and_its_files_read_again() {
+        let (mut b, seen) = board();
+        let name = "gtm-traffic-refresh";
+        until("its file", || b.workflow(name).is_some());
+        until("the one that runs", || b.workflow_revision(name, 13).is_some());
+        let t = b.reject_workflow(name, 14).unwrap();
+        assert_eq!(b.saved(t), None, "on its way");
+        assert_eq!(row(&b, name).rejected_revision, None, "not shown before core answers");
+        until("the answer", || b.saved(t).is_some());
+        let w = b.saved(t).unwrap().unwrap();
+        assert_eq!((w.revision, w.live_revision, w.rejected_revision), (14, Some(13), Some(14)), "core's workflow");
+        assert_eq!(row(&b, name).rejected_revision, Some(14), "core's row in the list");
+        assert_eq!(sent(&seen, ":reject"), [json!({"workflow": {"name": name}, "revision": 14})], "RejectWorkflow {{workflow, revision}}, no why");
+        until("the file read again", || b.workflow(name).is_some_and(|g| g.workflow.as_option().is_some_and(|w| w.rejected_revision == Some(14))));
+        until("13 read again", || b.workflow_revision(name, 13).is_some_and(|g| g.workflow.as_option().is_some_and(|w| w.rejected_revision == Some(14))));
+        assert_eq!(reads(&seen, &format!("/v1/workspaces/ws_1/workflows:get?workflow={name}")), 2);
+        assert_eq!(reads(&seen, &format!("/v1/workspaces/ws_1/workflows:get?workflow={name}&revision=13")), 2);
+        assert!(b.take_refused().is_empty());
+        // the one that runs isn't a draft: core's whole words
+        let live = b.reject_workflow(name, 13).unwrap();
+        until("the refusal", || b.saved(live).is_some());
+        assert_eq!(b.saved(live), Some(Err(format!("Revision 13 of {name} isn't a draft waiting: it's the one that runs"))));
+        // an older one: core's 409, in Swift's words
+        let old = b.reject_workflow("canary", 11).unwrap();
+        until("the 409", || b.saved(old).is_some());
+        assert_eq!(b.saved(old), Some(Err(CHANGED_SINCE.to_string())));
+        assert_eq!(row(&b, "canary").rejected_revision, None);
         assert!(b.take_refused().is_empty());
     }
 }
