@@ -21,6 +21,7 @@ mod pins;
 mod settings;
 mod sides;
 mod task_writes;
+pub mod test_board;
 pub mod terminal;
 mod traces;
 mod workflow_writes;
