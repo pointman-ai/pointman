@@ -30,19 +30,20 @@ fn main() {
         let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
         #[cfg(feature = "bench")]
         let bench_out = pointman_next::bench::enabled();
-        // the board: a test board when the settings file names one (VEL-44), never the real one then
+        // the board: `[board] url` signed in by pairing, else a test board when the settings file names one (VEL-44),
+        // never the real one then
         #[cfg(feature = "bench")]
         let launch = if bench_out.is_some() {
             next_live::Launch { board: next_board::bench_fixture(1000), status: None, test_board: None, sign_in: None }
         } else {
-            next_live::open_from_env(settings.test_board.as_deref())
+            next_live::open_from_settings(settings.board_url.as_deref(), settings.board_writes.as_deref(), settings.test_board.as_deref())
         };
         #[cfg(not(feature = "bench"))]
-        let launch = next_live::open_from_env(settings.test_board.as_deref());
+        let launch = next_live::open_from_settings(settings.board_url.as_deref(), settings.board_writes.as_deref(), settings.test_board.as_deref());
         if let Some(row) = pointman_next::test_board_row(launch.test_board.as_ref()) {
             cx.set_global(row);
         }
-        let (board, status) = (launch.board, launch.status);
+        let (board, status, sign_in) = (launch.board, launch.status, launch.sign_in);
         #[cfg(feature = "bench")]
         let keep = if bench_out.is_some() { pointman_next::kept::Store::None } else { pointman_next::kept::Store::for_launch() };
         #[cfg(not(feature = "bench"))]
@@ -98,6 +99,10 @@ fn main() {
                 #[cfg(not(feature = "bench"))]
                 root.start_updates(window, cx);
                 window.focus(&root.focus);
+                // `[board] url` with no token kept for it yet: the sign-in sheet, over the fixture (sheets.rs)
+                if let Some(url) = sign_in {
+                    root.open_sign_in(url, std::sync::Arc::new(next_live::sign_in::ThisMac), window, cx);
+                }
                 cx.activate(true);
             })
             .unwrap();

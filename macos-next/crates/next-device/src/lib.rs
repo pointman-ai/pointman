@@ -144,6 +144,26 @@ pub fn keychain_item(service: &str, account: &str) -> Result<Option<Vec<u8>>, Pr
     }
 }
 
+/// Keeps `data` as the generic-password item `service`, `account` in this Mac's Keychain (this device only, while it's
+/// unlocked), in place of what was there. Err when there's no Keychain (not a Mac).
+pub fn set_keychain_item(service: &str, account: &str, data: &[u8]) -> Result<(), Problem> {
+    #[cfg(target_os = "macos")]
+    return enclave::write(service, account, data);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (service, account, data);
+        Err(Problem::Keychain(-4))
+    }
+}
+
+/// This Mac's name as System Settings › Sharing gives it; None when there's none (or not a Mac).
+pub fn computer_name() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    return enclave::computer_name().map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+    #[cfg(not(target_os = "macos"))]
+    None
+}
+
 /// "3E9D-2B26-01EA-5740": the first 16 hex (uppercase) of SHA-256 over a key's bytes, in fours, as device and machine
 /// keys are both shown.
 pub fn fingerprint(raw: &[u8]) -> String {

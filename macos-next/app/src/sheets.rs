@@ -9,6 +9,11 @@
 //! - New Direct Message: a field narrows everyone but you by name or @handle, people and agents first, then robots;
 //!   ↑↓ pick and Return opens the DM with them (the one you have, else a new one).
 //!
+//! - Sign in (VEL-44): with `[board] url` set and no token kept for it, main.rs puts it up at launch, over the fixture.
+//!   It says where a pairing link comes from; ⌘V pastes one and Return (or Sign in) trades its code for Next's own
+//!   token (next-live's sign_in.rs), kept in Next's Keychain item. The board opens at the next launch: the sheet says
+//!   "Signed in: quit and open Next again". A link it won't take, or core's refusal, is said under the field.
+//!
 //! As in Swift, each waits for core's answer, then closes and opens what it made. A refusal keeps the sheet open with
 //! what you typed and core's words under it. Every key is the sheet's while it's up (⌘V and the other editing keys
 //! go to its field, ⌘Q quits).
@@ -16,9 +21,11 @@
 //! A child module of root.rs, so it reaches the window's own fields.
 
 use std::cell::RefCell;
+use std::sync::Arc;
 
 use gpui::{AnyElement, Context, Entity, Focusable, Window, div, prelude::*, rems};
 use next_board::{Member, pb};
+use next_live::sign_in;
 use next_theme::palette;
 use next_ui::accesskit::{Action as A11yAction, ActionData, ActionRequest, Node, NodeId, Role};
 use next_ui::text_input::{Changed, TextInput};
@@ -53,6 +60,8 @@ pub enum Kind {
     Thread,
     Channel,
     Dm,
+    /// Next's sign-in to `[board] url` (VEL-44), with a pairing link
+    SignIn,
 }
 
 impl Kind {
@@ -71,8 +80,24 @@ impl Kind {
             Kind::Thread => "New thread",
             Kind::Channel => "New channel",
             Kind::Dm => "Message someone",
+            Kind::SignIn => "Sign in",
         }
     }
+}
+
+/// What the sign-in sheet says once the token is kept: the board opens at the next launch.
+pub const SIGNED_IN: &str = "Signed in: quit and open Next again";
+
+/// Signing in to `[board] url` while the sheet is [`Kind::SignIn`].
+pub struct SignIn {
+    /// `[board] url`
+    pub board: String,
+    /// this Mac's name, its Keychain and the network (a stand-in in tests)
+    pub here: Arc<dyn sign_in::Here>,
+    /// Sign in was asked for: waiting for core's answer
+    pub busy: bool,
+    /// signed in: Next's token is kept
+    pub done: bool,
 }
 
 /// A click from the accessibility tree, done on the next frame: it moves the keys, so it waits for the window.
@@ -102,6 +127,8 @@ pub struct Sheet {
     /// the reply box had the keys: Esc gives them back to it
     pub typing: bool,
     pub deferred: Option<Deferred>,
+    /// Sign in: the board and how it's going; None for the others
+    pub sign_in: Option<SignIn>,
 }
 
 thread_local! {
@@ -148,6 +175,7 @@ impl Root {
             Kind::Thread => vec![field(cx, "Title", 1), field(cx, "What's it about? @mention people or agents", 8)],
             Kind::Channel => vec![field(cx, "Name, e.g. thumbnails", 1), field(cx, "Topic: what it's for (optional)", 1)],
             Kind::Dm => vec![field(cx, "Name or @handle", 1)],
+            Kind::SignIn => vec![field(cx, "pointman://pair?url=…&code=…", 1)],
         };
         let channel = match kind {
             Kind::Thread => self.sheet_channel(),
@@ -172,9 +200,81 @@ impl Root {
         self.jump = None;
         self.refs = None;
         self.status.clear();
-        self.sheet = Some(Sheet { kind, channel, fields, at: 0, picked: None, error: None, typing, deferred: None });
+        self.sheet = Some(Sheet { kind, channel, fields, at: 0, picked: None, error: None, typing, deferred: None, sign_in: None });
         cx.notify();
         true
+    }
+
+    /// The sign-in sheet for `board` (`[board] url`), the keys in its link field; the status line keeps saying it isn't
+    /// signed in. main.rs puts it up at launch while Next has no token for the board.
+    pub fn open_sign_in(&mut self, board: String, here: Arc<dyn sign_in::Here>, window: &mut Window, cx: &mut Context<Self>) {
+        let status = std::mem::take(&mut self.status);
+        self.open_sheet(Kind::SignIn, window, cx);
+        self.status = status;
+        if let Some(s) = self.sheet.as_mut() {
+            s.sign_in = Some(SignIn { board, here, busy: false, done: false });
+        }
+    }
+
+    /// The sheet's title: its kind's, and Sign in's board.
+    pub fn sheet_title(&self) -> String {
+        match self.sheet.as_ref().and_then(|s| s.sign_in.as_ref()) {
+            Some(i) => format!("Sign in to {}", next_live::test_board::host(&i.board).unwrap_or_else(|| i.board.clone())),
+            None => self.sheet.as_ref().map(|s| s.kind.title().to_string()).unwrap_or_default(),
+        }
+    }
+
+    /// Sign in's line under the field: waiting for core, or signed in.
+    fn sign_in_note(&self) -> Option<&'static str> {
+        let i = self.sheet.as_ref()?.sign_in.as_ref()?;
+        if i.done {
+            Some(SIGNED_IN)
+        } else if i.busy {
+            Some("Signing in…")
+        } else {
+            None
+        }
+    }
+
+    /// Sign in: reads the link, then trades its code for Next's token off the main thread. A link it won't take is said
+    /// at once; core's answer comes back to [`Root::signed_in`].
+    fn sign_in_go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let link = self.sheet_values(cx).into_iter().next().unwrap_or_default();
+        let Some(s) = self.sheet.as_mut() else { return };
+        let Some(i) = s.sign_in.as_mut() else { return };
+        let link = match sign_in::parse(&link, &i.board) {
+            Ok(link) => link,
+            Err(why) => {
+                s.error = Some(why);
+                cx.notify();
+                return;
+            }
+        };
+        i.busy = true;
+        s.error = None;
+        let (board, here) = (i.board.clone(), i.here.clone());
+        cx.spawn_in(window, async move |this, cx| {
+            let done = cx.background_executor().spawn(async move { sign_in::redeem(&link, &board, &*here) }).await;
+            let _ = this.update_in(cx, |r, _, cx| r.signed_in(done, cx));
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Core's answer to Sign in: signed in (the sheet and the status line say to open Next again), or its refusal under
+    /// the field, the link kept to try again.
+    pub fn signed_in(&mut self, done: Result<(), String>, cx: &mut Context<Self>) {
+        if done.is_ok() {
+            self.status = SIGNED_IN.into();
+        }
+        if let Some(s) = self.sheet.as_mut().filter(|s| s.kind == Kind::SignIn) {
+            if let Some(i) = s.sign_in.as_mut() {
+                i.busy = false;
+                i.done = done.is_ok();
+            }
+            s.error = done.err();
+        }
+        cx.notify();
     }
 
     /// Where New Thread posts: the open channel (a DM too), else the first channel that isn't a DM (Swift's
@@ -213,6 +313,7 @@ impl Root {
             Kind::Thread => s.channel.is_some() && !v[0].trim().is_empty(),
             Kind::Channel => !v[0].trim().is_empty(),
             Kind::Dm => self.sheet_picked(cx).is_some(),
+            Kind::SignIn => s.sign_in.as_ref().is_some_and(|i| !i.busy && !i.done) && !v[0].trim().is_empty(),
         }
     }
 
@@ -249,6 +350,9 @@ impl Root {
         }
         let Some(s) = &self.sheet else { return };
         let (kind, channel) = (s.kind, s.channel.clone());
+        if kind == Kind::SignIn {
+            return self.sign_in_go(window, cx);
+        }
         let v = self.sheet_values(cx);
         let made = match kind {
             Kind::Thread => {
@@ -266,6 +370,7 @@ impl Root {
                 let made = self.board.borrow_mut().open_dm(&handle);
                 made.map(|c| (c.id, None))
             }
+            Kind::SignIn => return,
         };
         match made {
             Ok((channel, thread)) => {
@@ -357,6 +462,26 @@ impl Root {
         }
     }
 
+    /// The sheet's go button: Post, Create, Sign in (Signing in… while it waits); None: New DM's rows go, and a
+    /// sign-in that's done has nothing more to do.
+    fn sheet_go_label(&self) -> Option<&'static str> {
+        match self.sheet.as_ref()?.kind {
+            Kind::Thread => Some("Post"),
+            Kind::Channel => Some("Create"),
+            Kind::Dm => None,
+            Kind::SignIn => match self.sign_in_note() {
+                Some(SIGNED_IN) => None,
+                Some(_) => Some("Signing in…"),
+                None => Some("Sign in"),
+            },
+        }
+    }
+
+    /// Cancel, or Close once a sign-in is done.
+    fn sheet_cancel_label(&self) -> &'static str {
+        if self.sign_in_note() == Some(SIGNED_IN) { "Close" } else { "Cancel" }
+    }
+
     /// The sheet over the window, while it's up.
     pub(super) fn sheet_element(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let s = self.sheet.as_ref()?;
@@ -390,7 +515,7 @@ impl Root {
                 .child(text.to_string())
         };
         let mut body = div().flex().flex_col().gap_2().p_4();
-        body = body.child(div().text_size(rems(1.1)).font_weight(gpui::FontWeight::SEMIBOLD).child(s.kind.title()));
+        body = body.child(div().text_size(rems(1.1)).font_weight(gpui::FontWeight::SEMIBOLD).child(self.sheet_title()));
         match s.kind {
             Kind::Thread => {
                 let place = s.channel.as_ref().and_then(|id| self.board.borrow().channels().into_iter().find(|c| &c.id == id));
@@ -451,30 +576,44 @@ impl Root {
                 }
                 body = body.child(boxed(A_SHEET_FIELD0, &s.fields[0], true)).child(rows);
             }
+            Kind::SignIn => {
+                body = body
+                    .child(div().relative().child(track(&self.rects, A_SHEET_WHERE)).child(label(format!("{}.", sign_in::WHERE))))
+                    .child(boxed(A_SHEET_FIELD0, &s.fields[0], true));
+                if let Some(note) = self.sign_in_note() {
+                    let done = note == SIGNED_IN;
+                    body = body.child(
+                        div().relative().when(!done, |d| d.text_xs().text_color(p.dim)).child(track(&self.rects, A_SHEET_NOTE)).child(if done { format!("✓ {note}") } else { note.to_string() }),
+                    );
+                }
+            }
         }
         if let Some(e) = &s.error {
             body = body.child(div().relative().text_color(p.alert).child(track(&self.rects, A_SHEET_ERROR)).child(format!("⚠ {e}")));
         }
-        let go = match s.kind {
-            Kind::Thread => Some("Post"),
-            Kind::Channel => Some("Create"),
-            Kind::Dm => None,
-        };
+        let go = self.sheet_go_label();
         let hint = match s.kind {
             Kind::Thread => "⇥ next field · ⌘↵ post · esc cancel",
             Kind::Channel => "⇥ next field · ↵ create · esc cancel",
             Kind::Dm => "↑↓ move · ↵ open · esc cancel",
+            Kind::SignIn if self.sign_in_note() == Some(SIGNED_IN) => "esc close",
+            Kind::SignIn => "⌘V paste · ↵ sign in · esc later",
         };
+        let cancel = self.sheet_cancel_label();
         let buttons = div()
             .flex()
             .items_center()
             .gap_2()
             .child(div().flex_1().text_xs().text_color(p.dim).child(hint))
-            .child(button("sheet-cancel", A_SHEET_CANCEL, "Cancel", true).on_click(cx.listener(|r, _, window, cx| r.close_sheet(window, cx))))
+            .child(button("sheet-cancel", A_SHEET_CANCEL, cancel, true).on_click(cx.listener(|r, _, window, cx| r.close_sheet(window, cx))))
             .when_some(go, |d, go| d.child(button("sheet-go", A_SHEET_GO, go, can).on_click(cx.listener(|r, _, window, cx| r.sheet_go(window, cx)))));
         let sheet = div()
             .relative()
-            .w(rems(if s.kind == Kind::Thread { 36. } else { 28. }))
+            .w(rems(match s.kind {
+                Kind::Thread => 36.,
+                Kind::SignIn => 32.,
+                _ => 28.,
+            }))
             .mt(rems(4.))
             .flex()
             .flex_col()
@@ -506,6 +645,7 @@ impl Root {
             Kind::Thread => &["Title", "Text"],
             Kind::Channel => &["Name", "Topic"],
             Kind::Dm => &["Name or @handle"],
+            Kind::SignIn => &["Pairing link"],
         };
         let values = self.sheet_values(cx);
         if s.kind == Kind::Thread {
@@ -514,6 +654,11 @@ impl Root {
                 Some(id) => format!("Post in {}", self.board.borrow().channels().iter().find(|c| &c.id == id).map(next_board::title).unwrap_or_default()),
                 None => "No channel to post in".into(),
             });
+            add(A_SHEET_WHERE, n, nodes);
+        }
+        if s.kind == Kind::SignIn {
+            let mut n = Node::new(Role::Label);
+            n.set_label(format!("{}.", sign_in::WHERE));
             add(A_SHEET_WHERE, n, nodes);
         }
         for (i, name) in names.iter().enumerate() {
@@ -527,6 +672,11 @@ impl Root {
         if s.kind == Kind::Thread {
             let mut n = Node::new(Role::Label);
             n.set_label("Files can't be attached here yet");
+            add(A_SHEET_NOTE, n, nodes);
+        }
+        if let Some(note) = self.sign_in_note() {
+            let mut n = Node::new(Role::Label);
+            n.set_label(note);
             add(A_SHEET_NOTE, n, nodes);
         }
         if s.kind == Kind::Dm {
@@ -549,12 +699,12 @@ impl Root {
             add(A_SHEET_ERROR, n, nodes);
         }
         let mut cancel = Node::new(Role::Button);
-        cancel.set_label("Cancel");
+        cancel.set_label(self.sheet_cancel_label());
         cancel.add_action(A11yAction::Click);
         add(A_SHEET_CANCEL, cancel, nodes);
-        if s.kind != Kind::Dm {
+        if let Some(label) = self.sheet_go_label() {
             let mut go = Node::new(Role::Button);
-            go.set_label(if s.kind == Kind::Thread { "Post" } else { "Create" });
+            go.set_label(label);
             if self.sheet_can_go(cx) {
                 go.add_action(A11yAction::Click);
             } else {
@@ -563,7 +713,7 @@ impl Root {
             add(A_SHEET_GO, go, nodes);
         }
         let mut dialog = Node::new(Role::Dialog);
-        dialog.set_label(s.kind.title());
+        dialog.set_label(self.sheet_title());
         dialog.set_author_id("new-sheet");
         if let Some(b) = rects.get(&A_SHEET) {
             dialog.set_bounds(next_ui::arect(*b));
@@ -855,6 +1005,157 @@ mod tests {
         root.read_with(cx, |r, _| assert!(r.jump.is_none() && r.sheet.is_some()));
         press(cx, "escape");
         assert_eq!(kind(&root, cx), None);
+    }
+
+    /// Requests a stand-in core was sent: (its line, its Authorization header, its body).
+    type Sent = std::sync::Arc<std::sync::Mutex<Vec<(String, Option<String>, serde_json::Value)>>>;
+
+    /// A stand-in core that trades the code "good-code-0001" for "tok_next" (CreateApp) and refuses any other in core's
+    /// words, as core does.
+    fn pairing_core() -> (String, Sent) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let sent: Sent = Default::default();
+        let log = sent.clone();
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let Ok(mut conn) = conn else { continue };
+                let (mut buf, mut chunk) = (vec![], [0u8; 4096]);
+                let (head, mut body) = loop {
+                    let n = conn.read(&mut chunk).unwrap_or(0);
+                    if n == 0 {
+                        break (String::new(), vec![]);
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break (String::from_utf8_lossy(&buf[..i]).to_string(), buf[i + 4..].to_vec());
+                    }
+                };
+                let header = |name: &str| head.lines().find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case(name)).map(|(_, v)| v.trim().to_string()));
+                let want: usize = header("content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
+                while body.len() < want {
+                    let n = conn.read(&mut chunk).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    body.extend_from_slice(&chunk[..n]);
+                }
+                let req: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+                log.lock().unwrap().push((head.lines().next().unwrap_or_default().to_string(), header("authorization"), req.clone()));
+                let (status, out) = if req["pairingCode"] == "good-code-0001" {
+                    (201, serde_json::json!({"app": {"id": "app_7"}, "token": "tok_next", "member": {"handle": "james"}}))
+                } else {
+                    (400, serde_json::json!({"error": {"code": "invalid", "message": "that pairing code isn't valid (used, expired, or mistyped): make a new one"}}))
+                };
+                let out = out.to_string();
+                let _ = write!(conn, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}", out.len());
+            }
+        });
+        (url, sent)
+    }
+
+    /// A stand-in Mac for signing in: called Studio, its Keychain in memory, a stand-in core its only board.
+    #[derive(Default)]
+    struct Paired {
+        kept: std::sync::Mutex<Vec<(String, String, String)>>,
+    }
+
+    impl sign_in::Here for Paired {
+        fn name(&self) -> Option<String> {
+            Some("Studio".into())
+        }
+        fn client(&self, url: &str, token: &str) -> sign_in::Client {
+            assert!(url.starts_with("http://127.0.0.1:"), "a test would have reached {url}");
+            sign_in::Client::new(url, token)
+        }
+        fn set_password(&self, service: &str, account: &str, value: &str) -> Result<(), String> {
+            self.kept.lock().unwrap().push((service.into(), account.into(), value.into()));
+            Ok(())
+        }
+    }
+
+    /// Sign in: says where a link comes from, takes one by ⌘V, refuses a token link at once and a bad code in core's
+    /// words, and with a good one keeps Next's token and says to open Next again; the tree has it all.
+    #[gpui::test]
+    fn sign_in_pastes_a_link_and_signs_in(cx: &mut TestAppContext) {
+        let (url, sent) = pairing_core();
+        let here = std::sync::Arc::new(Paired::default());
+        let (root, cx, _) = window(cx, |_| {});
+        let paste = |cx: &mut VisualTestContext, text: String| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+            press(cx, "cmd-a");
+            press(cx, "cmd-v");
+        };
+        let escaped: String = url.replace(':', "%3A").replace('/', "%2F");
+        let status = |root: &Entity<Root>, cx: &mut VisualTestContext| root.read_with(cx, |r, _| r.status.clone());
+        cx.update(|window, cx| {
+            root.update(cx, |r, cx| {
+                r.status = "Not signed in to 127.0.0.1".into();
+                r.open_sign_in(url.clone(), here.clone(), window, cx);
+            })
+        });
+        draw(cx);
+        assert_eq!(kind(&root, cx), Some(Kind::SignIn));
+        assert_eq!(node(cx, A_SHEET).map(|n| n.0).as_deref(), Some("Sign in to 127.0.0.1"), "the dialog, named for the board");
+        assert_eq!(
+            node(cx, A_SHEET_WHERE).map(|n| n.0).as_deref(),
+            Some("In Pointman on another device: Settings › Pair a device, then copy the link."),
+            "where a link comes from"
+        );
+        let (label, _, focused) = node(cx, A_SHEET_FIELD0).expect("the link's field");
+        assert!(label == "Pairing link" && focused, "the keys in the link's field");
+        assert_eq!(status(&root, cx), "Not signed in to 127.0.0.1", "the status line still says so");
+        assert_eq!(node(cx, A_SHEET_GO).map(|n| n.0).as_deref(), Some("Sign in"));
+        // nothing pasted: Return does nothing
+        press(cx, "enter");
+        assert_eq!((kind(&root, cx), error(&root, cx)), (Some(Kind::SignIn), None));
+
+        // mb pair's link, with a token: refused at once, nothing sent
+        let token_link = format!("pointman://pair?url={escaped}&token=mb_secret");
+        paste(cx, token_link.clone());
+        assert_eq!(values(&root, cx), [token_link.clone()], "⌘V pasted it");
+        press(cx, "enter");
+        let err = error(&root, cx).unwrap_or_default();
+        assert!(err.contains("carries a token") && !err.contains("mb_secret"), "{err}");
+        assert_eq!(node(cx, A_SHEET_ERROR).map(|n| n.0), Some(err), "in the tree too");
+        // another board's: refused at once
+        paste(cx, "pointman://pair?url=https%3A%2F%2Fother.test&code=good-code-0001".into());
+        press(cx, "enter");
+        assert!(error(&root, cx).is_some_and(|e| e.starts_with("That link is for other.test")), "{:?}", error(&root, cx));
+        assert!(sent.lock().unwrap().is_empty(), "nothing sent for either");
+
+        // a code core won't take: its words, the link kept
+        let used = format!("pointman://pair?url={escaped}&code=used-code-0001");
+        paste(cx, used.clone());
+        press(cx, "enter");
+        draw(cx);
+        assert_eq!(error(&root, cx).as_deref(), Some("that pairing code isn't valid (used, expired, or mistyped): make a new one"));
+        assert_eq!(values(&root, cx), [used], "kept to try again");
+        assert!(here.kept.lock().unwrap().is_empty(), "no token kept");
+
+        // a good one, from the tree's Sign in: Next's token kept under the board's host, and it says to open Next again
+        paste(cx, format!("pointman://pair?url={escaped}&code=good-code-0001"));
+        let req = ActionRequest { action: A11yAction::Click, target_tree: next_ui::accesskit::TreeId::ROOT, target_node: NodeId(A_SHEET_GO), data: None };
+        assert!(cx.update(|_, cx| root.update(cx, |r, cx| r.sheet_act(&req, cx))));
+        draw(cx);
+        draw(cx);
+        assert_eq!(error(&root, cx), None);
+        assert_eq!(*here.kept.lock().unwrap(), vec![(next_live::board::TOKEN_SERVICE.to_string(), "127.0.0.1".to_string(), "tok_next".to_string())]);
+        let sent = sent.lock().unwrap().clone();
+        assert_eq!(sent.len(), 2, "the used code, then the good one: {sent:?}");
+        let (line, auth, body) = &sent[1];
+        assert_eq!(line, "POST /v1/me/apps HTTP/1.1", "CreateApp");
+        assert_eq!(body, &serde_json::json!({"app": {"name": "Studio (Pointman Next)"}, "pairingCode": "good-code-0001"}));
+        assert!(auth.as_deref().unwrap_or_default().trim_start_matches("Bearer").trim().is_empty(), "no token: {auth:?}");
+        assert_eq!(node(cx, A_SHEET_NOTE).map(|n| n.0).as_deref(), Some(SIGNED_IN));
+        assert_eq!(status(&root, cx), SIGNED_IN, "the status line too");
+        assert!(node(cx, A_SHEET_GO).is_none(), "nothing more to do");
+        assert_eq!(node(cx, A_SHEET_CANCEL).map(|n| n.0).as_deref(), Some("Close"));
+        press(cx, "enter");
+        assert_eq!(here.kept.lock().unwrap().len(), 1, "Return doesn't sign in twice");
+        press(cx, "escape");
+        assert_eq!(kind(&root, cx), None, "Esc puts it away");
     }
 
     #[gpui::test]
