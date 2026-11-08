@@ -45,6 +45,38 @@ pub fn main(v: &FileVersion) -> Option<&Rendition> {
     v.renditions.iter().find(|r| !matches!(r.role.as_str(), "thumb" | "thumbnail" | "poster" | "waveform"))
 }
 
+/// The widths the server makes copies of an image at (`/media/…?w=`): server/renditions.py's `WIDTHS`, MediaCache.swift's
+/// `Rendition.widths`.
+pub const WIDTHS: [u32; 6] = [160, 320, 640, 1280, 1920, 2560];
+/// The types the server makes copies of (renditions.py's `RESIZABLE`), and the extensions that say so when a file has no
+/// type (Swift's `Rendition.extensions`).
+const RESIZABLE: [&str; 6] = ["image/png", "image/jpeg", "image/webp", "image/gif", "image/tiff", "image/bmp"];
+const RESIZABLE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "webp", "gif", "tif", "tiff", "bmp"];
+
+/// The smallest of `WIDTHS` at least `px` wide, the largest when it's bigger than all (Swift's `Rendition.snap`).
+pub fn snap(px: u32) -> u32 {
+    WIDTHS.into_iter().find(|w| *w >= px).unwrap_or(WIDTHS[WIDTHS.len() - 1])
+}
+
+/// The width to ask the server for a copy of `r` at most `max_px` on its long side (`?w=`, snapped), or None for the
+/// original: it's that small already, or isn't an image the server makes copies of (Swift's `Rendition.width(for:
+/// maxPixel:)`).
+pub fn sized_width(r: &Rendition, max_px: u32) -> Option<u32> {
+    let w = snap(max_px);
+    if let (Some(fw), Some(fh)) = (r.width, r.height)
+        && i64::from(fw.max(fh)) <= i64::from(w)
+    {
+        return None;
+    }
+    let resizable = if r.mime.is_empty() {
+        let ext = Path::new(&r.name).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        RESIZABLE_EXTENSIONS.contains(&ext.as_str())
+    } else {
+        RESIZABLE.contains(&r.mime.as_str())
+    };
+    resizable.then_some(w)
+}
+
 /// A picture of it: the image itself, else a poster or a thumbnail.
 pub fn picture(v: &FileVersion) -> Option<&Rendition> {
     v.renditions
@@ -96,9 +128,14 @@ pub(crate) struct Fixture {
     /// where each rendition's bytes are, by sha256
     media: HashMap<String, PathBuf>,
     next_note: u64,
-    /// set (`log_media`): every rendition `media` is asked for, by sha256, in order
-    asked: Option<std::sync::Arc<std::sync::Mutex<Vec<String>>>>,
+    /// set (`log_media`): every rendition `media` and `media_sized` are asked for, in order: its sha256, and the size
+    /// asked (`media_sized`'s; None: `media`'s, the original)
+    asked: Option<AskedLog>,
 }
+
+/// The renditions a screen asked bytes of (`FixtureBoard::log_media`), in order: each one's sha256, and the most pixels
+/// on its long side it asked for (`Board::media_sized`), None for the original (`Board::media`).
+pub type AskedLog = std::sync::Arc<std::sync::Mutex<Vec<(String, Option<u32>)>>>;
 
 fn dir() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -201,10 +238,10 @@ impl Fixture {
         self.media.get(&r.sha256).filter(|p| p.exists()).cloned()
     }
 
-    /// A rendition asked for (`Board::media`), noted when a test logs them.
-    pub(crate) fn asked(&self, r: &Rendition) {
+    /// A rendition asked for (`Board::media`, or `media_sized` at `max_px`), noted when a test logs them.
+    pub(crate) fn asked(&self, r: &Rendition, max_px: Option<u32>) {
         if let Some(log) = &self.asked {
-            log.lock().unwrap().push(r.sha256.clone());
+            log.lock().unwrap().push((r.sha256.clone(), max_px));
         }
     }
 
@@ -332,8 +369,9 @@ impl FixtureBoard {
         ids
     }
 
-    /// From now on, every rendition `Board::media` is asked for, by sha256, in order: what a screen asked bytes of.
-    pub fn log_media(&mut self) -> std::sync::Arc<std::sync::Mutex<Vec<String>>> {
+    /// From now on, every rendition `Board::media` and `media_sized` are asked for, in order, each with the size asked
+    /// (None: the original): what a screen asked bytes of.
+    pub fn log_media(&mut self) -> AskedLog {
         self.files.asked.get_or_insert_with(Default::default).clone()
     }
 
@@ -415,8 +453,40 @@ mod tests {
         let log = b.log_media();
         let r = &linked[1].renditions[0];
         assert_eq!(b.media(r), Some(paths[1].clone()), "its bytes are where the test put them");
-        assert_eq!(*log.lock().unwrap(), std::slice::from_ref(&r.sha256), "and the ask is logged");
+        assert_eq!(*log.lock().unwrap(), [(r.sha256.clone(), None)], "and the ask is logged");
+        // a copy at a size: the fixture has none, so the original's bytes, the ask logged with its size
+        assert_eq!(b.media_sized(r, 160), Some(paths[1].clone()));
+        assert_eq!(*log.lock().unwrap(), [(r.sha256.clone(), None), (r.sha256.clone(), Some(160))]);
+        // held, failed or coming: none, as `media` gives
+        b.media_held.insert(r.sha256.clone());
+        assert_eq!(b.media_sized(r, 160), None);
+        b.media_held.clear();
+        b.media_coming.insert(r.sha256.clone(), 10);
+        assert_eq!(b.media_sized(r, 160), None);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_size_asked_of_the_server_is_swifts() {
+        assert_eq!([1, 80, 160, 161, 900, 2560, 9000].map(snap), [160, 160, 160, 320, 1280, 2560, 2560], "snapped up");
+        let png = |w: Option<i32>, h: Option<i32>| Rendition { mime: "image/png".into(), width: w, height: h, ..Default::default() };
+        assert_eq!(sized_width(&png(None, None), 80), Some(160), "size unknown: asked");
+        assert_eq!(sized_width(&png(Some(4032), Some(3024)), 80), Some(160));
+        assert_eq!(sized_width(&png(Some(4032), Some(3024)), 700), Some(1280));
+        assert_eq!(sized_width(&png(Some(160), Some(90)), 80), None, "that small already: the original");
+        assert_eq!(sized_width(&png(Some(90), Some(160)), 80), None, "on its long side");
+        assert_eq!(sized_width(&png(Some(161), Some(90)), 80), Some(160));
+        assert_eq!(sized_width(&png(Some(4032), None), 80), Some(160), "one side unknown: asked");
+        let typed = |mime: &str, name: &str| Rendition { mime: mime.into(), name: name.into(), ..Default::default() };
+        for mime in ["image/jpeg", "image/webp", "image/gif", "image/tiff", "image/bmp"] {
+            assert_eq!(sized_width(&typed(mime, "x.bin"), 80), Some(160), "{mime}");
+        }
+        for mime in ["image/heic", "image/svg+xml", "video/mp4", "application/pdf"] {
+            assert_eq!(sized_width(&typed(mime, "x.png"), 80), None, "{mime}: its type says, not its name");
+        }
+        assert_eq!(sized_width(&typed("", "Render.JPG"), 80), Some(160), "no type: its extension");
+        assert_eq!(sized_width(&typed("", "cut.mov"), 80), None);
+        assert_eq!(sized_width(&typed("", "notes"), 80), None);
     }
 
     #[test]

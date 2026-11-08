@@ -7,6 +7,7 @@
 
 mod awake;
 mod config_writes;
+mod copies;
 mod create;
 mod file_writes;
 mod files;
@@ -402,6 +403,12 @@ impl LiveBoard {
     /// Keeps files' bytes in `dir` in place of `~/Library/Application Support/Pointman Next/offline` (tests).
     pub fn with_media_dir(self, dir: std::path::PathBuf) -> LiveBoard {
         self.shared.media.set_dir(dir);
+        self
+    }
+
+    /// Keeps images' copies at sizes in `dir` in place of `~/Library/Caches/Pointman Next/images` (tests).
+    pub fn with_image_dir(self, dir: std::path::PathBuf) -> LiveBoard {
+        self.shared.media.copies.set_dir(dir);
         self
     }
 
@@ -1446,6 +1453,11 @@ impl Board for LiveBoard {
     /// The bytes once they're here; until then one fetch starts behind it (media.rs).
     fn media(&self, rendition: &pb::Rendition) -> Option<std::path::PathBuf> {
         media::media(&self.shared, &self.address, rendition, false)
+    }
+
+    /// The server's copy at that size where it makes one, kept in Caches; else the original (media.rs).
+    fn media_sized(&self, rendition: &pb::Rendition, max_px: u32) -> Option<std::path::PathBuf> {
+        media::media_sized(&self.shared, &self.address, rendition, max_px)
     }
 
     /// The same, its fetch not held behind the screens' (Save As…).

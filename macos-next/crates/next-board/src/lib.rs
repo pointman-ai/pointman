@@ -995,6 +995,12 @@ pub trait Board {
     fn media(&self, _rendition: &Rendition) -> Option<std::path::PathBuf> {
         None
     }
+    /// `media`, at most `max_px` on its long side where the server makes such a copy (an image: `?w=`, snapped up to
+    /// `files::WIDTHS` as Swift's `MediaCache` asks), else the original as `media` gives it. None while a fetch is under
+    /// way, as `media`. For pictures drawn small (the Files list's thumbnails); the viewer, Save As and Share use `media`.
+    fn media_sized(&self, rendition: &Rendition, _max_px: u32) -> Option<std::path::PathBuf> {
+        self.media(rendition)
+    }
     /// `media`, for a person waiting on it (Save As…): its fetch starts at once, even when as many as may be at once
     /// are under way already for the screens' asks (the list's thumbnails); still one fetch per rendition
     fn media_now(&self, rendition: &Rendition) -> Option<std::path::PathBuf> {
@@ -2252,7 +2258,16 @@ impl Board for FixtureBoard {
     }
 
     fn media(&self, rendition: &Rendition) -> Option<std::path::PathBuf> {
-        self.files.asked(rendition);
+        self.files.asked(rendition, None);
+        if self.media_held.contains(&rendition.sha256) {
+            return None;
+        }
+        self.media_now(rendition)
+    }
+
+    /// The fixture has no copies at sizes: the original's bytes, as `media` gives them, the ask logged with its size.
+    fn media_sized(&self, rendition: &Rendition, max_px: u32) -> Option<std::path::PathBuf> {
+        self.files.asked(rendition, Some(max_px));
         if self.media_held.contains(&rendition.sha256) {
             return None;
         }
