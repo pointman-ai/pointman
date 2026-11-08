@@ -1166,6 +1166,17 @@ impl WorkflowsView {
         let board = self.board.clone();
         let mut changed = e.read(&*board.borrow());
         changed |= e.read_problems(&*board.borrow());
+        // core's schema, once a live board has it (the cards' field rows, the pickers' picks)
+        if e.schema.steps.is_empty() {
+            let s = Schema::of(&board.borrow().workflow_schema());
+            if !s.steps.is_empty() {
+                e.schema = s;
+                if let Some(f) = self.fields.as_mut() {
+                    f.stale = true;
+                }
+                changed = true;
+            }
+        }
         if !was_loaded && e.loaded
             && let Some(f) = &self.fields
         {

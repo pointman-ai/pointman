@@ -22,7 +22,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use next_board::pb::{GetWorkflowResponse, ListWorkflowsResponse, Workflow};
+use next_board::pb::{GetWorkflowResponse, GetWorkflowSchemaResponse, ListWorkflowsResponse, Workflow, WorkflowSchema};
 use next_board::workflow_writes::{self, DELETE_REFUSED, DryRun, Refused, SWITCH_REFUSED, title_of};
 use pointman_client::{Client, Error};
 use serde_json::{Value, json};
@@ -43,6 +43,8 @@ pub(crate) struct FlowsState {
     pub(crate) revisions: HashMap<(String, i32), Option<GetWorkflowResponse>>,
     /// saves' and rejections' answers, by ticket (from 1): None while on their way
     pub(crate) saves: Vec<Option<Result<Workflow, Refused>>>,
+    /// what a workflow can say, as core's editor data (GetWorkflowSchema), once read
+    pub(crate) schema: Option<WorkflowSchema>,
 }
 
 /// What core sent refusing a save, a rejection or a dry run, as Swift's `WorkflowCalls.refused` reads it: its status,
@@ -88,6 +90,14 @@ fn flow(name: &str) -> Value {
 pub(crate) fn workflows_of(shared: &Shared, client: &Client) -> Result<(), String> {
     let got: ListWorkflowsResponse = call(client, "ListWorkflows", json!({}))?;
     shared.state.lock().unwrap().flows.list = Some(got.workflows);
+    Ok(())
+}
+
+/// What a workflow can say (GetWorkflowSchema): each trigger's and step's fields and what they give, the board's events
+/// and the graph's node kinds, for the editor's step cards and pickers and the graph. Read once, as Swift's editor does.
+pub(crate) fn schema_of(shared: &Shared, client: &Client) -> Result<(), String> {
+    let got: GetWorkflowSchemaResponse = call(client, "GetWorkflowSchema", json!({}))?;
+    shared.state.lock().unwrap().flows.schema = Some(got.workflow_schema.into_option().unwrap_or_default());
     Ok(())
 }
 
@@ -524,6 +534,9 @@ mod editor {
             };
             match (method, route) {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                ("GET", "/v1/workspaces/ws_1/workflowSchema") => {
+                    (200, json!({"workflowSchema": serde_json::to_value(next_board::FixtureBoard::new().workflow_schema()).unwrap()}))
+                }
                 ("GET", "/v1/workspaces/ws_1/workflows") => (200, json!({"workflows": flows.iter().map(|(n, f)| f.row(n)).collect::<Vec<_>>()})),
                 ("GET", "/v1/workspaces/ws_1/workflows:get") => {
                     let name = q(path, "workflow").unwrap_or_default();
@@ -590,6 +603,21 @@ mod editor {
         until("the first load", || b.loaded());
         until("the workflows", || b.workflows().len() == 2);
         (b, seen)
+    }
+
+    /// The editor's schema (GetWorkflowSchema): none at first, asked for once, then each trigger and step with its
+    /// fields, as core sends them
+    #[test]
+    fn the_schema_is_read_once_when_first_asked_for() {
+        let (b, seen) = board();
+        let asked = || seen.lock().unwrap().iter().filter(|(m, p, _)| m == "GET" && p.ends_with("/workflowSchema")).count();
+        assert!(b.workflow_schema().steps.is_empty(), "none until it's read");
+        until("the schema", || !b.workflow_schema().steps.is_empty());
+        let s = b.workflow_schema();
+        assert_eq!((s.triggers.len(), s.steps.len(), s.nodes.len()), (4, 7, 20));
+        assert!(s.board_events.iter().any(|e| e == "post.created"));
+        b.workflow_schema();
+        assert_eq!(asked(), 1, "read once");
     }
 
     /// The writes sent to a route (`:save`), their bodies without the workspace the client puts in.

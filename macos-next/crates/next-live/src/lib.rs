@@ -90,6 +90,8 @@ enum Want {
     Workflow(String),
     /// a kept revision of a workflow's file (GetWorkflow {revision}): (name, revision)
     WorkflowRevision(String, i32),
+    /// what a workflow can say: its triggers', steps' and nodes' fields (GetWorkflowSchema), when first asked for
+    WorkflowSchema,
     Stop,
 }
 
@@ -595,6 +597,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::Workflows => workflow_writes::workflows_of(shared, client),
         Want::Workflow(n) => workflow_writes::workflow_of(shared, client, n),
         Want::WorkflowRevision(n, r) => workflow_writes::revision_of(shared, client, n, *r),
+        Want::WorkflowSchema => workflow_writes::schema_of(shared, client),
         Want::Tasks(p) => tasks_of(shared, client, p),
         Want::Epics(p) => task_writes::epics_of(shared, client, p),
         Want::Attention => attention(shared, client),
@@ -920,6 +923,14 @@ impl Board for LiveBoard {
                 vec![]
             }
         }
+    }
+
+    fn workflow_schema(&self) -> next_board::WorkflowSchema {
+        let got = self.shared.state.lock().unwrap().flows.schema.clone();
+        got.unwrap_or_else(|| {
+            self.shared.want_once(Want::WorkflowSchema);
+            Default::default()
+        })
     }
 
     fn workflow(&self, name: &str) -> Option<next_board::pb::GetWorkflowResponse> {
