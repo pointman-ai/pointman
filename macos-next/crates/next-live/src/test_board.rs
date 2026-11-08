@@ -331,7 +331,7 @@ mod tests {
             assert!(m.asked().is_empty(), "no item read, nothing opened: {:?}", m.asked());
             // the setting, at launch
             let m = mac();
-            let Launch { board, status, test_board } = open_from(Some(real), &m);
+            let Launch { board, status, test_board, .. } = open_from(Some(real), &m);
             assert_eq!(address(&board), fixture_address(), "{real}: the fixture");
             let h = host(real).unwrap();
             assert!(h == "james.pointman.network" || h.ends_with(".james.pointman.network"), "{h}");

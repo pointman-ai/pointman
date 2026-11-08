@@ -27,7 +27,7 @@ fn main() {
         // the board: a test board when the settings file names one (VEL-44), never the real one then
         #[cfg(feature = "bench")]
         let launch = if bench_out.is_some() {
-            next_live::Launch { board: next_board::bench_fixture(1000), status: None, test_board: None }
+            next_live::Launch { board: next_board::bench_fixture(1000), status: None, test_board: None, sign_in: None }
         } else {
             next_live::open_from_env(settings.test_board.as_deref())
         };

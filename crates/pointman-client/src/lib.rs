@@ -8,6 +8,7 @@
 pub mod doors;
 mod error;
 mod events;
+mod guard;
 mod http;
 pub mod route;
 
@@ -18,6 +19,7 @@ use serde::Serialize;
 
 pub use error::Error;
 pub use events::{Heard, Upstream};
+pub use guard::Writes;
 pub use pointman_types::pb;
 
 /// A connection's settings and the runtime its I/O runs on. Cheap to clone; its calls and streams end with the last

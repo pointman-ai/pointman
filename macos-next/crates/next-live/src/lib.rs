@@ -24,6 +24,7 @@ mod pins;
 mod settings;
 mod sides;
 mod task_writes;
+pub mod board;
 pub mod test_board;
 pub mod terminal;
 mod traces;
@@ -1558,6 +1559,9 @@ pub struct Launch {
     pub status: Option<String>,
     /// how the test board went, for Settings; None: none is set
     pub test_board: Option<test_board::Facts>,
+    /// `[board] url` when Next has no token for it yet: the app asks for a pairing link (board.rs, sign_in.rs) and
+    /// opens the fixture meanwhile; None: nothing to sign in to
+    pub sign_in: Option<String>,
 }
 
 /// The board the app opens. With a test board set (`test_board`, the settings file's `[test_board] url`;
@@ -1586,7 +1590,7 @@ fn open_from(test_board: Option<&str>, here: &dyn test_board::Here) -> Launch {
         }
         _ => next_board::fixture(),
     };
-    Launch { board, status: None, test_board: None }
+    Launch { board, status: None, test_board: None, sign_in: None }
 }
 
 /// The test board at `url`, or the fixture and why not.
@@ -1596,6 +1600,7 @@ fn open_test_board(url: &str, here: &dyn test_board::Here) -> Launch {
         board: next_board::fixture(),
         status: Some(format!("Test board: {why}")),
         test_board: Some(test_board::Facts { host: host.clone(), token, problem: Some(why) }),
+        sign_in: None,
     };
     if let Err(why) = test_board::allowed(url) {
         return not_open(why, None);
@@ -1611,6 +1616,7 @@ fn open_test_board(url: &str, here: &dyn test_board::Here) -> Launch {
             board: std::rc::Rc::new(std::cell::RefCell::new(board)),
             status: Some(format!("Test board: {host}")),
             test_board: Some(test_board::Facts { host, token: Some(from), problem: None }),
+            sign_in: None,
         },
         Err(why) => not_open(why, Some(from)),
     }

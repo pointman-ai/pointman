@@ -3,6 +3,9 @@
 //! off unless true) and `[keys]`, where an action's id is a list of keys: `go.inbox = ["opt+cmd+9"]` or
 //! `"go.inbox" = [...]`. `[test_board] url` points the app at a test board in place of the real one, read once a
 //! launch (VEL-44; next-live's test_board).
+//! `[board] url` is the board Next opens as the app (James's own, VEL-44; next-live's board.rs), signed in by a pairing
+//! link from the current app; `[board] writes` names the one thread Next may write in. Empty or missing: Next is
+//! read-only, every write refused.
 //! `[performance] warm_up` (off unless true): wakes the CPU for a moment before the first scroll, click or key after a
 //! pause, for a quicker first frame, at a cost in battery (VEL-56 round 7); never in Low Power Mode.
 //! The app looks at the file every couple of seconds and takes what changed, so a remap needs no restart.
@@ -31,6 +34,10 @@ pub struct Settings {
     /// `[test_board] url`: the test board the app opens at launch in place of the real one ("https://…"); None: off,
     /// the app opens as it always has
     pub test_board: Option<String>,
+    /// `[board] url`: the board Next opens as the app, signed in by pairing ("https://…"); None: as before
+    pub board_url: Option<String>,
+    /// `[board] writes`: the one thread (its id, "thr_…") Next may write in; None: read-only, nothing written
+    pub board_writes: Option<String>,
     /// `[workflows] make_shows`: the workflow editor's Make shows the graph ("graph", unless you say) or the step cards
     /// ("steps"), as the Mac app keeps it on each device (⌥⌘G)
     pub workflows_graph: bool,
@@ -55,6 +62,8 @@ impl Default for Settings {
             terminal_font_size: TERMINAL_FONT_SIZE,
             terminal_option_as_meta: TERMINAL_OPTION_AS_META.into(),
             test_board: None,
+            board_url: None,
+            board_writes: None,
             workflows_graph: true,
         }
     }
@@ -123,6 +132,11 @@ impl Settings {
             .map(str::trim)
             .filter(|u| !u.is_empty())
             .map(str::to_string);
+        let board = |k: &str| {
+            v.get("board").and_then(|b| b.get(k)).and_then(|u| u.as_str()).map(str::trim).filter(|u| !u.is_empty()).map(str::to_string)
+        };
+        s.board_url = board("url");
+        s.board_writes = board("writes");
         s
     }
 
@@ -365,6 +379,20 @@ mod tests {
         assert_eq!(Settings::parse("test_board = \"https://test.pointman.network\"").test_board, None, "only its table's url");
         // whatever it names is next-live's to allow or refuse: read as written here
         assert_eq!(Settings::parse("[test_board]\nurl = \"https://james.pointman.network\"").test_board.as_deref(), Some("https://james.pointman.network"));
+    }
+
+    /// VEL-44: `[board]` names the board Next opens and the one thread it may write in; no writes thread: read-only.
+    #[test]
+    fn the_board_and_its_writes_thread_are_read_as_written_and_writes_are_off_unless_named() {
+        let d = Settings::default();
+        assert_eq!((d.board_url, d.board_writes), (None, None));
+        let s = Settings::parse("[board]\nurl = \" https://james.pointman.network \"\n");
+        assert_eq!(s.board_url.as_deref(), Some("https://james.pointman.network"));
+        assert_eq!(s.board_writes, None, "no writes thread: read-only");
+        let s = Settings::parse("[board]\nurl = \"https://james.pointman.network\"\nwrites = \"thr_42\"\n");
+        assert_eq!(s.board_writes.as_deref(), Some("thr_42"));
+        assert_eq!(Settings::parse("[board]\nwrites = \"  \"").board_writes, None, "empty: read-only");
+        assert_eq!(Settings::parse("[board]\nwrites = 1").board_writes, None, "not words: read-only");
     }
 
     #[test]
