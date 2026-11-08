@@ -1049,6 +1049,20 @@ impl Root {
         {
             return true;
         }
+        // Files' Share to a Thread… and Delete from Board… (Jump To's actions, a menu's): the open file's
+        if matches!(id, "files.share" | "files.delete") {
+            match self.files.clone().filter(|_| self.place == Place::Files) {
+                // no file open: the screen's status says so
+                Some(f) => {
+                    f.update(cx, |f, cx| f.run(id, cx));
+                    return true;
+                }
+                None => {
+                    self.status = "Open a file in Files first".into();
+                    return true;
+                }
+            }
+        }
         let channels = sidebar::channel_order(&self.rows);
         let cur_channel = match &self.place {
             Place::Channel(c) => channels.iter().position(|x| x == c),
@@ -2334,6 +2348,50 @@ mod tests {
 
     fn ids(cx: &mut gpui::VisualTestContext, window: gpui::WindowId) -> Vec<u64> {
         cx.update(|_, cx| a11y::nodes(cx, window).iter().map(|(id, _)| id.0).collect())
+    }
+
+    #[gpui::test]
+    fn files_share_and_delete_run_from_their_actions_and_a_refusal_reaches_the_files_screen(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        let board: next_board::SharedBoard = fixture.clone();
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(board, next_theme::settings::Settings::default(), window, cx)
+        });
+        cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(900.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+        };
+        // not on Files: says where they work
+        cx.update(|window, cx| assert!(root.update(cx, |r, cx| r.run("files.delete", window, cx))));
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Open a file in Files first");
+        root.update(cx, |r, _| {
+            r.open_place(Place::Files);
+            r.last_thread = Some("thr_30002".into());
+        });
+        draw(cx);
+        let files = root.read_with(cx, |r, _| r.files.clone()).expect("the files screen");
+        cx.update(|window, cx| assert!(root.update(cx, |r, cx| r.run("files.share", window, cx))));
+        assert!(files.read_with(cx, |f, _| f.sharing().is_some()), "the sheet");
+        files.update(cx, |f, cx| f.cancel_share(cx));
+        // a deletion core turns down: the next poll puts it back on the screen, saying why
+        fixture.borrow_mut().refuse_writes(Some("only its uploader or an admin can delete it"));
+        cx.update(|window, cx| assert!(root.update(cx, |r, cx| r.run("files.delete", window, cx))));
+        assert_eq!(files.read_with(cx, |f, _| f.asking_delete().map(str::to_string)), Some("render.jpg".into()));
+        files.update(cx, |f, cx| f.confirm_delete(cx));
+        assert!(files.read_with(cx, |f, _| f.file().unwrap().id != "file_9001"), "gone at once");
+        root.update(cx, |r, cx| r.sync_board(cx));
+        draw(cx);
+        let line = "Couldn't delete it: only its uploader or an admin can delete it";
+        files.read_with(cx, |f, _| {
+            assert_eq!(f.status(), line);
+            assert_eq!(f.file().unwrap().id, "file_9002", "the page stays where it is");
+            assert_eq!(f.items().len(), 5, "file_9001 back in the list");
+        });
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), line);
     }
 
     #[gpui::test]

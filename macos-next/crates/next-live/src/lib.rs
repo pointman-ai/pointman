@@ -8,6 +8,7 @@
 mod awake;
 mod config_writes;
 mod create;
+mod file_writes;
 pub mod local;
 mod mcp_writes;
 pub mod open;
@@ -1289,6 +1290,14 @@ impl Board for LiveBoard {
 
     fn remove_mcp_server(&mut self, name: &str) -> Result<(), String> {
         mcp_writes::remove(&self.shared, &self.client, name)
+    }
+
+    fn delete_file(&mut self, file: &str) -> Result<(), String> {
+        file_writes::delete(&self.shared, &self.client, file)
+    }
+
+    fn share_file(&mut self, file: &str, version: Option<&str>, to: next_board::ShareTo, text: &str) -> Result<(), String> {
+        file_writes::share(&self.shared, &self.client, file, version, to, text)
     }
 
     fn take_refused(&mut self) -> Vec<String> {

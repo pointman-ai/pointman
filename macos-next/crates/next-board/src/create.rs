@@ -38,7 +38,7 @@ pub fn channel_name(typed: &str) -> Result<String, String> {
 
 impl FixtureBoard {
     /// the next id for a thread or a channel the fixture makes
-    fn made_id(&mut self) -> u64 {
+    pub(crate) fn made_id(&mut self) -> u64 {
         self.next_made += 1;
         self.next_made
     }

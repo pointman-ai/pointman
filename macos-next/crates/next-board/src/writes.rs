@@ -50,6 +50,10 @@ pub(crate) enum Back {
     /// an MCP server as it was before a save or a removal (None: not there), unless changed since (`made`: as the write
     /// left it; mcp_writes.rs)
     Extension { name: String, was: Option<Box<crate::Extension>>, made: Option<Box<crate::Extension>> },
+    /// a file deleted: it, and the posts that showed it, as they were (file_writes.rs)
+    File(Box<crate::file_writes::Deleted>),
+    /// a file shared: its post, and the thread it made (file_writes.rs)
+    Share(crate::file_writes::Shared),
 }
 
 /// A pin as it shows at once, before core's answer: from the post as the thread draws it (Swift's `PostPin(m, side:,
@@ -213,6 +217,16 @@ impl FixtureBoard {
                 }
                 Back::Config(keys) => {
                     if self.put_config_back(keys) {
+                        lines.push(line);
+                    }
+                }
+                Back::File(d) => {
+                    if self.put_back_file(*d) {
+                        lines.push(line);
+                    }
+                }
+                Back::Share(s) => {
+                    if self.take_back_share(s) {
                         lines.push(line);
                     }
                 }

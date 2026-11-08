@@ -27,6 +27,18 @@ pub const A_TOAST_UNDO: u64 = 69_001;
 /// how long Undo is offered (Swift's `undoFor`)
 pub const UNDO_FOR: Duration = Duration::from_secs(5);
 
+/// A file's share or deletion turned down ("Couldn't share it: …", "Couldn't delete it: …"): Files' line.
+fn file_line(l: &str) -> bool {
+    [next_board::SHARE_REFUSED, next_board::DELETE_REFUSED].iter().any(|s| l.strip_prefix(s).is_some_and(|r| r.starts_with(':')))
+}
+
+/// A workflow's switch or deletion turned down ("Couldn't switch canary off: …", "Couldn't delete canary: …"),
+/// not a file's "Couldn't delete it: …", which starts the same way.
+fn workflow_line(l: &str) -> bool {
+    use next_board::workflow_writes::{DELETE_REFUSED, SWITCH_REFUSED};
+    !file_line(l) && (l.starts_with(SWITCH_REFUSED) || l.starts_with(DELETE_REFUSED))
+}
+
 /// The pin or unpin Undo would take back.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PinUndo {
@@ -160,11 +172,14 @@ impl Root {
                 }
             }
             // a workflow's switch or delete put back: Workflows says why at its foot, its rows as they are again
-            if let (Some(w), Some(line)) = (
-                self.workflows.clone(),
-                refused.iter().rev().find(|l| l.starts_with(next_board::workflow_writes::SWITCH_REFUSED) || l.starts_with(next_board::workflow_writes::DELETE_REFUSED)),
-            ) {
+            if let (Some(w), Some(line)) = (self.workflows.clone(), refused.iter().rev().find(|l| workflow_line(l))) {
                 w.update(cx, |v, cx| v.refused(line.clone(), cx));
+            }
+            // a file's share or deletion put back: Files says why and reads its list and the file again
+            if let Some(f) = self.files.clone() {
+                for line in refused.iter().filter(|l| file_line(l)) {
+                    f.update(cx, |v, cx| v.refused(line.clone(), cx));
+                }
             }
             // a pin put back: Undo would undo what's no longer there
             if refused.iter().any(|l| l.starts_with("Couldn't pin") || l.starts_with("Couldn't unpin")) {
@@ -251,6 +266,17 @@ impl Root {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_files_refused_line_goes_to_files_and_a_workflows_to_workflows() {
+        let file = "Couldn't delete it: only its uploader or an admin can delete it";
+        assert!(file_line(file) && !workflow_line(file));
+        assert!(file_line("Couldn't share it: no such thread") && !workflow_line("Couldn't share it: no such thread"));
+        // a workflow whose name starts with "it" is still a workflow's
+        for wf in ["Couldn't delete Canary fired: canary isn't archived: archive it first", "Couldn't delete items sync: archive it first", "Couldn't switch canary off: changed since"] {
+            assert!(workflow_line(wf) && !file_line(wf), "{wf}");
+        }
+    }
 
     #[test]
     fn shift_p_pins_or_unpins_and_opt_shift_p_only_a_side_threads_first_post() {
