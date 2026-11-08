@@ -22,6 +22,10 @@ next-device.workspace = true
 x25519-dalek = { version = "2", features = ["static_secrets"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 tungstenite = "0.30"
+# files' bytes (media.rs): pointman-client's own ureq and TLS, so nothing new is built
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
 
 [dev-dependencies]
 next-device = { workspace = true, features = ["stand-in"] }

@@ -1328,11 +1328,17 @@ impl FilesView {
     }
 
     /// Save As… waiting: its bytes copied to the place chosen once they're on this Mac (off the main thread), what was
-    /// there replaced, as the save panel asked; after a minute without them, says so.
+    /// there replaced, as the save panel asked; a fetch that failed says why at once (`media_problem`), and after a
+    /// minute without them, says so.
     fn finish_save(&mut self, cx: &mut Context<Self>) {
         let Some((r, _, since)) = &self.saving else { return };
         let Some(from) = self.media(r) else {
-            if since.elapsed().as_secs() >= SAVE_WAIT_SECS {
+            let problem = self.board.borrow().media_problem(r);
+            if let Some(problem) = problem {
+                self.saving = None;
+                self.status = format!("Couldn't save it: {problem}");
+                cx.notify();
+            } else if since.elapsed().as_secs() >= SAVE_WAIT_SECS {
                 self.saving = None;
                 self.status = "Couldn't save it: its bytes didn't come to this Mac".into();
                 cx.notify();
@@ -4086,6 +4092,33 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "Saved cut.jpg");
         assert_eq!(std::fs::read(&other).unwrap(), std::fs::read(&media).unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui::test]
+    fn save_as_says_at_once_why_the_bytes_didnt_come(cx: &mut TestAppContext) {
+        let (v, board, cx) = on_fixture(cx);
+        let dir = std::env::temp_dir().join(format!("next-files-save-problem-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let to = dir.join("halo.jpg");
+        let _ = std::fs::remove_file(&to);
+        let t = to.clone();
+        v.update(cx, |v, _| v.answer_save_panel(move |_| Some(t.clone())));
+        // the board's fetch of this version's file failed: a live board's words for a 404
+        let sha = v.read_with(cx, |v, _| main(v.shown_version().unwrap()).unwrap().sha256.clone());
+        board.borrow_mut().media_problems.insert(sha, "download failed".into());
+        assert!(v.update(cx, |v, cx| v.run("files.save_as", cx)));
+        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "Couldn't save it: download failed", "at once, not after a minute");
+        cx.run_until_parked();
+        assert!(!to.exists(), "nothing saved");
+        assert!(v.read_with(cx, |v, _| v.saving.is_none()), "no longer waiting");
+        // fetched after all: the next Save As saves
+        board.borrow_mut().media_problems.clear();
+        v.update(cx, |v, cx| v.say("", cx));
+        assert!(v.update(cx, |v, cx| v.run("files.save_as", cx)));
+        cx.run_until_parked();
+        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "Saved halo.jpg");
+        assert!(to.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

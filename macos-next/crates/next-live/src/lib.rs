@@ -11,6 +11,7 @@ mod create;
 mod file_writes;
 pub mod local;
 mod mcp_writes;
+mod media;
 pub mod open;
 /// A pane's edits applied the one way core, the node and the Swift app apply them: the node's own file, shared as it is,
 /// with its test of every case in proto/fixtures/panes/edits.json.
@@ -201,6 +202,8 @@ struct Shared {
     local_node: Mutex<Option<local::LocalNode>>,
     /// where writes go to core, in order (writes.rs)
     writer: writes::Writer,
+    /// files' bytes fetched to this Mac (media.rs)
+    media: media::Media,
 }
 
 impl Shared {
@@ -297,6 +300,7 @@ impl LiveBoard {
             local: Mutex::new(None),
             local_node: Mutex::new(None),
             writer: Mutex::new(None),
+            media: media::Media::default(),
         });
         shared.want(Want::Everything);
         let (s, c) = (shared.clone(), client.clone());
@@ -367,6 +371,12 @@ impl LiveBoard {
                 }
             })
             .unwrap();
+    }
+
+    /// Keeps files' bytes in `dir` in place of `~/Library/Application Support/Pointman Next/offline` (tests).
+    pub fn with_media_dir(self, dir: std::path::PathBuf) -> LiveBoard {
+        self.shared.media.set_dir(dir);
+        self
     }
 
     /// Uses `trust` for the machine keys the person confirms, in place of the Keychain's list (tests).
@@ -1349,6 +1359,15 @@ impl Board for LiveBoard {
 
     fn web_url(&self, url: &str) -> Option<String> {
         next_board::file_writes::absolute(&self.address, url)
+    }
+
+    /// The bytes once they're here; until then one fetch starts behind it (media.rs).
+    fn media(&self, rendition: &pb::Rendition) -> Option<std::path::PathBuf> {
+        media::media(&self.shared, &self.address, rendition)
+    }
+
+    fn media_problem(&self, rendition: &pb::Rendition) -> Option<String> {
+        self.shared.media.problem(rendition)
     }
 
     fn take_refused(&mut self) -> Vec<String> {
