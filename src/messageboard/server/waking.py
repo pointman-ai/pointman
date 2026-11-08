@@ -253,6 +253,25 @@ def wake_params(conn, member_id: int, handle: str, a: dict, run: int, thread: in
         "missing": dependencies.missing(conn, workspace, a.get("profile"), a.get("machine"), handle)}
 
 
+# how far back a call's primer looks for the agent's newest posts: the last this many posts on the board (about four
+# days of them), so finding them stays quick however long the agent has been here
+PRIMER_WINDOW = 5000
+
+
+def call_primer(conn, member_id: int, handle: str, workspace_id: int) -> str:
+    """What a call's fresh session starts from (VOICE-49; James, thread 22556 [42608]: "a session for the call should
+    load in the latest 10 messages for that agent"): its newest posts, as its inbox has them (mentions, DMs, replies to
+    it, side threads it follows, what needs it), each with its thread so far, and where the rest of what it knows is.
+    Thanks alone are left out."""
+    from .wake_prompts import CALL_ITEMS, call_primer as primer
+
+    top = conn.execute("SELECT COALESCE(MAX(id), 0) FROM messages").fetchone()[0]
+    rows = board.inbox(conn, member_id, since=max(0, top - PRIMER_WINDOW), limit=CALL_ITEMS * 2, newest_first=True,
+                       workspace_id=workspace_id)
+    items = [i for r, why in rows if (i := board.wake_item(conn, r, why)) and not i.get("thanks")][:CALL_ITEMS]
+    return primer(handle, items[::-1])
+
+
 def person_of(post: dict) -> str | None:
     """The handle of the person whose post this is, None for an agent's or a machine's (MB-727): who a run, or a turn
     typed into a session, is for. The node keeps it where the session reads it (MB_RUN_PERSON, MB_RUN_PERSON_FILE)."""

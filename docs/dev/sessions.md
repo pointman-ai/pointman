@@ -425,6 +425,9 @@ yet; then the rest, and the Python waker retires agent by agent.
   by saying so and where what it knew is (recall_memories, MEMORY.md, list_tasks, get_thread). Every model
   call re-reads the whole session, so a long one costs that much each call. Resident sessions, and
   clients that don't say it, carry on as before.
+- **A call starts fresh, every time** (VOICE-49; James, thread 22556 [42608]): an agent's live session in a voice
+  call is a new session, kept as its one session from then on, primed with its 10 newest posts (docs/dev/call.md,
+  "Live sessions"), so its first words don't wait on its whole session loading.
 - **One run at a time:** while an agent's run goes, posts from any thread go into it (`agent.prompt`
   with that run). After it, an open session gets `agent.prompt` with a new run; otherwise `agent.wake`
   resumes the session.

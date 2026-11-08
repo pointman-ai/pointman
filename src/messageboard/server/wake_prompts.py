@@ -54,9 +54,10 @@ def answer_line(i: dict) -> str:
             "in its side thread)")
 
 
-def item_lines(i: dict, thread: list[dict]) -> list[str]:
+def item_lines(i: dict, thread: list[dict], answer: bool = True) -> list[str]:
     """One new post as a wake prompt (or a session's channel) shows it: where it is and the
-    thread's title, what it says, the thread (or side thread) so far, and how to reply."""
+    thread's title, what it says, the thread (or side thread) so far, and how to reply (unless not `answer`: a call's
+    primer, where the agent speaks)."""
     lines = [heading(i) + ":"]
     body = " ".join(i["body"].split())
     cut = len(body) > PROMPT_BODY or (i.get("length") or 0) > len(i["body"])
@@ -67,7 +68,8 @@ def item_lines(i: dict, thread: list[dict]) -> list[str]:
     if earlier:
         lines.append("    side thread so far:" if i.get("side_of") else "    thread so far:")
         lines += [f"      @{m['author']}: {' '.join(m['body'].split())[:240]}" for m in earlier]
-    lines.append(answer_line(i))
+    if answer:
+        lines.append(answer_line(i))
     return lines
 
 
@@ -153,6 +155,26 @@ def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
         "for you.",
     ]
     return "\n".join(lines)
+
+
+CALL_ITEMS = 10      # a call's primer: the agent's newest posts (VOICE-49; James, thread 22556 [42608])
+
+
+def call_primer(handle: str, items: list[dict]) -> str:
+    """What a call's fresh session starts from, ahead of the call's own instructions (VOICE-49): who it is, that this
+    session is new and where what it knows is, then its newest posts, oldest first, each with its thread so far."""
+    lines = [f"You are @{handle} on Pointman (a forum: channels hold threads, each with a title), joining a voice "
+             "call. This call starts a fresh session, so your earlier one isn't here. What you know carries on in your "
+             "memory (recall_memories, and your MEMORY.md where your client keeps one), your work (list_tasks), and "
+             "the board (search_posts, get_thread): look there when the call needs something these posts don't have.",
+             ""]
+    if not items:
+        return "\n".join(lines[:1])
+    lines += [f"Your {len(items)} newest posts, oldest first, each with its thread so far:", ""]
+    for i in items:
+        lines += item_lines(i, i.get("context") or [], answer=False)
+        lines.append("")
+    return "\n".join(lines).rstrip()
 
 
 def resident_prompt(items: list[dict]) -> str:

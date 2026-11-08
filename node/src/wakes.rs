@@ -554,9 +554,12 @@ pub fn wake_of(p: AgentWakeParams) -> Result<Wake, String> {
 /// given no first message, never resident.
 fn parse_live(answer: &Value) -> Result<Wake, String> {
     let mut p: AgentWakeParams = jobparams::v1(answer)?;
-    p.prompt = "a voice call".into(); // a wake's must have one; a live session's is none
+    // a live session's prompt is the call's primer (VOICE-49: the agent's newest posts, for its fresh session), which
+    // start_live puts first in its system prompt; an older core gives none
+    let primer = p.prompt.trim().to_string();
+    p.prompt = "a voice call".into(); // a wake's must have one
     let mut wake = wake_of(p)?;
-    wake.prompt = String::new();
+    wake.prompt = primer;
     wake.resident = false;
     Ok(wake)
 }
