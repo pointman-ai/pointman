@@ -82,37 +82,65 @@ impl Signed {
 
 /// This app's device key.
 #[derive(Clone)]
-pub struct DeviceKey(Arc<dyn Signer>);
+pub struct DeviceKey {
+    signer: Arc<dyn Signer>,
+    /// the Keychain item its handle is kept in; None: a stand-in's
+    service: Option<Arc<str>>,
+}
 
 impl DeviceKey {
     pub fn new(signer: Arc<dyn Signer>) -> DeviceKey {
-        DeviceKey(signer)
+        DeviceKey { signer, service: None }
     }
 
     /// This Mac's, in the Secure Enclave, made the first time it's used. None where there's no enclave (an Intel Mac
     /// without a T2, or not a Mac).
     pub fn this_mac() -> Option<DeviceKey> {
+        DeviceKey::this_mac_in(SERVICE)
+    }
+
+    /// This Mac's key kept under another Keychain service: a device of its own (a test board's), never the app's
+    /// ([`SERVICE`]).
+    pub fn this_mac_in(service: &str) -> Option<DeviceKey> {
         #[cfg(target_os = "macos")]
         if enclave::available() {
-            return Some(DeviceKey(Arc::new(enclave::Enclave::new(SERVICE))));
+            return Some(DeviceKey { signer: Arc::new(enclave::Enclave::new(service)), service: Some(service.into()) });
         }
+        let _ = service;
         None
+    }
+
+    /// The Keychain service its handle is kept under; None for a stand-in's.
+    pub fn service(&self) -> Option<&str> {
+        self.service.as_deref()
     }
 
     /// The public half as core and the nodes take it: X9.63, base64.
     pub fn public_key(&self) -> Result<String, Problem> {
-        Ok(B64.encode(self.0.public_key()?))
+        Ok(B64.encode(self.signer.public_key()?))
     }
 
     pub fn fingerprint(&self) -> Result<String, Problem> {
-        Ok(fingerprint(&self.0.public_key()?))
+        Ok(fingerprint(&self.signer.public_key()?))
     }
 
     /// Signs [`DOMAIN`] + `payload`, asking for nothing.
     pub fn sign(&self, payload: &str) -> Result<Signed, Problem> {
         let device = self.fingerprint()?;
-        let signature = B64.encode(self.0.sign(format!("{DOMAIN}{payload}").as_bytes())?);
+        let signature = B64.encode(self.signer.sign(format!("{DOMAIN}{payload}").as_bytes())?);
         Ok(Signed { device, payload: payload.to_string(), signature })
+    }
+}
+
+/// A generic-password item's data in this Mac's Keychain (`service`, `account`); None when there's none, or no
+/// Keychain (not a Mac).
+pub fn keychain_item(service: &str, account: &str) -> Result<Option<Vec<u8>>, Problem> {
+    #[cfg(target_os = "macos")]
+    return enclave::read(service, account);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (service, account);
+        Ok(None)
     }
 }
 
@@ -255,5 +283,12 @@ mod tests {
     fn this_macs_key_is_its_own_item() {
         assert_eq!(SERVICE, "ai.aurelio.pointman.device-key.next", "never the SwiftUI app's item, nor its key");
         assert_eq!(Problem::Keychain(-25300).to_string(), "The device key couldn't be kept in the Keychain (-25300).");
+        // where the enclave is, the app's key is kept under its own service, another device's under its own; making
+        // either touches no item (the enclave and the Keychain are asked when it signs or gives its public half)
+        if let Some(key) = DeviceKey::this_mac() {
+            assert_eq!(key.service(), Some(SERVICE));
+            assert_eq!(DeviceKey::this_mac_in("ai.aurelio.pointman.device-key.next.test").unwrap().service(), Some("ai.aurelio.pointman.device-key.next.test"));
+        }
+        assert_eq!(vectors_key().service(), None, "a stand-in's is in no item");
     }
 }

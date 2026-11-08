@@ -23,10 +23,19 @@ fn main() {
         let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
         #[cfg(feature = "bench")]
         let bench_out = pointman_next::bench::enabled();
+        // the board: a test board when the settings file names one (VEL-44), never the real one then
         #[cfg(feature = "bench")]
-        let board = if bench_out.is_some() { next_board::bench_fixture(1000) } else { next_live::open_from_env() };
+        let launch = if bench_out.is_some() {
+            next_live::Launch { board: next_board::bench_fixture(1000), status: None, test_board: None }
+        } else {
+            next_live::open_from_env(settings.test_board.as_deref())
+        };
         #[cfg(not(feature = "bench"))]
-        let board = next_live::open_from_env();
+        let launch = next_live::open_from_env(settings.test_board.as_deref());
+        if let Some(row) = pointman_next::test_board_row(launch.test_board.as_ref()) {
+            cx.set_global(row);
+        }
+        let (board, status) = (launch.board, launch.status);
         #[cfg(feature = "bench")]
         let keep = if bench_out.is_some() { pointman_next::kept::Store::None } else { pointman_next::kept::Store::for_launch() };
         #[cfg(not(feature = "bench"))]
@@ -52,6 +61,10 @@ fn main() {
                         root.layouts = layout::Layouts::load_from(&layout::path());
                         // this Mac's name among your machines, as its node was set up (the sidebar's footer)
                         root.machine_here = pointman_next::sidebar::machine_here();
+                        // which test board this is, or why the fixture's open in its place
+                        if let Some(line) = status {
+                            root.status = line;
+                        }
                         root.refresh_rows();
                         root
                     });

@@ -54,7 +54,23 @@ pub struct Data {
     pub awake_phases: HashMap<String, next_board::awake::Phase>,
     /// what Machines has open: kept while the board is read again (awake.rs)
     pub awake: crate::awake::Here,
+    /// the test board as the app opened it at launch; None: none is set
+    pub test_board: Option<TestBoard>,
 }
+
+/// Settings › Advanced › Test board as the app opened it at launch (the settings file's `[test_board] url`; next-live's
+/// test_board): the app sets it as a global when one is set. Never its token.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TestBoard {
+    /// its host: "test.pointman.network"
+    pub host: String,
+    /// where its token was found ("Token in the Keychain"); None: nowhere, or not looked for
+    pub token: Option<String>,
+    /// why it isn't open, the fixture in its place; None: it's open
+    pub problem: Option<String>,
+}
+
+impl gpui::Global for TestBoard {}
 
 /// Settings › General › Updates as the window's updater has them now (next-updates; the Mac app's UpdatesSection). The
 /// app sets it as a global whenever a check moves on; Settings shows it.
@@ -103,6 +119,7 @@ impl Data {
                 (m, p)
             }).collect(),
             awake: crate::awake::Here { now: next_board::unix_now(), ..Default::default() },
+            test_board: None,
         }
     }
 
@@ -849,6 +866,7 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             if let Some(v) = &c.core_version {
                 out.push(Row::info(None, "Core's version", vec![v.clone()], None));
             }
+            out.push(test_board_row(data.test_board.as_ref()));
             out.push(Row::section("Storage"));
             // what's measured is the settings file's folder: layouts.json and drafts.json sit beside it
             let size = data.storage.as_ref().map_or_else(|| "Measuring…".to_string(), Storage::words);
@@ -863,6 +881,16 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
         }
     }
     out
+}
+
+/// Advanced's Test board row, read-only: Off, or its host with where its token was found (never the token), or why
+/// it isn't open.
+fn test_board_row(test_board: Option<&TestBoard>) -> Row {
+    let id = Some("advanced.test-board".to_string());
+    let Some(t) = test_board else { return Row::info(id, "Test board", vec!["Off".into()], None) };
+    let lines = std::iter::once(t.host.clone()).chain(t.token.clone()).chain(t.problem.clone()).collect();
+    let badge = if t.problem.is_some() { ("Not open", Tone::Alert) } else { ("On", Tone::Warm) };
+    Row::info(id, "Test board", lines, Some((badge.0.into(), badge.1)))
 }
 
 /// Your keys as Keys' clash check takes them, with `id`'s set to `list` (`None`: its own again).
@@ -1123,6 +1151,33 @@ mod tests {
         assert_eq!(terminal_theme_name("night"), "Automatic", "one it doesn't offer");
         assert_eq!((percent(1.), percent(0.6), percent(0.1), percent(0.555)), ("100%".into(), "60%".into(), "10%".into(), "56%".into()));
         assert_eq!((on_exit_words(next_board::OnExit::Close), on_exit_words(next_board::OnExit::Retry)), ("Close its pane", "Back to Open a terminal"));
+    }
+
+    /// Read-only: Off, or its host and where its token is (never the token), or why it isn't open.
+    #[test]
+    fn the_test_board_row_says_which_and_whether_its_token_is_there() {
+        let s = Settings::default();
+        let k = Keys::builtin();
+        let row = |t: Option<TestBoard>| {
+            let data = Data { test_board: t, ..data() };
+            rows(Page::Advanced, &data, &s, &k, "/tmp/settings.toml").into_iter().find(|r| r.id.as_deref() == Some("advanced.test-board")).unwrap().kind
+        };
+        let info = |k: Kind| match k {
+            Kind::Info { title, lines, badge, .. } => (title, lines, badge),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(info(row(None)), ("Test board".into(), vec!["Off".to_string()], None));
+        let on = TestBoard { host: "test.pointman.network".into(), token: Some("Token in the Keychain".into()), problem: None };
+        assert_eq!(info(row(Some(on))), ("Test board".into(), vec!["test.pointman.network".to_string(), "Token in the Keychain".into()], Some(("On".into(), Tone::Warm))));
+        let no_token = TestBoard { host: "test.pointman.network".into(), token: None, problem: Some("no token for test.pointman.network: …".into()) };
+        assert_eq!(info(row(Some(no_token))).1, vec!["test.pointman.network".to_string(), "no token for test.pointman.network: …".into()]);
+        let refused = TestBoard { host: "james.pointman.network".into(), token: None, problem: Some("james.pointman.network is James's real board: a test board can never be it".into()) };
+        let (_, lines, badge) = info(row(Some(refused)));
+        assert_eq!(lines, vec!["james.pointman.network".to_string(), "james.pointman.network is James's real board: a test board can never be it".into()]);
+        assert_eq!(badge, Some(("Not open".into(), Tone::Alert)));
+        // it sits under the board it's in place of
+        let ids = ids(&all(Page::Advanced, &s));
+        assert_eq!(&ids[..2], ["advanced.connection".to_string(), "advanced.test-board".into()]);
     }
 
     #[test]

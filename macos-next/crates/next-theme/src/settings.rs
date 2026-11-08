@@ -1,7 +1,8 @@
 //! The app's own settings, a TOML file: `theme` (a theme's id, or "automatic"), `zoom` (a fraction, 0.5-2.0),
 //! `notifications` (banners for mentions, DMs and replies; on unless false), `compose.vim` (vim keys in the reply box;
 //! off unless true) and `[keys]`, where an action's id is a list of keys: `go.inbox = ["opt+cmd+9"]` or
-//! `"go.inbox" = [...]`.
+//! `"go.inbox" = [...]`. `[test_board] url` points the app at a test board in place of the real one, read once a
+//! launch (VEL-44; next-live's test_board).
 //! The app looks at the file every couple of seconds and takes what changed, so a remap needs no restart.
 //! Later this is core's `app.toml` through the client; the shape (`app.keys.<id>`) is the same.
 
@@ -23,6 +24,9 @@ pub struct Settings {
     /// "both" unless you say, as the SwiftUI app has it; "left" or "right" for one side, "none" to compose with both
     /// (Ghostty's macos-option-as-alt)
     pub terminal_option_as_meta: String,
+    /// `[test_board] url`: the test board the app opens at launch in place of the real one ("https://…"); None: off,
+    /// the app opens as it always has
+    pub test_board: Option<String>,
 }
 
 /// the terminals' font size unless you set one: the SwiftUI app's
@@ -42,6 +46,7 @@ impl Default for Settings {
             terminal_font: None,
             terminal_font_size: TERMINAL_FONT_SIZE,
             terminal_option_as_meta: TERMINAL_OPTION_AS_META.into(),
+            test_board: None,
         }
     }
 }
@@ -100,6 +105,13 @@ impl Settings {
                 _ => {}
             }
         }
+        s.test_board = v
+            .get("test_board")
+            .and_then(|t| t.get("url"))
+            .and_then(|u| u.as_str())
+            .map(str::trim)
+            .filter(|u| !u.is_empty())
+            .map(str::to_string);
         s
     }
 
@@ -311,6 +323,21 @@ mod tests {
         let t = with_table_field("compose.vim = true\n", "compose", "vim", "false").unwrap();
         assert!(!Settings::parse(&t).vim, "a dotted key is the same setting: {t}");
         assert!(with_table_field("not toml [", "compose", "vim", "true").is_err());
+    }
+
+    #[test]
+    fn a_test_board_is_off_unless_its_url_is_set() {
+        assert_eq!(Settings::parse("").test_board, None);
+        assert_eq!(Settings::default().test_board, None);
+        let s = Settings::parse("theme = \"day\"\n[test_board]\nurl = \" https://test.pointman.network \"\n");
+        assert_eq!(s.test_board.as_deref(), Some("https://test.pointman.network"));
+        assert_eq!(s.theme, "day");
+        assert_eq!(Settings::parse("test_board.url = \"http://127.0.0.1:7777\"").test_board.as_deref(), Some("http://127.0.0.1:7777"), "a dotted key too");
+        assert_eq!(Settings::parse("[test_board]\nurl = \"\"").test_board, None, "empty is off");
+        assert_eq!(Settings::parse("[test_board]\nurl = 1").test_board, None, "not words: off");
+        assert_eq!(Settings::parse("test_board = \"https://test.pointman.network\"").test_board, None, "only its table's url");
+        // whatever it names is next-live's to allow or refuse: read as written here
+        assert_eq!(Settings::parse("[test_board]\nurl = \"https://james.pointman.network\"").test_board.as_deref(), Some("https://james.pointman.network"));
     }
 
     #[test]

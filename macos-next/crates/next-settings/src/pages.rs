@@ -137,6 +137,7 @@ pub const ITEMS: &[Item] = &[
     item("security.vault", "Vault", Security, "secrets passwords tokens api keys revoke"),
     item("security.traces", "Traces kept for", Security, "workspace agents runs records words logs retention delete days year forever privacy trace_days"),
     item("advanced.connection", "Connection", Advanced, "server version live updates polling core"),
+    item("advanced.test-board", "Test board", Advanced, "test board staging token keychain test_board url"),
     item("advanced.storage", "Storage", Advanced, "cache clear images offline downloaded space disk size folder"),
     item("advanced.files", "Settings file", Advanced, "settings.toml config file path keys theme zoom"),
     item("advanced.about", "About Pointman Next", Advanced, "version build gpui"),
@@ -209,6 +210,8 @@ mod tests {
         assert_eq!(ids("retention"), vec!["security.traces"]);
         assert_eq!(ids("trace_days"), vec!["security.traces"]);
         assert_eq!(ids("cache"), vec!["advanced.storage"]);
+        assert_eq!(ids("test board"), vec!["advanced.test-board"]);
+        assert_eq!(ids("test_board"), vec!["advanced.test-board"], "its table in the settings file");
         assert_eq!(ids("browser"), vec!["general.links"]);
         assert_eq!(ids("your terminals")[0], "terminals.list");
         // the terminal settings, as the Mac's search finds them
