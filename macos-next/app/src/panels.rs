@@ -562,6 +562,7 @@ impl Root {
             Kind::Workflows => {
                 let v = next_workflows::view(board, cx);
                 next_ui::a11y::add_screen_for(cx, wid, &v);
+                Root::watch_workflows(&v, cx);
                 Panel::Workflows(v)
             }
             Kind::Traces => {

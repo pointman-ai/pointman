@@ -1821,7 +1821,8 @@ fn g_workflows_editor_keys(cx: &mut TestAppContext) {
     assert!(s.selected_in(rows.clone()).is_some_and(|l| l.contains("draft waiting")), "{:?}", s.selected_in(rows.clone()));
     s.press("enter");
     let diff: Vec<String> = s.nodes().into_iter().filter(|(i, _)| (178_100..178_200).contains(i)).filter_map(|(_, n)| n.label().map(String::from)).collect();
-    assert!(diff.iter().any(|l| l.starts_with("added: ")) && diff.iter().any(|l| l.starts_with("same: ")), "the draft beside the revision that runs: {diff:?}");
+    // core's diff of the two, as nodes and wires (Swift's WorkflowGraphDiffList)
+    assert!(diff.iter().any(|l| l == "added: node tell (Post)") && diff.iter().any(|l| l == "removed: node log (Post)"), "the draft beside the revision that runs: {diff:?}");
     assert_eq!(label(&mut s, 178_022).as_deref(), Some("Accept · runs as you"));
     s.press("cmd+enter");
     s.press("enter");
@@ -1939,6 +1940,77 @@ fn g_workflows_make_graph_filter_and_menus(cx: &mut TestAppContext) {
     s.press("alt+cmd+e");
     let text = file(&mut s).unwrap_or_default();
     assert!(text.contains("[trigger]\nkind = \"webhook\"\nverify = \"hmac-sha256\"\n"), "{text}");
+}
+
+/// workflows (round 27). gtm-traffic-refresh's draft is marked on Make's graph, a line over it saying what it changes;
+/// a Filter field naming a thread: ⌥⌘L with the keys on it is its menu, and ↩ opens that thread in the window; a
+/// machine's link opens the Machines panel at it
+#[gpui::test]
+fn g_workflows_filter_field_opens_and_draft_marks(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    in_the_posts(&mut s, 1);
+    s.press("shift+cmd+e");
+    assert_eq!(s.place(), Place::Workflows);
+    let label = |s: &mut harness::Smoke, id: u64| s.nodes().into_iter().find(|(i, _)| *i == id).and_then(|(_, n)| n.label().map(String::from));
+    let rows = 170_100..171_000;
+    let go = |s: &mut harness::Smoke, words: &str| {
+        for k in ["g g"].into_iter().chain(std::iter::repeat_n("j", 14)) {
+            if k == "j" && s.selected_in(rows.clone()).is_some_and(|l| l.to_lowercase().contains(words)) {
+                return;
+            }
+            s.press(k);
+        }
+        panic!("no row with {words}: {:?}", s.selected_in(rows.clone()));
+    };
+    // the draft: marked on Make's graph
+    go(&mut s, "traffic");
+    s.press("enter");
+    assert_eq!(label(&mut s, 170_004).as_deref(), Some("Graph: 4 nodes, 3 wires"), "the draft's, and the step it removed");
+    assert_eq!(
+        label(&mut s, 178_995).as_deref(),
+        Some("The draft against revision 13: 1 node added, 1 changed, 1 removed · 1 wire added, 1 removed")
+    );
+    let marked: Vec<String> = s.nodes().into_iter().filter(|(i, _)| (171_000..172_000).contains(i)).filter_map(|(_, n)| n.label().map(String::from)).collect();
+    assert!(marked.iter().any(|l| l == "log: Post, removed in the draft"), "{marked:?}");
+    s.press("escape");
+
+    // a field naming a thread: ⌥⌘L, ↩
+    go(&mut s, "push");
+    s.press("enter");
+    let flows = s.read(|r| r.workflows_view()).expect("the Workflows screen");
+    s.update(|_, cx| {
+        flows.update(cx, |v, cx| {
+            let e = v.editor.as_mut().expect("its editor");
+            e.events.clear();
+            e.tried_event = Some(serde_json::json!({"machine": "mac-m4", "thread": "thr_17421"}));
+            cx.notify();
+        })
+    });
+    s.draw();
+    for _ in 0..8 {
+        if s.focused() == next_ui::accesskit::NodeId(178_800) {
+            break;
+        }
+        s.press("tab");
+    }
+    assert_eq!(s.focused(), next_ui::accesskit::NodeId(178_800), "Tab reaches the event");
+    s.press("shift+g");
+    s.press("alt+cmd+l");
+    assert_eq!(label(&mut s, 179_110).as_deref(), Some("Open thr_17421, a thread"), "⌥⌘L: the field's menu");
+    assert!(s.read(|r| r.refs.is_none()), "not the window's picker");
+    s.press("enter");
+    assert_eq!(s.read(|r| r.current_thread()).as_deref(), Some("thr_17421"), "↩: the thread, in the window");
+
+    // a machine's link: the Machines panel, at it
+    s.update(|r, cx| {
+        r.open_link("pm:machine:mac-m4", cx);
+    });
+    s.draw();
+    let at = s.update(|r, cx| match r.panels.focused_panel() {
+        Some(panels::Panel::Machines(v)) => Some(v.read(cx).at.clone()),
+        _ => None,
+    });
+    assert_eq!(at, Some(Some(next_machines::Stop::Machine("mac-m4".into()))), "the Machines panel has the keys, at mac-m4");
 }
 
 /// workflows (⇧⌘E with a Workflows panel). the keys go to that panel

@@ -17,6 +17,7 @@ pub mod graph;
 pub mod words;
 
 use std::cell::Cell;
+use std::rc::Rc;
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
@@ -32,7 +33,7 @@ use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, ActionData, Node, NodeId, Role};
 use next_ui::{Rects, TextInput, arect, forget, track};
 
-use crate::graph::{Graph, GraphState, Kinds, Layout, Move, Trace};
+use crate::graph::{At, Diff, Graph, GraphState, Kinds, Layout, Mark, Move, Trace};
 use crate::words as w;
 
 // this screen's accessibility node ids: 170,000 to 179,999
@@ -101,6 +102,37 @@ pub struct Open {
     pub event: usize,
     pub events_open: HashSet<usize>,
     pub state: GraphState,
+    /// an agent's draft waiting beside the revision that runs: Make's graph marks what it changes
+    pub draft: Option<Draft>,
+}
+
+/// An agent's draft as Make's graph marks it (Swift's `graphDiff` and `drawn(over:)`): core's diff, the draft's graph
+/// with what it removed put back, where each of those nodes sits, and the graph of the revision that runs (what a
+/// changed node changed), once the board has it.
+pub struct Draft {
+    pub diff: Diff,
+    pub graph: Graph,
+    pub layout: Layout,
+    pub was: Option<Graph>,
+}
+
+/// What core's problems mark on a node: an error (it won't save), else a warning.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Flag {
+    Problem,
+    Warning,
+}
+
+/// The worst of `problems` about node `id`.
+pub fn node_flag(problems: &[next_board::workflow_writes::Problem], id: &str) -> Option<Flag> {
+    let about: Vec<bool> = problems.iter().filter(|p| At::of(p.at.as_deref().unwrap_or("")).names_node(id)).map(|p| p.warning).collect();
+    if about.iter().any(|w| !w) {
+        Some(Flag::Problem)
+    } else if about.is_empty() {
+        None
+    } else {
+        Some(Flag::Warning)
+    }
 }
 
 impl Open {
@@ -114,6 +146,12 @@ impl Open {
             .map(|l| l.nodes.iter().map(|(k, p)| (k.clone(), (p.x as f32, p.y as f32))).collect())
             .unwrap_or_default();
         let layout = graph.as_ref().map(|g| Layout::make(g, &kinds, &saved));
+        let draft = got.as_ref().and_then(|g| g.diff.as_option()).map(Diff::of).filter(|d| !d.is_empty()).and_then(|diff| {
+            let drawn = diff.drawn(graph.as_ref()?);
+            let layout = Layout::make(&drawn, &kinds, &saved);
+            let was = (diff.against > 0).then(|| b.workflow_revision(&w.name, diff.against)).flatten().and_then(|r| r.graph.as_option().map(Graph::of));
+            Some(Draft { diff, graph: drawn, layout, was })
+        });
         let runs = b.workflow_runs(&w.name);
         let traces = runs.iter().map(Trace::of).collect();
         Open {
@@ -132,6 +170,7 @@ impl Open {
             event: 0,
             events_open: HashSet::new(),
             state: GraphState::default(),
+            draft,
         }
     }
 
@@ -209,7 +248,14 @@ pub struct WorkflowsView {
     pub(crate) rem_px: Cell<f32>,
     pub(crate) canvas_px: Cell<Option<Bounds<Pixels>>>,
     focus: FocusHandle,
+    /// what a link the screen opens goes to: the window, which opens a thread, a channel or a machine where it is
+    on_open: Option<OnOpen>,
+    /// the last link a Filter field's menu opened (`pm:thread:thr_12`)
+    pub opened: Option<String>,
 }
+
+/// Where the screen's links go: the window's `open_link`.
+type OnOpen = Rc<dyn Fn(&str, &mut App)>;
 
 /// The screen: the workspace's workflows, the first one open beside them.
 pub fn view(board: SharedBoard, cx: &mut App) -> Entity<WorkflowsView> {
@@ -258,6 +304,8 @@ pub fn view(board: SharedBoard, cx: &mut App) -> Entity<WorkflowsView> {
             now,
             scroll: ScrollHandle::new(),
             rects: Rects::default(),
+            on_open: None,
+            opened: None,
             rem_px: Cell::new(16.),
             canvas_px: Cell::new(None),
             focus: cx.focus_handle(),
@@ -458,6 +506,62 @@ impl WorkflowsView {
         let Some(run) = o.events.get(ix).and_then(|e| o.run_of(e)) else { return };
         o.page = Page::Runs;
         o.run = run;
+        cx.notify();
+    }
+
+    /// Make's marks on its graph: a waiting draft's (while nothing's been changed since it was read: Swift's
+    /// `editor.changed ? nil : editor.graphDiff`) and core's problems with the file. None off Make's graph.
+    pub(crate) fn make_marks(&self) -> Option<(Option<&Draft>, &[next_board::workflow_writes::Problem])> {
+        let e = self.editor.as_ref().filter(|e| e.graph_up())?;
+        let o = self.open.as_ref().filter(|o| o.name == e.name)?;
+        let draft = o.draft.as_ref().filter(|_| e.draft_waiting() && !e.changed());
+        Some((draft, &e.problems))
+    }
+
+    /// A waiting draft's changes as Swift's WorkflowGraphDiffList lists them, when core sent its diff: its summary,
+    /// then each node added, changed (and what moved, against the revision that runs) and removed, then each wire
+    /// added and removed. None: no diff from core (an older core), so Make shows the file's lines instead.
+    pub(crate) fn draft_graph_lines(&self) -> Option<(String, Vec<(Mark, String)>)> {
+        let e = self.editor.as_ref().filter(|e| e.accepting_now())?;
+        let d = self.open.as_ref().filter(|o| o.name == e.name)?.draft.as_ref()?;
+        let node = |n: &graph::Node| format!("node {} ({})", n.id, w::node_name(&n.kind));
+        let wire = |x: &graph::Wire| format!("wire {} → {}{}", x.from, x.to, if x.data { "" } else { ", run order" });
+        let diff = &d.diff;
+        let was = |id: &str| d.was.as_ref().and_then(|g| g.node(id));
+        let lines = diff
+            .nodes_added
+            .iter()
+            .map(|n| (Mark::Added, node(n)))
+            .chain(diff.nodes_changed.iter().map(|n| (Mark::Changed, format!("{}: {}", node(n), Diff::change(n, was(&n.id))))))
+            .chain(diff.nodes_removed.iter().map(|n| (Mark::Removed, node(n))))
+            .chain(diff.wires_added.iter().map(|x| (Mark::Added, wire(x))))
+            .chain(diff.wires_removed.iter().map(|x| (Mark::Removed, wire(x))))
+            .collect();
+        Some((diff.summary(), lines))
+    }
+
+    /// The graph drawn now and where its nodes sit: on Make with a draft's marks, the draft's with what it removed put
+    /// back; else the open workflow's.
+    pub(crate) fn drawn(&self) -> Option<(&Graph, &Layout)> {
+        if let Some((Some(d), _)) = self.make_marks() {
+            return Some((&d.graph, &d.layout));
+        }
+        let o = self.open.as_ref()?;
+        Some((o.graph.as_ref()?, o.layout.as_ref()?))
+    }
+
+    /// Where a link the screen opens goes (the window's `open_link`): without one, nothing opens.
+    pub fn on_open(&mut self, f: impl Fn(&str, &mut App) + 'static) {
+        self.on_open = Some(Rc::new(f));
+    }
+
+    /// What a Filter field names, opened by the window, once this frame's work is done.
+    pub(crate) fn open_named(&mut self, n: &file::Named, cx: &mut Context<Self>) {
+        let link = n.link();
+        self.opened = Some(link.clone());
+        if let Some(f) = self.on_open.clone() {
+            cx.defer(move |cx| f(&link, cx));
+        }
         cx.notify();
     }
 
@@ -672,8 +776,10 @@ impl WorkflowsView {
     }
 
     fn graph_key(&mut self, id: &str) -> bool {
+        // the graph drawn: on Make, a draft's with what it removed
+        let Some(layout) = self.drawn().map(|(_, l)| l.clone()) else { return false };
+        let layout = &layout;
         let Some(o) = self.open.as_mut() else { return false };
-        let Some(layout) = o.layout.as_ref() else { return false };
         let s = &mut o.state;
         match id {
             "graph.next" => s.go(Move::Next, layout),
@@ -740,7 +846,7 @@ impl WorkflowsView {
     /// The picked node in view, at full size: scroll the canvas so it's in the middle.
     fn reveal_selected(&mut self) {
         let Some(o) = self.open.as_ref() else { return };
-        let (Some(layout), Some(sel)) = (o.layout.as_ref(), o.state.selected.as_ref()) else { return };
+        let (Some((_, layout)), Some(sel)) = (self.drawn(), o.state.selected.as_ref()) else { return };
         let Some(p) = layout.placed.get(sel) else { return };
         let Some(view) = self.canvas_px.get() else { return };
         let rem = self.rem_px.get();
@@ -1098,11 +1204,37 @@ impl WorkflowsView {
     fn node_details(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = palette(cx).clone();
         let o = self.open.as_ref()?;
-        let (g, sel) = (o.graph.as_ref()?, o.state.selected.as_ref()?);
+        let (g, sel) = (self.drawn()?.0, o.state.selected.as_ref()?);
         if !o.state.details {
             return None;
         }
         let n = g.node(sel)?;
+        // on Make: what the draft did to it, and core's problems with it, each with its fix (Swift's node details)
+        let (draft, problems) = self.make_marks().unwrap_or((None, &[]));
+        let mark = draft.and_then(|d| d.diff.node_mark(&n.id).map(|m| (m, d)));
+        let mark_line = mark.map(|(m, d)| {
+            let words = match m {
+                Mark::Changed => format!("Changed in the draft: {}", Diff::change(n, d.was.as_ref().and_then(|g| g.node(&n.id)))),
+                Mark::Added => "Added in the draft".into(),
+                Mark::Removed => "Removed in the draft: the revision that runs has it".into(),
+            };
+            let hue = canvas::mark_hue(&p, m);
+            div().flex().gap(rems(0.5)).text_xs().child(canvas::mark_badge(&p, m, rems(1.))).child(div().text_color(hue).child(words)).into_any_element()
+        });
+        let problem_lines: Vec<AnyElement> = problems
+            .iter()
+            .filter(|pr| At::of(pr.at.as_deref().unwrap_or("")).names_node(&n.id))
+            .map(|pr| {
+                let fix = pr.fix.clone().filter(|f| !f.is_empty()).map(|f| format!(" {f}")).unwrap_or_default();
+                div()
+                    .flex()
+                    .gap(rems(0.5))
+                    .text_xs()
+                    .child(div().flex_none().text_color(if pr.warning { p.warm } else { p.alert }).child(if pr.warning { "⚠" } else { "!" }))
+                    .child(div().flex_1().child(format!("{}{fix}", pr.message)))
+                    .into_any_element()
+            })
+            .collect();
         let trace = o.trace();
         let ports = o.kinds.ports(n, g);
         let rows: Vec<AnyElement> = ports
@@ -1154,6 +1286,8 @@ impl WorkflowsView {
                         .child(div().text_color(p.dim).child(format!("{}{outcome}", w::node_name(&n.kind))))
                         .child(div().flex_1().text_xs().text_color(p.dim).truncate().child(o.kinds.help(&n.kind).to_string())),
                 )
+                .children(mark_line)
+                .children(problem_lines)
                 .children(rows)
                 .into_any_element(),
         )
@@ -1743,6 +1877,14 @@ impl Screen for WorkflowsView {
             return false;
         }
         if self.editor.is_some() {
+            // VoiceOver's menu on a Filter field: what it names, to open
+            if req.action == A11yAction::ShowContextMenu {
+                let field = self.editor.as_ref().and_then(|e| {
+                    let i = id.checked_sub(editor::A_SAMPLE_FIELD).filter(|i| *i < editor::SAMPLE_NODES as u64)?;
+                    e.sample_fields().get(i as usize).map(file::EventField::id)
+                });
+                return field.is_some_and(|f| self.open_field_menu(&f, None, cx));
+            }
             return req.action == A11yAction::Click && self.editor_act(id, None, cx);
         }
         match (req.action, id) {
@@ -1766,7 +1908,7 @@ impl Screen for WorkflowsView {
                 self.set_page(Page::ALL[(id - A_TAB) as usize], cx);
             }
             (A11yAction::Click, id) if (A_NODE..A_NODE + 1000).contains(&id) => {
-                let node = self.open.as_ref().and_then(|o| o.graph.as_ref()).and_then(|g| g.nodes.get((id - A_NODE) as usize)).map(|n| n.id.clone());
+                let node = self.drawn().and_then(|(g, _)| g.nodes.get((id - A_NODE) as usize)).map(|n| n.id.clone());
                 if let Some(n) = node {
                     self.pick_node(&n, cx);
                 }
@@ -1802,7 +1944,8 @@ impl WorkflowsView {
     pub(crate) fn canvas_nodes(&self, nodes: &mut Vec<(NodeId, Node)>) -> Option<NodeId> {
         let rects = self.rects.borrow();
         let o = self.open.as_ref()?;
-        let (Some(g), Some(_)) = (&o.graph, &o.layout) else { return None };
+        let (g, _) = self.drawn()?;
+        let (draft, problems) = self.make_marks().unwrap_or((None, &[]));
         let at = |id: u64, n: &mut Node| {
             if let Some(b) = rects.get(&id) {
                 n.set_bounds(arect(*b));
@@ -1819,7 +1962,17 @@ impl WorkflowsView {
             let Some(node) = g.nodes.get((id - A_NODE) as usize) else { continue };
             let mut n = Node::new(Role::Button);
             let outcome = trace.map(|t| format!(", {}", t.outcome(&node.id, o.state.pass).unwrap_or("not reached"))).unwrap_or_default();
-            n.set_label(format!("{}: {}{outcome}", node.id, w::node_name(&node.kind)));
+            // what core's problems and a draft say of it, as Swift's node card says them
+            let mut more = String::new();
+            match node_flag(problems, &node.id) {
+                Some(Flag::Problem) => more.push_str(", has a problem"),
+                Some(Flag::Warning) => more.push_str(", has a warning"),
+                None => {}
+            }
+            if let Some(m) = draft.and_then(|d| d.diff.node_mark(&node.id)) {
+                more.push_str(&format!(", {} in the draft", m.words()));
+            }
+            n.set_label(format!("{}: {}{outcome}{more}", node.id, w::node_name(&node.kind)));
             n.set_selected(o.state.selected.as_deref() == Some(node.id.as_str()));
             n.add_action(A11yAction::Click);
             at(id, &mut n);
@@ -1828,6 +1981,17 @@ impl WorkflowsView {
         }
         let mut canvas = Node::new(Role::Group);
         canvas.set_label(format!("Graph: {} nodes, {} wires", g.nodes.len(), g.wires.len()));
+        if let Some(d) = draft {
+            let words = format!("The draft against revision {}: {}", d.diff.against, d.diff.summary());
+            canvas.set_description(words.clone());
+            if let Some(b) = rects.get(&editor::A_GRAPH_DIFF) {
+                let mut line = Node::new(Role::Label);
+                line.set_label(words);
+                line.set_bounds(arect(*b));
+                nodes.push((NodeId(editor::A_GRAPH_DIFF), line));
+                canvas_kids.insert(0, NodeId(editor::A_GRAPH_DIFF));
+            }
+        }
         canvas.set_children(canvas_kids);
         at(A_CANVAS, &mut canvas);
         nodes.push((NodeId(A_CANVAS), canvas));

@@ -13,14 +13,15 @@
 
 use std::cell::Cell;
 
-use gpui::{AnyElement, Context, Entity, FocusHandle, Focusable, FontWeight, Rgba, ScrollHandle, Window, div, point, prelude::*, px, rems};
+use gpui::{AnyElement, Context, Entity, FocusHandle, Focusable, FontWeight, MouseButton, Rgba, ScrollHandle, Window, div, point, prelude::*, px, rems};
 use next_board::workflow_writes::{Problem, naming, says_on, setting, step_line, top_value};
 use next_board::{Board, Workflow, WorkflowEvent, WorkflowRun};
 use next_theme::Palette;
 use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
 use next_ui::{TextInput, track};
 
-use crate::WorkflowsView;
+use crate::graph::Mark;
+use crate::{WorkflowsView, canvas};
 use crate::file::{self, Schema, WorkflowFile};
 use crate::words as w;
 
@@ -46,6 +47,8 @@ pub const A_SAMPLE_OLDER: u64 = 178_802;
 pub const A_SAMPLE_FIELD: u64 = 178_810; // + a field of the event (up to SAMPLE_NODES)
 pub const SAMPLE_NODES: usize = 150;
 pub const A_MAKE_SHOWS: u64 = 178_990; // + 0 the graph, + 1 the step cards (or the file)
+/// a waiting draft's line over Make's graph: what it changes
+pub const A_GRAPH_DIFF: u64 = 178_995;
 // Make's parts, when the fields show the file: 179,000 to 179,999
 pub const A_TRIGGER_KIND: u64 = 179_000; // + its place in file::TRIGGER_KINDS
 pub const A_TRIGGER_FIELD: u64 = 179_010; // + its place among the trigger's fields
@@ -172,6 +175,8 @@ pub enum Picking {
     OnlyIf { owner: Option<u64> },
     /// one of the trigger's menus (`verify`, `event`): what it's set to
     Choice { field: String },
+    /// a field of the Filter's event: its menu, opening what it names (Swift's field `.contextMenu`)
+    Opens { field: String },
 }
 
 /// A picker up over the sheet (Swift's KeyPicker): what's typed narrows its rows, ↑↓ (⌃N ⌃P) move, Return picks, a
@@ -276,6 +281,8 @@ pub struct Editor {
     pub graph_shown: bool,
     /// Make's graph has the keys (⌥⌘G)
     pub graph_keys: bool,
+    /// what a field's menu picked to open: the view hands it to the window (`on_open`)
+    pub opening: Option<file::Named>,
 }
 
 impl Editor {
@@ -314,6 +321,7 @@ impl Editor {
             sample_at: 0,
             tried_event: None,
             sample_cursor: None,
+            opening: None,
             has_graph: false,
             graph_shown: true,
             graph_keys: false,
@@ -357,6 +365,7 @@ impl Editor {
             sample_at: 0,
             tried_event: None,
             sample_cursor: None,
+            opening: None,
             has_graph: false,
             graph_shown: true,
             graph_keys: false,
@@ -467,6 +476,14 @@ impl Editor {
                 .into_iter()
                 .map(|p| PickRow { id: p.field.clone(), title: p.field, detail: if p.from == "The event" { p.from } else { format!("Step {}", p.from) } })
                 .collect(),
+            Picking::Opens { field } => self
+                .sample_fields()
+                .iter()
+                .find(|f| f.id() == *field)
+                .and_then(file::EventField::names)
+                .map(|n| PickRow { id: n.link(), title: format!("Open {}", n.title), detail: n.kind_words().into() })
+                .into_iter()
+                .collect(),
             Picking::Choice { field } => {
                 let now = self.slot_text(&Slot::Trigger(field.clone()));
                 self.choices(field)
@@ -510,6 +527,10 @@ impl Editor {
             self.typed(&Slot::Trigger(field.clone()), &row.id);
             return None;
         }
+        if let Picking::Opens { field } = &p.what {
+            self.opening = self.sample_fields().iter().find(|f| f.id() == *field).and_then(file::EventField::names);
+            return None;
+        }
         let mut added = None;
         self.edit(|f| match p.what {
             Picking::Step => added = Some(f.add(&row.id)),
@@ -525,7 +546,7 @@ impl Editor {
                     c.push(file::Condition { field: row.id.clone(), test: "is".into(), value: file::V::Str(String::new()) });
                 }
             }
-            Picking::Choice { .. } => {}
+            Picking::Choice { .. } | Picking::Opens { .. } => {}
         });
         if let Some(t) = &self.file {
             self.trigger = file::trigger_name(&t.trigger.kind);
@@ -1300,6 +1321,7 @@ impl WorkflowsView {
                 let back = match what {
                     Picking::Fill { tag, field } => e.slot_node(&Slot::Step(tag, field)),
                     Picking::Choice { field } => e.menu_node(&field),
+                    Picking::Opens { .. } => Some(A_SAMPLE),
                     _ => None,
                 };
                 self.give_keys(back.unwrap_or(A_NAME), window, cx);
@@ -1346,6 +1368,11 @@ impl WorkflowsView {
             e.graph_shown = false;
         }
         let added = e.pick(&row);
+        if let Some(n) = e.opening.take() {
+            self.give_keys(A_SAMPLE, window, cx);
+            self.open_named(&n, cx);
+            return;
+        }
         self.file_changed(window, cx);
         let Some(e) = self.editor.as_ref() else { return };
         let to = match (what, added) {
@@ -1676,6 +1703,35 @@ impl WorkflowsView {
         false
     }
 
+    /// A field's menu (Swift's `.contextMenu` on it: a right click, VoiceOver's menu, or ⌥⌘L while the Filter's
+    /// event has the keys): what it names, to open. False: it names nothing the app opens.
+    pub fn open_field_menu(&mut self, field: &str, window: Option<&mut Window>, cx: &mut Context<Self>) -> bool {
+        let Some(e) = self.editor.as_mut() else { return false };
+        if !e.sample_fields().iter().any(|f| f.id() == field && f.names().is_some()) {
+            return false;
+        }
+        e.sample_cursor = Some(field.to_string());
+        if !e.open_picker(Picking::Opens { field: field.to_string() }) {
+            return false;
+        }
+        match window {
+            Some(w) => w.focus(&self.focus),
+            // from the accessibility tree: the picker has the keys at the next frame
+            None => self.focus_rows = true,
+        }
+        cx.notify();
+        true
+    }
+
+    /// ⌥⌘L (keys.toml's task.references) while the Filter's event has the keys: the menu of the field the cursor's
+    /// on. False: the keys aren't there, or it names nothing the app opens.
+    pub fn open_references(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let in_sample = self.fields.as_ref().is_some_and(|f| f.sample.is_focused(window));
+        let Some(e) = self.editor.as_ref().filter(|e| in_sample && e.picker.is_none() && e.page == Page::Make) else { return false };
+        let Some(at) = e.sample_cursor.clone().or_else(|| e.sample_fields().first().map(file::EventField::id)) else { return false };
+        self.open_field_menu(&at, Some(window), cx)
+    }
+
     /// The Filter's cursor scrolled into its box.
     fn reveal_sample_cursor(&self) {
         let (Some(e), Some(f)) = (&self.editor, &self.fields) else { return };
@@ -1787,7 +1843,29 @@ impl WorkflowsView {
         let page: AnyElement = match e.page {
             Page::Make => {
                 let mut col = div().flex().flex_col().gap(rems(0.5)).flex_1().min_h_0();
-                if let Some(d) = e.diff_lines() {
+                if let Some((summary, marked)) = self.draft_graph_lines() {
+                    // core's diff, as nodes and wires (Swift's WorkflowGraphDiffList): nothing here reads a wire's text
+                    let by = e.saved_by.clone().unwrap_or_else(|| "an agent".into());
+                    let rows = marked.into_iter().enumerate().map(|(i, (m, t))| {
+                        div()
+                            .relative()
+                            .flex()
+                            .items_center()
+                            .gap(rems(0.5))
+                            .text_sm()
+                            .child(track(&self.rects, A_LINE + i as u64))
+                            .child(canvas::mark_badge(p, m, rems(1.)))
+                            .child(div().when(m == Mark::Removed, |d| d.line_through()).child(t))
+                    });
+                    col = col
+                        .child(div().text_sm().text_color(p.warm).child(format!(
+                            "@{by}'s draft, revision {}, beside revision {}, the one that runs. ⌘↩ accepts it as it is; ⌃⌘⌫ turns it down.",
+                            e.revision.unwrap_or_default(),
+                            e.live_revision.unwrap_or_default()
+                        )))
+                        .child(div().text_xs().text_color(p.dim).child(summary))
+                        .child(div().id("workflow-editor-diff").max_h(rems(10.)).overflow_y_scroll().flex().flex_col().gap(rems(0.25)).children(rows));
+                } else if let Some(d) = e.diff_lines() {
                     let shown: Vec<String> = d
                         .iter()
                         .map(|l| match l {
@@ -2162,6 +2240,15 @@ impl WorkflowsView {
                         .child(div().flex_none().text_color(if x.opens() { p.dim } else { p.text }).child(x.key().to_string()))
                         .child(div().min_w_0().truncate().text_color(tint(&x.value)).child(x.shown_value()))
                         .when(on, |d| d.child(div().flex_none().text_color(p.accent).font_weight(FontWeight::BOLD).child("✓")))
+                        .when(x.names().is_some(), |d| {
+                            let id = id.clone();
+                            d.on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |v, _, window, cx| {
+                                    v.open_field_menu(&id, Some(window), cx);
+                                }),
+                            )
+                        })
                         .on_click(cx.listener(move |v, _, window, cx| v.make_do(|e| { e.sample_toggle(&id); }, window, cx)))
                         .into_any_element()
                 })
@@ -2331,6 +2418,28 @@ impl WorkflowsView {
         if !same {
             return div().text_sm().text_color(p.dim).child("The graph is on its way.").into_any_element();
         }
+        // a waiting draft: what it changes, and the marks' key (Swift's WorkflowGraphBar); else, once something's
+        // changed, that this is the revision as saved
+        let draft = self.make_marks().and_then(|(d, _)| d);
+        let marks = draft.map(|d| {
+            div()
+                .relative()
+                .flex()
+                .items_center()
+                .gap(rems(0.5))
+                .text_xs()
+                .child(track(&self.rects, A_GRAPH_DIFF))
+                .child(div().flex_1().text_color(p.warm).child(format!("The draft against revision {}: {}", d.diff.against, d.diff.summary())))
+                .children([Mark::Added, Mark::Changed, Mark::Removed].into_iter().map(|m| {
+                    div().flex().items_center().gap(rems(0.25)).child(canvas::mark_badge(p, m, rems(0.875))).child(div().text_color(p.dim).child(m.words()))
+                }))
+        });
+        let as_saved = (draft.is_none() && e.changed() && !e.is_new).then(|| {
+            div().text_xs().text_color(p.dim).child(format!(
+                "This is revision {} as saved: your changes show on it once they're saved.",
+                e.revision.unwrap_or_default()
+            ))
+        });
         div()
             .flex()
             .flex_col()
@@ -2340,6 +2449,8 @@ impl WorkflowsView {
             } else {
                 "⌥⌘G gives the graph the keys"
             }))
+            .children(marks)
+            .children(as_saved)
             .child(div().h(rems(20.)).rounded_lg().border_1().border_color(if e.graph_keys { p.accent } else { p.edge }).overflow_hidden().child(self.graph_canvas(None, cx)))
             .into_any_element()
     }
@@ -2526,7 +2637,9 @@ impl WorkflowsView {
             n.add_action(A11yAction::Click);
             kids.push(push(A_PAGE + i as u64, n, nodes));
         }
+        let marked = self.draft_graph_lines().map(|(_, m)| m.into_iter().map(|(m, t)| format!("{}: {t}", m.words())).collect());
         let lines: Vec<String> = match e.page {
+            Page::Make if marked.is_some() => marked.unwrap_or_default(),
             Page::Make => e
                 .diff_lines()
                 .map(|d| {
@@ -2618,6 +2731,11 @@ impl WorkflowsView {
                         n.set_label(format!("{}: {}{why}", x.id(), x.shown_value()));
                         n.set_selected(e.sample_cursor.as_deref() == Some(x.id().as_str()));
                         n.add_action(A11yAction::Click);
+                        if let Some(named) = x.names() {
+                            // its menu opens what it names
+                            n.add_action(A11yAction::ShowContextMenu);
+                            n.set_description(format!("Its menu opens {}", named.kind_words()));
+                        }
                         sample_kids.push(push(A_SAMPLE_FIELD + i as u64, n, nodes));
                     }
                     let mut sample = Node::new(Role::List);
@@ -2778,7 +2896,7 @@ impl WorkflowsView {
     }
 
     /// A click from the accessibility tree on one of Make's buttons or a picker's rows: into the file. True: it was one.
-    fn make_act(&mut self, id: u64) -> bool {
+    fn make_act(&mut self, id: u64, cx: &mut Context<Self>) -> bool {
         let Some(e) = self.editor.as_mut() else { return false };
         if let Some(pk) = &e.picker {
             if !(A_PICKER_ROW..A_PICKER_ROW + 80).contains(&id) {
@@ -2787,6 +2905,9 @@ impl WorkflowsView {
             let Some(row) = e.pick_rows().get((id - A_PICKER_ROW) as usize).cloned() else { return false };
             let _ = pk;
             e.pick(&row);
+            if let Some(n) = e.opening.take() {
+                self.open_named(&n, cx);
+            }
             return true;
         }
         // Make's Graph | Steps (or File): the fields or the file's text alike
@@ -2859,7 +2980,7 @@ impl WorkflowsView {
     /// A click from the accessibility tree on the editor's buttons and pages.
     pub(crate) fn editor_act(&mut self, id: u64, window: Option<&mut Window>, cx: &mut Context<Self>) -> bool {
         let summary = self.editor.as_ref().is_some_and(|e| e.summary.is_some());
-        if !summary && self.make_act(id) {
+        if !summary && self.make_act(id, cx) {
             // Make's fields follow at the next frame (no window here); a picker up has the keys from then
             if let Some(f) = self.fields.as_mut() {
                 f.stale = true;
@@ -2909,6 +3030,7 @@ pub fn picker_title(what: &Picking) -> String {
     match what {
         Picking::Choice { field } if field == "verify" => "Signature".into(),
         Picking::Choice { .. } => "Event".into(),
+        Picking::Opens { field } => format!("event.{field}"),
         Picking::Step => "Add a step".into(),
         Picking::Trigger => "When this happens".into(),
         Picking::Fill { field, .. } => format!("Fill in {field} from the event or an earlier step"),

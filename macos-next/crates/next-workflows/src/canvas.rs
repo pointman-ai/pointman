@@ -9,9 +9,9 @@ use gpui::{
 use next_theme::{Palette, palette};
 use next_ui::track;
 
-use crate::graph::{FOOT, HEADER, ROW, Seg, Wire, is_trigger};
+use crate::graph::{At, FOOT, HEADER, Mark, ROW, Seg, Wire, is_trigger};
 use crate::words as w;
-use crate::{A_CANVAS, A_NODE, WorkflowsView};
+use crate::{A_CANVAS, A_NODE, Flag, WorkflowsView, node_flag};
 
 /// A data port's colour, by its type.
 pub(crate) fn hue(p: &Palette, ty: &str) -> Rgba {
@@ -23,6 +23,31 @@ pub(crate) fn hue(p: &Palette, ty: &str) -> Rgba {
         "list" | "time" => p.chrome,
         _ => p.dim,
     }
+}
+
+/// A draft's mark's colour (Swift's `WorkflowDiffMark.hue`): added green, changed amber, removed red.
+pub(crate) fn mark_hue(p: &Palette, m: Mark) -> Rgba {
+    match m {
+        Mark::Added => p.done,
+        Mark::Changed => p.warm,
+        Mark::Removed => p.alert,
+    }
+}
+
+/// A draft's mark on a node or a line: its sign in a dot of its colour.
+pub(crate) fn mark_badge(p: &Palette, m: Mark, size: Rems) -> AnyElement {
+    div()
+        .flex_none()
+        .size(size)
+        .rounded_full()
+        .bg(mark_hue(p, m))
+        .flex()
+        .items_center()
+        .justify_center()
+        .font_weight(FontWeight::BLACK)
+        .text_color(p.ink)
+        .child(m.sign())
+        .into_any_element()
 }
 
 fn faded(c: Rgba, by: f32) -> Rgba {
@@ -41,7 +66,10 @@ impl WorkflowsView {
     pub(crate) fn graph_canvas(&self, height: Option<Rems>, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
         let o = self.open.as_ref().unwrap();
-        let (Some(g), Some(layout)) = (o.graph.as_ref(), o.layout.as_ref()) else { return div().into_any_element() };
+        let Some((g, layout)) = self.drawn() else { return div().into_any_element() };
+        // on Make: a waiting draft's marks and core's problems with the file
+        let (draft, problems) = self.make_marks().unwrap_or((None, &[]));
+        let diff = draft.map(|d| &d.diff);
         let trace = o.trace().cloned();
         let st = o.state.clone();
         // full size, or the whole graph in the canvas (as big as the last frame had it), never past full size
@@ -63,15 +91,27 @@ impl WorkflowsView {
                 continue;
             }
             let Some(route) = layout.route(x) else { continue };
-            let base = if x.data { hue(&p, &o.kinds.wire_type(x, g)) } else { p.text };
+            // a draft's: added green, removed red and dashed; one core's errors name, red
+            let mark = diff.and_then(|d| d.wire_mark(x));
+            let bad = problems.iter().any(|pr| !pr.warning && At::of(pr.at.as_deref().unwrap_or("")).names_wire(x));
+            let base = if bad || mark == Some(Mark::Removed) {
+                p.alert
+            } else if mark == Some(Mark::Added) {
+                p.done
+            } else if x.data {
+                hue(&p, &o.kinds.wire_type(x, g))
+            } else {
+                p.text
+            };
             let carried = trace.as_ref().map(|t| t.carried(x));
             let color = match carried {
                 Some(false) => faded(base, 0.25),
+                _ if mark == Some(Mark::Removed) => faded(base, 0.7),
                 _ if st.selected.is_some() && !touches(x) => faded(base, 0.6),
                 _ => base,
             };
-            let width = if x.data { 1.5 } else { 2. } * if carried == Some(true) || touches(x) { 1.5 } else { 1. };
-            let dash = x.data.then_some(if x.derived { [1.5, 4.] } else { [6., 4.] });
+            let width = if x.data { 1.5 } else { 2. } * if carried == Some(true) || touches(x) || mark == Some(Mark::Added) { 1.5 } else { 1. };
+            let dash = if mark == Some(Mark::Removed) { Some([3., 4.]) } else { x.data.then_some(if x.derived { [1.5, 4.] } else { [6., 4.] }) };
             if let Some(t) = trace.as_ref()
                 && x.data
                 && (st.all_values || touches(x))
@@ -119,12 +159,18 @@ impl WorkflowsView {
             let outcome = trace.as_ref().and_then(|t| t.outcome(&n.id, st.pass)).map(str::to_string);
             let traced = trace.is_some();
             let selected = st.selected.as_deref() == Some(n.id.as_str());
+            let mark = diff.and_then(|d| d.node_mark(&n.id));
+            let flag = node_flag(problems, &n.id);
             let edge = match outcome.as_deref() {
+                _ if flag == Some(Flag::Problem) => p.alert,
                 Some("failed") => p.alert,
                 _ if selected => p.accent,
+                _ if flag == Some(Flag::Warning) => p.warm,
+                _ if mark.is_some() => mark_hue(&p, mark.unwrap()),
                 Some("waiting") if traced => p.warm,
                 _ => p.edge,
             };
+            let removed = mark == Some(Mark::Removed);
             let tint = if is_trigger(&n.kind) {
                 p.accent
             } else if ["if", "join", "foreach"].contains(&n.kind.as_str()) {
@@ -163,7 +209,8 @@ impl WorkflowsView {
                     .bg(p.surface)
                     .border_1()
                     .border_color(edge)
-                    .when(selected || outcome.as_deref() == Some("failed"), |d| d.border_2())
+                    .when(selected || outcome.as_deref() == Some("failed") || flag == Some(Flag::Problem) || mark.is_some(), |d| d.border_2())
+                    .when(removed, |d| d.border_dashed().opacity(0.6))
                     .when(dim, |d| d.opacity(0.45))
                     .text_size(u(12.))
                     .cursor_pointer()
@@ -176,8 +223,12 @@ impl WorkflowsView {
                             .gap(u(6.))
                             .px(u(10.))
                             .child(div().text_color(tint).child(w::node_glyph(&n.kind)))
-                            .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(n.id.clone()))
-                            .child(div().flex_1().min_w_0().truncate().text_color(p.dim).child(w::node_name(&n.kind)))
+                            .child(div().font_weight(FontWeight::SEMIBOLD).truncate().when(removed, |d| d.line_through()).child(n.id.clone()))
+                            .child(div().flex_1().min_w_0().truncate().text_color(p.dim).when(removed, |d| d.line_through()).child(w::node_name(&n.kind)))
+                            .when_some(flag, |d, f| {
+                                d.child(div().font_weight(FontWeight::BOLD).text_color(if f == Flag::Problem { p.alert } else { p.warm }).child(if f == Flag::Problem { "!" } else { "⚠" }))
+                            })
+                            .when_some(mark, |d, m| d.child(mark_badge(&p, m, u(16.))))
                             .when_some(badge, |d, (b, c)| d.child(div().font_weight(FontWeight::BOLD).text_color(c).child(b))),
                     )
                     .children((0..rows).map(|r| {

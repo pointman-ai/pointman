@@ -645,6 +645,10 @@ impl Root {
                     self.status = format!("Couldn't find {} on this board", links::words(link));
                 }
             }
+            // a machine: the Machines panel, at it, as the frame draws (it needs the window)
+            Link::NotHere { kind, id } if kind == "machine" => {
+                self.refs_deferred = Some(refs::Ref { title: id.clone(), target: refs::Target::Machine(id) });
+            }
             Link::NotHere { kind, .. } => self.status = links::not_here(&kind),
             Link::Unknown(_) => self.status = "Pointman Next doesn't open that kind of link".into(),
         }
@@ -730,7 +734,7 @@ impl Root {
             })
     }
 
-    fn current_thread(&self) -> Option<String> {
+    pub fn current_thread(&self) -> Option<String> {
         self.item_ix.and_then(|i| self.items.get(i)).and_then(|i| i.thread.clone())
     }
 
@@ -1808,6 +1812,16 @@ impl Render for Root {
 
 impl Root {
     /// whether the middle and right columns are one trace or telemetry view
+    /// What a Workflows screen's Filter field names opens here, as a post's link does.
+    pub(crate) fn watch_workflows(v: &Entity<next_workflows::WorkflowsView>, cx: &mut Context<Self>) {
+        let root = cx.weak_entity();
+        v.update(cx, |v, _| {
+            v.on_open(move |link, cx| {
+                let _ = root.update(cx, |r, cx| r.open_link(link, cx));
+            })
+        });
+    }
+
     fn shows_view(&self) -> bool {
         Self::is_view(&self.place)
     }
@@ -1886,6 +1900,7 @@ impl Root {
                 if self.workflows.is_none() {
                     let v = next_workflows::view(self.board.clone(), cx);
                     a11y::add_screen_for(cx, id, &v);
+                    Self::watch_workflows(&v, cx);
                     self.workflows = Some(v);
                 }
                 let v = self.workflows.clone()?;
@@ -2006,6 +2021,11 @@ impl Root {
     }
 
     /// The Files screen, once it's been shown.
+    /// The Workflows place's screen, once it's been shown.
+    pub fn workflows_view(&self) -> Option<Entity<next_workflows::WorkflowsView>> {
+        self.workflows.clone()
+    }
+
     pub fn files_view(&self) -> Option<Entity<next_files::FilesView>> {
         self.files.clone()
     }

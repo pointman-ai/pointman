@@ -407,8 +407,27 @@ fn a_draft_shows_as_a_diff_and_is_turned_down(cx: &mut TestAppContext) {
     let (v, f, cx) = open_with(cx);
     select_named(&v, cx, "gtm-traffic-refresh");
     press(cx, "enter");
-    let frag = cx.update(|_, cx| v.read(cx).fragment(cx));
-    let labels: Vec<String> = frag.nodes.iter().filter(|(n, _)| (editor::A_LINE..editor::A_LINE + 100).contains(&n.0)).filter_map(|(_, n)| n.label().map(str::to_string)).collect();
+    let lines = |v: &Entity<WorkflowsView>, cx: &mut VisualTestContext| -> Vec<String> {
+        let frag = cx.update(|_, cx| v.read(cx).fragment(cx));
+        frag.nodes.iter().filter(|(n, _)| (editor::A_LINE..editor::A_LINE + 100).contains(&n.0)).filter_map(|(_, n)| n.label().map(str::to_string)).collect()
+    };
+    // core's diff, as nodes and wires (Swift's WorkflowGraphDiffList), what a changed one changed against 13
+    assert_eq!(
+        lines(&v, cx),
+        [
+            "added: node tell (Post)",
+            "changed: node refresh (Wake an agent): its literals changed: instructions",
+            "removed: node log (Post)",
+            "added: wire refresh.done → tell.in, run order",
+            "removed: wire refresh.done → log.in, run order",
+        ]
+    );
+    // an older core sends no diff: the file's lines, the one that runs against the draft
+    v.update(cx, |v, cx| {
+        v.open.as_mut().unwrap().draft = None;
+        cx.notify();
+    });
+    let labels = lines(&v, cx);
     assert!(labels.iter().any(|l| l.starts_with("gone: wake = { agent = \"gtm\", instructions = \"Refresh last week's traffic numbers.\"")), "{labels:?}");
     assert!(labels.iter().any(|l| l.starts_with("added: id = \"tell\"")), "{labels:?}");
     assert_eq!(node_label(&v, cx, editor::A_SAVE).as_deref(), Some("Accept · runs as you"));
@@ -797,4 +816,155 @@ fn the_signature_and_the_event_are_menus(cx: &mut TestAppContext) {
     press(cx, "m o v e d enter");
     assert!(text_of(&v, cx).contains("kind = \"event\"\nevent = \"item.moved\"\n"), "{}", text_of(&v, cx));
     assert_eq!(node_value(&v, cx, A_CHOICE).as_deref(), Some("A task moved"));
+}
+
+// ---- round 27: a Filter field's menu, and Make's graph marking a draft and core's problems
+
+fn node_of(v: &Entity<WorkflowsView>, cx: &mut VisualTestContext, id: u64) -> Option<Node> {
+    let frag = cx.update(|_, cx| v.read(cx).fragment(cx));
+    frag.nodes.into_iter().find(|(n, _)| n.0 == id).map(|(_, n)| n)
+}
+
+fn frame(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear());
+}
+
+/// VoiceOver's menu on a node (AXShowMenu): true if the screen took it.
+fn show_menu(v: &Entity<WorkflowsView>, cx: &mut VisualTestContext, id: u64) -> bool {
+    let req = accesskit::ActionRequest { action: A11yAction::ShowContextMenu, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(id), data: None };
+    let took = v.update(cx, |v, cx| Screen::act(v, &req, cx));
+    frame(cx);
+    took
+}
+
+/// A Filter field that names something (an id, an author's handle, a machine) has a menu, as Swift's field's context
+/// menu: VoiceOver's menu, a right click, or ⌥⌘L while the event has the keys opens it; its row opens what the field
+/// names through the window (`on_open`, a post's link's way). Esc backs out to the event; a field naming nothing has
+/// no menu
+#[gpui::test]
+fn a_filter_fields_menu_opens_what_it_names(cx: &mut TestAppContext) {
+    use editor::{A_PICKER, A_PICKER_ROW, A_SAMPLE, A_SAMPLE_FIELD};
+    let (v, _f, cx) = open_with(cx);
+    let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    let o = opened.clone();
+    v.update(cx, |v, _| v.on_open(move |link, _| o.borrow_mut().push(link.to_string())));
+    select_named(&v, cx, "release-push-checks");
+    press(cx, "enter");
+    // an event naming an author, a machine and a thread (the fixture's pushes name nothing the app opens)
+    v.update(cx, |v, cx| {
+        let e = v.editor.as_mut().unwrap();
+        e.events.clear();
+        e.tried_event = Some(serde_json::json!({"author": "velocity", "count": 3, "machine": "mac-m4", "thread": "thr_28818"}));
+        cx.notify();
+    });
+    frame(cx);
+    let (author, count, machine, thread) = (A_SAMPLE_FIELD, A_SAMPLE_FIELD + 1, A_SAMPLE_FIELD + 2, A_SAMPLE_FIELD + 3);
+    assert_eq!(node_label(&v, cx, thread).as_deref(), Some("thread: “thr_28818”"));
+    let a = node_of(&v, cx, author).unwrap();
+    assert!(a.supports_action(A11yAction::ShowContextMenu));
+    assert_eq!(a.description(), Some("Its menu opens a person or an agent"));
+    let c = node_of(&v, cx, count).unwrap();
+    assert!(!c.supports_action(A11yAction::ShowContextMenu) && c.description().is_none(), "a number under count names nothing");
+
+    // VoiceOver's menu: none on count; on machine, its one row; Esc backs out to the event, nothing opened
+    assert!(!show_menu(&v, cx, count));
+    assert!(node_label(&v, cx, A_PICKER).is_none());
+    assert!(show_menu(&v, cx, machine));
+    assert_eq!(node_label(&v, cx, A_PICKER).as_deref(), Some("event.machine"));
+    assert_eq!(node_label(&v, cx, A_PICKER_ROW).as_deref(), Some("Open mac-m4, a machine"));
+    assert!(node_label(&v, cx, A_PICKER_ROW + 1).is_none());
+    press(cx, "escape");
+    assert!(node_label(&v, cx, A_PICKER).is_none());
+    assert_eq!(focused(&v, cx), Some(A_SAMPLE), "Esc: back on the event");
+    assert!(opened.borrow().is_empty());
+
+    // ⌥⌘L with the keys on the event: the field the cursor's on (G: the last, thread); Return opens it
+    press(cx, "shift-g");
+    assert!(v.update_in(cx, |v, window, cx| v.open_references(window, cx)));
+    frame(cx);
+    assert_eq!(node_label(&v, cx, A_PICKER_ROW).as_deref(), Some("Open thr_28818, a thread"));
+    press(cx, "enter");
+    assert_eq!(*opened.borrow(), ["pm:thread:thr_28818"]);
+    assert!(node_label(&v, cx, A_PICKER).is_none());
+    assert_eq!(focused(&v, cx), Some(A_SAMPLE));
+    assert!(!v.read_with(cx, |v, _| v.editor.as_ref().unwrap().text.contains("where")), "opening it adds no condition");
+    // on count, ⌥⌘L has nothing to open: the window's own picker says why
+    press(cx, "g g j");
+    assert!(!v.update_in(cx, |v, window, cx| v.open_references(window, cx)));
+
+    // a right click on author: its menu; 1 picks the row
+    let at = cx.update(|_, cx| v.read(cx).rects.borrow().get(&author).copied()).expect("author drawn");
+    let mid = at.center();
+    cx.simulate_mouse_down(mid, gpui::MouseButton::Right, gpui::Modifiers::none());
+    cx.simulate_mouse_up(mid, gpui::MouseButton::Right, gpui::Modifiers::none());
+    frame(cx);
+    assert_eq!(node_label(&v, cx, A_PICKER_ROW).as_deref(), Some("Open velocity, a person or an agent"));
+    press(cx, "1");
+    assert_eq!(*opened.borrow(), ["pm:thread:thr_28818", "pm:member:velocity"]);
+    assert!(!v.read_with(cx, |v, _| v.editor.as_ref().unwrap().text.contains("where")), "a right click adds no condition");
+}
+
+/// An agent's draft on Make's graph (Swift's WorkflowGraphDiff on the canvas): the draft's nodes with the one it
+/// removed put back, each marked added, changed or removed; a line over it says what the draft changes, and what a
+/// changed node changed comes from the revision that runs. Once something's typed the marks go: it's the revision as
+/// saved. Core's problems mark the nodes they name
+#[gpui::test]
+fn a_draft_and_cores_problems_are_marked_on_makes_graph(cx: &mut TestAppContext) {
+    use editor::A_GRAPH_DIFF;
+    let (v, _f, cx) = open_with(cx);
+    select_named(&v, cx, "gtm-traffic-refresh");
+    press(cx, "enter");
+    let marks = |v: &Entity<WorkflowsView>, cx: &mut VisualTestContext| -> Vec<String> {
+        kids_of(v, cx, A_CANVAS).into_iter().filter(|k| (A_NODE..A_NODE + 1000).contains(k)).filter_map(|k| node_label(v, cx, k)).collect()
+    };
+    assert_eq!(node_label(&v, cx, A_CANVAS).as_deref(), Some("Graph: 4 nodes, 3 wires"), "the draft's 3, and the step it removed");
+    assert_eq!(node_label(&v, cx, A_GRAPH_DIFF).as_deref(), Some("The draft against revision 13: 1 node added, 1 changed, 1 removed · 1 wire added, 1 removed"));
+    assert!(kids_of(&v, cx, A_CANVAS).first() == Some(&A_GRAPH_DIFF));
+    let m = marks(&v, cx);
+    for want in ["refresh: Wake an agent, changed in the draft", "tell: Post, added in the draft", "log: Post, removed in the draft"] {
+        assert!(m.iter().any(|l| l == want), "{want}: {m:?}");
+    }
+    assert!(m.iter().any(|l| l.starts_with("t: ") && !l.contains("draft")), "{m:?}");
+    // what moved in refresh, against 13's own graph
+    let moved = v.read_with(cx, |v, _| {
+        let d = v.open.as_ref().unwrap().draft.as_ref().unwrap();
+        graph::Diff::change(d.graph.node("refresh").unwrap(), d.was.as_ref().and_then(|g| g.node("refresh")))
+    });
+    assert_eq!(moved, "its literals changed: instructions");
+    // the graph's keys go through the removed node too
+    press(cx, "alt-cmd-g");
+    let mut seen = vec![];
+    for _ in 0..4 {
+        press(cx, "l");
+        seen.extend(v.read_with(cx, |v, _| v.open.as_ref().unwrap().state.selected.clone()));
+    }
+    assert!(seen.iter().any(|s| s == "log"), "{seen:?}");
+
+    // typed in: no longer the draft as it is, so no marks; the graph is the draft's own
+    v.update(cx, |v, cx| {
+        let name = v.fields.as_ref().unwrap().name.clone();
+        name.update(cx, |i, cx| i.set_text("GTM traffic refresh, weekly", cx));
+    });
+    frame(cx);
+    assert!(v.read_with(cx, |v, _| v.editor.as_ref().unwrap().changed()));
+    assert_eq!(node_label(&v, cx, A_CANVAS).as_deref(), Some("Graph: 3 nodes, 2 wires"));
+    assert!(node_label(&v, cx, A_GRAPH_DIFF).is_none());
+    assert!(marks(&v, cx).iter().all(|l| !l.contains("draft")), "{:?}", marks(&v, cx));
+
+    // core's problems: the canary's file with a step of no kind core has; the dry run's problem marks that node
+    v.update_in(cx, |v, window, cx| v.close_editor(window, cx));
+    frame(cx);
+    assert!(v.read_with(cx, |v, _| v.editor.is_none()));
+    select_named(&v, cx, "canary");
+    press(cx, "enter alt-cmd-e");
+    v.update(cx, |v, cx| {
+        let input = v.fields.as_ref().unwrap().file.clone();
+        let text = next_board::workflow_writes::CANARY.replace("post = {", "posst = {");
+        input.update(cx, |i, cx| i.set_text(&text, cx));
+    });
+    press(cx, "ctrl-cmd-enter ctrl-tab ctrl-tab");
+    let m = marks(&v, cx);
+    assert!(m.iter().any(|l| l.starts_with("say: ") && l.ends_with(", has a problem")), "{m:?}");
+    assert!(m.iter().filter(|l| l.contains("problem")).count() == 1, "only the node it names: {m:?}");
 }

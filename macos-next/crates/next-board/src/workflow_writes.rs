@@ -309,7 +309,7 @@ pub struct WorkflowsFixture {
 pub const CANARY: &str = "name = \"Canary fired\"\non = true\n\n[trigger]\nkind = \"canary\"\n\n[[step]]\nid = \"say\"\npost = { channel = \"#security\", thread = \"Canary\", text = \"Decoy {{ event.memo }} used from {{ event.src_ip }}\" }\n\n[[step]]\nid = \"check\"\nwake = { agent = \"shipwright\", instructions = \"A decoy fired. Check the machine its memo names, and report.\" }\n";
 
 /// gtm-traffic-refresh's revision 13, which runs, and 14, an agent's draft beside it (made up, as the list's row is).
-pub const GTM_LIVE: &str = "name = \"GTM traffic refresh\"\non = true\n\n[trigger]\nkind = \"schedule\"\ncron = \"0 6 * * 1\"\n\n[[step]]\nid = \"refresh\"\nwake = { agent = \"gtm\", instructions = \"Refresh last week's traffic numbers.\" }\n";
+pub const GTM_LIVE: &str = "name = \"GTM traffic refresh\"\non = true\n\n[trigger]\nkind = \"schedule\"\ncron = \"0 6 * * 1\"\n\n[[step]]\nid = \"refresh\"\nwake = { agent = \"gtm\", instructions = \"Refresh last week's traffic numbers.\" }\n\n[[step]]\nid = \"log\"\npost = { channel = \"#gtm-log\", text = \"Traffic refreshed.\" }\n";
 pub const GTM_DRAFT: &str = "name = \"GTM traffic refresh\"\non = true\n\n[trigger]\nkind = \"schedule\"\ncron = \"0 6 * * 1\"\n\n[[step]]\nid = \"refresh\"\nwake = { agent = \"gtm\", instructions = \"Refresh last week's traffic numbers, and say what moved.\" }\n\n[[step]]\nid = \"tell\"\npost = { channel = \"#gtm\", thread = \"Traffic\", text = \"Last week's numbers are in.\" }\n";
 
 /// A top-level line's value in a workflow's file (before its first table): `name = "x"` gives x.
@@ -442,6 +442,11 @@ impl WorkflowsFixture {
 
     fn answer_with(&self, details: &HashMap<String, crate::pb::GetWorkflowResponse>, row: Workflow, (revision, text, by): (i32, String, String)) -> crate::pb::GetWorkflowResponse {
         let mut got = details.get(&row.name).cloned().unwrap_or_default();
+        // core's diff comes only with a draft that waits beside the revision that runs
+        let waits = row.revision == revision && row.live_revision.is_some_and(|l| l != revision) && row.rejected_revision != Some(revision);
+        if !waits {
+            got.diff = Default::default();
+        }
         got.workflow = row.into();
         got.file = crate::from::<crate::pb::WorkflowFile>(serde_json::json!({"revision": revision, "text": text, "savedBy": {"id": format!("mem_{by}"), "name": by}})).into();
         got

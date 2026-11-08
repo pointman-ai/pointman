@@ -62,21 +62,220 @@ pub struct Graph {
 
 impl Graph {
     pub fn of(g: &pb::WorkflowGraph) -> Graph {
-        let nodes = g
-            .nodes
-            .iter()
-            .map(|n| Node {
-                id: n.id.clone(),
-                kind: n.kind.clone(),
-                with: n.with.as_option().map(json).and_then(|v| v.as_object().cloned()).unwrap_or_default(),
-            })
-            .collect();
-        let wires = g.wires.iter().map(|w| Wire { from: w.from.clone(), to: w.to.clone(), data: w.data, derived: w.derived }).collect();
-        Graph { nodes, wires }
+        Graph { nodes: g.nodes.iter().map(Node::of).collect(), wires: g.wires.iter().map(Wire::of).collect() }
     }
 
     pub fn node(&self, id: &str) -> Option<&Node> {
         self.nodes.iter().find(|n| n.id == id)
+    }
+}
+
+impl Node {
+    pub fn of(n: &pb::workflow_graph::Node) -> Node {
+        Node { id: n.id.clone(), kind: n.kind.clone(), with: n.with.as_option().map(json).and_then(|v| v.as_object().cloned()).unwrap_or_default() }
+    }
+}
+
+impl Wire {
+    pub fn of(w: &pb::workflow_graph::Wire) -> Wire {
+        Wire { from: w.from.clone(), to: w.to.clone(), data: w.data, derived: w.derived }
+    }
+
+    fn same(&self, o: &Wire) -> bool {
+        self.from == o.from && self.to == o.to
+    }
+}
+
+// ---- an agent's draft, and core's problems, on the graph
+
+/// What an agent's draft did to a node or a wire, against the revision that runs (Swift's `WorkflowGraphDiff.Mark`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Mark {
+    Added,
+    Changed,
+    Removed,
+}
+
+impl Mark {
+    /// + ~ −, on the node's mark
+    pub fn sign(self) -> &'static str {
+        match self {
+            Mark::Added => "+",
+            Mark::Changed => "~",
+            Mark::Removed => "−",
+        }
+    }
+
+    pub fn words(self) -> &'static str {
+        match self {
+            Mark::Added => "added",
+            Mark::Changed => "changed",
+            Mark::Removed => "removed",
+        }
+    }
+}
+
+/// An agent's draft against the revision that runs, as core works it out (GetWorkflow's `diff`; Swift's
+/// `WorkflowGraphDiff`): nodes added, removed (as they were: they aren't in the draft's graph) and changed (as the draft
+/// has them), and wires added and removed. Wires have no id: a wire is its two ends.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Diff {
+    /// the revision it's against: the one that runs
+    pub against: i32,
+    pub nodes_added: Vec<Node>,
+    pub nodes_removed: Vec<Node>,
+    pub nodes_changed: Vec<Node>,
+    pub wires_added: Vec<Wire>,
+    pub wires_removed: Vec<Wire>,
+}
+
+impl Diff {
+    pub fn of(d: &pb::WorkflowDiff) -> Diff {
+        Diff {
+            against: d.against,
+            nodes_added: d.nodes_added.iter().map(Node::of).collect(),
+            nodes_removed: d.nodes_removed.iter().map(Node::of).collect(),
+            nodes_changed: d.nodes_changed.iter().map(Node::of).collect(),
+            wires_added: d.wires_added.iter().map(Wire::of).collect(),
+            wires_removed: d.wires_removed.iter().map(Wire::of).collect(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.nodes_added.is_empty() && self.nodes_removed.is_empty() && self.nodes_changed.is_empty() && self.wires_added.is_empty() && self.wires_removed.is_empty()
+    }
+
+    pub fn node_mark(&self, id: &str) -> Option<Mark> {
+        let has = |v: &[Node]| v.iter().any(|n| n.id == id);
+        if has(&self.nodes_added) {
+            Some(Mark::Added)
+        } else if has(&self.nodes_changed) {
+            Some(Mark::Changed)
+        } else if has(&self.nodes_removed) {
+            Some(Mark::Removed)
+        } else {
+            None
+        }
+    }
+
+    pub fn wire_mark(&self, w: &Wire) -> Option<Mark> {
+        if self.wires_added.iter().any(|x| x.same(w)) {
+            Some(Mark::Added)
+        } else if self.wires_removed.iter().any(|x| x.same(w)) {
+            Some(Mark::Removed)
+        } else {
+            None
+        }
+    }
+
+    /// The draft's graph with what it removed put back, so the canvas draws all three (Swift's `drawn(over:)`).
+    pub fn drawn(&self, draft: &Graph) -> Graph {
+        let mut out = draft.clone();
+        for n in &self.nodes_removed {
+            if out.node(&n.id).is_none() {
+                out.nodes.push(n.clone());
+            }
+        }
+        for w in &self.wires_removed {
+            if !out.wires.iter().any(|x| x.same(w)) {
+                out.wires.push(w.clone());
+            }
+        }
+        out
+    }
+
+    /// What moved in a changed node, against the revision that runs: "kind if → foreach", "its literals changed:
+    /// text, channel"; without the old one, "its kind or literals changed" (Swift's `change(_:from:)`).
+    pub fn change(new: &Node, old: Option<&Node>) -> String {
+        const ANY: &str = "its kind or literals changed";
+        let Some(old) = old else { return ANY.into() };
+        if old.kind != new.kind {
+            return format!("kind {} → {}", old.kind, new.kind);
+        }
+        let mut keys: Vec<&String> = old.with.keys().chain(new.with.keys()).filter(|k| old.with.get(*k) != new.with.get(*k)).collect();
+        keys.sort();
+        keys.dedup();
+        if keys.is_empty() { ANY.into() } else { format!("its literals changed: {}", keys.iter().map(|k| k.as_str()).collect::<Vec<_>>().join(", ")) }
+    }
+
+    /// "2 nodes added, 1 changed, 1 removed · 3 wires added, 1 removed"
+    pub fn summary(&self) -> String {
+        let n = |count: usize, one: &str, many: &str| format!("{count} {}", if count == 1 { one } else { many });
+        let mut nodes: Vec<String> = vec![];
+        let mut wires: Vec<String> = vec![];
+        for (v, words) in [(self.nodes_added.len(), "added"), (self.nodes_changed.len(), "changed"), (self.nodes_removed.len(), "removed")] {
+            if v > 0 {
+                nodes.push(if nodes.is_empty() { format!("{} {words}", n(v, "node", "nodes")) } else { format!("{v} {words}") });
+            }
+        }
+        for (v, words) in [(self.wires_added.len(), "added"), (self.wires_removed.len(), "removed")] {
+            if v > 0 {
+                wires.push(if wires.is_empty() { format!("{} {words}", n(v, "wire", "wires")) } else { format!("{v} {words}") });
+            }
+        }
+        let parts: Vec<String> = [nodes.join(", "), wires.join(", ")].into_iter().filter(|s| !s.is_empty()).collect();
+        if parts.is_empty() { "No changes to the graph".into() } else { parts.join(" · ") }
+    }
+}
+
+/// Where a problem of core's is (its `at`; Swift's `WorkflowProblem.names`): a node (`ask`), a port (`ask.choice`), a
+/// wire (`ask.choice -> real.a`), a `{{ }}` (`{{ ask.choice }} in real.a`), a run-order loop (`p -> q -> p`), or the
+/// whole file (`graph`, or nothing), which is listed and not marked.
+#[derive(Clone, Debug, PartialEq)]
+pub enum At {
+    Whole,
+    /// a node or one of its ports
+    Node(String),
+    Wire { from: String, to: String },
+    Ref { from: String, into: String },
+    Cycle(Vec<String>),
+}
+
+impl At {
+    pub fn of(at: &str) -> At {
+        let at = at.trim();
+        if at.is_empty() || at == "graph" {
+            return At::Whole;
+        }
+        if let Some(rest) = at.strip_prefix("{{")
+            && let Some((inner, into)) = rest.split_once("}}")
+            && let Some(into) = into.trim_start().strip_prefix("in ")
+        {
+            let (from, into) = (inner.trim(), into.trim());
+            let word = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.');
+            if word(from) && word(into) {
+                return At::Ref { from: from.into(), into: into.into() };
+            }
+        }
+        let parts: Vec<&str> = at.split(" -> ").collect();
+        if parts.len() == 2 && parts.iter().all(|p| p.contains('.')) && !at.starts_with("{{") {
+            return At::Wire { from: parts[0].into(), to: parts[1].into() };
+        }
+        if parts.len() > 1 && !parts.iter().any(|p| p.contains('.') || p.is_empty()) {
+            return At::Cycle(parts.into_iter().map(String::from).collect());
+        }
+        At::Node(at.into())
+    }
+
+    /// It's about this node: it, one of its ports, a wire or `{{ }}` into it, or a loop through it.
+    pub fn names_node(&self, id: &str) -> bool {
+        match self {
+            At::Whole => false,
+            At::Wire { to, .. } => node_of(to) == id,
+            At::Ref { into, .. } => node_of(into) == id,
+            At::Cycle(c) => c.iter().any(|n| n == id),
+            At::Node(at) => at == id || at.strip_prefix(id).is_some_and(|r| r.starts_with('.')),
+        }
+    }
+
+    /// It's about this wire.
+    pub fn names_wire(&self, w: &Wire) -> bool {
+        match self {
+            At::Wire { from, to } => w.from == *from && w.to == *to,
+            At::Ref { from, into } => w.derived && w.from == *from && w.to == *into,
+            At::Cycle(c) if !w.data => c.windows(2).any(|p| p[0] == w.from_node() && p[1] == w.to_node()),
+            _ => false,
+        }
     }
 }
 
@@ -778,5 +977,83 @@ mod tests {
         l2.placed.get_mut("check").unwrap().frame.y = 300.;
         let back = l2.route(g.wires.iter().find(|w| w.from == "say.done").unwrap()).unwrap();
         assert_eq!(back.segs.len(), 4);
+    }
+
+    /// Swift's stand-in draft (alert triage, against revision 3): its marks, the draft drawn with what it removed put
+    /// back, the summary's words, and what moved in a changed node
+    #[test]
+    fn a_drafts_diff_marks_its_nodes_and_wires_as_swift_does() {
+        let n = |id: &str, kind: &str, with: serde_json::Value| Node { id: id.into(), kind: kind.into(), with: with.as_object().cloned().unwrap_or_default() };
+        let wire = |from: &str, to: &str| Wire { from: from.into(), to: to.into(), data: false, derived: false };
+        let p_new = n("p", "post", serde_json::json!({"channel": "#alerts", "text": "Low alert: {{ ttl.value }}"}));
+        let d = Diff {
+            against: 3,
+            nodes_added: vec![n("n", "needs_you", serde_json::json!({"person": "james"}))],
+            nodes_removed: vec![n("w", "wake", serde_json::json!({"agent": "oncall"}))],
+            nodes_changed: vec![p_new.clone()],
+            wires_added: vec![wire("i.true", "n.in")],
+            wires_removed: vec![wire("i.true", "w.in")],
+        };
+        assert_eq!((d.node_mark("n"), d.node_mark("p"), d.node_mark("w"), d.node_mark("i")), (Some(Mark::Added), Some(Mark::Changed), Some(Mark::Removed), None));
+        assert_eq!(d.wire_mark(&wire("i.true", "n.in")), Some(Mark::Added));
+        assert_eq!(d.wire_mark(&Wire { data: true, ..wire("i.true", "w.in") }), Some(Mark::Removed), "a wire is its two ends");
+        assert_eq!(d.wire_mark(&wire("t.fire", "i.in")), None);
+        let draft = Graph { nodes: vec![n("i", "if", serde_json::json!({})), n("n", "needs_you", serde_json::json!({})), p_new.clone()], wires: vec![wire("i.true", "n.in")] };
+        let drawn = d.drawn(&draft);
+        assert_eq!(drawn.nodes.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["i", "n", "p", "w"], "the removed one put back");
+        assert_eq!(drawn.wires.len(), 2);
+        assert_eq!(d.drawn(&drawn), drawn, "once");
+        assert_eq!(d.summary(), "1 node added, 1 changed, 1 removed · 1 wire added, 1 removed");
+        assert_eq!(Diff { nodes_changed: vec![p_new.clone(), p_new.clone()], ..Default::default() }.summary(), "2 nodes changed");
+        assert_eq!(Diff::default().summary(), "No changes to the graph");
+        assert!(Diff::default().is_empty() && !d.is_empty());
+        let p_old = n("p", "post", serde_json::json!({"channel": "#alerts", "text": "Alert: {{ ttl.value }}"}));
+        assert_eq!(Diff::change(&p_new, Some(&p_old)), "its literals changed: text");
+        assert_eq!(Diff::change(&p_new, Some(&n("p", "wake", serde_json::json!({})))), "kind wake → post");
+        assert_eq!(Diff::change(&p_new, None), "its kind or literals changed");
+        assert_eq!(Diff::change(&p_new, Some(&p_new)), "its kind or literals changed");
+        assert_eq!([Mark::Added, Mark::Changed, Mark::Removed].map(Mark::sign), ["+", "~", "−"]);
+    }
+
+    /// Where a problem is, as Swift reads its `at`: a node or its port, a wire, a `{{ }}`, a run-order loop, or the
+    /// whole file (listed, never marked)
+    #[test]
+    fn a_problems_place_names_its_nodes_and_wires_as_swift_reads_it() {
+        let w = |from: &str, to: &str, data: bool, derived: bool| Wire { from: from.into(), to: to.into(), data, derived };
+        let node = At::of("ask");
+        assert!(node.names_node("ask") && !node.names_node("as") && !node.names_node("ask2"));
+        assert!(At::of("ask.choice").names_node("ask"), "a port is its node's");
+        assert!(!At::of("ask.choice").names_wire(&w("ask.choice", "real.a", true, false)));
+        let wire = At::of("ask.choice -> real.a");
+        assert_eq!(wire, At::Wire { from: "ask.choice".into(), to: "real.a".into() });
+        assert!(wire.names_node("real") && !wire.names_node("ask"), "a wire's problem is the node it goes into");
+        assert!(wire.names_wire(&w("ask.choice", "real.a", true, false)) && !wire.names_wire(&w("ask.choice", "real.b", true, false)));
+        let r = At::of("{{ ttl.value }} in p.text");
+        assert_eq!(r, At::Ref { from: "ttl.value".into(), into: "p.text".into() });
+        assert!(r.names_node("p") && r.names_wire(&w("ttl.value", "p.text", true, true)) && !r.names_wire(&w("ttl.value", "p.text", true, false)), "only the wire its {{ }} made");
+        let cycle = At::of("p -> q -> p");
+        assert_eq!(cycle, At::Cycle(vec!["p".into(), "q".into(), "p".into()]));
+        assert!(cycle.names_node("q") && !cycle.names_node("r"));
+        assert!(cycle.names_wire(&w("q.done", "p.in", false, false)) && !cycle.names_wire(&w("q.out", "p.in", true, false)), "its run-order wires");
+        for whole in ["", "graph", "  "] {
+            assert_eq!(At::of(whole), At::Whole);
+            assert!(!At::of(whole).names_node("graph"));
+        }
+    }
+
+    /// The fixture's draft (gtm-traffic-refresh 14 beside 13): core's diff comes with the draft, the revision that
+    /// runs has its own graph and no diff
+    #[test]
+    fn the_fixtures_draft_comes_with_its_diff_and_the_live_revisions_graph() {
+        let b = FixtureBoard::new();
+        let got = b.workflow("gtm-traffic-refresh").unwrap();
+        let d = Diff::of(got.diff.as_option().unwrap());
+        assert_eq!((d.against, d.summary().as_str()), (13, "1 node added, 1 changed, 1 removed · 1 wire added, 1 removed"));
+        let live = b.workflow_revision("gtm-traffic-refresh", 13).unwrap();
+        assert!(live.diff.as_option().is_none(), "the one that runs has no diff");
+        let was = Graph::of(live.graph.as_option().unwrap());
+        let now = Graph::of(got.graph.as_option().unwrap());
+        assert_eq!(Diff::change(now.node("refresh").unwrap(), was.node("refresh")), "its literals changed: instructions");
+        assert!(b.workflow("canary").unwrap().diff.as_option().is_none(), "no draft, no diff");
     }
 }

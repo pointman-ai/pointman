@@ -2346,7 +2346,11 @@ impl Board for FixtureBoard {
 
     fn workflow_revision(&self, name: &str, revision: i32) -> Option<GetWorkflowResponse> {
         let f = workflows::fixture();
-        self.wf.revision_of(&f.workflows, &f.details, name, revision)
+        let mut got = self.wf.revision_of(&f.workflows, &f.details, name, revision)?;
+        if let Some(g) = f.kept.get(&(name.to_string(), revision)) {
+            got.graph = g.clone().into();
+        }
+        Some(got)
     }
 
     fn test_workflow_text(&mut self, name: &str, text: &str) -> Result<u64, String> {
