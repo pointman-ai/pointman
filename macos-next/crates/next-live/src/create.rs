@@ -24,7 +24,7 @@ fn call<T: serde::de::DeserializeOwned>(client: &Client, method: &str, req: Valu
 }
 
 /// A retry of the same thread answers with the one made the first time (Swift's `key`: a UUID).
-fn request_id() -> String {
+pub(crate) fn request_id() -> String {
     let mut b = [0u8; 16];
     OsRng.fill_bytes(&mut b);
     b.iter().map(|x| format!("{x:02x}")).collect()

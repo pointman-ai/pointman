@@ -84,8 +84,11 @@ fn keys_move_open_and_page(cx: &mut TestAppContext) {
     // r: a workflow's runs
     cx.simulate_keystrokes("shift-g");
     v.read_with(cx, |v, _| assert_eq!(v.selected().unwrap().name, "spark-pr-cleanup"));
+    // Space: switching it asks first (ask.rs), and Esc cancels
     cx.simulate_keystrokes("space");
-    v.read_with(cx, |v, _| assert!(v.status.contains("isn't built yet"), "{}", v.status));
+    v.read_with(cx, |v, _| assert!(matches!(v.ask, Some(ask::Ask::Off { .. } | ask::Ask::On { .. })), "{:?}", v.ask));
+    cx.simulate_keystrokes("escape");
+    v.read_with(cx, |v, _| assert!(v.ask.is_none()));
 }
 
 #[gpui::test]
@@ -186,5 +189,135 @@ fn the_trees_focus_is_the_search_while_it_has_the_keys(cx: &mut TestAppContext) 
         window.focus(&v.read(cx).focus);
         window.draw(cx).clear();
         assert_ne!(next_ui::a11y::focused(cx, window), accesskit::NodeId(0), "the list has it");
+    });
+}
+
+// ---- switching, testing and deleting (ask.rs)
+
+fn open_with(cx: &mut TestAppContext) -> (Entity<WorkflowsView>, std::rc::Rc<std::cell::RefCell<next_board::FixtureBoard>>, &mut VisualTestContext) {
+    cx.update(|cx| {
+        next_theme::install(cx, "night");
+        next_ui::text_input::bind_keys(cx);
+    });
+    let f = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+    let board: next_board::SharedBoard = f.clone();
+    let (v, cx) = cx.add_window_view(|_, cx| WorkflowsHost(view(board, cx)));
+    let inner = v.read_with(cx, |h, _| h.0.clone());
+    cx.update(|window, cx| window.focus(&inner.focus_handle(cx)));
+    cx.run_until_parked();
+    (inner, f, cx)
+}
+
+fn press(cx: &mut VisualTestContext, keys: &str) {
+    cx.simulate_keystrokes(keys);
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear());
+}
+
+fn shown(v: &Entity<WorkflowsView>, cx: &mut VisualTestContext) -> Option<ask::Shown> {
+    v.read_with(cx, |v, _| v.ask.as_ref().map(|a| a.shown(&*v.board.borrow())))
+}
+
+fn on(f: &std::rc::Rc<std::cell::RefCell<next_board::FixtureBoard>>, name: &str) -> Option<bool> {
+    use next_board::Board;
+    f.borrow().workflows().iter().find(|w| w.name == name).map(|w| w.on)
+}
+
+#[gpui::test]
+fn space_on_one_thats_on_asks_first_and_return_switches_it_off(cx: &mut TestAppContext) {
+    let (v, f, cx) = open_with(cx);
+    assert_eq!(v.read_with(cx, |v, _| v.selected().unwrap().name.clone()), "canary");
+    press(cx, "space");
+    let s = shown(&v, cx).expect("the question");
+    assert_eq!((s.title.as_str(), s.yes), ("Switch off Canary fired?", Some("Switch off")));
+    assert_eq!(s.words, ["It stops running, and its runs waiting on an answer end."]);
+    let frag = cx.update(|_, cx| v.read(cx).fragment(cx));
+    assert_eq!(frag.focus, Some(NodeId(A_ASK_YES)), "its yes has the focus, as an alert's default");
+    let d = frag.nodes.iter().find(|(id, _)| id.0 == A_ASK).map(|(_, n)| n.clone()).unwrap();
+    assert_eq!((d.role(), d.label()), (Role::Dialog, Some("Switch off Canary fired?")));
+    // modal: j does nothing under it
+    press(cx, "j");
+    assert_eq!(v.read_with(cx, |v, _| v.selected().unwrap().name.clone()), "canary");
+    assert_eq!(on(&f, "canary"), Some(true), "nothing yet");
+    press(cx, "enter");
+    assert!(v.read_with(cx, |v, _| v.ask.is_none()));
+    assert_eq!(on(&f, "canary"), Some(false), "off at once");
+    assert!(f.borrow().wf.acts[0].starts_with("SaveWorkflow canary on=false revision="), "{:?}", f.borrow().wf.acts);
+    v.read_with(cx, |v, _| assert!(!v.selected().unwrap().on, "the row says off"));
+}
+
+#[gpui::test]
+fn space_on_one_thats_off_shows_what_each_step_would_do_then_switches_it_on(cx: &mut TestAppContext) {
+    let (v, f, cx) = open_with(cx);
+    {
+        use next_board::Board;
+        f.borrow_mut().switch_workflow("canary", false).unwrap();
+    }
+    v.update(cx, |v, cx| v.reload(cx));
+    press(cx, "space");
+    let s = shown(&v, cx).expect("the summary");
+    assert_eq!((s.title.as_str(), s.yes), ("Switch on Canary fired?", Some("Switch on · runs as you")));
+    assert!(!s.steps.is_empty() && s.steps[0].starts_with("1. "), "{:?}", s.steps);
+    assert_eq!(f.borrow().wf.acts[1], "TestWorkflow canary text(on=true)", "the file as it would be saved");
+    press(cx, "escape");
+    assert_eq!((v.read_with(cx, |v, _| v.ask.is_none()), on(&f, "canary")), (true, Some(false)), "Esc: nothing switched");
+    press(cx, "space");
+    press(cx, "enter");
+    assert_eq!(on(&f, "canary"), Some(true));
+    assert!(f.borrow().wf.acts.last().unwrap().starts_with("SaveWorkflow canary on=true"));
+}
+
+#[gpui::test]
+fn t_tries_the_saved_file_and_says_nothing_was_done(cx: &mut TestAppContext) {
+    let (v, f, cx) = open_with(cx);
+    press(cx, "t");
+    let s = shown(&v, cx).expect("the dry run");
+    assert_eq!((s.title.as_str(), s.yes, s.no), ("Test Canary fired", None, "Close"));
+    assert!(s.words[0].starts_with("A dry run with this event: ") && s.words[0].ends_with(". Nothing was done."), "{:?}", s.words);
+    assert!(!s.steps.is_empty());
+    assert_eq!(cx.update(|_, cx| v.read(cx).fragment(cx)).focus, Some(NodeId(A_ASK_NO)), "Close has the focus");
+    press(cx, "enter");
+    assert!(v.read_with(cx, |v, _| v.ask.is_none()), "Return closes it");
+    assert_eq!(f.borrow().wf.acts, ["TestWorkflow canary"]);
+    assert_eq!(on(&f, "canary"), Some(true));
+}
+
+#[gpui::test]
+fn d_d_asks_esc_cancels_and_return_deletes_it_the_keys_staying_put(cx: &mut TestAppContext) {
+    let (v, f, cx) = open_with(cx);
+    press(cx, "j");
+    let second = v.read_with(cx, |v, _| v.selected().unwrap().name.clone());
+    press(cx, "d d");
+    let s = shown(&v, cx).expect("the question");
+    assert!(s.title.starts_with("Delete ") && s.title.ends_with('?'), "{}", s.title);
+    assert_eq!(s.words, ["Its revisions, what its trigger saw and its runs go with it. Its webhook's address stops working."]);
+    press(cx, "escape");
+    assert!(on(&f, &second).is_some(), "Esc: still there");
+    press(cx, "d d");
+    press(cx, "enter");
+    assert_eq!(on(&f, &second), None, "gone at once");
+    v.read_with(cx, |v, _| {
+        assert_eq!(v.rows.len(), 13);
+        assert_eq!(v.cursor, 1, "the keys stay at its place: on the one after it");
+    });
+    assert_eq!(f.borrow().wf.acts, [format!("DeleteWorkflow {second}")]);
+}
+
+#[gpui::test]
+fn a_delete_core_turns_down_comes_back_and_says_why_at_the_foot(cx: &mut TestAppContext) {
+    let (v, f, cx) = open_with(cx);
+    f.borrow_mut().wf.refuse = Some("canary isn't archived: archive it first".into());
+    press(cx, "d d");
+    press(cx, "enter");
+    assert_eq!(on(&f, "canary"), None);
+    let lines = {
+        use next_board::Board;
+        f.borrow_mut().take_refused()
+    };
+    assert_eq!(lines, ["Couldn't delete Canary fired: canary isn't archived: archive it first"]);
+    v.update(cx, |v, cx| v.refused(lines[0].clone(), cx));
+    v.read_with(cx, |v, _| {
+        assert_eq!(v.rows.len(), 14, "back");
+        assert_eq!(v.status, "Couldn't delete Canary fired: canary isn't archived: archive it first");
     });
 }

@@ -26,6 +26,7 @@ pub mod config_writes;
 pub use config_writes::{CONFIG_CONFLICT, CONFIG_REFUSED};
 pub mod controlled;
 pub mod create;
+pub mod file_writes;
 pub mod files;
 pub mod machines;
 pub mod mcp_writes;
@@ -36,12 +37,14 @@ pub mod task_writes;
 pub mod terminal_stream;
 pub mod today;
 pub mod trace_pages;
+pub mod workflow_writes;
 pub mod writes;
 pub use pane_input::{PaneAnswer, PaneInput, WAITS, pane_closed};
 pub use terminal_stream::{TermFrame, TermInput, TerminalStream};
 pub use today::TodayAnswer;
 pub use pins::Pin;
 pub use mcp_writes::McpDraft;
+pub use file_writes::{DELETE_REFUSED, SHARE_REFUSED, ShareTo};
 pub use task_writes::{PlanEnd, Ymd};
 
 /// What the sidebar's badges say.
@@ -904,6 +907,27 @@ pub trait Board {
     fn workflow_schema(&self) -> WorkflowSchema {
         WorkflowSchema::default()
     }
+    /// Switches a workflow on or off as you (Swift's list: a person's `SaveWorkflow` of its file with its `on` line
+    /// set, at the revision read): `workflows()` shows it at once, core is told after. One core turns down is put back,
+    /// unless it's been switched again since, and its line ("Couldn't switch canary off: …") waits in `take_refused`.
+    fn switch_workflow(&mut self, _name: &str, _on: bool) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// A dry run (`TestWorkflow`): what each step would do with the last event its trigger saw, nothing done. `on`:
+    /// of the file as switching it would save it (Swift's switch-on summary); None: as it's saved. Its answer comes by
+    /// the ticket (`tested`).
+    fn test_workflow(&mut self, _name: &str, _on: Option<bool>) -> Result<u64, String> {
+        Err(writes::CANT.into())
+    }
+    /// a dry run's answer, by its ticket: None while it's on its way
+    fn tested(&self, _ticket: u64) -> Option<Result<workflow_writes::DryRun, String>> {
+        None
+    }
+    /// Deletes a workflow (`DeleteWorkflow`; Swift asks first): gone from `workflows()` at once; one core turns down
+    /// (core deletes only an archived one, by the workspace's owners) comes back, its line in `take_refused`.
+    fn delete_workflow(&mut self, _name: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
 
     // ---- files (next-files). A board without files has none.
 
@@ -940,6 +964,18 @@ pub trait Board {
     /// cache in the background, then refreshes)
     fn media(&self, _rendition: &Rendition) -> Option<std::path::PathBuf> {
         None
+    }
+    /// Files' Delete from Board… (DeleteFile; file_writes.rs): the file, every version and note, gone at once from the
+    /// files lists and from posts' files, then core; the Mac's own file isn't touched. One core turns down is put back,
+    /// and its line ("Couldn't delete it: …") waits in `take_refused`. An Err: nothing changed or sent.
+    fn delete_file(&mut self, _file: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Files' Share to a Thread… (CreatePost, or CreateThread for a new one): the file at `version` (the latest when
+    /// None) with the words, shown at once in that thread, then core. One core turns down is taken back, and its line
+    /// ("Couldn't share it: …") waits in `take_refused`. An Err: nothing changed or sent.
+    fn share_file(&mut self, _file: &str, _version: Option<&str>, _to: ShareTo, _text: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
     }
 }
 
@@ -1017,6 +1053,8 @@ pub struct FixtureBoard {
     pub workspace: FixtureWorkspace,
     /// machines' keep-awake changes (awake.rs)
     pub awake: awake::AwakeFixture,
+    /// workflows switched, tested and deleted here (workflow_writes.rs)
+    pub wf: workflow_writes::WorkflowsFixture,
     /// everything added to the workspace (ListExtensions), MCP servers' saves and removals applied (mcp_writes.rs)
     pub extensions: Vec<Extension>,
 }
@@ -1177,7 +1215,7 @@ impl FixtureBoard {
             ("thr_30003".to_string(), response_of(BLOCKS))];
         FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), mac_updates: true, config_device: Some("mac-m4".into()),
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
-            machines: Default::default(), controlled: controlled_from_env(), status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default(), extensions: settings_fixture::extensions() }
+            machines: Default::default(), controlled: controlled_from_env(), status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default(), extensions: settings_fixture::extensions(), wf: Default::default() }
     }
 
     /// The inputs answered as taken so far, applied to the panes' content as an extension would: a row ticked, a form's
@@ -1984,7 +2022,13 @@ impl Board for FixtureBoard {
         if self.awake.take_turned_down() {
             self.changes += 1;
         }
-        self.take_turned_down()
+        let mut lines = self.take_turned_down();
+        let flows = self.wf.take_turned_down();
+        if !flows.is_empty() {
+            self.changes += 1;
+        }
+        lines.extend(flows);
+        lines
     }
 
     fn today(&self) -> Option<today::Today> {
@@ -2146,6 +2190,14 @@ impl Board for FixtureBoard {
         self.files.media(rendition)
     }
 
+    fn delete_file(&mut self, file: &str) -> Result<(), String> {
+        self.write_delete_file(file)
+    }
+
+    fn share_file(&mut self, file: &str, version: Option<&str>, to: ShareTo, text: &str) -> Result<(), String> {
+        self.write_share_file(file, version, to, text)
+    }
+
     fn read(&mut self, thread: &str) {
         for (c, t) in self.threads.iter_mut() {
             if t.id == thread && (t.unread > 0 || t.mentions > 0) {
@@ -2173,7 +2225,30 @@ impl Board for FixtureBoard {
     }
 
     fn workflows(&self) -> Vec<Workflow> {
-        workflows::fixture().workflows.clone()
+        self.wf.list(&workflows::fixture().workflows)
+    }
+
+    fn switch_workflow(&mut self, name: &str, on: bool) -> Result<(), String> {
+        self.wf.switch(&workflows::fixture().workflows, name, on)?;
+        self.changes += 1;
+        Ok(())
+    }
+
+    fn test_workflow(&mut self, name: &str, on: Option<bool>) -> Result<u64, String> {
+        let graph = workflows::fixture().details.get(name).and_then(|d| d.graph.as_option());
+        let t = self.wf.test(graph, name, on);
+        self.changes += 1;
+        Ok(t)
+    }
+
+    fn tested(&self, ticket: u64) -> Option<Result<workflow_writes::DryRun, String>> {
+        self.wf.tested(ticket)
+    }
+
+    fn delete_workflow(&mut self, name: &str) -> Result<(), String> {
+        self.wf.delete(&workflows::fixture().workflows, name)?;
+        self.changes += 1;
+        Ok(())
     }
 
     fn workflow(&self, name: &str) -> Option<GetWorkflowResponse> {

@@ -9,6 +9,7 @@
 //! back to the list. Data comes from the `Board`; sizes are rems; colours are `palette(cx)`; the accessibility tree's
 //! node ids are 170,000 to 179,999.
 
+pub mod ask;
 mod canvas;
 pub mod graph;
 pub mod words;
@@ -45,6 +46,10 @@ pub const A_STEP: u64 = 172_000; // + step card
 pub const A_RUN: u64 = 173_000; // + run
 pub const A_RUN_EVENT: u64 = 174_000; // + run: its event's fold
 pub const A_EVENT: u64 = 175_000; // + event
+pub const A_ASK: u64 = 177_000; // the question or dry run over the list
+pub const A_ASK_YES: u64 = 177_001;
+pub const A_ASK_NO: u64 = 177_002;
+pub const A_ASK_LINE: u64 = 177_100; // + a step's line
 pub const A_END: u64 = 180_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -189,6 +194,8 @@ pub struct WorkflowsView {
     focus_rows: bool,
     /// a line at the foot: a sequence's keys so far, or what isn't built yet
     pub status: String,
+    /// a question or a dry run over the list (ask.rs): Return says yes, Esc cancels
+    pub ask: Option<ask::Ask>,
     /// now, for "3 h ago": the clock's, or a test's
     pub now: i64,
     pub(crate) scroll: ScrollHandle,
@@ -240,6 +247,7 @@ pub fn view(board: SharedBoard, cx: &mut App) -> Entity<WorkflowsView> {
             area: Area::List,
             focus_rows: false,
             status: String::new(),
+            ask: None,
             now,
             scroll: ScrollHandle::new(),
             rects: Rects::default(),
@@ -282,6 +290,73 @@ impl WorkflowsView {
             o.page = page;
             self.open = Some(o);
         }
+        cx.notify();
+    }
+
+    /// The rows as the board has them now (a write shown, or put back), the keys where they were: on the same
+    /// workflow, or at the same place when it's gone.
+    fn read_rows(&mut self) {
+        let at = self.cursor;
+        let keep = self.selected().map(|w| w.name.clone());
+        self.rows = self.board.borrow().workflows();
+        self.refilter();
+        if keep.is_some() && self.selected().map(|w| &w.name) != keep.as_ref() {
+            self.cursor = at.min(self.shown.len().saturating_sub(1));
+        }
+        if let Some(o) = &self.open
+            && !self.rows.iter().any(|w| w.name == o.name)
+        {
+            self.open = None;
+            self.area = Area::List;
+        }
+    }
+
+    /// A question or a dry run up over the list; while its answer's on its way, it's looked for every 100 ms.
+    pub fn ask_open(&mut self, a: ask::Ask, cx: &mut Context<Self>) {
+        self.ask = Some(a);
+        self.status.clear();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
+                let waiting = this.update(cx, |v, cx| {
+                    let waiting = v.ask.as_ref().is_some_and(|a| a.shown(&*v.board.borrow()).waiting);
+                    cx.notify();
+                    waiting
+                });
+                if !matches!(waiting, Ok(true)) {
+                    return;
+                }
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Return on the question: switched, or deleted (shown at once); a dry run closes.
+    pub fn ask_yes(&mut self, cx: &mut Context<Self>) {
+        let Some(a) = self.ask.clone() else { return };
+        let (line, done) = a.yes(&mut *self.board.borrow_mut());
+        if done {
+            self.ask = None;
+        }
+        if let Some(l) = line {
+            self.status = l;
+        }
+        self.read_rows();
+        cx.notify();
+    }
+
+    /// Esc (or Cancel): nothing done.
+    pub fn ask_no(&mut self, cx: &mut Context<Self>) {
+        self.ask = None;
+        cx.notify();
+    }
+
+    /// A switch or a delete core turned down, put back already (the app takes it from the board and hands it here):
+    /// says why at the foot, the rows as they are again.
+    pub fn refused(&mut self, line: String, cx: &mut Context<Self>) {
+        self.status = line;
+        self.read_rows();
         cx.notify();
     }
 
@@ -392,6 +467,15 @@ impl WorkflowsView {
     /// letter typed in the list goes to the search. True: it was ours.
     pub fn on_key(&mut self, ks: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(stroke) = Stroke::from_gpui(ks) else { return false };
+        if self.ask.is_some() {
+            // modal, as Swift's alert and sheet: Return says yes, Esc cancels, the rest do nothing
+            match stroke.key.as_str() {
+                "enter" if stroke.mods == 0 => self.ask_yes(cx),
+                "escape" if stroke.mods == 0 => self.ask_no(cx),
+                _ => {}
+            }
+            return true;
+        }
         let now = Instant::now();
         if self.area == Area::Search {
             // Esc is the input's (it says `Escaped`, handled once, where the field is made)
@@ -541,10 +625,23 @@ impl WorkflowsView {
                 self.area = Area::Detail;
                 true
             }
-            "workflows.toggle" => not_yet(self, "Switching one on or off"),
+            "workflows.toggle" | "workflows.test" | "workflows.delete" => {
+                let Some(w) = self.selected().cloned() else { return false };
+                let asked = match id {
+                    "workflows.toggle" => ask::Ask::switch(&mut *self.board.borrow_mut(), &w),
+                    "workflows.test" => ask::Ask::test(&mut *self.board.borrow_mut(), &w),
+                    _ => Ok(ask::Ask::delete(&w)),
+                };
+                match asked {
+                    Ok(a) => self.ask_open(a, cx),
+                    Err(e) => {
+                        self.status = e;
+                        return false;
+                    }
+                }
+                true
+            }
             "workflows.new" => not_yet(self, "Making a workflow"),
-            "workflows.test" => not_yet(self, "Testing"),
-            "workflows.delete" => not_yet(self, "Deleting"),
             "workflows.save" | "workflows.run_test" | "workflows.add_step" | "workflows.trigger" | "workflows.as_text"
             | "workflows.switch_file" | "workflows.reject" => not_yet(self, "That"),
             _ if id.starts_with("graph.") => self.graph_key(id),
@@ -1314,6 +1411,75 @@ impl Render for WorkflowsView {
             .child(track(&self.rects, A_ROOT))
             .child(div().flex().flex_1().min_h_0().child(list).child(detail))
             .when(!status.is_empty(), |d| d.child(div().px(rems(0.75)).py(rems(0.25)).border_t_1().border_color(p.edge).text_xs().text_color(p.warm).child(status)))
+            .children(self.ask_el(&p, cx))
+    }
+}
+
+impl WorkflowsView {
+    /// The question or dry run over the list: its title, words, each step's line, Cancel and its yes. Modal: a click
+    /// beside it reaches nothing under it.
+    fn ask_el(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let a = self.ask.as_ref()?;
+        let shown = a.shown(&*self.board.borrow());
+        let danger = matches!(a, ask::Ask::Delete { .. } | ask::Ask::Off { .. });
+        let button = |id: &'static str, n: u64, words: &'static str, default: bool| {
+            div()
+                .id(id)
+                .relative()
+                .px(rems(0.75))
+                .py(rems(0.25))
+                .rounded_md()
+                .cursor_pointer()
+                .text_sm()
+                .font_weight(if default { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                .bg(if default { if danger { p.alert } else { p.accent } } else { p.edge })
+                .text_color(if default { if danger { p.alert_ink } else { p.ink } } else { p.text })
+                .child(track(&self.rects, n))
+                .child(words)
+        };
+        let mut row = div().flex().justify_end().gap(rems(0.5)).pt(rems(0.5)).child(
+            button("workflow-ask-no", A_ASK_NO, shown.no, shown.yes.is_none()).on_click(cx.listener(|v, _, _, cx| v.ask_no(cx))),
+        );
+        if let Some(yes) = shown.yes {
+            row = row.child(button("workflow-ask-yes", A_ASK_YES, yes, true).on_click(cx.listener(|v, _, _, cx| v.ask_yes(cx))));
+        }
+        let card = div()
+            .relative()
+            .w(rems(30.))
+            .max_h(rems(30.))
+            .p(rems(1.))
+            .flex()
+            .flex_col()
+            .gap(rems(0.5))
+            .rounded_lg()
+            .border_1()
+            .border_color(p.edge)
+            .bg(p.top)
+            .shadow_lg()
+            .child(track(&self.rects, A_ASK))
+            .child(div().font_weight(FontWeight::BOLD).child(shown.title.clone()))
+            .children(shown.words.iter().map(|t| div().text_sm().text_color(p.dim).child(t.clone())))
+            .child(
+                div().id("workflow-ask-steps").flex().flex_col().gap(rems(0.25)).overflow_y_scroll().children(
+                    shown.steps.iter().enumerate().map(|(i, l)| div().relative().text_sm().child(track(&self.rects, A_ASK_LINE + i as u64)).child(l.clone())),
+                ),
+            )
+            .child(row);
+        Some(
+            div()
+                .id("workflow-ask")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .occlude()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(Rgba { a: 0.5, ..p.bottom })
+                .child(card)
+                .into_any_element(),
+        )
     }
 }
 
@@ -1478,12 +1644,45 @@ impl Screen for WorkflowsView {
             nodes.push((NodeId(A_DETAIL), detail));
             root_kids.push(NodeId(A_DETAIL));
         }
+        let mut focus = (self.area == Area::Search).then_some(NodeId(A_SEARCH));
+        if let Some(a) = &self.ask {
+            let shown = a.shown(&*self.board.borrow());
+            let mut kids = vec![];
+            for (i, l) in shown.steps.iter().enumerate() {
+                let mut n = Node::new(Role::Label);
+                n.set_label(l.clone());
+                bounds(A_ASK_LINE + i as u64, &mut n);
+                nodes.push((NodeId(A_ASK_LINE + i as u64), n));
+                kids.push(NodeId(A_ASK_LINE + i as u64));
+            }
+            let mut buttons = vec![(A_ASK_NO, shown.no)];
+            if let Some(y) = shown.yes {
+                buttons.push((A_ASK_YES, y));
+            }
+            for (id, words) in &buttons {
+                let mut b = Node::new(Role::Button);
+                b.set_label(*words);
+                b.add_action(A11yAction::Click);
+                bounds(*id, &mut b);
+                nodes.push((NodeId(*id), b));
+                kids.push(NodeId(*id));
+            }
+            let mut d = Node::new(Role::Dialog);
+            d.set_label(shown.title.clone());
+            d.set_description(shown.words.join(" "));
+            d.set_children(kids);
+            bounds(A_ASK, &mut d);
+            nodes.push((NodeId(A_ASK), d));
+            root_kids.push(NodeId(A_ASK));
+            // its default has the focus, as an alert's: the yes, else Cancel or Close
+            focus = Some(NodeId(if shown.yes.is_some() { A_ASK_YES } else { A_ASK_NO }));
+        }
         let mut root = Node::new(Role::Group);
         root.set_label("Workflows");
         root.set_children(root_kids);
         bounds(A_ROOT, &mut root);
         nodes.push((NodeId(A_ROOT), root));
-        Fragment { root: NodeId(A_ROOT), nodes, focus: (self.area == Area::Search).then_some(NodeId(A_SEARCH)) }
+        Fragment { root: NodeId(A_ROOT), nodes, focus }
     }
 
     fn act(&mut self, req: &accesskit::ActionRequest, cx: &mut Context<Self>) -> bool {
@@ -1492,6 +1691,10 @@ impl Screen for WorkflowsView {
             return false;
         }
         match (req.action, id) {
+            (A11yAction::Click, A_ASK_YES) if self.ask.is_some() => self.ask_yes(cx),
+            (A11yAction::Click, A_ASK_NO) if self.ask.is_some() => self.ask_no(cx),
+            // while it's up, nothing under it
+            _ if self.ask.is_some() => return false,
             (A11yAction::SetValue, A_SEARCH) => {
                 if let Some(ActionData::Value(v)) = &req.data {
                     let v = v.to_string();

@@ -8,6 +8,7 @@
 mod awake;
 mod config_writes;
 mod create;
+mod file_writes;
 pub mod local;
 mod mcp_writes;
 pub mod open;
@@ -22,6 +23,7 @@ mod sides;
 mod task_writes;
 pub mod terminal;
 mod traces;
+mod workflow_writes;
 mod writes;
 /// The API's types where the node's files look for them (`crate::types`), for `pane_edits`.
 mod types {
@@ -81,6 +83,10 @@ enum Want {
     Members,
     /// everything added to the workspace: extensions, MCP servers, clients, profiles (ListExtensions; mcp_writes.rs)
     Extensions,
+    /// the workspace's workflows (ListWorkflows; workflow_writes.rs), when first asked for
+    Workflows,
+    /// a workflow's newest revision (GetWorkflow)
+    Workflow(String),
     Stop,
 }
 
@@ -121,6 +127,8 @@ struct State {
     owner_of_workspace: Option<bool>,
     /// machines' keep-awake changes, as their pages show them (awake.rs)
     awake: awake::AwakeState,
+    /// the workflows, their files, and dry runs' answers (workflow_writes.rs)
+    flows: workflow_writes::FlowsState,
     /// the vault's items: names, kinds, notes, expiry (never a value)
     secrets: Vec<pb::Secret>,
     /// your `app.links.open` (GetConfig)
@@ -577,6 +585,8 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::Side(t, root) => sides::side_of(shared, client, t, root),
         Want::Members => create::members_of(shared, client),
         Want::Extensions => mcp_writes::extensions_of(shared, client),
+        Want::Workflows => workflow_writes::workflows_of(shared, client),
+        Want::Workflow(n) => workflow_writes::workflow_of(shared, client, n),
         Want::Tasks(p) => tasks_of(shared, client, p),
         Want::Epics(p) => task_writes::epics_of(shared, client, p),
         Want::Attention => attention(shared, client),
@@ -890,6 +900,42 @@ impl Board for LiveBoard {
                 vec![]
             }
         }
+    }
+
+    fn workflows(&self) -> Vec<next_board::pb::Workflow> {
+        let st = self.shared.state.lock().unwrap();
+        match &st.flows.list {
+            Some(l) => l.clone(),
+            None => {
+                drop(st);
+                self.shared.want_once(Want::Workflows);
+                vec![]
+            }
+        }
+    }
+
+    fn workflow(&self, name: &str) -> Option<next_board::pb::GetWorkflowResponse> {
+        let got = self.shared.state.lock().unwrap().flows.details.get(name).cloned();
+        if got.is_none() {
+            self.shared.want_once(Want::Workflow(name.to_string()));
+        }
+        got
+    }
+
+    fn switch_workflow(&mut self, name: &str, on: bool) -> Result<(), String> {
+        workflow_writes::switch(&self.shared, &self.client, name, on)
+    }
+
+    fn test_workflow(&mut self, name: &str, on: Option<bool>) -> Result<u64, String> {
+        Ok(workflow_writes::test(&self.shared, &self.client, name, on))
+    }
+
+    fn tested(&self, ticket: u64) -> Option<Result<next_board::workflow_writes::DryRun, String>> {
+        self.shared.state.lock().unwrap().flows.tests.get((ticket as usize).checked_sub(1)?).cloned().flatten()
+    }
+
+    fn delete_workflow(&mut self, name: &str) -> Result<(), String> {
+        workflow_writes::delete(&self.shared, &self.client, name)
     }
 
     fn epics(&self, project: &str) -> Vec<Epic> {
@@ -1244,6 +1290,14 @@ impl Board for LiveBoard {
 
     fn remove_mcp_server(&mut self, name: &str) -> Result<(), String> {
         mcp_writes::remove(&self.shared, &self.client, name)
+    }
+
+    fn delete_file(&mut self, file: &str) -> Result<(), String> {
+        file_writes::delete(&self.shared, &self.client, file)
+    }
+
+    fn share_file(&mut self, file: &str, version: Option<&str>, to: next_board::ShareTo, text: &str) -> Result<(), String> {
+        file_writes::share(&self.shared, &self.client, file, version, to, text)
     }
 
     fn take_refused(&mut self) -> Vec<String> {

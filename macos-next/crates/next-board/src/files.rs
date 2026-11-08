@@ -198,6 +198,66 @@ impl Fixture {
     pub(crate) fn media(&self, r: &Rendition) -> Option<PathBuf> {
         self.media.get(&r.sha256).filter(|p| p.exists()).cloned()
     }
+
+    /// Whether the board has the file: one of the fixture's, or a real thread's.
+    pub(crate) fn has(&self, id: &str) -> bool {
+        self.files.iter().any(|f| f.id == id) || self.linked.iter().any(|s| s.id == id)
+    }
+
+    /// A file deleted (DeleteFile, file_writes.rs): it, its versions and notes go, and the Mac's folder no longer says
+    /// it's on the board (the file there isn't touched). What went, each where it was, to put back.
+    pub(crate) fn remove(&mut self, id: &str) -> Removed {
+        fn take<T>(list: &mut Vec<T>, gone: impl Fn(&T) -> bool) -> Vec<(usize, T)> {
+            let mut out = vec![];
+            for (i, x) in std::mem::take(list).into_iter().enumerate() {
+                if gone(&x) { out.push((i, x)) } else { list.push(x) }
+            }
+            out
+        }
+        let mut entries = vec![];
+        for (i, folder) in self.folders.iter_mut().enumerate() {
+            for (j, e) in folder.entries.iter_mut().enumerate() {
+                if e.file.as_option().is_some_and(|f| f.id == id) {
+                    e.file = Default::default();
+                    entries.push((i, j));
+                }
+            }
+        }
+        Removed {
+            files: take(&mut self.files, |f| f.id == id),
+            notes: take(&mut self.notes, |n| n.file.as_option().is_some_and(|r| r.id == id)),
+            linked: take(&mut self.linked, |s| s.id == id),
+            entries,
+        }
+    }
+
+    /// A deletion core turned down, put back where each thing was.
+    pub(crate) fn restore(&mut self, id: &str, r: Removed) {
+        fn put<T>(list: &mut Vec<T>, items: Vec<(usize, T)>) {
+            for (i, x) in items {
+                let at = i.min(list.len());
+                list.insert(at, x);
+            }
+        }
+        put(&mut self.files, r.files);
+        put(&mut self.notes, r.notes);
+        put(&mut self.linked, r.linked);
+        for (i, j) in r.entries {
+            if let Some(e) = self.folders.get_mut(i).and_then(|f| f.entries.get_mut(j)) {
+                e.file = from::<crate::pb::FileRef>(json!({"id": id})).into();
+            }
+        }
+    }
+}
+
+/// What deleting a file took out of the fixture's files, each with where it was.
+#[derive(Debug, Default)]
+pub(crate) struct Removed {
+    files: Vec<(usize, File)>,
+    notes: Vec<(usize, Note)>,
+    linked: Vec<(usize, FileSummary)>,
+    /// (folder, entry) whose `file` named it
+    entries: Vec<(usize, usize)>,
 }
 
 /// The files a post attaches, in order: (file, the version it pins).

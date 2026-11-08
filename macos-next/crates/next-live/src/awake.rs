@@ -47,13 +47,13 @@ impl AwakeState {
 }
 
 /// The status in a client's error ("core: 409 the file changed…"); 0 when it has none.
-fn status(e: &str) -> u16 {
+pub(crate) fn status(e: &str) -> u16 {
     e.strip_prefix("core: ").and_then(|r| r.get(..3)).and_then(|n| n.parse().ok()).unwrap_or(0)
 }
 
 /// Core's whole message in a client's error, colons and all ("node.toml doesn't read, so nothing was changed: line
 /// 2: …"), where `words` keeps only what's after the last.
-fn message(e: &str) -> String {
+pub(crate) fn message(e: &str) -> String {
     match e.strip_prefix("core: ") {
         Some(r) if status(e) != 0 => r[3..].trim().to_string(),
         _ => words(e),

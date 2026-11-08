@@ -1658,6 +1658,39 @@ fn g_workflows_go_workflows_by_keys(cx: &mut TestAppContext) {
     assert_ne!(s.selected_in(rows), first, "j is the workflows' now");
 }
 
+/// workflows, the list's half (WorkflowKeys.swift:136, its Space and d d checks): Space on a row that's off asks first,
+/// with every step it would do (a dry run of the file as switching would save it), and Esc leaves it off, nothing saved;
+/// d d asks before deleting, and Return deletes it (DeleteWorkflow). The editor's half (its sheet, typing, ⌃⌘↩'s dry
+/// run, ⌃⌘O and ⌘↩'s save, accepting a draft) stays ignored as g_workflows_editor_keys.
+#[gpui::test]
+fn g_workflows_space_and_d_d_from_the_list(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    // the canary is off (core's list says so): Space switches it on, so it asks with every step first
+    next_board::Board::switch_workflow(&mut *s.fixture.borrow_mut(), "canary", false).unwrap();
+    in_the_posts(&mut s, 1);
+    s.press("shift+cmd+e");
+    assert_eq!(s.place(), Place::Workflows);
+    let rows = 170_100..171_000;
+    assert!(s.selected_in(rows.clone()).is_some_and(|l| l.starts_with("Canary fired") && l.contains(", off")), "{:?}", s.selected_in(rows.clone()));
+    let acts = |s: &harness::Smoke| s.fixture.borrow().wf.acts.clone();
+    let dialog = |s: &mut harness::Smoke| s.nodes().into_iter().find(|(id, _)| *id == 177_000).and_then(|(_, n)| n.label().map(String::from));
+    s.press("space");
+    assert_eq!(dialog(&mut s).as_deref(), Some("Switch on Canary fired?"), "Space on a row that's off asks first");
+    let steps = s.nodes().into_iter().filter(|(id, _)| (177_100..177_200).contains(id)).count();
+    assert!(steps > 0, "with every step it would do");
+    assert_eq!(acts(&s).last().map(String::as_str), Some("TestWorkflow canary text(on=true)"), "a dry run of the file as it would be saved");
+    s.press("escape");
+    assert_eq!(dialog(&mut s), None, "Esc closes it");
+    assert!(!acts(&s).iter().any(|a| a.starts_with("SaveWorkflow canary on=true")), "and leaves it off: nothing saved");
+    assert!(s.selected_in(rows.clone()).is_some_and(|l| l.contains(", off")));
+    s.press("d d");
+    assert_eq!(dialog(&mut s).as_deref(), Some("Delete Canary fired?"), "d d asks before deleting");
+    s.press("enter");
+    assert_eq!(acts(&s).last().map(String::as_str), Some("DeleteWorkflow canary"), "Return deletes it");
+    assert_eq!(dialog(&mut s), None);
+    assert!(!s.selected_in(rows).is_some_and(|l| l.starts_with("Canary fired")), "gone from the list");
+}
+
 /// workflows (⇧⌘E with a Workflows panel). the keys go to that panel
 #[gpui::test]
 fn g_workflows_go_workflows_to_its_panel(cx: &mut TestAppContext) {
@@ -2618,8 +2651,8 @@ needs! {
     g_refcards_card_references => "needs a card's references on the project board (what a task needs, is under, its people): task cards and profiles";
     /// graph: a workflow's graph by keys: hjkl, gg G, ↩ details, o d wires, f fits, [ ] passes, v values
     g_graph_go_workflows_and_graph_extras => "needs the graph's Test pass, draft diff and reject";
-    /// workflows: ⇧⌘E opens Workflows; ⌃⌘↩ dry run; ⌃⌘O and ⌘↩ the summary; Space; d d deletes
-    g_workflows_editor_keys => "needs the workflow editor's keys (toggle, test, delete, save, run_test say not built yet)";
+    /// workflows: the editor's half: its sheet, typing, ⌃⌘↩ dry run, ⌃⌘O and ⌘↩ the summary, accepting a draft
+    g_workflows_editor_keys => "needs the workflow editor (its sheet, typing, ⌃⌘↩'s dry run, ⌃⌘O and ⌘↩'s save, accepting a draft): the list's Space and d d pass as g_workflows_space_and_d_d_from_the_list";
     /// voice: an agent's voice picker: ↑↓ jk, Space plays, ⌥← ⌥→ speed, ↩ saves, ⌥⌘V from a profile
     g_voice_picker => "needs the voice picker";
     /// call: a call's pane: M mutes, H raises a hand; F and ↩ force-invite; ⌥⇧⌘H ends
