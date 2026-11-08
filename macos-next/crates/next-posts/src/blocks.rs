@@ -380,40 +380,24 @@ fn table_body(c: &Chart, t: &Table, bx: &Bx, key: &SharedString) -> AnyElement {
     let numeric: Vec<bool> = (0..t.columns.len())
         .map(|i| t.rows.iter().all(|r| matches!(r.get(i), Some(Cell::Num(_)) | Some(Cell::Empty) | None)) && !t.rows.is_empty())
         .collect();
-    let widths: Vec<f32> = (0..t.columns.len())
-        .map(|i| {
-            let longest = t.rows.iter().filter_map(|r| r.get(i)).map(|c| cell_text(c, None).chars().count()).max().unwrap_or(0);
-            (longest.max(t.columns[i].chars().count()) as f32).clamp(4.0, 30.0)
+    // one element for the header and the rows shown (grid.rs): laid out as a whole, not a measured div per cell (VEL-61)
+    let header: Vec<SharedString> =
+        t.columns.iter().map(|name| channel_of(c, name).and_then(|ch| ch.label.clone()).unwrap_or_else(|| name.clone()).into()).collect();
+    let rows: Vec<Vec<SharedString>> = t
+        .rows
+        .iter()
+        .take(shown)
+        .map(|r| {
+            (0..t.columns.len())
+                .map(|i| {
+                    let f = channel_of(c, &t.columns[i]).and_then(|ch| ch.format.as_option());
+                    r.get(i).map(|v| cell_text(v, f)).unwrap_or_default().into()
+                })
+                .collect()
         })
         .collect();
-    let cell = |i: usize, text: String| {
-        div()
-            .flex_basis(relative(0.0))
-            .flex_grow()
-            .flex_shrink()
-            .min_w(rems(2.0))
-            .w(rems(widths[i] * 0.45))
-            .when(numeric[i], |d| d.text_right())
-            .child(text)
-    };
     let mut col = div().flex().flex_col().text_size(rems(0.8125));
-    col = col.child(div().flex().gap(rems(0.75)).pb(rems(0.25)).text_color(p.dim).font_weight(FontWeight::SEMIBOLD).children(
-        t.columns.iter().enumerate().map(|(i, name)| cell(i, channel_of(c, name).and_then(|ch| ch.label.clone()).unwrap_or_else(|| name.clone()))),
-    ));
-    for r in t.rows.iter().take(shown) {
-        col = col.child(
-            div()
-                .flex()
-                .gap(rems(0.75))
-                .py(rems(0.25))
-                .border_t_1()
-                .border_color(p.edge)
-                .children((0..t.columns.len()).map(|i| {
-                    let f = channel_of(c, &t.columns[i]).and_then(|ch| ch.format.as_option());
-                    cell(i, r.get(i).map(|v| cell_text(v, f)).unwrap_or_default())
-                })),
-        );
-    }
+    col = col.child(crate::grid::grid(header, rows, numeric, p.dim.into(), p.edge.into()));
     if t.rows.len() > SHOWN {
         let (ctx, index) = (bx.ctx.clone(), bx.index);
         let label = if all { "Show fewer".to_string() } else { format!("Show all {}", t.rows.len()) };
