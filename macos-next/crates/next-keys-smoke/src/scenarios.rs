@@ -2879,6 +2879,106 @@ fn g_files_share_and_delete(cx: &mut TestAppContext) {
     assert_eq!((status(&mut s), s.read(|r| r.status.clone())), (line.to_string(), line.to_string()), "saying why");
 }
 
+/// A picture of one pixel, as a PNG.
+const PNG_1X1: [u8; 70] = [
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0,
+    0, 13, 73, 68, 65, 84, 120, 156, 99, 112, 104, 56, 240, 31, 0, 5, 4, 2, 128, 60, 158, 3, 128, 0, 0, 0, 0, 73, 69, 78, 68,
+    174, 66, 96, 130,
+];
+
+/// files with VoiceOver (VEL-46, round 27): the list has every file in it, not only the rows drawn, so VoiceOver counts
+/// them all and can move to any. With 200 pictures more on Spike results, the Files list's AXChildren (as macOS's adapter
+/// gives them) are every row, in order, each with its place in the set; one not drawn sits past the list's edge, where
+/// the list would draw it. ScrollIntoView on the last (VoiceOver moving past the last row on screen) scrolls the list
+/// to it and opens nothing; Focus on one not drawn selects it, opens its file and scrolls it in, the tree's focus on it.
+/// l and → past the last row on screen scroll the list with the selection
+#[gpui::test]
+fn g_files_voiceover_counts_and_scrolls(cx: &mut TestAppContext) {
+    use next_files::{A_LIST, A_ROW, Item};
+    use next_ui::accesskit::{Action, ActionRequest, NodeId, Rect, Role, TreeId};
+    let mut s = harness::open(cx);
+    let dir = std::env::temp_dir().join(format!("next-keys-smoke-voiceover-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a scratch folder");
+    let paths: Vec<std::path::PathBuf> = (0..200)
+        .map(|i| {
+            let p = dir.join(format!("frame-{i:03}.png"));
+            std::fs::write(&p, PNG_1X1).expect("a picture");
+            p
+        })
+        .collect();
+    s.fixture.borrow_mut().post_images("thr_30002", &paths);
+    spike_results(&mut s);
+    let files = files_screen(&mut s);
+    let n = s.cx.read_entity(&files, |f, _| f.items().len());
+    assert!(n > 200, "the thread's files and the 200: {n}");
+    let act = |s: &mut harness::Smoke, id: u64, action: Action| {
+        let req = ActionRequest { action, target_tree: TreeId::ROOT, target_node: NodeId(id), data: None };
+        s.cx.update(|window, cx| next_ui::a11y::perform(cx, window, req));
+        s.draw();
+    };
+    let selected = |s: &mut harness::Smoke| {
+        s.cx.read_entity(&files, |f, _| f.selected().and_then(|sel| f.items().iter().position(|i| std::ptr::eq(i, sel))))
+    };
+    let list_box = |s: &mut harness::Smoke| s.nodes().into_iter().find(|(id, _)| *id == A_LIST).and_then(|(_, n)| n.bounds()).expect("the list");
+    let inside = |r: Rect, list: Rect| r.y0 >= list.y0 - 0.5 && r.y1 <= list.y1 + 0.5;
+    // the rows wholly on screen, by index, as VoiceOver would find them
+    let on_screen = |s: &mut harness::Smoke| {
+        let list = list_box(s);
+        s.ax_children(A_LIST).into_iter().filter(|(_, b)| b.is_some_and(|b| inside(b, list))).map(|(id, _)| (id - A_ROW) as usize).collect::<Vec<_>>()
+    };
+
+    // 1. every row, in order, each with its place: VoiceOver counts them all
+    let kids = s.ax_children(A_LIST);
+    assert_eq!(kids.iter().map(|(id, _)| *id).collect::<Vec<_>>(), (0..n as u64).map(|i| A_ROW + i).collect::<Vec<_>>(), "AXChildren: every row");
+    let nodes: std::collections::HashMap<u64, _> = s.nodes().into_iter().collect();
+    assert_eq!(nodes[&A_LIST].role(), Role::List);
+    for i in 0..n {
+        let row = &nodes[&(A_ROW + i as u64)];
+        assert_eq!((row.role(), row.position_in_set(), row.size_of_set()), (Role::ListItem, Some(i + 1), Some(n)), "row {i}");
+    }
+    assert_eq!(nodes[&(A_ROW + n as u64 - 1)].label().map(|l| l.split(':').next().unwrap()), Some("frame-199.png"));
+    let shown = on_screen(&mut s);
+    assert!(!shown.is_empty() && shown.len() < 30 && shown[0] == 0, "only the first rows are on screen: {shown:?}");
+    let list = list_box(&mut s);
+    assert!(kids[n - 1].1.is_some_and(|b| b.y0 > list.y1), "the last sits below the list: {:?} {list:?}", kids[n - 1].1);
+
+    // 2. ScrollIntoView on the last: the list scrolls to it, and nothing else opens
+    act(&mut s, A_ROW + n as u64 - 1, Action::ScrollIntoView);
+    assert_eq!(on_screen(&mut s).last(), Some(&(n - 1)), "the last row on screen");
+    assert_eq!(selected(&mut s), Some(0), "the first file still open");
+    assert_eq!(s.ax_children(A_LIST).len(), n, "and every row still there");
+
+    // 3. Focus on one not drawn (above now): selected, its file open, scrolled in, the tree's focus on it
+    assert!(!on_screen(&mut s).contains(&3));
+    act(&mut s, A_ROW + 3, Action::Focus);
+    assert_eq!(selected(&mut s), Some(3));
+    let (name, open) = s.cx.read_entity(&files, |f, _| (f.items()[3].name().to_string(), f.file().map(|f| f.name.clone())));
+    assert_eq!(open, Some(name), "its file open");
+    assert_eq!(on_screen(&mut s).first(), Some(&3), "in at the top");
+    assert_eq!(s.focused(), NodeId(A_ROW + 3), "the tree's focus");
+
+    // 4. l, then →, past the last row on screen: each scrolls the list
+    act(&mut s, A_ROW, Action::Click);
+    let shown = on_screen(&mut s);
+    let last = *shown.last().unwrap();
+    assert_eq!(shown.first(), Some(&0));
+    assert!(s.cx.read_entity(&files, |f, _| f.items()[..last + 3].iter().all(|i| !matches!(i, Item::Dir { .. }))));
+    for _ in 0..last {
+        s.press("l");
+    }
+    // (the list keeps a row's gap below it on screen too: the last row's may nudge it a few points, no row coming in)
+    assert_eq!((selected(&mut s), on_screen(&mut s).last()), (Some(last), Some(&last)), "up to the last on screen: no row comes in");
+    for (key, at) in [("l", last + 1), ("right", last + 2)] {
+        s.press(key);
+        assert_eq!(selected(&mut s), Some(at), "{key}");
+        let now = on_screen(&mut s);
+        assert_eq!(now.last(), Some(&at), "{key} past the last row on screen: the list scrolls: {now:?}");
+        assert!(now.first() > shown.first(), "{key}: {now:?}");
+        assert_eq!(s.focused(), NodeId(A_ROW + at as u64), "{key}: the tree's focus with it");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// files' More menu (VEL-46), from a file's page on the fixture: the rest of the Mac's More menu (AssetDetailView.swift
 /// 385-421). More opens its menu and each row, pressed, closes it: Copy Link puts the file's link at the version shown on
 /// the clipboard ("Link copied: paste it in a post"), Copy Path its path, Open in Browser opens its file on the board's

@@ -60,14 +60,17 @@ use next_ui::{Rects, Submitted, TextInput, arect, forget, track};
 
 pub use more::More;
 
-// this screen's node ids (180000–189999)
+// this screen's node ids (180000–189999), and its list's rows (`A_ROW`)
 const A_ROOT: u64 = 180_000;
 const A_SRC_THREAD: u64 = 180_001;
 const A_SRC_MAC: u64 = 180_002;
 const A_UP: u64 = 180_003;
 const A_STATUS: u64 = 180_004;
-const A_LIST: u64 = 180_010;
-const A_ROW: u64 = 180_100;
+pub const A_LIST: u64 = 180_010;
+/// Every row of the list, drawn or not, at A_ROW + its index: 2_000_000..3_000_000, room for a million rows, past
+/// Posts' posts not drawn (1_000_000 + their index). 180_100..181_000 had room for 900.
+pub const A_ROW: u64 = 2_000_000;
+pub const ROWS: usize = 1_000_000;
 const A_PAGE: u64 = 181_000;
 const A_VIEWER: u64 = 181_001;
 const A_TITLE: u64 = 181_002;
@@ -2993,6 +2996,7 @@ impl Render for FilesView {
         self.viewer_box = self.rects.borrow().get(&A_VIEWER).copied();
         self.pictures_box = self.rects.borrow().get(&A_PICTURES).copied();
         forget(&self.rects, A_ROOT..A_END);
+        forget(&self.rects, A_ROW..A_ROW + ROWS as u64);
         a11y::request(window, cx);
         if self.leave_composer {
             self.leave_composer = false;
@@ -3108,20 +3112,43 @@ impl Screen for FilesView {
         if add(A_UP, Role::Button, "Up".into(), true, &mut nodes) {
             kids.push(NodeId(A_UP));
         }
-        // the list
-        let mut rows = vec![];
-        for (i, item) in self.items.iter().enumerate() {
-            let id = A_ROW + i as u64;
-            let Some(b) = rects.get(&id) else { continue };
-            let mut n = Node::new(Role::ListItem);
-            n.set_label(format!("{}: {}", item.name(), item.detail()));
-            n.set_selected(self.selected == Some(i));
-            n.add_action(A11yAction::Click);
-            n.set_bounds(arect(*b));
-            nodes.push((NodeId(id), n));
-            rows.push(NodeId(id));
-        }
+        // the list: every row, drawn or not, so VoiceOver counts them all and can move to any. A row not drawn is
+        // where the list would draw it (the rows are as far apart as those drawn, and as tall), and ScrollIntoView,
+        // Click and Focus bring it in. A folder's row has no Focus: it would open the folder as VoiceOver passes it.
         if let Some(b) = rects.get(&A_LIST) {
+            let count = self.items.len().min(ROWS);
+            let drawn: Vec<(usize, accesskit::Rect)> =
+                self.shown.clone().filter_map(|i| Some((i, arect(*rects.get(&(A_ROW + i as u64))?)))).collect();
+            let pitch = match (drawn.first(), drawn.last()) {
+                (Some((i, a)), Some((j, b))) if j > i => (b.y0 - a.y0) / (j - i) as f64,
+                (Some((_, a)), _) => a.y1 - a.y0,
+                _ => 0.,
+            };
+            let drawn = drawn.first().copied();
+            let mut rows = Vec::with_capacity(count);
+            for (i, item) in self.items.iter().take(count).enumerate() {
+                let id = A_ROW + i as u64;
+                let mut n = Node::new(Role::ListItem);
+                n.set_label(format!("{}: {}", item.name(), item.detail()));
+                n.set_selected(self.selected == Some(i));
+                n.set_position_in_set(i + 1);
+                n.set_size_of_set(count);
+                n.add_action(A11yAction::Click);
+                n.add_action(A11yAction::ScrollIntoView);
+                if !matches!(item, Item::Dir { .. }) {
+                    n.add_action(A11yAction::Focus);
+                }
+                match (rects.get(&id), drawn) {
+                    (Some(b), _) => n.set_bounds(arect(*b)),
+                    (None, Some((at, r))) => {
+                        let dy = (i as f64 - at as f64) * pitch;
+                        n.set_bounds(accesskit::Rect { y0: r.y0 + dy, y1: r.y1 + dy, ..r });
+                    }
+                    (None, None) => {}
+                }
+                nodes.push((NodeId(id), n));
+                rows.push(NodeId(id));
+            }
             let mut list = Node::new(Role::List);
             list.set_label(match self.source {
                 Source::Thread => format!("Files in the thread ({})", self.items.len()),
@@ -3456,7 +3483,8 @@ impl Screen for FilesView {
 
     fn act(&mut self, req: &accesskit::ActionRequest, cx: &mut Context<Self>) -> bool {
         let id = req.target_node.0;
-        if !(A_ROOT..A_END).contains(&id) {
+        let row = (A_ROW..A_ROW + ROWS as u64).contains(&id).then(|| (id - A_ROW) as usize);
+        if row.is_none() && !(A_ROOT..A_END).contains(&id) {
             return false;
         }
         // a question or the sheet is up: only theirs, as only their keys work
@@ -3497,6 +3525,26 @@ impl Screen for FilesView {
                 _ => return false,
             }
             cx.notify();
+            return true;
+        }
+        // a row, drawn or not: ScrollIntoView scrolls the list to it; Click selects it (a folder opens), and so does
+        // Focus on a file's row not already selected. Selecting scrolls it in.
+        if let Some(ix) = row {
+            let Some(item) = self.items.get(ix) else { return false };
+            match req.action {
+                A11yAction::ScrollIntoView => {
+                    self.reveal(ix);
+                    cx.notify();
+                }
+                A11yAction::Click => self.select(ix, cx),
+                A11yAction::Focus if matches!(item, Item::Dir { .. }) => return false,
+                A11yAction::Focus if self.selected == Some(ix) => {
+                    self.reveal(ix);
+                    cx.notify();
+                }
+                A11yAction::Focus => self.select(ix, cx),
+                _ => return false,
+            }
             return true;
         }
         match (req.action, id) {
@@ -3557,7 +3605,6 @@ impl Screen for FilesView {
                     self.composer.update(cx, |t, cx| t.set_text(v, cx));
                 }
             }
-            (A11yAction::Click, i) if (A_ROW..A_PAGE).contains(&i) => self.select((i - A_ROW) as usize, cx),
             (A11yAction::Click, i) if (A_VERSION..A_COMPOSER).contains(&i) => {
                 if let Some(v) =
                     self.file.as_ref().and_then(|f| f.versions.get((i - A_VERSION) as usize)).map(|v| v.id.clone())
@@ -4729,6 +4776,133 @@ mod tests {
         assert_eq!(v.read_with(cx, |v, _| v.selected), Some(12));
         assert_eq!(rows_drawn(&v, cx).first(), Some(&10));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The list's node and its rows' (id and node), in the list's order, as the tree has them.
+    fn list_rows(v: &Entity<FilesView>, cx: &mut gpui::VisualTestContext) -> (Node, Vec<(u64, Node)>) {
+        v.read_with(cx, |v, cx| {
+            let f = v.fragment(cx);
+            let find = |id: NodeId| f.nodes.iter().find(|(n, _)| *n == id).map(|(_, n)| n.clone());
+            let list = find(NodeId(A_LIST)).expect("the list");
+            let rows = list.children().iter().map(|c| (c.0, find(*c).expect("each child is in the tree"))).collect();
+            (list, rows)
+        })
+    }
+
+    /// An action from outside (VoiceOver, agent-desktop) on a node, and the frame after it.
+    fn ax(v: &Entity<FilesView>, cx: &mut gpui::VisualTestContext, id: u64, action: A11yAction) -> bool {
+        let req = accesskit::ActionRequest { action, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(id), data: None };
+        let done = v.update(cx, |v, cx| v.act(&req, cx));
+        cx.run_until_parked();
+        done
+    }
+
+    /// The rows wholly inside the list.
+    fn rows_whole(v: &Entity<FilesView>, cx: &mut gpui::VisualTestContext) -> Vec<usize> {
+        let list = rect(v, cx, A_LIST).expect("the list drawn");
+        rows_drawn(v, cx)
+            .into_iter()
+            .filter(|i| rect(v, cx, A_ROW + *i as u64).is_some_and(|r| r.top() >= list.top() - px(0.5) && r.bottom() <= list.bottom() + px(0.5)))
+            .collect()
+    }
+
+    #[gpui::test]
+    fn voiceover_has_every_row_and_one_not_drawn_scrolls_in(cx: &mut TestAppContext) {
+        let (v, cx, _, _, dir) = images(cx, 200, "voiceover");
+        let drawn = rows_drawn(&v, cx);
+        assert!(!drawn.is_empty() && drawn.len() < 20, "{drawn:?}");
+        let last = *drawn.last().unwrap();
+        // every row, each with its place in the 200
+        let (list, rows) = list_rows(&v, cx);
+        assert_eq!((list.role(), list.label()), (Role::List, Some("Files in the thread (200)")));
+        assert_eq!(rows.len(), 200, "the rows not drawn too");
+        for (i, (id, n)) in rows.iter().enumerate() {
+            assert_eq!(*id, A_ROW + i as u64);
+            assert_eq!(n.role(), Role::ListItem);
+            assert!(n.label().is_some_and(|l| l.starts_with(&format!("image-{i:03}.png: "))), "{:?}", n.label());
+            assert_eq!((n.position_in_set(), n.size_of_set()), (Some(i + 1), Some(200)), "row {i}");
+            for a in [A11yAction::ScrollIntoView, A11yAction::Click, A11yAction::Focus] {
+                assert!(n.supports_action(a), "row {i}: {a:?}");
+            }
+            assert_eq!(n.is_selected(), Some(i == 0), "the first is open");
+        }
+        // one not drawn is where the list would draw it: under the last drawn as it is under the one before, as tall
+        let at = |i: usize| rows[i].1.bounds().unwrap_or_else(|| panic!("row {i} has bounds"));
+        let (a, b, c) = (at(last - 1), at(last), at(last + 1));
+        let pitch = b.y0 - a.y0;
+        assert!(pitch >= b.height(), "{a:?} then {b:?}");
+        assert!((c.y0 - b.y0 - pitch).abs() < 0.5 && (c.height() - b.height()).abs() < 0.5, "{b:?} then {c:?}");
+        assert!((at(199).y0 - (b.y0 + (199 - last) as f64 * pitch)).abs() < 0.5);
+        let list_box = rect(&v, cx, A_LIST).unwrap();
+        assert!(at(199).y0 > f64::from(f32::from(list_box.bottom())), "below the list");
+        let label_199 = rows[199].1.label().map(String::from);
+
+        // ScrollIntoView on the last: the list scrolls to it, and what's open stays open
+        assert!(ax(&v, cx, A_ROW + 199, A11yAction::ScrollIntoView));
+        assert_eq!(rows_whole(&v, cx).last(), Some(&199), "row 199 on screen, all of it");
+        assert_eq!(v.read_with(cx, |v, _| v.selected), Some(0));
+        // the same node, at the same id, now with where it's drawn
+        let (_, rows) = list_rows(&v, cx);
+        assert_eq!(rows.len(), 200);
+        assert_eq!((rows[199].0, rows[199].1.label().map(String::from)), (A_ROW + 199, label_199));
+        assert_eq!(rows[199].1.bounds(), rect(&v, cx, A_ROW + 199).map(arect));
+
+        // Focus on one not drawn (above now): it's selected, and comes in at the top
+        assert!(!rows_drawn(&v, cx).contains(&5));
+        assert!(ax(&v, cx, A_ROW + 5, A11yAction::Focus));
+        assert_eq!(v.read_with(cx, |v, _| v.selected), Some(5));
+        assert_eq!(rows_whole(&v, cx).first(), Some(&5));
+        assert_eq!(cx.update(|window, cx| v.read(cx).focus(window, cx)), Some(NodeId(A_ROW + 5)), "the tree's focus");
+        // Click on one not drawn (below): selected, in at the bottom
+        assert!(!rows_drawn(&v, cx).contains(&150));
+        assert!(ax(&v, cx, A_ROW + 150, A11yAction::Click));
+        assert_eq!(v.read_with(cx, |v, _| v.selected), Some(150));
+        assert_eq!(rows_whole(&v, cx).last(), Some(&150));
+        // past the end of the list: nothing
+        assert!(!ax(&v, cx, A_ROW + 200, A11yAction::ScrollIntoView));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[gpui::test]
+    fn l_and_right_past_the_last_row_on_screen_scroll_the_list(cx: &mut TestAppContext) {
+        let (v, cx, _, _, dir) = images(cx, 200, "past-last");
+        let whole = rows_whole(&v, cx);
+        let last = *whole.last().unwrap();
+        assert_eq!(whole.first(), Some(&0));
+        // to the last row wholly on screen: nothing scrolls
+        for _ in 0..last {
+            cx.simulate_keystrokes("l");
+        }
+        cx.run_until_parked();
+        assert_eq!(v.read_with(cx, |v, _| v.selected), Some(last));
+        assert_eq!(rows_whole(&v, cx), whole, "nothing scrolled yet");
+        // one past it, with l, then with →: each comes in at the bottom
+        for (key, at) in [("l", last + 1), ("right", last + 2)] {
+            cx.simulate_keystrokes(key);
+            cx.run_until_parked();
+            assert_eq!(v.read_with(cx, |v, _| v.selected), Some(at), "{key}");
+            let now = rows_whole(&v, cx);
+            assert_eq!(now.last(), Some(&at), "{key}: the list scrolled: {now:?}");
+            assert!(now.first() > whole.first(), "{key}: {now:?}");
+            assert!(list_rows(&v, cx).1[at].1.is_selected() == Some(true));
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[gpui::test]
+    fn a_folders_row_has_no_focus_so_voiceover_passing_it_doesnt_open_it(cx: &mut TestAppContext) {
+        let (v, _, cx) = on_fixture(cx);
+        v.update(cx, |v, cx| v.set_source(Source::Mac, cx));
+        cx.run_until_parked();
+        let (_, rows) = list_rows(&v, cx);
+        let names: Vec<_> = rows.iter().map(|(_, n)| n.label().unwrap_or_default().split(':').next().unwrap().to_string()).collect();
+        assert_eq!(names, ["renders", "docs", "todo.md"]);
+        assert!(!rows[0].1.supports_action(A11yAction::Focus) && rows[0].1.supports_action(A11yAction::Click));
+        assert!(rows[2].1.supports_action(A11yAction::Focus));
+        assert!(!ax(&v, cx, A_ROW, A11yAction::Focus), "not a folder's");
+        assert_eq!(v.read_with(cx, |v, _| v.items().len()), 3, "still at the top");
+        assert!(ax(&v, cx, A_ROW, A11yAction::Click));
+        assert_eq!(v.read_with(cx, |v, _| v.folder_path.clone()), "renders", "a click opens it");
     }
 
     /// Before and after (not run with the rest: `cargo test -p next-files --release -- --ignored timing`): 200 photos

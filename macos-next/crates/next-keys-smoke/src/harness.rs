@@ -218,6 +218,16 @@ impl Smoke<'_> {
         self.cx.update(|_, cx| a11y::nodes(cx, window).into_iter().map(|(id, n)| (id.0, n)).collect())
     }
 
+    /// A node's children as macOS's adapter gives them to VoiceOver (AXChildren: those `common_filter` keeps), by id,
+    /// with their bounds in the window.
+    pub fn ax_children(&self, id: u64) -> Vec<(u64, Option<next_ui::accesskit::Rect>)> {
+        let state = self.tree.as_ref().expect("a frame drawn").state();
+        let node = state.node_by_tree_local_id(NodeId(id), next_ui::accesskit::TreeId::ROOT).unwrap_or_else(|| panic!("{id} in the tree"));
+        node.filtered_children(accesskit_consumer::common_filter)
+            .map(|c| (state.locate_node(c.id()).expect("its id").0.0, c.bounding_box()))
+            .collect()
+    }
+
     /// The selected node's id among ids in `range`.
     pub fn selected_id_in(&mut self, range: std::ops::Range<u64>) -> Option<u64> {
         self.nodes().into_iter().find(|(id, n)| range.contains(id) && n.is_selected() == Some(true)).map(|(id, _)| id)
