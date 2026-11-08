@@ -178,7 +178,13 @@ fn workflows(c: &mut Ctx) -> Outcome {
     }
     let got = c.b.workflow(&first).unwrap();
     let rev = got.file.as_option().map(|f| f.revision).unwrap_or_default();
-    Outcome::Pass(format!("{} workflows; {first}'s file at revision {rev}", all.len()))
+    // the editor's step cards and pickers read core's schema
+    let _ = c.b.workflow_schema();
+    if !until(10, || !c.b.workflow_schema().steps.is_empty()) {
+        return Outcome::Fail("GetWorkflowSchema gave no steps in 10 s".into());
+    }
+    let s = c.b.workflow_schema();
+    Outcome::Pass(format!("{} workflows; {first}'s file at revision {rev}; the schema has {} triggers and {} steps", all.len(), s.triggers.len(), s.steps.len()))
 }
 
 // ---- writes
@@ -407,7 +413,7 @@ const CHECKS: &[Check] = &[
     Check { row: "Opens a link to a post", write: false, run: link_to_a_post },
     Check { row: "Lists terminals and machines", write: false, run: terminals_and_machines },
     Check { row: "Says whether this Mac shares its panes", write: false, run: shares_panes },
-    Check { row: "Edits a workflow (reads: ListWorkflows, GetWorkflow)", write: false, run: workflows },
+    Check { row: "Edits a workflow (reads: ListWorkflows, GetWorkflow, GetWorkflowSchema)", write: false, run: workflows },
     Check { row: "Starts a thread (the check's own, where its writes go)", write: true, run: starts_a_thread },
     Check { row: "Pins and unpins (⇧P, ⌥⇧P, ⌫ in Pinned, Undo)", write: true, run: pins_and_unpins },
     Check { row: "Follows a side thread (F, the header's Follow)", write: true, run: follows },
@@ -579,6 +585,7 @@ mod stand_in {
                     server["name"] = json!({"id": body["name"]});
                     (200, json!({"mcpServer": server}))
                 }
+                ("GET", "/workflowSchema") => (200, json!({"workflowSchema": serde_json::to_value(next_board::Board::workflow_schema(&next_board::FixtureBoard::new())).unwrap()})),
                 ("GET", "/workflows") => (200, json!({"workflows": s.workflows.iter().map(|(n, r, _, on)| workflow(n, *r, *on)).collect::<Vec<_>>()})),
                 ("GET", "/workflows:get") => {
                     let name = query.split('&').find_map(|kv| kv.strip_prefix("workflow=")).unwrap_or_default().to_string();
@@ -595,7 +602,8 @@ mod stand_in {
                     let on = text.contains("on = true");
                     match s.workflows.iter_mut().find(|w| w.0 == name) {
                         Some(w) if rev == 0 => (409, json!({"error": {"code": "conflict", "message": format!("{} is taken", w.0)}})),
-                        Some(w) if w.1 != rev => (409, json!({"error": {"code": "conflict", "message": format!("revision {} is the newest", w.1)}})),
+                        // core's Stale: its message and the revision it has (server/v1/workflows.py)
+                        Some(w) if w.1 != rev => (409, json!({"error": {"code": "conflict", "message": format!("revision {} is the newest", w.1), "revision": w.1}})),
                         Some(w) => {
                             w.1 += 1;
                             w.2 = text;

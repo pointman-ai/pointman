@@ -328,11 +328,23 @@ fn conditions(v: Option<&V>, at: &str) -> Result<Vec<Condition>, String> {
         .collect()
 }
 
+/// TOML that doesn't read, as Swift's TOMLError says it: "line 2: invalid string; expected `"`, `'`".
+fn toml_why(e: &toml_edit::TomlError) -> String {
+    let text = e.to_string();
+    let line = text.lines().next().and_then(|l| l.split("line ").nth(1)?.split(',').next().map(str::to_string));
+    // after the caret's lines, what's wrong
+    let what: Vec<&str> = text.lines().skip(1).map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('|') && !l.contains(" | ") && !l.chars().next().is_some_and(|c| c.is_ascii_digit())).collect();
+    match line {
+        Some(n) => format!("line {n}: {}", what.join("; ")),
+        None => what.join("; "),
+    }
+}
+
 impl WorkflowFile {
     /// The file `text` says; Err why when the fields can't show it (Swift's `WorkflowFile(toml:)` and `why`), so it
     /// opens as text.
     pub fn parse(text: &str) -> Result<WorkflowFile, String> {
-        let doc: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| e.to_string().lines().filter(|l| !l.trim().is_empty()).last().map(|l| l.trim().to_string()).unwrap_or_default())?;
+        let doc: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| toml_why(&e))?;
         let top: Vec<(String, V)> = doc.iter().map(|(k, i)| Ok((k.to_string(), item(i)?))).collect::<Result<_, String>>()?;
         let mut f = WorkflowFile::default();
         for (k, v) in &top {
@@ -721,7 +733,8 @@ mod tests {
         assert_eq!(WorkflowFile::parse("on = \"yes\"\n").unwrap_err(), "on: true or false");
         assert_eq!(WorkflowFile::parse("[[step]]\nid = \"a\"\npost = {}\nwake = {}\n").unwrap_err(), "step 1: one kind of step, as a table of its fields");
         assert_eq!(WorkflowFile::parse("[trigger]\nkind = \"webhook\"\nwhere = [{ field = \"x\" }]\n").unwrap_err(), "trigger.where[1]: one test: is, is_not, has, exists, above or below");
-        assert!(WorkflowFile::parse("name = \n").is_err(), "TOML that doesn't read");
+        let why = WorkflowFile::parse("name = \"a\"\non = \n").unwrap_err();
+        assert!(why.starts_with("line 2: ") && why.len() > 9, "TOML that doesn't read, by its line: {why}");
     }
 
     #[test]
