@@ -134,7 +134,8 @@ round 1, 20 pass, 3 fail, 79 ignored.
 | workflows | WorkflowKeys.swift:136 | `shift+cmd+e`, `j j enter`, `ctrl+cmd+enter`, `space`, `d d` | Workflows | open, dry run, save, switch, delete by keys | `g_workflows_list_keys` | pass |
 | | | | | | `g_workflows_go_workflows_by_keys` | pass |
 | | | | | | `g_workflows_go_workflows_to_its_panel` | pass |
-| | | | | | `g_workflows_editor_keys` | ignored: the editor's keys (toggle, test, delete, save, run_test say not built yet) |
+| | | | | | `g_workflows_space_and_d_d_from_the_list` | pass: Space on a row that's off asks first with every step (a dry run of the file as it'd be saved), Esc leaves it off; d d asks, Return deletes (DeleteWorkflow) |
+| | | | | | `g_workflows_editor_keys` | ignored: the editor (its sheet, typing, ⌃⌘↩'s dry run, ⌃⌘O and ⌘↩'s save, accepting a draft) |
 | graph | GraphKeys.swift:98 | `opt+cmd+g`, `h j k l`, `g g`, `enter`, `o d f [ ] v` | workflow graph | the graph by keys | `g_graph_keys` | pass |
 | | | | | | `g_graph_go_workflows_and_graph_extras` | ignored: the graph's Test pass, draft diff and reject |
 | instructions | Instructions.swift:11 | `escape`, `cmd+enter` | a pane | a pane's instructions card | `g_instructions_pane_card` | pass: a layout's thread panel with `instructions` from @board shows the card (`pane-instructions`, -text, -done, -hide); another panel's Esc leaves it; Esc with its panel's keys puts it away, kept in the layout, its tab (`pane-instructions-show`) brings it back; in its reply box Esc is the box's and ⌘↩ is Done (left out of the next save, the thread and @board kept); new ones show again; cut to 4,000 characters; Hide, the tab and Done by AX clicks. Its AX twin opens on a kept panels.json with the card |

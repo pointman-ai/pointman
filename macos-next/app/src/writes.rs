@@ -159,6 +159,13 @@ impl Root {
                     let _ = w.update(cx, |v, _, cx| v.refused(line.clone(), cx));
                 }
             }
+            // a workflow's switch or delete put back: Workflows says why at its foot, its rows as they are again
+            if let (Some(w), Some(line)) = (
+                self.workflows.clone(),
+                refused.iter().rev().find(|l| l.starts_with(next_board::workflow_writes::SWITCH_REFUSED) || l.starts_with(next_board::workflow_writes::DELETE_REFUSED)),
+            ) {
+                w.update(cx, |v, cx| v.refused(line.clone(), cx));
+            }
             // a pin put back: Undo would undo what's no longer there
             if refused.iter().any(|l| l.starts_with("Couldn't pin") || l.starts_with("Couldn't unpin")) {
                 self.pin_undo = None;
