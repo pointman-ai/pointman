@@ -213,8 +213,8 @@ def start_session(conn, handle: str, known: str | None, now: float) -> tuple[str
 
 def outgrown(conn, session_id: str | None) -> bool:
     """Whether a session has grown past ROTATE_AT: the last of its runs that said its context (its node, at the run's
-    end) ended above it (MB-684). Only runs a node runs as `claude -p` say it, so a resident session, and one whose
-    client doesn't, carries on as before."""
+    end) ended above it (MB-684). A `claude -p` run says it, and a resident session's run since MB-897 (its node reads
+    its transcript); a session whose client doesn't carries on as before."""
     if not session_id:
         return False
     row = conn.execute("""SELECT context_tokens FROM agent_runs WHERE session_id = ? AND context_tokens IS NOT NULL

@@ -2712,7 +2712,6 @@ impl Waker {
         }
     }
 
-    /// The conversation a kept session resumes: the id it was woken with, else its command line's `--resume`.
     /// The context its session's last model call read, from its transcript (MB-897): a Claude Code session's,
     /// which core rotates by. None when it can't tell (another client, no transcript yet).
     fn context_of(&self, handle: &str, view: Option<&sessions::View>) -> Option<u64> {
@@ -2727,6 +2726,7 @@ impl Waker {
         })
     }
 
+    /// The conversation a kept session resumes: the id it was woken with, else its command line's `--resume`.
     fn session_of(&self, l: &Launched) -> Option<String> {
         self.known.lock().unwrap().get(&l.handle).cloned().or_else(|| {
             l.argv.windows(2).find(|w| w[0] == "--resume").map(|w| w[1].clone()).filter(|id| valid_uuid(id))
