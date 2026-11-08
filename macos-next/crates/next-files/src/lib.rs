@@ -1646,7 +1646,7 @@ impl FilesView {
     /// Starts the thumbnails waiting, as many as there are free workers; each, once made, is kept and its row drawn
     /// again, and the next starts.
     fn make_thumbs(&mut self, cx: &mut Context<Self>) {
-        while let Some((key, path)) = self.thumbs.next() {
+        while let Some((key, path)) = self.thumbs.start() {
             let made = cx.background_executor().spawn(async move { thumbs::make(&path) });
             cx.spawn(async move |this, cx| {
                 let image = made.await;
@@ -4623,6 +4623,70 @@ mod tests {
         cx.simulate_click(at, gpui::Modifiers::none());
         assert_eq!(v.read_with(cx, |v, _| v.selected), Some(12));
         assert_eq!(rows_drawn(&v, cx).first(), Some(&10));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Before and after (not run with the rest: `cargo test -p next-files --release -- --ignored timing`): 200 photos
+    /// of 1280×720 in a window 1000×600. How long until the first screen's pictures are drawn (decoding included: a
+    /// test's background work runs on its thread), a frame after that, and a scroll through the whole list.
+    #[gpui::test]
+    #[ignore]
+    fn timing_200_photos(cx: &mut TestAppContext) {
+        use std::time::Instant;
+        let dir = std::env::temp_dir().join(format!("next-files-timing-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let photo = image::RgbImage::from_fn(1280, 720, |x, y| {
+            image::Rgb([(x ^ y) as u8, (x.wrapping_mul(y) >> 3) as u8, ((x + 3 * y) % 251) as u8])
+        });
+        let first = dir.join("photo-000.jpg");
+        photo.save(&first).unwrap();
+        let paths: Vec<PathBuf> = (0..200)
+            .map(|i| {
+                let p = dir.join(format!("photo-{i:03}.jpg"));
+                if i > 0 {
+                    std::fs::copy(&first, &p).unwrap();
+                }
+                p
+            })
+            .collect();
+        let board = next_board::fixture_with(|b| {
+            b.post_images("thr_timing", &paths);
+        });
+        cx.update(|cx| {
+            next_theme::install(cx, "night");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let bounds = Bounds::new(gpui::point(px(0.), px(0.)), gpui::size(px(1000.), px(600.)));
+        let options = gpui::WindowOptions { window_bounds: Some(gpui::WindowBounds::Windowed(bounds)), ..Default::default() };
+        let t = Instant::now();
+        let window = cx
+            .update(|cx| cx.open_window(options, |_, cx| cx.new(|cx| Host(view(board, "thr_timing", cx)))))
+            .unwrap();
+        let host = window.root(cx).unwrap();
+        let cx = gpui::VisualTestContext::from_window(window.into(), cx).into_mut();
+        cx.run_until_parked();
+        let open = t.elapsed();
+        let v = host.read_with(cx, |h, _| h.0.clone());
+        let rows = v.read_with(cx, |v, _| {
+            let rects = v.rects.borrow();
+            (0..v.items.len()).filter(|i| rects.contains_key(&(A_ROW + *i as u64))).count()
+        });
+        let t = Instant::now();
+        for _ in 0..20 {
+            v.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+        let frame = t.elapsed() / 20;
+        let list = v.read_with(cx, |v, _| v.rects.borrow().get(&A_LIST).copied()).unwrap();
+        let t = Instant::now();
+        for _ in 0..60 {
+            scroll(cx, list.center(), -250., TouchPhase::Moved, false);
+            cx.run_until_parked();
+        }
+        let scrolled = t.elapsed();
+        eprintln!(
+            "TIMING rows drawn {rows} of 200 · open to first screen drawn {open:.2?} · a frame {frame:.2?} · 60 scroll steps {scrolled:.2?}"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 }

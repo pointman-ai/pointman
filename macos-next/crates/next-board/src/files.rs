@@ -415,7 +415,7 @@ mod tests {
         let log = b.log_media();
         let r = &linked[1].renditions[0];
         assert_eq!(b.media(r), Some(paths[1].clone()), "its bytes are where the test put them");
-        assert_eq!(*log.lock().unwrap(), [r.sha256.clone()], "and the ask is logged");
+        assert_eq!(*log.lock().unwrap(), std::slice::from_ref(&r.sha256), "and the ask is logged");
         std::fs::remove_dir_all(&dir).ok();
     }
 

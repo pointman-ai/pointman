@@ -111,8 +111,8 @@ impl Thumbs {
         self.queue.push_back((key, path));
     }
 
-    /// The next to make, if a worker's free: the oldest wish.
-    pub fn next(&mut self) -> Option<(Key, PathBuf)> {
+    /// The next to make, taken by a worker if one's free: the oldest wish.
+    pub fn start(&mut self) -> Option<(Key, PathBuf)> {
         if self.making.len() >= WORKERS {
             return None;
         }
@@ -256,13 +256,13 @@ mod tests {
             t.queue(key(i), PathBuf::from(format!("{i}.png")));
             assert!(t.has(&key(i)), "waiting: not asked for again");
         }
-        let started: Vec<Key> = std::iter::from_fn(|| t.next()).map(|(k, _)| k).collect();
+        let started: Vec<Key> = std::iter::from_fn(|| t.start()).map(|(k, _)| k).collect();
         assert_eq!(started, (0..WORKERS).map(key).collect::<Vec<_>>());
         // scrolled on: 4 and 5 are off screen before a worker's free
         t.want((6..8).map(key).collect());
         assert!(!t.has(&key(5)), "dropped");
         t.done(key(0), None);
-        assert!(t.next().is_none(), "nothing still shown is waiting");
+        assert!(t.start().is_none(), "nothing still shown is waiting");
         assert!(t.has(&key(0)), "one that couldn't be made isn't tried again");
         assert_eq!((t.len(), t.made()), (0, 0));
     }
