@@ -569,10 +569,8 @@ mod editor {
         assert_eq!(b.workflow_revision("gtm-traffic-refresh", 13), None, "asked for, not here yet");
         until("revision 13", || b.workflow_revision("gtm-traffic-refresh", 13).is_some());
         assert_eq!(file(&b.workflow_revision("gtm-traffic-refresh", 13).unwrap()), (13, GTM_LIVE.to_string()), "the one that runs, beside the draft");
-        assert_eq!(file(&b.workflow("gtm-traffic-refresh").map_or_else(|| {
-            until("the newest", || b.workflow("gtm-traffic-refresh").is_some());
-            b.workflow("gtm-traffic-refresh").unwrap()
-        }, |g| g)), (14, GTM_DRAFT.to_string()), "workflow(): still the newest");
+        until("the newest", || b.workflow("gtm-traffic-refresh").is_some());
+        assert_eq!(file(&b.workflow("gtm-traffic-refresh").unwrap()), (14, GTM_DRAFT.to_string()), "workflow(): still the newest");
         for _ in 0..5 {
             b.workflow_revision("gtm-traffic-refresh", 13);
         }
