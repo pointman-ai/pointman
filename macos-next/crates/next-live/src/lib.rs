@@ -236,6 +236,8 @@ impl Shared {
 pub struct LiveBoard {
     shared: Arc<Shared>,
     client: Client,
+    /// the board's address, as it was opened (`web_url` puts core's paths on it); "" from `with_client`
+    address: String,
 }
 
 fn ws(id: &str) -> Value {
@@ -263,7 +265,9 @@ fn secs(t: &pb::Thread) -> i64 {
 impl LiveBoard {
     /// A board at `server` (`https://…`) with `token`. Returns at once; the data arrives behind it.
     pub fn open(server: &str, token: &str) -> LiveBoard {
-        LiveBoard::with_client(Client::new(server, token))
+        let mut b = LiveBoard::with_client(Client::new(server, token));
+        b.address = server.trim_end_matches('/').to_string();
+        b
     }
 
     pub fn with_client(client: Client) -> LiveBoard {
@@ -298,7 +302,7 @@ impl LiveBoard {
         std::thread::Builder::new().name("live-traces".into()).spawn(move || traces::load_loop(s, c, trace_rx)).unwrap();
         let s = shared.clone();
         std::thread::Builder::new().name("live-events".into()).spawn(move || follow_events(s, events)).unwrap();
-        LiveBoard { shared, client }
+        LiveBoard { shared, client, address: String::new() }
     }
 
     /// At launch: this Mac's device key, made if there's none, and core told its public half once per key and sign-in
@@ -1298,6 +1302,14 @@ impl Board for LiveBoard {
 
     fn share_file(&mut self, file: &str, version: Option<&str>, to: next_board::ShareTo, text: &str) -> Result<(), String> {
         file_writes::share(&self.shared, &self.client, file, version, to, text)
+    }
+
+    fn create_request(&mut self, kind: &str, params: Value) -> Result<(), String> {
+        file_writes::request(&self.shared, &self.client, kind, params)
+    }
+
+    fn web_url(&self, url: &str) -> Option<String> {
+        next_board::file_writes::absolute(&self.address, url)
     }
 
     fn take_refused(&mut self) -> Vec<String> {

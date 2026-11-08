@@ -8,11 +8,15 @@
 //! first in its channel, its first post the share) until core's own comes. One core turns down is put back (each post
 //! as it was unless it's changed since; the shared post, and the thread it made, taken away), and its line ("Couldn't
 //! delete it: …", "Couldn't share it: …", core's words) waits for the app.
+//!
+//! A request (Republish from the Mac, Render a Fresh Preview) is CreateJob {job, requestId} (BoardV1+Board.swift's
+//! `newJob`), its job as next_board::file_writes::job makes it. Nothing shows for it here; one core turns down says so
+//! ("Couldn't ask the Mac: …").
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use next_board::file_writes::{DELETE_REFUSED, SHARE_REFUSED, ShareTo, share_blocks, without_file};
+use next_board::file_writes::{DELETE_REFUSED, REQUEST_REFUSED, SHARE_REFUSED, ShareTo, job, share_blocks, without_file};
 use next_board::{Post, Thread, pb};
 use pointman_client::Client;
 use serde_json::{Value, json};
@@ -75,6 +79,25 @@ pub(crate) fn delete(shared: &Arc<Shared>, client: &Client, file: &str) -> Resul
                 put_back(st, changed);
                 Some(format!("{DELETE_REFUSED}: {}", words(e)))
             }),
+            took: Box::new(|_, _| {}),
+        },
+    );
+    Ok(())
+}
+
+/// A machine asked for work (`Board::create_request`): CreateJob on the writer, after the writes before it.
+pub(crate) fn request(shared: &Arc<Shared>, client: &Client, kind: &str, params: Value) -> Result<(), String> {
+    if kind.is_empty() {
+        return Err("Say what to ask the Mac for".into());
+    }
+    send(
+        shared,
+        client,
+        Job {
+            method: "CreateJob",
+            req: json!({"job": job(kind, params), "requestId": crate::create::request_id()}),
+            late: None,
+            back: Box::new(|_, e| Some(format!("{REQUEST_REFUSED}: {}", words(e)))),
             took: Box::new(|_, _| {}),
         },
     );
@@ -260,7 +283,8 @@ mod tests {
                 (_, r)
                     if r.contains("/files/")
                         || r == "/v1/workspaces/ws_1/posts"
-                        || r == "/v1/workspaces/ws_1/threads" =>
+                        || r == "/v1/workspaces/ws_1/threads"
+                        || r == "/v1/workspaces/ws_1/jobs" =>
                 {
                     std::thread::sleep(Duration::from_millis(150));
                     if refuse.load(Ordering::SeqCst) {
@@ -278,6 +302,7 @@ mod tests {
                         "/v1/workspaces/ws_1/threads" => {
                             (201, json!({"thread": {"id": "thr_77", "channel": req["channel"], "title": req["title"]}}))
                         }
+                        "/v1/workspaces/ws_1/jobs" => (201, json!({"job": {"id": "job_5", "kind": req["job"]["kind"]}})),
                         _ => (200, json!({})),
                     }
                 }
@@ -391,6 +416,40 @@ mod tests {
         assert!(
             b.share_file("file_8", None, ShareTo::NewThread { channel: "ch_2".into(), title: " ".into() }, "").is_err()
         );
+    }
+
+    #[test]
+    fn a_request_goes_as_createjob_with_its_kinds_params_and_a_refusal_says_so() {
+        let (mut b, seen, refuse) = board();
+        b.create_request("publish", json!({"path": "renders/render.jpg"})).unwrap();
+        b.create_request("resolve_render", json!({"timeline": "Edit 3"})).unwrap();
+        until("both CreateJobs", || writes(&seen).len() == 2);
+        let (m, path, body) = writes(&seen)[0].clone();
+        assert_eq!((m.as_str(), path.as_str()), ("POST", "/v1/workspaces/ws_1/jobs"));
+        assert_eq!(body["job"], json!({"kind": "publish", "params": {"publish": {"path": "renders/render.jpg"}}}));
+        assert_eq!(body["requestId"].as_str().map(str::len), Some(32), "a retry's key: {body}");
+        assert_eq!(
+            writes(&seen)[1].2["job"],
+            json!({"kind": "resolve_render", "params": {"extension": {"timeline": "Edit 3"}}}),
+            "after the first, in order"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(b.take_refused().is_empty(), "core took both");
+        refuse.store(true, Ordering::SeqCst);
+        b.create_request("publish", json!({"path": "renders/render.jpg"})).unwrap();
+        until("the refusal", || writes(&seen).len() == 3);
+        until("its line", || !b.shared.state.lock().unwrap().refused.is_empty());
+        assert_eq!(b.take_refused(), ["Couldn't ask the Mac: only its uploader or an admin"]);
+        assert_eq!(b.create_request("", json!({})), Err("Say what to ask the Mac for".into()));
+    }
+
+    #[test]
+    fn a_files_address_is_on_the_board_it_opened() {
+        let (b, _seen, _) = board();
+        let addr = b.address.clone();
+        assert!(addr.starts_with("http://127.0.0.1:"), "{addr}");
+        assert_eq!(b.web_url("/media/abc"), Some(format!("{addr}/media/abc")));
+        assert_eq!(b.web_url("https://bucket.example/x").as_deref(), Some("https://bucket.example/x"));
     }
 
     #[test]

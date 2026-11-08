@@ -388,6 +388,13 @@ impl Root {
         self.sync_banner(cx);
         // writes core turned down since the last poll, and Undo's time
         self.sync_writes(cx);
+        // Files' requests say when the Mac will see them, as the footer has it
+        if let Some(f) = self.files.clone()
+            && f.read(cx).mac_online() != self.footer.0
+        {
+            let online = self.footer.0;
+            f.update(cx, |f, _| f.set_mac_online(online));
+        }
         if let Some((link, since)) = self.pending_link.clone() {
             if since.elapsed() > PENDING_LINK {
                 self.pending_link = None;
@@ -1049,8 +1056,8 @@ impl Root {
         {
             return true;
         }
-        // Files' Share to a Thread… and Delete from Board… (Jump To's actions, a menu's): the open file's
-        if matches!(id, "files.share" | "files.delete") {
+        // Files' Share to a Thread…, Delete from Board… and More's (Jump To's actions, a menu's): the open file's
+        if next_files::page_action(id) {
             match self.files.clone().filter(|_| self.place == Place::Files) {
                 // no file open: the screen's status says so
                 Some(f) => {
@@ -1861,6 +1868,8 @@ impl Root {
                     })
                     .detach();
                     a11y::add_screen_for(cx, id, &v);
+                    let online = self.footer.0;
+                    v.update(cx, |v, _| v.set_mac_online(online));
                     self.files = Some(v);
                     self.files_thread = Some(thread.clone());
                 } else if self.files_thread.as_ref() != Some(&thread) && !thread.is_empty() {

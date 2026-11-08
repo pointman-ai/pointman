@@ -2631,6 +2631,126 @@ fn g_files_share_and_delete(cx: &mut TestAppContext) {
     assert_eq!((status(&mut s), s.read(|r| r.status.clone())), (line.to_string(), line.to_string()), "saying why");
 }
 
+/// files' More menu (VEL-46), from a file's page on the fixture: the rest of the Mac's More menu (AssetDetailView.swift
+/// 385-421). More opens its menu and each row, pressed, closes it: Copy Link puts the file's link at the version shown on
+/// the clipboard ("Link copied: paste it in a post"), Copy Path its path, Open in Browser opens its file on the board's
+/// address, Save As… asks where (the save panel's seam answers, named for the file) and copies its bytes there,
+/// Republish from the Mac asks the Mac (CreateJob publish), saying "(when it's back online)" while this Mac's offline,
+/// and core's refusal comes back at the next poll. On a video past half a second Copy Link at 1:23.4 adds the moment; on
+/// a Resolve timeline Render a Fresh Preview takes Republish's place (CreateJob resolve_render). Jump To's action does
+/// the same as the row. The Mac has no keys for them, so the rows are pressed as the accessibility tree presses them
+#[gpui::test]
+fn g_files_more_menu(cx: &mut TestAppContext) {
+    use next_files::{A_COPY_LINK, A_COPY_LINK_AT, A_COPY_PATH, A_MORE, A_MORE_MENU, A_OPEN_IN_BROWSER, A_RENDER, A_REPUBLISH, A_SAVE_AS};
+    use next_ui::accesskit::{Action, ActionRequest, NodeId, TreeId};
+    let mut s = harness::open(cx);
+    spike_results(&mut s);
+    let files = files_screen(&mut s);
+    let press = |s: &mut harness::Smoke, id: u64| {
+        let req = ActionRequest { action: Action::Click, target_tree: TreeId::ROOT, target_node: NodeId(id), data: None };
+        s.cx.update(|window, cx| next_ui::a11y::perform(cx, window, req));
+        s.draw();
+    };
+    let node = |s: &mut harness::Smoke, id: u64| s.nodes().into_iter().find(|(i, _)| *i == id).map(|(_, n)| n);
+    let label = |s: &mut harness::Smoke, id: u64| node(s, id).and_then(|n| n.label().map(String::from));
+    // More, then its row: the menu's there before, gone after
+    let more = |s: &mut harness::Smoke, row: u64| {
+        press(s, A_MORE);
+        assert!(node(s, A_MORE_MENU).is_some(), "More opens its menu");
+        assert!(node(s, row).is_some(), "the row {row} in it");
+        press(s, row);
+        assert!(node(s, A_MORE_MENU).is_none(), "a row closes the menu");
+    };
+    let acts = |s: &harness::Smoke| s.fixture.borrow().acts().to_vec();
+    let status = |s: &mut harness::Smoke| s.cx.read_entity(&files, |f, _| f.status().to_string());
+    let clip = |s: &mut harness::Smoke| s.cx.read_from_clipboard().and_then(|c| c.text());
+
+    // 1. Copy Link and Copy Path
+    assert!(node(&mut s, A_MORE_MENU).is_none(), "closed at first");
+    more(&mut s, A_COPY_LINK);
+    assert_eq!(clip(&mut s).as_deref(), Some("pointman://asset/9001?v=9102"), "the file at the version shown");
+    assert_eq!(status(&mut s), "Link copied: paste it in a post");
+    more(&mut s, A_COPY_PATH);
+    assert_eq!((clip(&mut s).as_deref(), status(&mut s).as_str()), (Some("renders/render.jpg"), "Path copied"));
+
+    // 2. Open in Browser: its file on the board's address
+    let url = s.cx.read_entity(&files, |f, _| next_board::files::main(f.shown_version().unwrap()).unwrap().url.clone());
+    more(&mut s, A_OPEN_IN_BROWSER);
+    assert_eq!(s.cx.opened_url(), Some(format!("https://pointman.ai{url}")));
+
+    // 3. Save As…: asked where (the seam, so no panel), named for the file; its bytes copied there
+    let dir = std::env::temp_dir().join(format!("keys-smoke-save-as-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let to = dir.join("render.jpg");
+    let asked = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+    let (a, t) = (asked.clone(), to.clone());
+    s.cx.update_entity(&files, |f, _| {
+        f.answer_save_panel(move |name| {
+            a.borrow_mut().push(name.to_string());
+            Some(t.clone())
+        })
+    });
+    more(&mut s, A_SAVE_AS);
+    assert_eq!(asked.borrow().as_slice(), ["render-v2.jpg"], "named for the version's file");
+    assert_eq!(status(&mut s), "Saved render.jpg");
+    let bytes = s.read(|r| {
+        let b = r.board.borrow();
+        let f = b.file("file_9001").unwrap();
+        b.media(next_board::files::main(f.versions.first().unwrap()).unwrap()).unwrap()
+    });
+    assert_eq!(std::fs::read(&to).unwrap(), std::fs::read(&bytes).unwrap(), "its bytes there");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // 4. Republish from the Mac: this Mac offline (the footer says so), then online
+    assert!(s.read(|r| r.machine_here.is_none()), "no Mac named here: the footer says offline");
+    more(&mut s, A_REPUBLISH);
+    assert_eq!(acts(&s), [r#"CreateJob publish {"path":"renders/render.jpg"}"#]);
+    assert_eq!(status(&mut s), "Asked the Mac to republish (when it's back online)");
+    s.update(|r, cx| {
+        r.machine_here = Some("mac-m4".into());
+        r.refresh_rows();
+        r.sync_board(cx);
+    });
+    more(&mut s, A_REPUBLISH);
+    assert_eq!(status(&mut s), "Asked the Mac to republish", "mac-m4's node is online in the fixture");
+    // core turns it down: at the next poll, saying why
+    s.fixture.borrow_mut().refuse_writes(Some("no machine can publish"));
+    more(&mut s, A_REPUBLISH);
+    assert_eq!(acts(&s).len(), 3);
+    s.update(|r, cx| r.sync_board(cx));
+    assert_eq!(status(&mut s), "Couldn't ask the Mac: no machine can publish");
+    s.fixture.borrow_mut().refuse_writes(None);
+
+    // 5. a video past half a second: Copy Link at its moment
+    s.press("right");
+    assert_eq!(s.cx.read_entity(&files, |f, _| f.file().map(|f| f.name.clone())).as_deref(), Some("demo-cut.mp4"), "→: the next file");
+    s.cx.update_entity(&files, |f, cx| f.set_playhead(Some(83.44), cx)); // a test has no player: the time it'd say
+    s.draw();
+    press(&mut s, A_MORE);
+    assert_eq!(label(&mut s, A_COPY_LINK_AT).as_deref(), Some("Copy Link at 1:23.4"));
+    press(&mut s, A_COPY_LINK_AT);
+    assert_eq!(clip(&mut s).as_deref(), Some("pointman://asset/9002?v=9201&t=83.4"));
+    assert_eq!(status(&mut s), "Link at 1:23.4 copied");
+
+    // 6. a Resolve timeline: Render a Fresh Preview, not Republish
+    let timeline = serde_json::json!({"id": "file_9800", "name": "Edit 3.mov", "path": "resolve/Edit 3.mov", "timeline": {},
+        "versions": [{"id": "ver_9801", "number": 1, "timeline": {"name": "Edit 3"},
+                      "renditions": [{"role": "video", "name": "Edit 3.mov", "url": "/media/e3/Edit 3.mov", "sha256": "e3"}]}]});
+    s.fixture.borrow_mut().add_file(serde_json::from_value(timeline).unwrap());
+    s.cx.update_entity(&files, |f, cx| f.open_file("file_9800", None, cx));
+    s.draw();
+    press(&mut s, A_MORE);
+    assert!(node(&mut s, A_REPUBLISH).is_none(), "Resolve's: not republished");
+    press(&mut s, A_RENDER);
+    assert_eq!(acts(&s).last().map(String::as_str), Some(r#"CreateJob resolve_render {"timeline":"Edit 3"}"#));
+    assert_eq!(status(&mut s), "Render queued on the Mac");
+
+    // 7. Jump To's action: the same as the row (the app forwards it to the screen)
+    assert!(s.with_window(|r, window, cx| r.run("files.copy_path", window, cx)));
+    s.draw();
+    assert_eq!((clip(&mut s).as_deref(), status(&mut s).as_str()), (Some("resolve/Edit 3.mov"), "Path copied"));
+}
+
 /// A scroll on the trackpad at `at`: its start, `steps` moves of `dy` points (more than 0: towards zooming in), its end.
 fn swipe(s: &mut harness::Smoke, at: gpui::Point<gpui::Pixels>, dy: f32, steps: usize) {
     use gpui::{ScrollDelta, ScrollWheelEvent, TouchPhase};

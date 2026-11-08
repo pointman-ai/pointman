@@ -11,6 +11,11 @@
 //! Each shows at once: the shared post in its thread, the deleted file gone from the files lists and from posts' files.
 //! Core is told after. One it turns down is put back, unless it's been changed again since, and its line ("Couldn't
 //! share it: …", "Couldn't delete it: …", in core's words) waits in `take_refused`.
+//!
+//! Republish from the Mac and Render a Fresh Preview (the Mac's More menu, AssetDetailView.swift's `request`) ask a
+//! machine for work: CreateJob with `publish {path}` or `resolve_render {timeline}` (`job`, as Swift's
+//! `BoardV1.jobParams` makes it). Nothing shows for one until its file comes; one core turns down says so ("Couldn't
+//! ask the Mac: …").
 
 use serde_json::{Value, json};
 
@@ -31,6 +36,33 @@ pub const SHARE_REFUSED: &str = "Couldn't share it";
 pub const DELETE_REFUSED: &str = "Couldn't delete it";
 /// A file the board hasn't got (deleted, or never there).
 pub const NOT_ON_BOARD: &str = "That file isn't on the board";
+/// The start of a request's line when core turns it down: "Couldn't ask the Mac: …"
+pub const REQUEST_REFUSED: &str = "Couldn't ask the Mac";
+
+/// A job as CreateJob takes it (Swift's `BoardV1.jobParams`): its kind, and its params under the kind's own message
+/// (`publish`, `rescan`), or `extension` for an extension's command (`resolve_render`).
+pub fn job(kind: &str, params: Value) -> Value {
+    let member = if matches!(kind, "publish" | "rescan") { kind } else { "extension" };
+    json!({"kind": kind, "params": {member: params}})
+}
+
+/// An address as a browser opens it (Swift's `URL(string:relativeTo:)` on the board's address): a whole one as it is,
+/// a path from the root on the board's scheme and host, any other on its address. None: no address, or nothing to open.
+pub fn absolute(board: &str, url: &str) -> Option<String> {
+    if url.starts_with("https://") || url.starts_with("http://") {
+        return Some(url.to_string());
+    }
+    if url.is_empty() || !(board.starts_with("https://") || board.starts_with("http://")) {
+        return None;
+    }
+    let base = board.trim_end_matches('/');
+    if let Some(path) = url.strip_prefix('/') {
+        let after = base.find("://").map(|i| i + 3).unwrap_or(0);
+        let origin = base[after..].find('/').map(|i| &base[..after + i]).unwrap_or(base);
+        return Some(format!("{origin}/{path}"));
+    }
+    Some(format!("{base}/{url}"))
+}
 
 /// A share's blocks, as core takes them in CreatePost and CreateThread: the words (none when there are none), then the
 /// file at its version (the latest when None).
@@ -194,6 +226,15 @@ impl FixtureBoard {
         };
         self.changes += 1;
         self.answer(act, Some(Back::Share(shared)), SHARE_REFUSED);
+        Ok(())
+    }
+
+    /// A machine asked for work (`Board::create_request`): core told, nothing shown; a refusal's line all the same.
+    pub(crate) fn write_create_request(&mut self, kind: &str, params: Value) -> Result<(), String> {
+        if kind.is_empty() {
+            return Err("Say what to ask the Mac for".into());
+        }
+        self.answer(format!("CreateJob {kind} {params}"), Some(Back::Request), REQUEST_REFUSED);
         Ok(())
     }
 
@@ -384,6 +425,60 @@ mod tests {
     }
 
     #[test]
+    fn a_request_is_createjob_with_its_kinds_own_params_or_an_extensions() {
+        assert_eq!(
+            job("publish", json!({"path": "renders/render.jpg"})),
+            json!({"kind": "publish", "params": {"publish": {"path": "renders/render.jpg"}}})
+        );
+        assert_eq!(
+            job("resolve_render", json!({"timeline": "Edit 3"})),
+            json!({"kind": "resolve_render", "params": {"extension": {"timeline": "Edit 3"}}}),
+            "an extension's command: free-form under extension"
+        );
+    }
+
+    #[test]
+    fn a_request_goes_to_core_and_a_refusal_says_so_with_nothing_to_put_back() {
+        let mut b = FixtureBoard::new();
+        let before = b.version();
+        b.create_request("publish", json!({"path": "renders/render.jpg"})).unwrap();
+        b.create_request("resolve_render", json!({"timeline": "Edit 3"})).unwrap();
+        assert_eq!(
+            b.acts(),
+            [r#"CreateJob publish {"path":"renders/render.jpg"}"#, r#"CreateJob resolve_render {"timeline":"Edit 3"}"#]
+        );
+        assert_eq!(b.version(), before, "nothing shows for it");
+        assert!(b.take_refused().is_empty());
+        b.refuse_writes(Some("no machine can publish"));
+        b.create_request("publish", json!({"path": "renders/render.jpg"})).unwrap();
+        assert_eq!(b.take_refused(), ["Couldn't ask the Mac: no machine can publish"]);
+        assert!(b.take_refused().is_empty(), "said once");
+        assert_eq!(b.create_request("", json!({})), Err("Say what to ask the Mac for".into()));
+        assert_eq!(b.acts().len(), 3);
+    }
+
+    #[test]
+    fn a_files_address_is_on_the_boards_unless_its_whole() {
+        assert_eq!(absolute("https://pointman.ai", "/media/6ca5").as_deref(), Some("https://pointman.ai/media/6ca5"));
+        assert_eq!(absolute("https://pointman.ai/", "/media/6ca5").as_deref(), Some("https://pointman.ai/media/6ca5"));
+        assert_eq!(
+            absolute("https://core.example:8443/api", "/pages/1/index.html").as_deref(),
+            Some("https://core.example:8443/pages/1/index.html"),
+            "a path from the root: on the scheme and host"
+        );
+        assert_eq!(absolute("http://127.0.0.1:9", "media/x").as_deref(), Some("http://127.0.0.1:9/media/x"));
+        assert_eq!(
+            absolute("https://pointman.ai", "https://bucket.example/x.mp4?sig=1").as_deref(),
+            Some("https://bucket.example/x.mp4?sig=1"),
+            "a whole address as it is"
+        );
+        assert_eq!(absolute("", "/media/6ca5"), None, "no address to put it on");
+        assert_eq!(absolute("https://pointman.ai", ""), None);
+        let b = FixtureBoard::new();
+        assert_eq!(b.web_url("/media/6ca5").as_deref(), Some("https://pointman.ai/media/6ca5"), "the fixture's board");
+    }
+
+    #[test]
     fn a_board_without_these_writes_says_so() {
         use crate::writes::CANT;
         struct Bare;
@@ -429,5 +524,8 @@ mod tests {
         let mut b = Bare;
         assert_eq!(b.delete_file("file_1"), Err(CANT.into()));
         assert_eq!(b.share_file("file_1", None, ShareTo::Thread("thr_1".into()), ""), Err(CANT.into()));
+        assert_eq!(b.create_request("publish", json!({"path": "a.png"})), Err(CANT.into()));
+        assert_eq!(b.web_url("/media/1"), None, "no address");
+        assert_eq!(b.web_url("https://x.example/a").as_deref(), Some("https://x.example/a"));
     }
 }
