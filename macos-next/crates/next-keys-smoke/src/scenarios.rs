@@ -2890,8 +2890,9 @@ const PNG_1X1: [u8; 70] = [
 /// them all and can move to any. With 200 pictures more on Spike results, the Files list's AXChildren (as macOS's adapter
 /// gives them) are every row, in order, each with its place in the set; one not drawn sits past the list's edge, where
 /// the list would draw it. ScrollIntoView on the last (VoiceOver moving past the last row on screen) scrolls the list
-/// to it and opens nothing; Focus on one not drawn selects it, opens its file and scrolls it in, the tree's focus on it.
-/// l and → past the last row on screen scroll the list with the selection
+/// to it and opens nothing; Focus on one not drawn selects it and scrolls it in, the tree's focus on it, opening nothing
+/// (g_files_voiceover_cursor_selects_and_return_opens). l and → past the last row on screen scroll the list with the
+/// selection
 #[gpui::test]
 fn g_files_voiceover_counts_and_scrolls(cx: &mut TestAppContext) {
     use next_files::{A_LIST, A_ROW, Item};
@@ -2948,12 +2949,10 @@ fn g_files_voiceover_counts_and_scrolls(cx: &mut TestAppContext) {
     assert_eq!(selected(&mut s), Some(0), "the first file still open");
     assert_eq!(s.ax_children(A_LIST).len(), n, "and every row still there");
 
-    // 3. Focus on one not drawn (above now): selected, its file open, scrolled in, the tree's focus on it
+    // 3. Focus on one not drawn (above now): selected, scrolled in, the tree's focus on it; the first file still open
     assert!(!on_screen(&mut s).contains(&3));
     act(&mut s, A_ROW + 3, Action::Focus);
-    assert_eq!(selected(&mut s), Some(3));
-    let (name, open) = s.cx.read_entity(&files, |f, _| (f.items()[3].name().to_string(), f.file().map(|f| f.name.clone())));
-    assert_eq!(open, Some(name), "its file open");
+    assert_eq!((s.cx.read_entity(&files, |f, _| f.selection()), selected(&mut s)), (Some(3), Some(0)));
     assert_eq!(on_screen(&mut s).first(), Some(&3), "in at the top");
     assert_eq!(s.focused(), NodeId(A_ROW + 3), "the tree's focus");
 
@@ -2977,6 +2976,68 @@ fn g_files_voiceover_counts_and_scrolls(cx: &mut TestAppContext) {
         assert_eq!(s.focused(), NodeId(A_ROW + at as u64), "{key}: the tree's focus with it");
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// files under VoiceOver's cursor (VEL-46, round 28): with keyboard focus following the cursor, VoiceOver sends Focus to
+/// each row it passes. In Finder and the Mac app that selects the row and opens nothing, and so here: the row is
+/// selected in the tree (the only one), the tree's focus on it, and the file open on the right stays as it was. ↩ opens
+/// the row under the cursor, as a click does, and l goes on from it. A folder's row (This Mac) is selected the same way,
+/// and ↩ opens it in the list
+#[gpui::test]
+fn g_files_voiceover_cursor_selects_and_return_opens(cx: &mut TestAppContext) {
+    use next_files::A_ROW;
+    use next_ui::accesskit::{Action, ActionRequest, NodeId, TreeId};
+    let mut s = harness::open(cx);
+    spike_results(&mut s);
+    let files = files_screen(&mut s);
+    let act = |s: &mut harness::Smoke, id: u64, action: Action| {
+        let req = ActionRequest { action, target_tree: TreeId::ROOT, target_node: NodeId(id), data: None };
+        s.cx.update(|window, cx| next_ui::a11y::perform(cx, window, req));
+        s.draw();
+    };
+    // the rows the tree has selected, by index
+    let picked = |s: &mut harness::Smoke| {
+        let mut v: Vec<usize> = s
+            .nodes()
+            .into_iter()
+            .filter(|(id, n)| (A_ROW..A_ROW + 1_000_000).contains(id) && n.is_selected() == Some(true))
+            .map(|(id, _)| (id - A_ROW) as usize)
+            .collect();
+        v.sort();
+        v
+    };
+    let open = |s: &mut harness::Smoke| s.cx.read_entity(&files, |f, _| f.file().map(|f| f.name.clone()));
+    let names: Vec<String> = s.cx.read_entity(&files, |f, _| f.items().iter().map(|i| i.name().to_string()).collect());
+    assert!(names.len() >= 3, "{names:?}");
+    assert_eq!((open(&mut s), picked(&mut s)), (Some(names[0].clone()), vec![0]));
+
+    // 1. the cursor passes rows 1 and 2: each selected in turn, the tree's focus on it, nothing opened
+    for i in [1usize, 2] {
+        act(&mut s, A_ROW + i as u64, Action::Focus);
+        assert_eq!(picked(&mut s), vec![i], "only the row under the cursor selected");
+        assert_eq!(s.focused(), NodeId(A_ROW + i as u64), "the tree's focus on it");
+        assert_eq!(open(&mut s), Some(names[0].clone()), "row {i}: the first file still open");
+    }
+    // 2. ↩ opens it
+    s.press("enter");
+    assert_eq!((open(&mut s), picked(&mut s)), (Some(names[2].clone()), vec![2]), "↩ opens the row under the cursor");
+    // 3. l goes on from the cursor's row
+    act(&mut s, A_ROW, Action::Focus);
+    assert_eq!(open(&mut s), Some(names[2].clone()));
+    s.press("l");
+    assert_eq!((open(&mut s), picked(&mut s)), (Some(names[1].clone()), vec![1]), "l: the file after the cursor's");
+
+    // 4. This Mac's folders: the cursor selects one and it stays shut; ↩ opens it in the list
+    s.cx.update(|_, cx| files.update(cx, |f, cx| f.set_source(next_files::Source::Mac, cx)));
+    s.draw();
+    let dir = s.cx.read_entity(&files, |f, _| f.items().iter().position(|i| matches!(i, next_files::Item::Dir { .. })));
+    let Some(dir) = dir else { panic!("a folder on This Mac") };
+    let (count, path) = s.cx.read_entity(&files, |f, _| (f.items().len(), f.folder_path().to_string()));
+    act(&mut s, A_ROW + dir as u64, Action::Focus);
+    assert_eq!(picked(&mut s), vec![dir]);
+    assert_eq!(s.cx.read_entity(&files, |f, _| (f.items().len(), f.folder_path().to_string())), (count, path.clone()), "still shut");
+    s.press("enter");
+    assert_ne!(s.cx.read_entity(&files, |f, _| f.folder_path().to_string()), path, "↩ opens it");
 }
 
 /// files' More menu (VEL-46), from a file's page on the fixture: the rest of the Mac's More menu (AssetDetailView.swift

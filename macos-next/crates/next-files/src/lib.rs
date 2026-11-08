@@ -223,7 +223,12 @@ pub struct FilesView {
     folder_path: String,
     folder: Option<Folder>,
     items: Vec<Item>,
+    /// the open row: its file is on the right (a folder's row is never open: it opens in the list)
     selected: Option<usize>,
+    /// the row VoiceOver's cursor is on, with keyboard focus following it (an accessibility Focus): selected as in
+    /// Finder and the Mac app, but not opened, so a file's bytes aren't fetched as the cursor passes. ↩ or a click opens
+    /// it. None: the selection is the open row.
+    pointed: Option<usize>,
     /// the list's scroll: only the rows on screen are built
     list: UniformListScrollHandle,
     /// the rows built last frame (the list measures its first row too: those drawn are those with a place, `rects`)
@@ -365,6 +370,7 @@ pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView>
             folder: None,
             items: vec![],
             selected: None,
+            pointed: None,
             list: UniformListScrollHandle::new(),
             shown: 0..0,
             thumbs: thumbs::Thumbs::default(),
@@ -473,8 +479,19 @@ impl FilesView {
         &self.items
     }
 
+    /// The Mac's folder shown, from the watched folder ("" for it).
+    pub fn folder_path(&self) -> &str {
+        &self.folder_path
+    }
+
+    /// The open row's item.
     pub fn selected(&self) -> Option<&Item> {
         self.selected.and_then(|i| self.items.get(i))
+    }
+
+    /// The row selected in the list: the one VoiceOver's cursor points at (not opened), else the open one.
+    pub fn selection(&self) -> Option<usize> {
+        self.pointed.or(self.selected)
     }
 
     pub fn file(&self) -> Option<&File> {
@@ -576,6 +593,7 @@ impl FilesView {
         }
         self.source = source;
         self.selected = None;
+        self.pointed = None;
         self.load_items();
         cx.notify();
     }
@@ -595,6 +613,7 @@ impl FilesView {
         self.source = Source::Mac;
         self.folder_path = path.trim_matches('/').to_string();
         self.selected = None;
+        self.pointed = None;
         self.load_items();
         cx.notify();
     }
@@ -612,6 +631,7 @@ impl FilesView {
     /// A click on a row: a file opens on the right, a folder opens in the list.
     pub fn select(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(item) = self.items.get(ix).cloned() else { return };
+        self.pointed = None;
         match item {
             Item::Dir { path, .. } => {
                 self.open_folder(&path, cx);
@@ -645,6 +665,25 @@ impl FilesView {
         self.list.scroll_to_item(ix, if above { ScrollStrategy::Top } else { ScrollStrategy::Bottom });
     }
 
+    /// VoiceOver's cursor on a row, with keyboard focus following it (its Focus): the row is selected and scrolled in,
+    /// as Finder's and the Mac app's are, but nothing opens: not a file (its bytes would be fetched for each row the
+    /// cursor passes), nor a folder. ↩ or a click opens it (`open_pointed`, `select`).
+    fn point(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if ix >= self.items.len() {
+            return;
+        }
+        self.pointed = (self.selected != Some(ix)).then_some(ix);
+        self.reveal(ix);
+        cx.notify();
+    }
+
+    /// ↩ on the row VoiceOver's cursor selected: it opens, as a click does. False when no row is pointed at.
+    fn open_pointed(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(ix) = self.pointed else { return false };
+        self.select(ix, cx);
+        true
+    }
+
     /// Opens a file on the right, at a version (the latest when None).
     pub fn open_file(&mut self, id: &str, version: Option<String>, cx: &mut Context<Self>) {
         let board = self.board.borrow();
@@ -670,9 +709,14 @@ impl FilesView {
     /// The thread's next or previous file (files.next, files.previous): false at either end.
     pub fn step(&mut self, by: i32, cx: &mut Context<Self>) -> bool {
         let files: Vec<usize> = (0..self.items.len()).filter(|i| !matches!(self.items[*i], Item::Dir { .. })).collect();
-        let at = self.selected.and_then(|s| files.iter().position(|i| *i == s));
-        let next = match at {
-            Some(p) => p as i32 + by,
+        // from the selected row (VoiceOver's, when it points at one: a folder's too), else from either end
+        let next = match self.selection() {
+            Some(s) => match files.iter().position(|i| *i == s) {
+                Some(p) => p as i32 + by,
+                // a folder's row: the first file past it, either way
+                None if by > 0 => files.iter().position(|i| *i > s).map_or(files.len() as i32, |p| p as i32),
+                None => files.iter().rposition(|i| *i < s).map_or(-1, |p| p as i32),
+            },
             None if by > 0 => 0,
             None => files.len() as i32 - 1,
         };
@@ -1158,12 +1202,14 @@ impl FilesView {
     }
 
     /// The list read again after a write: the same row stays selected and open where it's still there, else the one
-    /// now in its place.
+    /// now in its place. The row VoiceOver points at stays pointed at where it's still there.
     fn reload(&mut self, cx: &mut Context<Self>) {
         let was = self.selected().cloned();
         let at = self.selected;
+        let pointed = self.pointed.and_then(|i| self.items.get(i)).cloned();
         let version = self.version.clone();
         self.load_items();
+        self.pointed = None;
         let same = was.as_ref().and_then(|w| self.items.iter().position(|i| same_row(i, w)));
         match (same, at) {
             (Some(i), _) => {
@@ -1179,6 +1225,9 @@ impl FilesView {
                 self.selected = None;
                 self.close_file();
             }
+        }
+        if self.pointed.is_none() {
+            self.pointed = pointed.and_then(|w| self.items.iter().position(|i| same_row(i, &w))).filter(|i| self.selected != Some(*i));
         }
         // the posts it's on (a share adds one)
         if let Some(f) = &self.file {
@@ -1208,10 +1257,12 @@ impl FilesView {
 
     fn board_moved(&mut self, cx: &mut Context<Self>) {
         let was = self.selected().cloned();
+        let pointed = self.pointed.and_then(|i| self.items.get(i)).cloned();
         let before = self.items.clone();
         self.load_items();
         if self.items != before {
             self.selected = was.as_ref().and_then(|w| self.items.iter().position(|i| same_row(i, w)));
+            self.pointed = pointed.and_then(|w| self.items.iter().position(|i| same_row(i, &w)));
             cx.notify();
         } else if self.thumbs.waiting {
             // rows shown whose bytes weren't here yet: drawn again, to ask again
@@ -1628,6 +1679,11 @@ impl FilesView {
             cx.stop_propagation();
             return;
         }
+        // ↩ on the row VoiceOver's cursor selected opens it, as a click does
+        if key == "enter" && mods == 0 && self.open_pointed(cx) {
+            cx.stop_propagation();
+            return;
+        }
         let Some(stroke) = Stroke::from_gpui(&e.keystroke) else { return };
         if let Outcome::Act(id) = self.keys.feed(&stroke, "files", false, false, Instant::now())
             && self.run(&id, cx)
@@ -1700,7 +1756,7 @@ impl FilesView {
     fn row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
         let item = &self.items[ix];
-        let on = self.selected == Some(ix);
+        let on = self.selection() == Some(ix);
         let thumb = thumb_of(item).and_then(|(k, _)| self.thumbs.get(&k));
         let badge = div()
             .w(rems(2.5))
@@ -3074,7 +3130,7 @@ impl Screen for FilesView {
             return Some(NodeId(A_ASK_YES));
         }
         if self.focus.contains_focused(window, cx) {
-            return Some(NodeId(self.selected.map_or(A_ROOT, |i| A_ROW + i as u64)));
+            return Some(NodeId(self.selection().map_or(A_ROOT, |i| A_ROW + i as u64)));
         }
         None
     }
@@ -3114,9 +3170,11 @@ impl Screen for FilesView {
         }
         // the list: every row, drawn or not, so VoiceOver counts them all and can move to any. A row not drawn is
         // where the list would draw it (the rows are as far apart as those drawn, and as tall), and ScrollIntoView,
-        // Click and Focus bring it in. A folder's row has no Focus: it would open the folder as VoiceOver passes it.
+        // Click and Focus bring it in. The selected row is the one VoiceOver's cursor is on (Focus selects it, opening
+        // nothing), else the open one.
         if let Some(b) = rects.get(&A_LIST) {
             let count = self.items.len().min(ROWS);
+            let selection = self.selection();
             let drawn: Vec<(usize, accesskit::Rect)> =
                 self.shown.clone().filter_map(|i| Some((i, arect(*rects.get(&(A_ROW + i as u64))?)))).collect();
             let pitch = match (drawn.first(), drawn.last()) {
@@ -3130,14 +3188,12 @@ impl Screen for FilesView {
                 let id = A_ROW + i as u64;
                 let mut n = Node::new(Role::ListItem);
                 n.set_label(format!("{}: {}", item.name(), item.detail()));
-                n.set_selected(self.selected == Some(i));
+                n.set_selected(selection == Some(i));
                 n.set_position_in_set(i + 1);
                 n.set_size_of_set(count);
                 n.add_action(A11yAction::Click);
                 n.add_action(A11yAction::ScrollIntoView);
-                if !matches!(item, Item::Dir { .. }) {
-                    n.add_action(A11yAction::Focus);
-                }
+                n.add_action(A11yAction::Focus);
                 match (rects.get(&id), drawn) {
                     (Some(b), _) => n.set_bounds(arect(*b)),
                     (None, Some((at, r))) => {
@@ -3527,22 +3583,20 @@ impl Screen for FilesView {
             cx.notify();
             return true;
         }
-        // a row, drawn or not: ScrollIntoView scrolls the list to it; Click selects it (a folder opens), and so does
-        // Focus on a file's row not already selected. Selecting scrolls it in.
+        // a row, drawn or not: ScrollIntoView scrolls the list to it; Click opens it (a file on the right, a folder in
+        // the list); Focus (VoiceOver's cursor, keyboard focus following it) selects it and opens nothing, as Finder
+        // does. Each scrolls it in.
         if let Some(ix) = row {
-            let Some(item) = self.items.get(ix) else { return false };
+            if ix >= self.items.len() {
+                return false;
+            }
             match req.action {
                 A11yAction::ScrollIntoView => {
                     self.reveal(ix);
                     cx.notify();
                 }
                 A11yAction::Click => self.select(ix, cx),
-                A11yAction::Focus if matches!(item, Item::Dir { .. }) => return false,
-                A11yAction::Focus if self.selected == Some(ix) => {
-                    self.reveal(ix);
-                    cx.notify();
-                }
-                A11yAction::Focus => self.select(ix, cx),
+                A11yAction::Focus => self.point(ix, cx),
                 _ => return false,
             }
             return true;
@@ -4847,16 +4901,16 @@ mod tests {
         assert_eq!((rows[199].0, rows[199].1.label().map(String::from)), (A_ROW + 199, label_199));
         assert_eq!(rows[199].1.bounds(), rect(&v, cx, A_ROW + 199).map(arect));
 
-        // Focus on one not drawn (above now): it's selected, and comes in at the top
+        // Focus on one not drawn (above now): it's selected, and comes in at the top; the first stays open
         assert!(!rows_drawn(&v, cx).contains(&5));
         assert!(ax(&v, cx, A_ROW + 5, A11yAction::Focus));
-        assert_eq!(v.read_with(cx, |v, _| v.selected), Some(5));
+        assert_eq!(v.read_with(cx, |v, _| (v.selection(), v.selected)), (Some(5), Some(0)));
         assert_eq!(rows_whole(&v, cx).first(), Some(&5));
         assert_eq!(cx.update(|window, cx| v.read(cx).focus(window, cx)), Some(NodeId(A_ROW + 5)), "the tree's focus");
-        // Click on one not drawn (below): selected, in at the bottom
+        // Click on one not drawn (below): open, in at the bottom
         assert!(!rows_drawn(&v, cx).contains(&150));
         assert!(ax(&v, cx, A_ROW + 150, A11yAction::Click));
-        assert_eq!(v.read_with(cx, |v, _| v.selected), Some(150));
+        assert_eq!(v.read_with(cx, |v, _| (v.selection(), v.selected)), (Some(150), Some(150)));
         assert_eq!(rows_whole(&v, cx).last(), Some(&150));
         // past the end of the list: nothing
         assert!(!ax(&v, cx, A_ROW + 200, A11yAction::ScrollIntoView));
@@ -4889,18 +4943,64 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// The rows the tree says are selected, by index.
+    fn ax_selected(v: &Entity<FilesView>, cx: &mut gpui::VisualTestContext) -> Vec<usize> {
+        list_rows(v, cx).1.iter().enumerate().filter(|(_, (_, n))| n.is_selected() == Some(true)).map(|(i, _)| i).collect()
+    }
+
+    /// VoiceOver's cursor, keyboard focus following it (its Focus on each row it passes), selects a file's row as Finder
+    /// does and opens nothing: the open file stays on the right. ↩ opens it, as a click does; l goes on from it; a
+    /// click elsewhere opens that one
     #[gpui::test]
-    fn a_folders_row_has_no_focus_so_voiceover_passing_it_doesnt_open_it(cx: &mut TestAppContext) {
+    fn voiceovers_cursor_selects_a_files_row_and_opens_it_only_on_return(cx: &mut TestAppContext) {
+        let (v, _, cx) = on_fixture(cx);
+        let ids = file_ids(&v, cx);
+        assert!(ids.len() >= 4, "{ids:?}");
+        let open = |v: &Entity<FilesView>, cx: &mut gpui::VisualTestContext| v.read_with(cx, |v, _| v.file().map(|f| f.id.clone()));
+        assert_eq!((open(&v, cx), ax_selected(&v, cx)), (Some(ids[0].clone()), vec![0]), "the first open, as the screen opens");
+        // the cursor passes 1, then 2: each selected in turn, the tree's focus with it; the first stays open
+        for i in [1, 2] {
+            assert!(ax(&v, cx, A_ROW + i as u64, A11yAction::Focus));
+            assert_eq!(ax_selected(&v, cx), vec![i], "only the row under the cursor is selected");
+            assert_eq!(open(&v, cx), Some(ids[0].clone()), "nothing opened at {i}");
+            assert_eq!(cx.update(|window, cx| v.read(cx).focus(window, cx)), Some(NodeId(A_ROW + i as u64)));
+        }
+        // ↩ opens the one selected
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!((open(&v, cx), ax_selected(&v, cx)), (Some(ids[2].clone()), vec![2]), "↩ opens it");
+        // back on the open one: nothing changes, ↩ is the window's again
+        assert!(ax(&v, cx, A_ROW + 1, A11yAction::Focus));
+        assert!(ax(&v, cx, A_ROW + 2, A11yAction::Focus));
+        assert_eq!((v.read_with(cx, |v, _| v.pointed), ax_selected(&v, cx)), (None, vec![2]));
+        // l from the row under the cursor: the next one opens
+        assert!(ax(&v, cx, A_ROW, A11yAction::Focus));
+        cx.simulate_keystrokes("l");
+        cx.run_until_parked();
+        assert_eq!((open(&v, cx), ax_selected(&v, cx)), (Some(ids[1].clone()), vec![1]), "l goes on from the cursor's row");
+        // a click on another opens it, and the cursor's selection goes with it
+        assert!(ax(&v, cx, A_ROW + 2, A11yAction::Focus));
+        assert!(ax(&v, cx, A_ROW + 3, A11yAction::Click));
+        assert_eq!((open(&v, cx), ax_selected(&v, cx)), (Some(ids[3].clone()), vec![3]));
+    }
+
+    /// A folder's row, under VoiceOver's cursor, is selected and stays shut: ↩ (or a click) opens it in the list
+    #[gpui::test]
+    fn voiceovers_cursor_on_a_folders_row_selects_it_and_opens_it_only_on_return(cx: &mut TestAppContext) {
         let (v, _, cx) = on_fixture(cx);
         v.update(cx, |v, cx| v.set_source(Source::Mac, cx));
         cx.run_until_parked();
         let (_, rows) = list_rows(&v, cx);
         let names: Vec<_> = rows.iter().map(|(_, n)| n.label().unwrap_or_default().split(':').next().unwrap().to_string()).collect();
         assert_eq!(names, ["renders", "docs", "todo.md"]);
-        assert!(!rows[0].1.supports_action(A11yAction::Focus) && rows[0].1.supports_action(A11yAction::Click));
-        assert!(rows[2].1.supports_action(A11yAction::Focus));
-        assert!(!ax(&v, cx, A_ROW, A11yAction::Focus), "not a folder's");
-        assert_eq!(v.read_with(cx, |v, _| v.items().len()), 3, "still at the top");
+        assert!(rows.iter().all(|(_, n)| n.supports_action(A11yAction::Focus) && n.supports_action(A11yAction::Click)));
+        assert!(ax(&v, cx, A_ROW + 1, A11yAction::Focus));
+        assert_eq!((v.read_with(cx, |v, _| (v.items().len(), v.folder_path.clone())), ax_selected(&v, cx)), ((3, String::new()), vec![1]), "selected, still shut");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(v.read_with(cx, |v, _| v.folder_path.clone()), "docs", "↩ opens it");
+        assert!(v.update(cx, |v, cx| v.up(cx)));
+        cx.run_until_parked();
         assert!(ax(&v, cx, A_ROW, A11yAction::Click));
         assert_eq!(v.read_with(cx, |v, _| v.folder_path.clone()), "renders", "a click opens it");
     }
