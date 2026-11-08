@@ -41,6 +41,67 @@ against a real core, on a test board, before the move. Tick it here with the dat
 | This Mac controlled from another device: the banner | `pane.controlled` on the app's stream (`{pane, machine: {name}, extension, by, device, until}`), kept per pane; Next matches the machine by its name (agent.toml's), or by id should core send one | a strip under the menu bar on the main screen, its own window that doesn't take the keys, gone when `until` passes or a `pane.controlled` with none comes. Stop ends it at once and sends `ControlPane {pane}` with no grant (core: only from an app paired as a device, so it needs Next's device key let in); refused, the banner comes back with "Couldn't stop it: …" under its words. Check on a real board that a grant from the iPad reaches Next's stream and shows; the name isn't a link (no profiles yet) | |
 | Machines' parts, rules and new agents (not built live) | `ListHealth {all: true}` (every 30 s), `ListPermissionRules {machine}` (when Permissions opens; 404 and 409: not shared, 504: timed out), `ListTelemetryEvents {events: "agents", from_day, to_day, tz}` for 3 days | `Board::health`, `permission_rules` and `telemetry_events` are the fixture's: on the live board What it runs, Updates and sign-ins and Permissions say Loading…, and New agents is hidden. Fixes, Check now and approvals are writes (VEL-46) | |
 
+## Running the checks (VEL-44)
+
+`macos-next/crates/next-live/examples/core_check.rs` runs the rows a script can, in order: reads first, then each
+write, and stops at the first failure, naming its row. Each write cleans up after itself where Next can (a pin
+unpinned, a follow taken back, the MCP server removed, the check's workflow archived and deleted); the thread it
+writes in stays.
+
+```
+POINTMAN_TEST_TOKEN=… cargo run -p next-live --example core_check -- --board https://<test board> [--channel general]
+    [--task TST-1] [--file file_…] [--machine <name>] [--all]
+cargo run -p next-live --example core_check -- --stand-in --all     # the dry run, against a stand-in on this Mac
+```
+
+- `--board` goes through `next_live::test_board::allowed`: never James's real board (james.pointman.network, or a name
+  under it), and http only to this Mac. The token is `POINTMAN_TEST_TOKEN`, never `POINTMAN_TOKEN`.
+- `--all` reports every row instead of stopping. `--task`, `--file` and `--machine` name things on the test board a
+  row may change; without them those rows are skipped.
+- The app itself reaches a test board through settings.toml's `[test_board] url`, with its own Keychain items
+  (`test_board::DEVICE_SERVICE`, `TRUST_SERVICE`, `TOKEN_SERVICE`), never the app's or the SwiftUI app's.
+
+| # | Row | Kind | On the stand-in (8 Nov) |
+|---|---|---|---|
+| 1 | Reads the board (GetMe, ListChannels, ListThreads) | read | passes |
+| 2 | Settings' read-only rows | read | passes |
+| 3 | Opens web links as you set, Today's sections, terminal panes' settings | read | passes |
+| 4 | Lists your pins | read | passes |
+| 5 | Opens a link to a post | read | passes |
+| 6 | Lists terminals and machines | read | passes |
+| 7 | Says whether this Mac shares its panes | read | passes (not listed until James lets the device in) |
+| 8 | Edits a workflow: ListWorkflows, GetWorkflow | read | passes |
+| 9 | Starts a thread (the check's own) | write | passes |
+| 10 | Pins and unpins | write | passes |
+| 11 | Follows a side thread | write | passes |
+| 12 | Changes your settings kept in core (written as they were) | write | passes |
+| 13 | Saves and removes an MCP server | write | passes |
+| 14 | Edits a workflow: dry run, save at 0, save again, a stale save's 409, Delete refused until archived, then deleted | write | passes |
+| 15 | Moves a task and Undo (`--task`) | write | passes |
+| 16 | Shares a file into the check's thread (`--file`; Delete left out: it can't be undone) | write | skipped |
+| 17 | Keep awake (`--machine`): by hand, from Settings › Machines | write | skipped |
+| 18 | Registers this Mac | write | James first |
+| 19 | Opens a terminal, signed | write | James first |
+
+The rest of the table above is checked by hand in the app on the test board: the trace's paging, the panes' input and
+content, the banner, This Mac's node, Today and the rows marked not built live.
+
+## What only James does
+
+1. Name the test board: its address, which can never be james.pointman.network.
+2. Make an agent's login on it, and save its token in the vault, so agents pass it to the checks as `POINTMAN_TEST_TOKEN`
+   without seeing it.
+3. Point Next at it: in `~/Library/Application Support/Pointman Next/settings.toml`, `[test_board] url = "https://<host>"`.
+4. Give Next its token: `security add-generic-password -s ai.aurelio.pointman.next.test-board -a <host> -w` (it asks
+   for the token), or launch with `POINTMAN_TEST_TOKEN` set.
+5. Launch Next and click Always Allow when macOS asks about the Keychain item. The status line says "Test board: <host>".
+6. Let Next's new device in, from another device on the test board (post 41218). Agents never do this.
+7. Confirm a machine's key fingerprint the first time Next opens a terminal there.
+8. Optionally, name a task, a file and a machine on the test board that the checks may change.
+
+To go back, delete `[test_board]` and launch again: the setting is read only at launch. A test board doesn't attach to
+this Mac's node, which belongs to the real board, so This Mac's row is core's word there.
+
 ## Found against core
 
 - **Core's `INPUTS` has no `check` or `uncheck`** (src/messageboard/server/panes.py), though docs/dev/panes.md says a
