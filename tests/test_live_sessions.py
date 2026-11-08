@@ -343,7 +343,7 @@ def test_posts_wait_during_the_call_and_wake_the_agent_after(world):
     wake, call = jobparams.bare(wake), jobparams.bare(call)       # the stream leaves out what's null or empty
     assert wake["person"] == "james"        # the post that woke it is a person's (MB-727); a call has no post
     assert set(wake) - {"prompt", "resident", "person"} == set(call) - {"voice", "voice_speed", "prompt"}
-    same = set(call) - {"voice", "voice_speed", "run_id", "thread", "session"}
+    same = set(call) - {"voice", "voice_speed", "run_id", "thread", "session", "prompt"}
     assert {k: wake[k] for k in same} == {k: call[k] for k in same}
     node.finish(wake["run_id"])
     node.quiet()                                            # each post woke it once

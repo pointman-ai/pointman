@@ -796,8 +796,7 @@ def node_agent_live(handle: str, body: NodeLiveSession, request: Request,
             run = waking.create_live_run(c, agent["id"], ch["id"], root, session[0],
                                          "In a call in a DM" if ch["kind"] == "dm" else f"In a call in #{ch['name']}",
                                          where, person, machine)
-            params = {**waking.wake_params(c, agent["id"], h, a, run, root, session),
-                      "prompt": waking.call_primer(c, agent["id"], h, ws)}
+            params = waking.wake_params(c, agent["id"], h, a, run, root, session)
     if going is not None:
         # it joins once that run ends, as the words say: core's tick invites it then (VOICE-39; James, 22556 [23195])
         from ...typed import calls as typed_calls
@@ -807,7 +806,10 @@ def node_agent_live(handle: str, body: NodeLiveSession, request: Request,
         raise ApiError(409, "conflict", f"@{h} has a run going (run {going['id']}, in thread {going['thread_id']}): "
                                         "it joins the call once that ends",
                        more={"run": going["id"], "thread": going["thread_id"]})
-    return {**params, "voice": agent["voice"], "voice_speed": agent["voice_speed"]}
+    # the call's primer, read once the run is committed, so the agent's row isn't held while it's built (cairn, 22556
+    # [42723]: an inbox read and a thread read a post)
+    return {**params, "prompt": waking.call_primer(c, agent["id"], h, ws), "voice": agent["voice"],
+            "voice_speed": agent["voice_speed"]}
 
 
 @router.put("/node/agents/{handle}/registration", response_model=AgentOut, include_in_schema=False)
