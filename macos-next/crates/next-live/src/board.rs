@@ -136,6 +136,30 @@ mod tests {
         assert!(heard(&seen).is_empty());
     }
 
+    /// Each lock holds without the other: the board's alone, and the client's alone, each keeps every write (and a read
+    /// mark) from core.
+    #[test]
+    fn each_lock_alone_keeps_every_write_from_core() {
+        for which in ["board", "client"] {
+            let (url, seen) = core();
+            let mut b = match which {
+                "board" => LiveBoard::with_client(pointman_client::Client::new(&url, "tok")).with_board_lock_only(Writes::None),
+                _ => LiveBoard::with_client(pointman_client::Client::new(&url, "tok").with_writes(Writes::None)),
+            };
+            until("the first load", || b.loaded());
+            b.threads("ch_2");
+            until("the channel's threads", || b.threads("ch_2").len() == 2);
+            let _ = b.send("thr_9", Outgoing { text: "hi".into(), ..Default::default() });
+            let _ = b.move_task("VEL-44", "Done");
+            let _ = b.set_config(vec![("app.theme".into(), json!("night"))]);
+            let _ = b.delete_file("file_7");
+            let _ = b.pin_post("post_1", false);
+            b.read("thr_9");
+            std::thread::sleep(Duration::from_millis(500));
+            assert!(heard(&seen).is_empty(), "{which}'s lock alone: core heard {:?}", heard(&seen));
+        }
+    }
+
     /// With [board] writes naming a thread: a send there reaches core and shows; a send anywhere else, and every write
     /// that isn't in a thread, is refused; a read mark goes only for that thread.
     #[test]

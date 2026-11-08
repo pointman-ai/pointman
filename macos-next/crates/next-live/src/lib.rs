@@ -428,6 +428,13 @@ impl LiveBoard {
         self
     }
 
+    /// The board's lock alone, its client left as it is (tests: each lock holds without the other).
+    #[cfg(test)]
+    pub(crate) fn with_board_lock_only(mut self, writes: Writes) -> LiveBoard {
+        self.writes = writes;
+        self
+    }
+
     /// What it may write.
     pub fn writes(&self) -> &Writes {
         &self.writes
