@@ -270,8 +270,8 @@ pub struct FilesView {
     mac_online: bool,
     /// set: Save As… asks this where to save (a test's answer) in place of the Mac's save panel
     save_answer: Option<SaveAnswer>,
-    /// Save As… waiting for the file's bytes to be on this Mac: what, where to, since when
-    saving: Option<(Rendition, PathBuf, Instant)>,
+    /// Save As… waiting for the file's bytes to be on this Mac
+    saving: Option<Saving>,
     /// the board's version as the list and the open file were last read at (`follow_board`)
     board_seen: u64,
     /// a file asked for that the board hadn't got yet (a live board reads it behind): it, its version, since when
@@ -281,8 +281,20 @@ pub struct FilesView {
 /// Where Save As… saves a file, given its name: a test's answer to the save panel (None: cancelled).
 pub type SaveAnswer = Rc<dyn Fn(&str) -> Option<PathBuf>>;
 
-/// How long Save As… waits for a file's bytes to come before it says they didn't.
-const SAVE_WAIT_SECS: u64 = 60;
+/// Save As… waiting for a file's bytes to be on this Mac.
+struct Saving {
+    /// the version's file
+    rendition: Rendition,
+    /// where it goes (the save panel's answer)
+    to: PathBuf,
+    /// its bytes here so far as last read (`media_progress`; None: no fetch under way), and when that last changed
+    came: Option<u64>,
+    moved: Instant,
+}
+
+/// How long Save As… waits without a byte of the file coming before it says they didn't: a big file's take as long
+/// as they take while they keep coming.
+const SAVE_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The status line while a file asked for comes.
 const OPENING: &str = "Opening…";
@@ -1396,30 +1408,46 @@ impl FilesView {
     /// The place chosen: the copy starts once the bytes are here (at once, with the fixture's).
     fn save_to(&mut self, r: Rendition, to: PathBuf, cx: &mut Context<Self>) {
         self.status = "Downloading…".into();
-        self.saving = Some((r, to, Instant::now()));
+        let came = self.board.borrow().media_progress(&r);
+        self.saving = Some(Saving { rendition: r, to, came, moved: Instant::now() });
         self.finish_save(cx);
         cx.notify();
     }
 
-    /// Save As… waiting: its bytes copied to the place chosen once they're on this Mac (off the main thread), what was
-    /// there replaced, as the save panel asked; a fetch that failed says why at once (`media_problem`), and after a
-    /// minute without them, says so.
+    /// Save As… waiting (the view's timer asks four times a second, the board's version or not): its bytes copied to
+    /// the place chosen once they're on this Mac (off the main thread), what was there replaced, as the save panel
+    /// asked; a fetch that failed says why at once (`media_problem`), and a minute without a byte coming
+    /// (`media_progress` not moving), says so.
     fn finish_save(&mut self, cx: &mut Context<Self>) {
-        let Some((r, _, since)) = &self.saving else { return };
-        let Some(from) = self.media(r) else {
-            let problem = self.board.borrow().media_problem(r);
+        self.finish_save_at(Instant::now(), cx)
+    }
+
+    /// `finish_save` as at `now` (a test's clock).
+    fn finish_save_at(&mut self, now: Instant, cx: &mut Context<Self>) {
+        let Some(saving) = &self.saving else { return };
+        // a person waits on it: not held behind the list's fetches
+        let from = self.board.borrow().media_now(&saving.rendition);
+        let Some(from) = from else {
+            let (problem, came) = {
+                let board = self.board.borrow();
+                (board.media_problem(&saving.rendition), board.media_progress(&saving.rendition))
+            };
+            let Some(saving) = self.saving.as_mut() else { return };
             if let Some(problem) = problem {
                 self.saving = None;
                 self.status = format!("Couldn't save it: {problem}");
                 cx.notify();
-            } else if since.elapsed().as_secs() >= SAVE_WAIT_SECS {
+            } else if came != saving.came {
+                saving.came = came;
+                saving.moved = now;
+            } else if now.saturating_duration_since(saving.moved) >= SAVE_WAIT {
                 self.saving = None;
                 self.status = "Couldn't save it: its bytes didn't come to this Mac".into();
                 cx.notify();
             }
             return;
         };
-        let Some((_, to, _)) = self.saving.take() else { return };
+        let Some(Saving { to, .. }) = self.saving.take() else { return };
         let copy = cx.background_spawn(async move {
             let _ = std::fs::remove_file(&to);
             std::fs::copy(&from, &to).map(|_| to)
@@ -4170,6 +4198,27 @@ mod tests {
     }
 
     #[gpui::test]
+    fn save_as_isnt_held_behind_the_lists_fetches(cx: &mut TestAppContext) {
+        let (v, board, cx) = on_fixture(cx);
+        let dir = std::env::temp_dir().join(format!("next-files-save-now-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let to = dir.join("halo.jpg");
+        let _ = std::fs::remove_file(&to);
+        let t = to.clone();
+        v.update(cx, |v, _| v.answer_save_panel(move |_| Some(t.clone())));
+        // the list's thumbnails have every fetch there may be at once: its file, asked as they ask, waits for one
+        let r = v.read_with(cx, |v, _| main(v.shown_version().unwrap()).unwrap().clone());
+        board.borrow_mut().media_held.insert(r.sha256.clone());
+        assert_eq!(board.borrow().media(&r), None);
+        // Save As asks as a person waiting: it's saved
+        assert!(v.update(cx, |v, cx| v.run("files.save_as", cx)));
+        cx.run_until_parked();
+        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "Saved halo.jpg");
+        assert_eq!(std::fs::read(&to).unwrap(), std::fs::read(board.borrow().media_now(&r).unwrap()).unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui::test]
     fn save_as_says_at_once_why_the_bytes_didnt_come(cx: &mut TestAppContext) {
         let (v, board, cx) = on_fixture(cx);
         let dir = std::env::temp_dir().join(format!("next-files-save-problem-{}", std::process::id()));
@@ -4192,6 +4241,62 @@ mod tests {
         assert!(v.update(cx, |v, cx| v.run("files.save_as", cx)));
         cx.run_until_parked();
         assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "Saved halo.jpg");
+        assert!(to.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui::test]
+    fn save_as_waits_while_a_big_files_bytes_keep_coming_and_gives_up_a_minute_after_they_stop(cx: &mut TestAppContext) {
+        use std::time::Duration;
+        let (v, board, cx) = on_fixture(cx);
+        let dir = std::env::temp_dir().join(format!("next-files-save-big-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let to = dir.join("big.jpg");
+        let _ = std::fs::remove_file(&to);
+        let t = to.clone();
+        v.update(cx, |v, _| v.answer_save_panel(move |_| Some(t.clone())));
+        let status = |cx: &mut gpui::VisualTestContext| v.read_with(cx, |v, _| v.status().to_string());
+        let waiting = |cx: &mut gpui::VisualTestContext| v.read_with(cx, |v, _| v.saving.is_some());
+        let sha = v.read_with(cx, |v, _| main(v.shown_version().unwrap()).unwrap().sha256.clone());
+        // a big file on its way to this Mac: a megabyte here so far
+        board.borrow_mut().media_coming.insert(sha.clone(), 1 << 20);
+        assert!(v.update(cx, |v, cx| v.run("files.save_as", cx)));
+        let began = Instant::now();
+        assert_eq!(status(cx), "Downloading…");
+        // a megabyte every 50 s: past a minute in all, and four, it still waits
+        let mut at = began;
+        for mb in 2..=6u64 {
+            at += Duration::from_secs(50);
+            board.borrow_mut().media_coming.insert(sha.clone(), mb << 20);
+            v.update(cx, |v, cx| v.finish_save_at(at, cx));
+            assert_eq!(status(cx), "Downloading…", "{} s in, its bytes still coming", (at - began).as_secs());
+            assert!(waiting(cx));
+        }
+        assert!(at - began > SAVE_WAIT * 4);
+        // they stop: it waits on, short of a minute since the last
+        v.update(cx, |v, cx| v.finish_save_at(at + SAVE_WAIT - Duration::from_secs(1), cx));
+        assert_eq!(status(cx), "Downloading…");
+        assert!(waiting(cx));
+        // a minute without a byte: it says so, and stops waiting
+        v.update(cx, |v, cx| v.finish_save_at(at + SAVE_WAIT, cx));
+        assert_eq!(status(cx), "Couldn't save it: its bytes didn't come to this Mac");
+        assert!(!waiting(cx));
+        cx.run_until_parked();
+        assert!(!to.exists(), "nothing saved");
+        // again, and this time the last of them come, more than a minute in: saved
+        board.borrow_mut().media_coming.insert(sha.clone(), 0);
+        v.update(cx, |v, cx| v.say("", cx));
+        assert!(v.update(cx, |v, cx| v.run("files.save_as", cx)));
+        let began = Instant::now();
+        v.update(cx, |v, cx| v.finish_save_at(began + SAVE_WAIT - Duration::from_secs(1), cx));
+        assert!(waiting(cx), "none yet, short of a minute");
+        board.borrow_mut().media_coming.insert(sha.clone(), 5 << 20);
+        v.update(cx, |v, cx| v.finish_save_at(began + SAVE_WAIT + Duration::from_secs(40), cx));
+        assert_eq!(status(cx), "Downloading…", "a minute and more in all, moving");
+        board.borrow_mut().media_coming.remove(&sha);
+        v.update(cx, |v, cx| v.finish_save_at(began + SAVE_WAIT * 2, cx));
+        cx.run_until_parked();
+        assert_eq!(status(cx), "Saved big.jpg");
         assert!(to.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -5,8 +5,13 @@
 //! for good. Each is written aside and moved in, so a half file never shows. One fetch per rendition at a time, a few
 //! at once, each on a thread of its own; when one lands (or fails) the board's version goes up, so the screens ask
 //! again. A failed fetch's words (Swift's `LoadFailure`) stand a while, then the next ask fetches again.
+//!
+//! The bytes come in chunks, counted as they come (`Board::media_progress`, read on Save As's own timer: the version
+//! doesn't move for each). A big file takes as long as it takes while its bytes keep coming; one that gets none for a
+//! minute stops, its half file goes, and it says "The board isn't answering." (Swift's words for a request that timed
+//! out: URLSession gives up after 20 s without a byte).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -26,8 +31,11 @@ const RETRY_AFTER: Duration = Duration::from_millis(400);
 const MOST_AT_ONCE: usize = 4;
 /// Swift's request waits 20 s for a word from the server.
 const WAIT: Duration = Duration::from_secs(20);
-/// The most a file's bytes may take to come (ureq has no wait between words, as URLSession's is).
-const LONGEST: Duration = Duration::from_secs(30 * 60);
+/// A fetch whose bytes stop coming for this long stops (each read of the connection waits this long at most; there's
+/// no limit on the whole, so a big file's bytes come for as long as they keep coming).
+const IDLE: Duration = Duration::from_secs(60);
+/// What's read from the connection and written aside at a time, then counted.
+const CHUNK: usize = 64 * 1024;
 
 /// Swift's words for a fetch that wasn't a 200 (`APIError.http(code, "download failed")`), and for a 401.
 pub(crate) const FAILED: &str = "download failed";
@@ -45,10 +53,12 @@ pub(crate) struct Media {
 struct Fetches {
     /// where the bytes are kept
     dir: PathBuf,
-    /// the renditions (by `key`) being fetched now
-    under_way: HashSet<String>,
+    /// the renditions (by `key`) being fetched now, each with its bytes here so far
+    under_way: HashMap<String, Arc<AtomicU64>>,
     /// the renditions whose last fetch failed: Swift's words, and when
     failed: HashMap<String, (String, Instant)>,
+    /// how long a fetch goes without a byte before it stops (`IDLE`; a test's shorter)
+    idle: Duration,
 }
 
 impl Default for Media {
@@ -59,17 +69,28 @@ impl Default for Media {
 
 impl Media {
     pub(crate) fn new(dir: PathBuf) -> Media {
-        Media { state: Mutex::new(Fetches { dir, under_way: HashSet::new(), failed: HashMap::new() }) }
+        Media { state: Mutex::new(Fetches { dir, under_way: HashMap::new(), failed: HashMap::new(), idle: IDLE }) }
     }
 
     pub(crate) fn set_dir(&self, dir: PathBuf) {
         self.state.lock().unwrap().dir = dir;
     }
 
+    #[cfg(test)]
+    fn set_idle(&self, idle: Duration) {
+        self.state.lock().unwrap().idle = idle;
+    }
+
     /// Why its last fetch failed, while that stands.
     pub(crate) fn problem(&self, r: &Rendition) -> Option<String> {
         let st = self.state.lock().unwrap();
         st.failed.get(&key(r)).filter(|(_, at)| at.elapsed() < RETRY_AFTER).map(|(why, _)| why.clone())
+    }
+
+    /// Its bytes here so far while its fetch is under way; None when none is.
+    pub(crate) fn progress(&self, r: &Rendition) -> Option<u64> {
+        let st = self.state.lock().unwrap();
+        st.under_way.get(&key(r)).map(|came| came.load(Ordering::Relaxed))
     }
 }
 
@@ -109,15 +130,15 @@ fn source(address: &str, r: &Rendition) -> Option<String> {
 }
 
 /// The rendition's bytes on this Mac, or None while they aren't: then a fetch starts, unless one is under way, its
-/// last failed a moment ago, or enough are under way already.
-pub(crate) fn media(shared: &Arc<Shared>, address: &str, r: &Rendition) -> Option<PathBuf> {
+/// last failed a moment ago, or enough are under way already (`now`: a person waits on it, so it starts anyway).
+pub(crate) fn media(shared: &Arc<Shared>, address: &str, r: &Rendition, now: bool) -> Option<PathBuf> {
     let key = key(r);
     let mut st = shared.media.state.lock().unwrap();
     let path = st.dir.join(file_name(&key, r));
     if path.is_file() {
         return Some(path);
     }
-    if st.under_way.contains(&key) || st.under_way.len() >= MOST_AT_ONCE {
+    if st.under_way.contains_key(&key) || (!now && st.under_way.len() >= MOST_AT_ONCE) {
         return None;
     }
     if st.failed.get(&key).is_some_and(|(_, at)| at.elapsed() < RETRY_AFTER) {
@@ -128,12 +149,14 @@ pub(crate) fn media(shared: &Arc<Shared>, address: &str, r: &Rendition) -> Optio
         st.failed.insert(key, (NO_ADDRESS.into(), Instant::now()));
         return None;
     };
-    st.under_way.insert(key.clone());
+    let came = Arc::new(AtomicU64::new(0));
+    st.under_way.insert(key.clone(), came.clone());
+    let idle = st.idle;
     drop(st);
     let spawned = std::thread::Builder::new().name("live-media".into()).spawn({
         let (shared, key) = (shared.clone(), key.clone());
         move || {
-            let got = fetch(&url, &path);
+            let got = fetch(&url, &path, &came, idle);
             let mut st = shared.media.state.lock().unwrap();
             st.under_way.remove(&key);
             if let Err(why) = got {
@@ -151,11 +174,13 @@ pub(crate) fn media(shared: &Arc<Shared>, address: &str, r: &Rendition) -> Optio
     None
 }
 
-/// One plain GET of `url` into `to`, written aside and moved in; what went wrong in Swift's words.
-fn fetch(url: &str, to: &Path) -> Result<(), String> {
+/// One plain GET of `url` into `to`, written aside a chunk at a time (each counted into `came`) and moved in; what went
+/// wrong in Swift's words. A connection that sends nothing for `idle` stops it, and its half file goes.
+fn fetch(url: &str, to: &Path, came: &AtomicU64, idle: Duration) -> Result<(), String> {
+    use std::io::{Read, Write};
     static PARTS: AtomicU64 = AtomicU64::new(0);
     let agent = agent();
-    let mut got = agent.get(url).call().map_err(|e| words(&e))?;
+    let mut got = agent.get(url).config().timeout_per_read(Some(idle)).build().call().map_err(|e| words(&e))?;
     match got.status().as_u16() {
         200 => {}
         401 => return Err(TOKEN.into()),
@@ -167,7 +192,18 @@ fn fetch(url: &str, to: &Path) -> Result<(), String> {
     let part = dir.join(format!(".{name}.part-{}-{}", std::process::id(), PARTS.fetch_add(1, Ordering::Relaxed)));
     let written = (|| {
         let mut file = std::fs::File::create(&part)?;
-        std::io::copy(&mut got.body_mut().as_reader(), &mut file)?;
+        let mut body = got.body_mut().as_reader();
+        let mut chunk = vec![0u8; CHUNK];
+        loop {
+            let n = match body.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            };
+            file.write_all(&chunk[..n])?;
+            came.fetch_add(n as u64, Ordering::Relaxed);
+        }
         drop(file);
         std::fs::rename(&part, to)
     })();
@@ -187,7 +223,6 @@ fn agent() -> &'static ureq::Agent {
             .http_status_as_error(false)
             .timeout_connect(Some(WAIT))
             .timeout_recv_response(Some(WAIT))
-            .timeout_recv_body(Some(LONGEST))
             .user_agent(concat!("pointman-next/", env!("CARGO_PKG_VERSION")));
         if let Some(tls) = tls() {
             config = config.tls_config(tls);
@@ -224,6 +259,10 @@ fn words(e: &ureq::Error) -> String {
 
 fn io_words(e: &std::io::Error) -> String {
     use std::io::ErrorKind::*;
+    // a body's read that failed in ureq (one that waited out the idle limit: its Timeout) comes wrapped
+    if let Some(inner) = e.get_ref().and_then(|e| e.downcast_ref::<ureq::Error>()) {
+        return words(inner);
+    }
     match e.kind() {
         TimedOut | ConnectionRefused | HostUnreachable | NetworkUnreachable => NOT_ANSWERING.into(),
         ConnectionReset | ConnectionAborted | BrokenPipe | UnexpectedEof | NotConnected => LOST.into(),
@@ -417,12 +456,137 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// The idle limit for the tests of it: a second, not a minute.
+    const TEST_IDLE: Duration = Duration::from_secs(1);
+
+    /// A stand-in for where a file's bytes are: one GET answered 200 with a body `length` long, of which it sends
+    /// `pieces`, `gap` apart, then holds the connection `hold` before it closes.
+    fn trickle(length: usize, pieces: Vec<Vec<u8>>, gap: Duration, hold: Duration) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let Ok((mut s, _)) = listener.accept() else { return };
+            let (mut asked, mut b) = (Vec::new(), [0u8; 1024]);
+            while !asked.windows(4).any(|w| w == b"\r\n\r\n") {
+                match s.read(&mut b) {
+                    Ok(0) | Err(_) => return,
+                    Ok(n) => asked.extend_from_slice(&b[..n]),
+                }
+            }
+            let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n");
+            for p in pieces {
+                if s.write_all(&p).and_then(|_| s.flush()).is_err() {
+                    return;
+                }
+                std::thread::sleep(gap);
+            }
+            std::thread::sleep(hold);
+        });
+        format!("http://127.0.0.1:{port}/bucket/big.mov")
+    }
+
+    #[test]
+    fn a_big_files_bytes_keep_coming_past_the_idle_limit_and_land_counted_as_they_come() {
+        let (b, _, _, d) = board("trickle", 200);
+        b.shared.media.set_idle(TEST_IDLE);
+        // ten pieces 200 ms apart: twice the idle limit in all, never that long without a byte
+        let pieces: Vec<Vec<u8>> = (0..10u8).map(|i| vec![b'a' + i; 1000]).collect();
+        let whole: Vec<u8> = pieces.concat();
+        let gap = Duration::from_millis(200);
+        assert!(gap * pieces.len() as u32 >= TEST_IDLE * 2);
+        let url = trickle(whole.len(), pieces, gap, Duration::ZERO);
+        let r = Rendition { stream_url: Some(url), name: "big.mov".into(), ..render() };
+        assert_eq!(b.media_progress(&r), None, "never asked: no fetch");
+        let began = Instant::now();
+        assert_eq!(b.media(&r), None);
+        assert!(b.media_progress(&r).is_some(), "under way from the ask");
+        let before = b.version();
+        let mut came = vec![];
+        until("its bytes", || {
+            if let Some(n) = b.media_progress(&r) {
+                if came.last() != Some(&n) {
+                    came.push(n);
+                }
+            }
+            b.media(&r).is_some()
+        });
+        assert!(began.elapsed() > TEST_IDLE, "longer than the idle limit in all: {:?}", began.elapsed());
+        assert_eq!(std::fs::read(b.media(&r).unwrap()).unwrap(), whole, "every byte");
+        assert!(came.windows(2).all(|w| w[0] < w[1]), "it only goes up: {came:?}");
+        assert!(came.iter().filter(|n| **n > 0 && (**n as usize) < whole.len()).count() >= 3, "counted as they came: {came:?}");
+        assert_eq!(b.media_progress(&r), None, "landed: no fetch under way");
+        assert!(b.version() > before, "the board said so once it landed");
+        assert_eq!(b.media_problem(&r), None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_body_that_stops_coming_stops_after_the_idle_limit_in_swifts_words_and_leaves_nothing() {
+        let (b, _, _, d) = board("stall", 200);
+        b.shared.media.set_idle(TEST_IDLE);
+        // half the body, then nothing, the connection held open three times the limit
+        let hold = TEST_IDLE * 3;
+        let url = trickle(4000, vec![vec![7u8; 2000]], Duration::ZERO, hold);
+        let r = Rendition { stream_url: Some(url), name: "big.mov".into(), ..render() };
+        let began = Instant::now();
+        assert_eq!(b.media(&r), None);
+        until("half its bytes", || b.media_progress(&r) == Some(2000));
+        until("its problem", || b.media_problem(&r).is_some());
+        let took = began.elapsed();
+        assert_eq!(b.media_problem(&r).as_deref(), Some(NOT_ANSWERING), "Swift's words for a request that timed out");
+        assert!(took >= TEST_IDLE && took < hold, "stopped at the idle limit, not when the connection closed: {took:?}");
+        assert_eq!(b.media_progress(&r), None, "no fetch under way");
+        assert_eq!(b.media(&r), None, "no bytes, and no fetch again at once");
+        let left: Vec<String> =
+            std::fs::read_dir(&d).map(|r| r.map(|e| e.unwrap().file_name().to_string_lossy().to_string()).collect()).unwrap_or_default();
+        assert!(left.is_empty(), "its half file went: {left:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_person_waiting_isnt_held_behind_the_fetches_under_way() {
+        let (b, seen, _, d) = board("now", 200);
+        // as many as may be at once, each slow: half its body, then nothing for a while
+        let slow: Vec<Rendition> = (0..MOST_AT_ONCE)
+            .map(|i| Rendition {
+                sha256: format!("{i:064x}"),
+                stream_url: Some(trickle(4000, vec![vec![1u8; 2000]], Duration::ZERO, Duration::from_secs(5))),
+                name: format!("{i}.mov"),
+                ..render()
+            })
+            .collect();
+        for r in &slow {
+            assert_eq!(b.media(r), None);
+        }
+        until("the slow ones' first bytes", || slow.iter().all(|r| b.media_progress(r) == Some(2000)));
+        // Save As's file, asked as the screens ask: it waits for one of them to land
+        let r = render();
+        assert_eq!(b.media(&r), None);
+        assert_eq!(b.media_progress(&r), None, "held: no fetch");
+        // a person waiting on it: it starts at once
+        assert_eq!(b.media_now(&r), None);
+        assert!(b.media_progress(&r).is_some(), "under way beside the four");
+        // asked again and again (Save As's timer, the list's frames): still one fetch
+        for _ in 0..5 {
+            let _ = (b.media_now(&r), b.media(&r));
+        }
+        until("its bytes", || b.media_now(&r).is_some());
+        assert_eq!(std::fs::read(b.media(&r).unwrap()).unwrap(), bytes().to_string().into_bytes());
+        assert!(slow.iter().all(|r| b.media_progress(r) == Some(2000)), "it landed while the four were still coming");
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(fetches(&seen, "/media/"), ["GET /media/9f86d081?sig=abc"], "one fetch");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn swifts_words_for_what_went_wrong() {
         assert_eq!(first_sentence("No space left on device (os error 28)"), "No space left on device");
         assert_eq!(first_sentence(""), "Something went wrong.");
         assert_eq!(io_words(&std::io::Error::from(std::io::ErrorKind::ConnectionReset)), LOST);
         assert_eq!(io_words(&std::io::Error::from(std::io::ErrorKind::TimedOut)), NOT_ANSWERING);
+        assert_eq!(io_words(&ureq::Error::Timeout(ureq::Timeout::PerRead).into_io()), NOT_ANSWERING, "a body's read that waited out IDLE");
+        assert_eq!(io_words(&ureq::Error::Io(std::io::ErrorKind::ConnectionReset.into()).into_io()), LOST);
         assert_eq!(file_name("ab", &Rendition { name: "notes".into(), ..Default::default() }), "ab.bin", "no extension: bin");
         assert_eq!(file_name("ab", &Rendition { name: "a.b/../x".into(), ..Default::default() }), "ab.bin");
         assert_eq!(key(&Rendition { sha256: "../../etc".into(), ..Default::default() }).len(), 64, "never a path");

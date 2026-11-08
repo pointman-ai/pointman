@@ -1434,11 +1434,20 @@ impl Board for LiveBoard {
 
     /// The bytes once they're here; until then one fetch starts behind it (media.rs).
     fn media(&self, rendition: &pb::Rendition) -> Option<std::path::PathBuf> {
-        media::media(&self.shared, &self.address, rendition)
+        media::media(&self.shared, &self.address, rendition, false)
+    }
+
+    /// The same, its fetch not held behind the screens' (Save As…).
+    fn media_now(&self, rendition: &pb::Rendition) -> Option<std::path::PathBuf> {
+        media::media(&self.shared, &self.address, rendition, true)
     }
 
     fn media_problem(&self, rendition: &pb::Rendition) -> Option<String> {
         self.shared.media.problem(rendition)
+    }
+
+    fn media_progress(&self, rendition: &pb::Rendition) -> Option<u64> {
+        self.shared.media.progress(rendition)
     }
 
     fn take_refused(&mut self) -> Vec<String> {
