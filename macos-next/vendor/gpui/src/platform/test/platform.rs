@@ -102,6 +102,15 @@ impl TestPlatform {
             )
         };
 
+        // Local patch (VEL-61): GPUI_TEST_TEXT=mac shapes text with Core Text, so a test window's frames can be timed
+        // with the text work a real window does (the no-op system shapes nothing). Off unless asked.
+        #[cfg(target_os = "macos")]
+        let text_system: Arc<dyn PlatformTextSystem> = if std::env::var("GPUI_TEST_TEXT").is_ok_and(|v| v == "mac") {
+            Arc::new(crate::MacTextSystem::new())
+        } else {
+            Arc::new(NoopTextSystem)
+        };
+        #[cfg(not(target_os = "macos"))]
         let text_system = Arc::new(NoopTextSystem);
 
         Rc::new_cyclic(|weak| TestPlatform {
