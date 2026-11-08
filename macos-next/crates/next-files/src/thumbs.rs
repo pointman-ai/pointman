@@ -289,7 +289,7 @@ mod image_io {
         CGContext::draw_image(Some(&context), rect, Some(&thumb));
         drop(context);
 
-        for px in bgra.chunks_exact_mut(4) {
+        for px in bgra.as_chunks_mut::<4>().0 {
             let a = px[3] as u32;
             if a > 0 && a < 255 {
                 for c in &mut px[..3] {
@@ -407,11 +407,13 @@ mod tests {
                 let (old_size, old) = pixels(&decoded(&path).expect("the image crate reads it"));
                 assert_eq!((new.width(), new.height()), old_size, "{w}x{h}.{ext}: the same size");
                 let new = new.into_raw();
-                assert!(new.chunks_exact(4).all(|p| p[3] == 255), "{w}x{h}.{ext}: opaque");
+                assert!(new.as_chunks::<4>().0.iter().all(|p| p[3] == 255), "{w}x{h}.{ext}: opaque");
                 let channels = old.len() / 4 * 3;
                 let mean = |f: &dyn Fn(u8, u8) -> f64| {
-                    old.chunks_exact(4)
-                        .zip(new.chunks_exact(4))
+                    old.as_chunks::<4>()
+                        .0
+                        .iter()
+                        .zip(new.as_chunks::<4>().0)
                         .flat_map(|(o, n)| (0..3).map(move |c| (o[c], n[c])))
                         .map(|(o, n)| f(o, n))
                         .sum::<f64>()
