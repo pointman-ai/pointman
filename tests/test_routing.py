@@ -469,6 +469,11 @@ def test_router_input_takes_v1_v2_or_v3(monkeypatch):
     monkeypatch.setenv("MB_ROUTER_INPUT", "v4")
     with pytest.raises(settings.SettingError, match="MB_ROUTER_INPUT='v4'"):
         routing.input_version()
+    # the loop that asks doesn't start then, so no post waits for an answer that can't come (cairn, 25460 [43116])
+    monkeypatch.setenv("MB_ROUTER_NODES", "1")
+    assert not routing.deciding()
+    monkeypatch.setenv("MB_ROUTER_INPUT", "v3")
+    assert routing.deciding()
 
 
 FEATS = {"last": 0.0, "reply": 0.0, "recency": 0.1, "count": 0.0, "named": 0.0}
@@ -587,6 +592,83 @@ def test_the_gate_wakes_no_one_and_a_new_threads_pick_is_woken_where_it_is(env, 
     answer(env, job_of(env, quiet)["id"], p_reply=0.01, scores={})
     assert logged(env, quiet)["pick"] == [] and logged(env, quiet)["wakes"] == ["spark-voice"]
     assert wake_state(env, quiet) == {"spark-voice": "skip"}
+
+
+def test_a_side_thread_post_or_a_reply_wakes_at_once_and_its_row_stays_in_shadow(env, monkeypatch):
+    """jevcore, thread 25460 [43114]: the router decides only main-stream posts that reply to no one. A post in a side
+    thread, or a reply, wakes at once; its router still judges it, but its row's decided_by stays NULL, so neither the
+    counts nor health take it for the router's: whether it answers, fails, or no machine can judge it."""
+    monkeypatch.setenv("MB_ROUTER_NODES", "1")
+    nodes(monkeypatch)
+    path = env["data"] / "board.db"
+    tid = thread(env)
+    cursor, _ = routing.ask_once(path, None)
+    scene = reply(env, tid, "Relit the loft.", "scene")
+    side = side_reply(env, tid, scene, "softer")                               # from the apps: nixos judges it
+    with db.transaction(env["conn"]):
+        answered = board.post(env["conn"], env["general"], james_id(env), "and the rim?", thread_id=tid,
+                              reply_to=scene, side=False)                      # a reply in the main stream
+    failed = side_reply(env, tid, scene, "warmer")
+    cursor, _ = routing.ask_once(path, cursor)
+    assert wake_state(env, side) == wake_state(env, answered) == {"scene": "wakes"}     # no wait
+    answer(env, job_of(env, side)["id"], p_reply=0.9, scores={"scene": 0.999})
+    answer(env, job_of(env, answered)["id"], p_reply=0.9, scores={"scene": 0.999})
+    r = env["c"].patch(f"/api/requests/{job_of(env, failed)['id']}", headers=env["nixos"],
+                       json={"status": "failed", "message": "model_error: out of memory"})
+    assert r.status_code == 200, r.text
+    nodes(monkeypatch, router=())                                              # no machine runs the router now
+    unjudged = side_reply(env, tid, scene, "and the fill?")
+    routing.ask_once(path, cursor)
+    rows = {mid: logged(env, mid) for mid in (side, answered, failed, unjudged)}
+    assert rows[side]["pick"] == rows[answered]["pick"] == ["scene"]
+    assert rows[failed]["error"].startswith("model_error")
+    assert rows[unjudged]["job"] is None and "none of mac-m4, nixos" in rows[unjudged]["error"]
+    assert [r["decided_by"] for r in rows.values()] == [None] * 4
+    counts = env["c"].get("/api/admin/routing", headers=env["admin"]).json()["counts"]
+    assert counts["decided_by"] == {"router": 0, "no answer": 0, "no machine": 0}
+    assert routing.health(env["conn"]) == {}
+
+
+def test_a_pick_outside_the_thread_still_wakes_when_a_mention_comes_first(env, monkeypatch):
+    """cairn, thread 25460 [43116]: only `routed` wakes a new thread's pick, from outside any thread of the post's.
+    While its router answers, the post is held for every agent it was asked about, so a mention for one of them in
+    the meantime doesn't move its inbox past the post: the pick still wakes, the mention behind it, and an agent it
+    didn't pick isn't shown the post."""
+    monkeypatch.setenv("MB_ROUTER_NODES", "1")
+    nodes(monkeypatch, online=("nixos", "mac-m4", "jamess-macbook-air"))
+    path = env["data"] / "board.db"
+    old = thread(env, "Voice", "voice work")
+    cursor, _ = routing.ask_once(path, None)
+    reply(env, old, "Barge-in fixed.", "spark-voice")
+    reply(env, old, "Relit the loft.", "scene")
+    new = thread(env, "Crackly audio", "the agent voice sounds crackly on staging")
+    cursor, _ = routing.ask_once(path, cursor)
+    assert {"spark-voice", "scene"} <= set(json.loads(job_of(env, new)["params"])["candidates"])
+    mention = reply(env, old, "@spark-voice is barge-in on staging too?")
+    sv, sc = member_id(env, "spark-voice"), member_id(env, "scene")
+    items = board.pending_wakes(env["conn"], only={"spark-voice"})["spark-voice"]
+    assert [(i["id"], bool(i.get("held"))) for i in items] == [(new, True), (mention, False)]
+    cut, until = waking.held(items, {}, False, db.now())
+    assert cut == 0 and until > db.now()                                       # the waker stops before both
+    looked, offered = board.channel_take(env["conn"], sv, 0, "S1")
+    assert looked == new - 1 and offered == []                                 # so does the channel
+    assert board.before_held(env["conn"], board.inbox(env["conn"], sv, since=0, wakes=True)) == []   # and take_inbox
+    assert board.before_held(env["conn"], board.inbox(env["conn"], sc, since=0, wakes=True)) == []
+
+    answer(env, job_of(env, new)["id"], p_reply=0.9, scores={"spark-voice": 0.999, "scene": 0.001})
+    assert logged(env, new)["pick"] == ["spark-voice"] and logged(env, new)["decided_by"] == "router"
+    items = board.pending_wakes(env["conn"], only={"spark-voice"})["spark-voice"]
+    assert [(i["id"], i["why"]) for i in items] == [(new, "routed"), (mention, "mention")]
+    assert waking.held(items, {}, False, db.now())[0] is None
+    looked, offered = board.channel_take(env["conn"], sv, looked, "S1")
+    assert [i["id"] for i in offered] == [new, mention] and looked == mention
+    assert new not in [r["id"] for r, _ in board.inbox(env["conn"], sc, since=0, wakes=True)]    # not scene's
+    # one no router answered in time is held no longer, and wakes no one outside its thread
+    later = thread(env, "Hiss", "a hiss on the voice line")
+    routing.ask_once(path, cursor)
+    assert [r["id"] for r, _ in board.inbox(env["conn"], sc, since=new, wakes=True)] == [later]
+    monkeypatch.setattr(routing, "LIMIT", 0)
+    assert later not in [r["id"] for r, _ in board.inbox(env["conn"], sc, since=new, wakes=True)]
 
 
 def test_p1_by_case():

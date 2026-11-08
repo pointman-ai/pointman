@@ -108,6 +108,8 @@ async def TakeInbox(req: svc.TakeInboxRequest, x: Call) -> svc.TakeInboxResponse
     while True:
         seen = changes.inbox if changes else 0
         items = board.inbox(x.c, x.p.member_id, limit=limit, wakes=wakes)
+        if wakes:
+            items = board.before_held(x.c, items)   # a post its router may still pick it for waits, as for the waker
         left = deadline - time.monotonic()
         if items or left <= 0:
             break

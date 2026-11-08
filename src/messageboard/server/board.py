@@ -1061,12 +1061,18 @@ INBOX_RULES = {
 # and what wakes an agent besides (docs/dev/replies.md, "Waking agents"): a person's main-stream post, with no reply
 # link and no mention, in a thread it has posted in, from when it joined (the joined CTE), for routing.wakes to
 # decide; and one the router picked it for in time, or as the backup, wherever it is (`routed`: a new thread's pick
-# from its channel, or a backup outside the thread, JEV-38). Its `thread` comes first for an agent in the thread
+# from its channel, or a backup outside the thread, JEV-38). Its `thread` comes first for an agent in the thread.
+# `routed` has the post too while its router may still answer (posted since :held_since, now - routing.LIMIT) for every
+# agent on its row (the candidates, backups and rule's agents it was asked about), so wake_item holds it there: else
+# a mention or a DM in the meantime moves the agent's inbox past it, and the pick never wakes (cairn, 25460 [43116])
 ROUTED = """
-    SELECT g.message_id AS id FROM routing_log g JOIN messages r ON r.id = g.message_id
-    WHERE g.message_id > :cursor AND g.decided_by = 'router' AND r.side_of IS NULL AND r.reply_to IS NULL
-      AND (g.backup = (SELECT handle FROM members WHERE id = :me)
-           OR jsonb_exists(CAST(g.pick AS jsonb), (SELECT handle FROM members WHERE id = :me)))"""
+    SELECT g.message_id AS id FROM routing_log g JOIN messages r ON r.id = g.message_id JOIN members a ON a.id = :me
+    WHERE g.message_id > :cursor AND r.side_of IS NULL AND r.reply_to IS NULL
+      AND (g.decided_by = 'router' AND (g.backup = a.handle OR jsonb_exists(CAST(g.pick AS jsonb), a.handle))
+           OR g.decided_by IS NULL AND r.created_at >= :held_since
+              AND (jsonb_exists(CAST(g.signals AS jsonb) -> 'candidates', a.handle)
+                   OR jsonb_exists(CAST(g.signals AS jsonb) -> 'backups', a.handle)
+                   OR jsonb_exists(CAST(g.signals AS jsonb) -> 'rules', a.handle)))"""
 WAKE_RULES = {**INBOX_RULES, "thread": """
     SELECT r.id FROM joined j JOIN messages r ON r.thread_id = j.thread AND r.id > j.since AND r.id > :cursor
     WHERE r.side_of IS NULL AND r.reply_to IS NULL AND r.author_id IN (SELECT id FROM members WHERE kind = 'human')
@@ -1107,7 +1113,7 @@ def inbox(conn, member_id: int, *, since: int | None = None, limit: int = 50, ne
            (" AND m.created_at >= :posted" if posted_since is not None else "")
     rows = conn.execute(_inbox_sql("m.*, {why} AS why", more, wakes) + f" ORDER BY m.id {order} LIMIT :limit",
                         {"me": member_id, "cursor": cursor, "limit": limit, "before": before, "ws": workspace_id,
-                         "posted": posted_since}
+                         "posted": posted_since, "held_since": _held_since()}
                         ).fetchall()
     return [(r, r["why"]) for r in rows]
 
@@ -1116,7 +1122,28 @@ def inbox_count(conn, member_id: int, *, since: int | None = None, wakes: bool =
     """How many posts inbox() has after `since` (default: what the member has seen), counted
     in the database rather than read (MB-253)."""
     cursor = since if since is not None else member(conn, member_id)["inbox_cursor"]
-    return conn.execute(_inbox_sql("COUNT(*)", "", wakes), {"me": member_id, "cursor": cursor}).fetchone()[0]
+    return conn.execute(_inbox_sql("COUNT(*)", "", wakes),
+                        {"me": member_id, "cursor": cursor, "held_since": _held_since()}).fetchone()[0]
+
+
+def _held_since() -> float:
+    """WAKE_RULES' `routed`: posts since then may still be held for their router's answer (routing.LIMIT)."""
+    from . import routing
+
+    return db.now() - routing.LIMIT
+
+
+def before_held(conn, rows: list[tuple[sqlite3.Row, str]]) -> list[tuple[sqlite3.Row, str]]:
+    """An agent's inbox (inbox(wakes=True)) up to the first post its router may still pick it for from outside that
+    post's thread (`routed` while routing.wakes is Held): that post and what's after it wait, as the waker and the
+    channel wait, so taking the inbox neither moves its place past a post that may yet be for it nor shows it one
+    that may be for another agent."""
+    from . import routing
+
+    for n, (row, why) in enumerate(rows):
+        if why == "routed" and isinstance(routing.wakes(conn, row["id"]), routing.Held):
+            return rows[:n]
+    return rows
 
 
 def advance_inbox(conn, member_id: int, message_id: int) -> None:
@@ -1394,7 +1421,8 @@ def wake_item(conn, row, why: str, handle: str | None = None) -> dict | None:
     when it wakes only those it names (thread 1018 [2908]); another agent's post there doesn't (to ask an agent
     something, @mention it). While the router on the nodes may still answer for that post (routing.wakes, JEV-58), it's
     {id, held: until}: the waker and the channel stop at it until then. One the router picked this agent for in time,
-    outside the thread too (`routed`), wakes it."""
+    outside the thread too (`routed`), wakes it; held the same way while its router may still answer, for every agent
+    it was asked about."""
     author = conn.execute("SELECT handle, kind FROM members WHERE id = ?", (row["author_id"],)).fetchone()
     if why == "thread" and author["kind"] != "human":
         return None
@@ -1402,14 +1430,14 @@ def wake_item(conn, row, why: str, handle: str | None = None) -> dict | None:
         return None         # it names someone else: it's for them (one naming this agent is a "mention")
     if why == "thread" and "answer" in (db.loads(row["meta"], {}) or {}):
         return None         # an answer to a decision wakes the agent that asked (its @mention), no one else
-    if why == "thread" and handle:
+    if why in ("thread", "routed") and handle:
         from . import routing
 
         picked = routing.wakes(conn, row["id"])
         if isinstance(picked, routing.Held):
             return {"id": row["id"], "author": None, "held": picked.until}   # its router may still answer
-        if picked is not None and handle not in picked:
-            return None     # routing picked another agent in the thread, or no one
+        if picked is not None and handle not in picked or picked is None and why == "routed":
+            return None     # routing picked another agent, or no one (outside the thread, None is no one)
     ch = channel(conn, row["channel_id"])
     root = row["thread_id"] or row["id"]
     # what it delivers: a woken agent is told the asset ids (PFE-21: "Assets 1903,1904,1905" were in the text alone)

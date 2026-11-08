@@ -798,13 +798,14 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         async def routing_on_the_nodes():
             """The router on the nodes decides wakes (routing.py), when MB_ROUTER_NODES is on: each person's post with
             no @mention goes to a node's router as a job as soon as it's posted (posting never waits), and its wakes
-            wait up to routing.LIMIT for the answer (routing.settle, as the node reports it; routing.wakes)."""
-            if not routing.deciding():
+            wait up to routing.LIMIT for the answer (routing.settle, as the node reports it; routing.wakes). Not started
+            (a bad MB_ROUTER_INPUT), no post waits for it either (routing.deciding)."""
+            if not settings.on("ROUTER_NODES"):
                 return
             try:
                 version = routing.input_version()
             except settings.SettingError:
-                log.exception("routing on the nodes: not started")
+                log.exception("routing on the nodes: not started, so today's rule alone wakes")
                 return
             log.info("routing on the nodes decides wakes: %s, input %s, posts from the apps on %s, wakes wait %d s",
                      routing.KIND, version, ", ".join(routing.app_nodes()) or "none", routing.LIMIT)
