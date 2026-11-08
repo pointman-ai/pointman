@@ -2782,7 +2782,9 @@ mod tests {
         assert_eq!(graph.nodes.len(), 13);
         assert_eq!(graph.wires.iter().filter(|w| w.derived).count(), 7);
         assert!(graph.nodes[1].with.as_option().is_some_and(|w| !w.fields.is_empty()), "a node's literals");
-        assert!(b.workflow("release-apps").is_none(), "a list row only");
+        let row_only = b.workflow("release-apps").expect("its file, made up from its row (workflow_writes.rs)");
+        assert!(row_only.graph.as_option().is_none(), "a list row: no graph");
+        assert!(row_only.file.as_option().is_some_and(|f| f.text.starts_with("name = \"release-apps\"\non = true")), "{:?}", row_only.file);
 
         let runs = b.workflow_runs("cve-scan-fix");
         assert_eq!(runs.len(), 4);

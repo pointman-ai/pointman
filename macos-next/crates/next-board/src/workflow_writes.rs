@@ -414,6 +414,44 @@ mod tests {
     use crate::{Board, FixtureBoard};
 
     #[test]
+    fn the_editors_saves_rejections_and_dry_runs_answer_by_ticket() {
+        let mut b = FixtureBoard::new();
+        // a file read, a revision beside a draft
+        let canary = b.workflow("canary").unwrap();
+        assert_eq!(canary.file.as_option().map(|f| (f.revision, f.text.as_str())), Some((2, CANARY)));
+        assert_eq!(b.workflow_revision("gtm-traffic-refresh", 13).and_then(|g| g.file.as_option().map(|f| f.text.clone())).as_deref(), Some(GTM_LIVE));
+        assert!(b.workflow_revision("gtm-traffic-refresh", 12).is_none());
+        // a dry run of a file as typed: its steps
+        let t = b.test_workflow_text("canary", CANARY).unwrap();
+        assert_eq!(b.tested(t).unwrap().unwrap().steps.iter().map(|s| s.step.as_str()).collect::<Vec<_>>(), ["say", "check"]);
+        // a save from the revision read: the next revision, live, on as the file says
+        let text = setting(false, &naming("Canary, off", CANARY));
+        let t = b.save_workflow("canary", &text, 2).unwrap();
+        let row = b.saved(t).unwrap().unwrap();
+        assert_eq!((row.revision, row.live_revision, row.on), (3, Some(3), false));
+        assert_eq!(b.workflow("canary").unwrap().file.as_option().map(|f| f.text.clone()), Some(text.clone()));
+        // from a revision that's not the newest: core's 409, in Swift's words
+        let t = b.save_workflow("canary", &text, 2).unwrap();
+        assert_eq!(b.saved(t), Some(Err(CHANGED_SINCE.into())));
+        // a draft turned down: no longer waiting; twice is refused
+        let t = b.reject_workflow("gtm-traffic-refresh", 14).unwrap();
+        assert_eq!(b.saved(t).unwrap().unwrap().rejected_revision, Some(14));
+        let t = b.reject_workflow("gtm-traffic-refresh", 14).unwrap();
+        assert!(b.saved(t).unwrap().is_err());
+        // a new one at revision 0, in the list; its id taken after
+        let t = b.save_workflow("pr-review", "name = \"PR review\"\non = false\n", 0).unwrap();
+        assert_eq!(b.saved(t).unwrap().unwrap().title, "PR review");
+        assert!(b.workflows().iter().any(|w| w.name == "pr-review" && w.revision == 1));
+        let t = b.save_workflow("pr-review", "x", 0).unwrap();
+        assert!(b.saved(t).unwrap().unwrap_err().contains("is taken"));
+        // core turning writes down: the editor says why
+        b.wf.refuse = Some("core is down".into());
+        let t = b.save_workflow("canary", &text, 3).unwrap();
+        assert_eq!(b.saved(t), Some(Err("core is down".into())));
+        assert_eq!(b.wf.saves.len(), 5);
+    }
+
+    #[test]
     fn the_on_line_is_set_where_swift_sets_it() {
         assert_eq!(setting(false, "name = \"x\"\non = true\n\n[[node]]\non = true"), "name = \"x\"\non = false\n\n[[node]]\non = true");
         assert_eq!(setting(true, "name = \"x\"\ntitle = \"X\"\n[trigger]"), "name = \"x\"\non = true\ntitle = \"X\"\n[trigger]");

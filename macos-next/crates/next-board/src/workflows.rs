@@ -1,6 +1,7 @@
 //! The fixture's workflows (fixtures/workflows.json): the board's own on 7 Nov 2026, as ListWorkflows, GetWorkflow,
 //! GetWorkflowLayout, ListWorkflowRuns, ListWorkflowEvents and GetWorkflowSchema answered them. Four have their graph,
-//! runs and trigger events (canary, cve-scan-fix, keys-smoke-daily, release-push-checks); the rest are list rows only.
+//! runs and trigger events (canary, cve-scan-fix, keys-smoke-daily, release-push-checks); the rest are list rows only
+//! (their files are made up from the rows, in workflow_writes.rs, so the editor opens any of them).
 //! Made up on top: gtm-traffic-refresh has a draft waiting (revision 14 beside the live 13), and keys-smoke-daily's
 //! `broken` node has a place in its layout record. Read once; nothing here changes them.
 
