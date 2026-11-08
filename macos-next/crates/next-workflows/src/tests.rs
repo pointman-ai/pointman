@@ -449,3 +449,182 @@ fn a_draft_is_accepted_as_it_is_and_n_makes_one(cx: &mut TestAppContext) {
     assert_eq!((name.as_str(), rev), ("pr-opened-review", 0));
     assert!(v.read_with(cx, |v, _| v.rows.iter().any(|w| w.name == "pr-opened-review" && !w.on)), "in the list, off");
 }
+
+// ---- Make's fields: the step cards and the pickers (Swift's WorkflowSheet: WorkflowStepsSection, KeyPicker)
+
+fn focused(v: &Entity<WorkflowsView>, cx: &mut VisualTestContext) -> Option<u64> {
+    cx.update(|window, cx| Screen::focus(v.read(cx), window, cx)).map(|n| n.0)
+}
+
+fn text_of(v: &Entity<WorkflowsView>, cx: &mut VisualTestContext) -> String {
+    v.read_with(cx, |v, _| v.editor.as_ref().unwrap().text.clone())
+}
+
+/// A click from the accessibility tree, then a frame (Make's fields follow it there).
+fn act(v: &Entity<WorkflowsView>, cx: &mut VisualTestContext, id: u64) {
+    assert!(v.update(cx, |v, cx| v.editor_act(id, None, cx)), "node {id} acts");
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear());
+}
+
+/// The canary's file shows as its parts: a card for each step with its fields, Tab going through them. ⌥⌘A's picker
+/// adds a step (typed to narrow it, Return picks, its id has the keys); ⌥⌘K's picks the trigger by its number, and
+/// its first field has the keys; what's typed in a card's field is in the file, which ⌘↩ saves
+#[gpui::test]
+fn the_step_cards_and_pickers_edit_the_file_by_keys(cx: &mut TestAppContext) {
+    use editor::{A_CARD, A_PICKER, A_PICKER_ROW, A_TRIGGER_FIELD, A_TRIGGER_KIND, C_FIELD, C_ID, CARD};
+    let (v, f, cx) = open_with(cx);
+    press(cx, "enter");
+    assert_eq!(node_label(&v, cx, A_CARD).as_deref(), Some("Step 1: Post, say"));
+    assert_eq!(node_label(&v, cx, A_CARD + CARD).as_deref(), Some("Step 2: Wake an agent, check"));
+    assert!(node_label(&v, cx, editor::A_FILE).is_none(), "the fields show it, not its text");
+    assert_eq!(node_label(&v, cx, A_TRIGGER_KIND + 1).as_deref(), Some("When: Canary"));
+    // Tab: the first step's id (a canary has no fields of its own), then its channel
+    press(cx, "tab");
+    assert_eq!(focused(&v, cx), Some(A_CARD + C_ID));
+    press(cx, "tab");
+    assert_eq!(focused(&v, cx), Some(A_CARD + C_FIELD), "post's first field: channel");
+    assert_eq!(node_label(&v, cx, A_CARD + C_FIELD).as_deref(), Some("channel"));
+    press(cx, "shift-tab shift-tab");
+    assert_eq!(focused(&v, cx), Some(editor::A_NAME), "⇧Tab goes back");
+
+    // ⌥⌘A: Add a step; "wa" narrows it to Wake an agent and Wait; Return adds the first, its id with the keys
+    press(cx, "alt-cmd-a");
+    assert_eq!(node_label(&v, cx, A_PICKER).as_deref(), Some("Add a step"));
+    assert_eq!(cx.update(|_, cx| v.read(cx).fragment(cx)).focus, Some(NodeId(A_PICKER_ROW)));
+    press(cx, "w a");
+    assert_eq!(node_label(&v, cx, A_PICKER_ROW).as_deref(), Some("Wake an agent"));
+    assert_eq!(node_label(&v, cx, A_PICKER_ROW + 1).as_deref(), Some("Wait"));
+    assert!(node_label(&v, cx, A_PICKER_ROW + 2).is_none(), "only those two");
+    press(cx, "enter");
+    assert!(node_label(&v, cx, A_PICKER).is_none(), "picked: it goes");
+    assert_eq!(node_label(&v, cx, A_CARD + 2 * CARD).as_deref(), Some("Step 3: Wake an agent, wake"));
+    assert_eq!(focused(&v, cx), Some(A_CARD + 2 * CARD + C_ID), "its id has the keys");
+    // its agent, typed
+    press(cx, "tab");
+    cx.simulate_input("gtm");
+    cx.run_until_parked();
+    assert!(text_of(&v, cx).ends_with("[[step]]\nid = \"wake\"\nwake = { agent = \"gtm\" }\n"), "{}", text_of(&v, cx));
+
+    // ⌥⌘K: When this happens; 3 is Schedule; its When has the keys
+    press(cx, "alt-cmd-k");
+    assert_eq!(node_label(&v, cx, A_PICKER).as_deref(), Some("When this happens"));
+    assert_eq!(node_label(&v, cx, A_PICKER_ROW + 1).as_deref(), Some("Canary, what starts it now"));
+    press(cx, "3");
+    assert_eq!(node_label(&v, cx, A_TRIGGER_KIND + 2).as_deref(), Some("When: Schedule"));
+    assert_eq!(focused(&v, cx), Some(A_TRIGGER_FIELD));
+    cx.simulate_input("0 9 * * 1-5");
+    cx.run_until_parked();
+    let text = text_of(&v, cx);
+    assert!(text.contains("[trigger]\nkind = \"schedule\"\ncron = \"0 9 * * 1-5\"\n"), "{text}");
+    // the steps' fields are as typed: the canary's own, the new one's
+    assert!(text.contains("id = \"say\"\npost = { channel = \"#security\""), "{text}");
+
+    // ⌘↩: saved as typed, from revision 2 (on: every step first, Return saves)
+    press(cx, "cmd-enter");
+    assert!(node_label(&v, cx, editor::A_SUMMARY).is_some());
+    press(cx, "enter");
+    let (name, rev, saved) = f.borrow().wf.saves.last().cloned().expect("saved");
+    assert_eq!((name.as_str(), rev, saved), ("canary", 2, text));
+}
+
+/// A picker: Esc clears what's typed, then backs out with nothing changed; ↓ and ⌃P move; ⌫ takes a letter back.
+/// A card's `{{ }}` fills its field from the event or an earlier step; its ↑ moves it, ✕ takes it out; an Add button
+/// adds one. ⌥⌘E shows the file as text and back; text the fields can't show stays text, saying why
+#[gpui::test]
+fn pickers_back_out_cards_move_and_the_file_shows_as_text(cx: &mut TestAppContext) {
+    use editor::{A_ADD, A_CARD, A_PICKER, A_PICKER_ROW, A_PICKER_TYPED, A_UNREADABLE, C_FILL, C_REMOVE, C_UP, CARD};
+    let (v, _f, cx) = open_with(cx);
+    press(cx, "enter");
+    let was = text_of(&v, cx);
+    press(cx, "alt-cmd-a x");
+    assert_eq!(node_label(&v, cx, A_PICKER_TYPED).as_deref(), Some("Typed: x"));
+    assert!(node_label(&v, cx, A_PICKER_ROW).is_none(), "nothing matches x");
+    press(cx, "backspace down down ctrl-p");
+    assert_eq!(cx.update(|_, cx| v.read(cx).fragment(cx)).focus, Some(NodeId(A_PICKER_ROW + 1)), "↓ ↓ ⌃P: the second row");
+    press(cx, "s escape");
+    assert_eq!(node_label(&v, cx, A_PICKER_TYPED).as_deref(), Some("Type to find one"), "Esc clears what's typed");
+    assert!(node_label(&v, cx, A_PICKER).is_some(), "and stays");
+    press(cx, "escape");
+    assert!(node_label(&v, cx, A_PICKER).is_none(), "Esc again backs out");
+    assert!(v.read_with(cx, |v, _| v.editor.is_some()), "the sheet stays");
+    assert_eq!(text_of(&v, cx), was, "nothing changed");
+
+    // the wake's instructions (its 3rd field): {{ }} lists what it can read, the event's first; Return fills it in
+    let fill = A_CARD + CARD + C_FILL + 2;
+    assert_eq!(node_label(&v, cx, fill).as_deref(), Some("Fill in instructions from the event or an earlier step"));
+    act(&v, cx, fill);
+    assert_eq!(node_label(&v, cx, A_PICKER).as_deref(), Some("Fill in instructions from the event or an earlier step"));
+    assert_eq!(node_label(&v, cx, A_PICKER_ROW).as_deref(), Some("event.memo, The event"));
+    press(cx, "s t e p s");
+    assert_eq!(node_label(&v, cx, A_PICKER_ROW).as_deref(), Some("steps.say.post, Step say"));
+    press(cx, "enter");
+    assert!(text_of(&v, cx).contains("machine its memo names, and report.{{ steps.say.post }}\""), "{}", text_of(&v, cx));
+    assert_eq!(focused(&v, cx), Some(A_CARD + CARD + editor::C_FIELD + 2), "the field has the keys again");
+
+    // the wake moved up, then the post (now second) taken out; Add: Stop
+    act(&v, cx, A_CARD + CARD + C_UP);
+    assert_eq!(node_label(&v, cx, A_CARD).as_deref(), Some("Step 1: Wake an agent, check"));
+    act(&v, cx, A_CARD + CARD + C_REMOVE);
+    assert!(node_label(&v, cx, A_CARD + CARD).is_none());
+    act(&v, cx, A_ADD + 6);
+    assert_eq!(node_label(&v, cx, A_CARD + CARD).as_deref(), Some("Step 2: Stop, stop"));
+    let edited = text_of(&v, cx);
+    assert!(!edited.contains("id = \"say\"") && edited.ends_with("[[step]]\nid = \"stop\"\nstop = {}\n"), "{edited}");
+
+    // ⌥⌘E: the file as text, its keys there; again, back to the cards, nothing lost
+    press(cx, "alt-cmd-e");
+    assert_eq!(focused(&v, cx), Some(editor::A_FILE));
+    assert!(node_label(&v, cx, A_CARD).is_none());
+    let file = v.read_with(cx, |v, cx| v.fields.as_ref().unwrap().file.read(cx).value().to_string());
+    assert_eq!(file, edited);
+    press(cx, "alt-cmd-e");
+    assert_eq!(node_label(&v, cx, A_CARD).as_deref(), Some("Step 1: Wake an agent, check"));
+    // text the fields can't show: it stays text, saying why
+    press(cx, "alt-cmd-e");
+    v.update(cx, |v, cx| {
+        let f = v.fields.as_ref().unwrap().file.clone();
+        f.update(cx, |f, cx| f.set_text("name = \"g\"\n\n[[node]]\nid = \"t\"\n", cx));
+    });
+    press(cx, "alt-cmd-e");
+    assert!(node_label(&v, cx, A_CARD).is_none(), "still text");
+    assert_eq!(
+        node_label(&v, cx, A_UNREADABLE).as_deref(),
+        Some("The fields can't show this file (node: not a workflow's field). Edit it as text; core checks it whole when it's saved or tested.")
+    );
+    // ⌥⌘A there: the fields aren't up, so it says so
+    press(cx, "alt-cmd-a");
+    assert!(node_label(&v, cx, A_PICKER).is_none());
+    assert!(v.read_with(cx, |v, _| v.editor.as_ref().unwrap().message.clone()).is_some_and(|m| m.starts_with("The file's text is up")));
+}
+
+/// Conditions, as Swift's rows: a card's "Only if…" picks a field it can read and its value has the keys; its test goes
+/// round on a click; ✕ takes it out. The trigger's "Only when…" adds to its `where` the same way
+#[gpui::test]
+fn only_if_and_only_when_add_conditions_their_tests_go_round_and_they_come_out(cx: &mut TestAppContext) {
+    use editor::{A_CARD, A_PICKER, A_PICKER_ROW, A_WHERE, A_WHERE_ADD, C_IF_ADD, C_IF_REMOVE, C_IF_TEST, C_IF_VALUE};
+    let (v, _f, cx) = open_with(cx);
+    press(cx, "enter");
+    act(&v, cx, A_CARD + C_IF_ADD);
+    assert_eq!(node_label(&v, cx, A_PICKER).as_deref(), Some("Only if this holds"));
+    assert_eq!(node_label(&v, cx, A_PICKER_ROW).as_deref(), Some("event.memo, The event"), "the first step reads the event");
+    press(cx, "enter");
+    assert_eq!(focused(&v, cx), Some(A_CARD + C_IF_VALUE), "its value has the keys");
+    assert_eq!(node_label(&v, cx, A_CARD + C_IF_VALUE).as_deref(), Some("memo is"));
+    cx.simulate_input("prod");
+    cx.run_until_parked();
+    assert!(text_of(&v, cx).contains("id = \"say\"\nif = [{ field = \"event.memo\", is = \"prod\" }]\npost = {"), "{}", text_of(&v, cx));
+    act(&v, cx, A_CARD + C_IF_TEST);
+    assert_eq!(node_label(&v, cx, A_CARD + C_IF_TEST).as_deref(), Some("Test: is not"));
+    assert!(text_of(&v, cx).contains("if = [{ field = \"event.memo\", is_not = \"prod\" }]"));
+    act(&v, cx, A_CARD + C_IF_REMOVE);
+    assert!(!text_of(&v, cx).contains("if = ["), "taken out");
+    // the trigger's: Only when…, its 2nd row (src_ip), a value typed
+    act(&v, cx, A_WHERE_ADD);
+    assert_eq!(node_label(&v, cx, A_PICKER).as_deref(), Some("Only when this holds of the event"));
+    press(cx, "2");
+    assert_eq!(focused(&v, cx), Some(A_WHERE));
+    cx.simulate_input("10.0.0.1");
+    cx.run_until_parked();
+    assert!(text_of(&v, cx).contains("[trigger]\nkind = \"canary\"\nwhere = [\n  { field = \"event.src_ip\", is = \"10.0.0.1\" },\n]\n"), "{}", text_of(&v, cx));
+}

@@ -1771,8 +1771,7 @@ fn g_workflows_switch_test_and_refusals_by_keys(cx: &mut TestAppContext) {
 /// file as typed (TestWorkflow with its text), nothing saved; ⌃⇥ ⌃⇥ back to Make; ⌃⌘O then ⌘↩ shows every step first,
 /// and Return saves the file as typed, on, as you, from the revision read. Space on a row that's off asks first and
 /// Esc leaves it off. An agent's draft opens beside the revision that runs (read by its revision), and ⌘↩ accepts the
-/// draft's own text, from its revision. Next's Make edits the file as text: Swift's fields, step cards and graph
-/// editing aren't here
+/// draft's own text, from its revision. (Make's step cards and pickers are g_workflows_step_cards_and_pickers.)
 #[gpui::test]
 fn g_workflows_editor_keys(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
@@ -1790,11 +1789,11 @@ fn g_workflows_editor_keys(cx: &mut TestAppContext) {
     assert_eq!(s.focused(), next_ui::accesskit::NodeId(178_010), "the Name has the keys");
     // typing: into the file
     s.type_text(" now");
-    let file = s.nodes().into_iter().find(|(i, _)| *i == 178_011).and_then(|(_, n)| n.value().map(String::from)).unwrap_or_default();
-    assert!(file.starts_with("name = \"spark-invoice-monthly now\""), "what's typed goes into the file: {file}");
     // ⌃⌘↩: a dry run of the file as typed, nothing saved
     s.press("ctrl+cmd+enter");
-    assert_eq!(s.fixture.borrow().wf.tried.last().map(|t| (t.0.clone(), t.1.clone())), Some(("spark-invoice-monthly".to_string(), file.clone())), "⌃⌘↩ tries the file as typed");
+    let tried = s.fixture.borrow().wf.tried.last().cloned().unwrap_or_default();
+    assert_eq!(tried.0, "spark-invoice-monthly", "⌃⌘↩ tries it");
+    assert!(tried.1.starts_with("name = \"spark-invoice-monthly now\""), "the file as typed: {}", tried.1);
     assert!(saves(&s).is_empty(), "and nothing's saved");
     // ⌃⇥ to the Log, ⌃⇥ to Make; ⌃⌘O on, then ⌘↩: every step first; Return saves it on, as you, from revision 2
     s.press("ctrl+tab");
@@ -1829,6 +1828,52 @@ fn g_workflows_editor_keys(cx: &mut TestAppContext) {
     let (name, revision, text) = saves(&s).last().cloned().expect("accepted");
     assert_eq!((name.as_str(), revision, text.as_str()), ("gtm-traffic-refresh", 14, next_board::workflow_writes::GTM_DRAFT), "the draft's own text, from its revision");
     assert_eq!(label(&mut s, 178_000), None);
+}
+
+/// workflows, Make's fields (WorkflowSheet.swift's step cards, ⌥⌘A and ⌥⌘K's KeyPickers), on the fixture: the canary's
+/// editor shows a card for each step; Tab goes from the Name into the first card; ⌥⌘A's picker, narrowed by typing,
+/// adds a step whose id has the keys; ⌥⌘K's picks the trigger by its number; ⌥⌘E shows the file as text and back; ⌘↩ ↩
+/// saves what the fields say, from the revision read
+#[gpui::test]
+fn g_workflows_step_cards_and_pickers(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    in_the_posts(&mut s, 1);
+    s.press("shift+cmd+e");
+    assert_eq!(s.place(), Place::Workflows);
+    let label = |s: &mut harness::Smoke, id: u64| s.nodes().into_iter().find(|(i, _)| *i == id).and_then(|(_, n)| n.label().map(String::from));
+    s.press("enter");
+    assert_eq!(label(&mut s, 178_000).as_deref(), Some("Canary fired"), "↩ opens the canary's editor");
+    assert_eq!(label(&mut s, 179_300).as_deref(), Some("Step 1: Post, say"), "a card for each step");
+    assert_eq!(label(&mut s, 179_340).as_deref(), Some("Step 2: Wake an agent, check"));
+    s.press("tab");
+    assert_eq!(s.focused(), next_ui::accesskit::NodeId(179_301), "Tab: the first step's id");
+    // ⌥⌘A: Add a step, narrowed to Wait by typing; ↩ adds it, its id with the keys
+    s.press("alt+cmd+a");
+    assert_eq!(label(&mut s, 179_100).as_deref(), Some("Add a step"), "⌥⌘A's picker");
+    s.press("w a i");
+    assert_eq!(label(&mut s, 179_110).as_deref(), Some("Wait"));
+    s.press("enter");
+    assert_eq!(label(&mut s, 179_100), None, "picked, it goes");
+    assert_eq!(label(&mut s, 179_380).as_deref(), Some("Step 3: Wait, wait"));
+    assert_eq!(s.focused(), next_ui::accesskit::NodeId(179_381), "its id has the keys");
+    // ⌥⌘K: the trigger; 4 is a board event
+    s.press("alt+cmd+k");
+    assert_eq!(label(&mut s, 179_100).as_deref(), Some("When this happens"));
+    s.press("4");
+    assert_eq!(s.focused(), next_ui::accesskit::NodeId(179_010), "the event's field has the keys");
+    // ⌥⌘E: the file as text, then the fields again
+    s.press("alt+cmd+e");
+    assert_eq!(s.focused(), next_ui::accesskit::NodeId(178_011), "⌥⌘E: the file's text");
+    let text = s.nodes().into_iter().find(|(i, _)| *i == 178_011).and_then(|(_, n)| n.value().map(String::from)).unwrap_or_default();
+    assert!(text.contains("[trigger]\nkind = \"event\"\n") && text.ends_with("[[step]]\nid = \"wait\"\nwait = {}\n"), "{text}");
+    s.press("alt+cmd+e");
+    assert_eq!(label(&mut s, 179_380).as_deref(), Some("Step 3: Wait, wait"), "⌥⌘E again: the cards");
+    // ⌘↩ ↩: saved as the fields say, from revision 2
+    s.press("cmd+enter");
+    s.press("enter");
+    let (name, revision, saved) = s.fixture.borrow().wf.saves.last().cloned().expect("saved");
+    assert_eq!((name.as_str(), revision, saved), ("canary", 2, text));
+    assert_eq!(label(&mut s, 178_000), None, "the sheet goes");
 }
 
 /// workflows (⇧⌘E with a Workflows panel). the keys go to that panel

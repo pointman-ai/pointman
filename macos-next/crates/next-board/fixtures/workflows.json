@@ -2245,6 +2245,243 @@
   ]
  },
  "schema": {
+  "triggers": [
+   {
+    "kind": "WORKFLOW_TRIGGER_KIND_WEBHOOK",
+    "fields": [
+     {
+      "name": "verify",
+      "help": "how a delivery's signed"
+     },
+     {
+      "name": "header",
+      "help": "hmac-sha256: the header"
+     }
+    ],
+    "gives": [
+     "event (the request's JSON body)"
+    ]
+   },
+   {
+    "kind": "WORKFLOW_TRIGGER_KIND_CANARY",
+    "gives": [
+     "event.memo",
+     "event.src_ip",
+     "event.time",
+     "event.channel",
+     "event.token_type",
+     "event.manage_url",
+     "event.additional_data"
+    ]
+   },
+   {
+    "kind": "WORKFLOW_TRIGGER_KIND_SCHEDULE",
+    "fields": [
+     {
+      "name": "cron",
+      "help": "five fields: minute hour day month weekday"
+     },
+     {
+      "name": "zone",
+      "help": "an IANA time zone"
+     }
+    ],
+    "gives": [
+     "event.at"
+    ]
+   },
+   {
+    "kind": "WORKFLOW_TRIGGER_KIND_EVENT",
+    "fields": [
+     {
+      "name": "event",
+      "help": "one of the board's events"
+     }
+    ],
+    "gives": [
+     "event (the event, as the apps get it)"
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "kind": "WORKFLOW_STEP_KIND_POST",
+    "fields": [
+     {
+      "name": "channel",
+      "help": "#name"
+     },
+     {
+      "name": "thread",
+      "help": "a thread's title in it, made if missing"
+     },
+     {
+      "name": "reply_to",
+      "help": "steps.<id>.post: a reply to that post"
+     },
+     {
+      "name": "text",
+      "required": true,
+      "help": "the post, Markdown"
+     }
+    ],
+    "gives": [
+     "post"
+    ]
+   },
+   {
+    "kind": "WORKFLOW_STEP_KIND_WAKE",
+    "fields": [
+     {
+      "name": "agent",
+      "required": true,
+      "help": "a handle"
+     },
+     {
+      "name": "instructions",
+      "required": true,
+      "help": "what it's to do; the event goes in as data"
+     },
+     {
+      "name": "thread",
+      "help": "steps.<id>.post: in that post's thread, else a new one"
+     }
+    ],
+    "gives": [
+     "run",
+     "post"
+    ]
+   },
+   {
+    "kind": "WORKFLOW_STEP_KIND_PANEL",
+    "fields": [
+     {
+      "name": "person",
+      "required": true,
+      "help": "a handle"
+     },
+     {
+      "name": "device",
+      "help": "which of their devices"
+     },
+     {
+      "name": "thread",
+      "help": "a thread or steps.<id>.post"
+     },
+     {
+      "name": "project",
+      "help": "a project's key"
+     },
+     {
+      "name": "page",
+      "help": "an https link"
+     },
+     {
+      "name": "extension",
+      "help": "an extension's pane: its id"
+     },
+     {
+      "name": "pane",
+      "help": "which of its panes"
+     },
+     {
+      "name": "instructions",
+      "help": "shown on top of the pane"
+     }
+    ],
+    "gives": [
+     "pane"
+    ]
+   },
+   {
+    "kind": "WORKFLOW_STEP_KIND_NEEDS_YOU",
+    "fields": [
+     {
+      "name": "person",
+      "required": true,
+      "help": "a handle"
+     },
+     {
+      "name": "title",
+      "required": true,
+      "help": "what's waiting on them"
+     },
+     {
+      "name": "text",
+      "help": "more"
+     }
+    ]
+   },
+   {
+    "kind": "WORKFLOW_STEP_KIND_ASK",
+    "fields": [
+     {
+      "name": "person",
+      "required": true,
+      "help": "a handle"
+     },
+     {
+      "name": "text",
+      "required": true,
+      "help": "the question"
+     },
+     {
+      "name": "options",
+      "required": true,
+      "help": "2 to 6 answers"
+     },
+     {
+      "name": "thread",
+      "help": "steps.<id>.post"
+     }
+    ],
+    "gives": [
+     "choice",
+     "answer",
+     "by",
+     "post"
+    ]
+   },
+   {
+    "kind": "WORKFLOW_STEP_KIND_WAIT",
+    "fields": [
+     {
+      "name": "for",
+      "required": true,
+      "help": "reply | time"
+     },
+     {
+      "name": "in",
+      "help": "reply: steps.<id>.post"
+     },
+     {
+      "name": "from",
+      "help": "reply: a handle"
+     },
+     {
+      "name": "minutes",
+      "help": "time: how long"
+     }
+    ],
+    "gives": [
+     "timed_out",
+     "post"
+    ]
+   },
+   {
+    "kind": "WORKFLOW_STEP_KIND_STOP",
+    "fields": [
+     {
+      "name": "as",
+      "help": "done | failed"
+     },
+     {
+      "name": "why",
+      "help": "a line"
+     }
+    ]
+   }
+  ],
   "tests": [
    "is",
    "is_not",

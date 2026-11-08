@@ -12,6 +12,7 @@
 pub mod ask;
 mod canvas;
 pub mod editor;
+pub mod file;
 pub mod graph;
 pub mod words;
 
@@ -1398,6 +1399,7 @@ impl Render for WorkflowsView {
         if std::mem::take(&mut self.focus_rows) {
             window.focus(&self.focus);
         }
+        self.editor_before_render(window, cx);
         let seen = self.rects.borrow().get(&A_CANVAS).copied();
         if seen.is_some() {
             self.canvas_px.set(seen);
@@ -1520,6 +1522,11 @@ impl Screen for WorkflowsView {
             if f.file.focus_handle(cx).is_focused(window) {
                 return Some(NodeId(editor::A_FILE));
             }
+            if let Some(e) = &self.editor
+                && let Some((s, _)) = f.slots.iter().find(|(_, i)| i.focus_handle(cx).is_focused(window))
+            {
+                return e.slot_node(s).map(NodeId);
+            }
         }
         if self.search.focus_handle(cx).is_focused(window) {
             return Some(NodeId(A_SEARCH));
@@ -1538,6 +1545,9 @@ impl Screen for WorkflowsView {
         if let Some(f) = &self.fields {
             v.push((NodeId(editor::A_NAME), f.name.focus_handle(cx)));
             v.push((NodeId(editor::A_FILE), f.file.focus_handle(cx)));
+            if let Some(e) = &self.editor {
+                v.extend(f.slots.iter().filter_map(|(s, i)| Some((NodeId(e.slot_node(s)?), i.focus_handle(cx)))));
+            }
         }
         v
     }
