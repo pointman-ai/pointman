@@ -96,6 +96,8 @@ pub(crate) struct Fixture {
     /// where each rendition's bytes are, by sha256
     media: HashMap<String, PathBuf>,
     next_note: u64,
+    /// set (`log_media`): every rendition `media` is asked for, by sha256, in order
+    asked: Option<std::sync::Arc<std::sync::Mutex<Vec<String>>>>,
 }
 
 fn dir() -> &'static Path {
@@ -129,7 +131,7 @@ impl Fixture {
                 }
             }
         }
-        (Fixture { files, notes, folders, linked, media, next_note: 800 }, posts)
+        (Fixture { files, notes, folders, linked, media, next_note: 800, asked: None }, posts)
     }
 
     fn summary(&self, id: &str, version: Option<&str>) -> Option<FileSummary> {
@@ -197,6 +199,13 @@ impl Fixture {
 
     pub(crate) fn media(&self, r: &Rendition) -> Option<PathBuf> {
         self.media.get(&r.sha256).filter(|p| p.exists()).cloned()
+    }
+
+    /// A rendition asked for (`Board::media`), noted when a test logs them.
+    pub(crate) fn asked(&self, r: &Rendition) {
+        if let Some(log) = &self.asked {
+            log.lock().unwrap().push(r.sha256.clone());
+        }
     }
 
     /// Whether the board has the file: one of the fixture's, or a real thread's.
@@ -291,6 +300,43 @@ impl FixtureBoard {
         self.changes += 1;
     }
 
+    /// A test's own images, on a new post in `thread` (made if the fixture hasn't it): each an image file at one
+    /// version, its bytes at its path. Their ids, in order.
+    pub fn post_images(&mut self, thread: &str, paths: &[PathBuf]) -> Vec<String> {
+        let mut ids = vec![];
+        let mut attached = vec![];
+        for (i, path) in paths.iter().enumerate() {
+            let n = 70_000 + i;
+            let (id, ver) = (format!("file_{n}"), format!("ver_{n}"));
+            let name = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| format!("{n}.png"));
+            let sha = format!("{n:064x}");
+            let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+            let file: File = from(json!({"id": id, "name": name, "path": name, "project": "board", "versionCount": 1,
+                "image": {}, "versions": [{"id": ver, "number": 1, "renditions": [{"role": "image", "mime": "image/png",
+                "size": size.to_string(), "sha256": sha, "name": name, "url": format!("/media/{sha}/{name}")}]}]}));
+            self.files.media.insert(sha, path.clone());
+            self.files.files.retain(|f| f.id != id);
+            self.files.files.push(file);
+            attached.push(json!({"file": {"id": id}, "version": {"id": ver}}));
+            ids.push(id);
+        }
+        self.next_post += 1;
+        let post: Post = from(json!({"id": format!("post_{}", self.next_post), "thread": {"id": thread},
+            "author": {"id": "mem_30", "name": "vel29-files"}, "createdAt": "2026-11-08T00:00:00Z",
+            "blocks": [{"id": format!("block_{}", self.next_post), "files": {"files": attached}}]}));
+        match self.posts.iter_mut().find(|(t, _)| t == thread) {
+            Some((_, ps)) => std::sync::Arc::make_mut(ps).push(post),
+            None => self.posts.push((thread.to_string(), std::sync::Arc::new(vec![post]))),
+        }
+        self.changes += 1;
+        ids
+    }
+
+    /// From now on, every rendition `Board::media` is asked for, by sha256, in order: what a screen asked bytes of.
+    pub fn log_media(&mut self) -> std::sync::Arc<std::sync::Mutex<Vec<String>>> {
+        self.files.asked.get_or_insert_with(Default::default).clone()
+    }
+
     pub(crate) fn fixture_thread_files(&self, thread: &str) -> ListThreadFilesResponse {
         let mut out: Vec<ThreadFile> = vec![];
         let mut linked: Vec<FileSummary> = vec![];
@@ -347,6 +393,30 @@ mod tests {
         assert_eq!(updates.thread_files.len(), 3);
         assert_eq!(updates.linked.as_option().unwrap().files[0].kind, "image");
         assert!(b.thread_files("thr_nope").thread_files.is_empty());
+    }
+
+    #[test]
+    fn a_tests_images_on_a_post_and_the_media_asked_for() {
+        let dir = std::env::temp_dir().join(format!("next-board-images-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths: Vec<PathBuf> = (0..3).map(|i| dir.join(format!("{i}.png"))).collect();
+        for p in &paths {
+            std::fs::write(p, b"png").unwrap();
+        }
+        let mut b = FixtureBoard::new();
+        let was = b.version();
+        let ids = b.post_images("thr_thumbs", &paths);
+        assert_eq!(ids, ["file_70000", "file_70001", "file_70002"]);
+        assert!(b.version() > was, "the board moved");
+        let r = b.thread_files("thr_thumbs");
+        assert_eq!(r.thread_files.len(), 3);
+        let linked = &r.linked.as_option().unwrap().files;
+        assert!(linked.iter().all(|s| s.kind == "image" && s.version.as_option().is_some()));
+        let log = b.log_media();
+        let r = &linked[1].renditions[0];
+        assert_eq!(b.media(r), Some(paths[1].clone()), "its bytes are where the test put them");
+        assert_eq!(*log.lock().unwrap(), [r.sha256.clone()], "and the ask is logged");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

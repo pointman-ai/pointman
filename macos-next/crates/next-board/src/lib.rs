@@ -2236,6 +2236,7 @@ impl Board for FixtureBoard {
     }
 
     fn media(&self, rendition: &Rendition) -> Option<std::path::PathBuf> {
+        self.files.asked(rendition);
         if self.media_problems.contains_key(&rendition.sha256) {
             return None;
         }

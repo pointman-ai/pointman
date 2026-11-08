@@ -5,6 +5,9 @@
 //! name and path, its versions, what the publisher said of it, its notes (timed on a video, pinned on an image) with
 //! a box to add one, the posts it's on, and its details.
 //!
+//! The list builds only the rows on screen (`uniform_list`); an image's row shows a thumbnail made small off the main
+//! thread and kept by file and version (`thumbs`), its bytes asked of the board only once its row is shown.
+//!
 //! Viewers: an image is drawn by GPUI (`img`), its notes' pins over it; a video plays in AVKit's player, a PDF in
 //! PDFKit's view, and anything else in Quick Look's, each a Mac view hosted in the window (`native`). A file whose bytes
 //! aren't on this Mac yet shows a card with its name and size.
@@ -30,9 +33,12 @@ pub mod local;
 pub mod more;
 pub mod native;
 pub mod share;
+pub mod thumbs;
 pub mod zoom;
 
 use std::cell::Cell;
+use std::collections::HashSet;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
@@ -41,8 +47,8 @@ use buffa_types::google::protobuf::__buffa::oneof::value::Kind as ValueKind;
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context, DispatchPhase, Entity, EventEmitter, FocusHandle, Focusable,
     FontWeight, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
-    Pixels, Point, Render, ScrollDelta, ScrollHandle, ScrollWheelEvent, Size, TouchPhase, Window, canvas, div, img,
-    prelude::*, px, rems,
+    Pixels, Point, Render, ScrollDelta, ScrollHandle, ScrollStrategy, ScrollWheelEvent, Size, TouchPhase,
+    UniformListScrollHandle, Window, canvas, div, img, prelude::*, px, rems, uniform_list,
 };
 use next_actions::{Action, Keys, Outcome, Stroke};
 use next_board::files::{kind_name, main, version};
@@ -215,6 +221,12 @@ pub struct FilesView {
     folder: Option<Folder>,
     items: Vec<Item>,
     selected: Option<usize>,
+    /// the list's scroll: only the rows on screen are built
+    list: UniformListScrollHandle,
+    /// the rows built last frame (the list measures its first row too: those drawn are those with a place, `rects`)
+    shown: Range<usize>,
+    /// image rows' thumbnails, made for the rows on screen
+    thumbs: thumbs::Thumbs,
     /// the open file, at the version shown, its notes and the posts it's on
     file: Option<File>,
     version: Option<String>,
@@ -299,6 +311,15 @@ fn same_row(a: &Item, b: &Item) -> bool {
     }
 }
 
+/// A row's thumbnail, if it has one (one of the thread's images, or a video's poster): its key, and the rendition
+/// whose bytes it's made from.
+fn thumb_of(item: &Item) -> Option<(thumbs::Key, Rendition)> {
+    let Item::Posted { summary, .. } = item else { return None };
+    let r = summary.renditions.iter().find(|r| r.role == "image" || r.role == "poster")?;
+    let version = summary.version.as_option().map(|v| v.id.clone()).unwrap_or_else(|| r.sha256.clone());
+    Some((thumbs::Key { file: summary.id.clone(), version }, r.clone()))
+}
+
 /// The actions the app forwards to the screen from Jump To and the menus: its page's (Share…, Delete…, More's).
 pub fn page_action(id: &str) -> bool {
     matches!(id, "files.share" | "files.delete") || More::of_action(id).is_some()
@@ -329,6 +350,9 @@ pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView>
             folder: None,
             items: vec![],
             selected: None,
+            list: UniformListScrollHandle::new(),
+            shown: 0..0,
+            thumbs: thumbs::Thumbs::default(),
             file: None,
             version: None,
             notes: vec![],
@@ -591,7 +615,19 @@ impl FilesView {
                 self.status = format!("{name} isn't on the board: share it from the Mac to see it here");
             }
         }
+        self.reveal(ix);
         cx.notify();
+    }
+
+    /// Scrolls the list just enough to show a row: one above comes in at the top, one below at the bottom.
+    fn reveal(&self, ix: usize) {
+        let above = {
+            let st = self.list.0.borrow();
+            // its size is the list's, and its contents' all the rows'
+            let row = st.last_item_size.map(|s| s.contents.height / self.items.len().max(1) as f32);
+            row.is_some_and(|h| h * (ix as f32) < -st.base_handle.offset().y)
+        };
+        self.list.scroll_to_item(ix, if above { ScrollStrategy::Top } else { ScrollStrategy::Bottom });
     }
 
     /// Opens a file on the right, at a version (the latest when None).
@@ -1162,6 +1198,9 @@ impl FilesView {
         if self.items != before {
             self.selected = was.as_ref().and_then(|w| self.items.iter().position(|i| same_row(i, w)));
             cx.notify();
+        } else if self.thumbs.waiting {
+            // rows shown whose bytes weren't here yet: drawn again, to ask again
+            cx.notify();
         }
         if let Some((id, version, _)) = self.opening.clone() {
             if self.board.borrow().file(&id).is_some() {
@@ -1572,16 +1611,66 @@ impl FilesView {
         self.board.borrow().media(r)
     }
 
+    /// The rows on screen, as the list asks for them (`uniform_list`).
+    fn rows(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        self.shown = range.clone();
+        range.map(|ix| self.row(ix, cx)).collect()
+    }
+
+    /// The rows drawn this frame (those with a place) ask for their thumbnails: those not kept or on their way ask
+    /// the board for their bytes, and are made off the main thread.
+    fn want_thumbs(&mut self, cx: &mut Context<Self>) {
+        let shown: Vec<(thumbs::Key, Rendition)> = {
+            let rects = self.rects.borrow();
+            self.shown
+                .clone()
+                .filter(|ix| rects.contains_key(&(A_ROW + *ix as u64)))
+                .filter_map(|ix| thumb_of(self.items.get(ix)?))
+                .collect()
+        };
+        self.thumbs.want(shown.iter().map(|(k, _)| k.clone()).collect::<HashSet<_>>());
+        let mut waiting = false;
+        for (key, r) in shown {
+            if self.thumbs.has(&key) {
+                continue;
+            }
+            match self.media(&r) {
+                Some(path) => self.thumbs.queue(key, path),
+                None => waiting = true,
+            }
+        }
+        self.thumbs.waiting = waiting;
+        self.make_thumbs(cx);
+    }
+
+    /// Starts the thumbnails waiting, as many as there are free workers; each, once made, is kept and its row drawn
+    /// again, and the next starts.
+    fn make_thumbs(&mut self, cx: &mut Context<Self>) {
+        while let Some((key, path)) = self.thumbs.next() {
+            let made = cx.background_executor().spawn(async move { thumbs::make(&path) });
+            cx.spawn(async move |this, cx| {
+                let image = made.await;
+                this.update(cx, |v, cx| {
+                    let shown = v.thumbs.is_wanted(&key);
+                    for gone in v.thumbs.done(key, image) {
+                        cx.drop_image(gone, None);
+                    }
+                    v.make_thumbs(cx);
+                    if shown {
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
+    }
+
     fn row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
         let item = &self.items[ix];
         let on = self.selected == Some(ix);
-        let thumb = match item {
-            Item::Posted { summary, .. } => {
-                summary.renditions.iter().find(|r| r.role == "image" || r.role == "poster").and_then(|r| self.media(r))
-            }
-            _ => None,
-        };
+        let thumb = thumb_of(item).and_then(|(k, _)| self.thumbs.get(&k));
         let badge = div()
             .w(rems(2.5))
             .h(rems(2.))
@@ -1601,7 +1690,8 @@ impl FilesView {
                 Some(t) => d.child(img(t).size_full().object_fit(ObjectFit::Cover)),
                 None => d.child(fmt::badge(item.kind())),
             });
-        div()
+        // every row the same height (the list measures one): the selected one's border is everyone's, unseen
+        let row = div()
             .id(("files-row", ix))
             .relative()
             .flex()
@@ -1611,7 +1701,9 @@ impl FilesView {
             .py_1()
             .rounded_md()
             .cursor_pointer()
-            .when(on, |d| d.bg(p.surface).border_1().border_color(p.edge))
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .when(on, |d| d.bg(p.surface).border_color(p.edge))
             .child(track(&self.rects, A_ROW + ix as u64))
             .child(badge)
             .child(
@@ -1622,8 +1714,9 @@ impl FilesView {
                     .child(div().truncate().child(item.name().to_string()))
                     .child(div().text_xs().text_color(p.dim).truncate().child(item.detail())),
             )
-            .on_click(cx.listener(move |v, _: &ClickEvent, _, cx| v.select(ix, cx)))
-            .into_any_element()
+            .on_click(cx.listener(move |v, _: &ClickEvent, _, cx| v.select(ix, cx)));
+        // the gap between rows
+        div().pb_0p5().child(row).into_any_element()
     }
 
     fn left(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1699,7 +1792,21 @@ impl FilesView {
                 )
                 .child(div().text_xs().text_color(p.dim).truncate().child(format!("As of {asof} · {root}")))
         });
-        let rows: Vec<AnyElement> = (0..self.items.len()).map(|i| self.row(i, cx)).collect();
+        let list = uniform_list("files-list", self.items.len(), cx.processor(|v, range, _, cx| v.rows(range, cx)))
+            .track_scroll(self.list.clone())
+            .flex_1();
+        // after the list has placed its rows: those drawn ask for their thumbnails
+        let asker = {
+            let view = cx.entity().downgrade();
+            canvas(
+                move |_, _, cx| {
+                    view.update(cx, |v, cx| v.want_thumbs(cx)).ok();
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_0()
+        };
         let empty = self.items.is_empty().then(|| {
             div().p_2().text_sm().text_color(p.dim).child(match self.source {
                 Source::Thread => "No files in this thread",
@@ -1720,15 +1827,14 @@ impl FilesView {
             .children(crumbs)
             .child(
                 div()
-                    .id("files-list")
                     .relative()
                     .flex_1()
-                    .overflow_y_scroll()
+                    .min_h_0()
                     .flex()
                     .flex_col()
-                    .gap_0p5()
                     .child(track(&self.rects, A_LIST))
-                    .children(rows)
+                    .child(list)
+                    .child(asker)
                     .children(empty),
             )
             .into_any_element()
@@ -4384,5 +4490,139 @@ mod tests {
         }
         assert!(page_action("files.share") && page_action("files.delete"));
         assert!(!page_action("files.next") && !page_action("files.mac_folder"), "those are the screen's keys");
+    }
+
+    /// `n` images of a test's own (made in a temp dir, each its own colour), on a post in a thread of their own, the
+    /// screen on them in a window 1000×600, drawn; with the log of the bytes it asked the board for, each row's
+    /// picture's sha256, and the dir (to remove).
+    #[allow(clippy::type_complexity)]
+    fn images<'a>(
+        cx: &'a mut TestAppContext,
+        n: usize,
+        name: &str,
+    ) -> (Entity<FilesView>, &'a mut gpui::VisualTestContext, std::sync::Arc<std::sync::Mutex<Vec<String>>>, Vec<String>, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("next-files-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths: Vec<PathBuf> = (0..n)
+            .map(|i| {
+                let path = dir.join(format!("image-{i:03}.png"));
+                let colour = image::Rgba([(i * 37 % 256) as u8, (i * 11 % 256) as u8, 255 - (i % 256) as u8, 255]);
+                image::RgbaImage::from_pixel(160, 120, colour).save(&path).unwrap();
+                path
+            })
+            .collect();
+        let mut log = None;
+        let board = next_board::fixture_with(|b| {
+            b.post_images("thr_thumbs", &paths);
+            log = Some(b.log_media());
+        });
+        cx.update(|cx| {
+            next_theme::install(cx, "night");
+            next_ui::text_input::bind_keys(cx);
+        });
+        // the window at its size from its first frame: every row ever drawn is one on screen
+        let bounds = Bounds::new(gpui::point(px(0.), px(0.)), gpui::size(px(1000.), px(600.)));
+        let options = gpui::WindowOptions { window_bounds: Some(gpui::WindowBounds::Windowed(bounds)), ..Default::default() };
+        let window = cx
+            .update(|cx| cx.open_window(options, |_, cx| cx.new(|cx| Host(view(board, "thr_thumbs", cx)))))
+            .unwrap();
+        let host = window.root(cx).unwrap();
+        let cx = gpui::VisualTestContext::from_window(window.into(), cx).into_mut();
+        cx.run_until_parked();
+        let v = host.read_with(cx, |h, _| h.0.clone());
+        cx.update(|window, cx| window.focus(&v.read(cx).focus));
+        let shas = v.read_with(cx, |v, _| v.items().iter().map(|i| thumb_of(i).expect("an image").1.sha256).collect());
+        (v, cx, log.unwrap(), shas, dir)
+    }
+
+    /// The rows drawn last frame.
+    fn rows_drawn(v: &Entity<FilesView>, cx: &mut gpui::VisualTestContext) -> Vec<usize> {
+        v.read_with(cx, |v, _| {
+            let rects = v.rects.borrow();
+            (0..v.items.len()).filter(|i| rects.contains_key(&(A_ROW + *i as u64))).collect()
+        })
+    }
+
+    #[gpui::test]
+    fn only_the_rows_on_screen_ask_for_bytes_and_the_thumbnails_kept_stay_bounded(cx: &mut TestAppContext) {
+        let (v, cx, log, shas, dir) = images(cx, 200, "thumbs");
+        assert_eq!(shas.len(), 200);
+        let list = rect(&v, cx, A_LIST).expect("the list drawn");
+        let mut seen: HashSet<usize> = HashSet::new();
+        let mut most = (0, 0);
+        for step in 0.. {
+            assert!(step < 100, "the list scrolls to its end");
+            cx.run_until_parked();
+            let rows = rows_drawn(&v, cx);
+            assert!(!rows.is_empty() && rows.len() < 20, "only the rows on screen are built: {rows:?}");
+            seen.extend(&rows);
+            // the board's asked only for the bytes of rows that have been on screen
+            let shown: HashSet<&String> = seen.iter().map(|i| &shas[*i]).collect();
+            let asked = log.lock().unwrap().clone();
+            let unshown: Vec<usize> =
+                asked.iter().filter(|s| !shown.contains(s)).filter_map(|s| shas.iter().position(|x| x == s)).collect();
+            assert!(unshown.is_empty(), "step {step}: bytes asked of rows never shown: {unshown:?}");
+            v.read_with(cx, |v, _| {
+                for &i in &rows {
+                    let (key, _) = thumb_of(&v.items[i]).unwrap();
+                    let t = v.thumbs.get(&key).unwrap_or_else(|| panic!("row {i} shown has its thumbnail"));
+                    let size = t.size(0);
+                    assert_eq!((size.width.0, size.height.0), (80, 64), "twice the badge, no more");
+                }
+                assert!(v.thumbs.len() <= thumbs::KEEP, "kept: {} of {}", v.thumbs.len(), v.thumbs.made());
+                assert!(v.thumbs.bytes() <= thumbs::KEEP_BYTES, "decoded: {} bytes", v.thumbs.bytes());
+                most = (most.0.max(v.thumbs.len()), most.1.max(v.thumbs.bytes()));
+            });
+            if rows.contains(&199) {
+                break;
+            }
+            scroll(cx, list.center(), -250., TouchPhase::Moved, false);
+        }
+        assert_eq!(seen.len(), 200, "every row was shown on the way");
+        let asked = log.lock().unwrap().clone();
+        let (made, kept, bytes) = v.read_with(cx, |v, _| (v.thumbs.made(), v.thumbs.len(), v.thumbs.bytes()));
+        assert_eq!(made, 200, "each made once: those still on screen are kept from frame to frame");
+        assert_eq!((kept, bytes), (thumbs::KEEP, thumbs::KEEP_BYTES), "200 made, the least recently used let go");
+        assert_eq!(most, (thumbs::KEEP, thumbs::KEEP_BYTES));
+        // each row's bytes asked once (the open file's viewer asks for its own, the first row's, as it draws)
+        for (i, sha) in shas.iter().enumerate().skip(1) {
+            assert_eq!(asked.iter().filter(|s| *s == sha).count(), 1, "row {i}'s bytes asked once");
+        }
+        // back to the top: the first rows were let go, and are made again from bytes asked again
+        v.update(cx, |v, cx| v.select(0, cx));
+        cx.run_until_parked();
+        assert!(rows_drawn(&v, cx).contains(&0));
+        let (made, kept) = v.read_with(cx, |v, _| (v.thumbs.made(), v.thumbs.len()));
+        assert!(made > 200 && kept == thumbs::KEEP, "made {made}, kept {kept}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[gpui::test]
+    fn stepping_through_a_long_list_keeps_the_selected_row_on_screen(cx: &mut TestAppContext) {
+        let (v, cx, _, _, dir) = images(cx, 60, "steps");
+        assert!(!rows_drawn(&v, cx).contains(&40), "row 40 is below the window");
+        for _ in 0..40 {
+            cx.simulate_keystrokes("l");
+        }
+        cx.run_until_parked();
+        let rows = rows_drawn(&v, cx);
+        assert_eq!(v.read_with(cx, |v, _| v.selected), Some(40));
+        assert_eq!(rows.last(), Some(&40), "l past the bottom: the row comes in at the bottom: {rows:?}");
+        let list = rect(&v, cx, A_LIST).unwrap();
+        let row = rect(&v, cx, A_ROW + 40).unwrap();
+        assert!(row.bottom() <= list.bottom() + px(0.5), "all of it: {row:?} in {list:?}");
+        for _ in 0..30 {
+            cx.simulate_keystrokes("h");
+        }
+        cx.run_until_parked();
+        let rows = rows_drawn(&v, cx);
+        assert_eq!(v.read_with(cx, |v, _| v.selected), Some(10));
+        assert_eq!(rows.first(), Some(&10), "h past the top: it comes in at the top: {rows:?}");
+        // a click on a row drawn opens it, and scrolls nothing
+        let at = rect(&v, cx, A_ROW + 12).unwrap().center();
+        cx.simulate_click(at, gpui::Modifiers::none());
+        assert_eq!(v.read_with(cx, |v, _| v.selected), Some(12));
+        assert_eq!(rows_drawn(&v, cx).first(), Some(&10));
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
