@@ -146,21 +146,12 @@ sys.exit(2)
 }
 
 # The main window's tree (or another window's, by title), as JSON.
-# The windows read once already, while this app runs. Nothing builds a window's tree until a reader asks: the first
-# read gets an empty placeholder and wakes it, and the whole tree follows within the app's next poll (20 ms). So a
-# window's first read is made twice.
-READ_WINS=" "
 snap() {
     local title="${1:-Pointman Next}" win
     if [[ "$title" == "Pointman Next" && -n "$MAIN_WIN" ]]; then
         win="$MAIN_WIN"
     else
         win="$(window_id "$title")"
-    fi
-    if [[ -n "$win" && "$READ_WINS" != *" $win "* ]]; then
-        "$AD" snapshot --app "$APP" --window-id "$win" --compact --max-depth 40 >/dev/null 2>&1
-        READ_WINS+="$win "
-        sleep 0.1
     fi
     if [[ -n "$win" ]]; then
         "$AD" snapshot --app "$APP" --window-id "$win" --compact --max-depth 40 ${BOUNDS:-} 2>/dev/null
@@ -264,8 +255,6 @@ walk(json.load(sys.stdin))
         if [[ -n "$APP" ]]; then
             MAIN_WIN="$(window_id "Pointman Next")"
             if [[ -n "$MAIN_WIN" ]]; then
-                # wakes the window's tree before a scenario's first key (a press goes to the focused node it names)
-                snap >/dev/null
                 sleep 0.8
                 return 0
             fi
@@ -280,7 +269,6 @@ stop_app() {
     [[ -n "$pid" ]] && kill "$pid" 2>/dev/null && wait "$pid" 2>/dev/null
     pid=""
     MAIN_WIN=""
-    READ_WINS=" "
     rm -rf "$work/state"
 }
 

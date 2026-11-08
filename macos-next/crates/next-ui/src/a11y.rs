@@ -13,13 +13,15 @@
 //! adapter answers AXFocusedUIElement with nothing for the window's own node, and agent-desktop's headless `press` then
 //! has no focused element to deliver keys to.
 //!
-//! Nothing is built while nothing reads the tree: until VoiceOver, agent-desktop or an AT-SPI client asks for it (on
-//! Linux, while AT-SPI is on), a send builds nothing. Its first query gets an empty placeholder, and the whole tree
-//! follows from the host's next poll (20 ms), whether the window draws or not.
+//! While nothing reads the tree (until VoiceOver, agent-desktop or an AT-SPI client asks for it; on Linux, while AT-SPI
+//! is off) no frame builds it: it's built once the window settles, `IDLE` after the last change, and kept for a reader
+//! to come. So a scroll builds nothing while it lasts, and a reader's first query gets the whole tree (at most `IDLE`
+//! old), with a fresh one from the host's next poll (20 ms), whether the window draws or not.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gpui::{App, Context, Entity, EntityId, FocusHandle, Global, Window, WindowId};
 use gpui_a11y::A11y;
@@ -72,6 +74,9 @@ struct Host {
     dirty: bool,
     /// a send is waiting for the next frame
     pending: bool,
+    /// Nothing reads the tree and it changed: when it's built and kept for a reader (`IDLE` after the last change, by
+    /// the executor's clock). None: nothing to keep.
+    idle: Option<Instant>,
     /// what the last send saw of the window: size, active, focused handle
     seen: Option<(gpui::Size<gpui::Pixels>, bool, Option<FocusHandle>)>,
     /// each scoped screen's scope (`set_scope`): its ids in the tree are its own plus `k * SCOPE`
@@ -154,15 +159,16 @@ pub fn attach_untethered(window: &mut Window, cx: &mut App, label: &str) {
     start(window, cx, label, None, rx);
 }
 
-/// A window's host on gpui-a11y's detached A11y, which has no adapter: it sends as `attach`'s does, so nothing is
-/// built until a reader asks (`ask`). For tests and benches on GPUI's test platform, whose windows have no adapter.
+/// A window's host on gpui-a11y's detached A11y, which has no adapter: it sends as `attach`'s does, so until a reader
+/// asks (`ask`) no frame builds the tree, only the host's poll once the window settles. For tests and benches on GPUI's
+/// test platform, whose windows have no adapter.
 pub fn attach_detached(window: &mut Window, cx: &mut App, label: &str) {
     let (a11y, rx) = A11y::detached();
     start(window, cx, label, Some(a11y), rx);
 }
 
-/// A reader asking for a detached host's tree (`attach_detached`), as VoiceOver's first query does: what it got, None
-/// for the placeholder. The host sends its whole tree from its next poll.
+/// A reader asking for a detached host's tree (`attach_detached`), as VoiceOver's first query does: what it got, the
+/// tree kept at idle, or None for the placeholder if none was kept yet. The host sends a fresh tree from its next poll.
 pub fn ask(cx: &App, window: WindowId) -> Option<TreeUpdate> {
     host_of(cx, window)?.borrow().a11y.as_ref()?.ask()
 }
@@ -187,6 +193,7 @@ fn start(window: &mut Window, cx: &mut App, label: &str, a11y: Option<A11y>, rx:
         shown: None,
         dirty: true,
         pending: false,
+        idle: None,
         seen: None,
         scopes: HashMap::new(),
         shell: None,
@@ -208,11 +215,24 @@ fn start(window: &mut Window, cx: &mut App, label: &str, a11y: Option<A11y>, rx:
                     return;
                 }
             }
-            // A reader just asked for the tree (its first query, or AT-SPI coming on): it has the placeholder, so the
-            // whole tree goes now, not on the next frame: a window that's hidden draws none.
-            if host.borrow().a11y.as_ref().is_some_and(A11y::take_asked) {
+            // A reader just asked for the tree (its first query, or AT-SPI coming on): it has the tree kept at idle, or
+            // the placeholder, so a fresh one goes now, not on the next frame: a window that's hidden draws none. Or
+            // nothing reads it and the window has settled: build it and keep it for a reader.
+            let now = cx.background_executor().now();
+            let (asked, due) = {
+                let mut h = host.borrow_mut();
+                let asked = h.a11y.as_ref().is_some_and(A11y::take_asked);
+                // nothing kept for a reader (Linux: AT-SPI let go, and the adapter forgot the tree): keep one once the
+                // window settles
+                if h.unread() && h.idle.is_none() && !h.a11y.as_ref().is_some_and(A11y::has_tree) {
+                    h.dirty = true;
+                    h.idle = Some(now + IDLE);
+                }
+                (asked, h.idle.is_some_and(|t| now >= t))
+            };
+            if asked || due {
                 let ok = cx.update(|cx| {
-                    let _ = handle.update(cx, |_, window, cx| send(&host, window, cx));
+                    let _ = handle.update(cx, |_, window, cx| if asked { send(&host, window, cx) } else { keep(&host, window, cx) });
                 });
                 if ok.is_err() {
                     return;
@@ -353,7 +373,7 @@ pub fn focused(cx: &App, window: &Window) -> NodeId {
 pub fn request<V: 'static>(window: &mut Window, cx: &mut Context<V>) {
     let Some(host) = host_of(cx, window.window_handle().window_id()) else { return };
     host.borrow_mut().dirty = true;
-    schedule(&host, window);
+    schedule(&host, window, cx.background_executor().now());
 }
 
 /// For the window's shell, which renders on every frame: sends the tree only if something changed since the last send
@@ -371,14 +391,22 @@ pub fn request_if_changed<V: 'static>(window: &mut Window, cx: &mut Context<V>) 
             h.dirty = true;
         }
     }
-    schedule(&host, window);
+    schedule(&host, window, cx.background_executor().now());
 }
 
-fn schedule(host: &Rc<RefCell<Host>>, window: &mut Window) {
+/// How long the tree waits, while nothing reads it, after the last change before it's built and kept for a reader:
+/// longer than a frame, so a scroll or an animation builds nothing until it stops.
+pub const IDLE: Duration = Duration::from_millis(150);
+
+fn schedule(host: &Rc<RefCell<Host>>, window: &mut Window, now: Instant) {
     {
         let mut h = host.borrow_mut();
-        // nothing reads the tree: no send (it stays dirty, and goes whole once a reader asks)
-        if !h.dirty || h.pending || h.unread() {
+        if !h.dirty || h.pending {
+            return;
+        }
+        // nothing reads the tree: no send on the frame; it's built and kept once the window settles (`IDLE` from now)
+        if h.unread() {
+            h.idle = Some(now + IDLE);
             return;
         }
         h.pending = true;
@@ -394,8 +422,24 @@ fn send(host: &Rc<RefCell<Host>>, window: &mut Window, cx: &mut App) {
     if h.unread() {
         return;
     }
+    give(&mut h, window, cx);
+}
+
+/// The idle build, from the host's poll once `idle` has passed: nothing reads the tree, and it hasn't changed for
+/// `IDLE`. Built and handed to the adapter, which keeps it for a reader's first query. (Read by now: frames send it.)
+fn keep(host: &Rc<RefCell<Host>>, window: &mut Window, cx: &mut App) {
+    let mut h = host.borrow_mut();
+    h.idle = None;
+    if h.dirty && h.unread() {
+        give(&mut h, window, cx);
+    }
+}
+
+/// Builds the tree and hands it to the adapter: sent to a reader, or kept for one to come.
+fn give(h: &mut Host, window: &Window, cx: &App) {
     let _s = gpui::frame_stats::span("a11y: tree build + send");
     h.dirty = false;
+    h.idle = None;
     h.seen = Some((window.bounds().size, window.is_window_active(), window.focused(cx)));
     let h = &*h;
     let Some(a11y) = &h.a11y else { return };
@@ -718,10 +762,11 @@ mod tests {
         }
     }
 
-    /// No reader (VoiceOver and agent-desktop off): however many renders ask, no frame's send builds a fragment. A
-    /// reader asks: the placeholder, then the whole tree from the host's next poll, with no frame drawn.
+    /// No reader (VoiceOver and agent-desktop off): while renders keep asking (a scroll), no frame's send builds a
+    /// fragment. Once they stop for `IDLE`, the poll builds it once, at idle, and gpui-a11y keeps it, so a reader's first
+    /// query gets the whole tree, not the placeholder; a fresh one follows from the next poll, with no frame drawn.
     #[gpui::test]
-    fn a_tree_nobody_reads_is_never_built_and_goes_whole_once_a_reader_asks(cx: &mut TestAppContext) {
+    fn a_tree_nobody_reads_is_built_only_once_the_window_settles_and_a_first_reader_gets_it_whole(cx: &mut TestAppContext) {
         let built = Rc::new(Cell::new(0));
         let b = built.clone();
         let (holder, cx) = cx.add_window_view(move |window, cx| {
@@ -737,39 +782,70 @@ mod tests {
         });
         let host = cx.update(|_, cx| host_of(cx, window).expect("the window's host"));
         let kept = |host: &Rc<RefCell<Host>>| host.borrow().a11y.as_ref().and_then(A11y::tree);
-        for _ in 0..50 {
+        let wait = |cx: &mut gpui::VisualTestContext, ms: u64| {
+            cx.executor().advance_clock(Duration::from_millis(ms));
+            cx.run_until_parked();
+        };
+        let render = |cx: &mut gpui::VisualTestContext| {
             counted.update(cx, |_, cx| cx.notify());
             cx.update(|window, cx| window.draw(cx).clear());
+        };
+        let whole = |tree: &TreeUpdate| {
+            let mut ids: Vec<u64> = tree.nodes.iter().map(|(id, _)| id.0).collect();
+            ids.sort();
+            assert_eq!(ids, [0, 7, 8, 30], "every shown screen's nodes, under the window");
+            let window_kids = tree.nodes.iter().find(|(id, _)| id.0 == 0).unwrap().1.children().to_vec();
+            assert_eq!(window_kids, [NodeId(30), NodeId(7)]);
+            assert_eq!(tree.focus, NodeId(8), "and the focus");
+        };
+
+        // a render every 25 ms (a scroll): nothing built, by a frame or at idle
+        for _ in 0..50 {
+            render(cx);
             assert!(!host.borrow().pending, "no send put on a frame");
             cx.update(|window, cx| {
                 flush(window, cx);
                 send(&host, window, cx); // as a send put on a frame before the reader let go
             });
-            cx.executor().advance_clock(std::time::Duration::from_millis(25));
-            cx.run_until_parked();
+            wait(cx, 25);
         }
-        assert_eq!(built.get(), 0, "no fragment built");
-        assert!(kept(&host).is_none(), "nothing sent");
+        assert_eq!(built.get(), 0, "no fragment built while renders keep coming");
+        assert!(kept(&host).is_none(), "nothing kept");
 
-        // a reader's first query: the placeholder, then the whole tree from the next poll (no frame drawn)
-        assert!(cx.update(|_, cx| ask(cx, window)).is_none(), "the placeholder");
-        cx.executor().advance_clock(std::time::Duration::from_millis(25));
-        cx.run_until_parked();
-        assert_eq!(built.get(), 1, "built once");
-        let tree = kept(&host).expect("the tree, sent");
-        let mut ids: Vec<u64> = tree.nodes.iter().map(|(id, _)| id.0).collect();
-        ids.sort();
-        assert_eq!(ids, [0, 7, 8, 30], "every shown screen's nodes, under the window");
-        let window_kids = tree.nodes.iter().find(|(id, _)| id.0 == 0).unwrap().1.children().to_vec();
-        assert_eq!(window_kids, [NodeId(30), NodeId(7)]);
-        assert_eq!(tree.focus, NodeId(8), "and the focus");
+        // they stop: one build, about IDLE after the last
+        wait(cx, 115);
+        assert_eq!(built.get(), 0, "140 ms after the last render: not yet");
+        wait(cx, 40);
+        assert_eq!(built.get(), 1, "built once, at idle");
+        wait(cx, 1_000);
+        assert_eq!(built.get(), 1, "and not again while nothing changes");
+        whole(&kept(&host).expect("the tree, kept for a reader"));
+
+        // a change while still unread: one more build once it settles
+        render(cx);
+        wait(cx, 100);
+        assert_eq!(built.get(), 1);
+        wait(cx, 80);
+        assert_eq!(built.get(), 2, "the change, built once it settled");
+
+        // a reader's first query: the whole tree, not the placeholder; a fresh one from the next poll (no frame drawn)
+        whole(&cx.update(|_, cx| ask(cx, window)).expect("the tree kept at idle"));
+        wait(cx, 25);
+        assert_eq!(built.get(), 3, "a fresh tree for the reader");
+        whole(&kept(&host).expect("the tree, sent"));
 
         // read now: a render's request puts a send on the frame, which builds it
-        counted.update(cx, |_, cx| cx.notify());
-        cx.update(|window, cx| window.draw(cx).clear());
+        render(cx);
         assert!(host.borrow().pending, "a send on the frame");
         cx.update(flush);
-        assert_eq!(built.get(), 2);
+        assert_eq!(built.get(), 4);
+
+        // the reader lets go (Linux: AT-SPI off), and the adapter forgets the tree: a new one is kept at idle
+        host.borrow().a11y.as_ref().unwrap().let_go();
+        assert!(kept(&host).is_none(), "forgotten");
+        wait(cx, 200);
+        assert_eq!(built.get(), 5, "built again at idle, with no render");
+        whole(&cx.update(|_, cx| ask(cx, window)).expect("a reader that comes back gets it whole"));
     }
 
     /// The adapter's side of an update (AppKit's notifications): nothing to tell here.

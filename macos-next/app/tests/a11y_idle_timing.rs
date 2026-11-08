@@ -5,9 +5,10 @@
 //!
 //! GPUI's test platform draws no frames, so each frame is done by hand, in the order a real one runs its parts: the
 //! scroll (GPUI draws the window as the event's effects flush), then the send the draw put on the next frame
-//! (`next_ui::a11y::flush`). The host is on gpui-a11y's detached A11y: with no reader nothing is built; once one asks,
-//! every frame builds the whole tree and gpui-a11y merges and keeps it, as every frame did before round 28 whether a
-//! reader was there or not.
+//! (`next_ui::a11y::flush`); then the executor's clock moves on a 60 Hz frame (16 ms), so the host's 20 ms poll runs as
+//! it would. The host is on gpui-a11y's detached A11y: with no reader nothing is built while the scroll lasts, and the
+//! whole tree once, `IDLE` after it stops, for a reader to come; once one asks, every frame builds the whole tree, as
+//! every frame did before round 28 whether a reader was there or not.
 
 use std::time::{Duration, Instant};
 
@@ -103,7 +104,16 @@ fn ms(a: Instant, b: Instant) -> f64 {
     (b - a).as_secs_f64() * 1000.0
 }
 
-/// `n` frames of a scroll step each: (the whole frame, its a11y send), in ms; and how many sends built a tree.
+const BUILD: &str = "a11y: tree build + send";
+
+/// The tree builds between two times: how many, and the longest, in ms.
+fn builds(from: Instant, to: Instant) -> (usize, f64) {
+    let b: Vec<f64> = gpui::frame_stats::events_between(from, to).iter().filter(|e| e.name == BUILD).map(|e| ms(e.start, e.end)).collect();
+    (b.len(), b.iter().copied().fold(0., f64::max))
+}
+
+/// `n` frames of a scroll step each, 16 ms apart by the executor's clock: (the whole frame, its a11y send), in ms; and
+/// how many sends, or idle builds, built a tree.
 fn frames(cx: &mut VisualTestContext, at: Point<Pixels>, n: usize) -> (Vec<f64>, Vec<f64>, usize) {
     let (mut frame, mut a11y) = (vec![], vec![]);
     let start = Instant::now();
@@ -120,12 +130,10 @@ fn frames(cx: &mut VisualTestContext, at: Point<Pixels>, n: usize) -> (Vec<f64>,
         let t2 = Instant::now();
         frame.push(ms(t0, t2));
         a11y.push(ms(t1, t2));
+        cx.executor().advance_clock(Duration::from_millis(16));
+        cx.run_until_parked();
     }
-    let built = gpui::frame_stats::events_between(start, Instant::now())
-        .iter()
-        .filter(|e| e.name == "a11y: tree build + send")
-        .count();
-    (frame, a11y, built)
+    (frame, a11y, builds(start, Instant::now()).0)
 }
 
 fn row_top(cx: &mut VisualTestContext) -> f64 {
@@ -179,8 +187,16 @@ fn timing_files_scroll_5000_with_and_without_a_reader(cx: &mut TestAppContext) {
     let moved = top - row_top(cx);
     assert!(moved > 1000., "the list scrolled ({moved} pt)");
 
-    // a reader asks: the whole tree goes from the next poll, then every frame builds it
-    cx.update(|window, cx| next_ui::a11y::ask(cx, window.window_handle().window_id()));
+    // the scroll stops: the tree is built once, at idle, and kept
+    let stopped = Instant::now();
+    cx.executor().advance_clock(next_ui::a11y::IDLE + Duration::from_millis(50));
+    cx.run_until_parked();
+    let (idle_built, idle_ms) = builds(stopped, Instant::now());
+
+    // a reader asks: its first query gets the tree kept at idle, whole; a fresh one goes from the next poll, then every
+    // frame builds it
+    let first = cx.update(|window, cx| next_ui::a11y::ask(cx, window.window_handle().window_id()));
+    let first_rows = first.map(|t| t.nodes.iter().filter(|(id, _)| (A_ROW..A_ROW + 1_000_000).contains(&id.0)).count());
     cx.executor().advance_clock(Duration::from_millis(25));
     cx.run_until_parked();
     frames(cx, at, 30); // warm
@@ -198,6 +214,9 @@ fn timing_files_scroll_5000_with_and_without_a_reader(cx: &mut TestAppContext) {
             pct(a, 1.0)
         );
     }
-    assert_eq!(none_built, 0, "no reader: nothing built");
+    eprintln!("TIMING no reader, after the scroll stops: {idle_built} build(s) at idle, {idle_ms:.2} ms; a reader's first query got {first_rows:?} rows");
+    assert_eq!(none_built, 0, "no reader: nothing built while the scroll lasts");
+    assert_eq!(idle_built, 1, "no reader: built once the scroll stops");
+    assert_eq!(first_rows, Some(FILES), "a reader's first query: the whole tree, every file's row");
     assert!(read_built >= 290, "a reader: built on (nearly) every frame ({read_built})");
 }
