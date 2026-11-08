@@ -13,9 +13,9 @@
 
 use std::cell::Cell;
 
-use gpui::{AnyElement, Context, Entity, Focusable, FontWeight, Rgba, ScrollHandle, Window, div, point, prelude::*, px, rems};
+use gpui::{AnyElement, Context, Entity, FocusHandle, Focusable, FontWeight, Rgba, ScrollHandle, Window, div, point, prelude::*, px, rems};
 use next_board::workflow_writes::{Problem, naming, says_on, setting, step_line, top_value};
-use next_board::{Board, Workflow, WorkflowRun};
+use next_board::{Board, Workflow, WorkflowEvent, WorkflowRun};
 use next_theme::Palette;
 use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
 use next_ui::{TextInput, track};
@@ -39,10 +39,17 @@ pub const A_SUMMARY: u64 = 178_500;
 pub const A_SUMMARY_YES: u64 = 178_501;
 pub const A_SUMMARY_NO: u64 = 178_502;
 pub const A_SUMMARY_LINE: u64 = 178_600; // + a step
+// the Filter's event (Swift's WorkflowFilterSection) and Make's Graph | Steps
+pub const A_SAMPLE: u64 = 178_800;
+pub const A_SAMPLE_NEWER: u64 = 178_801;
+pub const A_SAMPLE_OLDER: u64 = 178_802;
+pub const A_SAMPLE_FIELD: u64 = 178_810; // + a field of the event (up to SAMPLE_NODES)
+pub const SAMPLE_NODES: usize = 150;
+pub const A_MAKE_SHOWS: u64 = 178_990; // + 0 the graph, + 1 the step cards (or the file)
 // Make's parts, when the fields show the file: 179,000 to 179,999
 pub const A_TRIGGER_KIND: u64 = 179_000; // + its place in file::TRIGGER_KINDS
 pub const A_TRIGGER_FIELD: u64 = 179_010; // + its place among the trigger's fields
-pub const A_CHOICE: u64 = 179_020; // + a choice for a field (a webhook's signature, a board event)
+pub const A_CHOICE: u64 = 179_020; // + a trigger's menu (a webhook's signature, a board event's event)
 pub const A_ADD: u64 = 179_070; // + its place in file::STEP_KINDS
 pub const A_WHERE: u64 = 179_080; // + a `where` condition: its value (up to 20)
 pub const A_PICKER: u64 = 179_100;
@@ -163,6 +170,8 @@ pub enum Picking {
     Fill { tag: u64, field: String },
     /// a field a new condition tests: the trigger's `where` (None) or a step's `if`
     OnlyIf { owner: Option<u64> },
+    /// one of the trigger's menus (`verify`, `event`): what it's set to
+    Choice { field: String },
 }
 
 /// A picker up over the sheet (Swift's KeyPicker): what's typed narrows its rows, ↑↓ (⌃N ⌃P) move, Return picks, a
@@ -253,6 +262,20 @@ pub struct Editor {
     pub problems: Vec<Problem>,
     /// a dry run whose answer sets `problems` (none when it went, none left when it's turned down)
     pub problems_from: Option<u64>,
+    /// what its trigger saw lately, newest first (ListWorkflowEvents): the Filter's events
+    pub events: Vec<WorkflowEvent>,
+    /// the Filter's event: its place in `events`
+    pub sample_at: usize,
+    /// the event core tried in the last dry run (Swift's `dryRun.event`): the Filter's while the trigger's seen none
+    pub tried_event: Option<serde_json::Value>,
+    /// the field the Filter's cursor is on (its id), for j/k and Space
+    pub sample_cursor: Option<String>,
+    /// core sent a graph for it (its newest revision, GetWorkflow): Make can show it
+    pub has_graph: bool,
+    /// Make shows the graph in place of the step cards (Swift's `makeShows`, kept on this Mac)
+    pub graph_shown: bool,
+    /// Make's graph has the keys (⌥⌘G)
+    pub graph_keys: bool,
 }
 
 impl Editor {
@@ -287,6 +310,13 @@ impl Editor {
             picker: None,
             problems: vec![],
             problems_from: None,
+            events: board.workflow_events(&wf.name),
+            sample_at: 0,
+            tried_event: None,
+            sample_cursor: None,
+            has_graph: false,
+            graph_shown: true,
+            graph_keys: false,
         };
         e.read(board);
         e
@@ -323,6 +353,13 @@ impl Editor {
             picker: None,
             problems: vec![],
             problems_from: None,
+            events: vec![],
+            sample_at: 0,
+            tried_event: None,
+            sample_cursor: None,
+            has_graph: false,
+            graph_shown: true,
+            graph_keys: false,
         }
     }
 
@@ -335,7 +372,16 @@ impl Editor {
         {
             let row = got.workflow.as_option();
             self.took(row, f.revision, &f.text, f.saved_by.as_option().map(|m| m.name.clone()));
+            self.has_graph = got.graph.as_option().is_some_and(|g| !g.nodes.is_empty());
             changed = true;
+        }
+        // a live board reads them behind: they come at a later tick
+        if !self.is_new && self.events.is_empty() {
+            let events = board.workflow_events(&self.name);
+            if !events.is_empty() {
+                self.events = events;
+                changed = true;
+            }
         }
         if self.loaded
             && self.live_text.is_none()
@@ -421,6 +467,13 @@ impl Editor {
                 .into_iter()
                 .map(|p| PickRow { id: p.field.clone(), title: p.field, detail: if p.from == "The event" { p.from } else { format!("Step {}", p.from) } })
                 .collect(),
+            Picking::Choice { field } => {
+                let now = self.slot_text(&Slot::Trigger(field.clone()));
+                self.choices(field)
+                    .into_iter()
+                    .map(|(v, w)| PickRow { detail: if v == now { "what it is now".into() } else { String::new() }, id: v, title: w })
+                    .collect()
+            }
             Picking::OnlyIf { owner } => {
                 let Some(f) = &self.file else { return vec![] };
                 let picks = match owner {
@@ -453,6 +506,10 @@ impl Editor {
     /// A row picked: the step added, the trigger set, or the field put in. The tag of a step added.
     pub fn pick(&mut self, row: &PickRow) -> Option<u64> {
         let p = self.picker.take()?;
+        if let Picking::Choice { field } = &p.what {
+            self.typed(&Slot::Trigger(field.clone()), &row.id);
+            return None;
+        }
         let mut added = None;
         self.edit(|f| match p.what {
             Picking::Step => added = Some(f.add(&row.id)),
@@ -468,6 +525,7 @@ impl Editor {
                     c.push(file::Condition { field: row.id.clone(), test: "is".into(), value: file::V::Str(String::new()) });
                 }
             }
+            Picking::Choice { .. } => {}
         });
         if let Some(t) = &self.file {
             self.trigger = file::trigger_name(&t.trigger.kind);
@@ -515,7 +573,7 @@ impl Editor {
     /// Make's fields while the fields show the file, in Tab's order: the trigger's own, then each step's id and fields.
     pub fn slots(&self) -> Vec<Slot> {
         let Some(f) = &self.file else { return vec![] };
-        let mut out: Vec<Slot> = self.trigger_fields().into_iter().map(Slot::Trigger).collect();
+        let mut out: Vec<Slot> = self.trigger_fields().into_iter().filter(|k| !is_menu(k)).map(Slot::Trigger).collect();
         out.extend((0..f.trigger.conditions.len().min(WHERES)).map(|i| Slot::Cond(None, i)));
         for s in &f.steps {
             out.push(Slot::Id(s.tag));
@@ -536,6 +594,106 @@ impl Editor {
             "event" => vec!["event".into()],
             _ => vec![],
         }
+    }
+
+    /// The trigger's menus (Swift's Pickers): a webhook's signature, a board event's event.
+    pub fn menus(&self) -> Vec<String> {
+        self.trigger_fields().into_iter().filter(|k| is_menu(k)).collect()
+    }
+
+    /// A menu's choices: what the file says, and its words (a board event's from core's schema).
+    pub fn choices(&self, field: &str) -> Vec<(String, String)> {
+        match field {
+            "verify" => file::VERIFY.iter().map(|(v, w)| (v.to_string(), w.to_string())).collect(),
+            "event" => {
+                let all = if self.schema.board_events.is_empty() { vec!["post.created".to_string()] } else { self.schema.board_events.clone() };
+                all.into_iter().map(|v| (v.clone(), file::event_name(&v))).collect()
+            }
+            _ => vec![],
+        }
+    }
+
+    /// What a menu shows: its choice's words (the file's own value when it isn't one of them).
+    pub fn menu_words(&self, field: &str) -> String {
+        let now = self.slot_text(&Slot::Trigger(field.to_string()));
+        let now = if now.is_empty() && field == "event" { self.choices(field).first().map(|c| c.0.clone()).unwrap_or_default() } else { now };
+        self.choices(field).into_iter().find(|(v, _)| *v == now).map(|(_, w)| w).unwrap_or(now)
+    }
+
+    /// A menu's accessibility node, by its place among the trigger's menus.
+    pub fn menu_node(&self, field: &str) -> Option<u64> {
+        self.menus().iter().position(|k| k == field).map(|i| A_CHOICE + i as u64)
+    }
+
+    /// Make shows the graph: core sent one, and this Mac shows it (⌥⌘G).
+    pub fn graph_up(&self) -> bool {
+        self.has_graph && self.graph_shown && self.page == Page::Make
+    }
+
+    /// The event the Filter shows (Swift's `sample`): the one picked of what the trigger saw, else the one core tried.
+    pub fn sample(&self) -> Option<serde_json::Value> {
+        match self.events.get(self.sample_at) {
+            Some(ev) => ev.event.as_option().map(w::json),
+            None => self.tried_event.clone(),
+        }
+    }
+
+    /// Its words (Swift's `sampleLabel`): "The last real one, 22:00", "Event 2 of 5, 6 Nov 22:00", or what's there.
+    pub fn sample_label(&self, now: i64) -> String {
+        let Some(ev) = self.events.get(self.sample_at) else {
+            return if self.tried_event.is_some() { "A sample event".into() } else { "No event yet".into() };
+        };
+        let at = ev.at.as_option().map(|t| w::when(t.seconds, now)).unwrap_or_default();
+        if self.sample_at == 0 { format!("The last real one, {at}") } else { format!("Event {} of {}, {at}", self.sample_at + 1, self.events.len()) }
+    }
+
+    /// The Filter's event's fields, as its rows.
+    pub fn sample_fields(&self) -> Vec<file::EventField> {
+        self.sample().map(|s| file::event_fields(&s, file::EVENT_ROWS)).unwrap_or_default()
+    }
+
+    /// How many of the last events didn't match (Swift's `unmatched`).
+    pub fn unmatched(&self) -> usize {
+        self.events.iter().filter(|e| !e.matched).count()
+    }
+
+    /// A newer (or older) event in the Filter.
+    pub fn sample_step(&mut self, older: bool) {
+        let last = self.events.len().saturating_sub(1);
+        self.sample_at = if older { (self.sample_at + 1).min(last) } else { self.sample_at.saturating_sub(1) };
+    }
+
+    /// A field of the Filter's event clicked (or Space on it): its condition into the `where`, or out again. A field
+    /// core can't read does nothing.
+    pub fn sample_toggle(&mut self, id: &str) -> bool {
+        let Some(f) = self.sample_fields().into_iter().find(|f| f.id() == id) else { return false };
+        self.sample_cursor = Some(id.to_string());
+        if !f.usable() {
+            return false;
+        }
+        self.edit(|wf| wf.toggle(file::Condition::picked(&f.field(), &f.value)))
+    }
+
+    /// j/k, g g and G through the Filter's event's fields.
+    pub fn sample_move(&mut self, how: &str) {
+        let ids: Vec<String> = self.sample_fields().iter().map(file::EventField::id).collect();
+        if ids.is_empty() {
+            return;
+        }
+        let at = self.sample_cursor.as_ref().and_then(|c| ids.iter().position(|i| i == c));
+        let to = match (how, at) {
+            ("next", Some(i)) => (i + 1).min(ids.len() - 1),
+            ("next", None) => 0,
+            ("previous", Some(i)) => i.saturating_sub(1),
+            ("last", _) => ids.len() - 1,
+            _ => 0,
+        };
+        self.sample_cursor = Some(ids[to].clone());
+    }
+
+    /// Whether a `where` condition holds of the Filter's event (None: no event).
+    pub fn holds(&self, c: &file::Condition) -> Option<bool> {
+        self.sample().map(|s| c.holds(&serde_json::json!({ "event": s })))
     }
 
     /// A field's accessibility node: the trigger's by their place, a step's in its card.
@@ -676,7 +834,10 @@ impl Editor {
         let Some(answer) = self.problems_from.and_then(|t| board.tested(t)) else { return false };
         self.problems_from = None;
         let problems = match answer {
-            Ok(_) => vec![],
+            Ok(d) => {
+                self.tried_event = serde_json::from_str(&d.event).ok();
+                vec![]
+            }
             Err(r) => r.problems,
         };
         let changed = problems != self.problems;
@@ -845,6 +1006,25 @@ pub struct Fields {
     pub reveal: Cell<Option<(u64, u8)>>,
     /// the file was read (or read again) since the fields were made: they follow it at the next frame
     pub stale: bool,
+    /// the trigger's menus (a webhook's signature, a board event's event), each a stop for Tab
+    pub menus: Vec<(String, FocusHandle)>,
+    /// the Filter's event: a stop for Tab, where j/k and Space pick its fields
+    pub sample: FocusHandle,
+    pub sample_scroll: ScrollHandle,
+}
+
+/// Make shows the graph or the step cards, as this Mac keeps it (settings.toml's `[workflows] make_shows`); this
+/// crate's own tests keep nothing.
+fn kept_graph() -> bool {
+    cfg!(test) || next_theme::settings::Settings::load().workflows_graph
+}
+
+fn keep_graph(on: bool) {
+    if cfg!(test) {
+        return;
+    }
+    let value = if on { "\"graph\"" } else { "\"steps\"" };
+    let _ = next_theme::settings::edit(&next_theme::settings::path(), |t| next_theme::settings::with_table_field(t, "workflows", "make_shows", value));
 }
 
 impl WorkflowsView {
@@ -914,7 +1094,20 @@ impl WorkflowsView {
             .detach();
         }
         window.focus(&name.focus_handle(cx));
-        self.fields = Some(Fields { name, file, slots: vec![], scroll: ScrollHandle::new(), reveal: Cell::new(None), stale: false });
+        let sample = cx.focus_handle();
+        self.fields = Some(Fields {
+            name,
+            file,
+            slots: vec![],
+            scroll: ScrollHandle::new(),
+            reveal: Cell::new(None),
+            stale: false,
+            menus: vec![],
+            sample,
+            sample_scroll: ScrollHandle::new(),
+        });
+        let mut e = e;
+        e.graph_shown = kept_graph();
         self.editor = Some(e);
         self.sync_slots(window, cx);
         self.status.clear();
@@ -960,8 +1153,17 @@ impl WorkflowsView {
             }
             slots.push((slot, input));
         }
+        let menus = self.editor.as_ref().map(Editor::menus).unwrap_or_default();
         if let Some(f) = self.fields.as_mut() {
             f.slots = slots;
+            let mut old = std::mem::take(&mut f.menus);
+            f.menus = menus
+                .into_iter()
+                .map(|k| match old.iter().position(|(m, _)| *m == k) {
+                    Some(i) => old.remove(i),
+                    None => (k, cx.focus_handle()),
+                })
+                .collect();
         }
     }
 
@@ -1003,25 +1205,52 @@ impl WorkflowsView {
         input
     }
 
-    /// Make's fields in Tab's order: the Name, then the file's text, or while the fields show it, theirs.
-    fn tab_order(&self) -> Vec<(u64, Entity<TextInput>)> {
+    /// Make's stops in Tab's order: the Name, then the file's text, or while the fields show it, the trigger's fields
+    /// and menus, the Filter's event, its conditions, and each step's fields (not while the graph's in their place).
+    fn tab_order(&self, cx: &gpui::App) -> Vec<(u64, FocusHandle)> {
         let (Some(f), Some(e)) = (&self.fields, &self.editor) else { return vec![] };
-        let mut v = vec![(A_NAME, f.name.clone())];
+        let mut v = vec![(A_NAME, f.name.focus_handle(cx))];
+        let input = |slot: &Slot| f.slots.iter().find(|(s, _)| s == slot).map(|(s, i)| (e.slot_node(s), i.focus_handle(cx)));
         if e.file.is_some() {
-            v.extend(f.slots.iter().filter_map(|(s, i)| Some((e.slot_node(s)?, i.clone()))));
-        } else {
-            v.push((A_FILE, f.file.clone()));
+            for k in e.trigger_fields() {
+                if is_menu(&k) {
+                    v.extend(f.menus.iter().find(|(m, _)| *m == k).and_then(|(_, h)| Some((e.menu_node(&k)?, h.clone()))));
+                } else if let Some((Some(n), h)) = input(&Slot::Trigger(k)) {
+                    v.push((n, h));
+                }
+            }
+            if !e.sample_fields().is_empty() {
+                v.push((A_SAMPLE, f.sample.clone()));
+            }
+            for (s, i) in &f.slots {
+                let card = matches!(s, Slot::Id(_) | Slot::Step(..) | Slot::Cond(Some(_), _));
+                if matches!(s, Slot::Trigger(_)) || (card && e.graph_up()) {
+                    continue;
+                }
+                v.extend(e.slot_node(s).map(|n| (n, i.focus_handle(cx))));
+            }
+        } else if !e.graph_up() {
+            v.push((A_FILE, f.file.focus_handle(cx)));
         }
         v
     }
 
+    /// One of Make's text fields has the keys (typing is its).
+    fn in_text(&self, window: &Window, cx: &gpui::App) -> bool {
+        let Some(f) = &self.fields else { return false };
+        [&f.name, &f.file].into_iter().chain(f.slots.iter().map(|(_, i)| i)).any(|i| i.focus_handle(cx).is_focused(window))
+    }
+
     /// Tab (back with ⇧): the next of Make's fields has the keys, scrolled into view.
     fn tab(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let order = self.tab_order();
+        let order = self.tab_order(cx);
         if order.is_empty() {
             return;
         }
-        let at = order.iter().position(|(_, i)| i.focus_handle(cx).is_focused(window));
+        if let Some(e) = self.editor.as_mut() {
+            e.graph_keys = false;
+        }
+        let at = order.iter().position(|(_, h)| h.is_focused(window));
         let n = order.len();
         let to = match (at, back) {
             (Some(i), false) => (i + 1) % n,
@@ -1034,8 +1263,11 @@ impl WorkflowsView {
 
     /// A field by its node: it has the keys, and it's scrolled into view.
     pub fn give_keys(&mut self, node: u64, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((_, input)) = self.tab_order().into_iter().find(|(n, _)| *n == node) else { return };
-        window.focus(&input.focus_handle(cx));
+        let Some((_, handle)) = self.tab_order(cx).into_iter().find(|(n, _)| *n == node) else { return };
+        window.focus(&handle);
+        if let Some(e) = self.editor.as_mut() {
+            e.graph_keys = false;
+        }
         if let Some(f) = &self.fields {
             f.reveal.set(Some((node, 3)));
         }
@@ -1067,6 +1299,7 @@ impl WorkflowsView {
                 e.picker = None;
                 let back = match what {
                     Picking::Fill { tag, field } => e.slot_node(&Slot::Step(tag, field)),
+                    Picking::Choice { field } => e.menu_node(&field),
                     _ => None,
                 };
                 self.give_keys(back.unwrap_or(A_NAME), window, cx);
@@ -1108,13 +1341,18 @@ impl WorkflowsView {
         let Some(e) = self.editor.as_mut() else { return };
         let Some(row) = e.pick_rows().get(at).cloned() else { return };
         let what = e.picker.as_ref().map(|p| p.what.clone());
+        // a pick that changes a card shows the cards, for now: the graph is the saved revision's
+        if matches!(what, Some(Picking::Step | Picking::Fill { .. } | Picking::OnlyIf { owner: Some(_) })) {
+            e.graph_shown = false;
+        }
         let added = e.pick(&row);
         self.file_changed(window, cx);
         let Some(e) = self.editor.as_ref() else { return };
         let to = match (what, added) {
             (_, Some(tag)) => e.slot_node(&Slot::Id(tag)),
             (Some(Picking::Fill { tag, field }), _) => e.slot_node(&Slot::Step(tag, field)),
-            (Some(Picking::Trigger), _) => e.trigger_fields().first().and_then(|k| e.slot_node(&Slot::Trigger(k.clone()))),
+            (Some(Picking::Trigger), _) => e.trigger_fields().first().and_then(|k| if is_menu(k) { e.menu_node(k) } else { e.slot_node(&Slot::Trigger(k.clone())) }),
+            (Some(Picking::Choice { field }), _) => e.menu_node(&field),
             (Some(Picking::OnlyIf { owner }), _) => {
                 let n = e.file.as_ref().map(|f| f.conditions(owner).len()).unwrap_or(0);
                 e.slot_node(&Slot::Cond(owner, n.saturating_sub(1)))
@@ -1321,11 +1559,14 @@ impl WorkflowsView {
             self.close_editor(window, cx);
             return true;
         }
-        let in_field = self.tab_order().iter().any(|(_, i)| i.focus_handle(cx).is_focused(window));
+        let in_field = self.in_text(window, cx);
         if stroke.key == "tab" && stroke.mods & !next_actions::SHIFT == 0 {
             if self.editor.as_ref().is_some_and(|e| e.page == Page::Make) {
                 self.tab(stroke.mods & next_actions::SHIFT != 0, window, cx);
             }
+            return true;
+        }
+        if stroke.mods & (CMD | CTRL) == 0 && self.make_stop_key(stroke, window, cx) {
             return true;
         }
         if stroke.mods & (CMD | CTRL) != 0 {
@@ -1370,9 +1611,8 @@ impl WorkflowsView {
                         return true;
                     }
                     "workflows.graph" => {
-                        if let Some(e) = self.editor.as_mut() {
-                            e.message = Some("Make shows the step cards here: the graph is on the list's Steps page, where ⌥⌘G gives it the keys.".into());
-                        }
+                        self.make_graph(window, cx);
+                        return true;
                     }
                     _ => return in_field,
                 }
@@ -1387,6 +1627,102 @@ impl WorkflowsView {
         }
         // the rest are the fields' (typing, Return's new line); outside them, nothing under the sheet
         !in_field
+    }
+
+    /// A key with no ⌘ or ⌃ for one of Make's stops that isn't a text field: a menu (Space, Return or ↓ opens it), the
+    /// Filter's event (j/k, g g and G move; Space or Return adds its field to the filter or takes it out), or Make's
+    /// graph (keys.toml's graph.*). True: it was theirs.
+    fn make_stop_key(&mut self, stroke: &next_actions::Stroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(f) = &self.fields else { return false };
+        let menu = f.menus.iter().find(|(_, h)| h.is_focused(window)).map(|(k, _)| k.clone());
+        let sample = f.sample.is_focused(window);
+        let now = std::time::Instant::now();
+        if let Some(field) = menu {
+            if stroke.mods == 0 && matches!(stroke.key.as_str(), "space" | "enter" | "down") {
+                self.open_picker(Picking::Choice { field }, window, cx);
+            }
+            return true;
+        }
+        if sample {
+            let next_actions::Outcome::Act(id) = self.keys.feed(stroke, "workflows", false, false, now) else { return true };
+            let Some(e) = self.editor.as_mut() else { return true };
+            match id.as_str() {
+                "workflows.next" => e.sample_move("next"),
+                "workflows.previous" => e.sample_move("previous"),
+                "workflows.first" => e.sample_move("first"),
+                "workflows.last" => e.sample_move("last"),
+                "workflows.toggle" | "workflows.open" => {
+                    if e.sample_cursor.is_none() {
+                        e.sample_move("first");
+                    }
+                    let at = e.sample_cursor.clone().unwrap_or_default();
+                    if e.sample_toggle(&at) {
+                        self.file_changed(window, cx);
+                    }
+                }
+                _ => {}
+            }
+            self.reveal_sample_cursor();
+            cx.notify();
+            return true;
+        }
+        if self.editor.as_ref().is_some_and(|e| e.graph_keys && e.graph_up()) && self.focus.is_focused(window) {
+            if let next_actions::Outcome::Act(id) = self.keys.feed(stroke, "graph", false, false, now) {
+                self.graph_key(&id);
+                cx.notify();
+            }
+            return true;
+        }
+        false
+    }
+
+    /// The Filter's cursor scrolled into its box.
+    fn reveal_sample_cursor(&self) {
+        let (Some(e), Some(f)) = (&self.editor, &self.fields) else { return };
+        let Some(c) = &e.sample_cursor else { return };
+        if let Some(i) = e.sample_fields().iter().position(|x| x.id() == *c) {
+            f.sample_scroll.scroll_to_item(i);
+        }
+    }
+
+    /// ⌥⌘G (Swift's workflows.graph in the sheet): the keys to Make's graph; pressed while it has them, the step cards
+    /// (or the file) in its place; pressed on the cards, the graph again, with the keys. Kept on this Mac.
+    pub fn make_graph(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(e) = self.editor.as_mut() else { return };
+        if !e.has_graph {
+            e.message = Some("Core sent no graph for it: Make shows its step cards.".into());
+            cx.notify();
+            return;
+        }
+        if e.page == Page::Make && e.graph_shown && e.graph_keys {
+            e.graph_shown = false;
+            e.graph_keys = false;
+            keep_graph(false);
+            self.give_keys(A_NAME, window, cx);
+        } else {
+            if !e.graph_shown {
+                e.graph_shown = true;
+                keep_graph(true);
+            }
+            e.page = Page::Make;
+            e.graph_keys = true;
+            window.focus(&self.focus);
+        }
+        cx.notify();
+    }
+
+    /// Make shows the graph: the list's pages leave it to Make (one canvas, one set of its nodes).
+    pub(crate) fn editor_graph_up(&self) -> bool {
+        self.editor.as_ref().is_some_and(Editor::graph_up)
+    }
+
+    /// Make's Graph | Steps clicked: that one, kept on this Mac.
+    pub fn make_shows(&mut self, graph: bool, cx: &mut Context<Self>) {
+        let Some(e) = self.editor.as_mut() else { return };
+        e.graph_shown = graph;
+        e.graph_keys = false;
+        keep_graph(graph);
+        cx.notify();
     }
 
     /// The sheet over the screen: its title and pages, the page, what it says, Cancel, Test and its save.
@@ -1475,13 +1811,22 @@ impl WorkflowsView {
                         if let Some(why) = &e.unreadable {
                             col = col.child(div().relative().text_sm().text_color(p.dim).child(track(&self.rects, A_UNREADABLE)).child(unreadable_words(why)));
                         }
-                        col.child(div().text_xs().text_color(p.dim).child(format!(
-                            "The file · {} · ⌃⌘O switches it {} · ⌥⌘E edits the fields",
-                            if e.on_shown() { "on" } else { "off" },
-                            if e.on_shown() { "off" } else { "on" }
-                        )))
-                        .child(field(A_FILE, &f.file, true))
-                        .into_any_element()
+                        let col = col.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .child(div().flex_1().text_xs().text_color(p.dim).child(format!(
+                                    "The file · {} · ⌃⌘O switches it {} · ⌥⌘E edits the fields",
+                                    if e.on_shown() { "on" } else { "off" },
+                                    if e.on_shown() { "off" } else { "on" }
+                                )))
+                                .children(e.has_graph.then(|| self.make_shows_el(e, "File", p, cx))),
+                        );
+                        if e.graph_up() {
+                            col.child(self.make_graph_el(e, p, cx)).into_any_element()
+                        } else {
+                            col.child(field(A_FILE, &f.file, true)).into_any_element()
+                        }
                     }
                     Some(wf) => col
                         .child(div().text_xs().text_color(if e.on_shown() == e.saves_on() { p.dim } else { p.warm }).child(format!(
@@ -1638,7 +1983,6 @@ impl WorkflowsView {
                 .on_click(cx.listener(move |v, _, window, cx| v.make_do(|e| { e.edit(|f| f.set_trigger(k)); }, window, cx)))
         })));
         let gives = e.schema.trigger(&kind).map(|k| k.gives.iter().map(|g| g.trim_start_matches("event.").to_string()).collect::<Vec<_>>().join(", ")).unwrap_or_default();
-        let mut choice = 0usize;
         for (i, k) in e.trigger_fields().iter().enumerate() {
             let help = e.schema.trigger(&kind).and_then(|t| t.fields.iter().find(|x| &x.name == k)).map(|x| x.help.clone()).unwrap_or_default();
             let words = match k.as_str() {
@@ -1650,29 +1994,37 @@ impl WorkflowsView {
                 other => other,
             };
             col = col.child(label(words, false, &help));
-            if let Some(inp) = input(&Slot::Trigger(k.clone())) {
-                col = col.child(boxed(A_TRIGGER_FIELD + i as u64, inp));
-            }
-            let options: Vec<(String, String)> = match k.as_str() {
-                "verify" => file::VERIFY.iter().map(|(v, w)| (v.to_string(), w.to_string())).collect(),
-                "event" => {
-                    let all = if e.schema.board_events.is_empty() { vec!["post.created".to_string()] } else { e.schema.board_events.clone() };
-                    all.into_iter().map(|v| (v.clone(), file::event_name(&v))).collect()
-                }
-                _ => vec![],
-            };
-            if !options.is_empty() {
-                let now = e.slot_text(&Slot::Trigger(k.clone()));
-                let mut row = div().flex().flex_wrap().gap(rems(0.25));
-                for (v, w) in options {
-                    let (slot, val) = (Slot::Trigger(k.clone()), v.clone());
-                    row = row.child(
-                        chip(("workflow-choice", choice), A_CHOICE + choice as u64, w, v == now)
-                            .on_click(cx.listener(move |view, _, window, cx| view.make_do(|e| e.typed(&slot, &val), window, cx))),
+            if is_menu(k) {
+                // a menu (Swift's Picker): its choice's words; a click, or Space, Return or ↓ with the keys, opens it
+                if let (Some(n), Some((_, h))) = (e.menu_node(k), f.menus.iter().find(|(m, _)| m == k)) {
+                    let field = k.clone();
+                    col = col.child(
+                        div().flex().child(
+                            div()
+                                .id(("workflow-menu", i))
+                                .relative()
+                                .track_focus(h)
+                                .flex()
+                                .items_center()
+                                .gap(rems(0.5))
+                                .px(rems(0.5))
+                                .py(rems(0.125))
+                                .rounded_md()
+                                .cursor_pointer()
+                                .text_sm()
+                                .border_1()
+                                .border_color(p.edge)
+                                .bg(p.surface)
+                                .focus(|s| s.border_color(p.accent))
+                                .child(track(&self.rects, n))
+                                .child(e.menu_words(k))
+                                .child(div().text_color(p.dim).child("▾"))
+                                .on_click(cx.listener(move |v, _, window, cx| v.open_picker(Picking::Choice { field: field.clone() }, window, cx))),
+                        ),
                     );
-                    choice += 1;
                 }
-                col = col.child(row);
+            } else if let Some(inp) = input(&Slot::Trigger(k.clone())) {
+                col = col.child(boxed(A_TRIGGER_FIELD + i as u64, inp));
             }
         }
         let note = match kind.as_str() {
@@ -1686,10 +2038,13 @@ impl WorkflowsView {
         // its `where` (Swift's Filter: its conditions, each with its test, its value and ✕)
         let cond_row = |c: &file::Condition, value: Option<Entity<TextInput>>, ids: (u64, u64, u64), click: (Option<u64>, usize), cx: &mut Context<Self>| {
             let (owner, i) = click;
+            // a `where`'s: whether it holds of the Filter's event (Swift's ✓ and ✗)
+            let matches = if owner.is_none() { e.holds(c) } else { None };
             div()
                 .flex()
                 .items_center()
                 .gap(rems(0.375))
+                .when_some(matches, |d, m| d.child(div().flex_none().text_color(if m { p.done } else { p.alert }).child(if m { "✓" } else { "✗" })))
                 .child(div().flex_none().max_w(rems(12.)).truncate().font_family("Menlo").text_sm().child(c.field.strip_prefix("event.").unwrap_or(&c.field).to_string()))
                 .child(
                     div()
@@ -1737,8 +2092,102 @@ impl WorkflowsView {
                 .child(words)
                 .on_click(cx.listener(move |v, _, window, cx| v.open_picker(Picking::OnlyIf { owner }, window, cx)))
         };
-        if !wf.trigger.conditions.is_empty() {
-            col = col.child(div().text_xs().text_color(p.dim).child("Only when every one of these holds of the event"));
+        // 2 Filter (Swift's WorkflowFilterSection): an event the trigger saw, each of its fields a click (or Space) away
+        // from the `where`, and the conditions with whether each holds of it
+        col = col.child(heading(2, "Filter", "click a field in the event to add it".into()));
+        let mut head = div().flex().items_center().gap(rems(0.5)).child(div().relative().text_sm().text_color(p.dim).child(e.sample_label(self.now)));
+        if e.events.len() > 1 {
+            let step = |id: &'static str, n: u64, words: &'static str, enabled: bool, older: bool, cx: &mut Context<Self>| {
+                div()
+                    .id(id)
+                    .relative()
+                    .px(rems(0.375))
+                    .rounded_md()
+                    .text_sm()
+                    .text_color(if enabled { p.text } else { p.dim })
+                    .when(enabled, |d| d.cursor_pointer())
+                    .child(track(&self.rects, n))
+                    .child(words)
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        if let Some(e) = v.editor.as_mut() {
+                            e.sample_step(older);
+                        }
+                        cx.notify();
+                    }))
+            };
+            head = head
+                .child(div().flex_1())
+                .child(step("workflow-sample-newer", A_SAMPLE_NEWER, "‹ Newer", e.sample_at > 0, false, cx))
+                .child(step("workflow-sample-older", A_SAMPLE_OLDER, "Older ›", e.sample_at + 1 < e.events.len(), true, cx));
+        }
+        col = col.child(head);
+        let fields = e.sample_fields();
+        if fields.is_empty() {
+            col = col.child(div().p(rems(0.75)).rounded_lg().bg(p.surface).text_sm().text_color(p.dim).child(if e.events.is_empty() {
+                "Its trigger hasn't seen an event yet. Test it for core's sample, or send one to it, and its fields show here."
+            } else {
+                "This event has no fields."
+            }));
+        } else {
+            let tint = |v: &serde_json::Value| match v {
+                serde_json::Value::String(_) => p.done,
+                serde_json::Value::Number(_) | serde_json::Value::Bool(_) => p.warm,
+                _ => p.dim,
+            };
+            let clear = Rgba { a: 0., ..p.edge };
+            let rows: Vec<AnyElement> = fields
+                .iter()
+                .enumerate()
+                .map(|(i, x)| {
+                    let on = wf.filters(&x.field());
+                    let id = x.id();
+                    let here = e.sample_cursor.as_deref() == Some(id.as_str());
+                    div()
+                        .id(("workflow-sample-field", i))
+                        .relative()
+                        .flex()
+                        .items_center()
+                        .gap(rems(0.375))
+                        .pl(rems(0.375 + x.depth() as f32))
+                        .pr(rems(0.375))
+                        .py(px(2.))
+                        .rounded_sm()
+                        .font_family("Menlo")
+                        .text_sm()
+                        .border_1()
+                        .border_color(if here { p.accent } else { clear })
+                        .when(on, |d| d.bg(p.highlight))
+                        .when(x.usable(), |d| d.cursor_pointer())
+                        .when(i < SAMPLE_NODES, |d| d.child(track(&self.rects, A_SAMPLE_FIELD + i as u64)))
+                        .child(div().flex_none().text_color(if x.opens() { p.dim } else { p.text }).child(x.key().to_string()))
+                        .child(div().min_w_0().truncate().text_color(tint(&x.value)).child(x.shown_value()))
+                        .when(on, |d| d.child(div().flex_none().text_color(p.accent).font_weight(FontWeight::BOLD).child("✓")))
+                        .on_click(cx.listener(move |v, _, window, cx| v.make_do(|e| { e.sample_toggle(&id); }, window, cx)))
+                        .into_any_element()
+                })
+                .collect();
+            col = col.child(
+                div()
+                    .relative()
+                    .track_focus(&f.sample)
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(p.edge)
+                    .focus(|s| s.border_color(p.accent))
+                    .bg(p.surface)
+                    .child(track(&self.rects, A_SAMPLE))
+                    .child(div().id("workflow-sample").max_h(rems(21.)).overflow_y_scroll().track_scroll(&f.sample_scroll).p(rems(0.25)).children(rows)),
+            );
+        }
+        if e.unmatched() > 0 {
+            col = col.child(div().text_xs().text_color(p.dim).child(format!(
+                "{} of the last {} didn't match: those are the ones a filter tells apart.",
+                e.unmatched(),
+                e.events.len()
+            )));
+        }
+        col = col.child(div().text_xs().text_color(p.dim).child(if wf.trigger.conditions.is_empty() { "Every event starts a run" } else { "Every one of these must match" }));
+        {
             for (i, c) in wf.trigger.conditions.iter().enumerate().take(WHERES) {
                 let ids = (A_WHERE + i as u64, A_WHERE_TEST + i as u64, A_WHERE_REMOVE + i as u64);
                 col = col.child(cond_row(c, input(&Slot::Cond(None, i)), ids, (None, i), cx));
@@ -1747,7 +2196,17 @@ impl WorkflowsView {
         col = col.child(only(("workflow-where-add", 0), A_WHERE_ADD, "Only when…", None, cx));
 
         // 3 Do this
-        col = col.child(heading(3, "Do this", "{{ }} fills in from the event · ⌥⌘A adds a step".into()));
+        col = col.child(
+            div()
+                .flex()
+                .items_center()
+                .child(div().flex_1().min_w_0().child(heading(3, "Do this", if e.graph_up() { "the graph, read-only · ⌥⌘G gives it the keys".into() } else { "{{ }} fills in from the event · ⌥⌘A adds a step".into() })))
+                .children(e.has_graph.then(|| self.make_shows_el(e, "Steps", p, cx))),
+        );
+        if e.graph_up() {
+            col = col.child(self.make_graph_el(e, p, cx));
+            return col.into_any_element();
+        }
         if wf.steps.is_empty() {
             col = col.child(div().text_sm().text_color(p.dim).child("No steps yet: add what it does."));
         }
@@ -1836,6 +2295,53 @@ impl WorkflowsView {
             }))
         })));
         col.into_any_element()
+    }
+
+    /// Make's Graph | Steps (Swift's WorkflowMakeSwitch; Graph | File for a file the fields can't show), kept on this Mac.
+    fn make_shows_el(&self, e: &Editor, other: &'static str, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let seg = |i: usize, words: &'static str, on: bool, cx: &mut Context<Self>| {
+            div()
+                .id(("workflow-make-shows", i))
+                .relative()
+                .px(rems(0.5))
+                .py(rems(0.125))
+                .rounded_md()
+                .cursor_pointer()
+                .text_sm()
+                .bg(if on { p.highlight } else { p.surface })
+                .border_1()
+                .border_color(if on { p.accent } else { p.edge })
+                .child(track(&self.rects, A_MAKE_SHOWS + i as u64))
+                .child(words)
+                .on_click(cx.listener(move |v, _, _, cx| v.make_shows(i == 0, cx)))
+        };
+        div()
+            .flex()
+            .flex_none()
+            .gap(rems(0.25))
+            .child(seg(0, "Graph", e.graph_shown, cx))
+            .child(seg(1, other, !e.graph_shown, cx))
+            .into_any_element()
+    }
+
+    /// Make's graph (Swift's WorkflowGraphSection): the newest revision as core parsed it, read-only, as the list's
+    /// Steps page draws it; ⌥⌘G gives it the keys (graph.*).
+    fn make_graph_el(&self, e: &Editor, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let same = self.open.as_ref().is_some_and(|o| o.name == e.name && o.graph.is_some());
+        if !same {
+            return div().text_sm().text_color(p.dim).child("The graph is on its way.").into_any_element();
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(rems(0.25))
+            .child(div().text_xs().text_color(if e.graph_keys { p.accent } else { p.dim }).child(if e.graph_keys {
+                "The graph has the keys: h/l through its steps, ⌥⌘G for the step cards"
+            } else {
+                "⌥⌘G gives the graph the keys"
+            }))
+            .child(div().h(rems(20.)).rounded_lg().border_1().border_color(if e.graph_keys { p.accent } else { p.edge }).overflow_hidden().child(self.graph_canvas(None, cx)))
+            .into_any_element()
     }
 
     /// Core's problems with the file, each with where it is (Swift's WorkflowProblems), under Make and Test.
@@ -2069,34 +2575,69 @@ impl WorkflowsView {
                     if let Some(why) = &e.unreadable {
                         kids.push(line(A_UNREADABLE, unreadable_words(why), nodes));
                     }
-                    kids.push(text_input(A_FILE, "The workflow's file", &f.file, nodes));
+                    if e.has_graph {
+                        kids.push(button(A_MAKE_SHOWS, "Show the graph".into(), Some(e.graph_shown), nodes));
+                        kids.push(button(A_MAKE_SHOWS + 1, "Show the file".into(), Some(!e.graph_shown), nodes));
+                    }
+                    match e.graph_up().then(|| self.canvas_nodes(nodes)).flatten() {
+                        Some(c) => kids.push(c),
+                        None => kids.push(text_input(A_FILE, "The workflow's file", &f.file, nodes)),
+                    }
                 }
                 Some(wf) => {
                     let input = |slot: &Slot| f.slots.iter().find(|(s, _)| s == slot).map(|(_, i)| i.clone());
                     for (i, k) in file::TRIGGER_KINDS.iter().enumerate() {
                         kids.push(button(A_TRIGGER_KIND + i as u64, format!("When: {}", file::trigger_name(k)), Some(*k == wf.trigger.kind), nodes));
                     }
-                    let mut choice = 0u64;
                     for (i, k) in e.trigger_fields().iter().enumerate() {
-                        if let Some(inp) = input(&Slot::Trigger(k.clone())) {
+                        if let Some(n) = e.menu_node(k).filter(|_| is_menu(k)) {
+                            let mut m = Node::new(Role::ComboBox);
+                            m.set_label(if k == "verify" { "Signature" } else { "Event" });
+                            m.set_value(e.menu_words(k));
+                            m.add_action(A11yAction::Click);
+                            m.add_action(A11yAction::Focus);
+                            kids.push(push(n, m, nodes));
+                        } else if let Some(inp) = input(&Slot::Trigger(k.clone())) {
                             kids.push(text_input(A_TRIGGER_FIELD + i as u64, k, &inp, nodes));
                         }
-                        let now = e.slot_text(&Slot::Trigger(k.clone()));
-                        let options: Vec<(String, String)> = match k.as_str() {
-                            "verify" => file::VERIFY.iter().map(|(v, w)| (v.to_string(), w.to_string())).collect(),
-                            "event" => e.schema.board_events.iter().map(|v| (v.clone(), file::event_name(v))).collect(),
-                            _ => vec![],
-                        };
-                        for (v, w) in options {
-                            kids.push(button(A_CHOICE + choice, format!("{k}: {w}"), Some(v == now), nodes));
-                            choice += 1;
+                    }
+                    // the Filter's event: its words, a newer or older one, and its fields, each a click from the `where`
+                    let mut sample_kids = vec![];
+                    if e.events.len() > 1 {
+                        if e.sample_at > 0 {
+                            sample_kids.push(button(A_SAMPLE_NEWER, "Newer event".into(), None, nodes));
+                        }
+                        if e.sample_at + 1 < e.events.len() {
+                            sample_kids.push(button(A_SAMPLE_OLDER, "Older event".into(), None, nodes));
                         }
                     }
+                    for (i, x) in e.sample_fields().iter().enumerate().take(SAMPLE_NODES) {
+                        let on = wf.filters(&x.field());
+                        let mut n = Node::new(Role::ListItem);
+                        let why = if !x.usable() { ", core can't read this key" } else if on { ", in the filter" } else { "" };
+                        n.set_label(format!("{}: {}{why}", x.id(), x.shown_value()));
+                        n.set_selected(e.sample_cursor.as_deref() == Some(x.id().as_str()));
+                        n.add_action(A11yAction::Click);
+                        sample_kids.push(push(A_SAMPLE_FIELD + i as u64, n, nodes));
+                    }
+                    let mut sample = Node::new(Role::List);
+                    sample.set_label(format!("Filter: {}", e.sample_label(self.now)));
+                    if e.unmatched() > 0 {
+                        sample.set_description(format!("{} of the last {} didn't match", e.unmatched(), e.events.len()));
+                    }
+                    sample.add_action(A11yAction::Focus);
+                    sample.set_children(sample_kids);
+                    kids.push(push(A_SAMPLE, sample, nodes));
                     let cond_nodes = |owner: Option<u64>, i: usize, c: &file::Condition, ids: (u64, u64, u64), nodes: &mut Vec<(NodeId, Node)>| {
                         let mut out = vec![];
                         let field = c.field.strip_prefix("event.").unwrap_or(&c.field).to_string();
+                        let holds = match if owner.is_none() { e.holds(c) } else { None } {
+                            Some(true) => ", matches the event",
+                            Some(false) => ", doesn't match the event",
+                            None => "",
+                        };
                         if let Some(inp) = input(&Slot::Cond(owner, i)) {
-                            out.push(text_input(ids.0, &format!("{} {}", field, file::test_words(&c.test)), &inp, nodes));
+                            out.push(text_input(ids.0, &format!("{} {}{holds}", field, file::test_words(&c.test)), &inp, nodes));
                         }
                         out.push(button(ids.1, format!("Test: {}", file::test_words(&c.test)), None, nodes));
                         out.push(button(ids.2, format!("Take out the condition on {field}"), None, nodes));
@@ -2107,8 +2648,16 @@ impl WorkflowsView {
                         kids.extend(cond_nodes(None, i, c, ids, nodes));
                     }
                     kids.push(button(A_WHERE_ADD, "Only when…".into(), None, nodes));
+                    if e.has_graph {
+                        kids.push(button(A_MAKE_SHOWS, "Show the graph".into(), Some(e.graph_shown), nodes));
+                        kids.push(button(A_MAKE_SHOWS + 1, "Show the step cards".into(), Some(!e.graph_shown), nodes));
+                    }
                     let last = wf.steps.len().saturating_sub(1);
-                    for (place, step) in wf.steps.iter().enumerate().take(CARDS) {
+                    let cards = if e.graph_up() { 0 } else { CARDS };
+                    if let Some(c) = e.graph_up().then(|| self.canvas_nodes(nodes)).flatten() {
+                        kids.push(c);
+                    }
+                    for (place, step) in wf.steps.iter().enumerate().take(cards) {
                         let base = A_CARD + CARD * place as u64;
                         let mut ckids = vec![];
                         if let Some(inp) = input(&Slot::Id(step.tag)) {
@@ -2140,7 +2689,7 @@ impl WorkflowsView {
                         g.set_children(ckids);
                         kids.push(push(base, g, nodes));
                     }
-                    for (i, k) in file::STEP_KINDS.iter().enumerate() {
+                    for (i, k) in file::STEP_KINDS.iter().enumerate().filter(|_| !e.graph_up()) {
                         kids.push(button(A_ADD + i as u64, format!("Add a step: {}", file::step_name(k)), None, nodes));
                     }
                 }
@@ -2240,6 +2789,13 @@ impl WorkflowsView {
             e.pick(&row);
             return true;
         }
+        // Make's Graph | Steps (or File): the fields or the file's text alike
+        if (id == A_MAKE_SHOWS || id == A_MAKE_SHOWS + 1) && e.has_graph {
+            e.graph_shown = id == A_MAKE_SHOWS;
+            e.graph_keys = false;
+            keep_graph(e.graph_shown);
+            return true;
+        }
         let Some(wf) = e.file.clone() else { return false };
         let done = match id {
             id if (A_TRIGGER_KIND..A_TRIGGER_KIND + 4).contains(&id) => e.edit(|f| f.set_trigger(file::TRIGGER_KINDS[(id - A_TRIGGER_KIND) as usize])),
@@ -2256,16 +2812,16 @@ impl WorkflowsView {
             }
             A_WHERE_ADD => e.open_picker(Picking::OnlyIf { owner: None }),
             id if (A_CHOICE..A_ADD).contains(&id) => {
-                let mut options = vec![];
-                for k in e.trigger_fields() {
-                    match k.as_str() {
-                        "verify" => options.extend(file::VERIFY.iter().map(|(v, _)| (k.clone(), v.to_string()))),
-                        "event" => options.extend(e.schema.board_events.iter().map(|v| (k.clone(), v.clone()))),
-                        _ => {}
-                    }
-                }
-                let Some((k, v)) = options.get((id - A_CHOICE) as usize).cloned() else { return false };
-                e.typed(&Slot::Trigger(k), &v);
+                let Some(field) = e.menus().get((id - A_CHOICE) as usize).cloned() else { return false };
+                e.open_picker(Picking::Choice { field })
+            }
+            id if (A_SAMPLE_FIELD..A_SAMPLE_FIELD + SAMPLE_NODES as u64).contains(&id) => {
+                let Some(at) = e.sample_fields().get((id - A_SAMPLE_FIELD) as usize).map(file::EventField::id) else { return false };
+                e.sample_toggle(&at);
+                true
+            }
+            A_SAMPLE_NEWER | A_SAMPLE_OLDER => {
+                e.sample_step(id == A_SAMPLE_OLDER);
                 true
             }
             id if (A_CARD..A_CARD + CARD * CARDS as u64).contains(&id) => {
@@ -2343,9 +2899,16 @@ impl WorkflowsView {
     }
 }
 
+/// A trigger's field Make shows as a menu (Swift's Picker), not a text field.
+pub fn is_menu(field: &str) -> bool {
+    matches!(field, "verify" | "event")
+}
+
 /// A picker's title, as Swift's sheets have them.
 pub fn picker_title(what: &Picking) -> String {
     match what {
+        Picking::Choice { field } if field == "verify" => "Signature".into(),
+        Picking::Choice { .. } => "Event".into(),
         Picking::Step => "Add a step".into(),
         Picking::Trigger => "When this happens".into(),
         Picking::Fill { field, .. } => format!("Fill in {field} from the event or an earlier step"),

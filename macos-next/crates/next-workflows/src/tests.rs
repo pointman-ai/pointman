@@ -475,6 +475,9 @@ fn the_step_cards_and_pickers_edit_the_file_by_keys(cx: &mut TestAppContext) {
     use editor::{A_CARD, A_PICKER, A_PICKER_ROW, A_TRIGGER_FIELD, A_TRIGGER_KIND, C_FIELD, C_ID, CARD};
     let (v, f, cx) = open_with(cx);
     press(cx, "enter");
+    // Make opens on its graph (Swift's makeShows); ⌥⌘G gives it the keys, and again shows the step cards
+    assert!(node_label(&v, cx, A_CARD).is_none(), "the graph in their place");
+    press(cx, "alt-cmd-g alt-cmd-g");
     assert_eq!(node_label(&v, cx, A_CARD).as_deref(), Some("Step 1: Post, say"));
     assert_eq!(node_label(&v, cx, A_CARD + CARD).as_deref(), Some("Step 2: Wake an agent, check"));
     assert!(node_label(&v, cx, editor::A_FILE).is_none(), "the fields show it, not its text");
@@ -535,7 +538,7 @@ fn the_step_cards_and_pickers_edit_the_file_by_keys(cx: &mut TestAppContext) {
 fn pickers_back_out_cards_move_and_the_file_shows_as_text(cx: &mut TestAppContext) {
     use editor::{A_ADD, A_CARD, A_PICKER, A_PICKER_ROW, A_PICKER_TYPED, A_UNREADABLE, C_FILL, C_REMOVE, C_UP, CARD};
     let (v, _f, cx) = open_with(cx);
-    press(cx, "enter");
+    press(cx, "enter alt-cmd-g alt-cmd-g");
     let was = text_of(&v, cx);
     press(cx, "alt-cmd-a x");
     assert_eq!(node_label(&v, cx, A_PICKER_TYPED).as_deref(), Some("Typed: x"));
@@ -668,4 +671,130 @@ fn a_refused_file_lists_its_problems_and_a_stale_save_says_core_s_revision(cx: &
     press(cx, "ctrl-cmd-o cmd-enter");
     assert_eq!(node_label(&v, cx, editor::A_MESSAGE).as_deref(), Some("It's changed since you opened it (revision 3). Open it again to see what changed."));
     assert!(v.read_with(cx, |v, _| v.editor.is_some()), "the sheet stays");
+}
+
+// ---- Make's graph, the Filter's event and the trigger's menus (Swift's WorkflowGraphSection, WorkflowFilterSection,
+// WorkflowTriggerSection's Pickers)
+
+fn kids_of(v: &Entity<WorkflowsView>, cx: &mut VisualTestContext, id: u64) -> Vec<u64> {
+    let frag = cx.update(|_, cx| v.read(cx).fragment(cx));
+    frag.nodes.iter().find(|(n, _)| n.0 == id).map(|(_, n)| n.children().iter().map(|c| c.0).collect()).unwrap_or_default()
+}
+
+fn node_value(v: &Entity<WorkflowsView>, cx: &mut VisualTestContext, id: u64) -> Option<String> {
+    let frag = cx.update(|_, cx| v.read(cx).fragment(cx));
+    frag.nodes.iter().find(|(n, _)| n.0 == id).and_then(|(_, n)| n.value().map(str::to_string))
+}
+
+/// Make shows the graph core parsed, read-only, in the sheet (the list's Steps page leaves it to Make: one canvas);
+/// ⌥⌘G gives it the keys (l steps through its nodes), again shows the step cards with the Name's keys, and again the
+/// graph with its keys; Graph | Steps does the same by a click
+#[gpui::test]
+fn make_shows_the_graph_and_alt_cmd_g_gives_it_the_keys_then_the_cards(cx: &mut TestAppContext) {
+    use editor::{A_CARD, A_MAKE_SHOWS};
+    let (v, _f, cx) = open_with(cx);
+    press(cx, "enter");
+    assert!(node_label(&v, cx, A_CANVAS).is_some_and(|l| l.starts_with("Graph: ")), "{:?}", node_label(&v, cx, A_CANVAS));
+    assert!(kids_of(&v, cx, editor::A_SHEET).contains(&A_CANVAS), "the canvas is the sheet's");
+    assert!(!kids_of(&v, cx, A_DETAIL).contains(&A_CANVAS) && !kids_of(&v, cx, A_ROOT).contains(&A_CANVAS));
+    assert_eq!(node_label(&v, cx, A_MAKE_SHOWS).as_deref(), Some("Show the graph"));
+    assert!(node_label(&v, cx, A_CARD).is_none() && node_label(&v, cx, editor::A_ADD).is_none(), "no cards beside it");
+    // ⌥⌘G: the graph has the keys; l moves to a node
+    press(cx, "alt-cmd-g");
+    assert_eq!(focused(&v, cx), Some(A_CANVAS));
+    press(cx, "l");
+    assert!(v.read_with(cx, |v, _| v.open.as_ref().unwrap().state.selected.is_some()), "l: a node picked");
+    assert!(v.read_with(cx, |v, _| v.editor.as_ref().unwrap().text == v.editor.as_ref().unwrap().loaded_text), "nothing typed into the file");
+    // again: the cards, the Name with the keys; again: the graph, with its keys
+    press(cx, "alt-cmd-g");
+    assert_eq!(node_label(&v, cx, A_CARD).as_deref(), Some("Step 1: Post, say"));
+    assert_eq!(focused(&v, cx), Some(editor::A_NAME));
+    press(cx, "alt-cmd-g");
+    assert!(node_label(&v, cx, A_CARD).is_none());
+    assert_eq!(focused(&v, cx), Some(A_CANVAS));
+    // Graph | Steps by a click; the sheet gone, the list's Steps page has the canvas again
+    act(&v, cx, A_MAKE_SHOWS + 1);
+    assert_eq!(node_label(&v, cx, A_CARD).as_deref(), Some("Step 1: Post, say"));
+    press(cx, "escape");
+    assert!(v.read_with(cx, |v, _| v.editor.is_none()));
+    assert!(kids_of(&v, cx, A_DETAIL).contains(&A_CANVAS) || node_label(&v, cx, A_CANVAS).is_some(), "the list's page draws it");
+}
+
+/// The Filter shows the last event the trigger saw, its fields A to Z; Tab reaches it, j/k move, Space adds the field
+/// as a condition (✓ on the field, and whether it holds of the event shown); Older shows the next one, where it may
+/// not hold; Space again takes it out. A click on a field does the same
+#[gpui::test]
+fn the_filter_picks_its_conditions_from_an_event_the_trigger_saw(cx: &mut TestAppContext) {
+    use editor::{A_SAMPLE, A_SAMPLE_FIELD, A_SAMPLE_OLDER, A_WHERE};
+    let (v, f, cx) = open_with(cx);
+    select_named(&v, cx, "release-push-checks");
+    press(cx, "enter");
+    let events = { use next_board::Board; f.borrow().workflow_events("release-push-checks") };
+    assert_eq!(events.len(), 5);
+    assert!(node_label(&v, cx, A_SAMPLE).is_some_and(|l| l.starts_with("Filter: The last real one, ")), "{:?}", node_label(&v, cx, A_SAMPLE));
+    let fields: Vec<String> = kids_of(&v, cx, A_SAMPLE).into_iter().filter(|k| *k >= A_SAMPLE_FIELD).filter_map(|k| node_label(&v, cx, k)).collect();
+    assert_eq!(fields.first().map(String::as_str), Some("before: “0000000000000000000000000000000000000000”"), "{fields:?}");
+    assert!(fields.iter().any(|f| f == "branch: “vel29/shell”"), "{fields:?}");
+    // Tab to it (past the Name and the trigger's own), j j: branch; Space: it's in the filter, and holds
+    for _ in 0..8 {
+        if focused(&v, cx) == Some(A_SAMPLE) {
+            break;
+        }
+        press(cx, "tab");
+    }
+    assert_eq!(focused(&v, cx), Some(A_SAMPLE), "Tab reaches the event");
+    press(cx, "j j space");
+    let text = text_of(&v, cx);
+    assert!(text.contains("where = [\n  { field = \"event.branch\", is = \"vel29/shell\" },\n]"), "{text}");
+    let branch = A_SAMPLE_FIELD + fields.iter().position(|f| f.starts_with("branch:")).unwrap() as u64;
+    assert_eq!(node_label(&v, cx, branch).as_deref(), Some("branch: “vel29/shell”, in the filter"));
+    assert_eq!(node_label(&v, cx, A_WHERE).as_deref(), Some("branch is, matches the event"));
+    assert_eq!(focused(&v, cx), Some(A_SAMPLE), "the keys stay on the event");
+    // Older: the next event back, where branch isn't vel29/shell
+    act(&v, cx, A_SAMPLE_OLDER);
+    assert!(node_label(&v, cx, A_SAMPLE).is_some_and(|l| l.starts_with("Filter: Event 2 of 5, ")));
+    assert_eq!(node_label(&v, cx, A_WHERE).as_deref(), Some("branch is, doesn't match the event"));
+    // a click on branch: out again; on forced: in, as false
+    act(&v, cx, branch);
+    assert!(!text_of(&v, cx).contains("where"), "{}", text_of(&v, cx));
+    let forced = A_SAMPLE_FIELD + fields.iter().position(|f| f.starts_with("forced:")).unwrap() as u64;
+    act(&v, cx, forced);
+    assert!(text_of(&v, cx).contains("{ field = \"event.forced\", is = false }"), "{}", text_of(&v, cx));
+}
+
+/// A webhook's signature and a board event's event are menus (Swift's Pickers): Tab reaches them; Space (or a click)
+/// opens one, Return or a number picks, the keys back on the menu; the default signature leaves the file
+#[gpui::test]
+fn the_signature_and_the_event_are_menus(cx: &mut TestAppContext) {
+    use editor::{A_CHOICE, A_PICKER, A_PICKER_ROW, A_TRIGGER_FIELD};
+    let (v, _f, cx) = open_with(cx);
+    press(cx, "enter alt-cmd-k 1");
+    assert_eq!(focused(&v, cx), Some(A_CHOICE), "a webhook: its signature has the keys");
+    assert_eq!(node_label(&v, cx, A_CHOICE).as_deref(), Some("Signature"));
+    assert_eq!(node_value(&v, cx, A_CHOICE).as_deref(), Some("The address is the secret"));
+    press(cx, "space");
+    assert_eq!(node_label(&v, cx, A_PICKER).as_deref(), Some("Signature"));
+    assert_eq!(node_label(&v, cx, A_PICKER_ROW).as_deref(), Some("The address is the secret, what it is now"));
+    press(cx, "2");
+    assert!(node_label(&v, cx, A_PICKER).is_none());
+    assert!(text_of(&v, cx).contains("[trigger]\nkind = \"webhook\"\nverify = \"hmac-sha256\"\n"), "{}", text_of(&v, cx));
+    assert_eq!(focused(&v, cx), Some(A_CHOICE), "the keys back on the menu");
+    assert_eq!(node_value(&v, cx, A_CHOICE).as_deref(), Some("HMAC-SHA256, in a header"));
+    // HMAC's header: the next stop
+    press(cx, "tab");
+    assert_eq!(focused(&v, cx), Some(A_TRIGGER_FIELD + 1));
+    // back to the address being the secret, by a click: out of the file
+    act(&v, cx, A_CHOICE);
+    assert_eq!(node_label(&v, cx, A_PICKER).as_deref(), Some("Signature"));
+    act(&v, cx, A_PICKER_ROW);
+    assert!(!text_of(&v, cx).contains("verify"), "{}", text_of(&v, cx));
+    // a board event: its event, typed to narrow it
+    press(cx, "alt-cmd-k 4");
+    assert_eq!(focused(&v, cx), Some(A_CHOICE));
+    assert_eq!(node_label(&v, cx, A_CHOICE).as_deref(), Some("Event"));
+    press(cx, "enter");
+    assert_eq!(node_label(&v, cx, A_PICKER).as_deref(), Some("Event"));
+    press(cx, "m o v e d enter");
+    assert!(text_of(&v, cx).contains("kind = \"event\"\nevent = \"item.moved\"\n"), "{}", text_of(&v, cx));
+    assert_eq!(node_value(&v, cx, A_CHOICE).as_deref(), Some("A task moved"));
 }

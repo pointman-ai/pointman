@@ -1843,6 +1843,9 @@ fn g_workflows_step_cards_and_pickers(cx: &mut TestAppContext) {
     let label = |s: &mut harness::Smoke, id: u64| s.nodes().into_iter().find(|(i, _)| *i == id).and_then(|(_, n)| n.label().map(String::from));
     s.press("enter");
     assert_eq!(label(&mut s, 178_000).as_deref(), Some("Canary fired"), "↩ opens the canary's editor");
+    // Make opens on its graph; ⌥⌘G gives it the keys, and again shows the step cards
+    assert_eq!(label(&mut s, 179_300), None, "the graph in the cards' place");
+    s.press("alt+cmd+g alt+cmd+g");
     assert_eq!(label(&mut s, 179_300).as_deref(), Some("Step 1: Post, say"), "a card for each step");
     assert_eq!(label(&mut s, 179_340).as_deref(), Some("Step 2: Wake an agent, check"));
     s.press("tab");
@@ -1860,7 +1863,7 @@ fn g_workflows_step_cards_and_pickers(cx: &mut TestAppContext) {
     s.press("alt+cmd+k");
     assert_eq!(label(&mut s, 179_100).as_deref(), Some("When this happens"));
     s.press("4");
-    assert_eq!(s.focused(), next_ui::accesskit::NodeId(179_010), "the event's field has the keys");
+    assert_eq!(s.focused(), next_ui::accesskit::NodeId(179_020), "the event's menu has the keys");
     // ⌥⌘E: the file as text, then the fields again
     s.press("alt+cmd+e");
     assert_eq!(s.focused(), next_ui::accesskit::NodeId(178_011), "⌥⌘E: the file's text");
@@ -1874,6 +1877,68 @@ fn g_workflows_step_cards_and_pickers(cx: &mut TestAppContext) {
     let (name, revision, saved) = s.fixture.borrow().wf.saves.last().cloned().expect("saved");
     assert_eq!((name.as_str(), revision, saved), ("canary", 2, text));
     assert_eq!(label(&mut s, 178_000), None, "the sheet goes");
+}
+
+/// workflows, Make's graph, Filter and menus (WorkflowSheet.swift's WorkflowGraphSection, WorkflowFilterSection and
+/// the trigger's Pickers), on the fixture: the canary's Make shows its graph in the sheet; ⌥⌘G gives it the keys (l
+/// picks a node), again the step cards; release-push-checks' Filter shows the last push its trigger saw, Tab reaches it,
+/// j j Space puts its branch in the `where`, matching that push; ⌥⌘K 1 makes it a webhook (a new trigger) whose
+/// signature is a menu: Space opens it, 2 picks HMAC
+#[gpui::test]
+fn g_workflows_make_graph_filter_and_menus(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    in_the_posts(&mut s, 1);
+    s.press("shift+cmd+e");
+    assert_eq!(s.place(), Place::Workflows);
+    let label = |s: &mut harness::Smoke, id: u64| s.nodes().into_iter().find(|(i, _)| *i == id).and_then(|(_, n)| n.label().map(String::from));
+    let file = |s: &mut harness::Smoke| s.nodes().into_iter().find(|(i, _)| *i == 178_011).and_then(|(_, n)| n.value().map(String::from));
+    let rows = 170_100..171_000;
+    // the canary: its graph in Make; ⌥⌘G: its keys, l picks a node; ⌥⌘G: the cards
+    s.press("enter");
+    assert!(label(&mut s, 170_004).is_some_and(|l| l.starts_with("Graph: ")), "Make shows the graph: {:?}", label(&mut s, 170_004));
+    assert_eq!(label(&mut s, 178_990).as_deref(), Some("Show the graph"));
+    s.press("alt+cmd+g");
+    assert_eq!(s.focused(), next_ui::accesskit::NodeId(170_004), "⌥⌘G: the graph has the keys");
+    s.press("l");
+    let picked = s.nodes().into_iter().filter(|(i, _)| (171_000..172_000).contains(i)).any(|(_, n)| n.is_selected() == Some(true));
+    assert!(picked, "l picks a node");
+    s.press("alt+cmd+g");
+    assert_eq!(label(&mut s, 179_300).as_deref(), Some("Step 1: Post, say"), "again: the step cards");
+    s.press("escape");
+    // release-push-checks: the Filter's event, Tab to it, j j Space: its branch
+    for _ in 0..12 {
+        if s.selected_in(rows.clone()).is_some_and(|l| l.contains("push")) {
+            break;
+        }
+        s.press("j");
+    }
+    assert!(s.selected_in(rows.clone()).is_some_and(|l| l.contains("push")), "{:?}", s.selected_in(rows.clone()));
+    s.press("enter");
+    assert!(label(&mut s, 178_800).is_some_and(|l| l.starts_with("Filter: The last real one, ")), "{:?}", label(&mut s, 178_800));
+    for _ in 0..8 {
+        if s.focused() == next_ui::accesskit::NodeId(178_800) {
+            break;
+        }
+        s.press("tab");
+    }
+    assert_eq!(s.focused(), next_ui::accesskit::NodeId(178_800), "Tab reaches the event");
+    s.press("j j space");
+    assert_eq!(label(&mut s, 179_080).as_deref(), Some("branch is, matches the event"), "Space: its branch in the filter");
+    s.press("alt+cmd+e");
+    let text = file(&mut s).unwrap_or_default();
+    assert!(text.contains("kind = \"event\"\nwhere = [\n  { field = \"event.branch\", is = \"vel29/shell\" },\n]"), "{text}");
+    s.press("alt+cmd+e");
+    // ⌥⌘K 1: a webhook (a new trigger, its `where` with it, as Swift's); its signature's menu has the keys; Space
+    // opens it, 2 picks HMAC
+    s.press("alt+cmd+k 1");
+    assert_eq!(s.focused(), next_ui::accesskit::NodeId(179_020));
+    s.press("space");
+    assert_eq!(label(&mut s, 179_100).as_deref(), Some("Signature"));
+    s.press("2");
+    assert_eq!(s.focused(), next_ui::accesskit::NodeId(179_020), "the keys back on the menu");
+    s.press("alt+cmd+e");
+    let text = file(&mut s).unwrap_or_default();
+    assert!(text.contains("[trigger]\nkind = \"webhook\"\nverify = \"hmac-sha256\"\n"), "{text}");
 }
 
 /// workflows (⇧⌘E with a Workflows panel). the keys go to that panel

@@ -504,10 +504,10 @@ mod tests {
         let before = b.version();
         let mut came = vec![];
         until("its bytes", || {
-            if let Some(n) = b.media_progress(&r) {
-                if came.last() != Some(&n) {
-                    came.push(n);
-                }
+            if let Some(n) = b.media_progress(&r)
+                && came.last() != Some(&n)
+            {
+                came.push(n);
             }
             b.media(&r).is_some()
         });

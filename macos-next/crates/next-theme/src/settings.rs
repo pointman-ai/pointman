@@ -31,6 +31,9 @@ pub struct Settings {
     /// `[test_board] url`: the test board the app opens at launch in place of the real one ("https://…"); None: off,
     /// the app opens as it always has
     pub test_board: Option<String>,
+    /// `[workflows] make_shows`: the workflow editor's Make shows the graph ("graph", unless you say) or the step cards
+    /// ("steps"), as the Mac app keeps it on each device (⌥⌘G)
+    pub workflows_graph: bool,
 }
 
 /// the terminals' font size unless you set one: the SwiftUI app's
@@ -52,6 +55,7 @@ impl Default for Settings {
             terminal_font_size: TERMINAL_FONT_SIZE,
             terminal_option_as_meta: TERMINAL_OPTION_AS_META.into(),
             test_board: None,
+            workflows_graph: true,
         }
     }
 }
@@ -111,6 +115,7 @@ impl Settings {
                 _ => {}
             }
         }
+        s.workflows_graph = v.get("workflows").and_then(|w| w.get("make_shows")).and_then(|m| m.as_str()) != Some("steps");
         s.test_board = v
             .get("test_board")
             .and_then(|t| t.get("url"))
@@ -336,6 +341,15 @@ mod tests {
         let t = with_table_field("compose.vim = true\n", "compose", "vim", "false").unwrap();
         assert!(!Settings::parse(&t).vim, "a dotted key is the same setting: {t}");
         assert!(with_table_field("not toml [", "compose", "vim", "true").is_err());
+    }
+
+    #[test]
+    fn the_workflow_editor_shows_the_graph_unless_steps_is_kept() {
+        assert!(Settings::parse("").workflows_graph, "the graph, as the Mac app's default");
+        assert!(!Settings::parse("[workflows]\nmake_shows = \"steps\"").workflows_graph);
+        assert!(Settings::parse("[workflows]\nmake_shows = \"graph\"").workflows_graph);
+        let kept = with_table_field("theme = \"day\"\n", "workflows", "make_shows", "\"steps\"").unwrap();
+        assert!(!Settings::parse(&kept).workflows_graph && Settings::parse(&kept).theme == "day", "written, the rest kept: {kept}");
     }
 
     #[test]

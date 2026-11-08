@@ -22,7 +22,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use next_board::pb::{GetWorkflowResponse, GetWorkflowSchemaResponse, ListWorkflowsResponse, Workflow, WorkflowSchema};
+use next_board::pb::{GetWorkflowResponse, GetWorkflowSchemaResponse, ListWorkflowEventsResponse, ListWorkflowsResponse, Workflow, WorkflowEvent, WorkflowSchema};
 use next_board::workflow_writes::{self, DELETE_REFUSED, DryRun, Refused, SWITCH_REFUSED, title_of};
 use pointman_client::{Client, Error};
 use serde_json::{Value, json};
@@ -45,6 +45,8 @@ pub(crate) struct FlowsState {
     pub(crate) saves: Vec<Option<Result<Workflow, Refused>>>,
     /// what a workflow can say, as core's editor data (GetWorkflowSchema), once read
     pub(crate) schema: Option<WorkflowSchema>,
+    /// what each workflow's trigger saw lately (ListWorkflowEvents), once read
+    pub(crate) events: HashMap<String, Vec<WorkflowEvent>>,
 }
 
 /// What core sent refusing a save, a rejection or a dry run, as Swift's `WorkflowCalls.refused` reads it: its status,
@@ -98,6 +100,14 @@ pub(crate) fn workflows_of(shared: &Shared, client: &Client) -> Result<(), Strin
 pub(crate) fn schema_of(shared: &Shared, client: &Client) -> Result<(), String> {
     let got: GetWorkflowSchemaResponse = call(client, "GetWorkflowSchema", json!({}))?;
     shared.state.lock().unwrap().flows.schema = Some(got.workflow_schema.into_option().unwrap_or_default());
+    Ok(())
+}
+
+/// What a workflow's trigger saw lately, newest first, matched or not (ListWorkflowEvents: a week, the last 50), for
+/// the editor's Filter, as Swift's editor reads them when it opens.
+pub(crate) fn events_of(shared: &Shared, client: &Client, name: &str) -> Result<(), String> {
+    let got: ListWorkflowEventsResponse = call(client, "ListWorkflowEvents", json!({"workflow": flow(name)}))?;
+    shared.state.lock().unwrap().flows.events.insert(name.to_string(), got.events);
     Ok(())
 }
 
@@ -538,6 +548,11 @@ mod editor {
                     (200, json!({"workflowSchema": serde_json::to_value(next_board::FixtureBoard::new().workflow_schema()).unwrap()}))
                 }
                 ("GET", "/v1/workspaces/ws_1/workflows") => (200, json!({"workflows": flows.iter().map(|(n, f)| f.row(n)).collect::<Vec<_>>()})),
+                ("GET", r) if r.starts_with("/v1/workspaces/ws_1/workflows/") && r.ends_with("/events") => {
+                    let name = r.trim_start_matches("/v1/workspaces/ws_1/workflows/").trim_end_matches("/events");
+                    let events = next_board::FixtureBoard::new().workflow_events(name);
+                    (200, json!({"events": serde_json::to_value(events).unwrap()}))
+                }
                 ("GET", "/v1/workspaces/ws_1/workflows:get") => {
                     let name = q(path, "workflow").unwrap_or_default();
                     let Some(f) = flows.get(&name) else { return refused(404, "not_found", "no such workflow") };
@@ -618,6 +633,20 @@ mod editor {
         assert!(s.board_events.iter().any(|e| e == "post.created"));
         b.workflow_schema();
         assert_eq!(asked(), 1, "read once");
+    }
+
+    /// The Filter's sample events (ListWorkflowEvents): none at first, asked for once per workflow, then what its
+    /// trigger saw, newest first, as core sends them
+    #[test]
+    fn a_workflows_trigger_events_are_read_once_when_first_asked_for() {
+        let (b, seen) = board();
+        let asked = || seen.lock().unwrap().iter().filter(|(m, p, _)| m == "GET" && p.contains("events")).map(|(_, p, _)| p.clone()).collect::<Vec<_>>();
+        assert!(b.workflow_events("release-push-checks").is_empty(), "none until they're read");
+        until("its events", || !b.workflow_events("release-push-checks").is_empty());
+        let want = next_board::FixtureBoard::new().workflow_events("release-push-checks");
+        assert_eq!(b.workflow_events("release-push-checks"), want, "as core sent them, newest first");
+        b.workflow_events("release-push-checks");
+        assert_eq!(asked(), ["/v1/workspaces/ws_1/workflows/release-push-checks/events"], "read once");
     }
 
     /// The writes sent to a route (`:save`), their bodies without the workspace the client puts in.

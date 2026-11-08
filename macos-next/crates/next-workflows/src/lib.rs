@@ -989,6 +989,10 @@ impl WorkflowsView {
         if o.cards {
             return self.step_cards(cx);
         }
+        // one canvas at a time: the editor's Make has it
+        if self.editor_graph_up() {
+            return div().p(rems(1.)).text_color(p.dim).child("The graph is in the editor's Make.").into_any_element();
+        }
         let switches = self.graph_switches(cx);
         let canvas = self.graph_canvas(None, cx);
         let details = self.node_details(cx);
@@ -1161,7 +1165,7 @@ impl WorkflowsView {
         let summary = o.runs_summary();
         let unmatched = o.unmatched();
         let events = o.events.len();
-        let has_graph = o.graph.is_some() && o.trace().is_some();
+        let has_graph = o.graph.is_some() && o.trace().is_some() && !self.editor_graph_up();
         let run_title = o.runs.get(o.run).and_then(|r| r.started_at.as_option()).map(|t| format!("Run {} on the graph", w::when(t.seconds, self.now)));
         let cards: Vec<AnyElement> = (0..o.runs.len()).map(|i| self.run_card(i, cx)).collect();
         let empty = cards.is_empty();
@@ -1527,9 +1531,20 @@ impl Screen for WorkflowsView {
             {
                 return e.slot_node(s).map(NodeId);
             }
+            if let Some(e) = &self.editor
+                && let Some((k, _)) = f.menus.iter().find(|(_, h)| h.is_focused(window))
+            {
+                return e.menu_node(k).map(NodeId);
+            }
+            if f.sample.is_focused(window) {
+                return Some(NodeId(editor::A_SAMPLE));
+            }
         }
         if self.search.focus_handle(cx).is_focused(window) {
             return Some(NodeId(A_SEARCH));
+        }
+        if self.focus.is_focused(window) && self.editor.as_ref().is_some_and(|e| e.graph_keys && e.graph_up()) {
+            return Some(NodeId(A_CANVAS));
         }
         if self.focus.is_focused(window) {
             return Some(NodeId(match self.area {
@@ -1547,6 +1562,11 @@ impl Screen for WorkflowsView {
             v.push((NodeId(editor::A_FILE), f.file.focus_handle(cx)));
             if let Some(e) = &self.editor {
                 v.extend(f.slots.iter().filter_map(|(s, i)| Some((NodeId(e.slot_node(s)?), i.focus_handle(cx)))));
+                v.extend(f.menus.iter().filter_map(|(k, h)| Some((NodeId(e.menu_node(k)?), h.clone()))));
+                v.push((NodeId(editor::A_SAMPLE), f.sample.clone()));
+                if e.graph_keys && e.graph_up() {
+                    v.push((NodeId(A_CANVAS), self.focus.clone()));
+                }
             }
         }
         v
@@ -1613,28 +1633,11 @@ impl Screen for WorkflowsView {
                 nodes.push((NodeId(id), n));
                 kids.push(NodeId(id));
             }
-            if rects.contains_key(&A_CANVAS)
-                && let (Some(g), Some(_)) = (&o.graph, &o.layout)
+            // the editor's Make has the canvas while it shows the graph: its nodes go under the sheet
+            if !self.editor_graph_up()
+                && let Some(c) = self.canvas_nodes(&mut nodes)
             {
-                let trace = o.trace();
-                let mut canvas_kids = vec![];
-                for id in seen(A_NODE, A_NODE + 1000) {
-                    let Some(node) = g.nodes.get((id - A_NODE) as usize) else { continue };
-                    let mut n = Node::new(Role::Button);
-                    let outcome = trace.map(|t| format!(", {}", t.outcome(&node.id, o.state.pass).unwrap_or("not reached"))).unwrap_or_default();
-                    n.set_label(format!("{}: {}{outcome}", node.id, w::node_name(&node.kind)));
-                    n.set_selected(o.state.selected.as_deref() == Some(node.id.as_str()));
-                    n.add_action(A11yAction::Click);
-                    bounds(id, &mut n);
-                    nodes.push((NodeId(id), n));
-                    canvas_kids.push(NodeId(id));
-                }
-                let mut canvas = Node::new(Role::Group);
-                canvas.set_label(format!("Graph: {} nodes, {} wires", g.nodes.len(), g.wires.len()));
-                canvas.set_children(canvas_kids);
-                bounds(A_CANVAS, &mut canvas);
-                nodes.push((NodeId(A_CANVAS), canvas));
-                kids.push(NodeId(A_CANVAS));
+                kids.push(c);
             }
             for id in seen(A_STEP, A_STEP + 1000) {
                 let order = o.layout.as_ref().map(|l| l.order()).unwrap_or_default();
@@ -1792,3 +1795,42 @@ impl Screen for WorkflowsView {
 
 #[cfg(test)]
 mod tests;
+
+impl WorkflowsView {
+    /// The graph's canvas and its nodes in the tree, as last drawn (on Steps or Runs, or in the editor's Make): the
+    /// canvas's node.
+    pub(crate) fn canvas_nodes(&self, nodes: &mut Vec<(NodeId, Node)>) -> Option<NodeId> {
+        let rects = self.rects.borrow();
+        let o = self.open.as_ref()?;
+        let (Some(g), Some(_)) = (&o.graph, &o.layout) else { return None };
+        let at = |id: u64, n: &mut Node| {
+            if let Some(b) = rects.get(&id) {
+                n.set_bounds(arect(*b));
+            }
+        };
+        if !rects.contains_key(&A_CANVAS) {
+            return None;
+        }
+        let trace = o.trace();
+        let mut ids: Vec<u64> = rects.keys().copied().filter(|k| (A_NODE..A_NODE + 1000).contains(k)).collect();
+        ids.sort();
+        let mut canvas_kids = vec![];
+        for id in ids {
+            let Some(node) = g.nodes.get((id - A_NODE) as usize) else { continue };
+            let mut n = Node::new(Role::Button);
+            let outcome = trace.map(|t| format!(", {}", t.outcome(&node.id, o.state.pass).unwrap_or("not reached"))).unwrap_or_default();
+            n.set_label(format!("{}: {}{outcome}", node.id, w::node_name(&node.kind)));
+            n.set_selected(o.state.selected.as_deref() == Some(node.id.as_str()));
+            n.add_action(A11yAction::Click);
+            at(id, &mut n);
+            nodes.push((NodeId(id), n));
+            canvas_kids.push(NodeId(id));
+        }
+        let mut canvas = Node::new(Role::Group);
+        canvas.set_label(format!("Graph: {} nodes, {} wires", g.nodes.len(), g.wires.len()));
+        canvas.set_children(canvas_kids);
+        at(A_CANVAS, &mut canvas);
+        nodes.push((NodeId(A_CANVAS), canvas));
+        Some(NodeId(A_CANVAS))
+    }
+}

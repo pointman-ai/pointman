@@ -697,10 +697,239 @@ pub fn test_words(test: &str) -> &str {
     if test == "is_not" { "is not" } else { test }
 }
 
+// ---- the Filter's event (Swift's EventField, Condition.picked and holds)
+
+/// A number as TOML keeps it (Swift's `TOMLWrite.number`): whole, an integer; else a float.
+pub fn number(n: f64) -> V {
+    if n == n.round() && n.abs() < 9e15 { V::Int(n as i64) } else { V::Float(n) }
+}
+
+/// One field of an event as the Filter lists it (Swift's `EventField`): the keys from the event's top, and its value.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EventField {
+    pub path: Vec<String>,
+    pub value: Value,
+}
+
+impl EventField {
+    /// `pull_request.base.ref`
+    pub fn id(&self) -> String {
+        self.path.join(".")
+    }
+
+    pub fn key(&self) -> &str {
+        self.path.last().map(String::as_str).unwrap_or("")
+    }
+
+    pub fn depth(&self) -> usize {
+        self.path.len().saturating_sub(1)
+    }
+
+    /// How conditions and `{{ }}` read it: `event.pull_request.base.ref`.
+    pub fn field(&self) -> String {
+        format!("event.{}", self.id())
+    }
+
+    /// Core can read it: each key letters, digits and _, at most 8 deep.
+    pub fn usable(&self) -> bool {
+        valid_field(&self.field())
+    }
+
+    pub fn opens(&self) -> bool {
+        matches!(self.value, Value::Object(_) | Value::Array(_))
+    }
+
+    /// The value as the row shows it: text in quotes, a number or true/false as it is, ▾ for what opens.
+    pub fn shown_value(&self) -> String {
+        match &self.value {
+            Value::String(s) => format!("“{}”", s.split_whitespace().collect::<Vec<_>>().join(" ")),
+            Value::Number(n) => number(n.as_f64().unwrap_or_default()).plain(),
+            Value::Bool(b) => b.to_string(),
+            Value::Null => "null".into(),
+            Value::Object(o) if o.is_empty() => "{}".into(),
+            Value::Object(_) => "▾".into(),
+            Value::Array(a) if a.is_empty() => "[]".into(),
+            Value::Array(a) => format!("▾ {}", a.len()),
+        }
+    }
+}
+
+/// The most rows an event's fields take, so a huge payload can't swamp the screen.
+pub const EVENT_ROWS: usize = 400;
+
+/// Every field of `event`, depth first, an object's keys A to Z, at most `limit` rows (Swift's `EventField.rows`).
+pub fn event_fields(event: &Value, limit: usize) -> Vec<EventField> {
+    fn walk(v: &Value, path: &mut Vec<String>, out: &mut Vec<EventField>, limit: usize) {
+        if out.len() >= limit {
+            return;
+        }
+        if !path.is_empty() {
+            out.push(EventField { path: path.clone(), value: v.clone() });
+        }
+        match v {
+            Value::Object(o) => {
+                let mut keys: Vec<&String> = o.keys().collect();
+                keys.sort();
+                for k in keys {
+                    path.push(k.clone());
+                    walk(&o[k], path, out, limit);
+                    path.pop();
+                }
+            }
+            Value::Array(a) => {
+                for (i, x) in a.iter().enumerate() {
+                    path.push(i.to_string());
+                    walk(x, path, out, limit);
+                    path.pop();
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = vec![];
+    walk(event, &mut vec![], &mut out, limit);
+    out
+}
+
+/// The value at a field (`event.a.b`, `event.list.0`) of `ctx`, if it's there.
+pub fn at<'a>(ctx: &'a Value, field: &str) -> Option<&'a Value> {
+    field.split('.').try_fold(ctx, |v, k| match v {
+        Value::Object(o) => o.get(k),
+        Value::Array(a) => k.parse::<usize>().ok().and_then(|i| a.get(i)),
+        _ => None,
+    })
+}
+
+impl Condition {
+    /// The condition a field of the event picks (Swift's `Condition.picked`): text, a number or true/false is it;
+    /// null doesn't exist; an object or a list exists.
+    pub fn picked(field: &str, value: &Value) -> Condition {
+        let (test, value) = match value {
+            Value::String(s) => ("is", V::Str(s.clone())),
+            Value::Number(n) => ("is", number(n.as_f64().unwrap_or_default())),
+            Value::Bool(b) => ("is", V::Bool(*b)),
+            Value::Null => ("exists", V::Bool(false)),
+            Value::Object(_) | Value::Array(_) => ("exists", V::Bool(true)),
+        };
+        Condition { field: field.to_string(), test: test.into(), value }
+    }
+
+    /// Whether it holds of `ctx` (`{event, steps}`), as core's `holds` decides (Swift's `Condition.holds`): for the
+    /// Filter's ticks, never to decide what runs.
+    pub fn holds(&self, ctx: &Value) -> bool {
+        let got = at(ctx, &self.field);
+        match self.test.as_str() {
+            "exists" => match self.value {
+                V::Bool(want) => got.is_some_and(|g| !g.is_null()) == want,
+                _ => false,
+            },
+            "is" => same(got, &self.value),
+            "is_not" => !same(got, &self.value),
+            "has" => text(got).to_lowercase().contains(&self.value.plain().to_lowercase()),
+            "above" | "below" => {
+                let want = match self.value {
+                    V::Int(i) => i as f64,
+                    V::Float(f) => f,
+                    _ => return false,
+                };
+                match got.and_then(Value::as_f64) {
+                    Some(n) if self.test == "above" => n > want,
+                    Some(n) => n < want,
+                    None => false,
+                }
+            }
+            _ => false,
+        }
+    }
+}
+
+fn same(got: Option<&Value>, want: &V) -> bool {
+    match (got, want) {
+        (Some(Value::String(a)), V::Str(b)) => a == b,
+        (Some(Value::Number(a)), V::Int(b)) => a.as_f64() == Some(*b as f64),
+        (Some(Value::Number(a)), V::Float(b)) => a.as_f64() == Some(*b),
+        (Some(Value::Bool(a)), V::Bool(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// What `has` looks in: text as it is, a number or true/false as Python writes it, an object or list as JSON.
+fn text(got: Option<&Value>) -> String {
+    match got {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => match n.as_f64().unwrap_or_default() {
+            0.0 => String::new(),
+            f => number(f).plain(),
+        },
+        Some(Value::Bool(b)) => if *b { "True".into() } else { String::new() },
+        Some(v @ (Value::Object(_) | Value::Array(_))) => v.to_string(),
+        Some(Value::Null) | None => String::new(),
+    }
+}
+
+impl WorkflowFile {
+    /// A field of the event clicked: its condition into the trigger's `where`, or out again when one on it's there.
+    pub fn toggle(&mut self, c: Condition) {
+        match self.trigger.conditions.iter().position(|x| x.field == c.field) {
+            Some(i) => {
+                self.trigger.conditions.remove(i);
+            }
+            None => self.trigger.conditions.push(c),
+        }
+    }
+
+    /// Whether a condition on `field` is in the trigger's `where`.
+    pub fn filters(&self, field: &str) -> bool {
+        self.trigger.conditions.iter().any(|c| c.field == field)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use next_board::workflow_writes::{CANARY, GTM_DRAFT, GTM_LIVE};
+
+    #[test]
+    fn an_events_fields_list_depth_first_their_keys_a_to_z() {
+        let e = serde_json::json!({"ref": "refs/heads/main", "repo": {"name": "pointman", "stars": 3}, "tags": ["a", {"x": null}], "big key": 1, "forced": false});
+        let rows = event_fields(&e, EVENT_ROWS);
+        let ids: Vec<String> = rows.iter().map(EventField::id).collect();
+        assert_eq!(ids, ["big key", "forced", "ref", "repo", "repo.name", "repo.stars", "tags", "tags.0", "tags.1", "tags.1.x"]);
+        let shown: Vec<String> = rows.iter().map(EventField::shown_value).collect();
+        assert_eq!(shown, ["1", "false", "“refs/heads/main”", "▾", "“pointman”", "3", "▾ 2", "“a”", "▾", "null"]);
+        assert_eq!((rows[4].depth(), rows[4].key(), rows[4].field()), (1, "name", "event.repo.name".to_string()));
+        assert!(!rows[0].usable(), "core can't read a key with a space");
+        assert!(rows[3].opens() && !rows[2].opens());
+        assert_eq!(event_fields(&e, 3).len(), 3, "at most the limit");
+    }
+
+    #[test]
+    fn a_picked_field_toggles_its_condition_and_holds_of_its_event() {
+        let e = serde_json::json!({"event": {"ref": "refs/heads/main", "n": 4, "ok": true, "gone": null, "repo": {"name": "Pointman"}, "l": [1, 2]}});
+        let c = |f: &str| Condition::picked(&format!("event.{f}"), at(&e, &format!("event.{f}")).unwrap());
+        assert_eq!(c("ref").toml(), "{ field = \"event.ref\", is = \"refs/heads/main\" }");
+        assert_eq!(c("n").toml(), "{ field = \"event.n\", is = 4 }");
+        assert_eq!(c("ok").toml(), "{ field = \"event.ok\", is = true }");
+        assert_eq!(c("gone").toml(), "{ field = \"event.gone\", exists = false }");
+        assert_eq!(c("repo").toml(), "{ field = \"event.repo\", exists = true }");
+        for f in ["ref", "n", "ok", "gone", "repo", "l"] {
+            assert!(c(f).holds(&e), "{f} picked from the event holds of it");
+        }
+        let cond = |field: &str, test: &str, value: V| Condition { field: field.into(), test: test.into(), value };
+        assert!(cond("event.repo.name", "has", V::Str("point".into())).holds(&e), "has: any case");
+        assert!(cond("event.n", "above", V::Int(3)).holds(&e) && !cond("event.n", "below", V::Int(3)).holds(&e));
+        assert!(cond("event.ref", "is_not", V::Str("main".into())).holds(&e));
+        assert!(!cond("event.n", "is", V::Str("4".into())).holds(&e), "a number isn't its text");
+        assert!(cond("event.l.1", "is", V::Int(2)).holds(&e), "a list's item by its place");
+        assert!(cond("event.nope", "exists", V::Bool(false)).holds(&e) && !cond("event.nope", "is", V::Str(String::new())).holds(&e));
+        let mut f = WorkflowFile::parse(CANARY).unwrap();
+        assert!(!f.filters("event.ref"));
+        f.toggle(c("ref"));
+        assert!(f.filters("event.ref"));
+        assert!(f.toml().contains("where = [\n  { field = \"event.ref\", is = \"refs/heads/main\" },\n]"), "{}", f.toml());
+        f.toggle(c("ref"));
+        assert!(!f.filters("event.ref") && f.trigger.conditions.is_empty(), "clicked again, it's out");
+    }
 
     #[test]
     fn a_step_list_reads_and_writes_back_as_it_was() {

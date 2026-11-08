@@ -38,7 +38,7 @@ struct Stroke {
 
 impl WorkflowsView {
     /// The open workflow's graph on a canvas: `height` fixed (Runs), else filling what's left (Steps).
-    pub(crate) fn graph_canvas(&mut self, height: Option<Rems>, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn graph_canvas(&self, height: Option<Rems>, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
         let o = self.open.as_ref().unwrap();
         let (Some(g), Some(layout)) = (o.graph.as_ref(), o.layout.as_ref()) else { return div().into_any_element() };

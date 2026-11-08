@@ -184,7 +184,16 @@ fn workflows(c: &mut Ctx) -> Outcome {
         return Outcome::Fail("GetWorkflowSchema gave no steps in 10 s".into());
     }
     let s = c.b.workflow_schema();
-    Outcome::Pass(format!("{} workflows; {first}'s file at revision {rev}; the schema has {} triggers and {} steps", all.len(), s.triggers.len(), s.steps.len()))
+    // the editor's Filter reads what the trigger saw (none is an answer too: a trigger that's seen nothing)
+    let _ = c.b.workflow_events(&first);
+    until(5, || !c.b.workflow_events(&first).is_empty());
+    let events = c.b.workflow_events(&first).len();
+    Outcome::Pass(format!(
+        "{} workflows; {first}'s file at revision {rev}, {events} events from its trigger; the schema has {} triggers and {} steps",
+        all.len(),
+        s.triggers.len(),
+        s.steps.len()
+    ))
 }
 
 // ---- writes
@@ -413,7 +422,7 @@ const CHECKS: &[Check] = &[
     Check { row: "Opens a link to a post", write: false, run: link_to_a_post },
     Check { row: "Lists terminals and machines", write: false, run: terminals_and_machines },
     Check { row: "Says whether this Mac shares its panes", write: false, run: shares_panes },
-    Check { row: "Edits a workflow (reads: ListWorkflows, GetWorkflow, GetWorkflowSchema)", write: false, run: workflows },
+    Check { row: "Edits a workflow (reads: ListWorkflows, GetWorkflow, GetWorkflowSchema, ListWorkflowEvents)", write: false, run: workflows },
     Check { row: "Starts a thread (the check's own, where its writes go)", write: true, run: starts_a_thread },
     Check { row: "Pins and unpins (⇧P, ⌥⇧P, ⌫ in Pinned, Undo)", write: true, run: pins_and_unpins },
     Check { row: "Follows a side thread (F, the header's Follow)", write: true, run: follows },
@@ -587,6 +596,9 @@ mod stand_in {
                 }
                 ("GET", "/workflowSchema") => (200, json!({"workflowSchema": serde_json::to_value(next_board::Board::workflow_schema(&next_board::FixtureBoard::new())).unwrap()})),
                 ("GET", "/workflows") => (200, json!({"workflows": s.workflows.iter().map(|(n, r, _, on)| workflow(n, *r, *on)).collect::<Vec<_>>()})),
+                ("GET", r) if r.starts_with("/workflows/") && r.ends_with("/events") => {
+                    (200, json!({"events": [{"id": "flowevt_1", "at": "2026-11-08T00:00:00Z", "matched": true, "event": {"branch": "main"}}]}))
+                }
                 ("GET", "/workflows:get") => {
                     let name = query.split('&').find_map(|kv| kv.strip_prefix("workflow=")).unwrap_or_default().to_string();
                     match s.workflows.iter().find(|w| w.0 == name) {
