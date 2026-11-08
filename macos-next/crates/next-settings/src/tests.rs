@@ -716,6 +716,15 @@ fn storage_is_next_s_own_folder_measured_off_the_main_thread(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn the_test_board_row_is_the_apps_word_at_launch(cx: &mut TestAppContext) {
+    // the app's word, set before Settings opens (Off without it: rows.rs), and kept while the board is read again
+    cx.update(|cx| cx.set_global(rows::TestBoard { host: "test.pointman.network".into(), token: Some("Token in the Keychain".into()), problem: None }));
+    let (v, cx) = windowed(cx, "test-board", next_board::fixture());
+    v.update(cx, |v, cx| v.reload(cx));
+    assert_eq!(row_node(&v, cx, Page::Advanced, "advanced.test-board"), (Role::Label, "Test board, test.pointman.network, Token in the Keychain, On".to_string()));
+}
+
+#[gpui::test]
 fn the_terminals_page_lists_yours_with_where_each_is(cx: &mut TestAppContext) {
     // the fixture signs nothing: each row says its machine, and nixos's (offline) is Away
     let (v, cx) = windowed(cx, "terminals", next_board::fixture());

@@ -214,6 +214,7 @@ impl SettingsView {
         keys.adopt(&settings.keys);
         let mut data = Data::of(&*board.borrow());
         data.updates = cx.try_global::<rows::Updates>().cloned();
+        data.test_board = cx.try_global::<rows::TestBoard>().cloned();
         let seen = board.borrow().version();
         let mut v = SettingsView {
             board,
@@ -368,13 +369,14 @@ impl SettingsView {
 
     /// What the board has now, keeping what was measured here.
     fn read_board(&mut self) {
-        let (storage, updates) = (self.data.storage.take(), self.data.updates.take());
+        let (storage, updates, test_board) = (self.data.storage.take(), self.data.updates.take(), self.data.test_board.take());
         let here = std::mem::take(&mut self.data.awake);
         let board = self.board.borrow();
         self.seen = board.version();
         self.data = Data::of(&*board);
         self.data.storage = storage;
         self.data.updates = updates;
+        self.data.test_board = test_board;
         let now = self.data.awake.now;
         self.data.awake = awake::Here { now, offset: awake::tz_offset(now), ..here };
         // the opacity shows as it moves until it's saved; the editor follows your order changed elsewhere

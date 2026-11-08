@@ -1426,27 +1426,71 @@ impl Board for LiveBoard {
     }
 }
 
-/// The board the app opens: a live one when it knows a server and a token (`POINTMAN_SERVER` and `POINTMAN_TOKEN`),
-/// else the fixture.
-/// Where the app keeps that core has its device key: beside its settings.
-fn device_mark() -> std::path::PathBuf {
-    std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("Library/Application Support/Pointman Next/device-registered")
+/// Where the app keeps that core has its device key: in its folder, beside its settings.
+const DEVICE_MARK: &str = "device-registered";
+
+/// What the app opens at launch ([`open_from_env`]).
+pub struct Launch {
+    pub board: next_board::SharedBoard,
+    /// for the status line when a test board is set: "Test board: …", which it is or why the fixture's open in its place
+    pub status: Option<String>,
+    /// how the test board went, for Settings; None: none is set
+    pub test_board: Option<test_board::Facts>,
 }
 
-pub fn open_from_env() -> next_board::SharedBoard {
-    match (std::env::var("POINTMAN_SERVER"), std::env::var("POINTMAN_TOKEN")) {
-        (Ok(server), Ok(token)) if !server.is_empty() && !token.is_empty() => {
-            let board = LiveBoard::open(&server, &token);
-            match DeviceKey::this_mac() {
+/// The board the app opens. With a test board set (`test_board`, the settings file's `[test_board] url`;
+/// test_board.rs): that board, its token, device key and machine keys its own, or the fixture with a line saying why
+/// not; POINTMAN_SERVER and POINTMAN_TOKEN aren't read at all, so the real board is never the one opened. Else a live
+/// board when it knows a server and a token (`POINTMAN_SERVER` and `POINTMAN_TOKEN`), else the fixture.
+pub fn open_from_env(test_board: Option<&str>) -> Launch {
+    open_from(test_board, &test_board::ThisMac)
+}
+
+fn open_from(test_board: Option<&str>, here: &dyn test_board::Here) -> Launch {
+    if let Some(url) = test_board.map(str::trim).filter(|u| !u.is_empty()) {
+        return open_test_board(url, here);
+    }
+    let board: next_board::SharedBoard = match (here.var("POINTMAN_SERVER"), here.var("POINTMAN_TOKEN")) {
+        (Some(server), Some(token)) => {
+            let board = here.board(&server, &token);
+            match here.device_key(next_device::SERVICE) {
                 Some(key) => {
                     board.attach_local(key.clone());
-                    board.register_device(key, &token, device_mark());
+                    board.register_device(key, &token, here.folder().join(DEVICE_MARK));
                 }
                 None => *board.shared.device.lock().unwrap() = Some(DeviceState::Problem(next_device::Problem::NoEnclave.to_string())),
             }
             std::rc::Rc::new(std::cell::RefCell::new(board))
         }
         _ => next_board::fixture(),
+    };
+    Launch { board, status: None, test_board: None }
+}
+
+/// The test board at `url`, or the fixture and why not.
+fn open_test_board(url: &str, here: &dyn test_board::Here) -> Launch {
+    let host = test_board::host(url).unwrap_or_else(|| url.to_string());
+    let not_open = |why: String, token: Option<test_board::Source>| Launch {
+        board: next_board::fixture(),
+        status: Some(format!("Test board: {why}")),
+        test_board: Some(test_board::Facts { host: host.clone(), token, problem: Some(why) }),
+    };
+    if let Err(why) = test_board::allowed(url) {
+        return not_open(why, None);
+    }
+    let Some((token, from)) = test_board::token_in(url, here) else {
+        return not_open(
+            format!("no token for {host}: the Keychain's {} item (account {host}), or {}", test_board::TOKEN_SERVICE, test_board::TOKEN_VAR),
+            None,
+        );
+    };
+    match test_board::open_in(url, &token, here) {
+        Ok(board) => Launch {
+            board: std::rc::Rc::new(std::cell::RefCell::new(board)),
+            status: Some(format!("Test board: {host}")),
+            test_board: Some(test_board::Facts { host, token: Some(from), problem: None }),
+        },
+        Err(why) => not_open(why, Some(from)),
     }
 }
 

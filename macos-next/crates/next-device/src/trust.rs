@@ -37,17 +37,18 @@ impl Store for Memory {
     }
 }
 
+/// The Keychain item under a service.
 #[cfg(target_os = "macos")]
-struct Keychain;
+struct Keychain(String);
 
 #[cfg(target_os = "macos")]
 impl Store for Keychain {
     fn read(&self) -> Result<Option<Vec<u8>>, Problem> {
-        crate::enclave::read(SERVICE, ACCOUNT)
+        crate::enclave::read(&self.0, ACCOUNT)
     }
 
     fn write(&self, data: &[u8]) -> Result<(), Problem> {
-        crate::enclave::write(SERVICE, ACCOUNT, data)
+        crate::enclave::write(&self.0, ACCOUNT, data)
     }
 }
 
@@ -56,15 +57,24 @@ type All = BTreeMap<String, BTreeSet<String>>;
 pub struct MachineTrust {
     store: Box<dyn Store>,
     kept: Mutex<Option<All>>,
+    /// the Keychain service it's kept under; None: kept elsewhere (in memory, a test's store)
+    service: Option<String>,
 }
 
 impl MachineTrust {
     /// This Mac's list, in the Keychain (in memory where there's none).
     pub fn keychain() -> MachineTrust {
+        MachineTrust::keychain_in(SERVICE)
+    }
+
+    /// A list of its own under another Keychain service (a test board's), never the app's ([`SERVICE`]). Nothing is
+    /// read until it's asked.
+    pub fn keychain_in(service: &str) -> MachineTrust {
         #[cfg(target_os = "macos")]
-        return MachineTrust::with_store(Box::new(Keychain));
+        let store: Box<dyn Store> = Box::new(Keychain(service.to_string()));
         #[cfg(not(target_os = "macos"))]
-        MachineTrust::in_memory()
+        let store: Box<dyn Store> = Box::<Memory>::default();
+        MachineTrust { service: Some(service.to_string()), ..MachineTrust::with_store(store) }
     }
 
     pub fn in_memory() -> MachineTrust {
@@ -72,7 +82,12 @@ impl MachineTrust {
     }
 
     pub fn with_store(store: Box<dyn Store>) -> MachineTrust {
-        MachineTrust { store, kept: Mutex::new(None) }
+        MachineTrust { store, kept: Mutex::new(None), service: None }
+    }
+
+    /// The Keychain service it's kept under; None when it isn't in the Keychain.
+    pub fn service(&self) -> Option<&str> {
+        self.service.as_deref()
     }
 
     /// Everything, read from the store once; what can't be read is nothing confirmed.
@@ -155,6 +170,15 @@ mod tests {
         assert_eq!(kept, serde_json::json!({"machine_4": ["9F91-BD99-0A58-A985"]}));
         let next = MachineTrust::with_store(Box::new(Shared(mem)));
         assert!(next.is_trusted("9F91-BD99-0A58-A985", &["mac-m4", "machine_4"]));
+    }
+
+    #[test]
+    fn the_apps_list_is_its_own_item_and_another_is_another() {
+        // made without reading: the Keychain is asked the first time a key is looked up
+        assert_eq!(SERVICE, "ai.aurelio.pointman.trusted-machines.next", "the app's item, as it was");
+        assert_eq!(MachineTrust::keychain().service(), Some(SERVICE));
+        assert_eq!(MachineTrust::keychain_in("ai.aurelio.pointman.trusted-machines.next.test").service(), Some("ai.aurelio.pointman.trusted-machines.next.test"));
+        assert_eq!(MachineTrust::in_memory().service(), None);
     }
 
     #[test]

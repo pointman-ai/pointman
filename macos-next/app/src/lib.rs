@@ -23,6 +23,16 @@ use gpui::{App, Entity, Subscription, WindowId};
 
 use crate::root::Root;
 
+/// Settings › Advanced's Test board row from how the test board went at launch (next-live's test_board): which, where
+/// its token was found, why it isn't open. None: none is set.
+pub fn test_board_row(facts: Option<&next_live::test_board::Facts>) -> Option<next_settings::rows::TestBoard> {
+    facts.map(|f| next_settings::rows::TestBoard {
+        host: f.host.clone(),
+        token: f.token.map(|t| t.words().to_string()),
+        problem: f.problem.clone(),
+    })
+}
+
 /// Every key pressed in the main window goes to its key monitor (`Root::on_key`) first, before the window's own
 /// actions. Only the main window's keys: another window (Settings) has keys of its own, and j there is its, not the
 /// sidebar's.
@@ -36,4 +46,22 @@ pub fn monitor_keys(root: Entity<Root>, window: WindowId, cx: &mut App) -> Subsc
             cx.stop_propagation();
         }
     })
+}
+
+#[cfg(test)]
+mod test_board_tests {
+    use next_live::test_board::{Facts, Source};
+
+    #[test]
+    fn settings_row_says_where_the_token_is_never_the_token() {
+        assert_eq!(super::test_board_row(None), None, "none set: Off");
+        let open = Facts { host: "test.pointman.network".into(), token: Some(Source::Keychain), problem: None };
+        assert_eq!(
+            super::test_board_row(Some(&open)),
+            Some(next_settings::rows::TestBoard { host: "test.pointman.network".into(), token: Some("Token in the Keychain".into()), problem: None })
+        );
+        let refused = Facts { host: "james.pointman.network".into(), token: None, problem: Some("james.pointman.network is James's real board: a test board can never be it".into()) };
+        let row = super::test_board_row(Some(&refused)).unwrap();
+        assert_eq!((row.token, row.problem.as_deref()), (None, refused.problem.as_deref()));
+    }
 }
