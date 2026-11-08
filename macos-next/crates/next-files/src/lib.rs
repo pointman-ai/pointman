@@ -1425,7 +1425,9 @@ impl FilesView {
     /// `finish_save` as at `now` (a test's clock).
     fn finish_save_at(&mut self, now: Instant, cx: &mut Context<Self>) {
         let Some(saving) = &self.saving else { return };
-        let Some(from) = self.media(&saving.rendition) else {
+        // a person waits on it: not held behind the list's fetches
+        let from = self.board.borrow().media_now(&saving.rendition);
+        let Some(from) = from else {
             let (problem, came) = {
                 let board = self.board.borrow();
                 (board.media_problem(&saving.rendition), board.media_progress(&saving.rendition))
@@ -4192,6 +4194,27 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "Saved cut.jpg");
         assert_eq!(std::fs::read(&other).unwrap(), std::fs::read(&media).unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui::test]
+    fn save_as_isnt_held_behind_the_lists_fetches(cx: &mut TestAppContext) {
+        let (v, board, cx) = on_fixture(cx);
+        let dir = std::env::temp_dir().join(format!("next-files-save-now-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let to = dir.join("halo.jpg");
+        let _ = std::fs::remove_file(&to);
+        let t = to.clone();
+        v.update(cx, |v, _| v.answer_save_panel(move |_| Some(t.clone())));
+        // the list's thumbnails have every fetch there may be at once: its file, asked as they ask, waits for one
+        let r = v.read_with(cx, |v, _| main(v.shown_version().unwrap()).unwrap().clone());
+        board.borrow_mut().media_held.insert(r.sha256.clone());
+        assert_eq!(board.borrow().media(&r), None);
+        // Save As asks as a person waiting: it's saved
+        assert!(v.update(cx, |v, cx| v.run("files.save_as", cx)));
+        cx.run_until_parked();
+        assert_eq!(v.read_with(cx, |v, _| v.status().to_string()), "Saved halo.jpg");
+        assert_eq!(std::fs::read(&to).unwrap(), std::fs::read(board.borrow().media_now(&r).unwrap()).unwrap());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

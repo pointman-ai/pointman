@@ -130,15 +130,15 @@ fn source(address: &str, r: &Rendition) -> Option<String> {
 }
 
 /// The rendition's bytes on this Mac, or None while they aren't: then a fetch starts, unless one is under way, its
-/// last failed a moment ago, or enough are under way already.
-pub(crate) fn media(shared: &Arc<Shared>, address: &str, r: &Rendition) -> Option<PathBuf> {
+/// last failed a moment ago, or enough are under way already (`now`: a person waits on it, so it starts anyway).
+pub(crate) fn media(shared: &Arc<Shared>, address: &str, r: &Rendition, now: bool) -> Option<PathBuf> {
     let key = key(r);
     let mut st = shared.media.state.lock().unwrap();
     let path = st.dir.join(file_name(&key, r));
     if path.is_file() {
         return Some(path);
     }
-    if st.under_way.contains_key(&key) || st.under_way.len() >= MOST_AT_ONCE {
+    if st.under_way.contains_key(&key) || (!now && st.under_way.len() >= MOST_AT_ONCE) {
         return None;
     }
     if st.failed.get(&key).is_some_and(|(_, at)| at.elapsed() < RETRY_AFTER) {
@@ -541,6 +541,41 @@ mod tests {
         let left: Vec<String> =
             std::fs::read_dir(&d).map(|r| r.map(|e| e.unwrap().file_name().to_string_lossy().to_string()).collect()).unwrap_or_default();
         assert!(left.is_empty(), "its half file went: {left:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_person_waiting_isnt_held_behind_the_fetches_under_way() {
+        let (b, seen, _, d) = board("now", 200);
+        // as many as may be at once, each slow: half its body, then nothing for a while
+        let slow: Vec<Rendition> = (0..MOST_AT_ONCE)
+            .map(|i| Rendition {
+                sha256: format!("{i:064x}"),
+                stream_url: Some(trickle(4000, vec![vec![1u8; 2000]], Duration::ZERO, Duration::from_secs(5))),
+                name: format!("{i}.mov"),
+                ..render()
+            })
+            .collect();
+        for r in &slow {
+            assert_eq!(b.media(r), None);
+        }
+        until("the slow ones' first bytes", || slow.iter().all(|r| b.media_progress(r) == Some(2000)));
+        // Save As's file, asked as the screens ask: it waits for one of them to land
+        let r = render();
+        assert_eq!(b.media(&r), None);
+        assert_eq!(b.media_progress(&r), None, "held: no fetch");
+        // a person waiting on it: it starts at once
+        assert_eq!(b.media_now(&r), None);
+        assert!(b.media_progress(&r).is_some(), "under way beside the four");
+        // asked again and again (Save As's timer, the list's frames): still one fetch
+        for _ in 0..5 {
+            let _ = (b.media_now(&r), b.media(&r));
+        }
+        until("its bytes", || b.media_now(&r).is_some());
+        assert_eq!(std::fs::read(b.media(&r).unwrap()).unwrap(), bytes().to_string().into_bytes());
+        assert!(slow.iter().all(|r| b.media_progress(r) == Some(2000)), "it landed while the four were still coming");
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(fetches(&seen, "/media/"), ["GET /media/9f86d081?sig=abc"], "one fetch");
         let _ = std::fs::remove_dir_all(&d);
     }
 
