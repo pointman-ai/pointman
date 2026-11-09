@@ -18,6 +18,8 @@ pub struct Palette {
     /// cards and grouped rows, and their edge
     pub surface: Rgba,
     pub edge: Rgba,
+    /// a ring's or a bar's empty track (Sky.track)
+    pub track: Rgba,
     pub accent: Rgba,
     pub highlight: Rgba,
     pub chrome: Rgba,
@@ -26,9 +28,16 @@ pub struct Palette {
     pub done: Rgba,
     pub ink: Rgba,
     pub alert_ink: Rgba,
-    /// text, and quieter text
+    /// a post you pinned: its tint, its edge and its pin (Hues.pinned; a theme that doesn't say, its warm)
+    pub pinned: Rgba,
+    /// a chart's series, in order (Hues.series)
+    pub series: Vec<Rgba>,
+    /// text, quieter text (SwiftUI's `.secondary`), and quietest (`.tertiary`: chevrons, Direct messages)
     pub text: Rgba,
     pub dim: Rgba,
+    pub faint: Rgba,
+    /// SwiftUI's `.quaternary`: the text at 10%, for control fills, icon tiles and note cards
+    pub quaternary: Rgba,
     /// the theme's terminal colours (`[terminal]`); None: today's dark terminal
     pub terminal: Option<TerminalColors>,
 }
@@ -55,8 +64,9 @@ pub enum Font {
 impl Font {
     pub fn family(self) -> &'static str {
         match self {
-            Font::Default => ".SystemUIFont",
-            Font::Monospaced => "Menlo",
+            // brand v2's type (Type.swift): Geist, and Geist Mono in every style for a monospaced theme (Hackerman)
+            Font::Default => crate::tokens::SANS,
+            Font::Monospaced => crate::tokens::MONO,
             Font::Rounded => "Arial Rounded MT Bold",
             Font::Serif => "Times New Roman",
         }
@@ -64,7 +74,7 @@ impl Font {
 }
 
 /// The colours the theme files name, "system.<name>": Apple's (light, dark).
-fn system(name: &str, dark: bool) -> Option<Rgba> {
+pub(crate) fn system(name: &str, dark: bool) -> Option<Rgba> {
     let (l, d): (u32, u32) = match name {
         "red" => (0xFF3B30, 0xFF453A),
         "orange" => (0xFF9500, 0xFF9F0A),
@@ -152,6 +162,7 @@ impl Palette {
             bottom,
             surface: over(top, c("sky", "surface")?),
             edge: over(top, c("sky", "edge")?),
+            track: over(top, c("sky", "track")?),
             highlight: c("hues", "highlight")?,
             chrome: get("hues", "chrome").map_or(Ok(accent), |t| color(t, dark))?,
             accent,
@@ -160,7 +171,20 @@ impl Palette {
             done: get("hues", "done").map_or_else(|| system("green", dark).ok_or(String::new()), |t| color(t, dark))?,
             ink: get("hues", "ink").map_or(Ok(rgba(0xFFFFFFFF)), |t| color(t, dark))?,
             alert_ink: get("hues", "alert_ink").map_or(Ok(rgba(0xFFFFFFFF)), |t| color(t, dark))?,
+            pinned: get("hues", "pinned").map_or_else(
+                || get("hues", "warm").map_or_else(|| system("orange", dark).ok_or(String::new()), |t| color(t, dark)),
+                |t| color(t, dark),
+            )?,
+            series: v
+                .get("hues")
+                .and_then(|h| h.get("series"))
+                .and_then(|s| s.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_str()).map(|x| color(x, dark)).collect::<Result<Vec<_>, _>>())
+                .transpose()?
+                .unwrap_or_default(),
             dim: Rgba { a: 0.6, ..over(top, text) },
+            faint: Rgba { a: 0.26, ..over(top, text) },
+            quaternary: Rgba { a: 0.1, ..over(top, text) },
             text,
             terminal,
         })
