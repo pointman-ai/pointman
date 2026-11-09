@@ -141,10 +141,11 @@ fn draw(name: &str, size: f32, weight: FontWeight, color: Rgba) -> Option<(Vec<u
     let rect = NSRect::new(NSPoint::new(0., 0.), NSSize::new(w as f64, h as f64));
     NSGraphicsContext::saveGraphicsState_class();
     NSGraphicsContext::setCurrentContext(Some(&context));
-    // the symbol is a template, drawn black: its colour goes over it, where it is
+    // the symbol is a template, drawn black: its colour takes its place, at the symbol's alpha times its own (SourceIn;
+    // SourceAtop kept the black under a see-through colour, so `p.dim` came out near black)
     symbol.drawInRect(rect);
     NSColor::colorWithSRGBRed_green_blue_alpha(color.r as f64, color.g as f64, color.b as f64, color.a as f64).set();
-    NSRectFillUsingOperation(rect, NSCompositingOperation::SourceAtop);
+    NSRectFillUsingOperation(rect, NSCompositingOperation::SourceIn);
     context.flushGraphics();
     NSGraphicsContext::restoreGraphicsState_class();
 

@@ -1695,6 +1695,19 @@ impl Root {
             .into_any_element()
     }
 
+    /// The name of the channel a thread is in, for the thread's part of the toolbar: the open channel's, else the one
+    /// its row in Inbox or Needs you names.
+    fn thread_channel(&self, thread: &str) -> Option<String> {
+        let b = self.board.borrow();
+        let id = match &self.place {
+            Place::Channel(id) => id.clone(),
+            Place::Inbox => b.inbox().iter().find(|t| t.id == thread)?.channel.as_option()?.id.clone(),
+            Place::Today | Place::NeedsYou => b.needs_you().iter().find(|t| t.id == thread)?.channel.as_option()?.id.clone(),
+            _ => return None,
+        };
+        b.channels().iter().find(|c| c.id == id).map(next_board::title).filter(|n| !n.is_empty())
+    }
+
     /// The toolbar's New menu under the sidebar's + (MainWindow.swift:665-675): New Thread, New Channel…, New Direct
     /// Message…. A click anywhere else closes it.
     fn new_menu_element(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1874,7 +1887,13 @@ impl Render for Root {
         }
         let p = palette(cx).clone();
         let me = cx.entity();
-        let title = self.current_thread().and_then(|_| self.item_ix.and_then(|i| self.items.get(i))).map(|i| i.title.clone());
+        // the thread column's part of the toolbar (ThreadView.swift ThreadWindowTitle): the thread's title, else "Thread",
+        // over its channel's name; nothing while no thread is open (MainWindow.swift:567)
+        let open = self.current_thread();
+        let title = open.as_ref().map(|_| {
+            self.item_ix.and_then(|i| self.items.get(i)).map(|i| i.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| "Thread".into())
+        });
+        let channel = open.as_deref().and_then(|t| self.thread_channel(t));
 
         // Today in the middle column: the keys in the list are Today's, and a click in Today puts them there
         if self.place == Place::Today {
@@ -1962,7 +1981,7 @@ impl Render for Root {
             .min_w_0()
             .when(beside.is_some(), |d| d.min_w(rems(20.)))
             .child(track(&self.rects, A_POSTS))
-            .child(div().px_3().py_2().border_b_1().border_color(p.edge).font_weight(gpui::FontWeight::SEMIBOLD).child(title.unwrap_or_else(|| "No thread open".into())))
+            .child(crate::columns::toolbar("thread-toolbar", &p, title.map(Into::into), channel.map(Into::into), vec![], false))
             .child({
                 // the row under the pointer is its own small view over the posts: moving the pointer draws it, not the thread
                 let tv = self.posts_view.clone();
