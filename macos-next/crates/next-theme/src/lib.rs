@@ -6,12 +6,14 @@
 
 pub mod settings;
 pub mod theme;
+pub mod tokens;
 pub mod zoom;
 
 pub use theme::{Font, Palette, ThemeState, palette};
 
 /// Installs the theme global and the window's zoom: call once at start, and again when settings change.
 pub fn install(cx: &mut gpui::App, setting: &str) {
+    tokens::load_fonts(cx);
     let p = theme::resolve(setting, cx);
     cx.set_global(ThemeState(p));
 }
