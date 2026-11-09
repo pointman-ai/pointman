@@ -904,9 +904,11 @@ impl WorkflowsView {
             Some(State::STATE_WAITING) => Some(("hourglass", "pending")),
             _ => None,
         };
+        // it shrinks to its row, its title cut short, rather than run under the switch
         let chip = div()
             .flex()
-            .flex_none()
+            .min_w_0()
+            .overflow_hidden()
             .items_center()
             .gap(pt(Space::XS))
             .px(pt(Space::S))
@@ -917,8 +919,8 @@ impl WorkflowsView {
             .border_color(alpha(tint, 0.35))
             .text_color(tint)
             .child(icon("arrow.triangle.branch").size(TypeStyle::Callout.size()).weight(FontWeight::SEMIBOLD).color(tint))
-            .child(div().typed(TypeStyle::Body, &p).font_weight(FontWeight::MEDIUM).truncate().child(w::name(&wf.title)))
-            .child(div().typed(TypeStyle::Caption, &p).font_weight(FontWeight::SEMIBOLD).text_color(alpha(tint, 0.8)).child(if wf.on { "on" } else { "off" }))
+            .child(div().min_w_0().typed(TypeStyle::Body, &p).font_weight(FontWeight::MEDIUM).truncate().child(w::name(&wf.title)))
+            .child(div().flex_none().typed(TypeStyle::Caption, &p).font_weight(FontWeight::SEMIBOLD).text_color(alpha(tint, 0.8)).child(if wf.on { "on" } else { "off" }))
             .when(w::draft_waiting(wf), |d| {
                 d.child(icon("pencil").size(TypeStyle::Caption.size()).weight(FontWeight::BOLD).color(pill_color("pending", &p)))
             })
