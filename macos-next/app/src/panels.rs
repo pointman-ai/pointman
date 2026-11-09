@@ -3301,6 +3301,12 @@ mod tests {
         });
         draw(cx);
         assert_eq!(label(cx, super::super::A_SIDE_MAC).as_deref(), Some("Mac offline: nixos in Machines"));
+        // your avatar (the fixture's you, @james): Settings, which opens on Account
+        assert_eq!(label(cx, super::super::A_SIDE_ME).as_deref(), Some("Signed in as James (@james): Settings \u{203a} Account"));
+        assert!(root.read_with(cx, |r, _| r.settings_window.is_none()));
+        let click = ActionRequest { action: A11yAction::Click, target_tree: TreeId::ROOT, target_node: NodeId(super::super::A_SIDE_ME), data: None };
+        root.update(cx, |r, cx| assert!(next_ui::a11y::Screen::act(r, &click, cx)));
+        assert!(root.read_with(cx, |r, _| r.settings_window.is_some()), "Settings opened");
     }
 
     #[gpui::test]
