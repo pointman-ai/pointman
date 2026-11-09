@@ -212,6 +212,8 @@ struct Shared {
     inputs: Mutex<panes::Inputs>,
     /// the stream ended for good (core turned it down): nothing more goes up it
     stream_gone: AtomicBool,
+    /// the stream broke and hasn't heard core since (it's reconnecting): the footer's "live updates unavailable"
+    stream_down: AtomicBool,
     /// this Mac's node as it says itself (local.rs), while the app is attached to it
     local: Mutex<Option<next_board::machines::LocalFacts>>,
     /// the session with it, once the workspace is known
@@ -320,6 +322,7 @@ impl LiveBoard {
             trace_asks: Mutex::new(trace_tx),
             inputs: Mutex::default(),
             stream_gone: AtomicBool::new(false),
+            stream_down: AtomicBool::new(false),
             local: Mutex::new(None),
             local_node: Mutex::new(None),
             writer: Mutex::new(None),
@@ -786,6 +789,9 @@ fn follow_events(
         if shared.stopped.load(Ordering::Relaxed) {
             return;
         }
+        if shared.stream_down.swap(stream_down(&item), Ordering::Relaxed) != stream_down(&item) {
+            shared.changed();
+        }
         match item {
             Ok(Heard::Event(event)) => apply(&shared, event),
             Ok(Heard::Frame(frame)) => route(&shared, frame),
@@ -809,6 +815,12 @@ fn follow_events(
         }
     }
     shared.stream_gone.store(true, Ordering::Relaxed);
+}
+
+/// Whether the stream is down after `item`: a break says so once (the client reconnects behind it), and anything heard
+/// from core after (an event, a frame, a gap on reconnecting) says it's back.
+fn stream_down(item: &Result<Heard, pointman_client::Error>) -> bool {
+    !matches!(item, Ok(_) | Err(pointman_client::Error::Gap(_)))
 }
 
 /// A terminal's frame to the pane showing it, or kept until one does; a frame for a terminal not known here yet is kept a
@@ -1239,10 +1251,9 @@ impl Board for LiveBoard {
     }
 
     fn post_count(&self, thread: &str) -> usize {
-        match self.shared.state.lock().unwrap().posts.get(thread) {
-            Some(p) => p.len(),
-            None => self.posts(thread).len(),
-        }
+        // (the lock let go before posts() takes it again: a match on the guard would hold it through the arms)
+        let have = self.shared.state.lock().unwrap().posts.get(thread).map(|p| p.len());
+        have.unwrap_or_else(|| self.posts(thread).len())
     }
 
     fn posts(&self, thread: &str) -> Vec<Post> {
@@ -1554,6 +1565,12 @@ impl Board for LiveBoard {
 
     fn web_url(&self, url: &str) -> Option<String> {
         next_board::file_writes::absolute(&self.address, url)
+    }
+
+    /// The board it was opened on, and live while its stream is up: not broken (reconnecting) nor gone for good.
+    fn connection(&self) -> next_board::Connection {
+        let live = !self.shared.stream_gone.load(Ordering::Relaxed) && !self.shared.stream_down.load(Ordering::Relaxed);
+        next_board::Connection { board: self.address.clone(), live, core_version: None }
     }
 
     /// A thread's files as ListThreadFiles gave them; none until they've come (files.rs).
@@ -2136,5 +2153,59 @@ mod tests {
             json!({"command": "token", "args": "create ci", "thread": {"id": "thr_28818"}})
         );
         assert_eq!(run_command_request("member", "", None), json!({"command": "member", "args": ""}));
+    }
+
+    /// Counting a thread the board hasn't loaded yet (opening it from the Inbox) says 0 and asks core for its posts,
+    /// without locking the board up: the count once held the board's lock through posts(), which takes it again.
+    #[test]
+    fn counting_a_thread_not_loaded_yet_asks_for_its_posts_and_doesnt_lock_the_board_up() {
+        let (url, _seen) = next_device::stand_in::core(|method, path, _| {
+            let (route, _) = path.split_once('?').unwrap_or((path, ""));
+            match (method, route) {
+                ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                ("GET", "/v1/workspaces/ws_1/posts") => (200, json!({"posts": [{"id": "post_1", "thread": {"id": "thr_9"}}]})),
+                _ => (200, json!({})),
+            }
+        });
+        let (tx, rx) = std::sync::mpsc::channel();
+        // (on a thread of its own, so a board that locks itself up fails the test rather than hanging it)
+        std::thread::spawn(move || {
+            let b = LiveBoard::open(&url, "tok");
+            let first = b.post_count("thr_9");
+            let end = std::time::Instant::now() + Duration::from_secs(10);
+            while b.post_count("thr_9") == 0 && std::time::Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(30));
+            }
+            let _ = tx.send((first, b.post_count("thr_9")));
+        });
+        let (first, then) = rx.recv_timeout(Duration::from_secs(20)).expect("post_count locked the board up");
+        assert_eq!(first, 0, "not loaded yet");
+        assert_eq!(then, 1, "asked for, then counted");
+    }
+
+    /// A break says the stream is down; anything heard from core after (an event, a frame, a reconnect's gap) says
+    /// it's back.
+    #[test]
+    fn the_stream_is_down_after_a_break_and_back_once_core_is_heard() {
+        use pointman_client::Error;
+        assert!(stream_down(&Err(Error::Stream("core closed the connection".into()))));
+        assert!(stream_down(&Err(Error::Network("connection refused".into()))));
+        assert!(stream_down(&Err(Error::Refused("core closed the stream (4401)".into()))));
+        assert!(!stream_down(&Err(Error::Gap("evt_1".into()))), "reconnected, behind");
+        assert!(!stream_down(&Ok(Heard::Event(Default::default()))));
+        assert!(!stream_down(&Ok(Heard::Frame(json!({"term": {}})))));
+    }
+
+    /// The footer's board is the address it was opened on, and its live updates are off once the stream can't reach
+    /// core (the board would say "live updates unavailable" for ever otherwise, or never).
+    #[test]
+    fn the_connection_is_the_boards_address_and_not_live_while_its_stream_cant_reach_core() {
+        let b = board();
+        assert_eq!(b.connection().board, "http://127.0.0.1:9");
+        let end = std::time::Instant::now() + Duration::from_secs(20);
+        while b.connection().live {
+            assert!(std::time::Instant::now() < end, "still live with no core");
+            std::thread::sleep(Duration::from_millis(30));
+        }
     }
 }
