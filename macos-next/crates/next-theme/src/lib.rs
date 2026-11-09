@@ -6,11 +6,13 @@
 
 pub mod icon;
 pub mod settings;
+pub mod system;
 pub mod theme;
 pub mod tokens;
 pub mod zoom;
 
 pub use icon::icon;
+pub use system::{SystemWindow, system_window};
 pub use theme::{Font, Palette, ThemeState, palette};
 
 /// Installs the theme global and the window's zoom: call once at start, and again when settings change.
