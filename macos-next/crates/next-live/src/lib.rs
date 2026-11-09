@@ -684,17 +684,8 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
                 let st = shared.state.lock().unwrap();
                 (st.posts.keys().cloned().collect(), st.tasks.keys().cloned().collect())
             };
-            // GetMe, and beside it a few more connections opened to the board (a GetMe each, kept), so the lists and the
-            // channels' threads after it start on connections already open, not each on a new TLS connection (VEL-66)
-            let me = std::thread::scope(|s| {
-                for _ in 1..AT_ONCE.load(Ordering::Relaxed) {
-                    let c = client.clone();
-                    s.spawn(move || {
-                        let _ = call::<Value>(&c, "GetMe", json!({}));
-                    });
-                }
-                call::<pb::GetMeResponse>(client, "GetMe", json!({}))
-            })?;
+            // (its answer gives the client the workspace too, so the lists after it don't each ask core for it again)
+            let me: pb::GetMeResponse = call(client, "GetMe", json!({}))?;
             {
                 let mut st = shared.state.lock().unwrap();
                 st.me = if me.me.handle.is_empty() { me.me.name.clone() } else { me.me.handle.clone() };
