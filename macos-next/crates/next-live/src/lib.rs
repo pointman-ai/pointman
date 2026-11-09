@@ -191,6 +191,9 @@ struct Shared {
     version: AtomicU64,
     stopped: AtomicBool,
     wants: Mutex<Sender<Want>>,
+    /// a thread's posts and side threads: a loader of their own (VEL-64), so a thread opened doesn't wait behind the
+    /// first load (one ListThreads a channel, about 1.2 s each on a real board: a minute for 45 channels)
+    post_wants: Mutex<Sender<Want>>,
     /// the terminals opened from here, by id
     opened: Mutex<HashMap<String, Live>>,
     /// frames for a terminal not known here yet: one just opened whose first frames beat CreateTerminal's answer
@@ -246,7 +249,18 @@ impl Shared {
     }
 
     fn want(&self, w: Want) {
-        let _ = self.wants.lock().unwrap().send(w);
+        match w {
+            Want::Posts(_) | Want::Side(..) => {
+                let _ = self.post_wants.lock().unwrap().send(w);
+            }
+            Want::Stop => {
+                let _ = self.post_wants.lock().unwrap().send(Want::Stop);
+                let _ = self.wants.lock().unwrap().send(Want::Stop);
+            }
+            _ => {
+                let _ = self.wants.lock().unwrap().send(w);
+            }
+        }
     }
 
     /// Asks once while it's pending: the cache says what's been asked for and not yet loaded.
@@ -303,6 +317,7 @@ impl LiveBoard {
 
     pub fn with_client(client: Client) -> LiveBoard {
         let (tx, rx) = channel();
+        let (post_tx, post_rx) = channel();
         let (events, up) = client.stream(None);
         let (trace_tx, trace_rx) = channel();
         let shared = Arc::new(Shared {
@@ -310,6 +325,7 @@ impl LiveBoard {
             version: AtomicU64::new(1),
             stopped: AtomicBool::new(false),
             wants: Mutex::new(tx),
+            post_wants: Mutex::new(post_tx),
             opened: Mutex::default(),
             early: Mutex::default(),
             up,
@@ -331,6 +347,8 @@ impl LiveBoard {
         shared.want(Want::Everything);
         let (s, c) = (shared.clone(), client.clone());
         std::thread::Builder::new().name("live-loader".into()).spawn(move || load_loop(s, c, rx)).unwrap();
+        let (s, c) = (shared.clone(), client.clone());
+        std::thread::Builder::new().name("live-posts".into()).spawn(move || load_loop(s, c, post_rx)).unwrap();
         let (s, c) = (shared.clone(), client.clone());
         std::thread::Builder::new().name("live-traces".into()).spawn(move || traces::load_loop(s, c, trace_rx)).unwrap();
         let s = shared.clone();
@@ -748,11 +766,49 @@ fn threads(shared: &Shared, client: &Client, channel: &str) -> Result<(), String
     Ok(())
 }
 
-/// A thread's main stream, oldest first, every page, and what's around its posts (sides::list).
+/// A thread opened with nothing here yet: its newest posts first, enough to fill a window (VEL-64).
+const FIRST_PAGE: i32 = 50;
+/// Every page after it, back towards the thread's first post: core's most a page.
+const OLDER_PAGE: i32 = 200;
+/// The most pages read of one thread (10,000 posts, as sides::list).
+const MOST_PAGES: usize = 50;
+
+/// A thread's main stream, oldest first, and what's around its posts (VEL-64): its newest page first, then older pages
+/// back to its first post. A thread with nothing here yet shows each page as it comes, so it opens on its newest posts
+/// after one call (core takes about 2 s a page on a real board) where it waited for every page; a thread already here
+/// keeps what it shows until the whole stream has come again.
 fn posts_of(shared: &Shared, client: &Client, thread: &str) -> Result<(), String> {
-    let (all, activity) = sides::list(client, thread, None)?;
+    let showing = !shared.state.lock().unwrap().posts.contains_key(thread);
+    let (mut posts, mut activity): (Vec<Post>, Vec<PostActivity>) = (vec![], vec![]);
+    let mut after: Option<String> = None;
+    for n in 0..MOST_PAGES {
+        let mut page = json!({"limit": if n == 0 && showing { FIRST_PAGE } else { OLDER_PAGE }});
+        if let Some(a) = &after {
+            page["after"] = json!(a);
+        }
+        let got: pb::ListPostsResponse =
+            call(client, "ListPosts", json!({"thread": ws(thread), "order": "ORDER_NEWEST", "page": page}))?;
+        // a page comes newest first: oldest first here, before the newer posts already read
+        let mut older = got.posts;
+        older.reverse();
+        older.append(&mut posts);
+        posts = older;
+        activity.extend(got.activity);
+        let next = got.page.next.clone().filter(|n| !n.is_empty());
+        if showing && next.is_some() {
+            let mut st = shared.state.lock().unwrap();
+            st.posts.insert(thread.to_string(), Arc::new(posts.clone()));
+            st.activity.insert(thread.to_string(), activity.clone());
+            drop(st);
+            shared.changed();
+        }
+        match next {
+            Some(n) => after = Some(n),
+            None => break,
+        }
+    }
     let mut st = shared.state.lock().unwrap();
-    st.posts.insert(thread.to_string(), Arc::new(all));
+    st.posts.insert(thread.to_string(), Arc::new(posts));
     st.activity.insert(thread.to_string(), activity);
     Ok(())
 }
@@ -1290,6 +1346,11 @@ impl Board for LiveBoard {
         }
     }
 
+    /// Asked for and not all here yet: none, or older pages still coming (VEL-64).
+    fn posts_loading(&self, thread: &str) -> bool {
+        self.shared.state.lock().unwrap().asked.contains(&Want::Posts(thread.to_string()))
+    }
+
     fn posts_shared(&self, thread: &str) -> Arc<Vec<Post>> {
         let st = self.shared.state.lock().unwrap();
         match st.posts.get(thread) {
@@ -1818,6 +1879,18 @@ fn open_test_board(url: &str, here: &dyn test_board::Here) -> Launch {
     }
 }
 
+/// A stand-in core's ListPosts answer (oldest first, as test cores write them) in the order the request asked for,
+/// as core gives it: newest first for ORDER_NEWEST (VEL-64: a thread's main stream is read newest page first).
+#[cfg(test)]
+pub(crate) fn in_asked_order(query: &str, mut answer: Value) -> Value {
+    if query.contains("ORDER_NEWEST") {
+        if let Some(posts) = answer.get_mut("posts").and_then(Value::as_array_mut) {
+            posts.reverse();
+        }
+    }
+    answer
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -2246,6 +2319,108 @@ mod tests {
         assert_eq!(asked.len(), 2, "{asked:?}");
         assert!(asked[1].contains("after=thr_100"), "{asked:?}");
         assert_eq!(b.inbox().iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["thr_140"], "the inbox, after the threads");
+    }
+
+    /// A stand-in core with `channels` channels whose threads take `threads_ms` to list (the first load), and one thread,
+    /// thr_9, of `posts` posts (post_1 the oldest) that take `posts_ms` a page, newest first or oldest first as asked.
+    fn slow_core(channels: usize, threads_ms: u64, posts: usize, posts_ms: u64) -> (String, next_device::stand_in::Seen) {
+        next_device::stand_in::core(move |method, path, _| {
+            let (route, query) = path.split_once('?').unwrap_or((path, ""));
+            let arg = |key: &str| {
+                query.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| k.ends_with(key)).map(|(_, v)| v.to_string()))
+            };
+            let post = |i: usize| json!({"id": format!("post_{i}"), "thread": {"id": "thr_9"}, "blocks": [{"text": {"markdown": format!("post {i}")}}]});
+            match (method, route) {
+                ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                ("GET", "/v1/workspaces/ws_1/channels") => {
+                    let all: Vec<Value> = (0..channels).map(|c| json!({"id": format!("ch_{c}"), "kind": "KIND_CHANNEL", "name": format!("c{c}")})).collect();
+                    (200, json!({"channels": all}))
+                }
+                ("GET", r) if r.ends_with("/threads") => {
+                    std::thread::sleep(Duration::from_millis(threads_ms));
+                    let mine = arg("id").is_some_and(|c| c == "ch_0") || query.contains("ch_0");
+                    let threads = if mine { json!([{"id": "thr_9", "title": "Long", "channel": {"id": "ch_0"}}]) } else { json!([]) };
+                    (200, json!({"threads": threads}))
+                }
+                ("GET", "/v1/workspaces/ws_1/posts") => {
+                    std::thread::sleep(Duration::from_millis(posts_ms));
+                    let limit: usize = arg("limit").and_then(|l| l.parse().ok()).unwrap_or(50);
+                    let after: Option<usize> = arg("after").and_then(|a| a.trim_start_matches("post_").parse().ok());
+                    let newest = arg("order").is_some_and(|o| o == "ORDER_NEWEST");
+                    let ids: Vec<usize> = if newest {
+                        let from = after.map_or(posts, |a| a - 1);
+                        (1..=from).rev().take(limit).collect()
+                    } else {
+                        let from = after.map_or(1, |a| a + 1);
+                        (from..=posts).take(limit).collect()
+                    };
+                    let more = ids.last().is_some_and(|l| if newest { *l > 1 } else { *l < posts });
+                    let page = if more { json!({"next": format!("post_{}", ids.last().unwrap())}) } else { json!({}) };
+                    (200, json!({"posts": ids.into_iter().map(post).collect::<Vec<_>>(), "page": page}))
+                }
+                _ => (200, json!({})),
+            }
+        })
+    }
+
+    fn posts_asked(seen: &next_device::stand_in::Seen) -> usize {
+        seen.lock().unwrap().iter().filter(|(m, p, _)| m == "GET" && p.starts_with("/v1/workspaces/ws_1/posts")).count()
+    }
+
+    /// VEL-64: a long thread opened with nothing here shows its newest 50 posts after one call, saying it's still
+    /// loading, beside the first load rather than behind it; its older pages follow, and it ends with every post,
+    /// oldest first. It waited for the first load and then every page (core takes about 2 s a page on a real board,
+    /// and a minute for the first load's threads), blank all the while.
+    #[test]
+    fn a_long_thread_opens_on_its_newest_posts_after_one_call_and_its_older_ones_follow() {
+        let (url, seen) = slow_core(3, 1_000, 450, 150);
+        let b = LiveBoard::open(&url, "tok");
+        let clicked = std::time::Instant::now();
+        assert!(b.posts("thr_9").is_empty(), "nothing here yet: asked");
+        assert!(b.posts_loading("thr_9"), "and it says so");
+        wait_for("the newest posts", || !b.posts("thr_9").is_empty());
+        let (shown, asked) = (clicked.elapsed(), posts_asked(&seen));
+        let first = b.posts("thr_9");
+        assert!(asked <= 2, "shown after one call (the next may be on its way): {asked}");
+        assert_eq!((first.len(), first.last().map(|p| p.id.as_str())), (50, Some("post_450")), "the newest 50 alone, oldest first");
+        assert!(shown < Duration::from_millis(1_500), "beside the first load (its threads take 3 s): {shown:?}");
+        wait_for("every page", || !b.posts_loading("thr_9"));
+        let all: Vec<String> = b.posts("thr_9").iter().map(|p| p.id.clone()).collect();
+        assert_eq!(all.len(), 450);
+        assert_eq!((all[0].as_str(), all[449].as_str()), ("post_1", "post_450"), "oldest first");
+        assert!(all.windows(2).all(|w| w[0].trim_start_matches("post_").parse::<u32>().unwrap() + 1 == w[1].trim_start_matches("post_").parse::<u32>().unwrap()));
+    }
+
+    /// The click-to-content timing for VEL-64's report, with a real board's delays (ignored: it takes a minute):
+    /// V64_CHANNELS, V64_THREADS_MS, V64_POSTS, V64_POSTS_MS. Prints when the thread's first posts and all its posts
+    /// were here, from the click, a click at once after launch and a click after the first load.
+    #[test]
+    #[ignore]
+    fn v64_click_to_content_timing() {
+        let env = |k: &str, d: u64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+        let (channels, threads_ms, posts, posts_ms) =
+            (env("V64_CHANNELS", 45) as usize, env("V64_THREADS_MS", 1_250), env("V64_POSTS", 302) as usize, env("V64_POSTS_MS", 2_200));
+        for when in ["at launch", "after the first load"] {
+            let (url, _seen) = slow_core(channels, threads_ms, posts, posts_ms);
+            let b = LiveBoard::open(&url, "tok");
+            if when != "at launch" {
+                wait_for_long(|| b.loaded());
+            }
+            let clicked = std::time::Instant::now();
+            let _ = b.posts("thr_9");
+            wait_for_long(|| !b.posts("thr_9").is_empty());
+            let first = clicked.elapsed();
+            wait_for_long(|| b.posts("thr_9").len() == posts);
+            println!("v64 {when}: first posts {:.2} s, all {posts} {:.2} s", first.as_secs_f64(), clicked.elapsed().as_secs_f64());
+        }
+    }
+
+    fn wait_for_long(mut ok: impl FnMut() -> bool) {
+        let end = std::time::Instant::now() + Duration::from_secs(300);
+        while !ok() {
+            assert!(std::time::Instant::now() < end, "timed out");
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     /// A break says the stream is down; anything heard from core after (an event, a frame, a reconnect's gap) says

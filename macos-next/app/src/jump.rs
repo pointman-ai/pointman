@@ -8,7 +8,9 @@
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
 
-use gpui::{AnyElement, Context, Focusable, Window, div, prelude::*, rems};
+use gpui::{AnyElement, Context, Focusable, FontWeight, Window, div, prelude::*, px, rems};
+use next_reply::looks;
+use next_theme::tokens::{TypeStyle, alpha, pt};
 use next_board::Board;
 use next_theme::palette;
 use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
@@ -24,6 +26,29 @@ pub const A_JUMP_FIELD: u64 = 61_001;
 /// its rows: A_JUMP_ROW0 + the row's place (up to 30)
 pub const A_JUMP_ROW0: u64 = 61_010;
 const ROWS: usize = 30;
+
+/// a DM's row says so, and gets the face of who it's with
+const DM: &str = "Direct message";
+
+/// The SF Symbol a row's kind shows (JumpSheet.swift's JumpItem icons)
+fn symbol_of(t: &Target) -> &'static str {
+    match t {
+        Target::Inbox => "tray",
+        Target::Channel(_) => "number",
+        Target::Thread(_) => "text.bubble",
+        Target::Task(_) => "checklist",
+        Target::Project(_) => "folder",
+        Target::Profile(_) => "person",
+        Target::Action(id) => match id.as_str() {
+            "new.thread" => "square.and.pencil",
+            "new.dm" => "bubble.left.and.bubble.right",
+            "go.search" => "magnifyingglass",
+            "view.shortcuts" => "keyboard",
+            "view.refresh" => "arrow.clockwise",
+            _ => "number",
+        },
+    }
+}
 
 /// What a row opens.
 #[derive(Clone, Debug, PartialEq)]
@@ -103,7 +128,7 @@ fn channel_item(c: &next_board::Channel) -> Item {
     } else {
         String::new()
     };
-    let what = if dm { "Direct message".to_string() } else { plural(c.thread_count, "thread") };
+    let what = if dm { DM.to_string() } else { plural(c.thread_count, "thread") };
     let title = if dm { next_board::title(c) } else { format!("#{}", next_board::title(c)) };
     Item { id: format!("channel-{}", c.id), title, detail: news + &what, target: Target::Channel(c.id.clone()) }
 }
@@ -319,46 +344,87 @@ impl Root {
         true
     }
 
-    /// The sheet over the window, while it's up.
+    /// The sheet over the window, while it's up (JumpSheet.swift:217): the field with its magnifier, the rows, the keys.
     pub(super) fn jump_element(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let j = self.jump.as_ref()?;
         let p = palette(cx).clone();
         let rows = self.jump_items();
+        let caption = |text: &str| div().text_size(TypeStyle::Caption.rems()).font_weight(FontWeight::MEDIUM).text_color(p.dim).child(text.to_string());
         let list = rows.iter().enumerate().map(|(pos, item)| {
             let on = pos == j.at;
             let it = item.clone();
+            // its keys, where it's an action (JumpAction.keys)
+            let detail = match &item.target {
+                Target::Action(id) => self.keys.keys(id).first().map(|k| k.symbol()).unwrap_or_default(),
+                _ => item.detail.clone(),
+            };
+            // a face for a person or a DM, else its kind's symbol (JumpRow)
+            let mark = match (&item.target, item.detail.ends_with(DM)) {
+                (Target::Profile(_), _) | (Target::Channel(_), true) => {
+                    next_posts::post::avatar(&item.title, false, &p).size(pt(24.)).text_size(TypeStyle::Caption.rems()).into_any_element()
+                }
+                (t, _) => div().size(pt(24.)).flex().flex_none().items_center().justify_center().child(next_reply::icons::weighted(symbol_of(t), 13., FontWeight::MEDIUM, if on { p.ink } else { p.dim })).into_any_element(),
+            };
+            // a task's ref first, in semibold, as its chip says it
+            let title = match &item.target {
+                Target::Task(r) if item.title.starts_with(r.as_str()) => div()
+                    .flex()
+                    .gap(pt(6.))
+                    .min_w_0()
+                    .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(r.clone()))
+                    .child(div().min_w_0().truncate().child(item.title[r.len()..].trim_start_matches(" \u{b7} ").to_string())),
+                _ => div().min_w_0().truncate().child(item.title.clone()),
+            };
             div()
                 .id(("jump-row", pos))
                 .relative()
                 .flex()
-                .flex_col()
-                .px_2()
-                .py_1()
-                .rounded_md()
+                .items_center()
+                .gap(pt(10.))
+                .px(pt(10.))
+                .py(pt(7.))
+                .rounded(pt(7.))
                 .cursor_pointer()
-                .when(on, |d| d.bg(p.surface).border_1().border_color(p.accent))
+                .text_size(TypeStyle::Body.rems())
+                .text_color(if on { p.ink } else { p.text })
+                .when(on, |d| d.bg(p.accent))
                 .child(track(&self.rects, A_JUMP_ROW0 + pos as u64))
-                .child(div().overflow_hidden().whitespace_nowrap().child(item.title.clone()))
-                .child(div().text_xs().text_color(p.dim).overflow_hidden().whitespace_nowrap().child(item.detail.clone()))
+                .child(mark)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_baseline()
+                        .gap(pt(10.))
+                        .child(title)
+                        .child(div().flex_none().text_size(TypeStyle::Callout.rems()).font_weight(FontWeight::MEDIUM).text_color(if on { alpha(p.ink, 0.8) } else { p.dim }).child(detail)),
+                )
+                .when(on, |d| d.child(div().flex_none().text_size(TypeStyle::Callout.rems()).font_weight(FontWeight::SEMIBOLD).text_color(alpha(p.ink, 0.8)).child("\u{21B5}")))
                 .on_click(cx.listener(move |root, _, window, cx| root.open_jump_item(&it, window, cx)))
         });
         let field = div()
             .relative()
             .flex()
-            .gap_2()
-            .px_2()
-            .py(rems(0.4))
-            .text_size(rems(1.05))
+            .items_center()
+            .gap(pt(10.))
+            .p(pt(14.))
+            .text_size(TypeStyle::Title3.rems())
             .child(track(&self.rects, A_JUMP_FIELD))
-            .child(div().text_color(p.dim).child("⌕"))
-            .child(if j.query.is_empty() {
-                div().text_color(p.dim).child("Jump to a task, thread, channel, person or action")
-            } else {
-                div().child(j.query.clone())
-            });
+            .child(next_reply::icons::symbol("magnifyingglass", TypeStyle::Title3.size(), p.dim))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .min_w_0()
+                    .when(!j.query.is_empty(), |d| d.child(div().min_w_0().truncate().child(j.query.clone())))
+                    // the caret where the words end, as a field with the keys shows it
+                    .child(div().flex_none().w(px(2.)).h(pt(TypeStyle::Title3.size() + 3.)).bg(p.highlight))
+                    .when(j.query.is_empty(), |d| d.child(div().text_color(looks::tertiary(&p)).child("Jump to a task, thread, channel, person or action"))),
+            );
         let sheet = div()
             .relative()
-            .w(rems(36.))
+            .w(pt(620.))
             .mt(rems(4.))
             .flex()
             .flex_col()
@@ -368,34 +434,37 @@ impl Root {
             .bg(p.top)
             .shadow_lg()
             .child(track(&self.rects, A_JUMP))
-            .child(div().p_2().border_b_1().border_color(p.edge).child(field))
+            .child(div().border_b_1().border_color(p.edge).child(field))
             .child(
                 div()
                     .id("jump-rows")
+                    .relative()
                     .flex()
                     .flex_col()
-                    .gap(rems(0.1))
-                    .p_1()
-                    .max_h(rems(26.))
+                    .gap(pt(2.))
+                    .p(pt(6.))
+                    .h(pt(420.))
                     .overflow_y_scroll()
                     .children(list)
-                    .when(rows.is_empty(), |d| d.child(div().p_3().text_color(p.dim).child(format!("Nothing matches “{}”", j.query)))),
+                    .when(rows.is_empty(), |d| {
+                        d.justify_center().items_center().child(div().text_color(p.dim).child(format!("Nothing matches \u{201C}{}\u{201D}", j.query)))
+                    }),
             )
             .child(
                 div()
                     .flex()
-                    .gap(rems(1.))
-                    .px_3()
-                    .py_1()
+                    .gap(pt(14.))
+                    .px(pt(14.))
+                    .py(pt(8.))
                     .border_t_1()
                     .border_color(p.edge)
-                    .text_xs()
-                    .text_color(p.dim)
-                    .child("↑↓ move")
-                    .child("↵ open")
-                    .child("esc close"),
+                    .child(caption("\u{2191}\u{2193} move"))
+                    .child(caption("\u{21B5} open"))
+                    .child(caption("esc close"))
+                    .child(div().flex_1())
+                    .child(caption(&self.keys.keys("view.shortcuts").first().map(|k| format!("{} every key", k.symbol())).unwrap_or_else(|| "\u{2318}/ every key".into()))),
             );
-        Some(div().absolute().top_0().left_0().size_full().flex().justify_center().child(sheet).into_any_element())
+        Some(div().absolute().top_0().left_0().size_full().flex().justify_center().items_start().child(sheet).into_any_element())
     }
 
     /// The sheet's nodes, while it's up: a dialog, its field (with the focus) and its rows.

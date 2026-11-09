@@ -10,6 +10,8 @@
 use std::time::{Duration, Instant};
 
 use gpui::{AnyElement, Context, Focusable, FontWeight, Window, div, prelude::*, rems};
+use next_reply::looks;
+use next_theme::tokens::{Radius, TypeStyle, pt};
 use next_theme::palette;
 use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
 use next_ui::track;
@@ -58,6 +60,7 @@ impl Root {
         self.refs = None;
         let feed = self.updater.begin(true, jiff::Timestamp::now());
         self.update_shown = Some(Instant::now());
+        self.redraw_when_armed(window, cx);
         window.focus(&self.focus);
         self.publish_updates(cx);
         if let Some(feed) = feed {
@@ -107,6 +110,7 @@ impl Root {
         }
         self.updater.offer();
         self.update_shown = Some(Instant::now());
+        self.redraw_when_armed(window, cx);
         window.focus(&self.focus);
         cx.notify();
         true
@@ -134,6 +138,15 @@ impl Root {
         if cx.try_global::<next_settings::rows::Updates>() != Some(&now) {
             cx.set_global(now);
         }
+    }
+
+    /// The prompt drawn again once its wait is over, so OK shows it answers without a key or the pointer moving first.
+    fn redraw_when_armed(&self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(next_updates::ARM_AFTER).await;
+            let _ = this.update_in(cx, |_, _, cx| cx.notify());
+        })
+        .detach();
     }
 
     /// Whether ↩ and Esc answer the prompt yet: a build that's out waits 1.2 s after it shows; the rest answer at once.
@@ -181,14 +194,17 @@ impl Root {
             Button::Hide => "Hide",
         };
         let armed = self.update_armed();
+        // OK: the default button, filled as Tokens.swift's inkButton once its keys answer; Hide: a plain one
+        let primary = matches!(self.updater.button(), Button::Ok);
         let button = div()
             .id("update-ok")
             .relative()
-            .px(rems(1.0))
-            .py(rems(0.25))
-            .rounded(rems(0.4))
-            .border_1()
-            .border_color(p.edge)
+            .px(pt(10.))
+            .py(pt(3.))
+            .rounded(pt(Radius::CHIP))
+            .text_size(TypeStyle::Body.rems())
+            .when(primary && armed, |d| d.bg(p.highlight).text_color(p.top))
+            .when(!primary || !armed, |d| d.bg(looks::quaternary(&p)))
             .when(armed, |d| d.cursor_pointer())
             .when(!armed, |d| d.text_color(p.dim))
             .child(track(&self.rects, A_UPDATE_OK))
@@ -202,12 +218,12 @@ impl Root {
         let sheet = div()
             .id("update-prompt")
             .relative()
-            .w(rems(28.75))
+            .w(pt(460.))
             .mt(rems(2.))
-            .p(rems(1.4))
+            .p(pt(22.))
             .flex()
             .flex_col()
-            .gap(rems(1.1))
+            .gap(pt(18.))
             .rounded_lg()
             .border_1()
             .border_color(p.edge)
@@ -218,15 +234,15 @@ impl Root {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(rems(0.5))
-                    .child(div().font_weight(FontWeight::BOLD).child(self.updater.title()))
-                    .child(div().text_color(p.dim).child(self.updater.detail())),
+                    .gap(pt(8.))
+                    .child(div().text_size(TypeStyle::Headline.rems()).font_weight(FontWeight::SEMIBOLD).child(self.updater.title()))
+                    .child(div().text_size(TypeStyle::Body.rems()).text_color(p.dim).child(self.updater.detail())),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .child(div().flex_1().text_xs().text_color(p.dim).when(self.updater.busy(), |d| d.child("Checking…")))
+                    .child(div().flex_1().text_size(TypeStyle::Caption.rems()).font_weight(FontWeight::MEDIUM).text_color(p.dim).when(self.updater.busy(), |d| d.child("Checking…")))
                     .child(button),
             );
         // its own height, at the top: not stretched to the window's foot
