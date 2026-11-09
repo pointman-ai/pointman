@@ -169,7 +169,8 @@ impl Root {
                 r.run("view.refresh", window, cx);
                 cx.notify();
             }),
-        ))
+        )
+        .into_any_element())
     }
 
     /// With no rows: why (ThreadListView.swift:107 a channel's "No threads yet", :588 the Inbox's, :1068 Needs you's),
@@ -206,7 +207,7 @@ impl Root {
 
     /// LoadFailedView (LoadStates.swift:173): "You're offline" or "Can't load", why ("… It tries again by itself when
     /// you're back." offline), and Try Again.
-    fn load_failed(&self, p: &Palette, f: &LoadFailure, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn load_failed(&self, p: &Palette, f: &LoadFailure, cx: &mut Context<Self>) -> AnyElement {
         let words = if f.offline { format!("{} It tries again by itself when you're back.", f.message) } else { f.message.clone() };
         unavailable(p, f.icon(), f.title(), &words).child(ink_button("list-try-again", "Try Again", "view.refresh", p, cx)).into_any_element()
     }
@@ -468,7 +469,7 @@ fn archived(p: &Palette) -> AnyElement {
 
 /// ContentUnavailableView as LoadFailedView draws it (ios/MessageBoard/Support/LoadStates.swift:173): the symbol at 44
 /// pt, the title in Title2 bold, the words in the callout, dim, centred, at most 420 pt across.
-fn unavailable(p: &Palette, symbol: &'static str, title: &str, words: &str) -> gpui::Div {
+pub(super) fn unavailable(p: &Palette, symbol: &'static str, title: &str, words: &str) -> gpui::Div {
     div()
         .size_full()
         .flex()
@@ -483,7 +484,7 @@ fn unavailable(p: &Palette, symbol: &'static str, title: &str, words: &str) -> g
 }
 
 /// LoadingView (LoadStates.swift:159): "Loading…" in the callout, dim, in the middle.
-fn loading(p: &Palette) -> AnyElement {
+pub(super) fn loading(p: &Palette) -> AnyElement {
     div()
         .size_full()
         .flex()
@@ -512,11 +513,11 @@ fn just(names: &[String]) -> String {
 
 /// Swift's Fmt.ago (ios/MessageBoard/Support/Format.swift:56): "4 min. ago", its words held together by no-break
 /// spaces, so a narrow list never breaks it over two lines.
-fn ago(at: i64, now: i64) -> String {
+pub(super) fn ago(at: i64, now: i64) -> String {
     next_pinned::ago(at, now).replace(' ', "\u{a0}")
 }
 
-fn now() -> i64 {
+pub(super) fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
