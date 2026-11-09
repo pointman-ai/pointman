@@ -111,6 +111,10 @@ impl Parts {
     /// the keys' edge round the column that has them (KeysEdge): its line, and how far in from the column's edge
     pub const KEYS_EDGE: f32 = 1.5;
     pub const KEYS_EDGE_INSET: f32 = 2.;
+    /// the gap round and between panels (PanelsView.swift `gap`)
+    pub const PANEL_GAP: f32 = 6.;
+    /// a panel's strip, a picker's field and rows, the panels' status line (PanelsView.swift: height 30)
+    pub const PANEL_STRIP: f32 = 30.;
 }
 
 /// The window's shell: its toolbar, columns, sidebar and foot (MainWindow.swift's BoardSplitView and Sidebar).
