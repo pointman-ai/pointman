@@ -1251,6 +1251,10 @@ ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS total_ms double precision;
 ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS load_ms double precision;    -- loading the model first, apart from model_ms
 ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS desc_source text;   -- {model, core}: whose descriptions it read
 ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS earlier integer;    -- earlier posts the model read, after the node's trim
+-- the node's calibrated numbers beside the raw ones (router 0.1.6, JEV-76): `confidence` {handle: share} across the
+-- candidates, and p_reply after the gate's temperature. Kept for reading: nothing decides on them
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS confidence text;
+ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS p_reply_calibrated double precision;
 -- what decided the post's wakes (JEV-58, routing.decided_by): router, no answer (today's rule woke), no machine
 ALTER TABLE routing_log ADD COLUMN IF NOT EXISTS decided_by text;
 CREATE INDEX IF NOT EXISTS routing_log_job ON routing_log(job) WHERE job IS NOT NULL;
