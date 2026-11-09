@@ -14,12 +14,12 @@ pub mod model;
 use std::collections::HashMap;
 
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, Hsla, IntoElement, KeyDownEvent, Render, Rgba, Window, div,
-    prelude::*, relative, rems,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, Hsla, IntoElement, KeyDownEvent, Render, Rgba, SharedString, Window,
+    div, prelude::*, relative, rems,
 };
 use next_actions::Action;
 use next_board::{Epic, ListLoad, PlanEnd, Project, SharedBoard, Task};
-use next_theme::tokens::{self, Fill, Radius, Shell, Space, TypeStyle, Typed, pt};
+use next_theme::tokens::{self, Fill, Parts, Radius, Shell, Space, TypeStyle, Typed, pt};
 use next_theme::{Palette, icon, palette};
 use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
@@ -164,6 +164,9 @@ pub struct ProjectsView {
     projects: Vec<Project>,
     /// the open project's key
     key: String,
+    /// its board was opened from the projects list, so Back (the chevron, ⎋) goes back to it; opened from anywhere
+    /// else (a panel kept on it, a task's link), there's no list behind it
+    from_list: bool,
     tasks: Vec<Task>,
     epics: Vec<Epic>,
     items: Vec<Item>,
@@ -199,6 +202,7 @@ pub fn view(board: SharedBoard, cx: &mut App) -> Entity<ProjectsView> {
             tab: Tab::Board,
             projects,
             key: String::new(),
+            from_list: false,
             tasks: vec![],
             epics: vec![],
             items: vec![],
@@ -248,10 +252,11 @@ impl ProjectsView {
         (!matches!(self.page, Page::List) && !self.key.is_empty()).then_some(self.key.as_str())
     }
 
-    /// Opens a project's board (by key or id).
+    /// Opens a project's board (by key or id), from somewhere other than the projects list: no Back to the list.
     pub fn open_project(&mut self, key: &str, cx: &mut Context<Self>) {
         let Some(p) = self.projects.iter().find(|p| p.key == key || p.id == key) else { return };
         self.key = p.key.clone();
+        self.from_list = false;
         self.page = Page::Project;
         self.tab = Tab::Board;
         self.card = None;
@@ -274,11 +279,19 @@ impl ProjectsView {
         cx.notify();
     }
 
-    /// `projects.back`: from a task to its board, from a board to the list.
+    /// A project's board from its row in the projects list (a click, ↩): Back goes back to the list.
+    fn open_from_list(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.open_project(key, cx);
+        self.from_list = self.page == Page::Project;
+    }
+
+    /// `projects.back`: from a task to its board, from a board to the list it was opened from. A board opened from
+    /// anywhere else stays.
     pub fn back(&mut self, cx: &mut Context<Self>) {
         self.page = match self.page {
             Page::Task(_) => Page::Project,
-            _ => Page::List,
+            Page::Project if self.from_list => Page::List,
+            _ => return,
         };
         cx.notify();
     }
@@ -549,20 +562,54 @@ impl ProjectsView {
             .into_any_element()
     }
 
+    /// Back as Swift's back chevron: an icon button (Tokens.swift HoverTarget: at least 24 pt, the text colour at 0.08
+    /// under the pointer) whose help tag says where it goes and its key, as AssetDetailView's help(_:_:) words it:
+    /// "Back to Projects (⎋)".
+    fn back_chevron(&mut self, what: &str, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let help: SharedString = help(what).into();
+        let tag = self.node(A_BACK, Role::Button, what.to_string(), false, true);
+        let hover = tokens::alpha(p.text, Fill::HOVER_TARGET);
+        div()
+            .id("projects-back")
+            .relative()
+            .flex_none()
+            .size(pt(Parts::HOVER_TARGET))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(pt(Radius::CHIP))
+            .cursor_pointer()
+            .hover(move |d| d.bg(hover))
+            .child(tag)
+            .child(icon("chevron.left").color(p.text))
+            .tooltip(move |_, cx| cx.new(|_| Tip(help.clone())).into())
+            .on_click(cx.listener(|v, _, _, cx| v.back(cx)))
+            .into_any_element()
+    }
+
+    /// The board's header is its view picker, with the back chevron before it when it was opened from the list: no
+    /// title, as the panel's strip and the band name the project already. The list's and a task's keep theirs.
     fn header(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let title = match &self.page {
-            Page::List => "Projects".to_string(),
-            Page::Project => self.projects.iter().find(|x| x.key == self.key).map(|x| format!("{} · {}", x.key, title_of(x))).unwrap_or_default(),
-            Page::Task(_) => self.task().map(|t| format!("{} · {}", t.r#ref, task_title(t))).unwrap_or_default(),
+            Page::List => Some("Projects".to_string()),
+            Page::Project => None,
+            Page::Task(_) => Some(self.task().map(|t| format!("{} · {}", t.r#ref, task_title(t))).unwrap_or_default()),
         };
-        let head = self.node(A_HEAD, Role::Heading, title.clone(), false, false);
         let mut row = div().flex().items_center().gap_2().px_3().py_2().border_b_1().border_color(p.edge);
-        if self.page != Page::List {
-            row = row.child(self.button(A_BACK, "Back", false, p, cx, |v, cx| v.back(cx)));
+        let back = match self.page {
+            Page::Task(_) => Some("Back to the board"),
+            Page::Project if self.from_list => Some("Back to Projects"),
+            _ => None,
+        };
+        if let Some(what) = back {
+            row = row.child(self.back_chevron(what, p, cx));
         }
-        row = row.child(
-            div().relative().flex_1().min_w_0().truncate().font_weight(gpui::FontWeight::SEMIBOLD).text_size(rems(1.1)).child(head).child(title),
-        );
+        if let Some(title) = title {
+            let head = self.node(A_HEAD, Role::Heading, title.clone(), false, false);
+            row = row.child(
+                div().relative().flex_1().min_w_0().truncate().font_weight(gpui::FontWeight::SEMIBOLD).text_size(rems(1.1)).child(head).child(title),
+            );
+        }
         if self.page == Page::Project {
             // the view's picker as ProjectBoard's (ProjectBoard.swift:231), a segmented control: the picked segment in the
             // theme's chrome with the sky's colour on it (black on white by day, white on black by night), the others on
@@ -659,7 +706,7 @@ impl ProjectsView {
                     .when_some(share, |d, s| d.child(progress_ring(s, 28., p)))
                     .on_click(cx.listener(move |v, _, _, cx| {
                         v.picked = ix;
-                        v.open_project(&key, cx);
+                        v.open_from_list(&key, cx);
                     })),
             );
         }
@@ -1327,7 +1374,7 @@ impl ProjectsView {
             }
             ("enter", _, Page::List) => {
                 if let Some(key) = self.projects.get(self.picked).map(|p| p.key.clone()) {
-                    self.open_project(&key, cx);
+                    self.open_from_list(&key, cx);
                 }
             }
             ("enter", _, Page::Project) if self.tab == Tab::Board => {
@@ -1449,6 +1496,35 @@ fn title_of(p: &Project) -> String {
 
 fn task_title(t: &Task) -> String {
     t.work.as_option().map(|w| w.title.clone()).unwrap_or_default()
+}
+
+/// Back's help: where it goes, then `projects.back`'s keys, as AssetDetailView's help(_:_:) words a control's.
+fn help(what: &str) -> String {
+    let keys = actions().into_iter().find(|a| a.id == "projects.back").map(|a| a.defaults.iter().map(|t| t.symbol()).collect::<Vec<_>>().join(" or "));
+    match keys.filter(|k| !k.is_empty()) {
+        Some(k) => format!("{what} ({k})"),
+        None => what.to_string(),
+    }
+}
+
+/// A control's help tag, as SwiftUI's `.help`: its words in a small box by the pointer, while it rests there.
+struct Tip(SharedString);
+
+impl Render for Tip {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = palette(cx).clone();
+        div()
+            .px(pt(Space::XS + 2.))
+            .py(pt(2.))
+            .rounded(pt(Radius::CHIP))
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.edge)
+            .shadow_sm()
+            .typed(TypeStyle::Caption, &p)
+            .text_color(p.text)
+            .child(self.0.clone())
+    }
 }
 
 impl Focusable for ProjectsView {
@@ -1577,7 +1653,7 @@ impl Screen for ProjectsView {
             i if (A_PROJ0..A_PROJ0 + 100).contains(&i) => {
                 if let Some(key) = self.projects.get((i - A_PROJ0) as usize).map(|p| p.key.clone()) {
                     self.picked = (i - A_PROJ0) as usize;
-                    self.open_project(&key, cx);
+                    self.open_from_list(&key, cx);
                 }
             }
             i if (A_CARD0..A_CARD0 + 1000).contains(&i) => {
@@ -1636,13 +1712,61 @@ mod tests {
             assert!(v.in_list());
             assert_eq!(v.projects.len(), 4);
         });
-        v.update(cx, |v, cx| v.open_project("VEL", cx));
+        v.update(cx, |v, cx| v.open_from_list("VEL", cx));
         v.read_with(cx, |v, _| {
             assert_eq!(v.page_title(), "VEL · Board");
             assert_eq!(v.tasks().len(), 14);
         });
         v.update(cx, |v, cx| v.back(cx));
         v.read_with(cx, |v, _| assert!(v.in_list()));
+    }
+
+    /// The board's header (Swift's back chevron, no title): opened from the list, the chevron before the view picker,
+    /// and it and ⎋ go back to the list; opened from anywhere else (a panel kept on it, a task's link), no chevron, and
+    /// ⎋ leaves the board where it is. A task keeps its title, with the chevron back to the board.
+    #[gpui::test]
+    fn the_board_has_back_only_when_it_was_opened_from_the_list(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let (host, cx) = cx.add_window_view(|_, cx| Host(view(next_board::fixture(), cx)));
+        let v = host.read_with(cx, |h, _| h.0.clone());
+        cx.update(|window, cx| window.focus(&v.read(cx).focus));
+        let shown = |cx: &mut gpui::VisualTestContext, id: u64| {
+            cx.update(|window, cx| window.draw(cx).clear());
+            v.read_with(cx, |v, _| v.rects.borrow().contains_key(&id).then(|| v.meta[&id].label.clone()))
+        };
+        let left = |cx: &mut gpui::VisualTestContext, id: u64| v.read_with(cx, |v, _| f32::from(v.rects.borrow()[&id].left()));
+        let press = |id: u64| accesskit::ActionRequest { action: A11yAction::Click, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(id), data: None };
+        let vel = v.read_with(cx, |v, _| v.projects.iter().position(|p| p.key == "VEL").expect("VEL in the fixture")) as u64;
+        assert_eq!(shown(cx, A_BACK), None, "the list has nothing to go back to");
+        assert_eq!(shown(cx, A_HEAD).as_deref(), Some("Projects"));
+
+        // from its row in the list
+        v.update(cx, |v, cx| assert!(v.act(&press(A_PROJ0 + vel), cx)));
+        assert_eq!(shown(cx, A_BACK).as_deref(), Some("Back to Projects"));
+        assert_eq!(shown(cx, A_HEAD), None, "no title: the panel's strip and the band name the project");
+        assert_eq!(shown(cx, A_TAB0).as_deref(), Some("Board"));
+        assert!(left(cx, A_BACK) < left(cx, A_TAB0), "the chevron comes before the view picker");
+        assert_eq!(help("Back to Projects"), "Back to Projects (⎋)", "its help tag names ⎋");
+        cx.simulate_keystrokes("escape");
+        v.read_with(cx, |v, _| assert!(v.in_list(), "⎋ goes back to the list"));
+        v.update(cx, |v, cx| assert!(v.act(&press(A_PROJ0 + vel), cx)));
+        v.update(cx, |v, cx| assert!(v.act(&press(A_BACK), cx)));
+        v.read_with(cx, |v, _| assert!(v.in_list(), "and so does the chevron"));
+
+        // from anywhere else
+        v.update(cx, |v, cx| v.open_project("VEL", cx));
+        assert_eq!(shown(cx, A_BACK), None, "no list behind it");
+        assert_eq!(shown(cx, A_HEAD), None);
+        cx.simulate_keystrokes("escape");
+        v.read_with(cx, |v, _| assert_eq!(v.open_key(), Some("VEL"), "⎋ leaves the board as it is"));
+
+        // a task keeps its title; its chevron goes back to the board
+        v.update(cx, |v, cx| v.open_task("task_1837", cx));
+        assert_eq!(shown(cx, A_BACK).as_deref(), Some("Back to the board"));
+        assert!(shown(cx, A_HEAD).is_some_and(|t| t.starts_with("VEL-37 · ")));
+        cx.simulate_keystrokes("escape");
+        v.read_with(cx, |v, _| assert_eq!(v.page_title(), "VEL · Board"));
+        assert_eq!(shown(cx, A_BACK), None, "still none: it wasn't opened from the list");
     }
 
     #[gpui::test]
