@@ -1768,13 +1768,15 @@ impl Root {
             .border_r_1()
             .border_color(p.edge)
             .child(track(&self.rects, A_THREADS))
-            // Today is its own screen in this column (its title its own), as the Swift app's content column has it
+            // its part of the toolbar (list.rs): Today's has its title only, as `.navigationTitle("Today")` gives it
+            // (Today.swift:213) with no buttons of its own on the Mac (MainWindow.swift:140)
+            .child(self.list_toolbar(&p, cx))
+            // Today is its own screen in this column, as the Swift app's content column has it
             .when(self.place == Place::Today, |d| d.child(div().flex_1().min_h_0().w_full().child(self.today.clone())))
             .when(self.place != Place::Today, |d| {
                 let empty = self.list_empty(cx);
-                // its part of the toolbar, the channel's topic over its rows, then the rows, or why there are none (list.rs)
-                d.child(self.list_toolbar(&p, cx))
-                    .children(self.list_header(&p))
+                // the channel's topic over its rows, then the rows, or why there are none (list.rs)
+                d.children(self.list_header(&p))
                     .when_some(empty, |d, e| d.child(div().flex_1().min_h_0().w_full().child(e)))
                     .when(!self.items.is_empty(), |d| {
                         d.child(list(self.items_list.clone(), move |ix, _, cx| me.update(cx, |v, cx| v.item_row(ix, cx))).flex_1().w_full())

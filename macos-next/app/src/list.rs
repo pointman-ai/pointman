@@ -22,6 +22,7 @@ const ROW_DOT: f32 = 7.;
 impl Root {
     /// The list's part of the toolbar (MainWindow.swift's see-through title bar; ThreadListView.swift:92-105): the
     /// place's title, its count ("9 threads", Inbox's "3 new", Needs you's "2 waiting"), and in a channel New Thread.
+    /// Today's is its title alone.
     pub(super) fn list_toolbar(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let mut trailing = vec![];
         if matches!(self.place, Place::Channel(_)) {
