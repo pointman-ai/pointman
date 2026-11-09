@@ -22,7 +22,8 @@ use gpui::{
 };
 use next_board::machines::Rules;
 use next_board::{Board, SharedBoard, pb};
-use next_theme::{Palette, palette};
+use next_theme::tokens::{Fill, Radius, Shell, Space, TypeStyle, Typed, pt};
+use next_theme::{Palette, icon, palette};
 use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
 use next_ui::{Rects, arect, forget, track};
@@ -31,7 +32,7 @@ use model::*;
 
 /// this screen's node ids: 230_000 to 239_999
 pub const A_ROOT: u64 = 230_000;
-pub const A_TITLE: u64 = 230_001;
+/// 230_001 was the title, now the panel's
 /// Status, or Needs attention
 pub const A_STATUS: u64 = 230_002;
 pub const A_ALL_GOOD: u64 = 230_003;
@@ -451,27 +452,39 @@ fn tone(p: &Palette, t: Tone) -> Rgba {
     }
 }
 
+/// A section of the inset list (ThreadListView.swift:729's `Section("Status")`): its header as AppKit draws one, bold and
+/// in the secondary colour, in the title's own case, then its rows.
 fn heading(p: &Palette, rects: &Rects, node: u64, title: &str) -> Div {
     div()
         .relative()
         .flex()
         .flex_col()
-        .gap(rems(0.4))
+        .gap(pt(Space::XS))
         .child(track(rects, node))
-        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.dim).child(title.to_uppercase()))
+        .child(div().px(pt(Shell::ROW_INSET)).typed(TypeStyle::Caption, p).font_weight(FontWeight::BOLD).text_color(p.dim).child(title.to_string()))
 }
 
-fn card(p: &Palette) -> Div {
-    div().flex().flex_col().p(rems(0.3)).rounded(rems(0.6)).bg(p.surface).border_1().border_color(p.edge)
+/// A section's rows: on the list itself, no card behind them (`.listStyle(.inset)`).
+fn card(_p: &Palette) -> Div {
+    div().flex().flex_col()
 }
 
+/// MachineDot (Nodes.swift:321): green online, red not, `size` points across.
 fn dot(p: &Palette, online: bool, size: f32) -> Div {
-    div().flex_none().mt(rems(0.35)).size(rems(size)).rounded_full().bg(if online { p.done } else { p.alert })
+    div().flex_none().mt(pt(5.)).size(pt(size)).rounded_full().bg(if online { p.done } else { p.alert })
 }
 
 /// a line inside a card that isn't a row of its own: indented under the machine's name, past its dot
 fn line(rects: &Rects, node: u64, indent: f32) -> Div {
-    div().relative().flex().items_start().gap(rems(0.5)).pl(rems(0.6 + indent)).pr(rems(0.6)).py(rems(0.15)).child(track(rects, node))
+    div()
+        .relative()
+        .flex()
+        .items_start()
+        .gap(pt(Space::S))
+        .pl(pt(Shell::ROW_INSET + indent * 16.))
+        .pr(pt(Shell::ROW_INSET))
+        .py(pt(2.))
+        .child(track(rects, node))
 }
 
 impl MachinesView {
@@ -483,13 +496,12 @@ impl MachinesView {
             .relative()
             .flex()
             .items_start()
-            .gap(rems(0.6))
-            .px(rems(0.6))
-            .py(rems(0.35))
-            .rounded(rems(0.4))
-            .border_1()
-            .when(on, |d| d.bg(alpha(p.accent, 0.12)).border_color(alpha(p.accent, 0.6)))
-            .when(!on, |d| d.border_color(gpui::transparent_black()))
+            .gap(pt(Space::M))
+            .px(pt(Shell::ROW_INSET))
+            .py(pt(Space::XS))
+            .rounded(pt(Radius::CONTROL))
+            // picked, the accent at a chip's opacity, as a list's picked row while it has the keys (PaneBackdrop.swift:103)
+            .when(on, |d| d.bg(alpha(p.accent, Fill::CHIP)))
             .child(track(&self.rects, node));
         if let Some(s) = stop {
             d = d.cursor_pointer().on_click(cx.listener(move |v, _, window, cx| {
@@ -509,10 +521,11 @@ impl MachinesView {
             let n = s.machines.len();
             c = c.child(
                 line(&self.rects, A_ALL_GOOD, 0.)
-                    .py(rems(0.35))
-                    .text_sm()
+                    .py(pt(Space::XS))
+                    .items_center()
+                    .typed(TypeStyle::Body, p)
                     .text_color(if n == 0 { p.dim } else { p.done })
-                    .child(if n == 0 { "◌" } else { "✓" })
+                    .child(icon(if n == 0 { "circle.dashed" } else { "checkmark.circle.fill" }).color(if n == 0 { p.dim } else { p.done }))
                     .child(all_good(n)),
             );
         }
@@ -520,15 +533,16 @@ impl MachinesView {
             let stop = Stop::Problem(pr.id.clone());
             c = c.child(
                 self.row(format!("machines-problem-{i}").into(), A_PROBLEM0 + i as u64, Some(stop), keys_here, p, cx)
-                    .child(div().flex_none().w(rems(1.4)).text_color(p.alert).font_weight(FontWeight::SEMIBOLD).child(pr.icon()))
+                    // MachineProblemRow (MachineHealth.swift:106): its symbol in red, 24 wide, the title, the detail in callout
+                    .child(div().flex_none().w(pt(24.)).flex().justify_center().child(icon(pr.icon()).weight(FontWeight::SEMIBOLD).color(p.alert)))
                     .child(
                         div()
                             .flex_1()
                             .flex()
                             .flex_col()
-                            .gap(rems(0.1))
-                            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(pr.title.clone()))
-                            .when(!pr.detail.is_empty(), |d| d.child(div().text_xs().text_color(p.dim).child(pr.detail.clone()))),
+                            .gap(pt(2.))
+                            .child(div().typed(TypeStyle::Body, p).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(pr.title.clone()))
+                            .when(!pr.detail.is_empty(), |d| d.child(div().typed(TypeStyle::Callout, p).text_color(p.dim).line_clamp(3).child(pr.detail.clone()))),
                     ),
             );
         }
@@ -545,25 +559,25 @@ impl MachinesView {
                 Some(h) if h.is_empty() => ("No machine has reported its parts yet", p.dim),
                 Some(_) => ("Everything's up to date", p.done),
             };
-            c = c.child(line(&self.rects, A_UPKEEP_STATE, 0.).py(rems(0.35)).text_sm().text_color(color).child(words));
+            c = c.child(line(&self.rects, A_UPKEEP_STATE, 0.).py(pt(Space::XS)).typed(TypeStyle::Body, p).text_color(color).child(words));
         }
         for (i, n) in s.upkeep.iter().enumerate().take(100) {
             let mark = n.mark();
             c = c.child(
                 line(&self.rects, A_NEED0 + i as u64, 0.)
-                    .py(rems(0.35))
+                    .py(pt(Space::XS))
                     .child(
                         div()
                             .flex_1()
                             .flex()
                             .flex_col()
                             .gap(rems(0.1))
-                            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(n.title()))
-                            .child(div().text_xs().text_color(p.dim).child(n.line())),
+                            .child(div().typed(TypeStyle::Body, p).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(n.title()))
+                            .child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(n.line())),
                     )
                     .children(mark.map(|m| {
                         let color = if m == "Failing" { p.alert } else { p.accent };
-                        div().flex_none().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(color).child(m)
+                        div().flex_none().typed(TypeStyle::Caption, p).font_weight(FontWeight::SEMIBOLD).text_color(color).child(m)
                     })),
             );
         }
@@ -582,32 +596,32 @@ impl MachinesView {
                 .flex()
                 .items_center()
                 .gap(rems(0.4))
-                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(name.clone()))
-                .when(awake, |d| d.child(div().text_xs().text_color(p.warm).child("☀"))),
+                .child(div().typed(TypeStyle::Body, p).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(name.clone()))
+                .when(awake, |d| d.child(icon("sun.max.fill").size(12.).color(p.warm))),
         );
         if let Some(l) = m.python_line(s.now) {
-            who = who.child(div().text_xs().text_color(p.dim).child(l));
+            who = who.child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(l));
         }
         c = c.child(
             self.row(format!("machines-{place}-row").into(), n(M_ROW), Some(Stop::Machine(name.clone())), keys_here, p, cx)
-                .child(dot(p, m.online(), 0.55))
+                .child(dot(p, m.online(), 9.))
                 .child(who)
-                .children(m.disk().map(|(d, low)| div().flex_none().text_xs().text_color(if low { p.alert } else { p.dim }).child(d))),
+                .children(m.disk().map(|(d, low)| div().flex_none().typed(TypeStyle::Caption, p).text_color(if low { p.alert } else { p.dim }).child(d))),
         );
         if m.shows_nodes() {
             for (i, node) in m.nodes.iter().enumerate().take(10) {
                 c = c.child(
                     line(&self.rects, n(M_NODE0 + i as u64), 1.15)
-                        .child(dot(p, node.online, 0.42).mt(rems(0.3)))
-                        .child(div().flex_none().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.text).child(node_title(node)))
-                        .child(div().flex_1().text_xs().text_color(p.dim).child(node_line(node, m, s.now))),
+                        .child(dot(p, node.online, 7.))
+                        .child(div().flex_none().typed(TypeStyle::Caption, p).font_weight(FontWeight::MEDIUM).text_color(p.text).child(node_title(node)))
+                        .child(div().flex_1().typed(TypeStyle::Caption, p).text_color(p.dim).child(node_line(node, m, s.now))),
                 );
             }
         }
         // what its agents use
         let usage = m.usage();
         if !usage.is_empty() {
-            c = c.child(line(&self.rects, n(M_USAGE), 1.15).text_xs().font_weight(FontWeight::MEDIUM).text_color(p.dim).child(usage_header(&usage)));
+            c = c.child(line(&self.rects, n(M_USAGE), 1.15).typed(TypeStyle::Caption, p).font_weight(FontWeight::MEDIUM).text_color(p.dim).child(usage_header(&usage)));
             let all = self.all_usage.contains(&name);
             for (i, u) in usage.iter().enumerate().take(if all { 60 } else { USAGE_FIRST }) {
                 c = c.child(
@@ -619,14 +633,14 @@ impl MachinesView {
                                 .flex_col()
                                 .child(
                                     div()
-                                        .text_sm()
+                                        .typed(TypeStyle::Body, p)
                                         .text_color(if u.agent { p.text } else { p.dim })
                                         .when(u.agent, |d| d.font_weight(FontWeight::MEDIUM))
                                         .child(session_name(u)),
                                 )
-                                .when(!session_detail(u).is_empty(), |d| d.child(div().text_xs().text_color(p.dim).child(session_detail(u)))),
+                                .when(!session_detail(u).is_empty(), |d| d.child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(session_detail(u)))),
                         )
-                        .child(div().flex_none().text_sm().text_color(p.text).child(u.ram_mb.map(size).unwrap_or_else(|| "–".into()))),
+                        .child(div().flex_none().typed(TypeStyle::Body, p).text_color(p.text).child(u.ram_mb.map(size).unwrap_or_else(|| "–".into()))),
                 );
             }
             if usage.len() > USAGE_FIRST {
@@ -634,7 +648,7 @@ impl MachinesView {
                 c = c.child(
                     self.row(format!("machines-{place}-all").into(), n(M_SHOW_ALL), Some(Stop::ShowAll(name.clone())), keys_here, p, cx)
                         .pl(rems(1.75))
-                        .child(div().text_xs().text_color(p.accent).child(words)),
+                        .child(div().typed(TypeStyle::Caption, p).text_color(p.accent).child(words)),
                 );
             }
         }
@@ -660,11 +674,11 @@ impl MachinesView {
                                 .rounded(rems(0.4))
                                 .border_1()
                                 .border_color(p.edge)
-                                .text_sm()
+                                .typed(TypeStyle::Body, p)
                                 .text_color(if takes { p.text } else { p.dim })
                                 .child("› Open terminal"),
                         )
-                        .child(div().text_xs().text_color(p.dim).child(caption)),
+                        .child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(caption)),
                 ),
             );
         }
@@ -673,8 +687,10 @@ impl MachinesView {
             let open = self.is_open(&name, fold);
             c = c.child(
                 self.row(format!("machines-{place}-{title}").into(), n(off), Some(Stop::Fold(name.clone(), fold)), keys_here, p, cx)
-                    .child(div().flex_none().w(rems(0.8)).text_xs().text_color(p.dim).child(if open { "▾" } else { "▸" }))
-                    .child(div().text_sm().text_color(p.text).child(title)),
+                    // a DisclosureGroup in callout (ThreadListView.swift:766): its chevron, then its name
+                    .items_center()
+                    .child(div().flex_none().w(pt(12.)).flex().justify_center().child(icon(if open { "chevron.down" } else { "chevron.right" }).size(TypeStyle::Caption2.size()).weight(FontWeight::SEMIBOLD).color(p.dim)))
+                    .child(div().typed(TypeStyle::Callout, p).text_color(p.text).child(title)),
             );
             if open {
                 c = c.child(match fold {
@@ -699,11 +715,11 @@ impl MachinesView {
         let mut col = div().flex().flex_col().gap(rems(0.2)).pb(rems(0.3));
         if parts.is_empty() {
             let words = if self.shown.health.is_some() { format!("{machine} hasn't reported what it runs yet.") } else { "Loading…".into() };
-            return col.child(line(&self.rects, n(M_PARTS_WORDS), 1.4).text_sm().text_color(p.dim).child(words)).into_any_element();
+            return col.child(line(&self.rects, n(M_PARTS_WORDS), 1.4).typed(TypeStyle::Body, p).text_color(p.dim).child(words)).into_any_element();
         }
         let mut k = 0u64;
         for (title, rows) in parts_by_kind(&parts) {
-            col = col.child(div().pl(rems(2.0)).pt(rems(0.2)).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.dim).child(title));
+            col = col.child(div().pl(rems(2.0)).pt(rems(0.2)).typed(TypeStyle::Caption, p).font_weight(FontWeight::SEMIBOLD).text_color(p.dim).child(title));
             for (part, under) in rows {
                 if k >= 60 {
                     break;
@@ -716,10 +732,10 @@ impl MachinesView {
                                 .flex_1()
                                 .flex()
                                 .flex_col()
-                                .child(div().text_sm().text_color(p.text).child(part.name.clone().unwrap_or_else(|| part.id.clone())))
-                                .children(part_detail(&part).map(|d| div().text_xs().text_color(p.dim).child(d))),
+                                .child(div().typed(TypeStyle::Body, p).text_color(p.text).child(part.name.clone().unwrap_or_else(|| part.id.clone())))
+                                .children(part_detail(&part).map(|d| div().typed(TypeStyle::Caption, p).text_color(p.dim).child(d))),
                         )
-                        .child(div().flex_none().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(tone(p, t)).child(words)),
+                        .child(div().flex_none().typed(TypeStyle::Caption, p).font_weight(FontWeight::SEMIBOLD).text_color(tone(p, t)).child(words)),
                 );
                 k += 1;
             }
@@ -735,13 +751,13 @@ impl MachinesView {
             let mut r = 0u64;
             for (i, (title, list)) in rule_lists(l).into_iter().enumerate() {
                 let mut g = div().relative().flex().flex_col().gap(rems(0.1)).pl(rems(2.0)).pr(rems(0.6)).child(track(&self.rects, n(M_LIST0 + i as u64)));
-                g = g.child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.dim).child(title));
+                g = g.child(div().typed(TypeStyle::Caption, p).font_weight(FontWeight::SEMIBOLD).text_color(p.dim).child(title));
                 if list.is_empty() {
-                    g = g.child(div().text_sm().text_color(alpha(p.dim, 0.7)).child("None"));
+                    g = g.child(div().typed(TypeStyle::Body, p).text_color(alpha(p.dim, 0.7)).child("None"));
                 }
                 for rule in list {
                     let builtin = rule == "$defaults";
-                    let mut el = div().relative().text_sm().text_color(if builtin { p.dim } else { p.text });
+                    let mut el = div().relative().typed(TypeStyle::Body, p).text_color(if builtin { p.dim } else { p.text });
                     if !builtin {
                         el = el.font_family("Menlo");
                     }
@@ -755,7 +771,7 @@ impl MachinesView {
             }
         }
         let words = rules_words(machine, rules.as_ref()).unwrap_or_else(|| "Loading…".into());
-        col.child(line(&self.rects, n(M_RULES_WORDS), 1.4).text_xs().text_color(p.dim).child(words)).into_any_element()
+        col.child(line(&self.rects, n(M_RULES_WORDS), 1.4).typed(TypeStyle::Caption, p).text_color(p.dim).child(words)).into_any_element()
     }
 
     fn agents_el(&self, keys_here: bool, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -768,17 +784,20 @@ impl MachinesView {
             let at = e.at.as_option().map(|t| t.seconds).unwrap_or(0);
             c = c.child(
                 self.row(format!("machines-agent-{i}").into(), A_AGENT0 + i as u64, Some(Stop::Agent(i)), keys_here, p, cx)
-                    .child(div().flex_none().w(rems(1.4)).text_color(p.accent).child(if e.what == pb::telemetry_event::What::WHAT_SPAWNED { "✦" } else { "+" }))
+                    // AgentEventRow (TelemetryView.swift:413): its symbol in the accent, 24 wide
+                    .child(div().flex_none().w(pt(24.)).flex().justify_center().child(
+                        icon(if e.what == pb::telemetry_event::What::WHAT_SPAWNED { "sparkles" } else { "person.crop.circle.badge.plus" }).color(p.accent),
+                    ))
                     .child(
                         div()
                             .flex_1()
                             .flex()
                             .flex_col()
                             .gap(rems(0.1))
-                            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(agent_headline(e)))
-                            .child(div().text_xs().text_color(p.dim).child(agent_detail(e))),
+                            .child(div().typed(TypeStyle::Body, p).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(agent_headline(e)))
+                            .child(div().typed(TypeStyle::Subheadline, p).text_color(p.dim).line_clamp(2).child(agent_detail(e))),
                     )
-                    .child(div().flex_none().text_xs().font_family("Menlo").text_color(p.dim).child(event_time(at, s.now))),
+                    .child(div().flex_none().mono(TypeStyle::Caption).text_color(p.dim).child(event_time(at, s.now))),
             );
         }
         Some(
@@ -787,7 +806,7 @@ impl MachinesView {
                 .child(
                     div()
                         .relative()
-                        .text_xs()
+                        .typed(TypeStyle::Caption, p)
                         .text_color(p.dim)
                         .child(track(&self.rects, A_NEW_FOOT))
                         .child(format!("The last {NEW_AGENT_DAYS} days. Telemetry has every day.")),
@@ -812,21 +831,13 @@ impl Render for MachinesView {
         a11y::request(window, cx);
         let p = palette(cx).clone();
         let keys_here = self.focus.is_focused(window);
-        let mut col = div().flex().flex_col().gap(rems(1.4)).w_full().max_w(rems(40.0)).px(rems(1.25)).py(rems(1.0));
-        col = col.child(
-            div()
-                .relative()
-                .text_size(rems(1.8))
-                .font_weight(FontWeight::BOLD)
-                .text_color(p.text)
-                .child(track(&self.rects, A_TITLE))
-                .child("Machines"),
-        );
+        // the inset list across the panel, its sections one under another; its title is the panel's (ThreadListView.swift:787)
+        let mut col = div().flex().flex_col().gap(pt(Space::L)).w_full().px(pt(Shell::ROW_INSET)).py(pt(Space::S));
         col = col.child(self.status_el(keys_here, &p, cx));
         col = col.child(self.upkeep_el(&p));
         let mut ms = heading(&p, &self.rects, A_MACHINES, "Machines");
         if self.shown.machines.is_empty() && self.shown.loaded {
-            ms = ms.child(card(&p).child(line(&self.rects, A_NO_MACHINES, 0.).py(rems(0.35)).text_sm().text_color(p.dim).child("No machine has checked in yet.")));
+            ms = ms.child(card(&p).child(line(&self.rects, A_NO_MACHINES, 0.).py(pt(Space::XS)).typed(TypeStyle::Body, &p).text_color(p.dim).child("No machine has checked in yet.")));
         }
         let machines = self.shown.machines.clone();
         for (place, m) in machines.iter().enumerate().take(MACHINES_MAX) {
@@ -885,9 +896,6 @@ impl Screen for MachinesView {
         let s = &self.shown;
         let picked = |stop: Stop| self.at.as_ref() == Some(&stop);
         let mut kids = vec![];
-        let mut t = Node::new(Role::Heading);
-        t.set_label("Machines");
-        kids.extend(put(&mut nodes, A_TITLE, t));
 
         // Status / Needs attention
         let mut sk = vec![];
