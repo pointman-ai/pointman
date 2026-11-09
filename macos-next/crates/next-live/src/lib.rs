@@ -570,7 +570,11 @@ fn load_loop(shared: Arc<Shared>, client: Client, rx: Receiver<Want>) {
             st.asked.remove(&want);
             match result {
                 Ok(()) => st.error = None,
-                Err(e) => st.error = Some(e),
+                Err(e) => {
+                    // (said where a person can find it: the app has nowhere to show it yet)
+                    eprintln!("pointman-next: {want:?}: {e}");
+                    st.error = Some(e)
+                }
             }
             shared.changed();
         }
@@ -718,11 +722,29 @@ fn lists(shared: &Shared, client: &Client) -> Result<(), String> {
     Ok(())
 }
 
+/// Core gives at most this many threads a page (ListThreads refuses more: "page.limit: 1 to 100").
+const THREADS_PAGE: i32 = 100;
+/// A channel's newest threads kept: two pages.
+const THREADS_KEPT: usize = 200;
+
+/// A channel's threads, newest first: a page at a time, up to THREADS_KEPT.
 fn threads(shared: &Shared, client: &Client, channel: &str) -> Result<(), String> {
-    let mut got: pb::ListThreadsResponse =
-        call(client, "ListThreads", json!({"channel": ws(channel), "page": {"limit": 200}}))?;
-    got.threads.sort_by_key(|t| std::cmp::Reverse(secs(t)));
-    shared.state.lock().unwrap().threads.insert(channel.to_string(), got.threads);
+    let mut all = vec![];
+    let mut after: Option<String> = None;
+    while all.len() < THREADS_KEPT {
+        let mut page = json!({"limit": THREADS_PAGE});
+        if let Some(a) = &after {
+            page["after"] = json!(a);
+        }
+        let got: pb::ListThreadsResponse = call(client, "ListThreads", json!({"channel": ws(channel), "page": page}))?;
+        all.extend(got.threads);
+        match got.page.next.clone() {
+            Some(n) if !n.is_empty() => after = Some(n),
+            _ => break,
+        }
+    }
+    all.sort_by_key(|t| std::cmp::Reverse(secs(t)));
+    shared.state.lock().unwrap().threads.insert(channel.to_string(), all);
     Ok(())
 }
 
@@ -2181,6 +2203,49 @@ mod tests {
         let (first, then) = rx.recv_timeout(Duration::from_secs(20)).expect("post_count locked the board up");
         assert_eq!(first, 0, "not loaded yet");
         assert_eq!(then, 1, "asked for, then counted");
+    }
+
+    /// Core gives at most 100 threads a page and refuses more (ListThreads: "page.limit: 1 to 100"). A channel's 150
+    /// come in two pages core takes, and the first load goes on to the inbox after them: a refused page once stopped it
+    /// there, and the board showed no threads, no inbox and its Mac offline.
+    #[test]
+    fn a_channels_threads_come_in_pages_core_takes_and_the_first_load_goes_on_to_the_inbox() {
+        let (url, seen) = next_device::stand_in::core(|method, path, _| {
+            let (route, query) = path.split_once('?').unwrap_or((path, ""));
+            let arg = |key: &str| {
+                query.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| k.ends_with(key)).map(|(_, v)| v.to_string()))
+            };
+            match (method, route) {
+                ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                ("GET", "/v1/workspaces/ws_1/channels") => {
+                    (200, json!({"channels": [{"id": "ch_2", "kind": "KIND_CHANNEL", "name": "board-eng"}]}))
+                }
+                ("GET", r) if r.ends_with("/threads") => {
+                    let limit: usize = arg("limit").and_then(|l| l.parse().ok()).unwrap_or(50);
+                    if limit > 100 {
+                        return (422, json!({"error": {"code": "invalid_request", "message": "page.limit: 1 to 100"}}));
+                    }
+                    let start: usize = arg("after").and_then(|a| a.trim_start_matches("thr_").parse().ok()).unwrap_or(0);
+                    let end = (start + limit).min(150);
+                    let threads: Vec<Value> =
+                        (start + 1..=end).map(|i| json!({"id": format!("thr_{i}"), "title": format!("t{i}"), "channel": {"id": "ch_2"}})).collect();
+                    let page = if end < 150 { json!({"next": format!("thr_{end}")}) } else { json!({}) };
+                    (200, json!({"threads": threads, "page": page}))
+                }
+                ("GET", r) if r.contains("inbox") => {
+                    (200, json!({"items": [{"post": {"id": "post_1", "thread": {"id": "thr_140"}}}]}))
+                }
+                _ => (200, json!({})),
+            }
+        });
+        let b = LiveBoard::open(&url, "tok");
+        wait_for("the first load", || b.loaded());
+        assert_eq!(b.threads("ch_2").len(), 150, "both pages");
+        let asked: Vec<String> =
+            seen.lock().unwrap().iter().filter(|(m, p, _)| m == "GET" && p.contains("/threads")).map(|(_, p, _)| p.clone()).collect();
+        assert_eq!(asked.len(), 2, "{asked:?}");
+        assert!(asked[1].contains("after=thr_100"), "{asked:?}");
+        assert_eq!(b.inbox().iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["thr_140"], "the inbox, after the threads");
     }
 
     /// A break says the stream is down; anything heard from core after (an event, a frame, a reconnect's gap) says

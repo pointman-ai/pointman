@@ -21,10 +21,11 @@ pub(crate) struct Read {
     pub posts: Vec<pb::FilePost>,
 }
 
-/// Swift's pages: 500 notes a call, 200 posts.
+/// Core's largest pages: 500 notes a call (ListNotes), 50 posts (ListFilePosts refuses more: "page.limit: from 1 to
+/// 50"; Swift asks 200).
 const NOTES_PAGE: i32 = 500;
-const POSTS_PAGE: i32 = 200;
-/// The most pages read of either (a file on 10,000 posts is 50 calls).
+const POSTS_PAGE: i32 = 50;
+/// The most pages read of either (a file on 2,500 posts is 50 calls).
 const MOST_PAGES: usize = 50;
 
 /// A thread's files (Want::ThreadFiles).
@@ -302,7 +303,7 @@ mod tests {
         assert_eq!(notes.len(), 2, "two pages");
         assert!(notes[0].contains("file=file_7") && notes[0].contains("limit=500"), "{notes:?}");
         assert!(notes[1].contains("after=n2"), "{notes:?}");
-        assert!(reads(&seen, "/files/file_7/posts")[0].contains("limit=200"));
+        assert!(reads(&seen, "/files/file_7/posts")[0].contains("limit=50"), "core's most a page");
     }
 
     #[test]
