@@ -1567,7 +1567,7 @@ impl Root {
         .detach();
     }
 
-    /// A sidebar row's panel (Pinned, Machines; the Mac app's panelRow, Panels.openList): the panel showing it comes
+    /// A sidebar row's panel (Pinned, Machines, Extensions; the Mac app's panelRow, Panels.openList): the panel showing it comes
     /// forward with the keys, else a new one opens beside the focused panel on its roomier side, with the keys. From a
     /// screen (Traces, Files…) the window first goes back to its panels, where it was.
     pub fn open_side_panel(&mut self, which: super::sidebar::SidePanel, window: &mut Window, cx: &mut Context<Self>) {
@@ -1576,6 +1576,7 @@ impl Root {
         let shows = |p: Option<&Panel>| match which {
             SidePanel::Pinned => matches!(p, Some(Panel::Pinned(_))),
             SidePanel::Machines => matches!(p, Some(Panel::Machines(_))),
+            SidePanel::Extensions => matches!(p, Some(Panel::Panes(_))),
         };
         let there = self.panels.tiles.leaves().iter().find(|t| shows(t.content.key().and_then(|k| self.panels.held.get(&k)))).map(|t| t.id);
         match there {
@@ -1587,6 +1588,7 @@ impl Root {
                 let kind = match which {
                     SidePanel::Pinned => Kind::Pinned,
                     SidePanel::Machines => Kind::Machines,
+                    SidePanel::Extensions => Kind::Extensions,
                 };
                 let Some(panel) = self.make_panel(kind, window, cx) else { return };
                 let axis = self.room_for_new();
