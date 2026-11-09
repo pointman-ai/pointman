@@ -2,29 +2,45 @@
 //! one row to the next dirties this small view and the window's root, and leaves the cached thread view (and its
 //! 15 ms of layout) alone. Before, each row's `.hover()` styling notified the whole `ThreadView`.
 
-use gpui::{Bounds, Context, IntoElement, Pixels, Render, Window, anchored, deferred, div, point, prelude::*};
-use next_theme::palette;
-use next_theme::tokens::{Space, TypeStyle, Typed, pt};
+use std::rc::Rc;
 
+use gpui::{App, Bounds, Context, IntoElement, Pixels, Render, SharedString, Window, anchored, deferred, div, point, prelude::*};
+use next_theme::palette;
+use next_theme::tokens::{Space, TypeStyle, Typed, alpha, pt};
+
+use crate::ctx::PostEvent;
 use crate::post::{COLUMN, FACE};
 use crate::text::with_alpha;
 
-/// The hovered row: its place in the window, and the time its gutter shows (a post that continues the one above).
+/// The hovered row: its place in the window, its post, and the time its gutter shows (a post that continues the one
+/// above).
 #[derive(Clone, Debug, PartialEq)]
 pub struct HoverRow {
     pub ix: usize,
     pub bounds: Bounds<Pixels>,
     pub time: Option<String>,
+    /// its post's id: the quick reactions react to it
+    pub post: String,
 }
+
+/// The quick reactions on a hovered post's corner (MessageViews.swift:236 and :396: the first four)
+pub const QUICK_REACTIONS: [&str; 4] = ["👍", "👀", "✅", "❤️"];
 
 #[derive(Default)]
 pub struct RowHover {
     row: Option<HoverRow>,
+    /// where a quick reaction goes: the thread's events (`ThreadView::on_event`)
+    emit: Option<Rc<dyn Fn(PostEvent, &mut App)>>,
 }
 
 impl RowHover {
     pub fn row(&self) -> Option<&HoverRow> {
         self.row.as_ref()
+    }
+
+    /// what a quick reaction's click asks, and of whom
+    pub fn set_emit(&mut self, emit: Rc<dyn Fn(PostEvent, &mut App)>) {
+        self.emit = Some(emit);
     }
 
     /// Moves the highlight; draws again only when the row changed.
@@ -50,17 +66,61 @@ impl Render for RowHover {
                     .px(pt(Space::L))
                     .py(pt(3.))
                     .bg(with_alpha(p.text, 0.04))
-                    // a post under one by the same person: its time in its face's room, as post.rs leaves it
-                    // (MessageViews.swift:283: mono caption2, tertiary)
-                    .when_some(r.time, |d, t| {
-                        d.child(
-                            div().w_full().max_w(pt(COLUMN)).flex().gap(pt(10.)).child(
-                                div().flex_none().w(pt(FACE)).pt(pt(3.)).mono(TypeStyle::Caption2).text_color(p.faint).child(t),
-                            ),
-                        )
-                    }),
+                    .child(
+                        div()
+                            .relative()
+                            .w_full()
+                            .max_w(pt(COLUMN))
+                            .flex()
+                            .gap(pt(10.))
+                            // a post under one by the same person: its time in its face's room, as post.rs leaves it
+                            // (MessageViews.swift:283: mono caption2, tertiary)
+                            .when_some(r.time, |d, t| {
+                                d.child(div().flex_none().w(pt(FACE)).pt(pt(3.)).mono(TypeStyle::Caption2).text_color(p.faint).child(t))
+                            })
+                            .when_some(self.emit.clone(), |d, emit| d.child(actions(&r.post, emit, p))),
+                    ),
             ),
         )
         .into_any_element()
     }
+}
+
+/// Slack's way, as MessageRow has it (MessageViews.swift:393): the quick reactions in a small bar over the post's
+/// top corner, on the surface with a hairline and a soft shadow. At the row's top, inside it, so reaching for it keeps
+/// the post hovered. (Its ⋯ menu waits for Next's post menu.)
+fn actions(post: &str, emit: Rc<dyn Fn(PostEvent, &mut App)>, p: &next_theme::Palette) -> impl IntoElement + use<> {
+    let mut bar = div()
+        .absolute()
+        .top(pt(-3.))
+        .right_0()
+        .flex()
+        .items_center()
+        .px(pt(Space::XS))
+        .py(pt(2.))
+        .rounded(pt(7.))
+        .bg(p.surface)
+        .border_1()
+        .border_color(alpha(p.text, 0.1))
+        .shadow_sm();
+    for e in QUICK_REACTIONS {
+        let (emit, post) = (emit.clone(), post.to_string());
+        bar = bar.child(
+            div()
+                .id(SharedString::from(format!("hover-react-{e}")))
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(pt(26.))
+                .h(pt(24.))
+                .rounded(pt(5.))
+                .cursor_pointer()
+                .hover(|d| d.bg(alpha(p.text, 0.08)))
+                .typed(TypeStyle::Body, p)
+                .line_height(gpui::relative(1.3))
+                .child(e)
+                .on_click(move |_, _, cx| emit(PostEvent::React { post: post.clone(), emoji: e.to_string() }, cx)),
+        );
+    }
+    bar
 }

@@ -120,6 +120,9 @@ impl ThreadView {
         // Show more and the status pill are kept while the app runs, for every view: one opened elsewhere draws here too
         cx.observe_global::<fold::OpenPosts>(|_, cx| cx.notify()).detach();
         cx.observe_global::<status::StatusPills>(|_, cx| cx.notify()).detach();
+        let hover = cx.new(|_| hover::RowHover::default());
+        let emit = ctx.on_event.clone();
+        hover.update(cx, |h, _| h.set_emit(emit));
         let mut v = ThreadView {
             board,
             thread: None,
@@ -131,7 +134,7 @@ impl ThreadView {
             list,
             focus: cx.focus_handle(),
             handler,
-            hover: cx.new(|_| hover::RowHover::default()),
+            hover,
             side_of: None,
             channel_title: String::new(),
             files: 0,
@@ -186,7 +189,7 @@ impl ThreadView {
                     let at = self.posts[ix].created_at.as_option().map(|t| t.seconds).unwrap_or(0);
                     fmt::clock(at)
                 });
-                return Some(hover::HoverRow { ix, bounds: b, time });
+                return Some(hover::HoverRow { ix, bounds: b, time, post: self.posts[ix].id.clone() });
             }
             if b.top() > pos.y {
                 break;
