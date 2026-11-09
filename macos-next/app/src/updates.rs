@@ -60,6 +60,7 @@ impl Root {
         self.refs = None;
         let feed = self.updater.begin(true, jiff::Timestamp::now());
         self.update_shown = Some(Instant::now());
+        self.redraw_when_armed(window, cx);
         window.focus(&self.focus);
         self.publish_updates(cx);
         if let Some(feed) = feed {
@@ -109,6 +110,7 @@ impl Root {
         }
         self.updater.offer();
         self.update_shown = Some(Instant::now());
+        self.redraw_when_armed(window, cx);
         window.focus(&self.focus);
         cx.notify();
         true
@@ -136,6 +138,15 @@ impl Root {
         if cx.try_global::<next_settings::rows::Updates>() != Some(&now) {
             cx.set_global(now);
         }
+    }
+
+    /// The prompt drawn again once its wait is over, so OK shows it answers without a key or the pointer moving first.
+    fn redraw_when_armed(&self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(next_updates::ARM_AFTER).await;
+            let _ = this.update_in(cx, |_, _, cx| cx.notify());
+        })
+        .detach();
     }
 
     /// Whether ↩ and Esc answer the prompt yet: a build that's out waits 1.2 s after it shows; the rest answer at once.
