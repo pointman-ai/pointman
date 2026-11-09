@@ -39,8 +39,9 @@ pub fn activates_at_launch(no_activate: Option<&str>) -> bool {
     !matches!(no_activate.map(str::trim), Some("1" | "true" | "yes"))
 }
 
-/// The keys.toml actions `POINTMAN_NEXT_OPEN` names, read once at launch: a sheet or picker up over the window from
-/// the start, for a still of it taken without pressing its keys. Unset or unknown: None, nothing opens.
+/// The keys.toml actions `POINTMAN_NEXT_OPEN` names, read once at launch: a sheet or picker up over the window, or the
+/// Settings window beside it, from the start, for a still of it taken without pressing its keys. Unset or unknown:
+/// None, nothing opens.
 pub fn opens_at_launch(open: Option<&str>) -> Option<&'static str> {
     Some(match open?.trim() {
         "jump" => "go.jump",
@@ -50,6 +51,7 @@ pub fn opens_at_launch(open: Option<&str>) -> Option<&'static str> {
         "new-dm" => "new.dm",
         "shortcuts" => "view.shortcuts",
         "update" => "app.check_updates",
+        "settings" => "settings.open",
         _ => return None,
     })
 }
@@ -171,6 +173,15 @@ mod open_tests {
     fn update_opens_the_update_prompt(cx: &mut TestAppContext) {
         let (root, cx) = launched(cx, "update");
         root.read_with(cx, |r, _| assert!(r.updater.prompting && r.updater.asked, "Check for Updates…'s prompt"));
+    }
+
+    #[gpui::test]
+    fn settings_opens_the_settings_window(cx: &mut TestAppContext) {
+        // the Settings window attaches to AppKit's accessibility, which the test platform's windows don't have: off, as
+        // POINTMAN_NEXT_A11Y=0 has it (only `a11y::attach` reads it, and the tests' own windows don't call that)
+        unsafe { std::env::set_var("POINTMAN_NEXT_A11Y", "0") };
+        let (_, cx) = launched(cx, "settings");
+        assert_eq!(cx.update(|_, cx| cx.windows().len()), 2, "Settings beside the main window");
     }
 }
 
