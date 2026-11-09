@@ -6,6 +6,7 @@
 
 use gpui::{AnyElement, Context, FontWeight, Window, div, prelude::*, rems};
 use next_actions::Keys;
+use next_reply::looks::{self, pt};
 use next_theme::palette;
 use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
 use next_ui::track;
@@ -133,37 +134,51 @@ impl Root {
         let groups = groups(&self.keys);
         let width = f32::from(window.viewport_size().width) / f32::from(window.rem_size());
         let count = if width >= 74. { 4 } else if width >= 56. { 3 } else { 2 };
-        let cap = |k: &str| div().px(rems(0.4)).py(rems(0.1)).rounded(rems(0.3)).bg(next_posts::text::with_alpha(p.text, 0.12)).font_weight(FontWeight::SEMIBOLD).text_xs().child(k.to_string());
-        let mut cols = div().flex().gap(rems(1.6)).items_start();
+        // a cap each way of pressing it: mono callout, semibold, on 14% grey at r5 (JumpSheet.swift:466)
+        let cap = |k: &str| {
+            div()
+                .px(pt(6.))
+                .py(pt(2.))
+                .rounded(pt(5.))
+                .bg(looks::secondary(&p, 0.14))
+                .font_family(looks::MONO)
+                .text_size(pt(looks::CALLOUT))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(k.to_string())
+        };
+        let mut cols = div().flex().gap(pt(28.)).items_start();
         for col in columns(&groups, count) {
-            let mut c = div().flex_1().min_w_0().flex().flex_col().gap(rems(1.0));
+            let mut c = div().flex_1().min_w_0().flex().flex_col().gap(pt(16.));
             for i in col {
                 let (title, lines) = &groups[i];
-                let mut g = div().relative().flex().flex_col().gap(rems(0.35)).child(track(&self.rects, A_KEYMAP_GROUP0 + i as u64));
-                g = g.child(div().font_weight(FontWeight::SEMIBOLD).child(title.clone()));
+                let mut g = div().relative().flex().flex_col().gap(pt(6.)).child(track(&self.rects, A_KEYMAP_GROUP0 + i as u64));
+                g = g.child(div().text_size(pt(looks::HEADLINE)).font_weight(looks::SEMIBOLD).child(title.clone()));
                 for l in lines {
                     g = g.child(
                         div()
                             .flex()
-                            .gap(rems(0.6))
-                            .child(div().w(rems(7.4)).flex_none().flex().flex_wrap().gap(rems(0.25)).children(l.keys.iter().map(|k| cap(k))))
-                            .child(div().flex_1().text_xs().text_color(p.dim).child(l.what.clone())),
+                            .items_baseline()
+                            .gap(pt(10.))
+                            .child(div().w(pt(118.)).flex_none().flex().flex_wrap().gap(pt(4.)).children(l.keys.iter().map(|k| cap(k))))
+                            .child(div().flex_1().text_size(pt(looks::CALLOUT)).font_weight(looks::MEDIUM).text_color(p.dim).child(l.what.clone())),
                     );
                 }
                 c = c.child(g);
             }
             cols = cols.child(c);
         }
-        let button = |id: &'static str, node: u64, label: &'static str| {
+        // Done: a plain push button; Change Keys…: the default one, filled as Tokens.swift's inkButton
+        let button = |id: &'static str, node: u64, label: &'static str, primary: bool| {
             div()
                 .id(id)
                 .relative()
-                .px(rems(0.8))
-                .py(rems(0.25))
-                .rounded(rems(0.4))
-                .border_1()
-                .border_color(p.edge)
+                .px(pt(10.))
+                .py(pt(3.))
+                .rounded(pt(looks::RADIUS_CHIP))
+                .text_size(pt(looks::BODY))
                 .cursor_pointer()
+                .bg(if primary { p.highlight } else { looks::quaternary(&p) })
+                .text_color(if primary { p.top } else { p.text })
                 .child(track(&self.rects, node))
                 .child(label)
         };
@@ -173,10 +188,10 @@ impl Root {
             .w(rems((width - 3.).clamp(36., 77.)))
             .max_h(rems(53.))
             .mt(rems(2.))
-            .p(rems(1.4))
+            .p(pt(22.))
             .flex()
             .flex_col()
-            .gap(rems(0.9))
+            .gap(pt(14.))
             .rounded_lg()
             .border_1()
             .border_color(p.edge)
@@ -187,8 +202,8 @@ impl Root {
                 div()
                     .flex()
                     .items_center()
-                    .child(div().flex_1().text_size(rems(1.3)).font_weight(FontWeight::BOLD).child("Keyboard shortcuts"))
-                    .child(button("keymap-done", A_KEYMAP_DONE, "Done").on_click(cx.listener(|r, _, _, cx| {
+                    .child(div().flex_1().text_size(pt(looks::TITLE2)).font_weight(FontWeight::BOLD).child("Keyboard shortcuts"))
+                    .child(button("keymap-done", A_KEYMAP_DONE, "Done", false).on_click(cx.listener(|r, _, _, cx| {
                         r.keymap = false;
                         cx.notify();
                     }))),
@@ -198,8 +213,8 @@ impl Root {
                 div()
                     .flex()
                     .items_center()
-                    .child(div().flex_1().text_xs().text_color(p.dim).child("Every one of these is yours to change, in Settings › Keys."))
-                    .child(button("keymap-change", A_KEYMAP_CHANGE, "Change Keys…").on_click(cx.listener(|r, _, window, cx| {
+                    .child(div().flex_1().text_size(pt(looks::CALLOUT)).font_weight(looks::MEDIUM).text_color(p.dim).child("Every one of these is yours to change, in Settings › Keys."))
+                    .child(button("keymap-change", A_KEYMAP_CHANGE, "Change Keys…", true).on_click(cx.listener(|r, _, window, cx| {
                         r.keymap = false;
                         r.run("settings.open", window, cx);
                         cx.notify();

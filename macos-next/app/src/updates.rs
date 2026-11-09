@@ -9,7 +9,8 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, Context, Focusable, FontWeight, Window, div, prelude::*, rems};
+use gpui::{AnyElement, Context, Focusable, Window, div, prelude::*, rems};
+use next_reply::looks::{self, pt};
 use next_theme::palette;
 use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
 use next_ui::track;
@@ -181,14 +182,17 @@ impl Root {
             Button::Hide => "Hide",
         };
         let armed = self.update_armed();
+        // OK: the default button, filled as Tokens.swift's inkButton once its keys answer; Hide: a plain one
+        let primary = matches!(self.updater.button(), Button::Ok);
         let button = div()
             .id("update-ok")
             .relative()
-            .px(rems(1.0))
-            .py(rems(0.25))
-            .rounded(rems(0.4))
-            .border_1()
-            .border_color(p.edge)
+            .px(pt(10.))
+            .py(pt(3.))
+            .rounded(pt(looks::RADIUS_CHIP))
+            .text_size(pt(looks::BODY))
+            .when(primary && armed, |d| d.bg(p.highlight).text_color(p.top))
+            .when(!primary || !armed, |d| d.bg(looks::quaternary(&p)))
             .when(armed, |d| d.cursor_pointer())
             .when(!armed, |d| d.text_color(p.dim))
             .child(track(&self.rects, A_UPDATE_OK))
@@ -202,12 +206,12 @@ impl Root {
         let sheet = div()
             .id("update-prompt")
             .relative()
-            .w(rems(28.75))
+            .w(pt(460.))
             .mt(rems(2.))
-            .p(rems(1.4))
+            .p(pt(22.))
             .flex()
             .flex_col()
-            .gap(rems(1.1))
+            .gap(pt(18.))
             .rounded_lg()
             .border_1()
             .border_color(p.edge)
@@ -218,15 +222,15 @@ impl Root {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(rems(0.5))
-                    .child(div().font_weight(FontWeight::BOLD).child(self.updater.title()))
-                    .child(div().text_color(p.dim).child(self.updater.detail())),
+                    .gap(pt(8.))
+                    .child(div().text_size(pt(looks::HEADLINE)).font_weight(looks::SEMIBOLD).child(self.updater.title()))
+                    .child(div().text_size(pt(looks::BODY)).text_color(p.dim).child(self.updater.detail())),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .child(div().flex_1().text_xs().text_color(p.dim).when(self.updater.busy(), |d| d.child("Checking…")))
+                    .child(div().flex_1().text_size(pt(looks::CAPTION)).font_weight(looks::MEDIUM).text_color(p.dim).when(self.updater.busy(), |d| d.child("Checking…")))
                     .child(button),
             );
         // its own height, at the top: not stretched to the window's foot
