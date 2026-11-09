@@ -31,11 +31,20 @@ impl Root {
         crate::columns::toolbar(
             "list-toolbar",
             p,
-            Some(SharedString::from(self.place_title())),
+            Some(SharedString::from(self.list_title())),
             self.list_subtitle().map(SharedString::from),
             trailing,
             !self.sidebar_shown,
         )
+    }
+
+    /// The toolbar's title (ThreadListView.swift:92 `channel?.title`): a channel's "#pm-velocity", as core's channel
+    /// title has it (server/app.py `channel_out`); a direct message's people and the other places by their names.
+    fn list_title(&self) -> String {
+        let title = self.place_title();
+        let Place::Channel(id) = &self.place else { return title };
+        let channel = self.board.borrow().channels().iter().find(|c| &c.id == id).is_some_and(|c| !next_board::is_dm(c));
+        if channel && !title.is_empty() { format!("#{title}") } else { title }
     }
 
     /// The toolbar's subtitle: a channel's "9 threads" (ThreadListView.swift:141), the Inbox's "3 new" (:572), Needs
