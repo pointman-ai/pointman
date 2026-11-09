@@ -2864,13 +2864,19 @@ mod tests {
     /// refresh, StaleBanner. Each draws.
     #[gpui::test]
     fn a_channels_list_says_whether_its_threads_are_loading_or_failed(cx: &mut TestAppContext) {
-        // (rows, what's in their place, the banner over them) for a channel whose threads' load is `load`
-        let shown = |cx: &mut TestAppContext, ch: &str, load: ListLoad| {
+        // (rows, what's in their place, the banner over them) for a channel whose threads' load is `load`; no channel:
+        // a new one, with no threads (every channel of the fixture has some)
+        let shown = |cx: &mut TestAppContext, ch: Option<&str>, load: ListLoad| {
+            let mut id = ch.unwrap_or_default().to_string();
             let board = next_board::fixture_with(|b| {
-                b.loads.insert(format!("threads:{ch}"), load.clone());
+                if ch.is_none() {
+                    id = next_board::Board::create_channel(b, "quiet", None).expect("a new channel").id;
+                }
+                b.loads.insert(format!("threads:{id}"), load.clone());
             });
+            assert!(ch.is_some() || board.borrow().threads(&id).is_empty(), "{id} has no threads");
             let (root, cx) = list_window(cx, board);
-            root.update(cx, |r, _| r.open_place(Place::Channel(ch.into())));
+            root.update(cx, |r, _| r.open_place(Place::Channel(id.clone())));
             assert_eq!(root.read_with(cx, |r, _| r.list_load()), load);
             let got = root.update(cx, |r, cx| (r.items.len(), r.list_empty(cx).is_some(), r.list_stale(&palette(cx).clone(), cx).is_some()));
             list_draw(cx);
@@ -2879,12 +2885,12 @@ mod tests {
         let refused = ListLoad::Failed { why: "page.limit: 1 to 100".into(), offline: false };
         let offline = ListLoad::Failed { why: "can't reach https://pointman.ai".into(), offline: true };
         // rows core couldn't refresh: they stay, with the banner over them
-        assert_eq!(shown(cx, "ch_3", refused.clone()), (3, false, true));
-        assert_eq!(shown(cx, "ch_3", offline.clone()), (3, false, true));
-        assert_eq!(shown(cx, "ch_3", ListLoad::Loaded), (3, false, false), "as core has them");
-        // no rows (#releases): Loading…, Can't load, You're offline, No threads yet; never the banner
+        assert_eq!(shown(cx, Some("ch_3"), refused.clone()), (3, false, true));
+        assert_eq!(shown(cx, Some("ch_3"), offline.clone()), (3, false, true));
+        assert_eq!(shown(cx, Some("ch_3"), ListLoad::Loaded), (3, false, false), "as core has them");
+        // no rows: Loading…, Can't load, You're offline, No threads yet; never the banner
         for load in [ListLoad::Loading, refused, offline, ListLoad::Loaded] {
-            assert_eq!(shown(cx, "ch_4", load.clone()), (0, true, false), "{load:?}");
+            assert_eq!(shown(cx, None, load.clone()), (0, true, false), "{load:?}");
         }
     }
 
