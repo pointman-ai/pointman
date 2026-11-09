@@ -49,12 +49,15 @@ pub enum Tone {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Row {
-    Item { place: Place, title: String, badge: Option<u32>, tone: Tone, icon: String, indent: u8 },
+    /// `new`: a channel or DM, and whether it has something new (SidebarChannelRow: semibold and primary, else quiet);
+    /// None for any other row. `mentions`: mentions of you there, drawn "@N" in red in place of the count (CountBadge)
+    /// `icon`: an SF Symbol's name, as the Mac app's row has it; a project's key; or "@", a DM's avatar
+    Item { place: Place, title: String, badge: Option<u32>, tone: Tone, icon: String, indent: u8, new: Option<bool>, mentions: u32 },
     /// opens its panel (brought forward, else opened where there's room) on ↩ or a click; ↑ ↓ only point at it, as the
     /// Mac app's panel rows
     Panel { panel: SidePanel, title: String, badge: Option<u32>, tone: Tone, icon: String },
-    /// Projects, Board, a group: folds
-    Heading { id: String, title: String, folded: bool, count: Option<usize> },
+    /// Projects, Board, a group: folds. A group's `unread` and `mentions` are its channels' (its badge while folded)
+    Heading { id: String, title: String, folded: bool, count: Option<usize>, unread: u32, mentions: u32 },
     /// "Direct messages": a label, not a row you can be on
     Label(String),
 }
@@ -93,31 +96,31 @@ pub fn rows(board: &dyn Board, folded: &HashSet<String>, machines: u32) -> Vec<R
     let counts = board.counts();
     let badge = |n: u32| (n > 0).then_some(n);
     let mut out = vec![
-        Row::Item { place: Place::Today, title: "Today".into(), badge: badge(counts.today_waiting), tone: Tone::NeedsYou, icon: "☀".into(), indent: 0 },
-        Row::Item { place: Place::Inbox, title: "Inbox".into(), badge: badge(counts.inbox_unread), tone: Tone::Plain, icon: "✉".into(), indent: 0 },
-        Row::Item { place: Place::NeedsYou, title: "Needs you".into(), badge: badge(counts.needs_you), tone: Tone::NeedsYou, icon: "!".into(), indent: 0 },
-        Row::Panel { panel: SidePanel::Pinned, title: "Pinned".into(), badge: None, tone: Tone::Plain, icon: "⌖".into() },
-        Row::Item { place: Place::Traces, title: "Traces".into(), badge: None, tone: Tone::Plain, icon: "≋".into(), indent: 0 },
-        Row::Item { place: Place::Telemetry, title: "Telemetry".into(), badge: None, tone: Tone::Plain, icon: "▥".into(), indent: 0 },
-        Row::Item { place: Place::Projects, title: "Project boards".into(), badge: None, tone: Tone::Plain, icon: "▦".into(), indent: 0 },
-        Row::Item { place: Place::Files, title: "Files".into(), badge: None, tone: Tone::Plain, icon: "▤".into(), indent: 0 },
-        Row::Item { place: Place::Workflows, title: "Workflows".into(), badge: None, tone: Tone::Plain, icon: "⇉".into(), indent: 0 },
-        Row::Item { place: Place::Terminals, title: "Terminals".into(), badge: None, tone: Tone::Plain, icon: "›_".into(), indent: 0 },
-        Row::Panel { panel: SidePanel::Machines, title: "Machines".into(), badge: badge(machines), tone: Tone::NeedsYou, icon: "▣".into() },
+        Row::Item { place: Place::Today, title: "Today".into(), badge: badge(counts.today_waiting), tone: Tone::NeedsYou, icon: "sun.horizon".into(), indent: 0, new: None, mentions: 0 },
+        Row::Item { place: Place::Inbox, title: "Inbox".into(), badge: badge(counts.inbox_unread), tone: Tone::Plain, icon: "tray".into(), indent: 0, new: None, mentions: 0 },
+        Row::Item { place: Place::NeedsYou, title: "Needs you".into(), badge: badge(counts.needs_you), tone: Tone::NeedsYou, icon: "hand.point.up.left".into(), indent: 0, new: None, mentions: 0 },
+        Row::Panel { panel: SidePanel::Pinned, title: "Pinned".into(), badge: None, tone: Tone::Plain, icon: "pin".into() },
+        Row::Item { place: Place::Traces, title: "Traces".into(), badge: None, tone: Tone::Plain, icon: "point.3.connected.trianglepath.dotted".into(), indent: 0, new: None, mentions: 0 },
+        Row::Item { place: Place::Telemetry, title: "Telemetry".into(), badge: None, tone: Tone::Plain, icon: "chart.bar.xaxis".into(), indent: 0, new: None, mentions: 0 },
+        Row::Item { place: Place::Projects, title: "Project boards".into(), badge: None, tone: Tone::Plain, icon: "chart.bar.doc.horizontal".into(), indent: 0, new: None, mentions: 0 },
+        Row::Item { place: Place::Files, title: "Files".into(), badge: None, tone: Tone::Plain, icon: "folder".into(), indent: 0, new: None, mentions: 0 },
+        Row::Item { place: Place::Workflows, title: "Workflows".into(), badge: None, tone: Tone::Plain, icon: "arrow.triangle.branch".into(), indent: 0, new: None, mentions: 0 },
+        Row::Item { place: Place::Terminals, title: "Terminals".into(), badge: None, tone: Tone::Plain, icon: "apple.terminal".into(), indent: 0, new: None, mentions: 0 },
+        Row::Panel { panel: SidePanel::Machines, title: "Machines".into(), badge: badge(machines), tone: Tone::NeedsYou, icon: "desktopcomputer".into() },
     ];
     let projects = board.projects();
     if !projects.is_empty() {
         let f = folded.contains("projects");
-        out.push(Row::Heading { id: "projects".into(), title: "Projects".into(), folded: f, count: None });
+        out.push(Row::Heading { id: "projects".into(), title: "Projects".into(), folded: f, count: None, unread: 0, mentions: 0 });
         if !f {
             for p in &projects {
                 let name = p.work.as_option().map(|w| w.title.clone()).unwrap_or_else(|| p.key.clone());
-                out.push(Row::Item { place: Place::Project(p.key.clone()), title: name, badge: None, tone: Tone::Plain, icon: p.key.clone(), indent: 1 });
+                out.push(Row::Item { place: Place::Project(p.key.clone()), title: name, badge: None, tone: Tone::Plain, icon: p.key.clone(), indent: 1, new: None, mentions: 0 });
             }
         }
     }
     let f = folded.contains("board");
-    out.push(Row::Heading { id: "board".into(), title: "Board".into(), folded: f, count: None });
+    out.push(Row::Heading { id: "board".into(), title: "Board".into(), folded: f, count: None, unread: 0, mentions: 0 });
     if !f {
         let channels = board.channels();
         let item = |c: &next_board::Channel, indent: u8| Row::Item {
@@ -125,8 +128,11 @@ pub fn rows(board: &dyn Board, folded: &HashSet<String>, machines: u32) -> Vec<R
             title: title(c),
             badge: badge(c.unread.max(0) as u32),
             tone: if c.mentions > 0 { Tone::NeedsYou } else { Tone::Plain },
-            icon: if is_dm(c) { "@".into() } else { "#".into() },
+            // an SF Symbol's name (Swift's), or "@" for a DM: the other member's avatar
+            icon: if is_dm(c) { "@".into() } else { "number".into() },
             indent,
+            new: Some(c.unread > 0),
+            mentions: c.mentions.max(0) as u32,
         };
         let mut grouped: HashSet<&str> = HashSet::new();
         for g in board.groups() {
@@ -137,7 +143,9 @@ pub fn rows(board: &dyn Board, folded: &HashSet<String>, machines: u32) -> Vec<R
             }
             let gid = format!("group:{}", g.name);
             let gf = folded.contains(&gid);
-            out.push(Row::Heading { id: gid, title: g.name.clone(), folded: gf, count: Some(members.len()) });
+            let unread = members.iter().map(|c| c.unread.max(0) as u32).sum();
+            let mentions = members.iter().map(|c| c.mentions.max(0) as u32).sum();
+            out.push(Row::Heading { id: gid, title: g.name.clone(), folded: gf, count: Some(members.len()), unread, mentions });
             if !gf {
                 out.extend(members.iter().map(|c| item(c, 1)));
             }
