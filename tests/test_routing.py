@@ -263,8 +263,11 @@ def test_a_post_goes_to_its_node_and_p1_decides_when_it_answers(env, monkeypatch
     assert env["c"].get(f"/v1/workspaces/ws_1/jobs/job_{job['id']}", headers=env["james"]).status_code == 404
     assert routing.ask_once(path, cursor)[1] == 0        # asked once
 
-    # the model's top is scene by a little, but the combiner weighs editor's being the last to post: P1 picks editor
-    answer(env, job["id"], p_reply=0.9, scores={"scene": 0.55, "editor": 0.45}, desc_source={"model": 1, "core": 1})
+    # the model's top is scene by a little, but the combiner weighs editor's being the last to post: P1 picks editor.
+    # Router 0.1.6's calibrated numbers are kept beside the raw ones (JEV-76): even a confidence far more sure of
+    # scene doesn't move the pick, as the combiner and the gate read only `scores` and `p_reply`
+    answer(env, job["id"], p_reply=0.9, scores={"scene": 0.55, "editor": 0.45}, desc_source={"model": 1, "core": 1},
+           confidence={"scene": 0.95, "editor": 0.05}, p_reply_calibrated=0.75)
     row = logged(env, mid)
     assert row["wakes"] == ["editor"] and row["case"] == "several agents" and row["input"] == "v1"
     assert row["gate_says"] is True and row["pick"] == ["editor"] and row["pick_online"] is True and not row["backup"]
@@ -273,6 +276,8 @@ def test_a_post_goes_to_its_node_and_p1_decides_when_it_answers(env, monkeypatch
     assert row["total_ms"] > 0 and row["load_ms"] == 0 and row["error"] is None
     assert row["desc_source"] == {"model": 1, "core": 1}       # whose descriptions the node's model read
     assert row["earlier"] is None                               # a router before 0.1.3 doesn't say
+    assert row["confidence"] == {"scene": 0.95, "editor": 0.05} and row["p_reply_calibrated"] == 0.75
+    assert row["p_reply"] == 0.9 and row["scores"] == {"scene": 0.55, "editor": 0.45}   # the raw ones, as sent
     assert json.loads(job_of(env, mid)["params"]) == {"post": f"post_{mid}"}    # its state, quoting the post, is gone
     counts = env["c"].get("/api/admin/routing", headers=env["admin"]).json()["counts"]
     assert counts["judged"] == 1 and counts["v1_vs_today"]["same"] == 1 and counts["nodes"] == ["nixos"]
@@ -290,11 +295,14 @@ def test_the_gate_and_a_pick_whose_machine_is_off(env, monkeypatch):
     thanks = reply(env, tid, "thanks both")
     routing.ask_once(path, cursor)
     answer(env, job_of(env, asked)["id"], p_reply=0.97, scores={"scene": 0.9, "editor": 0.2})
-    answer(env, job_of(env, thanks)["id"], p_reply=0.01, scores={})
+    # a calibrated number that isn't one (a share above 1, a bool) is None and doesn't fail the answer
+    answer(env, job_of(env, thanks)["id"], p_reply=0.01, scores={}, confidence={"scene": 1.5}, p_reply_calibrated=True)
     row = logged(env, asked)
     assert row["pick"] == ["scene"] and row["pick_online"] is False and row["backup"] == "editor"
+    assert row["confidence"] is None and row["p_reply_calibrated"] is None     # a router before 0.1.6 sends neither
     row = logged(env, thanks)
-    assert row["gate_says"] is False and row["pick"] == [] and row["pick_online"] is True
+    assert row["gate_says"] is False and row["pick"] == [] and row["pick_online"] is True and row["error"] is None
+    assert row["confidence"] is None and row["p_reply_calibrated"] is None
 
 
 def test_where_a_post_is_judged_and_why_not(env, monkeypatch):

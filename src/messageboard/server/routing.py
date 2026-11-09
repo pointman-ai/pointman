@@ -27,7 +27,9 @@ agent's inbox past it meanwhile.
 
 routing_log keeps, for each post, today's wakes (`woken`: everyone today's rule and the other wake rules would wake)
 beside the router's decision, which node judged it, how long it took, and what decided (`decided_by`: only for the
-posts it decides; a side thread's or a reply's is judged and logged, but in shadow, NULL). `report` reads it back.
+posts it decides; a side thread's or a reply's is judged and logged, but in shadow, NULL). It also keeps the node's
+calibrated numbers (router 0.1.6: `confidence` across the candidates, `p_reply_calibrated`), which nothing decides on:
+the gate and the combiner read the raw `p_reply` and `scores`. `report` reads it back.
 
 **What v1 reads is the bench's plan, not `plan`'s** (`bench_plan`): the previous post is the newest in the post's own
 stream (the main stream, or its side thread with that side thread's root), as v1 was trained and scored on WakeBench,
@@ -490,6 +492,12 @@ def _answer(result) -> tuple[dict | None, str | None]:
     number = lambda k: float(result[k]) if isinstance(result.get(k), (int, float)) \
         and not isinstance(result.get(k), bool) else None  # noqa: E731
     text = lambda k, n: str(result[k])[:n] if result.get(k) not in (None, "") else None   # noqa: E731
+    share = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1  # noqa: E731
+    # the node's calibrated numbers (router 0.1.6): kept beside the raw ones, never decided on, so a missing or bad one
+    # is None rather than a failed answer (a router before 0.1.6 sends neither)
+    conf = result.get("confidence")
+    conf = {str(k): float(v) for k, v in conf.items()} if isinstance(conf, dict) and conf \
+        and all(share(v) for v in conf.values()) else None
     return {"p_reply": float(p), "scores": {str(k): float(v) for k, v in scores.items()},
             "ms": number("ms"), "load_ms": number("load_ms"),
             "model": text("model", 40), "weights": text("weights_sha256", 12), "device": text("device", 12),
@@ -500,7 +508,10 @@ def _answer(result) -> tuple[dict | None, str | None]:
             # whose descriptions the model read: its own training text for agents it lists, core's for the rest
             "desc_source": {k: v for k, v in result["desc_source"].items()
                             if k in ("model", "core") and isinstance(v, int) and not isinstance(v, bool)}
-            if isinstance(result.get("desc_source"), dict) else None}, None
+            if isinstance(result.get("desc_source"), dict) else None,
+            "confidence": conf,
+            "p_reply_calibrated": float(result["p_reply_calibrated"]) if share(result.get("p_reply_calibrated"))
+            else None}, None
 
 
 def settle(conn, job) -> None:
@@ -533,12 +544,14 @@ def settle(conn, job) -> None:
         conn.execute("""UPDATE routing_log SET p_reply = ?, gate_says = CAST(? AS BIGINT) <> 0, pick = ?, backup = ?,
                             pick_online = CAST(? AS BIGINT) <> 0,
                             scores = ?, combined = ?, model = ?, weights = ?, device = ?, threads = ?, model_ms = ?,
-                            load_ms = ?, total_ms = ?, desc_source = ?, earlier = ?, decided_by = ?
+                            load_ms = ?, total_ms = ?, desc_source = ?, earlier = ?, confidence = ?,
+                            p_reply_calibrated = ?, decided_by = ?
                         WHERE message_id = ?""",
                      (answer["p_reply"], d["says"], json.dumps(d["pick"]), d["backup"], d["pick_online"],
                       json.dumps(answer["scores"]), json.dumps(d["combined"]), answer["model"], answer["weights"],
                       answer["device"], answer["threads"], answer["ms"], answer["load_ms"], total,
-                      db.dumps(answer["desc_source"]), answer["earlier"],
+                      db.dumps(answer["desc_source"]), answer["earlier"], db.dumps(answer["confidence"]),
+                      answer["p_reply_calibrated"],
                       decided_by({"p_reply": answer["p_reply"], "total_ms": total, "error": None, "node": row["node"]})
                       if decides(m) else None, row["message_id"]))
     conn.execute("UPDATE requests SET params = ? WHERE id = ?",
@@ -616,7 +629,9 @@ def report(conn, limit: int = 100) -> list[dict]:
                     "weights": r["weights"], "device": r["device"], "threads": r["threads"],
                     "scores": json.loads(r["scores"] or "{}"), "candidates": json.loads(r["candidates"]),
                     "model_ms": r["model_ms"], "load_ms": r["load_ms"], "total_ms": r["total_ms"],
-                    "desc_source": db.loads(r["desc_source"]), "earlier": r["earlier"], "error": r["error"],
+                    "desc_source": db.loads(r["desc_source"]), "earlier": r["earlier"],
+                    "confidence": db.loads(r["confidence"]), "p_reply_calibrated": r["p_reply_calibrated"],
+                    "error": r["error"],
                     "decided_by": r["decided_by"], "answered": answered})
     return out
 
