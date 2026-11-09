@@ -37,6 +37,7 @@ use gpui::{
 use next_actions::Action;
 use next_board::{Post, PostActivity, SharedBoard, StatusLine, Thread};
 use next_theme::palette;
+use next_theme::tokens::{TypeStyle, Typed, alpha, pt};
 use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
 use next_ui::{Rects, arect, forget};
@@ -66,6 +67,9 @@ pub struct ThreadView {
     hover: Entity<hover::RowHover>,
     /// a side thread's view: the post whose side thread it shows (Board::side_posts), else the thread's main stream
     side_of: Option<String>,
+    /// the header's where-line: its channel's name and how many files its posts hold (ThreadView.swift:612)
+    channel_title: String,
+    files: usize,
 }
 
 /// The screen: a thread's posts (the first thread of the first channel, until the app says which; the
@@ -130,6 +134,8 @@ impl ThreadView {
             handler,
             hover: cx.new(|_| hover::RowHover::default()),
             side_of: None,
+            channel_title: String::new(),
+            files: 0,
         };
         v.load(thread);
         v
@@ -232,7 +238,12 @@ impl ThreadView {
         let _s = gpui::frame_stats::span("ThreadView::load (board.posts etc.)");
         let b = self.board.borrow();
         let s1 = gpui::frame_stats::span("load: find the thread (all channels' threads cloned)");
-        self.thread = b.channels().iter().flat_map(|c| b.threads(&c.id)).find(|t| t.id == thread);
+        let channels = b.channels();
+        let found = channels.iter().find_map(|c| b.threads(&c.id).into_iter().find(|t| t.id == thread).map(|t| (c, t)));
+        (self.channel_title, self.thread) = match found {
+            Some((c, t)) => (next_board::title(c), Some(t)),
+            None => (String::new(), None),
+        };
         drop(s1);
         let s1 = gpui::frame_stats::span("load: board.posts");
         self.posts = match &self.side_of {
@@ -242,6 +253,10 @@ impl ThreadView {
         drop(s1);
         let s1 = gpui::frame_stats::span("load: activity + status");
         self.activity = b.activity(thread);
+        self.files = self.posts.iter().flat_map(|p| &p.blocks).map(|b| match &b.family {
+            Some(next_board::pb::__buffa::oneof::block::Family::Files(f)) => f.files.len(),
+            _ => 0,
+        }).sum();
         // who's at work is the thread's, under its main stream: not a side thread's
         self.status = if self.side_of.is_some() { vec![] } else { b.status(thread) };
         drop(s1);
@@ -423,7 +438,15 @@ impl Render for ThreadView {
         let p = palette(cx);
         let me = cx.entity();
         let title = self.thread.as_ref().map(|t| t.title.clone()).unwrap_or_default();
-        let count = self.posts.len();
+        let archived = self.thread.as_ref().is_some_and(|t| t.archived_at.as_option().is_some());
+        // board-eng · Thread 2255 · 13 replies · 2 files (ThreadView.swift:612's wherePieces)
+        let replies = self.posts.len().saturating_sub(1);
+        let mut where_ = vec![self.channel_title.clone(), format!("Thread {}", self.ctx.thread.trim_start_matches("thr_"))];
+        where_.push(format!("{replies} repl{}", if replies == 1 { "y" } else { "ies" }));
+        if self.files > 0 {
+            where_.push(format!("{} file{}", self.files, if self.files == 1 { "" } else { "s" }));
+        }
+        let where_ = where_.into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" · ");
         // one line is its row; more fold into the pill, their rows above it while it's open
         let status = if status::folds(&self.status) {
             let open = status::pill_open(cx, &self.ctx.thread, &self.status);
@@ -438,28 +461,61 @@ impl Render for ThreadView {
             .flex()
             .flex_col()
             .size_full()
+            // pinned above the posts: the title, then where the thread is (ThreadView.swift:546's titleBar), on the
+            // sky's top colour with a divider under it
             .child(
                 div()
                     .flex()
-                    .items_baseline()
-                    .gap(rems(0.6))
-                    .px(rems(1.0))
-                    .py(rems(0.6))
+                    .flex_col()
+                    .gap(pt(6.))
+                    .px(pt(16.))
+                    .pt(pt(12.))
+                    .pb(pt(8.))
+                    .bg(p.top)
                     .border_b_1()
                     .border_color(p.edge)
-                    .child(div().text_size(rems(1.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(title))
-                    .child(div().text_size(rems(0.75)).text_color(p.dim).child(format!("{count} posts"))),
+                    .child(div().typed(TypeStyle::Title2, &p).font_weight(gpui::FontWeight::BOLD).line_clamp(2).child(title))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(pt(6.))
+                            .typed(TypeStyle::Callout, &p)
+                            .text_color(p.dim)
+                            .child(where_)
+                            .when(archived, |d| {
+                                // ThreadArchive.swift:188's ArchivedMark
+                                d.child(
+                                    div()
+                                        .px(pt(7.))
+                                        .py(pt(2.))
+                                        .rounded_full()
+                                        .bg(alpha(p.dim, 0.12))
+                                        .typed(TypeStyle::Caption, &p)
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .child("Archived"),
+                                )
+                            }),
+                    ),
             )
             .child(
                 div().relative().flex_1().w_full().child(next_ui::track(&self.ctx.rects, A_ROOT)).child(
                 list(self.list.clone(), move |ix, _, cx| {
                     gpui::frame_stats::count("posts: item built");
                     let Some(item) = me.read(cx).item(ix) else { return div().into_any_element() };
-                    let selected = me.read(cx).selected == Some(ix);
+                    let selected = item.selected;
                     let el = post_view(&item, cx);
                     if selected {
+                        // picked with the keyboard: the accent at 12% behind it and a 3 pt bar down its leading edge,
+                        // over the row so nothing moves (MessageViews.swift:372)
                         let p = palette(cx);
-                        div().border_l_2().border_color(p.accent).child(el).into_any_element()
+                        div()
+                            .relative()
+                            .bg(alpha(p.accent, 0.12))
+                            .child(el)
+                            .child(div().absolute().left_0().top_0().bottom_0().w(pt(3.)).bg(p.accent))
+                            .into_any_element()
                     } else {
                         el
                     }
