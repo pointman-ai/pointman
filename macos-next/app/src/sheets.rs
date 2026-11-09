@@ -717,7 +717,7 @@ impl Root {
                             .cursor_pointer()
                             .when(on, |d| d.bg(alpha(p.highlight, Fill::CHIP)))
                             .child(track(&self.rects, A_SHEET_ROW0 + pos as u64))
-                            .child(next_posts::post::avatar(&m.name, agent, &p).size(pt(30.)).text_size(TypeStyle::Callout.rems()))
+                            .child(next_posts::post::face(&m.handle, &m.name, agent, 30., &p))
                             .child(
                                 div()
                                     .flex()

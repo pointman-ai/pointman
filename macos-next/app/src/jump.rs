@@ -131,14 +131,29 @@ fn channel_item(c: &next_board::Channel, me: &str, people: &[next_board::Member]
         String::new()
     };
     let what = if dm { DM.to_string() } else { plural(c.thread_count, "thread") };
-    // the channel's members are refs, by handle: the person's name is the board's
-    let other = c.members.iter().find(|m| m.name != me).or(c.members.first());
-    let name = other.and_then(|r| people.iter().find(|m| m.handle == r.name || (!r.id.is_empty() && m.id == r.id))).map(|m| m.name.clone());
-    let title = match name {
-        Some(n) if dm && !n.is_empty() => n,
+    let title = match dm_member(c, me, people) {
+        Some(m) if dm && !m.name.is_empty() => m.name.clone(),
         _ => next_board::title(c),
     };
     Item { id: format!("channel-{}", c.id), title, detail: news + &what, target: Target::Channel(c.id.clone()) }
+}
+
+/// Who a DM is with, as the board knows them: the channel's members are refs, by handle (or id).
+fn dm_member<'a>(c: &next_board::Channel, me: &str, people: &'a [next_board::Member]) -> Option<&'a next_board::Member> {
+    let other = c.members.iter().find(|m| m.name != me).or(c.members.first())?;
+    people.iter().find(|m| m.handle == other.name || (!other.id.is_empty() && m.id == other.id))
+}
+
+/// The member a row shows the face of (JumpItem.member): a profile's, or who a DM is with.
+fn face_of<'a>(t: &Target, channels: &[next_board::Channel], me: &str, people: &'a [next_board::Member]) -> Option<&'a next_board::Member> {
+    match t {
+        Target::Profile(h) => people.iter().find(|m| &m.handle == h),
+        Target::Channel(id) => channels
+            .iter()
+            .find(|c| &c.id == id && c.kind.as_known() == Some(next_board::pb::channel::Kind::KIND_DM))
+            .and_then(|c| dm_member(c, me, people)),
+        _ => None,
+    }
 }
 
 /// Best first, keeping each's order among equals; at most `n`.
@@ -358,6 +373,10 @@ impl Root {
         let j = self.jump.as_ref()?;
         let p = palette(cx).clone();
         let rows = self.jump_items();
+        let (channels, me, people) = {
+            let b = self.board.borrow();
+            (b.channels(), b.me(), b.members())
+        };
         let caption = |text: &str| div().text_size(TypeStyle::Caption.rems()).font_weight(FontWeight::MEDIUM).text_color(p.dim).child(text.to_string());
         let list = rows.iter().enumerate().map(|(pos, item)| {
             let on = pos == j.at;
@@ -367,10 +386,14 @@ impl Root {
                 Target::Action(id) => self.keys.keys(id).first().map(|k| k.symbol()).unwrap_or_default(),
                 _ => item.detail.clone(),
             };
-            // a face for a person or a DM, else its kind's symbol (JumpRow)
+            // a face for a person or a DM, an agent's as an agent's, else its kind's symbol (JumpRow: Avatar 24)
             let mark = match (&item.target, item.detail.ends_with(DM)) {
                 (Target::Profile(_), _) | (Target::Channel(_), true) => {
-                    next_posts::post::avatar(&item.title, false, &p).size(pt(24.)).text_size(TypeStyle::Caption.rems()).into_any_element()
+                    let face = match face_of(&item.target, &channels, &me, &people) {
+                        Some(m) => next_posts::post::face(&m.handle, &m.name, m.kind.as_known() == Some(next_board::pb::member::Kind::KIND_AGENT), 24., &p),
+                        None => next_posts::post::face(&item.title, &item.title, false, 24., &p),
+                    };
+                    face.into_any_element()
                 }
                 (t, _) => div().size(pt(24.)).flex().flex_none().items_center().justify_center().child(next_reply::icons::weighted(symbol_of(t), 13., FontWeight::MEDIUM, if on { p.ink } else { p.dim })).into_any_element(),
             };
@@ -565,5 +588,19 @@ mod tests {
         // the Inbox by its name
         assert_eq!(find("inb")[0].target, Target::Inbox);
         assert!(find("zzqx").is_empty());
+    }
+
+    /// JumpRow's Avatar is the member's own: a DM with an agent shows the agent's face, a person's DM theirs.
+    #[test]
+    fn a_dm_and_a_profile_show_their_members_face() {
+        let b = next_board::fixture();
+        let b = b.borrow();
+        let (channels, me, people) = (b.channels(), b.me(), b.members());
+        let face = |t: Target| face_of(&t, &channels, &me, &people).map(|m| (m.handle.clone(), m.kind.as_known() == Some(next_board::pb::member::Kind::KIND_AGENT)));
+        assert_eq!(face(Target::Channel("ch_11".into())), Some(("airlane".into(), true)));
+        assert_eq!(face(Target::Channel("ch_10".into())), Some(("james-briggs".into(), false)));
+        assert_eq!(face(Target::Profile("velocity".into())), Some(("velocity".into(), true)));
+        // a channel that isn't a DM has no face
+        assert_eq!(face(Target::Channel("ch_2".into())), None);
     }
 }
