@@ -16,6 +16,8 @@
 //! 190_000..200_000.
 
 pub mod drafts;
+pub mod icons;
+pub mod looks;
 pub mod mention;
 pub mod vim;
 
@@ -36,6 +38,7 @@ use vim::{Key, Mode, Outcome, Vim};
 use next_ui::{Rects, Submitted, TextInput, arect, forget, track};
 
 use drafts::Drafts;
+use looks::{alpha, pt, secondary};
 use mention::{Kind, Picker, Suggestion};
 
 /// this screen's node ids (110_000..120_000)
@@ -68,8 +71,7 @@ fn ours(id: u64) -> bool {
 
 actions!(reply, [Attach, FocusReply]);
 
-/// The menu's rows are this tall (rems), and the list scrolls past this height: the Mac's 50 and 260 points
-const ROW: f32 = 2.;
+/// The / list scrolls past this height (rems): 260 points
 const MOST: f32 = 16.25;
 /// at most this many lines before the box scrolls
 const LINES: usize = 10;
@@ -670,23 +672,26 @@ impl ReplyBox {
         .detach();
     }
 
-    fn button(&self, id: u64, label: &'static str, on: bool, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    /// The paperclip and the send arrow, as the Mac's composer draws them (MessageViews.swift:979, :1049): a 26 pt
+    /// target that fills faintly under the pointer (`hoverTarget`), the symbol in it.
+    fn button(&self, id: u64, symbol: AnyElement, on: bool, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let p = palette(cx);
+        let hover = alpha(p.text, looks::FILL_HOVER);
         div()
             .id(("reply-button", id as usize))
             .relative()
             .flex()
+            .flex_none()
             .items_center()
             .justify_center()
-            .size(rems(2.))
-            .rounded_full()
-            .text_size(rems(1.1))
-            .text_color(if on { p.ink } else { p.dim })
-            .when(on, |d| d.bg(p.highlight).cursor_pointer())
+            .size(pt(26.))
+            .rounded(pt(looks::RADIUS_CHIP))
+            .when(on, |d| d.cursor_pointer().hover(move |s| s.bg(hover)))
             .child(track(&self.rects, id))
-            .child(label)
+            .child(symbol)
     }
 
+    /// The @ list (MessageViews.swift:1666) and the / list (Commands.swift:23) over the box.
     fn menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.shown.is_empty() {
             return None;
@@ -694,38 +699,117 @@ impl ReplyBox {
         let p = palette(cx);
         let hi = self.picker.index().min(self.shown.len() - 1);
         let (menu_id, item0) = self.menu_ids();
-        let rows = self.shown.iter().enumerate().map(|(ix, s)| {
-            div()
+        let commands = menu_id == A_COMMANDS;
+        let people = self.shown.iter().any(|s| matches!(s.kind, Kind::Person | Kind::Agent | Kind::Robot));
+        let first_robot = self.shown.iter().position(|s| s.is_robot());
+        let picked = alpha(p.highlight, 0.18);
+        let caption = |text: String| div().text_size(pt(looks::CAPTION)).font_weight(looks::MEDIUM).text_color(p.dim).child(text);
+        let mut list = div().flex().flex_col().when(!commands, |d| d.p(pt(4.)));
+        for (ix, s) in self.shown.iter().enumerate() {
+            // "Robots", over the first of them (MessageViews.swift:1682)
+            if Some(ix) == first_robot {
+                list = list.child(
+                    div().px(pt(8.)).pt(pt(4.)).pb(pt(1.)).text_size(pt(looks::CAPTION)).font_weight(looks::SEMIBOLD).text_color(p.dim).child("Robots"),
+                );
+            }
+            if commands && ix > 0 {
+                list = list.child(div().ml(pt(10.)).h(px(1.)).bg(p.edge));
+            }
+            let row = div()
                 .id(("reply-suggestion", ix))
                 .relative()
                 .flex()
-                .items_center()
-                .gap_2()
-                .px_3()
-                .h(rems(ROW))
                 .flex_none()
+                .items_center()
                 .cursor_pointer()
-                .when(ix == hi, |d| d.bg(p.surface))
+                .when(ix == hi, |d| d.bg(picked))
                 .child(track(&self.rects, item0 + ix as u64))
-                .child(div().flex_none().font_weight(gpui::FontWeight::SEMIBOLD).child(s.label()))
-                .child(div().min_w_0().truncate().text_color(p.dim).child(s.name.clone()))
-                .when(s.is_robot(), |d| d.child(div().text_color(p.dim).text_xs().child("robot: wakes no one")))
-                .on_click(cx.listener(move |v, _, _, cx| v.pick(ix, cx)))
-        });
+                .on_click(cx.listener(move |v, _, _, cx| v.pick(ix, cx)));
+            let row = match s.kind {
+                // its usage in mono, what it does under it (Commands.swift:109)
+                Kind::Command => row
+                    .flex_col()
+                    .items_start()
+                    .gap(pt(2.))
+                    .px(pt(10.))
+                    .py(pt(7.))
+                    .child(div().font_family(looks::MONO).text_size(pt(looks::SUBHEADLINE)).font_weight(looks::SEMIBOLD).child(s.label()))
+                    .child(caption(s.name.clone()).line_clamp(2)),
+                // a face, @handle, whether it'd answer now, who it is (MessageViews.swift:1719)
+                Kind::Person | Kind::Agent | Kind::Robot => row
+                    .gap(pt(8.))
+                    .px(pt(8.))
+                    .py(pt(5.))
+                    .min_h(pt(32.))
+                    .rounded(pt(looks::RADIUS_CHIP))
+                    .when(!s.active && s.kind != Kind::Person && ix != hi, |d| d.opacity(0.55))
+                    .child(next_posts::post::avatar(&s.name, s.kind == Kind::Agent, p).size(pt(22.)).text_size(pt(looks::CAPTION2)))
+                    .child(div().flex_none().text_size(pt(looks::CALLOUT)).font_weight(looks::SEMIBOLD).child(s.label()))
+                    .when(s.active, |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap(pt(3.))
+                                .child(div().size(pt(6.)).rounded_full().bg(p.done))
+                                .child(div().text_size(pt(looks::CAPTION2)).font_weight(looks::SEMIBOLD).text_color(p.dim).child("online")),
+                        )
+                    })
+                    .child(caption(s.name.clone()).min_w_0().truncate()),
+                // a task's ref and its title; a command's word and what it's for
+                Kind::Task | Kind::Arg => row
+                    .gap(pt(8.))
+                    .px(pt(8.))
+                    .min_h(pt(32.))
+                    .rounded(pt(looks::RADIUS_CHIP))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(pt(looks::CALLOUT))
+                            .font_weight(looks::SEMIBOLD)
+                            .when(s.kind == Kind::Arg, |d| d.font_family(looks::MONO))
+                            .child(s.label()),
+                    )
+                    .child(caption(s.name.clone()).min_w_0().truncate()),
+            };
+            list = list.child(row);
+        }
+        // the @ list: 40 pt a row and 8 more, the Robots heading's 22, up to six rows' worth, the keys' hint in the room
+        // under the last (MessageViews.swift:1693); the / list as tall as its rows. On the theme with a faint edge.
+        let robots = if first_robot.is_some() { 22. } else { 0. };
+        let tall = (self.shown.len() as f32 * 40. + 8. + robots).min(6. * 40. + 8.);
         Some(
             div()
-                .id("reply-menu")
                 .relative()
-                .flex()
-                .flex_col()
-                .h(rems(mention::list_height(self.shown.len(), ROW, MOST)))
-                .overflow_y_scroll()
-                .rounded_md()
-                .border_1()
-                .border_color(p.edge)
-                .bg(p.top)
-                .child(track(&self.rects, menu_id))
-                .children(rows)
+                .child(
+                    div()
+                        .id("reply-menu")
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .when(commands, |d| d.max_h(rems(MOST)))
+                        .when(!commands, |d| d.h(pt(tall)))
+                        .overflow_y_scroll()
+                        .rounded(pt(if commands { 14. } else { 10. }))
+                        .border_1()
+                        .border_color(looks::quaternary(p))
+                        .bg(p.top)
+                        .child(track(&self.rects, menu_id))
+                        .child(list),
+                )
+                .when(people, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .bottom(pt(3.))
+                            .right(pt(8.))
+                            .text_size(pt(looks::CAPTION2))
+                            .font_weight(looks::SEMIBOLD)
+                            .text_color(looks::tertiary(p))
+                            .child("\u{2191}\u{2193} to choose \u{b7} Tab or Return to pick \u{b7} Esc"),
+                    )
+                })
                 .into_any_element(),
         )
     }
@@ -898,15 +982,22 @@ impl Render for ReplyBox {
         let p = palette(cx);
         let can = self.can_send(cx);
         let hover = gpui::Rgba { a: 0.18, ..p.highlight };
+        // the box itself: the clip, the field and the arrow on the theme's surface, its edge the highlight while it
+        // has the keys (MessageViews.swift:1061)
+        let edge = if self.focused { alpha(p.highlight, 0.5) } else { secondary(p, 0.25) };
+        let send = icons::send(22., if can { p.highlight } else { secondary(p, 0.5) }, p.surface);
+        let clip = icons::symbol("paperclip", 15., p.dim);
+        let (sky, surface) = (p.bottom, p.surface);
         div()
             .id("reply-box")
             .key_context("ReplyBox")
             .relative()
             .flex()
             .flex_col()
-            .gap_1()
-            .px_4()
-            .py(rems(0.6))
+            .gap(pt(6.))
+            .px(pt(16.))
+            .py(pt(10.))
+            .bg(sky)
             .on_action(cx.listener(|v, _: &Attach, window, cx| v.choose(window, cx)))
             .on_action(cx.listener(|v, _: &FocusReply, _, cx| v.focus(cx)))
             .capture_key_down(cx.listener(Self::vim_key))
@@ -924,14 +1015,19 @@ impl Render for ReplyBox {
                     .flex_row()
                     .items_end()
                     .gap_2()
+                    .px(pt(8.))
+                    .py(pt(4.))
+                    .rounded(pt(looks::RADIUS_PANEL))
+                    .bg(surface)
+                    .border_1()
+                    .border_color(edge)
                     .child(
-                        self.button(A_ATTACH, "\u{1F4CE}", true, cx)
-                            .bg(gpui::transparent_black())
+                        self.button(A_ATTACH, clip, true, cx)
                             .on_click(cx.listener(|v, _, window, cx| v.choose(window, cx))),
                     )
-                    .child(div().relative().flex_1().child(track(&self.rects, A_INPUT)).child(self.input.clone()))
+                    .child(div().relative().flex_1().py(pt(5.)).child(track(&self.rects, A_INPUT)).child(self.input.clone()))
                     .children(self.vim_badge(cx))
-                    .child(self.button(A_SEND, "\u{2191}", can, cx).when(can, |d| d.on_click(cx.listener(|v, _, _, cx| v.send(cx))))),
+                    .child(self.button(A_SEND, send, can, cx).when(can, |d| d.on_click(cx.listener(|v, _, _, cx| v.send(cx))))),
             )
             .child(div().h(px(0.)))
     }
