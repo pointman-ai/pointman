@@ -227,3 +227,24 @@ fn days_are_named_as_the_history_names_them() {
     assert_eq!(day_label("2026-11-03", "2026-11-07"), "Tuesday 3 November");
     assert_eq!(long_day("nope", None), "nope");
 }
+
+/// As TodayContent: an empty section isn't drawn (bar the todos, which keep their Add field), "Nothing's waiting on
+/// you." once every one of core's sections bar the rings is empty, and while core hasn't answered, the rings at nought.
+#[test]
+fn empty_sections_go_and_the_page_says_its_quiet() {
+    let section = |v: serde_json::Value| -> pb::TodaySection { serde_json::from_value(v).unwrap() };
+    let empty = section(serde_json::json!({"id": "needs_you", "title": "Waiting on you", "blocks": [{"name": "needs_you", "empty": {"title": "Nothing's waiting on you."}}]}));
+    let no_lines = section(serde_json::json!({"id": "done", "title": "Done today", "blocks": [{"name": "done", "list": {"style": "STYLE_LINES", "limit": 5, "items": []}}]}));
+    let no_todos = section(serde_json::json!({"id": "todos", "title": "Todos", "blocks": [{"name": "todos", "input": {"checklist": {"items": [], "add": true}}}]}));
+    let a_line = section(serde_json::json!({"id": "done", "title": "Done today", "blocks": [{"name": "done", "list": {"style": "STYLE_LINES", "limit": 5, "items": [{"id": "x", "title": "✅ shipped"}]}}]}));
+    assert!(!drawn(&empty) && !drawn(&no_lines));
+    assert!(drawn(&no_todos), "the todos keep their Add field");
+    assert!(drawn(&a_line));
+    assert_eq!(limited_len(&a_line), Some(1), "Done today's count");
+    assert!(in_lines(&a_line) && !in_lines(&empty));
+    let rings = loading_page();
+    assert_eq!(rings.sections.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["rings"]);
+    let page = |ss: Vec<pb::TodaySection>| Today { sections: [rings.sections.clone(), ss].concat(), ..Default::default() };
+    assert!(quiet(&page(vec![empty.clone(), no_lines.clone(), no_todos.clone()])));
+    assert!(!quiet(&page(vec![empty, a_line])));
+}

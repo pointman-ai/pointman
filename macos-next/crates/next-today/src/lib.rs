@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement, KeyDownEvent, Render,
-    SharedString, Window, div, prelude::*, rems,
+    SharedString, Window, div, prelude::*,
 };
 use next_actions::Action;
 use next_board::pb::{self, input::checklist::Item};
@@ -30,7 +30,7 @@ use next_panes::content::{self, Line};
 use next_panes::inputs::{InputDraw, PaneState};
 use next_posts::PostCtx;
 use next_posts::ctx::PostEvent;
-use next_posts::text::with_alpha;
+use next_theme::tokens::{self, Radius, Space, TypeStyle, Typed, pt};
 use next_theme::{Palette, palette};
 use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
@@ -41,6 +41,8 @@ use next_ui::{Rects, arect, forget, track};
 pub const A_ROOT: u64 = 200_000;
 const A_HEADER: u64 = 200_001;
 pub const A_REFUSED: u64 = 200_002;
+/// "Nothing's waiting on you."
+pub const A_QUIET: u64 = 200_003;
 /// a section's group: + its place (up to 20)
 const A_SECTION0: u64 = 200_010;
 /// a section's blocks (next-panes' lines): + 30 its place + the block's
@@ -57,6 +59,9 @@ pub const A_DAY0: u64 = 202_100;
 /// a todo on the picked day's page: + its place (up to 400)
 const A_HROW0: u64 = 203_000;
 const A_END: u64 = 210_000;
+
+/// under the page when every one of core's sections (bar the rings) has nothing in it (Today.swift:372)
+pub const QUIET: &str = "Nothing's waiting on you.";
 
 /// the todos' section and block (core's names)
 pub const TODOS: &str = "todos";
@@ -212,6 +217,17 @@ impl TodayView {
             page = today::with_section(&page, s);
         }
         Some(page)
+    }
+
+    /// What the page draws: core's page as shown (else the rings at nought, while it loads), its sections each drawn only
+    /// when it has something to show, and whether core has answered (TodayContent's `sections` and `loaded`).
+    pub fn drawn_page(&self) -> (Today, bool) {
+        let (mut page, loaded) = match self.shown() {
+            Some(p) => (p, true),
+            None => (loading_page(), false),
+        };
+        page.sections.retain(drawn);
+        (page, loaded)
     }
 
     /// Your todos as shown, open first.
@@ -601,61 +617,176 @@ pub fn day_counts(d: &TodoDay) -> String {
 
 // ---- drawing
 
+/// A section's title in the label style (NEEDS YOU, DONE TODAY), with its count at the right for a list that shows its
+/// first few, as TodaySectionView draws it (Today.swift:429).
 fn headline(p: &Palette, title: &str, count: Option<usize>) -> AnyElement {
     div()
         .flex()
         .items_baseline()
-        .gap(rems(0.5))
-        .child(div().text_size(rems(1.05)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(title.to_string()))
-        .children(count.map(|n| div().text_sm().text_color(p.dim).child(n.to_string())))
+        .child(div().typed(TypeStyle::Label, p).text_color(p.text).child(tokens::label(title)))
+        .child(div().flex_1())
+        .children(count.map(|n| div().mono(TypeStyle::Subheadline).text_color(p.dim).child(n.to_string())))
         .into_any_element()
 }
 
+/// Nothing to show (TodayContent.isEmpty, Today.swift:398): no blocks, `empty` ones only, or lists and checklists with
+/// no rows. A block of no kind the app reads isn't there.
+pub fn is_empty(blocks: &[pb::Block]) -> bool {
+    use pb::__buffa::oneof::block::Family;
+    use pb::__buffa::oneof::input::Kind as In;
+    blocks.iter().all(|b| match &b.family {
+        None | Some(Family::Empty(_)) => true,
+        Some(Family::List(l)) => l.items.is_empty(),
+        Some(Family::Input(i)) => matches!(&i.kind, Some(In::Checklist(c)) if c.items.is_empty()),
+        _ => false,
+    })
+}
+
+/// Drawn (TodayContent.drawn, Today.swift:393): an extension's always; core's when it has something, or a field to add
+/// one (the todos, before you've any).
+pub fn drawn(s: &pb::TodaySection) -> bool {
+    use pb::__buffa::oneof::block::Family;
+    use pb::__buffa::oneof::input::Kind as In;
+    s.pane.as_option().is_some()
+        || !is_empty(&s.blocks)
+        || s.blocks.iter().any(|b| matches!(&b.family, Some(Family::Input(i)) if matches!(i.kind, Some(In::Checklist(_)))))
+}
+
+/// "Nothing's waiting on you." under the page: every one of core's sections bar the rings has nothing in it (Today.swift:349).
+pub fn quiet(page: &Today) -> bool {
+    page.sections.iter().filter(|s| s.pane.as_option().is_none() && s.id != "rings").all(|s| is_empty(&s.blocks))
+}
+
+/// A section's count beside its title: one list block that shows its first few (`limit`), as Done today's is.
+fn limited_len(s: &pb::TodaySection) -> Option<usize> {
+    use pb::__buffa::oneof::block::Family;
+    match s.blocks.as_slice() {
+        [b] => match &b.family {
+            Some(Family::List(l)) if l.limit.is_some() => Some(l.items.len()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Whether a section is one list in lines (Done today): its rows sit Space.s apart, other sections' Space.m.
+fn in_lines(s: &pb::TodaySection) -> bool {
+    use pb::__buffa::oneof::block::Family;
+    s.blocks.len() == 1
+        && matches!(&s.blocks[0].family, Some(Family::List(l)) if l.style.as_known() == Some(pb::list::Style::STYLE_LINES))
+}
+
+/// Today before core has answered: the rings at nought, as it always looks while loading (TodayPage.waiting, Today.swift:316).
+pub fn loading_page() -> Today {
+    let ring = |name: &str, tone: &str, title: &str, detail: &str, link: &str| {
+        serde_json::json!({"name": name, "chart": {"type": "TYPE_STAT", "title": title,
+            "data": {"columns": ["value", "detail"], "rows": [[0, detail]]},
+            "encoding": {"y": {"field": "value", "type": "FIELD_TYPE_QUANTITATIVE"}, "label": {"field": "detail", "type": "FIELD_TYPE_NOMINAL"}},
+            "options": {"ring": true, "fill": 0.0}, "tone": tone, "link": link}})
+    };
+    let page = serde_json::json!({"sections": [{"id": "rings", "blocks": [{"name": "rings", "layout": {"stack": {"horizontal": true, "children": [
+        ring("ring.needs_you", "TONE_BAD", "Needs you", "nothing", "messageboard://inbox"),
+        ring("ring.asked", "TONE_WARN", "Asked", "nothing", "messageboard://asked"),
+        ring("ring.working", "TONE_INFO", "Agents", "none right now", "messageboard://working"),
+        ring("ring.nodes", "TONE_GOOD", "Nodes", "none yet", "messageboard://machines"),
+    ]}}}]}]});
+    serde_json::from_value(page).unwrap_or_default()
+}
+
+/// What a checklist row's mark is: an open todo, a done one, or Add a todo.
+#[derive(Clone, Copy, PartialEq)]
+enum Mark {
+    Open,
+    Done,
+    Add,
+    /// left open, in the history: the empty ring in the tertiary colour (TodoHistory.swift:318)
+    Left,
+}
+
+impl Mark {
+    fn of(done: bool) -> Mark {
+        if done { Mark::Done } else { Mark::Open }
+    }
+}
+
+/// An SF Symbol by name, as a stand-in glyph until next_theme::icon draws the real one: the one place to swap.
+fn icon(name: &str) -> &'static str {
+    match name {
+        "checkmark.circle.fill" => "●",
+        "plus.circle" => "⊕",
+        _ => "○", // circle
+    }
+}
+
+/// A todo's mark as PaneChecklist draws it, its symbol at 22 pt in a 28 pt square (TodayBlocks.swift:294, 357): `circle`
+/// in the secondary colour, `checkmark.circle.fill` in done's green, `plus.circle` for Add a todo; left open in the
+/// history, `circle` in the tertiary colour (TodoHistory.swift:318).
+fn tick_mark(p: &Palette, mark: Mark) -> gpui::Div {
+    let (name, color) = match mark {
+        Mark::Done => ("checkmark.circle.fill", p.done),
+        Mark::Open => ("circle", p.dim),
+        Mark::Add => ("plus.circle", p.dim),
+        Mark::Left => ("circle", p.faint),
+    };
+    div()
+        .flex_none()
+        .size(pt(28.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(pt(22.))
+        .line_height(pt(28.))
+        .text_color(color)
+        .child(icon(name))
+}
+
 impl TodayView {
+    /// The todos as PaneChecklist draws them (TodayBlocks.swift:283): rows Space.s apart, each its tick in a 28 pt square
+    /// Space.m from its words (subheadline, struck through in the secondary colour once done, at most two lines), then
+    /// Add a todo behind a plus. The row with the keys has the focus ring.
     fn checklist_el(&self, c: &pb::input::Checklist, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
-        let mut col = div().flex().flex_col().gap(rems(0.1));
+        let mut col = div().flex().flex_col().gap(pt(Space::S));
         let keys_here = self.focus.is_focused(window);
+        let row = |on: bool| {
+            div()
+                .relative()
+                .flex()
+                .items_center()
+                .gap(pt(Space::M))
+                .py(pt(Space::XS))
+                .px(pt(Space::XS))
+                .mx(pt(-Space::XS))
+                .rounded(pt(Radius::CONTROL))
+                .border_1()
+                .border_color(if on { p.accent.into() } else { gpui::transparent_black() })
+        };
         for (n, item) in c.items.iter().enumerate().take(ROWS) {
             let on = keys_here && self.at == Some(At::Row(item.id.clone()));
             let id = item.id.clone();
             let (tick_id, text_id) = (id.clone(), id.clone());
             let link = item.link.clone();
             let editing = self.editing.as_deref() == Some(item.id.as_str());
-            let mark = if item.done { "●" } else { "○" };
             col = col.child(
-                div()
+                row(on)
                     .id(SharedString::from(format!("todo-{id}")))
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .gap(rems(0.6))
-                    .px(rems(0.5))
-                    .py(rems(0.3))
-                    .rounded(rems(0.4))
-                    .when(on, |d| d.bg(with_alpha(p.accent, 0.12)).border_1().border_color(with_alpha(p.accent, 0.6)))
-                    .when(!on, |d| d.border_1().border_color(gpui::transparent_black()))
                     .child(track(&self.rects, A_ROW0 + n as u64))
                     .child(
-                        div()
+                        tick_mark(&p, Mark::of(item.done))
                             .id(SharedString::from(format!("todo-tick-{id}")))
-                            .flex_none()
-                            .w(rems(1.4))
-                            .text_size(rems(1.15))
-                            .text_color(if item.done { p.done } else { p.dim })
                             .cursor_pointer()
-                            .child(mark)
                             .on_click(cx.listener(move |v, _, _, cx| v.tick(&tick_id, cx))),
                     )
                     .child(if editing {
-                        div().flex_1().child(self.edit.clone()).into_any_element()
+                        div().flex_1().typed(TypeStyle::Subheadline, &p).child(self.edit.clone()).into_any_element()
                     } else {
                         div()
                             .id(SharedString::from(format!("todo-text-{id}")))
                             .flex_1()
-                            .text_sm()
+                            .typed(TypeStyle::Subheadline, &p)
                             .text_color(if item.done { p.dim } else { p.text })
                             .when(item.done, |d| d.line_through())
+                            .line_clamp(2)
                             .cursor_pointer()
                             .child(item.text.clone())
                             .on_click(cx.listener(move |v, _, window, cx| match &link {
@@ -664,36 +795,29 @@ impl TodayView {
                             }))
                             .into_any_element()
                     })
-                    .when_some(item.link.clone(), |d, _| d.child(div().flex_none().text_xs().text_color(p.dim).child("↗"))),
+                    .when_some(item.link.clone(), |d, _| d.child(div().flex_none().typed(TypeStyle::Caption, &p).text_color(p.dim).child("↗"))),
             );
         }
         if c.add {
             let on = self.at == Some(At::Add) && (keys_here || self.add.focus_handle(cx).is_focused(window));
             col = col.child(
-                div()
+                row(on)
                     .id("todo-add")
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .gap(rems(0.6))
-                    .px(rems(0.5))
-                    .py(rems(0.3))
-                    .rounded(rems(0.4))
-                    .when(on, |d| d.border_1().border_color(with_alpha(p.accent, 0.6)))
-                    .when(!on, |d| d.border_1().border_color(gpui::transparent_black()))
                     .child(track(&self.rects, A_ADD))
-                    .child(div().flex_none().w(rems(1.4)).text_size(rems(1.15)).text_color(p.dim).child("+"))
-                    .child(div().flex_1().child(self.add.clone()))
+                    .child(tick_mark(&p, Mark::Add))
+                    .child(div().flex_1().typed(TypeStyle::Subheadline, &p).child(self.add.clone()))
                     .on_click(cx.listener(|v, _, window, cx| v.ask_add(window, cx))),
             );
         }
         col.into_any_element()
     }
 
+    /// The todos' history as the Mac's sheet (TodoHistory.swift:171): 720 by 540, the days down a 220 pt column, the picked
+    /// day's page beside it in Today's look, the keys and Done along the foot.
     fn history_el(&self, h: &History, today: &str, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
-        let mut days = div().flex().flex_col().gap(rems(0.15)).w(rems(13.0)).flex_none().p(rems(0.75)).border_r_1().border_color(p.edge);
-        days = days.child(div().text_sm().font_weight(FontWeight::SEMIBOLD).pb(rems(0.5)).child("Todo history"));
+        let mut days = div().flex().flex_col().gap(pt(2.)).w(pt(220.)).flex_none().p(pt(Space::M)).border_r_1().border_color(p.edge);
+        days = days.child(div().typed(TypeStyle::Headline, &p).px(pt(Space::S)).pb(pt(Space::S)).child("Todo history"));
         for (i, d) in h.days.iter().enumerate().take(400) {
             let on = h.picked == Some(i);
             let name = today::todo_day(d);
@@ -703,45 +827,72 @@ impl TodayView {
                     .relative()
                     .flex()
                     .flex_col()
-                    .px(rems(0.5))
-                    .py(rems(0.3))
-                    .rounded(rems(0.4))
+                    .gap(pt(2.))
+                    .px(pt(Space::S))
+                    .py(pt(Space::XS))
+                    .rounded(pt(Radius::CHIP))
+                    .border_1()
                     .cursor_pointer()
-                    .when(on, |e| e.bg(with_alpha(p.accent, 0.22)).border_1().border_color(with_alpha(p.accent, 0.6)))
+                    .when(on, |e| e.bg(tokens::alpha(p.accent, 0.22)).border_color(tokens::alpha(p.accent, 0.6)))
+                    .when(!on, |e| e.border_color(gpui::transparent_black()))
                     .child(track(&self.rects, A_DAY0 + i as u64))
-                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(day_label(&name, today)))
-                    .child(div().text_xs().text_color(p.dim).child(day_counts(d)))
+                    .child(div().typed(TypeStyle::Body, &p).font_weight(FontWeight::SEMIBOLD).truncate().child(day_label(&name, today)))
+                    .child(div().typed(TypeStyle::Caption, &p).text_color(p.dim).child(day_counts(d)))
                     .on_click(cx.listener(move |v, _, _, cx| v.pick_day(i, cx))),
             );
         }
+        let mut page = div()
+            .relative()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .gap(pt(Space::XL))
+            .px(pt(Space::L))
+            .py(pt(Space::M))
+            .child(track(&self.rects, A_DAY_PAGE));
         if h.days.is_empty() {
-            days = days.child(div().text_xs().text_color(p.dim).child("No todos yet. Those you add in Today show here, by day."));
+            page = page.p(pt(Space::XL)).child(div().typed(TypeStyle::Body, &p).text_color(p.dim).child("No todos yet. Those you add in Today show here, by day."));
         }
-        let mut page = div().relative().flex_1().flex().flex_col().gap(rems(1.0)).p(rems(1.0)).child(track(&self.rects, A_DAY_PAGE));
         if let Some((day, todos)) = self.picked_day() {
-            page = page.child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.dim).child(long_day(&day, None).to_uppercase()));
+            // "SATURDAY 7 NOVEMBER 2026": the history's date has its year
+            let year = day.split('-').next().unwrap_or_default();
+            let date = format!("{} {year}", long_day(&day, None)).to_uppercase();
+            page = page.child(div().typed(TypeStyle::Caption, &p).font_weight(FontWeight::SEMIBOLD).text_color(p.dim).child(date));
             match todos {
-                None => page = page.child(div().text_sm().text_color(p.dim).child("Reading…")),
-                Some(t) if t.done.is_empty() && t.open.is_empty() => page = page.child(div().text_sm().text_color(p.dim).child("No todos that day.")),
+                None => page = page.child(div().typed(TypeStyle::Subheadline, &p).text_color(p.dim).child("Reading…")),
+                Some(t) if t.done.is_empty() && t.open.is_empty() => {
+                    page = page.child(div().typed(TypeStyle::Subheadline, &p).text_color(p.dim).child("No todos that day."))
+                }
                 Some(t) => {
                     let mut n = 0u64;
                     for (title, list, done) in [("Done", &t.done, true), ("Left open", &t.open, false)] {
                         if list.is_empty() {
                             continue;
                         }
-                        let mut group = div().flex().flex_col().gap(rems(0.3)).child(headline(&p, title, Some(list.len())));
-                        let mut card = div().flex().flex_col().p(rems(0.5)).rounded(rems(0.6)).bg(p.surface).border_1().border_color(p.edge);
-                        for todo in list.iter() {
+                        // its headline with the count at the right, then its rows on a card, a divider between each
+                        let mut group = div().flex().flex_col().gap(pt(Space::S)).child(
+                            div()
+                                .flex()
+                                .items_baseline()
+                                .child(div().typed(TypeStyle::Headline, &p).child(title))
+                                .child(div().flex_1())
+                                .child(div().mono(TypeStyle::Subheadline).font_weight(FontWeight::NORMAL).text_color(p.dim).child(list.len().to_string())),
+                        );
+                        let mut card = div().flex().flex_col().px(pt(Space::M)).py(pt(Space::XS)).rounded(pt(Radius::CARD)).bg(p.surface);
+                        for (i, todo) in list.iter().enumerate() {
+                            if i > 0 {
+                                card = card.child(div().ml(pt(28. + Space::M)).h(gpui::px(1.)).bg(p.edge));
+                            }
                             card = card.child(
                                 div()
                                     .relative()
                                     .flex()
                                     .items_center()
-                                    .gap(rems(0.6))
-                                    .py(rems(0.25))
+                                    .gap(pt(Space::M))
+                                    .py(pt(Space::XS))
                                     .child(track(&self.rects, A_HROW0 + n))
-                                    .child(div().w(rems(1.4)).text_color(if done { p.done } else { p.dim }).child(if done { "●" } else { "○" }))
-                                    .child(div().flex_1().text_sm().text_color(if done { p.dim } else { p.text }).child(todo.text.clone())),
+                                    .child(tick_mark(&p, if done { Mark::Done } else { Mark::Left }))
+                                    .child(div().flex_1().typed(TypeStyle::Subheadline, &p).text_color(if done { p.dim } else { p.text }).child(todo.text.clone())),
                             );
                             n += 1;
                         }
@@ -759,18 +910,18 @@ impl TodayView {
             .flex()
             .items_center()
             .justify_center()
-            .bg(with_alpha(p.bottom, 0.5))
+            .bg(tokens::alpha(p.bottom, 0.5))
             .child(
                 div()
                     .id("todo-history")
                     .relative()
                     .flex()
                     .flex_col()
-                    .w(rems(42.0))
+                    .w(pt(720.))
                     .max_w_full()
-                    .h(rems(32.0))
+                    .h(pt(540.))
                     .max_h_full()
-                    .rounded(rems(0.8))
+                    .rounded(pt(Radius::CARD))
                     .bg(p.top)
                     .border_1()
                     .border_color(p.edge)
@@ -781,23 +932,31 @@ impl TodayView {
                         div()
                             .flex()
                             .items_center()
-                            .gap(rems(1.0))
-                            .px(rems(1.0))
-                            .py(rems(0.5))
+                            .gap(pt(Space::M))
+                            .px(pt(Space::L))
+                            .py(pt(Space::S))
                             .border_t_1()
                             .border_color(p.edge)
-                            .child(div().text_xs().text_color(p.dim).child("↑↓ or ←→ days"))
-                            .child(div().text_xs().text_color(p.dim).child("esc back"))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap(pt(14.))
+                                    .typed(TypeStyle::Caption, &p)
+                                    .text_color(p.dim)
+                                    .child("↑↓ or ←→ days")
+                                    .child("esc back"),
+                            )
                             .child(div().flex_1())
                             .child(
                                 div()
                                     .id("todo-history-done")
                                     .relative()
-                                    .px(rems(0.8))
-                                    .py(rems(0.25))
-                                    .rounded(rems(0.4))
+                                    .px(pt(Space::M))
+                                    .py(pt(Space::XS))
+                                    .rounded(pt(Radius::CONTROL))
                                     .border_1()
                                     .border_color(p.edge)
+                                    .typed(TypeStyle::Body, &p)
                                     .cursor_pointer()
                                     .child(track(&self.rects, A_HISTORY_DONE))
                                     .child("Done")
@@ -823,17 +982,18 @@ impl Render for TodayView {
             window.focus(&self.focus);
         }
         let p = palette(cx).clone();
-        let page = self.shown();
-        let day = page.as_ref().map(today::page_day).unwrap_or_default();
-        let mut col = div().flex().flex_col().gap(rems(1.4)).w_full().max_w(rems(40.0)).px(rems(1.25)).py(rems(1.0));
+        let (page, loaded) = self.drawn_page();
+        let day = today::page_day(&page);
+        // Today's column, as TodayContent lays it out (Today.swift:356): the date in the label style, then the sections
+        // Space.xl apart, Space.l in from the sides, at most 640 wide. Its title is the window's, not the page's.
+        let mut col = div().flex().flex_col().gap(pt(Space::XL)).w_full().max_w(pt(640.)).px(pt(Space::L)).py(pt(Space::M));
         col = col.child(
             div()
                 .relative()
-                .flex()
-                .flex_col()
+                .typed(TypeStyle::Label, &p)
+                .text_color(p.dim)
                 .child(track(&self.rects, A_HEADER))
-                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.dim).child(long_day(&day, None).to_uppercase()))
-                .child(div().text_size(rems(1.8)).font_weight(FontWeight::BOLD).child("Today")),
+                .child(tokens::label(&long_day(&day, None))),
         );
         let empty_state = PaneState::default();
         let seen = RefCell::new(vec![]);
@@ -850,11 +1010,12 @@ impl Render for TodayView {
             vault: &[],
         };
         let _ = &empty_state;
-        for (si, s) in page.iter().flat_map(|p| p.sections.iter()).enumerate().take(20) {
-            let mut sec = div().relative().flex().flex_col().gap(rems(0.5)).child(track(&self.rects, A_SECTION0 + si as u64));
+        for (si, s) in page.sections.iter().enumerate().take(20) {
+            // Waiting on you's cards sit Space.m apart, Done today's lines Space.s, each below its headline the same
+            let gap = if in_lines(s) { Space::S } else { Space::M };
+            let mut sec = div().relative().flex().flex_col().gap(pt(gap)).child(track(&self.rects, A_SECTION0 + si as u64));
             if let Some(t) = s.title.as_deref() {
-                let count = (s.id == "done").then(|| list_len(s)).flatten();
-                sec = sec.child(headline(&p, t, count));
+                sec = sec.child(headline(&p, t, limited_len(s)));
             }
             if s.id == TODOS
                 && let Some(c) = today::checklist(s, TODOS)
@@ -871,8 +1032,8 @@ impl Render for TodayView {
             }
             col = col.child(sec);
         }
-        if page.is_none() {
-            col = col.child(div().text_sm().text_color(p.dim).child("Reading Today…"));
+        if loaded && quiet(&page) {
+            col = col.child(div().relative().typed(TypeStyle::Subheadline, &p).text_color(p.dim).child(track(&self.rects, A_QUIET)).child(QUIET));
         }
         let history = self.history.as_ref().map(|h| self.history_el(h, &day, cx));
         div()
@@ -885,15 +1046,6 @@ impl Render for TodayView {
             .child(div().id("today-scroll").size_full().overflow_y_scroll().flex().flex_col().items_center().child(col))
             .children(history)
     }
-}
-
-/// how many items a section's list has (Done today's count)
-fn list_len(s: &pb::TodaySection) -> Option<usize> {
-    use pb::__buffa::oneof::block::Family;
-    s.blocks.iter().find_map(|b| match &b.family {
-        Some(Family::List(l)) => Some(l.items.len()),
-        _ => None,
-    })
 }
 
 fn block_role(role: &str) -> Role {
@@ -944,13 +1096,13 @@ impl Screen for TodayView {
             nodes.push((NodeId(id), n));
             Some(NodeId(id))
         };
-        let page = self.shown();
-        let day = page.as_ref().map(today::page_day).unwrap_or_default();
+        let (page, loaded) = self.drawn_page();
+        let day = today::page_day(&page);
         let mut kids = vec![];
         let mut h = Node::new(Role::Heading);
-        h.set_label(format!("Today, {}", long_day(&day, None)));
+        h.set_label(if day.is_empty() { "Today".to_string() } else { format!("Today, {}", long_day(&day, None)) });
         kids.extend(put(&mut nodes, A_HEADER, h));
-        for (si, s) in page.iter().flat_map(|p| p.sections.iter()).enumerate().take(20) {
+        for (si, s) in page.sections.iter().enumerate().take(20) {
             let mut sk = vec![];
             if s.id == TODOS
                 && let Some(c) = today::checklist(s, TODOS)
@@ -1006,6 +1158,11 @@ impl Screen for TodayView {
             g.set_label(s.title.clone().unwrap_or_else(|| "Rings".into()));
             g.set_children(sk);
             kids.extend(put(&mut nodes, A_SECTION0 + si as u64, g));
+        }
+        if loaded && quiet(&page) {
+            let mut q = Node::new(Role::Label);
+            q.set_label(QUIET);
+            kids.extend(put(&mut nodes, A_QUIET, q));
         }
         if let Some(hist) = &self.history {
             let mut hk = vec![];
