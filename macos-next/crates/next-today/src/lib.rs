@@ -24,7 +24,7 @@ use gpui::{
 use next_actions::Action;
 use next_board::pb::{self, input::checklist::Item};
 use next_board::today::{self, ListTodosResponse, Today, TodayInput, TodoDay};
-use next_board::{SharedBoard, TodayAnswer};
+use next_board::{ListLoad, SharedBoard, TodayAnswer};
 use next_panes::blocks::{self as pane_blocks, Draw};
 use next_panes::content::{self, Line};
 use next_panes::inputs::{InputDraw, PaneState};
@@ -43,6 +43,9 @@ const A_HEADER: u64 = 200_001;
 pub const A_REFUSED: u64 = 200_002;
 /// "Nothing's waiting on you."
 pub const A_QUIET: u64 = 200_003;
+/// the stale banner (Offline, or Couldn't refresh) and its Retry
+pub const A_STALE: u64 = 200_004;
+pub const A_RETRY: u64 = 200_005;
 /// a section's group: + its place (up to 20)
 const A_SECTION0: u64 = 200_010;
 /// a section's blocks (next-panes' lines): + 30 its place + the block's
@@ -203,6 +206,13 @@ impl TodayView {
             self.base = self.board.borrow().today();
             cx.notify();
         }
+    }
+
+    /// Retry on the stale banner (StaleBanner's): the board asks core again, and the page reads what it has.
+    pub fn retry(&mut self, cx: &mut Context<Self>) {
+        self.board.borrow_mut().refresh();
+        self.reload(cx);
+        cx.notify();
     }
 
     /// The page as shown: core's, with each input core hasn't answered done to it.
@@ -1029,6 +1039,41 @@ impl Render for TodayView {
             col = col.child(div().relative().typed(TypeStyle::Subheadline, &p).text_color(p.dim).child(track(&self.rects, A_QUIET)).child(QUIET));
         }
         let history = self.history.as_ref().map(|h| self.history_el(h, &day, cx));
+        // offline, its zeros would read as a quiet day: the banner in the page, over it, Space.l in and Space.s down
+        // (Today.swift:185), as wide as the page rather than the column
+        let stale = stale_line(&self.board.borrow().today_load()).map(|(name, words, offline)| {
+            div().w_full().px(pt(Space::L)).pt(pt(Space::S)).child(
+                div()
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .gap(pt(Space::S))
+                    .px(pt(Space::M))
+                    .py(pt(Space::XS))
+                    .rounded(pt(Radius::CARD))
+                    .bg(p.surface)
+                    .border_b_1()
+                    .border_color(p.edge)
+                    .typed(TypeStyle::Footnote, &p)
+                    .child(track(&self.rects, A_STALE))
+                    // offline is grey, as an offline machine's dot: nothing failed; a refresh that failed is red
+                    .child(icon(name).size(12.).color(if offline { p.dim } else { p.alert }))
+                    .child(div().flex_1().min_w_0().line_clamp(2).text_color(p.text).child(words))
+                    .child(
+                        div()
+                            .id("today-retry")
+                            .relative()
+                            .flex_none()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.accent)
+                            .cursor_pointer()
+                            .child(track(&self.rects, A_RETRY))
+                            .child("Retry")
+                            .on_click(cx.listener(|v, _, _, cx| v.retry(cx))),
+                    ),
+            )
+        });
+        let scroll = div().id("today-scroll").size_full().overflow_y_scroll().flex().flex_col().items_center();
         div()
             .id("today")
             .relative()
@@ -1036,8 +1081,18 @@ impl Render for TodayView {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .child(track(&self.rects, A_ROOT))
-            .child(div().id("today-scroll").size_full().overflow_y_scroll().flex().flex_col().items_center().child(col))
+            .child(scroll.children(stale).child(col))
             .children(history)
+    }
+}
+
+/// StaleBanner's icon, line and whether it's offline (LoadStates.swift:247), when Today's load failed: core out of reach is
+/// grey wifi.slash, "Offline: this may be out of date"; anything else a red triangle, "Couldn't refresh:" and core's words.
+pub fn stale_line(load: &ListLoad) -> Option<(&'static str, String, bool)> {
+    match load {
+        ListLoad::Failed { offline: true, .. } => Some(("wifi.slash", "Offline: this may be out of date".into(), true)),
+        ListLoad::Failed { why, offline: false } => Some(("exclamationmark.triangle", format!("Couldn't refresh: {why}"), false)),
+        ListLoad::Loading | ListLoad::Loaded => None,
     }
 }
 
@@ -1095,6 +1150,17 @@ impl Screen for TodayView {
         let mut h = Node::new(Role::Heading);
         h.set_label(if day.is_empty() { "Today".to_string() } else { format!("Today, {}", long_day(&day, None)) });
         kids.extend(put(&mut nodes, A_HEADER, h));
+        if let Some((_, words, _)) = stale_line(&self.board.borrow().today_load()) {
+            let mut retry = Node::new(Role::Button);
+            retry.set_label("Retry");
+            retry.add_action(A11yAction::Click);
+            let retry = put(&mut nodes, A_RETRY, retry);
+            let mut banner = Node::new(Role::Status);
+            banner.set_label(words);
+            banner.set_author_id("stale-banner");
+            banner.set_children(retry.into_iter().collect::<Vec<_>>());
+            kids.extend(put(&mut nodes, A_STALE, banner));
+        }
         for (si, s) in page.sections.iter().enumerate().take(20) {
             let mut sk = vec![];
             if s.id == TODOS
@@ -1210,6 +1276,10 @@ impl Screen for TodayView {
                 true
             }
             (A_EDIT, _) => true,
+            (A_RETRY, A11yAction::Click) => {
+                self.retry(cx);
+                true
+            }
             (A_HISTORY_DONE, A11yAction::Click) => {
                 self.close_history(cx);
                 true

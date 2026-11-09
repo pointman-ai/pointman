@@ -1286,6 +1286,13 @@ impl FixtureBoard {
                 // the channels keep their counts, their threads not sent yet: each list says Loading…
                 self.threads.clear();
                 self.today_unread = true;
+                // what a live board says meanwhile (ListLoad): Today, the projects and each channel's threads still coming
+                self.loads.insert("today".into(), ListLoad::Loading);
+                self.loads.insert("projects".into(), ListLoad::Loading);
+                let ids: Vec<String> = self.channels.iter().map(|c| c.id.clone()).collect();
+                for id in ids {
+                    self.loads.insert(format!("threads:{id}"), ListLoad::Loading);
+                }
                 self.machines.status = None;
                 self.machines.health = None;
             }
@@ -2656,8 +2663,11 @@ mod tests {
         let pm = b.channels().into_iter().find(|c| c.id == "ch_2").expect("pm-velocity");
         assert!(pm.thread_count == 4 && b.threads("ch_2").is_empty(), "counted, not sent yet");
         assert_eq!(b.projects().len(), 4);
+        let loads = (b.today_load(), b.projects_load(), b.threads_load("ch_2"), b.threads_load("ch_10"));
+        assert_eq!(loads, (ListLoad::Loading, ListLoad::Loading, ListLoad::Loading, ListLoad::Loading), "each says it's still coming");
         let full = FixtureBoard::new().with_mode(FixtureMode::Full);
         assert!(full.today().is_some() && full.pins().is_some_and(|p| !p.is_empty()));
+        assert_eq!((full.today_load(), full.projects_load()), (ListLoad::Loaded, ListLoad::Loaded));
     }
 
     #[test]

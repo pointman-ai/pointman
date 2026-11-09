@@ -18,7 +18,7 @@ use gpui::{
     prelude::*, relative, rems,
 };
 use next_actions::Action;
-use next_board::{Epic, PlanEnd, Project, SharedBoard, Task};
+use next_board::{Epic, ListLoad, PlanEnd, Project, SharedBoard, Task};
 use next_theme::tokens::{self, Fill, Radius, Shell, Space, TypeStyle, Typed, pt};
 use next_theme::{Palette, icon, palette};
 use next_ui::a11y::{self, Fragment, Screen};
@@ -32,6 +32,9 @@ const A_ROOT: u64 = 120_000;
 const A_HEAD: u64 = 120_001;
 const A_NOTICE: u64 = 120_002;
 const A_UNDO: u64 = 120_003;
+/// with no projects: Loading…, or why they couldn't load, and its Try Again
+const A_LOAD: u64 = 120_004;
+const A_RETRY: u64 = 120_005;
 const A_BACK: u64 = 120_010;
 const A_TAB0: u64 = 120_020;
 const A_STOP0: u64 = 120_030;
@@ -640,33 +643,77 @@ impl ProjectsView {
             );
         }
         if self.projects.is_empty() {
-            // ContentUnavailableView (ProjectViews.swift:81): its symbol, title and note, in the middle
-            return div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap(pt(Space::M))
-                        .p(pt(Space::XL))
-                        .max_w(pt(420.))
-                        .child(icon("rectangle.split.3x1").size(44.).color(p.dim))
-                        .child(div().typed(TypeStyle::Title2, p).font_weight(gpui::FontWeight::BOLD).child("No projects yet"))
-                        .child(
-                            div()
-                                .typed(TypeStyle::Callout, p)
-                                .text_color(p.dim)
-                                .text_center()
-                                .child("A project made with pointman projects apply or by an agent shows here."),
-                        ),
-                )
-                .into_any_element();
+            // with none to list, ProjectsView's overlay (ProjectViews.swift:76): why they couldn't load, else Loading…
+            // until core first answers, else ContentUnavailableView; each in the middle
+            let load = self.board.borrow().projects_load();
+            let state = match load {
+                ListLoad::Loading => self.loading(p),
+                ListLoad::Failed { why, offline } => self.load_failed(&why, offline, p, cx),
+                ListLoad::Loaded => div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(pt(Space::M))
+                    .p(pt(Space::XL))
+                    .max_w(pt(420.))
+                    .child(icon("rectangle.split.3x1").size(44.).color(p.dim))
+                    .child(div().typed(TypeStyle::Title2, p).font_weight(gpui::FontWeight::BOLD).child("No projects yet"))
+                    .child(
+                        div()
+                            .typed(TypeStyle::Callout, p)
+                            .text_color(p.dim)
+                            .text_center()
+                            .child("A project made with pointman projects apply or by an agent shows here."),
+                    )
+                    .into_any_element(),
+            };
+            return div().size_full().flex().items_center().justify_center().child(state).into_any_element();
         }
         col.into_any_element()
+    }
+
+    /// LoadingView (LoadStates.swift:159): "Loading…" in callout, secondary (no MarkLoader in Next yet).
+    fn loading(&mut self, p: &Palette) -> AnyElement {
+        let tag = self.node(A_LOAD, Role::Label, "Loading…".into(), false, false);
+        div().relative().typed(TypeStyle::Callout, p).text_color(p.dim).child(tag).child("Loading…").into_any_element()
+    }
+
+    /// LoadFailedView (LoadStates.swift:173): its symbol at 44 pt, secondary; the title in title 2 bold; what happened in
+    /// callout, centred; Try Again as an ink button (Tokens.swift:262: the highlight, in the sky's top colour), Space.xs
+    /// further down; Space.xl in, at most 420 wide.
+    fn load_failed(&mut self, why: &str, offline: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let (symbol, title, note) = failed_words(why, offline);
+        let tag = self.node(A_LOAD, Role::Group, format!("{title}. {note}"), false, false);
+        let retry = self.node(A_RETRY, Role::Button, "Try Again".into(), false, true);
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(pt(Space::M))
+            .p(pt(Space::XL))
+            .max_w(pt(420.))
+            .child(tag)
+            .child(icon(symbol).size(44.).color(p.dim))
+            .child(div().typed(TypeStyle::Title2, p).font_weight(gpui::FontWeight::BOLD).text_color(p.text).text_center().child(title))
+            .child(div().typed(TypeStyle::Callout, p).text_color(p.dim).text_center().child(note))
+            .child(
+                div()
+                    .id("projects-retry")
+                    .relative()
+                    .mt(pt(Space::XS))
+                    .px(pt(10.))
+                    .py(pt(3.))
+                    .rounded(pt(Radius::CHIP))
+                    .bg(p.highlight)
+                    .typed(TypeStyle::Body, p)
+                    .text_color(p.top)
+                    .cursor_pointer()
+                    .child(retry)
+                    .child("Try Again")
+                    .on_click(cx.listener(|v, _, _, cx| v.reload(cx))),
+            )
+            .into_any_element()
     }
 
     // a project's board
@@ -1339,6 +1386,16 @@ fn progress_ring(share: f32, size: f32, p: &Palette) -> AnyElement {
     div().flex_none().size(pt(size)).child(face).into_any_element()
 }
 
+/// LoadFailedView's symbol, title and words (LoadStates.swift:173, LoadFailure.title): core out of reach is "You're offline",
+/// and it tries again by itself; anything else is "Can't load" and core's words.
+pub fn failed_words(why: &str, offline: bool) -> (&'static str, &'static str, String) {
+    if offline {
+        ("wifi.slash", "You're offline", format!("{why} It tries again by itself when you're back."))
+    } else {
+        ("exclamationmark.triangle", "Can't load", why.to_string())
+    }
+}
+
 /// A column's mark (ColumnDot, ProjectBoard.swift:854): not started a dashed ring, to do a ring, in progress and in
 /// review a ring filling in the accent, done a green dot. SF Symbols stand in for Swift's drawn shapes.
 fn column_dot(cat: Cat, size: f32, p: &Palette) -> AnyElement {
@@ -1472,6 +1529,7 @@ impl Screen for ProjectsView {
         match id {
             A_BACK => self.back(cx),
             A_UNDO => self.undo(cx),
+            A_RETRY => self.reload(cx),
             A_ZOOM_OUT => self.zoom_by(gantt::zoom::STEP, cx),
             A_ZOOM_IN => self.zoom_by(1.0 / gantt::zoom::STEP, cx),
             A_TODAY => self.go_today(cx),
@@ -1619,7 +1677,7 @@ mod tests {
 
     #[test]
     fn its_node_ids_stay_in_its_range() {
-        for id in [A_ROOT, A_BACK, A_UNDO, A_PROJ0, A_COL0, A_CARD0 + 999, A_FIELD0, A_MOVE0 + 5, A_GROW0 + 999, A_SROW0 + 999, A_GRIP0 + 1999] {
+        for id in [A_ROOT, A_BACK, A_UNDO, A_LOAD, A_RETRY, A_PROJ0, A_COL0, A_CARD0 + 999, A_FIELD0, A_MOVE0 + 5, A_GROW0 + 999, A_SROW0 + 999, A_GRIP0 + 1999] {
             assert!((120_000..130_000).contains(&id), "{id}");
         }
         assert_eq!(A_END, 130_000);
@@ -1781,6 +1839,33 @@ mod tests {
             window.draw(cx).clear();
             assert_eq!(next_ui::a11y::focused(cx, window), NodeId(A_ROOT));
         });
+    }
+
+    /// With no projects, as ProjectsView's overlay (ProjectViews.swift:76): "Loading…" until core first answers, then why
+    /// they couldn't load with Try Again (LoadFailedView), and once core has answered with none, "No projects yet".
+    #[gpui::test]
+    fn with_no_projects_the_list_says_its_loading_or_why_it_couldnt(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new().with_mode(next_board::FixtureMode::Empty)));
+        fixture.borrow_mut().loads.insert("projects".into(), ListLoad::Loading);
+        let board: SharedBoard = fixture.clone();
+        let (host, cx) = cx.add_window_view(|_, cx| Host(view(board, cx)));
+        let v = host.read_with(cx, |h, _| h.0.clone());
+        let shown = |cx: &mut gpui::VisualTestContext, id: u64| {
+            cx.update(|window, cx| window.draw(cx).clear());
+            v.read_with(cx, |v, _| v.rects.borrow().contains_key(&id).then(|| v.meta[&id].label.clone()))
+        };
+        assert_eq!(shown(cx, A_LOAD).as_deref(), Some("Loading…"));
+        assert_eq!(shown(cx, A_RETRY), None, "nothing to try again yet");
+        fixture.borrow_mut().loads.insert("projects".into(), ListLoad::Failed { why: "The board isn't answering.".into(), offline: true });
+        assert_eq!(shown(cx, A_LOAD).as_deref(), Some("You're offline. The board isn't answering. It tries again by itself when you're back."));
+        assert_eq!(shown(cx, A_RETRY).as_deref(), Some("Try Again"));
+        // core answers, none yet: Try Again reads it
+        fixture.borrow_mut().loads.remove("projects");
+        let ask = accesskit::ActionRequest { action: A11yAction::Click, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(A_RETRY), data: None };
+        v.update(cx, |v, cx| assert!(v.act(&ask, cx)));
+        assert_eq!((shown(cx, A_LOAD), shown(cx, A_RETRY)), (None, None), "No projects yet");
+        assert_eq!(failed_words("not yours", false), ("exclamationmark.triangle", "Can't load", "not yours".to_string()));
     }
 
     /// A board in a pane narrower than its columns (a project panel beside a thread): each column stays 248 wide (176
