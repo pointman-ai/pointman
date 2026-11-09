@@ -3938,6 +3938,7 @@ version = "0.0.0"
 dependencies = [
  "gpui",
  "gpui-a11y",
+ "jiff",
  "next-actions",
  "next-board",
  "next-panes",

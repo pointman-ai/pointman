@@ -676,6 +676,17 @@ fn in_lines(s: &pb::TodaySection) -> bool {
         && matches!(&s.blocks[0].family, Some(Family::List(l)) if l.style.as_known() == Some(pb::list::Style::STYLE_LINES))
 }
 
+/// The day over the page: core's, else (while it loads) this Mac's own, as the Swift app always shows `Date.now`
+/// (Today.swift:357).
+fn shown_day(page: &Today) -> String {
+    let day = today::page_day(page);
+    if !day.is_empty() {
+        return day;
+    }
+    let d = jiff::Zoned::now().date();
+    today::ymd(d.year() as i32, d.month() as i32, d.day() as i32)
+}
+
 /// Today before core has answered: the rings at nought, as it always looks while loading (TodayPage.waiting, Today.swift:316).
 pub fn loading_page() -> Today {
     let ring = |name: &str, tone: &str, title: &str, detail: &str, link: &str| {
@@ -965,7 +976,7 @@ impl Render for TodayView {
         }
         let p = palette(cx).clone();
         let (page, loaded) = self.drawn_page();
-        let day = today::page_day(&page);
+        let day = shown_day(&page);
         // Today's column, as TodayContent lays it out (Today.swift:356): the date in the label style, then the sections
         // Space.xl apart, Space.l in from the sides, at most 640 wide. Its title is the window's, not the page's.
         let mut col = div().flex().flex_col().gap(pt(Space::XL)).w_full().max_w(pt(640.)).px(pt(Space::L)).py(pt(Space::M));
@@ -1079,7 +1090,7 @@ impl Screen for TodayView {
             Some(NodeId(id))
         };
         let (page, loaded) = self.drawn_page();
-        let day = today::page_day(&page);
+        let day = shown_day(&page);
         let mut kids = vec![];
         let mut h = Node::new(Role::Heading);
         h.set_label(if day.is_empty() { "Today".to_string() } else { format!("Today, {}", long_day(&day, None)) });
