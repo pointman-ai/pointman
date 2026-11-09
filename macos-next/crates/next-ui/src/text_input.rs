@@ -1006,13 +1006,7 @@ mod tests {
 
     fn input(cx: &mut TestAppContext) -> (gpui::WindowHandle<TextInput>, Entity<TextInput>) {
         cx.update(|cx| next_theme::install(cx, "night"));
-        let w = cx.add_window(|_, cx| TextInput {
-            focus_handle: cx.focus_handle(), content: "".into(), placeholder: "Reply...".into(),
-            selected_range: 0..0, selection_reversed: false, marked_range: None,
-            layout: vec![], line_height: px(0.), last_bounds: None, is_selecting: false,
-            multiline: false, max_lines: 1, scroll_y: px(0.), goal_x: None, menu_open: false, pass_keys: false,
-            file_paste: None,
-        });
+        let w = cx.add_window(|_, cx| TextInput::new(cx, "Reply..."));
         let e = w.root(cx).unwrap();
         (w, e)
     }
