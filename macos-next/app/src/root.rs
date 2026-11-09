@@ -1626,45 +1626,18 @@ impl Root {
         forget(&self.rects, A_SIDE..A_THREADS);
         let p = palette(cx).clone();
         let side_rows: Vec<AnyElement> = (0..self.rows.len()).map(|i| self.sidebar_row(i, cx)).collect();
-        let button = |id: &'static str, symbol: &'static str, run: &'static str, cx: &mut Context<Self>| {
-            // an icon button: at least 24 pt, a soft fill under the pointer (Tokens.swift HoverTarget)
-            div()
-                .id(id)
-                .flex_none()
-                .size(pt(Parts::HOVER_TARGET))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(pt(Radius::CHIP))
-                .text_color(p.text)
-                .cursor_pointer()
-                .hover(|d| d.bg(alpha(p.text, Fill::HOVER_TARGET)))
-                .child(next_theme::icon(symbol).color(p.text))
-                .on_click(cx.listener(move |r, _, window, cx| {
-                    r.run(run, window, cx);
-                    cx.notify();
-                }))
-                .into_any_element()
-        };
-        let new = div()
-            .id("side-new")
-            .flex_none()
-            .size(pt(Parts::HOVER_TARGET))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(pt(Radius::CHIP))
-            .text_color(p.text)
-            .cursor_pointer()
-            .hover(|d| d.bg(alpha(p.text, Fill::HOVER_TARGET)))
-            .when(self.new_menu, |d| d.bg(alpha(p.text, Fill::HOVER_TARGET)))
-            .child(next_theme::icon("plus").color(p.text))
-            .on_click(cx.listener(|r, _, _, cx| {
+        // New (+): its menu of New Thread, New Channel…, New Direct Message…; the sidebar's switch is the band's own
+        let me = cx.entity().downgrade();
+        let new = crate::columns::button("side-new", "plus", &p, move |_, cx| {
+            me.update(cx, |r, cx| {
                 r.new_menu = !r.new_menu;
                 cx.notify();
-            }))
-            .into_any_element();
-        let trailing = vec![button("side-toggle", "sidebar.left", "view.sidebar", cx), new];
+            })
+            .ok();
+        })
+        .when(self.new_menu, |d| d.bg(alpha(p.text, Fill::HOVER_TARGET)))
+        .into_any_element();
+        let trailing = vec![new];
         div()
             .relative()
             .size_full()
@@ -2049,7 +2022,20 @@ impl Render for Root {
             .font_family(p.font.family())
             .text_size(rems(0.875))
             .when(self.sidebar_shown, |d| d.child(sidebar))
-            .when_some(view.clone(), |d, v| d.child(div().relative().flex_1().min_w_0().child(v)))
+            // a screen of its own (Traces, Files, Workflows…) under its part of the toolbar, its name there as the Mac
+            // app's window title
+            .when_some(view.clone(), |d, v| {
+                d.child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(crate::columns::toolbar("view-toolbar", &p, Some(self.place_title().into()), None, vec![], !self.sidebar_shown))
+                        .child(div().relative().flex_1().min_h_0().w_full().child(v)),
+                )
+            })
             .when(view.is_none(), |d| d.child(middle).child(detail))
             .children(self.new_menu_element(cx))
             .children(self.references_element(cx))
