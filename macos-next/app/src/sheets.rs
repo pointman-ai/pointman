@@ -24,6 +24,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use gpui::{AnyElement, Context, Entity, Focusable, Window, div, prelude::*, rems};
+use next_reply::looks::{self, Space, pt};
 use next_board::{Member, pb};
 use next_live::sign_in;
 use next_theme::palette;
@@ -173,7 +174,7 @@ impl Root {
         };
         let fields = match kind {
             Kind::Thread => vec![field(cx, "Title", 1), field(cx, "What's it about? @mention people or agents", 8)],
-            Kind::Channel => vec![field(cx, "Name, e.g. thumbnails", 1), field(cx, "Topic: what it's for (optional)", 1)],
+            Kind::Channel => vec![field(cx, "e.g. thumbnails", 1), field(cx, "What it's for (optional)", 1)],
             Kind::Dm => vec![field(cx, "Name or @handle", 1)],
             Kind::SignIn => vec![field(cx, "pointman://pair?url=…&code=…", 1)],
         };
@@ -482,40 +483,45 @@ impl Root {
         if self.sign_in_note() == Some(SIGNED_IN) { "Close" } else { "Cancel" }
     }
 
-    /// The sheet over the window, while it's up.
+    /// The sheet over the window, while it's up, as Sheets.swift draws New Thread, New Channel and New DM: a title3
+    /// heading, the fields, then Cancel and the filled go button at the trailing edge.
     pub(super) fn sheet_element(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let s = self.sheet.as_ref()?;
         let p = palette(cx).clone();
         let can = self.sheet_can_go(cx);
-        let label = |text: String| div().text_xs().text_color(p.dim).child(text);
+        let edge = looks::secondary(&p, 0.25);
+        let caption = |text: String| div().text_size(pt(looks::CAPTION)).font_weight(looks::MEDIUM).text_color(p.dim).child(text);
+        // a rounded-border field (`.textFieldStyle(.roundedBorder)`), its edge the accent while it has the keys
         let boxed = |id: u64, f: &Entity<TextInput>, on: bool| {
             div()
                 .relative()
-                .px_2()
-                .py(rems(0.35))
-                .rounded_md()
+                .px(pt(7.))
+                .py(pt(4.))
+                .rounded(pt(looks::RADIUS_CHIP))
                 .border_1()
-                .border_color(if on { p.accent } else { p.edge })
+                .border_color(if on { p.accent } else { edge })
                 .bg(p.surface)
                 .child(track(&self.rects, id))
                 .child(f.clone())
         };
-        let button = |id: &'static str, node: u64, text: &str, on: bool| {
+        // Cancel: a plain push button; the go button: the primary one, the highlight with the sky's colour on it
+        // (Tokens.swift inkButton), its words grey while it can't go
+        let button = |id: &'static str, node: u64, text: &str, primary: bool, on: bool| {
             div()
                 .id(id)
                 .relative()
-                .px_3()
-                .py_1()
-                .rounded_md()
-                .border_1()
-                .border_color(p.edge)
-                .when(on, |d| d.cursor_pointer().text_color(p.accent))
-                .when(!on, |d| d.text_color(p.dim))
+                .px(pt(10.))
+                .py(pt(3.))
+                .rounded(pt(looks::RADIUS_CHIP))
+                .text_size(pt(looks::BODY))
+                .when(primary && on, |d| d.cursor_pointer().bg(p.highlight).text_color(p.top))
+                .when(primary && !on, |d| d.bg(looks::quaternary(&p)).text_color(p.dim))
+                .when(!primary, |d| d.cursor_pointer().bg(looks::quaternary(&p)).text_color(p.text))
                 .child(track(&self.rects, node))
                 .child(text.to_string())
         };
-        let mut body = div().flex().flex_col().gap_2().p_4();
-        body = body.child(div().text_size(rems(1.1)).font_weight(gpui::FontWeight::SEMIBOLD).child(self.sheet_title()));
+        let mut body = div().flex().flex_col().gap(pt(if s.kind == Kind::Dm { Space::M } else { 14. })).p(pt(20.));
+        body = body.child(div().text_size(pt(looks::TITLE3)).font_weight(gpui::FontWeight::BOLD).child(self.sheet_title()));
         match s.kind {
             Kind::Thread => {
                 let place = s.channel.as_ref().and_then(|id| self.board.borrow().channels().into_iter().find(|c| &c.id == id));
@@ -525,44 +531,87 @@ impl Root {
                     None => "No channel to post in".to_string(),
                 };
                 body = body
-                    .child(div().relative().child(track(&self.rects, A_SHEET_WHERE)).child(label(place)))
-                    .child(boxed(A_SHEET_FIELD0, &s.fields[0], s.at == 0))
-                    .child(div().min_h(rems(7.)).flex().flex_col().child(boxed(A_SHEET_FIELD0 + 1, &s.fields[1], s.at == 1)))
-                    .child(div().relative().child(track(&self.rects, A_SHEET_NOTE)).child(label("Files can't be attached here yet: post, then add them in the thread".into())));
+                    .child(div().relative().text_size(pt(looks::BODY)).child(track(&self.rects, A_SHEET_WHERE)).child(place))
+                    .child(div().text_size(pt(looks::TITLE3)).child(boxed(A_SHEET_FIELD0, &s.fields[0], s.at == 0)))
+                    // the text: at least 140 pt tall, its edge 25% grey
+                    .child(div().min_h(pt(140.)).flex().flex_col().child(boxed(A_SHEET_FIELD0 + 1, &s.fields[1], s.at == 1).flex_1()))
+                    .child(div().relative().child(track(&self.rects, A_SHEET_NOTE)).child(caption("Files can't be attached here yet: post, then add them in the thread".into())));
             }
             Kind::Channel => {
+                // a form: each label at the trailing edge of its column, its field beside it
+                let row = |label: &str, field: gpui::Div| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(pt(Space::S))
+                        .child(div().w(pt(44.)).flex().flex_none().justify_end().text_size(pt(looks::BODY)).child(label.to_string()))
+                        .child(field.flex_1())
+                };
                 body = body
-                    .child(label("Name".into()))
-                    .child(boxed(A_SHEET_FIELD0, &s.fields[0], s.at == 0))
-                    .child(label("Topic".into()))
-                    .child(boxed(A_SHEET_FIELD0 + 1, &s.fields[1], s.at == 1));
+                    .child(row("Name", boxed(A_SHEET_FIELD0, &s.fields[0], s.at == 0)))
+                    .child(row("Topic", boxed(A_SHEET_FIELD0 + 1, &s.fields[1], s.at == 1)));
             }
             Kind::Dm => {
                 let list = self.sheet_people(cx);
                 let picked = self.sheet_picked(cx).map(|m| m.handle);
-                let mut rows = div().id("sheet-rows").flex().flex_col().gap(rems(0.1)).max_h(rems(20.)).min_h(rems(12.)).overflow_y_scroll();
+                // a bordered list, at least 280 pt tall
+                let mut rows = div()
+                    .id("sheet-rows")
+                    .flex()
+                    .flex_col()
+                    .p(pt(Space::XS))
+                    .min_h(pt(280.))
+                    .max_h(rems(20.))
+                    .overflow_y_scroll()
+                    .rounded(pt(looks::RADIUS_CHIP))
+                    .border_1()
+                    .border_color(edge)
+                    .bg(p.surface);
                 let first_robot = list.iter().position(is_robot);
                 for (pos, m) in list.iter().enumerate().take(ROWS) {
                     if Some(pos) == first_robot {
-                        rows = rows.child(div().relative().pt_2().child(track(&self.rects, A_SHEET_ROBOTS)).child(label("Robots".into())));
+                        rows = rows.child(
+                            div()
+                                .relative()
+                                .px(pt(Space::S))
+                                .pt(pt(Space::S))
+                                .pb(pt(2.))
+                                .text_size(pt(looks::CAPTION))
+                                .font_weight(looks::SEMIBOLD)
+                                .text_color(p.dim)
+                                .child(track(&self.rects, A_SHEET_ROBOTS))
+                                .child("Robots"),
+                        );
                     }
                     let on = picked.as_deref() == Some(m.handle.as_str());
                     let handle = m.handle.clone();
                     let detail = m.description.clone().filter(|d| !d.is_empty()).unwrap_or_else(|| format!("@{}", m.handle));
+                    let agent = m.kind.as_known() == Some(pb::member::Kind::KIND_AGENT);
+                    // a face, the name, who they are on up to two lines; the picked one in the highlight at Fill.chip
                     rows = rows.child(
                         div()
                             .id(("sheet-row", pos))
                             .relative()
                             .flex()
-                            .flex_col()
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
+                            .items_center()
+                            .gap(pt(10.))
+                            .px(pt(Space::S))
+                            .py(pt(4.))
+                            .rounded(pt(looks::RADIUS_CONTROL))
                             .cursor_pointer()
-                            .when(on, |d| d.bg(p.surface).border_1().border_color(p.accent))
+                            .when(on, |d| d.bg(looks::alpha(p.highlight, looks::FILL_CHIP)))
                             .child(track(&self.rects, A_SHEET_ROW0 + pos as u64))
-                            .child(div().overflow_hidden().whitespace_nowrap().child(m.name.clone()))
-                            .child(div().text_xs().text_color(p.dim).overflow_hidden().whitespace_nowrap().child(detail))
+                            .child(next_posts::post::avatar(&m.name, agent, &p).size(pt(30.)).text_size(pt(looks::CALLOUT)))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap(pt(2.))
+                                    .child(div().text_size(pt(looks::BODY)).font_weight(looks::MEDIUM).truncate().child(m.name.clone()))
+                                    .child(caption(detail).line_clamp(2)),
+                            )
                             .on_click(cx.listener(move |r, _, window, cx| {
                                 if let Some(s) = r.sheet.as_mut() {
                                     s.picked = Some(handle.clone());
@@ -572,48 +621,65 @@ impl Root {
                     );
                 }
                 if list.is_empty() {
-                    rows = rows.child(div().p_3().text_color(p.dim).child("Nobody matches"));
+                    rows = rows.child(div().p(pt(Space::M)).text_color(p.dim).child("Nobody matches"));
                 }
                 body = body.child(boxed(A_SHEET_FIELD0, &s.fields[0], true)).child(rows);
             }
             Kind::SignIn => {
                 body = body
-                    .child(div().relative().child(track(&self.rects, A_SHEET_WHERE)).child(label(format!("{}.", sign_in::WHERE))))
+                    .child(div().relative().child(track(&self.rects, A_SHEET_WHERE)).child(caption(format!("{}.", sign_in::WHERE))))
                     .child(boxed(A_SHEET_FIELD0, &s.fields[0], true));
                 if let Some(note) = self.sign_in_note() {
                     let done = note == SIGNED_IN;
                     body = body.child(
-                        div().relative().when(!done, |d| d.text_xs().text_color(p.dim)).child(track(&self.rects, A_SHEET_NOTE)).child(if done { format!("✓ {note}") } else { note.to_string() }),
+                        div()
+                            .relative()
+                            .when(!done, |d| d.text_size(pt(looks::CAPTION)).text_color(p.dim))
+                            .child(track(&self.rects, A_SHEET_NOTE))
+                            .child(if done { format!("\u{2713} {note}") } else { note.to_string() }),
                     );
                 }
             }
         }
+        // core's refusal: the warning triangle and its words in the alert colour, callout
         if let Some(e) = &s.error {
-            body = body.child(div().relative().text_color(p.alert).child(track(&self.rects, A_SHEET_ERROR)).child(format!("⚠ {e}")));
+            body = body.child(
+                div()
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .gap(pt(6.))
+                    .text_size(pt(looks::CALLOUT))
+                    .font_weight(looks::MEDIUM)
+                    .text_color(p.alert)
+                    .child(track(&self.rects, A_SHEET_ERROR))
+                    .child(next_reply::icons::symbol("exclamationmark.triangle.fill", looks::CALLOUT, p.alert))
+                    .child(e.clone()),
+            );
         }
         let go = self.sheet_go_label();
+        // Sign In's keys, said under its field: Swift's sheets say theirs in their buttons alone
         let hint = match s.kind {
-            Kind::Thread => "⇥ next field · ⌘↵ post · esc cancel",
-            Kind::Channel => "⇥ next field · ↵ create · esc cancel",
-            Kind::Dm => "↑↓ move · ↵ open · esc cancel",
             Kind::SignIn if self.sign_in_note() == Some(SIGNED_IN) => "esc close",
-            Kind::SignIn => "⌘V paste · ↵ sign in · esc later",
+            Kind::SignIn => "\u{2318}V paste \u{b7} \u{21B5} sign in \u{b7} esc later",
+            _ => "",
         };
         let cancel = self.sheet_cancel_label();
         let buttons = div()
             .flex()
             .items_center()
-            .gap_2()
-            .child(div().flex_1().text_xs().text_color(p.dim).child(hint))
-            .child(button("sheet-cancel", A_SHEET_CANCEL, cancel, true).on_click(cx.listener(|r, _, window, cx| r.close_sheet(window, cx))))
-            .when_some(go, |d, go| d.child(button("sheet-go", A_SHEET_GO, go, can).on_click(cx.listener(|r, _, window, cx| r.sheet_go(window, cx)))));
+            .gap(pt(Space::S))
+            .child(caption(hint.into()).flex_1())
+            .child(button("sheet-cancel", A_SHEET_CANCEL, cancel, false, true).on_click(cx.listener(|r, _, window, cx| r.close_sheet(window, cx))))
+            .when_some(go, |d, go| d.child(button("sheet-go", A_SHEET_GO, go, true, can).on_click(cx.listener(|r, _, window, cx| r.sheet_go(window, cx)))));
         let sheet = div()
             .relative()
-            .w(rems(match s.kind {
-                Kind::Thread => 36.,
-                Kind::SignIn => 32.,
-                _ => 28.,
-            }))
+            .w(match s.kind {
+                Kind::Thread => pt(560.),
+                Kind::Channel => pt(420.),
+                Kind::Dm => pt(460.),
+                Kind::SignIn => rems(32.),
+            })
             .mt(rems(4.))
             .flex()
             .flex_col()
