@@ -808,8 +808,9 @@ fn g_paneldrag_every_panel(cx: &mut TestAppContext) {
     assert_eq!(kinds(&mut s), ["thread", "picker"], "Esc mid-drag: nothing moved");
 }
 
-/// 8d. full screen: ⌃⌘F puts the window in full screen and back (the View menu's Toggle Full Screen); the panels' tops
-/// stay where they were, in it and after (Next raises no panels into a toolbar, so there's no header for them to go under)
+/// 8d. full screen: ⌃⌘F puts the window in full screen and back (the View menu's Toggle Full Screen). Several panels go
+/// up into the window's header, but not in full screen: there they stay under the toolbar's band, and go up again after
+/// (MainWindow.swift's panelsReachTop; the Swift keys-smoke's 8d checks the same)
 #[gpui::test]
 fn s08d_full_screen_panels(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
@@ -826,7 +827,9 @@ fn s08d_full_screen_panels(cx: &mut TestAppContext) {
     assert!(!full(&mut s));
     s.press("ctrl+cmd+f");
     assert!(full(&mut s), "⌃⌘F: full screen");
-    assert_eq!(tops(&mut s), before, "the panels' tops stay in full screen");
+    let band = next_theme::tokens::Shell::TOOLBAR;
+    let in_full = tops(&mut s);
+    assert!(in_full.iter().zip(&before).all(|(t, b)| (t - (b + band)).abs() < 1.), "in full screen, under the band: {in_full:?}, before {before:?}");
     s.press("ctrl+cmd+f");
     assert!(!full(&mut s), "⌃⌘F again: back");
     assert_eq!(tops(&mut s), before, "and after");
