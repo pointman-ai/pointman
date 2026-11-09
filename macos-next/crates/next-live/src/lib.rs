@@ -44,8 +44,8 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use next_board::{
-    Board, Channel, Counts, DeviceState, Group, KeyCheck, Node, Outgoing, Pane, PaneAnswer, PaneInput, Post, PostActivity, Project, SendError, Task, Terminal, Epic,
-    TerminalStream, Thread, pb,
+    Board, Channel, Counts, DeviceState, Group, KeyCheck, LastPost, ListLoad, Node, Outgoing, Pane, PaneAnswer, PaneInput, Post, PostActivity, Project, SendError,
+    Task, Terminal, Epic, TerminalStream, Thread, pb,
 };
 use next_device::DeviceKey;
 use next_device::trust::MachineTrust;
@@ -115,6 +115,12 @@ struct State {
     panes: Vec<Pane>,
     /// channel id -> its threads
     threads: HashMap<String, Vec<Thread>>,
+    /// channel id -> how its last ListThreads went (`threads_load`); none: core hasn't answered yet (Loading)
+    thread_loads: HashMap<String, ListLoad>,
+    /// thread id -> its newest reply as its row says it, from ListThreads' `linked` (`thread_last_post`)
+    last_posts: HashMap<String, LastPost>,
+    /// how the last ListProjects went (`projects_load`); None: core hasn't answered yet (Loading)
+    projects_load: Option<ListLoad>,
     posts: HashMap<String, Arc<Vec<Post>>>,
     /// thread id -> what's around its main stream's posts (ListPosts' activity): reactions, side threads' lines, refs
     activity: HashMap<String, Vec<PostActivity>>,
@@ -568,7 +574,35 @@ fn target_like(t: &Terminal) -> open::Target {
 // ---------------------------------------------------------------- the loader
 
 fn call<T: serde::de::DeserializeOwned>(client: &Client, method: &str, req: Value) -> Result<T, String> {
-    futures::executor::block_on(client.call::<Value, T>(method, &req)).map_err(|e| e.to_string())
+    call_as(client, method, req).map_err(|e| e.to_string())
+}
+
+/// `call`, keeping the client's error: a list's load says whether core refused it or couldn't be reached.
+fn call_as<T: serde::de::DeserializeOwned>(client: &Client, method: &str, req: Value) -> Result<T, pointman_client::Error> {
+    futures::executor::block_on(client.call::<Value, T>(method, &req))
+}
+
+/// A list whose call failed: why in core's words (its refusal's message alone, as Swift's BoardV1.Failure, else what
+/// went wrong), and offline when core couldn't be reached at all.
+fn failed(e: &pointman_client::Error) -> ListLoad {
+    use pointman_client::Error as E;
+    let why = match e {
+        E::Status { message, .. } if !message.trim().is_empty() => message.clone(),
+        e => e.to_string(),
+    };
+    ListLoad::Failed { why, offline: matches!(e, E::Network(_)) }
+}
+
+/// A thread's newest reply for its row, as Swift's `V1Models.thread` reads it: `linked.posts[thread.last_post]`, its
+/// author in `linked.members` (none without them), the first line of its preview.
+fn last_post_of(t: &Thread, linked: &pb::Linked) -> Option<LastPost> {
+    let id = &t.last_post.as_option()?.id;
+    let p = linked.posts.iter().find(|p| !id.is_empty() && p.id == *id)?;
+    let at = p.created_at.as_option()?.seconds;
+    let by = p.author.as_option()?;
+    let who = linked.members.iter().find(|m| m.id == by.id)?;
+    let author_name = if who.name.is_empty() { who.handle.clone() } else { who.name.clone() };
+    Some(LastPost { author: who.handle.clone(), author_name, preview: next_board::preview_line(&p.preview), at })
 }
 
 fn load_loop(shared: Arc<Shared>, client: Client, rx: Receiver<Want>) {
@@ -728,14 +762,22 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
     }
 }
 
+/// Channels, projects and panes. The projects' load (`projects_load`) is Failed when ListProjects fails, or when
+/// ListChannels before it does (the projects aren't asked for then: with core out of reach they'd say Loading for ever);
+/// the projects already here stay.
 fn lists(shared: &Shared, client: &Client) -> Result<(), String> {
-    let mut channels: pb::ListChannelsResponse = call(client, "ListChannels", json!({"page": {"limit": 200}}))?;
-    let projects: pb::ListProjectsResponse = call(client, "ListProjects", json!({}))?;
+    let projects_failed = |e: pointman_client::Error| {
+        shared.state.lock().unwrap().projects_load = Some(failed(&e));
+        e.to_string()
+    };
+    let mut channels: pb::ListChannelsResponse = call_as(client, "ListChannels", json!({"page": {"limit": 200}})).map_err(projects_failed)?;
+    let projects: pb::ListProjectsResponse = call_as(client, "ListProjects", json!({})).map_err(projects_failed)?;
     let panes: pb::ListPanesResponse = call(client, "ListPanes", json!({"page": {"limit": 100}})).unwrap_or_default();
     channels.channels.sort_by_key(|c| std::cmp::Reverse(c.last_post_at.as_option().map_or(0, |t| t.seconds)));
     let mut st = shared.state.lock().unwrap();
     st.channels = channels.channels;
     st.projects = projects.projects;
+    st.projects_load = Some(ListLoad::Loaded);
     st.panes = panes.panes;
     Ok(())
 }
@@ -745,16 +787,25 @@ const THREADS_PAGE: i32 = 100;
 /// A channel's newest threads kept: two pages.
 const THREADS_KEPT: usize = 200;
 
-/// A channel's threads, newest first: a page at a time, up to THREADS_KEPT.
+/// A channel's threads, newest first: a page at a time, up to THREADS_KEPT, with each one's last post from its page's
+/// `linked`. Its load (`threads_load`) is Loaded once they're in; a page that fails makes it Failed, and the threads
+/// already here stay.
 fn threads(shared: &Shared, client: &Client, channel: &str) -> Result<(), String> {
     let mut all = vec![];
+    let mut last: HashMap<String, LastPost> = HashMap::new();
     let mut after: Option<String> = None;
     while all.len() < THREADS_KEPT {
         let mut page = json!({"limit": THREADS_PAGE});
         if let Some(a) = &after {
             page["after"] = json!(a);
         }
-        let got: pb::ListThreadsResponse = call(client, "ListThreads", json!({"channel": ws(channel), "page": page}))?;
+        let got: pb::ListThreadsResponse = call_as(client, "ListThreads", json!({"channel": ws(channel), "page": page})).map_err(|e| {
+            shared.state.lock().unwrap().thread_loads.insert(channel.to_string(), failed(&e));
+            e.to_string()
+        })?;
+        if let Some(linked) = got.linked.as_option() {
+            last.extend(got.threads.iter().filter_map(|t| last_post_of(t, linked).map(|p| (t.id.clone(), p))));
+        }
         all.extend(got.threads);
         match got.page.next.clone() {
             Some(n) if !n.is_empty() => after = Some(n),
@@ -762,7 +813,15 @@ fn threads(shared: &Shared, client: &Client, channel: &str) -> Result<(), String
         }
     }
     all.sort_by_key(|t| std::cmp::Reverse(secs(t)));
-    shared.state.lock().unwrap().threads.insert(channel.to_string(), all);
+    let mut st = shared.state.lock().unwrap();
+    for t in &all {
+        match last.remove(&t.id) {
+            Some(p) => st.last_posts.insert(t.id.clone(), p),
+            None => st.last_posts.remove(&t.id),
+        };
+    }
+    st.threads.insert(channel.to_string(), all);
+    st.thread_loads.insert(channel.to_string(), ListLoad::Loaded);
     Ok(())
 }
 
@@ -1077,6 +1136,18 @@ impl Board for LiveBoard {
                 vec![]
             }
         }
+    }
+
+    fn thread_last_post(&self, thread: &str) -> Option<LastPost> {
+        self.shared.state.lock().unwrap().last_posts.get(thread).cloned()
+    }
+
+    fn threads_load(&self, channel: &str) -> ListLoad {
+        self.shared.state.lock().unwrap().thread_loads.get(channel).cloned().unwrap_or(ListLoad::Loading)
+    }
+
+    fn projects_load(&self) -> ListLoad {
+        self.shared.state.lock().unwrap().projects_load.clone().unwrap_or(ListLoad::Loading)
     }
 
     fn inbox(&self) -> Vec<Thread> {
@@ -2319,6 +2390,128 @@ mod tests {
         assert_eq!(asked.len(), 2, "{asked:?}");
         assert!(asked[1].contains("after=thr_100"), "{asked:?}");
         assert_eq!(b.inbox().iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["thr_140"], "the inbox, after the threads");
+    }
+
+    /// A thread's row says its newest reply as Swift's `V1Models.thread` reads it: ListThreads' `linked.posts` by the
+    /// thread's `last_post`, its author's handle and name from `linked.members`, the preview's first line, when. None for
+    /// a thread with no last post, one whose post or author core didn't link, and one whose last post has gone since.
+    #[test]
+    fn a_threads_last_post_is_read_from_list_threads_linked_post_and_member() {
+        let gone = Arc::new(AtomicBool::new(false));
+        let later = gone.clone();
+        let (url, _seen) = next_device::stand_in::core(move |method, path, _| match (method, path.split_once('?').map_or(path, |(r, _)| r)) {
+            ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+            ("GET", "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [{"id": "ch_2", "kind": "KIND_CHANNEL", "name": "board-eng"}]})),
+            ("GET", r) if r.ends_with("/threads") => {
+                let mut release = json!({"id": "thr_1", "title": "Release", "channel": {"id": "ch_2"}, "lastPostAt": "2026-11-08T09:30:00Z"});
+                if !later.load(Ordering::Relaxed) {
+                    release["lastPost"] = json!({"id": "post_7"});
+                }
+                (200, json!({"threads": [
+                    release,
+                    {"id": "thr_2", "title": "Quiet", "channel": {"id": "ch_2"}},
+                    {"id": "thr_3", "title": "Unlinked", "channel": {"id": "ch_2"}, "lastPost": {"id": "post_404"}},
+                    {"id": "thr_4", "title": "Stranger", "channel": {"id": "ch_2"}, "lastPost": {"id": "post_8"}},
+                    {"id": "thr_5", "title": "Nameless", "channel": {"id": "ch_2"}, "lastPost": {"id": "post_9"}}],
+                  "linked": {
+                    "posts": [
+                        {"id": "post_7", "thread": {"id": "thr_1"}, "author": {"id": "mem_5", "name": "airlane"},
+                         "preview": "  Notarised and live.\nRelease 18 is out.", "createdAt": "2026-11-08T09:30:00Z"},
+                        {"id": "post_8", "thread": {"id": "thr_4"}, "author": {"id": "mem_404"}, "preview": "who?", "createdAt": "2026-11-08T09:00:00Z"},
+                        {"id": "post_9", "thread": {"id": "thr_5"}, "author": {"id": "mem_6"}, "preview": "hi", "createdAt": "2026-11-08T08:00:00Z"}],
+                    "members": [{"id": "mem_5", "kind": "KIND_AGENT", "handle": "airlane", "name": "Airlane"},
+                                {"id": "mem_6", "kind": "KIND_AGENT", "handle": "quiet-one"}]}}))
+            }
+            _ => (200, json!({})),
+        });
+        let mut b = LiveBoard::open(&url, "tok");
+        wait_for("the first load", || b.loaded());
+        let release = LastPost { author: "airlane".into(), author_name: "Airlane".into(), preview: "Notarised and live.".into(), at: 1_794_130_200 };
+        assert_eq!(b.thread_last_post("thr_1"), Some(release));
+        assert_eq!(b.thread_last_post("thr_2"), None, "no reply yet");
+        assert_eq!(b.thread_last_post("thr_3"), None, "its post not linked");
+        assert_eq!(b.thread_last_post("thr_4"), None, "its author not linked (Swift's guard)");
+        assert_eq!(b.thread_last_post("thr_5").map(|p| (p.author, p.author_name)), Some(("quiet-one".into(), "quiet-one".into())), "no name: the handle");
+        gone.store(true, Ordering::Relaxed);
+        let v = b.version();
+        b.refresh();
+        wait_for("the threads again", || b.version() > v && b.thread_last_post("thr_1").is_none());
+    }
+
+    /// A channel's threads say Loading until core first answers ListThreads, then Loaded; the projects the same for
+    /// ListProjects.
+    #[test]
+    fn a_channels_threads_and_the_projects_are_loading_until_core_answers_then_loaded() {
+        let (url, _seen) = slow_core(1, 1_500, 0, 0);
+        let b = LiveBoard::open(&url, "tok");
+        assert_eq!(b.threads_load("ch_0"), ListLoad::Loading, "not answered yet");
+        assert_eq!(b.projects_load(), ListLoad::Loading);
+        wait_for("the projects", || b.projects_load() != ListLoad::Loading);
+        assert_eq!(b.projects_load(), ListLoad::Loaded);
+        assert_eq!(b.threads_load("ch_0"), ListLoad::Loading, "its threads take 1.5 s");
+        wait_for("the first load", || b.loaded());
+        assert_eq!(b.threads_load("ch_0"), ListLoad::Loaded);
+        assert_eq!(b.threads("ch_0").len(), 1);
+    }
+
+    /// A stand-in core whose ListThreads (for ch_2) and ListProjects answer, then refuse with these words while
+    /// `refuse` is set, then answer again once it's not.
+    fn refusing_core(refuse: Arc<AtomicBool>) -> String {
+        next_device::stand_in::core(move |method, path, _| {
+            let no = refuse.load(Ordering::Relaxed);
+            let refused = |words: &str| (422, json!({"error": {"code": "invalid_request", "message": words}}));
+            match (method, path.split_once('?').map_or(path, |(r, _)| r)) {
+                ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                ("GET", "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [{"id": "ch_2", "kind": "KIND_CHANNEL", "name": "board-eng"}]})),
+                ("GET", r) if r.ends_with("/threads") && no => refused("this channel's threads can't be listed now"),
+                ("GET", r) if r.ends_with("/threads") => (200, json!({"threads": [{"id": "thr_1", "title": "Release", "channel": {"id": "ch_2"}}]})),
+                ("GET", r) if r.ends_with("/projects") && no => refused("projects are resting"),
+                ("GET", r) if r.ends_with("/projects") => (200, json!({"projects": [{"id": "project_1", "key": "VEL"}]})),
+                _ => (200, json!({})),
+            }
+        })
+        .0
+    }
+
+    /// A ListThreads core refuses makes the channel's threads Failed, in core's words and not offline, while the threads
+    /// it had still show; the next that's answered makes them Loaded again. The projects the same for ListProjects.
+    #[test]
+    fn a_refused_list_is_failed_in_cores_words_not_offline_and_keeps_what_it_had_till_one_is_answered() {
+        let refuse = Arc::new(AtomicBool::new(false));
+        let mut b = LiveBoard::open(&refusing_core(refuse.clone()), "tok");
+        wait_for("the first load", || b.loaded());
+        assert_eq!((b.threads_load("ch_2"), b.projects_load()), (ListLoad::Loaded, ListLoad::Loaded));
+        refuse.store(true, Ordering::Relaxed);
+        b.refresh();
+        let words = |why: &str| ListLoad::Failed { why: why.into(), offline: false };
+        wait_for("the projects refused", || b.projects_load() != ListLoad::Loaded);
+        assert_eq!(b.projects_load(), words("projects are resting"));
+        assert_eq!(b.projects().len(), 1, "the projects it had");
+        // the first load stops at the projects: a channel's threads asked for alone
+        b.shared.want(Want::Threads("ch_2".into()));
+        wait_for("the threads refused", || b.threads_load("ch_2") != ListLoad::Loaded);
+        assert_eq!(b.threads_load("ch_2"), words("this channel's threads can't be listed now"));
+        assert_eq!(b.threads("ch_2").iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["thr_1"], "the threads it had");
+        refuse.store(false, Ordering::Relaxed);
+        b.refresh();
+        wait_for("answered again", || b.threads_load("ch_2") == ListLoad::Loaded && b.projects_load() == ListLoad::Loaded);
+    }
+
+    /// With core out of reach a channel's threads and the projects are Failed and offline, saying so.
+    #[test]
+    fn a_list_core_cant_be_reached_for_is_failed_and_offline() {
+        let b = board();
+        let _ = b.threads("ch_1");
+        let end = std::time::Instant::now() + Duration::from_secs(90);
+        while b.threads_load("ch_1") == ListLoad::Loading || b.projects_load() == ListLoad::Loading {
+            assert!(std::time::Instant::now() < end, "still loading: {:?} {:?}", b.threads_load("ch_1"), b.projects_load());
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        for load in [b.threads_load("ch_1"), b.projects_load()] {
+            let ListLoad::Failed { why, offline } = load else { panic!("{load:?}") };
+            assert!(offline, "{why}");
+            assert!(why.starts_with("can't reach http://127.0.0.1:9"), "{why}");
+        }
     }
 
     /// A stand-in core with `channels` channels whose threads take `threads_ms` to list (the first load), and one thread,
