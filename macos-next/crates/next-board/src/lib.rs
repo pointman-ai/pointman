@@ -1982,7 +1982,7 @@ impl Board for FixtureBoard {
             .or_else(|| linked.iter().find(|m| m.id == by.id).map(|m| (m.handle.clone(), m.name.clone())))
             .unwrap_or_else(|| (by.name.clone(), by.name.clone()));
         let author_name = if who.1.is_empty() { who.0.clone() } else { who.1 };
-        Some(LastPost { author: who.0, author_name, preview: preview_line(&post_text(p)), at: p.created_at.as_option().map_or(0, |t| t.seconds) })
+        Some(LastPost { author: who.0, author_name, preview: preview_line(&stored_preview(p)), at: p.created_at.as_option().map_or(0, |t| t.seconds) })
     }
 
     fn threads_load(&self, channel: &str) -> ListLoad {
@@ -2661,9 +2661,39 @@ pub fn post_text(p: &Post) -> String {
         .join("\n")
 }
 
+/// A post's words as core stores them for its preview (v1/conversations.py's `preview()` of the body): its text, and
+/// for a spawn card its status line ("⏳ Spawning patchbay: Claude on mac-m4, working in ~/x.", spawning.py), not
+/// `post_text`'s "[spawn]". The fixture's last posts read as a live board's do.
+pub fn stored_preview(p: &Post) -> String {
+    use crate::types::pointman::v1::__buffa::oneof::block::Family as F;
+    let spawn = p.blocks.iter().find_map(|b| match &b.family {
+        Some(F::Spawn(s)) => Some(s),
+        _ => None,
+    });
+    match spawn {
+        Some(s) if p.blocks.iter().all(|b| !matches!(b.family, Some(F::Text(_)))) => {
+            let who = s.agent.as_option().map(|a| a.name.clone()).unwrap_or_default();
+            let on = s.machine.as_option().map(|m| m.name.clone()).unwrap_or_default();
+            let what = s.label.clone().or_else(|| s.client.clone()).unwrap_or_default();
+            format!("⏳ Spawning {who}: {what} on {on}, working in {}.", s.folder.clone().unwrap_or_default())
+        }
+        _ => post_text(p),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A spawn card's preview is core's stored status line, as a live board's last post reads; text is itself.
+    #[test]
+    fn a_spawn_cards_preview_is_cores_status_line_not_a_bracket() {
+        let spawn: Post = from(json!({"id": "post_1", "blocks": [{"spawn": {"agent": {"id": "mem_9", "name": "patchbay"},
+            "client": "claude", "label": "Claude", "machine": {"id": "machine_1", "name": "mac-m4"}, "folder": "~/x"}}]}));
+        assert_eq!(stored_preview(&spawn), "⏳ Spawning patchbay: Claude on mac-m4, working in ~/x.");
+        let text: Post = from(json!({"id": "post_2", "blocks": [{"text": {"markdown": "On it."}}]}));
+        assert_eq!(stored_preview(&text), "On it.");
+    }
 
     /// `app.sidebar.items` as SidebarLayout.init reads it: a list's words in order, each once; anything else (or
     /// nothing) is Swift's default. An empty list stays empty: the sidebar shows Today alone then (SidebarLayout.shown).
