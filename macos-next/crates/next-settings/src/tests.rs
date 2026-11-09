@@ -1144,9 +1144,11 @@ fn check_for_updates_automatically_is_this_macs_own(cx: &mut TestAppContext) {
     assert_eq!(status(&v, cx).as_deref(), Some("Couldn't save that for this Mac: core hasn't said this Mac's name yet"));
 }
 
-#[test]
-fn a_launch_can_name_the_first_page_and_none_or_an_unknown_one_is_the_account() {
-    assert_eq!(crate::first_page(None), Page::Account);
-    assert_eq!(crate::first_page(Some("general")), Page::General);
-    assert_eq!(crate::first_page(Some("no-such-page")), Page::Account);
+#[gpui::test]
+fn it_opens_on_a_page_the_app_asks_for_once_then_the_account_again(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::open_on(Page::General, cx));
+    let (v, _) = open(cx, "opens-on", "");
+    v.read_with(cx, |v, _| assert_eq!(v.page(), Page::General));
+    let (v, _) = open(cx, "opens-on-again", "");
+    v.read_with(cx, |v, _| assert_eq!(v.page(), Page::Account, "used once"));
 }

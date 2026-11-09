@@ -52,14 +52,22 @@ pub fn opens_at_launch(open: Option<&str>) -> Option<&'static str> {
         "shortcuts" => "view.shortcuts",
         "update" => "app.check_updates",
         "settings" => "settings.open",
+        // the Settings window on General, the page Swift's opens on
+        "settings-general" => SETTINGS_GENERAL,
         // the sidebar's Files on the thread open before it; no key goes there (Files' own are inside it)
         "files" => FILES,
+        // and its first file zoomed to twice fit, its More menu open
+        "files-zoomed-more" => FILES_ZOOMED_MORE,
         _ => return None,
     })
 }
 
 /// What `POINTMAN_NEXT_OPEN=files` opens: the Files screen, which no keys.toml action names.
 const FILES: &str = "place.files";
+/// `files-zoomed-more`: Files, its first file zoomed and its More menu open
+const FILES_ZOOMED_MORE: &str = "place.files.zoomed_more";
+/// `settings-general`: Settings (`settings.open`) on its General page
+const SETTINGS_GENERAL: &str = "settings.open.general";
 
 /// Opens what `POINTMAN_NEXT_OPEN` named (`opens_at_launch`), as its keys would. Open a Reference needs something with
 /// the keys: the Inbox's first thread and its newest post have them first, as ⇧⌘I, the list's first row and → would.
@@ -69,8 +77,17 @@ pub fn open_at_launch(root: &mut Root, action: &str, window: &mut gpui::Window, 
             root.run(step, window, cx);
         }
     }
+    if action == SETTINGS_GENERAL {
+        next_settings::open_on(next_settings::pages::Page::General, cx);
+        let done = root.run("settings.open", window, cx);
+        cx.notify();
+        return done;
+    }
+    if action == FILES_ZOOMED_MORE {
+        next_files::show_at_launch(true, true, cx);
+    }
     // Files shows the files of the thread open before it, as the sidebar's row does: the Inbox's first
-    if action == FILES {
+    if action == FILES || action == FILES_ZOOMED_MORE {
         for step in ["go.inbox", "list.first"] {
             root.run(step, window, cx);
         }
@@ -224,6 +241,28 @@ mod open_tests {
             assert_eq!(r.rows[r.cursor].place(), Some(&crate::sidebar::Place::Files), "its sidebar row picked");
             assert!(r.jump.is_none() && r.sheet.is_none() && r.refs.is_none(), "no sheet over it");
         });
+    }
+
+    #[gpui::test]
+    fn files_zoomed_more_opens_files_and_asks_its_first_file_zoomed_with_more_open(cx: &mut TestAppContext) {
+        let (root, cx) = launched(cx, "files-zoomed-more");
+        root.read_with(cx, |r, _| assert_eq!(r.place, crate::sidebar::Place::Files));
+        // the Files view made from here takes it: drawn, its first file is zoomed with More open
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.run_until_parked();
+        let files = root.read_with(cx, |r, _| r.files_view()).expect("the files screen");
+        files.read_with(cx, |f, _| assert!(f.more_open(), "More open"));
+    }
+
+    #[gpui::test]
+    fn settings_general_opens_the_settings_window_on_general(cx: &mut TestAppContext) {
+        unsafe { std::env::set_var("POINTMAN_NEXT_A11Y", "0") };
+        let (_, cx) = launched(cx, "settings-general");
+        let page = cx.update(|_, cx| {
+            cx.windows().iter().find_map(|w| w.downcast::<next_settings::SettingsView>()).map(|w| w.read(cx).map(|v| v.page()))
+        });
+        assert_eq!(page.and_then(Result::ok), Some(next_settings::pages::Page::General));
     }
 
     #[gpui::test]

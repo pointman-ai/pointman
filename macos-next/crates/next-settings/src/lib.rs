@@ -153,6 +153,9 @@ pub struct SettingsView {
     mcp: mcp_form::Mcp,
     /// the choice row whose pop-up menu is open (a Picker's menu), by its row
     menu: Option<usize>,
+    /// the Mac's own window greys in the theme's light or dark, read as it draws: Swift's Settings is a grouped Form on
+    /// the window's background, not on the theme's sky
+    sys: next_theme::SystemWindow,
     /// when a click outside last closed it, and whose: a click on its own button just then closes it, not opens it again
     menu_closed: Option<(usize, std::time::Instant)>,
     _subs: Vec<Subscription>,
@@ -190,10 +193,19 @@ fn on_chrome(p: &Palette) -> Rgba {
     if p.chrome != p.accent { p.top } else { p.ink }
 }
 
-/// The page it opens on: Account, unless `POINTMAN_NEXT_SETTINGS_PAGE` names another (`general`, a page's id or a word
-/// its links use), so a still can show the page Swift's Settings opens on (General) without pressing keys in it.
-fn first_page(named: Option<&str>) -> Page {
-    named.and_then(Page::from_path).unwrap_or(Page::Account)
+/// The page the next Settings window opens on, when the app asks (`open_on`): POINTMAN_NEXT_OPEN=settings-general's
+/// still shows the page Swift's Settings opens on, with no keys pressed in it. Used once.
+struct OpensOn(Page);
+impl gpui::Global for OpensOn {}
+
+/// The next Settings window opens on `page`, not the Account.
+pub fn open_on(page: Page, cx: &mut App) {
+    cx.set_global(OpensOn(page));
+}
+
+/// The page a new window opens on: the one asked for (once), else the Account.
+fn first_page(cx: &mut App) -> Page {
+    if cx.has_global::<OpensOn>() { cx.remove_global::<OpensOn>().0 } else { Page::Account }
 }
 
 /// The brand's mark (Brand.mark): white by night, black by day; an avatar with no photo is its colour, its initials the
@@ -257,7 +269,7 @@ impl SettingsView {
             keys,
             data,
             seen,
-            page: first_page(std::env::var("POINTMAN_NEXT_SETTINGS_PAGE").ok().as_deref()),
+            page: first_page(cx),
             rows: vec![],
             stop: None,
             side: Side::Pages,
@@ -267,6 +279,7 @@ impl SettingsView {
             recording: None,
             menu: None,
             menu_closed: None,
+            sys: next_theme::system_window(cx),
             hint: None,
             problems: HashMap::new(),
             status: None,
@@ -1190,7 +1203,8 @@ impl SettingsView {
             .pt(pt(Space::M))
             .pb(pt(Space::S))
             .gap(pt(2.))
-            .bg(p.surface)
+            // `.background(.background.secondary)` (SettingsView.swift:129): the system's grouped fill
+            .bg(self.sys.grouped)
             .child(track(&self.rects, A_PAGES))
             .child(
                 // SettingsView.swift:132-160: no edge at rest, the accent's 1.5 pt one while you type
@@ -1451,12 +1465,10 @@ impl SettingsView {
             .w_full()
             .px(pt(Space::M))
             .py(pt(Space::S))
-            .bg(p.surface)
-            .border_l_1()
-            .border_r_1()
-            .border_color(p.edge)
-            .when(first, |d| d.rounded_t(round).border_t_1())
-            .when(last, |d| d.rounded_b(round).border_b_1())
+            // a section's group in the system's grouped fill, no edge of its own (the Swift Settings stills)
+            .bg(self.sys.grouped)
+            .when(first, |d| d.rounded_t(round))
+            .when(last, |d| d.rounded_b(round))
             .when(!first, |d| {
                 d.child(div().absolute().top_0().left(pt(Space::M)).right_0().h(px(1.)).bg(p.edge))
             })
@@ -1933,6 +1945,7 @@ impl Focusable for SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sys = next_theme::system_window(cx);
         if let Some(z) = self.zoom_to_apply.take() {
             zoom::apply(window, z);
         }
@@ -1969,8 +1982,8 @@ impl Render for SettingsView {
             .flex()
             .size_full()
             // `.lookScheme()` round the window (MessageBoardMacApp.swift:62): the theme's own light or dark, its text,
-            // and Geist at body size for what names no style of its own
-            .bg(p.top)
+            // and Geist at body size for what names no style of its own; the grouped Form on the window's own background
+            .bg(self.sys.window)
             .text_color(p.text)
             .font_family(p.font.family())
             .text_size(TypeStyle::Body.rems())

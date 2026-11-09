@@ -3922,6 +3922,7 @@ dependencies = [
 name = "next-theme"
 version = "0.0.0"
 dependencies = [
+ "block2 0.6.2",
  "gpui",
  "image",
  "objc2 0.6.5",

@@ -288,7 +288,7 @@ pub struct FilesView {
     focus_field: Option<bool>,
     /// More's menu is open under its button
     more_open: bool,
-    /// What `POINTMAN_NEXT_FILES_SHOW` asks the first file opened to show, for a still taken without keys or a pointer:
+    /// What the app asked the first file opened to show (`show_at_launch`), for a still taken without keys or a pointer:
     /// (zoomed in to twice fit, the More menu open). Used once, then gone.
     launch_show: Option<(bool, bool)>,
     /// this Mac's node is online (the app's footer says so): a request says when the Mac will see it
@@ -346,11 +346,21 @@ fn thumb_of(item: &Item) -> Option<(thumbs::Key, Rendition)> {
 }
 
 /// The actions the app forwards to the screen from Jump To and the menus: its page's (Share…, Delete…, More's).
-/// `POINTMAN_NEXT_FILES_SHOW=zoomed,more`: the first file opened zoomed to twice fit, its More menu open (either or
-/// both); unset or neither word, nothing.
-fn launch_show(named: Option<&str>) -> Option<(bool, bool)> {
-    let words: Vec<&str> = named?.split(',').map(str::trim).collect();
-    let (zoomed, more) = (words.contains(&"zoomed"), words.contains(&"more"));
+/// What the next Files view's first file shows, when the app asks (POINTMAN_NEXT_OPEN=files-zoomed-more).
+struct ShowAtLaunch(bool, bool);
+impl gpui::Global for ShowAtLaunch {}
+
+/// The next Files view opens its first file zoomed to twice fit (`zoomed`) and its More menu open (`more`).
+pub fn show_at_launch(zoomed: bool, more: bool, cx: &mut App) {
+    cx.set_global(ShowAtLaunch(zoomed, more));
+}
+
+/// What the app asked for, taken (once): None when it asked for nothing.
+fn launch_show(cx: &mut App) -> Option<(bool, bool)> {
+    if !cx.has_global::<ShowAtLaunch>() {
+        return None;
+    }
+    let ShowAtLaunch(zoomed, more) = cx.remove_global::<ShowAtLaunch>();
     (zoomed || more).then_some((zoomed, more))
 }
 
@@ -422,7 +432,7 @@ pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView>
             sheet_problem: None,
             focus_field: None,
             more_open: false,
-            launch_show: launch_show(std::env::var("POINTMAN_NEXT_FILES_SHOW").ok().as_deref()),
+            launch_show: launch_show(cx),
             mac_online: false,
             save_answer: None,
             saving: None,
@@ -4051,14 +4061,18 @@ mod tests {
         })
     }
 
-    #[test]
-    fn a_launch_can_ask_for_the_first_file_zoomed_and_its_more_menu_open() {
-        assert_eq!(launch_show(None), None);
-        assert_eq!(launch_show(Some("")), None);
-        assert_eq!(launch_show(Some("zoomed")), Some((true, false)));
-        assert_eq!(launch_show(Some("zoomed, more")), Some((true, true)));
-        assert_eq!(launch_show(Some("more")), Some((false, true)));
+    #[gpui::test]
+    fn the_app_can_ask_the_next_view_for_its_first_file_zoomed_with_more_open_once(cx: &mut TestAppContext) {
+        cx.update(|cx| show_at_launch(true, true, cx));
+        let (v, cx) = shown(cx);
+        v.read_with(cx, |v, _| {
+            assert!(v.file().is_some(), "a file open");
+            assert_eq!(v.zoom.scale, 2., "twice fit");
+            assert!(v.more_open(), "More open");
+        });
+        assert!(cx.update(|_, cx| launch_show(cx)).is_none(), "used once");
     }
+
 
     #[gpui::test]
     fn a_scroll_over_the_image_zooms_at_the_pointer_and_elsewhere_scrolls_the_page(cx: &mut TestAppContext) {
