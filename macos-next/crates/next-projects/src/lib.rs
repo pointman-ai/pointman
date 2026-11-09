@@ -19,7 +19,8 @@ use gpui::{
 };
 use next_actions::Action;
 use next_board::{Epic, PlanEnd, Project, SharedBoard, Task};
-use next_theme::{Palette, palette};
+use next_theme::tokens::{self, Fill, Radius, Shell, Space, TypeStyle, Typed, pt};
+use next_theme::{Palette, icon, palette};
 use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
 use next_ui::{Rects, arect, forget, track};
@@ -593,57 +594,45 @@ impl ProjectsView {
 
     // the projects list
 
-    fn list(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let mut col = div().id("projects-list").flex().flex_col().gap_1().p_3().size_full().overflow_y_scroll();
+    /// The projects as ProjectsView lists them (ProjectViews.swift:36), each a ProjectRow (:121): its key's tile, its
+    /// name over "Active · 6 open · team mb", its lead's face and how much is done as a ring. Picked, the theme's tint
+    /// behind it as a list's picked row (PaneBackdrop.swift:103): the accent while it has the keys, else the highlight.
+    fn list(&mut self, p: &Palette, keys: bool, cx: &mut Context<Self>) -> AnyElement {
+        let mut col = div().id("projects-list").flex().flex_col().px(pt(Shell::ROW_INSET)).py(pt(Space::S)).size_full().overflow_y_scroll();
         for (ix, pr) in self.projects.clone().iter().enumerate() {
-            let w = pr.work.as_option();
-            let state = w.and_then(|w| w.state.as_option()).map(|s| s.name.clone()).unwrap_or_default();
-            let progress = pr.progress.as_option().map(model::progress_line);
+            let line = model::project_line(pr);
+            let share = pr.progress.as_option().map(model::done_share);
             let lead = pr.lead.as_option().map(|l| l.name.clone()).filter(|n| !n.is_empty());
-            let line = [Some(state), progress, lead.map(|l| format!("led by {l}"))].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-            let share = pr.progress.as_option().map(|g| {
-                let total = g.triage + g.backlog + g.todo + g.active + g.review + g.done;
-                if total == 0 { 0.0 } else { g.done as f32 / total as f32 }
-            });
             let label = format!("{}, {}, {}", pr.key, title_of(pr), line);
             let tag = self.node(A_PROJ0 + ix as u64, Role::ListItem, label, ix == self.picked, true);
             let key = pr.key.clone();
+            let tint = if keys { p.accent } else { p.highlight };
             col = col.child(
                 div()
                     .id(("project-row", ix))
                     .relative()
                     .flex()
                     .items_center()
-                    .gap_3()
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
+                    .gap(pt(Space::M))
+                    .px(pt(Shell::ROW_INSET))
+                    .py(pt(Space::XS + 2.))
+                    .rounded(pt(Radius::CONTROL))
                     .cursor_pointer()
-                    .when(ix == self.picked, |d| d.bg(p.surface).border_1().border_color(p.edge))
+                    .when(ix == self.picked, |d| d.bg(tokens::alpha(tint, Fill::CHIP)))
                     .child(tag)
-                    .child(
-                        div()
-                            .w(rems(3.))
-                            .py_1()
-                            .rounded_md()
-                            .bg(fade(p.accent, 0.2))
-                            .text_color(p.accent)
-                            .text_size(rems(0.75))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .flex()
-                            .justify_center()
-                            .child(pr.key.clone()),
-                    )
+                    .child(project_key(&pr.key, 40.))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .child(div().truncate().font_weight(gpui::FontWeight::SEMIBOLD).child(title_of(pr)))
-                            .child(div().truncate().text_size(rems(0.75)).text_color(p.dim).child(line)),
+                            .gap(pt(2.))
+                            .child(div().truncate().typed(TypeStyle::Body, p).font_weight(gpui::FontWeight::SEMIBOLD).child(title_of(pr)))
+                            .child(div().truncate().typed(TypeStyle::Subheadline, p).text_color(p.dim).child(line)),
                     )
-                    .when_some(share, |d, s| d.child(self.ring(s, p)))
+                    .when_some(lead, |d, l| d.child(next_posts::post::avatar(&l, false, p).flex_none().size(pt(24.)).text_size(pt(10.))))
+                    .when_some(share, |d, s| d.child(progress_ring(s, 28., p)))
                     .on_click(cx.listener(move |v, _, _, cx| {
                         v.picked = ix;
                         v.open_project(&key, cx);
@@ -651,43 +640,68 @@ impl ProjectsView {
             );
         }
         if self.projects.is_empty() {
-            col = col.child(div().p_4().text_color(p.dim).child("No projects yet"));
+            // ContentUnavailableView (ProjectViews.swift:81): its symbol, title and note, in the middle
+            return div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(pt(Space::M))
+                        .p(pt(Space::XL))
+                        .max_w(pt(420.))
+                        .child(icon("rectangle.split.3x1").size(44.).color(p.dim))
+                        .child(div().typed(TypeStyle::Title2, p).font_weight(gpui::FontWeight::BOLD).child("No projects yet"))
+                        .child(
+                            div()
+                                .typed(TypeStyle::Callout, p)
+                                .text_color(p.dim)
+                                .text_center()
+                                .child("A project made with pointman projects apply or by an agent shows here."),
+                        ),
+                )
+                .into_any_element();
         }
         col.into_any_element()
     }
 
-    /// done share as a small bar and a percentage
-    fn ring(&self, share: f32, p: &Palette) -> AnyElement {
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(
-                div()
-                    .w(rems(3.))
-                    .h(rems(0.4))
-                    .rounded_full()
-                    .bg(fade(p.dim, 0.25))
-                    .child(div().h_full().w(relative(share.clamp(0., 1.))).rounded_full().bg(p.done)),
-            )
-            .child(div().w(rems(2.5)).text_size(rems(0.75)).text_color(p.dim).child(format!("{}%", (share * 100.0).round() as i32)))
-            .into_any_element()
-    }
-
     // a project's board
 
+    /// The board as KanbanView lays it out on the Mac (ProjectBoard.swift:617): every column side by side Space.m apart,
+    /// 248 wide (176 when it's empty), on the pane itself, in one scroll view; each its mark, name and count over its
+    /// cards Space.s apart, or a dashed box to drop one in.
     fn board(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let today = self.today;
-        let mut cols = div().flex().gap_2().p_3().size_full();
+        let mut cols = div().flex().items_start().gap(pt(Space::M)).px(pt(Space::L)).pb(pt(Space::XL)).pt(pt(Space::S));
         let mut card_ix = 0usize;
         for (ci, cat) in Cat::COLUMNS.into_iter().enumerate() {
             let mine: Vec<Task> = self.tasks.iter().filter(|t| model::task_cat(t) == cat).cloned().collect();
             let ctag = self.node(A_COL0 + ci as u64, Role::Group, format!("{}, {} tasks", cat.title(), mine.len()), false, false);
-            let mut stack = div().id(("projects-column", ci)).flex().flex_col().gap_2().flex_1().overflow_y_scroll();
+            let mut stack = div().flex().flex_col().gap(pt(Space::S));
             for t in &mine {
                 let ix = card_ix;
                 card_ix += 1;
                 stack = stack.child(self.card(t, ix, today, p, cx));
+            }
+            if mine.is_empty() {
+                stack = stack.child(
+                    div()
+                        .min_h(pt(64.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(pt(Radius::CARD))
+                        .border_1()
+                        .border_dashed()
+                        .border_color(p.edge)
+                        .typed(TypeStyle::Subheadline, p)
+                        .text_color(p.faint)
+                        .child(if cat == Cat::Done { "Nothing done yet" } else { "Drop a card here" }),
+                );
             }
             let target = cat;
             cols = cols.child(
@@ -696,14 +710,12 @@ impl ProjectsView {
                     .relative()
                     .flex()
                     .flex_col()
-                    .gap_2()
-                    .flex_1()
-                    .min_w_0()
-                    .p_2()
-                    .rounded_md()
-                    .bg(fade(p.surface, 0.5))
+                    .gap(pt(Space::S))
+                    .flex_none()
+                    .w(pt(if mine.is_empty() { 176. } else { 248. }))
+                    .rounded(pt(Radius::CARD))
                     .drag_over::<DragCard>({
-                        let hi = fade(p.accent, 0.18);
+                        let hi = tokens::alpha(p.accent, Fill::CHIP);
                         move |s, _, _, _| s.bg(hi)
                     })
                     .on_drop(cx.listener(move |v, d: &DragCard, _, cx| v.move_to(&d.id, target, cx)))
@@ -711,19 +723,23 @@ impl ProjectsView {
                     .child(
                         div()
                             .flex()
-                            .gap_2()
-                            .px_1()
-                            .text_size(rems(0.75))
-                            .text_color(p.dim)
-                            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(cat.title().to_uppercase()))
-                            .child(format!("{}", mine.len())),
+                            .items_center()
+                            .gap(pt(Space::S))
+                            .px(pt(Space::XS))
+                            .pt(pt(Space::S))
+                            .child(column_dot(cat, 11., p))
+                            .child(div().typed(TypeStyle::Subheadline, p).font_weight(gpui::FontWeight::SEMIBOLD).child(cat.title()))
+                            .child(div().mono(TypeStyle::Subheadline).font_weight(gpui::FontWeight::NORMAL).text_color(p.dim).child(format!("{}", mine.len()))),
                     )
                     .child(stack),
             );
         }
-        cols.into_any_element()
+        div().id("projects-board").size_full().overflow_scroll().child(cols).into_any_element()
     }
 
+    /// A card as ProjectCard (ProjectBoard.swift:895): its ref and owner's face on top, its title, then at most one thing to
+    /// know as a chip; Space.m by 10 in, on the surface, a card's corners, its edge (2 pt in the accent when it's the
+    /// keys' card).
     fn card(&mut self, t: &Task, ix: usize, today: Day, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let item = model::task_item(t);
         let sprint_start = item.sprint.as_ref().and_then(|id| self.sprints.iter().find(|s| &s.id == id)).map(|s| s.start);
@@ -742,31 +758,44 @@ impl ProjectsView {
         let tag = self.node(A_CARD0 + ix as u64, Role::ListItem, label.clone(), on, true);
         let id = task_key(t);
         let drag = DragCard { id: id.clone(), label: format!("{} {}", t.r#ref, task_title(t)) };
+        let chip = (open || word == words::Word::Done).then(|| {
+            div()
+                .flex_none()
+                .px(pt(7.))
+                .py(pt(4.))
+                .rounded(pt(Radius::CHIP))
+                .bg(tokens::alpha(word_color, Fill::CHIP))
+                .typed(TypeStyle::Caption, p)
+                .text_color(word_color)
+                .child(said)
+        });
         div()
             .id(("projects-card", ix))
             .relative()
             .flex()
             .flex_col()
-            .gap_1()
-            .p_2()
-            .rounded_md()
+            .items_start()
+            .gap(pt(6.))
+            .px(pt(Space::M))
+            .py(pt(10.))
+            .rounded(pt(Radius::CARD))
             .bg(p.surface)
-            .border_1()
-            .border_color(if on { p.accent } else { p.edge })
+            .when(on, |d| d.border(gpui::px(2.)).border_color(p.accent))
+            .when(!on, |d| d.border_1().border_color(p.edge))
             .cursor_pointer()
             .child(tag)
-            .child(div().text_size(rems(0.7)).text_color(p.dim).child(t.r#ref.clone()))
-            .child(div().font_weight(gpui::FontWeight::MEDIUM).child(task_title(t)))
             .child(
                 div()
+                    .w_full()
                     .flex()
-                    .gap_2()
-                    .text_size(rems(0.7))
-                    .text_color(p.dim)
-                    .when_some(owner, |d, o| d.child(format!("@{o}")))
-                    .when_some(model::priority(t), |d, pr| d.child(pr))
-                    .when(open || word == words::Word::Done, |d| d.child(div().text_color(word_color).child(said))),
+                    .items_center()
+                    .gap(pt(6.))
+                    .child(div().mono(TypeStyle::Caption).font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.dim).child(t.r#ref.clone()))
+                    .child(div().flex_1())
+                    .when_some(owner, |d, o| d.child(next_posts::post::avatar(&o, false, p).flex_none().size(pt(20.)).text_size(pt(9.)))),
             )
+            .child(div().typed(TypeStyle::Subheadline, p).font_weight(gpui::FontWeight::SEMIBOLD).child(task_title(t)))
+            .children(chip)
             .on_drag(drag, |d, _, _, cx| cx.new(|_| DragGhost(d.label.clone())))
             .on_click(cx.listener(move |v, _, _, cx| {
                 v.card = Some(id.clone());
@@ -1265,6 +1294,85 @@ impl ProjectsView {
     }
 }
 
+/// A project's key in a rounded tile, coloured from the key so it's the same everywhere (ProjectKey, ProjectBoard.swift:811).
+fn project_key(key: &str, size: f32) -> gpui::Div {
+    let tint = key_tint(key);
+    div()
+        .flex_none()
+        .size(pt(size))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(pt(size * 0.26))
+        .bg(tokens::alpha(tint, Fill::CHIP))
+        .text_color(tint)
+        .font_family(tokens::SANS)
+        .font_weight(gpui::FontWeight::BOLD)
+        .text_size(pt(size * if key.chars().count() > 2 { 0.28 } else { 0.34 }))
+        .child(key.to_string())
+}
+
+/// The key's own colour: a hue from its letters, at Swift's saturation 0.55 and brightness 0.75.
+fn key_tint(key: &str) -> Rgba {
+    let hash = key.chars().fold(0i64, |h, c| (h.wrapping_mul(31).wrapping_add(c as i64)) & 0xFFFF);
+    let hue = (hash % 360) as f32 / 360.0;
+    let (s, v) = (0.55_f32, 0.75_f32);
+    let l = v * (1.0 - s / 2.0);
+    let sl = if l == 0.0 || l == 1.0 { 0.0 } else { (v - l) / l.min(1.0 - l) };
+    gpui::hsla(hue, sl, l, 1.0).into()
+}
+
+/// How much of a project is done (ProgressRing, ProjectBoard.swift:831): a ring `size` points across, its track 3.5 pt
+/// wide in the theme's track colour, done's share of it in green from the top.
+fn progress_ring(share: f32, size: f32, p: &Palette) -> AnyElement {
+    let (track, done) = (p.track, p.done);
+    let share = share.clamp(0.0, 1.0);
+    let face = gpui::canvas(
+        |b, _, _| b,
+        move |b: gpui::Bounds<gpui::Pixels>, _: gpui::Bounds<gpui::Pixels>, window, _| {
+            let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
+            let stroke = w * 3.5 / 28.0;
+            let r = w.min(h) / 2.0 - stroke / 2.0;
+            let (cx, cy) = (f32::from(b.origin.x) + w / 2.0, f32::from(b.origin.y) + h / 2.0);
+            let arc = |to: f32, color: Rgba, window: &mut Window| {
+                let steps = ((64.0 * to).ceil() as usize).max(1);
+                let at = |k: usize| {
+                    let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * to * k as f32 / steps as f32;
+                    gpui::point(gpui::px(cx + r * a.cos()), gpui::px(cy + r * a.sin()))
+                };
+                let mut pb = gpui::PathBuilder::stroke(gpui::px(stroke));
+                pb.move_to(at(0));
+                for k in 1..=steps {
+                    pb.line_to(at(k));
+                }
+                if let Ok(path) = pb.build() {
+                    window.paint_path(path, color);
+                }
+            };
+            arc(1.0, track, window);
+            if share > 0.0 {
+                arc(share, done, window);
+            }
+        },
+    )
+    .size_full();
+    div().flex_none().size(pt(size)).child(face).into_any_element()
+}
+
+/// A column's mark (ColumnDot, ProjectBoard.swift:854): not started a dashed ring, to do a ring, in progress and in
+/// review a ring filling in the accent, done a green dot. SF Symbols stand in for Swift's drawn shapes.
+fn column_dot(cat: Cat, size: f32, p: &Palette) -> AnyElement {
+    let (name, color) = match cat {
+        Cat::Triage | Cat::Backlog => ("circle.dashed", p.dim),
+        Cat::Todo => ("circle", p.dim),
+        Cat::Active => ("circle.lefthalf.filled", p.accent),
+        Cat::Review => ("circle.inset.filled", p.accent),
+        Cat::Done => ("circle.fill", p.done),
+        Cat::Dropped => ("xmark.circle", p.dim),
+    };
+    icon(name).size(size).weight(gpui::FontWeight::SEMIBOLD).color(color).into_any_element()
+}
+
 fn title_of(p: &Project) -> String {
     p.work.as_option().map(|w| w.title.clone()).unwrap_or_default()
 }
@@ -1290,7 +1398,7 @@ impl Render for ProjectsView {
         let p = palette(cx).clone();
         let head = self.header(&p, cx);
         let body = match (&self.page, self.tab) {
-            (Page::List, _) => self.list(&p, cx),
+            (Page::List, _) => self.list(&p, self.focus.is_focused(window), cx),
             (Page::Task(_), _) => self.detail(&p, cx),
             (Page::Project, Tab::Board) => self.board(&p, cx),
             (Page::Project, Tab::Timeline) => self.timeline(&p, cx),

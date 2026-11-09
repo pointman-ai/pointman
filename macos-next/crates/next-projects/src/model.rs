@@ -96,6 +96,20 @@ pub fn progress_line(p: &pb::Progress) -> String {
     format!("{} of {} done", p.done, total)
 }
 
+/// How much is done, from core's progress (its tasks by category; dropped ones aren't counted): ProgressRing's fraction.
+pub fn done_share(g: &pb::Progress) -> f32 {
+    let total = g.triage + g.backlog + g.todo + g.active + g.review + g.done;
+    if total == 0 { 0.0 } else { g.done as f32 / total as f32 }
+}
+
+/// A project's line under its name, "Active · 6 open · team mb" (ProjectRow.line, ProjectViews.swift:148).
+pub fn project_line(p: &next_board::Project) -> String {
+    let state = p.work.as_option().and_then(|w| w.state.as_option()).map(|s| s.name.clone()).filter(|s| !s.is_empty());
+    let open = p.progress.as_option().map(|g| format!("{} open", g.triage + g.backlog + g.todo + g.active + g.review));
+    let team = p.team.clone().filter(|t| !t.is_empty()).map(|t| format!("team {t}"));
+    [state, open, team].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+}
+
 /// What a task says about its state: the state's name.
 pub fn state_name(t: &Task) -> String {
     t.work.as_option().and_then(|w| w.state.as_option()).map(|s| s.name.clone()).unwrap_or_default()
