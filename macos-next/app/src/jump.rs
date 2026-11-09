@@ -119,6 +119,8 @@ fn plural(n: i32, noun: &str) -> String {
     format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
 }
 
+/// A channel's or a DM's row (Jump.channel): a channel by its name beside its # (no second #), a DM by the name of who
+/// it's with, whose face it shows.
 fn channel_item(c: &next_board::Channel, me: &str) -> Item {
     let dm = c.kind.as_known() == Some(next_board::pb::channel::Kind::KIND_DM);
     let news = if c.mentions > 0 {
@@ -129,8 +131,11 @@ fn channel_item(c: &next_board::Channel, me: &str) -> Item {
         String::new()
     };
     let what = if dm { DM.to_string() } else { plural(c.thread_count, "thread") };
-    let _ = me;
-    let title = if dm { next_board::title(c) } else { format!("#{}", next_board::title(c)) };
+    let other = c.members.iter().find(|m| m.handle != me).or(c.members.first());
+    let title = match other {
+        Some(m) if dm && !m.name.is_empty() => m.name.clone(),
+        _ => next_board::title(c),
+    };
     Item { id: format!("channel-{}", c.id), title, detail: news + &what, target: Target::Channel(c.id.clone()) }
 }
 
@@ -550,7 +555,7 @@ mod tests {
         // a thread's title alone: it's first (keys-smoke-ax's g_search_jump_to types this)
         assert_eq!(find("planning")[0].target, Target::Thread("thr_28818".into()), "{:?}", find("planning"));
         // a channel
-        assert!(find("pm-vel").iter().any(|i| matches!(&i.target, Target::Channel(_)) && i.title == "#pm-velocity"), "{:?}", find("pm-vel"));
+        assert!(find("pm-vel").iter().any(|i| matches!(&i.target, Target::Channel(_)) && i.title == "pm-velocity"), "{:?}", find("pm-vel"));
         // an action by a word's start, not inside one
         assert!(find("short").iter().any(|i| i.target == Target::Action("view.shortcuts".into())));
         assert!(!find("board").iter().any(|i| i.target == Target::Action("view.shortcuts".into())));
