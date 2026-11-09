@@ -501,8 +501,10 @@ impl Render for TerminalPanelView {
         forget(&self.rects, A_TP..A_TP_END);
         a11y::request(window, cx);
         let p = palette(cx).clone();
-        if let Some(pane) = &self.pane {
-            return div().relative().size_full().flex().child(track(&self.rects, A_TP)).child(pane.clone()).into_any_element();
+        if let Some(pane) = self.pane.clone() {
+            // the panel is the terminal: its strip is the pane's bar
+            pane.update(cx, |p, _| p.set_bare(true));
+            return div().relative().size_full().flex().child(track(&self.rects, A_TP)).child(pane).into_any_element();
         }
         let has_keys = self.focus.is_focused(window);
         let check = self.board.borrow().key_check().filter(|_| matches!(self.waiting, Some((_, RowAction::OpenHere))));

@@ -112,6 +112,8 @@ pub enum Phase {
 
 /// the inset between the terminal's edge and its text, in rems (the SwiftUI app's Space.s, 8 points)
 pub const INSET: f32 = 0.5;
+/// a panel's corners, in rems (Tokens.swift's Radius.card, 12 points) // vel63-token
+pub const PANEL_RADIUS: f32 = 0.75;
 
 /// Whether terminals are native views here: AppKit's main thread. GPUI's tests run elsewhere, with no window behind
 /// them.
@@ -215,6 +217,8 @@ pub struct TerminalPane {
     had_focus: Rc<std::cell::Cell<bool>>,
     /// which terminal the pane shows now: events from one it closed (late, from Ghostty's queue) are dropped
     generation: u64,
+    /// shown in a panel (TerminalPanel.swift's TerminalPane): no bar or border of its own, the panel's strip says it
+    bare: bool,
     pub stats: Stats,
 }
 
@@ -330,8 +334,35 @@ impl TerminalPane {
             started: false,
             had_focus: Rc::default(),
             generation: 0,
+            bare: false,
             stats: Stats::default(),
         }
+    }
+
+    /// Whether it's drawn in a panel, the panel's strip its bar (TerminalPane.swift: no box of its own), or on its own.
+    /// Whoever shows it says so as it draws it.
+    pub fn set_bare(&mut self, bare: bool) {
+        self.bare = bare;
+    }
+
+    /// What a panel's strip says under its title, as its bar would (PanelTitles.subtitle's terminal): the path its bytes
+    /// take, and an agent's session's keys; "closed" once it's ended.
+    pub fn subtitle(&self) -> Option<String> {
+        match self.phase {
+            Phase::Live => {
+                let path = if self.streamed { "via core" } else { "this Mac" };
+                let keys = (self.kind == Kind::Session).then_some(if self.keys_on { "you have the keys" } else { "read-only" });
+                Some([Some(path), keys].into_iter().flatten().collect::<Vec<_>>().join(" · "))
+            }
+            Phase::Closed(_) => Some("closed".into()),
+            Phase::Done | Phase::Unavailable => None,
+        }
+    }
+
+    /// An agent's session's Take Over or Give Back, for a panel's strip (TerminalKeysButton): its action and label.
+    pub fn keys_button(&self) -> Option<(&'static str, &'static str)> {
+        (self.kind == Kind::Session && self.phase == Phase::Live)
+            .then_some(if self.keys_on { ("terminal.give_back", "Give back") } else { ("terminal.take_over", "Take over") })
     }
 
     /// where one of its accessibility nodes was drawn last frame (window points)
@@ -751,6 +782,8 @@ impl Render for TerminalPane {
             // solid: the slot is the terminal's colour, under it too; see-through: only the slot round it, at the
             // opacity, as Ghostty fills its own frame at the same (filled under it as well, the two would add up)
             .when(!see_through, |d| d.bg(bg))
+            // in a panel: its dark ends at the panel's rounded bottom corners, square under the strip
+            .when(self.bare, |d| d.rounded_b(rems(PANEL_RADIUS)))
             .when(see_through, |d| {
                 d.child(
                     canvas(
@@ -832,17 +865,17 @@ impl Render for TerminalPane {
                 )
             })
             .on_mouse_down(MouseButton::Left, cx.listener(|v, _, window, _| window.focus(&v.focus)));
+        // on its own: its bar and its edge; in a panel the panel is the terminal, under the panel's strip (TerminalPane.swift)
+        let header = (!self.bare).then(|| self.header(cx));
         div()
             .relative()
             .flex()
             .flex_col()
             .size_full()
-            .border_1()
-            .border_color(if focused { p.accent } else { p.edge })
-            .rounded_md()
+            .when(!self.bare, |d| d.border_1().border_color(if focused { p.accent } else { p.edge }).rounded_md())
             .overflow_hidden()
             .child(track(&self.rects, A_PANE))
-            .child(self.header(cx))
+            .children(header)
             .child(screen)
     }
 }

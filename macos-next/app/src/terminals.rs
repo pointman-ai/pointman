@@ -168,10 +168,13 @@ mod mac {
             self.shown(on_screen, other_view, cx).map(|p| p.entity_id()).into_iter().collect()
         }
 
-        /// The terminal beside the thread, to draw; one you said Done to goes.
-        pub fn beside(&mut self, cx: &App) -> Option<AnyView> {
+        /// The terminal beside the thread, to draw (on its own: its bar and edge); one you said Done to goes.
+        pub fn beside(&mut self, cx: &mut App) -> Option<AnyView> {
             if self.beside.as_ref().is_some_and(|t| *t.read(cx).phase() == Phase::Done) {
                 self.beside = None;
+            }
+            if let Some(t) = &self.beside {
+                t.update(cx, |t, _| t.set_bare(false));
             }
             self.beside.clone().map(Into::into)
         }
@@ -221,12 +224,28 @@ mod mac {
     pub fn panel_let_go(v: &Entity<TerminalPanelView>, id: &str, cx: &mut App) {
         v.update(cx, |v, cx| v.let_go(id, cx));
     }
+
+    /// what its strip says under the title (the pane has no bar of its own in a panel): the path, a session's keys
+    pub fn panel_subtitle(v: &Entity<TerminalPanelView>, cx: &App) -> Option<String> {
+        v.read(cx).pane().and_then(|p| p.read(cx).subtitle())
+    }
+
+    /// its strip's Take Over or Give Back, on an agent's session: (action, label)
+    pub fn panel_keys(v: &Entity<TerminalPanelView>, cx: &App) -> Option<(&'static str, &'static str)> {
+        v.read(cx).pane().and_then(|p| p.read(cx).keys_button())
+    }
+
+    /// one of its terminal's actions, from its strip
+    pub fn panel_run(v: &Entity<TerminalPanelView>, id: &str, window: &mut Window, cx: &mut App) -> bool {
+        let Some(p) = v.read(cx).pane().cloned() else { return false };
+        p.update(cx, |p, cx| p.run(id, window, cx))
+    }
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{new_panel, panel_let_go, panel_pane, panel_shows, panel_spec, panel_title};
+pub use mac::{new_panel, panel_keys, panel_let_go, panel_pane, panel_run, panel_shows, panel_spec, panel_subtitle, panel_title};
 #[cfg(not(target_os = "macos"))]
-pub use elsewhere::{new_panel, panel_let_go, panel_pane, panel_shows, panel_spec, panel_title};
+pub use elsewhere::{new_panel, panel_keys, panel_let_go, panel_pane, panel_run, panel_shows, panel_spec, panel_subtitle, panel_title};
 
 #[cfg(not(target_os = "macos"))]
 mod elsewhere {
@@ -265,7 +284,7 @@ mod elsewhere {
         pub fn shown_ids(&self, _: bool, _: bool, _: &App) -> Vec<EntityId> {
             vec![]
         }
-        pub fn beside(&mut self, _: &App) -> Option<AnyView> {
+        pub fn beside(&mut self, _: &mut App) -> Option<AnyView> {
             None
         }
         pub fn sweep() -> Option<AnyElement> {
@@ -333,6 +352,15 @@ mod elsewhere {
         None
     }
     pub fn panel_let_go(_: &Entity<TerminalPanel>, _: &str, _: &mut App) {}
+    pub fn panel_subtitle(_: &Entity<TerminalPanel>, _: &App) -> Option<String> {
+        None
+    }
+    pub fn panel_keys(_: &Entity<TerminalPanel>, _: &App) -> Option<(&'static str, &'static str)> {
+        None
+    }
+    pub fn panel_run(_: &Entity<TerminalPanel>, _: &str, _: &mut Window, _: &mut App) -> bool {
+        false
+    }
 
     struct Nothing;
 
