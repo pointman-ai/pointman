@@ -19,6 +19,7 @@ pub mod blocks;
 pub mod ctx;
 pub mod fmt;
 pub mod fold;
+pub mod glyph;
 pub mod grid;
 pub mod hover;
 pub mod md;
@@ -402,7 +403,8 @@ impl ThreadView {
             Some((who, words))
         });
         let activity = self.activity.iter().find(|a| a.post.as_option().is_some_and(|p| p.id == post.id)).cloned();
-        Some(PostItem { post, activity, index: ix, show_header: !same_before || quote.is_some(), quote, ctx: self.ctx.clone() })
+        let selected = self.selected == Some(ix);
+        Some(PostItem { post, activity, index: ix, show_header: !same_before || quote.is_some(), quote, selected, ctx: self.ctx.clone() })
     }
 }
 

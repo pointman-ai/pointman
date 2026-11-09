@@ -2,10 +2,12 @@
 //! one row to the next dirties this small view and the window's root, and leaves the cached thread view (and its
 //! 15 ms of layout) alone. Before, each row's `.hover()` styling notified the whole `ThreadView`.
 
-use gpui::{Bounds, Context, IntoElement, Pixels, Render, Window, anchored, deferred, div, point, prelude::*, rems};
+use gpui::{Bounds, Context, IntoElement, Pixels, Render, Window, anchored, deferred, div, point, prelude::*};
 use next_theme::palette;
+use next_theme::tokens::{Space, TypeStyle, Typed, pt};
 
-use crate::text::{MONO, with_alpha};
+use crate::post::{COLUMN, FACE};
+use crate::text::with_alpha;
 
 /// The hovered row: its place in the window, and the time its gutter shows (a post that continues the one above).
 #[derive(Clone, Debug, PartialEq)]
@@ -45,13 +47,15 @@ impl Render for RowHover {
                     .h(r.bounds.size.height)
                     .flex()
                     .justify_center()
-                    .px(rems(1.0))
-                    .py(rems(0.1))
+                    .px(pt(Space::L))
+                    .py(pt(3.))
                     .bg(with_alpha(p.text, 0.04))
+                    // a post under one by the same person: its time in its face's room, as post.rs leaves it
+                    // (MessageViews.swift:283: mono caption2, tertiary)
                     .when_some(r.time, |d, t| {
                         d.child(
-                            div().w_full().max_w(rems(41.0)).flex().gap(rems(0.75)).child(
-                                div().flex_none().w(rems(2.2)).pt(rems(0.2)).text_size(rems(0.62)).font_family(MONO).text_color(p.dim).child(t),
+                            div().w_full().max_w(pt(COLUMN)).flex().gap(pt(10.)).child(
+                                div().flex_none().w(pt(FACE)).pt(pt(3.)).mono(TypeStyle::Caption2).text_color(p.faint).child(t),
                             ),
                         )
                     }),

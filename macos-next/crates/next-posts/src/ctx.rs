@@ -116,6 +116,12 @@ impl PostCtx {
         self.linked.members.iter().find(|m| m.id == id).map(|m| m.handle.clone()).unwrap_or_else(|| name.to_string())
     }
 
+    /// a member's name as a post's header says it ("James Briggs"), else `fallback` (MessageViews.swift's
+    /// `author.name`)
+    pub fn member_name(&self, id: &str, fallback: &str) -> String {
+        self.linked.members.iter().find(|m| m.id == id && !m.name.is_empty()).map(|m| m.name.clone()).unwrap_or_else(|| fallback.to_string())
+    }
+
     pub fn member_is_agent(&self, id: &str) -> bool {
         self.linked.members.iter().any(|m| m.id == id && m.kind.to_i32() == 2)
     }
@@ -164,5 +170,7 @@ pub struct PostItem {
     pub show_header: bool,
     /// the post it answers, as "name: its first words"
     pub quote: Option<(String, String)>,
+    /// picked with the keyboard: its tasks' and links' chips show (at rest a post has none, MessageViews.swift:244)
+    pub selected: bool,
     pub ctx: Rc<PostCtx>,
 }
