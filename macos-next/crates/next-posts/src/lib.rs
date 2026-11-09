@@ -1114,6 +1114,8 @@ mod tests {
         fixture.borrow_mut().posts_coming.clear();
         view.update(cx, |v, cx| v.reload_quiet(cx));
         view.read_with(cx, |v, _| assert!(v.loading_line().is_none() && !v.where_line().contains("loading older"), "{}", v.where_line()));
+    }
+
     /// The "N new" line (ReadPlace.swift's firstUnread): over the unread-th post by someone else, counting back from the
     /// newest, so your own posts in between don't count. That post has its name and face; a count of 0, or one the posts
     /// don't hold, puts no line, and another thread's opening takes it away.
