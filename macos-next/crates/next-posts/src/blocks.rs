@@ -59,16 +59,24 @@ fn small(p: &Palette, text: impl Into<SharedString>) -> gpui::Div {
     div().text_size(rems(0.75)).text_color(p.dim).child(text.into())
 }
 
+/// A badge as PaneList's (PaneBlocksView.swift:620): caption2 semibold in its colour, on its colour at the chip fill,
+/// 6 x 2 pt in a capsule; its own height, centred in a taller row
 fn pill(text: impl Into<SharedString>, color: Rgba) -> AnyElement {
     div()
-        .px(rems(0.45))
-        .py(rems(0.05))
-        .rounded_full()
-        .bg(with_alpha(color, 0.16))
-        .text_color(color)
-        .text_size(rems(0.7))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(text.into())
+        .flex()
+        .flex_none()
+        .items_center()
+        .child(
+            div()
+                .px(pt(6.))
+                .py(pt(2.))
+                .rounded_full()
+                .bg(alpha(color, Fill::CHIP))
+                .text_color(color)
+                .mono(TypeStyle::Caption2)
+                .font_family(next_theme::tokens::SANS)
+                .child(text.into()),
+        )
         .into_any_element()
 }
 
@@ -821,7 +829,8 @@ pub fn list_view(l: &List, bx: &Bx, key: &SharedString) -> AnyElement {
         let when = it.at.as_option().map(|t| fmt::time(t.seconds, now));
         let who = it.who.as_option().map(|w| ctx.member_handle(&w.id, &w.name));
         let tone = tone_color(p, it.tone.to_i32());
-        let bcol = if it.tone.to_i32() == 0 { p.accent } else { tone };
+        // a badge with no tone is in the secondary colour (PaneBlocksView.swift:620)
+        let bcol = if it.tone.to_i32() == 0 { p.dim } else { tone };
         let badge = || it.badge.clone().map(|b| pill(b, bcol));
         let link = it.link.clone();
         let c2 = ctx.clone();
@@ -982,11 +991,13 @@ fn button(p: &Palette, id: SharedString, node: Option<(&Rc<PostCtx>, u64)>, labe
         .border_color(edge)
         .text_color(fg)
         .text_size(rems(0.8125))
+        .min_w_0()
         .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
         .when(!enabled, |d| d.opacity(0.55))
         .when(enabled, |d| d.cursor_pointer().on_click(move |_, _, cx| f(cx)))
         .when_some(node, |d, (ctx, id)| d.child(track(&ctx.rects, id)))
-        .child(label)
+        // a long option wraps inside its row rather than running past the card
+        .child(div().flex_1().min_w_0().child(label))
         .into_any_element()
 }
 
