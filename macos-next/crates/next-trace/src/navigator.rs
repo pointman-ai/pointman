@@ -546,7 +546,8 @@ impl NavigatorView {
             )
             .child(div().typed(TypeStyle::Caption, p).text_color(p.dim).truncate().child(item.meta(now)))
             .when(bars.is_none() && !item.agents.is_empty(), |d| {
-                d.child(div().typed(TypeStyle::Caption, p).text_color(p.faint).truncate().child(item.agents.iter().map(|a| format!("@{a}")).collect::<Vec<_>>().join(" ")))
+                // its agents in caption medium, in the text's colour (TraceNavigator.swift's row)
+                d.child(div().typed(TypeStyle::Caption, p).truncate().child(item.agents.iter().map(|a| format!("@{a}")).collect::<Vec<_>>().join(" ")))
             })
             .children(bars.map(|tree| agent_bars(p, &tree)))
             .on_click(cx.listener(move |v, _, window, cx| {
