@@ -1371,7 +1371,7 @@ impl Root {
                     .child(div().relative().child(slot.reply.clone()));
                 (title, col.into_any_element())
             }
-            Some(Panel::Project(v)) => ("Project".into(), v.clone().into_any_element()),
+            Some(Panel::Project(v)) => (self.project_title(v, cx), v.clone().into_any_element()),
             Some(Panel::Workflows(v)) => ("Workflows".into(), v.clone().into_any_element()),
             Some(Panel::Traces(v)) => ("Traces".into(), v.clone().into_any_element()),
             Some(Panel::Trace(v, thread)) => (self.trace_title(thread), v.clone().into_any_element()),
@@ -1898,7 +1898,7 @@ impl Root {
                 None => "What goes here?".to_string(),
                 Some(Panel::Thread(None)) => format!("Thread: {}", self.current_thread().and_then(|t| self.thread_title(&t)).unwrap_or_default()),
                 Some(Panel::Thread(Some(s))) => format!("Thread: {}", s.thread.as_ref().and_then(|t| self.thread_title(t)).unwrap_or_default()),
-                Some(Panel::Project(_)) => "Project".into(),
+                Some(Panel::Project(v)) => self.project_title(v, cx),
                 Some(Panel::Workflows(_)) => "Workflows".into(),
                 Some(Panel::Traces(_)) => "Traces".into(),
                 Some(Panel::Trace(_, thread)) => self.trace_title(thread),
@@ -2255,6 +2255,14 @@ impl Root {
     pub(super) fn thread_title(&self, id: &str) -> Option<String> {
         let b = self.board.borrow();
         b.channels().iter().flat_map(|c| b.threads(&c.id)).find(|t| t.id == id).map(|t| t.title.clone())
+    }
+
+    /// A project panel's name (PanelTitles.title): its project's name as the sidebar says it, else its key; "Project"
+    /// while it shows the projects list, as Swift's panel with no project
+    fn project_title(&self, v: &Entity<next_projects::ProjectsView>, cx: &gpui::App) -> String {
+        let Some(key) = v.read(cx).open_key() else { return "Project".into() };
+        let projects = self.board.borrow().projects();
+        projects.iter().find(|p| p.key == key).and_then(|p| p.work.as_option().map(|w| w.title.clone())).unwrap_or_else(|| key.to_string())
     }
 
     /// A click from the accessibility tree on a panel's ✕ or a picker's row: done on the next draw, which has the window
