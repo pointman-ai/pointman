@@ -90,6 +90,8 @@ fn main() {
             .unwrap();
         window
             .update(cx, |root, window, cx| {
+                // the window's own light or dark (its buttons, AppKit's controls) the theme's, as the Mac app's `.lookScheme()`
+                pointman_next::root::scheme::follow_theme(window, cx);
                 // the panels as the last launch left them, kept from now on (the Mac app's place and shape); a bench run keeps none
                 root.restore_panels(keep, window, cx);
                 root.install_menus(cx);
@@ -104,6 +106,11 @@ fn main() {
                 // `[board] url` with no token kept for it yet: the sign-in sheet, over the fixture (sheets.rs)
                 if let Some(url) = sign_in {
                     root.open_sign_in(url, std::sync::Arc::new(next_live::sign_in::ThisMac), window, cx);
+                }
+                // POINTMAN_NEXT_OPEN=jump|refs|new-thread|new-channel|new-dm|shortcuts|update|settings: that sheet (or
+                // the Settings window) up from the start, for a still taken without pressing keys in it (read once, here)
+                else if let Some(action) = pointman_next::opens_at_launch(std::env::var("POINTMAN_NEXT_OPEN").ok().as_deref()) {
+                    pointman_next::open_at_launch(root, action, window, cx);
                 }
                 // (POINTMAN_NEXT_NO_ACTIVATE=1: a copy for a still stays behind the person's windows, taking no focus)
                 if pointman_next::activates_at_launch(std::env::var("POINTMAN_NEXT_NO_ACTIVATE").ok().as_deref()) {

@@ -43,7 +43,8 @@ use gpui::{
 };
 use next_actions::Action;
 use next_board::{SharedBoard, TermFrame, TermInput, Terminal, pb};
-use next_theme::palette;
+use next_theme::tokens::{Radius, Space, TypeStyle, Typed, pt};
+use next_theme::{icon, palette};
 use next_theme::settings::Settings;
 use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
@@ -215,6 +216,8 @@ pub struct TerminalPane {
     had_focus: Rc<std::cell::Cell<bool>>,
     /// which terminal the pane shows now: events from one it closed (late, from Ghostty's queue) are dropped
     generation: u64,
+    /// shown in a panel (TerminalPanel.swift's TerminalPane): no bar or border of its own, the panel's strip says it
+    bare: bool,
     pub stats: Stats,
 }
 
@@ -330,8 +333,35 @@ impl TerminalPane {
             started: false,
             had_focus: Rc::default(),
             generation: 0,
+            bare: false,
             stats: Stats::default(),
         }
+    }
+
+    /// Whether it's drawn in a panel, the panel's strip its bar (TerminalPane.swift: no box of its own), or on its own.
+    /// Whoever shows it says so as it draws it.
+    pub fn set_bare(&mut self, bare: bool) {
+        self.bare = bare;
+    }
+
+    /// What a panel's strip says under its title, as its bar would (PanelTitles.subtitle's terminal): the path its bytes
+    /// take, and an agent's session's keys; "closed" once it's ended.
+    pub fn subtitle(&self) -> Option<String> {
+        match self.phase {
+            Phase::Live => {
+                let path = if self.streamed { "via core" } else { "this Mac" };
+                let keys = (self.kind == Kind::Session).then_some(if self.keys_on { "you have the keys" } else { "read-only" });
+                Some([Some(path), keys].into_iter().flatten().collect::<Vec<_>>().join(" · "))
+            }
+            Phase::Closed(_) => Some("closed".into()),
+            Phase::Done | Phase::Unavailable => None,
+        }
+    }
+
+    /// An agent's session's Take Over or Give Back, for a panel's strip (TerminalKeysButton): its action and label.
+    pub fn keys_button(&self) -> Option<(&'static str, &'static str)> {
+        (self.kind == Kind::Session && self.phase == Phase::Live)
+            .then_some(if self.keys_on { ("terminal.give_back", "Give back") } else { ("terminal.take_over", "Take over") })
     }
 
     /// where one of its accessibility nodes was drawn last frame (window points)
@@ -663,21 +693,23 @@ impl TerminalPane {
         row.into_any_element()
     }
 
-    /// The program ended: over the terminal, so it covers it (and proves an overlay can).
+    /// The program ended: over the terminal, so it covers it (and proves an overlay can). As TerminalPane.swift:46-61
+    /// has it: the terminal dimmed at 55% black, its mark, why, then Open again (white, the one to press) and Done.
     fn closed(&self, code: i32, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
         let what = if self.kind == Kind::Session { "session" } else { "shell" };
         let why = if code == 0 { format!("The {what} has ended.") } else { format!("The {what} ended (exit {code}).") };
-        let button = |ix: u64, id: &'static str, label: &'static str, cx: &mut Context<Self>| {
+        // on the terminal's dark in any theme: white on it, as Swift's `.tint(.white)`; Done a bordered button there
+        let button = |ix: u64, id: &'static str, label: &'static str, prominent: bool, cx: &mut Context<Self>| {
             div()
                 .id(SharedString::from(id))
                 .relative()
-                .px(rems(0.75))
-                .py(rems(0.25))
-                .rounded_md()
-                .bg(p.surface)
-                .border_1()
-                .border_color(p.edge)
+                .px(pt(Space::M))
+                .py(pt(Space::XS))
+                .rounded(pt(Radius::CHIP))
+                .when(prominent, |d| d.bg(gpui::rgb(0xffffff)).text_color(gpui::rgb(0x000000)))
+                .when(!prominent, |d| d.bg(gpui::rgba(0xffffff33)).text_color(gpui::rgb(0xffffff)))
+                .typed(TypeStyle::Callout, &p)
                 .cursor_pointer()
                 .child(track(&self.rects, A_CLOSED_BUTTON0 + ix))
                 .child(label)
@@ -692,20 +724,21 @@ impl TerminalPane {
             .flex_col()
             .items_center()
             .justify_center()
-            .gap(rems(0.75))
-            .bg(gpui::rgba(0x000000c0))
+            .gap(pt(Space::M))
+            .p(pt(Space::XL))
+            .bg(gpui::rgba(0x0000008c))
             .text_color(gpui::rgb(0xffffff))
             .child(cover())
             .child(track(&self.rects, A_CLOSED))
-            .child(why)
+            .child(icon("apple.terminal").size(TypeStyle::LargeTitle.size()).color(gpui::rgba(0xffffff99)))
+            .child(div().typed(TypeStyle::Callout, &p).text_center().child(why))
             .child(
                 div()
                     .flex()
                     .flex_row()
-                    .gap(rems(0.75))
-                    .text_color(p.text)
-                    .child(button(0, "terminal.open_again", "Open again", cx))
-                    .child(button(1, "terminal.done", "Done", cx)),
+                    .gap(pt(Space::M))
+                    .child(button(0, "terminal.open_again", "Open again", true, cx))
+                    .child(button(1, "terminal.done", "Done", false, cx)),
             )
             .into_any_element()
     }
@@ -751,6 +784,8 @@ impl Render for TerminalPane {
             // solid: the slot is the terminal's colour, under it too; see-through: only the slot round it, at the
             // opacity, as Ghostty fills its own frame at the same (filled under it as well, the two would add up)
             .when(!see_through, |d| d.bg(bg))
+            // in a panel: its dark ends at the panel's rounded bottom corners, square under the strip
+            .when(self.bare, |d| d.rounded_b(pt(Radius::CARD)))
             .when(see_through, |d| {
                 d.child(
                     canvas(
@@ -832,17 +867,17 @@ impl Render for TerminalPane {
                 )
             })
             .on_mouse_down(MouseButton::Left, cx.listener(|v, _, window, _| window.focus(&v.focus)));
+        // on its own: its bar and its edge; in a panel the panel is the terminal, under the panel's strip (TerminalPane.swift)
+        let header = (!self.bare).then(|| self.header(cx));
         div()
             .relative()
             .flex()
             .flex_col()
             .size_full()
-            .border_1()
-            .border_color(if focused { p.accent } else { p.edge })
-            .rounded_md()
+            .when(!self.bare, |d| d.border_1().border_color(if focused { p.accent } else { p.edge }).rounded_md())
             .overflow_hidden()
             .child(track(&self.rects, A_PANE))
-            .child(self.header(cx))
+            .children(header)
             .child(screen)
     }
 }
