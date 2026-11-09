@@ -1716,12 +1716,13 @@ impl Root {
 
     /// Your avatar's click: Settings on its Account page, the nearest Next has to the Mac app's profile. The ask is kept
     /// first (`settings_asked`), then the window opens, but not in a unit test, whose window has no platform view for
-    /// Settings' accessibility (keys-smoke's g_settings_from_your_avatar opens the real one). A new window opens on
-    /// Account; an open one comes forward as it is, until `show_settings` can turn its page.
+    /// Settings' accessibility (keys-smoke's g_settings_from_your_avatar opens the real one). Every time on Account: an
+    /// open window comes forward on it, else one opens there (`show_settings`).
     fn open_account(&mut self, cx: &mut Context<Self>) {
-        self.settings_asked = Some(next_settings::pages::Page::Account);
+        let page = next_settings::pages::Page::Account;
+        self.settings_asked = Some(page);
         if !cfg!(test) {
-            self.open_settings(cx);
+            self.show_settings(page, cx);
         }
     }
 

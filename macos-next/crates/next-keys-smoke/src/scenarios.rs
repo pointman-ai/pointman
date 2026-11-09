@@ -2161,9 +2161,11 @@ fn g_settings_window(cx: &mut TestAppContext) {
 }
 
 /// settings: the sidebar footer's avatar (MainWindow.swift:1022, your profile there) opens Settings on its Account page,
-/// clicked as agent-desktop's AXPress does; again, that one window comes forward rather than a second
+/// clicked as agent-desktop's AXPress does; with Settings open on another page, that one window comes forward on the
+/// Account rather than a second
 #[gpui::test]
 fn g_settings_from_your_avatar(cx: &mut TestAppContext) {
+    use next_settings::pages::Page;
     use next_ui::accesskit::{Action, ActionRequest, NodeId, TreeId};
     let mut s = harness::open(cx);
     let windows = |s: &mut harness::Smoke| s.cx.update(|_, cx| cx.windows().len());
@@ -2178,10 +2180,16 @@ fn g_settings_from_your_avatar(cx: &mut TestAppContext) {
     let handle = s.cx.update(|_, cx| cx.windows().into_iter().nth(1)).expect("the Settings window");
     let view =
         s.cx.update(|_, cx| handle.downcast::<next_settings::SettingsView>().and_then(|h| h.entity(cx).ok())).expect("Settings' view");
-    assert_eq!(s.cx.update(|_, cx| view.read(cx).page()), next_settings::pages::Page::Account, "on Account");
+    let page = |s: &mut harness::Smoke| s.cx.update(|_, cx| view.read(cx).page());
+    assert_eq!(page(&mut s), Page::Account, "on Account");
+    // Settings goes on to another page (↓ in its sidebar), and the avatar again
+    s.cx.update(|_, cx| view.update(cx, |v, cx| v.step_page(1, cx)));
+    s.draw();
+    assert_ne!(page(&mut s), Page::Account, "Settings on another page");
     s.cx.update(|window, cx| next_ui::a11y::perform(cx, window, click));
     s.draw();
     assert_eq!(windows(&mut s), 2, "again: the same window");
+    assert_eq!(page(&mut s), Page::Account, "back on Account");
 }
 
 /// tracekeep, a member's half (TraceKeep.swift): Settings › Privacy & Security, → into the page, ↓ to Traces kept for: it
