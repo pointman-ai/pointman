@@ -164,8 +164,8 @@ pub struct ProjectsView {
     projects: Vec<Project>,
     /// the open project's key
     key: String,
-    /// its board was opened from the projects list, so Back (the chevron, ⎋) goes back to it; opened from anywhere
-    /// else (a panel kept on it, a task's link), there's no list behind it
+    /// the projects list is behind its board (`open_with_list`), so Back (the chevron, ⎋) goes back to it; a panel kept
+    /// on a project has none
     from_list: bool,
     tasks: Vec<Task>,
     epics: Vec<Epic>,
@@ -252,7 +252,7 @@ impl ProjectsView {
         (!matches!(self.page, Page::List) && !self.key.is_empty()).then_some(self.key.as_str())
     }
 
-    /// Opens a project's board (by key or id), from somewhere other than the projects list: no Back to the list.
+    /// Opens a project's board (by key or id) with no list behind it (a panel kept on a project): no Back to the list.
     pub fn open_project(&mut self, key: &str, cx: &mut Context<Self>) {
         let Some(p) = self.projects.iter().find(|p| p.key == key || p.id == key) else { return };
         self.key = p.key.clone();
@@ -279,14 +279,15 @@ impl ProjectsView {
         cx.notify();
     }
 
-    /// A project's board from its row in the projects list (a click, ↩): Back goes back to the list.
-    fn open_from_list(&mut self, key: &str, cx: &mut Context<Self>) {
+    /// Opens a project's board with the projects list behind it, so Back (the chevron, ⎋) goes back to the list: from
+    /// its row in the list (a click, ↩), or anywhere in the main window's Project boards, where the list is always behind.
+    pub fn open_with_list(&mut self, key: &str, cx: &mut Context<Self>) {
         self.open_project(key, cx);
         self.from_list = self.page == Page::Project;
     }
 
-    /// `projects.back`: from a task to its board, from a board to the list it was opened from. A board opened from
-    /// anywhere else stays.
+    /// `projects.back`: from a task to its board, from a board to the list behind it. A board with no list behind it
+    /// stays.
     pub fn back(&mut self, cx: &mut Context<Self>) {
         self.page = match self.page {
             Page::Task(_) => Page::Project,
@@ -706,7 +707,7 @@ impl ProjectsView {
                     .when_some(share, |d, s| d.child(progress_ring(s, 28., p)))
                     .on_click(cx.listener(move |v, _, _, cx| {
                         v.picked = ix;
-                        v.open_from_list(&key, cx);
+                        v.open_with_list(&key, cx);
                     })),
             );
         }
@@ -1374,7 +1375,7 @@ impl ProjectsView {
             }
             ("enter", _, Page::List) => {
                 if let Some(key) = self.projects.get(self.picked).map(|p| p.key.clone()) {
-                    self.open_from_list(&key, cx);
+                    self.open_with_list(&key, cx);
                 }
             }
             ("enter", _, Page::Project) if self.tab == Tab::Board => {
@@ -1653,7 +1654,7 @@ impl Screen for ProjectsView {
             i if (A_PROJ0..A_PROJ0 + 100).contains(&i) => {
                 if let Some(key) = self.projects.get((i - A_PROJ0) as usize).map(|p| p.key.clone()) {
                     self.picked = (i - A_PROJ0) as usize;
-                    self.open_from_list(&key, cx);
+                    self.open_with_list(&key, cx);
                 }
             }
             i if (A_CARD0..A_CARD0 + 1000).contains(&i) => {
@@ -1712,7 +1713,7 @@ mod tests {
             assert!(v.in_list());
             assert_eq!(v.projects.len(), 4);
         });
-        v.update(cx, |v, cx| v.open_from_list("VEL", cx));
+        v.update(cx, |v, cx| v.open_with_list("VEL", cx));
         v.read_with(cx, |v, _| {
             assert_eq!(v.page_title(), "VEL · Board");
             assert_eq!(v.tasks().len(), 14);
@@ -1722,8 +1723,8 @@ mod tests {
     }
 
     /// The board's header (Swift's back chevron, no title): opened from the list, the chevron before the view picker,
-    /// and it and ⎋ go back to the list; opened from anywhere else (a panel kept on it, a task's link), no chevron, and
-    /// ⎋ leaves the board where it is. A task keeps its title, with the chevron back to the board.
+    /// and it and ⎋ go back to the list; opened with no list behind it (a panel kept on a project), no chevron, and ⎋
+    /// leaves the board where it is. A task keeps its title, with the chevron back to the board.
     #[gpui::test]
     fn the_board_has_back_only_when_it_was_opened_from_the_list(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
@@ -1753,7 +1754,7 @@ mod tests {
         v.update(cx, |v, cx| assert!(v.act(&press(A_BACK), cx)));
         v.read_with(cx, |v, _| assert!(v.in_list(), "and so does the chevron"));
 
-        // from anywhere else
+        // with no list behind it (a panel kept on a project)
         v.update(cx, |v, cx| v.open_project("VEL", cx));
         assert_eq!(shown(cx, A_BACK), None, "no list behind it");
         assert_eq!(shown(cx, A_HEAD), None);
