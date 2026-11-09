@@ -53,10 +53,12 @@ use gpui::{
 use next_actions::{Action, Keys, Outcome, Stroke};
 use next_board::files::{kind_name, main, version};
 use next_board::{CreateNoteRequest, File, FilePost, FileSummary, Folder, Note, Rendition, SharedBoard, post_text};
-use next_theme::palette;
+use next_theme::tokens::{Fill, Radius, Space, TypeStyle, Typed, alpha, pt};
+use next_theme::{icon, palette};
 use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, ActionData, Node, NodeId, Role};
 use next_ui::{Rects, Submitted, TextInput, arect, forget, track};
+
 
 pub use more::More;
 
@@ -286,6 +288,9 @@ pub struct FilesView {
     focus_field: Option<bool>,
     /// More's menu is open under its button
     more_open: bool,
+    /// What the app asked the first file opened to show (`show_at_launch`), for a still taken without keys or a pointer:
+    /// (zoomed in to twice fit, the More menu open). Used once, then gone.
+    launch_show: Option<(bool, bool)>,
     /// this Mac's node is online (the app's footer says so): a request says when the Mac will see it
     mac_online: bool,
     /// set: Save As… asks this where to save (a test's answer) in place of the Mac's save panel
@@ -341,6 +346,24 @@ fn thumb_of(item: &Item) -> Option<(thumbs::Key, Rendition)> {
 }
 
 /// The actions the app forwards to the screen from Jump To and the menus: its page's (Share…, Delete…, More's).
+/// What the next Files view's first file shows, when the app asks (POINTMAN_NEXT_OPEN=files-zoomed-more).
+struct ShowAtLaunch(bool, bool);
+impl gpui::Global for ShowAtLaunch {}
+
+/// The next Files view opens its first file zoomed to twice fit (`zoomed`) and its More menu open (`more`).
+pub fn show_at_launch(zoomed: bool, more: bool, cx: &mut App) {
+    cx.set_global(ShowAtLaunch(zoomed, more));
+}
+
+/// What the app asked for, taken (once): None when it asked for nothing.
+fn launch_show(cx: &mut App) -> Option<(bool, bool)> {
+    if !cx.has_global::<ShowAtLaunch>() {
+        return None;
+    }
+    let ShowAtLaunch(zoomed, more) = cx.remove_global::<ShowAtLaunch>();
+    (zoomed || more).then_some((zoomed, more))
+}
+
 pub fn page_action(id: &str) -> bool {
     matches!(id, "files.share" | "files.delete") || More::of_action(id).is_some()
 }
@@ -349,7 +372,7 @@ pub fn page_action(id: &str) -> bool {
 pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView> {
     let thread = thread.to_string();
     cx.new(|cx| {
-        let composer = cx.new(|cx| TextInput::new(cx, "Add a note…"));
+        let composer = cx.new(|cx| TextInput::new(cx, "Add a note… (@ an agent to ask it)").plain());
         let words = cx.new(|cx| TextInput::new(cx, "e.g. @scene can you fix the halo here?"));
         let title = cx.new(|cx| TextInput::new(cx, "Title"));
         cx.subscribe(&composer, |v: &mut FilesView, _, e: &Submitted, cx| {
@@ -362,6 +385,8 @@ pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView>
             cx.notify();
         })
         .detach();
+        // Add Note lights once there's a note to add
+        cx.subscribe(&composer, |_: &mut FilesView, _, _: &next_ui::text_input::Changed, cx| cx.notify()).detach();
         let mut v = FilesView {
             board,
             thread,
@@ -407,6 +432,7 @@ pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView>
             sheet_problem: None,
             focus_field: None,
             more_open: false,
+            launch_show: launch_show(cx),
             mac_online: false,
             save_answer: None,
             saving: None,
@@ -703,6 +729,14 @@ impl FilesView {
         self.opening = self.file.is_none().then(|| (id.to_string(), self.version.clone(), Instant::now()));
         self.status = if self.file.is_some() { String::new() } else { OPENING.into() };
         self.page.set_offset(gpui::point(px(0.), px(0.)));
+        if self.file.is_some()
+            && let Some((zoomed, more)) = self.launch_show.take()
+        {
+            if zoomed {
+                self.zoom = zoom::ImageZoom { scale: 2., offset: (0., 0.) };
+            }
+            self.more_open = more;
+        }
         cx.notify();
     }
 
@@ -1759,39 +1793,37 @@ impl FilesView {
         let item = &self.items[ix];
         let on = self.selection() == Some(ix);
         let thumb = thumb_of(item).and_then(|(k, _)| self.thumbs.get(&k));
+        // a picture's thumbnail, rounded as a control's (Radius.control: thumbnails); else its kind's symbol in its
+        // colour, a folder's in the tint (MacView.swift:481-487, Format.swift Kind)
+        let kind = item.kind();
+        let tone = if kind == "dir" { p.chrome } else { fmt::kind_color(kind, p.dark) };
         let badge = div()
             .w(rems(2.5))
             .h(rems(2.))
             .flex_none()
-            .rounded_sm()
+            .rounded(pt(Radius::CHIP))
             .overflow_hidden()
-            .bg(p.surface)
-            .border_1()
-            .border_color(p.edge)
             .flex()
             .items_center()
             .justify_center()
-            .text_color(if item.kind() == "dir" { p.accent } else { p.dim })
-            .text_xs()
-            .font_weight(FontWeight::SEMIBOLD)
             .map(|d| match thumb {
-                Some(t) => d.child(img(t).size_full().object_fit(ObjectFit::Cover)),
-                None => d.child(fmt::badge(item.kind())),
+                Some(t) => d.bg(p.surface).child(img(t).size_full().object_fit(ObjectFit::Cover)),
+                None => d.child(icon(fmt::symbol(kind)).size(TypeStyle::Title3.size()).color(tone)),
             });
         // every row the same height (the list measures one): the selected one's border is everyone's, unseen
+        // the picked row: the accent's tint, radius 8, as a list's picked row (Tokens.swift Fill.chip, Radius.control)
         let row = div()
             .id(("files-row", ix))
             .relative()
             .flex()
-            .gap_2()
+            .gap(pt(Space::S))
             .items_center()
-            .px_2()
-            .py_1()
-            .rounded_md()
+            .px(pt(Space::S))
+            .py(pt(Space::XS))
+            .rounded(pt(Radius::CONTROL))
             .cursor_pointer()
-            .border_1()
-            .border_color(gpui::transparent_black())
-            .when(on, |d| d.bg(p.surface).border_color(p.edge))
+            .when(on, |d| d.bg(alpha(p.accent, Fill::CHIP)))
+            .when(!on, |d| d.hover(|d| d.bg(alpha(p.text, Fill::HOVER))))
             .child(track(&self.rects, A_ROW + ix as u64))
             .child(badge)
             .child(
@@ -1800,11 +1832,11 @@ impl FilesView {
                     .flex_col()
                     .min_w_0()
                     .child(div().truncate().child(item.name().to_string()))
-                    .child(div().text_xs().text_color(p.dim).truncate().child(item.detail())),
+                    .child(div().typed(TypeStyle::Caption, &p).text_color(p.dim).truncate().child(item.detail())),
             )
             .on_click(cx.listener(move |v, _: &ClickEvent, _, cx| v.select(ix, cx)));
-        // the gap between rows
-        div().pb_0p5().child(row).into_any_element()
+        // rows touch, as a list's do: the row is the whole item, so what's drawn whole and what the list scrolls to agree
+        row.into_any_element()
     }
 
     fn left(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1814,14 +1846,14 @@ impl FilesView {
                 .id(("files-src", id as usize))
                 .relative()
                 .flex_1()
-                .px_2()
-                .py_1()
-                .rounded_md()
+                .px(pt(Space::S))
+                .py(pt(3.))
+                .rounded(pt(Radius::CHIP))
                 .text_center()
-                .text_sm()
+                .typed(TypeStyle::Callout, &p)
                 .cursor_pointer()
-                .when(on, |d| d.bg(p.surface).border_1().border_color(p.edge).font_weight(FontWeight::SEMIBOLD))
-                .when(!on, |d| d.text_color(p.dim))
+                .when(on, |d| d.bg(p.surface).font_weight(FontWeight::SEMIBOLD))
+                .when(!on, |d| d.font_weight(FontWeight::NORMAL).text_color(p.dim))
                 .child(track(&self.rects, id))
                 .child(label.to_string())
                 .on_click(cx.listener(move |v, _: &ClickEvent, _, cx| {
@@ -1837,9 +1869,13 @@ impl FilesView {
         } else {
             "In this thread".into()
         };
+        // a segmented control: the picked segment raised on the quaternary's track
         let tabs = div()
             .flex()
-            .gap_1()
+            .gap(pt(2.))
+            .p(pt(2.))
+            .rounded(pt(Radius::CONTROL))
+            .bg(alpha(p.quaternary, 0.6))
             .child(tab(A_SRC_THREAD, &thread_n, self.source == Source::Thread, Source::Thread, cx))
             .child(tab(A_SRC_MAC, "On the Mac", self.source == Source::Mac, Source::Mac, cx));
         let crumbs = (self.source == Source::Mac).then(|| {
@@ -1868,9 +1904,13 @@ impl FilesView {
                                     .px_1()
                                     .rounded_sm()
                                     .cursor_pointer()
-                                    .text_color(p.accent)
+                                    .flex()
+                                    .items_center()
+                                    .gap(pt(2.))
+                                    .text_color(p.chrome)
                                     .child(track(&self.rects, A_UP))
-                                    .child("‹ Up")
+                                    .child(icon("chevron.left").size(TypeStyle::Callout.size()).weight(FontWeight::MEDIUM).color(p.chrome))
+                                    .child("Up")
                                     .on_click(cx.listener(|v, _: &ClickEvent, _, cx| {
                                         v.up(cx);
                                     })),
@@ -1878,7 +1918,7 @@ impl FilesView {
                         })
                         .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(here)),
                 )
-                .child(div().text_xs().text_color(p.dim).truncate().child(format!("As of {asof} · {root}")))
+                .child(div().typed(TypeStyle::Caption, &p).text_color(p.dim).truncate().child(format!("As of {asof} · {root}")))
         });
         let list = uniform_list("files-list", self.items.len(), cx.processor(|v, range, _, cx| v.rows(range, cx)))
             .track_scroll(self.list.clone())
@@ -1896,7 +1936,7 @@ impl FilesView {
             .size_0()
         };
         let empty = self.items.is_empty().then(|| {
-            div().p_2().text_sm().text_color(p.dim).child(match self.source {
+            div().p(pt(Space::S)).typed(TypeStyle::Callout, &p).font_weight(FontWeight::NORMAL).text_color(p.dim).child(match self.source {
                 Source::Thread => "No files in this thread",
                 Source::Mac => "Nothing here, or the Mac hasn't sent its list",
             })
@@ -1907,8 +1947,8 @@ impl FilesView {
             .h_full()
             .flex()
             .flex_col()
-            .gap_2()
-            .p_2()
+            .gap(pt(Space::S))
+            .p(pt(Space::S))
             .border_r_1()
             .border_color(p.edge)
             .child(tabs)
@@ -1936,30 +1976,38 @@ impl FilesView {
         let kind = kind_name(f);
         let main_r = main(v);
         let path = main_r.and_then(|r| self.media(r));
+        // radius 12 and no edge, as AssetDetailView.swift:117-148 draws it. Its height stays Next's 24 rem, so the page's
+        // own buttons (Compare, More, Delete) stay on screen above the fold: Swift's preview fills the pane (max(360, its
+        // height less 40)) and puts them below it
         let boxed = |d: gpui::Div| {
             d.relative()
                 .w_full()
                 .h(rems(24.))
                 .flex_none()
-                .rounded_lg()
+                .rounded(pt(Radius::CARD))
                 .overflow_hidden()
                 .bg(gpui::black())
-                .border_1()
-                .border_color(p.edge)
                 .child(track(&self.rects, A_VIEWER))
         };
+        // FileCard (InlineVideo.swift:179-197): the kind's symbol in the secondary, its name in subheadline semibold,
+        // what it is under it in caption, on the quaternary at half, radius 12
         let card = |why: &str| {
             let size = main_r.map(|r| fmt::bytes(r.size)).unwrap_or_default();
             boxed(div())
-                .bg(p.surface)
+                .bg(alpha(p.quaternary, 0.5))
                 .flex()
-                .flex_col()
                 .items_center()
                 .justify_center()
-                .gap_1()
-                .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(fmt::badge(kind)))
-                .child(div().child(f.name.clone()))
-                .child(div().text_xs().text_color(p.dim).child(format!("{size} · {why}")))
+                .gap(pt(Space::M))
+                .child(div().flex().justify_center().w(pt(40.)).child(icon(fmt::symbol(kind)).size(TypeStyle::Title.size()).color(p.dim)))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(pt(2.))
+                        .child(div().typed(TypeStyle::Subheadline, &p).font_weight(FontWeight::SEMIBOLD).child(f.name.clone()))
+                        .child(div().typed(TypeStyle::Caption, &p).text_color(p.dim).child(format!("{} · {size} · {why}", fmt::label(kind)))),
+                )
                 .into_any_element()
         };
         let Some(path) = path else {
@@ -1991,7 +2039,7 @@ impl FilesView {
                     }
                     if let Some((x, y)) = self.pending_pin {
                         let (x, y) = z.place((x as f32, y as f32), fit, bx);
-                        pins.push(pin(x, y, "+", p.warm, p.ink));
+                        pins.push(pin(x, y, "+", p.accent, p.ink));
                     }
                 }
                 let picture = img(path).size_full().object_fit(ObjectFit::Contain);
@@ -2002,7 +2050,21 @@ impl FilesView {
                     }
                     None => picture.into_any_element(),
                 };
+                // the picture on Color(white: 0.08) (MediaViews.swift:297), and in pin mode the hint over its top
+                let hint = self.pin_mode.then(|| {
+                    div().absolute().top(pt(Space::S)).left_0().right_0().flex().justify_center().child(
+                        div()
+                            .px(pt(10.))
+                            .py(pt(5.))
+                            .rounded_full()
+                            .bg(p.surface)
+                            .typed(TypeStyle::Caption, &p)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Click the image to place a pin"),
+                    )
+                });
                 boxed(div())
+                    .bg(gpui::Rgba { r: 0.08, g: 0.08, b: 0.08, a: 1. })
                     .id("files-image")
                     .map(|d| match (self.pin_mode, self.panning.is_some(), z.zoomed_in()) {
                         (true, _, _) => d.cursor_crosshair(),
@@ -2012,6 +2074,7 @@ impl FilesView {
                     })
                     .child(picture)
                     .children(pins)
+                    .children(hint)
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |v, e: &MouseDownEvent, window, cx| {
@@ -2061,6 +2124,45 @@ impl FilesView {
         self.asking_delete.is_some() || self.sharing.is_some()
     }
 
+    /// The thread's position and arrows over the page (AssetDetailView.swift:716-732): a capsule centred at its top, 8 down,
+    /// that stays while the page scrolls under it.
+    fn pager(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let p = palette(cx).clone();
+        (self.source == Source::Thread && self.items.len() > 1).then(|| {
+            let at = self.selected.map(|s| s + 1).unwrap_or(0);
+            let arrow = |id: u64, symbol: &'static str, by: i32, cx: &mut Context<Self>| {
+                div()
+                    .id(("files-step", id as usize))
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .cursor_pointer()
+                    .child(track(&self.rects, id))
+                    .child(icon(symbol).size(TypeStyle::Callout.size()).weight(FontWeight::MEDIUM))
+                    .on_click(cx.listener(move |v, _: &ClickEvent, _, cx| {
+                        v.step(by, cx);
+                    }))
+            };
+            // borderless chevrons round "2 of 5" in callout medium, its digits mono, in a capsule of the material with
+            // the quaternary's edge, 12 across and 5 up and down
+            div()
+                .flex()
+                .flex_none()
+                .gap(pt(Space::S))
+                .items_center()
+                .px(pt(Space::M))
+                .py(pt(5.))
+                .rounded_full()
+                .bg(p.surface)
+                .border_1()
+                .border_color(p.quaternary)
+                .child(arrow(A_PREV, "chevron.left", -1, cx))
+                .child(div().mono(TypeStyle::Callout).child(format!("{at} of {}", self.items.len())))
+                .child(arrow(A_NEXT, "chevron.right", 1, cx))
+        })
+        .map(|d| div().flex().justify_center().pt(pt(Space::S)).child(d).into_any_element())
+    }
+
     fn header(&self, f: &File, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
         let v = version(f, self.version.as_deref());
@@ -2075,13 +2177,13 @@ impl FilesView {
                     div()
                         .id(("files-version", i))
                         .relative()
-                        .px_2()
-                        .py_0p5()
-                        .rounded_md()
-                        .text_xs()
+                        .px(pt(Space::S))
+                        .py(pt(2.))
+                        .rounded(pt(Radius::CHIP))
+                        .typed(TypeStyle::Callout, &p)
+                        .font_weight(FontWeight::NORMAL)
                         .cursor_pointer()
-                        .border_1()
-                        .border_color(if on { p.accent } else { p.edge })
+                        .bg(if on { alpha(p.accent, Fill::CHIP) } else { p.quaternary })
                         .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
                         .child(track(&self.rects, A_VERSION + i as u64))
                         .child(format!("v{} · {when}", ver.number))
@@ -2094,18 +2196,22 @@ impl FilesView {
         };
         // beside the versions, as the Mac app's version row has it
         let compare = self.compare_target().map(|other| {
+            // a bordered button with square.split.2x1 (AssetDetailView.swift:206-211)
             div()
                 .id("files-compare")
                 .relative()
-                .px_2()
-                .py_0p5()
-                .rounded_md()
-                .text_xs()
+                .flex()
+                .items_center()
+                .gap(pt(Space::XS))
+                .px(pt(Space::S))
+                .py(pt(2.))
+                .rounded(pt(Radius::CHIP))
+                .typed(TypeStyle::Callout, &p)
+                .font_weight(FontWeight::NORMAL)
                 .cursor_pointer()
-                .bg(p.surface)
-                .border_1()
-                .border_color(p.edge)
+                .bg(p.quaternary)
                 .child(track(&self.rects, A_COMPARE))
+                .child(icon("square.split.2x1").size(TypeStyle::Callout.size()))
                 .child(format!("Compare with v{}", other.number))
                 .on_click(cx.listener(|v, _: &ClickEvent, _, cx| {
                     v.compare(cx);
@@ -2113,46 +2219,24 @@ impl FilesView {
         });
         let by = v.and_then(|v| v.by.as_option()).map(|m| format!("@{}", m.name)).unwrap_or_default();
         let at = v.and_then(|v| v.at.as_option()).map(fmt::day).unwrap_or_default();
-        let pager = (self.source == Source::Thread && self.items.len() > 1).then(|| {
-            let at = self.selected.map(|s| s + 1).unwrap_or(0);
-            let arrow = |id: u64, label: &'static str, by: i32, cx: &mut Context<Self>| {
-                div()
-                    .id(("files-step", id as usize))
-                    .relative()
-                    .px_2()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .border_1()
-                    .border_color(p.edge)
-                    .child(track(&self.rects, id))
-                    .child(label)
-                    .on_click(cx.listener(move |v, _: &ClickEvent, _, cx| {
-                        v.step(by, cx);
-                    }))
-            };
-            div()
-                .flex()
-                .gap_2()
-                .items_center()
-                .text_sm()
-                .child(arrow(A_PREV, "‹", -1, cx))
-                .child(format!("{at} of {}", self.items.len()))
-                .child(arrow(A_NEXT, "›", 1, cx))
-        });
         // the Mac's More menu's Share and Delete from Board…, as buttons (files.share, files.delete)
+        // borderless, as the Mac's toolbar has its More (AssetDetailView.swift:423-425)
         let act = |id: &'static str, a: u64, label: &'static str, ink: gpui::Rgba| {
             div()
                 .id(id)
                 .relative()
+                .flex()
                 .flex_none()
-                .px_2()
-                .py_0p5()
-                .rounded_md()
-                .text_xs()
+                .items_center()
+                .gap(pt(Space::XS))
+                .px(pt(6.))
+                .py(pt(2.))
+                .rounded(pt(Radius::CHIP))
+                .typed(TypeStyle::Callout, &p)
+                .font_weight(FontWeight::NORMAL)
                 .cursor_pointer()
                 .text_color(ink)
-                .border_1()
-                .border_color(p.edge)
+                .hover(|d| d.bg(alpha(p.text, Fill::HOVER_TARGET)))
                 .child(track(&self.rects, a))
                 .child(label)
         };
@@ -2163,117 +2247,159 @@ impl FilesView {
             v.ask_delete(cx);
         }));
         // the rest of the Mac's More menu (more.rs): its rows under the button while it's open, in the page's flow
-        let more = act("files-more", A_MORE, if self.more_open { "More ▴" } else { "More ▾" }, p.text)
-            .when(self.more_open, |d| d.border_color(p.accent))
-            .on_click(cx.listener(|v, _: &ClickEvent, _, cx| v.toggle_more(cx)));
+        // the rest of the Mac's More menu, a menu under its button, its groups between dividers (AssetDetailView.swift:
+        // 386-426)
         let menu = self.more_open.then(|| {
-            let rows: Vec<AnyElement> = self
-                .more_items()
-                .into_iter()
-                .map(|(item, label)| {
+            let mut rows: Vec<AnyElement> = vec![];
+            for (n, (item, label)) in self.more_items().into_iter().enumerate() {
+                if n > 0 && matches!(item, More::CopyLink | More::Render | More::Republish) {
+                    rows.push(div().my(pt(Space::XS)).mx(pt(Space::S)).h(px(1.)).bg(p.edge).into_any_element());
+                }
+                rows.push(
                     div()
                         .id(item.action())
                         .relative()
-                        .px_2()
-                        .py_0p5()
-                        .rounded_sm()
-                        .text_sm()
+                        .px(pt(Space::S))
+                        .py(pt(3.))
+                        .rounded(pt(Radius::CHIP))
                         .cursor_pointer()
-                        .hover(|d| d.bg(p.surface))
+                        .hover(|d| d.bg(alpha(p.accent, Fill::CHIP)))
                         .child(track(&self.rects, item.node()))
                         .child(label)
                         .on_click(cx.listener(move |v, _: &ClickEvent, _, cx| {
                             v.more(item, cx);
                         }))
-                        .into_any_element()
-                })
-                .collect();
-            div().flex().justify_end().child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .min_w(px(200.))
-                    .p_1()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(p.edge)
-                    .child(track(&self.rects, A_MORE_MENU))
-                    .children(rows),
+                        .into_any_element(),
+                );
+            }
+            div().absolute().right_0().top(gpui::relative(1.)).child(
+                gpui::deferred(
+                    gpui::anchored().anchor(gpui::Corner::TopRight).child(
+                        div()
+                            .id("files-more-menu")
+                            .occlude()
+                            .relative()
+                            .flex()
+                            .flex_col()
+                            .mt(pt(Space::XS))
+                            .min_w(pt(200.))
+                            .p(pt(Space::XS))
+                            .rounded(pt(Radius::CONTROL))
+                            .bg(p.top)
+                            .border_1()
+                            .border_color(p.edge)
+                            .shadow_lg()
+                            .text_color(p.text)
+                            .typed(TypeStyle::Callout, &p)
+                            .font_weight(FontWeight::NORMAL)
+                            .child(track(&self.rects, A_MORE_MENU))
+                            .children(rows),
+                    ),
+                )
+                .with_priority(1),
             )
         });
+        let more = act("files-more", A_MORE, "More", p.text)
+            .child(icon("ellipsis.circle").size(TypeStyle::Body.size()))
+            .when(self.more_open, |d| d.bg(alpha(p.text, Fill::HOVER_TARGET)))
+            .children(menu)
+            .on_click(cx.listener(|v, _: &ClickEvent, _, cx| v.toggle_more(cx)));
         div()
             .flex()
             .flex_col()
-            .gap_1()
+            .gap(pt(10.))
             .child(
                 div()
                     .flex()
                     .items_start()
-                    .gap_2()
+                    .gap(pt(Space::S))
                     .child(
                         div()
                             .relative()
                             .flex_1()
                             .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(pt(3.))
                             .child(track(&self.rects, A_TITLE))
-                            .child(div().text_xl().font_weight(FontWeight::BOLD).truncate().child(f.name.clone()))
+                            // AssetDetailView.swift:184-193: title2 bold, its path in callout under it, both whole
+                            .child(div().typed(TypeStyle::Title2, &p).font_weight(FontWeight::BOLD).child(f.name.clone()))
                             .child(
                                 div()
                                     .flex()
+                                    .flex_wrap()
                                     .items_center()
-                                    .gap_2()
+                                    .gap(pt(Space::S))
                                     .min_w_0()
-                                    .child(div().text_sm().text_color(p.dim).truncate().child(f.path.clone()))
+                                    .child(div().typed(TypeStyle::Callout, &p).font_weight(FontWeight::NORMAL).text_color(p.dim).child(f.path.clone()))
                                     // on this Mac too (`local`): files.show_in_finder, ⇧F
                                     .when(self.here.is_some(), |d| {
                                         d.child(
+                                            // a small borderless button in the tint, with the folder symbol
                                             div()
                                                 .id("files-finder")
                                                 .relative()
+                                                .flex()
                                                 .flex_none()
-                                                .px_1()
-                                                .rounded_sm()
-                                                .text_xs()
-                                                .text_color(p.accent)
+                                                .items_center()
+                                                .gap(pt(3.))
+                                                .typed(TypeStyle::Caption, &p)
+                                                .text_color(p.chrome)
                                                 .cursor_pointer()
                                                 .child(track(&self.rects, A_FINDER))
+                                                .child(icon("folder").size(11.).color(p.chrome))
                                                 .child("Show in Finder")
                                                 .on_click(cx.listener(|v, _: &ClickEvent, _, cx| v.show_in_finder(cx))),
                                         )
                                     }),
                             ),
                     )
-                    .children(pager)
                     .child(share)
                     .child(delete)
                     .child(more)
+                    // KindBadge (Format.swift:991-999): its symbol and word in caption2 semibold on a capsule
                     .child(
                         div()
-                            .px_2()
-                            .py_0p5()
-                            .rounded_md()
-                            .text_xs()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap(pt(3.))
+                            .px(pt(7.))
+                            .py(pt(3.))
+                            .rounded_full()
                             .bg(p.surface)
-                            .border_1()
-                            .border_color(p.edge)
-                            .child(kind_name(f).to_string()),
+                            .typed(TypeStyle::Caption2, &p)
+                            .child(icon(fmt::symbol(kind_name(f))).size(TypeStyle::Caption2.size()).weight(FontWeight::SEMIBOLD))
+                            .child(fmt::label(kind_name(f))),
                     ),
             )
-            .children(menu)
             .when(!chips.is_empty(), |d| {
                 d.child(
                     div()
                         .flex()
                         .flex_wrap()
                         .items_center()
-                        .gap_1()
+                        .gap(pt(Space::XS))
                         .children(chips)
-                        .child(div().w_2())
+                        .child(div().w(pt(6.)))
                         .children(compare),
                 )
             })
-            .child(div().text_xs().text_color(p.dim).child(format!("{at}  {by}")))
+            // AssetDetailView.swift:215-221: when (clock) and who (person), caption, in the secondary
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(pt(Space::M))
+                    .typed(TypeStyle::Caption, &p)
+                    .text_color(p.dim)
+                    .when(!at.is_empty(), |d| {
+                        d.child(div().flex().items_center().gap(pt(3.)).child(icon("clock").size(TypeStyle::Caption.size()).color(p.dim)).child(at))
+                    })
+                    .when(!by.is_empty(), |d| {
+                        d.child(div().flex().items_center().gap(pt(3.)).child(icon("person").size(TypeStyle::Caption.size()).color(p.dim)).child(by))
+                    }),
+            )
             .into_any_element()
     }
 
@@ -2283,23 +2409,28 @@ impl FilesView {
         let image = self.is_image();
         let shown = self.shown_version().map(|v| v.id.clone());
         let pins: std::collections::HashMap<usize, u32> = self.pin_numbers().into_iter().collect();
+        // a small toggle button (`.toggleStyle(.button).controlSize(.small)`): its symbol and words, lit while on
         let button = |id: u64,
+                      symbol: &'static str,
                       label: String,
+                      mono: bool,
                       on: bool,
                       cx: &mut Context<Self>,
                       f: fn(&mut FilesView, &mut Context<FilesView>)| {
             div()
                 .id(("files-btn", id as usize))
                 .relative()
-                .px_2()
-                .py_0p5()
-                .rounded_md()
-                .text_xs()
+                .flex()
+                .items_center()
+                .gap(pt(3.))
+                .px(pt(Space::S))
+                .py(pt(2.))
+                .rounded(pt(Radius::CHIP))
+                .map(|d| if mono { d.mono(TypeStyle::Caption) } else { d.typed(TypeStyle::Caption, &p) })
                 .cursor_pointer()
-                .border_1()
-                .border_color(if on { p.accent } else { p.edge })
-                .when(on, |d| d.bg(p.surface))
+                .bg(if on { alpha(p.accent, Fill::CHIP) } else { p.quaternary })
                 .child(track(&self.rects, id))
+                .child(icon(symbol).size(TypeStyle::Caption.size()))
                 .child(label)
                 .on_click(cx.listener(move |v, _: &ClickEvent, _, cx| f(v, cx)))
         };
@@ -2309,24 +2440,38 @@ impl FilesView {
             .gap_2()
             .items_center()
             .when(timed, |d| {
-                d.child(button(A_STAMP, format!("At {}", fmt::timecode(playhead)), self.stamp, cx, |v, cx| {
+                d.child(button(A_STAMP, "clock", fmt::timecode(playhead), true, self.stamp, cx, |v, cx| {
                     v.stamp = !v.stamp;
                     cx.notify();
                 }))
             })
             .when(image, |d| {
-                let label = match (self.pin_mode, self.pending_pin) {
-                    (_, Some(_)) => "Pinned".to_string(),
-                    (true, None) => "Click the image…".to_string(),
-                    _ => "Pin".to_string(),
-                };
-                d.child(button(A_PIN, label, self.pin_mode, cx, |v, cx| v.toggle_pin_mode(cx)))
+                let (symbol, label) = if self.pending_pin.is_some() { ("mappin.circle.fill", "Pinned") } else { ("mappin", "Pin") };
+                d.child(button(A_PIN, symbol, label.to_string(), false, self.pin_mode, cx, |v, cx| v.toggle_pin_mode(cx)))
             })
             .child(div().flex_1())
-            .child(button(A_ADD, "Add Note".into(), false, cx, |v, cx| {
-                let text = v.composer.read(cx).value().to_string();
-                v.add_note(&text, cx);
-            }));
+            .child({
+                // the ink button (Tokens.swift InkButton): the highlight with the sky's colour on it; the system's grey
+                // and the secondary while there's nothing to add
+                let ready = !self.composer.read(cx).value().trim().is_empty();
+                div()
+                    .id(("files-btn", A_ADD as usize))
+                    .relative()
+                    .px(pt(Space::S))
+                    .py(pt(2.))
+                    .rounded(pt(Radius::CHIP))
+                    .typed(TypeStyle::Caption, &p)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .bg(if ready { p.highlight } else { p.quaternary })
+                    .text_color(if ready { p.top } else { p.dim })
+                    .when(ready, |d| d.cursor_pointer())
+                    .child(track(&self.rects, A_ADD))
+                    .child("Add Note")
+                    .on_click(cx.listener(|v, _: &ClickEvent, _, cx| {
+                        let text = v.composer.read(cx).value().to_string();
+                        v.add_note(&text, cx);
+                    }))
+            });
         let rows: Vec<AnyElement> = self
             .notes
             .iter()
@@ -2337,30 +2482,34 @@ impl FilesView {
                     .as_option()
                     .filter(|r| Some(&r.id) != shown.as_ref())
                     .and_then(|r| f.versions.iter().find(|v| v.id == r.id).map(|v| format!("v{}", v.number)));
-                let sync = if n.synced_at.as_option().is_some() {
+                // SyncBadge (AssetDetailView.swift:633-648): each state its symbol and colour, in caption
+                let purple = next_theme::theme::color("system.purple", p.dark).unwrap_or(p.accent);
+                let (sync, sync_symbol, sync_color) = if n.synced_at.as_option().is_some() {
                     match n.sync_info.as_option().and_then(|s| s.fields.get("marker")).and_then(|m| match &m.kind {
                         Some(ValueKind::StringValue(s)) => Some(s.as_str()),
                         _ => None,
                     }) {
-                        Some("failed") => "Marker failed",
-                        Some(_) => "Marker in Resolve",
-                        None => "On the Mac",
+                        Some("failed") => ("Marker failed", "exclamationmark.triangle", p.warm),
+                        Some(_) => ("Marker in Resolve", "bookmark.fill", purple),
+                        None => ("On the Mac", "checkmark.circle", p.dim),
                     }
                 } else {
-                    "Not synced yet"
+                    ("Not synced yet", "clock", p.faint)
                 };
                 let author = n.author.as_option().map(|a| a.name.clone()).unwrap_or_default();
                 let when = n.created_at.as_option().map(fmt::day).unwrap_or_default();
                 let tc = n.timecode.as_option().map(fmt::secs);
                 let discussion = n.post.as_option().map(|p| p.id.clone());
+                // NoteRow (AssetDetailView.swift:562-622): 10 round it on the quaternary at 0.35, radius 8
                 div()
                     .id(("files-note", i))
                     .relative()
                     .flex()
-                    .gap_2()
-                    .p_2()
-                    .rounded_md()
-                    .bg(p.surface)
+                    .items_start()
+                    .gap(pt(10.))
+                    .p(pt(10.))
+                    .rounded(pt(Radius::CONTROL))
+                    .bg(alpha(p.quaternary, 0.35))
                     .child(track(&self.rects, A_NOTE + i as u64))
                     .child(
                         div()
@@ -2368,9 +2517,12 @@ impl FilesView {
                             .relative()
                             .flex_none()
                             .cursor_pointer()
-                            .text_color(if n.resolved { p.done } else { p.dim })
                             .child(track(&self.rects, A_RESOLVE + i as u64))
-                            .child(if n.resolved { "✓" } else { "○" })
+                            .child(
+                                icon(if n.resolved { "checkmark.circle.fill" } else { "circle" })
+                                    .size(TypeStyle::Title3.size())
+                                    .color(if n.resolved { p.done } else { p.dim }),
+                            )
                             .on_click(cx.listener(move |v, _: &ClickEvent, _, cx| v.toggle_note(i, cx))),
                     )
                     .child(
@@ -2379,21 +2531,25 @@ impl FilesView {
                             .flex_col()
                             .flex_1()
                             .min_w_0()
-                            .gap_0p5()
+                            .gap(pt(Space::XS))
                             .child(
                                 div()
                                     .flex()
-                                    .gap_2()
+                                    .gap(pt(6.))
                                     .items_center()
-                                    .text_xs()
+                                    .typed(TypeStyle::Caption, &p)
                                     .when_some(tc, |d, t| {
+                                        // mono caption semibold in the accent, on a capsule of the tint at 0.15
                                         d.child(
                                             div()
                                                 .id(("files-seek", i))
                                                 .relative()
-                                                .px_1()
-                                                .rounded_sm()
+                                                .px(pt(6.))
+                                                .py(pt(2.))
+                                                .rounded_full()
+                                                .bg(alpha(p.chrome, Fill::CHIP))
                                                 .cursor_pointer()
+                                                .mono(TypeStyle::Caption)
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(p.accent)
                                                 .child(track(&self.rects, A_SEEK + i as u64))
@@ -2406,26 +2562,37 @@ impl FilesView {
                                     .when_some(pins.get(&i), |d, n| {
                                         d.child(
                                             div()
-                                                .size(rems(1.1))
+                                                .size(pt(18.))
                                                 .rounded_full()
                                                 .bg(p.accent)
                                                 .text_color(p.ink)
+                                                .typed(TypeStyle::Caption2, &p)
+                                                .font_weight(FontWeight::BOLD)
                                                 .flex()
                                                 .items_center()
                                                 .justify_center()
                                                 .child(n.to_string()),
                                         )
                                     })
-                                    .when_some(other, |d, o| d.child(div().text_color(p.dim).child(o)))
+                                    .when_some(other, |d, o| d.child(div().typed(TypeStyle::Caption2, &p).font_weight(FontWeight::NORMAL).text_color(p.dim).child(o)))
                                     .child(div().flex_1())
-                                    .child(div().text_color(p.dim).child(sync)),
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(pt(3.))
+                                            .text_color(sync_color)
+                                            .child(icon(sync_symbol).size(TypeStyle::Caption.size()).color(sync_color))
+                                            .child(sync),
+                                    ),
                             )
                             .child(div().when(n.resolved, |d| d.line_through().text_color(p.dim)).child(n.text.clone()))
                             .child(
                                 div()
                                     .flex()
-                                    .gap_2()
-                                    .text_xs()
+                                    .items_center()
+                                    .gap(pt(Space::S))
+                                    .typed(TypeStyle::Caption, &p)
                                     .text_color(p.dim)
                                     .child(format!("{author} · {when}"))
                                     .when_some(discussion, |d, post| {
@@ -2438,8 +2605,12 @@ impl FilesView {
                                         d.child(
                                             div()
                                                 .id(("files-discussion", i))
+                                                .flex()
+                                                .items_center()
+                                                .gap(pt(3.))
                                                 .cursor_pointer()
                                                 .text_color(p.accent)
+                                                .child(icon("bubble.left.and.bubble.right").size(TypeStyle::Caption.size()).color(p.accent))
                                                 .child("Discussion")
                                                 .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                                                     cx.emit(FilesEvent::OpenPost {
@@ -2459,28 +2630,30 @@ impl FilesView {
             .relative()
             .flex()
             .flex_col()
-            .gap_2()
+            .gap(pt(10.))
             .child(track(&self.rects, A_NOTES))
             .child(
                 div()
                     .flex()
-                    .gap_2()
+                    .gap(pt(Space::S))
                     .items_baseline()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Notes"))
-                    .when(open > 0, |d| d.child(div().text_xs().text_color(p.dim).child(format!("{open} open"))))
+                    .child(div().typed(TypeStyle::Headline, &p).child("Notes"))
+                    .when(open > 0, |d| d.child(div().typed(TypeStyle::Caption, &p).text_color(p.dim).child(format!("{open} open"))))
                     .when(kind_name(f) == "timeline", |d| {
                         d.child(div().flex_1())
-                            .child(div().text_xs().text_color(p.dim).child("Become markers in Resolve"))
+                            .child(div().typed(TypeStyle::Caption, &p).text_color(p.dim).child("Become markers in Resolve"))
                     }),
             )
+            // the note's field (AssetDetailView.swift:263-276): 8 round it, the text's background, radius 8, the
+            // secondary's edge at 0.25
             .child(
                 div()
                     .relative()
-                    .p_1()
-                    .px_2()
-                    .rounded_md()
+                    .p(pt(Space::S))
+                    .rounded(pt(Radius::CONTROL))
+                    .bg(p.top)
                     .border_1()
-                    .border_color(p.edge)
+                    .border_color(alpha(p.dim, 0.25))
                     .child(track(&self.rects, A_COMPOSER))
                     .on_mouse_down(
                         MouseButton::Left,
@@ -2509,28 +2682,39 @@ impl FilesView {
                 let when = post.created_at.as_option().map(fmt::day).unwrap_or_default();
                 let text: String = post_text(&post).chars().take(140).collect();
                 let (thread, pid) = (t.id.clone(), post.id.clone());
+                // AssetDetailView.swift:314-333: who, where and when over the words, a chevron at its end, on the
+                // quaternary at 0.35, radius 8
                 div()
                     .id(("files-post", i))
                     .relative()
                     .flex()
-                    .flex_col()
-                    .gap_0p5()
-                    .p_2()
-                    .rounded_md()
-                    .bg(p.surface)
+                    .items_start()
+                    .gap(pt(10.))
+                    .p(pt(10.))
+                    .rounded(pt(Radius::CONTROL))
+                    .bg(alpha(p.quaternary, 0.35))
                     .cursor_pointer()
                     .child(track(&self.rects, A_POST + i as u64))
                     .child(
                         div()
                             .flex()
-                            .gap_2()
-                            .text_xs()
-                            .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("@{author}")))
-                            .child(div().text_color(p.dim).child(t.title.clone()))
-                            .child(div().flex_1())
-                            .child(div().text_color(p.dim).child(when)),
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(pt(3.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_baseline()
+                                    .gap(pt(6.))
+                                    .child(div().font_weight(FontWeight::SEMIBOLD).child(author))
+                                    .child(div().typed(TypeStyle::Caption, &p).text_color(p.dim).truncate().child(t.title.clone()))
+                                    .child(div().flex_1())
+                                    .child(div().mono(TypeStyle::Caption).text_color(p.dim).child(when)),
+                            )
+                            .child(div().line_clamp(3).child(text)),
                     )
-                    .child(div().text_sm().child(text))
+                    .child(icon("chevron.right").size(TypeStyle::Caption.size()).color(p.faint))
                     .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                         cx.emit(FilesEvent::OpenPost { thread: thread.clone(), post: pid.clone() });
                     }))
@@ -2542,9 +2726,9 @@ impl FilesView {
                 .relative()
                 .flex()
                 .flex_col()
-                .gap_2()
+                .gap(pt(Space::S))
                 .child(track(&self.rects, A_POSTS))
-                .child(div().font_weight(FontWeight::SEMIBOLD).child("On the board"))
+                .child(div().typed(TypeStyle::Headline, &p).child("On the board"))
                 .children(rows)
                 .into_any_element(),
         )
@@ -2572,18 +2756,20 @@ impl FilesView {
                 rows.push((format!("File: {}", r.role), format!("{} · {}", r.name, fmt::bytes(r.size))));
             }
         }
+        // AssetDetailView.swift:341-357: "Details", then a grid in callout, 16 across and 4 down, names in the secondary
         div()
             .relative()
             .flex()
             .flex_col()
-            .gap_0p5()
-            .text_sm()
+            .gap(pt(Space::XS))
+            .typed(TypeStyle::Callout, &p)
+            .font_weight(FontWeight::NORMAL)
             .child(track(&self.rects, A_DETAILS))
-            .child(div().font_weight(FontWeight::SEMIBOLD).mb_1().child("Details"))
+            .child(div().typed(TypeStyle::Headline, &p).pb(pt(2.)).child("Details"))
             .children(rows.into_iter().map(|(k, v)| {
                 div()
                     .flex()
-                    .gap_3()
+                    .gap(pt(Space::L))
                     .child(div().w(rems(8.)).flex_none().text_color(p.dim).child(k))
                     .child(div().child(v))
             }))
@@ -2644,7 +2830,7 @@ impl FilesView {
                     .rounded_full()
                     .bg(gpui::white())
                     .text_color(gpui::black())
-                    .text_xs()
+                    .typed(TypeStyle::Caption, &p)
                     .font_weight(FontWeight::BOLD)
                     .flex()
                     .items_center()
@@ -2724,12 +2910,18 @@ impl FilesView {
                 .into_any_element();
         };
         let caption = self.shown_version().and_then(|v| v.caption.clone()).filter(|c| !c.is_empty());
-        div()
+        let pager = self.pager(cx);
+        // AssetDetailView.swift:64-87: 16 between its parts, 20 round them, at most 1100 wide and centred
+        let scroll = div()
             .id("files-page")
             .relative()
             .flex_1()
             .min_w_0()
-            .h_full()
+            .min_h_0()
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_center()
             .overflow_y_scroll()
             .track_scroll(&self.page)
             .child(track(&self.rects, A_PAGE))
@@ -2737,21 +2929,19 @@ impl FilesView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap_4()
-                    .p_4()
+                    .gap(pt(Space::L))
+                    .p(pt(20.))
                     .w_full()
-                    .max_w(rems(70.))
+                    .max_w(pt(1100.))
                     .child(self.viewer(&f, window, cx))
                     .child(self.header(&f, cx))
                     .when_some(caption, |d, c| {
                         d.child(
                             div()
                                 .relative()
-                                .p_3()
-                                .rounded_md()
-                                .bg(p.surface)
-                                .border_1()
-                                .border_color(p.edge)
+                                .p(pt(Space::M))
+                                .rounded(pt(Radius::CONTROL))
+                                .bg(alpha(p.chrome, 0.08))
                                 .child(track(&self.rects, A_CAPTION))
                                 .child(c),
                         )
@@ -2759,8 +2949,8 @@ impl FilesView {
                     .child(self.notes_section(&f, cx))
                     .children(self.posts_section(cx))
                     .child(self.details(&f, cx)),
-            )
-            .into_any_element()
+            );
+        div().flex_1().min_w_0().h_full().flex().flex_col().children(pager).child(scroll).into_any_element()
     }
 }
 
@@ -2774,7 +2964,7 @@ impl FilesView {
             .py_1()
             .rounded_md()
             .cursor_pointer()
-            .text_sm()
+            .typed(TypeStyle::Subheadline, p)
             .font_weight(if fill.is_some() { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
             .bg(fill.map_or(p.edge, |f| f.0))
             .text_color(fill.map_or(p.text, |f| f.1))
@@ -2821,8 +3011,8 @@ impl FilesView {
         let card = self
             .card(p, A_ASK, 24.)
             .child(div().font_weight(FontWeight::BOLD).child(share::DELETE_ASK))
-            .child(div().text_sm().truncate().child(name.to_string()))
-            .child(div().text_sm().text_color(p.dim).child(share::DELETE_WHY))
+            .child(div().typed(TypeStyle::Subheadline, p).truncate().child(name.to_string()))
+            .child(div().typed(TypeStyle::Subheadline, p).text_color(p.dim).child(share::DELETE_WHY))
             .child(
                 div()
                     .flex()
@@ -2861,7 +3051,7 @@ impl FilesView {
                 })
                 .child(input)
         };
-        let label = |t: &'static str| div().pt_1().text_xs().text_color(p.dim).child(t);
+        let label = |t: &'static str| div().pt_1().typed(TypeStyle::Caption, p).text_color(p.dim).child(t);
         let arrow = |id: &'static str, glyph: &'static str, by: i32, cx: &mut Context<Self>| {
             div()
                 .id(id)
@@ -2915,7 +3105,7 @@ impl FilesView {
             threads = threads.child(row(("files-sheet-thread", i), A_SHEET_THREAD0 + i as u64, t.clone(), s.pick == i + 1, i + 1, cx));
         }
         if s.threads.is_empty() {
-            threads = threads.child(div().px_2().text_sm().text_color(p.dim).child("No threads in this channel yet"));
+            threads = threads.child(div().px_2().typed(TypeStyle::Subheadline, p).text_color(p.dim).child("No threads in this channel yet"));
         }
         let card = self
             .card(p, A_SHEET, 28.)
@@ -2927,12 +3117,12 @@ impl FilesView {
             .child(label("Thread"))
             .child(threads)
             .children(self.sheet_problem.clone().map(|why| {
-                div().relative().text_sm().text_color(p.alert).child(track(&self.rects, A_SHEET_PROBLEM)).child(why)
+                div().relative().typed(TypeStyle::Subheadline, p).text_color(p.alert).child(track(&self.rects, A_SHEET_PROBLEM)).child(why)
             }))
             .child(
                 div()
                     .relative()
-                    .text_xs()
+                    .typed(TypeStyle::Caption, p)
                     .text_color(p.dim)
                     .child(track(&self.rects, A_SHEET_KEYS))
                     .child(SHEET_KEYS),
@@ -3013,7 +3203,7 @@ fn pin(x: f32, y: f32, label: &str, bg: gpui::Rgba, ink: gpui::Rgba) -> AnyEleme
         .border_2()
         .border_color(gpui::white())
         .text_color(ink)
-        .text_xs()
+        .text_size(TypeStyle::Caption.rems())
         .font_weight(FontWeight::BOLD)
         .flex()
         .items_center()
@@ -3066,21 +3256,23 @@ impl Render for FilesView {
         let p = palette(cx).clone();
         let left = self.left(cx);
         let page = self.page(window, cx);
+        // the toast (AssetDetailView.swift:106-111): a capsule of the material at the bottom's middle, 20 up, callout
+        // medium, 14 across and 8 up and down
         let status = (!self.status.is_empty()).then(|| {
-            div()
-                .relative()
-                .absolute()
-                .bottom(rems(0.75))
-                .right(rems(0.75))
-                .px_3()
-                .py_1()
-                .rounded_md()
-                .bg(p.surface)
-                .border_1()
-                .border_color(p.edge)
-                .text_sm()
-                .child(track(&self.rects, A_STATUS))
-                .child(self.status.clone())
+            div().absolute().bottom(pt(20.)).left_0().right_0().flex().justify_center().child(
+                div()
+                    .relative()
+                    .px(pt(14.))
+                    .py(pt(Space::S))
+                    .rounded_full()
+                    .bg(p.surface)
+                    .border_1()
+                    .border_color(p.quaternary)
+                    .shadow_md()
+                    .typed(TypeStyle::Callout, &p)
+                    .child(track(&self.rects, A_STATUS))
+                    .child(self.status.clone()),
+            )
         });
         div()
             .id("files")
@@ -3868,6 +4060,19 @@ mod tests {
             v.zoom.clamped(fit, bx).spot(p, fit, bx).expect("on the image")
         })
     }
+
+    #[gpui::test]
+    fn the_app_can_ask_the_next_view_for_its_first_file_zoomed_with_more_open_once(cx: &mut TestAppContext) {
+        cx.update(|cx| show_at_launch(true, true, cx));
+        let (v, cx) = shown(cx);
+        v.read_with(cx, |v, _| {
+            assert!(v.file().is_some(), "a file open");
+            assert_eq!(v.zoom.scale, 2., "twice fit");
+            assert!(v.more_open(), "More open");
+        });
+        assert!(cx.update(|_, cx| launch_show(cx)).is_none(), "used once");
+    }
+
 
     #[gpui::test]
     fn a_scroll_over_the_image_zooms_at_the_pointer_and_elsewhere_scrolls_the_page(cx: &mut TestAppContext) {

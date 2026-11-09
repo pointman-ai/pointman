@@ -39,6 +39,70 @@ pub fn activates_at_launch(no_activate: Option<&str>) -> bool {
     !matches!(no_activate.map(str::trim), Some("1" | "true" | "yes"))
 }
 
+/// The keys.toml actions `POINTMAN_NEXT_OPEN` names, read once at launch: a sheet or picker up over the window, or the
+/// Settings window beside it, from the start, for a still of it taken without pressing its keys. Unset or unknown:
+/// None, nothing opens.
+pub fn opens_at_launch(open: Option<&str>) -> Option<&'static str> {
+    Some(match open?.trim() {
+        "jump" => "go.jump",
+        "refs" => "task.references",
+        "new-thread" => "new.thread",
+        "new-channel" => "new.channel",
+        "new-dm" => "new.dm",
+        "shortcuts" => "view.shortcuts",
+        "update" => "app.check_updates",
+        "settings" => "settings.open",
+        // the Settings window on General, the page Swift's opens on
+        "settings-general" => SETTINGS_GENERAL,
+        // the sidebar's Files on the thread open before it; no key goes there (Files' own are inside it)
+        "files" => FILES,
+        // and its first file zoomed to twice fit, its More menu open
+        "files-zoomed-more" => FILES_ZOOMED_MORE,
+        _ => return None,
+    })
+}
+
+/// What `POINTMAN_NEXT_OPEN=files` opens: the Files screen, which no keys.toml action names.
+const FILES: &str = "place.files";
+/// `files-zoomed-more`: Files, its first file zoomed and its More menu open
+const FILES_ZOOMED_MORE: &str = "place.files.zoomed_more";
+/// `settings-general`: Settings (`settings.open`) on its General page
+const SETTINGS_GENERAL: &str = "settings.open.general";
+
+/// Opens what `POINTMAN_NEXT_OPEN` named (`opens_at_launch`), as its keys would. Open a Reference needs something with
+/// the keys: the Inbox's first thread and its newest post have them first, as ⇧⌘I, the list's first row and → would.
+pub fn open_at_launch(root: &mut Root, action: &str, window: &mut gpui::Window, cx: &mut gpui::Context<Root>) -> bool {
+    if action == "task.references" {
+        for step in ["go.inbox", "list.first", "thread.select_post"] {
+            root.run(step, window, cx);
+        }
+    }
+    if action == SETTINGS_GENERAL {
+        next_settings::open_on(next_settings::pages::Page::General, cx);
+        let done = root.run("settings.open", window, cx);
+        cx.notify();
+        return done;
+    }
+    if action == FILES_ZOOMED_MORE {
+        next_files::show_at_launch(true, true, cx);
+    }
+    // Files shows the files of the thread open before it, as the sidebar's row does: the Inbox's first
+    if action == FILES || action == FILES_ZOOMED_MORE {
+        for step in ["go.inbox", "list.first"] {
+            root.run(step, window, cx);
+        }
+        // the sidebar's Files row picked, as a click on it does
+        let Some(ix) = root.rows.iter().position(|r| r.place() == Some(&crate::sidebar::Place::Files)) else { return false };
+        root.cursor = ix;
+        root.open_row_in(ix, window, cx);
+        cx.notify();
+        return true;
+    }
+    let done = root.run(action, window, cx);
+    cx.notify();
+    done
+}
+
 /// Every key pressed in the main window goes to its key monitor (`Root::on_key`) first, before the window's own
 /// actions. Only the main window's keys: another window (Settings) has keys of its own, and j there is its, not the
 /// sidebar's.
@@ -64,6 +128,179 @@ mod launch_tests {
         for no in ["1", "true", "yes", " 1 "] {
             assert!(!super::activates_at_launch(Some(no)), "{no:?}: stays behind");
         }
+    }
+}
+
+/// POINTMAN_NEXT_OPEN: each value opens its sheet or picker over a window as launched; unset or unknown opens nothing.
+#[cfg(test)]
+mod open_tests {
+    use gpui::{Entity, TestAppContext, VisualTestContext};
+
+    use crate::root::{Root, refs::Level, sheets::Kind};
+
+    /// A window as main.rs opens it over the fixture, then what `open` names opened in it as main.rs does.
+    fn launched<'a>(cx: &'a mut TestAppContext, open: &str) -> (Entity<Root>, &'a mut VisualTestContext) {
+        cx.update(|cx| {
+            next_theme::install(cx, "day");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| Root::new(next_board::fixture(), next_theme::settings::Settings::default(), window, cx));
+        let action = super::opens_at_launch(Some(open)).unwrap_or_else(|| panic!("{open:?} is a value it knows"));
+        root.update_in(cx, |r, window, cx| {
+            window.focus(&r.focus);
+            assert!(super::open_at_launch(r, action, window, cx), "{open:?} opened");
+        });
+        (root, cx)
+    }
+
+    #[test]
+    fn unset_or_unknown_opens_nothing() {
+        assert_eq!(super::opens_at_launch(None), None);
+        for v in ["", "Jump", "Settings", "new_thread", "1"] {
+            assert_eq!(super::opens_at_launch(Some(v)), None, "{v:?}");
+        }
+        assert_eq!(super::opens_at_launch(Some(" jump ")), Some("go.jump"), "spaces around it are fine");
+    }
+
+    #[gpui::test]
+    fn jump_opens_jump_to(cx: &mut TestAppContext) {
+        let (root, cx) = launched(cx, "jump");
+        root.read_with(cx, |r, _| assert!(r.jump.is_some() && r.sheet.is_none() && r.refs.is_none()));
+    }
+
+    #[gpui::test]
+    fn refs_opens_a_reference_on_the_inboxs_first_threads_newest_post(cx: &mut TestAppContext) {
+        let (root, cx) = launched(cx, "refs");
+        root.read_with(cx, |r, _| {
+            let refs = r.refs.as_ref().expect("the picker is up");
+            assert_eq!(refs.level, Level::Post, "a post's references: {}", refs.title);
+            assert!(!refs.targets.is_empty());
+            assert!(r.status.is_empty(), "nothing said instead: {:?}", r.status);
+        });
+    }
+
+    #[gpui::test]
+    fn new_thread_opens_new_thread(cx: &mut TestAppContext) {
+        let (root, cx) = launched(cx, "new-thread");
+        root.read_with(cx, |r, _| assert_eq!(r.sheet.as_ref().map(|s| s.kind), Some(Kind::Thread)));
+    }
+
+    #[gpui::test]
+    fn new_channel_opens_new_channel(cx: &mut TestAppContext) {
+        let (root, cx) = launched(cx, "new-channel");
+        root.read_with(cx, |r, _| assert_eq!(r.sheet.as_ref().map(|s| s.kind), Some(Kind::Channel)));
+    }
+
+    #[gpui::test]
+    fn new_dm_opens_new_dm(cx: &mut TestAppContext) {
+        let (root, cx) = launched(cx, "new-dm");
+        root.read_with(cx, |r, _| assert_eq!(r.sheet.as_ref().map(|s| s.kind), Some(Kind::Dm)));
+    }
+
+    #[gpui::test]
+    fn shortcuts_opens_keyboard_shortcuts(cx: &mut TestAppContext) {
+        let (root, cx) = launched(cx, "shortcuts");
+        root.read_with(cx, |r, _| assert!(r.keymap && r.jump.is_none()));
+    }
+
+    /// Each line's words stay inside their column, on more lines where they're long, in 4, 3 and 2 columns: never on
+    /// top of the next column's keys (shortcuts-day.png at bcd6de84: "From the reply box: select the newest post").
+    #[gpui::test]
+    fn shortcuts_words_wrap_inside_their_column(cx: &mut TestAppContext) {
+        let (root, cx) = launched(cx, "shortcuts");
+        let lines: Vec<String> = root.read_with(cx, |r, _| crate::root::keymap::groups(&r.keys).into_iter().flat_map(|(_, l)| l).map(|l| l.id).collect());
+        let at = |cx: &mut VisualTestContext, what: &str, id: &str| {
+            let key: &'static str = Box::leak(format!("keymap-{what}-{id}").into_boxed_str());
+            cx.debug_bounds(key).unwrap_or_else(|| panic!("{key} drawn"))
+        };
+        for width in [1280., 960., 820.] {
+            cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(900.)));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+            for id in &lines {
+                let (line, words) = (at(cx, "line", id), at(cx, "what", id));
+                assert!(words.right() <= line.right() + gpui::px(0.5), "{width}: {id}'s words end at {:?}, past their line's {:?}", words.right(), line.right());
+            }
+            let (long, short) = (at(cx, "what", "post.tab"), at(cx, "what", "go.jump"));
+            assert!(long.size.height > short.size.height * 1.5, "{width}: the long words wrap: {:?} beside {:?}", long.size, short.size);
+        }
+    }
+
+    #[gpui::test]
+    fn update_opens_the_update_prompt(cx: &mut TestAppContext) {
+        let (root, cx) = launched(cx, "update");
+        root.read_with(cx, |r, _| assert!(r.updater.prompting && r.updater.asked, "Check for Updates…'s prompt"));
+    }
+
+    #[gpui::test]
+    fn files_opens_the_files_screen_on_the_inboxs_first_thread(cx: &mut TestAppContext) {
+        let (root, cx) = launched(cx, "files");
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.place, crate::sidebar::Place::Files);
+            assert_eq!(r.rows[r.cursor].place(), Some(&crate::sidebar::Place::Files), "its sidebar row picked");
+            assert!(r.jump.is_none() && r.sheet.is_none() && r.refs.is_none(), "no sheet over it");
+        });
+    }
+
+    #[gpui::test]
+    fn files_zoomed_more_opens_files_and_asks_its_first_file_zoomed_with_more_open(cx: &mut TestAppContext) {
+        let (root, cx) = launched(cx, "files-zoomed-more");
+        root.read_with(cx, |r, _| assert_eq!(r.place, crate::sidebar::Place::Files));
+        // the Files view made from here takes it: drawn, its first file is zoomed with More open
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.run_until_parked();
+        let files = root.read_with(cx, |r, _| r.files_view()).expect("the files screen");
+        files.read_with(cx, |f, _| assert!(f.more_open(), "More open"));
+    }
+
+    #[gpui::test]
+    fn settings_general_opens_the_settings_window_on_general(cx: &mut TestAppContext) {
+        unsafe { std::env::set_var("POINTMAN_NEXT_A11Y", "0") };
+        let (_, cx) = launched(cx, "settings-general");
+        let page = cx.update(|_, cx| {
+            cx.windows().iter().find_map(|w| w.downcast::<next_settings::SettingsView>()).map(|w| w.read(cx).map(|v| v.page()))
+        });
+        assert_eq!(page.and_then(Result::ok), Some(next_settings::pages::Page::General));
+    }
+
+    /// Each Settings window's page, by window.
+    fn settings_pages(cx: &mut VisualTestContext) -> Vec<Option<next_settings::pages::Page>> {
+        cx.update(|_, cx| {
+            let windows: Vec<_> = cx.windows().iter().filter_map(|w| w.downcast::<next_settings::SettingsView>()).collect();
+            windows.into_iter().map(|w| w.read(cx).map(|v| v.page()).ok()).collect()
+        })
+    }
+
+    #[gpui::test]
+    fn show_settings_puts_the_open_settings_window_on_the_page_not_a_second_window(cx: &mut TestAppContext) {
+        use next_settings::pages::Page;
+        unsafe { std::env::set_var("POINTMAN_NEXT_A11Y", "0") };
+        let (root, cx) = launched(cx, "settings-general");
+        assert_eq!(settings_pages(cx), [Some(Page::General)]);
+        cx.update(|_, cx| root.update(cx, |r, cx| r.show_settings(Page::Account, cx)));
+        assert_eq!(settings_pages(cx), [Some(Page::Account)], "the open window, now on the Account");
+        assert_eq!(cx.update(|_, cx| cx.windows().len()), 2, "still Settings beside the main window");
+    }
+
+    #[gpui::test]
+    fn show_settings_opens_settings_on_the_page_when_none_is_open(cx: &mut TestAppContext) {
+        use next_settings::pages::Page;
+        unsafe { std::env::set_var("POINTMAN_NEXT_A11Y", "0") };
+        let (root, cx) = launched(cx, "files");
+        assert!(settings_pages(cx).is_empty());
+        cx.update(|_, cx| root.update(cx, |r, cx| r.show_settings(Page::General, cx)));
+        assert_eq!(settings_pages(cx), [Some(Page::General)]);
+    }
+
+    #[gpui::test]
+    fn settings_opens_the_settings_window(cx: &mut TestAppContext) {
+        // the Settings window attaches to AppKit's accessibility, which the test platform's windows don't have: off, as
+        // POINTMAN_NEXT_A11Y=0 has it (only `a11y::attach` reads it, and the tests' own windows don't call that)
+        unsafe { std::env::set_var("POINTMAN_NEXT_A11Y", "0") };
+        let (_, cx) = launched(cx, "settings");
+        assert_eq!(cx.update(|_, cx| cx.windows().len()), 2, "Settings beside the main window");
     }
 }
 

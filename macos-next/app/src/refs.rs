@@ -10,7 +10,9 @@
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
 
-use gpui::{AnyElement, Context, Focusable, Window, div, prelude::*, rems};
+use gpui::{AnyElement, Context, Focusable, FontWeight, Rgba, Window, div, prelude::*, px, rems};
+use next_reply::looks;
+use next_theme::tokens::{MONO, Radius, Space, TypeStyle, alpha, pt};
 use next_theme::palette;
 use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
 use next_ui::track;
@@ -34,6 +36,17 @@ pub enum Target {
     Member(String),
     /// a task, by its key: its card (not in Next yet)
     Task(String),
+}
+
+/// The SF Symbol a reference's kind shows (RefTarget's symbols)
+fn symbol_of(t: &Target) -> &'static str {
+    match t {
+        Target::Thread(_) => "text.bubble",
+        Target::Channel(_) => "number",
+        Target::Machine(_) => "desktopcomputer",
+        Target::Member(_) => "person",
+        Target::Task(_) => "checklist",
+    }
 }
 
 /// One reference: its words, and what it opens.
@@ -312,65 +325,106 @@ impl Root {
         true
     }
 
-    /// The picker over the window, while it's up.
+    /// The picker over the window, while it's up: SelectionRefPicker's KeyPicker (RefSelection.swift:130,
+    /// KeyPicker.swift:147): "X refers to…", the field with its magnifier, then a row each, numbered while nothing's typed.
     pub(super) fn references_element(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let refs = self.refs.as_ref()?;
         let p = palette(cx).clone();
         let rows = refs.rows();
+        let faint = Rgba { a: 0.05, ..p.text };
         let list = rows.iter().enumerate().map(|(pos, (num, r))| {
             let on = pos == refs.at;
+            let why = r.why_not();
             let r = (*r).clone();
             div()
                 .id(("ref-row", pos))
                 .relative()
                 .flex()
-                .gap_2()
-                .px_2()
-                .py_1()
-                .rounded_md()
+                .items_center()
+                .gap(pt(Space::S))
+                .px(pt(Space::S))
+                .min_h(pt(30.))
+                .rounded(pt(Radius::CHIP))
                 .cursor_pointer()
-                .when(on, |d| d.bg(p.surface))
+                .border_1()
+                .when(on, |d| d.bg(alpha(p.accent, 0.22)).border_color(alpha(p.accent, 0.6)))
+                .when(!on, |d| d.bg(faint).border_color(gpui::transparent_black()))
+                .when(why.is_some(), |d| d.opacity(0.5))
                 .child(track(&self.rects, A_REFS_ROW0 + pos as u64))
-                .child(div().w(rems(1.2)).text_color(p.dim).child(num.to_string()))
-                .child(div().flex_1().overflow_hidden().whitespace_nowrap().child(r.title.clone()))
-                .child(div().text_xs().text_color(p.dim).child(match r.why_not() {
-                    Some(why) => format!("{}: {why}", r.kind()),
-                    None => r.kind().to_string(),
-                }))
+                // its number while nothing's typed (1 to 9), on a faint badge
+                .when(refs.query.is_empty() && *num <= 9, |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .size(pt(18.))
+                            .rounded(pt(4.))
+                            .bg(Rgba { a: 0.08, ..p.text })
+                            .font_family(MONO)
+                            .text_size(TypeStyle::Caption.rems())
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.dim)
+                            .child(num.to_string()),
+                    )
+                })
+                .child(div().w(pt(18.)).flex().flex_none().justify_center().child(next_reply::icons::symbol(symbol_of(&r.target), TypeStyle::Body.size(), p.text)))
+                .child(div().flex_1().min_w_0().truncate().child(r.title.clone()))
+                .when_some(why, |d, why| {
+                    d.child(div().flex_none().text_size(TypeStyle::Caption.rems()).font_weight(FontWeight::MEDIUM).text_color(looks::tertiary(&p)).child(why))
+                })
                 .on_click(cx.listener(move |root, _, window, cx| root.open_reference(&r, window, cx)))
         });
         let field = div()
             .relative()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .border_1()
-            .border_color(p.accent)
+            .flex()
+            .items_center()
+            .gap(pt(Space::S))
+            .px(pt(Space::S))
+            .h(pt(30.))
+            .rounded(pt(Radius::CHIP))
+            .bg(faint)
             .child(track(&self.rects, A_REFS_FIELD))
-            .child(if refs.query.is_empty() {
-                div().text_color(p.dim).child("Type to find a reference")
-            } else {
-                div().child(refs.query.clone())
-            });
+            .child(next_reply::icons::symbol("magnifyingglass", TypeStyle::Body.size(), looks::tertiary(&p)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .min_w_0()
+                    .when(!refs.query.is_empty(), |d| d.child(div().min_w_0().truncate().child(refs.query.clone())))
+                    // the caret where the words end, as a field with the keys shows it
+                    .child(div().flex_none().w(px(2.)).h(pt(TypeStyle::Body.size() + 2.)).bg(p.highlight))
+                    .when(refs.query.is_empty(), |d| d.child(div().text_color(looks::tertiary(&p)).child("Find a reference"))),
+            );
         let sheet = div()
             .relative()
-            .w(rems(28.))
+            .w(pt(460.))
             .mt(rems(4.))
-            .p_3()
+            .p(pt(Space::XL))
             .flex()
             .flex_col()
-            .gap_2()
+            .items_center()
+            .gap(pt(Space::M))
             .rounded_lg()
             .border_1()
             .border_color(p.edge)
             .bg(p.top)
             .shadow_lg()
             .child(track(&self.rects, A_REFS))
-            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(format!("Open a Reference: {}", refs.title)))
-            .child(field)
-            .children(list)
-            .when(rows.is_empty(), |d| d.child(div().text_color(p.dim).child("No reference has those words")));
-        Some(div().absolute().top_0().left_0().size_full().flex().justify_center().child(sheet).into_any_element())
+            .child(div().text_size(TypeStyle::Headline.rems()).font_weight(FontWeight::SEMIBOLD).child(format!("{} refers to\u{2026}", refs.title)))
+            .child(
+                div()
+                    .w_full()
+                    .max_w(pt(320.))
+                    .flex()
+                    .flex_col()
+                    .gap(pt(Space::XS))
+                    .child(field)
+                    .children(list)
+                    .when(rows.is_empty(), |d| d.child(div().px(pt(Space::S)).text_color(p.dim).child("No reference has those words"))),
+            );
+        Some(div().absolute().top_0().left_0().size_full().flex().justify_center().items_start().child(sheet).into_any_element())
     }
 
     /// The picker's nodes, while it's up: a dialog named for whose references they are, its field (with the focus) and

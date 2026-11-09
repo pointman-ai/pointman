@@ -6,23 +6,22 @@
 use gpui::{
     AnyElement, Context, FontWeight, IntoElement, PathBuilder, Rems, Rgba, canvas, div, point, prelude::*, px, rems,
 };
-use next_theme::{Palette, palette};
+use next_theme::tokens::{Fill, TypeStyle, port_hue};
+use next_theme::{Palette, icon, palette};
 use next_ui::track;
 
 use crate::graph::{At, FOOT, HEADER, Mark, ROW, Seg, Wire, is_trigger};
 use crate::words as w;
 use crate::{A_CANVAS, A_NODE, Flag, WorkflowsView, node_flag};
 
-/// A data port's colour, by its type.
+/// A data port's colour, by its type: the same on every node, wire and key (Tokens.swift `PortHue`).
 pub(crate) fn hue(p: &Palette, ty: &str) -> Rgba {
-    match ty {
-        "text" => p.done,
-        "number" | "bool" => p.warm,
-        "handle" => p.highlight,
-        "post" | "record" => p.accent,
-        "list" | "time" => p.chrome,
-        _ => p.dim,
-    }
+    port_hue(ty, p)
+}
+
+/// `tint` at `a` over the window's background, as a node's `.background` with its tint over it.
+fn tinted(p: &Palette, tint: Rgba, a: f32) -> Rgba {
+    Rgba { r: p.top.r + (tint.r - p.top.r) * a, g: p.top.g + (tint.g - p.top.g) * a, b: p.top.b + (tint.b - p.top.b) * a, a: 1. }
 }
 
 /// A draft's mark's colour (Swift's `WorkflowDiffMark.hue`): added green, changed amber, removed red.
@@ -171,12 +170,13 @@ impl WorkflowsView {
                 _ => p.edge,
             };
             let removed = mark == Some(Mark::Removed);
+            // WorkflowGraphView.swift:351-355: a trigger the accent, if, join and foreach the warm, the rest the secondary
             let tint = if is_trigger(&n.kind) {
                 p.accent
             } else if ["if", "join", "foreach"].contains(&n.kind.as_str()) {
                 p.warm
             } else {
-                p.text
+                p.dim
             };
             let badge = outcome.as_deref().map(|o| match o {
                 "ran" => ("✓", p.done),
@@ -205,8 +205,9 @@ impl WorkflowsView {
                     .h(u(f.h))
                     .flex()
                     .flex_col()
-                    .rounded(u(10.))
-                    .bg(p.surface)
+                    // a card, radius 12, the background with its tint at 0.07 over it (WorkflowGraphView.swift:296-306)
+                    .rounded(u(12.))
+                    .bg(tinted(&p, tint, Fill::CARD))
                     .border_1()
                     .border_color(edge)
                     .when(selected || outcome.as_deref() == Some("failed") || flag == Some(Flag::Problem) || mark.is_some(), |d| d.border_2())
@@ -222,9 +223,11 @@ impl WorkflowsView {
                             .items_center()
                             .gap(u(6.))
                             .px(u(10.))
-                            .child(div().text_color(tint).child(w::node_glyph(&n.kind)))
-                            .child(div().font_weight(FontWeight::SEMIBOLD).truncate().when(removed, |d| d.line_through()).child(n.id.clone()))
-                            .child(div().flex_1().min_w_0().truncate().text_color(p.dim).when(removed, |d| d.line_through()).child(w::node_name(&n.kind)))
+                            // its symbol in its tint, 18 wide, then its kind in callout semibold and its id in mono
+                            // caption, in the secondary (WorkflowGraphView.swift:316-322)
+                            .child(div().flex().flex_none().justify_center().w(u(18.)).child(icon(w::node_symbol(&n.kind)).size(TypeStyle::Callout.size() * s).color(tint)))
+                            .child(div().flex_none().text_size(u(TypeStyle::Callout.size())).font_weight(FontWeight::SEMIBOLD).truncate().when(removed, |d| d.line_through()).child(w::node_name(&n.kind)))
+                            .child(div().flex_1().min_w_0().truncate().font_family(next_theme::tokens::MONO).text_size(u(TypeStyle::Caption.size())).text_color(p.dim).when(removed, |d| d.line_through()).child(n.id.clone()))
                             .when_some(flag, |d, f| {
                                 d.child(div().font_weight(FontWeight::BOLD).text_color(if f == Flag::Problem { p.alert } else { p.warm }).child(if f == Flag::Problem { "!" } else { "⚠" }))
                             })
@@ -240,7 +243,7 @@ impl WorkflowsView {
                             .items_center()
                             .justify_between()
                             .px(u(10.))
-                            .text_size(u(11.))
+                            .text_size(u(TypeStyle::Caption.size()))
                             .child(div().truncate().when_some(l, |d, (t, c)| d.text_color(c).child(t)))
                             .child(div().truncate().when_some(rt, |d, (t, c)| d.text_color(c).child(t)))
                     }))

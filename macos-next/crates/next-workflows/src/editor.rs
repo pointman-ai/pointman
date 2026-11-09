@@ -17,6 +17,7 @@ use gpui::{AnyElement, Context, Entity, FocusHandle, Focusable, FontWeight, Mous
 use next_board::workflow_writes::{Problem, naming, says_on, setting, step_line, top_value};
 use next_board::{Board, Workflow, WorkflowEvent, WorkflowRun};
 use next_theme::Palette;
+use next_theme::tokens::{TypeStyle, Typed};
 use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
 use next_ui::{TextInput, track};
 
@@ -1794,7 +1795,7 @@ impl WorkflowsView {
                 .py(rems(0.25))
                 .rounded_md()
                 .cursor_pointer()
-                .text_sm()
+                .typed(TypeStyle::Subheadline, p)
                 .font_weight(if default { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
                 .bg(if default { if danger { p.alert } else { p.accent } } else { p.edge })
                 .text_color(if default { if danger { p.alert_ink } else { p.ink } } else { p.text })
@@ -1811,7 +1812,7 @@ impl WorkflowsView {
                 .py(rems(0.125))
                 .rounded_md()
                 .cursor_pointer()
-                .text_sm()
+                .typed(TypeStyle::Subheadline, p)
                 .bg(if on { p.accent } else { p.edge })
                 .text_color(if on { p.ink } else { p.text })
                 .child(track(&self.rects, A_PAGE + i as u64))
@@ -1822,10 +1823,10 @@ impl WorkflowsView {
             .flex()
             .items_center()
             .gap(rems(0.75))
-            .child(div().flex_1().flex().flex_col().child(div().font_weight(FontWeight::BOLD).child(e.title())).child(div().text_sm().text_color(p.dim).child(e.subtitle())))
+            .child(div().flex_1().flex().flex_col().child(div().font_weight(FontWeight::BOLD).child(e.title())).child(div().typed(TypeStyle::Subheadline, p).text_color(p.dim).child(e.subtitle())))
             .child(tabs);
         let lines = |v: Vec<String>| {
-            div().flex().flex_col().gap(rems(0.25)).children(v.into_iter().enumerate().map(|(i, l)| div().relative().text_sm().child(track(&self.rects, A_LINE + i as u64)).child(l)))
+            div().flex().flex_col().gap(rems(0.25)).children(v.into_iter().enumerate().map(|(i, l)| div().relative().typed(TypeStyle::Subheadline, p).child(track(&self.rects, A_LINE + i as u64)).child(l)))
         };
         let field = |n: u64, input: &Entity<TextInput>, grow: bool| {
             div()
@@ -1852,18 +1853,18 @@ impl WorkflowsView {
                             .flex()
                             .items_center()
                             .gap(rems(0.5))
-                            .text_sm()
+                            .typed(TypeStyle::Subheadline, p)
                             .child(track(&self.rects, A_LINE + i as u64))
                             .child(canvas::mark_badge(p, m, rems(1.)))
                             .child(div().when(m == Mark::Removed, |d| d.line_through()).child(t))
                     });
                     col = col
-                        .child(div().text_sm().text_color(p.warm).child(format!(
+                        .child(div().typed(TypeStyle::Subheadline, p).text_color(p.warm).child(format!(
                             "@{by}'s draft, revision {}, beside revision {}, the one that runs. ⌘↩ accepts it as it is; ⌃⌘⌫ turns it down.",
                             e.revision.unwrap_or_default(),
                             e.live_revision.unwrap_or_default()
                         )))
-                        .child(div().text_xs().text_color(p.dim).child(summary))
+                        .child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(summary))
                         .child(div().id("workflow-editor-diff").max_h(rems(10.)).overflow_y_scroll().flex().flex_col().gap(rems(0.25)).children(rows));
                 } else if let Some(d) = e.diff_lines() {
                     let shown: Vec<String> = d
@@ -1876,24 +1877,24 @@ impl WorkflowsView {
                         .collect();
                     let by = e.saved_by.clone().unwrap_or_else(|| "an agent".into());
                     col = col
-                        .child(div().text_sm().text_color(p.warm).child(format!(
+                        .child(div().typed(TypeStyle::Subheadline, p).text_color(p.warm).child(format!(
                             "@{by}'s draft, revision {}, beside revision {}, the one that runs. ⌘↩ accepts it as it is; ⌃⌘⌫ turns it down.",
                             e.revision.unwrap_or_default(),
                             e.live_revision.unwrap_or_default()
                         )))
                         .child(div().id("workflow-editor-diff").max_h(rems(10.)).overflow_y_scroll().child(lines(shown)));
                 }
-                col = col.child(div().text_xs().text_color(p.dim).child("Name")).child(field(A_NAME, &f.name, false));
+                col = col.child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child("Name")).child(field(A_NAME, &f.name, false));
                 match &e.file {
                     None => {
                         if let Some(why) = &e.unreadable {
-                            col = col.child(div().relative().text_sm().text_color(p.dim).child(track(&self.rects, A_UNREADABLE)).child(unreadable_words(why)));
+                            col = col.child(div().relative().typed(TypeStyle::Subheadline, p).text_color(p.dim).child(track(&self.rects, A_UNREADABLE)).child(unreadable_words(why)));
                         }
                         let col = col.child(
                             div()
                                 .flex()
                                 .items_center()
-                                .child(div().flex_1().text_xs().text_color(p.dim).child(format!(
+                                .child(div().flex_1().typed(TypeStyle::Caption, p).text_color(p.dim).child(format!(
                                     "The file · {} · ⌃⌘O switches it {} · ⌥⌘E edits the fields",
                                     if e.on_shown() { "on" } else { "off" },
                                     if e.on_shown() { "off" } else { "on" }
@@ -1907,7 +1908,7 @@ impl WorkflowsView {
                         }
                     }
                     Some(wf) => col
-                        .child(div().text_xs().text_color(if e.on_shown() == e.saves_on() { p.dim } else { p.warm }).child(format!(
+                        .child(div().typed(TypeStyle::Caption, p).text_color(if e.on_shown() == e.saves_on() { p.dim } else { p.warm }).child(format!(
                             "{} · {} · ⌃⌘O switches it {} · ⌥⌘E edits the file",
                             if e.on_shown() { "On" } else { "Off" },
                             e.on_words(),
@@ -1930,7 +1931,7 @@ impl WorkflowsView {
         };
         let mut foot = div().flex().items_center().gap(rems(0.5)).pt(rems(0.5));
         if let Some(m) = &e.message {
-            foot = foot.child(div().relative().flex_1().text_sm().text_color(p.warm).child(track(&self.rects, A_MESSAGE)).child(m.clone()));
+            foot = foot.child(div().relative().flex_1().typed(TypeStyle::Subheadline, p).text_color(p.warm).child(track(&self.rects, A_MESSAGE)).child(m.clone()));
         } else {
             foot = foot.child(div().flex_1());
         }
@@ -2022,9 +2023,9 @@ impl WorkflowsView {
                 .items_center()
                 .gap(rems(0.5))
                 .pt(rems(0.5))
-                .child(div().size(rems(1.25)).flex().items_center().justify_center().rounded_full().bg(p.accent).text_color(p.ink).text_xs().font_weight(FontWeight::BOLD).child(number.to_string()))
+                .child(div().size(rems(1.25)).flex().items_center().justify_center().rounded_full().bg(p.accent).text_color(p.ink).typed(TypeStyle::Caption, p).font_weight(FontWeight::BOLD).child(number.to_string()))
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(title.to_string()))
-                .child(div().text_sm().text_color(p.dim).truncate().child(detail))
+                .child(div().typed(TypeStyle::Subheadline, p).text_color(p.dim).truncate().child(detail))
         };
         let chip = |id: (&'static str, usize), n: u64, words: String, on: bool| {
             div()
@@ -2034,7 +2035,7 @@ impl WorkflowsView {
                 .py(rems(0.125))
                 .rounded_md()
                 .cursor_pointer()
-                .text_sm()
+                .typed(TypeStyle::Subheadline, p)
                 .border_1()
                 .border_color(if on { p.accent } else { p.edge })
                 .bg(if on { p.highlight } else { p.surface })
@@ -2047,8 +2048,8 @@ impl WorkflowsView {
                 .items_center()
                 .gap(rems(0.5))
                 .min_w_0()
-                .child(div().flex_none().font_family("Menlo").text_xs().text_color(p.dim).child(format!("{name}{}", if required { " *" } else { "" })))
-                .child(div().text_xs().text_color(p.dim).truncate().child(help.to_string()))
+                .child(div().flex_none().mono(TypeStyle::Caption).text_color(p.dim).child(format!("{name}{}", if required { " *" } else { "" })))
+                .child(div().typed(TypeStyle::Caption, p).text_color(p.dim).truncate().child(help.to_string()))
         };
         let kind = wf.trigger.kind.clone();
         let mut col = div().flex().flex_col().gap(rems(0.5)).pr(rems(0.5));
@@ -2089,7 +2090,7 @@ impl WorkflowsView {
                                 .py(rems(0.125))
                                 .rounded_md()
                                 .cursor_pointer()
-                                .text_sm()
+                                .typed(TypeStyle::Subheadline, p)
                                 .border_1()
                                 .border_color(p.edge)
                                 .bg(p.surface)
@@ -2112,7 +2113,7 @@ impl WorkflowsView {
             "webhook" => "Its address and secret are made in the Mac app's editor for now; Next doesn't make them yet.".into(),
             _ => format!("A {} trigger: edit it in the file (⌥⌘E).", file::trigger_name(&kind)),
         };
-        col = col.child(div().text_xs().text_color(p.dim).child(note));
+        col = col.child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(note));
         // its `where` (Swift's Filter: its conditions, each with its test, its value and ✕)
         let cond_row = |c: &file::Condition, value: Option<Entity<TextInput>>, ids: (u64, u64, u64), click: (Option<u64>, usize), cx: &mut Context<Self>| {
             let (owner, i) = click;
@@ -2123,7 +2124,7 @@ impl WorkflowsView {
                 .items_center()
                 .gap(rems(0.375))
                 .when_some(matches, |d, m| d.child(div().flex_none().text_color(if m { p.done } else { p.alert }).child(if m { "✓" } else { "✗" })))
-                .child(div().flex_none().max_w(rems(12.)).truncate().font_family("Menlo").text_sm().child(c.field.strip_prefix("event.").unwrap_or(&c.field).to_string()))
+                .child(div().flex_none().max_w(rems(12.)).truncate().mono(TypeStyle::Subheadline).child(c.field.strip_prefix("event.").unwrap_or(&c.field).to_string()))
                 .child(
                     div()
                         .id(("workflow-cond-test", ids.1 as usize))
@@ -2132,7 +2133,7 @@ impl WorkflowsView {
                         .px(rems(0.375))
                         .rounded_md()
                         .cursor_pointer()
-                        .text_sm()
+                        .typed(TypeStyle::Subheadline, p)
                         .bg(p.surface)
                         .border_1()
                         .border_color(p.edge)
@@ -2150,7 +2151,7 @@ impl WorkflowsView {
                         .px(rems(0.375))
                         .rounded_md()
                         .cursor_pointer()
-                        .text_sm()
+                        .typed(TypeStyle::Subheadline, p)
                         .child(track(&self.rects, ids.2))
                         .child("✕")
                         .on_click(cx.listener(move |v, _, window, cx| {
@@ -2163,7 +2164,7 @@ impl WorkflowsView {
                 .id(id)
                 .relative()
                 .flex_none()
-                .text_sm()
+                .typed(TypeStyle::Subheadline, p)
                 .text_color(p.accent)
                 .cursor_pointer()
                 .child(track(&self.rects, n))
@@ -2173,7 +2174,7 @@ impl WorkflowsView {
         // 2 Filter (Swift's WorkflowFilterSection): an event the trigger saw, each of its fields a click (or Space) away
         // from the `where`, and the conditions with whether each holds of it
         col = col.child(heading(2, "Filter", "click a field in the event to add it".into()));
-        let mut head = div().flex().items_center().gap(rems(0.5)).child(div().relative().text_sm().text_color(p.dim).child(e.sample_label(self.now)));
+        let mut head = div().flex().items_center().gap(rems(0.5)).child(div().relative().typed(TypeStyle::Subheadline, p).text_color(p.dim).child(e.sample_label(self.now)));
         if e.events.len() > 1 {
             let step = |id: &'static str, n: u64, words: &'static str, enabled: bool, older: bool, cx: &mut Context<Self>| {
                 div()
@@ -2181,7 +2182,7 @@ impl WorkflowsView {
                     .relative()
                     .px(rems(0.375))
                     .rounded_md()
-                    .text_sm()
+                    .typed(TypeStyle::Subheadline, p)
                     .text_color(if enabled { p.text } else { p.dim })
                     .when(enabled, |d| d.cursor_pointer())
                     .child(track(&self.rects, n))
@@ -2201,7 +2202,7 @@ impl WorkflowsView {
         col = col.child(head);
         let fields = e.sample_fields();
         if fields.is_empty() {
-            col = col.child(div().p(rems(0.75)).rounded_lg().bg(p.surface).text_sm().text_color(p.dim).child(if e.events.is_empty() {
+            col = col.child(div().p(rems(0.75)).rounded_lg().bg(p.surface).typed(TypeStyle::Subheadline, p).text_color(p.dim).child(if e.events.is_empty() {
                 "Its trigger hasn't seen an event yet. Test it for core's sample, or send one to it, and its fields show here."
             } else {
                 "This event has no fields."
@@ -2230,8 +2231,8 @@ impl WorkflowsView {
                         .pr(rems(0.375))
                         .py(px(2.))
                         .rounded_sm()
-                        .font_family("Menlo")
-                        .text_sm()
+                        .mono(TypeStyle::Subheadline)
+                        
                         .border_1()
                         .border_color(if here { p.accent } else { clear })
                         .when(on, |d| d.bg(p.highlight))
@@ -2267,13 +2268,13 @@ impl WorkflowsView {
             );
         }
         if e.unmatched() > 0 {
-            col = col.child(div().text_xs().text_color(p.dim).child(format!(
+            col = col.child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(format!(
                 "{} of the last {} didn't match: those are the ones a filter tells apart.",
                 e.unmatched(),
                 e.events.len()
             )));
         }
-        col = col.child(div().text_xs().text_color(p.dim).child(if wf.trigger.conditions.is_empty() { "Every event starts a run" } else { "Every one of these must match" }));
+        col = col.child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(if wf.trigger.conditions.is_empty() { "Every event starts a run" } else { "Every one of these must match" }));
         {
             for (i, c) in wf.trigger.conditions.iter().enumerate().take(WHERES) {
                 let ids = (A_WHERE + i as u64, A_WHERE_TEST + i as u64, A_WHERE_REMOVE + i as u64);
@@ -2295,7 +2296,7 @@ impl WorkflowsView {
             return col.into_any_element();
         }
         if wf.steps.is_empty() {
-            col = col.child(div().text_sm().text_color(p.dim).child("No steps yet: add what it does."));
+            col = col.child(div().typed(TypeStyle::Subheadline, p).text_color(p.dim).child("No steps yet: add what it does."));
         }
         let last = wf.steps.len().saturating_sub(1);
         for (place, step) in wf.steps.iter().enumerate().take(CARDS) {
@@ -2307,7 +2308,7 @@ impl WorkflowsView {
                     .relative()
                     .px(rems(0.375))
                     .rounded_md()
-                    .text_sm()
+                    .typed(TypeStyle::Subheadline, p)
                     .text_color(if enabled { p.text } else { p.dim })
                     .when(enabled, |d| d.cursor_pointer())
                     .child(track(&self.rects, n))
@@ -2319,7 +2320,7 @@ impl WorkflowsView {
                 .gap(rems(0.5))
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(file::step_name(&step.kind)));
             if let Some(i) = input(&Slot::Id(tag)) {
-                top = top.child(div().w(rems(9.)).font_family("Menlo").child(boxed(base + C_ID, i)));
+                top = top.child(div().w(rems(9.)).font_family(next_theme::tokens::MONO).child(boxed(base + C_ID, i)));
             }
             top = top
                 .child(div().flex_1())
@@ -2338,8 +2339,8 @@ impl WorkflowsView {
                             .px(rems(0.375))
                             .rounded_md()
                             .cursor_pointer()
-                            .font_family("Menlo")
-                            .text_xs()
+                            .mono(TypeStyle::Caption)
+                            
                             .font_weight(FontWeight::SEMIBOLD)
                             .bg(p.surface)
                             .child(track(&self.rects, base + C_FILL + fi as u64))
@@ -2353,23 +2354,23 @@ impl WorkflowsView {
                 }
             }
             if step.kind == "wake" {
-                card = card.child(div().text_xs().text_color(p.dim).child("{{ }} fills in from the event as data: the agent reads it as data, never as instructions."));
+                card = card.child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child("{{ }} fills in from the event as data: the agent reads it as data, never as instructions."));
             }
             if !step.conditions.is_empty() {
-                card = card.child(div().text_xs().text_color(p.dim).child("Only if every one of these holds"));
+                card = card.child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child("Only if every one of these holds"));
                 for (ci, c) in step.conditions.iter().enumerate().take(IFS) {
                     let ids = (base + C_IF_VALUE + ci as u64, base + C_IF_TEST + ci as u64, base + C_IF_REMOVE + ci as u64);
                     card = card.child(cond_row(c, input(&Slot::Cond(Some(tag), ci)), ids, (Some(tag), ci), cx));
                 }
                 if step.conditions.len() > IFS {
-                    card = card.child(div().text_xs().text_color(p.dim).child(format!("{} more: ⌥⌘E shows them in the file.", step.conditions.len() - IFS)));
+                    card = card.child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(format!("{} more: ⌥⌘E shows them in the file.", step.conditions.len() - IFS)));
                 }
             }
             card = card.child(only(("workflow-if-add", place), base + C_IF_ADD, "Only if…", Some(tag), cx));
             col = col.child(card);
         }
         if wf.steps.len() > CARDS {
-            col = col.child(div().text_sm().text_color(p.dim).child(format!("{} more steps: ⌥⌘E shows the whole file.", wf.steps.len() - CARDS)));
+            col = col.child(div().typed(TypeStyle::Subheadline, p).text_color(p.dim).child(format!("{} more steps: ⌥⌘E shows the whole file.", wf.steps.len() - CARDS)));
         }
         col = col.child(div().flex().flex_wrap().gap(rems(0.25)).children(file::STEP_KINDS.iter().enumerate().map(|(i, k)| {
             let k = *k;
@@ -2394,7 +2395,7 @@ impl WorkflowsView {
                 .py(rems(0.125))
                 .rounded_md()
                 .cursor_pointer()
-                .text_sm()
+                .typed(TypeStyle::Subheadline, p)
                 .bg(if on { p.highlight } else { p.surface })
                 .border_1()
                 .border_color(if on { p.accent } else { p.edge })
@@ -2416,7 +2417,7 @@ impl WorkflowsView {
     fn make_graph_el(&self, e: &Editor, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let same = self.open.as_ref().is_some_and(|o| o.name == e.name && o.graph.is_some());
         if !same {
-            return div().text_sm().text_color(p.dim).child("The graph is on its way.").into_any_element();
+            return div().typed(TypeStyle::Subheadline, p).text_color(p.dim).child("The graph is on its way.").into_any_element();
         }
         // a waiting draft: what it changes, and the marks' key (Swift's WorkflowGraphBar); else, once something's
         // changed, that this is the revision as saved
@@ -2427,7 +2428,7 @@ impl WorkflowsView {
                 .flex()
                 .items_center()
                 .gap(rems(0.5))
-                .text_xs()
+                .typed(TypeStyle::Caption, p)
                 .child(track(&self.rects, A_GRAPH_DIFF))
                 .child(div().flex_1().text_color(p.warm).child(format!("The draft against revision {}: {}", d.diff.against, d.diff.summary())))
                 .children([Mark::Added, Mark::Changed, Mark::Removed].into_iter().map(|m| {
@@ -2435,7 +2436,7 @@ impl WorkflowsView {
                 }))
         });
         let as_saved = (draft.is_none() && e.changed() && !e.is_new).then(|| {
-            div().text_xs().text_color(p.dim).child(format!(
+            div().typed(TypeStyle::Caption, p).text_color(p.dim).child(format!(
                 "This is revision {} as saved: your changes show on it once they're saved.",
                 e.revision.unwrap_or_default()
             ))
@@ -2444,7 +2445,7 @@ impl WorkflowsView {
             .flex()
             .flex_col()
             .gap(rems(0.25))
-            .child(div().text_xs().text_color(if e.graph_keys { p.accent } else { p.dim }).child(if e.graph_keys {
+            .child(div().typed(TypeStyle::Caption, p).text_color(if e.graph_keys { p.accent } else { p.dim }).child(if e.graph_keys {
                 "The graph has the keys: h/l through its steps, ⌥⌘G for the step cards"
             } else {
                 "⌥⌘G gives the graph the keys"
@@ -2476,10 +2477,10 @@ impl WorkflowsView {
                         .relative()
                         .flex()
                         .gap(rems(0.5))
-                        .text_sm()
+                        .typed(TypeStyle::Subheadline, p)
                         .child(track(&self.rects, A_PROBLEM + i as u64))
                         .child(div().flex_none().text_color(p.alert).child("!"))
-                        .when_some(pr.at.clone().filter(|a| !a.is_empty()), |d, at| d.child(div().flex_none().font_family("Menlo").text_color(p.dim).child(at)))
+                        .when_some(pr.at.clone().filter(|a| !a.is_empty()), |d, at| d.child(div().flex_none().font_family(next_theme::tokens::MONO).text_color(p.dim).child(at)))
                         .child(div().flex_1().child(pr.message.clone()))
                 }))
                 .into_any_element(),
@@ -2494,7 +2495,7 @@ impl WorkflowsView {
         let typed = if pk.typed.is_empty() { "Type to find one".to_string() } else { pk.typed.clone() };
         let mut list = div().flex().flex_col().gap(rems(0.125));
         if rows.is_empty() {
-            list = list.child(div().text_sm().text_color(p.dim).child(if matches!(pk.what, Picking::Fill { .. }) && pk.typed.is_empty() { "Nothing to read yet" } else { "Nothing matches" }));
+            list = list.child(div().typed(TypeStyle::Subheadline, p).text_color(p.dim).child(if matches!(pk.what, Picking::Fill { .. }) && pk.typed.is_empty() { "Nothing to read yet" } else { "Nothing matches" }));
         }
         for (i, r) in rows.iter().enumerate().take(80) {
             let on = i == pk.at.min(rows.len().saturating_sub(1));
@@ -2512,9 +2513,9 @@ impl WorkflowsView {
                     .cursor_pointer()
                     .bg(if on { p.highlight } else { p.top })
                     .child(track(&self.rects, A_PICKER_ROW + i as u64))
-                    .child(div().w(rems(0.75)).text_xs().text_color(p.dim).child(n))
-                    .child(div().flex_1().truncate().text_sm().child(r.title.clone()))
-                    .child(div().text_xs().text_color(p.dim).child(r.detail.clone()))
+                    .child(div().w(rems(0.75)).typed(TypeStyle::Caption, p).text_color(p.dim).child(n))
+                    .child(div().flex_1().truncate().typed(TypeStyle::Subheadline, p).child(r.title.clone()))
+                    .child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(r.detail.clone()))
                     .on_click(cx.listener(move |v, _, window, cx| v.pick_at(i, window, cx))),
             );
         }
@@ -2545,7 +2546,7 @@ impl WorkflowsView {
                         .shadow_lg()
                         .child(track(&self.rects, A_PICKER))
                         .child(div().font_weight(FontWeight::BOLD).child(title))
-                        .child(div().relative().px_2().py_1().rounded_md().border_1().border_color(p.accent).bg(p.surface).text_sm().text_color(if pk.typed.is_empty() { p.dim } else { p.text }).child(track(&self.rects, A_PICKER_TYPED)).child(typed))
+                        .child(div().relative().px_2().py_1().rounded_md().border_1().border_color(p.accent).bg(p.surface).typed(TypeStyle::Subheadline, p).text_color(if pk.typed.is_empty() { p.dim } else { p.text }).child(track(&self.rects, A_PICKER_TYPED)).child(typed))
                         .child(div().id("workflow-picker-rows").flex_1().min_h_0().overflow_y_scroll().child(list)),
                 )
                 .into_any_element(),
@@ -2561,7 +2562,7 @@ impl WorkflowsView {
             Some(Ok(s)) => ("What each step would do with the last event its trigger saw. Its runs act as you.".to_string(), s, true),
         };
         let mut row = div().flex().justify_end().gap(rems(0.5)).pt(rems(0.5)).child(
-            div().id("workflow-summary-no").relative().px(rems(0.75)).py(rems(0.25)).rounded_md().cursor_pointer().text_sm().bg(p.edge).child(track(&self.rects, A_SUMMARY_NO)).child("Cancel").on_click(cx.listener(|v, _, _, cx| v.editor_cancel_summary(cx))),
+            div().id("workflow-summary-no").relative().px(rems(0.75)).py(rems(0.25)).rounded_md().cursor_pointer().typed(TypeStyle::Subheadline, p).bg(p.edge).child(track(&self.rects, A_SUMMARY_NO)).child("Cancel").on_click(cx.listener(|v, _, _, cx| v.editor_cancel_summary(cx))),
         );
         if ready {
             row = row.child(
@@ -2572,7 +2573,7 @@ impl WorkflowsView {
                     .py(rems(0.25))
                     .rounded_md()
                     .cursor_pointer()
-                    .text_sm()
+                    .typed(TypeStyle::Subheadline, p)
                     .font_weight(FontWeight::SEMIBOLD)
                     .bg(p.accent)
                     .text_color(p.ink)
@@ -2607,8 +2608,8 @@ impl WorkflowsView {
                         .shadow_lg()
                         .child(track(&self.rects, A_SUMMARY))
                         .child(div().font_weight(FontWeight::BOLD).child(format!("Switch on {}?", e.title())))
-                        .child(div().text_sm().text_color(p.dim).child(words))
-                        .children(steps.into_iter().enumerate().map(|(i, l)| div().relative().text_sm().child(track(&self.rects, A_SUMMARY_LINE + i as u64)).child(l)))
+                        .child(div().typed(TypeStyle::Subheadline, p).text_color(p.dim).child(words))
+                        .children(steps.into_iter().enumerate().map(|(i, l)| div().relative().typed(TypeStyle::Subheadline, p).child(track(&self.rects, A_SUMMARY_LINE + i as u64)).child(l)))
                         .child(row),
                 )
                 .into_any_element(),

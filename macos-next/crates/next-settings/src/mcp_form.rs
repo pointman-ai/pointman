@@ -16,6 +16,7 @@ use next_actions::Stroke;
 use next_board::mcp_writes::{self, Auth, McpDraft, McpSecret, Transport, is_server};
 use next_board::{Extension, pb};
 use next_theme::Palette;
+use next_theme::tokens::{Radius, Space, TypeStyle, Typed, pt};
 use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
 use next_ui::text_input::{Changed, MenuKey};
 use next_ui::{TextInput, track};
@@ -59,7 +60,7 @@ pub struct Mcp {
 impl Mcp {
     /// Its field, with the field's keys coming to the view as the form's (TextInput's list keys: ↩ ↓ ↑ Esc).
     pub(crate) fn new(cx: &mut Context<SettingsView>) -> (Mcp, Vec<Subscription>) {
-        let field = cx.new(|cx| TextInput::new(cx, ""));
+        let field = cx.new(|cx| TextInput::new(cx, "").plain());
         let subs = vec![
             cx.subscribe(&field, |v: &mut SettingsView, _, k: &MenuKey, cx| {
                 let by = match k {
@@ -772,22 +773,23 @@ impl SettingsView {
         let words: AnyElement = if typing {
             div().flex_1().min_w_0().child(self.mcp.field.clone()).into_any_element()
         } else if value.is_empty() {
-            div().flex_1().min_w_0().truncate().text_color(p.dim).child(placeholder).into_any_element()
+            div().flex_1().min_w_0().truncate().text_color(p.faint).child(placeholder).into_any_element()
         } else {
-            div().flex_1().min_w_0().truncate().when(mono, |d| d.font_family("Menlo")).child(value).into_any_element()
+            div().flex_1().min_w_0().truncate().when(mono, |d| d.mono(TypeStyle::Body).font_weight(FontWeight::NORMAL)).child(value).into_any_element()
         };
+        // a TextField in a grouped Form (McpServerForm.swift): its name on the left, a rounded field on the right
         self.card(ix, p)
             .items_center()
-            .gap_3()
-            .child(div().flex_none().w(rems(7.)).text_color(p.dim).child(title))
+            .gap(pt(Space::M))
+            .child(div().flex_none().w(rems(7.)).child(title))
             .child(
                 div()
                     .flex()
                     .flex_1()
                     .min_w_0()
-                    .px_2()
-                    .py(rems(0.125))
-                    .rounded_md()
+                    .px(pt(6.))
+                    .py(pt(2.))
+                    .rounded(pt(Radius::CHIP))
                     .bg(p.top)
                     .border_1()
                     .border_color(if typing { p.accent } else { p.edge })
@@ -803,21 +805,24 @@ impl SettingsView {
     /// A button's row: Add MCP Server…, Add Header, Remove Server…, Cancel, Add (Save).
     pub(crate) fn button_el(&self, ix: usize, title: String, role: ButtonRole, enabled: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let id = self.rows.get(ix).and_then(|r| r.id.clone()).unwrap_or_default();
+        // McpServerForm.swift:571-596: Add/Save is the ink button (Tokens.swift InkButton: the highlight, the sky's colour
+        // on it), Remove Server… the destructive one, the rest the system's bordered buttons
         let (bg, fg) = match role {
-            ButtonRole::Default if enabled => (p.accent, p.ink),
-            ButtonRole::Destructive => (p.edge, p.alert),
-            _ => (p.edge, if enabled { p.text } else { p.dim }),
+            ButtonRole::Default if enabled => (p.highlight, p.top),
+            ButtonRole::Destructive => (p.quaternary, p.alert),
+            _ => (p.quaternary, if enabled { p.text } else { p.dim }),
         };
         self.card(ix, p)
             .items_center()
             .cursor_pointer()
             .child(
                 div()
-                    .px_3()
-                    .py(rems(0.125))
-                    .rounded_md()
+                    .px(pt(Space::M - 2.))
+                    .py(pt(3.))
+                    .rounded(pt(Radius::CHIP))
                     .bg(bg)
                     .text_color(fg)
+                    .typed(TypeStyle::Callout, p)
                     .when(role == ButtonRole::Default, |d| d.font_weight(FontWeight::SEMIBOLD))
                     .child(title),
             )
@@ -838,7 +843,7 @@ impl SettingsView {
                 .py_1()
                 .rounded_md()
                 .cursor_pointer()
-                .text_sm()
+                .typed(TypeStyle::Subheadline, p)
                 .font_weight(if default { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
                 .bg(if default && alert { p.alert } else if default { p.accent } else { p.edge })
                 .text_color(if default && alert { p.alert_ink } else if default { p.ink } else { p.text })
@@ -849,16 +854,16 @@ impl SettingsView {
             div().relative().w(rems(26.)).p_4().flex().flex_col().gap_2().rounded_lg().border_1().border_color(p.edge).bg(p.top).shadow_lg().child(track(&self.rects, a))
         };
         let inner = if self.mcp.github {
-            let mut c = card(A_SHEET).child(div().text_lg().font_weight(FontWeight::BOLD).child("GitHub"));
+            let mut c = card(A_SHEET).child(div().typed(TypeStyle::Title3, p).font_weight(FontWeight::BOLD).child("GitHub"));
             for (k, (title, sub)) in github_lines(&self.data).into_iter().enumerate() {
                 let heading = sub.is_empty() && matches!(title.as_str(), "Accounts" | "Repos");
                 let line = div().relative().flex().flex_col().child(track(&self.rects, A_SHEET_LINE0 + k as u64));
                 c = c.child(if heading {
-                    line.pt_2().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.dim).child(title.to_uppercase())
+                    line.pt_2().typed(TypeStyle::Caption, p).font_weight(FontWeight::SEMIBOLD).text_color(p.dim).child(title.to_uppercase())
                 } else if sub.is_empty() {
-                    line.text_sm().text_color(p.dim).child(title)
+                    line.typed(TypeStyle::Subheadline, p).text_color(p.dim).child(title)
                 } else {
-                    line.child(div().child(title)).child(div().text_xs().text_color(p.dim).child(sub))
+                    line.child(div().child(title)).child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(sub))
                 });
             }
             c.child(
@@ -872,7 +877,7 @@ impl SettingsView {
             let name = self.mcp.removing.clone()?;
             card(A_REMOVE)
                 .child(div().font_weight(FontWeight::BOLD).child(format!("Remove {name}?")))
-                .child(div().text_sm().text_color(p.dim).child(REMOVE_WHY))
+                .child(div().typed(TypeStyle::Subheadline, p).text_color(p.dim).child(REMOVE_WHY))
                 .child(
                     div()
                         .flex()
