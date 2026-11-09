@@ -424,7 +424,7 @@ impl Root {
                     .children(list)
                     .when(rows.is_empty(), |d| d.child(div().px(pt(Space::S)).text_color(p.dim).child("No reference has those words"))),
             );
-        Some(div().absolute().top_0().left_0().size_full().flex().justify_center().child(sheet).into_any_element())
+        Some(div().absolute().top_0().left_0().size_full().flex().justify_center().items_start().child(sheet).into_any_element())
     }
 
     /// The picker's nodes, while it's up: a dialog named for whose references they are, its field (with the focus) and

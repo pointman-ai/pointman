@@ -464,7 +464,7 @@ impl Root {
                     .child(div().flex_1())
                     .child(caption(&self.keys.keys("view.shortcuts").first().map(|k| format!("{} every key", k.symbol())).unwrap_or_else(|| "\u{2318}/ every key".into()))),
             );
-        Some(div().absolute().top_0().left_0().size_full().flex().justify_center().child(sheet).into_any_element())
+        Some(div().absolute().top_0().left_0().size_full().flex().justify_center().items_start().child(sheet).into_any_element())
     }
 
     /// The sheet's nodes, while it's up: a dialog, its field (with the focus) and its rows.

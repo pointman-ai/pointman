@@ -692,7 +692,7 @@ impl Root {
             .child(track(&self.rects, A_SHEET))
             .child(body.child(buttons));
         // modal, as Swift's sheets are: a click beside it reaches nothing under it
-        Some(div().id("sheet-backdrop").absolute().top_0().left_0().size_full().occlude().flex().justify_center().child(sheet).into_any_element())
+        Some(div().id("sheet-backdrop").absolute().top_0().left_0().size_full().occlude().flex().justify_center().items_start().child(sheet).into_any_element())
     }
 
     /// The sheet's nodes, while it's up: a dialog, its fields (the one with the keys has the focus), core's refusal,
