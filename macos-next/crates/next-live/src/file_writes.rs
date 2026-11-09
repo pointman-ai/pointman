@@ -272,7 +272,7 @@ mod tests {
     /// writes a moment after they're asked (to see them shown before), or with `refuse` turns them down.
     fn core(refuse: Arc<AtomicBool>) -> (String, next_device::stand_in::Seen) {
         next_device::stand_in::core(move |method, path, req| {
-            let (route, _) = path.split_once('?').unwrap_or((path, ""));
+            let (route, query) = path.split_once('?').unwrap_or((path, ""));
             let files = json!({"files": {"files": [{"file": {"id": "file_7"}, "version": {"id": "ver_70"}}, {"file": {"id": "file_8"}}]}});
             match (method, route) {
                 ("GET", "/v1/me") => {
@@ -286,9 +286,9 @@ mod tests {
                 }
                 ("GET", "/v1/workspaces/ws_1/posts") => (
                     200,
-                    json!({"posts": [
+                    crate::in_asked_order(query, json!({"posts": [
                     {"id": "post_1", "thread": {"id": "thr_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [{"text": {"markdown": "first"}}]},
-                    {"id": "post_2", "thread": {"id": "thr_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [{"text": {"markdown": "the renders"}}, files]}]}),
+                    {"id": "post_2", "thread": {"id": "thr_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [{"text": {"markdown": "the renders"}}, files]}]})),
                 ),
                 (_, r)
                     if r.contains("/files/")

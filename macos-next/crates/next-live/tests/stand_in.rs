@@ -48,8 +48,12 @@ fn answer(method: &str, path: &str, body: &str) -> Value {
         };
     }
     if route.ends_with("/posts") {
-        return json!({"posts": [post("post_1", "thr_1", "Start.", "2026-11-07T07:00:00Z"),
-                                post("post_2", "thr_1", "On it.", "2026-11-07T08:00:00Z")]});
+        let mut posts = vec![post("post_1", "thr_1", "Start.", "2026-11-07T07:00:00Z"), post("post_2", "thr_1", "On it.", "2026-11-07T08:00:00Z")];
+        // as core gives them: newest first when asked (a thread's main stream is read newest page first)
+        if query.contains("ORDER_NEWEST") {
+            posts.reverse();
+        }
+        return json!({"posts": posts});
     }
     if route.ends_with("/projects") {
         return json!({"projects": [{"id": "project_1", "key": "VEL", "work": {"title": "Velocity"}}]});

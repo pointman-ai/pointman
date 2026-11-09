@@ -65,6 +65,8 @@ pub struct ThreadView {
     hover: Entity<hover::RowHover>,
     /// a side thread's view: the post whose side thread it shows (Board::side_posts), else the thread's main stream
     side_of: Option<String>,
+    /// the thread's posts still coming (Board::posts_loading): none yet, or older pages (VEL-64)
+    loading: bool,
 }
 
 /// The screen: a thread's posts (the first thread of the first channel, until the app says which; the
@@ -129,6 +131,7 @@ impl ThreadView {
             handler,
             hover: cx.new(|_| hover::RowHover::default()),
             side_of: None,
+            loading: false,
         };
         v.load(thread);
         v
@@ -281,7 +284,19 @@ impl ThreadView {
         self.activity = b.activity(thread);
         // who's at work is the thread's, under its main stream: not a side thread's
         self.status = if self.side_of.is_some() { vec![] } else { b.status(thread) };
+        self.loading = self.side_of.is_none() && b.posts_loading(thread);
         drop(s1);
+    }
+
+    /// What the thread says while its posts are coming: "Loading posts…" with none here yet, else None (VEL-64).
+    pub fn loading_line(&self) -> Option<&'static str> {
+        (self.loading && self.posts.is_empty()).then_some("Loading posts…")
+    }
+
+    /// The header's count: "12 posts", and "· loading older…" while older pages are still coming (VEL-64).
+    pub fn count_line(&self) -> String {
+        let count = self.posts.len();
+        if self.loading && count > 0 { format!("{count} posts · loading older…") } else { format!("{count} posts") }
     }
 
     /// asks the board again
@@ -454,7 +469,6 @@ impl Render for ThreadView {
         let p = palette(cx);
         let me = cx.entity();
         let title = self.thread.as_ref().map(|t| t.title.clone()).unwrap_or_default();
-        let count = self.posts.len();
         // one line is its row; more fold into the pill, their rows above it while it's open
         let status = if status::folds(&self.status) {
             let open = status::pill_open(cx, &self.ctx.thread, &self.status);
@@ -479,7 +493,7 @@ impl Render for ThreadView {
                     .border_b_1()
                     .border_color(p.edge)
                     .child(div().text_size(rems(1.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(title))
-                    .child(div().text_size(rems(0.75)).text_color(p.dim).child(format!("{count} posts"))),
+                    .child(div().text_size(rems(0.75)).text_color(p.dim).child(self.count_line())),
             )
             .child(
                 div().relative().flex_1().w_full().child(next_ui::track(&self.ctx.rects, A_ROOT)).child(
@@ -496,7 +510,13 @@ impl Render for ThreadView {
                     }
                 })
                 .size_full(),
-                ),
+                )
+                // nothing here yet, and it's coming: say so rather than look empty (VEL-64)
+                .when_some(self.loading_line(), |d, line| {
+                    d.child(
+                        div().absolute().inset_0().flex().items_center().justify_center().text_color(p.dim).child(line),
+                    )
+                }),
             )
             .when(!status.is_empty(), |d| {
                 d.child(div().flex().flex_col().items_center().gap(rems(0.4)).px(rems(1.0)).py(rems(0.5)).children(status))
@@ -676,7 +696,13 @@ impl Screen for ThreadView {
         let mut list = Node::new(Role::List);
         list.set_label(match &self.side_of {
             Some(_) => format!("Side thread in {}", self.thread.as_ref().map(|t| t.title.as_str()).unwrap_or("the thread")),
-            None => format!("Posts in {}", self.thread.as_ref().map(|t| t.title.as_str()).unwrap_or("the thread")),
+            None => {
+                let title = self.thread.as_ref().map(|t| t.title.as_str()).unwrap_or("the thread");
+                match self.loading_line() {
+                    Some(line) => format!("Posts in {title}: {line}"),
+                    None => format!("Posts in {title}"),
+                }
+            }
         });
         list.set_children(top);
         if let Some(b) = rects.get(&A_ROOT) {
@@ -915,6 +941,32 @@ mod tests {
             assert_eq!(v.posts().len(), 302);
             assert!(v.list.logical_scroll_top().item_ix >= v.list.item_count(), "following the newest");
         });
+    }
+
+    /// VEL-64: a thread whose posts are still coming says "Loading posts…", in the window and to VoiceOver, rather than
+    /// showing an empty list; with some here and older ones coming, its count says so; all here, it's quiet again.
+    #[gpui::test]
+    fn a_thread_whose_posts_are_coming_says_its_loading(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        fixture.borrow_mut().posts_coming = vec!["thr_new".into(), "thr_30003".into()];
+        let board: SharedBoard = fixture.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_new", cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        view.read_with(cx, |v, cx| {
+            assert_eq!(v.loading_line(), Some("Loading posts…"));
+            let f = v.fragment(cx);
+            let (_, list) = f.nodes.iter().find(|(id, _)| id.0 == A_ROOT).unwrap();
+            assert!(list.label().is_some_and(|l| l.ends_with(": Loading posts…")), "{:?}", list.label());
+        });
+        view.update(cx, |v, cx| v.open("thr_30003", cx));
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.loading_line(), None, "some posts here");
+            assert_eq!(v.count_line(), "11 posts · loading older…");
+        });
+        fixture.borrow_mut().posts_coming.clear();
+        view.update(cx, |v, cx| v.reload_quiet(cx));
+        view.read_with(cx, |v, _| assert_eq!((v.loading_line(), v.count_line().as_str()), (None, "11 posts")));
     }
 
     #[gpui::test]

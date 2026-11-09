@@ -632,6 +632,11 @@ pub trait Board {
     fn open_dm(&mut self, _handle: &str) -> Result<Channel, String> {
         Err("this board can't open DMs yet".into())
     }
+    /// Whether a thread's posts are still coming: none here yet, or older pages on their way (VEL-64), so the thread
+    /// can say it's loading rather than look empty. A board that has them all at once says false.
+    fn posts_loading(&self, _thread: &str) -> bool {
+        false
+    }
     /// asks the data to reload (a live one asks core; the fixture has nothing to ask)
     fn refresh(&mut self) {}
     /// Goes up whenever what the methods give has changed (a live board's cache filling), so a view can draw again;
@@ -1084,6 +1089,8 @@ pub struct FixtureBoard {
     pub pane_delay: std::time::Duration,
     /// set: they refuse every input sent from now on, saying this
     pub pane_refuse: Option<String>,
+    /// threads whose posts are still coming, as a live board's are while core answers (`posts_loading`, VEL-64)
+    pub posts_coming: Vec<String>,
     /// a rendition's sha256 -> why its bytes don't come (`media_problem`): set, `media` gives none for it
     pub media_problems: std::collections::HashMap<String, String>,
     /// a rendition's sha256 -> its bytes on this Mac so far, a fetch under way (`media_progress`): set, `media` gives
@@ -1285,7 +1292,7 @@ impl FixtureBoard {
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
             ("thr_30003".to_string(), response_of(BLOCKS))];
         FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), mac_updates: true, config_device: Some("mac-m4".into()),
-            pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
+            pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, posts_coming: vec![], media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
             machines: Default::default(), controlled: controlled_from_env(), status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default(), extensions: settings_fixture::extensions(), wf: Default::default() }
     }
 
@@ -1797,6 +1804,10 @@ impl Board for FixtureBoard {
 
     fn posts_shared(&self, thread: &str) -> std::sync::Arc<Vec<Post>> {
         self.posts.iter().find(|(t, _)| t == thread).map(|(_, p)| p.clone()).unwrap_or_default()
+    }
+
+    fn posts_loading(&self, thread: &str) -> bool {
+        self.posts_coming.iter().any(|t| t == thread)
     }
 
     fn side_posts(&self, thread: &str, root: &str) -> Vec<Post> {
