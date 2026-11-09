@@ -52,7 +52,9 @@ fn main() {
             .open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    titlebar: Some(TitlebarOptions { title: Some("Pointman Next".into()), ..Default::default() }),
+                    // the title bar see-through over the theme's sky, as the Mac app's window (MainWindow.swift:142):
+                    // each column draws its own part of the toolbar (columns.rs)
+                    titlebar: Some(TitlebarOptions { title: Some("Pointman Next".into()), appears_transparent: true, ..Default::default() }),
                     ..Default::default()
                 },
                 move |window, cx| {
