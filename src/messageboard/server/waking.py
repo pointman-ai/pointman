@@ -835,9 +835,12 @@ def put_away(conn, agents: dict[str, dict]) -> list[tuple[str, int]]:
         if busy:
             continue
         with db.transaction(conn):
+            # (it was read outside this transaction: another look may have put it away since, MB-905)
+            if not conn.execute("""UPDATE resident_sessions SET state = 'stopping' WHERE machine_id = ?
+                                   AND member_id = ? AND state = 'idle'""",
+                                (s["machine_id"], s["member_id"])).rowcount:
+                continue
             rid = _queue(conn, "agent.stop", {"handle": s["handle"]}, s["machine"], None)
-            conn.execute("UPDATE resident_sessions SET state = 'stopping' WHERE machine_id = ? AND member_id = ?",
-                         (s["machine_id"], s["member_id"]))
         if long:
             log.info("waking: @%s's session is past %s tokens: stopped, its next post starts it fresh", s["handle"],
                      ROTATE_AT)

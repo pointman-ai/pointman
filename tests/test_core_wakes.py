@@ -1189,6 +1189,37 @@ def test_an_idle_report_doesnt_undo_a_stop(tmp_path, monkeypatch):
         conn.close()
 
 
+def test_two_looks_at_once_put_a_session_away_once(tmp_path, monkeypatch):
+    """MB-905 (jevcore, thread 25460 [44937]): put_away read the idle sessions outside its transaction, so core's own
+    look and another call running at once both read a session as idle and both queued `agent.stop`; the node's next
+    command was then the second stop, not the wake. A look now stops it only when its own update took it from idle."""
+    from messageboard.server import db
+
+    monkeypatch.setenv("MB_STORAGE", "local")
+    create_app(tmp_path)
+    conn = db.connect(tmp_path / "board.db")
+    try:
+        conn.execute("INSERT INTO members (handle, name, kind, created_at) VALUES ('scene', 'Scene', 'agent', 0)")
+        waking.report(conn, "studio", [{"handle": "scene", "state": "idle", "session_id": "S1", "state_since": 0}])
+        agents = {"scene": {**AGENT, "idle_minutes": 0}}
+        outgrown, other = waking.outgrown, None
+
+        def meanwhile(c, session_id):           # the other look runs between this one's read and its update
+            nonlocal other
+            if other is None:
+                other = []
+                other = waking.put_away(conn, agents)
+            return outgrown(c, session_id)
+
+        monkeypatch.setattr(waking, "outgrown", meanwhile)
+        assert waking.put_away(conn, agents) == []
+        assert [h for h, _ in other] == ["scene"]
+        assert [r[0] for r in conn.execute("SELECT kind FROM requests")] == ["agent.stop"]
+        assert conn.execute("SELECT state FROM resident_sessions").fetchone()[0] == "stopping"
+    finally:
+        conn.close()
+
+
 def test_an_agent_being_moved_is_woken_nowhere(core):
     """While a move of the agent is queued or running, on any machine (agent_moves.py, #board-eng [9519]), core
     neither wakes it nor puts its session away: its posts wait, and wake it once the move is over."""
