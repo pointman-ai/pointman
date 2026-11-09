@@ -2890,6 +2890,29 @@ mod tests {
         assert_eq!(thread(&root, cx), second, "with its thread");
     }
 
+    /// The toolbar over the panels names the open thread only while its column is the one panel (ThreadView.swift's
+    /// ThreadWindowTitle is on the thread's view): with several, each names itself on its strip, and a Project panel left
+    /// alone has no thread's title over it.
+    #[gpui::test]
+    fn the_toolbar_names_the_thread_only_while_the_thread_is_the_one_panel(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        let first = thread(&root, cx);
+        assert!(first.is_some(), "a thread is open");
+        assert_eq!(root.read_with(cx, |r, _| r.band_thread()), first, "the one thread panel: its thread over it");
+        act(&root, cx, "panels.split_right");
+        cx.update(|window, cx| root.update(cx, |r, cx| assert!(r.pick(Kind::Project, window, cx))));
+        draw(cx);
+        assert_eq!(root.read_with(cx, |r, _| r.band_thread()), None, "two panels: each has its own strip");
+        act(&root, cx, "panels.focus_left");
+        act(&root, cx, "panels.close");
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.panels.count(), 1);
+            assert!(matches!(r.panels.focused_panel(), Some(Panel::Project(_))), "the Project panel, alone");
+            assert_eq!(r.current_thread(), first, "the window's thread is still the open one");
+            assert_eq!(r.band_thread(), None, "but no thread's title over a project's board");
+        });
+    }
+
     /// What goes here?'s Terminal row (4): Open a terminal, and a number opens one of the board's terminals in the panel
     /// with the keys. A terminal is in one place at a time: a second terminal panel taking it, the first lets it go, and
     /// Show Terminal gives its panel the keys rather than opening it again beside the thread. Two terminals' panes are in

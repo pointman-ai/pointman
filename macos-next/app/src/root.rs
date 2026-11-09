@@ -1683,6 +1683,15 @@ impl Root {
             && *v == version
         {
             return band.clone();
+    /// The thread the thread column's part of the toolbar names: the open thread, while its column is the one panel on
+    /// screen. The Mac app's title is the thread view's own (ThreadView.swift ThreadWindowTitle), so with no thread open
+    /// (MainWindow.swift:567), or another panel alone (a project's board), there's none. Several panels each name
+    /// themselves on their strips, and the window has no title (`chrome: multi`, `.toolbar(removing: .title)`).
+    pub(crate) fn band_thread(&self) -> Option<String> {
+        let thread_alone = self.panels.count() == 1 && self.panels.active_tile().is_some();
+        self.current_thread().filter(|_| thread_alone)
+    }
+
         }
         let b = self.board.borrow();
         let channels = b.channels();
@@ -1951,7 +1960,6 @@ impl Render for Root {
         }
         let view = self.view_here(window, cx);
         let posts_view = self.posts_here(window, cx);
-        let posts_shown = posts_view.is_some();
         let beside = if view.is_none() { self.terminals.beside(cx) } else { None };
         let (on_screen, other_view) = (self.place == Place::Terminals, self.shows_view() && self.place != Place::Terminals);
         let (_, panel_panes) = self.panel_terminals(cx);
@@ -2046,14 +2054,7 @@ impl Render for Root {
             })
             // no line over the reply box: the Mac app's sits on the foot of the sky (ThreadView.swift, skyEdgeBackground)
             .child(div().relative().child(self.reply.clone()));
-        // the thread column's part of the toolbar, over the panels: with several, each names itself on its strip and the
-        // window has no title (MainWindow.swift:247, `.toolbar(removing: .title)`)
-        // the thread column's part of the toolbar (ThreadView.swift ThreadWindowTitle): the thread on screen's title, else
-        // "Thread", over its channel's title; nothing while no thread is open (MainWindow.swift:567). Several panels each
-        // name themselves on their strips, and the window has none (`chrome: multi`, `.toolbar(removing: .title)`)
-        let several = self.panels.count() > 1;
-        let shown = self.posts_thread.clone().filter(|_| posts_shown && !several);
-        let (title, channel) = match shown {
+        let (title, channel) = match self.band_thread() {
             Some(t) => {
                 let (title, channel) = self.thread_band(&t);
                 (Some(title), channel)
