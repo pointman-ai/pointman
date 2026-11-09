@@ -12,7 +12,7 @@ use gpui::{
     size,
 };
 use next_actions::{Keys, Outcome, Stroke};
-use next_board::{SharedBoard, Thread};
+use next_board::SharedBoard;
 use next_theme::settings::Settings;
 use next_theme::{palette, zoom};
 use next_ui::a11y::{self, Fragment, Screen};
@@ -31,6 +31,10 @@ use crate::thread;
 /// the panels right of the list (a child of this module: it reaches the window's fields)
 #[path = "panels.rs"]
 pub mod panels;
+/// the middle column's list of threads, drawn as the Swift app's ThreadListView (a child of this module: it reaches the
+/// window's fields)
+#[path = "list.rs"]
+pub mod list;
 #[path = "refs.rs"]
 pub mod refs;
 /// Jump To… (⌘K), a sheet over the window (a child of this module: it reaches the window's fields)
@@ -78,20 +82,22 @@ pub enum Area {
     Thread,
 }
 
-/// A row of the middle column: a thread, or (a project's) a task.
-#[derive(Clone, Debug, PartialEq)]
+/// A row of the middle column: a thread, or (a project's) a task. A thread's is made by `Item::of` (list.rs).
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Item {
     pub thread: Option<String>,
     pub title: String,
     pub sub: String,
     pub unread: i32,
     pub mentions: i32,
-}
-
-impl Item {
-    fn of(t: &Thread) -> Item {
-        Item { thread: Some(t.id.clone()), title: t.title.clone(), sub: t.preview.clone().unwrap_or_default(), unread: t.unread, mentions: t.mentions }
-    }
+    /// when it last moved (its last post, else its start), in seconds since 1970; 0: not known
+    pub at: i64,
+    pub replies: i32,
+    /// files on its first post
+    pub files: i32,
+    /// the folder or file it's auto-synced from
+    pub sync: Option<String>,
+    pub archived: bool,
 }
 
 pub struct Root {
@@ -351,9 +357,7 @@ impl Root {
                 .map(|t| Item {
                     thread: None,
                     title: format!("{}  {}", t.r#ref, t.work.as_option().map(|w| w.title.clone()).unwrap_or_default()),
-                    sub: String::new(),
-                    unread: 0,
-                    mentions: 0,
+                    ..Item::default()
                 })
                 .collect(),
         }
@@ -1549,14 +1553,25 @@ impl Root {
             // Today is its own screen in this column (its title its own), as the Swift app's content column has it
             .when(self.place == Place::Today, |d| d.child(div().flex_1().min_h_0().w_full().child(self.today.clone())))
             .when(self.place != Place::Today, |d| {
+                let empty = self.list_empty(cx);
                 d.child(div().px_3().py_2().font_weight(gpui::FontWeight::SEMIBOLD).child(self.place_title()))
-                    .child(list(self.items_list.clone(), move |ix, _, cx| me.update(cx, |v, cx| v.item_row(ix, cx))).flex_1().w_full())
+                    // the channel's topic over its rows, then the rows, or why there are none (list.rs)
+                    .children(self.list_header(&p))
+                    .when_some(empty, |d, e| d.child(div().flex_1().min_h_0().w_full().child(e)))
+                    .when(!self.items.is_empty(), |d| {
+                        d.child(list(self.items_list.clone(), move |ix, _, cx| me.update(cx, |v, cx| v.item_row(ix, cx))).flex_1().w_full())
+                    })
             })
+            .children(self.list_keys_edge(&p))
             .into_any_element()
     }
 
     fn item_row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let Some(t) = self.items.get(ix) else { return div().into_any_element() };
+        // a thread's row as the Swift app draws it (list.rs); a project's task as before
+        if t.thread.is_some() {
+            return self.thread_row(ix, cx);
+        }
         let p = palette(cx).clone();
         let on = Some(ix) == self.item_ix;
         div()
@@ -1708,7 +1723,7 @@ impl Render for Root {
         });
         let mid_sig = sig(&|h| {
             use std::hash::Hasher;
-            h.write(format!("{:?}|{:?}|{:?}|{}", self.items, self.item_ix, self.area == Area::List, self.place_title()).as_bytes())
+            h.write(format!("{:?}|{:?}|{:?}|{}|{}", self.items, self.item_ix, self.area == Area::List, self.place_title(), self.list_sig()).as_bytes())
         });
         let column = |col: &Entity<Column>, sig: u64, width: f32, cx: &mut Context<Self>| {
             let changed = Column::show(col, sig, cx);
