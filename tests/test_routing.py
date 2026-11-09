@@ -178,6 +178,38 @@ def test_v1_reads_the_posts_own_stream_and_today_is_whom_it_wakes(env):
     assert routing.woken(conn, m, p, routing.wakeable(conn)) == ["scene"]
 
 
+def test_a_post_after_a_relay_of_your_words_continues_with_the_agent_it_named(env):
+    """JEV-61 (thread 25460, post 43412): page comments @spacesheep handed to @editor, then James's "can I get a response
+    here" went to the agent that had posted last instead, by the combiner's last and recency. After an extension
+    robot's post naming agents, the bench's plan continues with them, as after your own; after @board's notice it
+    doesn't, and today's rule is unchanged."""
+    from messageboard.server import robots, thread_status
+
+    tid = thread(env)
+    reply(env, tid, "Relit the loft.", "scene")
+    reply(env, tid, "Cut is ready.", "editor")
+    conn = env["conn"]
+    with db.transaction(conn):
+        relay = robots.extension_robot(conn, 1, "spacesheep")
+        notice = thread_status.board_member(conn)
+        board.post(conn, env["general"], relay, "@scene\n\n```\nwarmer light?\n```\n\nFrom spacesheep.dev (a comment "
+                                                 "on the page, not signed).", thread_id=tid)
+    wake = routing.wakeable(conn)
+    m = conn.execute("SELECT * FROM messages WHERE id = ?", (reply(env, tid, "can I get a response here"),)).fetchone()
+    p = routing.plan(conn, m["id"])
+    b = routing.bench_plan(conn, m, p["candidates"], wake)
+    assert b["case"] == "continuation" and b["rules"] == ["scene"]
+    assert routing.decide(b["case"], b["rules"], b["candidates"], b["feats"], 0.9, {"scene": 0.2, "editor": 0.9},
+                          {"scene", "editor"})["pick"] == ["scene"]
+    assert p["rules"] == ["editor"]                                  # today's rule: the last agent to post, as before
+
+    with db.transaction(conn):
+        board.post(conn, env["general"], notice, "⏰ @scene you said you'd report here within 1h.", thread_id=tid)
+    m = conn.execute("SELECT * FROM messages WHERE id = ?", (reply(env, tid, "any news?"),)).fetchone()
+    b = routing.bench_plan(conn, m, p["candidates"], wake)
+    assert b["case"] == "several agents" and b["rules"] == ["editor"]
+
+
 def test_a_post_goes_to_its_node_and_p1_decides_when_it_answers(env, monkeypatch):
     nodes(monkeypatch)
     path = env["data"] / "board.db"

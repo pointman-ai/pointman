@@ -33,8 +33,9 @@ posts it decides; a side thread's or a reply's is judged and logged, but in shad
 stream (the main stream, or its side thread with that side thread's root), as v1 was trained and scored on WakeBench,
 and as the next model's data is built. The source of truth is the agent-router experiment: baseline.py's plan()
 (streams from boardlib.skey) for the state and the rule, combine.py's signals() for the case and the combiner's
-features, pipelines.py's route() and decide() for P1. Change those and this together. `plan` and `wakes` stay today's
-rule. **MB_ROUTER_INPUT=v3** shows up to 10 earlier posts of that stream (baseline.py with ROUTER_CONTEXT=fit), and the
+features, pipelines.py's route() and decide() for P1. Change those and this together. One rule is core's own: a post
+right after an extension robot's that named agents (a page comment @spacesheep hands on) continues with them, as after
+your own (`relays`, JEV-61). `plan` and `wakes` stay today's rule. **MB_ROUTER_INPUT=v3** shows up to 10 earlier posts of that stream (baseline.py with ROUTER_CONTEXT=fit), and the
 node drops the oldest while the route input is over 512 tokens (datasize/ctxfit.py's fit()), as the fit model was
 trained (JEV-47).
 
@@ -228,14 +229,14 @@ def bench_plan(conn, m, candidates: list[str], wake: dict[str, dict], earlier: i
     `capped`), and each one's signals for the combiner. The state shows the `earlier` posts before it in its stream,
     oldest first, each cut to 300 characters: the newest as "Previous post", the others as "Earlier post"."""
     root_id = m["thread_id"] or m["id"]
-    before = conn.execute("""SELECT m.id, m.body, m.side_of, a.handle, a.kind FROM messages m
+    before = conn.execute("""SELECT m.id, m.body, m.side_of, a.handle, a.kind, a.extension FROM messages m
                              JOIN members a ON a.id = m.author_id
                              WHERE (m.id = ? OR m.thread_id = ?) AND m.id < ? AND m.deleted = 0 ORDER BY m.id""",
                           (root_id, root_id, m["id"])).fetchall()
     stream = [q for q in before if _stream(q) == _stream(m) or q["id"] == m["side_of"]]
     prev = stream[-1] if stream else (before[-1] if before else None)
     rules: list[str] = []
-    if prev is not None and prev["kind"] == "human":           # continuing your post that named agents
+    if prev is not None and relays(prev):                       # continuing your post that named agents
         rules = [h for h in dict.fromkeys(MENTION.findall(prev["body"] or "")) if h in wake]
     case = "continuation" if rules else None
     if not rules:
@@ -260,6 +261,14 @@ def bench_plan(conn, m, candidates: list[str], wake: dict[str, dict], earlier: i
         lines.append(f"{word} post, by @{q['handle']}: {' '.join((q['body'] or '').split())[:300]}")
     lines.append(f"New post, by @{author}: {' '.join((m['body'] or '').split())[:700]}")
     return {"case": case, "rules": rules, "candidates": candidates, "feats": feats, "lines": lines}
+
+
+def relays(q) -> bool:
+    """Whether a post's @mentions are a person's naming agents, so a post of theirs right after it continues with
+    them: a person's own, or what an extension's robot brings in for them (@spacesheep handing a page comment to its
+    agent, JEV-61), not @board's notices or a machine's. Training's rule reads persons' posts alone; its data has no
+    post with no @mention after a robot's, so the bench's numbers don't move."""
+    return q["kind"] == "human" or (q["kind"] == "robot" and bool(q["extension"]))
 
 
 def capped(candidates: list[str], before, rules: list[str]) -> list[str]:
