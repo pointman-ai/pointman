@@ -142,6 +142,8 @@ pub struct Root {
     pub place: Place,
     pub items: Vec<Item>,
     pub item_ix: Option<usize>,
+    /// the thread row under the pointer (ThreadListView.swift:415 `.onHover { hovering = $0 }`): its details show
+    pub hovered_item: Option<usize>,
     pub items_list: ListState,
     pub posts: Vec<thread::Row>,
     pub post_ix: Option<usize>,
@@ -279,6 +281,7 @@ impl Root {
             place: Place::Today,
             items: vec![],
             item_ix: None,
+            hovered_item: None,
             items_list: ListState::new(0, ListAlignment::Top, px(300.)),
             posts: vec![],
             post_ix: None,
@@ -2751,6 +2754,40 @@ mod tests {
 
     fn ids(cx: &mut gpui::VisualTestContext, window: gpui::WindowId) -> Vec<u64> {
         cx.update(|_, cx| a11y::nodes(cx, window).iter().map(|(id, _)| id.0).collect())
+    }
+
+    /// A thread row under the pointer shows its number and counts (ThreadListView.swift:418, showsDetails = hovering ||
+    /// selected), from the row's own hover kept on Root. Moving from row to row draws each frame without a panic: the
+    /// details were a group_hover style before, and gpui works a style out again between prepaint and paint.
+    #[gpui::test]
+    fn the_thread_row_under_the_pointer_shows_its_details(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(next_board::fixture(), Settings::default(), window, cx)
+        });
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+        };
+        root.update(cx, |r, _| {
+            let channel = sidebar::channel_order(&r.rows).into_iter().find(|c| r.board.borrow().threads(c).len() >= 3).expect("a channel");
+            r.open_place(Place::Channel(channel));
+        });
+        draw(cx);
+        let row = |cx: &mut gpui::VisualTestContext, ix: u64| root.read_with(cx, |r, _| r.rects.borrow().get(&(A_THREAD_ROW + ix)).copied()).expect("the row");
+        assert_eq!(root.read_with(cx, |r, _| r.hovered_item), None);
+        for ix in [1usize, 2, 1] {
+            let at = row(cx, ix as u64).center();
+            cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+            draw(cx);
+            assert_eq!(root.read_with(cx, |r, _| r.hovered_item), Some(ix), "row {ix} under the pointer");
+        }
+        // off the list: no row's details
+        cx.simulate_mouse_move(gpui::point(gpui::px(1.), gpui::px(1.)), None, gpui::Modifiers::none());
+        draw(cx);
+        assert_eq!(root.read_with(cx, |r, _| r.hovered_item), None, "off the rows");
     }
 
     /// VEL-44: the board's mode stays on the status line whenever nothing else is said there.

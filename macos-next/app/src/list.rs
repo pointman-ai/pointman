@@ -12,8 +12,6 @@ use next_ui::track;
 use super::{A_THREAD_ROW, Area, Item, Root};
 use crate::sidebar::Place;
 
-/// The group a row's hover belongs to: its details show while the pointer is on it.
-const ROW: &str = "thread-row";
 /// the title's line: the badge and the time sit centred on it, as Swift's first-text-baseline row has them
 const TITLE_LINE: f32 = 18.;
 /// ThreadRow's dot for new (ThreadListView.swift:371): 7 pt, a point under the one UnreadDot elsewhere (Parts::DOT)
@@ -175,6 +173,10 @@ impl Root {
         let Some(t) = self.items.get(ix) else { return div().into_any_element() };
         let p = palette(cx).clone();
         let on = Some(ix) == self.item_ix;
+        // showsDetails: hovering || selected (ThreadListView.swift:418), kept on Root rather than a group_hover style:
+        // gpui works a style out again between prepaint and paint, and a row the pointer reaches in that frame would
+        // paint details that were never prepainted ("must call prepaint before paint")
+        let details_shown = on || self.hovered_item == Some(ix);
         let keys = self.area == Area::List;
         let now = now();
         let pick = alpha(if keys { p.accent } else { p.highlight }, Fill::CHIP);
@@ -210,7 +212,7 @@ impl Root {
             .text_color(p.dim)
             .whitespace_nowrap()
             // out of the line at rest, so what was said has the whole width (ThreadListView.swift:393 `if showsDetails`)
-            .when(!on, |d| d.hidden().group_hover(ROW, |s| s.flex()))
+            .when(!details_shown, |d| d.hidden())
             .child(div().mono(TypeStyle::Caption).child(format!("#{number}")))
             .when(t.replies > 0, |d| d.child(label("bubble.left", t.replies)))
             .when(t.files > 0, |d| d.child(label("paperclip", t.files)));
@@ -272,7 +274,6 @@ impl Root {
         // picked tint sits inside the inset (PickedRowBackground's padding)
         div()
             .id(("item-row", ix))
-            .group(ROW)
             .relative()
             .w_full()
             .px(pt(Shell::ROW_INSET))
@@ -280,6 +281,17 @@ impl Root {
             .cursor_pointer()
             .child(track(&self.rects, A_THREAD_ROW + ix as u64))
             .child(row)
+            .on_hover(cx.listener(move |r, hovering: &bool, _, cx| {
+                let was = r.hovered_item;
+                if *hovering {
+                    r.hovered_item = Some(ix);
+                } else if r.hovered_item == Some(ix) {
+                    r.hovered_item = None;
+                }
+                if r.hovered_item != was {
+                    cx.notify();
+                }
+            }))
             .on_click(cx.listener(move |r, _, window, cx| {
                 r.area = Area::List;
                 r.open_item_here(ix, window, cx);
