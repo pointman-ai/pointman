@@ -205,6 +205,13 @@ pub(crate) fn call(inner: &Inner, method: &str, mut req: Value) -> Result<Value,
     } else {
         serde_json::from_str(&text).map_err(|e| Error::Decode(format!("{method}: core's answer isn't JSON: {e}")))?
     };
+    // a GetMe asked for answers the workspace too: the calls after it don't each ask core for it again
+    if d.method == "GetMe" {
+        let mut ws = inner.workspace.lock().unwrap();
+        if ws.is_none() {
+            *ws = out["me"]["workspaces"][0]["id"].as_str().map(str::to_string);
+        }
+    }
     answer(d, &out).map_err(|e| Error::Decode(format!("{method}: {e:#}")))
 }
 
