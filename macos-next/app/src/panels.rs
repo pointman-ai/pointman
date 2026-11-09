@@ -44,8 +44,18 @@ pub const P_INSTR_TEXT: u64 = 4;
 pub const P_INSTR_DONE: u64 = 5;
 pub const P_INSTR_HIDE: u64 = 6;
 pub const P_INSTR_SHOW: u64 = 7;
-/// a picker's rows: P_ROW0 + its number (up to 30)
+/// the strip's Split Right and Split Down (PanelsView.swift's strip)
+pub const P_SPLIT_RIGHT: u64 = 8;
+pub const P_SPLIT_DOWN: u64 = 9;
+/// a picker's rows: P_ROW0 + its number (up to 20)
 pub const P_ROW0: u64 = 10;
+pub const P_ROWS: u64 = 20;
+/// the strip's ⋯ menu, and its Zoom (or Unzoom) and Even Out
+pub const P_MENU: u64 = 30;
+pub const P_MENU_ZOOM: u64 = 31;
+pub const P_MENU_EVEN: u64 = 32;
+/// an agent's session's Take Over or Give Back, on its terminal panel's strip
+pub const P_KEYS: u64 = 33;
 /// the dividers between panels: A_DIVIDER0 + the split's place in the tree (its order, depth first), up to 89
 pub const A_DIVIDER0: u64 = 40_010;
 /// the saved layouts' line under several panels: each layout's button (A_LAYOUT0 + its index), Save Layout's +, its name
@@ -63,6 +73,103 @@ pub const A_PANELS_END: u64 = 50_000;
 
 pub fn panel_node(tile: TileId, part: u64) -> u64 {
     A_PANEL0 + (tile % 200) * 40 + part
+}
+
+/// Tokens.swift's and PanelsView.swift's sizes, in points, by their Swift names (next_theme::tokens has the same ones;
+/// this goes once that's in this branch). // vel63-token
+pub(crate) mod tokens {
+    use gpui::{Rems, Rgba, rems};
+
+    /// one of Swift's points as a rem (16 px at 100%, so the zoom scales it)
+    pub fn pt(points: f32) -> Rems {
+        rems(points / 16.)
+    }
+
+    /// a colour at an opacity, as Swift's `.opacity(_:)`
+    pub fn alpha(c: Rgba, a: f32) -> Rgba {
+        Rgba { a: c.a * a, ..c }
+    }
+
+    pub struct Space;
+    impl Space {
+        pub const XS: f32 = 4.;
+        pub const S: f32 = 8.;
+        pub const M: f32 = 12.;
+        pub const XL: f32 = 24.;
+    }
+
+    pub struct Radius;
+    impl Radius {
+        pub const CHIP: f32 = 6.;
+        pub const CARD: f32 = 12.;
+    }
+
+    pub struct Fill;
+    impl Fill {
+        pub const CHIP: f32 = 0.15;
+        /// an icon button under the pointer (HoverTarget: the text colour at 0.08), and a number's badge
+        pub const HOVER_TARGET: f32 = 0.08;
+        /// a picker's field and its rows (KeyPicker: the text colour at 0.05)
+        pub const FIELD: f32 = 0.05;
+        /// a picker's row Return picks (KeyPicker: the accent at 0.22, its edge at 0.6)
+        pub const PICKED: f32 = 0.22;
+        pub const PICKED_EDGE: f32 = 0.6;
+    }
+
+    pub struct Parts;
+    impl Parts {
+        /// the gap round and between panels (PanelsView.swift `gap`)
+        pub const PANEL_GAP: f32 = 6.;
+        /// a panel's strip, a picker's field and rows, the status line (PanelsView.swift: height 30)
+        pub const PANEL_STRIP: f32 = 30.;
+        /// an icon button's least target (HoverTarget)
+        pub const HOVER_TARGET: f32 = 24.;
+        /// the keys' edge (PanelEdge): its line, and in from a lone panel's edge
+        pub const KEYS_EDGE: f32 = 1.5;
+        pub const KEYS_EDGE_INSET: f32 = 2.;
+    }
+
+    /// The Mac's text sizes (Type.swift): callout, caption and caption2.
+    pub struct Text;
+    impl Text {
+        pub const HEADLINE: f32 = 13.;
+        pub const CALLOUT: f32 = 12.;
+        pub const CAPTION: f32 = 10.;
+    }
+}
+
+use tokens::{Fill, Parts, Radius, Space, alpha, pt};
+
+/// The SF Symbols the panels draw, as glyphs until next-theme draws the symbols themselves (`next_theme::icon`).
+fn glyph(symbol: &str) -> &'static str {
+    match symbol {
+        "rectangle.split.2x1" => "◫",
+        "rectangle.split.1x2" => "⊟",
+        "ellipsis" => "⋯",
+        "xmark" => "✕",
+        "magnifyingglass" => "⌕",
+        _ => "",
+    }
+}
+
+/// The theme's sky, top to bottom (SkyBackground's gradient): a panel's own, behind what it shows.
+fn sky(p: &next_theme::Palette) -> gpui::Background {
+    gpui::linear_gradient(180., gpui::linear_color_stop(p.top, 0.), gpui::linear_color_stop(p.bottom, 1.))
+}
+
+/// A panel's edge (PanelEdge), over what it shows: the theme's edge, or the keys' mark (the chrome, 1.5) while it has
+/// them. A lone panel's mark is a little in from its edge. A stroke only: it takes no clicks.
+fn edge(p: &next_theme::Palette, marked: bool, lone: bool) -> gpui::Div {
+    let inset = pt(if lone { Parts::KEYS_EDGE_INSET } else { 0. });
+    div()
+        .absolute()
+        .top(inset)
+        .left(inset)
+        .right(inset)
+        .bottom(inset)
+        .rounded(pt(Radius::CARD))
+        .border(gpui::px(if marked { Parts::KEYS_EDGE } else { 1. }))
+        .border_color(if marked { p.chrome } else { p.edge })
 }
 
 /// What a picker row puts in its panel.
@@ -186,6 +293,10 @@ pub struct Panels {
     pub naming: Option<Entity<next_ui::text_input::TextInput>>,
     /// the layout whose menu is open (a right-click on its button)
     pub layout_menu: Option<usize>,
+    /// the panel whose strip's ⋯ menu is open
+    pub panel_menu: Option<TileId>,
+    /// the panel held by its strip while it's dragged (drawn faded where it was), and its name for where it'd land
+    pub lifted: Option<(TileId, String)>,
     next: u64,
 }
 
@@ -217,6 +328,8 @@ impl Panels {
             kept: vec![],
             naming: None,
             layout_menu: None,
+            panel_menu: None,
+            lifted: None,
             next: 2,
         }
     }
@@ -725,6 +838,9 @@ impl Root {
         if self.panels.dragging.is_some() && !cx.has_active_drag() {
             self.panels.dragging = None;
         }
+        if self.panels.lifted.is_some() && !cx.has_active_drag() {
+            self.panels.lifted = None;
+        }
         let alone = self.panels.count() == 1 && self.panels.active_tile().is_some();
         if alone {
             // a workflow's instructions over the one panel too, with its place for their nodes
@@ -735,6 +851,8 @@ impl Root {
                 Some(side) => self.split_element(thread, side, tile, cx),
                 None => thread,
             };
+            // no chrome of its own: only the keys' mark while it has them (PanelEdge, lone)
+            let marked = self.marked_panel() == Some(tile);
             return div()
                 .relative()
                 .flex_1()
@@ -745,6 +863,7 @@ impl Root {
                 .when(card.is_some(), |d| d.child(track(&self.rects, panel_node(tile, P_PANEL))))
                 .child(thread)
                 .children(card)
+                .children(marked.then(|| edge(&p, true, true)))
                 .into_any_element();
         }
         let mut thread = Some(thread);
@@ -756,6 +875,8 @@ impl Root {
             }
         };
         let line = self.layouts_line(cx);
+        // the panels on the column's sky (the window's, behind them), the gap round and between them; the status line
+        // under them
         div()
             .relative()
             .flex_1()
@@ -763,9 +884,7 @@ impl Root {
             .h_full()
             .flex()
             .flex_col()
-            .p(rems(0.25))
-            .bg(p.top)
-            .child(div().relative().flex_1().min_h_0().flex().child(track(&self.rects, A_PANELS)).child(tree))
+            .child(div().relative().flex_1().min_h_0().flex().p(pt(Parts::PANEL_GAP)).child(track(&self.rects, A_PANELS)).child(tree))
             .child(line)
             .into_any_element()
     }
@@ -1080,8 +1199,12 @@ impl Root {
         let marked = self.marked_panel() == Some(id);
         let key = t.content.key();
         let (title, body): (String, AnyElement) = match key.as_ref().and_then(|k| self.panels.held.get(k)) {
-            None => ("What goes here?".into(), self.picker_element(id, cx)),
-            Some(Panel::Thread(None)) => ("Thread".into(), thread.take().unwrap_or_else(|| div().into_any_element())),
+            // a panel waiting for what goes in it: "New panel" on its strip (PanelTitles.title of nothing)
+            None => ("New panel".into(), self.picker_element(id, cx)),
+            Some(Panel::Thread(None)) => (
+                self.current_thread().and_then(|t| self.thread_title(&t)).unwrap_or_else(|| "Thread".into()),
+                thread.take().unwrap_or_else(|| div().into_any_element()),
+            ),
             Some(Panel::Thread(Some(slot))) => {
                 let title = slot
                     .thread
@@ -1129,37 +1252,8 @@ impl Root {
             Some(side) => self.split_element(body, side, id, cx),
             None => body,
         };
-        let bar = div()
-            .id(("panel-bar", id as usize))
-            .on_drag(PanelDrag(id), {
-                let title = title.clone();
-                move |_, _, _, cx| cx.new(|_| PanelDragView(title.clone()))
-            })
-            .flex()
-            .items_center()
-            .gap_1()
-            .px_2()
-            .h(rems(1.6))
-            .border_b_1()
-            .border_color(p.edge)
-            .text_xs()
-            .text_color(p.dim)
-            .child(div().flex_1().overflow_hidden().whitespace_nowrap().child(title))
-            .child(
-                div()
-                    .id(("panel-close", id as usize))
-                    .relative()
-                    .px_1()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .hover(|d| d.bg(p.surface))
-                    .child(track(&self.rects, panel_node(id, P_CLOSE)))
-                    .child("✕")
-                    .on_click(cx.listener(move |r, _, window, cx| {
-                        r.close_panel(Some(id), window, cx);
-                        cx.notify();
-                    })),
-            );
+        let bar = self.strip(t, title, cx);
+        let lifted = self.panels.lifted.as_ref().is_some_and(|(t, _)| *t == id);
         div()
             .id(("panel", id as usize))
             .relative()
@@ -1168,13 +1262,16 @@ impl Root {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .rounded_md()
-            .border_1()
-            .border_color(if marked { p.accent } else { p.edge })
-            .bg(p.top)
+            // its own sky, rounded (PaneSky in the panel's shape), and its edge over it: the theme's, or the keys' mark
+            .rounded(pt(Radius::CARD))
+            .bg(sky(&p))
+            // held by its strip: it waits, faded, for where it's let go
+            .when(lifted, |d| d.opacity(0.4))
             .child(track(&self.rects, panel_node(id, P_PANEL)))
             .child(bar)
             .child(div().relative().flex_1().min_h_0().flex().child(body).children(self.instructions_element(id, cx)))
+            .child(edge(&p, marked, false))
+            .children(self.drop_highlight(id, cx))
             // a panel dragged by its bar lands beside this one, on the side the pointer is nearest
             .on_drag_move(cx.listener(move |r, e: &gpui::DragMoveEvent<PanelDrag>, _, cx| {
                 let (b, at) = (e.bounds, e.event.position);
@@ -1198,6 +1295,7 @@ impl Root {
             }))
             .on_drop(cx.listener(move |r, d: &PanelDrag, window, cx| {
                 let at = r.panels.drop_at.take();
+                r.panels.lifted = None;
                 if let Some((target, zone)) = at.filter(|(t, _)| *t == id)
                     && r.panels.tiles.move_onto(d.0, target, zone)
                 {
@@ -1218,9 +1316,245 @@ impl Root {
             .into_any_element()
     }
 
+    /// A panel's strip (PanelsView.swift's `strip`): its number (on the accent while it has the focus), what it shows and
+    /// what that's in, then an agent's session's Take Over, Split Right, Split Down, the ⋯ menu and Close. It picks the
+    /// panel up to move it.
+    fn strip(&self, t: &Tile, title: String, cx: &mut Context<Self>) -> AnyElement {
+        let p = palette(cx).clone();
+        let id = t.id;
+        let focused = self.panels.tiles.focused == id;
+        let number = self.panels.tiles.leaves().iter().position(|l| l.id == id).map_or(0, |i| i + 1);
+        let held = t.content.key().and_then(|k| self.panels.held.get(&k));
+        // what it names besides itself (PanelTitles.subtitle): a thread's channel, a terminal's path and keys
+        let subtitle = match held {
+            Some(Panel::Thread(None)) => self.current_thread().and_then(|t| self.thread_channel(&t)),
+            Some(Panel::Thread(Some(s))) => s.thread.as_ref().and_then(|t| self.thread_channel(t)),
+            Some(Panel::Terminal(v, _)) => terminals::panel_subtitle(v, cx),
+            _ => None,
+        };
+        let keys = match held {
+            Some(Panel::Terminal(v, _)) => terminals::panel_keys(v, cx).map(|k| (v.clone(), k)),
+            _ => None,
+        };
+        let button = |name: &'static str, part: u64, label: &'static str| {
+            div()
+                .id((name, id as usize))
+                .relative()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .min_w(pt(Parts::HOVER_TARGET))
+                .h(pt(Parts::HOVER_TARGET))
+                .rounded(pt(Radius::CHIP))
+                .cursor_pointer()
+                .text_color(p.dim)
+                .hover(|d| d.bg(alpha(p.text, Fill::HOVER_TARGET)))
+                .child(track(&self.rects, panel_node(id, part)))
+                .child(label)
+        };
+        let badge = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .min_w(pt(16.))
+            .h(pt(16.))
+            .rounded(pt(4.))
+            .bg(if focused { p.accent } else { alpha(p.text, Fill::HOVER_TARGET) })
+            .text_size(pt(tokens::Text::CAPTION))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(if focused { p.ink } else { p.dim })
+            .child(number.to_string());
+        let words = |d: gpui::Div| d.min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis();
+        let menu_open = self.panels.panel_menu == Some(id);
+        let controls = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(pt(Space::S))
+            .when_some(keys, |d, (v, (action, label))| {
+                d.child(
+                    div()
+                        .id(("panel-keys", id as usize))
+                        .relative()
+                        .flex_none()
+                        .px(pt(Space::XS))
+                        .h(pt(Parts::HOVER_TARGET))
+                        .flex()
+                        .items_center()
+                        .rounded(pt(Radius::CHIP))
+                        .cursor_pointer()
+                        .text_color(p.chrome)
+                        .hover(|d| d.bg(alpha(p.text, Fill::HOVER_TARGET)))
+                        .child(track(&self.rects, panel_node(id, P_KEYS)))
+                        .child(label)
+                        .on_click(cx.listener(move |_, _, window, cx| {
+                            terminals::panel_run(&v, action, window, cx);
+                            cx.notify();
+                        })),
+                )
+            })
+            .child(button("panel-split-right", P_SPLIT_RIGHT, glyph("rectangle.split.2x1")).on_click(cx.listener(move |r, _, window, cx| {
+                r.panels.tiles.focus(id);
+                r.run_panels("panels.split_right", window, cx);
+                cx.notify();
+            })))
+            .child(button("panel-split-down", P_SPLIT_DOWN, glyph("rectangle.split.1x2")).on_click(cx.listener(move |r, _, window, cx| {
+                r.panels.tiles.focus(id);
+                r.run_panels("panels.split_down", window, cx);
+                cx.notify();
+            })))
+            .child(
+                button("panel-menu", P_MENU, glyph("ellipsis"))
+                    .on_click(cx.listener(move |r, _, _, cx| {
+                        r.panels.panel_menu = if r.panels.panel_menu == Some(id) { None } else { Some(id) };
+                        cx.notify();
+                    }))
+                    .when(menu_open, |d| d.child(self.panel_menu(id, cx))),
+            )
+            .child(button("panel-close", P_CLOSE, glyph("xmark")).on_click(cx.listener(move |r, _, window, cx| {
+                r.close_panel(Some(id), window, cx);
+                cx.notify();
+            })));
+        div()
+            .id(("panel-bar", id as usize))
+            .on_drag(PanelDrag(id), {
+                let title = title.clone();
+                let me = cx.entity().downgrade();
+                move |_, _, _, cx| {
+                    let lifted = title.clone();
+                    let _ = me.update(cx, |r, cx| {
+                        r.panels.lifted = Some((id, lifted));
+                        cx.notify();
+                    });
+                    cx.new(|_| PanelDragView(title.clone()))
+                }
+            })
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(pt(Space::S))
+            .px(pt(Space::S))
+            .h(pt(Parts::PANEL_STRIP))
+            // the sky's own colour at its top, under the panel's top corners
+            .rounded_t(pt(Radius::CARD))
+            .bg(p.top)
+            .border_b_1()
+            .border_color(p.edge)
+            .text_size(pt(tokens::Text::CALLOUT))
+            .child(badge)
+            .child(words(div()).font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.text).child(title))
+            .children(subtitle.map(|s| words(div()).text_color(p.dim).child(s)))
+            .child(div().flex_1().min_w(pt(Space::S)))
+            .child(controls)
+            .into_any_element()
+    }
+
+    /// A thread's channel as a strip names it: #name, or a DM's people.
+    fn thread_channel(&self, thread: &str) -> Option<String> {
+        let b = self.board.borrow();
+        let c = b.channels().iter().find(|c| b.threads(&c.id).iter().any(|t| t.id == thread))?.clone();
+        Some(if next_board::is_dm(&c) { next_board::title(&c) } else { format!("#{}", next_board::title(&c)) })
+    }
+
+    /// The strip's ⋯ menu (Swift's strip Menu): Zoom or Unzoom, and Even Out. Drawn over everything (a terminal under it
+    /// too), closed by a click elsewhere.
+    fn panel_menu(&self, id: TileId, cx: &mut Context<Self>) -> AnyElement {
+        let p = palette(cx).clone();
+        let item = |name: &'static str, part: u64, label: &'static str| {
+            div()
+                .id((name, id as usize))
+                .relative()
+                .px(pt(Space::M))
+                .py(pt(Space::XS))
+                .rounded(pt(Radius::CHIP))
+                .cursor_pointer()
+                .whitespace_nowrap()
+                .hover(|d| d.bg(alpha(p.accent, Fill::CHIP)))
+                .child(track(&self.rects, panel_node(id, part)))
+                .child(label)
+        };
+        let zoomed = self.panels.tiles.zoomed == Some(id);
+        let menu = div()
+            .id(("panel-menu-list", id as usize))
+            .absolute()
+            .top(pt(Parts::HOVER_TARGET + 2.))
+            .right_0()
+            .flex()
+            .flex_col()
+            .p(pt(Space::XS))
+            .rounded(pt(Radius::CHIP))
+            .border_1()
+            .border_color(p.edge)
+            .bg(p.surface)
+            .shadow_md()
+            .text_size(pt(13.))
+            .text_color(p.text)
+            .occlude()
+            .children(crate::terminals::Terminals::cover())
+            .child(item("panel-menu-zoom", P_MENU_ZOOM, if zoomed { "Unzoom" } else { "Zoom" }).on_click(cx.listener(move |r, _, window, cx| {
+                r.panels.panel_menu = None;
+                r.panels.tiles.focus(id);
+                r.run_panels("panels.zoom", window, cx);
+                cx.notify();
+            })))
+            .child(item("panel-menu-even", P_MENU_EVEN, "Even Out").on_click(cx.listener(move |r, _, window, cx| {
+                r.panels.panel_menu = None;
+                r.run_panels("panels.even", window, cx);
+                cx.notify();
+            })))
+            .on_mouse_down_out(cx.listener(|r, _, _, cx| {
+                if r.panels.panel_menu.take().is_some() {
+                    cx.notify();
+                }
+            }));
+        gpui::deferred(menu).with_priority(1).into_any_element()
+    }
+
+    /// Where a panel dragged by its strip would land on this one (PanelDropHighlight): the half it'd take, lit, with the
+    /// moved panel's name in a capsule.
+    fn drop_highlight(&self, id: TileId, cx: &gpui::App) -> Option<AnyElement> {
+        let (at, zone) = self.panels.drop_at?;
+        let (from, moved) = self.panels.lifted.as_ref()?;
+        if at != id || *from == id || !cx.has_active_drag() {
+            return None;
+        }
+        let p = palette(cx);
+        let half = div()
+            .absolute()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(pt(Radius::CARD))
+            .bg(alpha(p.accent, Fill::CHIP))
+            .border_2()
+            .border_dashed()
+            .border_color(p.accent)
+            .children(crate::terminals::Terminals::cover());
+        let half = match zone {
+            Zone::Left => half.top_0().bottom_0().left_0().w(relative(0.5)),
+            Zone::Right => half.top_0().bottom_0().right_0().w(relative(0.5)),
+            Zone::Top => half.left_0().right_0().top_0().h(relative(0.5)),
+            Zone::Bottom => half.left_0().right_0().bottom_0().h(relative(0.5)),
+        };
+        let capsule = div()
+            .px(pt(Space::M))
+            .py(pt(Space::S))
+            .rounded_full()
+            .bg(p.surface)
+            .text_size(pt(tokens::Text::CALLOUT))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(p.text)
+            .whitespace_nowrap()
+            .child(moved.clone());
+        Some(half.child(capsule).into_any_element())
+    }
+
     /// Esc while a panel is dragged: the drag ends where it began.
     pub(super) fn cancel_panel_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.panels.drop_at = None;
+        self.panels.lifted = None;
         cx.stop_active_drag(window)
     }
 
@@ -1243,7 +1577,7 @@ impl Root {
                     .cursor_pointer()
                     .when(on, |d| d.bg(p.surface))
                     .when(why.is_some(), |d| d.text_color(p.dim))
-                    .child(track(&self.rects, panel_node(tile, P_ROW0 + pos.min(29) as u64)))
+                    .child(track(&self.rects, panel_node(tile, P_ROW0 + pos.min(P_ROWS as usize - 1) as u64)))
                     .child(div().w(rems(1.2)).text_color(p.dim).child(if n <= 9 { format!("{n}") } else { String::new() }))
                     .child(div().flex_1().child(title))
                     .children(why.map(|w| div().text_xs().text_color(p.dim).child(w)))
@@ -1396,13 +1730,29 @@ impl Root {
             n.set_bounds(next_ui::arect(*b));
             n.set_selected(self.marked_panel() == Some(id));
             let mut inner = vec![];
-            if let Some(c) = rects.get(&panel_node(id, P_CLOSE)) {
-                let mut x = Node::new(Role::Button);
-                x.set_label(format!("Close the panel: {title}"));
+            // the strip's buttons, and its menu's items while it's open
+            let keys = match key.as_ref().and_then(|k| self.panels.held.get(k)) {
+                Some(Panel::Terminal(v, _)) => terminals::panel_keys(v, cx).map(|(_, label)| label.to_string()),
+                _ => None,
+            };
+            let zoom = if self.panels.tiles.zoomed == Some(id) { "Unzoom" } else { "Zoom" };
+            let buttons = [
+                (P_KEYS, Role::Button, keys.unwrap_or_default()),
+                (P_SPLIT_RIGHT, Role::Button, "Split right".to_string()),
+                (P_SPLIT_DOWN, Role::Button, "Split down".to_string()),
+                (P_MENU, Role::Button, format!("More: {title}")),
+                (P_MENU_ZOOM, Role::MenuItem, zoom.to_string()),
+                (P_MENU_EVEN, Role::MenuItem, "Even Out".to_string()),
+                (P_CLOSE, Role::Button, format!("Close the panel: {title}")),
+            ];
+            for (part, role, label) in buttons {
+                let Some(c) = rects.get(&panel_node(id, part)) else { continue };
+                let mut x = Node::new(role);
+                x.set_label(label);
                 x.add_action(A11yAction::Click);
                 x.set_bounds(next_ui::arect(*c));
-                nodes.push((NodeId(panel_node(id, P_CLOSE)), x));
-                inner.push(NodeId(panel_node(id, P_CLOSE)));
+                nodes.push((NodeId(panel_node(id, part)), x));
+                inner.push(NodeId(panel_node(id, part)));
             }
             self.instructions_nodes(id, nodes, &mut inner, cx);
             if key.is_none() {
@@ -1418,7 +1768,7 @@ impl Root {
                         focus = Some(NodeId(panel_node(id, P_FIELD)));
                     }
                 }
-                for (pos, (num, _, title, why)) in Panels::rows(&picker.query).into_iter().enumerate().take(30) {
+                for (pos, (num, _, title, why)) in Panels::rows(&picker.query).into_iter().enumerate().take(P_ROWS as usize) {
                     let rid = panel_node(id, P_ROW0 + pos as u64);
                     let Some(r) = rects.get(&rid) else { continue };
                     let mut row = Node::new(Role::ListItem);
@@ -1807,7 +2157,33 @@ impl Root {
             P_INSTR_DONE => self.instructions_done(tile, cx),
             P_INSTR_HIDE => self.instructions_hide(tile, cx),
             P_INSTR_SHOW => self.instructions_show(tile),
-            p if p >= P_ROW0 => {
+            P_SPLIT_RIGHT | P_SPLIT_DOWN => {
+                self.panels.tiles.focus(tile);
+                self.run_panels(if part == P_SPLIT_RIGHT { "panels.split_right" } else { "panels.split_down" }, window, cx)
+            }
+            P_MENU => {
+                self.panels.panel_menu = if self.panels.panel_menu == Some(tile) { None } else { Some(tile) };
+                cx.notify();
+                true
+            }
+            P_MENU_ZOOM => {
+                self.panels.panel_menu = None;
+                self.panels.tiles.focus(tile);
+                self.run_panels("panels.zoom", window, cx)
+            }
+            P_MENU_EVEN => {
+                self.panels.panel_menu = None;
+                self.run_panels("panels.even", window, cx)
+            }
+            P_KEYS => {
+                let Some(Panel::Terminal(v, _)) = self.panels.key_of(tile).and_then(|k| self.panels.held.get(&k)) else { return false };
+                let v = v.clone();
+                match terminals::panel_keys(&v, cx) {
+                    Some((action, _)) => terminals::panel_run(&v, action, window, cx),
+                    None => false,
+                }
+            }
+            p if (P_ROW0..P_ROW0 + P_ROWS).contains(&p) => {
                 let query = self.panels.pickers.get(&tile).map(|p| p.query.clone()).unwrap_or_default();
                 let Some((_, kind, _, _)) = Panels::rows(&query).into_iter().nth((p - P_ROW0) as usize) else { return false };
                 self.panels.tiles.focus(tile);
@@ -3347,12 +3723,27 @@ pub struct PanelDivider(pub Vec<bool>);
 /// a divider's width (the gap between panels), in rems: what you grab
 pub const DIVIDER_REMS: f32 = 0.25;
 
-/// What follows the pointer while a panel is dragged: its title.
+/// What follows the pointer while a panel is dragged (PanelMoveOverlay): its strip, its title on the surface, in the
+/// accent's ring, with a shadow.
 pub struct PanelDragView(String);
 
 impl gpui::Render for PanelDragView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx).clone();
-        div().px_2().py_1().rounded_md().border_1().border_color(p.accent).bg(p.top).text_xs().child(self.0.clone())
+        div()
+            .flex()
+            .items_center()
+            .w(pt(300.))
+            .h(pt(Parts::PANEL_STRIP))
+            .px(pt(Space::S))
+            .rounded(pt(Radius::CARD))
+            .border(gpui::px(Parts::KEYS_EDGE))
+            .border_color(p.accent)
+            .bg(p.surface)
+            .shadow_lg()
+            .text_size(pt(tokens::Text::CALLOUT))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(p.text)
+            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(self.0.clone()))
     }
 }
