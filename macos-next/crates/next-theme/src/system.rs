@@ -2,7 +2,7 @@
 //! SwiftUI's grouped Form does in the Mac app's Settings window (SettingsView.swift). Resolved as the theme in force's
 //! light or dark (aqua or darkAqua), the appearance its window asks for (`preferred_dark`, the app's scheme.rs), not
 //! the Mac's: a Day theme on a dark Mac gets the light greys. AppKit's plain colours, without the wallpaper's tint a
-//! live window adds.
+//! live window adds. Each is opaque: a translucent one (the system fills) is given as it shows over the window's own.
 
 use std::sync::Mutex;
 
@@ -12,8 +12,9 @@ use gpui::{App, Rgba, rgba};
 pub struct SystemWindow {
     /// windowBackgroundColor: a window's own background (a grouped form's)
     pub window: Rgba,
-    /// underPageBackgroundColor: behind a page (a settings window's sidebar)
-    pub under_page: Rgba,
+    /// quaternarySystemFillColor over the window's: a grouped form's sections and the Settings sidebar (AppKit: "for
+    /// filling large areas, such as a group box"). Not underPageBackgroundColor, a mid grey on macOS 26 by day.
+    pub grouped: Rgba,
     /// controlBackgroundColor: a list's, a field's or a form group's background
     pub control: Rgba,
 }
@@ -26,13 +27,19 @@ pub fn system_window(cx: &App) -> SystemWindow {
     *read[dark as usize].get_or_insert_with(|| resolve(dark))
 }
 
-/// AppKit's values on macOS 26, for where AppKit can't say.
+/// AppKit's values on macOS 26.5, for where AppKit can't say.
 fn fallback(dark: bool) -> SystemWindow {
     if dark {
-        SystemWindow { window: rgba(0x323232FF), under_page: rgba(0x282828FF), control: rgba(0x1E1E1EFF) }
+        SystemWindow { window: rgba(0x1E1E1EFF), grouped: rgba(0x242424FF), control: rgba(0x1E1E1EFF) }
     } else {
-        SystemWindow { window: rgba(0xECECECFF), under_page: rgba(0xE3E3E3FF), control: rgba(0xFFFFFFFF) }
+        SystemWindow { window: rgba(0xFFFFFFFF), grouped: rgba(0xF8F8F8FF), control: rgba(0xFFFFFFFF) }
     }
+}
+
+/// `c` as it shows over the opaque `under`: AppKit's plain source-over, in sRGB as it draws.
+fn over(c: Rgba, under: Rgba) -> Rgba {
+    let mix = |a: f32, b: f32| a * c.a + b * (1. - c.a);
+    Rgba { r: mix(c.r, under.r), g: mix(c.g, under.g), b: mix(c.b, under.b), a: 1. }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -63,10 +70,11 @@ fn resolve(dark: bool) -> SystemWindow {
                 a: c.alphaComponent() as f32,
             })
         };
+        let window = over(get(NSColor::windowBackgroundColor(), or.window), or.window);
         out.set(SystemWindow {
-            window: get(NSColor::windowBackgroundColor(), or.window),
-            under_page: get(NSColor::underPageBackgroundColor(), or.under_page),
-            control: get(NSColor::controlBackgroundColor(), or.control),
+            window,
+            grouped: over(get(NSColor::quaternarySystemFillColor(), or.grouped), window),
+            control: over(get(NSColor::controlBackgroundColor(), or.control), window),
         });
     });
     appearance.performAsCurrentDrawingAppearance(&read);
@@ -85,9 +93,31 @@ mod tests {
     #[test]
     fn the_light_greys_are_lighter_than_the_dark_ones_whatever_the_macs_appearance() {
         let (day, night) = (resolve(false), resolve(true));
-        for (what, d, n) in [("window", day.window, night.window), ("under page", day.under_page, night.under_page), ("control", day.control, night.control)] {
+        for (what, d, n) in [
+            ("window", day.window, night.window),
+            ("grouped", day.grouped, night.grouped),
+            ("control", day.control, night.control),
+        ] {
             assert!(light(d) > light(n) + 0.2, "{what}: light {d:?}, dark {n:?}");
             assert!(d.a > 0.99 && n.a > 0.99, "{what}: opaque");
         }
+    }
+
+    /// A group sits just off its window, as Swift's Settings has it (FFFFFF and F9F9F9 by day): darker by day, lighter by
+    /// night, and never far.
+    #[test]
+    fn a_group_sits_just_off_its_window() {
+        let (day, night) = (resolve(false), resolve(true));
+        let by_day = light(day.window) - light(day.grouped);
+        let by_night = light(night.grouped) - light(night.window);
+        assert!(by_day > 0.0 && by_day < 0.06, "by day: window {:?}, grouped {:?}", day.window, day.grouped);
+        assert!(by_night > 0.0 && by_night < 0.06, "by night: window {:?}, grouped {:?}", night.window, night.grouped);
+    }
+
+    #[test]
+    fn a_translucent_colour_is_given_as_it_shows_over_the_window() {
+        let half_black = Rgba { r: 0., g: 0., b: 0., a: 0.5 };
+        assert_eq!(over(half_black, rgba(0xFFFFFFFF)), Rgba { r: 0.5, g: 0.5, b: 0.5, a: 1. });
+        assert_eq!(over(rgba(0x336699FF), rgba(0xFFFFFFFF)), rgba(0x336699FF));
     }
 }
