@@ -7,7 +7,7 @@ use gpui::{
     AnyElement, FontWeight, IntoElement, ObjectFit, Rgba, SharedString, StyledImage, div, img, prelude::*, px, relative, rems,
 };
 use next_board::pb::{self, Ask, Chart, Code, Files, List, Spawn};
-use next_theme::tokens::{Fill, Radius, Space, TypeStyle, Typed, alpha, pt};
+use next_theme::tokens::{Fill, Radius, Space, TypeStyle, Typed, alpha, pt, status_card};
 use next_theme::{Palette, icon};
 use next_ui::track;
 
@@ -83,8 +83,15 @@ pub fn block_view(b: &pb::Block, bx: &Bx, block_ix: usize) -> AnyElement {
             let refs = refs_in(&b.id, bx);
             let heading = t.heading.as_option().map(|h| h.level.clamp(1, 3) as u8);
             let el = crate::text::markdown(&t.markdown, &refs, p, ctx, bx.post, block_ix, heading);
+            // PaneHeading's subtitle: subheadline, secondary, 2 pt under it (PaneBlocksView.swift:456)
             match t.heading.as_option().and_then(|h| h.subtitle.clone()) {
-                Some(sub) => div().flex().flex_col().child(el).child(small(p, sub)).into_any_element(),
+                Some(sub) => div()
+                    .flex()
+                    .flex_col()
+                    .gap(pt(2.))
+                    .child(el)
+                    .child(div().typed(TypeStyle::Subheadline, p).text_color(p.dim).child(sub))
+                    .into_any_element(),
                 None => el,
             }
         }
@@ -520,6 +527,26 @@ fn chart_view(c: &Chart, bx: &Bx, key: &SharedString) -> AnyElement {
         _ => table_body(c, &t, bx, key),
     };
     let stat = c.r#type.to_i32() == 7;
+    if stat {
+        // PaneBlocksView.swift:475's PaneStat: 12 pt in, at least 96 wide, on the status card of its tone (quiet
+        // without one)
+        let tone = c.tone.to_i32();
+        let quiet = tone <= 1;
+        let (fill, edge) = status_card(if quiet { p.dim } else { tone_color(p, tone) }, quiet, false, p);
+        return div()
+            .id(key.clone())
+            .flex()
+            .flex_col()
+            .p(pt(Space::M))
+            .min_w(pt(96.))
+            .max_w(rems(16.0))
+            .rounded(pt(Radius::CARD))
+            .bg(fill)
+            .border_1()
+            .border_color(edge)
+            .child(body)
+            .into_any_element();
+    }
     div()
         .id(key.clone())
         .flex()
@@ -530,7 +557,7 @@ fn chart_view(c: &Chart, bx: &Bx, key: &SharedString) -> AnyElement {
         .bg(p.surface)
         .border_1()
         .border_color(p.edge)
-        .max_w(rems(if stat { 16.0 } else { 40.0 }))
+        .max_w(rems(40.0))
         .when(!c.title.is_empty() && !stat, |d| d.child(div().text_size(rems(0.8125)).font_weight(FontWeight::SEMIBOLD).child(c.title.clone())))
         .child(body)
         .into_any_element()
@@ -547,10 +574,13 @@ fn stat_body(c: &Chart, t: &Table, p: &Palette) -> AnyElement {
     let row = t.rows.first();
     let f = channel_of(c, &field).and_then(|ch| ch.format.as_option());
     let value = row.and_then(|r| r.get(vi)).map(|v| cell_text(v, f)).unwrap_or_else(|| "–".into());
-    let color = tone_color(p, c.tone.to_i32());
-    let mut col = div().flex().flex_col().gap(rems(0.15));
-    col = col.child(small(p, c.title.clone()));
-    col = col.child(div().text_size(rems(1.9)).font_weight(FontWeight::BOLD).text_color(color).child(value));
+    let tone = c.tone.to_i32();
+    let color = if tone <= 1 { p.accent } else { tone_color(p, tone) };
+    // PaneStat (PaneBlocksView.swift:475): its label in caption secondary, its value in title2 semibold, and what
+    // changed (`delta`) in caption medium in its tone; the rest beneath in caption secondary
+    let mut col = div().flex().flex_col().gap(pt(2.));
+    col = col.child(div().typed(TypeStyle::Caption, p).text_color(p.dim).truncate().child(c.title.clone()));
+    col = col.child(div().typed(TypeStyle::Title2, p).truncate().child(value));
     // what sits beneath the number: the tooltip's fields, else the other columns
     let beneath: Vec<(String, Option<String>)> = match c.tooltip.as_option().filter(|t| !t.fields.is_empty()) {
         Some(tt) => tt.fields.iter().map(|f| (f.field.clone(), f.label.clone())).collect(),
@@ -560,13 +590,19 @@ fn stat_body(c: &Chart, t: &Table, p: &Palette) -> AnyElement {
         if let Some(cell) = column_ix(t, &name).and_then(|i| row.and_then(|r| r.get(i))) {
             let text = cell_text(cell, channel_of(c, &name).and_then(|ch| ch.format.as_option()));
             if !text.is_empty() {
-                col = col.child(small(p, label.map(|l| format!("{l}: {text}")).unwrap_or(text)));
+                let delta = name == "delta" && tone > 1;
+                col = col.child(
+                    div()
+                        .typed(TypeStyle::Caption, p)
+                        .text_color(if delta { tone_color(p, tone) } else { p.dim })
+                        .child(label.map(|l| format!("{l}: {text}")).unwrap_or(text)),
+                );
             }
         }
     }
     if let (Some(max), Some(v)) = (c.options.as_option().and_then(|o| o.max).filter(|m| *m > 0.0), row.and_then(|r| r.get(vi)).and_then(Cell::num)) {
         col = col.child(
-            div().mt(rems(0.3)).h(rems(0.35)).w_full().rounded_full().bg(with_alpha(p.text, 0.1)).child(
+            div().mt(pt(Space::XS)).h(rems(0.35)).w_full().rounded_full().bg(p.track).child(
                 div().h_full().w(relative((v / max).clamp(0.0, 1.0) as f32)).rounded_full().bg(color),
             ),
         );
