@@ -24,6 +24,7 @@ mod pins;
 mod settings;
 mod sides;
 mod task_writes;
+mod today;
 pub mod board;
 pub mod sign_in;
 pub mod test_board;
@@ -79,6 +80,8 @@ enum Want {
     Config,
     /// your pinned posts and side threads (ListPostPins)
     Pins,
+    /// Today as core builds it (GetToday, today.rs), when the screen first asks and when core says it changed
+    Today,
     /// the thread a post is in, for a link that names the post alone (GetPost)
     PostThread(String),
     /// a post's side thread (thread, root): ListPosts with `side_of` (sides.rs)
@@ -151,6 +154,8 @@ struct State {
     links_open: next_board::LinksOpen,
     /// your `app.today.sections` (GetConfig); None until core has said
     today_sections: Option<Vec<String>>,
+    /// Today as core built it (GetToday); None until it's read
+    today: Option<pb::Today>,
     /// your `app.panes.terminal.*` (GetConfig); app.toml's defaults until core has said
     terminal_config: next_board::TerminalConfig,
     /// your `app.mac.updates` (GetConfig); None until core has said (on, app.toml's default)
@@ -250,7 +255,7 @@ impl Shared {
 
     fn want(&self, w: Want) {
         match w {
-            Want::Posts(_) | Want::Side(..) => {
+            Want::Posts(_) | Want::Side(..) | Want::Today => {
                 let _ = self.post_wants.lock().unwrap().send(w);
             }
             Want::Stop => {
@@ -692,6 +697,10 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
                     eprintln!("pointman-next: {w:?}: {e}");
                 }
             }
+            // Today again, once it's been read (reconnected: what changed meanwhile came with no today.updated)
+            if shared.state.lock().unwrap().today.is_some() {
+                shared.want(Want::Today);
+            }
             shared.state.lock().unwrap().loaded = true;
             Ok(())
         }
@@ -702,6 +711,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::Secrets => settings::secrets_of(shared, client),
         Want::Config => config_writes::config_of(shared, client),
         Want::Pins => pins::pins_of(shared, client),
+        Want::Today => today::today_of(shared, client),
         Want::Follows => writes::follows_of(shared, client),
         Want::PostThread(p) => settings::post_thread_of(shared, client, p),
         Want::Lists => lists(shared, client),
@@ -935,6 +945,8 @@ fn apply(shared: &Shared, event: pb::Event) {
         Some(P::DeviceUpdated(_)) => shared.want(Want::Device),
         // your settings changed elsewhere: where web links open, as this device has it now
         Some(P::ConfigUpdated(_)) => shared.want(Want::Config),
+        // Today changed (a todo, what's waiting on you, a result): read it again
+        Some(P::TodayUpdated(_)) => shared.want(Want::Today),
         // pinned or unpinned, here or on another device: your pins again (an event's pin has no names for its row)
         Some(P::PinAdded(_) | P::PinRemoved(_)) => shared.want(Want::Pins),
         // a side thread followed or unfollowed, here or on another device
@@ -1735,6 +1747,15 @@ impl Board for LiveBoard {
 
     fn links_open(&self) -> next_board::LinksOpen {
         self.shared.state.lock().unwrap().links_open
+    }
+
+    /// Today as core built it, read when first asked for and again when it changes; None until it's here.
+    fn today(&self) -> Option<next_board::today::Today> {
+        if let Some(t) = self.shared.state.lock().unwrap().today.clone() {
+            return Some(t);
+        }
+        self.shared.want_once(Want::Today);
+        None
     }
 
     fn today_sections(&self) -> Vec<String> {
