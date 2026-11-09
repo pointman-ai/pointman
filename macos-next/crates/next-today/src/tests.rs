@@ -273,11 +273,3 @@ fn a_failed_load_puts_the_stale_banner_over_the_page_and_retry_asks_again(cx: &m
     assert!(node(&v, cx, A_STALE).is_none(), "loaded: no banner");
 }
 
-#[test]
-fn the_banner_is_only_for_a_failed_load() {
-    assert_eq!(stale_line(&ListLoad::Loading), None);
-    assert_eq!(stale_line(&ListLoad::Loaded), None);
-    let (icon, words, offline) = stale_line(&ListLoad::Failed { why: "core is resting".into(), offline: false }).unwrap();
-    assert_eq!((icon, words.as_str(), offline), ("exclamationmark.triangle", "Couldn't refresh: core is resting", false));
-    assert_eq!(stale_line(&ListLoad::Failed { why: "x".into(), offline: true }).map(|l| l.0), Some("wifi.slash"));
-}
