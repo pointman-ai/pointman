@@ -213,13 +213,15 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
         })
         // min_w_0: a long code line scrolls in its box, not widening the post past its panel
         .child(div().w_full().min_w_0().max_w(pt(COLUMN)).flex().gap(pt(10.)).child(gutter).child(body));
-    match (&item.new_day, item.side_replies) {
-        (None, None) => row.into_any_element(),
-        (day, replies) => div()
+    match (&item.new_day, item.new_posts, item.side_replies) {
+        (None, None, None) => row.into_any_element(),
+        (day, new, replies) => div()
             .w_full()
             .flex()
             .flex_col()
+            // the day, then the new-posts line, over the post (ThreadView.swift:1416)
             .when_some(day.as_ref(), |d, day| d.child(day_line(day, p)))
+            .when_some(new, |d, n| d.child(new_line(n, p)))
             .child(row)
             .when_some(replies, |d, n| d.child(replies_line(n, p)))
             .into_any_element(),
@@ -259,6 +261,20 @@ fn day_line(day: &str, p: &Palette) -> AnyElement {
         .child(line())
         .child(div().flex_none().typed(TypeStyle::Caption, p).font_weight(FontWeight::SEMIBOLD).text_color(p.dim).child(day.to_string()))
         .child(line())
+        .into_any_element()
+}
+
+/// Over the first post you hadn't read: a hairline in the accent at 70%, then "12 new" in caption bold accent, 16 pt
+/// in from the sides and 6 above and below (ReadPlace.swift's NewPostsDivider; Tone.new is the accent)
+fn new_line(n: usize, p: &Palette) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(pt(Space::S))
+        .px(pt(Space::L))
+        .py(pt(6.))
+        .child(div().flex_1().h(px(1.)).bg(alpha(p.accent, 0.7)))
+        .child(div().flex_none().typed(TypeStyle::Caption, p).font_weight(FontWeight::BOLD).text_color(p.accent).child(format!("{n} new")))
         .into_any_element()
 }
 

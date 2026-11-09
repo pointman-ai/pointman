@@ -127,6 +127,9 @@ pub struct Root {
     posts_view: Option<Entity<next_posts::ThreadView>>,
     posts_thread: Option<String>,
     posts_stale: bool,
+    /// a thread just opened from the list, and its unread count before opening marked it read: the posts view's
+    /// "N new" line (taken when the view is pointed at it)
+    opened_unread: Option<(String, i32)>,
     pub keys: Keys,
     pub settings: Settings,
     pub settings_seen: Option<std::time::SystemTime>,
@@ -263,6 +266,7 @@ impl Root {
             posts_view: None,
             posts_thread: None,
             posts_stale: false,
+            opened_unread: None,
             board,
             keys,
             settings_seen: Settings::mtime(),
@@ -473,6 +477,7 @@ impl Root {
         self.posts_stale = true;
         self.post_list.reset(self.posts.len());
         self.post_list.scroll_to(ListOffset { item_ix: self.posts.len().saturating_sub(1), offset_in_item: px(0.) });
+        self.opened_unread = Some((id.clone(), item.unread));
         if item.unread > 0 || item.mentions > 0 {
             self.board.borrow_mut().read(&id);
             if let Some(i) = self.items.get_mut(ix) {
@@ -2319,6 +2324,14 @@ impl Root {
             });
             self.reply_thread = Some(id.clone());
         }
+        // just opened from the list: the "N new" line over the first post you hadn't read, and the thread opens there
+        // (a post to land on, below, wins)
+        if let (Some((t, unread)), Some(v)) = (self.opened_unread.take(), self.posts_view.clone()) {
+            if t == id {
+                v.update(cx, |v, _| v.mark_new_in_draw(unread));
+                moved = true;
+            }
+        }
         self.posts_thread = Some(id);
         if let (Some(ix), Some(v)) = (self.reveal_post.take(), self.posts_view.clone()) {
             v.update(cx, |v, _| v.land_in_draw(ix));
@@ -2791,6 +2804,43 @@ mod tests {
             }
             draw(cx);
         }
+    }
+
+    /// A thread opened from the list with posts you haven't read has the "N new" line, from its unread count before
+    /// opening marked it read (ThreadView.swift:46); opened again, nothing is new and the line is gone.
+    #[gpui::test]
+    fn a_thread_opened_with_unread_posts_has_the_new_line(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (root, cx) = cx.add_window_view(|window, cx| Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx));
+        cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
+        let open = |cx: &mut gpui::VisualTestContext, t: &str| {
+            root.update(cx, |r, cx| {
+                let ix = r.items.iter().position(|i| i.thread.as_deref() == Some(t)).expect(t);
+                r.open_item(ix);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+        };
+        let line = |cx: &mut gpui::VisualTestContext| {
+            root.read_with(cx, |r, cx| r.posts_view().expect("the posts view").read(cx).new_line().map(|(p, n)| (p.to_string(), n)))
+        };
+        root.update(cx, |r, _| r.open_place(Place::Channel("ch_2".into())));
+        cx.run_until_parked();
+        // the fixture's Planning has 2 unread
+        let unread = root.read_with(cx, |r, _| r.items.iter().find(|i| i.thread.as_deref() == Some("thr_28818")).map(|i| i.unread));
+        assert_eq!(unread, Some(2));
+        open(cx, "thr_28818");
+        let (post, n) = line(cx).expect("the new line");
+        assert_eq!(n, 2, "it says the unread count from before opening");
+        let posts = board.borrow().posts("thr_28818");
+        let ix = posts.iter().position(|p| p.id == post).expect("over one of its posts");
+        assert!(ix + 2 <= posts.len() && ix + 5 > posts.len(), "near the newest: post {ix} of {}", posts.len());
+        open(cx, "thr_30001");
+        assert_eq!(line(cx), None, "a thread with nothing new has no line");
+        open(cx, "thr_28818");
+        assert_eq!(line(cx), None, "opened again: read, so no line");
     }
 
     #[gpui::test]

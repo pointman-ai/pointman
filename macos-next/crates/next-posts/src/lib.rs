@@ -69,6 +69,9 @@ pub struct ThreadView {
     /// the header's where-line: its channel's name and how many files its posts hold (ThreadView.swift:612)
     channel_title: String,
     files: usize,
+    /// the first post you hadn't read as the thread opened, and the thread's unread count then: the "N new" line goes
+    /// over it until another thread opens (ThreadView.swift's firstUnread and newCount)
+    new_mark: Option<(String, usize)>,
 }
 
 /// The screen: a thread's posts (the first thread of the first channel, until the app says which; the
@@ -138,6 +141,7 @@ impl ThreadView {
             side_of: None,
             channel_title: String::new(),
             files: 0,
+            new_mark: None,
         };
         v.load(thread);
         v
@@ -215,6 +219,7 @@ impl ThreadView {
         let s1 = gpui::frame_stats::span("open: fresh_ctx");
         self.ctx = Rc::new(self.fresh_ctx(thread));
         drop(s1);
+        self.new_mark = None;
         self.load(thread);
         self.status_changed(cx);
     }
@@ -338,6 +343,24 @@ impl ThreadView {
         }
     }
 
+    /// The thread's unread count as it opened, before opening marked it read (the app has it): the "N new" line goes
+    /// over the first post you hadn't read, and the thread opens there, as the Mac's does (ThreadView.swift:46). 0, or a
+    /// count the posts don't hold, puts no line. Call it after `open_in_draw`, from inside the same draw.
+    pub fn mark_new_in_draw(&mut self, unread: i32) {
+        let me = self.ctx.me.clone();
+        let mine = |p: &Post| p.author.as_option().is_some_and(|a| a.name == me || self.ctx.member_handle(&a.id, &a.name) == me);
+        let at = first_unread(&self.posts, unread.max(0) as usize, mine);
+        self.new_mark = at.map(|ix| (self.posts[ix].id.clone(), unread as usize));
+        if let Some(ix) = at {
+            self.list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: px(0.) });
+        }
+    }
+
+    /// the post the "N new" line is over, and its N
+    pub fn new_line(&self) -> Option<(&str, usize)> {
+        self.new_mark.as_ref().map(|(id, n)| (id.as_str(), *n))
+    }
+
     /// To the newest post: the list's end, exactly (as `land`)
     pub fn jump_to_latest(&mut self, cx: &mut Context<Self>) {
         self.list.scroll_to(gpui::ListOffset { item_ix: self.posts.len(), offset_in_item: px(0.) });
@@ -438,11 +461,22 @@ impl ThreadView {
         // a spawn's post is its card alone, and the post after one has its name and face (PostEntry.swift:48)
         let spawn = |p: &Post| p.blocks.iter().any(|b| matches!(b.family, Some(next_board::pb::__buffa::oneof::block::Family::Spawn(_))));
         let after_spawn = ix > 0 && spawn(&self.posts[ix - 1]);
-        let show_header = !spawn(&post) && (!same_before || after_spawn || quote.is_some() || new_day.is_some());
+        // the first post you hadn't read has the "N new" line over it, and its name and face (PostEntry.swift:50)
+        let new_posts = self.new_mark.as_ref().filter(|(id, _)| *id == post.id).map(|(_, n)| *n);
+        let show_header = !spawn(&post) && (!same_before || after_spawn || quote.is_some() || new_day.is_some() || new_posts.is_some());
         let in_side = self.side_of.is_some();
         let side_replies = (in_side && ix == 0).then(|| self.posts.len().saturating_sub(1));
-        Some(PostItem { post, activity, index: ix, show_header, quote, selected, new_day, in_side, side_replies, ctx: self.ctx.clone() })
+        Some(PostItem { post, activity, index: ix, show_header, quote, selected, new_day, new_posts, in_side, side_replies, ctx: self.ctx.clone() })
     }
+}
+
+/// The first post you haven't read (ReadPlace.swift's firstUnread): walking back from the newest, the `unread`-th post
+/// by someone else, as the board counts unread. None when there's nothing new, or the count doesn't fit the posts.
+fn first_unread(posts: &[Post], unread: usize, mine: impl Fn(&Post) -> bool) -> Option<usize> {
+    if unread == 0 {
+        return None;
+    }
+    posts.iter().enumerate().rev().filter(|(_, p)| !mine(p)).nth(unread - 1).map(|(ix, _)| ix)
 }
 
 impl Focusable for ThreadView {
@@ -940,6 +974,43 @@ mod tests {
         frame(cx, 500, 0, "the middle drawn again", &|cx| cx.update(|window, cx| window.draw(cx).clear()));
         frame(cx, 0, 8, "a jump to the oldest", &|cx| view.update(cx, |v, cx| v.land(0, cx)));
         frame(cx, 0, 0, "the oldest drawn again", &|cx| cx.update(|window, cx| window.draw(cx).clear()));
+    }
+
+    /// The "N new" line (ReadPlace.swift's firstUnread): over the unread-th post by someone else, counting back from the
+    /// newest, so your own posts in between don't count. That post has its name and face; a count of 0, or one the posts
+    /// don't hold, puts no line, and another thread's opening takes it away.
+    #[gpui::test]
+    fn the_new_line_is_over_the_first_post_you_hadnt_read(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        let marked = |v: &ThreadView| (0..v.posts.len()).filter_map(|i| v.item(i)).filter_map(|it| it.new_posts.map(|n| (it.index, n, it.show_header))).collect::<Vec<_>>();
+        view.update(cx, |v, _| {
+            // the fixture ends with 10 posts by velocity, after 2 of mine ("james")
+            v.mark_new_in_draw(11);
+            let found = marked(v);
+            assert_eq!(found.len(), 1, "one line: {found:?}");
+            let (ix, n, header) = found[0];
+            assert_eq!(n, 11, "it says the thread's unread count");
+            assert!(header, "the first unread post has its name and face");
+            let mine = |p: &Post| p.author.as_option().is_some_and(|a| a.name == "james");
+            let after = &v.posts[ix..];
+            assert_eq!(after.iter().filter(|p| !mine(p)).count(), 11, "11 posts by others from it to the newest");
+            assert!(after.iter().any(mine), "your own posts in between were passed over");
+            assert!(!mine(&v.posts[ix]), "the line is over someone else's post");
+
+            v.mark_new_in_draw(0);
+            assert!(marked(v).is_empty(), "nothing new: no line");
+            v.mark_new_in_draw(10_000);
+            assert!(marked(v).is_empty(), "a count the posts don't hold: no line");
+        });
+        view.update(cx, |v, cx| {
+            v.mark_new_in_draw(3);
+            assert_eq!(marked(v).len(), 1);
+            v.open_in_draw("thr_30003", cx);
+            assert!(marked(v).is_empty(), "another thread opened: the line goes");
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
     }
 
     #[gpui::test]

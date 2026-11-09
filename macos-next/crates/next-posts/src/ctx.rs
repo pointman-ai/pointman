@@ -177,6 +177,9 @@ pub struct PostItem {
     pub selected: bool,
     /// the first post of its day: "Today", "Yesterday", "Monday 3 November" in a divider over it
     pub new_day: Option<String>,
+    /// the first post you hadn't read when the thread opened: the thread's unread count then, for the "N new" line
+    /// over it (ReadPlace.swift's NewPostsDivider)
+    pub new_posts: Option<usize>,
     /// in a side thread's view: no "N replies ›" line under it (it's that thread); on its root, how many replies
     /// follow, for the "N replies" rule under it (SideThread.swift:333)
     pub in_side: bool,
