@@ -2918,13 +2918,24 @@ mod tests {
 
     /// Inbox and Needs you as panels (MainWindow.swift:733-743): a row per thread, saying why it's there as InboxWhy
     /// words it (a direct message, a mention of you, else new; Needs you's all waiting on you), where, who said its last
-    /// post and what, with the thread's number as Swift's Text prints it.
+    /// post and what, with the thread's number as Swift's Text prints it. The window's panels show the board as it is:
+    /// launching opens Today's first thread and reads it, so that one has left both lists.
     #[gpui::test]
     fn the_inbox_and_needs_you_panels_say_why_each_thread_is_there(cx: &mut TestAppContext) {
-        use super::list_panels::Which;
-        let (root, cx) = list_window(cx, next_board::fixture());
-        let mut inbox = root.read_with(cx, |r, _| r.panel_rows(Which::Inbox));
-        inbox.sort_by(|a, b| a.thread.cmp(&b.thread));
+        use super::list_panels::{PanelRow, Which};
+        // the rows as a panel makes them, from a board nothing has opened yet
+        let board = next_board::fixture();
+        let rows = |which: Which| -> Vec<PanelRow> {
+            let b = board.borrow();
+            let threads = match which {
+                Which::Inbox => b.inbox(),
+                Which::NeedsYou => b.needs_you(),
+            };
+            let mut rows: Vec<PanelRow> = threads.iter().map(|t| PanelRow::of(t, which, &*b)).collect();
+            rows.sort_by(|a, b| a.thread.cmp(&b.thread));
+            rows
+        };
+        let inbox = rows(Which::Inbox);
         let said: Vec<(&str, String, &str)> = inbox.iter().map(|r| (r.thread.as_str(), r.kind(), r.symbol())).collect();
         assert_eq!(
             said,
@@ -2944,10 +2955,19 @@ mod tests {
         assert_eq!(row("thr_28818").number(), "#28,818");
         assert_eq!(row("thr_31001").number(), "#31,001");
 
-        let mut needs: Vec<(String, &str, String)> =
-            root.read_with(cx, |r, _| r.panel_rows(Which::NeedsYou)).into_iter().map(|r| (r.thread, r.why, r.place)).collect();
-        needs.sort();
+        let needs: Vec<(String, &str, String)> = rows(Which::NeedsYou).into_iter().map(|r| (r.thread, r.why, r.place)).collect();
         assert_eq!(needs, vec![("thr_28818".into(), "needs", "#pm-velocity".into()), ("thr_35001".into(), "needs", "DM".into())]);
+
+        // launched, the window opens Today (Needs you's threads) on its first, Planning, and reads it
+        let (root, cx) = list_window(cx, board.clone());
+        assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"), "Today's first thread open");
+        let ids = |rows: Vec<PanelRow>| {
+            let mut ids: Vec<String> = rows.into_iter().map(|r| r.thread).collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(ids(root.read_with(cx, |r, _| r.panel_rows(Which::Inbox))), ["thr_17421", "thr_31001", "thr_35001"], "read, so not new");
+        assert_eq!(ids(root.read_with(cx, |r, _| r.panel_rows(Which::NeedsYou))), ["thr_35001"], "read, so not waiting");
     }
 
     /// Each list panel keeps its own state by its panel's key (For you or Pinned, the picked row), the Pinned list made
