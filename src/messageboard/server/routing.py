@@ -33,11 +33,13 @@ posts it decides; a side thread's or a reply's is judged and logged, but in shad
 stream (the main stream, or its side thread with that side thread's root), as v1 was trained and scored on WakeBench,
 and as the next model's data is built. The source of truth is the agent-router experiment: baseline.py's plan()
 (streams from boardlib.skey) for the state and the rule, combine.py's signals() for the case and the combiner's
-features, pipelines.py's route() and decide() for P1. Change those and this together. One rule is core's own: a post
-right after an extension robot's that named agents (a page comment @spacesheep hands on) continues with them, as after
-your own (`relays`, JEV-61). `plan` and `wakes` stay today's rule. **MB_ROUTER_INPUT=v3** shows up to 10 earlier posts of that stream (baseline.py with ROUTER_CONTEXT=fit), and the
-node drops the oldest while the route input is over 512 tokens (datasize/ctxfit.py's fit()), as the fit model was
-trained (JEV-47).
+features, pipelines.py's route() and decide() for P1. Change those and this together. A post right after an extension
+robot's that named agents (a page comment @spacesheep hands on) continues with them, as after your own (`relays`,
+JEV-61; baseline.relays()). **P1 v2** (JEV-64) adds two whole-thread signals, `wrec` and `hours`
+(scripts-editor/jev64_refit.py's extra()), refitted on the fit model's calibration-week scores (jev64_fit_p1v2.py
+writes routing_p1.json). `plan` and `wakes` stay today's rule. **MB_ROUTER_INPUT=v3** shows up to 10 earlier posts
+of that stream (baseline.py with ROUTER_CONTEXT=fit), and the node drops the oldest while the route input is over 512
+tokens (datasize/ctxfit.py's fit()), as the fit model was trained (JEV-47).
 
 **At most CANDIDATES_MAX candidates (`capped`, JEV-44):** a long thread offers every agent that ever posted in it (127
 in "Fine-tuning Jev", ~10 s a decision), and no training post offered more than 20. The node gets the rule's agents,
@@ -75,6 +77,8 @@ BACKUPS = ""                # MB_ROUTER_BACKUPS's default: agents the backup can
 INPUTS = ("v1", "v2", "v3") # MB_ROUTER_INPUT: what the model reads (model_input)
 EARLIER = {"v3": 10}        # the most earlier posts each input shows (bench_plan); the others show the previous one
 P1 = json.loads(Path(__file__).with_name("routing_p1.json").read_text(encoding="utf-8"))
+FEATS = ("last", "reply", "recency", "count", "named", "wrec", "hours")  # P1's signals, after the model's two (combine)
+HOURS_MAX = 72              # `hours` is capped here, and an agent with no post in the thread counts as this long ago
 
 
 def wakeable(conn) -> dict[str, dict]:
@@ -229,7 +233,7 @@ def bench_plan(conn, m, candidates: list[str], wake: dict[str, dict], earlier: i
     `capped`), and each one's signals for the combiner. The state shows the `earlier` posts before it in its stream,
     oldest first, each cut to 300 characters: the newest as "Previous post", the others as "Earlier post"."""
     root_id = m["thread_id"] or m["id"]
-    before = conn.execute("""SELECT m.id, m.body, m.side_of, a.handle, a.kind, a.extension FROM messages m
+    before = conn.execute("""SELECT m.id, m.body, m.side_of, m.created_at, a.handle, a.kind, a.extension FROM messages m
                              JOIN members a ON a.id = m.author_id
                              WHERE (m.id = ? OR m.thread_id = ?) AND m.id < ? AND m.deleted = 0 ORDER BY m.id""",
                           (root_id, root_id, m["id"])).fetchall()
@@ -246,12 +250,20 @@ def bench_plan(conn, m, candidates: list[str], wake: dict[str, dict], earlier: i
     case = case or ("no agent yet" if not rules else "one agent" if len(candidates) == 1 else "several agents")
     order = [q["handle"] for q in reversed(stream or before) if q["handle"] in wake]
     recency = {h: i for i, h in enumerate(dict.fromkeys(order))}
+    # P1 v2 (JEV-64): the same from the whole thread, side threads too, so a stale main-stream poster in a thread that
+    # talks in side threads doesn't keep `last` and `recency` to itself: its rank there, and hours since its newest post
+    seen = [q for q in before if q["handle"] in wake]
+    wrank = {h: i for i, h in enumerate(dict.fromkeys(q["handle"] for q in reversed(seen)))}
+    newest = {q["handle"]: q["created_at"] for q in seen}
     replied = conn.execute("SELECT a.handle FROM messages x JOIN members a ON a.id = x.author_id WHERE x.id = ?",
                            (m["reply_to"],)).fetchone() if m["reply_to"] else None
     named = {h for q in before if q["kind"] == "human" for h in MENTION.findall(q["body"] or "")}
     feats = {h: {"last": float(h in rules), "reply": float(replied is not None and h == replied[0]),
                  "recency": 1 / (1 + recency.get(h, 9)), "count": math.log1p(order.count(h)),
-                 "named": float(h in named)} for h in candidates}
+                 "named": float(h in named), "wrec": 1 / (1 + wrank.get(h, 9)),
+                 "hours": math.log1p(min((m["created_at"] - newest[h]) / 3600, HOURS_MAX) if h in newest
+                                     else HOURS_MAX)}
+             for h in candidates}
     title = conn.execute("SELECT title FROM messages WHERE id = ?", (root_id,)).fetchone()[0] or ""
     channel = conn.execute("SELECT name FROM channels WHERE id = ?", (m["channel_id"],)).fetchone()[0]
     author = conn.execute("SELECT handle FROM members WHERE id = ?", (m["author_id"],)).fetchone()[0]
@@ -422,7 +434,7 @@ def ask(conn, message_id: int) -> int | None:
 def combine(score: float, top: bool, f: dict) -> float:
     """P1's combiner: how likely a candidate is the one to answer, from the model's score and the rule's signals."""
     s = min(max(score, 1e-6), 1 - 1e-6)
-    x = [math.log(s / (1 - s)), float(top), f["last"], f["reply"], f["recency"], f["count"], f["named"]]
+    x = [math.log(s / (1 - s)), float(top), *(f[k] for k in FEATS)]
     return 1 / (1 + math.exp(-(P1["intercept"] + sum(c * v for c, v in zip(P1["coef"], x)))))
 
 
@@ -496,11 +508,14 @@ def settle(conn, job) -> None:
     answer, problem = _answer(db.loads(job["result"])) if job["status"] == "done" else \
         (None, job["message"] or "failed" if job["status"] == "failed" else f"cancelled: {job['message'] or 'by hand'}")
     m = conn.execute("SELECT created_at, side_of, reply_to FROM messages WHERE id = ?", (row["message_id"],)).fetchone()
+    signals = db.loads(row["signals"], {}) or {}
+    missing = sorted({k for f in signals["feats"].values() for k in FEATS if k not in f}) if answer is not None else []
+    if missing:   # asked by the core before (a post that waited across the deploy of P1 v2), so P1 can't read its row
+        answer, problem = None, f"asked before P1 v{P1['version']}: its row has no {', '.join(missing)}"
     if answer is None:
         conn.execute("UPDATE routing_log SET error = ?, decided_by = ? WHERE message_id = ?",
                      (problem[:300], "no answer" if decides(m) else None, row["message_id"]))
     else:
-        signals = db.loads(row["signals"], {}) or {}
         wake, online = wakeable(conn), needs.online_machines(conn)
         extra = signals.get("backups") or []                                # (none in a row asked before JEV-38)
         up = {h for h in {*signals["candidates"], *signals["rules"], *extra}  # a continuation's may not be candidates

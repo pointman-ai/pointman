@@ -173,8 +173,9 @@ def test_v1_reads_the_posts_own_stream_and_today_is_whom_it_wakes(env):
                           "New post, by @james: warmer please"]
     assert b["case"] == "several agents" and b["rules"] == ["scene"]
     assert b["feats"]["scene"] == {"last": 1.0, "reply": 1.0, "recency": 1.0, "count": pytest.approx(0.6931, abs=1e-4),
-                                   "named": 0.0}
+                                   "named": 0.0, "wrec": 0.5, "hours": pytest.approx(0, abs=0.01)}
     assert b["feats"]["editor"]["recency"] == 0.1 and b["feats"]["editor"]["count"] == 0.0   # not in this stream
+    assert b["feats"]["editor"]["wrec"] == 1.0                                               # newest in the thread
     assert routing.woken(conn, m, p, routing.wakeable(conn)) == ["scene"]
 
 
@@ -210,6 +211,32 @@ def test_a_post_after_a_relay_of_your_words_continues_with_the_agent_it_named(en
     assert b["case"] == "several agents" and b["rules"] == ["editor"]
 
 
+def test_p1_v2_reads_the_whole_thread_so_a_stale_main_stream_poster_doesnt_win(env):
+    """JEV-64 (thread 25460, post 43510): a thread that talks in side threads. Its main stream's newest agent post was
+    20 h old, and editor had answered in a side thread since. The stream's signals (last, recency, count) all favour
+    the stale poster, and v1's combiner woke it. P1 v2 also reads the whole thread, each agent's rank there and hours
+    since its newest post, and picks editor; given the stale poster's whole-thread signals, the same scores wouldn't."""
+    tid = thread(env)
+    stale = reply(env, tid, "(Sent here by mistake, please ignore.)", "scene")
+    conn = env["conn"]
+    with db.transaction(conn):
+        conn.execute("UPDATE messages SET created_at = created_at - 20 * 3600 WHERE id = ?", (stale,))
+        board.post(conn, env["general"], member_id(env, "editor"), "Charts are on the page.", thread_id=tid,
+                   reply_to=tid, side=True)
+    m = conn.execute("SELECT * FROM messages WHERE id = ?", (reply(env, tid, "can I get the loss too?"),)).fetchone()
+    p = routing.plan(conn, m["id"])
+    b = routing.bench_plan(conn, m, p["candidates"], routing.wakeable(conn))
+    assert b["case"] == "several agents" and b["rules"] == ["scene"]
+    s, e = b["feats"]["scene"], b["feats"]["editor"]
+    assert (s["last"], s["recency"], e["recency"], e["count"]) == (1.0, 1.0, 0.1, 0.0)      # the stream is scene's
+    assert (s["wrec"], e["wrec"]) == (0.5, 1.0)                                             # the thread, editor's
+    assert s["hours"] == pytest.approx(3.0445, abs=0.01) and e["hours"] == pytest.approx(0, abs=0.01)   # log1p(20)
+    scores, up = {"scene": 0.3, "editor": 0.4}, {"scene", "editor"}
+    assert routing.decide(b["case"], b["rules"], b["candidates"], b["feats"], 0.9, scores, up)["pick"] == ["editor"]
+    as_stale = dict(b["feats"], editor=dict(e, wrec=s["wrec"], hours=s["hours"]))
+    assert routing.decide(b["case"], b["rules"], b["candidates"], as_stale, 0.9, scores, up)["pick"] == ["scene"]
+
+
 def test_a_post_goes_to_its_node_and_p1_decides_when_it_answers(env, monkeypatch):
     nodes(monkeypatch)
     path = env["data"] / "board.db"
@@ -235,8 +262,8 @@ def test_a_post_goes_to_its_node_and_p1_decides_when_it_answers(env, monkeypatch
     assert env["c"].get(f"/v1/workspaces/ws_1/jobs/job_{job['id']}", headers=env["james"]).status_code == 404
     assert routing.ask_once(path, cursor)[1] == 0        # asked once
 
-    # the model's top is scene, but the combiner weighs editor's being the last to post: P1 picks editor
-    answer(env, job["id"], p_reply=0.9, scores={"scene": 0.8, "editor": 0.3}, desc_source={"model": 1, "core": 1})
+    # the model's top is scene by a little, but the combiner weighs editor's being the last to post: P1 picks editor
+    answer(env, job["id"], p_reply=0.9, scores={"scene": 0.55, "editor": 0.45}, desc_source={"model": 1, "core": 1})
     row = logged(env, mid)
     assert row["wakes"] == ["editor"] and row["case"] == "several agents" and row["input"] == "v1"
     assert row["gate_says"] is True and row["pick"] == ["editor"] and row["pick_online"] is True and not row["backup"]
@@ -508,7 +535,7 @@ def test_router_input_takes_v1_v2_or_v3(monkeypatch):
     assert routing.deciding()
 
 
-FEATS = {"last": 0.0, "reply": 0.0, "recency": 0.1, "count": 0.0, "named": 0.0}
+FEATS = {"last": 0.0, "reply": 0.0, "recency": 0.1, "count": 0.0, "named": 0.0, "wrec": 0.1, "hours": 4.2905}
 
 
 # ---------------------------------------------------------------- the router decides wakes (JEV-58)
@@ -722,20 +749,43 @@ def test_p1_by_case():
     assert off["pick"] == ["a"] and off["backup"] == "c" and set(off["combined"]) == {"a", "b"}
 
 
-def test_p1s_combiner_as_the_bench_fitted_it():
-    """A WakeBench post (handles renamed) where the model's top score was wrong and P1 was right: the rule's last
-    poster, k, over the model's top, f."""
-    cands = list("abcdefghijk")
-    scores = dict(zip(cands, [0.0032323566265404224, 0.012679392471909523, 0.044052593410015106, 0.01670680195093155,
-                              0.01167208794504404, 0.6956644058227539, 0.005433360580354929, 0.018193962052464485,
-                              0.0073358891531825066, 0.0022077206522226334, 0.6322472095489502]))
-    recency = [0.09090909090909091, 0.3333333333333333, 0.16666666666666666, 0.1111111111111111, 0.1, 0.5, 0.25, 0.125,
-               0.14285714285714285, 0.2, 1.0]
-    count = [2.1972245773362196, 5.455321115357702, 2.772588722239781, 3.295836866004329, 1.0986122886681098,
-             5.768320995793772, 3.9889840465642745, 1.0986122886681098, 2.0794415416798357, 2.1972245773362196,
-             2.3978952727983707]
-    feats = {h: {"last": float(h == "k"), "reply": 0.0, "recency": recency[i], "count": count[i],
-                 "named": float(h != "i")} for i, h in enumerate(cands)}
-    d = routing.decide("several agents", ["k"], cands, feats, 0.9991470594402315, scores, set(cands))
-    assert d["pick"] == ["k"] and max(d["combined"], key=d["combined"].get) == "k"
-    assert routing.P1["coef"][0] == pytest.approx(0.3348323819564265) and routing.P1["cutoff"] == 0.05
+def test_p1s_combiner_as_it_was_refitted():
+    """A held-out test-week post (handles renamed) that P1 v2 gets right and v1 got wrong: the rule's last poster, b,
+    had the model's top score by a hair, and v1's weight on recency (3.45) kept it; a, whom the person had named
+    earlier in the thread, answered. v2, fitted on the fit model's scores, trusts the model and `named` more."""
+    feats = {"a": {"last": 0.0, "reply": 0.0, "recency": 0.5, "count": 1.0986, "named": 1.0,
+                   "wrec": 0.5, "hours": 0.0406},
+             "b": {"last": 1.0, "reply": 0.0, "recency": 1.0, "count": 0.6931, "named": 0.0,
+                   "wrec": 1.0, "hours": 0.0313},
+             "c": {"last": 0.0, "reply": 0.0, "recency": 0.1, "count": 0.0, "named": 0.0,
+                   "wrec": 0.3333, "hours": 0.1429}}
+    d = routing.decide("several agents", ["b"], list(feats), feats, 0.9, {"a": 0.6942, "b": 0.707, "c": 0.0442},
+                       set(feats))
+    assert d["pick"] == ["a"] and d["combined"] == {"a": 0.591, "b": 0.538, "c": 0.014}
+    assert routing.P1["version"] == 2 and routing.P1["model"] == "jev-v3-fit" and routing.P1["cutoff"] == 0.05
+    assert routing.P1["coef"][0] == pytest.approx(0.6924, abs=1e-4)
+    assert len(routing.P1["coef"]) == 2 + len(routing.FEATS) == len(routing.P1["features"])
+
+
+def test_a_row_asked_before_p1_v2_gets_no_decision(env, monkeypatch):
+    """A post asked by the core before P1 v2's deploy, answered after it: its row has no whole-thread signals, so P1
+    makes no decision on it and the row says why; its wakes go by today's rule, as for any post with no answer."""
+    monkeypatch.setenv("MB_ROUTER_NODES", "1")
+    nodes(monkeypatch)
+    path = env["data"] / "board.db"
+    tid = thread(env)
+    cursor, _ = routing.ask_once(path, None)
+    reply(env, tid, "Relit the loft.", "scene")
+    reply(env, tid, "Cut is ready.", "editor")
+    asked = reply(env, tid, "what's the latest?")
+    routing.ask_once(path, cursor)
+    conn = env["conn"]
+    signals = json.loads(conn.execute("SELECT signals FROM routing_log WHERE message_id = ?", (asked,)).fetchone()[0])
+    old = dict(signals, feats={h: {k: v for k, v in f.items() if k not in ("wrec", "hours")}
+                               for h, f in signals["feats"].items()})
+    with db.transaction(conn):
+        conn.execute("UPDATE routing_log SET signals = ? WHERE message_id = ?", (json.dumps(old), asked))
+    answer(env, job_of(env, asked)["id"], p_reply=0.9, scores={"scene": 0.999, "editor": 0.01})
+    row = logged(env, asked)
+    assert row["error"] == "asked before P1 v2: its row has no hours, wrec" and row["pick"] is None
+    assert row["decided_by"] == "no answer"
