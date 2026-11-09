@@ -1367,7 +1367,8 @@ impl Root {
                         )
                     })
                     .child(div().relative().flex_1().w_full().min_h_0().children(slot.posts_view.clone()))
-                    .child(div().relative().border_t_1().border_color(p.edge).child(slot.reply.clone()));
+                    // no line over the reply box: under the posts, the at-work bar, then the composer (ThreadView.swift)
+                    .child(div().relative().child(slot.reply.clone()));
                 (title, col.into_any_element())
             }
             Some(Panel::Project(v)) => ("Project".into(), v.clone().into_any_element()),
