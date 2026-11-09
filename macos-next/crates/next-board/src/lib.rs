@@ -1211,6 +1211,12 @@ impl FixtureBoard {
             FixtureMode::Empty => {
                 self.pins = Some(vec![]);
                 self.threads.clear();
+                // no threads, so none counted and nothing unread: the list says "No threads yet", not Loading…
+                for c in &mut self.channels {
+                    c.thread_count = 0;
+                    c.unread = 0;
+                    c.mentions = 0;
+                }
                 self.today.clear();
                 self.projects.clear();
                 self.tasks.clear();
@@ -1219,6 +1225,8 @@ impl FixtureBoard {
             }
             FixtureMode::Loading => {
                 self.pins = None;
+                // the channels keep their counts, their threads not sent yet: each list says Loading…
+                self.threads.clear();
                 self.today_unread = true;
                 self.machines.status = None;
                 self.machines.health = None;
@@ -2520,7 +2528,7 @@ mod tests {
         assert_eq!(FixtureMode::from_env(Some("nope")), FixtureMode::Full);
     }
 
-    /// POINTMAN_NEXT_FIXTURE=empty: no pins, no projects, no channel with a thread, and every Today section but the rings
+    /// POINTMAN_NEXT_FIXTURE=empty: no pins, no projects, no channel with a thread (none counted or unread), and every Today section but the rings
     /// with nothing in it (the todos keep their Add field).
     #[test]
     fn the_empty_fixture_has_nothing_in_its_lists() {
@@ -2528,6 +2536,7 @@ mod tests {
         assert_eq!(b.pins(), Some(vec![]));
         assert!(b.projects().is_empty());
         assert!(!b.channels().is_empty() && b.channels().iter().all(|c| b.threads(&c.id).is_empty()));
+        assert!(b.channels().iter().all(|c| c.thread_count == 0 && c.unread == 0 && c.mentions == 0), "none counted, none unread");
         assert!(b.inbox().is_empty() && b.needs_you().is_empty());
         let page = b.today().expect("read");
         let sections: Vec<serde_json::Value> = page.sections.iter().map(|s| serde_json::to_value(s).unwrap()).collect();
@@ -2539,12 +2548,15 @@ mod tests {
         assert!(sections[3]["blocks"][0]["list"]["items"].as_array().is_none_or(|a| a.is_empty()), "nothing done today");
     }
 
-    /// POINTMAN_NEXT_FIXTURE=loading: Today, your todos' days, pins and Machines' status never read; the rest as it is.
+    /// POINTMAN_NEXT_FIXTURE=loading: Today, your todos' days, pins, Machines' status and the channels' threads (counted) never read;
+    /// the rest as it is.
     #[test]
     fn the_loading_fixture_reads_nothing_yet() {
         let b = FixtureBoard::new().with_mode(FixtureMode::Loading);
         assert!(b.today().is_none() && b.todo_days().is_none() && b.pins().is_none());
         assert!(b.workspace_status().is_none() && b.health().is_none());
+        let pm = b.channels().into_iter().find(|c| c.id == "ch_2").expect("pm-velocity");
+        assert!(pm.thread_count == 4 && b.threads("ch_2").is_empty(), "counted, not sent yet");
         assert_eq!(b.projects().len(), 4);
         let full = FixtureBoard::new().with_mode(FixtureMode::Full);
         assert!(full.today().is_some() && full.pins().is_some_and(|p| !p.is_empty()));
