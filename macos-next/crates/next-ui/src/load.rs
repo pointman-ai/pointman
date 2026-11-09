@@ -2,7 +2,7 @@
 //! LoadFailure's words, and StaleBanner over what's still shown after a refresh failed. The thread list and Today use
 //! the one banner.
 
-use gpui::{AnyElement, App, ClickEvent, ElementId, FontWeight, IntoElement, Window, div, prelude::*};
+use gpui::{App, ClickEvent, Div, ElementId, FontWeight, Window, div, prelude::*};
 use next_theme::tokens::{Space, TypeStyle, Typed, pt};
 use next_theme::{Palette, icon};
 
@@ -46,13 +46,14 @@ impl LoadFailure {
 /// StaleBanner (LoadStates.swift:247), over what a screen still shows after its refresh failed: offline's words by a grey
 /// symbol (nothing failed), else "Couldn't refresh: <why>" by a red one; Retry, semibold in the accent (Tone.new). The
 /// footnote, on the bar, a line under it. `id` is Retry's; `why` and `offline` as the board's ListLoad::Failed has them.
+/// A plain div, so a screen can shape it: Today rounds it (Today.swift:189), the list doesn't.
 pub fn stale_banner(
     id: impl Into<ElementId>,
     why: &str,
     offline: bool,
     p: &Palette,
     on_retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> AnyElement {
+) -> Div {
     let failure = LoadFailure::of(why, offline);
     div()
         .flex_none()
@@ -78,7 +79,6 @@ pub fn stale_banner(
                 .child("Retry")
                 .on_click(on_retry),
         )
-        .into_any_element()
 }
 
 #[cfg(test)]
