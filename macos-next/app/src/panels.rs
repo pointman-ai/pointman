@@ -100,6 +100,8 @@ fn panel_symbol(panel: Option<&Panel>) -> &'static str {
         Some(Panel::Terminal(..)) => "apple.terminal",
         Some(Panel::Pinned(_)) => "pin",
         Some(Panel::Machines(_)) => "desktopcomputer",
+        Some(Panel::Inbox) => "tray",
+        Some(Panel::NeedsYou) => "hand.point.up.left",
         Some(Panel::Kept(c)) => kind_symbol(c.get("kind").and_then(|k| k.as_str()).unwrap_or_default()),
     }
 }
@@ -235,8 +237,8 @@ pub const ROWS: [(Kind, &str, Option<&str>); 14] = [
     (Kind::Terminal, "Terminal", None),
     (Kind::File, "File", Some("from a post's file")),
     (Kind::Artifact, "Artifact", Some("from a post's file")),
-    (Kind::Inbox, "Inbox", Some("not in Next yet")),
-    (Kind::NeedsYou, "Needs you", Some("not in Next yet")),
+    (Kind::Inbox, "Inbox", None),
+    (Kind::NeedsYou, "Needs you", None),
     (Kind::Machines, "Machines", None),
     (Kind::Usage, "Telemetry", Some("not in Next yet")),
     (Kind::Pinned, "Pinned", None),
@@ -272,6 +274,10 @@ pub enum Panel {
     Pinned(Entity<next_pinned::PinnedView>),
     /// your machines: what's wrong first, each with its nodes (ThreadListView.swift's MachinesListView), read-only
     Machines(Entity<next_machines::MachinesView>),
+    /// the Inbox (an Inbox panel on its own list): list.rs draws it and keeps its state under the panel's key
+    Inbox,
+    /// Needs you (an Inbox panel on its Needs you list), as the Inbox
+    NeedsYou,
     /// a side thread in a panel of its own (moved out of its thread's, ⇧⌘O)
     Side(Side),
     /// a panel the Mac app left that Next can't show yet (a terminal, a file, a page…): kept as it came, so saving the
@@ -409,8 +415,9 @@ impl Panels {
             Panel::Terminal(v, _) => Some(v.focus_handle(cx)),
             Panel::Pinned(v) => Some(v.focus_handle(cx)),
             Panel::Machines(v) => Some(v.focus_handle(cx)),
-            // a side thread's keys are its own (sides::side_key), the window's go on
-            Panel::Thread(_) | Panel::Kept(_) | Panel::Side(_) => None,
+            // a side thread's keys are its own (sides::side_key), the window's go on; the Inbox's and Needs you's
+            // come with their rows' keys (list.rs)
+            Panel::Thread(_) | Panel::Kept(_) | Panel::Side(_) | Panel::Inbox | Panel::NeedsYou => None,
         }
     }
 
@@ -604,6 +611,10 @@ impl Root {
         }
         let tile = tile.unwrap_or(self.panels.tiles.focused);
         let key = self.panels.key_of(tile);
+        // an Inbox or Needs you panel's own state (its list, its rows) goes with it: Reopen starts it afresh
+        if let Some(k) = key.as_deref().filter(|k| matches!(self.panels.held.get(*k), Some(Panel::Inbox | Panel::NeedsYou))) {
+            self.drop_list_panel(k);
+        }
         let typing = self.reply.focus_handle(cx).is_focused(window);
         // the active thread panel goes: another thread panel takes the window's views, if there is one
         if key.is_some() && key == self.panels.active {
@@ -755,6 +766,8 @@ impl Root {
                 Root::watch_machines(&v, window, cx);
                 Panel::Machines(v)
             }
+            Kind::Inbox => Panel::Inbox,
+            Kind::NeedsYou => Panel::NeedsYou,
             _ => return None,
         };
         Some(panel)
@@ -1402,6 +1415,8 @@ impl Root {
             Some(Panel::Terminal(v, _)) => (terminals::panel_title(v, cx), v.clone().into_any_element()),
             Some(Panel::Pinned(v)) => ("Pinned".into(), v.clone().into_any_element()),
             Some(Panel::Machines(v)) => ("Machines".into(), v.clone().into_any_element()),
+            Some(Panel::Inbox) => ("Inbox".into(), self.inbox_panel(key.as_deref().unwrap_or_default(), cx)),
+            Some(Panel::NeedsYou) => ("Needs you".into(), self.needs_you_panel(key.as_deref().unwrap_or_default(), cx)),
             Some(Panel::Side(s)) => ("Side thread".into(), self.side_element(s, id, false, cx)),
             Some(Panel::Kept(c)) => {
                 let title = kept::title(c);
@@ -1879,7 +1894,8 @@ impl Root {
                     out.extend(terminals::panel_pane(v, cx));
                     continue;
                 }
-                Panel::Kept(_) => continue,
+                // drawn in the window's own scope (list.rs, in Root)
+                Panel::Kept(_) | Panel::Inbox | Panel::NeedsYou => continue,
                 Panel::Thread(Some(slot)) => {
                     out.extend(slot.posts_view.as_ref().map(|v| v.entity_id()));
                     out.push(slot.reply.entity_id());
@@ -1949,6 +1965,8 @@ impl Root {
                 Some(Panel::Panes(_)) => "Extensions".into(),
                 Some(Panel::Pinned(_)) => "Pinned".into(),
                 Some(Panel::Machines(_)) => "Machines".into(),
+                Some(Panel::Inbox) => "Inbox".into(),
+                Some(Panel::NeedsYou) => "Needs you".into(),
                 Some(Panel::Side(_)) => "Side thread".into(),
                 Some(Panel::Terminal(v, _)) => match terminals::panel_shows(v, cx) {
                     Some(_) => format!("Terminal: {}", terminals::panel_title(v, cx)),
@@ -2714,6 +2732,8 @@ impl Root {
             Panel::Panes(_) => What::Extensions,
             Panel::Pinned(_) => What::Pinned,
             Panel::Machines(_) => What::Machines,
+            Panel::Inbox => What::Inbox,
+            Panel::NeedsYou => What::NeedsYou,
             Panel::Side(s) => What::Side(s.thread.clone(), s.root.clone()),
             Panel::Terminal(v, came) => {
                 let spec = terminals::panel_spec(v, cx);
@@ -2862,6 +2882,12 @@ impl Root {
             .find(|(id, w)| id == focused && (matches!(w, What::Thread(_)) || fill.is_some()))
             .or_else(|| whats.iter().find(|(_, w)| matches!(w, What::Thread(_))))
             .map(|(id, _)| id.clone());
+        // the Inbox and Needs you panels' own state goes with them: the new panels' keys start again from panel:1
+        let lists: Vec<String> =
+            self.panels.held.iter().filter(|(_, p)| matches!(p, Panel::Inbox | Panel::NeedsYou)).map(|(k, _)| k.clone()).collect();
+        for k in lists {
+            self.drop_list_panel(&k);
+        }
         let mut panels = Panels::new();
         panels.tiles = Tiles::new();
         panels.held.clear();
@@ -2963,6 +2989,8 @@ impl Root {
                     What::Extensions => self.make_panel(Kind::Extensions, window, cx),
                     What::Pinned => self.make_panel(Kind::Pinned, window, cx),
                     What::Machines => self.make_panel(Kind::Machines, window, cx),
+                    What::Inbox => self.make_panel(Kind::Inbox, window, cx),
+                    What::NeedsYou => self.make_panel(Kind::NeedsYou, window, cx),
                     What::Traces => self.make_panel(Kind::Traces, window, cx),
                     What::Trace(t) => Some(self.trace_panel(t.clone(), window, cx)),
                     What::Terminal(_) => self.terminal_panel(panel.content.clone(), window, cx),
@@ -3037,6 +3065,22 @@ impl Root {
             }
         }
     }
+}
+
+// TEMP-LIST-STUB: stand-ins for list.rs's inbox_panel, needs_you_panel and drop_list_panel (loupe/vel63-list), so this
+// builds before that lands. Deleted in the merge that brings the real ones.
+impl Root {
+    pub(super) fn inbox_panel(&mut self, _key: &str, cx: &mut Context<Self>) -> AnyElement {
+        let p = palette(cx).clone();
+        unavailable(&p, "tray", "Inbox", "list.rs draws it".into()).into_any_element()
+    }
+
+    pub(super) fn needs_you_panel(&mut self, _key: &str, cx: &mut Context<Self>) -> AnyElement {
+        let p = palette(cx).clone();
+        unavailable(&p, "hand.point.up.left", "Needs you", "list.rs draws it".into()).into_any_element()
+    }
+
+    pub(super) fn drop_list_panel(&mut self, _key: &str) {}
 }
 
 #[cfg(test)]
@@ -3797,6 +3841,50 @@ mod tests {
         // kept as the Mac app keeps it
         let kept = root.read_with(cx, |r, cx| r.panels.tiles.leaves().iter().find_map(|t| r.panel_content(t, cx).filter(|c| c.get("list").is_some())));
         assert_eq!(kept.map(serde_json::Value::Object), Some(serde_json::json!({"kind": "inbox", "list": "pinned"})));
+    }
+
+    /// What goes here?'s Inbox and Needs you (the Mac app's Inbox panel on its own list and on Needs you): each opens
+    /// its panel, named in the window's tree, kept as the Mac app keeps it, and comes back so from a layout.
+    #[gpui::test]
+    fn the_inbox_and_needs_you_rows_open_their_panels_kept_as_the_mac_app_keeps_them(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        let pick = |word: &str, cx: &mut VisualTestContext| {
+            act(&root, cx, "panels.split_right");
+            for k in word.chars().map(|c| c.to_string()).chain(["enter".to_string()]) {
+                cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&Keystroke::parse(&k).unwrap(), window, cx)));
+            }
+            draw(cx);
+        };
+        pick("inbox", cx);
+        root.read_with(cx, |r, _| assert!(matches!(r.panels.focused_panel(), Some(Panel::Inbox)), "an Inbox panel: {}", r.status));
+        pick("needs", cx);
+        root.read_with(cx, |r, _| assert!(matches!(r.panels.focused_panel(), Some(Panel::NeedsYou)), "a Needs you panel: {}", r.status));
+        let window = root.read_with(cx, |r, _| r.window_id);
+        for name in ["Panel: Inbox", "Panel: Needs you"] {
+            let named = cx.update(|_, cx| next_ui::a11y::nodes(cx, window).iter().any(|(_, n)| n.label() == Some(name)));
+            assert!(named, "{name}, in the window's tree");
+        }
+        let kept = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |r, cx| {
+                r.panels.tiles.leaves().iter().filter_map(|t| r.panel_content(t, cx)).filter(|c| c.get("kind").and_then(Value::as_str) == Some("inbox")).map(Value::Object).collect::<Vec<_>>()
+            })
+        };
+        let swift = [serde_json::json!({"kind": "inbox"}), serde_json::json!({"kind": "inbox", "list": "needs_you"})];
+        assert_eq!(kept(cx), swift, "as PanelContent.list(.inbox) and .list(.needsYou)");
+        // the window's panels put back from what was kept: the same two panels
+        cx.update(|window, cx| {
+            root.update(cx, |r, cx| {
+                let saved = r.saved_panels(cx);
+                r.show_tree(&saved.tree, &saved.focused, None, window, cx);
+            })
+        });
+        draw(cx);
+        root.read_with(cx, |r, _| {
+            let held: Vec<&Panel> = r.panels.tiles.leaves().iter().filter_map(|t| t.content.key().and_then(|k| r.panels.held.get(&k))).collect();
+            assert_eq!(held.iter().filter(|p| matches!(p, Panel::Inbox)).count(), 1, "the Inbox, back");
+            assert_eq!(held.iter().filter(|p| matches!(p, Panel::NeedsYou)).count(), 1, "Needs you, back");
+        });
+        assert_eq!(kept(cx), swift);
     }
 
     /// The sidebar's Pinned and Machines rows (the Mac app's panel rows): clicked in the accessibility tree, the panel
