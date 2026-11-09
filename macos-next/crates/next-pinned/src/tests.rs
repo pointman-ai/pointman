@@ -57,7 +57,7 @@ fn your_pins_newest_first_each_a_row_with_its_author_words_and_where(cx: &mut Te
     let (v, _, _, cx) = shown(cx, |_| {});
     let n = nodes(&v, cx);
     let get = |id: u64| n.iter().find(|(x, _)| *x == id).map(|(_, x)| x.clone()).unwrap_or_else(|| panic!("no node {id}"));
-    assert_eq!(get(A_HEADER).label(), Some("Pinned, 6 pinned"));
+    assert_eq!(get(A_ROOT).label(), Some("Pinned, 6 pinned"), "the panel's title and subtitle");
     let list = get(A_LIST);
     assert_eq!((list.role(), list.author_id()), (Role::List, Some("pinned-list")));
     let rows: Vec<Node> = list.children().iter().map(|c| get(c.0)).collect();
@@ -225,7 +225,7 @@ fn one_unpinned_elsewhere_moves_the_selection_to_the_one_in_its_place(cx: &mut T
     let n = nodes(&v, cx);
     let empty = n.iter().find(|(id, _)| *id == A_EMPTY).map(|(_, x)| x.clone()).unwrap();
     assert_eq!((empty.label(), empty.description()), (Some(EMPTY_TITLE), Some(EMPTY_NOTE)));
-    assert_eq!(n.iter().find(|(id, _)| *id == A_HEADER).and_then(|(_, x)| x.label().map(str::to_string)).as_deref(), Some("Pinned"));
+    assert_eq!(n.iter().find(|(id, _)| *id == A_ROOT).and_then(|(_, x)| x.label().map(str::to_string)).as_deref(), Some("Pinned"));
     cx.simulate_keystrokes("j enter");
     assert_eq!(picked(&v, cx), None, "nothing to move to");
 }
