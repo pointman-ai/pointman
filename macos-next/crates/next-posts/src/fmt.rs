@@ -18,6 +18,33 @@ pub fn time(seconds: i64, now: i64) -> String {
     }
 }
 
+/// "08:30": a post's time beside its name, its day in the divider above it (Format.swift:72's Fmt.time)
+pub fn clock(seconds: i64) -> String {
+    jiff::Timestamp::from_second(seconds).map(|t| t.to_zoned(jiff::tz::TimeZone::system()).strftime("%H:%M").to_string()).unwrap_or_default()
+}
+
+/// The day a post fell on here, as the divider over a day's first post says it (Format.swift:65's Fmt.day): "Today",
+/// "Yesterday", else "Monday 3 November".
+pub fn day(seconds: i64, now: i64) -> String {
+    let zone = jiff::tz::TimeZone::system();
+    let (Ok(at), Ok(now)) = (jiff::Timestamp::from_second(seconds), jiff::Timestamp::from_second(now)) else {
+        return String::new();
+    };
+    let (at, now) = (at.to_zoned(zone.clone()).date(), now.to_zoned(zone).date());
+    if at == now {
+        "Today".into()
+    } else if now.yesterday().is_ok_and(|y| y == at) {
+        "Yesterday".into()
+    } else {
+        at.strftime("%A %-d %B").to_string()
+    }
+}
+
+/// the day a time fell on here, to compare two posts' days
+pub fn date_of(seconds: i64) -> Option<jiff::civil::Date> {
+    jiff::Timestamp::from_second(seconds).ok().map(|t| t.to_zoned(jiff::tz::TimeZone::system()).date())
+}
+
 /// the time in full, for a tooltip and the accessibility tree
 pub fn full(seconds: i64) -> String {
     jiff::Timestamp::from_second(seconds)

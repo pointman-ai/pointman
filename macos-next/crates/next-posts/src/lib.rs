@@ -180,7 +180,7 @@ impl ThreadView {
             if b.contains(&pos) {
                 let time = self.item(ix).filter(|i| !i.show_header).map(|_| {
                     let at = self.posts[ix].created_at.as_option().map(|t| t.seconds).unwrap_or(0);
-                    fmt::time(at, fmt::now())
+                    fmt::clock(at)
                 });
                 return Some(hover::HoverRow { ix, bounds: b, time });
             }
@@ -419,7 +419,10 @@ impl ThreadView {
         });
         let activity = self.activity.iter().find(|a| a.post.as_option().is_some_and(|p| p.id == post.id)).cloned();
         let selected = self.selected == Some(ix);
-        Some(PostItem { post, activity, index: ix, show_header: !same_before || quote.is_some(), quote, selected, ctx: self.ctx.clone() })
+        // a day's first post has the day over it (ThreadView.swift:1416), and its name and face
+        let new_day = (ix == 0 || fmt::date_of(at(&self.posts[ix - 1])) != fmt::date_of(at(&post))).then(|| fmt::day(at(&post), fmt::now()));
+        let show_header = !same_before || quote.is_some() || new_day.is_some();
+        Some(PostItem { post, activity, index: ix, show_header, quote, selected, new_day, ctx: self.ctx.clone() })
     }
 }
 

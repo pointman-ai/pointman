@@ -2,7 +2,7 @@
 //! reactions and its side-thread line.
 
 
-use gpui::{AnyElement, FontWeight, IntoElement, SharedString, div, prelude::*, rems};
+use gpui::{AnyElement, FontWeight, IntoElement, SharedString, div, prelude::*, px, rems};
 use next_theme::tokens::{Fill, Space, TypeStyle, Typed, alpha, pt};
 use next_theme::{Palette, palette};
 use next_ui::track;
@@ -47,7 +47,6 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
     let base = base_of(item.index);
     ctx.seen.borrow_mut().insert(base, item.index);
     let bx = Bx { ctx, p: &p, post: &post.id, base, index: item.index };
-    let now = fmt::now();
     let at = post.created_at.as_option().map(|t| t.seconds).unwrap_or(0);
     let author = post.author.as_option();
     let handle = author.map(|a| ctx.member_handle(&a.id, &a.name)).unwrap_or_default();
@@ -64,7 +63,7 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
         .gap(pt(6.))
         .child(div().typed(TypeStyle::Headline, &p).child(name.clone()))
         .when(robot, |d| d.child(tag(&p, "BOT")))
-        .child(div().mono(TypeStyle::Caption).text_color(p.dim).child(fmt::time(at, now)))
+        .child(div().mono(TypeStyle::Caption).text_color(p.dim).child(fmt::clock(at)))
         .when(post.edited_at.as_option().is_some(), |d| d.child(div().typed(TypeStyle::Caption2, &p).text_color(p.faint).child("edited")));
 
     // its tasks and links show while it's selected; at rest a post has its author, time, words and blocks
@@ -195,10 +194,10 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
             .pt(pt(3.))
             .mono(TypeStyle::Caption2)
             .text_color(with_alpha(p.dim, 0.0))
-            .child(fmt::time(at, now))
+            .child(fmt::clock(at))
             .into_any_element()
     };
-    div()
+    let row = div()
         .id(id)
         .group(SharedString::from(format!("g-{}", post.id)))
         .relative()
@@ -213,7 +212,26 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
         .when(pinned.is_some(), |d| {
             d.bg(alpha(p.pinned, Fill::PINNED)).child(div().absolute().left_0().top_0().bottom_0().w(pt(3.)).bg(p.pinned))
         })
-        .child(div().w_full().max_w(pt(COLUMN)).flex().gap(pt(10.)).child(gutter).child(body))
+        .child(div().w_full().max_w(pt(COLUMN)).flex().gap(pt(10.)).child(gutter).child(body));
+    match &item.new_day {
+        Some(day) => div().flex().flex_col().child(day_line(day, &p)).child(row).into_any_element(),
+        None => row.into_any_element(),
+    }
+}
+
+/// Over a day's first post: a hairline, the day in caption semibold secondary, a hairline (ThreadView.swift:1281's
+/// DayDivider)
+fn day_line(day: &str, p: &Palette) -> AnyElement {
+    let line = || div().flex_1().h(px(1.)).bg(alpha(p.text, 0.1));
+    div()
+        .flex()
+        .items_center()
+        .gap(pt(Space::S))
+        .px(pt(Space::L))
+        .py(pt(Space::S))
+        .child(line())
+        .child(div().flex_none().typed(TypeStyle::Caption, p).font_weight(FontWeight::SEMIBOLD).text_color(p.dim).child(day.to_string()))
+        .child(line())
         .into_any_element()
 }
 
