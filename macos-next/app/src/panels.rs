@@ -2166,7 +2166,7 @@ impl Root {
         .detach();
     }
 
-    /// A sidebar row's panel (Pinned, Machines; the Mac app's panelRow, Panels.openList): the panel showing it comes
+    /// A sidebar row's panel (Pinned, Machines, Extensions; the Mac app's panelRow, Panels.openList): the panel showing it comes
     /// forward with the keys, else a new one opens beside the focused panel on its roomier side, with the keys. From a
     /// screen (Traces, Files…) the window first goes back to its panels, where it was.
     pub fn open_side_panel(&mut self, which: super::sidebar::SidePanel, window: &mut Window, cx: &mut Context<Self>) {
@@ -2175,6 +2175,7 @@ impl Root {
         let shows = |p: Option<&Panel>| match which {
             SidePanel::Pinned => matches!(p, Some(Panel::Pinned(_))),
             SidePanel::Machines => matches!(p, Some(Panel::Machines(_))),
+            SidePanel::Extensions => matches!(p, Some(Panel::Panes(_))),
         };
         let there = self.panels.tiles.leaves().iter().find(|t| shows(t.content.key().and_then(|k| self.panels.held.get(&k)))).map(|t| t.id);
         match there {
@@ -2186,6 +2187,7 @@ impl Root {
                 let kind = match which {
                     SidePanel::Pinned => Kind::Pinned,
                     SidePanel::Machines => Kind::Machines,
+                    SidePanel::Extensions => Kind::Extensions,
                 };
                 let Some(panel) = self.make_panel(kind, window, cx) else { return };
                 let axis = self.room_for_new();
@@ -3548,6 +3550,31 @@ mod tests {
         assert_eq!(root.read_with(cx, |r, _| r.panels.count()), 2, "Reopen brings the closed panel back");
         act(&root, cx, "panels.focus_right");
         assert_eq!(thread(&root, cx), second, "with its thread");
+    }
+
+    /// The toolbar over the panels names the open thread only while its column is the one panel (ThreadView.swift's
+    /// ThreadWindowTitle is on the thread's view): with several, each names itself on its strip, and a Project panel left
+    /// alone has no thread's title over it.
+    #[gpui::test]
+    fn the_toolbar_names_the_thread_only_while_the_thread_is_the_one_panel(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        let first = thread(&root, cx);
+        assert!(first.is_some(), "a thread is open");
+        assert_eq!(root.read_with(cx, |r, _| r.band_thread()), first, "the one thread panel: its thread over it");
+        act(&root, cx, "panels.split_right");
+        cx.update(|window, cx| root.update(cx, |r, cx| assert!(r.pick(Kind::Project, window, cx))));
+        draw(cx);
+        assert_eq!(root.read_with(cx, |r, _| r.band_thread()), None, "two panels: each has its own strip");
+        cx.update(|window, cx| assert!(root.read(cx).panels_reach_top(window), "and no band: they go up into the header"));
+        act(&root, cx, "panels.focus_left");
+        act(&root, cx, "panels.close");
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.panels.count(), 1);
+            assert!(matches!(r.panels.focused_panel(), Some(Panel::Project(_))), "the Project panel, alone");
+            assert_eq!(r.current_thread(), first, "the window's thread is still the open one");
+            assert_eq!(r.band_thread(), None, "but no thread's title over a project's board");
+        });
+        cx.update(|window, cx| assert!(!root.read(cx).panels_reach_top(window), "one panel: the band's back, empty"));
     }
 
     /// What goes here?'s Terminal row (4): Open a terminal, and a number opens one of the board's terminals in the panel
