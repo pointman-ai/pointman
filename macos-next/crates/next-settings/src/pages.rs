@@ -53,18 +53,18 @@ impl Page {
         }
     }
 
-    /// its mark in the sidebar (the Mac's SF Symbols, as near as a font has them)
-    pub fn glyph(self) -> &'static str {
+    /// its SF Symbol in the sidebar and the search's results (SettingsPages.swift:31-43)
+    pub fn symbol(self) -> &'static str {
         match self {
-            Account => "◉",
-            General => "⚙",
-            Appearance => "◐",
-            Keys => "⌘",
-            Terminals => "›",
-            Agents => "✦",
-            Machines => "▣",
-            Security => "◈",
-            Advanced => "≡",
+            Account => "person.crop.circle",
+            General => "gearshape",
+            Appearance => "circle.lefthalf.filled",
+            Keys => "keyboard",
+            Terminals => "apple.terminal",
+            Agents => "puzzlepiece.extension",
+            Machines => "desktopcomputer",
+            Security => "lock",
+            Advanced => "slider.horizontal.3",
         }
     }
 

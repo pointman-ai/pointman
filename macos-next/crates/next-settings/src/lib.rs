@@ -31,7 +31,7 @@ use next_actions::{Action, Keys, Stroke, Trigger, WAIT};
 use next_board::SharedBoard;
 use next_theme::settings::{self, Settings};
 use next_theme::tokens::{Fill, Radius, Space, TypeStyle, Typed, alpha, pt};
-use next_theme::{Palette, palette, zoom};
+use next_theme::{Palette, icon, palette, zoom};
 use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, ActionData, Node, NodeId, Role, Toggled};
 use next_ui::{Rects, Submitted, TextInput, arect, forget, track};
@@ -184,16 +184,6 @@ const QUATERNARY: f32 = 0.1; // vel63-token
 /// SwiftUI's `.secondary.opacity(0.14)`: a picked page in the sidebar, a key cap, the "/" chip (SettingsView.swift:153, 231).
 fn secondary_fill(p: &Palette) -> Rgba {
     alpha(p.dim, 0.14)
-}
-
-/// The marks the Mac draws as SF Symbols, until `next_theme::icon` draws them: kept here, in one place.
-mod marks {
-    /// magnifyingglass
-    pub const SEARCH: &str = "⌕";
-    /// checkmark
-    pub const CHECK: &str = "✓";
-    /// a pop-up button's chevron.up.chevron.down
-    pub const POP_UP: &str = "↕";
 }
 
 /// What's drawn on a fill of the tint (Tokens.swift `Tone.onChrome`): the sky's own colour where the theme has a chrome
@@ -1208,7 +1198,7 @@ impl SettingsView {
                     .border_pt(1.5)
                     .border_color(if typing { p.accent } else { alpha(p.accent, 0.) })
                     .child(track(&self.rects, A_SEARCH))
-                    .child(div().text_color(p.dim).child(marks::SEARCH))
+                    .child(icon("magnifyingglass").color(p.dim))
                     .child(div().flex_1().min_w_0().child(self.search.clone()))
                     .when(!searching, |d| {
                         d.child(
@@ -1279,10 +1269,7 @@ impl SettingsView {
                 .size(pt(22.))
                 .rounded(pt(Radius::CHIP))
                 .bg(alpha(p.text, QUATERNARY))
-                .text_size(pt(12.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(if picked { mark } else { p.text })
-                .child(page.glyph())
+                .child(icon(page.symbol()).size(12.).weight(FontWeight::MEDIUM).color(if picked { mark } else { p.text }))
                 .into_any_element()
         };
         let words: AnyElement = if account {
@@ -1373,7 +1360,7 @@ impl SettingsView {
                     .cursor_pointer()
                     .when(i == self.found, |d| d.bg(alpha(p.accent, Fill::CHIP)))
                     .child(track(&self.rects, A_RESULT0 + i as u64))
-                    .child(div().flex().justify_center().w(pt(18.)).text_color(p.dim).child(item.page.glyph()))
+                    .child(div().flex().justify_center().w(pt(18.)).child(icon(item.page.symbol()).color(p.dim)))
                     .child(
                         div()
                             .flex()
@@ -1615,7 +1602,7 @@ impl SettingsView {
                             .cursor_pointer()
                             .hover(|d| d.bg(alpha(p.accent, Fill::CHIP)))
                             .child(track(&self.rects, base + k as u64))
-                            .child(div().w(pt(12.)).text_color(p.text).child(if on { marks::CHECK } else { "" }))
+                            .child(div().flex().justify_center().w(pt(12.)).when(on, |d| d.child(icon("checkmark").size(11.).weight(FontWeight::SEMIBOLD))))
                             .child(o)
                             .on_click(cx.listener(move |v, _, _, cx| {
                                 cx.stop_propagation();
@@ -1673,7 +1660,7 @@ impl SettingsView {
                             .bg(alpha(p.text, QUATERNARY))
                             .cursor_pointer()
                             .child(picked)
-                            .child(div().text_size(pt(9.)).text_color(p.dim).child(marks::POP_UP))
+                            .child(icon("chevron.up.chevron.down").size(9.).weight(FontWeight::SEMIBOLD).color(p.dim))
                             .children(menu)
                             .on_click(cx.listener(move |v, _, _, cx| {
                                 cx.stop_propagation();
@@ -1692,7 +1679,7 @@ impl SettingsView {
                 .items_center()
                 .gap(pt(Space::M))
                 .cursor_pointer()
-                .child(div().flex_none().w(pt(14.)).text_color(p.accent).font_weight(FontWeight::SEMIBOLD).child(if on { marks::CHECK } else { "" }))
+                .child(div().flex().flex_none().justify_center().w(pt(14.)).when(on, |d| d.child(icon("checkmark").weight(FontWeight::SEMIBOLD).color(p.accent))))
                 .child(
                     div()
                         .flex()
@@ -1893,10 +1880,7 @@ impl SettingsView {
                                 .size(pt(16.))
                                 .rounded_full()
                                 .bg(chrome)
-                                .text_color(on_chrome)
-                                .text_size(pt(9.))
-                                .font_weight(FontWeight::BOLD)
-                                .child(marks::CHECK),
+                                .child(icon("checkmark").size(9.).weight(FontWeight::BOLD).color(on_chrome)),
                         )
                     }),
             )
