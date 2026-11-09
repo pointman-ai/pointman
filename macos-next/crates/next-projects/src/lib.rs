@@ -793,7 +793,8 @@ impl ProjectsView {
         let item = model::task_item(t);
         let on = self.card.as_deref() == Some(t.id.as_str());
         let owner = item.owner.clone();
-        let label = [Some(task_title(t)), Some(t.r#ref.clone()), owner.clone()].into_iter().flatten().collect::<Vec<_>>().join(", ");
+        let (symbol, kind) = model::kind_mark(&model::task_kind(t));
+        let label = [Some(task_title(t)), Some(t.r#ref.clone()), Some(kind.clone()), owner.clone()].into_iter().flatten().collect::<Vec<_>>().join(", ");
         let tag = self.node(A_CARD0 + ix as u64, Role::ListItem, label.clone(), on, true);
         let id = task_key(t);
         let drag = DragCard { id: id.clone(), label: format!("{} {}", t.r#ref, task_title(t)) };
@@ -819,6 +820,17 @@ impl ProjectsView {
                     .items_center()
                     .gap(pt(6.))
                     .child(div().mono(TypeStyle::Caption).font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.dim).child(t.r#ref.clone()))
+                    // KindMark (ProjectBoard.swift:1108): its symbol, small, then the kind, in caption, secondary
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(pt(3.))
+                            .typed(TypeStyle::Caption, p)
+                            .text_color(p.dim)
+                            .child(icon(symbol).size(TypeStyle::Caption.size() * 0.8).color(p.dim))
+                            .child(kind),
+                    )
                     .child(div().flex_1())
                     .when_some(owner, |d, o| d.child(next_posts::post::avatar(&o, false, p).flex_none().size(pt(20.)).text_size(pt(9.)))),
             )
