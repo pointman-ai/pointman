@@ -564,9 +564,30 @@ impl ProjectsView {
             div().relative().flex_1().min_w_0().truncate().font_weight(gpui::FontWeight::SEMIBOLD).text_size(rems(1.1)).child(head).child(title),
         );
         if self.page == Page::Project {
+            // the view's picker as ProjectBoard's (ProjectBoard.swift:231), a segmented control: the picked segment in the
+            // theme's chrome with the sky's colour on it (black on white by day, white on black by night), the others on
+            // the track's quaternary
+            let mut track = div().flex().items_center().p(pt(1.)).rounded(pt(Radius::CHIP)).bg(p.quaternary);
             for (i, tab) in Tab::ALL.into_iter().enumerate() {
-                row = row.child(self.button(A_TAB0 + i as u64, tab.title(), self.tab == tab, p, cx, move |v, cx| v.set_tab(tab, cx)));
+                let on = self.tab == tab;
+                let tag = self.node(A_TAB0 + i as u64, Role::Tab, tab.title().to_string(), on, true);
+                track = track.child(
+                    div()
+                        .id(("projects-view", i))
+                        .relative()
+                        .px(pt(10.))
+                        .py(pt(2.))
+                        .rounded(pt(Radius::CHIP - 1.))
+                        .typed(TypeStyle::Body, p)
+                        .text_color(if on { p.top } else { p.text })
+                        .when(on, |d| d.bg(p.chrome))
+                        .cursor_pointer()
+                        .child(tag)
+                        .child(tab.title())
+                        .on_click(cx.listener(move |v, _, _, cx| v.set_tab(tab, cx))),
+                );
             }
+            row = row.child(track);
         }
         row.into_any_element()
     }
