@@ -153,6 +153,11 @@ impl ThreadView {
         self.side_of.as_deref()
     }
 
+    /// the thread's title, once the board has it
+    pub fn thread_title(&self) -> Option<&str> {
+        self.thread.as_ref().map(|t| t.title.as_str())
+    }
+
     /// the thread it's on
     pub fn thread_id(&self) -> &str {
         &self.ctx.thread
@@ -424,7 +429,9 @@ impl ThreadView {
         let spawn = |p: &Post| p.blocks.iter().any(|b| matches!(b.family, Some(next_board::pb::__buffa::oneof::block::Family::Spawn(_))));
         let after_spawn = ix > 0 && spawn(&self.posts[ix - 1]);
         let show_header = !spawn(&post) && (!same_before || after_spawn || quote.is_some() || new_day.is_some());
-        Some(PostItem { post, activity, index: ix, show_header, quote, selected, new_day, ctx: self.ctx.clone() })
+        let in_side = self.side_of.is_some();
+        let side_replies = (in_side && ix == 0).then(|| self.posts.len().saturating_sub(1));
+        Some(PostItem { post, activity, index: ix, show_header, quote, selected, new_day, in_side, side_replies, ctx: self.ctx.clone() })
     }
 }
 
@@ -467,8 +474,8 @@ impl Render for ThreadView {
             .flex_col()
             .size_full()
             // pinned above the posts: the title, then where the thread is (ThreadView.swift:546's titleBar), on the
-            // sky's top colour with a divider under it
-            .child(
+            // sky's top colour with a divider under it; a side thread has its own header instead (sides.rs)
+            .when(self.side_of.is_none(), |d| d.child(
                 div()
                     .flex()
                     .flex_col()
@@ -503,7 +510,7 @@ impl Render for ThreadView {
                                 )
                             }),
                     ),
-            )
+            ))
             .child(
                 div().relative().flex_1().w_full().child(next_ui::track(&self.ctx.rects, A_ROOT)).child(
                 list(self.list.clone(), move |ix, _, cx| {

@@ -174,5 +174,9 @@ pub struct PostItem {
     pub selected: bool,
     /// the first post of its day: "Today", "Yesterday", "Monday 3 November" in a divider over it
     pub new_day: Option<String>,
+    /// in a side thread's view: no "N replies ›" line under it (it's that thread); on its root, how many replies
+    /// follow, for the "N replies" rule under it (SideThread.swift:333)
+    pub in_side: bool,
+    pub side_replies: Option<usize>,
     pub ctx: Rc<PostCtx>,
 }

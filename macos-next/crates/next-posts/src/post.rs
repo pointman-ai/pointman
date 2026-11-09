@@ -158,7 +158,7 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
         if !a.reactions.is_empty() {
             body = body.child(reactions(item, &p, base));
         }
-        if let Some(side) = a.side.as_option().filter(|s| s.count > 0) {
+        if let Some(side) = a.side.as_option().filter(|s| s.count > 0 && !item.in_side) {
             // "3 replies · 1 new ›" and nothing else (MessageViews.swift:532's QuietSideLine): who replied is in its
             // accessibility label, as the Swift app has it in the tooltip
             let (c2, post_id) = (ctx.clone(), post.id.clone());
@@ -213,10 +213,37 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
         })
         // min_w_0: a long code line scrolls in its box, not widening the post past its panel
         .child(div().w_full().min_w_0().max_w(pt(COLUMN)).flex().gap(pt(10.)).child(gutter).child(body));
-    match &item.new_day {
-        Some(day) => div().w_full().flex().flex_col().child(day_line(day, &p)).child(row).into_any_element(),
-        None => row.into_any_element(),
+    match (&item.new_day, item.side_replies) {
+        (None, None) => row.into_any_element(),
+        (day, replies) => div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .when_some(day.as_ref(), |d, day| d.child(day_line(day, &p)))
+            .child(row)
+            .when_some(replies, |d, n| d.child(replies_line(n, &p)))
+            .into_any_element(),
     }
+}
+
+/// Under a side thread's root: "3 replies" in footnote semibold secondary, then a hairline (SideThread.swift:333)
+fn replies_line(n: usize, p: &Palette) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(pt(Space::S))
+        .px(pt(Space::L))
+        .py(pt(Space::S))
+        .child(
+            div()
+                .flex_none()
+                .typed(TypeStyle::Footnote, p)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.dim)
+                .child(if n == 1 { "1 reply".to_string() } else { format!("{n} replies") }),
+        )
+        .child(div().flex_1().h(px(1.)).bg(p.edge))
+        .into_any_element()
 }
 
 /// Over a day's first post: a hairline, the day in caption semibold secondary, a hairline (ThreadView.swift:1281's

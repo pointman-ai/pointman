@@ -12,7 +12,8 @@ use next_actions::{Outcome, Stroke};
 use next_panes::tiles::{Axis, Content, TileId};
 use next_posts::ThreadView;
 use next_reply::{ReplyBox, Sent, Target};
-use next_theme::palette;
+use next_theme::tokens::{Radius, Space, TypeStyle, Typed, alpha, pt};
+use next_theme::{icon, palette};
 use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
 use next_ui::track;
 
@@ -497,47 +498,122 @@ impl Root {
         let base = A_SIDES + Self::side_place(tile) * 10;
         let keyed = self.panels.focused_key().is_some_and(|k| self.side_of_key(&k).is_some_and(|s| s.posts == side.posts))
             && (!inside || self.panels.focused_key().is_some_and(|k| self.panels.keyed.contains(&k)));
-        let whose = self.side_title(side, cx);
-        let button = |label: &'static str, part: u64| {
+        // SideThread.swift:513's header: what it is and whose post, the thread it's in, Follow, and (inside a panel) out
+        // and close; then the post it's on as a quote's line, which goes to it in the thread
+        let (title, thread_title, root) = {
+            let v = side.posts.read(cx);
+            let first = v.posts().first();
+            let handle = first.and_then(|f| f.author.as_option()).map(|a| v.ctx().member_handle(&a.id, &a.name));
+            let title = match &handle {
+                Some(h) if !h.is_empty() => format!("Side thread · @{h}'s post"),
+                _ => "Side thread".to_string(),
+            };
+            let root = first.map(|f| {
+                let a = f.author.as_option();
+                let h = handle.clone().unwrap_or_default();
+                let name = a.map(|a| v.ctx().member_name(&a.id, &h)).unwrap_or_else(|| "Someone".into());
+                let agent = a.is_some_and(|a| v.ctx().member_is_agent(&a.id) || v.ctx().member_is_robot(&a.id));
+                let words: String = next_board::post_text(f).replace('\n', " ").chars().take(160).collect();
+                (h, name, agent, words)
+            });
+            (title, v.thread_title().map(str::to_string), root)
+        };
+        let following = self.board.borrow().following(&side.root);
+        let icon_button = |symbol: &'static str, part: u64| {
             div()
                 .id(("side-button", (base + part) as usize))
                 .relative()
-                .px_2()
-                .rounded_md()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(pt(24.))
                 .cursor_pointer()
-                .text_xs()
-                .hover(|d| d.bg(p.surface))
                 .child(track(&self.rects, base + part))
-                .child(label)
+                .child(icon(symbol).color(p.dim))
         };
-        let header = div()
+        let follow = div()
+            .id(("side-button", (base + S_FOLLOW) as usize))
             .relative()
             .flex()
+            .flex_none()
             .items_center()
-            .gap_2()
-            .px_3()
-            .py_2()
-            .border_b_1()
-            .border_color(p.edge)
-            .bg(p.top)
-            .child(track(&self.rects, base + S_HEADER))
-            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child("Side thread"))
-            .child(div().flex_1().overflow_hidden().whitespace_nowrap().text_xs().text_color(p.dim).child(whose))
-            .child(button(follow_label(self.board.borrow().following(&side.root)), S_FOLLOW).on_click({
+            .gap(pt(Space::XS))
+            .px(pt(Space::S))
+            .py(pt(3.))
+            .rounded(pt(Radius::CHIP))
+            .bg(alpha(p.text, 0.08))
+            .cursor_pointer()
+            .typed(TypeStyle::Footnote, &p)
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .child(track(&self.rects, base + S_FOLLOW))
+            .child(icon(if following == Some(true) { "bell.fill" } else { "bell" }).size(TypeStyle::Footnote.size()).weight(gpui::FontWeight::SEMIBOLD))
+            .child(follow_label(following))
+            .on_click({
                 let root = side.root.clone();
                 cx.listener(move |r, _, _, cx| {
                     r.toggle_follow(&root, cx);
                 })
-            }))
+            });
+        let top = div()
+            .flex()
+            .items_center()
+            .gap(pt(Space::S))
+            .child(icon("bubble.left.and.bubble.right").color(p.dim))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(pt(1.))
+                    .child(div().typed(TypeStyle::Headline, &p).truncate().child(title))
+                    .when_some(thread_title, |d, t| d.child(div().typed(TypeStyle::Caption, &p).text_color(p.dim).truncate().child(format!("in {t}")))),
+            )
+            .child(follow)
             .when(inside, |d| {
-                d.child(button("↗", S_OUT).on_click(cx.listener(move |r, _, window, cx| {
+                d.child(icon_button("rectangle.portrait.and.arrow.right", S_OUT).on_click(cx.listener(move |r, _, window, cx| {
                     r.panels.tiles.focus(tile);
                     r.side_run("panels.side_out", window, cx);
                 })))
             })
-            .child(button("✕", S_CLOSE).on_click(cx.listener(move |r, _, window, cx| {
+            .child(icon_button("xmark", S_CLOSE).on_click(cx.listener(move |r, _, window, cx| {
                 r.close_side_at(tile, window, cx);
             })));
+        // Replies.swift:189's SideRootLine: a bar, its poster's face, the name in secondary and the words in tertiary
+        let root_line = root.map(|(h, name, agent, words)| {
+            div()
+                .id(("side-root", (base + S_HEADER) as usize))
+                .flex()
+                .items_center()
+                .gap(pt(6.))
+                .typed(TypeStyle::Footnote, &p)
+                .cursor_pointer()
+                .child(div().flex_none().w(pt(2.)).h(pt(16.)).rounded(pt(1.)).bg(p.faint))
+                .child(next_posts::post::face(&h, &name, agent, 16., &p))
+                .child(div().flex_none().font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.dim).child(name))
+                .child(div().flex_1().min_w_0().truncate().text_color(p.faint).child(words))
+                .child(icon("arrow.up.forward").size(TypeStyle::Caption2.size()).weight(gpui::FontWeight::SEMIBOLD).color(p.faint))
+                .on_click(cx.listener(move |r, _, window, cx| {
+                    r.panels.tiles.focus(tile);
+                    if let Some(k) = r.panels.focused_key() {
+                        r.panels.keyed.insert(k);
+                    }
+                    r.go_side_root(window, cx);
+                }))
+        });
+        let header = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .gap(pt(Space::S))
+            .px(pt(Space::L))
+            .pt(pt(Space::M))
+            .pb(pt(Space::S))
+            .bg(p.top)
+            .child(track(&self.rects, base + S_HEADER))
+            .child(top)
+            .children(root_line)
+            .child(div().absolute().bottom_0().left(pt(Space::L)).right(pt(Space::L)).h(px(1.)).bg(p.edge));
         div()
             .relative()
             .size_full()
