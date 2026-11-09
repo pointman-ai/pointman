@@ -301,6 +301,10 @@ impl Render for TerminalsView {
         };
         let check = self.board.borrow().key_check();
         let problem = self.board.borrow().open_problem();
+        // on this screen it's on its own: its bar and edge (a panel draws it bare)
+        if let Some(pane) = self.pane.clone() {
+            pane.update(cx, |p, _| p.set_bare(false));
+        }
         let right = match (&self.pane, check) {
             (_, Some(KeyCheck { machine, fingerprint })) => div()
                 .relative()
