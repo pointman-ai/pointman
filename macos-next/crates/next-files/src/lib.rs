@@ -288,6 +288,9 @@ pub struct FilesView {
     focus_field: Option<bool>,
     /// More's menu is open under its button
     more_open: bool,
+    /// What `POINTMAN_NEXT_FILES_SHOW` asks the first file opened to show, for a still taken without keys or a pointer:
+    /// (zoomed in to twice fit, the More menu open). Used once, then gone.
+    launch_show: Option<(bool, bool)>,
     /// this Mac's node is online (the app's footer says so): a request says when the Mac will see it
     mac_online: bool,
     /// set: Save As… asks this where to save (a test's answer) in place of the Mac's save panel
@@ -343,6 +346,14 @@ fn thumb_of(item: &Item) -> Option<(thumbs::Key, Rendition)> {
 }
 
 /// The actions the app forwards to the screen from Jump To and the menus: its page's (Share…, Delete…, More's).
+/// `POINTMAN_NEXT_FILES_SHOW=zoomed,more`: the first file opened zoomed to twice fit, its More menu open (either or
+/// both); unset or neither word, nothing.
+fn launch_show(named: Option<&str>) -> Option<(bool, bool)> {
+    let words: Vec<&str> = named?.split(',').map(str::trim).collect();
+    let (zoomed, more) = (words.contains(&"zoomed"), words.contains(&"more"));
+    (zoomed || more).then_some((zoomed, more))
+}
+
 pub fn page_action(id: &str) -> bool {
     matches!(id, "files.share" | "files.delete") || More::of_action(id).is_some()
 }
@@ -411,6 +422,7 @@ pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView>
             sheet_problem: None,
             focus_field: None,
             more_open: false,
+            launch_show: launch_show(std::env::var("POINTMAN_NEXT_FILES_SHOW").ok().as_deref()),
             mac_online: false,
             save_answer: None,
             saving: None,
@@ -707,6 +719,14 @@ impl FilesView {
         self.opening = self.file.is_none().then(|| (id.to_string(), self.version.clone(), Instant::now()));
         self.status = if self.file.is_some() { String::new() } else { OPENING.into() };
         self.page.set_offset(gpui::point(px(0.), px(0.)));
+        if self.file.is_some()
+            && let Some((zoomed, more)) = self.launch_show.take()
+        {
+            if zoomed {
+                self.zoom = zoom::ImageZoom { scale: 2., offset: (0., 0.) };
+            }
+            self.more_open = more;
+        }
         cx.notify();
     }
 
@@ -2363,7 +2383,9 @@ impl FilesView {
                     .gap(pt(Space::M))
                     .typed(TypeStyle::Caption, &p)
                     .text_color(p.dim)
-                    .child(div().flex().items_center().gap(pt(3.)).child(icon("clock").size(TypeStyle::Caption.size()).color(p.dim)).child(at))
+                    .when(!at.is_empty(), |d| {
+                        d.child(div().flex().items_center().gap(pt(3.)).child(icon("clock").size(TypeStyle::Caption.size()).color(p.dim)).child(at))
+                    })
                     .when(!by.is_empty(), |d| {
                         d.child(div().flex().items_center().gap(pt(3.)).child(icon("person").size(TypeStyle::Caption.size()).color(p.dim)).child(by))
                     }),
@@ -4027,6 +4049,15 @@ mod tests {
             let p = (f32::from(at.x - b.origin.x), f32::from(at.y - b.origin.y));
             v.zoom.clamped(fit, bx).spot(p, fit, bx).expect("on the image")
         })
+    }
+
+    #[test]
+    fn a_launch_can_ask_for_the_first_file_zoomed_and_its_more_menu_open() {
+        assert_eq!(launch_show(None), None);
+        assert_eq!(launch_show(Some("")), None);
+        assert_eq!(launch_show(Some("zoomed")), Some((true, false)));
+        assert_eq!(launch_show(Some("zoomed, more")), Some((true, true)));
+        assert_eq!(launch_show(Some("more")), Some((false, true)));
     }
 
     #[gpui::test]
