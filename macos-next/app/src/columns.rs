@@ -4,14 +4,14 @@
 
 use gpui::{AnyElement, ClickEvent, Context, ElementId, Entity, IntoElement, Render, SharedString, WeakEntity, Window, div, prelude::*};
 use next_theme::Palette;
-use next_theme::tokens::{Shell, Space, TypeStyle, Typed, pt};
+use next_theme::tokens::{Fill, Parts, Radius, Shell, Space, TypeStyle, Typed, alpha, pt};
 
 use crate::root::Root;
 
 /// A column's part of the window's toolbar, over the theme's sky (MainWindow.swift: the title bar is see-through, 52 pt):
 /// the column's title and subtitle (its `navigationTitle` and `navigationSubtitle`), then its buttons at the end. A
-/// double-click on it zooms the window, as a title bar's does. `lights`: the traffic lights are over its start (the
-/// leftmost column), so it leaves them room.
+/// double-click on it zooms the window, as a title bar's does. `lights`: it's the leftmost column, so it leaves the
+/// traffic lights room and has the sidebar's switch after them, where the Mac app's split view keeps it.
 pub fn toolbar(
     id: impl Into<ElementId>,
     p: &Palette,
@@ -36,6 +36,9 @@ pub fn toolbar(
                 window.titlebar_double_click();
             }
         })
+        .when(lights, |d| d.child(button("toolbar-sidebar", "sidebar.left", p, |window, cx| {
+            window.dispatch_action(Box::new(crate::menus::Run { id: "view.sidebar".into() }), cx)
+        })))
         .child(
             div()
                 .flex_1()
@@ -47,6 +50,32 @@ pub fn toolbar(
         )
         .children(trailing)
         .into_any_element()
+}
+
+/// A toolbar's icon button: its SF Symbol, at least 24 pt, a soft fill under the pointer and the hand (Tokens.swift
+/// HoverTarget).
+pub fn button(
+    id: impl Into<ElementId>,
+    symbol: &'static str,
+    p: &Palette,
+    click: impl Fn(&mut Window, &mut gpui::App) + 'static,
+) -> gpui::Stateful<gpui::Div> {
+    let hover = alpha(p.text, Fill::HOVER_TARGET);
+    div()
+        .id(id)
+        .flex_none()
+        .size(pt(Parts::HOVER_TARGET))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(pt(Radius::CHIP))
+        .cursor_pointer()
+        .hover(move |d| d.bg(hover))
+        .child(next_theme::icon(symbol).color(p.text))
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            click(window, cx)
+        })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

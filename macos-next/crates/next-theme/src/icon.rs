@@ -158,10 +158,10 @@ fn draw(name: &str, size: f32, weight: FontWeight, color: Rgba) -> Option<(Vec<u
     for y in 0..h {
         // SAFETY: the rep's own bitmap, `row` bytes to a row and `h` rows, alive while `rep` is
         let line = unsafe { std::slice::from_raw_parts(data.add(y * row), w * 4) };
-        for px in line.chunks_exact(4) {
+        for px in line.as_chunks::<4>().0 {
             // premultiplied RGBA to straight BGRA
             let a = px[3] as u32;
-            let un = |c: u8| if a == 0 { 0 } else { ((c as u32 * 255 + a / 2) / a).min(255) as u8 };
+            let un = |c: u8| (c as u32 * 255 + a / 2).checked_div(a).map_or(0, |v| v.min(255) as u8);
             out.extend_from_slice(&[un(px[2]), un(px[1]), un(px[0]), px[3]]);
         }
     }
