@@ -26,6 +26,17 @@ pub const SEMIBOLD: FontWeight = FontWeight::SEMIBOLD;
 /// `.mono(...)`: Geist Mono in Swift; Menlo until next-theme loads Geist // vel63-token
 pub const MONO: &str = next_posts::text::MONO;
 
+/// Tokens.swift's Space: 4, 8, 12, 16, 24, and 32 between sections // vel63-token
+pub struct Space;
+impl Space {
+    pub const XS: f32 = 4.;
+    pub const S: f32 = 8.;
+    pub const M: f32 = 12.;
+    pub const L: f32 = 16.;
+    pub const XL: f32 = 24.;
+    pub const XXL: f32 = 32.;
+}
+
 /// Tokens.swift's Radius // vel63-token
 pub const RADIUS_CHIP: f32 = 6.;
 pub const RADIUS_CONTROL: f32 = 8.;
