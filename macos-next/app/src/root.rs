@@ -208,6 +208,8 @@ pub struct Root {
     a11y_focus: Option<NodeId>,
     /// the toolbar's New menu is open (the sidebar's +: New Thread, New Channel…, New Direct Message…)
     new_menu: bool,
+    /// what was last said, as a notice at the window's top (MainWindow.swift:97), and since when: it goes after 5 s
+    notice: Option<(String, Instant)>,
 }
 
 impl Root {
@@ -308,6 +310,7 @@ impl Root {
             last_key: Instant::now(),
             a11y_focus: None,
             new_menu: false,
+            notice: None,
         };
         root.publish_updates(cx);
         root.refresh_rows();
@@ -1647,9 +1650,10 @@ impl Root {
             .child(crate::columns::toolbar("side-toolbar", &p, None, None, trailing, true))
             .child(div().id("sidebar-scroll").flex_1().overflow_y_scroll().pb(pt(Space::S)).children(side_rows))
             .child(self.footer_element(cx))
-            // what was last said, or the board's mode (VEL-44): Next's own line, under the foot while there's one
-            .when(!self.status.is_empty() || self.mode.is_some(), |d| {
-                d.child(div().flex_none().bg(p.bottom).px(pt(Shell::FOOTER_X)).pb(pt(Shell::FOOTER_Y)).typed(TypeStyle::Caption, &p).text_color(p.dim).truncate().child(self.status_line()))
+            // the board's mode (VEL-44: read-only), Next's own, under the foot while there's one; what's said goes to the
+            // notice at the window's top
+            .when_some(self.mode.clone(), |d, mode| {
+                d.child(div().flex_none().bg(p.bottom).px(pt(Shell::FOOTER_X)).pb(pt(Shell::FOOTER_Y)).typed(TypeStyle::Caption, &p).text_color(p.dim).truncate().child(mode))
             })
             .when(self.area == Area::Sidebar, |d| {
                 d.child(
@@ -1675,6 +1679,60 @@ impl Root {
             _ => return None,
         };
         b.channels().iter().find(|c| c.id == id).map(next_board::title).filter(|n| !n.is_empty())
+    }
+
+    /// What was last said, as the Mac app's notice (MainWindow.swift:97-112): a capsule at the top of the window, under
+    /// the toolbar, in callout's medium weight, up to three lines; gone after 5 s or on a click.
+    fn notice_element(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        const SHOWN: std::time::Duration = std::time::Duration::from_secs(5);
+        if self.status.is_empty() {
+            return None;
+        }
+        if self.notice.as_ref().is_none_or(|(said, _)| *said != self.status) {
+            self.notice = Some((self.status.clone(), Instant::now()));
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(SHOWN).await;
+                this.update(cx, |_, cx| cx.notify()).ok();
+            })
+            .detach();
+        }
+        let (said, at) = self.notice.clone()?;
+        if at.elapsed() >= SHOWN {
+            return None;
+        }
+        let p = palette(cx).clone();
+        Some(
+            div()
+                .absolute()
+                .top(pt(Shell::TOOLBAR + Space::S))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .id("notice")
+                        .occlude()
+                        .max_w(pt(560.))
+                        .px(pt(14.))
+                        .py(pt(Space::S))
+                        .rounded_full()
+                        .bg(p.surface)
+                        .border_1()
+                        .border_color(p.edge)
+                        .shadow_md()
+                        .typed(TypeStyle::Callout, &p)
+                        .text_color(p.text)
+                        .line_clamp(3)
+                        .cursor_pointer()
+                        .child(said)
+                        .on_click(cx.listener(|r, _, _, cx| {
+                            r.notice = r.notice.take().map(|(said, at)| (said, at - std::time::Duration::from_secs(5)));
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+        )
     }
 
     /// The toolbar's New menu under the sidebar's + (MainWindow.swift:665-675): New Thread, New Channel…, New Direct
@@ -1963,7 +2021,8 @@ impl Render for Root {
                         }
                     })
             })
-            .child(div().relative().border_t_1().border_color(p.edge).child(self.reply.clone()));
+            // no line over the reply box: the Mac app's sits on the foot of the sky (ThreadView.swift, skyEdgeBackground)
+            .child(div().relative().child(self.reply.clone()));
         let panels = self.panels_element(thread_column.into_any_element(), cx);
         // the terminal beside the thread: on the window's right, as the SwiftUI app's panel; the divider between them
         // drags, and each thread keeps where you left it (layout.rs)
@@ -2038,6 +2097,7 @@ impl Render for Root {
             })
             .when(view.is_none(), |d| d.child(middle).child(detail))
             .children(self.new_menu_element(cx))
+            .children(self.notice_element(cx))
             .children(self.references_element(cx))
             .children(self.jump_element(cx))
             .children(self.sheet_element(cx))
