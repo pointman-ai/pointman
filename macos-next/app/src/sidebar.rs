@@ -162,9 +162,10 @@ fn board_part(board: &dyn Board, folded: &HashSet<String>, out: &mut Vec<Row>) {
     out.push(Row::Heading { id: "board".into(), title: "Board".into(), folded: f, count: None, unread: 0, mentions: 0 });
     if !f {
         let channels = board.channels();
+        let (me, people) = (board.me(), board.members());
         let item = |c: &next_board::Channel, indent: u8| Row::Item {
             place: Place::Channel(c.id.clone()),
-            title: title(c),
+            title: if is_dm(c) { dm_title(c, &me, &people) } else { title(c) },
             badge: badge(c.unread.max(0) as u32),
             tone: if c.mentions > 0 { Tone::NeedsYou } else { Tone::Plain },
             // an SF Symbol's name (Swift's), or "@" for a DM: the other member's avatar
@@ -196,6 +197,17 @@ fn board_part(board: &dyn Board, folded: &HashSet<String>, out: &mut Vec<Row>) {
             out.extend(dms.into_iter().map(|c| item(c, 0)));
         }
     }
+}
+
+/// A DM by who it's with, as the Mac app's SidebarChannelRow names it and draws their face (MainWindow.swift:978-984):
+/// the other member by the board's name for them ("James Briggs", so the face reads JB), found by handle, else by id;
+/// the channel's own title while the board doesn't know them.
+fn dm_title(c: &next_board::Channel, me: &str, people: &[next_board::Member]) -> String {
+    let other = c.members.iter().find(|m| m.name != me && m.id != me).or(c.members.first());
+    let known = other.and_then(|r| {
+        people.iter().find(|m| !r.name.is_empty() && m.handle == r.name).or_else(|| people.iter().find(|m| !r.id.is_empty() && m.id == r.id))
+    });
+    known.map(|m| m.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| title(c))
 }
 
 /// This Mac's name among your machines once its node is set up here: agent.toml's top-level `name` (the Mac app's
@@ -281,7 +293,7 @@ mod tests {
             [
                 "Today", "Inbox", "Needs you", "Pinned", "Traces", "Telemetry", "Project boards", "Files", "Workflows", "Terminals", "Machines", "Projects", "Velocity", "Message Board", "Agent clients", "Go to market", "Board",
                 "Work", "pm-velocity", "pm-pointman", "Team", "general", "random", "releases", "Direct messages",
-                "james-briggs", "airlane"
+                "James Briggs", "Airlane"
             ]
         );
         assert!(matches!(r[0], Row::Item { badge: Some(_), tone: Tone::NeedsYou, .. }));
@@ -359,6 +371,19 @@ mod tests {
         assert_eq!(step(&r, 0, -1), 0);
         assert_eq!(step(&r, last(&r), 1), last(&r));
         assert_eq!(first(&r), 0);
+    }
+
+    /// A DM's row is who it's with, by the board's name for them (SidebarChannelRow), so its face has their initials;
+    /// the channel's own title while the board doesn't know them.
+    #[test]
+    fn a_dms_row_is_named_for_who_its_with() {
+        let b = FixtureBoard::new();
+        let r = rows(&b, &HashSet::new(), 0);
+        let at = r.iter().position(|x| x.title() == "Direct messages").unwrap();
+        assert_eq!(titles(&r[at + 1..]), ["James Briggs", "Airlane"]);
+        let airlane = b.channels().into_iter().find(|c| c.id == "ch_11").unwrap();
+        assert_eq!(dm_title(&airlane, &b.me(), &b.members()), "Airlane");
+        assert_eq!(dm_title(&airlane, &b.me(), &[]), "airlane", "not on the board: the channel's own title");
     }
 
     #[test]
