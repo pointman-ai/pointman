@@ -17,7 +17,7 @@
 
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, KeyDownEvent, Render, Subscription, Window,
-    WindowId, div, prelude::*, rems,
+    WindowId, div, prelude::*, relative, rems,
 };
 use next_board::{
     APPROVE, KeyCheck, OnExit, RowAction, SharedBoard, Terminal, machine_away, pb, row_action, row_state,
@@ -558,10 +558,29 @@ impl Render for TerminalPanelView {
                 .child(track(&self.rects, A_TP_ROW0 + pos as u64))
                 .children(badge)
                 .child(div().flex().flex_none().justify_center().w(pt(18.)).child(icon(mark).color(p.text)))
-                // the title, a gap, then its machine: both give way as the room runs out (KeyPicker.swift's row)
-                .child(div().flex_initial().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_color(p.text).child(r.title.clone()))
-                .child(div().flex_1().min_w(pt(Space::S)))
-                .children(line.map(|l| div().flex_initial().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().typed(TypeStyle::Caption, &p).text_color(p.faint).child(l)))
+                // the title, a gap, then its machine (KeyPicker.swift's row): the machine takes at most half the words'
+                // room and gives way first, so the title is never cut to a stub
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .child(div().flex_initial().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_color(p.text).child(r.title.clone()))
+                        .child(div().flex_1().min_w(pt(Space::S)))
+                        .children(line.map(|l| {
+                            div()
+                                .flex_initial()
+                                .min_w_0()
+                                .max_w(relative(0.5))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .typed(TypeStyle::Caption, &p)
+                                .text_color(p.faint)
+                                .child(l)
+                        })),
+                )
                 .on_click(cx.listener(move |v, _, window, cx| {
                     window.focus(&v.focus);
                     v.pick(pos, window, cx);

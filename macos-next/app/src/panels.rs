@@ -1778,11 +1778,29 @@ impl Root {
                     .child(track(&self.rects, panel_node(tile, P_ROW0 + pos.min(P_ROWS as usize - 1) as u64)))
                     .children((n <= 9).then_some(badge))
                     .child(div().flex().flex_none().justify_center().w(pt(18.)).child(icon(row_symbol(kind)).color(p.text)))
-                    // the title, Spacer(minLength: Space.s), then why: both give way as the room runs out, neither cut to
-                    // a stub (KeyPicker.swift's row)
-                    .child(div().flex_initial().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(title))
-                    .child(div().flex_1().min_w(pt(Space::S)))
-                    .children(why.map(|w| div().flex_initial().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().typed(TypeStyle::Caption, &p).text_color(p.faint).child(w)))
+                    // the title, Spacer(minLength: Space.s), then why (KeyPicker.swift's row): SwiftUI shares the words' room
+                    // out, so why takes at most half of it and gives way first, and the title is never cut to a stub
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .child(div().flex_initial().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(title))
+                            .child(div().flex_1().min_w(pt(Space::S)))
+                            .children(why.map(|w| {
+                                div()
+                                    .flex_initial()
+                                    .min_w_0()
+                                    .max_w(relative(0.5))
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .typed(TypeStyle::Caption, &p)
+                                    .text_color(p.faint)
+                                    .child(w)
+                            })),
+                    )
                     .on_click(cx.listener(move |r, _, window, cx| {
                         r.panels.tiles.focus(tile);
                         r.pick(kind, window, cx);
