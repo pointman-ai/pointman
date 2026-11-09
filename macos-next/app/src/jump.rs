@@ -8,7 +8,9 @@
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
 
-use gpui::{AnyElement, Context, Focusable, Window, div, prelude::*, rems};
+use gpui::{AnyElement, Context, Focusable, FontWeight, Window, div, prelude::*, px};
+use next_reply::looks;
+use next_theme::tokens::{TypeStyle, alpha, pt};
 use next_board::Board;
 use next_theme::palette;
 use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
@@ -24,6 +26,29 @@ pub const A_JUMP_FIELD: u64 = 61_001;
 /// its rows: A_JUMP_ROW0 + the row's place (up to 30)
 pub const A_JUMP_ROW0: u64 = 61_010;
 const ROWS: usize = 30;
+
+/// a DM's row says so, and gets the face of who it's with
+const DM: &str = "Direct message";
+
+/// The SF Symbol a row's kind shows (JumpSheet.swift's JumpItem icons)
+fn symbol_of(t: &Target) -> &'static str {
+    match t {
+        Target::Inbox => "tray",
+        Target::Channel(_) => "number",
+        Target::Thread(_) => "text.bubble",
+        Target::Task(_) => "checklist",
+        Target::Project(_) => "folder",
+        Target::Profile(_) => "person",
+        Target::Action(id) => match id.as_str() {
+            "new.thread" => "square.and.pencil",
+            "new.dm" => "bubble.left.and.bubble.right",
+            "go.search" => "magnifyingglass",
+            "view.shortcuts" => "keyboard",
+            "view.refresh" => "arrow.clockwise",
+            _ => "number",
+        },
+    }
+}
 
 /// What a row opens.
 #[derive(Clone, Debug, PartialEq)]
@@ -94,7 +119,9 @@ fn plural(n: i32, noun: &str) -> String {
     format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
 }
 
-fn channel_item(c: &next_board::Channel) -> Item {
+/// A channel's or a DM's row (Jump.channel): a channel by its name beside its # (no second #), a DM by the name of who
+/// it's with, whose face it shows.
+fn channel_item(c: &next_board::Channel, me: &str, people: &[next_board::Member]) -> Item {
     let dm = c.kind.as_known() == Some(next_board::pb::channel::Kind::KIND_DM);
     let news = if c.mentions > 0 {
         format!("@{} · ", c.mentions)
@@ -103,8 +130,14 @@ fn channel_item(c: &next_board::Channel) -> Item {
     } else {
         String::new()
     };
-    let what = if dm { "Direct message".to_string() } else { plural(c.thread_count, "thread") };
-    let title = if dm { next_board::title(c) } else { format!("#{}", next_board::title(c)) };
+    let what = if dm { DM.to_string() } else { plural(c.thread_count, "thread") };
+    // the channel's members are refs, by handle: the person's name is the board's
+    let other = c.members.iter().find(|m| m.name != me).or(c.members.first());
+    let name = other.and_then(|r| people.iter().find(|m| m.handle == r.name || (!r.id.is_empty() && m.id == r.id))).map(|m| m.name.clone());
+    let title = match name {
+        Some(n) if dm && !n.is_empty() => n,
+        _ => next_board::title(c),
+    };
     Item { id: format!("channel-{}", c.id), title, detail: news + &what, target: Target::Channel(c.id.clone()) }
 }
 
@@ -118,10 +151,12 @@ fn best(mut v: Vec<(i32, Item)>, n: usize) -> Vec<Item> {
 pub fn items(b: &dyn Board, query: &str) -> Vec<Item> {
     let q = query.trim();
     let channels = b.channels();
+    let me = b.me();
+    let people = b.members();
     let inbox = || Item { id: "inbox".into(), title: "Inbox".into(), detail: "Mentions, DMs and replies".into(), target: Target::Inbox };
     if q.is_empty() {
         let (fresh, rest): (Vec<_>, Vec<_>) = channels.iter().partition(|c| c.unread > 0);
-        return std::iter::once(inbox()).chain(fresh.into_iter().chain(rest).take(9).map(channel_item)).collect();
+        return std::iter::once(inbox()).chain(fresh.into_iter().chain(rest).take(9).map(|c| channel_item(c, &me, &people))).collect();
     }
     // what's here: a thread's number, the Inbox, channels and DMs, people, actions
     let mut local: Vec<(i32, Item)> = vec![];
@@ -133,10 +168,9 @@ pub fn items(b: &dyn Board, query: &str) -> Vec<Item> {
     }
     for c in &channels {
         if let Some(s) = score(&next_board::title(c), q) {
-            local.push((s, channel_item(c)));
+            local.push((s, channel_item(c, &me, &people)));
         }
     }
-    let me = b.me();
     let dm_with: Vec<String> = channels
         .iter()
         .filter(|c| c.kind.as_known() == Some(next_board::pb::channel::Kind::KIND_DM) && c.members.len() <= 2)
@@ -186,7 +220,7 @@ pub fn items(b: &dyn Board, query: &str) -> Vec<Item> {
         for t in b.threads(&c.id) {
             if let Some(s) = score(&t.title, q).filter(|s| *s >= 2) {
                 let number = t.id.trim_start_matches("thr_");
-                threads.push((s, Item { id: format!("thread-{number}"), title: t.title.clone(), detail: format!("{} · thread {number}", channel_item(c).title), target: Target::Thread(t.id.clone()) }));
+                threads.push((s, Item { id: format!("thread-{number}"), title: t.title.clone(), detail: format!("#{} · thread {number}", next_board::title(c)), target: Target::Thread(t.id.clone()) }));
             }
         }
     }
@@ -319,83 +353,118 @@ impl Root {
         true
     }
 
-    /// The sheet over the window, while it's up.
+    /// The sheet over the window, while it's up (JumpSheet.swift:217): the field with its magnifier, the rows, the keys.
     pub(super) fn jump_element(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let j = self.jump.as_ref()?;
         let p = palette(cx).clone();
         let rows = self.jump_items();
+        let caption = |text: &str| div().text_size(TypeStyle::Caption.rems()).font_weight(FontWeight::MEDIUM).text_color(p.dim).child(text.to_string());
         let list = rows.iter().enumerate().map(|(pos, item)| {
             let on = pos == j.at;
             let it = item.clone();
+            // its keys, where it's an action (JumpAction.keys)
+            let detail = match &item.target {
+                Target::Action(id) => self.keys.keys(id).first().map(|k| k.symbol()).unwrap_or_default(),
+                _ => item.detail.clone(),
+            };
+            // a face for a person or a DM, else its kind's symbol (JumpRow)
+            let mark = match (&item.target, item.detail.ends_with(DM)) {
+                (Target::Profile(_), _) | (Target::Channel(_), true) => {
+                    next_posts::post::avatar(&item.title, false, &p).size(pt(24.)).text_size(TypeStyle::Caption.rems()).into_any_element()
+                }
+                (t, _) => div().size(pt(24.)).flex().flex_none().items_center().justify_center().child(next_reply::icons::weighted(symbol_of(t), 13., FontWeight::MEDIUM, if on { p.ink } else { p.dim })).into_any_element(),
+            };
+            // a task's ref first, in semibold, as its chip says it
+            let title = match &item.target {
+                Target::Task(r) if item.title.starts_with(r.as_str()) => div()
+                    .flex()
+                    .gap(pt(6.))
+                    .min_w_0()
+                    .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(r.clone()))
+                    .child(div().min_w_0().truncate().child(item.title[r.len()..].trim_start_matches(" \u{b7} ").to_string())),
+                _ => div().min_w_0().truncate().child(item.title.clone()),
+            };
             div()
                 .id(("jump-row", pos))
                 .relative()
                 .flex()
-                .flex_col()
-                .px_2()
-                .py_1()
-                .rounded_md()
+                .items_center()
+                .gap(pt(10.))
+                .px(pt(10.))
+                .py(pt(7.))
+                .rounded(pt(7.))
                 .cursor_pointer()
-                .when(on, |d| d.bg(p.surface).border_1().border_color(p.accent))
+                .text_size(TypeStyle::Body.rems())
+                .text_color(if on { p.ink } else { p.text })
+                .when(on, |d| d.bg(p.accent))
                 .child(track(&self.rects, A_JUMP_ROW0 + pos as u64))
-                .child(div().overflow_hidden().whitespace_nowrap().child(item.title.clone()))
-                .child(div().text_xs().text_color(p.dim).overflow_hidden().whitespace_nowrap().child(item.detail.clone()))
+                .child(mark)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_baseline()
+                        .gap(pt(10.))
+                        .child(title)
+                        .child(div().flex_none().text_size(TypeStyle::Callout.rems()).font_weight(FontWeight::MEDIUM).text_color(if on { alpha(p.ink, 0.8) } else { p.dim }).child(detail)),
+                )
+                .when(on, |d| d.child(div().flex_none().text_size(TypeStyle::Callout.rems()).font_weight(FontWeight::SEMIBOLD).text_color(alpha(p.ink, 0.8)).child("\u{21B5}")))
                 .on_click(cx.listener(move |root, _, window, cx| root.open_jump_item(&it, window, cx)))
         });
         let field = div()
             .relative()
             .flex()
-            .gap_2()
-            .px_2()
-            .py(rems(0.4))
-            .text_size(rems(1.05))
+            .items_center()
+            .gap(pt(10.))
+            .p(pt(14.))
+            .text_size(TypeStyle::Title3.rems())
             .child(track(&self.rects, A_JUMP_FIELD))
-            .child(div().text_color(p.dim).child("⌕"))
-            .child(if j.query.is_empty() {
-                div().text_color(p.dim).child("Jump to a task, thread, channel, person or action")
-            } else {
-                div().child(j.query.clone())
-            });
-        let sheet = div()
-            .relative()
-            .w(rems(36.))
-            .mt(rems(4.))
-            .flex()
-            .flex_col()
-            .rounded_lg()
-            .border_1()
-            .border_color(p.edge)
-            .bg(p.top)
-            .shadow_lg()
+            .child(next_reply::icons::symbol("magnifyingglass", TypeStyle::Title3.size(), p.dim))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .min_w_0()
+                    .when(!j.query.is_empty(), |d| d.child(div().min_w_0().truncate().child(j.query.clone())))
+                    // the caret where the words end, as a field with the keys shows it
+                    .child(div().flex_none().w(px(2.)).h(pt(TypeStyle::Title3.size() + 3.)).bg(p.highlight))
+                    .when(j.query.is_empty(), |d| d.child(div().text_color(looks::prompt(&p)).child("Jump to a task, thread, channel, person or action"))),
+            );
+        let sheet = super::sheets::sheet_card(&p)
+            .w(pt(620.))
             .child(track(&self.rects, A_JUMP))
-            .child(div().p_2().border_b_1().border_color(p.edge).child(field))
+            .child(div().border_b_1().border_color(p.edge).child(field))
             .child(
                 div()
                     .id("jump-rows")
+                    .relative()
                     .flex()
                     .flex_col()
-                    .gap(rems(0.1))
-                    .p_1()
-                    .max_h(rems(26.))
+                    .gap(pt(2.))
+                    .p(pt(6.))
+                    .h(pt(420.))
                     .overflow_y_scroll()
                     .children(list)
-                    .when(rows.is_empty(), |d| d.child(div().p_3().text_color(p.dim).child(format!("Nothing matches “{}”", j.query)))),
+                    .when(rows.is_empty(), |d| {
+                        d.justify_center().items_center().child(div().text_color(p.dim).child(format!("Nothing matches \u{201C}{}\u{201D}", j.query)))
+                    }),
             )
             .child(
                 div()
                     .flex()
-                    .gap(rems(1.))
-                    .px_3()
-                    .py_1()
+                    .gap(pt(14.))
+                    .px(pt(14.))
+                    .py(pt(8.))
                     .border_t_1()
                     .border_color(p.edge)
-                    .text_xs()
-                    .text_color(p.dim)
-                    .child("↑↓ move")
-                    .child("↵ open")
-                    .child("esc close"),
+                    .child(caption("\u{2191}\u{2193} move"))
+                    .child(caption("\u{21B5} open"))
+                    .child(caption("esc close"))
+                    .child(div().flex_1())
+                    .child(caption(&self.keys.keys("view.shortcuts").first().map(|k| format!("{} every key", k.symbol())).unwrap_or_else(|| "\u{2318}/ every key".into()))),
             );
-        Some(div().absolute().top_0().left_0().size_full().flex().justify_center().child(sheet).into_any_element())
+        Some(super::sheets::over_window(&p, sheet).into_any_element())
     }
 
     /// The sheet's nodes, while it's up: a dialog, its field (with the focus) and its rows.
@@ -489,7 +558,7 @@ mod tests {
         // a thread's title alone: it's first (keys-smoke-ax's g_search_jump_to types this)
         assert_eq!(find("planning")[0].target, Target::Thread("thr_28818".into()), "{:?}", find("planning"));
         // a channel
-        assert!(find("pm-vel").iter().any(|i| matches!(&i.target, Target::Channel(_)) && i.title == "#pm-velocity"), "{:?}", find("pm-vel"));
+        assert!(find("pm-vel").iter().any(|i| matches!(&i.target, Target::Channel(_)) && i.title == "pm-velocity"), "{:?}", find("pm-vel"));
         // an action by a word's start, not inside one
         assert!(find("short").iter().any(|i| i.target == Target::Action("view.shortcuts".into())));
         assert!(!find("board").iter().any(|i| i.target == Target::Action("view.shortcuts".into())));

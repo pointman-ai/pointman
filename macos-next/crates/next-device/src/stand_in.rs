@@ -74,6 +74,29 @@ pub fn core(answer: impl Fn(&str, &str, &Value) -> (u16, Value) + Send + 'static
     })
 }
 
+/// `core`, answering each connection on a thread of its own, as a real core answers calls at once (VEL-66: a board that
+/// loads 6 channels at a time).
+pub fn core_parallel(answer: impl Fn(&str, &str, &Value) -> (u16, Value) + Send + Sync + 'static) -> (String, Seen) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let seen: Seen = Arc::default();
+    let log = seen.clone();
+    let answer = Arc::new(answer);
+    std::thread::spawn(move || {
+        for conn in listener.incoming() {
+            let Ok(conn) = conn else { continue };
+            let (answer, log) = (answer.clone(), log.clone());
+            std::thread::spawn(move || {
+                serve_one(conn, &log, &|m, p, b| {
+                    let (status, out) = answer(m, p, b);
+                    (status, "application/json".into(), out.to_string().into_bytes())
+                })
+            });
+        }
+    });
+    (url, seen)
+}
+
 /// `core`, sending any bytes: `answer(method, path, body)` is the status, the content type and the bytes (a file's, an
 /// image's copy at a size).
 pub fn core_bytes(answer: impl Fn(&str, &str, &Value) -> (u16, String, Vec<u8>) + Send + 'static) -> (String, Seen) {
@@ -83,42 +106,47 @@ pub fn core_bytes(answer: impl Fn(&str, &str, &Value) -> (u16, String, Vec<u8>) 
     let log = seen.clone();
     std::thread::spawn(move || {
         for conn in listener.incoming() {
-            let Ok(mut conn) = conn else { continue };
-            let mut buf = vec![];
-            let mut chunk = [0u8; 4096];
-            let (head, mut body) = loop {
-                let n = conn.read(&mut chunk).unwrap_or(0);
-                if n == 0 {
-                    break (String::new(), vec![]);
-                }
-                buf.extend_from_slice(&chunk[..n]);
-                if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                    break (String::from_utf8_lossy(&buf[..i]).to_string(), buf[i + 4..].to_vec());
-                }
-            };
-            let want: usize = head
-                .lines()
-                .find_map(|l| l.to_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse().unwrap_or(0)))
-                .unwrap_or(0);
-            while body.len() < want {
-                let n = conn.read(&mut chunk).unwrap_or(0);
-                if n == 0 {
-                    break;
-                }
-                body.extend_from_slice(&chunk[..n]);
-            }
-            let mut line = head.lines().next().unwrap_or("").split(' ');
-            let (method, path) = (line.next().unwrap_or("").to_string(), line.next().unwrap_or("").to_string());
-            let req: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-            log.lock().unwrap().push((method.clone(), path.clone(), req.clone()));
-            let (status, kind, out) = answer(&method, &path, &req);
-            let _ = write!(
-                conn,
-                "HTTP/1.1 {status} X\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                out.len()
-            )
-            .and_then(|_| conn.write_all(&out));
+            let Ok(conn) = conn else { continue };
+            serve_one(conn, &log, &answer);
         }
     });
     (url, seen)
+}
+
+/// One request read from `conn`, logged in `log`, and `answer`'s reply written back (the connection then closed).
+fn serve_one(mut conn: std::net::TcpStream, log: &Seen, answer: &dyn Fn(&str, &str, &Value) -> (u16, String, Vec<u8>)) {
+    let mut buf = vec![];
+    let mut chunk = [0u8; 4096];
+    let (head, mut body) = loop {
+        let n = conn.read(&mut chunk).unwrap_or(0);
+        if n == 0 {
+            break (String::new(), vec![]);
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break (String::from_utf8_lossy(&buf[..i]).to_string(), buf[i + 4..].to_vec());
+        }
+    };
+    let want: usize = head
+        .lines()
+        .find_map(|l| l.to_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse().unwrap_or(0)))
+        .unwrap_or(0);
+    while body.len() < want {
+        let n = conn.read(&mut chunk).unwrap_or(0);
+        if n == 0 {
+            break;
+        }
+        body.extend_from_slice(&chunk[..n]);
+    }
+    let mut line = head.lines().next().unwrap_or("").split(' ');
+    let (method, path) = (line.next().unwrap_or("").to_string(), line.next().unwrap_or("").to_string());
+    let req: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    log.lock().unwrap().push((method.clone(), path.clone(), req.clone()));
+    let (status, kind, out) = answer(&method, &path, &req);
+    let _ = write!(
+        conn,
+        "HTTP/1.1 {status} X\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        out.len()
+    )
+    .and_then(|_| conn.write_all(&out));
 }

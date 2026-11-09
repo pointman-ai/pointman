@@ -32,14 +32,17 @@ pub enum Writes {
 /// The methods that only read: each one's handler in core read through (VEL-44's audit), none changing what anyone
 /// sees as it answers. Two do write something of core's own: GetTrace keeps the runs it works out in a cache table
 /// (`run_turns`, as it does for every app that opens Traces), and ListNeedsYou notes an audit row, but only for a
-/// node's token sending `Pointman-Reads-As: owner`, which this client never sends. Every call with a token also
-/// stamps its last use (core's sign-in check), whatever the method. Anything not here is a write.
+/// node's token sending `Pointman-Reads-As: owner`, which this client never sends. GetToday builds its sections from
+/// reads alone (VEL-44's audit of core's server/v1/today.py: SELECTs, and the nodes' extensions as they reported them;
+/// the inbox it counts isn't taken). Every call with a token also stamps its last use (core's sign-in check), whatever
+/// the method. Anything not here is a write.
 pub const READS: &[&str] = &[
     "GetConfig",
     "GetFile",
     "GetMe",
     "GetPost",
     "GetThread",
+    "GetToday",
     "GetTrace",
     "GetWorkflow",
     "GetWorkflowSchema",
@@ -192,6 +195,9 @@ mod tests {
         assert!(is_withheld(check(&w, "NoSuchMethod", &json!({}), "tok", &no_ask)), "not named: a write");
         assert!(check(&w, "ListPosts", &json!({"thread": {"id": "thr_1"}}), "tok", &no_ask).is_ok());
         assert!(check(&w, "GetMe", &json!({}), "tok", &no_ask).is_ok());
+        // Today is read (GetToday only reads), and what's done on it is a write
+        assert!(check(&w, "GetToday", &json!({"tz": "Asia/Singapore"}), "tok", &no_ask).is_ok());
+        assert!(is_withheld(check(&w, "InputTodaySection", &json!({"todaySection": "todos"}), "tok", &no_ask)), "a todo ticked");
         let said = check(&w, "CreatePost", &send, "tok", &no_ask).unwrap_err().to_string();
         assert_eq!(said, "CreatePost not sent: Next is read-only");
     }

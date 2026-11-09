@@ -89,6 +89,10 @@ pub struct TextInput {
     pass_keys: bool,
     /// where ⌘V looks for files first (`pasteboard::file_paths`), for a box that takes them
     file_paste: Option<fn() -> Vec<std::path::PathBuf>>,
+    /// no box of its own (`plain`)
+    plain: bool,
+    /// the prompt's colour, where it isn't the theme's tertiary (`prompt`)
+    prompt: Option<fn(&next_theme::Palette) -> gpui::Rgba>,
 }
 
 /// What a key meant for the open suggestion list.
@@ -120,8 +124,20 @@ impl TextInput {
             selected_range: 0..0, selection_reversed: false, marked_range: None,
             layout: vec![], line_height: px(0.), last_bounds: None, is_selecting: false,
             multiline: false, max_lines: 1, scroll_y: px(0.), goal_x: None, menu_open: false, pass_keys: false,
-            file_paste: None,
+            file_paste: None, plain: false, prompt: None,
         }
+    }
+
+    /// Drawn plain, as a SwiftUI `.plain` field: no box of its own, the text in its parent's size, for a parent that
+    /// draws the box (the reply box's panel, a sheet's rounded-border field).
+    pub fn plain(self) -> Self {
+        TextInput { plain: true, ..self }
+    }
+
+    /// Its prompt in `color`'s colour for the theme rather than the theme's tertiary: a one-line SwiftUI TextField on a
+    /// sheet draws its prompt darker than a text editor's overlaid one (Jump To's, New Thread's Title).
+    pub fn prompt(self, color: fn(&next_theme::Palette) -> gpui::Rgba) -> Self {
+        TextInput { prompt: Some(color), ..self }
     }
 
     /// A box that wraps and breaks lines, growing to `max_lines` before it scrolls. Submit doesn't clear it: the
@@ -828,7 +844,8 @@ impl Element for TextElement {
         let runs = runs_for(&content, marked.as_ref(), &style, style.color);
         let lines = shape(window, content.clone(), &runs, font_size, wrap);
         let placeholder = if content.is_empty() {
-            let runs = runs_for(&placeholder_text, None, &style, gpui::Hsla::from(p.dim));
+            // placeholderTextColor: the theme's tertiary text, as a Swift field's prompt
+            let runs = runs_for(&placeholder_text, None, &style, gpui::Hsla::from(input.prompt.map_or(p.faint, |f| f(p))));
             shape(window, placeholder_text, &runs, font_size, wrap)
         } else {
             vec![]
@@ -959,17 +976,18 @@ impl Render for TextInput {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .line_height(rems(1.5))
-            .text_size(rems(0.9))
+            .when(!self.plain, |d| d.line_height(rems(1.5)).text_size(rems(0.9)))
             .child(
                 div()
                     .w_full()
-                    .px_2()
-                    .py(rems(0.25))
-                    .rounded_md()
-                    .border_1()
-                    .border_color(next_theme::palette(cx).edge)
-                    .bg(next_theme::palette(cx).surface)
+                    .when(!self.plain, |d| {
+                        d.px_2()
+                            .py(rems(0.25))
+                            .rounded_md()
+                            .border_1()
+                            .border_color(next_theme::palette(cx).edge)
+                            .bg(next_theme::palette(cx).surface)
+                    })
                     .child(TextElement { input: cx.entity() }),
             )
     }
@@ -988,13 +1006,7 @@ mod tests {
 
     fn input(cx: &mut TestAppContext) -> (gpui::WindowHandle<TextInput>, Entity<TextInput>) {
         cx.update(|cx| next_theme::install(cx, "night"));
-        let w = cx.add_window(|_, cx| TextInput {
-            focus_handle: cx.focus_handle(), content: "".into(), placeholder: "Reply...".into(),
-            selected_range: 0..0, selection_reversed: false, marked_range: None,
-            layout: vec![], line_height: px(0.), last_bounds: None, is_selecting: false,
-            multiline: false, max_lines: 1, scroll_y: px(0.), goal_x: None, menu_open: false, pass_keys: false,
-            file_paste: None,
-        });
+        let w = cx.add_window(|_, cx| TextInput::new(cx, "Reply..."));
         let e = w.root(cx).unwrap();
         (w, e)
     }

@@ -36,7 +36,7 @@ pub struct Settings {
     pub test_board: Option<String>,
     /// `[board] url`: the board Next opens as the app, signed in by pairing ("https://…"); None: as before
     pub board_url: Option<String>,
-    /// `[board] writes`: the one thread (its id, "thr_…") Next may write in; None: read-only, nothing written
+    /// `[board] writes`: "all" (every write), or the one thread (its id, "thr_…") Next may write in; None: read-only
     pub board_writes: Option<String>,
     /// `[workflows] make_shows`: the workflow editor's Make shows the graph ("graph", unless you say) or the step cards
     /// ("steps"), as the Mac app keeps it on each device (⌥⌘G)

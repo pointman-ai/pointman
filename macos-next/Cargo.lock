@@ -3861,6 +3861,7 @@ dependencies = [
  "gpui-a11y",
  "next-actions",
  "next-board",
+ "next-posts",
  "next-theme",
  "next-ui",
 ]
@@ -3922,6 +3923,7 @@ dependencies = [
 name = "next-theme"
 version = "0.0.0"
 dependencies = [
+ "block2 0.6.2",
  "gpui",
  "image",
  "objc2 0.6.5",
@@ -3937,6 +3939,7 @@ version = "0.0.0"
 dependencies = [
  "gpui",
  "gpui-a11y",
+ "jiff",
  "next-actions",
  "next-board",
  "next-panes",
