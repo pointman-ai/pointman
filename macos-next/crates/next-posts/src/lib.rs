@@ -419,12 +419,16 @@ impl ThreadView {
                 && before.reply_to.as_option().map(|r| &r.id) == post.reply_to.as_option().map(|r| &r.id)
         };
         let quote = post.reply_to.as_option().and_then(|r| {
-            let q = self.posts.iter().find(|p| p.id == r.id)?;
-            // Replies.swift:34 and :45: its poster's name, and its first 140 characters on one line, the breaks and runs
-            // of spaces closed up and markdown's marks left as they are
-            let who = q.author.as_option().map(|a| self.ctx.member_name(&a.id, &self.ctx.member_handle(&a.id, &a.name))).unwrap_or_else(|| "Someone".into());
-            let start: String = next_board::post_text(q).chars().take(140).collect();
-            let words = start.split_whitespace().collect::<Vec<_>>().join(" ");
+            // the Mac's quote (V1Models.swift:79, Replies.swift:45): its poster's name, and the post's preview as the
+            // server makes it; one this page doesn't have is in the thread's linked posts with its preview
+            let (author, words) = match self.posts.iter().find(|p| p.id == r.id) {
+                Some(q) => (q.author.as_option().cloned(), quote_preview(&words_of(q))),
+                None => {
+                    let q = self.ctx.linked.posts.iter().find(|p| p.id == r.id)?;
+                    (q.author.as_option().cloned(), q.preview.split_whitespace().collect::<Vec<_>>().join(" "))
+                }
+            };
+            let who = author.map(|a| self.ctx.member_name(&a.id, &self.ctx.member_handle(&a.id, &a.name))).unwrap_or_else(|| "Someone".into());
             Some((who, if words.is_empty() { "Deleted post".into() } else { words }))
         });
         let activity = self.activity.iter().find(|a| a.post.as_option().is_some_and(|p| p.id == post.id)).cloned();
@@ -549,6 +553,23 @@ impl Render for ThreadView {
 
 fn text_of(p: &Post) -> String {
     next_board::post_text(p)
+}
+
+/// a post's words, as the server keeps them in its body: its text blocks, with no word for its other blocks
+fn words_of(p: &Post) -> String {
+    use next_board::pb::__buffa::oneof::block::Family;
+    let texts: Vec<&str> = p.blocks.iter().filter_map(|b| if let Some(Family::Text(t)) = &b.family { Some(t.markdown.as_str()) } else { None }).collect();
+    texts.join("\n")
+}
+
+/// A quote's words as the Mac shows them: the server's preview (conversations.py:151: markdown's * _ ` > # taken out,
+/// on one line, 140 characters with the last a "…" when it's longer), then the runs of spaces closed up
+/// (Replies.swift:45).
+pub fn quote_preview(text: &str) -> String {
+    let bare: String = text.chars().filter(|c| !matches!(c, '*' | '_' | '`' | '>' | '#')).map(|c| if c == '\n' { ' ' } else { c }).collect();
+    let bare = bare.trim();
+    let cut = if bare.chars().count() <= 140 { bare.to_string() } else { bare.chars().take(139).collect::<String>() + "…" };
+    cut.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 impl Screen for ThreadView {
@@ -859,6 +880,17 @@ impl ThreadView {
 mod tests {
     use super::*;
     use gpui::TestAppContext;
+
+    #[test]
+    fn a_quote_is_the_servers_preview() {
+        let md = "## What shipped\nMoved the thread list to **GPUI** and kept _every_ post block. See `next-posts`.\n> quoted";
+        assert_eq!(quote_preview(md), "What shipped Moved the thread list to GPUI and kept every post block. See next-posts. quoted");
+        let long = "word ".repeat(40);
+        let cut = quote_preview(&long);
+        assert_eq!(cut.chars().count(), 140, "139 characters and the …");
+        assert!(cut.ends_with('…'));
+        assert_eq!(quote_preview("  **  "), "", "only marks: nothing, which the line shows as Deleted post");
+    }
 
     #[gpui::test]
     fn every_block_draws_and_words_are_mapped(cx: &mut TestAppContext) {
