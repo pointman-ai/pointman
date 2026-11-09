@@ -46,16 +46,43 @@ pub fn trigger_name(kind: Option<WorkflowTriggerKind>) -> &'static str {
     }
 }
 
-/// A trigger's mark on its row (SF Symbols' are the SwiftUI app's; these are text).
-pub fn trigger_glyph(kind: Option<WorkflowTriggerKind>) -> &'static str {
+/// A trigger's SF Symbol (Workflows.swift:51-59 `triggerSymbol`).
+pub fn trigger_symbol(kind: Option<WorkflowTriggerKind>) -> &'static str {
     use WorkflowTriggerKind as K;
     match kind {
-        Some(K::WORKFLOW_TRIGGER_KIND_WEBHOOK) => "↘",
-        Some(K::WORKFLOW_TRIGGER_KIND_CANARY) => "◆",
-        Some(K::WORKFLOW_TRIGGER_KIND_SCHEDULE) => "◷",
-        Some(K::WORKFLOW_TRIGGER_KIND_EVENT) => "✦",
-        Some(K::WORKFLOW_TRIGGER_KIND_MANUAL) => "▶",
-        _ => "◌",
+        Some(K::WORKFLOW_TRIGGER_KIND_WEBHOOK) => "arrow.down.forward.circle",
+        Some(K::WORKFLOW_TRIGGER_KIND_CANARY) => "bird",
+        Some(K::WORKFLOW_TRIGGER_KIND_SCHEDULE) => "clock",
+        Some(K::WORKFLOW_TRIGGER_KIND_EVENT) => "sparkle",
+        _ => "circle.dashed",
+    }
+}
+
+/// A node's SF Symbol (WorkflowGraphView.swift:29-41 `nodeSymbol`, Workflows.swift:79-90 `stepSymbol`).
+pub fn node_symbol(kind: &str) -> &'static str {
+    match kind.strip_prefix("trigger.") {
+        Some("webhook") => "arrow.down.forward.circle",
+        Some("canary") => "bird",
+        Some("schedule") => "clock",
+        Some("event") => "sparkle",
+        Some(_) => "circle.dashed",
+        None => match kind {
+            "if" => "arrow.triangle.branch",
+            "join" => "arrow.triangle.merge",
+            "foreach" => "repeat",
+            "call" => "terminal",
+            "field" => "text.magnifyingglass",
+            "const" => "number",
+            "template" => "text.badge.plus",
+            "post" => "text.bubble",
+            "wake" => "sparkle",
+            "panel" => "rectangle.on.rectangle",
+            "needs_you" => "flag",
+            "ask" => "questionmark.bubble",
+            "wait" => "hourglass",
+            "stop" => "stop.circle",
+            _ => "circle",
+        },
     }
 }
 
@@ -95,33 +122,6 @@ pub fn node_name(kind: &str) -> String {
         other => return other.to_string(),
     }
     .into()
-}
-
-pub fn node_glyph(kind: &str) -> &'static str {
-    match kind.strip_prefix("trigger.") {
-        Some("webhook") => "↘",
-        Some("canary") => "◆",
-        Some("schedule") => "◷",
-        Some("event") => "✦",
-        Some(_) => "▶",
-        None => match kind {
-            "post" => "✉",
-            "wake" => "✧",
-            "panel" => "▣",
-            "needs_you" => "⚑",
-            "ask" => "?",
-            "wait" => "⧗",
-            "stop" => "■",
-            "call" | "run" => "›",
-            "if" => "⑂",
-            "join" => "⋈",
-            "foreach" => "↻",
-            "field" => "⌕",
-            "const" => "#",
-            "template" => "T",
-            _ => "○",
-        },
-    }
 }
 
 pub fn state(s: Option<State>) -> &'static str {

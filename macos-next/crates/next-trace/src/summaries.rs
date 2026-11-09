@@ -156,7 +156,8 @@ impl Summaries {
     }
 }
 
-/// "Thursday 5 Nov", for days since 1970-01-01 (a Thursday)
+/// "Thursday 5 Nov", for days since 1970-01-01 (a Thursday): the weekday whole, the month short
+/// (TraceNavigator.swift:101, `.weekday(.wide).day().month(.abbreviated)`)
 pub fn day_title(days: i64) -> String {
     const WEEKDAYS: [&str; 7] = ["Thursday", "Friday", "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday"];
     const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -166,18 +167,30 @@ pub fn day_title(days: i64) -> String {
     format!("{} {d} {}", WEEKDAYS[days.rem_euclid(7) as usize], MONTHS[m - 1])
 }
 
-/// "just now", "12m ago", "3h ago", "2d ago"
+/// How long ago, as Fmt.ago says it (Format.swift:56-63: RelativeDateTimeFormatter, short): "just now", "12 min. ago",
+/// "3 hr. ago", "1 day ago", "2 days ago", "1 wk. ago", "2 mo. ago", "1 yr. ago"; its spaces don't break.
 pub fn ago(then: f64, now: f64) -> String {
     let s = (now - then).max(0.);
-    if s < 60. {
-        "just now".into()
+    let n = |unit: f64| (s / unit).floor() as i64;
+    let words = if s < 45. {
+        "just now".to_string()
+    } else if s < 60. {
+        format!("{} sec. ago", s as i64)
     } else if s < 3600. {
-        format!("{}m ago", (s / 60.) as i64)
+        format!("{} min. ago", n(60.))
     } else if s < 86_400. {
-        format!("{}h ago", (s / 3600.) as i64)
+        format!("{} hr. ago", n(3600.))
+    } else if s < 7. * 86_400. {
+        let d = n(86_400.);
+        format!("{d} {} ago", if d == 1 { "day" } else { "days" })
+    } else if s < 30. * 86_400. {
+        format!("{} wk. ago", n(7. * 86_400.))
+    } else if s < 365. * 86_400. {
+        format!("{} mo. ago", n(30. * 86_400.))
     } else {
-        format!("{}d ago", (s / 86_400.) as i64)
-    }
+        format!("{} yr. ago", n(365. * 86_400.))
+    };
+    words.replace(' ', "\u{a0}")
 }
 
 #[cfg(test)]
@@ -229,7 +242,7 @@ mod tests {
         assert_eq!(sec[3].title, "Thursday 5 Nov");
         assert_eq!(sec.iter().map(|x| x.items.len()).sum::<usize>(), 14);
         assert_eq!(day_title(0), "Thursday 1 Jan");
-        assert_eq!(ago(now - 7200., now), "2h ago");
+        assert_eq!(ago(now - 7200., now), "2\u{a0}hr.\u{a0}ago", "Fmt.ago's short words");
     }
 
     #[test]

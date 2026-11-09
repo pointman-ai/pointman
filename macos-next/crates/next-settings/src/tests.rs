@@ -40,11 +40,11 @@ fn the_keys_go_through_pages_and_into_one(cx: &mut TestAppContext) {
         v.move_stop(1, cx);
         assert_eq!(v.stop_id(), Some("general.today"), "then Today's sections, as the Mac's");
         v.move_stop(1, cx);
+        assert_eq!(v.stop_id(), Some("general.zoom"), "then Zoom, in the same first section (SettingsPageContent.swift:190-197)");
+        v.move_stop(1, cx);
         assert_eq!(v.stop_id(), Some("general.notifications"));
         v.move_stop(1, cx);
         assert_eq!(v.stop_id(), Some("general.share-panes"));
-        v.move_stop(1, cx);
-        assert_eq!(v.stop_id(), Some("general.zoom"));
         v.move_stop(1, cx);
         assert_eq!(v.stop_id(), Some("general.vim"));
         v.move_stop(1, cx);
@@ -67,11 +67,11 @@ fn notifications_zoom_and_theme_go_to_the_file(cx: &mut TestAppContext) {
         v.activate(None, cx);
         assert!(v.editing().is_some() && v.settings().notifications, "Return on Today's sections opens its editor, nothing else");
         v.edit_cancel(cx);
-        v.move_stop(1, cx);
-        v.activate(None, cx);
-        assert!(!v.settings().notifications);
         v.move_stop(2, cx);
-        assert_eq!(v.stop_id(), Some("general.zoom"), "past Share panes, read-only too");
+        v.activate(None, cx);
+        assert!(!v.settings().notifications, "past Zoom, a choice, to the switch");
+        v.move_stop(-1, cx);
+        assert_eq!(v.stop_id(), Some("general.zoom"), "Zoom, in the first section with the links, as the Mac's");
         assert!(v.change(1, cx));
         assert_eq!(v.settings().zoom, 1.125);
         v.show(Page::Appearance, cx);
@@ -1142,4 +1142,33 @@ fn check_for_updates_automatically_is_this_macs_own(cx: &mut TestAppContext) {
     assert!(board.borrow().mac_updates(), "nothing changed");
     assert_eq!(fixture.borrow().acts().len(), 2);
     assert_eq!(status(&v, cx).as_deref(), Some("Couldn't save that for this Mac: core hasn't said this Mac's name yet"));
+}
+
+#[gpui::test]
+fn asked_from_outside_it_lands_on_the_page_with_the_search_cleared_unless_a_sheet_is_up(cx: &mut TestAppContext) {
+    let (v, _) = open(cx, "open-page", "");
+    v.update(cx, |v, cx| {
+        v.show(Page::General, cx);
+        v.enter_page(cx);
+        v.set_query("zoom", cx);
+        v.open_page(Page::Account, cx);
+        assert_eq!(v.page(), Page::Account);
+        assert_eq!(v.side(), Side::Pages, "the keys in the sidebar");
+        assert!(v.query(cx).is_empty(), "the search cleared, so the sidebar lists the pages");
+        // Today's sections' editor is a sheet: it stays up, and so does the page under it
+        v.show(Page::General, cx);
+        v.open_today(cx);
+        v.open_page(Page::Account, cx);
+        assert_eq!(v.page(), Page::General);
+        assert!(v.editing().is_some());
+    });
+}
+
+#[gpui::test]
+fn it_opens_on_a_page_the_app_asks_for_once_then_the_account_again(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::open_on(Page::General, cx));
+    let (v, _) = open(cx, "opens-on", "");
+    v.read_with(cx, |v, _| assert_eq!(v.page(), Page::General));
+    let (v, _) = open(cx, "opens-on-again", "");
+    v.read_with(cx, |v, _| assert_eq!(v.page(), Page::Account, "used once"));
 }
