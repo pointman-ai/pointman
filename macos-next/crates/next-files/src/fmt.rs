@@ -57,6 +57,48 @@ pub fn spot(fitted: (f32, f32, f32, f32), x: f32, y: f32) -> Option<(f64, f64)> 
     ((0. ..=1.).contains(&u) && (0. ..=1.).contains(&v)).then_some((u as f64, v as f64))
 }
 
+/// A kind's SF Symbol (Format.swift `Kind.icon`); a folder's is folder.fill (MacView.swift:483).
+pub fn symbol(kind: &str) -> &'static str {
+    match kind {
+        "video" => "film",
+        "image" => "photo",
+        "audio" => "waveform",
+        "page" => "doc.richtext",
+        "model" => "cube.transparent",
+        "document" => "doc.text",
+        "timeline" => "timeline.selection",
+        "dir" => "folder.fill",
+        _ => "doc",
+    }
+}
+
+/// A kind in words, as its badge says it (Format.swift `Kind.label`): "Image", "Review page", "3D", "Resolve cut".
+pub fn label(kind: &str) -> String {
+    match kind {
+        "page" => "Review page".into(),
+        "model" => "3D".into(),
+        "timeline" => "Resolve cut".into(),
+        _ => {
+            let mut c = kind.chars();
+            c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+        }
+    }
+}
+
+/// A kind's colour (Format.swift `Kind.color`): the system's blue, orange, pink, teal, purple, indigo or grey.
+pub fn kind_color(kind: &str, dark: bool) -> gpui::Rgba {
+    let name = match kind {
+        "video" => "system.blue",
+        "image" => "system.orange",
+        "audio" => "system.pink",
+        "page" => "system.teal",
+        "model" => "system.purple",
+        "timeline" => "system.indigo",
+        _ => "system.gray",
+    };
+    next_theme::theme::color(name, dark).unwrap_or(gpui::Rgba { r: 0.56, g: 0.56, b: 0.58, a: 1. })
+}
+
 /// One letter and a word for a kind, where the Mac app has a symbol.
 pub fn badge(kind: &str) -> &'static str {
     match kind {
