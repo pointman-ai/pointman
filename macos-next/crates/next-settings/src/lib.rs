@@ -1565,13 +1565,14 @@ impl SettingsView {
                         .flex()
                         .flex_none()
                         .items_center()
-                        .w(pt(32.))
-                        .h(pt(18.))
-                        .p(pt(2.))
+                        // as the Mac draws a Form's: 36 by 16, its knob a 22 by 13 capsule
+                        .w(pt(36.))
+                        .h(pt(16.))
+                        .px(pt(1.5))
                         .rounded_full()
                         .bg(if on { p.accent } else { alpha(p.quaternary, 2.) })
                         .when(on, |d| d.justify_end())
-                        .child(div().size(pt(14.)).rounded_full().bg(gpui::white())),
+                        .child(div().w(pt(22.)).h(pt(13.)).rounded_full().bg(gpui::white())),
                 )
                 .on_click(cx.listener(move |v, _, _, cx| {
                     v.select(ix, cx);
