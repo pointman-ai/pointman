@@ -196,6 +196,12 @@ fn first_page(named: Option<&str>) -> Page {
     named.and_then(Page::from_path).unwrap_or(Page::Account)
 }
 
+/// The brand's mark (Brand.mark): white by night, black by day; an avatar with no photo is its colour, its initials the
+/// sky's (the Swift Settings stills).
+fn brand_mark(p: &Palette) -> Rgba {
+    if p.dark { gpui::white() } else { gpui::black() }.into()
+}
+
 /// Whether a row sits in a section's rounded group (a grouped Form's rows), not between them (a header, a footer).
 fn grouped(kind: &Kind) -> bool {
     !matches!(kind, Kind::Section(_) | Kind::Note(_))
@@ -1255,8 +1261,8 @@ impl SettingsView {
                 .justify_center()
                 .size(pt(34.))
                 .rounded_full()
-                .bg(p.accent)
-                .text_color(p.ink)
+                .bg(brand_mark(p))
+                .text_color(p.top)
                 .typed(TypeStyle::Callout, p)
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(initials)
@@ -1264,7 +1270,7 @@ impl SettingsView {
         } else {
             // SettingsView.swift:204-208: its symbol at 12 pt medium in a 22 pt tile of the quaternary, radius 6, in the
             // brand's mark (white by night, black by day) while its page shows
-            let mark: Rgba = if p.dark { gpui::white() } else { gpui::black() }.into();
+            let mark = brand_mark(p);
             div()
                 .flex()
                 .flex_none()
@@ -1289,7 +1295,7 @@ impl SettingsView {
         } else {
             div().truncate().child(page.title()).into_any_element()
         };
-        let brand: Rgba = if p.dark { gpui::white() } else { gpui::black() }.into();
+        let brand = brand_mark(p);
         // SettingsView.swift:215-238: the keys' highlight while they're in the list, the secondary's tint once they've
         // gone into the page, and the brand mark's dot beside the page that shows
         div()
@@ -1508,8 +1514,8 @@ impl SettingsView {
                         .justify_center()
                         .size(pt(64.))
                         .rounded_full()
-                        .bg(p.accent)
-                        .text_color(p.ink)
+                        .bg(brand_mark(&p))
+                        .text_color(p.top)
                         .typed(TypeStyle::Title2, &p)
                         .child(initials),
                 )
@@ -1538,6 +1544,7 @@ impl SettingsView {
                         },
                     )))
                 })
+                // a plain value is words in the secondary; a state (live, waiting, failed) has its dot in its colour
                 .children(badge.map(|(text, t)| {
                     let c = tone(&p, t);
                     div()
@@ -1546,9 +1553,23 @@ impl SettingsView {
                         .items_center()
                         .gap(pt(6.))
                         .text_color(if t == Tone::Plain { p.dim } else { c })
-                        .child(div().size(pt(7.)).rounded_full().bg(c))
+                        .when(t != Tone::Plain, |d| d.child(div().size(pt(7.)).rounded_full().bg(c)))
                         .child(text)
                 }))
+                // a row that opens something has its button: Today's sections' "Edit…" (TodaySectionsRow.swift:19-24)
+                .when(row.id.as_deref().is_some_and(rows::opens), |d| {
+                    d.child(
+                        div()
+                            .flex_none()
+                            .px(pt(Space::S))
+                            .py(pt(2.))
+                            .rounded(pt(Radius::CHIP))
+                            .bg(p.quaternary)
+                            .typed(TypeStyle::Callout, &p)
+                            .font_weight(FontWeight::NORMAL)
+                            .child("Edit…"),
+                    )
+                })
                 .when(row.id.is_some(), |d| {
                     let opens = row.id.as_deref().is_some_and(rows::opens);
                     d.when(opens, |d| d.cursor_pointer()).on_click(cx.listener(move |v, _, window, cx| {

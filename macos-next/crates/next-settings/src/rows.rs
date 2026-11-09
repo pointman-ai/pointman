@@ -662,16 +662,21 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             }
         }
         Page::General => {
-            out.push(Row::section("Web links"));
+            // the Mac's first section has no header: where links open, Today's sections and the zoom, one footer under
+            // them (SettingsPageContent.swift:176-205)
             // the Mac's two choices, in its words (←→ go round, as its picker's stop)
             let current = LINKS_CHOICES.iter().position(|(l, _)| *l == data.links_open).unwrap_or(0);
             let options = LINKS_CHOICES.iter().map(|(_, w)| w.to_string()).collect();
             out.push(Row::stop("general.links", Kind::Choice { title: "Open web links in".into(), options, current }));
-            // Next has no page pane, so a pane's links open in the browser too
-            out.push(Row::note("Agents open web pages in a pane to show you, unless they open in your browser. Pointman Next has no pane for pages yet: a link in a post or a terminal opens in this Mac's browser either way."));
-            out.push(Row::section("Today"));
             out.push(Row::info(Some("general.today".into()), "Today's sections", vec![], Some((today_summary(&data.today_sections, 4), Tone::Plain))));
-            out.push(Row::note("Today shows these, in this order. Return edits them."));
+            let steps = next_theme::zoom::steps();
+            let now = next_theme::zoom::snap(settings.zoom);
+            let current = steps.iter().position(|s| (s - now).abs() < 0.001).unwrap_or(5);
+            out.push(Row::stop("general.zoom", Kind::Choice { title: "Zoom".into(), options: zoom_words(), current }));
+            // Next has no page pane, so a pane's links open in the browser too
+            out.push(Row::note(
+                "Agents open web pages in a pane to show you, unless they open in your browser. Zoom is this Mac's, as View › Zoom In (⌘+) and Zoom Out (⌘−) set it. Pointman Next has no pane for pages yet: a link opens in this Mac's browser either way.",
+            ));
             out.push(Row::section("Notifications"));
             out.push(Row::stop(
                 "general.notifications",
@@ -686,12 +691,6 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
                     "Each device has panes of its own, unless you share them: devices that share show the same ones. Changing it, and panes kept in step through core: not in Pointman Next yet.",
                 ));
             }
-            out.push(Row::section("Zoom"));
-            let steps = next_theme::zoom::steps();
-            let now = next_theme::zoom::snap(settings.zoom);
-            let current = steps.iter().position(|s| (s - now).abs() < 0.001).unwrap_or(5);
-            out.push(Row::stop("general.zoom", Kind::Choice { title: "Zoom".into(), options: zoom_words(), current }));
-            out.push(Row::note("Zoom is this Mac's, as View › Zoom In (⌘+) and Zoom Out (⌘−) set it."));
             out.push(Row::section("Reply box"));
             out.push(Row::stop("general.vim", Kind::Toggle { title: "Vim keys".into(), on: settings.vim }));
             out.push(Row::note("Esc for normal mode, i to type again, as in Vim. The open reply box switches at once."));
