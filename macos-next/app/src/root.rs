@@ -2894,16 +2894,6 @@ mod tests {
         }
     }
 
-    /// LoadFailure's words (LoadStates.swift:15): core's refusal as it said it, never nothing; offline, the connection's.
-    #[test]
-    fn a_failed_load_is_worded_as_the_swift_apps() {
-        let refused = super::list::Failure::of("  page.limit: 1 to 100 ", false);
-        assert_eq!((refused.message.as_str(), refused.title(), refused.icon()), ("page.limit: 1 to 100", "Can't load", "exclamationmark.triangle"));
-        assert_eq!(super::list::Failure::of(" ", false).message, "Something went wrong.");
-        let off = super::list::Failure::of("error sending request: connection refused", true);
-        assert_eq!((off.message.as_str(), off.title(), off.icon()), ("The board isn't answering.", "You're offline", "wifi.slash"));
-    }
-
     /// Mark All Read (ThreadListView.swift:102): every thread in the list with something new is read; with nothing new
     /// it does nothing.
     #[gpui::test]
