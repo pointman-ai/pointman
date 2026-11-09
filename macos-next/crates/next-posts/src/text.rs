@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Font, FontStyle, FontWeight, Hsla, InteractiveText, IntoElement, Rgba, SharedString, StrikethroughStyle,
-    StyledText, TextRun, UnderlineStyle, canvas, div, prelude::*, px, relative, rems,
+    StyledText, TextRun, UnderlineStyle, canvas, div, prelude::*, px, rems,
 };
 use next_theme::Palette;
 use next_theme::tokens::{TypeStyle, Typed};
@@ -255,8 +255,7 @@ pub fn markdown(
                 };
                 let mut b = base.clone();
                 b.weight = weight;
-                // vel63-token: Geist's own line height (Type.swift:204), until typed() sets it
-                div().typed(style, p).line_height(relative(1.3)).child(rich(id, &inl, &b, p, ctx, region)).into_any_element()
+                div().typed(style, p).child(rich(id, &inl, &b, p, ctx, region)).into_any_element()
             }
             Block::Heading(_, inl) => rich(id, &inl, &base.clone().bold(), p, ctx, region),
             Block::Para(inl) => rich(id, &inl, &base, p, ctx, region),

@@ -19,7 +19,6 @@ pub mod blocks;
 pub mod ctx;
 pub mod fmt;
 pub mod fold;
-pub mod glyph;
 pub mod grid;
 pub mod hover;
 pub mod md;

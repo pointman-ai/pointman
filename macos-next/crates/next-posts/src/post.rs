@@ -4,14 +4,13 @@
 
 use gpui::{AnyElement, FontWeight, IntoElement, SharedString, div, prelude::*, px, rems};
 use next_theme::tokens::{Fill, Space, TypeStyle, Typed, alpha, pt};
-use next_theme::{Palette, palette};
+use next_theme::{Palette, icon, palette};
 use next_ui::track;
 
 use next_board::pb::__buffa::oneof::block::Family;
 
 use crate::blocks::{self, Bx, OFF_REACT, OFF_SIDE};
 use crate::ctx::{PostEvent, PostItem};
-use crate::glyph::glyph;
 use crate::{fmt, fold, ring};
 use crate::text::with_alpha;
 
@@ -79,7 +78,7 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
                 .items_center()
                 .gap(pt(Space::XS))
                 .typed(TypeStyle::Caption, &p)
-                .child(div().text_color(p.pinned).child(glyph("pin.fill")))
+                .child(icon("pin.fill").size(TypeStyle::Caption.size()).weight(FontWeight::MEDIUM).color(p.pinned))
                 .child(div().text_color(p.dim).child(pin_words(side))),
         );
     }
@@ -101,7 +100,7 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
                 .typed(TypeStyle::Footnote, &p)
                 .cursor_pointer()
                 .child(div().flex_none().w(pt(2.)).h(pt(14.)).rounded(pt(1.)).bg(p.faint))
-                .child(div().flex_none().text_color(p.faint).font_weight(FontWeight::SEMIBOLD).child(glyph("arrowshape.turn.up.left")))
+                .child(icon("arrowshape.turn.up.left").size(TypeStyle::Caption2.size()).weight(FontWeight::SEMIBOLD).color(p.faint))
                 .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(p.dim).child(who.clone()))
                 .child(div().flex_1().min_w_0().truncate().text_color(p.faint).child(words.clone()))
                 .on_click(move |_, _, cx| c2.emit(PostEvent::GoTo(target.clone()), cx)),
@@ -176,7 +175,7 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
                     .child(track(&ctx.rects, base + OFF_SIDE))
                     .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.accent).child(if side.count == 1 { "1 reply".to_string() } else { format!("{} replies", side.count) }))
                     .when(side.unread > 0, |d| d.child(div().font_weight(FontWeight::SEMIBOLD).child(format!("· {} new", side.unread))))
-                    .child(div().typed(TypeStyle::Caption2, &p).text_color(p.faint).child(glyph("chevron.right")))
+                    .child(icon("chevron.right").size(TypeStyle::Caption2.size()).weight(FontWeight::SEMIBOLD).color(p.faint))
                     .on_click(move |_, _, cx| c2.emit(PostEvent::OpenSide(post_id.clone()), cx)),
             );
         }
@@ -388,7 +387,8 @@ fn reactions(item: &PostItem, p: &Palette, base: u64) -> AnyElement {
                 .bg(if mine { alpha(p.accent, 0.18) } else { alpha(p.dim, 0.12) })
                 .cursor_pointer()
                 .typed(TypeStyle::Body, &p)
-                .line_height(gpui::relative(1.3)) // vel63-token: Geist's own, until typed() sets it
+                // one line: Geist's own height (body's 1.55 is the room between lines)
+                .line_height(gpui::relative(1.3))
                 .child(track(&ctx.rects, node))
                 .child(r.emoji.clone())
                 .child(div().typed(TypeStyle::Caption, &p).font_weight(FontWeight::SEMIBOLD).child(r.by.len().to_string()))
