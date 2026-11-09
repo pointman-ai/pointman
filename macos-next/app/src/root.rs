@@ -1752,7 +1752,7 @@ impl Render for Root {
                         }
                     })
             })
-            .child(div().relative().border_t_1().border_color(p.edge).child(self.reply.clone()));
+            .child(div().relative().child(self.reply.clone()));
         let panels = self.panels_element(thread_column.into_any_element(), cx);
         // the terminal beside the thread: on the window's right, as the SwiftUI app's panel; the divider between them
         // drags, and each thread keeps where you left it (layout.rs)

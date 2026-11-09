@@ -625,7 +625,7 @@ impl Root {
             .child(track(&self.rects, base + S_SIDE))
             .child(header)
             .child(div().relative().flex_1().w_full().min_h_0().child(side.posts.clone()))
-            .child(div().relative().border_t_1().border_color(p.edge).child(side.reply.clone()))
+            .child(div().relative().child(side.reply.clone()))
             .into_any_element()
     }
 
