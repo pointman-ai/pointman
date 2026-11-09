@@ -2119,6 +2119,9 @@ impl Render for Root {
             .text_color(p.text)
             .font_family(p.font.family())
             .text_size(rems(0.875))
+            // text with no style of its own at its face's own line height, as Swift draws all text (Type.swift
+            // TypeLook.natural: Geist's 1.3), not GPUI's 1.618
+            .line_height(relative(next_theme::tokens::natural(&p)))
             .when(self.sidebar_shown, |d| d.child(sidebar))
             // a screen of its own (Traces, Files, Workflows…) under its part of the toolbar, its name there as the Mac
             // app's window title
