@@ -421,18 +421,33 @@ impl Panels {
 
     /// The rows the picker shows for what's typed: (its number, kind, title, why not).
     pub fn rows(query: &str) -> Vec<(usize, Kind, &'static str, Option<&'static str>)> {
-        let q = query.to_lowercase();
-        ROWS.iter()
-            .enumerate()
-            .filter(|(_, (_, t, _))| q.is_empty() || t.to_lowercase().contains(&q))
-            .map(|(i, (k, t, why))| (i + 1, *k, *t, *why))
-            .collect()
+        let q = query.trim().to_lowercase();
+        let mut found: Vec<_> = ROWS.iter().enumerate().filter_map(|(i, (k, t, why))| match_score(t, &q).map(|s| (s, i + 1, *k, *t, *why))).collect();
+        // best first, the list's own order among equals (KeyPicker.filtered)
+        found.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        found.into_iter().map(|(_, n, k, t, why)| (n, k, t, why)).collect()
     }
 }
 
 impl Default for Panels {
     fn default() -> Self {
         Panels::new()
+    }
+}
+
+/// How well a row's title matches what's typed (KeyPicker.score): its start 3, a word's start 2, anywhere in it 1;
+/// none when not at all. Nothing typed matches every row alike.
+fn match_score(title: &str, q: &str) -> Option<u8> {
+    if q.is_empty() {
+        return Some(0);
+    }
+    let t = title.to_lowercase();
+    if t.starts_with(q) {
+        Some(3)
+    } else if t.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(q)) {
+        Some(2)
+    } else {
+        t.contains(q).then_some(1)
     }
 }
 
@@ -3928,7 +3943,9 @@ mod tests {
     #[test]
     fn the_picker_finds_by_what_is_typed_and_keeps_each_row_s_number() {
         let found = |q: &str| Panels::rows(q).iter().map(|r| (r.0, r.2)).collect::<Vec<_>>();
-        assert_eq!(found("tr"), [(14, "Traces")]);
+        // best first, as KeyPicker.score: a title that starts with it before one with it inside (Telemetry, "tr")
+        assert_eq!(found("tr"), [(14, "Traces"), (10, "Telemetry")]);
+        assert_eq!(found("ne"), [(8, "Needs you"), (9, "Machines"), (11, "Pinned")], "its start first, then the list's order");
         assert_eq!(found("work"), [(12, "Workflows")], "a row keeps its number");
         assert_eq!(found("th"), [(1, "Thread")]);
         assert_eq!(Panels::rows("").len(), ROWS.len());
