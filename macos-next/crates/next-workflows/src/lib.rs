@@ -28,7 +28,7 @@ use gpui::{
 use next_actions::{Action, Keys, Outcome, Stroke};
 use next_board::pb::workflow_run::State;
 use next_board::{SharedBoard, Workflow, WorkflowEvent, WorkflowRun};
-use next_theme::tokens::{Fill, Radius, Space, TypeStyle, Typed, alpha, pt};
+use next_theme::tokens::{Fill, Radius, Space, TypeStyle, Typed, alpha, pill_color, pt};
 use next_theme::{Palette, icon, palette};
 use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, ActionData, Node, NodeId, Role};
@@ -886,22 +886,6 @@ fn state_symbol(s: Option<State>) -> &'static str {
     }
 }
 
-/// A pill's tint by what it is now (Format.swift PillText.color): open green, closed red, pending yellow, off grey;
-/// the system's colour by night, GitHub's darker one by day.
-fn pill_color(tone: &str, dark: bool) -> Rgba {
-    // vel63-token: PillText.color's day colours
-    let (night, day): (&str, u32) = match tone {
-        "open" => ("system.green", 0x1A7F37),
-        "closed" => ("system.red", 0xCF222E),
-        "pending" => ("system.yellow", 0x9A6700),
-        _ => ("system.gray", 0x57606A),
-    };
-    if dark { next_theme::theme::color(night, true).unwrap_or(gpui::rgba(0x8E8E93FF)) } else { gpui::rgba((day << 8) | 0xFF) }
-}
-
-/// SwiftUI's `.quaternary` on the Mac: the text at a tenth.
-const QUATERNARY: f32 = 0.1; // vel63-token
-
 impl WorkflowsView {
     fn row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let Some(wf) = self.shown.get(ix).map(|i| &self.rows[*i]) else { return div().into_any_element() };
@@ -912,7 +896,7 @@ impl WorkflowsView {
         let last = w::last_state(wf);
         // WorkflowChip (RefLink.swift:342-361, WorkflowLinks.swift:30-65): the workflow's glyph, title and state word
         // on a capsule of its tint (on green, off grey), then a draft's pencil and the last run's mark
-        let tint = pill_color(if wf.on { "open" } else { "off" }, p.dark);
+        let tint = pill_color(if wf.on { "open" } else { "off" }, &p);
         let run_mark = match last {
             Some(State::STATE_DONE) => Some(("checkmark", "open")),
             Some(State::STATE_FAILED) => Some(("xmark", "closed")),
@@ -936,9 +920,9 @@ impl WorkflowsView {
             .child(div().typed(TypeStyle::Body, &p).font_weight(FontWeight::MEDIUM).truncate().child(w::name(&wf.title)))
             .child(div().typed(TypeStyle::Caption, &p).font_weight(FontWeight::SEMIBOLD).text_color(alpha(tint, 0.8)).child(if wf.on { "on" } else { "off" }))
             .when(w::draft_waiting(wf), |d| {
-                d.child(icon("pencil").size(TypeStyle::Caption.size()).weight(FontWeight::BOLD).color(pill_color("pending", p.dark)))
+                d.child(icon("pencil").size(TypeStyle::Caption.size()).weight(FontWeight::BOLD).color(pill_color("pending", &p)))
             })
-            .children(run_mark.map(|(m, t)| icon(m).size(TypeStyle::Caption.size()).weight(FontWeight::BOLD).color(pill_color(t, p.dark))));
+            .children(run_mark.map(|(m, t)| icon(m).size(TypeStyle::Caption.size()).weight(FontWeight::BOLD).color(pill_color(t, &p))));
         // a row: 16 across, 12 up and down; the one picked in the accent's tint with a 3 pt bar of it at its start
         // (WorkflowsList.swift:154-166)
         div()
@@ -966,7 +950,7 @@ impl WorkflowsView {
                     .justify_center()
                     .size(pt(28.))
                     .rounded(pt(Radius::CONTROL))
-                    .bg(alpha(p.text, QUATERNARY * 0.5))
+                    .bg(alpha(p.quaternary, 0.5))
                     .child(icon(w::trigger_symbol(kind)).color(if wf.on { p.accent } else { p.dim })),
             )
             .child(
@@ -1012,7 +996,7 @@ impl WorkflowsView {
                             .h(pt(18.))
                             .p(pt(2.))
                             .rounded_full()
-                            .bg(if wf.on { p.accent } else { alpha(p.text, QUATERNARY * 2.) })
+                            .bg(if wf.on { p.accent } else { alpha(p.quaternary, 2.) })
                             .when(wf.on, |d| d.justify_end())
                             .child(div().size(pt(14.)).rounded_full().bg(gpui::white())),
                     )
@@ -1123,7 +1107,7 @@ impl WorkflowsView {
         let subtitle = o.subtitle();
         let counts = [None, Some(o.runs.len()), Some(o.events.len())];
         // the pages as a segmented control (WorkflowSheet.swift:105-110): the picked segment raised on the track
-        let tabs = div().flex().gap(pt(2.)).p(pt(2.)).rounded(pt(Radius::CONTROL)).bg(alpha(p.text, QUATERNARY * 0.6)).children(Page::ALL.iter().enumerate().map(|(i, pg)| {
+        let tabs = div().flex().gap(pt(2.)).p(pt(2.)).rounded(pt(Radius::CONTROL)).bg(alpha(p.quaternary, 0.6)).children(Page::ALL.iter().enumerate().map(|(i, pg)| {
             let on = *pg == page;
             let pg = *pg;
             let label = match counts[i] {

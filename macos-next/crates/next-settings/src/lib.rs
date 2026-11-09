@@ -178,8 +178,6 @@ fn tint(c: Rgba, a: f32) -> Rgba {
     Rgba { a, ..c }
 }
 
-/// SwiftUI's `.quaternary` on the Mac: the text at a tenth (a field's fill, a sidebar page's icon tile).
-const QUATERNARY: f32 = 0.1; // vel63-token
 
 /// SwiftUI's `.secondary.opacity(0.14)`: a picked page in the sidebar, a key cap, the "/" chip (SettingsView.swift:153, 231).
 fn secondary_fill(p: &Palette) -> Rgba {
@@ -1194,7 +1192,7 @@ impl SettingsView {
                     .py(pt(6.))
                     .mb(pt(Space::S))
                     .rounded(pt(Radius::CONTROL))
-                    .bg(alpha(p.text, QUATERNARY * 0.6))
+                    .bg(alpha(p.quaternary, 0.6))
                     .border_pt(1.5)
                     .border_color(if typing { p.accent } else { alpha(p.accent, 0.) })
                     .child(track(&self.rects, A_SEARCH))
@@ -1268,7 +1266,7 @@ impl SettingsView {
                 .justify_center()
                 .size(pt(22.))
                 .rounded(pt(Radius::CHIP))
-                .bg(alpha(p.text, QUATERNARY))
+                .bg(p.quaternary)
                 .child(icon(page.symbol()).size(12.).weight(FontWeight::MEDIUM).color(if picked { mark } else { p.text }))
                 .into_any_element()
         };
@@ -1571,7 +1569,7 @@ impl SettingsView {
                         .h(pt(18.))
                         .p(pt(2.))
                         .rounded_full()
-                        .bg(if on { p.accent } else { alpha(p.text, QUATERNARY * 2.) })
+                        .bg(if on { p.accent } else { alpha(p.quaternary, 2.) })
                         .when(on, |d| d.justify_end())
                         .child(div().size(pt(14.)).rounded_full().bg(gpui::white())),
                 )
@@ -1657,7 +1655,7 @@ impl SettingsView {
                             .pr(pt(6.))
                             .py(pt(2.))
                             .rounded(pt(Radius::CHIP))
-                            .bg(alpha(p.text, QUATERNARY))
+                            .bg(p.quaternary)
                             .cursor_pointer()
                             .child(picked)
                             .child(icon("chevron.up.chevron.down").size(9.).weight(FontWeight::SEMIBOLD).color(p.dim))

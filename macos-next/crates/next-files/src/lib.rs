@@ -59,8 +59,6 @@ use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, ActionData, Node, NodeId, Role};
 use next_ui::{Rects, Submitted, TextInput, arect, forget, track};
 
-/// SwiftUI's `.quaternary` on the Mac: the text at a tenth (a control's fill, a note's and a post's card).
-const QUATERNARY: f32 = 0.1; // vel63-token
 
 pub use more::More;
 
@@ -1847,7 +1845,7 @@ impl FilesView {
             .gap(pt(2.))
             .p(pt(2.))
             .rounded(pt(Radius::CONTROL))
-            .bg(alpha(p.text, QUATERNARY * 0.6))
+            .bg(alpha(p.quaternary, 0.6))
             .child(tab(A_SRC_THREAD, &thread_n, self.source == Source::Thread, Source::Thread, cx))
             .child(tab(A_SRC_MAC, "On the Mac", self.source == Source::Mac, Source::Mac, cx));
         let crumbs = (self.source == Source::Mac).then(|| {
@@ -1969,7 +1967,7 @@ impl FilesView {
         let card = |why: &str| {
             let size = main_r.map(|r| fmt::bytes(r.size)).unwrap_or_default();
             boxed(div())
-                .bg(alpha(p.text, QUATERNARY * 0.5))
+                .bg(alpha(p.quaternary, 0.5))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -2129,7 +2127,7 @@ impl FilesView {
                 .rounded_full()
                 .bg(p.surface)
                 .border_1()
-                .border_color(alpha(p.text, QUATERNARY))
+                .border_color(p.quaternary)
                 .child(arrow(A_PREV, "chevron.left", -1, cx))
                 .child(div().mono(TypeStyle::Callout).child(format!("{at} of {}", self.items.len())))
                 .child(arrow(A_NEXT, "chevron.right", 1, cx))
@@ -2157,7 +2155,7 @@ impl FilesView {
                         .typed(TypeStyle::Callout, &p)
                         .font_weight(FontWeight::NORMAL)
                         .cursor_pointer()
-                        .bg(if on { alpha(p.accent, Fill::CHIP) } else { alpha(p.text, QUATERNARY) })
+                        .bg(if on { alpha(p.accent, Fill::CHIP) } else { p.quaternary })
                         .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
                         .child(track(&self.rects, A_VERSION + i as u64))
                         .child(format!("v{} · {when}", ver.number))
@@ -2183,7 +2181,7 @@ impl FilesView {
                 .typed(TypeStyle::Callout, &p)
                 .font_weight(FontWeight::NORMAL)
                 .cursor_pointer()
-                .bg(alpha(p.text, QUATERNARY))
+                .bg(p.quaternary)
                 .child(track(&self.rects, A_COMPARE))
                 .child(icon("square.split.2x1").size(TypeStyle::Callout.size()))
                 .child(format!("Compare with v{}", other.number))
@@ -2400,7 +2398,7 @@ impl FilesView {
                 .rounded(pt(Radius::CHIP))
                 .map(|d| if mono { d.mono(TypeStyle::Caption) } else { d.typed(TypeStyle::Caption, &p) })
                 .cursor_pointer()
-                .bg(if on { alpha(p.accent, Fill::CHIP) } else { alpha(p.text, QUATERNARY) })
+                .bg(if on { alpha(p.accent, Fill::CHIP) } else { p.quaternary })
                 .child(track(&self.rects, id))
                 .child(icon(symbol).size(TypeStyle::Caption.size()))
                 .child(label)
@@ -2434,7 +2432,7 @@ impl FilesView {
                     .rounded(pt(Radius::CHIP))
                     .typed(TypeStyle::Caption, &p)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .bg(if ready { p.highlight } else { alpha(p.text, QUATERNARY) })
+                    .bg(if ready { p.highlight } else { p.quaternary })
                     .text_color(if ready { p.top } else { p.dim })
                     .when(ready, |d| d.cursor_pointer())
                     .child(track(&self.rects, A_ADD))
@@ -2481,7 +2479,7 @@ impl FilesView {
                     .gap(pt(10.))
                     .p(pt(10.))
                     .rounded(pt(Radius::CONTROL))
-                    .bg(alpha(p.text, QUATERNARY * 0.35))
+                    .bg(alpha(p.quaternary, 0.35))
                     .child(track(&self.rects, A_NOTE + i as u64))
                     .child(
                         div()
@@ -2664,7 +2662,7 @@ impl FilesView {
                     .gap(pt(10.))
                     .p(pt(10.))
                     .rounded(pt(Radius::CONTROL))
-                    .bg(alpha(p.text, QUATERNARY * 0.35))
+                    .bg(alpha(p.quaternary, 0.35))
                     .cursor_pointer()
                     .child(track(&self.rects, A_POST + i as u64))
                     .child(
@@ -3239,7 +3237,7 @@ impl Render for FilesView {
                     .rounded_full()
                     .bg(p.surface)
                     .border_1()
-                    .border_color(alpha(p.text, QUATERNARY))
+                    .border_color(p.quaternary)
                     .shadow_md()
                     .typed(TypeStyle::Callout, &p)
                     .child(track(&self.rects, A_STATUS))

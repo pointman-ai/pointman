@@ -16,13 +16,13 @@ use next_actions::Stroke;
 use next_board::mcp_writes::{self, Auth, McpDraft, McpSecret, Transport, is_server};
 use next_board::{Extension, pb};
 use next_theme::Palette;
-use next_theme::tokens::{Radius, Space, TypeStyle, Typed, alpha, pt};
+use next_theme::tokens::{Radius, Space, TypeStyle, Typed, pt};
 use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
 use next_ui::text_input::{Changed, MenuKey};
 use next_ui::{TextInput, track};
 
 use crate::rows::{ButtonRole, Data, Kind, Row, Tone};
-use crate::{QUATERNARY, Side, SettingsView, bounds, tint};
+use crate::{Side, SettingsView, bounds, tint};
 
 /// Add MCP Server…'s stop (Swift's `SettingsItem.addMcpServer`)
 pub const ADD: &str = "agents.mcp-add";
@@ -809,8 +809,8 @@ impl SettingsView {
         // on it), Remove Server… the destructive one, the rest the system's bordered buttons
         let (bg, fg) = match role {
             ButtonRole::Default if enabled => (p.highlight, p.top),
-            ButtonRole::Destructive => (alpha(p.text, QUATERNARY), p.alert),
-            _ => (alpha(p.text, QUATERNARY), if enabled { p.text } else { p.dim }),
+            ButtonRole::Destructive => (p.quaternary, p.alert),
+            _ => (p.quaternary, if enabled { p.text } else { p.dim }),
         };
         self.card(ix, p)
             .items_center()
