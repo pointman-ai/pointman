@@ -9,8 +9,9 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, Context, Focusable, Window, div, prelude::*, rems};
-use next_reply::looks::{self, pt};
+use gpui::{AnyElement, Context, Focusable, FontWeight, Window, div, prelude::*, rems};
+use next_reply::looks;
+use next_theme::tokens::{Radius, TypeStyle, pt};
 use next_theme::palette;
 use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
 use next_ui::track;
@@ -189,8 +190,8 @@ impl Root {
             .relative()
             .px(pt(10.))
             .py(pt(3.))
-            .rounded(pt(looks::RADIUS_CHIP))
-            .text_size(pt(looks::BODY))
+            .rounded(pt(Radius::CHIP))
+            .text_size(TypeStyle::Body.rems())
             .when(primary && armed, |d| d.bg(p.highlight).text_color(p.top))
             .when(!primary || !armed, |d| d.bg(looks::quaternary(&p)))
             .when(armed, |d| d.cursor_pointer())
@@ -223,14 +224,14 @@ impl Root {
                     .flex()
                     .flex_col()
                     .gap(pt(8.))
-                    .child(div().text_size(pt(looks::HEADLINE)).font_weight(looks::SEMIBOLD).child(self.updater.title()))
-                    .child(div().text_size(pt(looks::BODY)).text_color(p.dim).child(self.updater.detail())),
+                    .child(div().text_size(TypeStyle::Headline.rems()).font_weight(FontWeight::SEMIBOLD).child(self.updater.title()))
+                    .child(div().text_size(TypeStyle::Body.rems()).text_color(p.dim).child(self.updater.detail())),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .child(div().flex_1().text_size(pt(looks::CAPTION)).font_weight(looks::MEDIUM).text_color(p.dim).when(self.updater.busy(), |d| d.child("Checking…")))
+                    .child(div().flex_1().text_size(TypeStyle::Caption.rems()).font_weight(FontWeight::MEDIUM).text_color(p.dim).when(self.updater.busy(), |d| d.child("Checking…")))
                     .child(button),
             );
         // its own height, at the top: not stretched to the window's foot

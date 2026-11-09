@@ -8,8 +8,9 @@
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
 
-use gpui::{AnyElement, Context, Focusable, Window, div, prelude::*, px, rems};
-use next_reply::looks::{self, alpha, pt};
+use gpui::{AnyElement, Context, Focusable, FontWeight, Window, div, prelude::*, px, rems};
+use next_reply::looks;
+use next_theme::tokens::{TypeStyle, alpha, pt};
 use next_board::Board;
 use next_theme::palette;
 use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
@@ -348,7 +349,7 @@ impl Root {
         let j = self.jump.as_ref()?;
         let p = palette(cx).clone();
         let rows = self.jump_items();
-        let caption = |text: &str| div().text_size(pt(looks::CAPTION)).font_weight(looks::MEDIUM).text_color(p.dim).child(text.to_string());
+        let caption = |text: &str| div().text_size(TypeStyle::Caption.rems()).font_weight(FontWeight::MEDIUM).text_color(p.dim).child(text.to_string());
         let list = rows.iter().enumerate().map(|(pos, item)| {
             let on = pos == j.at;
             let it = item.clone();
@@ -360,9 +361,9 @@ impl Root {
             // a face for a person or a DM, else its kind's symbol (JumpRow)
             let mark = match (&item.target, item.detail.ends_with(DM)) {
                 (Target::Profile(_), _) | (Target::Channel(_), true) => {
-                    next_posts::post::avatar(&item.title, false, &p).size(pt(24.)).text_size(pt(looks::CAPTION)).into_any_element()
+                    next_posts::post::avatar(&item.title, false, &p).size(pt(24.)).text_size(TypeStyle::Caption.rems()).into_any_element()
                 }
-                (t, _) => div().size(pt(24.)).flex().flex_none().items_center().justify_center().child(next_reply::icons::symbol(symbol_of(t), 13., if on { p.ink } else { p.dim })).into_any_element(),
+                (t, _) => div().size(pt(24.)).flex().flex_none().items_center().justify_center().child(next_reply::icons::weighted(symbol_of(t), 13., FontWeight::MEDIUM, if on { p.ink } else { p.dim })).into_any_element(),
             };
             // a task's ref first, in semibold, as its chip says it
             let title = match &item.target {
@@ -370,7 +371,7 @@ impl Root {
                     .flex()
                     .gap(pt(6.))
                     .min_w_0()
-                    .child(div().flex_none().font_weight(looks::SEMIBOLD).child(r.clone()))
+                    .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(r.clone()))
                     .child(div().min_w_0().truncate().child(item.title[r.len()..].trim_start_matches(" \u{b7} ").to_string())),
                 _ => div().min_w_0().truncate().child(item.title.clone()),
             };
@@ -384,7 +385,7 @@ impl Root {
                 .py(pt(7.))
                 .rounded(pt(7.))
                 .cursor_pointer()
-                .text_size(pt(looks::BODY))
+                .text_size(TypeStyle::Body.rems())
                 .text_color(if on { p.ink } else { p.text })
                 .when(on, |d| d.bg(p.accent))
                 .child(track(&self.rects, A_JUMP_ROW0 + pos as u64))
@@ -397,9 +398,9 @@ impl Root {
                         .items_baseline()
                         .gap(pt(10.))
                         .child(title)
-                        .child(div().flex_none().text_size(pt(looks::CALLOUT)).font_weight(looks::MEDIUM).text_color(if on { alpha(p.ink, 0.8) } else { p.dim }).child(detail)),
+                        .child(div().flex_none().text_size(TypeStyle::Callout.rems()).font_weight(FontWeight::MEDIUM).text_color(if on { alpha(p.ink, 0.8) } else { p.dim }).child(detail)),
                 )
-                .when(on, |d| d.child(div().flex_none().text_size(pt(looks::CALLOUT)).font_weight(looks::SEMIBOLD).text_color(alpha(p.ink, 0.8)).child("\u{21B5}")))
+                .when(on, |d| d.child(div().flex_none().text_size(TypeStyle::Callout.rems()).font_weight(FontWeight::SEMIBOLD).text_color(alpha(p.ink, 0.8)).child("\u{21B5}")))
                 .on_click(cx.listener(move |root, _, window, cx| root.open_jump_item(&it, window, cx)))
         });
         let field = div()
@@ -408,9 +409,9 @@ impl Root {
             .items_center()
             .gap(pt(10.))
             .p(pt(14.))
-            .text_size(pt(looks::TITLE3))
+            .text_size(TypeStyle::Title3.rems())
             .child(track(&self.rects, A_JUMP_FIELD))
-            .child(next_reply::icons::symbol("magnifyingglass", looks::TITLE3, p.dim))
+            .child(next_reply::icons::symbol("magnifyingglass", TypeStyle::Title3.size(), p.dim))
             .child(
                 div()
                     .flex()
@@ -418,7 +419,7 @@ impl Root {
                     .min_w_0()
                     .when(!j.query.is_empty(), |d| d.child(div().min_w_0().truncate().child(j.query.clone())))
                     // the caret where the words end, as a field with the keys shows it
-                    .child(div().flex_none().w(px(2.)).h(pt(looks::TITLE3 + 3.)).bg(p.highlight))
+                    .child(div().flex_none().w(px(2.)).h(pt(TypeStyle::Title3.size() + 3.)).bg(p.highlight))
                     .when(j.query.is_empty(), |d| d.child(div().text_color(looks::tertiary(&p)).child("Jump to a task, thread, channel, person or action"))),
             );
         let sheet = div()

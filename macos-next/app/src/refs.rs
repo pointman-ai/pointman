@@ -10,8 +10,9 @@
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
 
-use gpui::{AnyElement, Context, Focusable, Rgba, Window, div, prelude::*, px, rems};
-use next_reply::looks::{self, Space, alpha, pt};
+use gpui::{AnyElement, Context, Focusable, FontWeight, Rgba, Window, div, prelude::*, px, rems};
+use next_reply::looks;
+use next_theme::tokens::{MONO, Radius, Space, TypeStyle, alpha, pt};
 use next_theme::palette;
 use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
 use next_ui::track;
@@ -343,7 +344,7 @@ impl Root {
                 .gap(pt(Space::S))
                 .px(pt(Space::S))
                 .min_h(pt(30.))
-                .rounded(pt(looks::RADIUS_CHIP))
+                .rounded(pt(Radius::CHIP))
                 .cursor_pointer()
                 .border_1()
                 .when(on, |d| d.bg(alpha(p.accent, 0.22)).border_color(alpha(p.accent, 0.6)))
@@ -361,17 +362,17 @@ impl Root {
                             .size(pt(18.))
                             .rounded(pt(4.))
                             .bg(Rgba { a: 0.08, ..p.text })
-                            .font_family(looks::MONO)
-                            .text_size(pt(looks::CAPTION))
-                            .font_weight(looks::SEMIBOLD)
+                            .font_family(MONO)
+                            .text_size(TypeStyle::Caption.rems())
+                            .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.dim)
                             .child(num.to_string()),
                     )
                 })
-                .child(div().w(pt(18.)).flex().flex_none().justify_center().child(next_reply::icons::symbol(symbol_of(&r.target), looks::BODY, p.text)))
+                .child(div().w(pt(18.)).flex().flex_none().justify_center().child(next_reply::icons::symbol(symbol_of(&r.target), TypeStyle::Body.size(), p.text)))
                 .child(div().flex_1().min_w_0().truncate().child(r.title.clone()))
                 .when_some(why, |d, why| {
-                    d.child(div().flex_none().text_size(pt(looks::CAPTION)).font_weight(looks::MEDIUM).text_color(looks::tertiary(&p)).child(why))
+                    d.child(div().flex_none().text_size(TypeStyle::Caption.rems()).font_weight(FontWeight::MEDIUM).text_color(looks::tertiary(&p)).child(why))
                 })
                 .on_click(cx.listener(move |root, _, window, cx| root.open_reference(&r, window, cx)))
         });
@@ -382,10 +383,10 @@ impl Root {
             .gap(pt(Space::S))
             .px(pt(Space::S))
             .h(pt(30.))
-            .rounded(pt(looks::RADIUS_CHIP))
+            .rounded(pt(Radius::CHIP))
             .bg(faint)
             .child(track(&self.rects, A_REFS_FIELD))
-            .child(next_reply::icons::symbol("magnifyingglass", looks::BODY, looks::tertiary(&p)))
+            .child(next_reply::icons::symbol("magnifyingglass", TypeStyle::Body.size(), looks::tertiary(&p)))
             .child(
                 div()
                     .flex()
@@ -393,7 +394,7 @@ impl Root {
                     .min_w_0()
                     .when(!refs.query.is_empty(), |d| d.child(div().min_w_0().truncate().child(refs.query.clone())))
                     // the caret where the words end, as a field with the keys shows it
-                    .child(div().flex_none().w(px(2.)).h(pt(looks::BODY + 2.)).bg(p.highlight))
+                    .child(div().flex_none().w(px(2.)).h(pt(TypeStyle::Body.size() + 2.)).bg(p.highlight))
                     .when(refs.query.is_empty(), |d| d.child(div().text_color(looks::tertiary(&p)).child("Find a reference"))),
             );
         let sheet = div()
@@ -411,7 +412,7 @@ impl Root {
             .bg(p.top)
             .shadow_lg()
             .child(track(&self.rects, A_REFS))
-            .child(div().text_size(pt(looks::HEADLINE)).font_weight(looks::SEMIBOLD).child(format!("{} refers to\u{2026}", refs.title)))
+            .child(div().text_size(TypeStyle::Headline.rems()).font_weight(FontWeight::SEMIBOLD).child(format!("{} refers to\u{2026}", refs.title)))
             .child(
                 div()
                     .w_full()

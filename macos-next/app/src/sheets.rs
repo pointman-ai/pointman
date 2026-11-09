@@ -23,8 +23,9 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use gpui::{AnyElement, Context, Entity, Focusable, Window, div, prelude::*, rems};
-use next_reply::looks::{self, Space, pt};
+use gpui::{AnyElement, Context, Entity, Focusable, FontWeight, Window, div, prelude::*, rems};
+use next_reply::looks;
+use next_theme::tokens::{Fill, Radius, Space, TypeStyle, alpha, pt};
 use next_board::{Member, pb};
 use next_live::sign_in;
 use next_theme::palette;
@@ -490,14 +491,14 @@ impl Root {
         let p = palette(cx).clone();
         let can = self.sheet_can_go(cx);
         let edge = looks::secondary(&p, 0.25);
-        let caption = |text: String| div().text_size(pt(looks::CAPTION)).font_weight(looks::MEDIUM).text_color(p.dim).child(text);
+        let caption = |text: String| div().text_size(TypeStyle::Caption.rems()).font_weight(FontWeight::MEDIUM).text_color(p.dim).child(text);
         // a rounded-border field (`.textFieldStyle(.roundedBorder)`), its edge the accent while it has the keys
         let boxed = |id: u64, f: &Entity<TextInput>, on: bool| {
             div()
                 .relative()
                 .px(pt(7.))
                 .py(pt(4.))
-                .rounded(pt(looks::RADIUS_CHIP))
+                .rounded(pt(Radius::CHIP))
                 .border_1()
                 .border_color(if on { p.accent } else { edge })
                 .bg(p.surface)
@@ -512,8 +513,8 @@ impl Root {
                 .relative()
                 .px(pt(10.))
                 .py(pt(3.))
-                .rounded(pt(looks::RADIUS_CHIP))
-                .text_size(pt(looks::BODY))
+                .rounded(pt(Radius::CHIP))
+                .text_size(TypeStyle::Body.rems())
                 .when(primary && on, |d| d.cursor_pointer().bg(p.highlight).text_color(p.top))
                 .when(primary && !on, |d| d.bg(looks::quaternary(&p)).text_color(p.dim))
                 .when(!primary, |d| d.cursor_pointer().bg(looks::quaternary(&p)).text_color(p.text))
@@ -521,7 +522,7 @@ impl Root {
                 .child(text.to_string())
         };
         let mut body = div().flex().flex_col().gap(pt(if s.kind == Kind::Dm { Space::M } else { 14. })).p(pt(20.));
-        body = body.child(div().text_size(pt(looks::TITLE3)).font_weight(gpui::FontWeight::BOLD).child(self.sheet_title()));
+        body = body.child(div().text_size(TypeStyle::Title3.rems()).font_weight(FontWeight::BOLD).child(self.sheet_title()));
         match s.kind {
             Kind::Thread => {
                 let place = s.channel.as_ref().and_then(|id| self.board.borrow().channels().into_iter().find(|c| &c.id == id));
@@ -531,8 +532,8 @@ impl Root {
                     None => "No channel to post in".to_string(),
                 };
                 body = body
-                    .child(div().relative().text_size(pt(looks::BODY)).child(track(&self.rects, A_SHEET_WHERE)).child(place))
-                    .child(div().text_size(pt(looks::TITLE3)).child(boxed(A_SHEET_FIELD0, &s.fields[0], s.at == 0)))
+                    .child(div().relative().text_size(TypeStyle::Body.rems()).child(track(&self.rects, A_SHEET_WHERE)).child(place))
+                    .child(div().text_size(TypeStyle::Title3.rems()).child(boxed(A_SHEET_FIELD0, &s.fields[0], s.at == 0)))
                     // the text: at least 140 pt tall, its edge 25% grey
                     .child(div().min_h(pt(140.)).flex().flex_col().child(boxed(A_SHEET_FIELD0 + 1, &s.fields[1], s.at == 1).flex_1()))
                     .child(div().relative().child(track(&self.rects, A_SHEET_NOTE)).child(caption("Files can't be attached here yet: post, then add them in the thread".into())));
@@ -544,7 +545,7 @@ impl Root {
                         .flex()
                         .items_center()
                         .gap(pt(Space::S))
-                        .child(div().w(pt(44.)).flex().flex_none().justify_end().text_size(pt(looks::BODY)).child(label.to_string()))
+                        .child(div().w(pt(44.)).flex().flex_none().justify_end().text_size(TypeStyle::Body.rems()).child(label.to_string()))
                         .child(field.flex_1())
                 };
                 body = body
@@ -563,7 +564,7 @@ impl Root {
                     .min_h(pt(280.))
                     .max_h(rems(20.))
                     .overflow_y_scroll()
-                    .rounded(pt(looks::RADIUS_CHIP))
+                    .rounded(pt(Radius::CHIP))
                     .border_1()
                     .border_color(edge)
                     .bg(p.surface);
@@ -576,8 +577,8 @@ impl Root {
                                 .px(pt(Space::S))
                                 .pt(pt(Space::S))
                                 .pb(pt(2.))
-                                .text_size(pt(looks::CAPTION))
-                                .font_weight(looks::SEMIBOLD)
+                                .text_size(TypeStyle::Caption.rems())
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(p.dim)
                                 .child(track(&self.rects, A_SHEET_ROBOTS))
                                 .child("Robots"),
@@ -597,11 +598,11 @@ impl Root {
                             .gap(pt(10.))
                             .px(pt(Space::S))
                             .py(pt(4.))
-                            .rounded(pt(looks::RADIUS_CONTROL))
+                            .rounded(pt(Radius::CONTROL))
                             .cursor_pointer()
-                            .when(on, |d| d.bg(looks::alpha(p.highlight, looks::FILL_CHIP)))
+                            .when(on, |d| d.bg(alpha(p.highlight, Fill::CHIP)))
                             .child(track(&self.rects, A_SHEET_ROW0 + pos as u64))
-                            .child(next_posts::post::avatar(&m.name, agent, &p).size(pt(30.)).text_size(pt(looks::CALLOUT)))
+                            .child(next_posts::post::avatar(&m.name, agent, &p).size(pt(30.)).text_size(TypeStyle::Callout.rems()))
                             .child(
                                 div()
                                     .flex()
@@ -609,7 +610,7 @@ impl Root {
                                     .flex_1()
                                     .min_w_0()
                                     .gap(pt(2.))
-                                    .child(div().text_size(pt(looks::BODY)).font_weight(looks::MEDIUM).truncate().child(m.name.clone()))
+                                    .child(div().text_size(TypeStyle::Body.rems()).font_weight(FontWeight::MEDIUM).truncate().child(m.name.clone()))
                                     .child(caption(detail).line_clamp(2)),
                             )
                             .on_click(cx.listener(move |r, _, window, cx| {
@@ -634,7 +635,7 @@ impl Root {
                     body = body.child(
                         div()
                             .relative()
-                            .when(!done, |d| d.text_size(pt(looks::CAPTION)).text_color(p.dim))
+                            .when(!done, |d| d.text_size(TypeStyle::Caption.rems()).text_color(p.dim))
                             .child(track(&self.rects, A_SHEET_NOTE))
                             .child(if done { format!("\u{2713} {note}") } else { note.to_string() }),
                     );
@@ -649,11 +650,11 @@ impl Root {
                     .flex()
                     .items_center()
                     .gap(pt(6.))
-                    .text_size(pt(looks::CALLOUT))
-                    .font_weight(looks::MEDIUM)
+                    .text_size(TypeStyle::Callout.rems())
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(p.alert)
                     .child(track(&self.rects, A_SHEET_ERROR))
-                    .child(next_reply::icons::symbol("exclamationmark.triangle.fill", looks::CALLOUT, p.alert))
+                    .child(next_reply::icons::symbol("exclamationmark.triangle.fill", TypeStyle::Callout.size(), p.alert))
                     .child(e.clone()),
             );
         }

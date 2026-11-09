@@ -6,7 +6,8 @@
 
 use gpui::{AnyElement, Context, FontWeight, Window, div, prelude::*, rems};
 use next_actions::Keys;
-use next_reply::looks::{self, pt};
+use next_reply::looks;
+use next_theme::tokens::{MONO, Radius, TypeStyle, pt};
 use next_theme::palette;
 use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
 use next_ui::track;
@@ -141,8 +142,8 @@ impl Root {
                 .py(pt(2.))
                 .rounded(pt(5.))
                 .bg(looks::secondary(&p, 0.14))
-                .font_family(looks::MONO)
-                .text_size(pt(looks::CALLOUT))
+                .font_family(MONO)
+                .text_size(TypeStyle::Callout.rems())
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(k.to_string())
         };
@@ -152,7 +153,7 @@ impl Root {
             for i in col {
                 let (title, lines) = &groups[i];
                 let mut g = div().relative().flex().flex_col().gap(pt(6.)).child(track(&self.rects, A_KEYMAP_GROUP0 + i as u64));
-                g = g.child(div().text_size(pt(looks::HEADLINE)).font_weight(looks::SEMIBOLD).child(title.clone()));
+                g = g.child(div().text_size(TypeStyle::Headline.rems()).font_weight(FontWeight::SEMIBOLD).child(title.clone()));
                 for l in lines {
                     g = g.child(
                         div()
@@ -160,7 +161,7 @@ impl Root {
                             .items_baseline()
                             .gap(pt(10.))
                             .child(div().w(pt(118.)).flex_none().flex().flex_wrap().gap(pt(4.)).children(l.keys.iter().map(|k| cap(k))))
-                            .child(div().flex_1().text_size(pt(looks::CALLOUT)).font_weight(looks::MEDIUM).text_color(p.dim).child(l.what.clone())),
+                            .child(div().flex_1().text_size(TypeStyle::Callout.rems()).font_weight(FontWeight::MEDIUM).text_color(p.dim).child(l.what.clone())),
                     );
                 }
                 c = c.child(g);
@@ -174,8 +175,8 @@ impl Root {
                 .relative()
                 .px(pt(10.))
                 .py(pt(3.))
-                .rounded(pt(looks::RADIUS_CHIP))
-                .text_size(pt(looks::BODY))
+                .rounded(pt(Radius::CHIP))
+                .text_size(TypeStyle::Body.rems())
                 .cursor_pointer()
                 .bg(if primary { p.highlight } else { looks::quaternary(&p) })
                 .text_color(if primary { p.top } else { p.text })
@@ -202,7 +203,7 @@ impl Root {
                 div()
                     .flex()
                     .items_center()
-                    .child(div().flex_1().text_size(pt(looks::TITLE2)).font_weight(FontWeight::BOLD).child("Keyboard shortcuts"))
+                    .child(div().flex_1().text_size(TypeStyle::Title2.rems()).font_weight(FontWeight::BOLD).child("Keyboard shortcuts"))
                     .child(button("keymap-done", A_KEYMAP_DONE, "Done", false).on_click(cx.listener(|r, _, _, cx| {
                         r.keymap = false;
                         cx.notify();
@@ -213,7 +214,7 @@ impl Root {
                 div()
                     .flex()
                     .items_center()
-                    .child(div().flex_1().text_size(pt(looks::CALLOUT)).font_weight(looks::MEDIUM).text_color(p.dim).child("Every one of these is yours to change, in Settings › Keys."))
+                    .child(div().flex_1().text_size(TypeStyle::Callout.rems()).font_weight(FontWeight::MEDIUM).text_color(p.dim).child("Every one of these is yours to change, in Settings › Keys."))
                     .child(button("keymap-change", A_KEYMAP_CHANGE, "Change Keys…", true).on_click(cx.listener(|r, _, window, cx| {
                         r.keymap = false;
                         r.run("settings.open", window, cx);

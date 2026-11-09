@@ -828,7 +828,8 @@ impl Element for TextElement {
         let runs = runs_for(&content, marked.as_ref(), &style, style.color);
         let lines = shape(window, content.clone(), &runs, font_size, wrap);
         let placeholder = if content.is_empty() {
-            let runs = runs_for(&placeholder_text, None, &style, gpui::Hsla::from(p.dim));
+            // placeholderTextColor: the theme's tertiary text, as a Swift field's prompt
+            let runs = runs_for(&placeholder_text, None, &style, gpui::Hsla::from(p.faint));
             shape(window, placeholder_text, &runs, font_size, wrap)
         } else {
             vec![]

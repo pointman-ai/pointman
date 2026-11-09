@@ -25,8 +25,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use gpui::{
-    AnyElement, App, Context, Entity, ExternalPaths, FocusHandle, Focusable, IntoElement, Render, Subscription, Window,
-    actions, div, prelude::*, px, rems,
+    AnyElement, App, Context, Entity, ExternalPaths, FocusHandle, Focusable, FontWeight, IntoElement, Render, Subscription,
+    Window, actions, div, prelude::*, px, rems,
 };
 use next_actions::{Action, Keys};
 use next_board::{Attachment, Outgoing, Post, SharedBoard, Source, io_reason, post_text};
@@ -38,7 +38,8 @@ use vim::{Key, Mode, Outcome, Vim};
 use next_ui::{Rects, Submitted, TextInput, arect, forget, track};
 
 use drafts::Drafts;
-use looks::{Space, alpha, pt, secondary};
+use looks::secondary;
+use next_theme::tokens::{Fill, MONO, Radius, Space, TypeStyle, alpha, pt};
 use mention::{Kind, Picker, Suggestion};
 
 /// this screen's node ids (110_000..120_000)
@@ -696,7 +697,7 @@ impl ReplyBox {
     /// target that fills faintly under the pointer (`hoverTarget`), the symbol in it.
     fn button(&self, id: u64, symbol: AnyElement, on: bool, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let p = palette(cx);
-        let hover = alpha(p.text, looks::FILL_HOVER);
+        let hover = alpha(p.text, Fill::HOVER_TARGET);
         div()
             .id(("reply-button", id as usize))
             .relative()
@@ -705,7 +706,7 @@ impl ReplyBox {
             .items_center()
             .justify_center()
             .size(pt(26.))
-            .rounded(pt(looks::RADIUS_CHIP))
+            .rounded(pt(Radius::CHIP))
             .when(on, |d| d.cursor_pointer().hover(move |s| s.bg(hover)))
             .child(track(&self.rects, id))
             .child(symbol)
@@ -723,13 +724,13 @@ impl ReplyBox {
         let people = self.shown.iter().any(|s| matches!(s.kind, Kind::Person | Kind::Agent | Kind::Robot));
         let first_robot = self.shown.iter().position(|s| s.is_robot());
         let picked = alpha(p.highlight, 0.18);
-        let caption = |text: String| div().text_size(pt(looks::CAPTION)).font_weight(looks::MEDIUM).text_color(p.dim).child(text);
+        let caption = |text: String| div().text_size(TypeStyle::Caption.rems()).font_weight(FontWeight::MEDIUM).text_color(p.dim).child(text);
         let mut list = div().flex().flex_col().when(!commands, |d| d.p(pt(4.)));
         for (ix, s) in self.shown.iter().enumerate() {
             // "Robots", over the first of them (MessageViews.swift:1682)
             if Some(ix) == first_robot {
                 list = list.child(
-                    div().px(pt(8.)).pt(pt(4.)).pb(pt(1.)).text_size(pt(looks::CAPTION)).font_weight(looks::SEMIBOLD).text_color(p.dim).child("Robots"),
+                    div().px(pt(8.)).pt(pt(4.)).pb(pt(1.)).text_size(TypeStyle::Caption.rems()).font_weight(FontWeight::SEMIBOLD).text_color(p.dim).child("Robots"),
                 );
             }
             if commands && ix > 0 {
@@ -753,7 +754,7 @@ impl ReplyBox {
                     .gap(pt(2.))
                     .px(pt(10.))
                     .py(pt(7.))
-                    .child(div().font_family(looks::MONO).text_size(pt(looks::SUBHEADLINE)).font_weight(looks::SEMIBOLD).child(s.label()))
+                    .child(div().font_family(MONO).text_size(TypeStyle::Subheadline.rems()).font_weight(FontWeight::SEMIBOLD).child(s.label()))
                     .child(caption(s.name.clone()).line_clamp(2)),
                 // a face, @handle, whether it'd answer now, who it is (MessageViews.swift:1719)
                 Kind::Person | Kind::Agent | Kind::Robot => row
@@ -761,10 +762,10 @@ impl ReplyBox {
                     .px(pt(8.))
                     .py(pt(5.))
                     .min_h(pt(32.))
-                    .rounded(pt(looks::RADIUS_CHIP))
+                    .rounded(pt(Radius::CHIP))
                     .when(!s.active && s.kind != Kind::Person && ix != hi, |d| d.opacity(0.55))
-                    .child(next_posts::post::avatar(&s.name, s.kind == Kind::Agent, p).size(pt(22.)).text_size(pt(looks::CAPTION2)))
-                    .child(div().flex_none().text_size(pt(looks::CALLOUT)).font_weight(looks::SEMIBOLD).child(s.label()))
+                    .child(next_posts::post::avatar(&s.name, s.kind == Kind::Agent, p).size(pt(22.)).text_size(TypeStyle::Caption2.rems()))
+                    .child(div().flex_none().text_size(TypeStyle::Callout.rems()).font_weight(FontWeight::SEMIBOLD).child(s.label()))
                     .when(s.active, |d| {
                         d.child(
                             div()
@@ -773,7 +774,7 @@ impl ReplyBox {
                                 .items_center()
                                 .gap(pt(3.))
                                 .child(div().size(pt(6.)).rounded_full().bg(p.done))
-                                .child(div().text_size(pt(looks::CAPTION2)).font_weight(looks::SEMIBOLD).text_color(p.dim).child("online")),
+                                .child(div().text_size(TypeStyle::Caption2.rems()).font_weight(FontWeight::SEMIBOLD).text_color(p.dim).child("online")),
                         )
                     })
                     .child(caption(s.name.clone()).min_w_0().truncate()),
@@ -782,13 +783,13 @@ impl ReplyBox {
                     .gap(pt(8.))
                     .px(pt(8.))
                     .min_h(pt(32.))
-                    .rounded(pt(looks::RADIUS_CHIP))
+                    .rounded(pt(Radius::CHIP))
                     .child(
                         div()
                             .flex_none()
-                            .text_size(pt(looks::CALLOUT))
-                            .font_weight(looks::SEMIBOLD)
-                            .when(s.kind == Kind::Arg, |d| d.font_family(looks::MONO))
+                            .text_size(TypeStyle::Callout.rems())
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .when(s.kind == Kind::Arg, |d| d.font_family(MONO))
                             .child(s.label()),
                     )
                     .child(caption(s.name.clone()).min_w_0().truncate()),
@@ -824,8 +825,8 @@ impl ReplyBox {
                             .absolute()
                             .bottom(pt(3.))
                             .right(pt(8.))
-                            .text_size(pt(looks::CAPTION2))
-                            .font_weight(looks::SEMIBOLD)
+                            .text_size(TypeStyle::Caption2.rems())
+                            .font_weight(FontWeight::SEMIBOLD)
                             .text_color(looks::tertiary(p))
                             .child("\u{2191}\u{2193} to choose \u{b7} Tab or Return to pick \u{b7} Esc"),
                     )
@@ -848,7 +849,7 @@ impl ReplyBox {
                 Source::Path(path) if f.file.mime.starts_with("image/") => Some(path.clone().into()),
                 _ => self.previews.get(&id).cloned().map(Into::into),
             };
-            let tile = div().size(pt(52.)).rounded(pt(looks::RADIUS_CONTROL)).overflow_hidden();
+            let tile = div().size(pt(52.)).rounded(pt(Radius::CONTROL)).overflow_hidden();
             let tile = match picture {
                 Some(src) => tile.child(gpui::img(src).size_full().object_fit(gpui::ObjectFit::Cover)),
                 None => tile
@@ -856,7 +857,7 @@ impl ReplyBox {
                     .items_center()
                     .justify_center()
                     .bg(looks::quaternary(p))
-                    .child(icons::symbol(kind_symbol(&f.file.mime), looks::BODY, p.dim)),
+                    .child(icons::symbol(kind_symbol(&f.file.mime), TypeStyle::Body.size(), p.dim)),
             };
             div()
                 .id(("reply-chip", ix))
@@ -881,7 +882,7 @@ impl ReplyBox {
                         .text_color(gpui::white())
                         .cursor_pointer()
                         .child(track(&self.rects, A_CHIP_CLEAR0 + ix as u64))
-                        .child(icons::symbol("xmark", looks::CAPTION, gpui::white().into()))
+                        .child(icons::weighted("xmark", 8., FontWeight::BOLD, gpui::white().into()))
                         .on_click(cx.listener(move |v, _, _, cx| v.remove_file(id, cx))),
                 )
         });
@@ -1021,8 +1022,8 @@ impl Render for ReplyBox {
         // the box itself: the clip, the field and the arrow on the theme's surface, its edge the highlight while it
         // has the keys (MessageViews.swift:1061)
         let edge = if self.focused { alpha(p.highlight, 0.5) } else { secondary(p, 0.25) };
-        let send = icons::send(22., if can { p.highlight } else { secondary(p, 0.5) }, p.surface);
-        let clip = icons::symbol("paperclip", 15., p.dim);
+        let send = icons::symbol("arrow.up.circle.fill", 22., if can { p.highlight } else { secondary(p, 0.5) });
+        let clip = icons::weighted("paperclip", 15., FontWeight::MEDIUM, p.dim);
         let (sky, surface) = (p.bottom, p.surface);
         div()
             .id("reply-box")
@@ -1053,7 +1054,7 @@ impl Render for ReplyBox {
                     .gap_2()
                     .px(pt(8.))
                     .py(pt(4.))
-                    .rounded(pt(looks::RADIUS_PANEL))
+                    .rounded(pt(Radius::PANEL))
                     .bg(surface)
                     .border_1()
                     .border_color(edge)
