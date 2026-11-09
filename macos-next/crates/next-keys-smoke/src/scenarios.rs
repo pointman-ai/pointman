@@ -3547,11 +3547,18 @@ fn g_jumps_post_links(cx: &mut TestAppContext) {
     tap_link(&mut s, "pointman://thread/5000?post=5262");
     assert!(landed(&mut s, "post_5262"), "jump: the same link again, after scrolling away, goes back to it");
 
-    // the post it lands on is marked: the bar on its leading edge, which the post beside it hasn't (its row stands the
-    // bar's 2 px in from the next post's), and selected as the accessibility tree has it
+    // the post it lands on is marked as ThreadView.swift marks the selected post (MessageViews.swift:372): the accent's
+    // 3 pt bar down its leading edge, where Swift's smoke reads the colour (main.swift:3628), over the row so the post
+    // stands where the one beside it does; and selected as the accessibility tree has it
     let (marked, _) = drawn_post(&mut s, "post_5262").expect("5262 drawn");
     let (beside, _) = drawn_post(&mut s, "post_5263").expect("5263 drawn");
-    assert_eq!(marked.left() - beside.left(), gpui::px(2.), "jump: the post it lands on has a bar on its leading edge");
+    assert_eq!(marked.left(), beside.left(), "jump: the mark moves nothing");
+    let bar = s.read(|r| r.posts_view()).and_then(|v| s.cx.read_entity(&v, |v, _| v.ctx().rects.borrow().get(&next_posts::post::A_MARK).copied()));
+    let on_edge = bar.is_some_and(|b| {
+        let near = |a: gpui::Pixels, b: gpui::Pixels| (f32::from(a) - f32::from(b)).abs() < 0.5;
+        near(b.left(), marked.left()) && near(b.top(), marked.top()) && near(b.bottom(), marked.bottom()) && near(b.size.width, gpui::px(3.))
+    });
+    assert!(on_edge, "jump: the post it lands on has the bar down its leading edge: bar {bar:?}, post {marked:?}");
     let selected: Vec<String> = s
         .nodes()
         .into_iter()

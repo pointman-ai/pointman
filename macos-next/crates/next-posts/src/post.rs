@@ -30,6 +30,9 @@ pub const A_FOLD0: u64 = 109_900;
 pub const FOLDS: usize = 90;
 /// the status lines' pill, when two or more fold into it
 pub const A_PILL: u64 = 109_990;
+/// The selected post's bar down its leading edge: where it's drawn, and no node of its own (the post is Selected in
+/// the tree). Past the ring (109_991), before the reply box (110_000).
+pub const A_MARK: u64 = 109_992;
 
 pub fn fold_node(index: usize) -> u64 {
     A_FOLD0 + (index % FOLDS) as u64

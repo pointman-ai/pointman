@@ -570,7 +570,7 @@ impl Render for ThreadView {
                             .relative()
                             .bg(alpha(p.accent, 0.12))
                             .child(el)
-                            .child(div().absolute().left_0().top_0().bottom_0().w(pt(3.)).bg(p.accent))
+                            .child(div().absolute().left_0().top_0().bottom_0().w(pt(3.)).bg(p.accent).child(next_ui::track(&item.ctx.rects, post::A_MARK)))
                             .into_any_element()
                     } else {
                         el
