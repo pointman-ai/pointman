@@ -52,9 +52,14 @@ pub fn opens_at_launch(open: Option<&str>) -> Option<&'static str> {
         "shortcuts" => "view.shortcuts",
         "update" => "app.check_updates",
         "settings" => "settings.open",
+        // the sidebar's Files on the thread open before it; no key goes there (Files' own are inside it)
+        "files" => FILES,
         _ => return None,
     })
 }
+
+/// What `POINTMAN_NEXT_OPEN=files` opens: the Files screen, which no keys.toml action names.
+const FILES: &str = "place.files";
 
 /// Opens what `POINTMAN_NEXT_OPEN` named (`opens_at_launch`), as its keys would. Open a Reference needs something with
 /// the keys: the Inbox's first thread and its newest post have them first, as ⇧⌘I, the list's first row and → would.
@@ -63,6 +68,18 @@ pub fn open_at_launch(root: &mut Root, action: &str, window: &mut gpui::Window, 
         for step in ["go.inbox", "list.first", "thread.select_post"] {
             root.run(step, window, cx);
         }
+    }
+    // Files shows the files of the thread open before it, as the sidebar's row does: the Inbox's first
+    if action == FILES {
+        for step in ["go.inbox", "list.first"] {
+            root.run(step, window, cx);
+        }
+        // the sidebar's Files row picked, as a click on it does
+        let Some(ix) = root.rows.iter().position(|r| r.place() == Some(&crate::sidebar::Place::Files)) else { return false };
+        root.cursor = ix;
+        root.open_row_in(ix, window, cx);
+        cx.notify();
+        return true;
     }
     let done = root.run(action, window, cx);
     cx.notify();
@@ -197,6 +214,16 @@ mod open_tests {
     fn update_opens_the_update_prompt(cx: &mut TestAppContext) {
         let (root, cx) = launched(cx, "update");
         root.read_with(cx, |r, _| assert!(r.updater.prompting && r.updater.asked, "Check for Updates…'s prompt"));
+    }
+
+    #[gpui::test]
+    fn files_opens_the_files_screen_on_the_inboxs_first_thread(cx: &mut TestAppContext) {
+        let (root, cx) = launched(cx, "files");
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.place, crate::sidebar::Place::Files);
+            assert_eq!(r.rows[r.cursor].place(), Some(&crate::sidebar::Place::Files), "its sidebar row picked");
+            assert!(r.jump.is_none() && r.sheet.is_none() && r.refs.is_none(), "no sheet over it");
+        });
     }
 
     #[gpui::test]
