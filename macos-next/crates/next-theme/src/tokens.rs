@@ -236,9 +236,15 @@ impl TypeStyle {
         self == TypeStyle::Label
     }
 
-    /// line height over the size; None: the face's own
+    /// line height over the size; None: the face's own (`natural`)
     pub fn line_height(self) -> Option<f32> {
         (self == TypeStyle::Body).then_some(1.55)
+    }
+
+    /// the line height it's drawn at: its own, else its face's (GPUI's default of 1.618 would make every line about a
+    /// quarter taller than Swift's)
+    pub fn leading(self, p: &Palette) -> f32 {
+        self.line_height().unwrap_or_else(|| natural(p))
     }
 
     /// letter spacing in em (Type.swift's tracking). GPUI draws none yet: kept so a view can see what Swift has.
@@ -267,6 +273,12 @@ impl TypeStyle {
     }
 }
 
+/// The theme's type's own line height over its size (Type.swift TypeLook.natural): Geist's and Geist Mono's (hhea:
+/// 1005 up, 295 down, no gap, on 1000), or about the system font's.
+pub fn natural(p: &Palette) -> f32 {
+    if p.font.is_geist() { 1.3 } else { 1.2 }
+}
+
 /// A section label's words as Swift draws them (`.typeStyle(.label)`: capitals)
 pub fn label(text: &str) -> String {
     text.to_uppercase()
@@ -284,16 +296,12 @@ pub fn sky(p: &Palette) -> Background {
 /// A text style on anything that takes text styles: its face, size, weight and (for body) line height.
 pub trait Typed: Styled + Sized {
     fn typed(self, style: TypeStyle, p: &Palette) -> Self {
-        let s = self.font_family(style.family(p)).text_size(style.rems()).font_weight(style.weight());
-        match style.line_height() {
-            Some(h) => s.line_height(relative(h)),
-            None => s,
-        }
+        self.font_family(style.family(p)).text_size(style.rems()).font_weight(style.weight()).line_height(relative(style.leading(p)))
     }
 
     /// Geist Mono at a style's size and weight in every theme: times, counts, refs, keys, ids (`.mono(.caption)`)
     fn mono(self, style: TypeStyle) -> Self {
-        self.font_family(MONO).text_size(style.rems()).font_weight(style.weight())
+        self.font_family(MONO).text_size(style.rems()).font_weight(style.weight()).line_height(relative(1.3))
     }
 
     /// A border `points` wide all round: Swift's 1.5 pt edges (KeysEdge, PanelEdge), which GPUI's whole-pixel steps
