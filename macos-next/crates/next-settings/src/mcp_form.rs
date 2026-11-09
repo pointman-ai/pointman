@@ -16,12 +16,13 @@ use next_actions::Stroke;
 use next_board::mcp_writes::{self, Auth, McpDraft, McpSecret, Transport, is_server};
 use next_board::{Extension, pb};
 use next_theme::Palette;
+use next_theme::tokens::{Radius, Space, TypeStyle, Typed, alpha, pt};
 use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
 use next_ui::text_input::{Changed, MenuKey};
 use next_ui::{TextInput, track};
 
 use crate::rows::{ButtonRole, Data, Kind, Row, Tone};
-use crate::{Side, SettingsView, bounds, tint};
+use crate::{QUATERNARY, Side, SettingsView, bounds, tint};
 
 /// Add MCP Server…'s stop (Swift's `SettingsItem.addMcpServer`)
 pub const ADD: &str = "agents.mcp-add";
@@ -772,22 +773,23 @@ impl SettingsView {
         let words: AnyElement = if typing {
             div().flex_1().min_w_0().child(self.mcp.field.clone()).into_any_element()
         } else if value.is_empty() {
-            div().flex_1().min_w_0().truncate().text_color(p.dim).child(placeholder).into_any_element()
+            div().flex_1().min_w_0().truncate().text_color(p.faint).child(placeholder).into_any_element()
         } else {
-            div().flex_1().min_w_0().truncate().when(mono, |d| d.font_family("Menlo")).child(value).into_any_element()
+            div().flex_1().min_w_0().truncate().when(mono, |d| d.mono(TypeStyle::Body).font_weight(FontWeight::NORMAL)).child(value).into_any_element()
         };
+        // a TextField in a grouped Form (McpServerForm.swift): its name on the left, a rounded field on the right
         self.card(ix, p)
             .items_center()
-            .gap_3()
-            .child(div().flex_none().w(rems(7.)).text_color(p.dim).child(title))
+            .gap(pt(Space::M))
+            .child(div().flex_none().w(rems(7.)).child(title))
             .child(
                 div()
                     .flex()
                     .flex_1()
                     .min_w_0()
-                    .px_2()
-                    .py(rems(0.125))
-                    .rounded_md()
+                    .px(pt(6.))
+                    .py(pt(2.))
+                    .rounded(pt(Radius::CHIP))
                     .bg(p.top)
                     .border_1()
                     .border_color(if typing { p.accent } else { p.edge })
@@ -803,21 +805,24 @@ impl SettingsView {
     /// A button's row: Add MCP Server…, Add Header, Remove Server…, Cancel, Add (Save).
     pub(crate) fn button_el(&self, ix: usize, title: String, role: ButtonRole, enabled: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let id = self.rows.get(ix).and_then(|r| r.id.clone()).unwrap_or_default();
+        // McpServerForm.swift:571-596: Add/Save is the ink button (Tokens.swift InkButton: the highlight, the sky's colour
+        // on it), Remove Server… the destructive one, the rest the system's bordered buttons
         let (bg, fg) = match role {
-            ButtonRole::Default if enabled => (p.accent, p.ink),
-            ButtonRole::Destructive => (p.edge, p.alert),
-            _ => (p.edge, if enabled { p.text } else { p.dim }),
+            ButtonRole::Default if enabled => (p.highlight, p.top),
+            ButtonRole::Destructive => (alpha(p.text, QUATERNARY), p.alert),
+            _ => (alpha(p.text, QUATERNARY), if enabled { p.text } else { p.dim }),
         };
         self.card(ix, p)
             .items_center()
             .cursor_pointer()
             .child(
                 div()
-                    .px_3()
-                    .py(rems(0.125))
-                    .rounded_md()
+                    .px(pt(Space::M - 2.))
+                    .py(pt(3.))
+                    .rounded(pt(Radius::CHIP))
                     .bg(bg)
                     .text_color(fg)
+                    .typed(TypeStyle::Callout, p)
                     .when(role == ButtonRole::Default, |d| d.font_weight(FontWeight::SEMIBOLD))
                     .child(title),
             )

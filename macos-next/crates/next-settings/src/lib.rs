@@ -30,6 +30,7 @@ use gpui::{
 use next_actions::{Action, Keys, Stroke, Trigger, WAIT};
 use next_board::SharedBoard;
 use next_theme::settings::{self, Settings};
+use next_theme::tokens::{Fill, Radius, Space, TypeStyle, Typed, alpha, pt};
 use next_theme::{Palette, palette, zoom};
 use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, ActionData, Node, NodeId, Role, Toggled};
@@ -150,6 +151,10 @@ pub struct SettingsView {
     focus_pages: bool,
     /// Extensions' MCP server form, GitHub's sheet, a server's removal (mcp_form.rs)
     mcp: mcp_form::Mcp,
+    /// the choice row whose pop-up menu is open (a Picker's menu), by its row
+    menu: Option<usize>,
+    /// when a click outside last closed it, and whose: a click on its own button just then closes it, not opens it again
+    menu_closed: Option<(usize, std::time::Instant)>,
     _subs: Vec<Subscription>,
 }
 
@@ -171,6 +176,35 @@ pub fn actions() -> Vec<Action> {
 
 fn tint(c: Rgba, a: f32) -> Rgba {
     Rgba { a, ..c }
+}
+
+/// SwiftUI's `.quaternary` on the Mac: the text at a tenth (a field's fill, a sidebar page's icon tile).
+const QUATERNARY: f32 = 0.1; // vel63-token
+
+/// SwiftUI's `.secondary.opacity(0.14)`: a picked page in the sidebar, a key cap, the "/" chip (SettingsView.swift:153, 231).
+fn secondary_fill(p: &Palette) -> Rgba {
+    alpha(p.dim, 0.14)
+}
+
+/// The marks the Mac draws as SF Symbols, until `next_theme::icon` draws them: kept here, in one place.
+mod marks {
+    /// magnifyingglass
+    pub const SEARCH: &str = "⌕";
+    /// checkmark
+    pub const CHECK: &str = "✓";
+    /// a pop-up button's chevron.up.chevron.down
+    pub const POP_UP: &str = "↕";
+}
+
+/// What's drawn on a fill of the tint (Tokens.swift `Tone.onChrome`): the sky's own colour where the theme has a chrome
+/// of its own (black on Night's white), else the ink, as on its accent.
+fn on_chrome(p: &Palette) -> Rgba {
+    if p.chrome != p.accent { p.top } else { p.ink }
+}
+
+/// Whether a row sits in a section's rounded group (a grouped Form's rows), not between them (a header, a footer).
+fn grouped(kind: &Kind) -> bool {
+    !matches!(kind, Kind::Section(_) | Kind::Note(_))
 }
 
 fn tone(p: &Palette, t: Tone) -> Rgba {
@@ -231,6 +265,8 @@ impl SettingsView {
             hits: vec![],
             found: 0,
             recording: None,
+            menu: None,
+            menu_closed: None,
             hint: None,
             problems: HashMap::new(),
             status: None,
@@ -351,6 +387,7 @@ impl SettingsView {
         if fresh {
             self.list.reset(self.rows.len());
             self.stop = None;
+            self.menu = None;
         } else {
             let n = self.list.item_count();
             self.list.splice(0..n, self.rows.len());
@@ -1147,32 +1184,44 @@ impl SettingsView {
             .flex()
             .flex_col()
             .flex_none()
-            .w(rems(14.75))
+            .w(pt(236.))
             .h_full()
-            .px_2()
-            .pt_3()
-            .pb_2()
-            .gap(rems(0.125))
+            .px(pt(Space::S))
+            .pt(pt(Space::M))
+            .pb(pt(Space::S))
+            .gap(pt(2.))
             .bg(p.surface)
             .child(track(&self.rects, A_PAGES))
             .child(
+                // SettingsView.swift:132-160: no edge at rest, the accent's 1.5 pt one while you type
                 div()
                     .id("settings-search")
                     .relative()
                     .flex()
                     .items_center()
-                    .gap_1p5()
-                    .px_2()
-                    .mb_2()
-                    .rounded_md()
-                    .bg(p.top)
-                    .border_1()
-                    .border_color(if typing { p.accent } else { p.edge })
+                    .gap(pt(6.))
+                    .px(pt(Space::S))
+                    .py(pt(6.))
+                    .mb(pt(Space::S))
+                    .rounded(pt(Radius::CONTROL))
+                    .bg(alpha(p.text, QUATERNARY * 0.6))
+                    .border_pt(1.5)
+                    .border_color(if typing { p.accent } else { alpha(p.accent, 0.) })
                     .child(track(&self.rects, A_SEARCH))
-                    .child(div().text_color(p.dim).child("⌕"))
+                    .child(div().text_color(p.dim).child(marks::SEARCH))
                     .child(div().flex_1().min_w_0().child(self.search.clone()))
                     .when(!searching, |d| {
-                        d.child(div().px(rems(0.3)).rounded_sm().bg(p.edge).text_xs().text_color(p.dim).child("/"))
+                        d.child(
+                            div()
+                                .px(pt(5.))
+                                .py(pt(1.))
+                                .rounded(pt(Radius::CHIP))
+                                .bg(secondary_fill(&p))
+                                .mono(TypeStyle::Caption)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.dim)
+                                .child("/"),
+                        )
                     })
                     .on_click(cx.listener(|v, _, window, cx| v.focus_search(window, cx))),
             );
@@ -1180,13 +1229,14 @@ impl SettingsView {
             col = col.child(self.results(&p, cx));
             return col.into_any_element();
         }
-        col = col.child(self.page_row(Page::Account, &p, cx)).child(div().h(rems(0.25)));
+        // the list sits 4 pt further in than the search (SettingsView.swift:103), its picked dot in that room
+        col = col.child(div().pl(pt(Space::XS)).child(self.page_row(Page::Account, &p, cx))).child(div().h(pt(Space::XS)));
         for (g, group) in Page::GROUPS.iter().enumerate() {
             if g > 0 {
-                col = col.child(div().mx_2().my_1().h(px(1.)).bg(p.edge));
+                col = col.child(div().ml(pt(Space::XS + Space::S)).mr(pt(Space::S)).my(pt(Space::XS)).h(px(1.)).bg(p.edge));
             }
             for page in group.iter() {
-                col = col.child(self.page_row(*page, &p, cx));
+                col = col.child(div().pl(pt(Space::XS)).child(self.page_row(*page, &p, cx)));
             }
         }
         col.into_any_element()
@@ -1203,30 +1253,35 @@ impl SettingsView {
                 Some(Kind::Card { initials, .. }) if self.page == Page::Account => initials.clone(),
                 _ => self.data.profile.as_ref().map(|m| m.name.split_whitespace().filter_map(|w| w.chars().next()).take(2).collect()).unwrap_or_default(),
             };
+            // Avatar(member:size: 34) (SettingsView.swift:194): initials until Next draws a photo
             div()
                 .flex()
                 .flex_none()
                 .items_center()
                 .justify_center()
-                .size(rems(2.125))
+                .size(pt(34.))
                 .rounded_full()
                 .bg(p.accent)
                 .text_color(p.ink)
-                .text_sm()
+                .typed(TypeStyle::Callout, p)
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(initials)
                 .into_any_element()
         } else {
+            // SettingsView.swift:204-208: its symbol at 12 pt medium in a 22 pt tile of the quaternary, radius 6, in the
+            // brand's mark (white by night, black by day) while its page shows
+            let mark: Rgba = if p.dark { gpui::white() } else { gpui::black() }.into();
             div()
                 .flex()
                 .flex_none()
                 .items_center()
                 .justify_center()
-                .size(rems(1.375))
-                .rounded(rems(0.375))
-                .bg(p.edge)
-                .text_xs()
-                .text_color(if picked { p.highlight } else { p.text })
+                .size(pt(22.))
+                .rounded(pt(Radius::CHIP))
+                .bg(alpha(p.text, QUATERNARY))
+                .text_size(pt(12.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(if picked { mark } else { p.text })
                 .child(page.glyph())
                 .into_any_element()
         };
@@ -1235,25 +1290,41 @@ impl SettingsView {
             div()
                 .flex()
                 .flex_col()
+                .gap(pt(1.))
                 .min_w_0()
                 .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(name))
-                .child(div().text_xs().text_color(p.dim).child(page.title()))
+                .child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(page.title()))
                 .into_any_element()
         } else {
             div().truncate().child(page.title()).into_any_element()
         };
+        let brand: Rgba = if p.dark { gpui::white() } else { gpui::black() }.into();
+        // SettingsView.swift:215-238: the keys' highlight while they're in the list, the secondary's tint once they've
+        // gone into the page, and the brand mark's dot beside the page that shows
         div()
             .id(("settings-page", i))
             .relative()
             .flex()
             .items_center()
-            .gap_2()
-            .px_2()
-            .py(if account { rems(0.375) } else { rems(0.25) })
-            .rounded_md()
+            .gap(pt(Space::S))
+            .px(pt(Space::S))
+            .py(pt(if account { 6. } else { 4. }))
+            .rounded(pt(Radius::CONTROL))
             .cursor_pointer()
-            .when(keyed, |d| d.bg(tint(p.accent, 0.22)))
-            .when(picked && !keyed, |d| d.bg(p.edge))
+            .when(keyed, |d| d.bg(alpha(p.accent, Fill::CHIP)))
+            .when(picked && !keyed, |d| d.bg(secondary_fill(p)))
+            .when(picked, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left(pt(-6.))
+                        .top_0()
+                        .bottom_0()
+                        .flex()
+                        .items_center()
+                        .child(div().size(pt(6.)).rounded_full().bg(brand)),
+                )
+            })
             .child(track(&self.rects, A_PAGE0 + i as u64))
             .child(mark)
             .child(div().flex_1().min_w_0().child(words))
@@ -1263,13 +1334,13 @@ impl SettingsView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .min_w(rems(1.0625))
-                        .h(rems(1.0625))
-                        .px(rems(0.3))
+                        .min_w(pt(17.))
+                        .h(pt(17.))
+                        .px(pt(5.))
                         .rounded_full()
                         .bg(p.alert)
                         .text_color(p.alert_ink)
-                        .text_xs()
+                        .typed(TypeStyle::Caption2, p)
                         .font_weight(FontWeight::BOLD)
                         .child(waiting.to_string()),
                 )
@@ -1282,9 +1353,10 @@ impl SettingsView {
     }
 
     fn results(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let mut col = div().relative().flex().flex_col().gap(rems(0.125)).child(track(&self.rects, A_RESULTS));
+        // SettingsView.swift:164-190
+        let mut col = div().relative().flex().flex_col().gap(pt(2.)).child(track(&self.rects, A_RESULTS));
         if self.hits.is_empty() {
-            col = col.child(div().p_2().text_color(p.dim).child("Nothing called that"));
+            col = col.child(div().p(pt(Space::S)).text_color(p.dim).child("Nothing called that"));
         }
         for (i, item) in self.hits.iter().enumerate() {
             let item: &'static Item = item;
@@ -1294,21 +1366,22 @@ impl SettingsView {
                     .relative()
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .px_2()
-                    .py(rems(0.3))
-                    .rounded_md()
+                    .gap(pt(Space::S))
+                    .px(pt(Space::S))
+                    .py(pt(5.))
+                    .rounded(pt(Radius::CONTROL))
                     .cursor_pointer()
-                    .when(i == self.found, |d| d.bg(tint(p.accent, 0.22)))
+                    .when(i == self.found, |d| d.bg(alpha(p.accent, Fill::CHIP)))
                     .child(track(&self.rects, A_RESULT0 + i as u64))
-                    .child(div().w(rems(1.125)).text_color(p.dim).child(item.page.glyph()))
+                    .child(div().flex().justify_center().w(pt(18.)).text_color(p.dim).child(item.page.glyph()))
                     .child(
                         div()
                             .flex()
                             .flex_col()
+                            .gap(pt(1.))
                             .min_w_0()
                             .child(div().truncate().child(item.title))
-                            .child(div().text_xs().text_color(p.dim).child(item.page.title())),
+                            .child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(item.page.title())),
                     )
                     .on_click(cx.listener(move |v, _, window, cx| {
                         v.go(item, cx);
@@ -1364,20 +1437,44 @@ impl SettingsView {
         A_OPTION0 + 100 * self.rows[..ix.min(self.rows.len())].iter().filter(|r| matches!(r.kind, Kind::Choice { .. })).count() as u64
     }
 
+    /// A row of a section's group, as a grouped Form draws it (SettingsView.swift:49-50): the section's rows share one
+    /// rounded card of the theme's surface (Looks.swift `lookRow`) with a hairline between them. The row the keys are on
+    /// carries the accent's tint, 8 pt round and reaching 8 pt past its words sideways and 4 pt up and down
+    /// (SettingStop.swift:129-134), with no edge of its own.
     fn card(&self, ix: usize, p: &Palette) -> gpui::Stateful<gpui::Div> {
         let on = self.stop == Some(ix);
         let keyed = on && self.side == Side::Page;
+        let first = ix == 0 || self.rows.get(ix - 1).is_none_or(|r| !grouped(&r.kind));
+        let last = self.rows.get(ix + 1).is_none_or(|r| !grouped(&r.kind));
+        let round = pt(Radius::CARD);
         div()
             .id(("settings-row", ix))
             .relative()
             .flex()
             .w_full()
-            .px_3()
-            .py_2()
-            .rounded_md()
-            .bg(if keyed { tint(p.accent, 0.14) } else { p.surface })
-            .border_1()
-            .border_color(if keyed { p.accent } else { p.edge })
+            .px(pt(Space::M))
+            .py(pt(Space::S))
+            .bg(p.surface)
+            .border_l_1()
+            .border_r_1()
+            .border_color(p.edge)
+            .when(first, |d| d.rounded_t(round).border_t_1())
+            .when(last, |d| d.rounded_b(round).border_b_1())
+            .when(!first, |d| {
+                d.child(div().absolute().top_0().left(pt(Space::M)).right_0().h(px(1.)).bg(p.edge))
+            })
+            .when(keyed, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left(pt(Space::M - Space::S))
+                        .right(pt(Space::M - Space::S))
+                        .top(pt(Space::S - Space::XS))
+                        .bottom(pt(Space::S - Space::XS))
+                        .rounded(pt(Radius::CONTROL))
+                        .bg(alpha(p.accent, Fill::CHIP)),
+                )
+            })
             .child(track(&self.rects, A_ROW0 + ix as u64))
     }
 
@@ -1385,79 +1482,80 @@ impl SettingsView {
         let Some(row) = self.rows.get(ix).cloned() else { return div().into_any_element() };
         let p = palette(cx).clone();
         let body: AnyElement = match row.kind {
+            // a Section's header as written, over its group (a grouped Form's: bold, in the text's colour)
             Kind::Section(t) => div()
                 .relative()
-                .pt_4()
-                .pb_1()
-                .px_1()
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.dim)
+                .pt(pt(Space::L))
+                .pb(pt(6.))
+                .px(pt(Space::XS))
+                .typed(TypeStyle::Headline, &p)
                 .child(track(&self.rects, A_ROW0 + ix as u64))
-                .child(t.to_uppercase())
+                .child(t)
                 .into_any_element(),
+            // a Section's footer, under its group, in the secondary
             Kind::Note(t) => div()
                 .relative()
-                .pt_1()
-                .pb_2()
-                .px_1()
-                .text_xs()
+                .pt(pt(6.))
+                .pb(pt(Space::XS))
+                .px(pt(Space::XS))
+                .typed(TypeStyle::Footnote, &p)
+                .font_weight(FontWeight::NORMAL)
                 .text_color(p.dim)
                 .child(track(&self.rects, A_ROW0 + ix as u64))
                 .child(t)
                 .into_any_element(),
+            // ProfilePicture.swift:24-46: a 64 pt picture, the name in title3, the handle under it
             Kind::Card { initials, title, sub } => self
                 .card(ix, &p)
                 .items_center()
-                .gap_3()
+                .gap(pt(Space::M))
                 .child(
                     div()
                         .flex()
                         .flex_none()
                         .items_center()
                         .justify_center()
-                        .size(rems(2.75))
+                        .size(pt(64.))
                         .rounded_full()
                         .bg(p.accent)
                         .text_color(p.ink)
-                        .font_weight(FontWeight::BOLD)
+                        .typed(TypeStyle::Title2, &p)
                         .child(initials),
                 )
                 .child(
                     div()
                         .flex()
                         .flex_col()
-                        .child(div().text_lg().font_weight(FontWeight::BOLD).child(title))
-                        .child(div().text_sm().text_color(p.dim).child(sub)),
+                        .gap(pt(2.))
+                        .child(div().typed(TypeStyle::Title3, &p).child(title))
+                        .child(div().typed(TypeStyle::Callout, &p).text_color(p.dim).child(sub)),
                 )
                 .on_click(cx.listener(move |v, _, _, cx| v.select(ix, cx)))
                 .into_any_element(),
+            // LabeledContent (SettingsPageContent.swift:80-85): its name on the left, what it is on the right in the
+            // secondary
             Kind::Info { title, lines, badge, mono } => self
                 .card(ix, &p)
                 .items_start()
-                .gap_3()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(rems(0.125))
-                        .child(div().font_weight(FontWeight::MEDIUM).child(title))
-                        .children(lines.into_iter().map(|l| {
-                            div().text_xs().text_color(p.dim).when(mono, |d| d.font_family("Menlo")).child(l)
-                        })),
-                )
+                .gap(pt(Space::M))
+                .child(div().flex_1().min_w_0().child(title))
+                .when(!lines.is_empty(), |d| {
+                    d.child(div().flex().flex_col().flex_shrink().min_w_0().items_end().gap(pt(2.)).children(lines.into_iter().map(
+                        |l| {
+                            let line = div().text_color(p.dim).text_right();
+                            if mono { line.mono(TypeStyle::Callout).font_weight(FontWeight::NORMAL) } else { line }.child(l)
+                        },
+                    )))
+                })
                 .children(badge.map(|(text, t)| {
                     let c = tone(&p, t);
                     div()
                         .flex()
                         .flex_none()
                         .items_center()
-                        .gap_1()
-                        .text_xs()
-                        .text_color(c)
-                        .child(div().size(rems(0.4375)).rounded_full().bg(c))
+                        .gap(pt(6.))
+                        .text_color(if t == Tone::Plain { p.dim } else { c })
+                        .child(div().size(pt(7.)).rounded_full().bg(c))
                         .child(text)
                 }))
                 .when(row.id.is_some(), |d| {
@@ -1470,10 +1568,11 @@ impl SettingsView {
                     }))
                 })
                 .into_any_element(),
+            // the system's switch in the accent (Looks.swift:292 AccentToggle), its knob white
             Kind::Toggle { title, on } => self
                 .card(ix, &p)
                 .items_center()
-                .gap_3()
+                .gap(pt(Space::M))
                 .cursor_pointer()
                 .child(div().flex_1().child(title))
                 .child(
@@ -1481,13 +1580,13 @@ impl SettingsView {
                         .flex()
                         .flex_none()
                         .items_center()
-                        .w(rems(2.25))
-                        .h(rems(1.25))
-                        .p(rems(0.125))
+                        .w(pt(32.))
+                        .h(pt(18.))
+                        .p(pt(2.))
                         .rounded_full()
-                        .bg(if on { p.accent } else { p.edge })
+                        .bg(if on { p.accent } else { alpha(p.text, QUATERNARY * 2.) })
                         .when(on, |d| d.justify_end())
-                        .child(div().size(rems(1.0)).rounded_full().bg(p.ink)),
+                        .child(div().size(pt(14.)).rounded_full().bg(gpui::white())),
                 )
                 .on_click(cx.listener(move |v, _, _, cx| {
                     v.select(ix, cx);
@@ -1495,53 +1594,116 @@ impl SettingsView {
                     v.toggle(id.as_deref(), !on, cx);
                 }))
                 .into_any_element(),
+            // a Picker (SettingsPageContent.swift:181-195): its name on the left, a pop-up button on the right showing
+            // what's picked, its menu of every option under it once clicked (←→ still go round, as the Mac's stop)
             Kind::Choice { title, options, current } => {
                 let base = self.option_base(ix);
-                self
-                .card(ix, &p)
-                .flex_col()
-                .gap_2()
-                .child(title)
-                .child(div().flex().flex_wrap().gap_1().children(options.into_iter().enumerate().map(|(k, o)| {
-                    let on = k == current;
-                    div()
-                        .id(("settings-option", k))
-                        .relative()
-                        .px_2()
-                        .py(rems(0.125))
-                        .rounded_md()
-                        .cursor_pointer()
-                        .text_sm()
-                        .bg(if on { p.accent } else { p.edge })
-                        .text_color(if on { p.ink } else { p.text })
-                        .child(track(&self.rects, base + k as u64))
-                        .child(o)
-                        .on_click(cx.listener(move |v, _, _, cx| {
-                            v.select(ix, cx);
-                            let id = v.rows.get(ix).and_then(|r| r.id.clone());
-                            v.choose(id.as_deref(), k, cx);
-                        }))
-                })))
-                .on_click(cx.listener(move |v, _, _, cx| v.select(ix, cx)))
-                .into_any_element()
+                let open = self.menu == Some(ix);
+                let picked = options.get(current).cloned().unwrap_or_default();
+                let menu = open.then(|| {
+                    let items = options.into_iter().enumerate().map(|(k, o)| {
+                        let on = k == current;
+                        div()
+                            .id(("settings-option", k))
+                            .relative()
+                            .flex()
+                            .items_center()
+                            .gap(pt(6.))
+                            .px(pt(Space::S))
+                            .py(pt(3.))
+                            .rounded(pt(Radius::CHIP))
+                            .cursor_pointer()
+                            .hover(|d| d.bg(alpha(p.accent, Fill::CHIP)))
+                            .child(track(&self.rects, base + k as u64))
+                            .child(div().w(pt(12.)).text_color(p.text).child(if on { marks::CHECK } else { "" }))
+                            .child(o)
+                            .on_click(cx.listener(move |v, _, _, cx| {
+                                cx.stop_propagation();
+                                v.menu = None;
+                                v.select(ix, cx);
+                                let id = v.rows.get(ix).and_then(|r| r.id.clone());
+                                v.choose(id.as_deref(), k, cx);
+                            }))
+                    });
+                    // under the button, its right edge on the button's
+                    div().absolute().right_0().top(gpui::relative(1.)).child(gpui::deferred(
+                        gpui::anchored().anchor(gpui::Corner::TopRight).child(
+                            div()
+                                .id("settings-menu")
+                                .occlude()
+                                .mt(pt(Space::XS))
+                                .min_w(pt(160.))
+                                .max_h(pt(320.))
+                                .overflow_y_scroll()
+                                .p(pt(Space::XS))
+                                .rounded(pt(Radius::CONTROL))
+                                .bg(p.top)
+                                .border_1()
+                                .border_color(p.edge)
+                                .shadow_lg()
+                                .text_color(p.text)
+                                .font_family(p.font.family())
+                                .text_size(TypeStyle::Callout.rems())
+                                .on_mouse_down_out(cx.listener(move |v, _, _, cx| {
+                                    v.menu = None;
+                                    v.menu_closed = Some((ix, std::time::Instant::now()));
+                                    cx.notify();
+                                }))
+                                .children(items),
+                        ),
+                    )
+                    .with_priority(1))
+                });
+                self.card(ix, &p)
+                    .items_center()
+                    .gap(pt(Space::M))
+                    .child(div().flex_1().min_w_0().child(title))
+                    .child(
+                        div()
+                            .id(("settings-pop-up", ix))
+                            .relative()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap(pt(6.))
+                            .pl(pt(Space::S))
+                            .pr(pt(6.))
+                            .py(pt(2.))
+                            .rounded(pt(Radius::CHIP))
+                            .bg(alpha(p.text, QUATERNARY))
+                            .cursor_pointer()
+                            .child(picked)
+                            .child(div().text_size(pt(9.)).text_color(p.dim).child(marks::POP_UP))
+                            .children(menu)
+                            .on_click(cx.listener(move |v, _, _, cx| {
+                                cx.stop_propagation();
+                                v.select(ix, cx);
+                                let just_closed = v.menu_closed.take().is_some_and(|(r, at)| r == ix && at.elapsed().as_millis() < 500);
+                                v.menu = if v.menu == Some(ix) || just_closed { None } else { Some(ix) };
+                                cx.notify();
+                            })),
+                    )
+                    .on_click(cx.listener(move |v, _, _, cx| v.select(ix, cx)))
+                    .into_any_element()
             }
+            // a row that does something: KeepAwakeViews.swift:452 ticks the mode that's on in the accent
             Kind::Action { title, detail, shortcut, on } => self
                 .card(ix, &p)
                 .items_center()
-                .gap_3()
+                .gap(pt(Space::M))
                 .cursor_pointer()
-                .child(div().flex_none().w(rems(1.0)).text_color(p.done).font_weight(FontWeight::BOLD).child(if on { "✓" } else { "" }))
+                .child(div().flex_none().w(pt(14.)).text_color(p.accent).font_weight(FontWeight::SEMIBOLD).child(if on { marks::CHECK } else { "" }))
                 .child(
                     div()
                         .flex()
                         .flex_col()
                         .flex_1()
                         .min_w_0()
-                        .gap(rems(0.125))
+                        .gap(pt(2.))
                         .child(title)
-                        .children(detail.map(|d| div().text_xs().text_color(p.dim).child(d))),
+                        .children(detail.map(|d| div().typed(TypeStyle::Caption, &p).text_color(p.dim).child(d))),
                 )
-                .children(shortcut.map(|k| div().flex_none().text_xs().font_family("Menlo").text_color(p.dim).child(k)))
+                .children(shortcut.map(|k| div().flex_none().mono(TypeStyle::Caption).text_color(p.dim).child(k)))
                 .on_click(cx.listener(move |v, _, window, cx| {
                     v.select(ix, cx);
                     v.activate(Some(window), cx);
@@ -1551,39 +1713,48 @@ impl SettingsView {
                 let fill = ((value - next_board::LEAST_OPACITY) / (1. - next_board::LEAST_OPACITY)).clamp(0., 1.) as f32;
                 self.card(ix, &p)
                     .items_center()
-                    .gap_3()
+                    .gap(pt(Space::M))
                     .child(div().flex_1().child(title))
                     .child(
                         div()
                             .flex_none()
                             .w(rems(10.))
-                            .h(rems(0.375))
+                            .h(pt(4.))
                             .rounded_full()
-                            .bg(p.edge)
+                            .bg(p.track)
                             .child(div().h_full().w(gpui::relative(fill)).rounded_full().bg(p.accent)),
                     )
-                    .child(div().flex_none().w(rems(2.5)).text_right().text_sm().text_color(p.dim).child(rows::percent(value)))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(pt(40.))
+                            .text_right()
+                            .mono(TypeStyle::Callout)
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(p.dim)
+                            .child(rows::percent(value)),
+                    )
                     .on_click(cx.listener(move |v, _, _, cx| v.select(ix, cx)))
                     .into_any_element()
             }
             Kind::Themes { options, current } => self
                 .card(ix, &p)
                 .flex_wrap()
-                .gap_2()
+                .gap(pt(Space::S))
                 .children(options.into_iter().enumerate().map(|(k, id)| self.swatch(ix, k, &id, k == current, &p, cx)))
                 .into_any_element(),
             Kind::Key { action, name, keys, default, doc } => {
                 let recording = self.recording.as_ref().filter(|r| r.action == action);
                 let mut caps: Vec<AnyElement> = vec![];
+                // KeySettings.swift:115-119: Geist Mono callout semibold on the secondary's tint, radius 6
                 let cap = |text: String, live: bool| {
                     div()
-                        .px(rems(0.375))
-                        .py(rems(0.0625))
-                        .rounded_sm()
-                        .font_family("Menlo")
-                        .text_sm()
+                        .px(pt(6.))
+                        .py(pt(2.))
+                        .rounded(pt(Radius::CHIP))
+                        .mono(TypeStyle::Callout)
                         .font_weight(FontWeight::SEMIBOLD)
-                        .bg(if live { p.accent } else { p.edge })
+                        .bg(if live { p.accent } else { secondary_fill(&p) })
                         .text_color(if live { p.ink } else { p.text })
                         .child(text)
                         .into_any_element()
@@ -1608,22 +1779,22 @@ impl SettingsView {
                 let a2 = action.clone();
                 self.card(ix, &p)
                     .flex_col()
-                    .gap_1()
+                    .gap(pt(Space::XS))
                     .cursor_pointer()
-                    .py_1p5()
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap_2()
+                            .gap(pt(Space::S))
                             .child(div().flex_1().min_w_0().truncate().child(name))
                             .children(caps)
                             .when(!default && recording.is_none(), |d| {
+                                // a borderless button, in the tint (the theme's chrome)
                                 d.child(
                                     div()
                                         .id("settings-key-default")
-                                        .text_sm()
-                                        .text_color(p.accent)
+                                        .typed(TypeStyle::Callout, &p)
+                                        .text_color(p.chrome)
                                         .cursor_pointer()
                                         .child("Default")
                                         .on_click(cx.listener(move |v, _, _, cx| {
@@ -1634,9 +1805,10 @@ impl SettingsView {
                             }),
                     )
                     .when(self.stop == Some(ix) && !doc.is_empty() && below.is_none(), |d| {
-                        d.child(div().text_xs().text_color(p.dim).child(doc))
+                        d.child(div().typed(TypeStyle::Caption, &p).text_color(p.dim).child(doc))
                     })
-                    .children(below.map(|b| div().text_sm().text_color(p.alert).child(b)))
+                    // a problem: a caption in the alert under its row (SettingsPageContent.swift:425-427)
+                    .children(below.map(|b| div().typed(TypeStyle::Caption, &p).text_color(p.alert).child(b)))
                     .on_click(cx.listener(move |v, _, window, cx| {
                         v.select(ix, cx);
                         v.record(a.clone(), false, Some(window), cx);
@@ -1646,7 +1818,8 @@ impl SettingsView {
             field @ Kind::Field { .. } => self.field_el(ix, field, &p, cx),
             Kind::Button { title, role, enabled } => self.button_el(ix, title, role, enabled, &p, cx),
         };
-        div().px(rems(1.5)).pb(rems(0.25)).child(body).into_any_element()
+        // the page's sides as the title's (SettingsView.swift:284); a section's rows touch, as one group
+        div().px(pt(Space::XL)).child(body).into_any_element()
     }
 
     fn swatch(&self, row: usize, k: usize, id: &str, on: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
@@ -1678,31 +1851,60 @@ impl SettingsView {
                 .into_any_element()
         };
         let id_owned = id.to_string();
+        // Looks.swift:1226-1258 ThemePick: a swatch 1.6 times as wide as high, radius 8; the picked one ringed 2 pt in the
+        // tint (the chrome) and ticked at its top right, its name semibold
+        let chrome = p.chrome;
+        let on_chrome = on_chrome(p);
         div()
             .id(("settings-theme", k))
             .relative()
             .flex()
             .flex_col()
-            .gap_1()
-            .w(rems(6.5))
+            .gap(pt(Space::XS + 1.))
+            .w(pt(104.))
             .cursor_pointer()
             .child(track(&self.rects, A_THEME0 + k as u64))
             .child(
                 div()
-                    .h(rems(3.75))
+                    .relative()
+                    .h(pt(65.))
                     .w_full()
-                    .rounded_md()
-                    .overflow_hidden()
-                    .border_2()
-                    .border_color(if on { p.accent } else { p.edge })
-                    .child(face),
+                    .child(div().size_full().rounded(pt(Radius::CONTROL)).overflow_hidden().child(face))
+                    .when(on, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(pt(-2.))
+                                .bottom(pt(-2.))
+                                .left(pt(-2.))
+                                .right(pt(-2.))
+                                .rounded(pt(Radius::CONTROL + 2.))
+                                .border_2()
+                                .border_color(chrome),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .top(pt(Space::XS))
+                                .right(pt(Space::XS))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .size(pt(16.))
+                                .rounded_full()
+                                .bg(chrome)
+                                .text_color(on_chrome)
+                                .text_size(pt(9.))
+                                .font_weight(FontWeight::BOLD)
+                                .child(marks::CHECK),
+                        )
+                    }),
             )
             .child(
                 div()
-                    .text_xs()
+                    .typed(TypeStyle::Callout, p)
+                    .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
                     .truncate()
-                    .text_color(if on { p.text } else { p.dim })
-                    .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
                     .child(rows::theme_name(id)),
             )
             .on_click(cx.listener(move |v, _, _, cx| {
@@ -1756,6 +1958,12 @@ impl Render for SettingsView {
             .relative()
             .flex()
             .size_full()
+            // `.lookScheme()` round the window (MessageBoardMacApp.swift:62): the theme's own light or dark, its text,
+            // and Geist at body size for what names no style of its own
+            .bg(p.top)
+            .text_color(p.text)
+            .font_family(p.font.family())
+            .text_size(TypeStyle::Body.rems())
             .child(track(&self.rects, A_ROOT))
             .child(self.sidebar(cx))
             .child(div().flex_none().w(px(1.)).h_full().bg(p.edge))
@@ -1767,12 +1975,13 @@ impl Render for SettingsView {
                     .min_w_0()
                     .h_full()
                     .child(
+                        // the page's title, as SettingsView.swift:277-284 draws it
                         div()
                             .relative()
-                            .px(rems(1.5))
-                            .pt(rems(1.25))
-                            .pb(rems(0.25))
-                            .text_size(rems(1.375))
+                            .px(pt(Space::XL))
+                            .pt(pt(Space::L))
+                            .pb(pt(Space::XS))
+                            .typed(TypeStyle::Title2, &p)
                             .font_weight(FontWeight::BOLD)
                             .child(track(&self.rects, A_TITLE))
                             .child(self.page.title()),
@@ -1781,28 +1990,30 @@ impl Render for SettingsView {
                         div().relative().flex_1().w_full().min_h_0().child(track(&self.rects, A_BODY)).child(
                             list(self.list.clone(), move |ix, _, cx| me.update(cx, |v, cx| v.row_el(ix, cx)))
                                 .size_full()
-                                .pb_4(),
+                                .pb(pt(Space::XL)),
                         ),
                     )
-                    .children(status.map(|s| div().px(rems(1.5)).py_1().text_sm().text_color(p.alert).child(s)))
+                    .children(status.map(|s| {
+                        div().px(pt(Space::XL)).py(pt(Space::XS)).typed(TypeStyle::Callout, &p).text_color(p.alert).child(s)
+                    }))
                     .child(div().h(px(1.)).w_full().bg(p.edge))
                     .child(
+                        // the key hints, as SettingsView.swift:287-304: Geist Mono caption, the key in the text's colour
+                        // and semibold, then its word in the secondary, one line 28 pt high
                         div()
                             .relative()
                             .flex()
                             .items_center()
-                            .gap(rems(1.))
-                            .px_4()
-                            .h(rems(1.75))
-                            .text_xs()
-                            .font_family("Menlo")
+                            .gap(pt(Space::L))
+                            .px(pt(Space::L))
+                            .h(pt(28.))
+                            .mono(TypeStyle::Caption)
                             .child(track(&self.rects, A_HINTS))
                             .children(hints.into_iter().map(|(k, w)| {
                                 div()
                                     .flex()
-                                    .gap_1()
-                                    .child(div().font_weight(FontWeight::SEMIBOLD).child(k))
-                                    .child(div().text_color(p.dim).child(w))
+                                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(k))
+                                    .child(div().text_color(p.dim).child(format!("\u{a0}{w}")))
                             })),
                     ),
             )
