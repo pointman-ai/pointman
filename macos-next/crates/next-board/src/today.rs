@@ -206,6 +206,8 @@ pub struct TodayFixture {
     pub refuse: Option<String>,
     /// each input's ticket is its place here + 1: when it went, and what it'll get
     sent: Vec<(Instant, TodayAnswer)>,
+    /// Done today has its results (agents' ✅ posts, closed tasks) as well as the todos done
+    results: bool,
 }
 
 impl Default for TodayFixture {
@@ -224,6 +226,7 @@ impl Default for TodayFixture {
             delay: Duration::ZERO,
             refuse: None,
             sent: vec![],
+            results: true,
         }
     }
 }
@@ -248,6 +251,13 @@ fn ring(name: &str, title: &str, value: u32, detail: &str, tone: &str, link: &st
 }
 
 impl TodayFixture {
+    /// Nothing on Today (`FixtureMode::Empty`): no todos, no results done today, no cards Done was said to.
+    pub fn clear(&mut self) {
+        self.todos.clear();
+        self.dismissed.clear();
+        self.results = false;
+    }
+
     fn items(&self) -> Vec<Value> {
         let open = self.todos.iter().filter(|t| !t.done);
         let done = self.todos.iter().filter(|t| t.done);
@@ -301,12 +311,12 @@ impl TodayFixture {
             "todos" => json!({"id": "todos", "title": "Todos", "blocks": [{"name": "todos", "input": {"checklist": {
                 "items": self.items(), "add": true, "reorder": true, "placeholder": "Add a todo"}}}]}),
             "done" => {
-                let mut items = vec![
+                let mut items = if !self.results { vec![] } else { vec![
                     json!({"id": "post_42392", "title": "✅ Terminal settings rows and Ghostty's look", "who": {"name": "vel29-term2-look"},
                         "at": "2026-11-07T16:05:00Z", "link": "messageboard://thread/28818?post=42392"}),
                     json!({"id": "task_1898", "title": "VEL-38 · Terminal: libghostty's view hosted in GPUI", "icon": "checkmark.circle.fill",
                         "tone": "TONE_GOOD", "who": {"name": "velocity"}, "at": "2026-11-07T10:00:50Z", "link": "messageboard://item/VEL-38"}),
-                ];
+                ] };
                 for t in self.todos.iter().filter(|t| t.done) {
                     items.insert(0, json!({"id": t.id, "title": t.text, "icon": "checkmark.circle.fill", "tone": "TONE_GOOD", "who": {"name": "james"}}));
                 }
