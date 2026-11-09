@@ -329,7 +329,14 @@ impl PinnedView {
             .cursor_pointer()
             .when(on, |d| d.bg(tokens::alpha(tint, Fill::CHIP)))
             .child(track(&self.rects, A_ROW0 + ix as u64))
-            .child(next_posts::post::avatar(&pin.author_name, false, &p).flex_none().size(pt(30.)))
+            // the face a post draws (brand v2), 30 pt; a pin doesn't carry its author's kind, so a person's round
+            .child(next_posts::post::face(
+                pin.author.as_deref().unwrap_or_default(),
+                pin.author_name.trim_start_matches('@'),
+                false,
+                30.,
+                &p,
+            ))
             .child(
                 div()
                     .flex_1()
