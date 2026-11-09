@@ -173,6 +173,23 @@ fn layout_picture(tree: &SNode, on: bool, p: &next_theme::Palette) -> gpui::Div 
     div().flex_none().flex().w(pt(18.)).h(pt(12.)).child(node(tree, if on { p.accent } else { p.dim }))
 }
 
+/// What a panel says when it has nothing to show (SwiftUI's ContentUnavailableView): the symbol, the title, and a
+/// dimmer line under it, in the middle of the space it has
+fn unavailable(p: &next_theme::Palette, symbol: &'static str, title: &'static str, note: String) -> gpui::Div {
+    div()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(pt(Space::S))
+        .p(pt(Space::XL))
+        .text_center()
+        .child(icon(symbol).size(TypeStyle::LargeTitle.size()).color(p.dim))
+        .child(div().typed(TypeStyle::Headline, p).text_color(p.text).child(title))
+        .child(div().typed(TypeStyle::Callout, p).text_color(p.dim).child(note))
+}
+
 /// A panel's edge (PanelEdge), over what it shows: the theme's edge, or the keys' mark (the chrome, 1.5) while it has
 /// them. A lone panel's mark is a little in from its edge. A stroke only: it takes no clicks.
 fn edge(p: &next_theme::Palette, marked: bool, lone: bool) -> gpui::Div {
@@ -866,6 +883,7 @@ impl Root {
             // a workflow's instructions over the one panel too, with its place for their nodes
             let tile = self.panels.tiles.focused;
             let card = self.instructions_element(tile, cx);
+            let thread = if self.posts_thread.is_none() { self.no_thread(cx) } else { thread };
             // a side thread open inside it: the two halves
             let thread = match self.panels.key_of(tile).and_then(|k| self.panels.inside.get(&k)) {
                 Some(side) => self.split_element(thread, side, tile, cx),
@@ -1334,8 +1352,11 @@ impl Root {
             // a panel waiting for what goes in it: "New panel" on its strip (PanelTitles.title of nothing)
             None => ("New panel".into(), self.picker_element(id, cx)),
             Some(Panel::Thread(None)) => (
-                self.current_thread().and_then(|t| self.thread_title(&t)).unwrap_or_else(|| "Thread".into()),
-                thread.take().unwrap_or_else(|| div().into_any_element()),
+                self.shown_thread().and_then(|t| self.thread_title(&t)).unwrap_or_else(|| "Thread".into()),
+                match thread.take() {
+                    Some(t) if self.posts_thread.is_some() => t,
+                    _ => self.no_thread(cx),
+                },
             ),
             Some(Panel::Thread(Some(slot))) => {
                 let title = slot
@@ -1351,20 +1372,7 @@ impl Root {
                     .min_w_0()
                     // none yet: what opens here (PanelsView.swift:595, ContentUnavailableView)
                     .when(slot.thread.is_none(), |d| {
-                        d.child(
-                            div()
-                                .flex_1()
-                                .flex()
-                                .flex_col()
-                                .items_center()
-                                .justify_center()
-                                .gap(pt(Space::S))
-                                .p(pt(Space::XL))
-                                .text_center()
-                                .child(icon("bubble.left").size(TypeStyle::LargeTitle.size()).color(p.dim))
-                                .child(div().typed(TypeStyle::Headline, &p).text_color(p.text).child("Pick a thread"))
-                                .child(div().typed(TypeStyle::Callout, &p).text_color(p.dim).child("A thread picked in the list opens here.")),
-                        )
+                        d.child(unavailable(&p, "bubble.left", "Pick a thread", "A thread picked in the list opens here.".into()))
                     })
                     .child(div().relative().flex_1().w_full().min_h_0().children(slot.posts_view.clone()))
                     // no line over the reply box: under the posts, the at-work bar, then the composer (ThreadView.swift)
@@ -1483,7 +1491,7 @@ impl Root {
         let symbol = panel_symbol(held);
         // what it names besides itself (PanelTitles.subtitle): a thread's channel, a terminal's path and keys
         let subtitle = match held {
-            Some(Panel::Thread(None)) => self.current_thread().and_then(|t| self.thread_channel(&t)),
+            Some(Panel::Thread(None)) => self.shown_thread().and_then(|t| self.thread_channel(&t)),
             Some(Panel::Thread(Some(s))) => s.thread.as_ref().and_then(|t| self.thread_channel(t)),
             Some(Panel::Terminal(v, _)) => terminals::panel_subtitle(v, cx),
             _ => None,
@@ -1896,7 +1904,7 @@ impl Root {
             let key = t.content.key();
             let title = match key.as_ref().and_then(|k| self.panels.held.get(k)) {
                 None => "What goes here?".to_string(),
-                Some(Panel::Thread(None)) => format!("Thread: {}", self.current_thread().and_then(|t| self.thread_title(&t)).unwrap_or_default()),
+                Some(Panel::Thread(None)) => format!("Thread: {}", self.shown_thread().and_then(|t| self.thread_title(&t)).unwrap_or_default()),
                 Some(Panel::Thread(Some(s))) => format!("Thread: {}", s.thread.as_ref().and_then(|t| self.thread_title(t)).unwrap_or_default()),
                 Some(Panel::Project(v)) => self.project_title(v, cx),
                 Some(Panel::Workflows(_)) => "Workflows".into(),
@@ -2255,6 +2263,23 @@ impl Root {
     pub(super) fn thread_title(&self, id: &str) -> Option<String> {
         let b = self.board.borrow();
         b.channels().iter().flat_map(|c| b.threads(&c.id)).find(|t| t.id == id).map(|t| t.title.clone())
+    }
+
+    /// The window's own thread panel while no thread is on it (PanelsView.swift:571): "No thread selected" and what to
+    /// do, over the whole panel, with no reply box
+    fn no_thread(&self, cx: &gpui::App) -> AnyElement {
+        let p = palette(cx).clone();
+        let note = match self.key_symbol("new.thread") {
+            Some(k) => format!("Pick a thread, or start one with {k}."),
+            None => "Pick a thread, or start one.".into(),
+        };
+        div().relative().flex_1().min_w_0().h_full().flex().child(unavailable(&p, "bubble.left.and.bubble.right", "No thread selected", note)).into_any_element()
+    }
+
+    /// The thread the window's own thread panel shows, for its strip: the one on screen (kept while the list shows
+    /// Today, as Swift's panel keeps its content), else the list's
+    fn shown_thread(&self) -> Option<String> {
+        self.posts_thread.clone().or_else(|| self.current_thread())
     }
 
     /// A project panel's name (PanelTitles.title): its project's name as the sidebar says it, else its key; "Project"
