@@ -11,7 +11,8 @@ use gpui::{
     div, prelude::*, px, relative, rems,
 };
 use next_board::{SharedBoard, pb};
-use next_theme::{Palette, palette};
+use next_theme::tokens::{Radius, Space, TypeStyle, Typed, pt};
+use next_theme::{Palette, icon, palette};
 use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
 use next_ui::{Rects, arect, forget, track};
@@ -271,14 +272,17 @@ impl TelemetryView {
     fn panel(&self, p: &Palette, k: usize, panel: &pb::telemetry::Panel, cx: &mut Context<Self>) -> AnyElement {
         let c = &panel.chart;
         let name = panel.panel.clone();
+        let about = c.description.clone().filter(|d| !d.is_empty());
+        // a panel (ChartView.swift:61-86): 12 round it on the surface, radius 12, its edge; its title in subheadline
+        // semibold and what it shows in caption under it, 6 between
         div()
             .relative()
             .flex()
             .flex_col()
-            .gap_2()
+            .gap(pt(6.))
             .size_full()
-            .p_3()
-            .rounded_lg()
+            .p(pt(Space::M))
+            .rounded(pt(Radius::CARD))
             .bg(p.surface)
             .border_1()
             .border_color(p.edge)
@@ -287,18 +291,25 @@ impl TelemetryView {
                 div()
                     .flex()
                     .items_start()
-                    .gap_2()
-                    .child(div().flex_1().min_w_0().text_sm().font_weight(FontWeight::SEMIBOLD).truncate().child(c.title.clone()))
+                    .gap(pt(Space::S))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(pt(2.))
+                            .child(div().typed(TypeStyle::Subheadline, p).font_weight(FontWeight::SEMIBOLD).truncate().child(c.title.clone()))
+                            .children(about.map(|d| div().typed(TypeStyle::Caption, p).text_color(p.dim).truncate().child(d))),
+                    )
                     .child(
                         div()
                             .id(("telemetry-remove", k))
                             .relative()
                             .flex_none()
-                            .text_xs()
-                            .text_color(tint(p.text, 0.35))
                             .cursor_pointer()
                             .child(track(&self.rects, A_PANEL0 + k as u64 * PANEL_STRIDE + 1))
-                            .child("✕")
+                            .child(icon("xmark").size(TypeStyle::Caption.size()).weight(FontWeight::SEMIBOLD).color(next_theme::tokens::alpha(p.text, 0.35)))
                             .on_click(cx.listener(move |v, _, _, cx| v.remove(&name, cx))),
                     ),
             )
@@ -390,7 +401,7 @@ impl Render for TelemetryView {
                                 .on_click(cx.listener(|v, _, _, cx| v.reload(cx))),
                         )
                     }))
-                    .when(self.data.is_none() && self.error.is_none(), |d| d.child(div().text_sm().text_color(p.dim).child("Loading…")))
+                    .when(self.data.is_none() && self.error.is_none(), |d| d.child(div().typed(TypeStyle::Callout, &p).font_weight(FontWeight::NORMAL).text_color(p.dim).child("Loading…")))
                     .child(div().mx(rems(-0.375)).child(grid)),
             )
     }

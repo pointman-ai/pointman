@@ -16,7 +16,8 @@ use gpui::{
 };
 use next_actions::{Keys, Outcome, Stroke};
 use next_board::SharedBoard;
-use next_theme::{Palette, palette};
+use next_theme::tokens::{Radius, Space, TypeStyle, Typed, alpha, label, pt};
+use next_theme::{Palette, icon, palette};
 use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
 use next_ui::{Rects, Submitted, TextInput, arect, forget, track};
@@ -392,20 +393,20 @@ impl NavigatorView {
                 .id(id)
                 .relative()
                 .flex()
+                // a chip (TraceNavigator.swift:320-336): caption medium, 8 across and 4 up and down, chevron.down
                 .items_center()
-                .gap_1()
-                .px_2()
-                .py(rems(0.15))
-                .rounded_md()
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
+                .gap(pt(Space::XS))
+                .px(pt(Space::S))
+                .py(pt(Space::XS))
+                .rounded(pt(Radius::CHIP))
+                .typed(TypeStyle::Caption, p)
                 .cursor_pointer()
                 .text_color(if on { p.accent } else { p.dim })
                 .bg(if on { tint(p.accent, 0.15) } else { tint(p.text, 0.06) })
                 .when(open, |d| d.border_1().border_color(p.accent))
                 .child(track(&self.rects, node))
                 .child(value.unwrap_or_else(|| name.to_string()))
-                .child("▾")
+                .child(icon("chevron.down").size(TypeStyle::Caption2.size()).weight(FontWeight::SEMIBOLD).color(if on { p.accent } else { p.dim }))
                 .on_click(cx.listener(move |v, _, _, cx| {
                     v.choosing = if v.choosing == Some(which) { None } else { Some(which) };
                     cx.notify();
@@ -417,29 +418,32 @@ impl NavigatorView {
             None => vec![],
         };
         let which = self.choosing;
+        // the search (TraceNavigator.swift:270-313): callout, 8 across and 6 up and down on the track, radius 8
         div()
             .flex()
             .flex_col()
-            .gap_2()
-            .p_3()
-            .text_sm()
+            .gap(pt(Space::S))
+            .p(pt(Space::M))
+            .typed(TypeStyle::Callout, p)
+            .font_weight(FontWeight::NORMAL)
             .child(
                 div()
                     .relative()
                     .flex()
                     .items_center()
-                    .gap_1()
-                    .pl_2()
-                    .rounded_md()
-                    .bg(tint(p.edge, 0.5))
+                    .gap(pt(Space::XS))
+                    .px(pt(Space::S))
+                    .py(pt(6.))
+                    .rounded(pt(Radius::CONTROL))
+                    .bg(alpha(p.track, 0.4))
                     .child(track(&self.rects, A_SEARCH))
-                    .child(div().text_color(p.dim).child("⌕"))
+                    .child(icon("magnifyingglass").size(TypeStyle::Callout.size()).color(p.dim))
                     .child(div().flex_1().child(self.search.clone())),
             )
             .child(
                 div()
                     .flex()
-                    .gap_1()
+                    .gap(pt(6.))
                     .child(chip("chip-agent", A_CHIP_AGENT, "Agent", self.agent.as_ref().map(|a| format!("@{a}")), Chip::Agent, cx))
                     .child(chip("chip-machine", A_CHIP_MACHINE, "Machine", self.machine.clone(), Chip::Machine, cx)),
             )
@@ -464,9 +468,10 @@ impl NavigatorView {
         div()
             .id(("chip-option", k))
             .relative()
-            .px_2()
-            .rounded_md()
-            .text_xs()
+            .px(pt(Space::S))
+            .py(pt(2.))
+            .rounded(pt(Radius::CHIP))
+            .typed(TypeStyle::Caption, p)
             .cursor_pointer()
             .border_1()
             .border_color(if on { p.accent } else { p.edge })
@@ -483,14 +488,14 @@ impl NavigatorView {
     fn line(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
         match self.lines.get(ix).cloned() {
+            // a section's label (TraceNavigator.swift:237): Geist Mono 10.5 medium in capitals, in the secondary
             Some(Line::Heading(h)) => div()
-                .px_3()
-                .pt_3()
-                .pb_1()
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
+                .px(pt(Space::M))
+                .pt(pt(Space::M))
+                .pb(pt(Space::XS))
+                .typed(TypeStyle::Label, &p)
                 .text_color(p.dim)
-                .child(h.to_uppercase())
+                .child(label(&h))
                 .into_any_element(),
             Some(Line::Trace(i)) => self.item(&p, ix, i, cx),
             None => div().into_any_element(),
@@ -511,11 +516,11 @@ impl NavigatorView {
             .w_full()
             .flex()
             .flex_col()
-            .gap(rems(0.2))
-            .px_3()
-            .py_2()
+            .gap(pt(3.))
+            .px(pt(Space::M))
+            .py(pt(Space::S))
             .cursor_pointer()
-            .when(picked, |d| d.bg(tint(p.accent, 0.12)))
+            .when(picked, |d| d.bg(tint(p.accent, 0.15)))
             .child(track(&self.rects, A_ITEM0 + pos as u64))
             .when(opened, |d| d.child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(p.accent)))
             .child(
@@ -528,19 +533,20 @@ impl NavigatorView {
                         div()
                             .flex()
                             .items_center()
-                            .gap_1()
-                            .text_xs()
+                            .gap(pt(Space::XS))
+                            .typed(TypeStyle::Caption, p)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.accent)
-                            .child(div().size(rems(0.4)).rounded_full().bg(p.accent))
+                            .child(div().size(pt(6.)).rounded_full().bg(p.accent))
                             .child("Live")
                     } else {
-                        div().text_xs().font_family("Menlo").text_color(p.dim).child(item.end.map(|e| ago(e, now)).unwrap_or_default())
+                        // times in Geist Mono caption (TraceNavigator.swift:358)
+                        div().mono(TypeStyle::Caption).text_color(p.dim).child(item.end.map(|e| ago(e, now)).unwrap_or_default())
                     }),
             )
-            .child(div().text_xs().text_color(p.dim).truncate().child(item.meta(now)))
+            .child(div().typed(TypeStyle::Caption, p).text_color(p.dim).truncate().child(item.meta(now)))
             .when(bars.is_none() && !item.agents.is_empty(), |d| {
-                d.child(div().text_xs().text_color(tint(p.text, 0.4)).truncate().child(item.agents.iter().map(|a| format!("@{a}")).collect::<Vec<_>>().join(" ")))
+                d.child(div().typed(TypeStyle::Caption, p).text_color(p.faint).truncate().child(item.agents.iter().map(|a| format!("@{a}")).collect::<Vec<_>>().join(" ")))
             })
             .children(bars.map(|tree| agent_bars(p, &tree)))
             .on_click(cx.listener(move |v, _, window, cx| {
@@ -605,18 +611,27 @@ impl Render for NavigatorView {
         } else {
             "No trace matches. Esc clears the search."
         };
+        // TraceNavigator.swift:171-204: the list and the trace side by side once the pane is 760 wide, the list
+        // min(380, max(300, a third of it)); narrower, the trace takes the pane under ‹ Traces
+        let pts = 16. / f32::from(window.rem_size());
+        let width = self.rects.borrow().get(&A_ROOT).map(|b| f32::from(b.size.width) * pts).unwrap_or(1000.);
+        let wide = width >= 760.;
+        let list_w = (width * 0.32).clamp(300., 380.);
         let left = div()
             .relative()
             .flex()
             .flex_col()
             .h_full()
-            .when(opened, |d| d.w(rems(24.)).flex_none().border_r_1().border_color(p.edge))
+            .when(opened, |d| d.w(pt(list_w)).flex_none().border_r_1().border_color(p.edge))
             .when(!opened, |d| d.flex_1())
             .child(track(&self.rects, A_LIST))
             .child(self.controls(&p, cx))
             .child(div().h(px(1.)).w_full().bg(p.edge))
             .child(list(self.list.clone(), move |ix, _, cx| me.update(cx, |v, cx| v.line(ix, cx))).flex_1().w_full())
-            .when(empty, |d| d.child(div().p_4().text_sm().text_color(p.dim).child(words)));
+            // nothing to list: callout in the secondary, centred, 16 round (TraceNavigator.swift:249-252)
+            .when(empty, |d| {
+                d.child(div().p(pt(Space::L)).text_center().typed(TypeStyle::Callout, &p).font_weight(FontWeight::NORMAL).text_color(p.dim).child(words))
+            });
         div()
             .id("trace-navigator")
             .key_context("TraceNavigator")
@@ -626,8 +641,53 @@ impl Render for NavigatorView {
             .flex()
             .size_full()
             .child(track(&self.rects, A_ROOT))
-            .child(left)
+            .when(wide || !opened, |d| d.child(left))
             .when(opened, |d| {
+                let top = if wide {
+                    // Open in a Panel and Close, in the secondary (TraceNavigator.swift:405-418)
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap(pt(Space::S))
+                        .px(pt(Space::M))
+                        .pt(pt(Space::S))
+                        .child(
+                            div()
+                                .id("trace-pop-out")
+                                .relative()
+                                .cursor_pointer()
+                                .child(track(&self.rects, A_POP_OUT))
+                                .child(icon("rectangle.portrait.and.arrow.right").color(p.dim))
+                                .on_click(cx.listener(|v, _, _, cx| {
+                                    v.pop_out(v.opened.clone(), cx);
+                                })),
+                        )
+                        .child(
+                            div()
+                                .id("trace-close")
+                                .relative()
+                                .cursor_pointer()
+                                .child(track(&self.rects, A_CLOSE))
+                                .child(icon("xmark").color(p.dim))
+                                .on_click(cx.listener(|v, _, _, cx| v.close(cx))),
+                        )
+                } else {
+                    // ‹ Traces, in the accent, 8 round it
+                    div().flex().p(pt(Space::S)).child(
+                        div()
+                            .id("trace-close")
+                            .relative()
+                            .flex()
+                            .items_center()
+                            .gap(pt(Space::XS))
+                            .cursor_pointer()
+                            .text_color(p.accent)
+                            .child(track(&self.rects, A_CLOSE))
+                            .child(icon("chevron.backward").color(p.accent))
+                            .child("Traces")
+                            .on_click(cx.listener(|v, _, _, cx| v.close(cx))),
+                    )
+                };
                 d.child(
                     div()
                         .relative()
@@ -636,32 +696,7 @@ impl Render for NavigatorView {
                         .flex_1()
                         .h_full()
                         .min_w_0()
-                        .child(
-                            div().flex().justify_end().gap_2().px_3().pt_2().child(
-                                div()
-                                    .id("trace-pop-out")
-                                    .relative()
-                                    .px_1()
-                                    .text_color(p.dim)
-                                    .cursor_pointer()
-                                    .child(track(&self.rects, A_POP_OUT))
-                                    .child("⧉")
-                                    .on_click(cx.listener(|v, _, _, cx| {
-                                        v.pop_out(v.opened.clone(), cx);
-                                    })),
-                            )
-                            .child(
-                                div()
-                                    .id("trace-close")
-                                    .relative()
-                                    .px_1()
-                                    .text_color(p.dim)
-                                    .cursor_pointer()
-                                    .child(track(&self.rects, A_CLOSE))
-                                    .child("✕")
-                                    .on_click(cx.listener(|v, _, _, cx| v.close(cx))),
-                            ),
-                        )
+                        .child(top)
                         .child(div().flex_1().min_h_0().child(self.trace.clone())),
                 )
             })

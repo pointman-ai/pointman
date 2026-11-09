@@ -61,10 +61,11 @@ pub fn form(c: &pb::Chart) -> Form {
 pub fn height(c: &pb::Chart) -> f32 {
     let rows = c.data.as_option().map_or(0, |d| d.rows.len());
     match form(c) {
-        Form::Stat => 5.,
+        // a stat's panel 90 pt, a plot 200 (ChartView.swift:456-473, TelemetryView.swift:253)
+        Form::Stat => 90. / 16.,
         Form::Table => rows.max(2) as f32 * 1.6 + 1.8,
         Form::Ranking => rows.max(3) as f32 * 1.5 + 0.5,
-        Form::Columns | Form::Lines | Form::Pie | Form::Scatter | Form::Heatmap | Form::NoData => 10.,
+        Form::Columns | Form::Lines | Form::Pie | Form::Scatter | Form::Heatmap | Form::NoData => 200. / 16.,
     }
 }
 
@@ -201,8 +202,12 @@ pub fn day_label(s: &str) -> String {
     s.to_string()
 }
 
-/// The categorical colours: the theme's own first.
+/// The categorical colours: the theme's own `series`, in order (ChartView.swift:96, Hues.series); a theme that names
+/// none, its own hues and then the system's.
 pub fn colors(p: &Palette) -> Vec<Rgba> {
+    if !p.series.is_empty() {
+        return p.series.clone();
+    }
     let fixed = |hex: u32| gpui::rgba((hex << 8) | 0xFF);
     vec![p.accent, p.highlight, p.warm, p.done, p.alert, fixed(0x40C8E0), fixed(0xBF5AF2), fixed(0xFF375F), fixed(0xAC8E68), fixed(0x8E8E93)]
 }

@@ -24,7 +24,8 @@ use gpui::{
 };
 use next_actions::{Keys, Outcome, Stroke};
 use next_board::{SharedBoard, TracePage};
-use next_theme::{Palette, palette};
+use next_theme::tokens::{Radius, Space, TypeStyle, Typed, alpha, pt, status_card};
+use next_theme::{Palette, icon, palette};
 use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
 use next_ui::{Rects, Submitted, TextInput, arect, forget, track};
@@ -683,19 +684,21 @@ impl TraceView {
         ];
         let note = self.note(tree);
         let can_fold = !self.open.is_empty() || !self.filter_text.is_empty();
+        // the top (PaneTraceView.swift:141-180): sparkle, "Trace" and its title in the secondary, all headline; the
+        // tiles; the filter and Fold to agents; 12 between them
         div()
             .flex()
             .flex_col()
-            .gap_3()
-            .p_3()
+            .gap(pt(Space::M))
+            .p(pt(Space::M))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .text_size(rems(1.))
-                    .child(div().text_color(p.accent).child("✦"))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Trace"))
+                    .gap(pt(Space::S))
+                    .typed(TypeStyle::Headline, p)
+                    .child(icon("sparkle").size(TypeStyle::Headline.size()).color(p.accent))
+                    .child(div().child("Trace"))
                     .child(div().text_color(p.dim).truncate().flex_1().min_w_0().child(t.title.clone()))
                     .child(
                         div()
@@ -716,30 +719,28 @@ impl TraceView {
                     ),
             )
             .child(
-                div().relative().flex().flex_wrap().gap_2().child(track(&self.rects, A_STATS)).children(tiles.into_iter().enumerate().map(
+                div().relative().flex().flex_wrap().gap(pt(Space::S)).child(track(&self.rects, A_STATS)).children(tiles.into_iter().enumerate().map(
                     |(i, (label, value, delta, bad))| {
+                        // a stat tile (PaneBlocksView.swift:480-496): 12 round it, at least 96 wide, the status card's
+                        // quiet grey, or the alert's tint once something failed; its label in caption, its value in
+                        // title2 semibold, always the text's colour
+                        let (fill, edge) = if bad { status_card(p.alert, false, false, p) } else { status_card(p.dim, true, false, p) };
                         div()
                             .relative()
                             .flex()
                             .flex_col()
+                            .gap(pt(2.))
                             .flex_1()
-                            .min_w(rems(7.))
-                            .px_3()
-                            .py_2()
-                            .rounded_lg()
-                            .bg(p.surface)
+                            .min_w(pt(96.))
+                            .p(pt(Space::M))
+                            .rounded(pt(Radius::CARD))
+                            .bg(fill)
                             .border_1()
-                            .border_color(p.edge)
+                            .border_color(edge)
                             .child(track(&self.rects, A_STAT0 + i as u64))
-                            .child(div().text_xs().text_color(p.dim).child(label))
-                            .child(
-                                div()
-                                    .text_size(rems(1.15))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .when(bad, |d| d.text_color(p.alert))
-                                    .child(value),
-                            )
-                            .children(delta.map(|d| div().text_xs().text_color(p.dim).child(d)))
+                            .child(div().typed(TypeStyle::Caption, p).text_color(p.dim).truncate().child(label))
+                            .child(div().typed(TypeStyle::Title2, p).truncate().child(value))
+                            .children(delta.map(|d| div().typed(TypeStyle::Caption, p).text_color(if bad { p.alert } else { p.dim }).child(d)))
                     },
                 )),
             )
@@ -747,40 +748,46 @@ impl TraceView {
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .text_sm()
+                    .gap(pt(Space::S))
+                    .typed(TypeStyle::Callout, p)
+                    .font_weight(FontWeight::NORMAL)
                     .child(
+                        // 8 across and 6 up and down on the track at 0.4, radius 8, at most 340 wide
                         div()
                             .relative()
                             .flex()
                             .items_center()
-                            .gap_1()
-                            .pl_2()
-                            .w(rems(20.))
-                            .rounded_md()
-                            .bg(tint(p.edge, 0.5))
+                            .gap(pt(Space::XS))
+                            .px(pt(Space::S))
+                            .py(pt(6.))
+                            .flex_1()
+                            .max_w(pt(340.))
+                            .rounded(pt(Radius::CONTROL))
+                            .bg(alpha(p.track, 0.4))
                             .child(track(&self.rects, A_FILTER))
-                            .child(div().text_color(p.dim).child("⌕"))
+                            .child(icon("magnifyingglass").size(TypeStyle::Callout.size()).color(p.dim))
                             .child(div().flex_1().child(self.filter.clone())),
                     )
                     .child(
+                        // a small bordered button, its key in the secondary
                         div()
                             .id("trace-fold-all")
                             .relative()
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(p.edge)
-                            .text_xs()
+                            .flex()
+                            .px(pt(Space::S))
+                            .py(pt(2.))
+                            .rounded(pt(Radius::CHIP))
+                            .bg(alpha(p.text, 0.1))
+                            .text_size(pt(11.))
                             .child(track(&self.rects, A_FOLD))
                             .when(can_fold, |d| d.cursor_pointer().on_click(cx.listener(|v, _, _, cx| v.fold_all(cx))))
                             .when(!can_fold, |d| d.text_color(p.dim))
-                            .child(format!("Fold to agents  {}", self.keys.label("trace.fold_all"))),
+                            .child("Fold to agents")
+                            .child(div().text_color(p.dim).child(format!("\u{a0}\u{a0}{}", self.keys.label("trace.fold_all")))),
                     )
                     .child(div().flex_1())
-                    .when(!self.pending.is_empty(), |d| d.child(div().text_xs().text_color(p.accent).child(self.pending.clone())))
-                    .when(!self.narrow, |d| d.child(div().text_xs().text_color(p.dim).child(note))),
+                    .when(!self.pending.is_empty(), |d| d.child(div().mono(TypeStyle::Caption).text_color(p.accent).child(self.pending.clone())))
+                    .when(!self.narrow, |d| d.child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(note))),
             )
     }
 
@@ -956,11 +963,12 @@ impl TraceView {
             .gap_2()
             // narrow: the panel's width, from the left (PaneTraceView: maxWidth .infinity, leading Space.m)
             .when(self.narrow, |d| d.ml_3())
-            .when(!self.narrow, |d| d.ml(relative(0.36)).max_w(rems(30.)))
-            .mr_3()
-            .my_2()
-            .p_3()
-            .rounded_lg()
+            // a card, radius 12, at most 460 wide, its shadow black at 0.12 (PaneTraceView.swift:1034-1037)
+            .when(!self.narrow, |d| d.ml(relative(0.36)).max_w(pt(460.)))
+            .mr(pt(Space::M))
+            .my(pt(Space::S))
+            .p(pt(Space::M))
+            .rounded(pt(Radius::CARD))
             .bg(p.surface)
             .border_1()
             .border_color(p.edge)
@@ -972,15 +980,15 @@ impl TraceView {
                     .items_start()
                     .gap_2()
                     .child(
+                        // its symbol in a 32 pt box of the surface, radius 8 (PaneTraceView.swift:982-987)
                         div()
-                            .size(rems(2.))
+                            .size(pt(32.))
                             .flex_none()
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(p.edge)
+                            .rounded(pt(Radius::CONTROL))
+                            .bg(alpha(p.text, 0.06))
                             .text_color(if matches!(s.kind, Kind::Llm | Kind::Agent) { p.highlight } else { p.accent })
                             .child(model::glyph(s)),
                     )
@@ -990,10 +998,10 @@ impl TraceView {
                             .flex_col()
                             .flex_1()
                             .min_w_0()
-                            .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(s.name.clone()))
-                            .child(div().text_xs().text_color(p.dim).child(model::kind_words(s))),
+                            .child(div().typed(TypeStyle::Headline, p).truncate().child(s.name.clone()))
+                            .child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(model::kind_words(s))),
                     )
-                    .child(div().px_2().rounded_md().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(color).bg(tint(color, 0.15)).child(state))
+                    .child(div().px(pt(6.)).py(pt(1.)).rounded(pt(Radius::CHIP)).typed(TypeStyle::Caption2, p).text_color(color).bg(tint(color, 0.15)).child(state))
                     .child(
                         div()
                             .id("trace-card-close")
@@ -1002,7 +1010,7 @@ impl TraceView {
                             .text_color(p.dim)
                             .cursor_pointer()
                             .child(track(&self.rects, A_CARD_CLOSE))
-                            .child("✕")
+                            .child(icon("xmark").size(TypeStyle::Caption.size()).weight(FontWeight::SEMIBOLD).color(p.dim))
                             .on_click(cx.listener(|v, _, _, cx| {
                                 cx.stop_propagation();
                                 v.card = None;
@@ -1012,7 +1020,7 @@ impl TraceView {
                     ),
             )
             .child(
-                div().flex().flex_wrap().gap_y_2().p_2().rounded_md().bg(tint(p.text, 0.04)).children(cells.into_iter().enumerate().map(
+                div().flex().flex_wrap().gap_y(pt(Space::S)).p(pt(Space::S)).rounded(pt(Radius::CONTROL)).bg(tint(p.text, 0.04)).children(cells.into_iter().enumerate().map(
                     |(k, (label, value, quiet))| {
                         div()
                             .relative()
@@ -1020,8 +1028,9 @@ impl TraceView {
                             .flex()
                             .flex_col()
                             .child(track(&self.rects, A_CARD_CELL0 + k as u64))
-                            .child(div().text_xs().text_color(p.dim).child(label.to_uppercase()))
-                            .child(div().text_sm().when(quiet, |d| d.text_color(p.dim)).child(value))
+                            // cell labels in caption2 semibold, in capitals (PaneTraceView.swift:1009)
+                            .child(div().typed(TypeStyle::Caption2, p).text_color(p.dim).child(label.to_uppercase()))
+                            .child(div().typed(TypeStyle::Callout, p).font_weight(FontWeight::NORMAL).when(quiet, |d| d.text_color(p.dim)).child(value))
                     },
                 )),
             )
