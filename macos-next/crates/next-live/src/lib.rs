@@ -1948,6 +1948,11 @@ impl Board for LiveBoard {
         self.shared.state.lock().unwrap().today_sections.clone().unwrap_or_else(|| next_board::today_from_config(None))
     }
 
+    fn sidebar_items(&self) -> Vec<String> {
+        let st = self.shared.state.lock().unwrap();
+        next_board::sidebar_from_config(st.config.as_ref().and_then(|c| c.values.get(next_board::SIDEBAR_KEY)))
+    }
+
     fn terminal_config(&self) -> next_board::TerminalConfig {
         self.shared.state.lock().unwrap().terminal_config.clone()
     }

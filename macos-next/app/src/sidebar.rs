@@ -1,7 +1,7 @@
-//! The sidebar's rows, as today's Mac app has them (macos/MessageBoardMac/Views/MainWindow.swift, Sidebar): Today,
-//! Inbox, Needs you, Pinned, the screens, Machines, then Projects (each project, folding), then Board: your groups
-//! (folding) with their channels, the channels in none, and Direct messages. A pure model: the view draws it, the keys
-//! and the accessibility tree read it.
+//! The sidebar's rows, as today's Mac app has them (macos/MessageBoardMac/Views/MainWindow.swift, Sidebar): your
+//! sidebar's items in your order (`app.sidebar.items`): Today, Needs you, Inbox, Extensions, Pinned, Workflows,
+//! Machines, Telemetry, Projects (each project, folding) and Board (your groups, folding, with their channels, the
+//! channels in none, and Direct messages). A pure model: the view draws it, the keys and the accessibility tree read it.
 
 use std::collections::HashSet;
 
@@ -38,6 +38,8 @@ pub enum SidePanel {
     Pinned,
     /// your machines, red while something's wrong with one
     Machines,
+    /// your extensions' panes (the Mac app's Extensions panel)
+    Extensions,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,24 +92,56 @@ impl Row {
     }
 }
 
-/// The rows, top to bottom, for what's folded. `machines` is Machines' count (next_machines::badge_of: what's wrong now,
-/// failed runs since you last looked), red as the Mac app's.
+/// The rows, top to bottom, for what's folded: your sidebar's items in your order (`app.sidebar.items`; the Mac app's
+/// `ForEach(layout.shown) { part($0) }`, MainWindow.swift:612), Swift's default ones when you haven't said, Today alone
+/// for none. Projects and Board are headings with what's under them. `machines` is Machines' count
+/// (next_machines::badge_of: what's wrong now, failed runs since you last looked), red as the Mac app's.
 pub fn rows(board: &dyn Board, folded: &HashSet<String>, machines: u32) -> Vec<Row> {
     let counts = board.counts();
     let badge = |n: u32| (n > 0).then_some(n);
-    let mut out = vec![
-        Row::Item { place: Place::Today, title: "Today".into(), badge: badge(counts.today_waiting), tone: Tone::NeedsYou, icon: "sun.horizon".into(), indent: 0, new: None, mentions: 0 },
-        Row::Item { place: Place::Inbox, title: "Inbox".into(), badge: badge(counts.inbox_unread), tone: Tone::Plain, icon: "tray".into(), indent: 0, new: None, mentions: 0 },
-        Row::Item { place: Place::NeedsYou, title: "Needs you".into(), badge: badge(counts.needs_you), tone: Tone::NeedsYou, icon: "hand.point.up.left".into(), indent: 0, new: None, mentions: 0 },
-        Row::Panel { panel: SidePanel::Pinned, title: "Pinned".into(), badge: None, tone: Tone::Plain, icon: "pin".into() },
-        Row::Item { place: Place::Traces, title: "Traces".into(), badge: None, tone: Tone::Plain, icon: "point.3.connected.trianglepath.dotted".into(), indent: 0, new: None, mentions: 0 },
-        Row::Item { place: Place::Telemetry, title: "Telemetry".into(), badge: None, tone: Tone::Plain, icon: "chart.bar.xaxis".into(), indent: 0, new: None, mentions: 0 },
-        Row::Item { place: Place::Projects, title: "Project boards".into(), badge: None, tone: Tone::Plain, icon: "chart.bar.doc.horizontal".into(), indent: 0, new: None, mentions: 0 },
-        Row::Item { place: Place::Files, title: "Files".into(), badge: None, tone: Tone::Plain, icon: "folder".into(), indent: 0, new: None, mentions: 0 },
-        Row::Item { place: Place::Workflows, title: "Workflows".into(), badge: None, tone: Tone::Plain, icon: "arrow.triangle.branch".into(), indent: 0, new: None, mentions: 0 },
-        Row::Item { place: Place::Terminals, title: "Terminals".into(), badge: None, tone: Tone::Plain, icon: "apple.terminal".into(), indent: 0, new: None, mentions: 0 },
-        Row::Panel { panel: SidePanel::Machines, title: "Machines".into(), badge: badge(machines), tone: Tone::NeedsYou, icon: "desktopcomputer".into() },
-    ];
+    let item = |place: Place, title: &str, badge: Option<u32>, tone: Tone, icon: &str| Row::Item {
+        place,
+        title: title.into(),
+        badge,
+        tone,
+        icon: icon.into(),
+        indent: 0,
+        new: None,
+        mentions: 0,
+    };
+    let panel = |panel: SidePanel, title: &str, badge: Option<u32>, tone: Tone, icon: &str| Row::Panel { panel, title: title.into(), badge, tone, icon: icon.into() };
+    let mut items = board.sidebar_items();
+    if items.is_empty() {
+        items.push("today".into()); // SidebarLayout.shown
+    }
+    let mut out = vec![];
+    for name in &items {
+        match name.as_str() {
+            "today" => out.push(item(Place::Today, "Today", badge(counts.today_waiting), Tone::NeedsYou, "sun.horizon")),
+            "needs_you" => out.push(item(Place::NeedsYou, "Needs you", badge(counts.needs_you), Tone::NeedsYou, "hand.point.up.left")),
+            "inbox" => out.push(item(Place::Inbox, "Inbox", badge(counts.inbox_unread), Tone::Plain, "tray")),
+            // your extensions' panes, in a panel (PanelKind.extensions)
+            "extensions" => out.push(panel(SidePanel::Extensions, "Extensions", None, Tone::Plain, "puzzlepiece.extension")),
+            "pinned" => out.push(panel(SidePanel::Pinned, "Pinned", None, Tone::Plain, "pin")),
+            "workflows" => out.push(item(Place::Workflows, "Workflows", None, Tone::Plain, "arrow.triangle.branch")),
+            "machines" => out.push(panel(SidePanel::Machines, "Machines", badge(machines), Tone::NeedsYou, "desktopcomputer")),
+            "usage" => out.push(item(Place::Telemetry, "Telemetry", None, Tone::Plain, "chart.bar.xaxis")),
+            "projects" => projects_part(board, folded, &mut out),
+            "board" => board_part(board, folded, &mut out),
+            // Next's own screens, which the Mac app's sidebar doesn't have: only where your setting lists them
+            "traces" => out.push(item(Place::Traces, "Traces", None, Tone::Plain, "point.3.connected.trianglepath.dotted")),
+            "project_boards" => out.push(item(Place::Projects, "Project boards", None, Tone::Plain, "chart.bar.doc.horizontal")),
+            "files" => out.push(item(Place::Files, "Files", None, Tone::Plain, "folder")),
+            "terminals" => out.push(item(Place::Terminals, "Terminals", None, Tone::Plain, "apple.terminal")),
+            // a word another app of yours knows and Next doesn't: left out, as the Mac app leaves out one it can't read
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Projects: its heading, then each project (folding), while there are any.
+fn projects_part(board: &dyn Board, folded: &HashSet<String>, out: &mut Vec<Row>) {
     let projects = board.projects();
     if !projects.is_empty() {
         let f = folded.contains("projects");
@@ -119,6 +153,11 @@ pub fn rows(board: &dyn Board, folded: &HashSet<String>, machines: u32) -> Vec<R
             }
         }
     }
+}
+
+/// Board: your groups (folding) with their channels, the channels in none, and Direct messages, all folding with it.
+fn board_part(board: &dyn Board, folded: &HashSet<String>, out: &mut Vec<Row>) {
+    let badge = |n: u32| (n > 0).then_some(n);
     let f = folded.contains("board");
     out.push(Row::Heading { id: "board".into(), title: "Board".into(), folded: f, count: None, unread: 0, mentions: 0 });
     if !f {
@@ -157,7 +196,6 @@ pub fn rows(board: &dyn Board, folded: &HashSet<String>, machines: u32) -> Vec<R
             out.extend(dms.into_iter().map(|c| item(c, 0)));
         }
     }
-    out
 }
 
 /// This Mac's name among your machines once its node is set up here: agent.toml's top-level `name` (the Mac app's
@@ -248,6 +286,25 @@ mod tests {
         );
         assert!(matches!(r[0], Row::Item { badge: Some(_), tone: Tone::NeedsYou, .. }));
         assert!(r.iter().all(|x| x.selectable() || matches!(x, Row::Label(_))));
+    }
+
+    /// The items are your `app.sidebar.items`, in your order (the Mac app's `ForEach(layout.shown)`): Swift's default
+    /// ones when you haven't said, Today alone for none, and a word Next doesn't know left out.
+    #[test]
+    fn the_rows_are_your_sidebar_items_in_your_order() {
+        let mut b = FixtureBoard::new();
+        let top = |b: &FixtureBoard| {
+            let r = rows(b, &HashSet::new(), 0);
+            let board = r.iter().position(|x| x.title() == "Board").unwrap_or(r.len());
+            titles(&r[..board]).into_iter().filter(|t| !["Velocity", "Message Board", "Agent clients", "Go to market"].contains(&t.as_str())).collect::<Vec<_>>()
+        };
+        b.sidebar_items = next_board::sidebar_from_config(None);
+        assert_eq!(top(&b), ["Today", "Needs you", "Extensions", "Pinned", "Workflows"], "Swift's default (SidebarLayout.defaultItems)");
+        assert!(matches!(rows(&b, &HashSet::new(), 0)[2], Row::Panel { panel: SidePanel::Extensions, .. }), "Extensions opens its panel");
+        b.sidebar_items = ["today", "needs_you", "inbox", "pinned", "machines", "projects", "rota", "board"].map(String::from).to_vec();
+        assert_eq!(top(&b), ["Today", "Needs you", "Inbox", "Pinned", "Machines", "Projects"], "the looks set's, in its order; rota isn't Next's");
+        b.sidebar_items = vec![];
+        assert_eq!(titles(&rows(&b, &HashSet::new(), 0)), ["Today"]);
     }
 
     /// Pinned and Machines open panels (the Mac app's panel rows): no place of their own, so ↑ ↓ only point at them;

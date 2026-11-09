@@ -51,6 +51,9 @@ pub mod writes;
 /// the banner while this Mac is controlled from another device, a window of its own
 #[path = "banner.rs"]
 pub mod banner;
+/// a window's own light or dark (its title bar) as the theme's
+#[path = "scheme.rs"]
+pub mod scheme;
 use panels::Panels;
 
 // accessibility node ids: the app shell's, all below 50,000 (screen crates have 100,000 and up)
@@ -853,6 +856,11 @@ impl Root {
         let keys_changed = self.keys.adopt(&s.keys);
         if s.theme != self.settings.theme {
             next_theme::install(cx, &s.theme);
+            // the windows' own light or dark go with it: this one's, and the Settings window's
+            scheme::follow_theme(window, cx);
+            if let Some(w) = self.settings_window {
+                let _ = w.update(cx, |_, window, cx| scheme::follow_theme(window, cx));
+            }
         }
         if s.zoom != self.zoom {
             self.set_zoom(s.zoom, window, false);
@@ -895,6 +903,8 @@ impl Root {
                 ..Default::default()
             },
             move |window, cx| {
+                // its title bar the theme's light or dark, not the Mac's (SettingsView's `.lookScheme()`)
+                scheme::follow_theme(window, cx);
                 let view = next_settings::view(board, cx);
                 next_ui::a11y::attach(window, cx, "Settings");
                 next_ui::a11y::add_screen(cx, &view);
@@ -1704,6 +1714,22 @@ impl Root {
             .into_any_element()
     }
 
+    /// The thread the thread column's part of the toolbar names: the open thread, while its column is the one panel on
+    /// screen. The Mac app's title is the thread view's own (ThreadView.swift ThreadWindowTitle), so with no thread open
+    /// (MainWindow.swift:567), or another panel alone (a project's board), there's none. Several panels each name
+    /// themselves on their strips, and the window has no title (`chrome: multi`, `.toolbar(removing: .title)`).
+    pub(crate) fn band_thread(&self) -> Option<String> {
+        let thread_alone = self.panels.count() == 1 && self.panels.active_tile().is_some();
+        self.current_thread().filter(|_| thread_alone)
+    }
+
+    /// Several panels go up into the window's header, with no band over them: each names itself on its strip, and the
+    /// window has no title (PanelsView.swift:103, MainWindow.swift's `panelsReachTop`). Not in full screen, where the
+    /// toolbar keeps its room.
+    pub(crate) fn panels_reach_top(&self, window: &Window) -> bool {
+        self.panels.count() > 1 && !window.is_fullscreen()
+    }
+
     /// A thread's title (else "Thread") and its channel's title, for the thread's part of the toolbar: as core's channel
     /// title has it (ThreadView.swift:353 `channel.title`), a channel's "#pm-velocity", a direct message's people by name.
     /// Kept until the thread or the board changes: Root draws often.
@@ -1982,7 +2008,6 @@ impl Render for Root {
         }
         let view = self.view_here(window, cx);
         let posts_view = self.posts_here(window, cx);
-        let posts_shown = posts_view.is_some();
         let beside = if view.is_none() { self.terminals.beside(cx) } else { None };
         let (on_screen, other_view) = (self.place == Place::Terminals, self.shows_view() && self.place != Place::Terminals);
         let (_, panel_panes) = self.panel_terminals(cx);
@@ -2077,14 +2102,7 @@ impl Render for Root {
             })
             // no line over the reply box: the Mac app's sits on the foot of the sky (ThreadView.swift, skyEdgeBackground)
             .child(div().relative().child(self.reply.clone()));
-        // the thread column's part of the toolbar, over the panels: with several, each names itself on its strip and the
-        // window has no title (MainWindow.swift:247, `.toolbar(removing: .title)`)
-        // the thread column's part of the toolbar (ThreadView.swift ThreadWindowTitle): the thread on screen's title, else
-        // "Thread", over its channel's title; nothing while no thread is open (MainWindow.swift:567). Several panels each
-        // name themselves on their strips, and the window has none (`chrome: multi`, `.toolbar(removing: .title)`)
-        let several = self.panels.count() > 1;
-        let shown = self.posts_thread.clone().filter(|_| posts_shown && !several);
-        let (title, channel) = match shown {
+        let (title, channel) = match self.band_thread() {
             Some(t) => {
                 let (title, channel) = self.thread_band(&t);
                 (Some(title), channel)
@@ -2092,8 +2110,16 @@ impl Render for Root {
             None => (None, None),
         };
         let band = crate::columns::toolbar("thread-toolbar", &p, title.map(Into::into), channel.map(Into::into), vec![], false);
+        let reach_top = self.panels_reach_top(window);
         let panels = self.panels_element(thread_column.into_any_element(), cx);
-        let panels = div().relative().flex_1().min_w_0().flex().flex_col().child(band).child(div().relative().flex_1().min_h_0().flex().child(panels));
+        let panels = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .when(!reach_top, |d| d.child(band))
+            .child(div().relative().flex_1().min_h_0().flex().child(panels));
         // the terminal beside the thread: on the window's right, as the SwiftUI app's panel; the divider between them
         // drags, and each thread keeps where you left it (layout.rs)
         let share = layout::clamp(self.pane_share(), detail_width, min_side);

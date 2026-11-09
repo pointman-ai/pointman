@@ -90,6 +90,8 @@ fn main() {
             .unwrap();
         window
             .update(cx, |root, window, cx| {
+                // the window's own light or dark (its buttons, AppKit's controls) the theme's, as the Mac app's `.lookScheme()`
+                pointman_next::root::scheme::follow_theme(window, cx);
                 // the panels as the last launch left them, kept from now on (the Mac app's place and shape); a bench run keeps none
                 root.restore_panels(keep, window, cx);
                 root.install_menus(cx);
