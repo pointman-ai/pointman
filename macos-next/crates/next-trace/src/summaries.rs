@@ -156,11 +156,11 @@ impl Summaries {
     }
 }
 
-/// "Thursday 5 November", for days since 1970-01-01 (a Thursday): Fmt.day's weekday, day and month, all wide
+/// "Thursday 5 Nov", for days since 1970-01-01 (a Thursday): the weekday whole, the month short
+/// (TraceNavigator.swift:101, `.weekday(.wide).day().month(.abbreviated)`)
 pub fn day_title(days: i64) -> String {
     const WEEKDAYS: [&str; 7] = ["Thursday", "Friday", "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday"];
-    const MONTHS: [&str; 12] =
-        ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     let iso = next_board::iso(days * 86_400);
     let m: usize = iso[5..7].parse().unwrap_or(1);
     let d: u32 = iso[8..10].parse().unwrap_or(1);
