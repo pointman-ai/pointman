@@ -653,21 +653,29 @@ impl Render for TerminalPanelView {
             .flex()
             .flex_col()
             .items_center()
-            .justify_center()
-            .gap(pt(Space::M))
+            // in the middle while it fits, from the top and scrolling in a panel too short for it
+            .overflow_y_scroll()
             .p(pt(Space::XL))
-            .overflow_hidden()
             .child(track(&self.rects, A_TP))
-            .child(div().typed(TypeStyle::Headline, &p).child("Open a terminal"))
-            .child(body)
             .child(
                 div()
+                    .my_auto()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(pt(Space::M))
                     .w_full()
-                    .max_w(pt(320.))
-                    .typed(TypeStyle::Caption, &p)
-                    .text_color(p.faint)
-                    .text_center()
-                    .child("Your machines' terminals, as the Terminals screen lists them. A new shell isn't in Pointman Next yet."),
+                    .child(div().typed(TypeStyle::Headline, &p).child("Open a terminal"))
+                    .child(body)
+                    .child(
+                        div()
+                            .w_full()
+                            .max_w(pt(320.))
+                            .typed(TypeStyle::Caption, &p)
+                            .text_color(p.faint)
+                            .text_center()
+                            .child("Your machines' terminals, as the Terminals screen lists them. A new shell isn't in Pointman Next yet."),
+                    ),
             )
             .into_any_element()
     }

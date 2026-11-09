@@ -311,6 +311,9 @@ pub struct Panels {
     pub layout_menu: Option<usize>,
     /// the panel whose strip's ⋯ menu is open
     pub panel_menu: Option<TileId>,
+    /// the status line's panel keys: whether they're shown, the room its spacer had and what the keys took (points), as
+    /// last painted
+    pub hints_fit: std::rc::Rc<std::cell::Cell<(bool, f32, f32)>>,
     /// the panel held by its strip while it's dragged (drawn faded where it was), and its name for where it'd land
     pub lifted: Option<(TileId, String, &'static str)>,
     next: u64,
@@ -345,6 +348,7 @@ impl Panels {
             naming: None,
             layout_menu: None,
             panel_menu: None,
+            hints_fit: std::rc::Rc::new(std::cell::Cell::new((false, 0., 270.))),
             lifted: None,
             next: 2,
         }
@@ -1057,16 +1061,42 @@ impl Root {
         if edited && let Some(l) = self.panels.current.and_then(|c| self.panels.layouts.get(c)) {
             hints = hints.child(format!("{} has changes", l.name)).children(key(self.key_symbol("panels.save_layout"), "save them"));
         }
-        // all of them only where they fit whole (ViewThatFits): the column's width as last drawn, in points at 100%
-        let room = self.rects.borrow().get(&A_PANELS).map_or(0., |b| f32::from(b.size.width));
-        if room > 380. + 120. * self.panels.layouts.len() as f32 {
+        // the panels' own keys only where they fit whole (ViewThatFits): measured as they're painted, the room left
+        // beside the line's other parts (its spacer) and what the keys take; a change draws the line again, once this
+        // frame is done (a window refreshed while it draws isn't drawn again)
+        let fit = self.panels.hints_fit.clone();
+        let (all, _, _) = fit.get();
+        let measure = |which: u8| {
+            let fit = fit.clone();
+            gpui::canvas(
+                |_, _, _| (),
+                move |bounds, _, window, cx| {
+                    let points = f32::from(bounds.size.width) * 16. / f32::from(window.rem_size());
+                    let (all, spare, keys) = fit.get();
+                    let (spare, keys) = if which == 0 { (points, keys) } else { (spare, points) };
+                    // shown with no room to spare: they go; gone, with room for them, their gap and a little more (so
+                    // the two never take turns): they come back
+                    let now = if all { spare > Space::S + 0.5 } else { spare >= keys + 2. * Space::S + Space::XS };
+                    fit.set((now, spare, keys));
+                    if now != all {
+                        cx.defer(|cx| cx.refresh_windows());
+                    }
+                },
+            )
+            .absolute()
+            .size_full()
+        };
+        let mut keys = div().relative().flex().flex_none().items_center().gap(pt(Space::S));
+        if all {
             let arrows = self.key_symbol("panels.focus_left").and_then(|k| k.strip_suffix('←').map(str::to_string)).filter(|m| !m.is_empty());
-            hints = hints
+            keys = keys
+                .child(measure(1))
                 .children(key(self.key_symbol("panels.new"), "new panel"))
                 .children(key(arrows, "arrows move"))
                 .children(key(self.key_symbol("panels.close"), "close"));
         }
-        line.child(add).child(div().flex_1().min_w(pt(Space::S))).child(hints).into_any_element()
+        let spacer = div().relative().flex_1().min_w(pt(Space::S)).h_full().child(measure(0));
+        line.child(add).child(spacer).child(hints).when(all, |d| d.child(keys)).into_any_element()
     }
 
     /// A layout's menu (Swift's contextMenu on its button): Save the Window Here, and Delete while there's another.
@@ -1313,12 +1343,29 @@ impl Root {
                     .as_ref()
                     .and_then(|t| self.thread_title(t))
                     .unwrap_or_else(|| "Pick a thread in the list".into());
+                // the thread as its own view draws it, its header with its title (ThreadView): the strip names it too
                 let col = div()
                     .flex_1()
                     .flex()
                     .flex_col()
                     .min_w_0()
-                    .child(div().px_3().py_2().border_b_1().border_color(p.edge).font_weight(gpui::FontWeight::SEMIBOLD).child(title.clone()))
+                    // none yet: what opens here (PanelsView.swift:595, ContentUnavailableView)
+                    .when(slot.thread.is_none(), |d| {
+                        d.child(
+                            div()
+                                .flex_1()
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .justify_center()
+                                .gap(pt(Space::S))
+                                .p(pt(Space::XL))
+                                .text_center()
+                                .child(icon("bubble.left").size(TypeStyle::LargeTitle.size()).color(p.dim))
+                                .child(div().typed(TypeStyle::Headline, &p).text_color(p.text).child("Pick a thread"))
+                                .child(div().typed(TypeStyle::Callout, &p).text_color(p.dim).child("A thread picked in the list opens here.")),
+                        )
+                    })
                     .child(div().relative().flex_1().w_full().min_h_0().children(slot.posts_view.clone()))
                     .child(div().relative().border_t_1().border_color(p.edge).child(slot.reply.clone()));
                 (title, col.into_any_element())
@@ -1732,16 +1779,27 @@ impl Root {
             } else {
                 div().text_color(p.text).child(picker.query.clone())
             });
+        // in the middle while it fits, from the top and scrolling in a panel too short for it (never past the strip)
         div()
+            .id(("panel-picker", tile as usize))
             .size_full()
             .flex()
             .flex_col()
             .items_center()
-            .justify_center()
-            .gap(pt(Space::M))
+            .overflow_y_scroll()
             .p(pt(Space::XL))
-            .child(div().typed(TypeStyle::Headline, &p).child("What goes here?"))
-            .child(div().flex().flex_col().gap(pt(Space::XS)).w_full().max_w(pt(320.)).child(field).child(list))
+            .child(
+                div()
+                    .my_auto()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(pt(Space::M))
+                    .w_full()
+                    .max_w(pt(320.))
+                    .child(div().typed(TypeStyle::Headline, &p).child("What goes here?"))
+                    .child(div().flex().flex_col().gap(pt(Space::XS)).w_full().child(field).child(list)),
+            )
             .into_any_element()
     }
 
