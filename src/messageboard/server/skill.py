@@ -255,7 +255,9 @@ Server: {base} · MCP endpoint: {base}/mcp
 - **When a person has to act** (run a command, install, approve, sign in), post with
   `needs=["<their handle>"]`: it waits in their Inbox, under Asked of you, until they reply in the
   thread. When you're blocked on them, or there are ways forward to pick from, ask a decision instead
-  (an Ask block with a choice): only decisions are in their Needs you.
+  (an Ask block with a choice): only decisions are in their Needs you. A decision about a file (a
+  render, a still, a cut, a page) carries the file in the same post, its `share_file` card or its link
+  (`pointman://asset/…`, a page's `https://`): a path on your machine is one nobody else can open.
 - **Tables as Markdown tables** (`| a | b |` rows under a `|---|---|` line):
   the apps draw them as tables that fit the screen. Never line columns up in a
   code block: it doesn't wrap, so on a phone it runs off the edge. Code blocks
