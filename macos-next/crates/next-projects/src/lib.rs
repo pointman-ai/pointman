@@ -673,9 +673,11 @@ impl ProjectsView {
 
     /// The board as KanbanView lays it out on the Mac (ProjectBoard.swift:617): every column side by side Space.m apart,
     /// 248 wide (176 when it's empty), on the pane itself, in one scroll view; each its mark, name and count over its
-    /// cards Space.s apart, or a dashed box to drop one in.
+    /// cards Space.s apart, or a dashed box to drop one in. A pane narrower than the columns scrolls sideways to them,
+    /// they never shrink: the row is as wide and as tall as its columns (a flex item that keeps its size), since a
+    /// block child would be the pane's width and the scroll view, sized by its child, would have nothing to scroll.
     fn board(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let mut cols = div().flex().items_start().gap(pt(Space::M)).px(pt(Space::L)).pb(pt(Space::XL)).pt(pt(Space::S));
+        let mut cols = div().flex().flex_none().items_start().gap(pt(Space::M)).px(pt(Space::L)).pb(pt(Space::XL)).pt(pt(Space::S));
         let mut card_ix = 0usize;
         for (ci, cat) in Cat::COLUMNS.into_iter().enumerate() {
             let mine: Vec<Task> = self.tasks.iter().filter(|t| model::task_cat(t) == cat).cloned().collect();
@@ -733,7 +735,7 @@ impl ProjectsView {
                     .child(stack),
             );
         }
-        div().id("projects-board").size_full().overflow_scroll().child(cols).into_any_element()
+        div().id("projects-board").size_full().flex().items_start().overflow_scroll().child(cols).into_any_element()
     }
 
     /// A card as ProjectCard (ProjectBoard.swift:895): its ref and owner's face on top, then its title; Space.m by 10 in,
@@ -1779,5 +1781,46 @@ mod tests {
             window.draw(cx).clear();
             assert_eq!(next_ui::a11y::focused(cx, window), NodeId(A_ROOT));
         });
+    }
+
+    /// A board in a pane narrower than its columns (a project panel beside a thread): each column stays 248 wide (176
+    /// when it's empty) and the board scrolls sideways to the last one, as KanbanView does (ProjectBoard.swift:617).
+    #[gpui::test]
+    fn a_narrow_boards_columns_keep_their_width_and_it_scrolls_sideways(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, ScrollDelta, ScrollWheelEvent, TouchPhase, point, px};
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let (host, cx) = cx.add_window_view(|_, cx| Host(view(next_board::fixture(), cx)));
+        let pane = 520.;
+        cx.simulate_resize(gpui::size(px(pane), px(700.)));
+        let v = host.read_with(cx, |h, _| h.0.clone());
+        v.update(cx, |v, cx| v.open_project("VEL", cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let col = |cx: &mut gpui::VisualTestContext, ci: usize| {
+            v.read_with(cx, |v, _| v.rects.borrow().get(&(A_COL0 + ci as u64)).copied()).unwrap_or_else(|| panic!("column {ci} drawn"))
+        };
+        let want: Vec<f32> = v.read_with(cx, |v, _| {
+            Cat::COLUMNS.iter().map(|c| if v.tasks().iter().any(|t| model::task_cat(t) == *c) { 248. } else { 176. }).collect()
+        });
+        assert!(want.contains(&248.), "the fixture's VEL has cards");
+        for (ci, w) in want.iter().enumerate() {
+            let got = f32::from(col(cx, ci).size.width);
+            assert!((got - w).abs() < 0.5, "column {ci} is {got} wide, not {w}: it shrank to the pane");
+        }
+        let last = Cat::COLUMNS.len() - 1;
+        assert!(f32::from(col(cx, last).left()) > pane, "the last column starts off the pane");
+        // a long sideways swipe over the board
+        let at = point(px(pane / 2.), px(400.));
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        cx.simulate_event(ScrollWheelEvent {
+            position: at,
+            delta: ScrollDelta::Pixels(point(px(-5000.), px(0.))),
+            modifiers: Modifiers::default(),
+            touch_phase: TouchPhase::Moved,
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+        let first = f32::from(col(cx, 0).right());
+        assert!(first < 0., "the first column has gone off to the left (its right edge at {first})");
+        let right = f32::from(col(cx, last).right());
+        assert!((right - (pane - Space::L)).abs() < 0.5, "the last column is on the pane, Space.l from its edge: {right}");
     }
 }
