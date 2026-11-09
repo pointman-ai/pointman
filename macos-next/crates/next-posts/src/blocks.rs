@@ -1177,7 +1177,9 @@ fn spawn_view(s: &Spawn, bx: &Bx, key: &SharedString) -> AnyElement {
             .when_some(task.clone(), |d, t| {
                 d.child(rich(SharedString::from(format!("{key}-task")), &md::inline(&t), &Base::new(p), p, ctx, None))
             })
-            .when_some(folder.clone(), |d, f| d.child(div().mono(TypeStyle::Caption).text_color(p.dim).truncate().child(f)))
+            // one line, clipped at the card's edge: `.truncate()` keeps its first layout, measured before the card's
+            // width is known, and a short folder came out as a lone "…" (VEL-65)
+            .when_some(folder.clone(), |d, f| d.child(div().mono(TypeStyle::Caption).text_color(p.dim).whitespace_nowrap().overflow_hidden().child(f)))
     });
     div()
         .flex()
