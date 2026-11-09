@@ -3923,6 +3923,10 @@ name = "next-theme"
 version = "0.0.0"
 dependencies = [
  "gpui",
+ "image",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
  "toml 0.8.23",
  "toml_edit 0.22.27",
 ]
