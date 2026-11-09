@@ -122,7 +122,7 @@ mod open_tests {
     #[test]
     fn unset_or_unknown_opens_nothing() {
         assert_eq!(super::opens_at_launch(None), None);
-        for v in ["", "Jump", "settings", "new_thread", "1"] {
+        for v in ["", "Jump", "Settings", "new_thread", "1"] {
             assert_eq!(super::opens_at_launch(Some(v)), None, "{v:?}");
         }
         assert_eq!(super::opens_at_launch(Some(" jump ")), Some("go.jump"), "spaces around it are fine");
@@ -167,6 +167,30 @@ mod open_tests {
     fn shortcuts_opens_keyboard_shortcuts(cx: &mut TestAppContext) {
         let (root, cx) = launched(cx, "shortcuts");
         root.read_with(cx, |r, _| assert!(r.keymap && r.jump.is_none()));
+    }
+
+    /// Each line's words stay inside their column, on more lines where they're long, in 4, 3 and 2 columns: never on
+    /// top of the next column's keys (shortcuts-day.png at bcd6de84: "From the reply box: select the newest post").
+    #[gpui::test]
+    fn shortcuts_words_wrap_inside_their_column(cx: &mut TestAppContext) {
+        let (root, cx) = launched(cx, "shortcuts");
+        let lines: Vec<String> = root.read_with(cx, |r, _| crate::root::keymap::groups(&r.keys).into_iter().flat_map(|(_, l)| l).map(|l| l.id).collect());
+        let at = |cx: &mut VisualTestContext, what: &str, id: &str| {
+            let key: &'static str = Box::leak(format!("keymap-{what}-{id}").into_boxed_str());
+            cx.debug_bounds(key).unwrap_or_else(|| panic!("{key} drawn"))
+        };
+        for width in [1280., 960., 820.] {
+            cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(900.)));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+            for id in &lines {
+                let (line, words) = (at(cx, "line", id), at(cx, "what", id));
+                assert!(words.right() <= line.right() + gpui::px(0.5), "{width}: {id}'s words end at {:?}, past their line's {:?}", words.right(), line.right());
+            }
+            let (long, short) = (at(cx, "what", "post.tab"), at(cx, "what", "go.jump"));
+            assert!(long.size.height > short.size.height * 1.5, "{width}: the long words wrap: {:?} beside {:?}", long.size, short.size);
+        }
     }
 
     #[gpui::test]

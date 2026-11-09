@@ -154,14 +154,30 @@ impl Root {
                 let (title, lines) = &groups[i];
                 let mut g = div().relative().flex().flex_col().gap(pt(6.)).child(track(&self.rects, A_KEYMAP_GROUP0 + i as u64));
                 g = g.child(div().text_size(TypeStyle::Headline.rems()).font_weight(FontWeight::SEMIBOLD).child(title.clone()));
+                // the words wrap inside their column, as KeyMapSheet's .fixedSize(horizontal: false, vertical: true):
+                // min_w_0, or a flex item is never narrower than its words on one line and runs into the next column.
+                // The keys sit on the words' first line (HStack(alignment: .firstTextBaseline)): GPUI's items_baseline has
+                // no text baselines and lines up bottoms, so the words start as low as a cap's text, 2 pt below its top
                 for l in lines {
                     g = g.child(
                         div()
+                            .debug_selector(|| format!("keymap-line-{}", l.id))
+                            .min_w_0()
                             .flex()
-                            .items_baseline()
+                            .items_start()
                             .gap(pt(10.))
                             .child(div().w(pt(118.)).flex_none().flex().flex_wrap().gap(pt(4.)).children(l.keys.iter().map(|k| cap(k))))
-                            .child(div().flex_1().text_size(TypeStyle::Callout.rems()).font_weight(FontWeight::MEDIUM).text_color(p.dim).child(l.what.clone())),
+                            .child(
+                                div()
+                                    .debug_selector(|| format!("keymap-what-{}", l.id))
+                                    .flex_1()
+                                    .min_w_0()
+                                    .pt(pt(2.))
+                                    .text_size(TypeStyle::Callout.rems())
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(p.dim)
+                                    .child(l.what.clone()),
+                            ),
                     );
                 }
                 c = c.child(g);
