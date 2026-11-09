@@ -2812,8 +2812,13 @@ mod tests {
     fn a_thread_opened_with_unread_posts_has_the_new_line(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::fixture();
+        // the fixture's unread before anything opens: Planning 2, Updates 1
+        let unread = |t: &str| board.borrow().threads("ch_2").iter().find(|x| x.id == t).map(|x| x.unread);
+        assert_eq!((unread("thr_28818"), unread("thr_17421")), (Some(2), Some(1)));
         let (root, cx) = cx.add_window_view(|window, cx| Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx));
         cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear());
         let open = |cx: &mut gpui::VisualTestContext, t: &str| {
             root.update(cx, |r, cx| {
                 let ix = r.items.iter().position(|i| i.thread.as_deref() == Some(t)).expect(t);
@@ -2826,17 +2831,30 @@ mod tests {
         let line = |cx: &mut gpui::VisualTestContext| {
             root.read_with(cx, |r, cx| r.posts_view().expect("the posts view").read(cx).new_line().map(|(p, n)| (p.to_string(), n)))
         };
-        root.update(cx, |r, _| r.open_place(Place::Channel("ch_2".into())));
-        cx.run_until_parked();
-        // the fixture's Planning has 2 unread
-        let unread = root.read_with(cx, |r, _| r.items.iter().find(|i| i.thread.as_deref() == Some("thr_28818")).map(|i| i.unread));
-        assert_eq!(unread, Some(2));
-        open(cx, "thr_28818");
-        let (post, n) = line(cx).expect("the new line");
+        let over = |t: &str, post: &str| {
+            let posts = board.borrow().posts(t);
+            let ix = posts.iter().position(|p| p.id == post).expect("over one of its posts");
+            (ix, posts.len())
+        };
+        // the window opens on Today's first thread, Planning, which marks it read: its line is from the count before
+        assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"));
+        assert_eq!(unread("thr_28818"), Some(0), "opening marked it read");
+        let (post, n) = line(cx).expect("the new line on Planning");
         assert_eq!(n, 2, "it says the unread count from before opening");
-        let posts = board.borrow().posts("thr_28818");
-        let ix = posts.iter().position(|p| p.id == post).expect("over one of its posts");
-        assert!(ix + 2 <= posts.len() && ix + 5 > posts.len(), "near the newest: post {ix} of {}", posts.len());
+        let (ix, len) = over("thr_28818", &post);
+        assert!(ix + 2 <= len && ix + 5 > len, "near the newest: post {ix} of {len}");
+        // a click on another thread with something new, in its channel
+        root.update(cx, |r, cx| {
+            r.open_place(Place::Channel("ch_2".into()));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(unread("thr_17421"), Some(1), "the channel opened on another thread");
+        open(cx, "thr_17421");
+        let (post, n) = line(cx).expect("the new line on Updates");
+        assert_eq!(n, 1);
+        let (ix, len) = over("thr_17421", &post);
+        assert!(ix < len, "over one of Updates' posts");
         open(cx, "thr_30001");
         assert_eq!(line(cx), None, "a thread with nothing new has no line");
         open(cx, "thr_28818");
