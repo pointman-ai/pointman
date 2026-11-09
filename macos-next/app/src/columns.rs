@@ -2,9 +2,52 @@
 //! was dirty (a hover, a key in the reply box, a channel switch): that was the 6.8 ms floor. Each is a cached view now,
 //! drawn again only when its `sig` (what it shows, hashed by Root each frame) changes or its own list scrolls.
 
-use gpui::{AnyElement, Context, Entity, IntoElement, Render, WeakEntity, Window, div};
+use gpui::{AnyElement, ClickEvent, Context, ElementId, Entity, IntoElement, Render, SharedString, WeakEntity, Window, div, prelude::*};
+use next_theme::Palette;
+use next_theme::tokens::{Shell, Space, TypeStyle, Typed, pt};
 
 use crate::root::Root;
+
+/// A column's part of the window's toolbar, over the theme's sky (MainWindow.swift: the title bar is see-through, 52 pt):
+/// the column's title and subtitle (its `navigationTitle` and `navigationSubtitle`), then its buttons at the end. A
+/// double-click on it zooms the window, as a title bar's does. `lights`: the traffic lights are over its start (the
+/// leftmost column), so it leaves them room.
+pub fn toolbar(
+    id: impl Into<ElementId>,
+    p: &Palette,
+    title: Option<SharedString>,
+    subtitle: Option<SharedString>,
+    trailing: Vec<AnyElement>,
+    lights: bool,
+) -> AnyElement {
+    div()
+        .id(id)
+        .relative()
+        .flex_none()
+        .h(pt(Shell::TOOLBAR))
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(pt(Space::S))
+        .pl(pt(if lights { Shell::LIGHTS_ROOM } else { Space::L }))
+        .pr(pt(Space::M))
+        .on_click(|e: &ClickEvent, window, _| {
+            if e.click_count() == 2 {
+                window.titlebar_double_click();
+            }
+        })
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .when_some(title, |d, t| d.child(div().typed(TypeStyle::Title3, p).text_color(p.text).truncate().child(t)))
+                .when_some(subtitle, |d, s| d.child(div().typed(TypeStyle::Caption, p).text_color(p.dim).truncate().child(s))),
+        )
+        .children(trailing)
+        .into_any_element()
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Which {
