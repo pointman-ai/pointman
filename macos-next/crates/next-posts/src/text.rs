@@ -6,14 +6,16 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Font, FontStyle, FontWeight, Hsla, InteractiveText, IntoElement, Rgba, SharedString, StrikethroughStyle,
-    StyledText, TextRun, UnderlineStyle, canvas, div, prelude::*, px, relative, rems,
+    StyledText, TextRun, UnderlineStyle, canvas, div, prelude::*, px, rems,
 };
 use next_theme::Palette;
+use next_theme::tokens::{TypeStyle, Typed};
 
 use crate::ctx::{PostCtx, PostEvent, TextRegion};
 use crate::md::{self, Block, Inline, SpanKind};
 
-pub const MONO: &str = "Menlo";
+/// code, times and ids: Geist Mono, as Type.swift's `.mono` styles
+pub const MONO: &str = next_theme::tokens::MONO;
 
 pub fn hsla(c: Rgba) -> Hsla {
     c.into()
@@ -236,21 +238,26 @@ pub fn markdown(
 ) -> AnyElement {
     let src = md::link_refs(src, refs);
     let base = Base::new(p);
-    let mut col = div().flex().flex_col().gap(rems(0.4)).text_size(rems(0.9375)).line_height(relative(1.5));
+    // body: 14 pt on 1.55 (MessageViews.swift:327, Type.swift's body)
+    let mut col = div().flex().flex_col().gap(rems(0.4)).typed(TypeStyle::Body, p);
     let key = format!("{post}-{block_ix}");
     for (i, b) in md::blocks(&src).into_iter().enumerate() {
         let region = Some((post, block_ix * 1000 + i));
         let id = SharedString::from(format!("{key}-{i}"));
         let el: AnyElement = match b {
-            Block::Heading(level, inl) => {
-                let level = heading.unwrap_or(level);
-                let size = match level {
-                    1 => 1.3,
-                    2 => 1.12,
-                    _ => 1.0,
+            // a heading block in the title styles (PaneBlocksView.swift:456: title2 bold, title3 semibold, headline);
+            // "## …" in a post's words is only bold, at the words' size (PostBody.swift:312)
+            Block::Heading(_, inl) if heading.is_some() => {
+                let (style, weight) = match heading {
+                    Some(1) => (TypeStyle::Title2, FontWeight::BOLD),
+                    Some(2) => (TypeStyle::Title3, FontWeight::SEMIBOLD),
+                    _ => (TypeStyle::Headline, FontWeight::SEMIBOLD),
                 };
-                div().text_size(rems(size)).pt(rems(0.2)).child(rich(id, &inl, &base.clone().bold(), p, ctx, region)).into_any_element()
+                let mut b = base.clone();
+                b.weight = weight;
+                div().typed(style, p).child(rich(id, &inl, &b, p, ctx, region)).into_any_element()
             }
+            Block::Heading(_, inl) => rich(id, &inl, &base.clone().bold(), p, ctx, region),
             Block::Para(inl) => rich(id, &inl, &base, p, ctx, region),
             Block::Item { depth, number, text } => div()
                 .flex()
@@ -268,11 +275,12 @@ pub fn markdown(
                 )
                 .child(div().flex_1().min_w_0().child(rich(id, &text, &base, p, ctx, region)))
                 .into_any_element(),
+            // a quote behind a bar in the secondary colour, its words as the rest (PostBody.swift:323)
             Block::Quote(inl) => div()
                 .flex()
                 .gap(rems(0.6))
-                .child(div().flex_none().w(rems(0.18)).rounded_full().bg(p.edge))
-                .child(div().flex_1().min_w_0().child(rich(id, &inl, &base.clone().color(p.dim), p, ctx, region)))
+                .child(div().flex_none().w(rems(0.18)).rounded_full().bg(p.dim))
+                .child(div().flex_1().min_w_0().child(rich(id, &inl, &base, p, ctx, region)))
                 .into_any_element(),
             Block::Code { language, text } => crate::blocks::code_card(&text, language.as_deref(), None, None, p, id),
             Block::Rule => div().h(px(1.)).my(rems(0.3)).bg(p.edge).into_any_element(),
