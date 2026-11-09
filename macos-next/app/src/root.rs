@@ -2304,7 +2304,7 @@ impl Root {
                 let v = self.projects.clone()?;
                 if let Some((key, task)) = self.reveal_task.take() {
                     v.update(cx, |v, cx| {
-                        v.open_project(&key, cx);
+                        v.open_with_list(&key, cx);
                         v.open_task(&task, cx);
                     });
                 }
@@ -3972,6 +3972,11 @@ mod tests {
         tap(&root, vcx, "pm:task:task_9");
         assert_eq!(status(&root, vcx), "Opening task_9…");
         assert_eq!(projects.read_with(vcx, |p, _| p.page_title()), "VEL-32", "the task shown stays");
+        // Project boards always has its list behind the board: Back (the chevron, ⎋) goes to the board, then the list
+        projects.update(vcx, |p, cx| p.back(cx));
+        assert_eq!(projects.read_with(vcx, |p, _| p.page_title()), "VEL · Board");
+        projects.update(vcx, |p, cx| p.back(cx));
+        assert!(projects.read_with(vcx, |p, _| p.in_list()), "and the list after it");
     }
 
     #[gpui::test]
