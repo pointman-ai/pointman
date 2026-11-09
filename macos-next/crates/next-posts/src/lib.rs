@@ -227,7 +227,45 @@ impl ThreadView {
         c
     }
 
+    /// The thread's posts read afresh, the list starting at its newest (a thread opened).
     fn load(&mut self, thread: &str) {
+        self.read(thread);
+        self.list.reset(self.posts.len());
+        self.selected = None;
+    }
+
+    /// The thread's posts read again, keeping your place (VEL-64): following the newest, the list goes on following it;
+    /// scrolled up, the post at the top stays where it was, whatever came in below or above it, and the selected post
+    /// stays selected. When nothing in this thread changed (most of the board's changes are elsewhere's), the list
+    /// isn't touched at all. Every reload once put the list back at its newest, pulling you down as you scrolled up.
+    fn reread(&mut self, thread: &str) {
+        let (before, before_activity) = (self.posts.clone(), std::mem::take(&mut self.activity));
+        let selected = self.selected.and_then(|i| self.posts.get(i)).map(|p| p.id.clone());
+        let place = self.place();
+        self.read(thread);
+        if std::sync::Arc::ptr_eq(&before, &self.posts) && before_activity == self.activity {
+            return;
+        }
+        self.list.reset(self.posts.len());
+        if let Some((post, offset_in_item)) = place {
+            if let Some(item_ix) = self.posts.iter().position(|p| p.id == post) {
+                self.list.scroll_to(gpui::ListOffset { item_ix, offset_in_item });
+            }
+        }
+        self.selected = selected.and_then(|s| self.posts.iter().position(|p| p.id == s));
+    }
+
+    /// Where the list is: None while it follows the newest (its end), else the post at its top and how far into it.
+    fn place(&self) -> Option<(String, gpui::Pixels)> {
+        let top = self.list.logical_scroll_top();
+        if top.item_ix >= self.list.item_count() {
+            return None;
+        }
+        self.posts.get(top.item_ix).map(|p| (p.id.clone(), top.offset_in_item))
+    }
+
+    /// The thread's posts, activity and status lines, as the board holds them now (the list untouched).
+    fn read(&mut self, thread: &str) {
         let _s = gpui::frame_stats::span("ThreadView::load (board.posts etc.)");
         let b = self.board.borrow();
         let s1 = gpui::frame_stats::span("load: find the thread (all channels' threads cloned)");
@@ -244,9 +282,6 @@ impl ThreadView {
         // who's at work is the thread's, under its main stream: not a side thread's
         self.status = if self.side_of.is_some() { vec![] } else { b.status(thread) };
         drop(s1);
-        drop(b);
-        self.list.reset(self.posts.len());
-        self.selected = None;
     }
 
     /// asks the board again
@@ -254,7 +289,7 @@ impl ThreadView {
         self.ctx.ring.borrow_mut().take();
         self.board.borrow_mut().refresh();
         let id = self.ctx.thread.clone();
-        self.load(&id);
+        self.reread(&id);
         self.status_changed(cx);
         cx.notify();
     }
@@ -269,10 +304,8 @@ impl ThreadView {
     /// `reload_quiet` from inside a draw that draws this view afresh after it (see `open_in_draw`)
     pub fn reload_in_draw(&mut self, cx: &mut Context<Self>) {
         let id = self.ctx.thread.clone();
-        let sel = self.selected;
-        self.load(&id);
+        self.reread(&id);
         self.status_changed(cx);
-        self.selected = sel.filter(|i| *i < self.posts.len());
     }
 
     pub fn select(&mut self, ix: Option<usize>, cx: &mut Context<Self>) {
@@ -832,6 +865,56 @@ mod tests {
         frame(cx, 500, 0, "the middle drawn again", &|cx| cx.update(|window, cx| window.draw(cx).clear()));
         frame(cx, 0, 8, "a jump to the oldest", &|cx| view.update(cx, |v, cx| v.land(0, cx)));
         frame(cx, 0, 0, "the oldest drawn again", &|cx| cx.update(|window, cx| window.draw(cx).clear()));
+    }
+
+    /// VEL-64: scrolled up in a thread, the board changing (anything: a live board reloads the thread on every event)
+    /// keeps the post at the top where it was, a new post below included; at the newest, a new post is followed. Every
+    /// reload once put the list back at its newest, so scrolling up was pulled down again.
+    #[gpui::test]
+    fn scrolled_up_the_board_changing_keeps_your_place_and_at_the_newest_a_new_post_is_followed(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::bench_fixture(300);
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board.clone(), "thr_28818", cx));
+        cx.simulate_resize(gpui::size(px(900.), px(800.)));
+        let draw = |cx: &mut gpui::VisualTestContext| cx.update(|window, cx| window.draw(cx).clear());
+        let top = |cx: &mut gpui::VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                let t = v.list.logical_scroll_top();
+                (v.posts().get(t.item_ix).map(|p| p.id.clone()), t.offset_in_item)
+            })
+        };
+        let send = |text: &str| {
+            board.borrow_mut().send("thr_28818", next_board::Outgoing { text: text.into(), ..Default::default() }).unwrap();
+        };
+        draw(cx);
+        // scrolled up a little, as a wheel does
+        view.update(cx, |v, cx| v.scroll_by(px(-700.), cx));
+        draw(cx);
+        let was = top(cx);
+        assert!(was.0.is_some(), "scrolled up: a post at the top");
+        view.update(cx, |v, cx| v.select(Some(290), cx));
+        let selected = view.read_with(cx, |v, _| v.posts()[290].id.clone());
+        draw(cx);
+        let was = top(cx);
+        // a change elsewhere on the board, then a new post here
+        view.update(cx, |v, cx| v.reload_quiet(cx));
+        draw(cx);
+        assert_eq!(top(cx), was, "a change elsewhere");
+        send("below you");
+        view.update(cx, |v, cx| v.reload_quiet(cx));
+        draw(cx);
+        assert_eq!(top(cx), was, "a new post below");
+        view.read_with(cx, |v, _| assert_eq!(v.selected().map(|i| v.posts()[i].id.clone()), Some(selected.clone()), "still selected"));
+        // back at the newest, a new post is followed
+        view.update(cx, |v, cx| v.jump_to_latest(cx));
+        draw(cx);
+        send("the newest");
+        view.update(cx, |v, cx| v.reload_quiet(cx));
+        draw(cx);
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.posts().len(), 302);
+            assert!(v.list.logical_scroll_top().item_ix >= v.list.item_count(), "following the newest");
+        });
     }
 
     #[gpui::test]
