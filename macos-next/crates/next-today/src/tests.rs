@@ -227,3 +227,57 @@ fn days_are_named_as_the_history_names_them() {
     assert_eq!(day_label("2026-11-03", "2026-11-07"), "Tuesday 3 November");
     assert_eq!(long_day("nope", None), "nope");
 }
+
+/// As TodayContent: an empty section isn't drawn (bar the todos, which keep their Add field), "Nothing's waiting on
+/// you." once every one of core's sections bar the rings is empty, and while core hasn't answered, the rings at nought.
+#[test]
+fn empty_sections_go_and_the_page_says_its_quiet() {
+    let section = |v: serde_json::Value| -> pb::TodaySection { serde_json::from_value(v).unwrap() };
+    let empty = section(serde_json::json!({"id": "needs_you", "title": "Waiting on you", "blocks": [{"name": "needs_you", "empty": {"title": "Nothing's waiting on you."}}]}));
+    let no_lines = section(serde_json::json!({"id": "done", "title": "Done today", "blocks": [{"name": "done", "list": {"style": "STYLE_LINES", "limit": 5, "items": []}}]}));
+    let no_todos = section(serde_json::json!({"id": "todos", "title": "Todos", "blocks": [{"name": "todos", "input": {"checklist": {"items": [], "add": true}}}]}));
+    let a_line = section(serde_json::json!({"id": "done", "title": "Done today", "blocks": [{"name": "done", "list": {"style": "STYLE_LINES", "limit": 5, "items": [{"id": "x", "title": "✅ shipped"}]}}]}));
+    assert!(!drawn(&empty) && !drawn(&no_lines));
+    assert!(drawn(&no_todos), "the todos keep their Add field");
+    assert!(drawn(&a_line));
+    assert_eq!(limited_len(&a_line), Some(1), "Done today's count");
+    assert!(in_lines(&a_line) && !in_lines(&empty));
+    let rings = loading_page();
+    assert_eq!(rings.sections.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["rings"]);
+    let page = |ss: Vec<pb::TodaySection>| Today { sections: [rings.sections.clone(), ss].concat(), ..Default::default() };
+    assert!(quiet(&page(vec![empty.clone(), no_lines.clone(), no_todos.clone()])));
+    assert!(!quiet(&page(vec![empty, a_line])));
+}
+
+/// As StaleBanner over Today (Today.swift:185): while Today's load has failed, a line over the page says so (grey and
+/// "Offline" when core is out of reach, else core's words), the page keeping what it had, and Retry asks again.
+#[gpui::test]
+fn a_failed_load_puts_the_stale_banner_over_the_page_and_retry_asks_again(cx: &mut TestAppContext) {
+    let (v, fb, cx) = shown(cx, |f| {
+        f.loads.insert("today".into(), ListLoad::Failed { why: "The board isn't answering.".into(), offline: true });
+    });
+    cx.update(|window, cx| window.draw(cx).clear());
+    let banner = node(&v, cx, A_STALE).expect("the banner is drawn");
+    assert_eq!(banner.label(), Some("Offline: this may be out of date"));
+    assert!(node(&v, cx, A_RETRY).is_some_and(|n| n.supports_action(A11yAction::Click)));
+    v.read_with(cx, |v, _| assert!(v.shown().is_some(), "the page it had stays"));
+    // core turned it down: its words, in the alert
+    fb.borrow_mut().loads.insert("today".into(), ListLoad::Failed { why: "not yours".into(), offline: false });
+    cx.update(|window, cx| window.draw(cx).clear());
+    assert_eq!(node(&v, cx, A_STALE).and_then(|n| n.label().map(str::to_string)).as_deref(), Some("Couldn't refresh: not yours"));
+    // core answers again; Retry reads it, and the banner goes
+    fb.borrow_mut().loads.remove("today");
+    let ask = accesskit::ActionRequest { action: A11yAction::Click, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(A_RETRY), data: None };
+    v.update(cx, |v, cx| assert!(v.act(&ask, cx)));
+    cx.update(|window, cx| window.draw(cx).clear());
+    assert!(node(&v, cx, A_STALE).is_none(), "loaded: no banner");
+}
+
+#[test]
+fn the_banner_is_only_for_a_failed_load() {
+    assert_eq!(stale_line(&ListLoad::Loading), None);
+    assert_eq!(stale_line(&ListLoad::Loaded), None);
+    let (icon, words, offline) = stale_line(&ListLoad::Failed { why: "core is resting".into(), offline: false }).unwrap();
+    assert_eq!((icon, words.as_str(), offline), ("exclamationmark.triangle", "Couldn't refresh: core is resting", false));
+    assert_eq!(stale_line(&ListLoad::Failed { why: "x".into(), offline: true }).map(|l| l.0), Some("wifi.slash"));
+}

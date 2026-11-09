@@ -4,7 +4,7 @@
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
 
-use gpui::{AnyElement, Context, FontWeight, Window, div, prelude::*, rems};
+use gpui::{AnyElement, Context, FontWeight, Window, div, prelude::*, px, rems};
 use next_actions::Keys;
 use next_reply::looks;
 use next_theme::tokens::{MONO, Radius, TypeStyle, pt};
@@ -194,26 +194,19 @@ impl Root {
                 .rounded(pt(Radius::CHIP))
                 .text_size(TypeStyle::Body.rems())
                 .cursor_pointer()
-                .bg(if primary { p.highlight } else { looks::quaternary(&p) })
+                .bg(if primary { p.highlight } else { looks::control_fill(&p) })
                 .text_color(if primary { p.top } else { p.text })
                 .child(track(&self.rects, node))
                 .child(label)
         };
-        let sheet = div()
+        // as tall as its keys, up to 860 pt and the window less 60 (KeyMapSheet's maxHeight, from MainWindow's room)
+        let tallest = (f32::from(window.viewport_size().height) - 60.).clamp(360., 860.);
+        let sheet = super::sheets::sheet_card(&p)
             .id("keymap")
-            .relative()
             .w(rems((width - 3.).clamp(36., 77.)))
-            .max_h(rems(53.))
-            .mt(rems(2.))
+            .max_h(px(tallest))
             .p(pt(22.))
-            .flex()
-            .flex_col()
             .gap(pt(14.))
-            .rounded_lg()
-            .border_1()
-            .border_color(p.edge)
-            .bg(p.top)
-            .shadow_lg()
             .child(track(&self.rects, A_KEYMAP))
             .child(
                 div()
@@ -237,7 +230,7 @@ impl Root {
                         cx.notify();
                     }))),
             );
-        Some(div().absolute().top_0().left_0().size_full().flex().justify_center().child(sheet).into_any_element())
+        Some(super::sheets::over_window(&p, sheet).into_any_element())
     }
 
     /// The sheet's nodes, while it's up: a dialog, a group each (its keys and words as its description), its buttons.

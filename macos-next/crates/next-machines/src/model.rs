@@ -53,13 +53,14 @@ pub struct Problem {
 }
 
 impl Problem {
+    /// its SF Symbol (MachineProblem.icon, MachineHealth.swift:26)
     pub fn icon(&self) -> &'static str {
         match self.kind {
-            Kind::Offline => "⏻",
-            Kind::FailedRuns => "!",
-            Kind::FailedFiles => "⚠",
-            Kind::LowDisk => "◔",
-            Kind::Keys => "◈",
+            Kind::Offline => "bolt.horizontal.circle",
+            Kind::FailedRuns => "exclamationmark.bubble",
+            Kind::FailedFiles => "exclamationmark.triangle",
+            Kind::LowDisk => "internaldrive",
+            Kind::Keys => "key",
         }
     }
 }

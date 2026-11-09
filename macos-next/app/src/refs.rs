@@ -10,7 +10,7 @@
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
 
-use gpui::{AnyElement, Context, Focusable, FontWeight, Rgba, Window, div, prelude::*, px, rems};
+use gpui::{AnyElement, Context, Focusable, FontWeight, Rgba, Window, div, prelude::*, px};
 use next_reply::looks;
 use next_theme::tokens::{MONO, Radius, Space, TypeStyle, alpha, pt};
 use next_theme::palette;
@@ -395,22 +395,13 @@ impl Root {
                     .when(!refs.query.is_empty(), |d| d.child(div().min_w_0().truncate().child(refs.query.clone())))
                     // the caret where the words end, as a field with the keys shows it
                     .child(div().flex_none().w(px(2.)).h(pt(TypeStyle::Body.size() + 2.)).bg(p.highlight))
-                    .when(refs.query.is_empty(), |d| d.child(div().text_color(looks::tertiary(&p)).child("Find a reference"))),
+                    .when(refs.query.is_empty(), |d| d.child(div().text_color(looks::prompt(&p)).child("Find a reference"))),
             );
-        let sheet = div()
-            .relative()
+        let sheet = super::sheets::sheet_card(&p)
             .w(pt(460.))
-            .mt(rems(4.))
             .p(pt(Space::XL))
-            .flex()
-            .flex_col()
             .items_center()
             .gap(pt(Space::M))
-            .rounded_lg()
-            .border_1()
-            .border_color(p.edge)
-            .bg(p.top)
-            .shadow_lg()
             .child(track(&self.rects, A_REFS))
             .child(div().text_size(TypeStyle::Headline.rems()).font_weight(FontWeight::SEMIBOLD).child(format!("{} refers to\u{2026}", refs.title)))
             .child(
@@ -424,7 +415,7 @@ impl Root {
                     .children(list)
                     .when(rows.is_empty(), |d| d.child(div().px(pt(Space::S)).text_color(p.dim).child("No reference has those words"))),
             );
-        Some(div().absolute().top_0().left_0().size_full().flex().justify_center().items_start().child(sheet).into_any_element())
+        Some(super::sheets::over_window(&p, sheet).into_any_element())
     }
 
     /// The picker's nodes, while it's up: a dialog named for whose references they are, its field (with the focus) and

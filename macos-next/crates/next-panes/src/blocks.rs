@@ -7,10 +7,11 @@ use std::rc::Rc;
 
 use gpui::{AnyElement, Bounds, FontWeight, IntoElement, PathBuilder, Pixels, Rgba, SharedString, canvas, div, point, prelude::*, px, rems};
 use next_board::pb;
-use next_posts::PostCtx;
 use next_posts::blocks::{self as post_blocks, Bx};
 use next_posts::text::with_alpha;
-use next_theme::Palette;
+use next_posts::{PostCtx, PostEvent, fmt};
+use next_theme::tokens::{Space, TypeStyle, Typed, pt};
+use next_theme::{Palette, icon};
 use next_ui::{Rects, track};
 
 use crate::content::{Kind, Line, Tab};
@@ -71,6 +72,7 @@ fn line(l: &Line, d: &Draw, ix: usize) -> AnyElement {
             .into_any_element(),
         Line::Text(t) => div().text_sm().child(t.clone()).into_any_element(),
         Line::Chart(kind, c) => chart(*kind, c, p, key),
+        Line::List(_, l) if l.style.as_known() == Some(pb::list::Style::STYLE_LINES) => done_lines(l, d, &key),
         Line::List(_, l) => post_blocks::list_view(l, &d.bx(), &key),
         Line::Code(_, c) => post_blocks::code_view(c, p, &key),
         Line::Files(f) => post_blocks::files_view(f, &d.bx(), ix),
@@ -96,6 +98,115 @@ fn line(l: &Line, d: &Draw, ix: usize) -> AnyElement {
             .into_any_element(),
         Line::Other(kind) => div().text_xs().text_color(p.dim).child(format!("({kind} block: not drawn here yet)")).into_any_element(),
     }
+}
+
+// ---- lines
+
+/// A `lines` list (Today's Done today) as the Swift app's PaneLines draws one outside a post: a line each, no box,
+/// Space.s apart, the first `limit` then "Show all N". An item with an icon is a task closed (TodayClosedRow): the
+/// icon, the title as it is, its owner's face, the time. Else a result (TodayDoneRow): the face, the title as a
+/// headline, the time. The title keeps to one line, cut short, so the face and the time never squeeze it into a
+/// column of words. A line with a link opens it through `PostEvent::Open`.
+fn done_lines(l: &pb::List, d: &Draw, key: &SharedString) -> AnyElement {
+    let (p, ctx) = (d.p, d.ctx);
+    let id = format!("{key}-all");
+    let all = ctx.state.borrow().expanded.contains(&id);
+    let limit = l.limit.filter(|n| *n > 0).map(|n| n as usize);
+    let shown = if all { l.items.len() } else { limit.map_or(l.items.len(), |n| n.min(l.items.len())) };
+    let mut col = div().flex().flex_col().gap(pt(Space::S));
+    for (i, it) in l.items.iter().take(shown).enumerate() {
+        let who = it.who.as_option().map(|w| (ctx.member_handle(&w.id, &w.name), ctx.member_is_agent(&w.id)));
+        let face = |size: f32, letter: f32| {
+            let (name, agent) = who.clone().unwrap_or_default();
+            next_posts::post::avatar(&name, agent, p).flex_none().size(pt(size)).text_size(pt(letter))
+        };
+        let (lead, title, owner) = match it.icon.as_deref() {
+            Some(name) => {
+                let tint = if it.tone.to_i32() == 0 { p.done } else { post_blocks::tone_color(p, it.tone.to_i32()) };
+                let mark = div().flex_none().size(pt(28.)).flex().items_center().justify_center().child(icon(name.to_string()).size(22.).color(tint));
+                (mark, it.title.clone(), who.is_some().then(|| face(20., 10.)))
+            }
+            None => (face(28., 13.), headline(&it.title), None),
+        };
+        // the clock only, as Swift's `formatted(date: .omitted, time: .shortened)`: a time on its own day says no date
+        let at = it.at.as_option().map(|t| fmt::time(t.seconds, t.seconds));
+        let (link, c2) = (it.link.clone(), ctx.clone());
+        col = col.child(
+            div()
+                .id(SharedString::from(format!("{key}-{i}")))
+                .flex()
+                .items_center()
+                .gap(pt(Space::M))
+                .py(pt(Space::XS))
+                .when(link.is_some(), |e| e.cursor_pointer())
+                .child(lead)
+                // Swift's Spacer(minLength: Space.s) between it and what's after, with the row's Space.m each side; one
+                // line (lineLimit(1))
+                .child(div().flex_1().min_w_0().mr(pt(Space::S + Space::M)).typed(TypeStyle::Subheadline, p).text_color(p.text).truncate().child(title))
+                .children(owner)
+                .children(at.map(|t| div().flex_none().mono(TypeStyle::Caption).text_color(p.dim).child(t)))
+                .on_click(move |_, _, cx| {
+                    if let Some(l) = &link {
+                        c2.emit(PostEvent::Open(l.clone()), cx);
+                    }
+                }),
+        );
+    }
+    if limit.is_some_and(|n| l.items.len() > n) {
+        let c2 = ctx.clone();
+        let label = if all { "Show fewer".to_string() } else { format!("Show all {}", l.items.len()) };
+        // Swift's ShowAll: the subheadline, semibold, in the accent, 44 points tall
+        col = col.child(
+            div()
+                .id(SharedString::from(id.clone()))
+                .min_h(pt(44.))
+                .flex()
+                .items_center()
+                .typed(TypeStyle::Subheadline, p)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.accent)
+                .cursor_pointer()
+                .child(label)
+                .on_click(move |_, _, cx| {
+                    {
+                        let mut s = c2.state.borrow_mut();
+                        if !s.expanded.remove(&id) {
+                            s.expanded.insert(id.clone());
+                        }
+                    }
+                    (c2.refresh)(0, cx);
+                }),
+        );
+    }
+    col.into_any_element()
+}
+
+/// A post's first line as a line of its own, as Swift's TodayText.headline: no ✅, @mentions or markdown marks, no
+/// leading punctuation left, at most 80 characters. Nothing left: the line as it was.
+fn headline(body: &str) -> String {
+    let first = body.lines().next().unwrap_or(body);
+    let mut plain = first.trim_start().trim_start_matches('#').to_string();
+    for mark in ["**", "__", "`", "✅ ", "✅"] {
+        plain = plain.replace(mark, "");
+    }
+    // @handles, with the spaces, commas and colons after them
+    let mut out = String::new();
+    let mut chars = plain.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '@' && chars.peek().is_some_and(|n| n.is_ascii_alphanumeric() || *n == '_' || *n == '-') {
+            while chars.peek().is_some_and(|n| n.is_ascii_alphanumeric() || *n == '_' || *n == '-') {
+                chars.next();
+            }
+            while chars.peek().is_some_and(|n| n.is_whitespace() || *n == ',' || *n == ':') {
+                chars.next();
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    let words = out.trim().trim_start_matches(|c: char| ",:;.-–".contains(c) || c.is_whitespace());
+    let words = if words.is_empty() { first.trim() } else { words };
+    if words.chars().count() > 80 { format!("{}…", words.chars().take(79).collect::<String>()) } else { words.to_string() }
 }
 
 fn card(p: &Palette) -> gpui::Div {
@@ -260,4 +371,23 @@ fn tabs_view(tabs: &[Tab], selected: Option<&str>, d: &Draw, key: &SharedString,
         }
     }
     div().flex().flex_col().gap(rems(0.5)).child(head).child(body).into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::headline;
+
+    /// Done today's results as Swift's TodayText.headline says them
+    #[test]
+    fn a_result_as_a_headline() {
+        assert_eq!(headline("✅ Terminal settings rows and Ghostty's look"), "Terminal settings rows and Ghostty's look");
+        assert_eq!(headline("@james ✅ the Mac's node is back\nmore below"), "the Mac's node is back");
+        assert_eq!(headline("**✅ Fixed:** the pill"), "Fixed: the pill");
+        assert_eq!(headline("@loupe, @vel63-look: ✅ `next-theme` lands"), "next-theme lands");
+        assert_eq!(headline("## Release 18"), "Release 18");
+        assert_eq!(headline("✅"), "✅", "nothing left: the line as it was");
+        let long = format!("✅ {}", "a".repeat(100));
+        assert_eq!(headline(&long).chars().count(), 80);
+        assert!(headline(&long).ends_with('…'));
+    }
 }

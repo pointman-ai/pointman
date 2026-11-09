@@ -36,6 +36,7 @@ use gpui::{
 use next_actions::Action;
 use next_board::{Post, PostActivity, SharedBoard, StatusLine, Thread};
 use next_theme::palette;
+use next_theme::tokens::{TypeStyle, Typed, alpha, pt};
 use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
 use next_ui::{Rects, arect, forget};
@@ -67,6 +68,12 @@ pub struct ThreadView {
     side_of: Option<String>,
     /// the thread's posts still coming (Board::posts_loading): none yet, or older pages (VEL-64)
     loading: bool,
+    /// the header's where-line: its channel's name and how many files its posts hold (ThreadView.swift:612)
+    channel_title: String,
+    files: usize,
+    /// the first post you hadn't read as the thread opened, and the thread's unread count then: the "N new" line goes
+    /// over it until another thread opens (ThreadView.swift's firstUnread and newCount)
+    new_mark: Option<(String, usize)>,
 }
 
 /// The screen: a thread's posts (the first thread of the first channel, until the app says which; the
@@ -118,6 +125,9 @@ impl ThreadView {
         // Show more and the status pill are kept while the app runs, for every view: one opened elsewhere draws here too
         cx.observe_global::<fold::OpenPosts>(|_, cx| cx.notify()).detach();
         cx.observe_global::<status::StatusPills>(|_, cx| cx.notify()).detach();
+        let hover = cx.new(|_| hover::RowHover::default());
+        let emit = ctx.on_event.clone();
+        hover.update(cx, |h, _| h.set_emit(emit));
         let mut v = ThreadView {
             board,
             thread: None,
@@ -129,9 +139,12 @@ impl ThreadView {
             list,
             focus: cx.focus_handle(),
             handler,
-            hover: cx.new(|_| hover::RowHover::default()),
+            hover,
             side_of: None,
             loading: false,
+            channel_title: String::new(),
+            files: 0,
+            new_mark: None,
         };
         v.load(thread);
         v
@@ -148,6 +161,11 @@ impl ThreadView {
     /// the post whose side thread this view shows, if it's a side thread's
     pub fn side_of(&self) -> Option<&str> {
         self.side_of.as_deref()
+    }
+
+    /// the thread's title, once the board has it
+    pub fn thread_title(&self) -> Option<&str> {
+        self.thread.as_ref().map(|t| t.title.as_str())
     }
 
     /// the thread it's on
@@ -176,9 +194,9 @@ impl ThreadView {
             if b.contains(&pos) {
                 let time = self.item(ix).filter(|i| !i.show_header).map(|_| {
                     let at = self.posts[ix].created_at.as_option().map(|t| t.seconds).unwrap_or(0);
-                    fmt::time(at, fmt::now())
+                    fmt::clock(at)
                 });
-                return Some(hover::HoverRow { ix, bounds: b, time });
+                return Some(hover::HoverRow { ix, bounds: b, time, post: self.posts[ix].id.clone() });
             }
             if b.top() > pos.y {
                 break;
@@ -204,6 +222,7 @@ impl ThreadView {
         let s1 = gpui::frame_stats::span("open: fresh_ctx");
         self.ctx = Rc::new(self.fresh_ctx(thread));
         drop(s1);
+        self.new_mark = None;
         self.load(thread);
         self.status_changed(cx);
     }
@@ -272,7 +291,12 @@ impl ThreadView {
         let _s = gpui::frame_stats::span("ThreadView::load (board.posts etc.)");
         let b = self.board.borrow();
         let s1 = gpui::frame_stats::span("load: find the thread (all channels' threads cloned)");
-        self.thread = b.channels().iter().flat_map(|c| b.threads(&c.id)).find(|t| t.id == thread);
+        let channels = b.channels();
+        let found = channels.iter().find_map(|c| b.threads(&c.id).into_iter().find(|t| t.id == thread).map(|t| (c, t)));
+        (self.channel_title, self.thread) = match found {
+            Some((c, t)) => (next_board::title(c), Some(t)),
+            None => (String::new(), None),
+        };
         drop(s1);
         let s1 = gpui::frame_stats::span("load: board.posts");
         self.posts = match &self.side_of {
@@ -282,6 +306,10 @@ impl ThreadView {
         drop(s1);
         let s1 = gpui::frame_stats::span("load: activity + status");
         self.activity = b.activity(thread);
+        self.files = self.posts.iter().flat_map(|p| &p.blocks).map(|b| match &b.family {
+            Some(next_board::pb::__buffa::oneof::block::Family::Files(f)) => f.files.len(),
+            _ => 0,
+        }).sum();
         // who's at work is the thread's, under its main stream: not a side thread's
         self.status = if self.side_of.is_some() { vec![] } else { b.status(thread) };
         self.loading = self.side_of.is_none() && b.posts_loading(thread);
@@ -293,10 +321,21 @@ impl ThreadView {
         (self.loading && self.posts.is_empty()).then_some("Loading posts…")
     }
 
-    /// The header's count: "12 posts", and "· loading older…" while older pages are still coming (VEL-64).
-    pub fn count_line(&self) -> String {
-        let count = self.posts.len();
-        if self.loading && count > 0 { format!("{count} posts · loading older…") } else { format!("{count} posts") }
+    /// The header's where-line (ThreadView.swift:612's wherePieces): "board-eng · Thread 2255 · 13 replies · 2 files",
+    /// with "loading older…" while older pages are still coming (VEL-64).
+    pub fn where_line(&self) -> String {
+        // board-eng · Thread 2255 · 13 replies · 2 files (ThreadView.swift:612's wherePieces)
+        let replies = self.posts.len().saturating_sub(1);
+        let mut where_ = vec![self.channel_title.clone(), format!("Thread {}", self.ctx.thread.trim_start_matches("thr_"))];
+        where_.push(format!("{replies} repl{}", if replies == 1 { "y" } else { "ies" }));
+        // older pages still coming (VEL-64)
+        if self.loading && !self.posts.is_empty() {
+            where_.push("loading older…".into());
+        }
+        if self.files > 0 {
+            where_.push(format!("{} file{}", self.files, if self.files == 1 { "" } else { "s" }));
+        }
+        where_.into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" · ")
     }
 
     /// asks the board again
@@ -361,6 +400,24 @@ impl ThreadView {
             self.selected = Some(ix);
             self.list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: px(0.) });
         }
+    }
+
+    /// The thread's unread count as it opened, before opening marked it read (the app has it): the "N new" line goes
+    /// over the first post you hadn't read, and the thread opens there, as the Mac's does (ThreadView.swift:46). 0, or a
+    /// count the posts don't hold, puts no line. Call it after `open_in_draw`, from inside the same draw.
+    pub fn mark_new_in_draw(&mut self, unread: i32) {
+        let me = self.ctx.me.clone();
+        let mine = |p: &Post| p.author.as_option().is_some_and(|a| a.name == me || self.ctx.member_handle(&a.id, &a.name) == me);
+        let at = first_unread(&self.posts, unread.max(0) as usize, mine);
+        self.new_mark = at.map(|ix| (self.posts[ix].id.clone(), unread as usize));
+        if let Some(ix) = at {
+            self.list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: px(0.) });
+        }
+    }
+
+    /// the post the "N new" line is over, and its N
+    pub fn new_line(&self) -> Option<(&str, usize)> {
+        self.new_mark.as_ref().map(|(id, n)| (id.as_str(), *n))
     }
 
     /// To the newest post: the list's end, exactly (as `land`)
@@ -444,14 +501,41 @@ impl ThreadView {
                 && before.reply_to.as_option().map(|r| &r.id) == post.reply_to.as_option().map(|r| &r.id)
         };
         let quote = post.reply_to.as_option().and_then(|r| {
-            let q = self.posts.iter().find(|p| p.id == r.id)?;
-            let who = q.author.as_option().map(|a| self.ctx.member_handle(&a.id, &a.name)).unwrap_or_default();
-            let words: String = next_board::post_text(q).replace('\n', " ").chars().take(90).collect();
-            Some((who, words))
+            // the Mac's quote (V1Models.swift:79, Replies.swift:45): its poster's name, and the post's preview as the
+            // server makes it; one this page doesn't have is in the thread's linked posts with its preview
+            let (author, words) = match self.posts.iter().find(|p| p.id == r.id) {
+                Some(q) => (q.author.as_option().cloned(), quote_preview(&words_of(q))),
+                None => {
+                    let q = self.ctx.linked.posts.iter().find(|p| p.id == r.id)?;
+                    (q.author.as_option().cloned(), q.preview.split_whitespace().collect::<Vec<_>>().join(" "))
+                }
+            };
+            let who = author.map(|a| self.ctx.member_name(&a.id, &self.ctx.member_handle(&a.id, &a.name))).unwrap_or_else(|| "Someone".into());
+            Some((who, if words.is_empty() { "Deleted post".into() } else { words }))
         });
         let activity = self.activity.iter().find(|a| a.post.as_option().is_some_and(|p| p.id == post.id)).cloned();
-        Some(PostItem { post, activity, index: ix, show_header: !same_before || quote.is_some(), quote, ctx: self.ctx.clone() })
+        let selected = self.selected == Some(ix);
+        // a day's first post has the day over it (ThreadView.swift:1416), and its name and face
+        let new_day = (ix == 0 || fmt::date_of(at(&self.posts[ix - 1])) != fmt::date_of(at(&post))).then(|| fmt::day(at(&post), fmt::now()));
+        // a spawn's post is its card alone, and the post after one has its name and face (PostEntry.swift:48)
+        let spawn = |p: &Post| p.blocks.iter().any(|b| matches!(b.family, Some(next_board::pb::__buffa::oneof::block::Family::Spawn(_))));
+        let after_spawn = ix > 0 && spawn(&self.posts[ix - 1]);
+        // the first post you hadn't read has the "N new" line over it, and its name and face (PostEntry.swift:50)
+        let new_posts = self.new_mark.as_ref().filter(|(id, _)| *id == post.id).map(|(_, n)| *n);
+        let show_header = !spawn(&post) && (!same_before || after_spawn || quote.is_some() || new_day.is_some() || new_posts.is_some());
+        let in_side = self.side_of.is_some();
+        let side_replies = (in_side && ix == 0).then(|| self.posts.len().saturating_sub(1));
+        Some(PostItem { post, activity, index: ix, show_header, quote, selected, new_day, new_posts, in_side, side_replies, ctx: self.ctx.clone() })
     }
+}
+
+/// The first post you haven't read (ReadPlace.swift's firstUnread): walking back from the newest, the `unread`-th post
+/// by someone else, as the board counts unread. None when there's nothing new, or the count doesn't fit the posts.
+fn first_unread(posts: &[Post], unread: usize, mine: impl Fn(&Post) -> bool) -> Option<usize> {
+    if unread == 0 {
+        return None;
+    }
+    posts.iter().enumerate().rev().filter(|(_, p)| !mine(p)).nth(unread - 1).map(|(ix, _)| ix)
 }
 
 impl Focusable for ThreadView {
@@ -469,42 +553,77 @@ impl Render for ThreadView {
         let p = palette(cx);
         let me = cx.entity();
         let title = self.thread.as_ref().map(|t| t.title.clone()).unwrap_or_default();
+        let archived = self.thread.as_ref().is_some_and(|t| t.archived_at.as_option().is_some());
+        let where_ = self.where_line();
         // one line is its row; more fold into the pill, their rows above it while it's open
         let status = if status::folds(&self.status) {
             let open = status::pill_open(cx, &self.ctx.thread, &self.status);
-            let mut rows = if open { status::status_rows(&self.status, &self.ctx, &p) } else { vec![] };
-            rows.push(status::pill(&self.status, open, &self.ctx, &p));
+            let mut rows = if open { status::status_rows(&self.status, &self.ctx, p) } else { vec![] };
+            rows.push(status::pill(&self.status, open, &self.ctx, p));
             rows
         } else {
-            status::status_rows(&self.status, &self.ctx, &p)
+            status::status_rows(&self.status, &self.ctx, p)
         };
         div()
             .relative()
             .flex()
             .flex_col()
             .size_full()
-            .child(
+            // pinned above the posts: the title, then where the thread is (ThreadView.swift:546's titleBar), on the
+            // sky's top colour with a divider under it; a side thread has its own header instead (sides.rs)
+            .when(self.side_of.is_none(), |d| d.child(
                 div()
                     .flex()
-                    .items_baseline()
-                    .gap(rems(0.6))
-                    .px(rems(1.0))
-                    .py(rems(0.6))
+                    .flex_col()
+                    .gap(pt(6.))
+                    .px(pt(16.))
+                    .pt(pt(12.))
+                    .pb(pt(8.))
+                    .bg(p.top)
                     .border_b_1()
                     .border_color(p.edge)
-                    .child(div().text_size(rems(1.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(title))
-                    .child(div().text_size(rems(0.75)).text_color(p.dim).child(self.count_line())),
-            )
+                    .child(div().typed(TypeStyle::Title2, p).font_weight(gpui::FontWeight::BOLD).line_clamp(2).child(title))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(pt(6.))
+                            .typed(TypeStyle::Callout, p)
+                            .text_color(p.dim)
+                            .child(where_)
+                            .when(archived, |d| {
+                                // ThreadArchive.swift:188's ArchivedMark
+                                d.child(
+                                    div()
+                                        .px(pt(7.))
+                                        .py(pt(2.))
+                                        .rounded_full()
+                                        .bg(alpha(p.dim, 0.12))
+                                        .typed(TypeStyle::Caption, p)
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .child("Archived"),
+                                )
+                            }),
+                    ),
+            ))
             .child(
                 div().relative().flex_1().w_full().child(next_ui::track(&self.ctx.rects, A_ROOT)).child(
                 list(self.list.clone(), move |ix, _, cx| {
                     gpui::frame_stats::count("posts: item built");
                     let Some(item) = me.read(cx).item(ix) else { return div().into_any_element() };
-                    let selected = me.read(cx).selected == Some(ix);
+                    let selected = item.selected;
                     let el = post_view(&item, cx);
                     if selected {
+                        // picked with the keyboard: the accent at 12% behind it and a 3 pt bar down its leading edge,
+                        // over the row so nothing moves (MessageViews.swift:372)
                         let p = palette(cx);
-                        div().border_l_2().border_color(p.accent).child(el).into_any_element()
+                        div()
+                            .relative()
+                            .bg(alpha(p.accent, 0.12))
+                            .child(el)
+                            .child(div().absolute().left_0().top_0().bottom_0().w(pt(3.)).bg(p.accent))
+                            .into_any_element()
                     } else {
                         el
                     }
@@ -526,6 +645,23 @@ impl Render for ThreadView {
 
 fn text_of(p: &Post) -> String {
     next_board::post_text(p)
+}
+
+/// a post's words, as the server keeps them in its body: its text blocks, with no word for its other blocks
+fn words_of(p: &Post) -> String {
+    use next_board::pb::__buffa::oneof::block::Family;
+    let texts: Vec<&str> = p.blocks.iter().filter_map(|b| if let Some(Family::Text(t)) = &b.family { Some(t.markdown.as_str()) } else { None }).collect();
+    texts.join("\n")
+}
+
+/// A quote's words as the Mac shows them: the server's preview (conversations.py:151: markdown's * _ ` > # taken out,
+/// on one line, 140 characters with the last a "…" when it's longer), then the runs of spaces closed up
+/// (Replies.swift:45).
+pub fn quote_preview(text: &str) -> String {
+    let bare: String = text.chars().filter(|c| !matches!(c, '*' | '_' | '`' | '>' | '#')).map(|c| if c == '\n' { ' ' } else { c }).collect();
+    let bare = bare.trim();
+    let cut = if bare.chars().count() <= 140 { bare.to_string() } else { bare.chars().take(139).collect::<String>() + "…" };
+    cut.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 impl Screen for ThreadView {
@@ -843,6 +979,17 @@ mod tests {
     use super::*;
     use gpui::TestAppContext;
 
+    #[test]
+    fn a_quote_is_the_servers_preview() {
+        let md = "## What shipped\nMoved the thread list to **GPUI** and kept _every_ post block. See `next-posts`.\n> quoted";
+        assert_eq!(quote_preview(md), "What shipped Moved the thread list to GPUI and kept every post block. See next-posts. quoted");
+        let long = "word ".repeat(40);
+        let cut = quote_preview(&long);
+        assert_eq!(cut.chars().count(), 140, "139 characters and the …");
+        assert!(cut.ends_with('…'));
+        assert_eq!(quote_preview("  **  "), "", "only marks: nothing, which the line shows as Deleted post");
+    }
+
     #[gpui::test]
     fn every_block_draws_and_words_are_mapped(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "night"));
@@ -962,11 +1109,48 @@ mod tests {
         view.update(cx, |v, cx| v.open("thr_30003", cx));
         view.read_with(cx, |v, _| {
             assert_eq!(v.loading_line(), None, "some posts here");
-            assert_eq!(v.count_line(), "11 posts · loading older…");
+            assert!(v.where_line().contains(" · loading older…"), "{}", v.where_line());
         });
         fixture.borrow_mut().posts_coming.clear();
         view.update(cx, |v, cx| v.reload_quiet(cx));
-        view.read_with(cx, |v, _| assert_eq!((v.loading_line(), v.count_line().as_str()), (None, "11 posts")));
+        view.read_with(cx, |v, _| assert!(v.loading_line().is_none() && !v.where_line().contains("loading older"), "{}", v.where_line()));
+    }
+
+    /// The "N new" line (ReadPlace.swift's firstUnread): over the unread-th post by someone else, counting back from the
+    /// newest, so your own posts in between don't count. That post has its name and face; a count of 0, or one the posts
+    /// don't hold, puts no line, and another thread's opening takes it away.
+    #[gpui::test]
+    fn the_new_line_is_over_the_first_post_you_hadnt_read(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        let marked = |v: &ThreadView| (0..v.posts.len()).filter_map(|i| v.item(i)).filter_map(|it| it.new_posts.map(|n| (it.index, n, it.show_header))).collect::<Vec<_>>();
+        view.update(cx, |v, _| {
+            // the fixture ends with 10 posts by velocity, after 2 of mine ("james")
+            v.mark_new_in_draw(11);
+            let found = marked(v);
+            assert_eq!(found.len(), 1, "one line: {found:?}");
+            let (ix, n, header) = found[0];
+            assert_eq!(n, 11, "it says the thread's unread count");
+            assert!(header, "the first unread post has its name and face");
+            let mine = |p: &Post| p.author.as_option().is_some_and(|a| a.name == "james");
+            let after = &v.posts[ix..];
+            assert_eq!(after.iter().filter(|p| !mine(p)).count(), 11, "11 posts by others from it to the newest");
+            assert!(after.iter().any(mine), "your own posts in between were passed over");
+            assert!(!mine(&v.posts[ix]), "the line is over someone else's post");
+
+            v.mark_new_in_draw(0);
+            assert!(marked(v).is_empty(), "nothing new: no line");
+            v.mark_new_in_draw(10_000);
+            assert!(marked(v).is_empty(), "a count the posts don't hold: no line");
+        });
+        view.update(cx, |v, cx| {
+            v.mark_new_in_draw(3);
+            assert_eq!(marked(v).len(), 1);
+            v.open_in_draw("thr_30003", cx);
+            assert!(marked(v).is_empty(), "another thread opened: the line goes");
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
     }
 
     #[gpui::test]

@@ -43,6 +43,9 @@ pub struct TextRegion {
 
 pub type TextMap = Rc<RefCell<Vec<TextRegion>>>;
 
+/// where a post's events go: the app answers them (`ThreadView::on_event`)
+pub type Emit = Rc<dyn Fn(PostEvent, &mut App)>;
+
 /// What a click changes without asking the board: the tab in front, a list shown in full, a table's rows.
 #[derive(Default)]
 pub struct UiState {
@@ -64,7 +67,7 @@ pub struct PostCtx {
     /// the item h/l have ringed (ring.rs): its post's id and its own
     pub ring: RefCell<Option<(String, String)>>,
     images: RefCell<HashMap<String, Option<Arc<gpui::Image>>>>,
-    pub on_event: Rc<dyn Fn(PostEvent, &mut App)>,
+    pub on_event: Emit,
     /// asks the list to measure post `index` again (its height changed: a tab, "Show all")
     pub refresh: Rc<dyn Fn(usize, &mut App)>,
 }
@@ -116,6 +119,12 @@ impl PostCtx {
         self.linked.members.iter().find(|m| m.id == id).map(|m| m.handle.clone()).unwrap_or_else(|| name.to_string())
     }
 
+    /// a member's name as a post's header says it ("James Briggs"), else `fallback` (MessageViews.swift's
+    /// `author.name`)
+    pub fn member_name(&self, id: &str, fallback: &str) -> String {
+        self.linked.members.iter().find(|m| m.id == id && !m.name.is_empty()).map(|m| m.name.clone()).unwrap_or_else(|| fallback.to_string())
+    }
+
     pub fn member_is_agent(&self, id: &str) -> bool {
         self.linked.members.iter().any(|m| m.id == id && m.kind.to_i32() == 2)
     }
@@ -164,5 +173,16 @@ pub struct PostItem {
     pub show_header: bool,
     /// the post it answers, as "name: its first words"
     pub quote: Option<(String, String)>,
+    /// picked with the keyboard: its tasks' and links' chips show (at rest a post has none, MessageViews.swift:244)
+    pub selected: bool,
+    /// the first post of its day: "Today", "Yesterday", "Monday 3 November" in a divider over it
+    pub new_day: Option<String>,
+    /// the first post you hadn't read when the thread opened: the thread's unread count then, for the "N new" line
+    /// over it (ReadPlace.swift's NewPostsDivider)
+    pub new_posts: Option<usize>,
+    /// in a side thread's view: no "N replies ›" line under it (it's that thread); on its root, how many replies
+    /// follow, for the "N replies" rule under it (SideThread.swift:333)
+    pub in_side: bool,
+    pub side_replies: Option<usize>,
     pub ctx: Rc<PostCtx>,
 }

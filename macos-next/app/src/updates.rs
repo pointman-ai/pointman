@@ -9,7 +9,7 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, Context, Focusable, FontWeight, Window, div, prelude::*, rems};
+use gpui::{AnyElement, Context, Focusable, FontWeight, Window, div, prelude::*};
 use next_reply::looks;
 use next_theme::tokens::{Radius, TypeStyle, pt};
 use next_theme::palette;
@@ -204,7 +204,7 @@ impl Root {
             .rounded(pt(Radius::CHIP))
             .text_size(TypeStyle::Body.rems())
             .when(primary && armed, |d| d.bg(p.highlight).text_color(p.top))
-            .when(!primary || !armed, |d| d.bg(looks::quaternary(&p)))
+            .when(!primary || !armed, |d| d.bg(looks::control_fill(&p)))
             .when(armed, |d| d.cursor_pointer())
             .when(!armed, |d| d.text_color(p.dim))
             .child(track(&self.rects, A_UPDATE_OK))
@@ -215,20 +215,11 @@ impl Root {
                     cx.notify();
                 }
             }));
-        let sheet = div()
+        let sheet = super::sheets::sheet_card(&p)
             .id("update-prompt")
-            .relative()
             .w(pt(460.))
-            .mt(rems(2.))
             .p(pt(22.))
-            .flex()
-            .flex_col()
             .gap(pt(18.))
-            .rounded_lg()
-            .border_1()
-            .border_color(p.edge)
-            .bg(p.top)
-            .shadow_lg()
             .child(track(&self.rects, A_UPDATE))
             .child(
                 div()
@@ -246,7 +237,7 @@ impl Root {
                     .child(button),
             );
         // its own height, at the top: not stretched to the window's foot
-        Some(div().absolute().top_0().left_0().size_full().flex().justify_center().items_start().child(sheet).into_any_element())
+        Some(super::sheets::over_window(&p, sheet).into_any_element())
     }
 
     /// The prompt's nodes, while it's up: a dialog with its title and words, and its button.

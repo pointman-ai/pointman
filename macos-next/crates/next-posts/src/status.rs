@@ -5,16 +5,18 @@
 //! open, leaving the thread and coming back, until the set of lines changes.
 
 use std::collections::{BTreeSet, HashMap};
+use std::ops::Range;
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, FontWeight, Global, IntoElement, SharedString, div, prelude::*, rems};
+use gpui::{AnyElement, App, FontWeight, Global, HighlightStyle, IntoElement, SharedString, StyledText, div, prelude::*, rems};
 use next_board::StatusLine;
-use next_theme::Palette;
+use next_theme::tokens::{Fill, TypeStyle, Typed, alpha, pt};
+use next_theme::{Palette, icon};
 use next_ui::track;
 
 use crate::ctx::PostCtx;
 use crate::fmt;
-use crate::post::{A_PILL, A_STATUS0, avatar};
+use crate::post::{A_PILL, A_STATUS0, avatar, face};
 use crate::text::{MONO, with_alpha};
 
 /// A line's kind as the pill counts it, most urgent first: late with what it said it'd report, gone quiet (maybe
@@ -169,44 +171,102 @@ pub fn nothing_to_fold(lines: &[StatusLine]) -> &'static str {
     if lines.is_empty() { "No agent is at work here" } else { "Only one line here, already in full" }
 }
 
-/// The pill: up to three faces, the counts (the warm ones in the warm tint), and a chevron; filled in the accent
-/// while they're at work or waiting, in the warm tint and not filled when one may need a look.
+/// "1 stuck · 1 waiting · 1 working" as one line, and the parts in the warm tint: a warm count with the " · " before
+/// it, as ThreadStatus.swift's `counts` builds its AttributedString.
+pub fn count_line(lines: &[StatusLine]) -> (String, Vec<Range<usize>>) {
+    let (mut text, mut warm) = (String::new(), vec![]);
+    for (i, (k, n)) in counts(lines).into_iter().enumerate() {
+        let start = text.len();
+        if i > 0 {
+            text.push_str(" · ");
+        }
+        text.push_str(&k.count(n));
+        if k.warm() {
+            warm.push(start..text.len());
+        }
+    }
+    (text, warm)
+}
+
+/// a pill's face is 20 points across, and the next sits 6 points over it (`HStack(spacing: -6)`)
+const PILL_FACE: f32 = 20.;
+const PILL_STEP: f32 = 14.;
+/// each face is ringed 1.5 points out in what's behind it (`.padding(-1.5)`)
+const PILL_RING: f32 = 1.5;
+
+/// The pill (ThreadStatus.swift's `pill`): up to three faces, then the counts beside them, then the chevron at the
+/// end. Filled in the accent while they're at work or waiting; in the warm tint and not filled when one may need a
+/// look, with exclamationmark.circle before the counts.
 pub fn pill(lines: &[StatusLine], open: bool, ctx: &Rc<PostCtx>, p: &Palette) -> AnyElement {
     let warm = urgent(lines).is_some_and(Kind::warm);
-    let ink = if warm { p.text } else { p.ink };
-    let mut words = div().flex().items_center().gap(rems(0.25)).text_size(rems(0.875)).font_weight(FontWeight::MEDIUM);
-    for (i, (k, n)) in counts(lines).into_iter().enumerate() {
-        if i > 0 {
-            words = words.child(div().text_color(ink).child("·"));
-        }
-        words = words.child(div().text_color(if k.warm() { p.warm } else { ink }).child(k.count(n)));
-    }
-    let faces = div().flex().children(handles(lines).into_iter().take(3).enumerate().map(|(i, h)| {
-        avatar(&h, false, p).size(rems(1.25)).text_size(rems(0.62)).when(i > 0, |d| d.ml(rems(-0.375))).into_any_element()
-    }));
+    let tone = if warm { p.warm } else { p.accent };
+    let (text, hot) = count_line(lines);
+    let hot = hot.into_iter().map(|r| (r, HighlightStyle { color: Some(p.warm.into()), ..Default::default() }));
+    let counts = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(pt(4.))
+        .when(warm, |d| d.child(icon("exclamationmark.circle").size(TypeStyle::Caption.size()).weight(FontWeight::SEMIBOLD).color(p.warm)))
+        .child(
+            div()
+                .whitespace_nowrap()
+                .typed(TypeStyle::Callout, p)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(if warm { p.text } else { p.ink })
+                .child(StyledText::new(text).with_highlights(hot)),
+        );
+    // the faces sit in a box as wide as they are together, so the counts start after the last one
+    let shown: Vec<String> = handles(lines).into_iter().take(3).collect();
+    let ring = if warm { p.top } else { p.accent };
+    let faces = div()
+        .relative()
+        .flex_none()
+        .w(pt(PILL_FACE + PILL_STEP * shown.len().saturating_sub(1) as f32))
+        .h(pt(PILL_FACE))
+        .children(shown.iter().enumerate().map(|(i, who)| {
+            let id = lines.iter().find_map(|l| l.member.as_option().filter(|m| m.name == *who).map(|m| m.id.clone())).unwrap_or_default();
+            let handle = ctx.member_handle(&id, who);
+            // a line's member the thread doesn't know is an agent's, as its row draws it
+            let agent = ctx.member_is_agent(&id) || ctx.member_handle(&id, "").is_empty();
+            div()
+                .absolute()
+                .left(pt(PILL_STEP * i as f32 - PILL_RING))
+                .top(pt(-PILL_RING))
+                .size(pt(PILL_FACE + 2. * PILL_RING))
+                .rounded_full()
+                .bg(ring)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(face(&handle, &ctx.member_name(&id, who), agent, PILL_FACE, p))
+        }));
     let (thread, lines2) = (ctx.thread.clone(), lines.to_vec());
     div()
         .id("status-pill")
         .relative()
         .w_full()
         .max_w(rems(41.0))
-        .min_h(rems(2.5))
+        .min_h(pt(40.))
         .flex()
         .items_center()
-        .gap(rems(0.5))
-        .px(rems(0.875))
-        .py(rems(0.5))
+        .gap(pt(8.))
+        .px(pt(14.))
+        .py(pt(8.))
         .rounded_full()
-        .bg(if warm { with_alpha(p.warm, 0.1) } else { p.accent })
+        .bg(if warm { alpha(tone, Fill::CARD) } else { tone })
         .border_1()
-        .border_color(if warm { with_alpha(p.warm, 0.4) } else { with_alpha(p.accent, 0.0) })
+        .border_color(if warm { alpha(tone, Fill::EDGE) } else { alpha(tone, 0.) })
         .cursor_pointer()
         .child(track(&ctx.rects, A_PILL))
-        .child(faces)
-        .when(warm, |d| d.child(div().text_color(p.warm).font_weight(FontWeight::SEMIBOLD).text_size(rems(0.8)).child("⚠")))
-        .child(words)
+        .child(div().flex().flex_none().items_center().gap(pt(8.)).child(faces).child(counts))
         .child(div().flex_1())
-        .child(div().text_size(rems(0.75)).text_color(with_alpha(ink, 0.8)).child(if open { "⌄" } else { "⌃" }))
+        .child(
+            icon(if open { "chevron.down" } else { "chevron.up" })
+                .size(TypeStyle::Caption.size())
+                .weight(FontWeight::SEMIBOLD)
+                .color(if warm { p.dim } else { alpha(p.ink, 0.8) }),
+        )
         .on_click(move |_, _, cx| {
             toggle_pill(cx, &thread, &lines2);
         })
@@ -314,6 +374,16 @@ mod tests {
         assert_eq!(summary(&more), "1 late · 1 offline · 2 waiting · 1 working");
         assert_eq!(urgent(&more), Some(Kind::Late));
         assert_eq!(handles(&more)[..2], ["typesinbox".to_string(), "cairn".to_string()], "the most urgent's faces first");
+    }
+
+    #[test]
+    fn the_warm_counts_take_their_dot_with_them() {
+        let lines = vec![line("a", "STATE_OVERDUE"), line("b", "STATE_QUIET"), line("c", "STATE_WAITING")];
+        let (text, warm) = count_line(&lines);
+        assert_eq!(text, "1 late · 1 stuck · 1 waiting");
+        let parts: Vec<&str> = warm.iter().map(|r| &text[r.clone()]).collect();
+        assert_eq!(parts, ["1 late", " · 1 stuck"]);
+        assert_eq!(count_line(&three()).1.len(), 1, "only the late count is warm");
     }
 
     #[test]
