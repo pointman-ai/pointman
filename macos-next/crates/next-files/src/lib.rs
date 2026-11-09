@@ -1805,8 +1805,8 @@ impl FilesView {
                     .child(div().typed(TypeStyle::Caption, &p).text_color(p.dim).truncate().child(item.detail())),
             )
             .on_click(cx.listener(move |v, _: &ClickEvent, _, cx| v.select(ix, cx)));
-        // the gap between rows
-        div().pb_0p5().child(row).into_any_element()
+        // rows touch, as a list's do: the row is the whole item, so what's drawn whole and what the list scrolls to agree
+        row.into_any_element()
     }
 
     fn left(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1946,16 +1946,13 @@ impl FilesView {
         let kind = kind_name(f);
         let main_r = main(v);
         let path = main_r.and_then(|r| self.media(r));
-        // a preview fills the pane, its padding aside, and the rest is a scroll below it: max(360, the pane's height
-        // less 40), radius 12, no edge (AssetDetailView.swift:117-148)
-        let rem = f32::from(window.rem_size());
-        let pane = f32::from(self.page.bounds().size.height);
-        let least = rem * 360. / 16.;
-        let tall = if pane > 0. { (pane - rem * 40. / 16.).max(least) } else { least };
+        // radius 12 and no edge, as AssetDetailView.swift:117-148 draws it. Its height stays Next's 24 rem, so the page's
+        // own buttons (Compare, More, Delete) stay on screen above the fold: Swift's preview fills the pane (max(360, its
+        // height less 40)) and puts them below it
         let boxed = |d: gpui::Div| {
             d.relative()
                 .w_full()
-                .h(px(tall))
+                .h(rems(24.))
                 .flex_none()
                 .rounded(pt(Radius::CARD))
                 .overflow_hidden()
@@ -2075,6 +2072,7 @@ impl FilesView {
                 boxed(div()).child(self.slot(native::Content::Video(path))).into_any_element()
             }
             "document" if main_r.is_some_and(|r| r.mime == "application/pdf") => boxed(div())
+                .h(rems(30.))
                 .bg(p.surface)
                 .child(self.slot(native::Content::Pdf(path)))
                 .into_any_element(),
