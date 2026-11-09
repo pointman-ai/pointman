@@ -33,6 +33,12 @@ pub fn test_board_row(facts: Option<&next_live::test_board::Facts>) -> Option<ne
     })
 }
 
+/// Whether the app comes to the front at launch, from `POINTMAN_NEXT_NO_ACTIVATE`: "1" (or "true", "yes") keeps it
+/// behind, taking no focus, for a copy launched to take a still on a Mac someone is working on.
+pub fn activates_at_launch(no_activate: Option<&str>) -> bool {
+    !matches!(no_activate.map(str::trim), Some("1" | "true" | "yes"))
+}
+
 /// Every key pressed in the main window goes to its key monitor (`Root::on_key`) first, before the window's own
 /// actions. Only the main window's keys: another window (Settings) has keys of its own, and j there is its, not the
 /// sidebar's.
@@ -46,6 +52,19 @@ pub fn monitor_keys(root: Entity<Root>, window: WindowId, cx: &mut App) -> Subsc
             cx.stop_propagation();
         }
     })
+}
+
+#[cfg(test)]
+mod launch_tests {
+    #[test]
+    fn it_comes_to_the_front_unless_told_not_to() {
+        assert!(super::activates_at_launch(None), "unset: to the front");
+        assert!(super::activates_at_launch(Some("0")));
+        assert!(super::activates_at_launch(Some("")));
+        for no in ["1", "true", "yes", " 1 "] {
+            assert!(!super::activates_at_launch(Some(no)), "{no:?}: stays behind");
+        }
+    }
 }
 
 #[cfg(test)]

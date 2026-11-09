@@ -103,7 +103,10 @@ fn main() {
                 if let Some(url) = sign_in {
                     root.open_sign_in(url, std::sync::Arc::new(next_live::sign_in::ThisMac), window, cx);
                 }
-                cx.activate(true);
+                // (POINTMAN_NEXT_NO_ACTIVATE=1: a copy for a still stays behind the person's windows, taking no focus)
+                if pointman_next::activates_at_launch(std::env::var("POINTMAN_NEXT_NO_ACTIVATE").ok().as_deref()) {
+                    cx.activate(true);
+                }
             })
             .unwrap();
         // every key in this window goes to its key monitor first
