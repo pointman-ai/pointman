@@ -8,7 +8,7 @@ use serde_json::json;
 
 use next_board::pb;
 
-use crate::{Shared, call};
+use crate::{Shared, call_as, failed};
 
 /// This Mac's time zone as an IANA name, where its day starts (GetToday's `tz`, as the Swift app sends
 /// TimeZone.current.identifier): TZ when it names one, else the zone /etc/localtime points into, else UTC.
@@ -27,11 +27,21 @@ fn zone_from(tz: Option<&str>, localtime: Option<&std::path::Path>) -> String {
         .unwrap_or_else(|| "UTC".into())
 }
 
-/// Today as core builds it now: every section of yours, in your order.
+/// Today as core builds it now: every section of yours, in your order. Its load (`today_load`) is Loaded once it's in,
+/// Failed when GetToday fails (the Today here stays).
 pub(crate) fn today_of(shared: &Shared, client: &Client) -> Result<(), String> {
-    let got: pb::GetTodayResponse = call(client, "GetToday", json!({"tz": zone()}))?;
-    shared.state.lock().unwrap().today = got.today.as_option().cloned();
-    Ok(())
+    match call_as::<pb::GetTodayResponse>(client, "GetToday", json!({"tz": zone()})) {
+        Ok(got) => {
+            let mut st = shared.state.lock().unwrap();
+            st.today = got.today.as_option().cloned();
+            st.today_load = Some(next_board::ListLoad::Loaded);
+            Ok(())
+        }
+        Err(e) => {
+            shared.state.lock().unwrap().today_load = Some(failed(&e));
+            Err(e.to_string())
+        }
+    }
 }
 
 #[cfg(test)]
@@ -45,6 +55,42 @@ mod tests {
 
     use super::*;
     use crate::LiveBoard;
+
+    /// Today's load: Loading until core answers, Loaded once Today is in; a GetToday core refuses is Failed in its words.
+    #[test]
+    fn todays_load_is_loading_then_loaded_or_failed_in_cores_words() {
+        use next_board::ListLoad;
+        let refuse = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let r2 = refuse.clone();
+        let (url, _) = next_device::stand_in::core(move |method, path, _| {
+            let (route, _) = path.split_once('?').unwrap_or((path, ""));
+            match (method, route) {
+                ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                ("GET", r) if r.ends_with("/today") && r2.load(std::sync::atomic::Ordering::SeqCst) => {
+                    (503, json!({"error": {"code": "unavailable", "message": "Today is being rebuilt"}}))
+                }
+                ("GET", r) if r.ends_with("/today") => (200, json!({"today": {"sections": [{"id": "todos", "title": "Todos"}]}})),
+                _ => (200, json!({})),
+            }
+        });
+        let b = LiveBoard::open(&url, "tok");
+        assert_eq!(b.today_load(), ListLoad::Loading);
+        let _ = b.today();
+        let end = std::time::Instant::now() + Duration::from_secs(20);
+        while b.today_load() != ListLoad::Loaded {
+            assert!(std::time::Instant::now() < end, "never loaded: {:?}", b.today_load());
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        refuse.store(true, std::sync::atomic::Ordering::SeqCst);
+        b.shared.want(crate::Want::Today);
+        let end = std::time::Instant::now() + Duration::from_secs(30);
+        while b.today_load() == ListLoad::Loaded {
+            assert!(std::time::Instant::now() < end, "never failed");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        assert_eq!(b.today_load(), ListLoad::Failed { why: "Today is being rebuilt".into(), offline: false });
+        assert!(b.today().is_some(), "the Today here stays");
+    }
 
     #[test]
     fn the_zone_is_tzs_else_the_one_localtime_points_into_else_utc() {

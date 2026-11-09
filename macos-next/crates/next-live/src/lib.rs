@@ -162,6 +162,8 @@ struct State {
     today_sections: Option<Vec<String>>,
     /// Today as core built it (GetToday); None until it's read
     today: Option<pb::Today>,
+    /// how the last GetToday went (`today_load`); None: core hasn't answered yet (Loading)
+    today_load: Option<ListLoad>,
     /// your `app.panes.terminal.*` (GetConfig); app.toml's defaults until core has said
     terminal_config: next_board::TerminalConfig,
     /// your `app.mac.updates` (GetConfig); None until core has said (on, app.toml's default)
@@ -1183,6 +1185,11 @@ impl Board for LiveBoard {
 
     fn threads_load(&self, channel: &str) -> ListLoad {
         self.shared.state.lock().unwrap().thread_loads.get(channel).cloned().unwrap_or(ListLoad::Loading)
+    }
+
+    /// Loading until core first answers GetToday; Failed (why, offline) when one fails, Today as it was still shown.
+    fn today_load(&self) -> ListLoad {
+        self.shared.state.lock().unwrap().today_load.clone().unwrap_or(ListLoad::Loading)
     }
 
     fn projects_load(&self) -> ListLoad {
@@ -2563,9 +2570,10 @@ mod tests {
     }
 
     /// A stand-in core with `channels` channels whose threads take `threads_ms` to list (the first load), and one thread,
-    /// thr_9, of `posts` posts (post_1 the oldest) that take `posts_ms` a page, newest first or oldest first as asked.
+    /// thr_9, of `posts` posts (post_1 the oldest) that take `posts_ms` a page, newest first or oldest first as asked. It
+    /// answers calls at once, as core does: the first load's ListThreads (six at a time) don't hold up a thread's posts.
     fn slow_core(channels: usize, threads_ms: u64, posts: usize, posts_ms: u64) -> (String, next_device::stand_in::Seen) {
-        next_device::stand_in::core(move |method, path, _| {
+        next_device::stand_in::core_parallel(move |method, path, _| {
             let (route, query) = path.split_once('?').unwrap_or((path, ""));
             let arg = |key: &str| {
                 query.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| k.ends_with(key)).map(|(_, v)| v.to_string()))
@@ -2614,7 +2622,7 @@ mod tests {
     /// and a minute for the first load's threads), blank all the while.
     #[test]
     fn a_long_thread_opens_on_its_newest_posts_after_one_call_and_its_older_ones_follow() {
-        let (url, seen) = slow_core(3, 1_000, 450, 150);
+        let (url, seen) = slow_core(3, 3_000, 450, 150);
         let b = LiveBoard::open(&url, "tok");
         let clicked = std::time::Instant::now();
         assert!(b.posts("thr_9").is_empty(), "nothing here yet: asked");
