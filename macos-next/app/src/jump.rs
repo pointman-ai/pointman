@@ -121,7 +121,7 @@ fn plural(n: i32, noun: &str) -> String {
 
 /// A channel's or a DM's row (Jump.channel): a channel by its name beside its # (no second #), a DM by the name of who
 /// it's with, whose face it shows.
-fn channel_item(c: &next_board::Channel, me: &str) -> Item {
+fn channel_item(c: &next_board::Channel, me: &str, people: &[next_board::Member]) -> Item {
     let dm = c.kind.as_known() == Some(next_board::pb::channel::Kind::KIND_DM);
     let news = if c.mentions > 0 {
         format!("@{} · ", c.mentions)
@@ -131,9 +131,11 @@ fn channel_item(c: &next_board::Channel, me: &str) -> Item {
         String::new()
     };
     let what = if dm { DM.to_string() } else { plural(c.thread_count, "thread") };
-    let other = c.members.iter().find(|m| m.handle != me).or(c.members.first());
-    let title = match other {
-        Some(m) if dm && !m.name.is_empty() => m.name.clone(),
+    // the channel's members are refs, by handle: the person's name is the board's
+    let other = c.members.iter().find(|m| m.name != me).or(c.members.first());
+    let name = other.and_then(|r| people.iter().find(|m| m.handle == r.name || (!r.id.is_empty() && m.id == r.id))).map(|m| m.name.clone());
+    let title = match name {
+        Some(n) if dm && !n.is_empty() => n,
         _ => next_board::title(c),
     };
     Item { id: format!("channel-{}", c.id), title, detail: news + &what, target: Target::Channel(c.id.clone()) }
@@ -150,10 +152,11 @@ pub fn items(b: &dyn Board, query: &str) -> Vec<Item> {
     let q = query.trim();
     let channels = b.channels();
     let me = b.me();
+    let people = b.members();
     let inbox = || Item { id: "inbox".into(), title: "Inbox".into(), detail: "Mentions, DMs and replies".into(), target: Target::Inbox };
     if q.is_empty() {
         let (fresh, rest): (Vec<_>, Vec<_>) = channels.iter().partition(|c| c.unread > 0);
-        return std::iter::once(inbox()).chain(fresh.into_iter().chain(rest).take(9).map(|c| channel_item(c, &me))).collect();
+        return std::iter::once(inbox()).chain(fresh.into_iter().chain(rest).take(9).map(|c| channel_item(c, &me, &people))).collect();
     }
     // what's here: a thread's number, the Inbox, channels and DMs, people, actions
     let mut local: Vec<(i32, Item)> = vec![];
@@ -165,7 +168,7 @@ pub fn items(b: &dyn Board, query: &str) -> Vec<Item> {
     }
     for c in &channels {
         if let Some(s) = score(&next_board::title(c), q) {
-            local.push((s, channel_item(c, &me)));
+            local.push((s, channel_item(c, &me, &people)));
         }
     }
     let dm_with: Vec<String> = channels
