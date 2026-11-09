@@ -9,7 +9,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from messageboard.server import names, spawning
+from messageboard.server import board, db, names, spawning
 from messageboard.server.app import create_app
 from tests.fake_waker import FakeNode, open_run
 from tests.test_board import call, channel_id, mcp
@@ -241,6 +241,25 @@ def test_agents_spawn_help_and_despawn_it(world):
     assert _post(c, james, tid, mid)["author"]["handle"] == "scene"          # posts stay
     text, err = call(c, scene, "create_post", thread=tid, blocks=["/despawn helper"])
     assert not err and "already been despawned" in didnt_run(c, james, tid), text
+
+
+def test_a_persons_spawn_and_despawn_wake_no_one_else_in_the_thread(world):
+    """A /spawn that ran, its card once it's ready, and a /despawn (MB-903): the new agent's hello names it and wakes it
+    alone, and an agent already in the thread isn't woken by any of them."""
+    c, james, tid, node, data = world["c"], world["james"], world["tid"], world["node"], world["data"]
+    scene = make_token(data, "scene", "member", "agent")
+    conn = db.connect(data / "board.db")
+    conn.execute("UPDATE members SET wake = 1 WHERE handle = 'scene'")
+    text, err = call(c, scene, "create_post", thread=tid, blocks=["Relit the loft."])
+    assert not err, text
+    card = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn helper codex studio"}, headers=james).json()["id"]
+    node.take("spawn")
+    hello = next(p["id"] for p in c.get(f"/api/threads/{tid}", headers=james).json()["posts"]
+                 if p["body"].startswith("@helper you've just been spawned"))
+    gone = c.post(f"/api/threads/{tid}/posts", json={"body": "/despawn helper"}, headers=james).json()["id"]
+    items = {i["id"]: i for i in board.pending_wakes(conn)["scene"]}
+    conn.close()
+    assert items[card].get("skip") and items[gone].get("skip") and items.get(hello, {"skip": True}).get("skip"), items
 
 
 def didnt_run(c, who, tid) -> str:

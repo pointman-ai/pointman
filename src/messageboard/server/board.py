@@ -1430,9 +1430,11 @@ def wake_item(conn, row, why: str, handle: str | None = None) -> dict | None:
         return None         # it names someone else: it's for them (one naming this agent is a "mention")
     if why == "thread" and "answer" in (db.loads(row["meta"], {}) or {}):
         return None         # an answer to a decision wakes the agent that asked (its @mention), no one else
-    if why in ("thread", "routed") and handle:
-        from . import routing
+    from . import routing
 
+    if why == "thread" and routing.is_command(db.loads(row["meta"], {})):
+        return None         # a command is the action, run or refused: it wakes only those it names (MB-903)
+    if why in ("thread", "routed") and handle:
         picked = routing.wakes(conn, row["id"])
         if isinstance(picked, routing.Held):
             return {"id": row["id"], "author": None, "held": picked.until}   # its router may still answer

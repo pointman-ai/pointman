@@ -402,6 +402,9 @@ def attempt(c: sqlite3.Connection, p, text: str, thread_id: int | None, channel_
     return mid, None
 
 
+REFUSED = {"refused_command": True}       # the meta of a refused command's words: they wake no one (routing.is_command)
+
+
 def refused(c: sqlite3.Connection, post_id: int, why: str) -> None:
     """@board's "Didn't run: …" under a post, in its side thread, so the agents in the thread see what the sender's
     screen shows as "Not sent". Its @s are broken so the words wake no one."""
@@ -650,7 +653,7 @@ def post_thread(ch: str, body: NewThread, request: Request, idempotency_key: str
                            ctx=request.app.state.ctx)
         if mid is None:
             mid = board.post(c, channel["id"], p.member_id, body.text, title=body.title, attachments=attachments,
-                             item_id=item, blocks=body.blocks, rows=rows)
+                             item_id=item, blocks=body.blocks, rows=rows, meta=REFUSED if why else None)
             if then is not None:
                 then(mid)
             if why:
@@ -858,7 +861,8 @@ def post_reply(thr: str, body: NewPost, request: Request, idempotency_key: str |
         if mid is None:
             mid = board.post(c, root["channel_id"], author or p.member_id, body.text, thread_id=root["id"],
                              attachments=attachments, reply_to=reply_to, side_of=side_of, side=body.side,
-                             also_in_thread=body.also_in_thread, item_id=item, blocks=body.blocks, rows=rows)
+                             also_in_thread=body.also_in_thread, item_id=item, blocks=body.blocks, rows=rows,
+                             meta=REFUSED if why else None)
             if then is not None:
                 then(mid)
             if why:

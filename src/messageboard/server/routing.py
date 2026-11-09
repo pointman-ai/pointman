@@ -79,6 +79,7 @@ EARLIER = {"v3": 10}        # the most earlier posts each input shows (bench_pla
 P1 = json.loads(Path(__file__).with_name("routing_p1.json").read_text(encoding="utf-8"))
 FEATS = ("last", "reply", "recency", "count", "named", "wrec", "hours")  # P1's signals, after the model's two (combine)
 HOURS_MAX = 72              # `hours` is capped here, and an agent with no post in the thread counts as this long ago
+COMMAND_POSTS = frozenset({"pin", "spawn", "github_watch", "refused_command"})     # is_command
 
 
 def wakeable(conn) -> dict[str, dict]:
@@ -92,13 +93,17 @@ def describe(member: dict) -> str:
     return " ".join((member.get("description") or member["handle"]).split())[:220]
 
 
+def is_command(meta: dict | None) -> bool:
+    """Whether a post (its meta) is a command's: what one posted, or the words of one refused. By what the command
+    left, not by a leading "/": a post that only starts with one (a file's path) is an ordinary post."""
+    return bool(COMMAND_POSTS & set(meta or {}))
+
+
 def plan(conn, message_id: int) -> dict | None:
     """What routing would consider for a post: None if it's not one routing decides (a mention, a DM,
     an agent's post, a command)."""
     m = conn.execute("SELECT * FROM messages WHERE id = ?", (message_id,)).fetchone()
-    if m is None or m["deleted"] or m["kind"] != "message" or (m["body"] or "").lstrip().startswith("/"):
-        return None
-    if {"pin", "spawn", "github_watch"} & set(db.loads(m["meta"], {}) or {}):   # what a /pin, /spawn, /github posted
+    if m is None or m["deleted"] or m["kind"] != "message" or is_command(db.loads(m["meta"], {})):
         return None
     author = conn.execute(f"SELECT *, {names.member_machines()} FROM members WHERE id = ?",
                           (m["author_id"],)).fetchone()

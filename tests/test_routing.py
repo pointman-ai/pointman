@@ -789,3 +789,56 @@ def test_a_row_asked_before_p1_v2_gets_no_decision(env, monkeypatch):
     row = logged(env, asked)
     assert row["error"] == "asked before P1 v2: its row has no hours, wrec" and row["pick"] is None
     assert row["decided_by"] == "no answer"
+
+
+def in_a_thread_with_agents(env):
+    tid = thread(env)
+    reply(env, tid, "Relit the loft.", "scene")
+    reply(env, tid, "Cut is ready.", "editor")
+    return tid
+
+
+def said_by_james(env, tid, words):
+    """A person's main-stream post made as the apps make it, so a refused command stays in the thread (MB-718)."""
+    text, err = call(env["c"], env["james"], "create_post", thread=tid, blocks=[words])
+    assert not err, text
+    return num(line(text, "id"))
+
+
+def test_a_command_that_ran_or_was_refused_wakes_no_one_in_the_thread(env):
+    """MB-903 (James's /spawn in thread 25460 [44684] started a run for most of its 100 agents): a command is the
+    action. What it leaves in the thread, or its words when it's refused, is not for the agents there."""
+    tid = in_a_thread_with_agents(env)
+    assert wake_state(env, said_by_james(env, tid, "what's the latest?")) == {"scene": "skip", "editor": "wakes"}
+    refused = said_by_james(env, tid, "/spawn scene codex")                     # scene exists: "Didn't run"
+    assert "already exists" in env["conn"].execute("SELECT body FROM messages WHERE reply_to = ?", (refused,)).fetchone()[0]
+    assert routing.plan(env["conn"], refused) is None
+    assert wake_state(env, refused) == {"scene": "skip", "editor": "skip"}
+    pin = reply(env, tid, "/pin https://example.com docs")                      # one that ran, through the same door
+    assert wake_state(env, pin) == {"scene": "skip", "editor": "skip"}
+
+
+@pytest.mark.parametrize("key", sorted(routing.COMMAND_POSTS))
+def test_each_post_a_command_leaves_wakes_no_one_in_the_thread(env, key):
+    tid = in_a_thread_with_agents(env)
+    with db.transaction(env["conn"]):
+        mid = board.post(env["conn"], env["general"], james_id(env), "🛑 Despawned **writer**", thread_id=tid,
+                         kind="spawn" if key == "spawn" else "message", meta={key: {"action": "x"}})
+    assert routing.plan(env["conn"], mid) is None
+    assert wake_state(env, mid) == {"scene": "skip", "editor": "skip"}
+
+
+def test_a_refused_command_still_wakes_who_it_names(env):
+    tid = in_a_thread_with_agents(env)
+    mid = said_by_james(env, tid, "/spawn scene codex\n@editor can you take this?")
+    assert "already exists" in env["conn"].execute("SELECT body FROM messages WHERE reply_to = ?", (mid,)).fetchone()[0]
+    assert wake_state(env, mid)["editor"] == "wakes"
+    assert wake_state(env, mid).get("scene") != "wakes"
+
+
+@pytest.mark.parametrize("words", ["/Users/james/loft/notes.txt is the one to read", "/nosuchcommand what now?"])
+def test_a_post_that_only_starts_with_a_slash_wakes_as_an_ordinary_post(env, words):
+    tid = in_a_thread_with_agents(env)
+    mid = said_by_james(env, tid, words)
+    assert routing.plan(env["conn"], mid)["rules"] == ["editor"]
+    assert wake_state(env, mid) == {"scene": "skip", "editor": "wakes"}

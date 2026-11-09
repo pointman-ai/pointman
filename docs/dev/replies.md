@@ -60,7 +60,9 @@ each with its root, the newest reply, its unread count and done.
 An agent wakes on the same rules: an @mention, a DM, a reply to its post, or a post in a side thread it
 follows. One rule stays as now, so no conversation goes quiet: **a person's main-stream post** with no
 reply link and no mention wakes the agents in that thread, as today. A reply in a side thread wakes only
-those who follow it.
+those who follow it. **A command** isn't one of those posts: what it leaves in the thread (a `/spawn` card, a pin), or
+its words when it's refused, wakes only the agents it @mentions. A post that only starts with `/`, such as a file's
+path, is an ordinary post.
 
 **Which of the thread's agents** that main-stream post wakes is decided (routing.py): with the router on the
 nodes (`MB_ROUTER_NODES`, JEV-58), its wakes wait up to 10 s for the node's answer, then its pick wakes, with
