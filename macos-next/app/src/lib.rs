@@ -122,7 +122,7 @@ mod open_tests {
     #[test]
     fn unset_or_unknown_opens_nothing() {
         assert_eq!(super::opens_at_launch(None), None);
-        for v in ["", "Jump", "settings", "new_thread", "1"] {
+        for v in ["", "Jump", "Settings", "new_thread", "1"] {
             assert_eq!(super::opens_at_launch(Some(v)), None, "{v:?}");
         }
         assert_eq!(super::opens_at_launch(Some(" jump ")), Some("go.jump"), "spaces around it are fine");
