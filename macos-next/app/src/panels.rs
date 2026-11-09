@@ -2166,7 +2166,7 @@ impl Root {
         .detach();
     }
 
-    /// A sidebar row's panel (Pinned, Machines, Extensions; the Mac app's panelRow, Panels.openList): the panel showing it comes
+    /// A sidebar row's panel (Pinned, Machines, Extensions, Inbox, Needs you; the Mac app's panelRow, Panels.openList): the panel showing it comes
     /// forward with the keys, else a new one opens beside the focused panel on its roomier side, with the keys. From a
     /// screen (Traces, Files…) the window first goes back to its panels, where it was.
     pub fn open_side_panel(&mut self, which: super::sidebar::SidePanel, window: &mut Window, cx: &mut Context<Self>) {
@@ -2176,6 +2176,8 @@ impl Root {
             SidePanel::Pinned => matches!(p, Some(Panel::Pinned(_))),
             SidePanel::Machines => matches!(p, Some(Panel::Machines(_))),
             SidePanel::Extensions => matches!(p, Some(Panel::Panes(_))),
+            SidePanel::Inbox => matches!(p, Some(Panel::Inbox)),
+            SidePanel::NeedsYou => matches!(p, Some(Panel::NeedsYou)),
         };
         let there = self.panels.tiles.leaves().iter().find(|t| shows(t.content.key().and_then(|k| self.panels.held.get(&k)))).map(|t| t.id);
         match there {
@@ -2188,6 +2190,8 @@ impl Root {
                     SidePanel::Pinned => Kind::Pinned,
                     SidePanel::Machines => Kind::Machines,
                     SidePanel::Extensions => Kind::Extensions,
+                    SidePanel::Inbox => Kind::Inbox,
+                    SidePanel::NeedsYou => Kind::NeedsYou,
                 };
                 let Some(panel) = self.make_panel(kind, window, cx) else { return };
                 let axis = self.room_for_new();
@@ -3945,6 +3949,49 @@ mod tests {
         assert!(matches!(root.read_with(cx, |r, _| r.rows[machines].clone()), sidebar::Row::Panel { badge: Some(2), .. }));
         assert_eq!(Store::File(f.clone()).seen_at(), at);
         let _ = std::fs::remove_file(&seen);
+    }
+
+    /// The sidebar's Inbox and Needs you rows open their lists in panels, as the Mac app's (`panelRow(.list(.inbox))`):
+    /// clicked, each opens beside the thread with the keys; ↩ on Inbox's row again brings that panel forward, not
+    /// another; the middle column stays where it was.
+    #[gpui::test]
+    fn the_sidebars_inbox_and_needs_you_rows_open_their_panels(cx: &mut TestAppContext) {
+        use next_ui::accesskit::{ActionRequest, TreeId};
+        let f = temp("inbox-rows");
+        let (root, cx) = open(cx);
+        cx.update(|window, cx| root.update(cx, |r, cx| r.restore_panels(Store::File(f.clone()), window, cx)));
+        draw(cx);
+        let place = root.read_with(cx, |r, _| r.place.clone());
+        let row = |root: &Entity<Root>, cx: &mut VisualTestContext, t: &str| root.read_with(cx, |r, _| r.rows.iter().position(|x| x.title() == t)).unwrap();
+        let click = |n: usize| ActionRequest { action: A11yAction::Click, target_tree: TreeId::ROOT, target_node: NodeId(super::super::A_SIDE_ROW + n as u64), data: None };
+        let inbox = row(&root, cx, "Inbox");
+        root.update(cx, |r, cx| assert!(next_ui::a11y::Screen::act(r, &click(inbox), cx)));
+        draw(cx);
+        root.read_with(cx, |r, _| {
+            assert!(matches!(r.panels.focused_panel(), Some(Panel::Inbox)), "an Inbox panel, focused");
+            assert_eq!(r.panels.count(), 2, "beside the thread");
+            assert_eq!(r.area, Area::Thread, "with the keys");
+        });
+        let needs = row(&root, cx, "Needs you");
+        root.update(cx, |r, cx| assert!(next_ui::a11y::Screen::act(r, &click(needs), cx)));
+        draw(cx);
+        root.read_with(cx, |r, _| {
+            assert!(matches!(r.panels.focused_panel(), Some(Panel::NeedsYou)), "a Needs you panel, focused");
+            assert_eq!(r.panels.count(), 3);
+        });
+        // ↩ on Inbox's row: the Inbox panel there comes forward
+        root.update_in(cx, |r, window, cx| {
+            r.area = Area::Sidebar;
+            r.cursor = inbox;
+            assert!(r.run("sidebar.open", window, cx), "↩ on the row");
+        });
+        draw(cx);
+        root.read_with(cx, |r, _| {
+            assert!(matches!(r.panels.focused_panel(), Some(Panel::Inbox)), "↩: the Inbox panel, brought forward");
+            assert_eq!(r.panels.count(), 3, "not another");
+            assert_eq!(r.place, place, "the middle column stays");
+        });
+        let _ = std::fs::remove_file(&f);
     }
 
     /// A launch opens its sidebar on the items the last one read from your settings, while the board hasn't read them
