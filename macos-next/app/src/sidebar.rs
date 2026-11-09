@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 
-use next_board::{Board, is_dm, title};
+use next_board::{Board, ListLoad, is_dm, title};
 
 /// Where the sidebar can take the middle column.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -94,9 +94,11 @@ impl Row {
 
 /// The rows, top to bottom, for what's folded: your sidebar's items in your order (`app.sidebar.items`; the Mac app's
 /// `ForEach(layout.shown) { part($0) }`, MainWindow.swift:612), Swift's default ones when you haven't said, Today alone
-/// for none. Projects and Board are headings with what's under them. `machines` is Machines' count
-/// (next_machines::badge_of: what's wrong now, failed runs since you last looked), red as the Mac app's.
-pub fn rows(board: &dyn Board, folded: &HashSet<String>, machines: u32) -> Vec<Row> {
+/// for none. Until the board has read your settings, the items `kept` from the last launch that read them, so the
+/// sidebar doesn't open on the defaults and change a few seconds in. Projects and Board are headings with what's under
+/// them. `machines` is Machines' count (next_machines::badge_of: what's wrong now, failed runs since you last looked),
+/// red as the Mac app's.
+pub fn rows(board: &dyn Board, kept: Option<&[String]>, folded: &HashSet<String>, machines: u32) -> Vec<Row> {
     let counts = board.counts();
     let badge = |n: u32| (n > 0).then_some(n);
     let item = |place: Place, title: &str, badge: Option<u32>, tone: Tone, icon: &str| Row::Item {
@@ -110,7 +112,10 @@ pub fn rows(board: &dyn Board, folded: &HashSet<String>, machines: u32) -> Vec<R
         mentions: 0,
     };
     let panel = |panel: SidePanel, title: &str, badge: Option<u32>, tone: Tone, icon: &str| Row::Panel { panel, title: title.into(), badge, tone, icon: icon.into() };
-    let mut items = board.sidebar_items();
+    let mut items = match (board.config_load(), kept) {
+        (ListLoad::Loaded, _) | (_, None) => board.sidebar_items(),
+        (_, Some(kept)) => kept.to_vec(),
+    };
     if items.is_empty() {
         items.push("today".into()); // SidebarLayout.shown
     }
@@ -287,7 +292,7 @@ mod tests {
     #[test]
     fn the_rows_are_todays_sidebar() {
         let b = FixtureBoard::new();
-        let r = rows(&b, &HashSet::new(), 0);
+        let r = rows(&b, None, &HashSet::new(), 0);
         assert_eq!(
             titles(&r),
             [
@@ -306,17 +311,38 @@ mod tests {
     fn the_rows_are_your_sidebar_items_in_your_order() {
         let mut b = FixtureBoard::new();
         let top = |b: &FixtureBoard| {
-            let r = rows(b, &HashSet::new(), 0);
+            let r = rows(b, None, &HashSet::new(), 0);
             let board = r.iter().position(|x| x.title() == "Board").unwrap_or(r.len());
             titles(&r[..board]).into_iter().filter(|t| !["Velocity", "Message Board", "Agent clients", "Go to market"].contains(&t.as_str())).collect::<Vec<_>>()
         };
         b.sidebar_items = next_board::sidebar_from_config(None);
         assert_eq!(top(&b), ["Today", "Needs you", "Extensions", "Pinned", "Workflows"], "Swift's default (SidebarLayout.defaultItems)");
-        assert!(matches!(rows(&b, &HashSet::new(), 0)[2], Row::Panel { panel: SidePanel::Extensions, .. }), "Extensions opens its panel");
+        assert!(matches!(rows(&b, None, &HashSet::new(), 0)[2], Row::Panel { panel: SidePanel::Extensions, .. }), "Extensions opens its panel");
         b.sidebar_items = ["today", "needs_you", "inbox", "pinned", "machines", "projects", "rota", "board"].map(String::from).to_vec();
         assert_eq!(top(&b), ["Today", "Needs you", "Inbox", "Pinned", "Machines", "Projects"], "the looks set's, in its order; rota isn't Next's");
         b.sidebar_items = vec![];
-        assert_eq!(titles(&rows(&b, &HashSet::new(), 0)), ["Today"]);
+        assert_eq!(titles(&rows(&b, None, &HashSet::new(), 0)), ["Today"]);
+    }
+
+    /// Until the board has read your settings, the sidebar opens on the items kept from the last launch that read them,
+    /// not the defaults; once read, yours. With nothing kept (a first launch), the board's, the defaults until it reads.
+    #[test]
+    fn a_kept_list_opens_the_sidebar_until_your_settings_are_read() {
+        let mut b = FixtureBoard::new();
+        b.sidebar_items = next_board::sidebar_from_config(None);
+        b.loads.insert("config".into(), ListLoad::Loading);
+        let kept = ["today", "needs_you", "inbox", "pinned", "machines", "board"].map(String::from);
+        let top = |b: &FixtureBoard, kept: Option<&[String]>| {
+            let r = rows(b, kept, &HashSet::new(), 0);
+            let board = r.iter().position(|x| x.title() == "Board").unwrap_or(r.len());
+            titles(&r[..board])
+        };
+        assert_eq!(top(&b, Some(&kept)), ["Today", "Needs you", "Inbox", "Pinned", "Machines"], "the kept list, not the defaults");
+        assert_eq!(top(&b, None), ["Today", "Needs you", "Extensions", "Pinned", "Workflows"], "a first launch: the defaults");
+        b.loads.insert("config".into(), ListLoad::Failed { why: "offline".into(), offline: true });
+        assert_eq!(top(&b, Some(&kept)), ["Today", "Needs you", "Inbox", "Pinned", "Machines"], "a failed read keeps the kept list");
+        b.loads.remove("config");
+        assert_eq!(top(&b, Some(&kept)), ["Today", "Needs you", "Extensions", "Pinned", "Workflows"], "read: yours, here the defaults");
     }
 
     /// Pinned and Machines open panels (the Mac app's panel rows): no place of their own, so ↑ ↓ only point at them;
@@ -325,11 +351,11 @@ mod tests {
     fn pinned_and_machines_are_panel_rows_with_machines_red() {
         let b = FixtureBoard::new();
         let at = |r: &[Row], t: &str| r.iter().find(|x| x.title() == t).cloned().unwrap();
-        let r = rows(&b, &HashSet::new(), 0);
+        let r = rows(&b, None, &HashSet::new(), 0);
         assert_eq!(at(&r, "Pinned").panel(), Some(SidePanel::Pinned));
         assert_eq!(at(&r, "Pinned").place(), None);
         assert!(matches!(at(&r, "Machines"), Row::Panel { panel: SidePanel::Machines, badge: None, .. }));
-        let r = rows(&b, &HashSet::new(), 3);
+        let r = rows(&b, None, &HashSet::new(), 3);
         assert!(matches!(at(&r, "Machines"), Row::Panel { badge: Some(3), tone: Tone::NeedsYou, .. }));
         let pinned = r.iter().position(|x| x.title() == "Pinned").unwrap();
         assert_eq!(step(&r, pinned - 1, 1), pinned, "the keys can be on it");
@@ -354,17 +380,17 @@ mod tests {
     fn folding_hides_what_is_under() {
         let b = FixtureBoard::new();
         let mut folded: HashSet<String> = ["projects".to_string(), "group:Team".to_string()].into();
-        let t = titles(&rows(&b, &folded, 0));
+        let t = titles(&rows(&b, None, &folded, 0));
         assert!(!t.contains(&"Velocity".to_string()) && !t.contains(&"general".to_string()));
         assert!(t.contains(&"Team".to_string()) && t.contains(&"pm-velocity".to_string()));
         folded.insert("board".into());
-        assert_eq!(titles(&rows(&b, &folded, 0)).last().unwrap(), "Board");
+        assert_eq!(titles(&rows(&b, None, &folded, 0)).last().unwrap(), "Board");
     }
 
     #[test]
     fn stepping_skips_labels_and_stops_at_the_ends() {
         let b = FixtureBoard::new();
-        let r = rows(&b, &HashSet::new(), 0);
+        let r = rows(&b, None, &HashSet::new(), 0);
         let dm = r.iter().position(|x| x.title() == "Direct messages").unwrap();
         assert_eq!(step(&r, dm - 1, 1), dm + 1);
         assert_eq!(step(&r, dm + 1, -1), dm - 1);
@@ -378,7 +404,7 @@ mod tests {
     #[test]
     fn a_dms_row_is_named_for_who_its_with() {
         let b = FixtureBoard::new();
-        let r = rows(&b, &HashSet::new(), 0);
+        let r = rows(&b, None, &HashSet::new(), 0);
         let at = r.iter().position(|x| x.title() == "Direct messages").unwrap();
         assert_eq!(titles(&r[at + 1..]), ["James Briggs", "Airlane"]);
         let airlane = b.channels().into_iter().find(|c| c.id == "ch_11").unwrap();
@@ -389,6 +415,6 @@ mod tests {
     #[test]
     fn channel_order_is_groups_first() {
         let b = FixtureBoard::new();
-        assert_eq!(channel_order(&rows(&b, &HashSet::new(), 0)), ["ch_2", "ch_3", "ch_1", "ch_5", "ch_4", "ch_10", "ch_11"]);
+        assert_eq!(channel_order(&rows(&b, None, &HashSet::new(), 0)), ["ch_2", "ch_3", "ch_1", "ch_5", "ch_4", "ch_10", "ch_11"]);
     }
 }

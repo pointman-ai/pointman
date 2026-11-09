@@ -175,6 +175,8 @@ pub struct Root {
     deferred: Option<u64>,
     /// when you last looked at Machines (seconds since 1970): its panel shown or gone, as the Mac app's `sawMachines`
     pub machines_seen_at: i64,
+    /// your sidebar's items as the last launch read them from your settings, kept beside the panels (`Store`)
+    pub sidebar_kept: Option<Vec<String>>,
     /// whether a Machines panel was in the window at the last look
     machines_shown: bool,
     /// this Mac's name among your machines (agent.toml's), read once at launch by main; None: no node set up here
@@ -296,6 +298,7 @@ impl Root {
             panels: Panels::new(),
             deferred: None,
             machines_seen_at: 0,
+            sidebar_kept: None,
             machines_shown: false,
             machine_here: None,
             banner: None,
@@ -344,8 +347,16 @@ impl Root {
 
     pub fn refresh_rows(&mut self) {
         let machines = next_machines::badge_of(&self.board, self.machines_seen_at) as u32;
-        self.rows = sidebar::rows(&*self.board.borrow(), &self.folded, machines);
+        self.rows = sidebar::rows(&*self.board.borrow(), self.sidebar_kept.as_deref(), &self.folded, machines);
         let b = self.board.borrow();
+        // your settings' items once read, kept for the next launch to open on
+        if b.config_load() == next_board::ListLoad::Loaded {
+            let items = b.sidebar_items();
+            if self.sidebar_kept.as_ref() != Some(&items) {
+                self.panels.store.set_sidebar_items(&items);
+                self.sidebar_kept = Some(items);
+            }
+        }
         self.footer = (sidebar::mac_online(&b.nodes(), self.machine_here.as_deref()), b.connection().live);
         self.cursor = self.cursor.min(self.rows.len().saturating_sub(1));
         drop(b);

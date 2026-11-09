@@ -2145,7 +2145,9 @@ impl Root {
     pub fn restore_panels(&mut self, store: Store, window: &mut Window, cx: &mut Context<Self>) {
         let saved = store.read().and_then(|b| Saved::read(&b));
         self.machines_seen_at = store.seen_at();
+        self.sidebar_kept = store.sidebar_items();
         self.panels.store = store;
+        self.refresh_rows();
         let Some(saved) = saved else { return };
         self.panels.layouts = saved.layouts.clone();
         self.panels.current = saved.current;
@@ -3239,6 +3241,34 @@ mod tests {
         assert!(matches!(root.read_with(cx, |r, _| r.rows[machines].clone()), sidebar::Row::Panel { badge: Some(2), .. }));
         assert_eq!(Store::File(f.clone()).seen_at(), at);
         let _ = std::fs::remove_file(&seen);
+    }
+
+    /// A launch opens its sidebar on the items the last one read from your settings, while the board hasn't read them
+    /// yet; once it has, yours show and are kept for the next launch.
+    #[gpui::test]
+    fn the_sidebar_opens_on_its_kept_items_until_your_settings_are_read(cx: &mut TestAppContext) {
+        // a folder of its own: other tests keep their sidebar beside their panels in the temp folder
+        let dir = std::env::temp_dir().join(format!("next-panels-sidebar-kept-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let f = dir.join("panels.json");
+        let kept = ["today", "needs_you", "inbox", "pinned", "machines", "board"].map(String::from);
+        Store::File(f.clone()).set_sidebar_items(&kept);
+        let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        fixture.borrow_mut().loads.insert("config".into(), next_board::ListLoad::Loading);
+        let board: next_board::SharedBoard = fixture.clone();
+        let (root, cx) = open_on(cx, board);
+        cx.update(|window, cx| root.update(cx, |r, cx| r.restore_panels(Store::File(f.clone()), window, cx)));
+        let top = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            let rows = root.read_with(cx, |r, _| r.rows.clone());
+            rows.iter().take_while(|x| !matches!(x, sidebar::Row::Heading { .. })).map(|x| x.title().to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(top(&root, cx), ["Today", "Needs you", "Inbox", "Pinned", "Machines"], "the kept items before GetConfig");
+        // GetConfig answers: the board's own (the fixture's every row), shown and kept
+        fixture.borrow_mut().loads.remove("config");
+        root.update(cx, |r, _| r.refresh_rows());
+        assert_eq!(top(&root, cx).len(), 11, "{:?}", top(&root, cx));
+        assert_eq!(Store::File(f.clone()).sidebar_items(), Some(fixture.borrow().sidebar_items.clone()), "kept for the next launch");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The sidebar's footer (the Mac app's MacStatusFooter): Mac online while this Mac's node is, its name a button to
