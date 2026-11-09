@@ -65,6 +65,8 @@ pub struct ThreadView {
     hover: Entity<hover::RowHover>,
     /// a side thread's view: the post whose side thread it shows (Board::side_posts), else the thread's main stream
     side_of: Option<String>,
+    /// the thread's posts still coming (Board::posts_loading): none yet, or older pages (VEL-64)
+    loading: bool,
 }
 
 /// The screen: a thread's posts (the first thread of the first channel, until the app says which; the
@@ -129,6 +131,7 @@ impl ThreadView {
             handler,
             hover: cx.new(|_| hover::RowHover::default()),
             side_of: None,
+            loading: false,
         };
         v.load(thread);
         v
@@ -227,7 +230,45 @@ impl ThreadView {
         c
     }
 
+    /// The thread's posts read afresh, the list starting at its newest (a thread opened).
     fn load(&mut self, thread: &str) {
+        self.read(thread);
+        self.list.reset(self.posts.len());
+        self.selected = None;
+    }
+
+    /// The thread's posts read again, keeping your place (VEL-64): following the newest, the list goes on following it;
+    /// scrolled up, the post at the top stays where it was, whatever came in below or above it, and the selected post
+    /// stays selected. When nothing in this thread changed (most of the board's changes are elsewhere's), the list
+    /// isn't touched at all. Every reload once put the list back at its newest, pulling you down as you scrolled up.
+    fn reread(&mut self, thread: &str) {
+        let (before, before_activity) = (self.posts.clone(), std::mem::take(&mut self.activity));
+        let selected = self.selected.and_then(|i| self.posts.get(i)).map(|p| p.id.clone());
+        let place = self.place();
+        self.read(thread);
+        if std::sync::Arc::ptr_eq(&before, &self.posts) && before_activity == self.activity {
+            return;
+        }
+        self.list.reset(self.posts.len());
+        if let Some((post, offset_in_item)) = place {
+            if let Some(item_ix) = self.posts.iter().position(|p| p.id == post) {
+                self.list.scroll_to(gpui::ListOffset { item_ix, offset_in_item });
+            }
+        }
+        self.selected = selected.and_then(|s| self.posts.iter().position(|p| p.id == s));
+    }
+
+    /// Where the list is: None while it follows the newest (its end), else the post at its top and how far into it.
+    fn place(&self) -> Option<(String, gpui::Pixels)> {
+        let top = self.list.logical_scroll_top();
+        if top.item_ix >= self.list.item_count() {
+            return None;
+        }
+        self.posts.get(top.item_ix).map(|p| (p.id.clone(), top.offset_in_item))
+    }
+
+    /// The thread's posts, activity and status lines, as the board holds them now (the list untouched).
+    fn read(&mut self, thread: &str) {
         let _s = gpui::frame_stats::span("ThreadView::load (board.posts etc.)");
         let b = self.board.borrow();
         let s1 = gpui::frame_stats::span("load: find the thread (all channels' threads cloned)");
@@ -243,10 +284,19 @@ impl ThreadView {
         self.activity = b.activity(thread);
         // who's at work is the thread's, under its main stream: not a side thread's
         self.status = if self.side_of.is_some() { vec![] } else { b.status(thread) };
+        self.loading = self.side_of.is_none() && b.posts_loading(thread);
         drop(s1);
-        drop(b);
-        self.list.reset(self.posts.len());
-        self.selected = None;
+    }
+
+    /// What the thread says while its posts are coming: "Loading posts…" with none here yet, else None (VEL-64).
+    pub fn loading_line(&self) -> Option<&'static str> {
+        (self.loading && self.posts.is_empty()).then_some("Loading posts…")
+    }
+
+    /// The header's count: "12 posts", and "· loading older…" while older pages are still coming (VEL-64).
+    pub fn count_line(&self) -> String {
+        let count = self.posts.len();
+        if self.loading && count > 0 { format!("{count} posts · loading older…") } else { format!("{count} posts") }
     }
 
     /// asks the board again
@@ -254,7 +304,7 @@ impl ThreadView {
         self.ctx.ring.borrow_mut().take();
         self.board.borrow_mut().refresh();
         let id = self.ctx.thread.clone();
-        self.load(&id);
+        self.reread(&id);
         self.status_changed(cx);
         cx.notify();
     }
@@ -269,10 +319,8 @@ impl ThreadView {
     /// `reload_quiet` from inside a draw that draws this view afresh after it (see `open_in_draw`)
     pub fn reload_in_draw(&mut self, cx: &mut Context<Self>) {
         let id = self.ctx.thread.clone();
-        let sel = self.selected;
-        self.load(&id);
+        self.reread(&id);
         self.status_changed(cx);
-        self.selected = sel.filter(|i| *i < self.posts.len());
     }
 
     pub fn select(&mut self, ix: Option<usize>, cx: &mut Context<Self>) {
@@ -421,7 +469,6 @@ impl Render for ThreadView {
         let p = palette(cx);
         let me = cx.entity();
         let title = self.thread.as_ref().map(|t| t.title.clone()).unwrap_or_default();
-        let count = self.posts.len();
         // one line is its row; more fold into the pill, their rows above it while it's open
         let status = if status::folds(&self.status) {
             let open = status::pill_open(cx, &self.ctx.thread, &self.status);
@@ -446,7 +493,7 @@ impl Render for ThreadView {
                     .border_b_1()
                     .border_color(p.edge)
                     .child(div().text_size(rems(1.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(title))
-                    .child(div().text_size(rems(0.75)).text_color(p.dim).child(format!("{count} posts"))),
+                    .child(div().text_size(rems(0.75)).text_color(p.dim).child(self.count_line())),
             )
             .child(
                 div().relative().flex_1().w_full().child(next_ui::track(&self.ctx.rects, A_ROOT)).child(
@@ -463,7 +510,13 @@ impl Render for ThreadView {
                     }
                 })
                 .size_full(),
-                ),
+                )
+                // nothing here yet, and it's coming: say so rather than look empty (VEL-64)
+                .when_some(self.loading_line(), |d, line| {
+                    d.child(
+                        div().absolute().inset_0().flex().items_center().justify_center().text_color(p.dim).child(line),
+                    )
+                }),
             )
             .when(!status.is_empty(), |d| {
                 d.child(div().flex().flex_col().items_center().gap(rems(0.4)).px(rems(1.0)).py(rems(0.5)).children(status))
@@ -643,7 +696,13 @@ impl Screen for ThreadView {
         let mut list = Node::new(Role::List);
         list.set_label(match &self.side_of {
             Some(_) => format!("Side thread in {}", self.thread.as_ref().map(|t| t.title.as_str()).unwrap_or("the thread")),
-            None => format!("Posts in {}", self.thread.as_ref().map(|t| t.title.as_str()).unwrap_or("the thread")),
+            None => {
+                let title = self.thread.as_ref().map(|t| t.title.as_str()).unwrap_or("the thread");
+                match self.loading_line() {
+                    Some(line) => format!("Posts in {title}: {line}"),
+                    None => format!("Posts in {title}"),
+                }
+            }
         });
         list.set_children(top);
         if let Some(b) = rects.get(&A_ROOT) {
@@ -832,6 +891,82 @@ mod tests {
         frame(cx, 500, 0, "the middle drawn again", &|cx| cx.update(|window, cx| window.draw(cx).clear()));
         frame(cx, 0, 8, "a jump to the oldest", &|cx| view.update(cx, |v, cx| v.land(0, cx)));
         frame(cx, 0, 0, "the oldest drawn again", &|cx| cx.update(|window, cx| window.draw(cx).clear()));
+    }
+
+    /// VEL-64: scrolled up in a thread, the board changing (anything: a live board reloads the thread on every event)
+    /// keeps the post at the top where it was, a new post below included; at the newest, a new post is followed. Every
+    /// reload once put the list back at its newest, so scrolling up was pulled down again.
+    #[gpui::test]
+    fn scrolled_up_the_board_changing_keeps_your_place_and_at_the_newest_a_new_post_is_followed(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::bench_fixture(300);
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board.clone(), "thr_28818", cx));
+        cx.simulate_resize(gpui::size(px(900.), px(800.)));
+        let draw = |cx: &mut gpui::VisualTestContext| cx.update(|window, cx| window.draw(cx).clear());
+        let top = |cx: &mut gpui::VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                let t = v.list.logical_scroll_top();
+                (v.posts().get(t.item_ix).map(|p| p.id.clone()), t.offset_in_item)
+            })
+        };
+        let send = |text: &str| {
+            board.borrow_mut().send("thr_28818", next_board::Outgoing { text: text.into(), ..Default::default() }).unwrap();
+        };
+        draw(cx);
+        // scrolled up a little, as a wheel does
+        view.update(cx, |v, cx| v.scroll_by(px(-700.), cx));
+        draw(cx);
+        let was = top(cx);
+        assert!(was.0.is_some(), "scrolled up: a post at the top");
+        view.update(cx, |v, cx| v.select(Some(290), cx));
+        let selected = view.read_with(cx, |v, _| v.posts()[290].id.clone());
+        draw(cx);
+        let was = top(cx);
+        // a change elsewhere on the board, then a new post here
+        view.update(cx, |v, cx| v.reload_quiet(cx));
+        draw(cx);
+        assert_eq!(top(cx), was, "a change elsewhere");
+        send("below you");
+        view.update(cx, |v, cx| v.reload_quiet(cx));
+        draw(cx);
+        assert_eq!(top(cx), was, "a new post below");
+        view.read_with(cx, |v, _| assert_eq!(v.selected().map(|i| v.posts()[i].id.clone()), Some(selected.clone()), "still selected"));
+        // back at the newest, a new post is followed
+        view.update(cx, |v, cx| v.jump_to_latest(cx));
+        draw(cx);
+        send("the newest");
+        view.update(cx, |v, cx| v.reload_quiet(cx));
+        draw(cx);
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.posts().len(), 302);
+            assert!(v.list.logical_scroll_top().item_ix >= v.list.item_count(), "following the newest");
+        });
+    }
+
+    /// VEL-64: a thread whose posts are still coming says "Loading posts…", in the window and to VoiceOver, rather than
+    /// showing an empty list; with some here and older ones coming, its count says so; all here, it's quiet again.
+    #[gpui::test]
+    fn a_thread_whose_posts_are_coming_says_its_loading(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        fixture.borrow_mut().posts_coming = vec!["thr_new".into(), "thr_30003".into()];
+        let board: SharedBoard = fixture.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_new", cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        view.read_with(cx, |v, cx| {
+            assert_eq!(v.loading_line(), Some("Loading posts…"));
+            let f = v.fragment(cx);
+            let (_, list) = f.nodes.iter().find(|(id, _)| id.0 == A_ROOT).unwrap();
+            assert!(list.label().is_some_and(|l| l.ends_with(": Loading posts…")), "{:?}", list.label());
+        });
+        view.update(cx, |v, cx| v.open("thr_30003", cx));
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.loading_line(), None, "some posts here");
+            assert_eq!(v.count_line(), "11 posts · loading older…");
+        });
+        fixture.borrow_mut().posts_coming.clear();
+        view.update(cx, |v, cx| v.reload_quiet(cx));
+        view.read_with(cx, |v, _| assert_eq!((v.loading_line(), v.count_line().as_str()), (None, "11 posts")));
     }
 
     #[gpui::test]

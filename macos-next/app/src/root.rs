@@ -348,6 +348,25 @@ impl Root {
         let b = self.board.borrow();
         self.footer = (sidebar::mac_online(&b.nodes(), self.machine_here.as_deref()), b.connection().live);
         self.cursor = self.cursor.min(self.rows.len().saturating_sub(1));
+        drop(b);
+        self.say_in_view();
+    }
+
+    /// Tells the board what's in view, the first first: the open channel, then the sidebar's channels from the top. A
+    /// live board's first load lists their threads before the rest's (VEL-66).
+    fn say_in_view(&self) {
+        let mut first: Vec<String> = vec![];
+        if let Place::Channel(id) = &self.place {
+            first.push(id.clone());
+        }
+        for r in &self.rows {
+            if let Some(Place::Channel(id)) = r.place() {
+                if !first.contains(id) {
+                    first.push(id.clone());
+                }
+            }
+        }
+        self.board.borrow().load_first(&first);
     }
 
     /// The middle column's rows for a place: its threads (a project's: its tasks).
@@ -382,6 +401,7 @@ impl Root {
         }
         self.items = self.place_items(&place);
         self.place = place;
+        self.say_in_view();
         self.items_list.reset(self.items.len());
         self.item_ix = None;
         self.posts.clear();
@@ -447,8 +467,19 @@ impl Root {
         }
         self.refresh_rows();
         let open = self.current_thread();
+        // the middle column keeps your place (VEL-64): scrolled down it, the thread at its top stays there; at its top,
+        // it stays at the top, where new threads come in
+        let top = self.items_list.logical_scroll_top();
+        let place = (top.item_ix > 0 || top.offset_in_item > px(0.))
+            .then(|| self.items.get(top.item_ix).and_then(|i| i.thread.clone()).map(|t| (t, top.offset_in_item)))
+            .flatten();
         self.items = self.place_items(&self.place.clone());
         self.items_list.reset(self.items.len());
+        if let Some((thread, offset_in_item)) = place {
+            if let Some(item_ix) = self.items.iter().position(|i| i.thread.as_ref() == Some(&thread)) {
+                self.items_list.scroll_to(ListOffset { item_ix, offset_in_item });
+            }
+        }
         self.item_ix = open.as_ref().and_then(|id| self.items.iter().position(|i| i.thread.as_ref() == Some(id)));
         if let Some(id) = open {
             let before = self.posts.len();
@@ -2774,6 +2805,84 @@ mod tests {
         assert_eq!(root.read_with(cx, |r, _| r.status_line()), "Not sent: Next is read-only (your post)");
         root.update(cx, |r, _| r.status.clear());
         assert_eq!(root.read_with(cx, |r, _| r.status_line()), "Read-only: james.pointman.network", "back once it's said");
+    }
+
+    /// VEL-64: scrolled down a channel's threads, the board changing (a new thread) keeps the thread at the top where it
+    /// was; at the top, the list stays there, where the new thread comes in. Every change once put it back at its top.
+    #[gpui::test]
+    fn scrolled_down_a_channels_threads_the_board_changing_keeps_your_place(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        for i in 0..40 {
+            board.borrow_mut().start_thread("ch_2", &format!("thread {i}"), "words").unwrap();
+        }
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx)
+        });
+        cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+        };
+        let top = |cx: &mut gpui::VisualTestContext| {
+            root.read_with(cx, |r, _| {
+                let t = r.items_list.logical_scroll_top();
+                (r.items.get(t.item_ix).and_then(|i| i.thread.clone()), t.offset_in_item)
+            })
+        };
+        root.update(cx, |r, _| r.open_place(Place::Channel("ch_2".into())));
+        draw(cx);
+        let first = top(cx);
+        root.update(cx, |r, cx| {
+            r.items_list.scroll_by(px(900.));
+            cx.notify();
+        });
+        draw(cx);
+        let was = top(cx);
+        assert!(was.0.is_some() && was != first, "scrolled down: {was:?}");
+        let version = board.borrow().version();
+        board.borrow_mut().start_thread("ch_2", "the newest", "words").unwrap();
+        assert!(board.borrow().version() > version, "the board changed");
+        root.update(cx, |r, cx| r.sync_board(cx));
+        draw(cx);
+        assert_eq!(top(cx), was, "the same thread at the top");
+        // at the top: the new thread shows there
+        root.update(cx, |r, cx| {
+            r.items_list.scroll_to(ListOffset { item_ix: 0, offset_in_item: px(0.) });
+            cx.notify();
+        });
+        draw(cx);
+        board.borrow_mut().start_thread("ch_2", "newer still", "words").unwrap();
+        root.update(cx, |r, cx| r.sync_board(cx));
+        draw(cx);
+        let now = top(cx);
+        assert_eq!(now.1, px(0.), "at the top");
+        assert_eq!(root.read_with(cx, |r, _| r.items.first().and_then(|i| i.thread.clone())), now.0, "the newest first, shown");
+    }
+
+    /// VEL-66: the board hears what's in view, the first first: the open channel, then the sidebar's channels from the top
+    /// (a live board's first load lists their threads before the rest's).
+    #[gpui::test]
+    fn the_board_hears_the_open_channel_then_the_sidebars_channels(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        let board: next_board::SharedBoard = fixture.clone();
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx)
+        });
+        let sidebar: Vec<String> = root.read_with(cx, |r, _| {
+            r.rows.iter().filter_map(|row| match row.place() { Some(Place::Channel(id)) => Some(id.clone()), _ => None }).collect()
+        });
+        assert!(sidebar.len() > 2, "{sidebar:?}");
+        assert_eq!(*fixture.borrow().in_view.borrow(), sidebar, "the sidebar's, from the top");
+        let last = sidebar.last().unwrap().clone();
+        root.update(cx, |r, _| r.open_place(Place::Channel(last.clone())));
+        let said = fixture.borrow().in_view.borrow().clone();
+        assert_eq!(said[0], last, "the open channel first");
+        assert_eq!(said.len(), sidebar.len(), "each once: {said:?}");
     }
 
     /// VEL-61: a click into a thread draws its posts in the click's own frame. The posts view is cached and pointed at
