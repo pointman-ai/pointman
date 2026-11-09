@@ -28,7 +28,8 @@ use gpui::{
 use next_actions::{Action, Keys, Outcome, Stroke};
 use next_board::pb::workflow_run::State;
 use next_board::{SharedBoard, Workflow, WorkflowEvent, WorkflowRun};
-use next_theme::{Palette, palette};
+use next_theme::tokens::{Fill, Radius, Space, TypeStyle, Typed, alpha, pt};
+use next_theme::{Palette, icon, palette};
 use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, ActionData, Node, NodeId, Role};
 use next_ui::{Rects, TextInput, arect, forget, track};
@@ -876,13 +877,30 @@ pub(crate) fn tone(p: &Palette, s: Option<State>) -> Rgba {
     }
 }
 
-fn state_glyph(s: Option<State>) -> &'static str {
+/// A run's or a step's mark (WorkflowSheet.swift:1427): xmark, checkmark, else clock.
+fn state_symbol(s: Option<State>) -> &'static str {
     match s {
-        Some(State::STATE_FAILED) => "✗",
-        Some(State::STATE_DONE) => "✓",
-        _ => "◷",
+        Some(State::STATE_FAILED) => "xmark",
+        Some(State::STATE_DONE) => "checkmark",
+        _ => "clock",
     }
 }
+
+/// A pill's tint by what it is now (Format.swift PillText.color): open green, closed red, pending yellow, off grey;
+/// the system's colour by night, GitHub's darker one by day.
+fn pill_color(tone: &str, dark: bool) -> Rgba {
+    // vel63-token: PillText.color's day colours
+    let (night, day): (&str, u32) = match tone {
+        "open" => ("system.green", 0x1A7F37),
+        "closed" => ("system.red", 0xCF222E),
+        "pending" => ("system.yellow", 0x9A6700),
+        _ => ("system.gray", 0x57606A),
+    };
+    if dark { next_theme::theme::color(night, true).unwrap_or(gpui::rgba(0x8E8E93FF)) } else { gpui::rgba((day << 8) | 0xFF) }
+}
+
+/// SwiftUI's `.quaternary` on the Mac: the text at a tenth.
+const QUATERNARY: f32 = 0.1; // vel63-token
 
 impl WorkflowsView {
     fn row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -892,20 +910,53 @@ impl WorkflowsView {
         let open = self.open.as_ref().is_some_and(|o| o.name == wf.name);
         let kind = w::trigger(wf);
         let last = w::last_state(wf);
+        // WorkflowChip (RefLink.swift:342-361, WorkflowLinks.swift:30-65): the workflow's glyph, title and state word
+        // on a capsule of its tint (on green, off grey), then a draft's pencil and the last run's mark
+        let tint = pill_color(if wf.on { "open" } else { "off" }, p.dark);
+        let run_mark = match last {
+            Some(State::STATE_DONE) => Some(("checkmark", "open")),
+            Some(State::STATE_FAILED) => Some(("xmark", "closed")),
+            Some(State::STATE_QUEUED | State::STATE_RUNNING) => Some(("progress.indicator", "pending")),
+            Some(State::STATE_WAITING) => Some(("hourglass", "pending")),
+            _ => None,
+        };
+        let chip = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(pt(Space::XS))
+            .px(pt(Space::S))
+            .py(pt(2.))
+            .rounded_full()
+            .bg(alpha(tint, 0.16))
+            .border_1()
+            .border_color(alpha(tint, 0.35))
+            .text_color(tint)
+            .child(icon("arrow.triangle.branch").size(TypeStyle::Callout.size()).weight(FontWeight::SEMIBOLD).color(tint))
+            .child(div().typed(TypeStyle::Body, &p).font_weight(FontWeight::MEDIUM).truncate().child(w::name(&wf.title)))
+            .child(div().typed(TypeStyle::Caption, &p).font_weight(FontWeight::SEMIBOLD).text_color(alpha(tint, 0.8)).child(if wf.on { "on" } else { "off" }))
+            .when(w::draft_waiting(wf), |d| {
+                d.child(icon("pencil").size(TypeStyle::Caption.size()).weight(FontWeight::BOLD).color(pill_color("pending", p.dark)))
+            })
+            .children(run_mark.map(|(m, t)| icon(m).size(TypeStyle::Caption.size()).weight(FontWeight::BOLD).color(pill_color(t, p.dark))));
+        // a row: 16 across, 12 up and down; the one picked in the accent's tint with a 3 pt bar of it at its start
+        // (WorkflowsList.swift:154-166)
         div()
             .id(("workflow-row", ix))
             .relative()
             .w_full()
             .flex()
-            .gap(rems(0.625))
+            .gap(pt(Space::M))
             .items_center()
-            .px(rems(0.75))
-            .py(rems(0.5))
+            .px(pt(Space::L))
+            .py(pt(Space::M))
             .border_b_1()
             .border_color(p.edge)
             .cursor_pointer()
-            .when(open, |d| d.bg(p.surface))
-            .when(on && self.area == Area::List, |d| d.border_l_2().border_color(p.accent))
+            .when(open, |d| d.bg(alpha(p.accent, Fill::CHIP)))
+            .when(open || (on && self.area == Area::List), |d| {
+                d.child(div().absolute().left_0().top_0().bottom_0().w(pt(3.)).bg(p.accent))
+            })
             .child(track(&self.rects, A_ROW + ix as u64))
             .child(
                 div()
@@ -913,11 +964,10 @@ impl WorkflowsView {
                     .flex_none()
                     .items_center()
                     .justify_center()
-                    .size(rems(1.75))
-                    .rounded(rems(0.375))
-                    .bg(p.surface)
-                    .text_color(if wf.on { p.accent } else { p.dim })
-                    .child(w::trigger_glyph(kind)),
+                    .size(pt(28.))
+                    .rounded(pt(Radius::CONTROL))
+                    .bg(alpha(p.text, QUATERNARY * 0.5))
+                    .child(icon(w::trigger_symbol(kind)).color(if wf.on { p.accent } else { p.dim })),
             )
             .child(
                 div()
@@ -925,29 +975,48 @@ impl WorkflowsView {
                     .flex_col()
                     .flex_1()
                     .min_w_0()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(w::name(&wf.title)))
+                    .gap(pt(2.))
+                    .child(div().flex().min_w_0().child(chip))
                     .child(
                         div()
                             .flex()
-                            .gap(rems(0.25))
-                            .text_xs()
+                            .gap(pt(Space::XS))
+                            .typed(TypeStyle::Callout, &p)
+                            .font_weight(FontWeight::NORMAL)
                             .text_color(p.dim)
                             .child(w::trigger_name(kind))
                             .when(w::draft_waiting(wf), |d| d.child("·").child(div().text_color(p.warm).font_weight(FontWeight::MEDIUM).child("draft waiting"))),
                     )
-                    .child(div().text_xs().text_color(if last == Some(State::STATE_FAILED) { p.alert } else { p.dim }).child(w::last_run(wf, self.now))),
+                    .child(
+                        div()
+                            .typed(TypeStyle::Callout, &p)
+                            .font_weight(FontWeight::NORMAL)
+                            .truncate()
+                            .text_color(if last == Some(State::STATE_FAILED) { p.alert } else { p.dim })
+                            .child(w::last_run(wf, self.now)),
+                    ),
             )
+            // the system's switch in the accent, On or Off under it in caption medium (WorkflowsList.swift:205-218)
             .child(
                 div()
+                    .flex()
                     .flex_none()
-                    .px(rems(0.5))
-                    .py(rems(0.125))
-                    .rounded(rems(0.5))
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .when(wf.on, |d| d.bg(p.accent).text_color(p.ink))
-                    .when(!wf.on, |d| d.border_1().border_color(p.edge).text_color(p.dim))
-                    .child(if wf.on { "On" } else { "Off" }),
+                    .flex_col()
+                    .items_center()
+                    .gap(pt(2.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .w(pt(32.))
+                            .h(pt(18.))
+                            .p(pt(2.))
+                            .rounded_full()
+                            .bg(if wf.on { p.accent } else { alpha(p.text, QUATERNARY * 2.) })
+                            .when(wf.on, |d| d.justify_end())
+                            .child(div().size(pt(14.)).rounded_full().bg(gpui::white())),
+                    )
+                    .child(div().typed(TypeStyle::Caption, &p).text_color(p.dim).child(if wf.on { "On" } else { "Off" })),
             )
             .on_click(cx.listener(move |v, _, window, cx| {
                 v.area = Area::List;
@@ -986,42 +1055,75 @@ impl WorkflowsView {
             .border_color(p.edge)
             .child(track(&self.rects, A_LIST))
             .child(
+                // the page's top (WorkflowsList.swift:70-112): title2 bold, the summary in callout, the search, 16 round
                 div()
                     .flex()
                     .flex_col()
-                    .gap(rems(0.375))
-                    .p(rems(0.75))
+                    .gap(pt(Space::S))
+                    .p(pt(Space::L))
                     .border_b_1()
                     .border_color(p.edge)
-                    .child(div().text_lg().font_weight(FontWeight::BOLD).child("Workflows"))
-                    .child(div().text_xs().text_color(p.dim).child(summary))
+                    .child(div().typed(TypeStyle::Title2, &p).font_weight(FontWeight::BOLD).child("Workflows"))
+                    .child(div().typed(TypeStyle::Callout, &p).font_weight(FontWeight::NORMAL).text_color(p.dim).child(summary))
                     .child(
                         div()
                             .relative()
-                            .rounded(rems(0.375))
+                            .px(pt(6.))
+                            .py(pt(2.))
+                            .rounded(pt(Radius::CHIP))
+                            .bg(p.top)
                             .border_1()
                             .border_color(if self.area == Area::Search { p.accent } else { p.edge })
                             .child(track(&self.rects, A_SEARCH))
                             .child(self.search.clone()),
                     ),
             )
-            .when(empty, |d| {
-                d.child(div().p(rems(1.)).text_color(p.dim).child(if self.rows.is_empty() { "No workflows yet" } else { "None found" }))
+            // none yet: the glyph in largeTitle, the words in headline, what a workflow is in callout, centred, 24 round
+            .when(empty && self.rows.is_empty(), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(pt(Space::S))
+                        .p(pt(Space::XL))
+                        .text_center()
+                        .child(icon("arrow.triangle.branch").size(TypeStyle::LargeTitle.size()).color(p.faint))
+                        .child(div().typed(TypeStyle::Headline, &p).child("No workflows yet"))
+                        .child(
+                            div().typed(TypeStyle::Callout, &p).font_weight(FontWeight::NORMAL).text_color(p.dim).child(
+                                "A workflow is a trigger, then saved steps: a webhook, a canary, a schedule or a board event, then posts, wakes, panels and asks.",
+                            ),
+                        ),
+                )
+            })
+            .when(empty && !self.rows.is_empty(), |d| {
+                d.child(div().p(pt(Space::L)).typed(TypeStyle::Callout, &p).font_weight(FontWeight::NORMAL).text_color(p.dim).child("None found"))
             })
             .child(list(self.list.clone(), move |ix, _, cx| me.update(cx, |v, cx| v.row(ix, cx))).flex_1().w_full())
-            .child(div().px(rems(0.75)).py(rems(0.375)).border_t_1().border_color(p.edge).text_xs().text_color(p.dim).child(hints))
+            .child(div().px(pt(Space::L)).py(pt(6.)).border_t_1().border_color(p.edge).mono(TypeStyle::Caption).text_color(p.dim).child(hints))
     }
 
     fn detail_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
         let Some(o) = self.open.as_ref() else {
-            return div().flex_1().p(rems(1.)).text_color(p.dim).child("No workflow open").into_any_element();
+            return div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .typed(TypeStyle::Callout, &p)
+                .font_weight(FontWeight::NORMAL)
+                .text_color(p.dim)
+                .child("No workflow open")
+                .into_any_element();
         };
         let page = o.page;
         let title = w::name(&o.workflow.title);
         let subtitle = o.subtitle();
         let counts = [None, Some(o.runs.len()), Some(o.events.len())];
-        let tabs = div().flex().gap(rems(0.25)).children(Page::ALL.iter().enumerate().map(|(i, pg)| {
+        // the pages as a segmented control (WorkflowSheet.swift:105-110): the picked segment raised on the track
+        let tabs = div().flex().gap(pt(2.)).p(pt(2.)).rounded(pt(Radius::CONTROL)).bg(alpha(p.text, QUATERNARY * 0.6)).children(Page::ALL.iter().enumerate().map(|(i, pg)| {
             let on = *pg == page;
             let pg = *pg;
             let label = match counts[i] {
@@ -1031,13 +1133,13 @@ impl WorkflowsView {
             div()
                 .id(("workflow-tab", i))
                 .relative()
-                .px(rems(0.625))
-                .py(rems(0.25))
-                .rounded(rems(0.375))
-                .text_sm()
+                .px(pt(Space::M))
+                .py(pt(2.))
+                .rounded(pt(Radius::CHIP))
+                .typed(TypeStyle::Callout, &p)
                 .cursor_pointer()
-                .when(on, |d| d.bg(p.accent).text_color(p.ink))
-                .when(!on, |d| d.border_1().border_color(p.edge))
+                .when(on, |d| d.bg(p.surface).shadow_sm())
+                .when(!on, |d| d.font_weight(FontWeight::NORMAL).text_color(p.dim))
                 .child(track(&self.rects, A_TAB + i as u64))
                 .child(label)
                 .on_click(cx.listener(move |v, _, _, cx| {
@@ -1048,19 +1150,21 @@ impl WorkflowsView {
         let header = div()
             .flex()
             .items_center()
-            .gap(rems(0.75))
-            .px(rems(1.))
-            .py(rems(0.625))
+            .gap(pt(Space::M))
+            .px(pt(Space::L))
+            .py(pt(Space::M))
             .border_b_1()
             .border_color(p.edge)
+            // the sheet's top (WorkflowSheet.swift:87-104): its title in title3 semibold, what it is in callout
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_w_0()
-                    .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).truncate().child(title))
-                    .child(div().text_xs().text_color(p.dim).truncate().child(subtitle)),
+                    .gap(pt(2.))
+                    .child(div().typed(TypeStyle::Title3, &p).truncate().child(title))
+                    .child(div().typed(TypeStyle::Callout, &p).font_weight(FontWeight::NORMAL).text_color(p.dim).truncate().child(subtitle)),
             )
             .child(tabs);
         let body = match page {
@@ -1137,7 +1241,7 @@ impl WorkflowsView {
                             .flex()
                             .gap(rems(0.5))
                             .items_baseline()
-                            .child(div().text_color(p.accent).child(w::node_glyph(&n.kind)))
+                            .child(icon(w::node_symbol(&n.kind)).size(TypeStyle::Callout.size()).color(p.accent))
                             .child(div().font_weight(FontWeight::SEMIBOLD).child(n.id.clone()))
                             .child(div().text_sm().text_color(p.dim).child(w::node_name(&n.kind)))
                             .when(!after.is_empty(), |d| d.child(div().flex_1()).child(div().text_xs().text_color(p.dim).child(format!("after {}", after.join(", "))))),
@@ -1390,7 +1494,7 @@ impl WorkflowsView {
                     .flex()
                     .gap(rems(0.5))
                     .items_baseline()
-                    .child(div().font_weight(FontWeight::BOLD).text_color(tone(&p, st)).child(state_glyph(st)))
+                    .child(icon(state_symbol(st)).size(TypeStyle::Caption.size()).weight(FontWeight::BOLD).color(tone(&p, st)))
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(started))
                     .child(div().text_sm().text_color(p.dim).child(format!("{} · revision {}", w::state(st), r.revision)))
                     .when_some(waiting, |d, t| d.child(div().text_sm().text_color(p.warm).child(t)))
