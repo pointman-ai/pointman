@@ -4,11 +4,13 @@
 //! rem size (`zoom::apply`), so a view that uses rems follows it and never needs to know the zoom. Avoid `px()`
 //! except for hairlines.
 
+pub mod icon;
 pub mod settings;
 pub mod theme;
 pub mod tokens;
 pub mod zoom;
 
+pub use icon::icon;
 pub use theme::{Font, Palette, ThemeState, palette};
 
 /// Installs the theme global and the window's zoom: call once at start, and again when settings change.
