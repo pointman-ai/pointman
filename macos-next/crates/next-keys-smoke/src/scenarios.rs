@@ -2543,8 +2543,9 @@ fn g_settings_github_and_mcp_sheets(cx: &mut TestAppContext) {
     assert!(s.fixture.borrow().acts().is_empty(), "nothing saved or removed");
 }
 
-/// settings (rows): → into General, ↓ to Zoom, → a step up and ← back, to Notifications (above Zoom in Next) and Space
-/// turns the banners off, each written to the settings file; Esc back to the pages
+/// settings (rows): → into General, ↓ to Zoom, → a step up and ← back, ↓ to Notifications (after Zoom, as Swift's
+/// General has it: Zoom is in its first section, SettingsPageContent.swift:190-197) and Space turns the banners off,
+/// each written to the settings file; Esc back to the pages
 #[gpui::test]
 fn g_settings_rows_by_keys(cx: &mut TestAppContext) {
     use next_settings::Side;
@@ -2591,7 +2592,7 @@ fn g_settings_rows_by_keys(cx: &mut TestAppContext) {
     w.simulate_keystrokes("left");
     settle(&mut w);
     assert_eq!(Settings::load().zoom, 1.0, "← a step back");
-    to(&mut w, "general.notifications", "up");
+    to(&mut w, "general.notifications", "down");
     assert!(Settings::load().notifications);
     w.simulate_keystrokes("space");
     settle(&mut w);
