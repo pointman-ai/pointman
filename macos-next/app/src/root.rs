@@ -194,6 +194,9 @@ pub struct Root {
     footer: (bool, bool),
     /// you, for the footer's avatar: your name on the board (else your handle) and your handle
     me: Option<(String, String)>,
+    /// the page Settings was last asked for from here (your avatar asks for the Account), kept before its window opens:
+    /// a unit test's window can't open Settings (no platform window for its accessibility), so the tests read this
+    pub(crate) settings_asked: Option<next_settings::pages::Page>,
     /// Open a Reference… (⌥⌘L) while its picker is up (refs.rs)
     pub refs: Option<refs::Refs>,
     /// a click on one of its rows from the accessibility tree, opened on the next draw
@@ -311,6 +314,7 @@ impl Root {
             banner_problem: None,
             footer: (false, true),
             me: None,
+            settings_asked: None,
             refs: None,
             refs_deferred: None,
             side_wanted: None,
@@ -1693,10 +1697,15 @@ impl Root {
             .into_any_element()
     }
 
-    /// Your avatar's click: Settings on its Account page, the nearest Next has to the Mac app's profile. A new window opens
-    /// on Account; an open one comes forward as it is, until next-settings can turn an open window's page.
+    /// Your avatar's click: Settings on its Account page, the nearest Next has to the Mac app's profile. The ask is kept
+    /// first (`settings_asked`), then the window opens, but not in a unit test, whose window has no platform view for
+    /// Settings' accessibility (keys-smoke's g_settings_from_your_avatar opens the real one). A new window opens on
+    /// Account; an open one comes forward as it is, until `show_settings` can turn its page.
     fn open_account(&mut self, cx: &mut Context<Self>) {
-        self.open_settings(cx);
+        self.settings_asked = Some(next_settings::pages::Page::Account);
+        if !cfg!(test) {
+            self.open_settings(cx);
+        }
     }
 
     /// The status line: the last thing said, else the board's mode (VEL-44's read-only), else the app's name.

@@ -3301,12 +3301,18 @@ mod tests {
         });
         draw(cx);
         assert_eq!(label(cx, super::super::A_SIDE_MAC).as_deref(), Some("Mac offline: nixos in Machines"));
-        // your avatar (the fixture's you, @james): Settings, which opens on Account
+        // your avatar (the fixture's you, @james): Settings, on Account. A test window can't open Settings (no platform
+        // view for its accessibility), so this reads the ask; keys-smoke's g_settings_from_your_avatar opens the window
         assert_eq!(label(cx, super::super::A_SIDE_ME).as_deref(), Some("Signed in as James (@james): Settings \u{203a} Account"));
-        assert!(root.read_with(cx, |r, _| r.settings_window.is_none()));
+        assert_eq!(root.read_with(cx, |r, _| r.settings_asked), None);
         let click = ActionRequest { action: A11yAction::Click, target_tree: TreeId::ROOT, target_node: NodeId(super::super::A_SIDE_ME), data: None };
         root.update(cx, |r, cx| assert!(next_ui::a11y::Screen::act(r, &click, cx)));
-        assert!(root.read_with(cx, |r, _| r.settings_window.is_some()), "Settings opened");
+        assert_eq!(root.read_with(cx, |r, _| r.settings_asked), Some(next_settings::pages::Page::Account), "Settings, on Account");
+        // and a click on the face, as the mouse's: the same ask
+        root.update(cx, |r, _| r.settings_asked = None);
+        let face = root.read_with(cx, |r, _| r.rects.borrow().get(&super::super::A_SIDE_ME).copied()).expect("the avatar is drawn");
+        cx.simulate_click(face.center(), gpui::Modifiers::none());
+        assert_eq!(root.read_with(cx, |r, _| r.settings_asked), Some(next_settings::pages::Page::Account), "a click: Settings, on Account");
     }
 
     #[gpui::test]
