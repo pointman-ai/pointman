@@ -420,7 +420,10 @@ impl ThreadView {
         let selected = self.selected == Some(ix);
         // a day's first post has the day over it (ThreadView.swift:1416), and its name and face
         let new_day = (ix == 0 || fmt::date_of(at(&self.posts[ix - 1])) != fmt::date_of(at(&post))).then(|| fmt::day(at(&post), fmt::now()));
-        let show_header = !same_before || quote.is_some() || new_day.is_some();
+        // a spawn's post is its card alone, and the post after one has its name and face (PostEntry.swift:48)
+        let spawn = |p: &Post| p.blocks.iter().any(|b| matches!(b.family, Some(next_board::pb::__buffa::oneof::block::Family::Spawn(_))));
+        let after_spawn = ix > 0 && spawn(&self.posts[ix - 1]);
+        let show_header = !spawn(&post) && (!same_before || after_spawn || quote.is_some() || new_day.is_some());
         Some(PostItem { post, activity, index: ix, show_header, quote, selected, new_day, ctx: self.ctx.clone() })
     }
 }

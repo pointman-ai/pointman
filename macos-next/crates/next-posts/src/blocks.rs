@@ -7,7 +7,8 @@ use gpui::{
     AnyElement, FontWeight, IntoElement, ObjectFit, Rgba, SharedString, StyledImage, div, img, prelude::*, px, relative, rems,
 };
 use next_board::pb::{self, Ask, Chart, Code, Files, List, Spawn};
-use next_theme::Palette;
+use next_theme::tokens::{Radius, Space, TypeStyle, Typed, alpha, pt};
+use next_theme::{Palette, icon};
 use next_ui::track;
 
 use crate::ctx::{PostCtx, PostEvent};
@@ -847,38 +848,120 @@ fn ask_view(a: &Ask, bx: &Bx, key: &SharedString) -> AnyElement {
 
 // ---- spawn, extension answers
 
+/// An agent's /spawn as SpawnCard draws it (SpawnCard.swift:46): one line on a quiet fill, its face and @handle, what it
+/// runs, on which machine, and its state in its colour; a click folds its task, note and folder open under it.
 fn spawn_view(s: &Spawn, bx: &Bx, key: &SharedString) -> AnyElement {
     let (p, ctx) = (bx.p, bx.ctx);
-    let agent = s.agent.as_option().map(|a| ctx.member_handle(&a.id, &a.name)).unwrap_or_default();
-    let (state, color) = match s.state.to_i32() {
-        1 => ("starting", p.warm),
-        2 => ("ready", p.done),
-        3 => ("failed", p.alert),
-        4 => ("despawned", p.dim),
-        5 => ("waiting for setup", p.warm),
-        _ => ("", p.dim),
+    let agent = s.agent.as_option();
+    let handle = agent.map(|a| ctx.member_handle(&a.id, &a.name)).unwrap_or_default();
+    let name = agent.map(|a| ctx.member_name(&a.id, &handle)).unwrap_or_else(|| handle.clone());
+    let state = s.state.to_i32();
+    let despawned = state == 4;
+    let (words, symbol, color) = match state {
+        2 => ("Ready", "checkmark.circle.fill", p.done),
+        3 => ("Couldn't start", "exclamationmark.triangle.fill", p.warm),
+        4 => ("Despawned", "moon.zzz.fill", p.dim),
+        5 => ("Waiting for its setup", "person.badge.clock", p.warm),
+        _ => ("Spawning…", "hourglass", p.accent),
     };
-    let place = [s.machine.as_option().map(|m| m.name.clone()), s.folder.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-    let base = Base::new(p).color(p.dim);
-    let task = s.task.as_deref().map(|t| {
-        let t: String = t.chars().take(280).collect();
-        rich(SharedString::from(format!("{key}-task")), &md::inline(&t), &base, p, ctx, None)
-    });
-    card(p)
-        .id(key.clone())
-        .max_w(rems(36.0))
+    let task = s.task.clone().filter(|t| !t.is_empty() && !despawned);
+    let note = s.note.clone().filter(|n| !n.is_empty());
+    let folder = s.folder.clone().filter(|f| !f.is_empty());
+    let folds = task.is_some() || note.is_some() || folder.is_some();
+    let id = format!("{key}-open");
+    let open = folds && ctx.state.borrow().expanded.contains(&id);
+    let kind = s.label.clone().or(s.client.clone()).filter(|k| !k.is_empty());
+    let machine = s.machine.as_option().map(|m| m.name.clone()).filter(|m| !m.is_empty());
+    let dot = || div().text_color(p.faint).child("·");
+
+    // the handle and the state keep their room; what it runs and where give way first
+    let line = div()
+        .flex()
+        .items_center()
+        .gap(pt(6.))
+        .typed(TypeStyle::Callout, p)
+        .child(crate::post::face(&handle, &name, true, 18., p).when(despawned, |d| d.opacity(0.5)))
+        .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(format!("@{handle}")))
+        .when_some(kind.clone(), |d, k| d.child(dot()).child(div().min_w_0().truncate().text_color(p.dim).child(k)))
+        .when_some(machine, |d, m| {
+            d.when(kind.is_none(), |d| d.child(dot())).child(div().flex_none().text_color(p.dim).child("on")).child(machine_chip(&m, p))
+        })
+        .child(dot())
         .child(
             div()
                 .flex()
+                .flex_none()
                 .items_center()
-                .gap(rems(0.5))
-                .child(div().font_weight(FontWeight::SEMIBOLD).text_size(rems(0.875)).child(format!("✦ @{agent}")))
-                .child(small(p, s.label.clone().or(s.client.clone()).unwrap_or_default()))
-                .child(pill(state, color)),
+                .gap(pt(3.))
+                .text_color(color)
+                .child(icon(symbol).size(TypeStyle::Callout.size()).color(color))
+                .child(words),
         )
-        .child(small(p, place))
-        .when_some(task, |d, t| d.child(div().text_size(rems(0.8125)).child(t)))
-        .when_some(s.note.clone(), |d, n| d.child(small(p, n)))
+        .child(div().flex_1())
+        .when(folds, |d| {
+            d.child(icon(if open { "chevron.down" } else { "chevron.right" }).size(TypeStyle::Caption2.size()).weight(FontWeight::SEMIBOLD).color(p.faint))
+        });
+    let line = if folds {
+        let (c2, index, id) = (ctx.clone(), bx.index, id.clone());
+        div().id(SharedString::from(id.clone())).cursor_pointer().child(line).on_click(move |_, _, cx| {
+            {
+                let mut s = c2.state.borrow_mut();
+                if !s.expanded.remove(&id) {
+                    s.expanded.insert(id.clone());
+                }
+            }
+            (c2.refresh)(index, cx);
+        })
+    } else {
+        div().id(key.clone()).child(line)
+    };
+    let failed_note = (state == 3).then(|| note.clone()).flatten();
+    // under the handle, past the face: its note, its task (its refs and links open), its folder
+    let details = open.then(|| {
+        div()
+            .flex()
+            .flex_col()
+            .gap(pt(Space::XS))
+            .pl(pt(24.))
+            .typed(TypeStyle::Caption, p)
+            .when_some(note.clone().filter(|_| state != 3), |d, n| d.child(div().text_color(p.dim).child(n)))
+            .when_some(task.clone(), |d, t| {
+                d.child(rich(SharedString::from(format!("{key}-task")), &md::inline(&t), &Base::new(p), p, ctx, None))
+            })
+            .when_some(folder.clone(), |d, f| d.child(div().mono(TypeStyle::Caption).text_color(p.dim).truncate().child(f)))
+    });
+    div()
+        .flex()
+        .flex_col()
+        .gap(pt(Space::XS))
+        .px(pt(Space::S))
+        .py(pt(5.))
+        .rounded(pt(Radius::CONTROL))
+        .bg(alpha(p.text, 0.05))
+        .max_w(pt(560.))
+        .child(line)
+        .when_some(failed_note, |d, n| d.child(div().typed(TypeStyle::Callout, p).text_color(p.dim).child(n)))
+        .children(details)
+        .into_any_element()
+}
+
+/// A machine as a small chip (RefLink.swift:342's RefChip, small): its icon and name in the accent, on the accent at
+/// 16% with an edge at 35%
+fn machine_chip(name: &str, p: &Palette) -> AnyElement {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(pt(3.))
+        .px(pt(6.))
+        .py(pt(1.))
+        .rounded_full()
+        .bg(alpha(p.accent, 0.16))
+        .border(px(0.75))
+        .border_color(alpha(p.accent, 0.35))
+        .text_color(p.accent)
+        .child(icon("desktopcomputer").size(TypeStyle::Caption2.size()).weight(FontWeight::SEMIBOLD).color(p.accent))
+        .child(div().mono(TypeStyle::Caption).font_weight(FontWeight::MEDIUM).child(name.to_string()))
         .into_any_element()
 }
 
