@@ -904,6 +904,23 @@ impl Root {
         }
     }
 
+    /// Settings on `page` (the sidebar's avatar asks for the Account): the open window comes to the front on it, else
+    /// one opens there. A sheet or question up in the open one stays (`SettingsView::open_page`).
+    pub fn show_settings(&mut self, page: next_settings::pages::Page, cx: &mut Context<Self>) {
+        if let Some(w) = self.settings_window.and_then(|w| w.downcast::<next_settings::SettingsView>()) {
+            let shown = w.update(cx, |v, window, cx| {
+                v.open_page(page, cx);
+                window.activate_window();
+            });
+            if shown.is_ok() {
+                return;
+            }
+            self.settings_window = None;
+        }
+        next_settings::open_on(page, cx);
+        self.open_settings(cx);
+    }
+
     fn set_zoom(&mut self, z: f32, window: &mut Window, save: bool) {
         self.zoom = zoom::snap(z);
         zoom::apply(window, self.zoom);

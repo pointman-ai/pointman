@@ -265,6 +265,35 @@ mod open_tests {
         assert_eq!(page.and_then(Result::ok), Some(next_settings::pages::Page::General));
     }
 
+    /// Each Settings window's page, by window.
+    fn settings_pages(cx: &mut VisualTestContext) -> Vec<Option<next_settings::pages::Page>> {
+        cx.update(|_, cx| {
+            let windows: Vec<_> = cx.windows().iter().filter_map(|w| w.downcast::<next_settings::SettingsView>()).collect();
+            windows.into_iter().map(|w| w.read(cx).map(|v| v.page()).ok()).collect()
+        })
+    }
+
+    #[gpui::test]
+    fn show_settings_puts_the_open_settings_window_on_the_page_not_a_second_window(cx: &mut TestAppContext) {
+        use next_settings::pages::Page;
+        unsafe { std::env::set_var("POINTMAN_NEXT_A11Y", "0") };
+        let (root, cx) = launched(cx, "settings-general");
+        assert_eq!(settings_pages(cx), [Some(Page::General)]);
+        cx.update(|_, cx| root.update(cx, |r, cx| r.show_settings(Page::Account, cx)));
+        assert_eq!(settings_pages(cx), [Some(Page::Account)], "the open window, now on the Account");
+        assert_eq!(cx.update(|_, cx| cx.windows().len()), 2, "still Settings beside the main window");
+    }
+
+    #[gpui::test]
+    fn show_settings_opens_settings_on_the_page_when_none_is_open(cx: &mut TestAppContext) {
+        use next_settings::pages::Page;
+        unsafe { std::env::set_var("POINTMAN_NEXT_A11Y", "0") };
+        let (root, cx) = launched(cx, "files");
+        assert!(settings_pages(cx).is_empty());
+        cx.update(|_, cx| root.update(cx, |r, cx| r.show_settings(Page::General, cx)));
+        assert_eq!(settings_pages(cx), [Some(Page::General)]);
+    }
+
     #[gpui::test]
     fn settings_opens_the_settings_window(cx: &mut TestAppContext) {
         // the Settings window attaches to AppKit's accessibility, which the test platform's windows don't have: off, as

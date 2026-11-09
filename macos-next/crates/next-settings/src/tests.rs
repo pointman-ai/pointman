@@ -1145,6 +1145,26 @@ fn check_for_updates_automatically_is_this_macs_own(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn asked_from_outside_it_lands_on_the_page_with_the_search_cleared_unless_a_sheet_is_up(cx: &mut TestAppContext) {
+    let (v, _) = open(cx, "open-page", "");
+    v.update(cx, |v, cx| {
+        v.show(Page::General, cx);
+        v.enter_page(cx);
+        v.set_query("zoom", cx);
+        v.open_page(Page::Account, cx);
+        assert_eq!(v.page(), Page::Account);
+        assert_eq!(v.side(), Side::Pages, "the keys in the sidebar");
+        assert!(v.query(cx).is_empty(), "the search cleared, so the sidebar lists the pages");
+        // Today's sections' editor is a sheet: it stays up, and so does the page under it
+        v.show(Page::General, cx);
+        v.open_today(cx);
+        v.open_page(Page::Account, cx);
+        assert_eq!(v.page(), Page::General);
+        assert!(v.editing().is_some());
+    });
+}
+
+#[gpui::test]
 fn it_opens_on_a_page_the_app_asks_for_once_then_the_account_again(cx: &mut TestAppContext) {
     cx.update(|cx| crate::open_on(Page::General, cx));
     let (v, _) = open(cx, "opens-on", "");

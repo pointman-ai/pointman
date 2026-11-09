@@ -464,6 +464,18 @@ impl SettingsView {
         cx.notify();
     }
 
+    /// The app asks for `page` from outside the window (the sidebar's avatar asks for the Account): the page as a new
+    /// window opens on it, any search cleared and the keys in the sidebar. A sheet or question that's up stays, and so
+    /// does its page: they're modal here, as they are to the keys.
+    pub fn open_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        if self.editing.is_some() || self.asking.is_some() || self.mcp.github || self.mcp.removing.is_some() {
+            return;
+        }
+        self.set_query("", cx);
+        self.show(page, cx);
+        self.focus_pages = true;
+    }
+
     /// The page `by` along (⌃Tab, ⌃⇧Tab, ↑↓ in the sidebar).
     pub fn step_page(&mut self, by: i32, cx: &mut Context<Self>) {
         self.show(self.page.step(by), cx);
