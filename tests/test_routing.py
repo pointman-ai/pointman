@@ -253,6 +253,7 @@ def test_a_post_goes_to_its_node_and_p1_decides_when_it_answers(env, monkeypatch
                                                                                  None)
     assert params == {"post": f"post_{mid}", "candidates": {"scene": "The Blender virtual set",
                                                             "editor": "Cuts and Resolve timelines"},
+                      "order": ["scene", "editor"],
                       "state": "Thread “Loft” in #general.\nPrevious post, by @editor: Cut is ready.\n"
                                "New post, by @james: what's the latest?",
                       "need_router": True, "cutoff": 0.05}
@@ -392,6 +393,7 @@ def test_a_backup_from_outside_the_thread_on_a_machine_thats_on(env, monkeypatch
     # boardsmith's machine is off, and editor is a candidate already
     assert list(params[several]["candidates"]) == ["editor", "scene", "irohnix"] and params[several]["need_router"]
     assert list(params[one]["candidates"]) == ["scene", "irohnix", "editor"] and params[one]["need_router"]
+    assert all(p["order"] == list(p["candidates"]) for p in params.values())      # backups last, as in candidates
     # the combiner picks among the thread's agents only; the backup is the online agent scored highest
     answer(env, job_of(env, several)["id"], p_reply=0.9, scores={"scene": 0.9, "editor": 0.2, "irohnix": 0.6})
     answer(env, job_of(env, one)["id"], p_reply=0.9, scores={"scene": 0.7, "irohnix": 0.3, "editor": 0.5})
@@ -426,7 +428,8 @@ def test_a_long_thread_offers_the_agents_that_posted_last_in_join_order(env, mon
     p = routing.plan(conn, mid)
     assert p["today"] == p["candidates"] == ["scene", "spark-voice", "editor"]           # today: all of them
     # scene posted longest ago; the two left keep their join order, not newest first
-    assert list(json.loads(job_of(env, mid)["params"])["candidates"]) == ["spark-voice", "editor"]
+    params = json.loads(job_of(env, mid)["params"])
+    assert list(params["candidates"]) == params["order"] == ["spark-voice", "editor"]
     row = conn.execute("SELECT today, candidates, signals FROM routing_log WHERE message_id = ?", (mid,)).fetchone()
     assert json.loads(row["today"]) == ["scene", "spark-voice", "editor"]
     assert json.loads(row["candidates"]) == ["spark-voice", "editor"]

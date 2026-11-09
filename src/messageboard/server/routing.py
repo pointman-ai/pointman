@@ -422,9 +422,11 @@ def ask(conn, message_id: int) -> int | None:
                          why, "no machine" if node is None and decides(m) else None)
                         ).fetchone() is None or node is None:
             return None
-        # the router runs where it picks, and wherever backups are added, so the backup is ranked by its scores
-        params = {"post": f"post_{message_id}", "state": state,
-                  "candidates": {h: describe(wake[h]) for h in labels},
+        # the router runs where it picks, and wherever backups are added, so the backup is ranked by its scores.
+        # `order` keeps the candidates' order, the one the model was trained on (JEV-71): a node hands params to its
+        # extension as a protobuf Struct, a map whose keys come out in a new order each time, and a list keeps it
+        described = {h: describe(wake[h]) for h in labels}
+        params = {"post": f"post_{message_id}", "state": state, "candidates": described, "order": list(described),
                   "need_router": (b["case"] in ("several agents", "no agent yet") and len(candidates) >= 2)
                                  or (bool(extra) and len(labels) >= 2),
                   "cutoff": P1["cutoff"]}
