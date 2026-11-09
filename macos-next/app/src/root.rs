@@ -1995,7 +1995,6 @@ impl Render for Root {
             .min_w_0()
             .when(beside.is_some(), |d| d.min_w(rems(20.)))
             .child(track(&self.rects, A_POSTS))
-            .child(crate::columns::toolbar("thread-toolbar", &p, title.map(Into::into), channel.map(Into::into), vec![], false))
             .child({
                 // the row under the pointer is its own small view over the posts: moving the pointer draws it, not the thread
                 let tv = self.posts_view.clone();
@@ -2023,7 +2022,19 @@ impl Render for Root {
             })
             // no line over the reply box: the Mac app's sits on the foot of the sky (ThreadView.swift, skyEdgeBackground)
             .child(div().relative().child(self.reply.clone()));
+        // the thread column's part of the toolbar, over the panels: with several, each names itself on its strip and the
+        // window has no title (MainWindow.swift:247, `.toolbar(removing: .title)`)
+        let several = self.panels.count() > 1;
+        let band = crate::columns::toolbar(
+            "thread-toolbar",
+            &p,
+            title.filter(|_| !several).map(Into::into),
+            channel.filter(|_| !several).map(Into::into),
+            vec![],
+            false,
+        );
         let panels = self.panels_element(thread_column.into_any_element(), cx);
+        let panels = div().relative().flex_1().min_w_0().flex().flex_col().child(band).child(div().relative().flex_1().min_h_0().flex().child(panels));
         // the terminal beside the thread: on the window's right, as the SwiftUI app's panel; the divider between them
         // drags, and each thread keeps where you left it (layout.rs)
         let share = layout::clamp(self.pane_share(), detail_width, min_side);
