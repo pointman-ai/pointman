@@ -51,6 +51,9 @@ pub mod writes;
 /// the banner while this Mac is controlled from another device, a window of its own
 #[path = "banner.rs"]
 pub mod banner;
+/// a window's own light or dark (its title bar) as the theme's
+#[path = "scheme.rs"]
+pub mod scheme;
 use panels::Panels;
 
 // accessibility node ids: the app shell's, all below 50,000 (screen crates have 100,000 and up)
@@ -833,6 +836,11 @@ impl Root {
         let keys_changed = self.keys.adopt(&s.keys);
         if s.theme != self.settings.theme {
             next_theme::install(cx, &s.theme);
+            // the windows' own light or dark go with it: this one's, and the Settings window's
+            scheme::follow_theme(window, cx);
+            if let Some(w) = self.settings_window {
+                let _ = w.update(cx, |_, window, cx| scheme::follow_theme(window, cx));
+            }
         }
         if s.zoom != self.zoom {
             self.set_zoom(s.zoom, window, false);
@@ -875,6 +883,8 @@ impl Root {
                 ..Default::default()
             },
             move |window, cx| {
+                // its title bar the theme's light or dark, not the Mac's (SettingsView's `.lookScheme()`)
+                scheme::follow_theme(window, cx);
                 let view = next_settings::view(board, cx);
                 next_ui::a11y::attach(window, cx, "Settings");
                 next_ui::a11y::add_screen(cx, &view);
@@ -1682,6 +1692,15 @@ impl Root {
                 )
             })
             .into_any_element()
+    }
+
+    /// The thread the thread column's part of the toolbar names: the open thread, while its column is the one panel on
+    /// screen. The Mac app's title is the thread view's own (ThreadView.swift ThreadWindowTitle), so with no thread open
+    /// (MainWindow.swift:567), or another panel alone (a project's board), there's none. Several panels each name
+    /// themselves on their strips, and the window has no title (`chrome: multi`, `.toolbar(removing: .title)`).
+    pub(crate) fn band_thread(&self) -> Option<String> {
+        let thread_alone = self.panels.count() == 1 && self.panels.active_tile().is_some();
+        self.current_thread().filter(|_| thread_alone)
     }
 
     /// A thread's title (else "Thread") and its channel's title, for the thread's part of the toolbar: as core's channel
