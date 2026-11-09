@@ -26,7 +26,7 @@ fn stand_in(name: &str) -> &'static str {
         "doc" => "\u{25A1}",
         "safari" => "\u{25CE}",
         "exclamationmark.triangle.fill" => "\u{26A0}\u{FE0E}",
-        "xmark.circle.fill" => "\u{00D7}",
+        "xmark.circle.fill" | "xmark" => "\u{00D7}",
         "bolt.fill" => "\u{03DF}",
         _ => "\u{2022}",
     }

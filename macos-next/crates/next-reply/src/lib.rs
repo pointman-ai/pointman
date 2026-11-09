@@ -38,7 +38,7 @@ use vim::{Key, Mode, Outcome, Vim};
 use next_ui::{Rects, Submitted, TextInput, arect, forget, track};
 
 use drafts::Drafts;
-use looks::{alpha, pt, secondary};
+use looks::{Space, alpha, pt, secondary};
 use mention::{Kind, Picker, Suggestion};
 
 /// this screen's node ids (110_000..120_000)
@@ -133,6 +133,8 @@ pub struct ReplyBox {
     shown: Vec<Suggestion>,
     files: HashMap<String, Vec<Pending>>,
     next_file: u64,
+    /// a pasted image's picture, made once for its tile (a file's is read from its path)
+    previews: HashMap<u64, std::sync::Arc<gpui::Image>>,
     rects: Rects,
     want_focus: bool,
     focused: bool,
@@ -252,6 +254,19 @@ fn attachment(p: &std::path::Path, name: &str) -> Result<Attachment, String> {
     Ok(Attachment { mime: mime_of(name).into(), name: name.into(), bytes: meta.len() as usize, source: Source::Path(p.to_path_buf()) })
 }
 
+/// The symbol a file's kind shows on its tile (Format.swift `Kind.icon`)
+fn kind_symbol(mime: &str) -> &'static str {
+    match mime.split('/').next().unwrap_or_default() {
+        "video" => "film",
+        "image" => "photo",
+        "audio" => "waveform",
+        _ if mime == "text/html" => "doc.richtext",
+        "text" => "doc.text",
+        _ if mime == "application/pdf" => "doc.text",
+        _ => "doc",
+    }
+}
+
 fn size_text(bytes: usize) -> String {
     match bytes {
         b if b < 1_000 => format!("{b} B"),
@@ -282,6 +297,7 @@ impl ReplyBox {
             shown: vec![],
             files: HashMap::new(),
             next_file: 1,
+            previews: HashMap::new(),
             rects: Rects::default(),
             want_focus: false,
             focused: false,
@@ -580,11 +596,15 @@ impl ReplyBox {
     fn add_file(&mut self, file: Attachment, cx: &mut Context<Self>) {
         let id = self.next_file;
         self.next_file += 1;
+        if let (Source::Bytes(b), Some(format)) = (&file.source, gpui::ImageFormat::from_mime_type(&file.mime)) {
+            self.previews.insert(id, std::sync::Arc::new(gpui::Image::from_bytes(format, b.to_vec())));
+        }
         self.files.entry(self.target.place()).or_default().push(Pending { id, file });
         cx.notify();
     }
 
     pub fn remove_file(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.previews.remove(&id);
         if let Some(list) = self.files.get_mut(&self.target.place()) {
             list.retain(|p| p.id != id);
         }
@@ -814,6 +834,8 @@ impl ReplyBox {
         )
     }
 
+    /// The files on the reply, a 52 pt tile each (PendingChip, MessageViews.swift:1773): its picture, or its kind's symbol
+    /// on a faint fill, r8, with the remove button over its top-right corner.
     fn chips(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let files = self.files().to_vec();
         if files.is_empty() {
@@ -822,34 +844,48 @@ impl ReplyBox {
         let p = palette(cx);
         let chips = files.into_iter().enumerate().map(|(ix, f)| {
             let id = f.id;
+            let picture: Option<gpui::ImageSource> = match &f.file.source {
+                Source::Path(path) if f.file.mime.starts_with("image/") => Some(path.clone().into()),
+                _ => self.previews.get(&id).cloned().map(Into::into),
+            };
+            let tile = div().size(pt(52.)).rounded(pt(looks::RADIUS_CONTROL)).overflow_hidden();
+            let tile = match picture {
+                Some(src) => tile.child(gpui::img(src).size_full().object_fit(gpui::ObjectFit::Cover)),
+                None => tile
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(looks::quaternary(p))
+                    .child(icons::symbol(kind_symbol(&f.file.mime), looks::BODY, p.dim)),
+            };
             div()
                 .id(("reply-chip", ix))
                 .relative()
-                .flex()
-                .items_center()
-                .gap_2()
-                .px_2()
-                .py_1()
-                .rounded_md()
-                .bg(p.surface)
-                .border_1()
-                .border_color(p.edge)
+                .flex_none()
+                .pt(pt(9.))
+                .pr(pt(9.))
                 .child(track(&self.rects, A_CHIP0 + ix as u64))
-                .child(div().child(format!("\u{1F4CE} {}", f.file.name)))
-                .child(div().text_color(p.dim).text_xs().child(size_text(f.file.bytes)))
+                .child(tile)
                 .child(
                     div()
                         .id(("reply-chip-remove", ix))
-                        .relative()
+                        .absolute()
+                        .top_0()
+                        .right_0()
+                        .size(pt(18.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .bg(gpui::Rgba { r: 0., g: 0., b: 0., a: 0.6 })
+                        .text_color(gpui::white())
                         .cursor_pointer()
-                        .text_color(p.dim)
-                        .px_1()
                         .child(track(&self.rects, A_CHIP_CLEAR0 + ix as u64))
-                        .child("\u{00D7}")
+                        .child(icons::symbol("xmark", looks::CAPTION, gpui::white().into()))
                         .on_click(cx.listener(move |v, _, _, cx| v.remove_file(id, cx))),
                 )
         });
-        Some(div().relative().flex().flex_row().flex_wrap().gap_2().child(track(&self.rects, A_CHIPS)).children(chips).into_any_element())
+        Some(div().relative().flex().flex_row().gap(pt(Space::S)).child(track(&self.rects, A_CHIPS)).children(chips).into_any_element())
     }
 
     /// the "/" list (commands, then their arguments) has its own node ids (190_000s), the @ and task list the box's
