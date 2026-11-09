@@ -208,7 +208,7 @@ impl EventEmitter<SettingsEvent> for SettingsView {}
 
 impl SettingsView {
     fn new(board: SharedBoard, file: PathBuf, cx: &mut Context<Self>) -> SettingsView {
-        let search = cx.new(|cx| TextInput::new(cx, "Search settings"));
+        let search = cx.new(|cx| TextInput::new(cx, "Search settings").plain());
         let (mcp, mcp_subs) = mcp_form::Mcp::new(cx);
         let mut subs = vec![
             // how the app's updater checks, as it moves on (Settings › General › Updates)

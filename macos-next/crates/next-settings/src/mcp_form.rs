@@ -60,7 +60,7 @@ pub struct Mcp {
 impl Mcp {
     /// Its field, with the field's keys coming to the view as the form's (TextInput's list keys: ↩ ↓ ↑ Esc).
     pub(crate) fn new(cx: &mut Context<SettingsView>) -> (Mcp, Vec<Subscription>) {
-        let field = cx.new(|cx| TextInput::new(cx, ""));
+        let field = cx.new(|cx| TextInput::new(cx, "").plain());
         let subs = vec![
             cx.subscribe(&field, |v: &mut SettingsView, _, k: &MenuKey, cx| {
                 let by = match k {

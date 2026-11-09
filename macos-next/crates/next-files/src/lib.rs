@@ -351,7 +351,7 @@ pub fn page_action(id: &str) -> bool {
 pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView> {
     let thread = thread.to_string();
     cx.new(|cx| {
-        let composer = cx.new(|cx| TextInput::new(cx, "Add a note… (@ an agent to ask it)"));
+        let composer = cx.new(|cx| TextInput::new(cx, "Add a note… (@ an agent to ask it)").plain());
         let words = cx.new(|cx| TextInput::new(cx, "e.g. @scene can you fix the halo here?"));
         let title = cx.new(|cx| TextInput::new(cx, "Title"));
         cx.subscribe(&composer, |v: &mut FilesView, _, e: &Submitted, cx| {

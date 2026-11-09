@@ -124,7 +124,7 @@ impl EventEmitter<TraceEvent> for TraceView {}
 /// The trace of `thread` (none: empty until `show` is given one).
 pub fn new(board: SharedBoard, thread: Option<String>, cx: &mut App) -> Entity<TraceView> {
     cx.new(|cx| {
-        let filter = cx.new(|cx| TextInput::new(cx, "Filter by name   /"));
+        let filter = cx.new(|cx| TextInput::new(cx, "Filter by name   /").plain());
         cx.observe(&filter, |v: &mut TraceView, f, cx| {
             let text = f.read(cx).value().to_string();
             if text != v.filter_text {

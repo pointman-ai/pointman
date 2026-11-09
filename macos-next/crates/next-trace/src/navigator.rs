@@ -93,7 +93,7 @@ impl EventEmitter<NavigatorEvent> for NavigatorView {}
 
 pub fn new(board: SharedBoard, cx: &mut App) -> Entity<NavigatorView> {
     cx.new(|cx| {
-        let search = cx.new(|cx| TextInput::new(cx, "Search traces   /"));
+        let search = cx.new(|cx| TextInput::new(cx, "Search traces   /").plain());
         cx.observe(&search, |v: &mut NavigatorView, s, cx| {
             let text = s.read(cx).value().to_string();
             if text != v.query {
