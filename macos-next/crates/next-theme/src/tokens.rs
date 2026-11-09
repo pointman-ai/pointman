@@ -10,7 +10,7 @@
 
 use std::borrow::Cow;
 
-use gpui::{FontWeight, Rems, Rgba, Styled, relative, rems};
+use gpui::{AbsoluteLength, Background, FontWeight, Rems, Rgba, Styled, linear_color_stop, linear_gradient, px, relative, rems};
 
 use crate::theme::{Font, Palette};
 
@@ -98,6 +98,39 @@ impl Fill {
     pub const HOVER_TARGET: f32 = 0.08;
 }
 
+/// The one status card's fill and edge (Tokens.swift `statusCard`): a light tint of what it's about and a border, at
+/// `Radius::CARD`; half as strong once it's settled (`quiet`), Needs you's stronger tint and edge while it waits on you
+/// (`lit`).
+pub fn status_card(tone: Rgba, quiet: bool, lit: bool, p: &Palette) -> (Rgba, Rgba) {
+    if lit {
+        (alpha(tone, Fill::NEEDS_CARD.of(p)), alpha(tone, Fill::NEEDS_EDGE.of(p)))
+    } else if quiet {
+        (alpha(tone, Fill::CARD / 2.), alpha(tone, Fill::EDGE / 2.))
+    } else {
+        (alpha(tone, Fill::CARD), alpha(tone, Fill::EDGE))
+    }
+}
+
+/// A workflow graph's port types (Tokens.swift `PortHue`), in their fixed order.
+pub const PORT_TYPES: [&str; 9] = ["text", "number", "record", "list", "handle", "post", "time", "bool", "any"];
+
+/// A port type's hue, the same on every node, wire and key, by day and by night (Tokens.swift `PortHue.of`); `any` and
+/// a type it doesn't know: the secondary text's.
+pub fn port_hue(kind: &str, p: &Palette) -> Rgba {
+    let (day, night): (u32, u32) = match kind {
+        "text" => (0x2A78D6, 0x3987E5),
+        "number" => (0xEB6834, 0xD95926),
+        "record" => (0x1BAF7A, 0x199E70),
+        "list" => (0xEDA100, 0xC98500),
+        "handle" => (0xE87BA4, 0xD55181),
+        "post" => (0x008300, 0x008300),
+        "time" => (0x6250D6, 0x9085E9),
+        "bool" => (0xE34948, 0xE66767),
+        _ => return p.dim,
+    };
+    gpui::rgba(((if p.dark { night } else { day }) << 8) | 0xFF)
+}
+
 /// Fixed sizes of the parts every screen shares (Tokens.swift's views, MainWindow.swift).
 pub struct Parts;
 impl Parts {
@@ -122,9 +155,8 @@ pub struct Shell;
 impl Shell {
     /// the title bar and toolbar over the columns: "52 pt of sky" (MainWindow.swift, panelsReachTop)
     pub const TOOLBAR: f32 = 52.;
-    /// where AppKit puts the traffic lights in a 52 pt unified toolbar, from the window's top left
-    pub const TRAFFIC_LIGHTS_X: f32 = 20.;
-    pub const TRAFFIC_LIGHTS_Y: f32 = 18.;
+    /// the room the leftmost column's band leaves at its start for the traffic lights, where AppKit puts them
+    pub const LIGHTS_ROOM: f32 = 80.;
     /// the sidebar's width: least, ideal, most
     pub const SIDEBAR_MIN: f32 = 180.;
     pub const SIDEBAR: f32 = 220.;
@@ -244,6 +276,11 @@ pub fn label(text: &str) -> String {
 pub const SANS: &str = "Geist";
 pub const MONO: &str = "Geist Mono";
 
+/// The theme's sky behind everything, top to bottom (Looks.swift SkyBackground: its first stop to its last).
+pub fn sky(p: &Palette) -> Background {
+    linear_gradient(180., linear_color_stop(p.top, 0.), linear_color_stop(p.bottom, 1.))
+}
+
 /// A text style on anything that takes text styles: its face, size, weight and (for body) line height.
 pub trait Typed: Styled + Sized {
     fn typed(self, style: TypeStyle, p: &Palette) -> Self {
@@ -257,6 +294,18 @@ pub trait Typed: Styled + Sized {
     /// Geist Mono at a style's size and weight in every theme: times, counts, refs, keys, ids (`.mono(.caption)`)
     fn mono(self, style: TypeStyle) -> Self {
         self.font_family(MONO).text_size(style.rems()).font_weight(style.weight())
+    }
+
+    /// A border `points` wide all round: Swift's 1.5 pt edges (KeysEdge, PanelEdge), which GPUI's whole-pixel steps
+    /// don't have.
+    fn border_pt(mut self, points: f32) -> Self {
+        let w: AbsoluteLength = px(points).into();
+        let e = &mut self.style().border_widths;
+        e.top = Some(w);
+        e.right = Some(w);
+        e.bottom = Some(w);
+        e.left = Some(w);
+        self
     }
 }
 
