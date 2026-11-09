@@ -14,6 +14,7 @@ use gpui::{
 use next_actions::{Keys, Outcome, Stroke};
 use next_board::{SharedBoard, Thread};
 use next_theme::settings::Settings;
+use next_theme::tokens::{Fill, Parts, Radius, Shell, Space, TypeStyle, Typed, alpha, label, pt};
 use next_theme::{palette, zoom};
 use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{Action as A11yAction, ActionRequest, Node, NodeId, Role};
@@ -205,6 +206,12 @@ pub struct Root {
     pub last_key: Instant,
     /// the node Root last said had the keys (`Screen::focus`): the tree is sent again when they move to another
     a11y_focus: Option<NodeId>,
+    /// the toolbar's New menu is open (the sidebar's +: New Thread, New Channel…, New Direct Message…)
+    new_menu: bool,
+    /// what was last said, as a notice at the window's top (MainWindow.swift:97), and since when: it goes after 5 s
+    notice: Option<(String, Instant)>,
+    /// the thread's part of the toolbar, for a thread at a board version (`thread_band`)
+    band: std::cell::RefCell<Option<(String, u64, (String, Option<String>))>>,
 }
 
 impl Root {
@@ -304,6 +311,9 @@ impl Root {
             update_shown: None,
             last_key: Instant::now(),
             a11y_focus: None,
+            new_menu: false,
+            notice: None,
+            band: Default::default(),
         };
         root.publish_updates(cx);
         root.refresh_rows();
@@ -434,8 +444,19 @@ impl Root {
         }
         self.refresh_rows();
         let open = self.current_thread();
+        // the middle column keeps your place (VEL-64): scrolled down it, the thread at its top stays there; at its top,
+        // it stays at the top, where new threads come in
+        let top = self.items_list.logical_scroll_top();
+        let place = (top.item_ix > 0 || top.offset_in_item > px(0.))
+            .then(|| self.items.get(top.item_ix).and_then(|i| i.thread.clone()).map(|t| (t, top.offset_in_item)))
+            .flatten();
         self.items = self.place_items(&self.place.clone());
         self.items_list.reset(self.items.len());
+        if let Some((thread, offset_in_item)) = place {
+            if let Some(item_ix) = self.items.iter().position(|i| i.thread.as_ref() == Some(&thread)) {
+                self.items_list.scroll_to(ListOffset { item_ix, offset_in_item });
+            }
+        }
         self.item_ix = open.as_ref().and_then(|id| self.items.iter().position(|i| i.thread.as_ref() == Some(id)));
         if let Some(id) = open {
             let before = self.posts.len();
@@ -1414,37 +1435,111 @@ impl Root {
 
     // ---- drawing
 
-    /// A row that goes somewhere (a place, or a panel): its icon, its title and its count.
+    /// A row that goes somewhere (a place, or a panel): its icon in an 18 pt column, its title, and its count
+    /// (MainWindow.swift's `Label` rows and SidebarChannelRow: a channel is semibold and primary while it has something
+    /// new, else quiet).
     #[allow(clippy::too_many_arguments)]
-    fn side_item(base: gpui::Stateful<gpui::Div>, p: &next_theme::Palette, title: &str, badge: Option<u32>, tone: Tone, icon: &str, indent: u8) -> AnyElement {
-        base.pl(rems(0.5 + 0.9 * indent as f32))
-            .child(div().w(rems(1.4)).text_color(p.dim).text_xs().child(icon.to_string()))
-            .child(div().flex_1().overflow_hidden().whitespace_nowrap().child(title.to_string()))
+    fn side_item(base: gpui::Stateful<gpui::Div>, p: &next_theme::Palette, title: &str, badge: Option<u32>, tone: Tone, icon: AnyElement, indent: u8, new: Option<bool>, mentions: u32) -> AnyElement {
+        let (weight, color) = match new {
+            Some(true) => (gpui::FontWeight::SEMIBOLD, p.text),
+            Some(false) => (gpui::FontWeight::NORMAL, p.dim),
+            None => (gpui::FontWeight::NORMAL, p.text),
+        };
+        base.pl(pt(Space::S + Shell::GROUP_INDENT * indent as f32))
+            .child(div().flex_none().w(pt(Shell::SIDEBAR_ICON)).flex().items_center().justify_center().child(icon))
+            .child(div().flex_1().min_w_0().truncate().font_weight(weight).text_color(color).child(title.to_string()))
             .when_some(badge, |d, n| {
-                let (bg, fg) = if tone == Tone::NeedsYou { (p.alert, p.alert_ink) } else { (p.edge, p.text) };
-                d.child(div().px_1().rounded_full().bg(bg).text_color(fg).text_xs().child(format!("{n}")))
+                // red "@N" for mentions of you, else red for what waits on you, else the accent for what's new
+                let text = if mentions > 0 { format!("@{mentions}") } else { format!("{n}") };
+                d.child(Self::count_badge(p, text, tone == Tone::NeedsYou || mentions > 0))
             })
             .into_any_element()
+    }
+
+    /// A row's mark in its 18 pt column: a project's key in its tile (ProjectBoard.swift ProjectKey), a DM's avatar
+    /// (AvatarFace: the highlight's circle with their initials in the sky's colour; Next has no pictures yet), else its SF
+    /// Symbol, a channel's quiet (`.secondary`), the rest in the text's colour as a sidebar Label's.
+    fn side_mark(p: &next_theme::Palette, icon: &str, title: &str, project: bool) -> AnyElement {
+        let size = Shell::SIDEBAR_ICON;
+        if project {
+            // its hue from its key, so it's the same everywhere (ProjectKey.tint: HSB 0.55, 0.75, as HSL here)
+            let hue = (icon.chars().fold(0u32, |h, c| (h.wrapping_mul(31).wrapping_add(c as u32)) & 0xFFFF) % 360) as f32 / 360.;
+            let tint: gpui::Rgba = gpui::hsla(hue, 0.452, 0.544, 1.).into();
+            let scale = if icon.chars().count() > 2 { 0.28 } else { 0.34 };
+            return div()
+                .size(pt(size))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(pt(size * 0.26))
+                .bg(alpha(tint, Fill::CHIP))
+                .text_color(tint)
+                .font_family(next_theme::tokens::SANS)
+                .text_size(pt(size * scale))
+                .font_weight(gpui::FontWeight::BOLD)
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .child(icon.to_string())
+                .into_any_element();
+        }
+        if icon == "@" {
+            let initials: String = title.split_whitespace().take(2).filter_map(|w| w.chars().next()).collect::<String>().to_uppercase();
+            let initials = if initials.is_empty() { "?".to_string() } else { initials };
+            return div()
+                .size(pt(size))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(p.highlight)
+                .text_color(p.top)
+                .font_family(next_theme::tokens::SANS)
+                .text_size(pt(size * 0.38))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(initials)
+                .into_any_element();
+        }
+        let color = if icon == "number" { p.dim } else { p.text };
+        next_theme::icon(icon.to_string()).size(TypeStyle::Body.size()).color(color).into_any_element()
+    }
+
+    /// The one count badge (Tokens.swift CountBadge): Geist Mono, bold, on a capsule of the accent with its ink, or of the
+    /// alert with its ink for what's yours to see to.
+    fn count_badge(p: &next_theme::Palette, text: String, alert: bool) -> gpui::Div {
+        let (bg, fg) = if alert { (p.alert, p.alert_ink) } else { (p.accent, p.ink) };
+        div()
+            .flex_none()
+            .px(pt(Parts::BADGE_X))
+            .py(pt(Parts::BADGE_Y))
+            .rounded_full()
+            .bg(bg)
+            .text_color(fg)
+            .mono(TypeStyle::Caption2)
+            .font_weight(gpui::FontWeight::BOLD)
+            .child(text)
     }
 
     fn sidebar_row(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
         let row = &self.rows[i];
-        let on_cursor = i == self.cursor && self.area == Area::Sidebar;
-        let current = row.place() == Some(&self.place);
+        let keys = self.area == Area::Sidebar;
+        // the picked row (PaneBackdrop.swift PickedRowBackground): where the keys are while the sidebar has them, else
+        // what's open; in the accent while the sidebar has the keys, the highlight's tint while it doesn't
+        let picked = if keys { i == self.cursor } else { row.place() == Some(&self.place) };
+        let chip = alpha(if keys { p.accent } else { p.highlight }, Fill::CHIP);
         let base = div()
             .id(("side-row", i))
             .relative()
+            .flex_none()
             .flex()
             .items_center()
-            .gap_2()
-            .mx_1()
-            .px_2()
-            .py(rems(0.2))
-            .rounded_md()
+            .h(pt(Shell::SIDEBAR_ROW))
+            .mx(pt(Shell::ROW_INSET))
+            .pr(pt(Space::S))
+            .gap(pt(Shell::SIDEBAR_GAP))
+            .rounded(pt(Radius::CONTROL))
             .cursor_pointer()
-            .when(current, |d| d.bg(p.surface))
-            .when(on_cursor, |d| d.border_1().border_color(p.accent))
+            .when(picked, |d| d.bg(chip))
             .child(track(&self.rects, A_SIDE_ROW + i as u64))
             .on_click(cx.listener(move |r, _, window, cx| {
                 r.cursor = i;
@@ -1452,23 +1547,52 @@ impl Root {
                 r.open_row_in(i, window, cx);
                 cx.notify();
             }));
+        // a heading's chevron at its end, quietest (SidebarHeadingRow): pointing down while open
+        let chevron = |folded: bool| {
+            next_theme::icon(if folded { "chevron.right" } else { "chevron.down" }).size(TypeStyle::Caption2.size()).weight(gpui::FontWeight::SEMIBOLD).color(p.faint)
+        };
         match row {
-            Row::Label(t) => div().px_3().pt_2().text_xs().text_color(p.dim).child(t.clone()).into_any_element(),
-            Row::Heading { title, folded, count, .. } => base
-                .mt_2()
-                .text_xs()
-                .text_color(p.dim)
-                .child(if *folded { "▸" } else { "▾" })
-                .child(div().flex_1().child(title.to_uppercase()))
-                .when_some(*count, |d, c| d.child(format!("{c}")))
+            // Board's Direct messages: small, quietest, not a row the keys are on (SidebarSubheading)
+            Row::Label(t) => div()
+                .mx(pt(Shell::ROW_INSET))
+                .px(pt(Space::S))
+                .pt(pt(6.))
+                .pb(pt(Space::XS))
+                .typed(TypeStyle::Caption, &p)
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(p.faint)
+                .child(t.clone())
                 .into_any_element(),
-            Row::Item { title, badge, tone, icon, indent, .. } => Self::side_item(base, &p, title, *badge, *tone, icon, *indent),
-            Row::Panel { title, badge, tone, icon, .. } => Self::side_item(base, &p, title, *badge, *tone, icon, 0),
+            // a group of yours: its folder, its name, its channels' badge while folded, then the chevron
+            Row::Heading { id, title, folded, unread, mentions, .. } if id.starts_with("group:") => base
+                .pl(pt(Space::S))
+                .gap(pt(Shell::HEADING_GAP))
+                .child(div().flex_none().w(pt(Shell::SIDEBAR_ICON)).flex().items_center().justify_center().child(next_theme::icon(if *folded { "folder" } else { "folder.fill" }).color(p.dim)))
+                .child(div().flex_1().min_w_0().truncate().font_weight(gpui::FontWeight::MEDIUM).child(title.clone()))
+                .when(*folded && (*unread > 0 || *mentions > 0), |d| {
+                    let text = if *mentions > 0 { format!("@{mentions}") } else { format!("{unread}") };
+                    d.child(Self::count_badge(&p, text, *mentions > 0))
+                })
+                .child(chevron(*folded))
+                .into_any_element(),
+            // a section's (Projects, Board): a section label, small and quiet, the chevron at its end
+            Row::Heading { title, folded, .. } => base
+                .pl(pt(Space::S))
+                .gap(pt(Shell::HEADING_GAP))
+                .child(div().flex_1().min_w_0().truncate().typed(TypeStyle::Label, &p).text_color(p.dim).child(label(title)))
+                .child(chevron(*folded))
+                .into_any_element(),
+            Row::Item { place, title, badge, tone, icon, indent, new, mentions } => {
+                let mark = Self::side_mark(&p, icon, title, matches!(place, Place::Project(_)));
+                Self::side_item(base, &p, title, *badge, *tone, mark, *indent, *new, *mentions)
+            }
+            Row::Panel { title, badge, tone, icon, .. } => Self::side_item(base, &p, title, *badge, *tone, Self::side_mark(&p, icon, title, false), 0, None, 0),
         }
     }
 
     /// The Mac app's MacStatusFooter: whether this Mac's node is online, as a link to it in Machines once it's set up here;
     /// and a sign while live updates are off (refreshing every few seconds). Its avatar (your profile) waits for profiles.
+    /// 12 by 8 pt, a hairline over it, on the foot of the sky (MainWindow.swift:1002-1031).
     fn footer_element(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
         let (online, live) = self.footer;
@@ -1476,9 +1600,10 @@ impl Root {
             .id("side-mac")
             .flex()
             .items_center()
-            .gap_1()
+            .gap(pt(6.))
             .child(track(&self.rects, A_SIDE_MAC))
-            .child(div().size(rems(0.45)).rounded_full().bg(if online { p.done } else { p.edge }))
+            // StatusDot: the theme's green, else the secondary text's grey at 60%
+            .child(div().flex_none().size(pt(Parts::DOT)).rounded_full().bg(if online { p.done } else { alpha(p.dim, 0.6) }))
             .child(if online { "Mac online" } else { "Mac offline" })
             .when(self.machine_here.is_some(), |d| {
                 d.cursor_pointer().on_click(cx.listener(|r, _, window, cx| {
@@ -1486,16 +1611,21 @@ impl Root {
                 }))
             });
         div()
-            .px_3()
-            .pt_1()
+            .flex_none()
+            .border_t_1()
+            .border_color(p.edge)
+            .bg(p.bottom)
+            .px(pt(Shell::FOOTER_X))
+            .py(pt(Shell::FOOTER_Y))
             .flex()
             .items_center()
-            .gap_2()
-            .text_xs()
+            .gap(pt(6.))
+            .typed(TypeStyle::Caption, &p)
             .text_color(p.dim)
             .child(mac)
             .child(div().flex_1())
-            .when(!live, |d| d.child(div().child(track(&self.rects, A_SIDE_LIVE)).child("⚡︎̸")))
+            // bolt.slash: live updates unavailable
+            .when(!live, |d| d.child(div().child(track(&self.rects, A_SIDE_LIVE)).child(next_theme::icon("bolt.slash").size(TypeStyle::Caption.size()).color(p.dim))))
             .into_any_element()
     }
 
@@ -1508,29 +1638,202 @@ impl Root {
         }
     }
 
-    /// the sidebar's element (the `Column` view draws it)
+    /// the sidebar's element (the `Column` view draws it): on the window's sky with no edge of its own (the Mac app's
+    /// sidebar is glass over the sky), its part of the toolbar at its top with the traffic lights, New and the sidebar's
+    /// switch, the rows, the foot, and the keys' edge round it all while it has them (KeysEdge)
     pub fn sidebar_element(&self, cx: &mut Context<Self>) -> AnyElement {
         forget(&self.rects, A_SIDE..A_THREADS);
         let p = palette(cx).clone();
         let side_rows: Vec<AnyElement> = (0..self.rows.len()).map(|i| self.sidebar_row(i, cx)).collect();
+        // New (+): its menu of New Thread, New Channel…, New Direct Message…; the sidebar's switch is the band's own
+        let me = cx.entity().downgrade();
+        let new = crate::columns::button("side-new", "plus", &p, move |_, cx| {
+            me.update(cx, |r, cx| {
+                r.new_menu = !r.new_menu;
+                cx.notify();
+            })
+            .ok();
+        })
+        .when(self.new_menu, |d| d.bg(alpha(p.text, Fill::HOVER_TARGET)))
+        .into_any_element();
+        let trailing = vec![new];
         div()
             .relative()
             .size_full()
             .flex()
             .flex_col()
-            .border_r_1()
-            .border_color(p.edge)
             .child(track(&self.rects, A_SIDE))
-            .child(div().id("sidebar-scroll").flex_1().overflow_y_scroll().py_2().children(side_rows))
+            .child(crate::columns::toolbar("side-toolbar", &p, None, None, trailing, true))
+            .child(div().id("sidebar-scroll").flex_1().overflow_y_scroll().pb(pt(Space::S)).children(side_rows))
             .child(self.footer_element(cx))
-            .child(
-                div()
-                    .px_3()
-                    .py_1()
-                    .text_xs()
-                    .text_color(p.dim)
-                    .child(self.status_line()),
-            ).into_any_element()
+            // the board's mode (VEL-44: read-only), Next's own, under the foot while there's one; what's said goes to the
+            // notice at the window's top
+            .when_some(self.mode.clone(), |d, mode| {
+                d.child(div().flex_none().bg(p.bottom).px(pt(Shell::FOOTER_X)).pb(pt(Shell::FOOTER_Y)).typed(TypeStyle::Caption, &p).text_color(p.dim).truncate().child(mode))
+            })
+            .when(self.area == Area::Sidebar, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset(pt(Parts::KEYS_EDGE_INSET))
+                        .rounded(pt(Radius::CARD))
+                        .border_pt(Parts::KEYS_EDGE)
+                        .border_color(p.chrome),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// A thread's title (else "Thread") and its channel's title, for the thread's part of the toolbar: as core's channel
+    /// title has it (ThreadView.swift:353 `channel.title`), a channel's "#pm-velocity", a direct message's people by name.
+    /// Kept until the thread or the board changes: Root draws often.
+    fn thread_band(&self, thread: &str) -> (String, Option<String>) {
+        let version = self.board_version.get();
+        if let Some((t, v, band)) = self.band.borrow().as_ref()
+            && t == thread
+            && *v == version
+        {
+            return band.clone();
+        }
+        let b = self.board.borrow();
+        let channels = b.channels();
+        let found = channels.iter().find_map(|c| b.threads(&c.id).into_iter().find(|t| t.id == thread).map(|t| (t, c)));
+        let band = match found {
+            Some((t, c)) => {
+                let title = if t.title.is_empty() { "Thread".to_string() } else { t.title.clone() };
+                let channel = if next_board::is_dm(c) && !c.members.is_empty() {
+                    let members = b.members();
+                    let names: Vec<String> = c
+                        .members
+                        .iter()
+                        .map(|m| members.iter().find(|x| x.id == m.id || x.handle == m.name).map(|x| x.name.clone()).unwrap_or_else(|| m.name.clone()))
+                        .collect();
+                    names.join(", ")
+                } else {
+                    format!("#{}", next_board::title(c))
+                };
+                (title, Some(channel).filter(|c| c != "#"))
+            }
+            // not in a channel's threads yet: the list's row for it, if there's one
+            None => (self.items.iter().find(|i| i.thread.as_deref() == Some(thread)).map(|i| i.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| "Thread".into()), None),
+        };
+        drop(b);
+        *self.band.borrow_mut() = Some((thread.to_string(), version, band.clone()));
+        band
+    }
+
+    /// What was last said, as the Mac app's notice (MainWindow.swift:97-112): a capsule at the top of the window, under
+    /// the toolbar, in callout's medium weight, up to three lines; gone after 5 s or on a click.
+    fn notice_element(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        const SHOWN: std::time::Duration = std::time::Duration::from_secs(5);
+        if self.status.is_empty() {
+            return None;
+        }
+        if self.notice.as_ref().is_none_or(|(said, _)| *said != self.status) {
+            self.notice = Some((self.status.clone(), Instant::now()));
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(SHOWN).await;
+                this.update(cx, |_, cx| cx.notify()).ok();
+            })
+            .detach();
+        }
+        let (said, at) = self.notice.clone()?;
+        if at.elapsed() >= SHOWN {
+            return None;
+        }
+        let p = palette(cx).clone();
+        Some(
+            div()
+                .absolute()
+                .top(pt(Shell::TOOLBAR + Space::S))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .id("notice")
+                        .occlude()
+                        .max_w(pt(560.))
+                        .px(pt(14.))
+                        .py(pt(Space::S))
+                        .rounded_full()
+                        .bg(p.surface)
+                        .border_1()
+                        .border_color(p.edge)
+                        .shadow_md()
+                        .typed(TypeStyle::Callout, &p)
+                        .text_color(p.text)
+                        .line_clamp(3)
+                        .cursor_pointer()
+                        .child(said)
+                        .on_click(cx.listener(|r, _, _, cx| {
+                            r.notice = r.notice.take().map(|(said, at)| (said, at - std::time::Duration::from_secs(5)));
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// The toolbar's New menu under the sidebar's + (MainWindow.swift:665-675): New Thread, New Channel…, New Direct
+    /// Message…. A click anywhere else closes it.
+    fn new_menu_element(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.new_menu || !self.sidebar_shown {
+            return None;
+        }
+        let p = palette(cx).clone();
+        let item = |id: &'static str, title: &'static str, run: &'static str, cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .px(pt(Space::S))
+                .py(pt(Space::XS))
+                .rounded(pt(Radius::CHIP))
+                .cursor_pointer()
+                .hover(|d| d.bg(alpha(p.accent, Fill::CHIP)))
+                .child(title)
+                .on_click(cx.listener(move |r, _, window, cx| {
+                    r.new_menu = false;
+                    r.run(run, window, cx);
+                    cx.notify();
+                }))
+        };
+        let items = vec![
+            item("new-thread", "New Thread", "new.thread", cx),
+            item("new-channel", "New Channel…", "new.channel", cx),
+            item("new-dm", "New Direct Message…", "new.dm", cx),
+        ];
+        let width = 200.;
+        Some(
+            div()
+                .id("new-menu-away")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .on_mouse_down(gpui::MouseButton::Left, cx.listener(|r, _, _, cx| {
+                    r.new_menu = false;
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .id("new-menu")
+                        .occlude()
+                        .absolute()
+                        .top(pt(Shell::TOOLBAR - Space::S))
+                        .left(pt(Shell::SIDEBAR - Space::M - width))
+                        .w(pt(width))
+                        .p(pt(Space::XS))
+                        .rounded(pt(Radius::CONTROL))
+                        .border_1()
+                        .border_color(p.edge)
+                        .bg(p.surface)
+                        .shadow_md()
+                        .text_color(p.text)
+                        .children(items),
+                )
+                .into_any_element(),
+        )
     }
 
     /// the middle column's element (the `Column` view draws it)
@@ -1639,7 +1942,6 @@ impl Render for Root {
         }
         let p = palette(cx).clone();
         let me = cx.entity();
-        let title = self.current_thread().and_then(|_| self.item_ix.and_then(|i| self.items.get(i))).map(|i| i.title.clone());
 
         // Today in the middle column: the keys in the list are Today's, and a click in Today puts them there
         if self.place == Place::Today {
@@ -1660,6 +1962,7 @@ impl Render for Root {
         }
         let view = self.view_here(window, cx);
         let posts_view = self.posts_here(window, cx);
+        let posts_shown = posts_view.is_some();
         let beside = if view.is_none() { self.terminals.beside(cx) } else { None };
         let (on_screen, other_view) = (self.place == Place::Terminals, self.shows_view() && self.place != Place::Terminals);
         let (_, panel_panes) = self.panel_terminals(cx);
@@ -1716,7 +2019,8 @@ impl Render for Root {
             let inner: AnyElement = if changed { view.into_any_element() } else { view.cached(gpui::StyleRefinement::default().size_full()).into_any_element() };
             div().relative().w(rems(width)).h_full().flex_none().child(inner)
         };
-        let sidebar = column(&self.side_col, side_sig, 15., cx);
+        // the sidebar at its ideal 220 pt (MainWindow.swift:210), the list at 320
+        let sidebar = column(&self.side_col, side_sig, Shell::SIDEBAR / 16., cx);
         let middle = column(&self.mid_col, mid_sig, 20., cx);
         let thread_column = div()
             .relative()
@@ -1726,7 +2030,6 @@ impl Render for Root {
             .min_w_0()
             .when(beside.is_some(), |d| d.min_w(rems(20.)))
             .child(track(&self.rects, A_POSTS))
-            .child(div().px_3().py_2().border_b_1().border_color(p.edge).font_weight(gpui::FontWeight::SEMIBOLD).child(title.unwrap_or_else(|| "No thread open".into())))
             .child({
                 // the row under the pointer is its own small view over the posts: moving the pointer draws it, not the thread
                 let tv = self.posts_view.clone();
@@ -1752,8 +2055,25 @@ impl Render for Root {
                         }
                     })
             })
-            .child(div().relative().border_t_1().border_color(p.edge).child(self.reply.clone()));
+            // no line over the reply box: the Mac app's sits on the foot of the sky (ThreadView.swift, skyEdgeBackground)
+            .child(div().relative().child(self.reply.clone()));
+        // the thread column's part of the toolbar, over the panels: with several, each names itself on its strip and the
+        // window has no title (MainWindow.swift:247, `.toolbar(removing: .title)`)
+        // the thread column's part of the toolbar (ThreadView.swift ThreadWindowTitle): the thread on screen's title, else
+        // "Thread", over its channel's title; nothing while no thread is open (MainWindow.swift:567). Several panels each
+        // name themselves on their strips, and the window has none (`chrome: multi`, `.toolbar(removing: .title)`)
+        let several = self.panels.count() > 1;
+        let shown = self.posts_thread.clone().filter(|_| posts_shown && !several);
+        let (title, channel) = match shown {
+            Some(t) => {
+                let (title, channel) = self.thread_band(&t);
+                (Some(title), channel)
+            }
+            None => (None, None),
+        };
+        let band = crate::columns::toolbar("thread-toolbar", &p, title.map(Into::into), channel.map(Into::into), vec![], false);
         let panels = self.panels_element(thread_column.into_any_element(), cx);
+        let panels = div().relative().flex_1().min_w_0().flex().flex_col().child(band).child(div().relative().flex_1().min_h_0().flex().child(panels));
         // the terminal beside the thread: on the window's right, as the SwiftUI app's panel; the divider between them
         // drags, and each thread keeps where you left it (layout.rs)
         let share = layout::clamp(self.pane_share(), detail_width, min_side);
@@ -1805,13 +2125,32 @@ impl Render for Root {
             }))
             .flex()
             .size_full()
-            .bg(p.top)
+            // the theme's sky behind every column, under the see-through title bar (Looks.swift SkyBackground)
+            .bg(next_theme::tokens::sky(&p))
             .text_color(p.text)
             .font_family(p.font.family())
             .text_size(rems(0.875))
+            // text with no style of its own at its face's own line height, as Swift draws all text (Type.swift
+            // TypeLook.natural: Geist's 1.3), not GPUI's 1.618
+            .line_height(relative(next_theme::tokens::natural(&p)))
             .when(self.sidebar_shown, |d| d.child(sidebar))
-            .when_some(view.clone(), |d, v| d.child(div().relative().flex_1().min_w_0().child(v)))
+            // a screen of its own (Traces, Files, Workflows…) under its part of the toolbar, its name there as the Mac
+            // app's window title
+            .when_some(view.clone(), |d, v| {
+                d.child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(crate::columns::toolbar("view-toolbar", &p, Some(self.place_title().into()), None, vec![], !self.sidebar_shown))
+                        .child(div().relative().flex_1().min_h_0().w_full().child(v)),
+                )
+            })
             .when(view.is_none(), |d| d.child(middle).child(detail))
+            .children(self.new_menu_element(cx))
+            .children(self.notice_element(cx))
             .children(self.references_element(cx))
             .children(self.jump_element(cx))
             .children(self.sheet_element(cx))
@@ -2420,6 +2759,61 @@ mod tests {
         assert_eq!(root.read_with(cx, |r, _| r.status_line()), "Not sent: Next is read-only (your post)");
         root.update(cx, |r, _| r.status.clear());
         assert_eq!(root.read_with(cx, |r, _| r.status_line()), "Read-only: james.pointman.network", "back once it's said");
+    }
+
+    /// VEL-64: scrolled down a channel's threads, the board changing (a new thread) keeps the thread at the top where it
+    /// was; at the top, the list stays there, where the new thread comes in. Every change once put it back at its top.
+    #[gpui::test]
+    fn scrolled_down_a_channels_threads_the_board_changing_keeps_your_place(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        for i in 0..40 {
+            board.borrow_mut().start_thread("ch_2", &format!("thread {i}"), "words").unwrap();
+        }
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx)
+        });
+        cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+        };
+        let top = |cx: &mut gpui::VisualTestContext| {
+            root.read_with(cx, |r, _| {
+                let t = r.items_list.logical_scroll_top();
+                (r.items.get(t.item_ix).and_then(|i| i.thread.clone()), t.offset_in_item)
+            })
+        };
+        root.update(cx, |r, _| r.open_place(Place::Channel("ch_2".into())));
+        draw(cx);
+        let first = top(cx);
+        root.update(cx, |r, cx| {
+            r.items_list.scroll_by(px(900.));
+            cx.notify();
+        });
+        draw(cx);
+        let was = top(cx);
+        assert!(was.0.is_some() && was != first, "scrolled down: {was:?}");
+        let version = board.borrow().version();
+        board.borrow_mut().start_thread("ch_2", "the newest", "words").unwrap();
+        assert!(board.borrow().version() > version, "the board changed");
+        root.update(cx, |r, cx| r.sync_board(cx));
+        draw(cx);
+        assert_eq!(top(cx), was, "the same thread at the top");
+        // at the top: the new thread shows there
+        root.update(cx, |r, cx| {
+            r.items_list.scroll_to(ListOffset { item_ix: 0, offset_in_item: px(0.) });
+            cx.notify();
+        });
+        draw(cx);
+        board.borrow_mut().start_thread("ch_2", "newer still", "words").unwrap();
+        root.update(cx, |r, cx| r.sync_board(cx));
+        draw(cx);
+        let now = top(cx);
+        assert_eq!(now.1, px(0.), "at the top");
+        assert_eq!(root.read_with(cx, |r, _| r.items.first().and_then(|i| i.thread.clone())), now.0, "the newest first, shown");
     }
 
     /// VEL-61: a click into a thread draws its posts in the click's own frame. The posts view is cached and pointed at
