@@ -107,6 +107,11 @@ fn main() {
                 if let Some(url) = sign_in {
                     root.open_sign_in(url, std::sync::Arc::new(next_live::sign_in::ThisMac), window, cx);
                 }
+                // POINTMAN_NEXT_OPEN=jump|refs|new-thread|new-channel|new-dm|shortcuts|update|settings: that sheet (or
+                // the Settings window) up from the start, for a still taken without pressing keys in it (read once, here)
+                else if let Some(action) = pointman_next::opens_at_launch(std::env::var("POINTMAN_NEXT_OPEN").ok().as_deref()) {
+                    pointman_next::open_at_launch(root, action, window, cx);
+                }
                 // (POINTMAN_NEXT_NO_ACTIVATE=1: a copy for a still stays behind the person's windows, taking no focus)
                 if pointman_next::activates_at_launch(std::env::var("POINTMAN_NEXT_NO_ACTIVATE").ok().as_deref()) {
                     cx.activate(true);
