@@ -31,7 +31,7 @@ use next_panes::inputs::{InputDraw, PaneState};
 use next_posts::PostCtx;
 use next_posts::ctx::PostEvent;
 use next_theme::tokens::{self, Radius, Space, TypeStyle, Typed, pt};
-use next_theme::{Palette, palette};
+use next_theme::{Palette, icon, palette};
 use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
 use next_ui::text_input::{Escaped, Submitted, TextInput};
@@ -709,15 +709,6 @@ impl Mark {
     }
 }
 
-/// An SF Symbol by name, as a stand-in glyph until next_theme::icon draws the real one: the one place to swap.
-fn icon(name: &str) -> &'static str {
-    match name {
-        "checkmark.circle.fill" => "●",
-        "plus.circle" => "⊕",
-        _ => "○", // circle
-    }
-}
-
 /// A todo's mark as PaneChecklist draws it, its symbol at 22 pt in a 28 pt square (TodayBlocks.swift:294, 357): `circle`
 /// in the secondary colour, `checkmark.circle.fill` in done's green, `plus.circle` for Add a todo; left open in the
 /// history, `circle` in the tertiary colour (TodoHistory.swift:318).
@@ -728,16 +719,7 @@ fn tick_mark(p: &Palette, mark: Mark) -> gpui::Div {
         Mark::Add => ("plus.circle", p.dim),
         Mark::Left => ("circle", p.faint),
     };
-    div()
-        .flex_none()
-        .size(pt(28.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_size(pt(22.))
-        .line_height(pt(28.))
-        .text_color(color)
-        .child(icon(name))
+    div().flex_none().size(pt(28.)).flex().items_center().justify_center().child(icon(name).size(22.).color(color))
 }
 
 impl TodayView {
