@@ -133,10 +133,19 @@ impl Root {
     }
 
     /// What the list shows besides its rows, for the column's signature: the header's words, the toolbar's count, its
-    /// load, the sidebar shown or not (the traffic lights' room), and the minute, so "4 min. ago" moves on as the column
-    /// is drawn again.
+    /// load, the row under the pointer (its details show), the sidebar shown or not (the traffic lights' room), and the
+    /// minute, so "4 min. ago" moves on as the column is drawn again. The column is a cached view (columns.rs): what's
+    /// missing here isn't drawn until something else changes.
     pub(super) fn list_sig(&self) -> String {
-        format!("{:?}|{:?}|{:?}|{}|{}", self.header_words(), self.list_subtitle(), self.list_load(), self.sidebar_shown, now() / 60)
+        format!(
+            "{:?}|{:?}|{:?}|{:?}|{}|{}",
+            self.header_words(),
+            self.list_subtitle(),
+            self.list_load(),
+            self.hovered_item,
+            self.sidebar_shown,
+            now() / 60
+        )
     }
 
     /// The room over the first row (LIST_TOP), as the Swift list keeps it under the toolbar.

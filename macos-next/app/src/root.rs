@@ -2808,16 +2808,23 @@ mod tests {
         draw(cx);
         let row = |cx: &mut gpui::VisualTestContext, ix: u64| root.read_with(cx, |r, _| r.rects.borrow().get(&(A_THREAD_ROW + ix)).copied()).expect("the row");
         assert_eq!(root.read_with(cx, |r, _| r.hovered_item), None);
+        // the middle column is a cached view: a row's hover has to change its signature, or the details never draw
+        let sig = |cx: &mut gpui::VisualTestContext| root.read_with(cx, |r, _| r.list_sig());
+        let mut was = sig(cx);
         for ix in [1usize, 2, 1] {
             let at = row(cx, ix as u64).center();
             cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
             draw(cx);
             assert_eq!(root.read_with(cx, |r, _| r.hovered_item), Some(ix), "row {ix} under the pointer");
+            let now = sig(cx);
+            assert_ne!(now, was, "row {ix}'s hover redraws the column");
+            was = now;
         }
         // off the list: no row's details
         cx.simulate_mouse_move(gpui::point(gpui::px(1.), gpui::px(1.)), None, gpui::Modifiers::none());
         draw(cx);
         assert_eq!(root.read_with(cx, |r, _| r.hovered_item), None, "off the rows");
+        assert_ne!(sig(cx), was, "and its going redraws it");
     }
 
     fn list_window(cx: &mut TestAppContext, board: SharedBoard) -> (Entity<Root>, &mut gpui::VisualTestContext) {
