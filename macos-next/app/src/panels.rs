@@ -3067,22 +3067,6 @@ impl Root {
     }
 }
 
-// TEMP-LIST-STUB: stand-ins for list.rs's inbox_panel, needs_you_panel and drop_list_panel (loupe/vel63-list), so this
-// builds before that lands. Deleted in the merge that brings the real ones.
-impl Root {
-    pub(super) fn inbox_panel(&mut self, _key: &str, cx: &mut Context<Self>) -> AnyElement {
-        let p = palette(cx).clone();
-        unavailable(&p, "tray", "Inbox", "list.rs draws it".into()).into_any_element()
-    }
-
-    pub(super) fn needs_you_panel(&mut self, _key: &str, cx: &mut Context<Self>) -> AnyElement {
-        let p = palette(cx).clone();
-        unavailable(&p, "hand.point.up.left", "Needs you", "list.rs draws it".into()).into_any_element()
-    }
-
-    pub(super) fn drop_list_panel(&mut self, _key: &str) {}
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
