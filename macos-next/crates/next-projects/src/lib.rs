@@ -675,7 +675,6 @@ impl ProjectsView {
     /// 248 wide (176 when it's empty), on the pane itself, in one scroll view; each its mark, name and count over its
     /// cards Space.s apart, or a dashed box to drop one in.
     fn board(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let today = self.today;
         let mut cols = div().flex().items_start().gap(pt(Space::M)).px(pt(Space::L)).pb(pt(Space::XL)).pt(pt(Space::S));
         let mut card_ix = 0usize;
         for (ci, cat) in Cat::COLUMNS.into_iter().enumerate() {
@@ -685,7 +684,7 @@ impl ProjectsView {
             for t in &mine {
                 let ix = card_ix;
                 card_ix += 1;
-                stack = stack.child(self.card(t, ix, today, p, cx));
+                stack = stack.child(self.card(t, ix, p, cx));
             }
             if mine.is_empty() {
                 stack = stack.child(
@@ -737,38 +736,18 @@ impl ProjectsView {
         div().id("projects-board").size_full().overflow_scroll().child(cols).into_any_element()
     }
 
-    /// A card as ProjectCard (ProjectBoard.swift:895): its ref and owner's face on top, its title, then at most one thing to
-    /// know as a chip; Space.m by 10 in, on the surface, a card's corners, its edge (2 pt in the accent when it's the
-    /// keys' card).
-    fn card(&mut self, t: &Task, ix: usize, today: Day, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    /// A card as ProjectCard (ProjectBoard.swift:895): its ref and owner's face on top, then its title; Space.m by 10 in,
+    /// on the surface, a card's corners, its edge (2 pt in the accent when it's the keys' card). Swift's one thing to know
+    /// (CardStatus: waiting on you, at work, held, waiting) needs what core says of a task's people and holds, which
+    /// Next's tasks don't carry yet; its dates are the Timeline's, not the card's.
+    fn card(&mut self, t: &Task, ix: usize, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let item = model::task_item(t);
-        let sprint_start = item.sprint.as_ref().and_then(|id| self.sprints.iter().find(|s| &s.id == id)).map(|s| s.start);
-        let bar = item.bar(today, sprint_start, &[]);
-        let (said, word) = words::status(&bar, today);
-        let open = !matches!(item.cat, Cat::Done | Cat::Dropped);
-        let word_color = match word {
-            words::Word::Late => p.alert,
-            words::Word::Today => p.accent,
-            words::Word::Done => p.done,
-            words::Word::Quiet => p.dim,
-        };
         let on = self.card.as_deref() == Some(t.id.as_str());
         let owner = item.owner.clone();
-        let label = [Some(task_title(t)), Some(t.r#ref.clone()), owner.clone(), Some(said.clone())].into_iter().flatten().collect::<Vec<_>>().join(", ");
+        let label = [Some(task_title(t)), Some(t.r#ref.clone()), owner.clone()].into_iter().flatten().collect::<Vec<_>>().join(", ");
         let tag = self.node(A_CARD0 + ix as u64, Role::ListItem, label.clone(), on, true);
         let id = task_key(t);
         let drag = DragCard { id: id.clone(), label: format!("{} {}", t.r#ref, task_title(t)) };
-        let chip = (open || word == words::Word::Done).then(|| {
-            div()
-                .flex_none()
-                .px(pt(7.))
-                .py(pt(4.))
-                .rounded(pt(Radius::CHIP))
-                .bg(tokens::alpha(word_color, Fill::CHIP))
-                .typed(TypeStyle::Caption, p)
-                .text_color(word_color)
-                .child(said)
-        });
         div()
             .id(("projects-card", ix))
             .relative()
@@ -795,7 +774,6 @@ impl ProjectsView {
                     .when_some(owner, |d, o| d.child(next_posts::post::avatar(&o, false, p).flex_none().size(pt(20.)).text_size(pt(9.)))),
             )
             .child(div().typed(TypeStyle::Subheadline, p).font_weight(gpui::FontWeight::SEMIBOLD).child(task_title(t)))
-            .children(chip)
             .on_drag(drag, |d, _, _, cx| cx.new(|_| DragGhost(d.label.clone())))
             .on_click(cx.listener(move |v, _, _, cx| {
                 v.card = Some(id.clone());
