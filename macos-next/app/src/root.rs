@@ -57,6 +57,9 @@ pub mod writes;
 /// the banner while this Mac is controlled from another device, a window of its own
 #[path = "banner.rs"]
 pub mod banner;
+/// a window's own light or dark (its title bar) as the theme's
+#[path = "scheme.rs"]
+pub mod scheme;
 use panels::Panels;
 
 // accessibility node ids: the app shell's, all below 50,000 (screen crates have 100,000 and up)
@@ -135,6 +138,9 @@ pub struct Root {
     posts_view: Option<Entity<next_posts::ThreadView>>,
     posts_thread: Option<String>,
     posts_stale: bool,
+    /// a thread just opened from the list, and its unread count before opening marked it read: the posts view's
+    /// "N new" line (taken when the view is pointed at it)
+    opened_unread: Option<(String, i32)>,
     pub keys: Keys,
     pub settings: Settings,
     pub settings_seen: Option<std::time::SystemTime>,
@@ -275,6 +281,7 @@ impl Root {
             posts_view: None,
             posts_thread: None,
             posts_stale: false,
+            opened_unread: None,
             board,
             keys,
             settings_seen: Settings::mtime(),
@@ -359,6 +366,25 @@ impl Root {
         let b = self.board.borrow();
         self.footer = (sidebar::mac_online(&b.nodes(), self.machine_here.as_deref()), b.connection().live);
         self.cursor = self.cursor.min(self.rows.len().saturating_sub(1));
+        drop(b);
+        self.say_in_view();
+    }
+
+    /// Tells the board what's in view, the first first: the open channel, then the sidebar's channels from the top. A
+    /// live board's first load lists their threads before the rest's (VEL-66).
+    fn say_in_view(&self) {
+        let mut first: Vec<String> = vec![];
+        if let Place::Channel(id) = &self.place {
+            first.push(id.clone());
+        }
+        for r in &self.rows {
+            if let Some(Place::Channel(id)) = r.place() {
+                if !first.contains(id) {
+                    first.push(id.clone());
+                }
+            }
+        }
+        self.board.borrow().load_first(&first);
     }
 
     /// The middle column's rows for a place: its threads (a project's: its tasks).
@@ -393,6 +419,7 @@ impl Root {
         }
         self.items = self.place_items(&place);
         self.place = place;
+        self.say_in_view();
         self.items_list.reset(self.items.len());
         self.item_ix = None;
         self.posts.clear();
@@ -499,6 +526,7 @@ impl Root {
         self.posts_stale = true;
         self.post_list.reset(self.posts.len());
         self.post_list.scroll_to(ListOffset { item_ix: self.posts.len().saturating_sub(1), offset_in_item: px(0.) });
+        self.opened_unread = Some((id.clone(), item.unread));
         if item.unread > 0 || item.mentions > 0 {
             self.board.borrow_mut().read(&id);
             if let Some(i) = self.items.get_mut(ix) {
@@ -848,6 +876,11 @@ impl Root {
         let keys_changed = self.keys.adopt(&s.keys);
         if s.theme != self.settings.theme {
             next_theme::install(cx, &s.theme);
+            // the windows' own light or dark go with it: this one's, and the Settings window's
+            scheme::follow_theme(window, cx);
+            if let Some(w) = self.settings_window {
+                let _ = w.update(cx, |_, window, cx| scheme::follow_theme(window, cx));
+            }
         }
         if s.zoom != self.zoom {
             self.set_zoom(s.zoom, window, false);
@@ -890,6 +923,8 @@ impl Root {
                 ..Default::default()
             },
             move |window, cx| {
+                // its title bar the theme's light or dark, not the Mac's (SettingsView's `.lookScheme()`)
+                scheme::follow_theme(window, cx);
                 let view = next_settings::view(board, cx);
                 next_ui::a11y::attach(window, cx, "Settings");
                 next_ui::a11y::add_screen(cx, &view);
@@ -1711,6 +1746,22 @@ impl Root {
             .into_any_element()
     }
 
+    /// The thread the thread column's part of the toolbar names: the open thread, while its column is the one panel on
+    /// screen. The Mac app's title is the thread view's own (ThreadView.swift ThreadWindowTitle), so with no thread open
+    /// (MainWindow.swift:567), or another panel alone (a project's board), there's none. Several panels each name
+    /// themselves on their strips, and the window has no title (`chrome: multi`, `.toolbar(removing: .title)`).
+    pub(crate) fn band_thread(&self) -> Option<String> {
+        let thread_alone = self.panels.count() == 1 && self.panels.active_tile().is_some();
+        self.current_thread().filter(|_| thread_alone)
+    }
+
+    /// Several panels go up into the window's header, with no band over them: each names itself on its strip, and the
+    /// window has no title (PanelsView.swift:103, MainWindow.swift's `panelsReachTop`). Not in full screen, where the
+    /// toolbar keeps its room.
+    pub(crate) fn panels_reach_top(&self, window: &Window) -> bool {
+        self.panels.count() > 1 && !window.is_fullscreen()
+    }
+
     /// A thread's title (else "Thread") and its channel's title, for the thread's part of the toolbar: as core's channel
     /// title has it (ThreadView.swift:353 `channel.title`), a channel's "#pm-velocity", a direct message's people by name.
     /// Kept until the thread or the board changes: Root draws often.
@@ -2006,7 +2057,6 @@ impl Render for Root {
         }
         let view = self.view_here(window, cx);
         let posts_view = self.posts_here(window, cx);
-        let posts_shown = posts_view.is_some();
         let beside = if view.is_none() { self.terminals.beside(cx) } else { None };
         let (on_screen, other_view) = (self.place == Place::Terminals, self.shows_view() && self.place != Place::Terminals);
         let (_, panel_panes) = self.panel_terminals(cx);
@@ -2101,14 +2151,7 @@ impl Render for Root {
             })
             // no line over the reply box: the Mac app's sits on the foot of the sky (ThreadView.swift, skyEdgeBackground)
             .child(div().relative().child(self.reply.clone()));
-        // the thread column's part of the toolbar, over the panels: with several, each names itself on its strip and the
-        // window has no title (MainWindow.swift:247, `.toolbar(removing: .title)`)
-        // the thread column's part of the toolbar (ThreadView.swift ThreadWindowTitle): the thread on screen's title, else
-        // "Thread", over its channel's title; nothing while no thread is open (MainWindow.swift:567). Several panels each
-        // name themselves on their strips, and the window has none (`chrome: multi`, `.toolbar(removing: .title)`)
-        let several = self.panels.count() > 1;
-        let shown = self.posts_thread.clone().filter(|_| posts_shown && !several);
-        let (title, channel) = match shown {
+        let (title, channel) = match self.band_thread() {
             Some(t) => {
                 let (title, channel) = self.thread_band(&t);
                 (Some(title), channel)
@@ -2116,8 +2159,16 @@ impl Render for Root {
             None => (None, None),
         };
         let band = crate::columns::toolbar("thread-toolbar", &p, title.map(Into::into), channel.map(Into::into), vec![], false);
+        let reach_top = self.panels_reach_top(window);
         let panels = self.panels_element(thread_column.into_any_element(), cx);
-        let panels = div().relative().flex_1().min_w_0().flex().flex_col().child(band).child(div().relative().flex_1().min_h_0().flex().child(panels));
+        let panels = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .when(!reach_top, |d| d.child(band))
+            .child(div().relative().flex_1().min_h_0().flex().child(panels));
         // the terminal beside the thread: on the window's right, as the SwiftUI app's panel; the divider between them
         // drags, and each thread keeps where you left it (layout.rs)
         let share = layout::clamp(self.pane_share(), detail_width, min_side);
@@ -2259,7 +2310,7 @@ impl Root {
                 let v = self.projects.clone()?;
                 if let Some((key, task)) = self.reveal_task.take() {
                     v.update(cx, |v, cx| {
-                        v.open_project(&key, cx);
+                        v.open_with_list(&key, cx);
                         v.open_task(&task, cx);
                     });
                 }
@@ -2373,6 +2424,14 @@ impl Root {
                 reply.update(cx, |r, cx| r.open_quiet(target, cx));
             });
             self.reply_thread = Some(id.clone());
+        }
+        // just opened from the list: the "N new" line over the first post you hadn't read, and the thread opens there
+        // (a post to land on, below, wins)
+        if let (Some((t, unread)), Some(v)) = (self.opened_unread.take(), self.posts_view.clone()) {
+            if t == id {
+                v.update(cx, |v, _| v.mark_new_in_draw(unread));
+                moved = true;
+            }
         }
         self.posts_thread = Some(id);
         if let (Some(ix), Some(v)) = (self.reveal_post.take(), self.posts_view.clone()) {
@@ -3058,6 +3117,29 @@ mod tests {
         assert_eq!(root.read_with(cx, |r, _| r.items.first().and_then(|i| i.thread.clone())), now.0, "the newest first, shown");
     }
 
+    /// VEL-66: the board hears what's in view, the first first: the open channel, then the sidebar's channels from the top
+    /// (a live board's first load lists their threads before the rest's).
+    #[gpui::test]
+    fn the_board_hears_the_open_channel_then_the_sidebars_channels(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        let board: next_board::SharedBoard = fixture.clone();
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx)
+        });
+        let sidebar: Vec<String> = root.read_with(cx, |r, _| {
+            r.rows.iter().filter_map(|row| match row.place() { Some(Place::Channel(id)) => Some(id.clone()), _ => None }).collect()
+        });
+        assert!(sidebar.len() > 2, "{sidebar:?}");
+        assert_eq!(*fixture.borrow().in_view.borrow(), sidebar, "the sidebar's, from the top");
+        let last = sidebar.last().unwrap().clone();
+        root.update(cx, |r, _| r.open_place(Place::Channel(last.clone())));
+        let said = fixture.borrow().in_view.borrow().clone();
+        assert_eq!(said[0], last, "the open channel first");
+        assert_eq!(said.len(), sidebar.len(), "each once: {said:?}");
+    }
+
     /// VEL-61: a click into a thread draws its posts in the click's own frame. The posts view is cached and pointed at
     /// the thread while the frame draws; without `redraw_in_this_frame` that frame showed the last thread's posts.
     #[gpui::test]
@@ -3099,6 +3181,61 @@ mod tests {
             }
             draw(cx);
         }
+    }
+
+    /// A thread opened from the list with posts you haven't read has the "N new" line, from its unread count before
+    /// opening marked it read (ThreadView.swift:46); opened again, nothing is new and the line is gone.
+    #[gpui::test]
+    fn a_thread_opened_with_unread_posts_has_the_new_line(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        // the fixture's unread before anything opens: Planning 2, Updates 1
+        let unread = |t: &str| board.borrow().threads("ch_2").iter().find(|x| x.id == t).map(|x| x.unread);
+        assert_eq!((unread("thr_28818"), unread("thr_17421")), (Some(2), Some(1)));
+        let (root, cx) = cx.add_window_view(|window, cx| Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx));
+        cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear());
+        let open = |cx: &mut gpui::VisualTestContext, t: &str| {
+            root.update(cx, |r, cx| {
+                let ix = r.items.iter().position(|i| i.thread.as_deref() == Some(t)).expect(t);
+                r.open_item(ix);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+        };
+        let line = |cx: &mut gpui::VisualTestContext| {
+            root.read_with(cx, |r, cx| r.posts_view().expect("the posts view").read(cx).new_line().map(|(p, n)| (p.to_string(), n)))
+        };
+        let over = |t: &str, post: &str| {
+            let posts = board.borrow().posts(t);
+            let ix = posts.iter().position(|p| p.id == post).expect("over one of its posts");
+            (ix, posts.len())
+        };
+        // the window opens on Today's first thread, Planning, which marks it read: its line is from the count before
+        assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"));
+        assert_eq!(unread("thr_28818"), Some(0), "opening marked it read");
+        let (post, n) = line(cx).expect("the new line on Planning");
+        assert_eq!(n, 2, "it says the unread count from before opening");
+        let (ix, len) = over("thr_28818", &post);
+        assert!(ix + 2 <= len && ix + 5 > len, "near the newest: post {ix} of {len}");
+        // a click on another thread with something new, in its channel
+        root.update(cx, |r, cx| {
+            r.open_place(Place::Channel("ch_2".into()));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(unread("thr_17421"), Some(1), "the channel opened on another thread");
+        open(cx, "thr_17421");
+        let (post, n) = line(cx).expect("the new line on Updates");
+        assert_eq!(n, 1);
+        let (ix, len) = over("thr_17421", &post);
+        assert!(ix < len, "over one of Updates' posts");
+        open(cx, "thr_30001");
+        assert_eq!(line(cx), None, "a thread with nothing new has no line");
+        open(cx, "thr_28818");
+        assert_eq!(line(cx), None, "opened again: read, so no line");
     }
 
     #[gpui::test]
@@ -3904,6 +4041,11 @@ mod tests {
         tap(&root, vcx, "pm:task:task_9");
         assert_eq!(status(&root, vcx), "Opening task_9…");
         assert_eq!(projects.read_with(vcx, |p, _| p.page_title()), "VEL-32", "the task shown stays");
+        // Project boards always has its list behind the board: Back (the chevron, ⎋) goes to the board, then the list
+        projects.update(vcx, |p, cx| p.back(cx));
+        assert_eq!(projects.read_with(vcx, |p, _| p.page_title()), "VEL · Board");
+        projects.update(vcx, |p, cx| p.back(cx));
+        assert!(projects.read_with(vcx, |p, _| p.in_list()), "and the list after it");
     }
 
     #[gpui::test]

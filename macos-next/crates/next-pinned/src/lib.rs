@@ -6,8 +6,8 @@
 //!
 //! ⌫ or ⇧P (`pinned.unpin`) unpins the selected one (`PinnedEvent::Unpin`: the window does the write, at once with
 //! Undo, as it does ⇧P on a post), the selection on to the next. Not here: the row's right-click menu, the stale banner and "Pins need an
-//! update" (the board doesn't say why pins aren't read yet), the pinned tint (the themes' `pinned` hue isn't in
-//! next-theme's palette: the pin is drawn in `warm`), and a row's references (⌥⌘L).
+//! update" (the board doesn't say why pins aren't read yet), and a row's references (⌥⌘L). Its title and "6 pinned" are
+//! the panel's (`subtitle`), as the window's are in the Swift app.
 //!
 //! Node ids 220_000 to 229_999.
 
@@ -15,19 +15,18 @@ use std::time::Instant;
 
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement, KeyDownEvent, Render, ScrollHandle,
-    SharedString, Window, div, prelude::*, rems,
+    SharedString, Window, div, prelude::*,
 };
 use next_actions::{Keys, Outcome, Stroke};
 use next_board::{Pin, SharedBoard};
-use next_posts::text::with_alpha;
-use next_theme::palette;
+use next_theme::tokens::{self, Fill, Radius, Shell, Space, TypeStyle, Typed, pt};
+use next_theme::{icon, palette};
 use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
 use next_ui::{Rects, arect, forget, track};
 
-/// this screen's node ids: 220_000 to 229_999
+/// this screen's node ids: 220_000 to 229_999 (220_001 was the header, now the panel's title)
 pub const A_ROOT: u64 = 220_000;
-pub const A_HEADER: u64 = 220_001;
 pub const A_LIST: u64 = 220_002;
 /// nothing pinned yet, or not read yet
 pub const A_EMPTY: u64 = 220_003;
@@ -278,51 +277,78 @@ pub fn row_id(pin: &Pin) -> String {
 
 // ---- drawing
 
+/// "6 pinned": the panel's subtitle beside its title, as the window's is (PinnedListView.swift:37); none when empty.
+pub fn subtitle(count: usize) -> String {
+    if count == 0 { String::new() } else { format!("{count} pinned") }
+}
+
+/// Nothing to list, as ContentUnavailableView and LoadFailedView draw it (PostPins.swift:564, LoadStates.swift:179): its
+/// symbol at 44 pt in the secondary colour, the title in title 2 bold, the note in callout, centred, at most 420 wide.
+/// Loading is LoadingView's "Loading…" alone (LoadStates.swift:163).
+fn unavailable(p: &next_theme::Palette, symbol: Option<&'static str>, title: &str, note: Option<&str>) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(pt(Space::M))
+        .p(pt(Space::XL))
+        .max_w(pt(420.))
+        .children(symbol.map(|s| icon(s).size(44.).color(p.dim)))
+        .child(match symbol {
+            Some(_) => div().typed(TypeStyle::Title2, p).font_weight(FontWeight::BOLD).text_color(p.text).text_center().child(title.to_string()),
+            None => div().typed(TypeStyle::Callout, p).text_color(p.dim).child(title.to_string()),
+        })
+        .children(note.map(|n| div().typed(TypeStyle::Callout, p).text_color(p.dim).text_center().child(n.to_string())))
+}
+
 impl PinnedView {
+    /// A pin's row as PinnedRow (PostPins.swift): its author's face (30 pt) Space.s+2 from its words; the pin in the theme's
+    /// pinned colour, the author and when it was pinned; the post's words (three lines at most); its thread and channel.
+    /// Picked, the theme's tint behind it as a list's picked row (PaneBackdrop.swift:103): the accent while the list has
+    /// the keys, else the highlight, at a chip's opacity, no edge.
     fn row(&self, ix: usize, pin: &Pin, keys_here: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = palette(cx).clone();
         let on = self.selected.as_deref() == Some(pin.post.as_str());
         let post = pin.post.clone();
         let words = if pin.missing {
-            div().text_sm().italic().text_color(p.dim).child("Deleted post")
+            div().typed(TypeStyle::Body, &p).italic().text_color(p.dim).child("Deleted post")
         } else {
-            div().text_sm().text_color(p.text).line_clamp(3).child(pin.excerpt.clone())
+            div().typed(TypeStyle::Body, &p).text_color(p.text).line_clamp(3).child(pin.excerpt.clone())
         };
         let place = pin.place();
+        let tint = if keys_here { p.accent } else { p.highlight };
         div()
             .id(SharedString::from(row_id(pin)))
             .relative()
             .flex()
             .items_start()
-            .gap(rems(0.6))
-            .px(rems(0.6))
-            .py(rems(0.45))
-            .rounded(rems(0.4))
+            .gap(pt(10.))
+            .px(pt(Shell::ROW_INSET))
+            .py(pt(Space::XS + 2.))
+            .rounded(pt(Radius::CONTROL))
             .cursor_pointer()
-            .when(on && keys_here, |d| d.bg(with_alpha(p.accent, 0.22)).border_1().border_color(with_alpha(p.accent, 0.6)))
-            .when(on && !keys_here, |d| d.bg(with_alpha(p.text, 0.08)).border_1().border_color(gpui::transparent_black()))
-            .when(!on, |d| d.border_1().border_color(gpui::transparent_black()))
+            .when(on, |d| d.bg(tokens::alpha(tint, Fill::CHIP)))
             .child(track(&self.rects, A_ROW0 + ix as u64))
-            .child(next_posts::post::avatar(&pin.author_name, false, &p).flex_none())
+            .child(next_posts::post::avatar(&pin.author_name, false, &p).flex_none().size(pt(30.)))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap(rems(0.15))
+                    .gap(pt(Space::XS))
                     .child(
                         div()
                             .flex()
-                            .items_baseline()
-                            .gap(rems(0.35))
-                            .child(div().flex_none().text_xs().text_color(p.warm).child(if pin.side { "◉" } else { "📌" }))
-                            .child(div().min_w_0().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(pin.author_name.clone()))
-                            .child(div().flex_1())
-                            .child(div().flex_none().text_xs().text_color(p.dim).child(ago(pin.pinned_at, self.now()))),
+                            .items_center()
+                            .gap(pt(5.))
+                            .child(icon(if pin.side { "pin.circle.fill" } else { "pin.fill" }).size(TypeStyle::Caption2.size()).color(p.pinned))
+                            .child(div().min_w_0().truncate().typed(TypeStyle::Subheadline, &p).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(pin.author_name.clone()))
+                            .child(div().flex_1().min_w(pt(4.)))
+                            .child(div().flex_none().mono(TypeStyle::Caption).text_color(p.dim).child(ago(pin.pinned_at, self.now()))),
                     )
                     .child(words)
-                    .when(!place.is_empty(), |d| d.child(div().truncate().text_xs().text_color(p.dim).child(place))),
+                    .when(!place.is_empty(), |d| d.child(div().truncate().typed(TypeStyle::Caption, &p).text_color(p.dim).child(place))),
             )
             .on_click(cx.listener(move |v, _, window, cx| {
                 window.focus(&v.focus);
@@ -345,32 +371,10 @@ impl Render for PinnedView {
         let p = palette(cx).clone();
         let keys_here = self.focus.is_focused(window);
         let count = self.pins().len();
-        let header = div()
-            .relative()
-            .flex()
-            .items_baseline()
-            .gap(rems(0.6))
-            .px(rems(1.25))
-            .pt(rems(1.0))
-            .pb(rems(0.5))
-            .child(track(&self.rects, A_HEADER))
-            .child(div().text_size(rems(1.4)).font_weight(FontWeight::BOLD).text_color(p.text).child("Pinned"))
-            .when(count > 0, |d| d.child(div().text_sm().text_color(p.dim).child(format!("{count} pinned"))));
+        // its title is the panel's (PinnedListView.swift:37 sets the window's), so the list starts at the top
         let body = if count == 0 {
-            let (title, note) = if self.loaded() { (EMPTY_TITLE, Some(EMPTY_NOTE)) } else { (LOADING, None) };
-            div()
-                .relative()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(rems(0.4))
-                .px(rems(2.0))
-                .child(track(&self.rects, A_EMPTY))
-                .child(div().text_size(rems(1.1)).font_weight(FontWeight::SEMIBOLD).text_color(if note.is_some() { p.text } else { p.dim }).child(title))
-                .children(note.map(|n| div().max_w(rems(24.0)).text_sm().text_color(p.dim).text_center().child(n)))
-                .into_any_element()
+            let shown = if self.loaded() { unavailable(&p, Some("pin"), EMPTY_TITLE, Some(EMPTY_NOTE)) } else { unavailable(&p, None, LOADING, None) };
+            div().relative().flex_1().flex().items_center().justify_center().child(track(&self.rects, A_EMPTY)).child(shown).into_any_element()
         } else {
             let rows: Vec<gpui::AnyElement> =
                 self.pins().to_vec().iter().take(ROWS).enumerate().map(|(i, pin)| self.row(i, pin, keys_here, cx)).collect();
@@ -388,9 +392,8 @@ impl Render for PinnedView {
                         .track_scroll(&self.scroll)
                         .flex()
                         .flex_col()
-                        .gap(rems(0.1))
-                        .px(rems(0.6))
-                        .pb(rems(1.0))
+                        .px(pt(Shell::ROW_INSET))
+                        .py(pt(Space::S))
                         .children(rows),
                 )
                 .into_any_element()
@@ -401,11 +404,9 @@ impl Render for PinnedView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(p.top)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .child(track(&self.rects, A_ROOT))
-            .child(header)
             .child(body)
     }
 }
@@ -437,9 +438,6 @@ impl Screen for PinnedView {
         };
         let pins = self.pins();
         let mut kids = vec![];
-        let mut h = Node::new(Role::Heading);
-        h.set_label(if pins.is_empty() { "Pinned".to_string() } else { format!("Pinned, {} pinned", pins.len()) });
-        kids.extend(put(&mut nodes, A_HEADER, h));
         if pins.is_empty() {
             let mut e = Node::new(Role::Label);
             e.set_label(if self.loaded() { EMPTY_TITLE } else { LOADING });
@@ -466,8 +464,9 @@ impl Screen for PinnedView {
             list.set_children(rows);
             kids.extend(put(&mut nodes, A_LIST, list));
         }
+        // the panel's title and subtitle, as the window's are (PinnedListView.swift:37)
         let mut root = Node::new(Role::Group);
-        root.set_label("Pinned");
+        root.set_label(if pins.is_empty() { "Pinned".to_string() } else { format!("Pinned, {}", subtitle(pins.len())) });
         root.set_children(kids);
         if let Some(b) = rects.get(&A_ROOT) {
             root.set_bounds(arect(*b));

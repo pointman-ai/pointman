@@ -30,7 +30,8 @@ use next_actions::Action;
 use next_board::pb::{self, PaneFormat};
 use next_board::{Pane, PaneAnswer, PaneInput, SharedBoard};
 use next_posts::PostCtx;
-use next_theme::palette;
+use next_theme::tokens::{Fill, Parts, Radius, Space, TypeStyle, Typed, alpha, pt, sky};
+use next_theme::{Palette, icon, palette};
 use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
 use next_ui::{Rects, Submitted, TextInput, arect, forget, track};
@@ -268,13 +269,16 @@ impl PanesView {
         div()
             .id(key)
             .relative()
-            .px_2()
-            .py_1()
-            .rounded_md()
+            .flex()
+            .flex_none()
+            .items_center()
+            .px(pt(Space::S))
+            .h(pt(22.))
+            .rounded(pt(Radius::CHIP))
             .cursor_pointer()
-            .text_sm()
+            .whitespace_nowrap()
             .text_color(p.text)
-            .hover(|d| d.bg(p.surface))
+            .hover(|d| d.bg(alpha(p.text, Fill::HOVER_TARGET)))
             .child(track(&self.rects, node))
             .child(glyph)
             .on_click(cx.listener(move |v, _, window, cx| {
@@ -284,21 +288,66 @@ impl PanesView {
             .into_any_element()
     }
 
+    /// An icon button, as a panel's strip has them (HoverTarget: 24 pt, the text at 8% under the pointer).
+    fn icon_button(
+        &self,
+        key: (&'static str, usize),
+        node: u64,
+        symbol: &'static str,
+        cx: &mut Context<Self>,
+        f: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> AnyElement {
+        let p = palette(cx).clone();
+        div()
+            .id(key)
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .min_w(pt(Parts::HOVER_TARGET))
+            .h(pt(Parts::HOVER_TARGET))
+            .rounded(pt(Radius::CHIP))
+            .cursor_pointer()
+            .hover(|d| d.bg(alpha(p.text, Fill::HOVER_TARGET)))
+            .child(track(&self.rects, node))
+            .child(icon(symbol).color(p.dim))
+            .on_click(cx.listener(move |v, _, window, cx| {
+                window.focus(&v.focus);
+                f(v, cx);
+            }))
+            .into_any_element()
+    }
+
     fn bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
-        let mut row = div().flex().flex_row().items_center().gap_1().px_2().py_1().border_b_1().border_color(p.edge);
+        // a 30 pt row of the panes there are, each a chip (the open ones in the accent, as the status line's layout in
+        // use), then Split right, Split down and Reopen
+        let mut row = div()
+            .flex()
+            .flex_row()
+            .flex_none()
+            .items_center()
+            .gap(pt(Space::S))
+            .h(pt(Parts::PANEL_STRIP))
+            .px(pt(Space::S))
+            .border_b_1()
+            .border_color(p.edge)
+            .typed(TypeStyle::Callout, &p)
+            .overflow_hidden();
         for (i, pane) in self.available.iter().enumerate() {
             let open = pane.id.as_deref().and_then(|id| self.tiles.showing(id)).is_some();
             let title = content::title(pane);
-            row = row.child(self.button(("open-pane", i), A_OPEN0 + i.min(29) as u64, format!("{}{title}", if open { "● " } else { "" }), cx, move |v, cx| {
+            let chip = self.button(("open-pane", i), A_OPEN0 + i.min(29) as u64, title, cx, move |v, cx| {
                 v.open_nth(i, cx);
-            }));
+            });
+            row = row.child(div().flex_none().rounded(pt(Radius::CHIP)).when(open, |d| d.bg(alpha(p.accent, Fill::CHIP)).font_weight(gpui::FontWeight::SEMIBOLD)).child(chip));
         }
         row.child(div().flex_1())
-            .child(self.button(("split-h", 0), A_SPLIT_H, "Split right".into(), cx, |v, cx| {
+            .child(self.icon_button(("split-h", 0), A_SPLIT_H, "rectangle.split.2x1", cx, |v, cx| {
                 v.run("panels.split_right", cx);
             }))
-            .child(self.button(("split-v", 0), A_SPLIT_V, "Split down".into(), cx, |v, cx| {
+            .child(self.icon_button(("split-v", 0), A_SPLIT_V, "rectangle.split.1x2", cx, |v, cx| {
                 v.run("panels.split_down", cx);
             }))
             .child(self.button(("reopen", 0), A_REOPEN, "Reopen".into(), cx, |v, cx| {
@@ -318,7 +367,7 @@ impl PanesView {
                     Axis::V => first.h(relative(*ratio)).w_full(),
                 };
                 let second = div().flex_1().size_full().child(b);
-                let split = div().size_full().flex().gap_1();
+                let split = div().size_full().flex().gap(pt(Parts::PANEL_GAP));
                 match axis {
                     Axis::H => split.flex_row(),
                     Axis::V => split.flex_col(),
@@ -352,35 +401,44 @@ impl PanesView {
                 (content::title(pane), note, Some((tiles::pane_key(pane), content::body(pane), content::is_still(pane))))
             }
         };
+        // a pane's strip, as a panel's (PanelsView.swift's strip): 30 pt on the sky's top colour under its rounded top
+        // corners, its title, what's up with it dimmed, then its buttons
+        let words = |d: gpui::Div| d.min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis();
         let header = div()
             .id(("tile-head", id as usize))
             .flex()
             .flex_row()
+            .flex_none()
             .items_center()
-            .gap_1()
-            .px_2()
-            .py_1()
+            .gap(pt(Space::S))
+            .h(pt(Parts::PANEL_STRIP))
+            .px(pt(Space::S))
+            .rounded_t(pt(Radius::CARD))
+            .bg(p.top)
             .border_b_1()
             .border_color(p.edge)
-            .child(div().flex_1().font_weight(gpui::FontWeight::SEMIBOLD).text_sm().child(title.clone()))
-            .children(note.map(|n| div().text_xs().text_color(p.dim).child(n)))
-            .child(self.button(("tile-left", id as usize), base + T_LEFT, "◀".into(), cx, move |v, cx| {
+            .typed(TypeStyle::Callout, &p)
+            .child(words(div()).font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.text).child(title.clone()))
+            .children(note.map(|n| words(div()).text_color(p.dim).child(n)))
+            .child(div().flex_1().min_w(pt(Space::S)))
+            .child(self.icon_button(("tile-left", id as usize), base + T_LEFT, "chevron.left", cx, move |v, cx| {
                 v.tiles.focus(id);
                 v.run("panels.swap_left", cx);
                 v.run("panels.swap_up", cx);
             }))
-            .child(self.button(("tile-right", id as usize), base + T_RIGHT, "▶".into(), cx, move |v, cx| {
+            .child(self.icon_button(("tile-right", id as usize), base + T_RIGHT, "chevron.right", cx, move |v, cx| {
                 v.tiles.focus(id);
                 v.run("panels.swap_right", cx);
                 v.run("panels.swap_down", cx);
             }))
             .children((!alone).then(|| {
-                self.button(("tile-zoom", id as usize), base + T_ZOOM, if self.tiles.zoomed == Some(id) { "⤡" } else { "⤢" }.into(), cx, move |v, cx| {
+                let zoom = if self.tiles.zoomed == Some(id) { "arrow.down.right.and.arrow.up.left" } else { "arrow.up.left.and.arrow.down.right" };
+                self.icon_button(("tile-zoom", id as usize), base + T_ZOOM, zoom, cx, move |v, cx| {
                     v.tiles.focus(id);
                     v.run("panels.zoom", cx);
                 })
             }))
-            .child(self.button(("tile-close", id as usize), base + T_CLOSE, "✕".into(), cx, move |v, cx| {
+            .child(self.icon_button(("tile-close", id as usize), base + T_CLOSE, "xmark", cx, move |v, cx| {
                 v.tiles.close(Some(id));
                 v.focus_changed();
                 cx.notify();
@@ -388,7 +446,7 @@ impl PanesView {
         let mut main = div().id(("tile-body", id as usize)).relative().flex_1().min_h_0().overflow_hidden().p_2();
         match body {
             None => {
-                main = main.child(div().text_color(p.dim).text_sm().child("Empty: open a pane from the bar above."));
+                main = main.child(note_text(&p, "Empty: open a pane from the bar above.".into()));
             }
             Some((key, Body::Board(b), away)) => {
                 main = main.when(away, |d| d.opacity(0.55)).child(self.board(id, &b, cx));
@@ -440,14 +498,15 @@ impl PanesView {
                             .justify_center()
                             .text_sm()
                             .text_color(p.dim)
+                            .typed(TypeStyle::Callout, &p)
                             .child(format!("A native {name} view goes here."))
                     }));
             }
             Some((_, Body::Later(what), _)) => {
-                main = main.child(div().text_color(p.dim).text_sm().child(format!("The {what} pane comes in a later wave.")));
+                main = main.child(note_text(&p, format!("The {what} pane comes in a later wave.")));
             }
             Some((_, Body::Nothing, _)) => {
-                main = main.child(div().text_color(p.dim).text_sm().child("Waiting for its extension…"));
+                main = main.child(note_text(&p, "Waiting for its extension…".into()));
             }
         }
         div()
@@ -457,10 +516,12 @@ impl PanesView {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .rounded_md()
-            .border_1()
-            .border_color(if focused { p.accent } else { p.edge })
-            .bg(p.surface)
+            // as a panel (PanelsView.swift's PanelFrame): rounded 12, its own sky, the theme's edge, or the keys' mark in
+            // the chrome at 1.5
+            .rounded(pt(Radius::CARD))
+            .bg(sky(&p))
+            .border(px(if focused { Parts::KEYS_EDGE } else { 1. }))
+            .border_color(if focused { p.chrome } else { p.edge })
             .child(track(&self.rects, base + T_TILE))
             .child(header)
             .child(main)
@@ -932,6 +993,12 @@ fn dir(f: impl FnOnce()) -> bool {
     true
 }
 
+/// What a pane says in place of what it shows (empty, waiting, later): centred in it, dimmed, as the Mac app's empty
+/// panels are.
+fn note_text(p: &Palette, text: String) -> gpui::Div {
+    div().size_full().flex().items_center().justify_center().text_center().p(pt(Space::XL)).typed(TypeStyle::Callout, p).text_color(p.dim).child(text)
+}
+
 impl Focusable for PanesView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -967,7 +1034,7 @@ impl Render for PanesView {
             .on_key_down(cx.listener(Self::key_down))
             .child(track(&self.rects, A_ROOT))
             .child(self.bar(cx))
-            .child(div().flex_1().min_h_0().p_1().child(area))
+            .child(div().flex_1().min_h_0().p(pt(Parts::PANEL_GAP)).child(area))
     }
 }
 

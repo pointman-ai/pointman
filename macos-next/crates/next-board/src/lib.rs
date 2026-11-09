@@ -117,7 +117,30 @@ pub fn bench_fixture(n: usize) -> SharedBoard {
 }
 
 pub fn fixture() -> SharedBoard {
-    std::rc::Rc::new(std::cell::RefCell::new(FixtureBoard::new()))
+    let mode = FixtureMode::from_env(std::env::var("POINTMAN_NEXT_FIXTURE").ok().as_deref());
+    std::rc::Rc::new(std::cell::RefCell::new(FixtureBoard::new().with_mode(mode)))
+}
+
+/// What `POINTMAN_NEXT_FIXTURE` makes of the fixture, for stills of a screen's empty and loading looks: only its data,
+/// nothing live. `empty`: no pins, every Today section empty (no cards, todos or results), no projects, no channel with
+/// a thread. `loading`: Today, your todos' days, pins and Machines' status never read. Unset or anything else: the
+/// fixture as it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FixtureMode {
+    #[default]
+    Full,
+    Empty,
+    Loading,
+}
+
+impl FixtureMode {
+    pub fn from_env(value: Option<&str>) -> FixtureMode {
+        match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+            Some("empty") => FixtureMode::Empty,
+            Some("loading") => FixtureMode::Loading,
+            _ => FixtureMode::Full,
+        }
+    }
 }
 
 /// The fixture, changed first: a test's own settings (`links_open`…).
@@ -305,6 +328,23 @@ pub fn today_from_config(v: Option<&Value>) -> Vec<String> {
     match v.and_then(|v| v.as_array()) {
         Some(list) => list.iter().filter_map(|x| x.as_str().map(str::to_string)).collect(),
         None => TODAY_DEFAULT.iter().map(|s| s.to_string()).collect(),
+    }
+}
+
+/// your sidebar's items, in your order (GetConfig's `app.sidebar.items`; SidebarLayout.swift's `itemsKey`)
+pub const SIDEBAR_KEY: &str = "app.sidebar.items";
+/// the sidebar's items when you haven't said (SidebarLayout.defaultItems)
+pub const SIDEBAR_DEFAULT: [&str; 6] = ["today", "needs_you", "extensions", "pinned", "workflows", "board"];
+
+/// `app.sidebar.items` as GetConfig gives it: its words in order, each once; not a list (or not set), the default
+/// (SidebarLayout.init). Which words the sidebar knows is the app's to say: an unknown one is kept here and skipped there.
+pub fn sidebar_from_config(v: Option<&Value>) -> Vec<String> {
+    match v.and_then(|v| v.as_array()) {
+        Some(list) => {
+            let mut seen = std::collections::HashSet::new();
+            list.iter().filter_map(Value::as_str).filter(|w| seen.insert(*w)).map(str::to_string).collect()
+        }
+        None => SIDEBAR_DEFAULT.iter().map(|s| s.to_string()).collect(),
     }
 }
 
@@ -686,6 +726,9 @@ pub trait Board {
     fn projects_load(&self) -> ListLoad {
         ListLoad::Loaded
     }
+    /// The channels a screen shows, the first first (the open thread's, then the sidebar's): a live board lists their
+    /// threads before the rest's in its first load (VEL-66). A board that has them all at once has nothing to order.
+    fn load_first(&self, _channels: &[String]) {}
     /// asks the data to reload (a live one asks core; the fixture has nothing to ask)
     fn refresh(&mut self) {}
     /// Goes up whenever what the methods give has changed (a live board's cache filling), so a view can draw again;
@@ -792,6 +835,10 @@ pub trait Board {
     /// your Today's sections, in order (`GetConfig`'s `app.today.sections`); the default until it's loaded
     fn today_sections(&self) -> Vec<String> {
         today_from_config(None)
+    }
+    /// your sidebar's items, in your order (`GetConfig`'s `app.sidebar.items`); the default until it's loaded
+    fn sidebar_items(&self) -> Vec<String> {
+        sidebar_from_config(None)
     }
     /// your terminal panes' settings (`GetConfig`'s `app.panes.terminal.*`); the defaults until they're loaded
     fn terminal_config(&self) -> TerminalConfig {
@@ -1097,6 +1144,11 @@ pub trait Board {
     }
 }
 
+/// The fixture's `app.sidebar.items`: every row Next's sidebar has (Next's own `traces`, `files`, `terminals` and
+/// `project_boards` among Swift's), so the screens' tests find their rows.
+pub const FIXTURE_SIDEBAR: [&str; 13] =
+    ["today", "inbox", "needs_you", "pinned", "traces", "usage", "project_boards", "files", "workflows", "terminals", "machines", "projects", "board"];
+
 pub struct FixtureBoard {
     channels: Vec<Channel>,
     groups: Vec<Group>,
@@ -1122,6 +1174,8 @@ pub struct FixtureBoard {
     pub links_open: LinksOpen,
     /// your `app.today.sections`
     pub today_sections: Vec<String>,
+    /// your `app.sidebar.items`: every row Next's sidebar has, in the order it had them before it read the setting
+    pub sidebar_items: Vec<String>,
     /// your todos and what's been done on Today (today.rs)
     pub today: today::TodayFixture,
     /// this device's `shares` (None: core doesn't list it)
@@ -1140,6 +1194,8 @@ pub struct FixtureBoard {
     pub pane_refuse: Option<String>,
     /// threads whose posts are still coming, as a live board's are while core answers (`posts_loading`, VEL-64)
     pub posts_coming: Vec<String>,
+    /// what the app last said is in view (`load_first`), the first first
+    pub in_view: std::cell::RefCell<Vec<String>>,
     /// a rendition's sha256 -> why its bytes don't come (`media_problem`): set, `media` gives none for it
     pub media_problems: std::collections::HashMap<String, String>,
     /// a rendition's sha256 -> its bytes on this Mac so far, a fetch under way (`media_progress`): set, `media` gives
@@ -1156,6 +1212,8 @@ pub struct FixtureBoard {
     pane_given: std::cell::RefCell<std::collections::HashSet<u64>>,
     /// your pins, the newest first (fixtures/pins.json); None: not read yet
     pub pins: Option<Vec<Pin>>,
+    /// Today and your todos' days not read yet (`FixtureMode::Loading`)
+    pub today_unread: bool,
     /// Machines' status, runs, parts, permission rules and new agents (machines.rs)
     pub machines: machines::MachinesFixture,
     /// grants on machines, as `pane.controlled` would bring them (controlled.rs); none unless a test or
@@ -1237,6 +1295,44 @@ fn posts_of(text: &str) -> Vec<Post> {
 }
 
 impl FixtureBoard {
+    /// The fixture as `mode` has it (POINTMAN_NEXT_FIXTURE, read by `fixture()`): its data only.
+    pub fn with_mode(mut self, mode: FixtureMode) -> FixtureBoard {
+        match mode {
+            FixtureMode::Full => {}
+            FixtureMode::Empty => {
+                self.pins = Some(vec![]);
+                self.threads.clear();
+                // no threads, so none counted and nothing unread: the list says "No threads yet", not Loading…
+                for c in &mut self.channels {
+                    c.thread_count = 0;
+                    c.unread = 0;
+                    c.mentions = 0;
+                }
+                self.today.clear();
+                self.projects.clear();
+                self.tasks.clear();
+                self.epics.clear();
+                self.sprints.clear();
+            }
+            FixtureMode::Loading => {
+                self.pins = None;
+                // the channels keep their counts, their threads not sent yet: each list says Loading…
+                self.threads.clear();
+                self.today_unread = true;
+                // what a live board says meanwhile (ListLoad): Today, the projects and each channel's threads still coming
+                self.loads.insert("today".into(), ListLoad::Loading);
+                self.loads.insert("projects".into(), ListLoad::Loading);
+                let ids: Vec<String> = self.channels.iter().map(|c| c.id.clone()).collect();
+                for id in ids {
+                    self.loads.insert(format!("threads:{id}"), ListLoad::Loading);
+                }
+                self.machines.status = None;
+                self.machines.health = None;
+            }
+        }
+        self
+    }
+
     pub fn new() -> FixtureBoard {
         let ch = |id: &str, name: &str, unread: i32, mentions: i32, threads: i32, at: &str| -> Channel {
             from(json!({"id": id, "kind": "KIND_CHANNEL", "name": name, "unread": unread, "mentions": mentions,
@@ -1342,9 +1438,9 @@ impl FixtureBoard {
         }
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
             ("thr_30003".to_string(), response_of(BLOCKS))];
-        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), mac_updates: true, config_device: Some("mac-m4".into()),
-            pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, posts_coming: vec![], media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
-            machines: Default::default(), controlled: controlled_from_env(), status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default(), extensions: settings_fixture::extensions(), wf: Default::default(), loads: Default::default() }
+        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), mac_updates: true, config_device: Some("mac-m4".into()),
+            pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, posts_coming: vec![], in_view: Default::default(), media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
+            machines: Default::default(), controlled: controlled_from_env(), today_unread: false, status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default(), extensions: settings_fixture::extensions(), wf: Default::default(), loads: Default::default() }
     }
 
     /// A list's load as a test set it (`loads`), else Loaded.
@@ -1866,6 +1962,10 @@ impl Board for FixtureBoard {
         self.posts_coming.iter().any(|t| t == thread)
     }
 
+    fn load_first(&self, channels: &[String]) {
+        *self.in_view.borrow_mut() = channels.to_vec();
+    }
+
     /// The thread's newest post once it has a reply (core's `last_post`: none until there's one), its author by the
     /// fixture's members, by id then handle (a post's `author.name` is its handle), then the thread's `linked` ones,
     /// else the post's own name as both.
@@ -2147,6 +2247,10 @@ impl Board for FixtureBoard {
         self.today_sections.clone()
     }
 
+    fn sidebar_items(&self) -> Vec<String> {
+        self.sidebar_items.clone()
+    }
+
     fn shares_panes(&self) -> Option<bool> {
         self.shares_panes
     }
@@ -2202,6 +2306,9 @@ impl Board for FixtureBoard {
     }
 
     fn today(&self) -> Option<today::Today> {
+        if self.today_unread {
+            return None;
+        }
         Some(self.today.page(&self.today_sections, &self.needs_you(), &|t| self.last_post(t)))
     }
 
@@ -2218,6 +2325,9 @@ impl Board for FixtureBoard {
     }
 
     fn todo_days(&self) -> Option<Vec<today::TodoDay>> {
+        if self.today_unread {
+            return None;
+        }
         Some(self.today.days())
     }
 
@@ -2554,6 +2664,69 @@ pub fn post_text(p: &Post) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `app.sidebar.items` as SidebarLayout.init reads it: a list's words in order, each once; anything else (or
+    /// nothing) is Swift's default. An empty list stays empty: the sidebar shows Today alone then (SidebarLayout.shown).
+    #[test]
+    fn the_sidebars_items_are_your_settings_else_swifts_default() {
+        let words = |v: Vec<&str>| v.into_iter().map(String::from).collect::<Vec<_>>();
+        let default = words(vec!["today", "needs_you", "extensions", "pinned", "workflows", "board"]);
+        assert_eq!(sidebar_from_config(None), default);
+        assert_eq!(sidebar_from_config(Some(&json!("today"))), default, "not a list: the default");
+        assert_eq!(
+            sidebar_from_config(Some(&json!(["inbox", "today", 3, "inbox", "machines"]))),
+            words(vec!["inbox", "today", "machines"]),
+            "in your order, each once, words only"
+        );
+        assert_eq!(sidebar_from_config(Some(&json!([]))), Vec::<String>::new());
+        assert_eq!(FixtureBoard::new().sidebar_items().len(), FIXTURE_SIDEBAR.len(), "the fixture's every row");
+    }
+
+    #[test]
+    fn the_fixture_switch_names_its_modes() {
+        assert_eq!(FixtureMode::from_env(None), FixtureMode::Full);
+        assert_eq!(FixtureMode::from_env(Some("empty")), FixtureMode::Empty);
+        assert_eq!(FixtureMode::from_env(Some(" Loading ")), FixtureMode::Loading);
+        assert_eq!(FixtureMode::from_env(Some("")), FixtureMode::Full);
+        assert_eq!(FixtureMode::from_env(Some("nope")), FixtureMode::Full);
+    }
+
+    /// POINTMAN_NEXT_FIXTURE=empty: no pins, no projects, no channel with a thread (none counted or unread), and every Today section but the rings
+    /// with nothing in it (the todos keep their Add field).
+    #[test]
+    fn the_empty_fixture_has_nothing_in_its_lists() {
+        let b = FixtureBoard::new().with_mode(FixtureMode::Empty);
+        assert_eq!(b.pins(), Some(vec![]));
+        assert!(b.projects().is_empty());
+        assert!(!b.channels().is_empty() && b.channels().iter().all(|c| b.threads(&c.id).is_empty()));
+        assert!(b.channels().iter().all(|c| c.thread_count == 0 && c.unread == 0 && c.mentions == 0), "none counted, none unread");
+        assert!(b.inbox().is_empty() && b.needs_you().is_empty());
+        let page = b.today().expect("read");
+        let sections: Vec<serde_json::Value> = page.sections.iter().map(|s| serde_json::to_value(s).unwrap()).collect();
+        let ids: Vec<&str> = sections.iter().filter_map(|s| s["id"].as_str()).collect();
+        assert_eq!(ids, ["rings", "needs_you", "todos", "done"]);
+        assert!(sections[1]["blocks"][0].get("empty").is_some(), "Waiting on you says it's empty");
+        let todos = &sections[2]["blocks"][0]["input"]["checklist"];
+        assert!(todos["items"].as_array().is_none_or(|a| a.is_empty()) && todos["add"] == true);
+        assert!(sections[3]["blocks"][0]["list"]["items"].as_array().is_none_or(|a| a.is_empty()), "nothing done today");
+    }
+
+    /// POINTMAN_NEXT_FIXTURE=loading: Today, your todos' days, pins, Machines' status and the channels' threads (counted) never read;
+    /// the rest as it is.
+    #[test]
+    fn the_loading_fixture_reads_nothing_yet() {
+        let b = FixtureBoard::new().with_mode(FixtureMode::Loading);
+        assert!(b.today().is_none() && b.todo_days().is_none() && b.pins().is_none());
+        assert!(b.workspace_status().is_none() && b.health().is_none());
+        let pm = b.channels().into_iter().find(|c| c.id == "ch_2").expect("pm-velocity");
+        assert!(pm.thread_count == 4 && b.threads("ch_2").is_empty(), "counted, not sent yet");
+        assert_eq!(b.projects().len(), 4);
+        let loads = (b.today_load(), b.projects_load(), b.threads_load("ch_2"), b.threads_load("ch_10"));
+        assert_eq!(loads, (ListLoad::Loading, ListLoad::Loading, ListLoad::Loading, ListLoad::Loading), "each says it's still coming");
+        let full = FixtureBoard::new().with_mode(FixtureMode::Full);
+        assert!(full.today().is_some() && full.pins().is_some_and(|p| !p.is_empty()));
+        assert_eq!((full.today_load(), full.projects_load()), (ListLoad::Loaded, ListLoad::Loaded));
+    }
 
     #[test]
     fn the_fixture_reads_through_the_api_types() {

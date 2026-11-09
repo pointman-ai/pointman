@@ -16,3 +16,5 @@ image = { version = "0.25", default-features = false }
 objc2 = "0.6"
 objc2-foundation = "0.3"
 objc2-app-kit = "0.3"
+# the system's window colours resolved under a named appearance (system.rs)
+block2 = "0.6"
