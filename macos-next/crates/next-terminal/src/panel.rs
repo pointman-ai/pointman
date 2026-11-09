@@ -17,12 +17,13 @@
 
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, KeyDownEvent, Render, Subscription, Window,
-    WindowId, div, prelude::*, rems,
+    WindowId, div, prelude::*, relative, rems,
 };
 use next_board::{
     APPROVE, KeyCheck, OnExit, RowAction, SharedBoard, Terminal, machine_away, pb, row_action, row_state,
 };
-use next_theme::palette;
+use next_theme::tokens::{Fill, Parts, Radius, Space, TypeStyle, Typed, alpha, pt};
+use next_theme::{icon, palette};
 use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{Action as A11yAction, ActionRequest, Node, NodeId, Role};
 use next_ui::{Rects, arect, forget, track};
@@ -40,6 +41,12 @@ pub const A_TP_CANCEL: u64 = 142_005;
 /// Open a terminal's rows, by their place (the "again" row is the last)
 pub const A_TP_ROW0: u64 = 142_100;
 pub const A_TP_END: u64 = 143_000;
+
+/// KeyPicker.swift's fills: its field and rows (the text colour at 0.05), and the row Return picks (the accent at 0.22,
+/// its edge at 0.6). // vel63-token
+const FIELD: f32 = 0.05;
+const PICKED: f32 = 0.22;
+const PICKED_EDGE: f32 = 0.6;
 
 /// What a terminal panel opened, as the Mac app keeps it in a layout (PanelLayoutBridge.terminalSpec, the panel's
 /// `pane`): `{"kind": "terminal", "terminal": {"kind": "shell" | "session", "machine", "agent": {"name", "id"},
@@ -506,42 +513,53 @@ impl Render for TerminalPanelView {
             pane.update(cx, |p, _| p.set_bare(true));
             return div().relative().size_full().flex().child(track(&self.rects, A_TP)).child(pane).into_any_element();
         }
-        let has_keys = self.focus.is_focused(window);
         let check = self.board.borrow().key_check().filter(|_| matches!(self.waiting, Some((_, RowAction::OpenHere))));
-        let mut list = div().flex().flex_col().gap(rems(0.1)).w(rems(20.));
+        // KeyPicker's look (TerminalPanel.swift's opener): 30 pt rows, each with its number's badge and the terminal's
+        // mark, the row Return picks in the accent (22%, its edge at 60%), the rest faint, one that can't open at half
+        let mut list = div().flex().flex_col().gap(pt(Space::XS)).w_full();
         for (pos, r) in self.rows().into_iter().enumerate() {
             let on = pos == self.at;
-            let number = r.terminal.filter(|i| *i < 9).map(|i| format!("{}", i + 1)).unwrap_or_default();
+            let number = r.terminal.filter(|i| *i < 9).map(|i| format!("{}", i + 1));
+            let line = match (&r.unavailable, r.detail.is_empty()) {
+                (Some(why), true) => Some(why.clone()),
+                (Some(why), false) => Some(format!("{} · {why}", r.detail)),
+                (None, true) => None,
+                (None, false) => Some(r.detail.clone()),
+            };
+            let badge = number.map(|n| {
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(pt(18.))
+                    .rounded(pt(4.))
+                    .bg(alpha(p.text, Fill::HOVER_TARGET))
+                    .typed(TypeStyle::Caption, &p)
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(p.dim)
+                    .child(n)
+            });
+            let mark = if r.terminal.is_some() { "apple.terminal" } else { "arrow.clockwise" };
             let row = div()
                 .id(("terminal-panel-row", pos))
                 .relative()
                 .flex()
                 .items_center()
-                .gap_2()
-                .px_2()
-                .py_1()
-                .rounded_md()
+                .gap(pt(Space::S))
+                .px(pt(Space::S))
+                .min_h(pt(Parts::PANEL_STRIP))
+                .rounded(pt(Radius::CHIP))
+                .border_1()
+                .border_color(alpha(p.accent, if on { PICKED_EDGE } else { 0. }))
+                .bg(if on { alpha(p.accent, PICKED) } else { alpha(p.text, FIELD) })
                 .cursor_pointer()
-                .when(on, |d| d.bg(p.surface))
-                .when(on && has_keys, |d| d.border_1().border_color(p.accent))
+                .when(r.unavailable.is_some(), |d| d.opacity(0.5))
                 .child(track(&self.rects, A_TP_ROW0 + pos as u64))
-                .child(div().w(rems(1.)).text_xs().text_color(p.dim).child(number))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(div().text_color(if r.unavailable.is_some() { p.dim } else { p.text }).child(r.title.clone()))
-                        .when(!r.detail.is_empty() || r.unavailable.is_some(), |d| {
-                            let line = match (&r.unavailable, r.detail.is_empty()) {
-                                (Some(why), true) => why.clone(),
-                                (Some(why), false) => format!("{} · {why}", r.detail),
-                                (None, _) => r.detail.clone(),
-                            };
-                            d.child(div().text_xs().text_color(p.dim).child(line))
-                        }),
-                )
+                .children(badge)
+                .child(div().flex().flex_none().justify_center().w(pt(18.)).child(icon(mark).color(p.text)))
+                .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_color(p.text).child(r.title.clone()))
+                .children(line.map(|l| div().flex_none().max_w(relative(0.5)).overflow_hidden().whitespace_nowrap().text_ellipsis().typed(TypeStyle::Caption, &p).text_color(p.faint).child(l)))
                 .on_click(cx.listener(move |v, _, window, cx| {
                     window.focus(&v.focus);
                     v.pick(pos, window, cx);
@@ -551,15 +569,17 @@ impl Render for TerminalPanelView {
         let empty = self.terminals.is_empty();
         let field = div()
             .relative()
-            .w(rems(20.))
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .border_1()
-            .border_color(if has_keys { p.accent } else { p.edge })
-            .text_sm()
+            .flex()
+            .items_center()
+            .gap(pt(Space::S))
+            .w_full()
+            .px(pt(Space::S))
+            .h(pt(Parts::PANEL_STRIP))
+            .rounded(pt(Radius::CHIP))
+            .bg(alpha(p.text, FIELD))
             .text_color(if self.query.is_empty() { p.dim } else { p.text })
             .child(track(&self.rects, A_TP_FIELD))
+            .child(icon("magnifyingglass").color(p.faint))
             .child(if self.query.is_empty() { "Find a terminal".to_string() } else { self.query.clone() });
         let button = |id: &'static str, label: &'static str, node: u64| {
             div()
@@ -599,10 +619,12 @@ impl Render for TerminalPanelView {
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap_2()
+                .gap(pt(Space::XS))
+                .w_full()
+                .max_w(pt(320.))
                 .child(field)
                 .child(if empty {
-                    div().text_sm().text_color(p.dim).child("No terminals open on your machines").into_any_element()
+                    div().py(pt(Space::S)).typed(TypeStyle::Callout, &p).text_color(p.dim).child("No terminals open on your machines").into_any_element()
                 } else {
                     list.into_any_element()
                 })
@@ -611,8 +633,9 @@ impl Render for TerminalPanelView {
                     d.child(
                         div()
                             .relative()
-                            .w(rems(20.))
-                            .text_xs()
+                            .w_full()
+                            .pt(pt(Space::XS))
+                            .typed(TypeStyle::Caption, &p)
                             .text_color(if alert { p.alert } else { p.dim })
                             .child(track(&self.rects, A_TP_NOTICE))
                             .child(why),
@@ -631,17 +654,18 @@ impl Render for TerminalPanelView {
             .flex_col()
             .items_center()
             .justify_center()
-            .gap_3()
-            .p_4()
+            .gap(pt(Space::M))
+            .p(pt(Space::XL))
             .overflow_hidden()
             .child(track(&self.rects, A_TP))
-            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child("Open a terminal"))
+            .child(div().typed(TypeStyle::Headline, &p).child("Open a terminal"))
             .child(body)
             .child(
                 div()
-                    .w(rems(20.))
-                    .text_xs()
-                    .text_color(p.dim)
+                    .w_full()
+                    .max_w(pt(320.))
+                    .typed(TypeStyle::Caption, &p)
+                    .text_color(p.faint)
                     .text_center()
                     .child("Your machines' terminals, as the Terminals screen lists them. A new shell isn't in Pointman Next yet."),
             )

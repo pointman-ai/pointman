@@ -43,7 +43,8 @@ use gpui::{
 };
 use next_actions::Action;
 use next_board::{SharedBoard, TermFrame, TermInput, Terminal, pb};
-use next_theme::palette;
+use next_theme::tokens::{Radius, Space, TypeStyle, Typed, pt};
+use next_theme::{icon, palette};
 use next_theme::settings::Settings;
 use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
@@ -112,8 +113,6 @@ pub enum Phase {
 
 /// the inset between the terminal's edge and its text, in rems (the SwiftUI app's Space.s, 8 points)
 pub const INSET: f32 = 0.5;
-/// a panel's corners, in rems (Tokens.swift's Radius.card, 12 points) // vel63-token
-pub const PANEL_RADIUS: f32 = 0.75;
 
 /// Whether terminals are native views here: AppKit's main thread. GPUI's tests run elsewhere, with no window behind
 /// them.
@@ -694,21 +693,23 @@ impl TerminalPane {
         row.into_any_element()
     }
 
-    /// The program ended: over the terminal, so it covers it (and proves an overlay can).
+    /// The program ended: over the terminal, so it covers it (and proves an overlay can). As TerminalPane.swift:46-61
+    /// has it: the terminal dimmed at 55% black, its mark, why, then Open again (white, the one to press) and Done.
     fn closed(&self, code: i32, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
         let what = if self.kind == Kind::Session { "session" } else { "shell" };
         let why = if code == 0 { format!("The {what} has ended.") } else { format!("The {what} ended (exit {code}).") };
-        let button = |ix: u64, id: &'static str, label: &'static str, cx: &mut Context<Self>| {
+        // on the terminal's dark in any theme: white on it, as Swift's `.tint(.white)`; Done a bordered button there
+        let button = |ix: u64, id: &'static str, label: &'static str, prominent: bool, cx: &mut Context<Self>| {
             div()
                 .id(SharedString::from(id))
                 .relative()
-                .px(rems(0.75))
-                .py(rems(0.25))
-                .rounded_md()
-                .bg(p.surface)
-                .border_1()
-                .border_color(p.edge)
+                .px(pt(Space::M))
+                .py(pt(Space::XS))
+                .rounded(pt(Radius::CHIP))
+                .when(prominent, |d| d.bg(gpui::rgb(0xffffff)).text_color(gpui::rgb(0x000000)))
+                .when(!prominent, |d| d.bg(gpui::rgba(0xffffff33)).text_color(gpui::rgb(0xffffff)))
+                .typed(TypeStyle::Callout, &p)
                 .cursor_pointer()
                 .child(track(&self.rects, A_CLOSED_BUTTON0 + ix))
                 .child(label)
@@ -723,20 +724,21 @@ impl TerminalPane {
             .flex_col()
             .items_center()
             .justify_center()
-            .gap(rems(0.75))
-            .bg(gpui::rgba(0x000000c0))
+            .gap(pt(Space::M))
+            .p(pt(Space::XL))
+            .bg(gpui::rgba(0x0000008c))
             .text_color(gpui::rgb(0xffffff))
             .child(cover())
             .child(track(&self.rects, A_CLOSED))
-            .child(why)
+            .child(icon("apple.terminal").size(TypeStyle::LargeTitle.size()).color(gpui::rgba(0xffffff99)))
+            .child(div().typed(TypeStyle::Callout, &p).text_center().child(why))
             .child(
                 div()
                     .flex()
                     .flex_row()
-                    .gap(rems(0.75))
-                    .text_color(p.text)
-                    .child(button(0, "terminal.open_again", "Open again", cx))
-                    .child(button(1, "terminal.done", "Done", cx)),
+                    .gap(pt(Space::M))
+                    .child(button(0, "terminal.open_again", "Open again", true, cx))
+                    .child(button(1, "terminal.done", "Done", false, cx)),
             )
             .into_any_element()
     }
@@ -783,7 +785,7 @@ impl Render for TerminalPane {
             // opacity, as Ghostty fills its own frame at the same (filled under it as well, the two would add up)
             .when(!see_through, |d| d.bg(bg))
             // in a panel: its dark ends at the panel's rounded bottom corners, square under the strip
-            .when(self.bare, |d| d.rounded_b(rems(PANEL_RADIUS)))
+            .when(self.bare, |d| d.rounded_b(pt(Radius::CARD)))
             .when(see_through, |d| {
                 d.child(
                     canvas(
