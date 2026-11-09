@@ -131,6 +131,23 @@ pub fn port_hue(kind: &str, p: &Palette) -> Rgba {
     gpui::rgba(((if p.dark { night } else { day }) << 8) | 0xFF)
 }
 
+/// A reference's pill colour by what it is (Format.swift PillText.color): the system hue by night, a deeper step of it by
+/// day so its label reads on its tint. A kind it doesn't know (and a workflow that's off): grey.
+pub fn pill_color(kind: &str, p: &Palette) -> Rgba {
+    let (night, day): (&str, u32) = match kind {
+        "pr" | "merged" => ("purple", 0x893CB4),
+        "issue" | "open" => ("green", 0x1A7F37),
+        "commit" => ("orange", 0xBC4C00),
+        "file" | "folder" | "ref" => ("blue", 0x0969DA),
+        "branch" | "release" | "run" | "workflow" => ("teal", 0x0E7682),
+        "closed" => ("red", 0xCF222E),
+        "pending" => ("yellow", 0x9A6700),
+        "extension" => ("indigo", 0x5856D6),
+        _ => ("gray", 0x57606A),
+    };
+    if p.dark { crate::theme::system(night, true).unwrap_or(p.dim) } else { gpui::rgba((day << 8) | 0xFF) }
+}
+
 /// Fixed sizes of the parts every screen shares (Tokens.swift's views, MainWindow.swift).
 pub struct Parts;
 impl Parts {
