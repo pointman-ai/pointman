@@ -38,7 +38,7 @@ mod types {
 }
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -207,6 +207,8 @@ struct Shared {
     /// what a screen waits on (a thread's posts and side threads, a channel's threads, Today): a loader of their own
     /// (VEL-64, VEL-66), so they don't wait behind the first load
     post_wants: Mutex<Sender<Want>>,
+    /// the channels a screen shows, the first first (`load_first`): their threads come first in the first load
+    first: Mutex<Vec<String>>,
     /// the terminals opened from here, by id
     opened: Mutex<HashMap<String, Live>>,
     /// frames for a terminal not known here yet: one just opened whose first frames beat CreateTerminal's answer
@@ -339,6 +341,7 @@ impl LiveBoard {
             stopped: AtomicBool::new(false),
             wants: Mutex::new(tx),
             post_wants: Mutex::new(post_tx),
+            first: Mutex::default(),
             opened: Mutex::default(),
             early: Mutex::default(),
             up,
@@ -675,6 +678,12 @@ fn device_of(shared: &Shared, client: &Client) -> Result<(), String> {
 fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
     match want {
         Want::Everything => {
+            // what was here before this load began: read again below (reconnected, it may be stale), where a thread a
+            // view asks for meanwhile is read fresh on its own loader already (VEL-66: re-read, 2.6 s of a first load)
+            let (were_posts, were_tasks): (Vec<String>, Vec<String>) = {
+                let st = shared.state.lock().unwrap();
+                (st.posts.keys().cloned().collect(), st.tasks.keys().cloned().collect())
+            };
             let me: pb::GetMeResponse = call(client, "GetMe", json!({}))?;
             {
                 let mut st = shared.state.lock().unwrap();
@@ -682,21 +691,22 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
                 st.me_id = me.me.id.clone();
             }
             lists(shared, client)?;
+            // the sidebar shows its channels now, and the app says which are in view (load_first) before their threads
+            shared.changed();
             let ids: Vec<String> = shared.state.lock().unwrap().channels.iter().map(|c| c.id.clone()).collect();
-            // a channel whose threads didn't come is its own trouble, not the whole first load's
-            for (id, e) in threads_of_all(shared, client, &ids) {
+            // the channels in view first (VEL-66): up to IN_VIEW of them before the inbox and the rest of the first load,
+            // the others' threads after it, in the background. A channel whose threads didn't come is its own trouble,
+            // not the whole first load's.
+            let taken: Mutex<std::collections::HashSet<String>> = Mutex::default();
+            for (id, e) in threads_of_all(shared, client, &ids, IN_VIEW, &taken) {
                 eprintln!("pointman-next: {id}'s threads: {e}");
             }
             attention(shared, client)?;
-            // what a view asked for before this
-            let (posts, tasks): (Vec<String>, Vec<String>) = {
-                let st = shared.state.lock().unwrap();
-                (st.posts.keys().cloned().collect(), st.tasks.keys().cloned().collect())
-            };
-            for t in posts {
+            // what a view had asked for before this load
+            for t in were_posts {
                 posts_of(shared, client, &t)?;
             }
-            for p in tasks {
+            for p in were_tasks {
                 tasks_of(shared, client, &p)?;
             }
             let epics: Vec<String> = shared.state.lock().unwrap().epics.keys().cloned().collect();
@@ -718,27 +728,48 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
                     eprintln!("pointman-next: {w:?}: {e}");
                 }
             }
-            // terminals and the device are owners' and a device's app's: a refusal there isn't the board's
-            if let Err(e) = terminals_of(shared, client) {
-                eprintln!("pointman-next: your terminals: {e}");
-            }
-            if let Err(e) = nodes_of(shared, client) {
-                eprintln!("pointman-next: the nodes: {e}");
-            }
-            if shared.key.lock().unwrap().is_some() {
-                let _ = device_of(shared, client);
-            }
-            // Settings' and your pins (a refusal there isn't the board's either: a core before pins has none)
-            for w in [Want::Workspace, Want::Secrets, Want::Config, Want::Pins, Want::Follows, Want::Extensions] {
-                if let Err(e) = serve(shared, client, &w) {
-                    eprintln!("pointman-next: {w:?}: {e}");
+            // terminals, the nodes, the device, Settings' reads and your pins, all at once (VEL-66): none needs another's
+            // answer. Terminals and the device are owners' and a device's app's, and a core before pins has none: a
+            // refusal in any of them isn't the board's.
+            let device = shared.key.lock().unwrap().is_some();
+            std::thread::scope(|s| {
+                let c = client.clone();
+                s.spawn(move || {
+                    if let Err(e) = terminals_of(shared, &c) {
+                        eprintln!("pointman-next: your terminals: {e}");
+                    }
+                });
+                let c = client.clone();
+                s.spawn(move || {
+                    if let Err(e) = nodes_of(shared, &c) {
+                        eprintln!("pointman-next: the nodes: {e}");
+                    }
+                });
+                if device {
+                    let c = client.clone();
+                    s.spawn(move || {
+                        let _ = device_of(shared, &c);
+                    });
                 }
-            }
+                for w in [Want::Workspace, Want::Secrets, Want::Config, Want::Pins, Want::Follows, Want::Extensions] {
+                    let c = client.clone();
+                    s.spawn(move || {
+                        if let Err(e) = serve(shared, &c, &w) {
+                            eprintln!("pointman-next: {w:?}: {e}");
+                        }
+                    });
+                }
+            });
             // Today again, once it's been read (reconnected: what changed meanwhile came with no today.updated)
             if shared.state.lock().unwrap().today.is_some() {
                 shared.want(Want::Today);
             }
             shared.state.lock().unwrap().loaded = true;
+            shared.changed();
+            // and the rest of the channels' threads, behind a screen that's usable already
+            for (id, e) in threads_of_all(shared, client, &ids, usize::MAX, &taken) {
+                eprintln!("pointman-next: {id}'s threads: {e}");
+            }
             Ok(())
         }
         Want::Terminals => terminals_of(shared, client),
@@ -783,9 +814,16 @@ fn lists(shared: &Shared, client: &Client) -> Result<(), String> {
         shared.state.lock().unwrap().projects_load = Some(failed(&e));
         e.to_string()
     };
-    let mut channels: pb::ListChannelsResponse = call_as(client, "ListChannels", json!({"page": {"limit": 200}})).map_err(projects_failed)?;
-    let projects: pb::ListProjectsResponse = call_as(client, "ListProjects", json!({})).map_err(projects_failed)?;
-    let panes: pb::ListPanesResponse = call(client, "ListPanes", json!({"page": {"limit": 100}})).unwrap_or_default();
+    // the three at once (VEL-66: each is a round trip to the board, and none needs another's answer)
+    let (channels, projects, panes) = std::thread::scope(|s| {
+        let (c1, c2, c3) = (client.clone(), client.clone(), client.clone());
+        let channels = s.spawn(move || call_as::<pb::ListChannelsResponse>(&c1, "ListChannels", json!({"page": {"limit": 200}})));
+        let projects = s.spawn(move || call_as::<pb::ListProjectsResponse>(&c2, "ListProjects", json!({})));
+        let panes = s.spawn(move || call::<pb::ListPanesResponse>(&c3, "ListPanes", json!({"page": {"limit": 100}})).unwrap_or_default());
+        (channels.join().unwrap(), projects.join().unwrap(), panes.join().unwrap())
+    });
+    let mut channels = channels.map_err(projects_failed)?;
+    let projects = projects.map_err(projects_failed)?;
     channels.channels.sort_by_key(|c| std::cmp::Reverse(c.last_post_at.as_option().map_or(0, |t| t.seconds)));
     let mut st = shared.state.lock().unwrap();
     st.channels = channels.channels;
@@ -797,22 +835,46 @@ fn lists(shared: &Shared, client: &Client) -> Result<(), String> {
 
 /// Channels whose threads the first load lists at once (VEL-66): a real board answers a ListThreads in about 0.3 s,
 /// most of it the network's, so 45 channels one at a time took about 13 s.
-const AT_ONCE: usize = 6;
+static AT_ONCE: AtomicUsize = AtomicUsize::new(6);
 
-/// Every channel's threads, AT_ONCE at a time, each on the client's kept connections: those that failed, and why.
-fn threads_of_all(shared: &Shared, client: &Client, ids: &[String]) -> Vec<(String, String)> {
-    let next = std::sync::atomic::AtomicUsize::new(0);
+/// Channels whose threads the first load lists before it's done (VEL-66): about what a sidebar shows. The rest come
+/// after, in the background.
+const IN_VIEW: usize = 24;
+
+/// Up to `most` more channels' threads (none already `taken`), AT_ONCE at a time, each on the client's kept
+/// connections: those that failed, and why. The next one listed is always the first not yet taken among those the app
+/// says are in view (`load_first`: the open channel, then the sidebar's), then the rest in their order (VEL-66).
+fn threads_of_all(
+    shared: &Shared,
+    client: &Client,
+    ids: &[String],
+    most: usize,
+    taken: &Mutex<std::collections::HashSet<String>>,
+) -> Vec<(String, String)> {
     let failed: Mutex<Vec<(String, String)>> = Mutex::default();
+    let listed = std::sync::atomic::AtomicUsize::new(0);
+    let next = || {
+        if listed.fetch_add(1, Ordering::Relaxed) >= most {
+            return None;
+        }
+        let first = shared.first.lock().unwrap().clone();
+        let mut taken = taken.lock().unwrap();
+        let id = first.iter().filter(|c| ids.contains(c)).chain(ids.iter()).find(|c| !taken.contains(*c))?.clone();
+        taken.insert(id.clone());
+        Some(id)
+    };
     std::thread::scope(|s| {
-        for _ in 0..AT_ONCE.min(ids.len()) {
-            let (client, next, failed) = (client.clone(), &next, &failed);
+        for _ in 0..AT_ONCE.load(Ordering::Relaxed).min(ids.len()) {
+            let (client, failed, next) = (client.clone(), &failed, &next);
             s.spawn(move || {
-                while let Some(id) = ids.get(next.fetch_add(1, Ordering::Relaxed)) {
+                while let Some(id) = next() {
                     if shared.stopped.load(Ordering::Relaxed) {
                         return;
                     }
-                    if let Err(e) = threads(shared, &client, id) {
-                        failed.lock().unwrap().push((id.clone(), e));
+                    match threads(shared, &client, &id) {
+                        // its threads show as they come (the middle column, the inbox's threads)
+                        Ok(()) => shared.changed(),
+                        Err(e) => failed.lock().unwrap().push((id, e)),
                     }
                 }
             });
@@ -920,8 +982,14 @@ fn tasks_of(shared: &Shared, client: &Client, project: &str) -> Result<(), Strin
 
 /// The inbox's and Needs you's threads, in their order, and a thread of theirs the cache hasn't got.
 fn attention(shared: &Shared, client: &Client) -> Result<(), String> {
-    let inbox: pb::ListInboxResponse = call(client, "ListInbox", json!({"page": {"limit": 100}}))?;
-    let needs: pb::ListNeedsYouResponse = call(client, "ListNeedsYou", json!({}))?;
+    // both at once, and the threads they name that aren't here AT_ONCE at a time (VEL-66: round trips to the board)
+    let (inbox, needs) = std::thread::scope(|s| {
+        let (c1, c2) = (client.clone(), client.clone());
+        let inbox = s.spawn(move || call::<pb::ListInboxResponse>(&c1, "ListInbox", json!({"page": {"limit": 100}})));
+        let needs = s.spawn(move || call::<pb::ListNeedsYouResponse>(&c2, "ListNeedsYou", json!({})));
+        (inbox.join().unwrap(), needs.join().unwrap())
+    });
+    let (inbox, needs) = (inbox?, needs?);
     let ids = |posts: Vec<&Post>| -> Vec<String> {
         let mut out: Vec<String> = vec![];
         for p in posts {
@@ -937,13 +1005,21 @@ fn attention(shared: &Shared, client: &Client) -> Result<(), String> {
         let st = shared.state.lock().unwrap();
         inbox_ids.iter().chain(&needs_ids).filter(|id| find(&st, id).is_none()).cloned().collect()
     };
-    for id in missing {
-        if let Ok(t) = call::<pb::GetThreadResponse>(client, "GetThread", json!({"thread": ws(&id)})) {
-            if let Some(t) = t.thread.into_option() {
-                shared.state.lock().unwrap().extra.insert(id, t);
-            }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..AT_ONCE.load(Ordering::Relaxed).min(missing.len()) {
+            let (client, next, missing) = (client.clone(), &next, &missing);
+            s.spawn(move || {
+                while let Some(id) = missing.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    if let Ok(t) = call::<pb::GetThreadResponse>(&client, "GetThread", json!({"thread": ws(id)})) {
+                        if let Some(t) = t.thread.into_option() {
+                            shared.state.lock().unwrap().extra.insert(id.clone(), t);
+                        }
+                    }
+                }
+            });
         }
-    }
+    });
     let mut st = shared.state.lock().unwrap();
     st.inbox = inbox_ids;
     st.needs_you = needs_ids;
@@ -1181,6 +1257,11 @@ impl Board for LiveBoard {
 
     fn thread_last_post(&self, thread: &str) -> Option<LastPost> {
         self.shared.state.lock().unwrap().last_posts.get(thread).cloned()
+    }
+
+    /// The channels a screen shows, the first first: the first load lists their threads before the rest's (VEL-66).
+    fn load_first(&self, channels: &[String]) {
+        *self.shared.first.lock().unwrap() = channels.to_vec();
     }
 
     fn threads_load(&self, channel: &str) -> ListLoad {
@@ -2678,7 +2759,7 @@ mod tests {
     /// 3.6 s here, and the refusal stopped the first load.
     #[test]
     fn the_first_load_lists_six_channels_threads_at_a_time_and_one_refused_doesnt_stop_it() {
-        use std::sync::atomic::AtomicUsize;
+
         let (now, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
         let (n2, m2) = (now.clone(), most.clone());
         let (url, _seen) = next_device::stand_in::core_parallel(move |method, path, _| {
@@ -2710,11 +2791,77 @@ mod tests {
         wait_for("the first load", || b.loaded());
         let took = opened.elapsed();
         let most = most.load(Ordering::SeqCst);
-        assert!((4..=AT_ONCE).contains(&most), "{most} channels' threads asked at once");
+        let at_once = AT_ONCE.load(Ordering::Relaxed);
+        assert!((4..=at_once).contains(&most), "{most} channels' threads asked at once");
         assert!(took < Duration::from_millis(1_500), "12 channels in rounds of 6: {took:?}");
         assert_eq!(b.threads("ch_5").len(), 1);
         assert!(b.threads("ch_3").is_empty(), "the refused one");
         assert_eq!(b.inbox().iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["thr_11"], "and the inbox after them");
+    }
+
+    /// VEL-66: the channels the app says are in view (`load_first`) are listed in the first load's first round, before
+    /// the rest in their order: of 12, the last two said in view come with the first six asked.
+    #[test]
+    fn the_channels_in_view_are_listed_first() {
+        let (url, seen) = next_device::stand_in::core_parallel(move |method, path, _| {
+            let (route, query) = path.split_once('?').unwrap_or((path, ""));
+            match (method, route) {
+                ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                ("GET", "/v1/workspaces/ws_1/channels") => {
+                    std::thread::sleep(Duration::from_millis(200));
+                    (200, json!({"channels": (0..12).map(|c| json!({"id": format!("ch_{c}"), "kind": "KIND_CHANNEL", "name": format!("c{c}")})).collect::<Vec<_>>()}))
+                }
+                ("GET", r) if r.ends_with("/threads") => {
+                    std::thread::sleep(Duration::from_millis(200));
+                    let c = query.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| k.starts_with("channel")).map(|(_, v)| v.to_string())).unwrap_or_default();
+                    (200, json!({"threads": [{"id": format!("thr_{}", c.trim_start_matches("ch_")), "title": "t", "channel": {"id": c}}]}))
+                }
+                _ => (200, json!({})),
+            }
+        });
+        let b = LiveBoard::open(&url, "tok");
+        b.load_first(&["ch_11".to_string(), "ch_10".to_string(), "ch_99".to_string()]);
+        wait_for("the first load", || b.loaded());
+        let asked: Vec<String> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(m, p, _)| m == "GET" && p.contains("/threads"))
+            .filter_map(|(_, p, _)| p.split('?').nth(1).and_then(|q| q.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| k.starts_with("channel")).map(|(_, v)| v.to_string()))))
+            .collect();
+        let first_round: Vec<&String> = asked.iter().take(AT_ONCE.load(Ordering::Relaxed)).collect();
+        assert!(first_round.contains(&&"ch_11".to_string()) && first_round.contains(&&"ch_10".to_string()), "{asked:?}");
+        assert_eq!(asked.len(), 12, "each once, one not on the board skipped: {asked:?}");
+    }
+
+    /// VEL-66: the first load is done once the channels in view (IN_VIEW of them, those the app named first) and the
+    /// inbox are here; the other channels' threads come after it, in the background.
+    #[test]
+    fn the_first_load_is_done_with_the_channels_in_view_and_the_rest_come_after() {
+        let (url, _seen) = next_device::stand_in::core_parallel(move |method, path, _| {
+            let (route, query) = path.split_once('?').unwrap_or((path, ""));
+            match (method, route) {
+                ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                ("GET", "/v1/workspaces/ws_1/channels") => {
+                    std::thread::sleep(Duration::from_millis(100));
+                    (200, json!({"channels": (0..40).map(|c| json!({"id": format!("ch_{c}"), "kind": "KIND_CHANNEL", "name": format!("c{c}")})).collect::<Vec<_>>()}))
+                }
+                ("GET", r) if r.ends_with("/threads") => {
+                    std::thread::sleep(Duration::from_millis(300));
+                    let c = query.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| k.starts_with("channel")).map(|(_, v)| v.to_string())).unwrap_or_default();
+                    (200, json!({"threads": [{"id": format!("thr_{}", c.trim_start_matches("ch_")), "title": "t", "channel": {"id": c}}]}))
+                }
+                _ => (200, json!({})),
+            }
+        });
+        let b = LiveBoard::open(&url, "tok");
+        b.load_first(&["ch_39".to_string(), "ch_38".to_string()]);
+        wait_for("the first load", || b.loaded());
+        let here = |b: &LiveBoard| (0..40).filter(|c| b.threads_load(&format!("ch_{c}")) == ListLoad::Loaded).count();
+        let at_load = here(&b);
+        assert!((IN_VIEW..40).contains(&at_load), "done with those in view, before the rest: {at_load}");
+        assert_eq!(b.threads_load("ch_39"), ListLoad::Loaded, "named in view: in the first part");
+        wait_for("the rest", || here(&b) == 40);
     }
 
     /// VEL-66's timing inside Next, on one client's kept connections, against a board (ignored: it needs one): V66_URL
@@ -2734,6 +2881,60 @@ mod tests {
         let _ = b.posts(&thread);
         wait_for_long(|| !b.posts(&thread).is_empty());
         println!("v66 first load {:.2} s ({channels} channels); click to first posts {:.2} s", loaded.as_secs_f64(), clicked.elapsed().as_secs_f64());
+    }
+
+    /// VEL-66's usable screen inside Next against a board (ignored: it needs one; V66_URL, V66_TOKEN, read-only), as the
+    /// app opens it: the open thread's posts asked for (V66_THREAD) and its channel's threads (V66_CHANNEL), and the board
+    /// told what's in view, that channel then the first V66_VISIBLE in the sidebar's order. Usable: those posts and those
+    /// channels' threads here. Then the whole first load. Runs alternate AT_ONCE over V66_AT_ONCE ("6,10"), V66_RUNS each.
+    #[test]
+    #[ignore]
+    fn v66_usable_screen_timing() {
+        let env = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
+        let (url, token) = (env("V66_URL", ""), env("V66_TOKEN", ""));
+        let (thread, channel) = (env("V66_THREAD", "thr_28818"), env("V66_CHANNEL", "ch_81"));
+        let visible: usize = env("V66_VISIBLE", "20").parse().unwrap();
+        let sizes: Vec<usize> = env("V66_AT_ONCE", "6").split(',').map(|n| n.trim().parse().unwrap()).collect();
+        for run in 0..env("V66_RUNS", "1").parse::<usize>().unwrap() {
+            for &n in &sizes {
+                AT_ONCE.store(n, Ordering::Relaxed);
+                let opened = std::time::Instant::now();
+                let b = LiveBoard::with_client(Client::new(&url, &token).with_writes(pointman_client::Writes::None));
+                let _ = b.posts(&thread);
+                let _ = b.threads(&channel);
+                let mut told = false;
+                let mut usable = None;
+                while !b.loaded() || usable.is_none() {
+                    let mut in_view = vec![channel.clone()];
+                    in_view.extend(b.channels().iter().map(|c| c.id.clone()).filter(|c| *c != channel).take(visible));
+                    if !told && in_view.len() > 1 {
+                        b.load_first(&in_view);
+                        told = true;
+                    }
+                    if usable.is_none()
+                        && told
+                        && !b.posts(&thread).is_empty()
+                        && in_view.iter().all(|c| b.threads_load(c) != ListLoad::Loading)
+                    {
+                        usable = Some(opened.elapsed());
+                    }
+                    assert!(opened.elapsed() < Duration::from_secs(300), "timed out");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                let loaded = opened.elapsed();
+                while b.channels().iter().any(|c| b.threads_load(&c.id) == ListLoad::Loading) {
+                    assert!(opened.elapsed() < Duration::from_secs(300), "timed out");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                println!(
+                    "v66 run {run} at once {n}: usable screen {:.2} s, first load {:.2} s, every channel's threads {:.2} s ({} channels)",
+                    usable.unwrap().as_secs_f64(),
+                    loaded.as_secs_f64(),
+                    opened.elapsed().as_secs_f64(),
+                    b.channels().len()
+                );
+            }
+        }
     }
 
     /// A break says the stream is down; anything heard from core after (an event, a frame, a reconnect's gap) says
