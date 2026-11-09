@@ -14,9 +14,11 @@ use crate::{Launch, LiveBoard};
 /// Next's own Keychain item for its app token on the board (account: the board's host). Never the SwiftUI app's.
 pub const TOKEN_SERVICE: &str = "ai.aurelio.pointman.next.board";
 
-/// What `[board] writes` allows: one thread, or nothing (empty or missing: read-only).
+/// What `[board] writes` allows: `"all"` every write, a thread's id that thread alone, and nothing when it's empty or
+/// missing (read-only).
 pub fn writes(setting: Option<&str>) -> Writes {
     match setting.map(str::trim) {
+        Some("all") => Writes::All,
         Some(t) if !t.is_empty() => Writes::Thread(t.to_string()),
         _ => Writes::None,
     }
@@ -182,11 +184,40 @@ mod tests {
         assert!(w[1].1.contains("thr_9"), "the read mark is thr_9's: {w:?}");
     }
 
+    /// The three modes side by side, the same writes tried in each: read-only lets none reach core, a writes thread only
+    /// its own thread's send and read mark, and "all" every one.
+    #[test]
+    fn read_only_one_thread_and_all_let_through_exactly_their_writes() {
+        let tried = |w: &Writes| {
+            let (mut b, seen) = loaded(w);
+            let here = b.send("thr_9", Outgoing { text: "hello".into(), ..Default::default() }).is_ok();
+            let there = b.send("thr_8", Outgoing { text: "hi".into(), ..Default::default() }).is_ok();
+            b.read("thr_8");
+            b.read("thr_9");
+            std::thread::sleep(Duration::from_millis(400));
+            let mut heard: Vec<String> = heard(&seen)
+                .iter()
+                .map(|(m, p, r)| format!("{m} {}", r["thread"]["id"].as_str().map_or_else(|| p.clone(), |t| format!("post in {t}"))))
+                .collect();
+            heard.sort();
+            (here, there, heard)
+        };
+        let (here, there, heard) = tried(&writes(None));
+        assert_eq!((here, there, heard.len()), (false, false, 0), "read-only: {heard:?}");
+        let (here, there, heard) = tried(&writes(Some("thr_9")));
+        assert_eq!((here, there), (true, false), "one thread");
+        assert!(heard.len() == 2 && heard.iter().any(|h| h == "POST post in thr_9") && heard.iter().all(|h| !h.contains("thr_8")), "{heard:?}");
+        let (here, there, heard) = tried(&writes(Some("all")));
+        assert_eq!((here, there), (true, true), "all");
+        assert!(heard.iter().any(|h| h == "POST post in thr_8") && heard.iter().any(|h| h.contains("thr_8") && !h.starts_with("POST post")), "every write, thr_8's read mark too: {heard:?}");
+    }
+
     #[test]
     fn writes_are_off_unless_a_thread_is_named() {
         assert_eq!(writes(None), Writes::None);
         assert_eq!(writes(Some("  ")), Writes::None);
         assert_eq!(writes(Some(" thr_42 ")), Writes::Thread("thr_42".into()));
+        assert_eq!(writes(Some(" all ")), Writes::All, "every write");
         assert_eq!(status("https://james.pointman.network", &Writes::None), "Read-only: james.pointman.network");
         assert_eq!(status("https://james.pointman.network/", &Writes::Thread("thr_42".into())), "Writes only in thr_42: james.pointman.network");
     }
