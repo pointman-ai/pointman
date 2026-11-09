@@ -75,88 +75,72 @@ pub fn panel_node(tile: TileId, part: u64) -> u64 {
     A_PANEL0 + (tile % 200) * 40 + part
 }
 
-/// Tokens.swift's and PanelsView.swift's sizes, in points, by their Swift names (next_theme::tokens has the same ones;
-/// this goes once that's in this branch). // vel63-token
-pub(crate) mod tokens {
-    use gpui::{Rems, Rgba, rems};
+use next_theme::icon;
+use next_theme::tokens::{Fill, Parts, Radius, Space, TypeStyle, Typed, alpha, pt, sky};
 
-    /// one of Swift's points as a rem (16 px at 100%, so the zoom scales it)
-    pub fn pt(points: f32) -> Rems {
-        rems(points / 16.)
-    }
+/// KeyPicker.swift's fills: its field and rows (the text colour at 0.05), and the row Return picks (the accent at 0.22,
+/// its edge at 0.6). // vel63-token
+struct PickFill;
+impl PickFill {
+    const FIELD: f32 = 0.05;
+    const PICKED: f32 = 0.22;
+    const PICKED_EDGE: f32 = 0.6;
+}
 
-    /// a colour at an opacity, as Swift's `.opacity(_:)`
-    pub fn alpha(c: Rgba, a: f32) -> Rgba {
-        Rgba { a: c.a * a, ..c }
-    }
-
-    pub struct Space;
-    impl Space {
-        pub const XS: f32 = 4.;
-        pub const S: f32 = 8.;
-        pub const M: f32 = 12.;
-        pub const XL: f32 = 24.;
-    }
-
-    pub struct Radius;
-    impl Radius {
-        pub const CHIP: f32 = 6.;
-        pub const CARD: f32 = 12.;
-    }
-
-    pub struct Fill;
-    impl Fill {
-        pub const CHIP: f32 = 0.15;
-        /// an icon button under the pointer (HoverTarget: the text colour at 0.08), and a number's badge
-        pub const HOVER_TARGET: f32 = 0.08;
-        /// a picker's field and its rows (KeyPicker: the text colour at 0.05)
-        pub const FIELD: f32 = 0.05;
-        /// a picker's row Return picks (KeyPicker: the accent at 0.22, its edge at 0.6)
-        pub const PICKED: f32 = 0.22;
-        pub const PICKED_EDGE: f32 = 0.6;
-    }
-
-    pub struct Parts;
-    impl Parts {
-        /// the gap round and between panels (PanelsView.swift `gap`)
-        pub const PANEL_GAP: f32 = 6.;
-        /// a panel's strip, a picker's field and rows, the status line (PanelsView.swift: height 30)
-        pub const PANEL_STRIP: f32 = 30.;
-        /// an icon button's least target (HoverTarget)
-        pub const HOVER_TARGET: f32 = 24.;
-        /// the keys' edge (PanelEdge): its line, and in from a lone panel's edge
-        pub const KEYS_EDGE: f32 = 1.5;
-        pub const KEYS_EDGE_INSET: f32 = 2.;
-    }
-
-    /// The Mac's text sizes (Type.swift): callout, caption and caption2.
-    pub struct Text;
-    impl Text {
-        pub const HEADLINE: f32 = 13.;
-        pub const CALLOUT: f32 = 12.;
-        pub const CAPTION: f32 = 10.;
+/// What a panel shows, as its SF Symbol (PanelTree.swift's PanelKind.symbol and PanelList.symbol).
+fn panel_symbol(panel: Option<&Panel>) -> &'static str {
+    match panel {
+        None => "plus.square.dashed",
+        Some(Panel::Thread(_) | Panel::Side(_)) => "bubble.left",
+        Some(Panel::Project(_)) => "rectangle.split.3x1",
+        Some(Panel::Workflows(_)) => "arrow.triangle.branch",
+        // the trace extension's panes, as an extension's pane is
+        Some(Panel::Traces(_) | Panel::Trace(..)) => "square.on.square",
+        Some(Panel::Panes(_)) => "puzzlepiece.extension",
+        Some(Panel::Terminal(..)) => "apple.terminal",
+        Some(Panel::Pinned(_)) => "pin",
+        Some(Panel::Machines(_)) => "desktopcomputer",
+        Some(Panel::Kept(c)) => kind_symbol(c.get("kind").and_then(|k| k.as_str()).unwrap_or_default()),
     }
 }
 
-use tokens::{Fill, Parts, Radius, Space, alpha, pt};
-
-/// The SF Symbols the panels draw, as glyphs until next-theme draws the symbols themselves (`next_theme::icon`).
-fn glyph(symbol: &str) -> &'static str {
-    match symbol {
-        "rectangle.split.2x1" => "◫",
-        "rectangle.split.1x2" => "⊟",
-        "ellipsis" => "⋯",
-        "xmark" => "✕",
-        "magnifyingglass" => "⌕",
-        "arrow.left.and.right" => "↔",
-        "arrow.up.and.down" => "↕",
-        _ => "",
+/// A panel kind's SF Symbol, by its name in a layout (PanelKind.symbol).
+fn kind_symbol(kind: &str) -> &'static str {
+    match kind {
+        "thread" => "bubble.left",
+        "accounts" => "gauge.with.dots.needle.50percent",
+        "terminal" => "apple.terminal",
+        "file" => "doc",
+        "artifact" => "doc.richtext",
+        "page" => "globe",
+        "inbox" => "tray",
+        "project" => "rectangle.split.3x1",
+        "extensions" => "puzzlepiece.extension",
+        "profile" => "person.crop.circle",
+        "item" => "checkmark.square",
+        "attachments" => "paperclip",
+        _ => "square.on.square",
     }
 }
 
-/// The theme's sky, top to bottom (SkyBackground's gradient): a panel's own, behind what it shows.
-fn sky(p: &next_theme::Palette) -> gpui::Background {
-    gpui::linear_gradient(180., gpui::linear_color_stop(p.top, 0.), gpui::linear_color_stop(p.bottom, 1.))
+/// A picker row's SF Symbol (PanelChooser's rows: each kind's, Inbox's lists' own).
+fn row_symbol(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Thread => "bubble.left",
+        Kind::Project => "rectangle.split.3x1",
+        Kind::Rota => "gauge.with.dots.needle.50percent",
+        Kind::Terminal => "apple.terminal",
+        Kind::File => "doc",
+        Kind::Artifact => "doc.richtext",
+        Kind::Inbox => "tray",
+        Kind::NeedsYou => "hand.point.up.left",
+        Kind::Machines => "desktopcomputer",
+        Kind::Usage => "chart.bar.xaxis",
+        Kind::Pinned => "pin",
+        Kind::Workflows => "arrow.triangle.branch",
+        Kind::Extensions => "puzzlepiece.extension",
+        Kind::Traces => "square.on.square",
+    }
 }
 
 /// A layout's picture, 18 by 12 (LayoutPicture): a box per panel, the thread ones a little stronger, in the accent while
@@ -328,7 +312,7 @@ pub struct Panels {
     /// the panel whose strip's ⋯ menu is open
     pub panel_menu: Option<TileId>,
     /// the panel held by its strip while it's dragged (drawn faded where it was), and its name for where it'd land
-    pub lifted: Option<(TileId, String)>,
+    pub lifted: Option<(TileId, String, &'static str)>,
     next: u64,
 }
 
@@ -957,7 +941,7 @@ impl Root {
             .gap(pt(Space::S))
             .h(pt(Parts::PANEL_STRIP))
             .px(pt(Space::M))
-            .text_size(pt(tokens::Text::CAPTION))
+            .typed(TypeStyle::Caption, &p)
             .text_color(p.dim);
         if let Some(field) = self.panels.naming.clone() {
             let full = self.panels.layouts.len() >= kept::MOST_LAYOUTS;
@@ -1035,10 +1019,9 @@ impl Root {
             .size(pt(22.))
             .rounded(pt(Radius::CHIP))
             .cursor_pointer()
-            .text_size(pt(tokens::Text::CALLOUT))
             .hover(|d| d.bg(alpha(p.text, Fill::HOVER_TARGET)))
             .child(track(&self.rects, A_LAYOUT_ADD))
-            .child("+")
+            .child(icon("plus").color(p.dim))
             .on_click(cx.listener(|r, _, window, cx| {
                 r.start_naming(window, cx);
                 cx.notify();
@@ -1272,7 +1255,9 @@ impl Root {
                     .when_some(dragged, |d, share| {
                         // the share while it moves (PanelDivider's pill): which way it goes, then the two sides
                         let a = (share * 100.).round() as i32;
-                        let arrows = glyph(if axis == Axis::H { "arrow.left.and.right" } else { "arrow.up.and.down" });
+                        let arrows = icon(if axis == Axis::H { "arrow.left.and.right" } else { "arrow.up.and.down" })
+                            .size(TypeStyle::Caption.size())
+                            .weight(gpui::FontWeight::SEMIBOLD);
                         let pill = div()
                             .absolute()
                             .flex()
@@ -1283,7 +1268,8 @@ impl Root {
                             .rounded_full()
                             .bg(p.surface)
                             .shadow_sm()
-                            .text_size(pt(tokens::Text::CAPTION))
+                            .typed(TypeStyle::Caption, &p)
+                            .font_family(next_theme::tokens::MONO)
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .whitespace_nowrap()
                             .child(arrows)
@@ -1360,12 +1346,11 @@ impl Root {
                     .text_center()
                     .child(
                         div()
-                            .text_size(pt(tokens::Text::HEADLINE))
-                            .font_weight(gpui::FontWeight::BOLD)
+                            .typed(TypeStyle::Headline, &p)
                             .text_color(p.text)
                             .child(format!("{title}: not in Pointman Next yet")),
                     )
-                    .child(div().text_size(pt(tokens::Text::CALLOUT)).text_color(p.dim).child("Kept as the Mac app left it."));
+                    .child(div().typed(TypeStyle::Callout, &p).text_color(p.dim).child("Kept as the Mac app left it."));
                 (title, body.into_any_element())
             }
         };
@@ -1375,7 +1360,7 @@ impl Root {
             None => body,
         };
         let bar = self.strip(t, title, cx);
-        let lifted = self.panels.lifted.as_ref().is_some_and(|(t, _)| *t == id);
+        let lifted = self.panels.lifted.as_ref().is_some_and(|(t, _, _)| *t == id);
         div()
             .id(("panel", id as usize))
             .relative()
@@ -1447,6 +1432,7 @@ impl Root {
         let focused = self.panels.tiles.focused == id;
         let number = self.panels.tiles.leaves().iter().position(|l| l.id == id).map_or(0, |i| i + 1);
         let held = t.content.key().and_then(|k| self.panels.held.get(&k));
+        let symbol = panel_symbol(held);
         // what it names besides itself (PanelTitles.subtitle): a thread's channel, a terminal's path and keys
         let subtitle = match held {
             Some(Panel::Thread(None)) => self.current_thread().and_then(|t| self.thread_channel(&t)),
@@ -1458,7 +1444,7 @@ impl Root {
             Some(Panel::Terminal(v, _)) => terminals::panel_keys(v, cx).map(|k| (v.clone(), k)),
             _ => None,
         };
-        let button = |name: &'static str, part: u64, label: &'static str| {
+        let button = |name: &'static str, part: u64, symbol: &'static str| {
             div()
                 .id((name, id as usize))
                 .relative()
@@ -1470,10 +1456,9 @@ impl Root {
                 .h(pt(Parts::HOVER_TARGET))
                 .rounded(pt(Radius::CHIP))
                 .cursor_pointer()
-                .text_color(p.dim)
                 .hover(|d| d.bg(alpha(p.text, Fill::HOVER_TARGET)))
                 .child(track(&self.rects, panel_node(id, part)))
-                .child(label)
+                .child(icon(symbol).color(p.dim))
         };
         let badge = div()
             .flex()
@@ -1484,8 +1469,7 @@ impl Root {
             .h(pt(16.))
             .rounded(pt(4.))
             .bg(if focused { p.accent } else { alpha(p.text, Fill::HOVER_TARGET) })
-            .text_size(pt(tokens::Text::CAPTION))
-            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .typed(TypeStyle::Caption2, &p)
             .text_color(if focused { p.ink } else { p.dim })
             .child(number.to_string());
         let words = |d: gpui::Div| d.min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis();
@@ -1517,25 +1501,25 @@ impl Root {
                         })),
                 )
             })
-            .child(button("panel-split-right", P_SPLIT_RIGHT, glyph("rectangle.split.2x1")).on_click(cx.listener(move |r, _, window, cx| {
+            .child(button("panel-split-right", P_SPLIT_RIGHT, "rectangle.split.2x1").on_click(cx.listener(move |r, _, window, cx| {
                 r.panels.tiles.focus(id);
                 r.run_panels("panels.split_right", window, cx);
                 cx.notify();
             })))
-            .child(button("panel-split-down", P_SPLIT_DOWN, glyph("rectangle.split.1x2")).on_click(cx.listener(move |r, _, window, cx| {
+            .child(button("panel-split-down", P_SPLIT_DOWN, "rectangle.split.1x2").on_click(cx.listener(move |r, _, window, cx| {
                 r.panels.tiles.focus(id);
                 r.run_panels("panels.split_down", window, cx);
                 cx.notify();
             })))
             .child(
-                button("panel-menu", P_MENU, glyph("ellipsis"))
+                button("panel-menu", P_MENU, "ellipsis")
                     .on_click(cx.listener(move |r, _, _, cx| {
                         r.panels.panel_menu = if r.panels.panel_menu == Some(id) { None } else { Some(id) };
                         cx.notify();
                     }))
                     .when(menu_open, |d| d.child(self.panel_menu(id, cx))),
             )
-            .child(button("panel-close", P_CLOSE, glyph("xmark")).on_click(cx.listener(move |r, _, window, cx| {
+            .child(button("panel-close", P_CLOSE, "xmark").on_click(cx.listener(move |r, _, window, cx| {
                 r.close_panel(Some(id), window, cx);
                 cx.notify();
             })));
@@ -1547,10 +1531,10 @@ impl Root {
                 move |_, _, _, cx| {
                     let lifted = title.clone();
                     let _ = me.update(cx, |r, cx| {
-                        r.panels.lifted = Some((id, lifted));
+                        r.panels.lifted = Some((id, lifted, symbol));
                         cx.notify();
                     });
-                    cx.new(|_| PanelDragView(title.clone()))
+                    cx.new(|_| PanelDragView(title.clone(), symbol))
                 }
             })
             .flex()
@@ -1564,8 +1548,9 @@ impl Root {
             .bg(p.top)
             .border_b_1()
             .border_color(p.edge)
-            .text_size(pt(tokens::Text::CALLOUT))
+            .typed(TypeStyle::Callout, &p)
             .child(badge)
+            .child(icon(symbol).color(p.dim))
             .child(words(div()).font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.text).child(title))
             .children(subtitle.map(|s| words(div()).text_color(p.dim).child(s)))
             .child(div().flex_1().min_w(pt(Space::S)))
@@ -1638,7 +1623,7 @@ impl Root {
     /// moved panel's name in a capsule.
     fn drop_highlight(&self, id: TileId, cx: &gpui::App) -> Option<AnyElement> {
         let (at, zone) = self.panels.drop_at?;
-        let (from, moved) = self.panels.lifted.as_ref()?;
+        let (from, moved, symbol) = self.panels.lifted.as_ref()?;
         if at != id || *from == id || !cx.has_active_drag() {
             return None;
         }
@@ -1661,14 +1646,18 @@ impl Root {
             Zone::Bottom => half.left_0().right_0().bottom_0().h(relative(0.5)),
         };
         let capsule = div()
+            .flex()
+            .items_center()
+            .gap(pt(Space::XS))
             .px(pt(Space::M))
             .py(pt(Space::S))
             .rounded_full()
             .bg(p.surface)
-            .text_size(pt(tokens::Text::CALLOUT))
+            .typed(TypeStyle::Callout, p)
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(p.text)
             .whitespace_nowrap()
+            .child(icon(*symbol).color(p.text))
             .child(moved.clone());
         Some(half.child(capsule).into_any_element())
     }
@@ -1696,7 +1685,7 @@ impl Root {
                 .size(pt(18.))
                 .rounded(pt(4.))
                 .bg(alpha(p.text, Fill::HOVER_TARGET))
-                .text_size(pt(tokens::Text::CAPTION))
+                .typed(TypeStyle::Caption, &p)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(p.dim)
                 .child(format!("{n}"));
@@ -1711,14 +1700,15 @@ impl Root {
                     .min_h(pt(Parts::PANEL_STRIP))
                     .rounded(pt(Radius::CHIP))
                     .border_1()
-                    .border_color(alpha(p.accent, if on { Fill::PICKED_EDGE } else { 0. }))
-                    .bg(if on { alpha(p.accent, Fill::PICKED) } else { alpha(p.text, Fill::FIELD) })
+                    .border_color(alpha(p.accent, if on { PickFill::PICKED_EDGE } else { 0. }))
+                    .bg(if on { alpha(p.accent, PickFill::PICKED) } else { alpha(p.text, PickFill::FIELD) })
                     .cursor_pointer()
                     .when(why.is_some(), |d| d.opacity(0.5))
                     .child(track(&self.rects, panel_node(tile, P_ROW0 + pos.min(P_ROWS as usize - 1) as u64)))
                     .children((n <= 9).then_some(badge))
+                    .child(div().flex().flex_none().justify_center().w(pt(18.)).child(icon(row_symbol(kind)).color(p.text)))
                     .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(title))
-                    .children(why.map(|w| div().flex_none().text_size(pt(tokens::Text::CAPTION)).text_color(p.dim).child(w)))
+                    .children(why.map(|w| div().flex_none().typed(TypeStyle::Caption, &p).text_color(p.faint).child(w)))
                     .on_click(cx.listener(move |r, _, window, cx| {
                         r.panels.tiles.focus(tile);
                         r.pick(kind, window, cx);
@@ -1734,9 +1724,9 @@ impl Root {
             .px(pt(Space::S))
             .h(pt(Parts::PANEL_STRIP))
             .rounded(pt(Radius::CHIP))
-            .bg(alpha(p.text, Fill::FIELD))
+            .bg(alpha(p.text, PickFill::FIELD))
             .child(track(&self.rects, panel_node(tile, P_FIELD)))
-            .child(div().text_color(p.dim).child(glyph("magnifyingglass")))
+            .child(icon("magnifyingglass").color(p.faint))
             .child(if picker.query.is_empty() {
                 div().text_color(p.dim).child("Find what goes here")
             } else {
@@ -1750,7 +1740,7 @@ impl Root {
             .justify_center()
             .gap(pt(Space::M))
             .p(pt(Space::XL))
-            .child(div().text_size(pt(tokens::Text::HEADLINE)).font_weight(gpui::FontWeight::BOLD).child("What goes here?"))
+            .child(div().typed(TypeStyle::Headline, &p).child("What goes here?"))
             .child(div().flex().flex_col().gap(pt(Space::XS)).w_full().max_w(pt(320.)).child(field).child(list))
             .into_any_element()
     }
@@ -3863,7 +3853,7 @@ pub const DIVIDER_REMS: f32 = 0.375;
 
 /// What follows the pointer while a panel is dragged (PanelMoveOverlay): its strip, its title on the surface, in the
 /// accent's ring, with a shadow.
-pub struct PanelDragView(String);
+pub struct PanelDragView(String, &'static str);
 
 impl gpui::Render for PanelDragView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -3879,9 +3869,11 @@ impl gpui::Render for PanelDragView {
             .border_color(p.accent)
             .bg(p.surface)
             .shadow_lg()
-            .text_size(pt(tokens::Text::CALLOUT))
+            .gap(pt(Space::S))
+            .typed(TypeStyle::Callout, &p)
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(p.text)
+            .child(icon(self.1).color(p.dim))
             .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(self.0.clone()))
     }
 }
