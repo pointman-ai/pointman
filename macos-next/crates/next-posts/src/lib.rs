@@ -420,9 +420,12 @@ impl ThreadView {
         };
         let quote = post.reply_to.as_option().and_then(|r| {
             let q = self.posts.iter().find(|p| p.id == r.id)?;
-            let who = q.author.as_option().map(|a| self.ctx.member_handle(&a.id, &a.name)).unwrap_or_default();
-            let words: String = next_board::post_text(q).replace('\n', " ").chars().take(90).collect();
-            Some((who, words))
+            // Replies.swift:34 and :45: its poster's name, and its first 140 characters on one line, the breaks and runs
+            // of spaces closed up and markdown's marks left as they are
+            let who = q.author.as_option().map(|a| self.ctx.member_name(&a.id, &self.ctx.member_handle(&a.id, &a.name))).unwrap_or_else(|| "Someone".into());
+            let start: String = next_board::post_text(q).chars().take(140).collect();
+            let words = start.split_whitespace().collect::<Vec<_>>().join(" ");
+            Some((who, if words.is_empty() { "Deleted post".into() } else { words }))
         });
         let activity = self.activity.iter().find(|a| a.post.as_option().is_some_and(|p| p.id == post.id)).cloned();
         let selected = self.selected == Some(ix);
