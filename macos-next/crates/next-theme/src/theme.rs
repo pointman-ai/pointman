@@ -36,6 +36,8 @@ pub struct Palette {
     pub text: Rgba,
     pub dim: Rgba,
     pub faint: Rgba,
+    /// SwiftUI's `.quaternary`: the text at 10%, for control fills, icon tiles and note cards
+    pub quaternary: Rgba,
     /// the theme's terminal colours (`[terminal]`); None: today's dark terminal
     pub terminal: Option<TerminalColors>,
 }
@@ -72,7 +74,7 @@ impl Font {
 }
 
 /// The colours the theme files name, "system.<name>": Apple's (light, dark).
-fn system(name: &str, dark: bool) -> Option<Rgba> {
+pub(crate) fn system(name: &str, dark: bool) -> Option<Rgba> {
     let (l, d): (u32, u32) = match name {
         "red" => (0xFF3B30, 0xFF453A),
         "orange" => (0xFF9500, 0xFF9F0A),
@@ -182,6 +184,7 @@ impl Palette {
                 .unwrap_or_default(),
             dim: Rgba { a: 0.6, ..over(top, text) },
             faint: Rgba { a: 0.26, ..over(top, text) },
+            quaternary: Rgba { a: 0.1, ..over(top, text) },
             text,
             terminal,
         })
