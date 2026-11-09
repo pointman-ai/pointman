@@ -38,13 +38,18 @@ impl Root {
         )
     }
 
-    /// The toolbar's title (ThreadListView.swift:92 `channel?.title`): a channel's "#pm-velocity", as core's channel
-    /// title has it (server/app.py `channel_out`); a direct message's people and the other places by their names.
+    /// The toolbar's title (ThreadListView.swift:92 `channel?.title`), as core's channel title has it (server/app.py
+    /// `channel_out`): a channel's "#pm-velocity", a direct message's people by name ("James Briggs, Loupe"); the
+    /// other places by theirs.
     fn list_title(&self) -> String {
         let title = self.place_title();
         let Place::Channel(id) = &self.place else { return title };
-        let channel = self.board.borrow().channels().iter().find(|c| &c.id == id).is_some_and(|c| !next_board::is_dm(c));
-        if channel && !title.is_empty() { format!("#{title}") } else { title }
+        let b = self.board.borrow();
+        match b.channels().iter().find(|c| &c.id == id) {
+            Some(c) if next_board::is_dm(c) && !c.members.is_empty() => people(c, &b.members()).join(", "),
+            Some(c) if !next_board::is_dm(c) && !title.is_empty() => format!("#{title}"),
+            _ => title,
+        }
     }
 
     /// The toolbar's subtitle: a channel's "9 threads" (ThreadListView.swift:141), the Inbox's "3 new" (:572), Needs
@@ -99,15 +104,7 @@ impl Root {
         let c = channels.iter().find(|c| &c.id == id)?;
         match c.topic.as_deref().map(str::trim) {
             Some(topic) if !topic.is_empty() => Some(flatten(topic)),
-            _ if next_board::is_dm(c) && !c.members.is_empty() => {
-                let members = b.members();
-                let names: Vec<String> = c
-                    .members
-                    .iter()
-                    .map(|m| members.iter().find(|x| x.id == m.id || x.handle == m.name).map(|x| x.name.clone()).unwrap_or_else(|| m.name.clone()))
-                    .collect();
-                Some(just(&names))
-            }
+            _ if next_board::is_dm(c) && !c.members.is_empty() => Some(just(&people(c, &b.members()))),
             _ => None,
         }
     }
@@ -391,6 +388,15 @@ fn loading(p: &Palette) -> AnyElement {
 }
 
 /// "Just James and Loupe." (ThreadListView.swift:335, ChannelHeader.just)
+/// A direct message's people by their names ("James Briggs"), as the board's members have them; a handle for one it
+/// doesn't know.
+fn people(c: &next_board::Channel, members: &[next_board::Member]) -> Vec<String> {
+    c.members
+        .iter()
+        .map(|m| members.iter().find(|x| x.id == m.id || x.handle == m.name).map(|x| x.name.clone()).unwrap_or_else(|| m.name.clone()))
+        .collect()
+}
+
 fn just(names: &[String]) -> String {
     format!("Just {}.", names.join(" and "))
 }
