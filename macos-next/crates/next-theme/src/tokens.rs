@@ -1,0 +1,312 @@
+//! The Swift app's sizes, by their Swift names: Tokens.swift's `Space`, `Radius` and `Fill`, Type.swift's text styles
+//! (the Mac's sizes), and the window's own sizes from MainWindow.swift. Values are Swift's points; `pt()` makes one a
+//! rem (16 px at 100%), so the whole-app zoom still scales it. Add a token here, with the Swift file it comes from,
+//! before using a new size in a view.
+//!
+//! ```ignore
+//! use next_theme::tokens::{Radius, Space, TypeStyle, Typed, pt};
+//! div().px(pt(Space::M)).rounded(pt(Radius::CONTROL)).typed(TypeStyle::Caption, p)
+//! ```
+
+use std::borrow::Cow;
+
+use gpui::{FontWeight, Rems, Rgba, Styled, relative, rems};
+
+use crate::theme::{Font, Palette};
+
+/// One of Swift's points as a rem: at 100% zoom a rem is 16 px, and the zoom is the rem size (zoom.rs).
+pub fn pt(points: f32) -> Rems {
+    rems(points / 16.)
+}
+
+/// Spacing steps (Tokens.swift `Space`): 4, 8, 12, 16, 24, and 32 between sections.
+pub struct Space;
+impl Space {
+    pub const XS: f32 = 4.;
+    pub const S: f32 = 8.;
+    pub const M: f32 = 12.;
+    pub const L: f32 = 16.;
+    pub const XL: f32 = 24.;
+    /// the gap between sections
+    pub const XXL: f32 = 32.;
+}
+
+/// Corner radii (Tokens.swift `Radius`).
+pub struct Radius;
+impl Radius {
+    /// small labels and key caps
+    pub const CHIP: f32 = 6.;
+    /// buttons, option rows, thumbnails, a list's picked row
+    pub const CONTROL: f32 = 8.;
+    /// cards: Needs you, results, decisions, working, sync; the keys' edge round a column
+    pub const CARD: f32 = 12.;
+    /// the reply box
+    pub const PANEL: f32 = 16.;
+}
+
+/// An opacity that's one value by day and another by night (Tokens.swift `Lit`, brand v2's lit fills).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lit {
+    pub day: f32,
+    pub night: f32,
+}
+
+impl Lit {
+    /// its value in the palette's scheme
+    pub fn of(self, p: &Palette) -> f32 {
+        if p.dark { self.night } else { self.day }
+    }
+}
+
+/// A colour at an opacity, as Swift's `.opacity(_:)`: `alpha(p.accent, Fill::CHIP)`.
+pub fn alpha(c: Rgba, a: f32) -> Rgba {
+    Rgba { a: c.a * a, ..c }
+}
+
+/// Opacities for tints (Tokens.swift `Fill`): `alpha(p.accent, Fill::CHIP)`.
+pub struct Fill;
+impl Fill {
+    /// a card's background
+    pub const CARD: f32 = 0.07;
+    /// a card's border
+    pub const EDGE: f32 = 0.3;
+    /// a label's or a chip's background; a list's picked row
+    pub const CHIP: f32 = 0.15;
+    /// a post you pinned, behind it in threads and side threads
+    pub const PINNED: f32 = 0.10;
+    /// lit: the Needs you card and rows, in the alert
+    pub const NEEDS_CARD: Lit = Lit { day: 0.06, night: 0.11 };
+    /// lit: their edge, in the alert
+    pub const NEEDS_EDGE: Lit = Lit { day: 0.30, night: 0.42 };
+    /// lit: @you in a post, a chip in the alert (its edge at EDGE)
+    pub const MENTION: Lit = Lit { day: 0.12, night: 0.20 };
+    /// Asked of you's rows in the Inbox, in warm
+    pub const ASKED_CARD: f32 = 0.12;
+    /// and their edge
+    pub const ASKED_EDGE: f32 = 0.45;
+    /// the post a jump landed on, as it lands: a flash of the highlight
+    pub const PULSE: f32 = 0.28;
+    /// a chart's grid lines
+    pub const GRID: f32 = 0.06;
+    /// a row under the pointer, or picked out, in a chart
+    pub const HOVER: f32 = 0.05;
+    /// what's done, in a chart
+    pub const MUTED: f32 = 0.22;
+    /// how far along it is, filled in a bar of its colour
+    pub const PROGRESS: f32 = 0.4;
+    /// an icon button under the pointer (Tokens.swift HoverTarget: the text colour at 0.08)
+    pub const HOVER_TARGET: f32 = 0.08;
+}
+
+/// Fixed sizes of the parts every screen shares (Tokens.swift's views, MainWindow.swift).
+pub struct Parts;
+impl Parts {
+    /// the one unread dot (UnreadDot) and a status dot (StatusDot)
+    pub const DOT: f32 = 8.;
+    /// a count badge's padding (CountBadge): across, and up and down
+    pub const BADGE_X: f32 = 6.;
+    pub const BADGE_Y: f32 = 2.;
+    /// an icon button's least target (HoverTarget)
+    pub const HOVER_TARGET: f32 = 24.;
+    /// the keys' edge round the column that has them (KeysEdge): its line, and how far in from the column's edge
+    pub const KEYS_EDGE: f32 = 1.5;
+    pub const KEYS_EDGE_INSET: f32 = 2.;
+}
+
+/// The window's shell: its toolbar, columns, sidebar and foot (MainWindow.swift's BoardSplitView and Sidebar).
+pub struct Shell;
+impl Shell {
+    /// the title bar and toolbar over the columns: "52 pt of sky" (MainWindow.swift, panelsReachTop)
+    pub const TOOLBAR: f32 = 52.;
+    /// where AppKit puts the traffic lights in a 52 pt unified toolbar, from the window's top left
+    pub const TRAFFIC_LIGHTS_X: f32 = 20.;
+    pub const TRAFFIC_LIGHTS_Y: f32 = 18.;
+    /// the sidebar's width: least, ideal, most
+    pub const SIDEBAR_MIN: f32 = 180.;
+    pub const SIDEBAR: f32 = 220.;
+    pub const SIDEBAR_MAX: f32 = 280.;
+    /// the list's width: least, ideal, most
+    pub const LIST_MIN: f32 = 260.;
+    pub const LIST: f32 = 320.;
+    pub const LIST_MAX: f32 = 420.;
+    /// the thread's least width
+    pub const DETAIL_MIN: f32 = 400.;
+    /// a sidebar row's height (AppKit's medium sidebar rows, which the Mac app's `.listStyle(.sidebar)` has)
+    pub const SIDEBAR_ROW: f32 = 28.;
+    /// a sidebar row's icon column (SidebarChannelRow's 18 pt symbol or avatar) and the gap after it
+    pub const SIDEBAR_ICON: f32 = 18.;
+    pub const SIDEBAR_GAP: f32 = 8.;
+    /// a heading's gap (SidebarHeadingRow), and a channel's indent in a group
+    pub const HEADING_GAP: f32 = 6.;
+    pub const GROUP_INDENT: f32 = 14.;
+    /// a list's picked row, in from the list's sides (PickedRowBackground: where AppKit drew its own)
+    pub const ROW_INSET: f32 = 10.;
+    /// the sidebar's foot (MacStatusFooter): across, and up and down; its avatar
+    pub const FOOTER_X: f32 = 12.;
+    pub const FOOTER_Y: f32 = 8.;
+    pub const FOOTER_AVATAR: f32 = 18.;
+}
+
+/// Type.swift's text styles at the Mac's sizes (AppZoom scales them; here the rem does).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TypeStyle {
+    LargeTitle,
+    Title,
+    Title2,
+    Title3,
+    Headline,
+    Body,
+    Callout,
+    Subheadline,
+    Footnote,
+    Caption,
+    Caption2,
+    /// section labels: NEEDS YOU, AGENTS, MACHINES (capitals: the caller's, `label()`)
+    Label,
+}
+
+impl TypeStyle {
+    /// its size in points (the Mac's)
+    pub fn size(self) -> f32 {
+        match self {
+            TypeStyle::LargeTitle => 28.,
+            TypeStyle::Title => 22.,
+            TypeStyle::Title2 => 17.,
+            TypeStyle::Title3 => 15.,
+            TypeStyle::Headline => 13.5,
+            TypeStyle::Body => 14.,
+            TypeStyle::Callout | TypeStyle::Subheadline => 13.,
+            TypeStyle::Footnote => 11.5,
+            TypeStyle::Caption => 11.,
+            TypeStyle::Caption2 | TypeStyle::Label => 10.5,
+        }
+    }
+
+    pub fn weight(self) -> FontWeight {
+        match self {
+            TypeStyle::LargeTitle
+            | TypeStyle::Title
+            | TypeStyle::Title2
+            | TypeStyle::Title3
+            | TypeStyle::Headline
+            | TypeStyle::Caption2 => FontWeight::SEMIBOLD,
+            TypeStyle::Callout | TypeStyle::Footnote | TypeStyle::Caption | TypeStyle::Label => FontWeight::MEDIUM,
+            TypeStyle::Body | TypeStyle::Subheadline => FontWeight::NORMAL,
+        }
+    }
+
+    /// Geist Mono in every theme (else the theme's type)
+    pub fn mono(self) -> bool {
+        self == TypeStyle::Label
+    }
+
+    /// line height over the size; None: the face's own
+    pub fn line_height(self) -> Option<f32> {
+        (self == TypeStyle::Body).then_some(1.55)
+    }
+
+    /// letter spacing in em (Type.swift's tracking). GPUI draws none yet: kept so a view can see what Swift has.
+    pub fn tracking(self) -> f32 {
+        match self {
+            TypeStyle::LargeTitle => -0.045,
+            TypeStyle::Title => -0.04,
+            TypeStyle::Title2 => -0.03,
+            TypeStyle::Title3 => -0.02,
+            TypeStyle::Headline => -0.015,
+            TypeStyle::Body | TypeStyle::Callout => -0.01,
+            TypeStyle::Subheadline => -0.006,
+            TypeStyle::Footnote | TypeStyle::Caption | TypeStyle::Caption2 => 0.,
+            TypeStyle::Label => 0.14,
+        }
+    }
+
+    /// its size as a rem
+    pub fn rems(self) -> Rems {
+        pt(self.size())
+    }
+
+    /// its face: Geist Mono for a mono style or a monospaced theme, else the theme's (Geist)
+    pub fn family(self, p: &Palette) -> &'static str {
+        if self.mono() { MONO } else { p.font.family() }
+    }
+}
+
+/// A section label's words as Swift draws them (`.typeStyle(.label)`: capitals)
+pub fn label(text: &str) -> String {
+    text.to_uppercase()
+}
+
+/// Brand v2's typefaces (Type.swift `Typeface`), built in from ios/Fonts.
+pub const SANS: &str = "Geist";
+pub const MONO: &str = "Geist Mono";
+
+/// A text style on anything that takes text styles: its face, size, weight and (for body) line height.
+pub trait Typed: Styled + Sized {
+    fn typed(self, style: TypeStyle, p: &Palette) -> Self {
+        let s = self.font_family(style.family(p)).text_size(style.rems()).font_weight(style.weight());
+        match style.line_height() {
+            Some(h) => s.line_height(relative(h)),
+            None => s,
+        }
+    }
+
+    /// Geist Mono at a style's size and weight in every theme: times, counts, refs, keys, ids (`.mono(.caption)`)
+    fn mono(self, style: TypeStyle) -> Self {
+        self.font_family(MONO).text_size(style.rems()).font_weight(style.weight())
+    }
+}
+
+impl<T: Styled + Sized> Typed for T {}
+
+/// Geist and Geist Mono, each in Regular, Medium, SemiBold and Bold (ios/Fonts, which both Swift apps bundle).
+const FACES: [&[u8]; 8] = [
+    include_bytes!("../../../../ios/Fonts/Geist-Regular.ttf"),
+    include_bytes!("../../../../ios/Fonts/Geist-Medium.ttf"),
+    include_bytes!("../../../../ios/Fonts/Geist-SemiBold.ttf"),
+    include_bytes!("../../../../ios/Fonts/Geist-Bold.ttf"),
+    include_bytes!("../../../../ios/Fonts/GeistMono-Regular.ttf"),
+    include_bytes!("../../../../ios/Fonts/GeistMono-Medium.ttf"),
+    include_bytes!("../../../../ios/Fonts/GeistMono-SemiBold.ttf"),
+    include_bytes!("../../../../ios/Fonts/GeistMono-Bold.ttf"),
+];
+
+struct FontsLoaded;
+impl gpui::Global for FontsLoaded {}
+
+/// Loads Geist into the app's text system, once.
+pub fn load_fonts(cx: &mut gpui::App) {
+    if cx.has_global::<FontsLoaded>() {
+        return;
+    }
+    if let Err(e) = cx.text_system().add_fonts(FACES.iter().map(|f| Cow::Borrowed(*f)).collect()) {
+        eprintln!("next-theme: Geist didn't load ({e}); the system font stands in");
+    }
+    cx.set_global(FontsLoaded);
+}
+
+impl Font {
+    /// whether this theme's type is Geist's (Default and Monospaced are)
+    pub fn is_geist(self) -> bool {
+        matches!(self, Font::Default | Font::Monospaced)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_macs_type_scale() {
+        assert_eq!(TypeStyle::Body.size(), 14.);
+        assert_eq!(TypeStyle::Caption.size(), 11.);
+        assert_eq!(TypeStyle::Label.size(), 10.5);
+        assert!(TypeStyle::Label.mono() && !TypeStyle::Body.mono());
+        assert_eq!(TypeStyle::Body.line_height(), Some(1.55));
+        assert_eq!(pt(16.).0, 1.);
+    }
+
+    #[test]
+    fn the_fonts_are_built_in() {
+        assert!(FACES.iter().all(|f| f.len() > 10_000));
+    }
+}
