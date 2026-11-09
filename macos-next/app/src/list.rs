@@ -1,152 +1,80 @@
 //! The middle column's list of threads (a channel's, the Inbox's, Needs you's), drawn as the Swift Mac app's
 //! ThreadListView (macos/MessageBoardMac/Views/ThreadListView.swift). Quiet at rest: a dot for new, the title, its badge
 //! and when it last moved, one line of what was said; its number and counts at that line's end under the pointer or
-//! while it's picked, so the row never changes height. Above the rows, the channel's topic; with none, words for why.
+//! while it's picked, so the row never changes height. Its part of the toolbar over it (the title, the count, New
+//! Thread), the channel's topic over the rows; with none, words for why.
 
-use gpui::{AnyElement, Context, FontWeight, IntoElement, Rgba, div, prelude::*, px, relative};
-use next_theme::{Palette, palette};
+use gpui::{AnyElement, Context, FontWeight, IntoElement, Rgba, SharedString, div, prelude::*, px};
+use next_theme::tokens::{Fill, Parts, Radius, Shell, Space, TypeStyle, Typed, alpha, pt};
+use next_theme::{Palette, icon, palette};
 use next_ui::track;
 
 use super::{A_THREAD_ROW, Area, Item, Root};
 use crate::sidebar::Place;
-use tok::{Fill, Radius, Shell, Space, TypeStyle, alpha, pt};
-
-/// The Swift app's tokens by their Swift names, as next-theme's `tokens` has them on the look's branch: a copy until
-/// that's merged, then `use next_theme::tokens::…` in its place (vel63-token).
-mod tok {
-    use gpui::{FontWeight, Rems, Rgba, rems};
-
-    /// one of Swift's points as a rem, so the app's zoom scales it (vel63-token)
-    pub fn pt(points: f32) -> Rems {
-        rems(points / 16.)
-    }
-
-    /// a colour at an opacity, as Swift's `.opacity(_:)` (vel63-token)
-    pub fn alpha(c: Rgba, a: f32) -> Rgba {
-        Rgba { a: c.a * a, ..c }
-    }
-
-    /// Tokens.swift `Space` (vel63-token)
-    pub struct Space;
-    impl Space {
-        pub const XS: f32 = 4.;
-        pub const S: f32 = 8.;
-        pub const M: f32 = 12.;
-        pub const XL: f32 = 24.;
-    }
-
-    /// Tokens.swift `Radius` (vel63-token)
-    pub struct Radius;
-    impl Radius {
-        pub const CHIP: f32 = 6.;
-        pub const CONTROL: f32 = 8.;
-        pub const CARD: f32 = 12.;
-    }
-
-    /// Tokens.swift `Fill` (vel63-token)
-    pub struct Fill;
-    impl Fill {
-        /// a list's picked row
-        pub const CHIP: f32 = 0.15;
-    }
-
-    /// MainWindow.swift's and PaneBackdrop.swift's sizes (vel63-token)
-    pub struct Shell;
-    impl Shell {
-        /// a list's picked row, in from the list's sides (PickedRowBackground: where AppKit drew its own)
-        pub const ROW_INSET: f32 = 10.;
-        /// the keys' edge round the column that has them (KeysEdge): its line, and how far in from the column's edge
-        pub const KEYS_EDGE: f32 = 1.5;
-        pub const KEYS_EDGE_INSET: f32 = 2.;
-    }
-
-    /// Type.swift's text styles at the Mac's sizes (vel63-token)
-    #[derive(Clone, Copy)]
-    pub enum TypeStyle {
-        Title2,
-        Headline,
-        Callout,
-        Caption,
-        Caption2,
-    }
-
-    impl TypeStyle {
-        pub fn size(self) -> f32 {
-            match self {
-                TypeStyle::Title2 => 17.,
-                TypeStyle::Headline => 13.5,
-                TypeStyle::Callout => 13.,
-                TypeStyle::Caption => 11.,
-                TypeStyle::Caption2 => 10.5,
-            }
-        }
-
-        pub fn weight(self) -> FontWeight {
-            match self {
-                TypeStyle::Title2 | TypeStyle::Headline | TypeStyle::Caption2 => FontWeight::SEMIBOLD,
-                TypeStyle::Callout | TypeStyle::Caption => FontWeight::MEDIUM,
-            }
-        }
-
-        pub fn rems(self) -> Rems {
-            pt(self.size())
-        }
-    }
-
-    /// Font.mono's face: Geist Mono once the look's fonts are in (vel63-token)
-    pub const MONO: &str = "Menlo";
-}
-
-/// The SF Symbols the list shows, by name, as text stand-ins (never emoji) until next-theme's `icon(name)` draws them:
-/// then this is the one place that changes (vel63-token).
-fn glyph(symbol: &str) -> &'static str {
-    match symbol {
-        // a thread's replies, its files, auto-synced
-        "bubble.left" => "\u{21a9}\u{fe0e}",
-        "paperclip" => "\u{29c9}",
-        "arrow.triangle.2.circlepath" => "\u{27f3}",
-        // a channel with no threads, nothing in the Inbox, nothing needs you
-        "text.bubble" => "\u{275d}",
-        "tray" => "\u{2709}\u{fe0e}",
-        "checkmark.circle" => "\u{2713}",
-        _ => "",
-    }
-}
 
 /// The group a row's hover belongs to: its details show while the pointer is on it.
 const ROW: &str = "thread-row";
 /// the title's line: the badge and the time sit centred on it, as Swift's first-text-baseline row has them
 const TITLE_LINE: f32 = 18.;
+/// ThreadRow's dot for new (ThreadListView.swift:371): 7 pt, a point under the one UnreadDot elsewhere (Parts::DOT)
+const ROW_DOT: f32 = 7.;
 
 impl Root {
-    /// The list's own edge while it has the keys (PaneBackdrop.swift's KeysEdge): the accent, round the column, in from
-    /// its sides; an overlay, so nothing moves when the keys come and go.
+    /// The list's part of the toolbar (MainWindow.swift's see-through title bar; ThreadListView.swift:92-105): the
+    /// place's title, its count ("9 threads", Inbox's "3 new", Needs you's "2 waiting"), and in a channel New Thread.
+    pub(super) fn list_toolbar(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let mut trailing = vec![];
+        if matches!(self.place, Place::Channel(_)) {
+            trailing.push(tool_button("list-new-thread", "square.and.pencil", "new.thread", p, cx));
+        }
+        crate::columns::toolbar(
+            "list-toolbar",
+            p,
+            Some(SharedString::from(self.place_title())),
+            self.list_subtitle().map(SharedString::from),
+            trailing,
+            !self.sidebar_shown,
+        )
+    }
+
+    /// The toolbar's subtitle: a channel's "9 threads" (ThreadListView.swift:141), the Inbox's "3 new" (:572), Needs
+    /// you's "2 waiting" (:1028); none with nothing to count.
+    fn list_subtitle(&self) -> Option<String> {
+        let b = self.board.borrow();
+        match &self.place {
+            Place::Channel(id) => {
+                let n = b.channels().iter().find(|c| &c.id == id).map(|c| c.thread_count as usize).filter(|n| *n > 0).unwrap_or(self.items.len());
+                Some(format!("{n} thread{}", if n == 1 { "" } else { "s" }))
+            }
+            Place::Inbox => Some(b.counts().inbox_unread).filter(|n| *n > 0).map(|n| format!("{n} new")),
+            Place::NeedsYou => Some(b.counts().needs_you).filter(|n| *n > 0).map(|n| format!("{n} waiting")),
+            _ => None,
+        }
+    }
+
+    /// The list's own edge while it has the keys (PaneBackdrop.swift's KeysEdge), as the sidebar's: round the column,
+    /// in from its sides; an overlay, so nothing moves when the keys come and go.
     pub(super) fn list_keys_edge(&self, p: &Palette) -> Option<AnyElement> {
         (self.area == Area::List && self.place != Place::Today).then(|| {
-            let inset = pt(Shell::KEYS_EDGE_INSET);
             div()
                 .absolute()
-                .top(inset)
-                .left(inset)
-                .right(inset)
-                .bottom(inset)
+                .inset(pt(Parts::KEYS_EDGE_INSET))
                 .rounded(pt(Radius::CARD))
-                .border(px(Shell::KEYS_EDGE))
-                .border_color(p.accent)
+                .border_pt(Parts::KEYS_EDGE)
+                .border_color(p.chrome)
                 .into_any_element()
         })
     }
 
     /// What's over a channel's rows (ThreadListView.swift:318, ChannelHeader): its topic, or a direct message's people,
-    /// in the callout's size, dim. None for a channel with neither, and for the other places.
+    /// in the callout, dim. None for a channel with neither, and for the other places.
     pub(super) fn list_header(&self, p: &Palette) -> Option<AnyElement> {
         let words = self.header_words()?;
         Some(
             div()
                 .px(pt(Shell::ROW_INSET + Space::S))
                 .py(pt(Space::XS))
-                .text_size(TypeStyle::Callout.rems())
-                .font_weight(TypeStyle::Callout.weight())
+                .typed(TypeStyle::Callout, p)
                 .text_color(p.dim)
                 .child(words)
                 .into_any_element(),
@@ -180,10 +108,11 @@ impl Root {
         self.items.is_empty() && self.board.borrow().channels().iter().find(|c| &c.id == id).is_some_and(|c| c.thread_count > 0)
     }
 
-    /// What the list shows besides its rows, for the column's signature: the header's words, Loading… or not, and the
-    /// minute, so "4 min. ago" moves on as the column is drawn again.
+    /// What the list shows besides its rows, for the column's signature: the header's words, the toolbar's count,
+    /// Loading… or not, the sidebar shown or not (the traffic lights' room), and the minute, so "4 min. ago" moves on as
+    /// the column is drawn again.
     pub(super) fn list_sig(&self) -> String {
-        format!("{:?}|{}|{}", self.header_words(), self.waiting_for_threads(), now() / 60)
+        format!("{:?}|{:?}|{}|{}|{}", self.header_words(), self.list_subtitle(), self.waiting_for_threads(), self.sidebar_shown, now() / 60)
     }
 
     /// With no rows: why (ThreadListView.swift:107 a channel's "No threads yet", :588 the Inbox's, :1068 Needs you's),
@@ -193,23 +122,24 @@ impl Root {
             return None;
         }
         let p = palette(cx).clone();
-        let (icon, title, words, start) = match &self.place {
+        let (symbol, title, words, start) = match &self.place {
             Place::Channel(_) if self.waiting_for_threads() => return Some(loading(&p)),
-            Place::Channel(_) => (glyph("text.bubble"), "No threads yet", "Start one: give it a title, say what it's about, drop in files.", true),
+            Place::Channel(_) => ("text.bubble", "No threads yet", "Start one: give it a title, say what it's about, drop in files.", true),
             Place::Inbox => (
-                glyph("tray"),
+                "tray",
                 "Nothing for you yet",
                 "What's asked of you, mentions, direct messages, replies to you and side threads you follow show up here.",
                 false,
             ),
             Place::NeedsYou => (
-                glyph("checkmark.circle"),
+                "checkmark.circle",
                 "Nothing needs you",
                 "Decisions for you, agents' questions you haven't answered, and what's blocked or failed on your machines show up here.",
                 false,
             ),
             _ => return None,
         };
+        // Start a Thread, an ink button (Tokens.swift:259): the highlight, its words in the sky's colour
         let button = start.then(|| {
             div()
                 .id("list-start-thread")
@@ -219,7 +149,7 @@ impl Root {
                 .rounded(pt(Radius::CHIP))
                 .bg(p.highlight)
                 .text_color(p.top)
-                .font_weight(TypeStyle::Callout.weight())
+                .typed(TypeStyle::Callout, &p)
                 .cursor_pointer()
                 .child("Start a Thread")
                 .on_click(cx.listener(|r, _, window, cx| {
@@ -227,11 +157,7 @@ impl Root {
                     cx.notify();
                 }))
         });
-        Some(
-            unavailable(&p, icon, title, words)
-                .children(button)
-                .into_any_element(),
-        )
+        Some(unavailable(&p, symbol, title, words).children(button).into_any_element())
     }
 
     /// A thread's row (ThreadListView.swift:358, ThreadRow): the dot, the title in the headline (semibold while there's
@@ -251,8 +177,8 @@ impl Root {
         let title = div()
             .flex_1()
             .min_w_0()
+            .typed(TypeStyle::Headline, &p)
             .line_height(pt(TITLE_LINE))
-            .text_size(TypeStyle::Headline.rems())
             .font_weight(if t.unread > 0 { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
             .line_clamp(2)
             .child(t.title.clone());
@@ -263,28 +189,24 @@ impl Root {
             .items_center()
             .gap(pt(6.))
             .children(badge(&p, t.unread, t.mentions))
-            .child(
-                div()
-                    .font_family(tok::MONO)
-                    .text_size(TypeStyle::Caption.rems())
-                    .font_weight(TypeStyle::Caption.weight())
-                    .text_color(p.dim)
-                    .whitespace_nowrap()
-                    .child(ago(t.at, now)),
-            );
+            .child(div().mono(TypeStyle::Caption).text_color(p.dim).whitespace_nowrap().child(ago(t.at, now)));
+        // Label("12", systemImage: "bubble.left") in the caption: the symbol at the caption's size, then the count
+        let label = |symbol: &'static str, n: i32| {
+            div().flex().items_center().gap(pt(3.)).child(icon(symbol).size(TypeStyle::Caption.size()).color(p.dim)).child(n.to_string())
+        };
         let details = div()
             .flex_none()
             .flex()
             .items_center()
             .gap(pt(Space::S))
-            .text_size(TypeStyle::Caption.rems())
-            .font_weight(TypeStyle::Caption.weight())
+            .typed(TypeStyle::Caption, &p)
             .text_color(p.dim)
             .whitespace_nowrap()
-            .when(!on, |d| d.invisible().group_hover(ROW, |s| s.visible()))
-            .child(div().font_family(tok::MONO).child(format!("#{number}")))
-            .when(t.replies > 0, |d| d.child(format!("{} {}", glyph("bubble.left"), t.replies)))
-            .when(t.files > 0, |d| d.child(format!("{} {}", glyph("paperclip"), t.files)));
+            // out of the line at rest, so what was said has the whole width (ThreadListView.swift:393 `if showsDetails`)
+            .when(!on, |d| d.hidden().group_hover(ROW, |s| s.flex()))
+            .child(div().mono(TypeStyle::Caption).child(format!("#{number}")))
+            .when(t.replies > 0, |d| d.child(label("bubble.left", t.replies)))
+            .when(t.files > 0, |d| d.child(label("paperclip", t.files)));
 
         let row = div()
             .relative()
@@ -297,7 +219,7 @@ impl Root {
             .when(on, |d| d.bg(pick))
             .when(t.archived, |d| d.opacity(0.6))
             // the one dot for new: there or not, it keeps its room, so every title starts in one place
-            .child(div().flex_none().mt(pt((TITLE_LINE - 7.) / 2.)).size(pt(7.)).rounded_full().when(t.unread > 0, |d| d.bg(p.accent)))
+            .child(div().flex_none().mt(pt((TITLE_LINE - ROW_DOT) / 2.)).size(pt(ROW_DOT)).rounded_full().when(t.unread > 0, |d| d.bg(p.accent)))
             .child(
                 div()
                     .flex_1()
@@ -307,13 +229,17 @@ impl Root {
                     .gap(pt(3.))
                     .child(div().flex().items_start().gap(pt(6.)).child(title).child(end))
                     .when_some(t.sync.as_ref(), |d, path| {
+                        // Label("Auto-synced from …", systemImage: "arrow.triangle.2.circlepath"), caption2 medium, the tint
                         d.child(
                             div()
-                                .text_size(TypeStyle::Caption2.rems())
+                                .flex()
+                                .items_center()
+                                .gap(pt(3.))
+                                .typed(TypeStyle::Caption2, &p)
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(p.accent)
-                                .truncate()
-                                .child(format!("{} Auto-synced from {path}", glyph("arrow.triangle.2.circlepath"))),
+                                .child(icon("arrow.triangle.2.circlepath").size(TypeStyle::Caption2.size()).weight(FontWeight::MEDIUM).color(p.accent))
+                                .child(div().min_w_0().truncate().child(format!("Auto-synced from {path}"))),
                         )
                     })
                     .child(
@@ -326,8 +252,7 @@ impl Root {
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .text_size(TypeStyle::Callout.rems())
-                                    .font_weight(TypeStyle::Callout.weight())
+                                    .typed(TypeStyle::Callout, &p)
                                     .text_color(p.dim)
                                     .truncate()
                                     .child(if line.is_empty() { " ".to_string() } else { line }),
@@ -357,8 +282,29 @@ impl Root {
     }
 }
 
+/// A toolbar button: its symbol in the text's colour, at least 24 pt, a soft fill under the pointer (Tokens.swift
+/// HoverTarget), as the sidebar's part of the toolbar has them.
+fn tool_button(id: &'static str, symbol: &'static str, run: &'static str, p: &Palette, cx: &mut Context<Root>) -> AnyElement {
+    div()
+        .id(id)
+        .flex_none()
+        .size(pt(Parts::HOVER_TARGET))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(pt(Radius::CHIP))
+        .cursor_pointer()
+        .hover(|d| d.bg(alpha(p.text, Fill::HOVER_TARGET)))
+        .child(icon(symbol).color(p.text))
+        .on_click(cx.listener(move |r, _, window, cx| {
+            r.run(run, window, cx);
+            cx.notify();
+        }))
+        .into_any_element()
+}
+
 /// CountBadge (ios/MessageBoard/Support/Tokens.swift:169, ThreadBadge): "@2" in the alert while some of what's new
-/// mentions you, else "3 new" in the accent; none with nothing new.
+/// mentions you, else "3 new" in the accent; none with nothing new. Mono caption2, bold, in a capsule.
 fn badge(p: &Palette, unread: i32, mentions: i32) -> Option<AnyElement> {
     let (text, bg, fg): (String, Rgba, Rgba) = if mentions > 0 {
         (format!("@{mentions}"), p.alert, p.alert_ink)
@@ -370,40 +316,43 @@ fn badge(p: &Palette, unread: i32, mentions: i32) -> Option<AnyElement> {
     Some(
         div()
             .flex_none()
-            .px(pt(6.))
-            .py(pt(2.))
+            .px(pt(Parts::BADGE_X))
+            .py(pt(Parts::BADGE_Y))
             .rounded_full()
             .bg(bg)
             .text_color(fg)
-            .font_family(tok::MONO)
-            .text_size(TypeStyle::Caption2.rems())
+            .mono(TypeStyle::Caption2)
             .font_weight(FontWeight::BOLD)
-            .line_height(relative(1.))
+            .line_height(gpui::relative(1.))
             .whitespace_nowrap()
             .child(text)
             .into_any_element(),
     )
 }
 
-/// ArchivedMark, compact (ios/MessageBoard/Support/ThreadArchive.swift:188): "Archived" in a dim capsule.
+/// ArchivedMark, compact (ios/MessageBoard/Support/ThreadArchive.swift:188): the archive box and "Archived" in caption2
+/// semibold, dim, on a capsule of the dim at 12%.
 fn archived(p: &Palette) -> AnyElement {
     div()
         .flex_none()
+        .flex()
+        .items_center()
+        .gap(pt(3.))
         .px(pt(5.))
         .py(pt(1.))
         .rounded_full()
         .bg(alpha(p.dim, 0.12))
         .text_color(p.dim)
-        .text_size(TypeStyle::Caption2.rems())
-        .font_weight(FontWeight::SEMIBOLD)
+        .typed(TypeStyle::Caption2, p)
         .whitespace_nowrap()
+        .child(icon("archivebox").size(TypeStyle::Caption2.size()).weight(FontWeight::SEMIBOLD).color(p.dim))
         .child("Archived")
         .into_any_element()
 }
 
-/// ContentUnavailableView as LoadFailedView draws it (ios/MessageBoard/Support/LoadStates.swift:173): a large symbol,
-/// the title in Title2 bold, the words in the callout, dim, centred, at most 420 pt across.
-fn unavailable(p: &Palette, icon: &str, title: &str, words: &str) -> gpui::Div {
+/// ContentUnavailableView as LoadFailedView draws it (ios/MessageBoard/Support/LoadStates.swift:173): the symbol at 44
+/// pt, the title in Title2 bold, the words in the callout, dim, centred, at most 420 pt across.
+fn unavailable(p: &Palette, symbol: &'static str, title: &str, words: &str) -> gpui::Div {
     div()
         .size_full()
         .flex()
@@ -412,17 +361,9 @@ fn unavailable(p: &Palette, icon: &str, title: &str, words: &str) -> gpui::Div {
         .justify_center()
         .gap(pt(Space::M))
         .p(pt(Space::XL))
-        .child(div().text_size(pt(44.)).text_color(p.dim).child(icon.to_string()))
-        .child(div().text_size(TypeStyle::Title2.rems()).font_weight(FontWeight::BOLD).text_color(p.text).child(title.to_string()))
-        .child(
-            div()
-                .max_w(pt(420.))
-                .text_size(TypeStyle::Callout.rems())
-                .font_weight(TypeStyle::Callout.weight())
-                .text_color(p.dim)
-                .text_center()
-                .child(words.to_string()),
-        )
+        .child(icon(symbol).size(44.).color(p.dim))
+        .child(div().typed(TypeStyle::Title2, p).font_weight(FontWeight::BOLD).text_color(p.text).text_center().child(title.to_string()))
+        .child(div().max_w(pt(420.)).typed(TypeStyle::Callout, p).text_color(p.dim).text_center().child(words.to_string()))
 }
 
 /// LoadingView (LoadStates.swift:159): "Loading…" in the callout, dim, in the middle.
@@ -433,9 +374,7 @@ fn loading(p: &Palette) -> AnyElement {
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(pt(Space::M))
-        .text_size(TypeStyle::Callout.rems())
-        .font_weight(TypeStyle::Callout.weight())
+        .typed(TypeStyle::Callout, p)
         .text_color(p.dim)
         .child("Loading…")
         .into_any_element()

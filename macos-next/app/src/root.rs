@@ -1772,8 +1772,8 @@ impl Root {
             .when(self.place == Place::Today, |d| d.child(div().flex_1().min_h_0().w_full().child(self.today.clone())))
             .when(self.place != Place::Today, |d| {
                 let empty = self.list_empty(cx);
-                d.child(div().px_3().py_2().font_weight(gpui::FontWeight::SEMIBOLD).child(self.place_title()))
-                    // the channel's topic over its rows, then the rows, or why there are none (list.rs)
+                // its part of the toolbar, the channel's topic over its rows, then the rows, or why there are none (list.rs)
+                d.child(self.list_toolbar(&p, cx))
                     .children(self.list_header(&p))
                     .when_some(empty, |d, e| d.child(div().flex_1().min_h_0().w_full().child(e)))
                     .when(!self.items.is_empty(), |d| {
