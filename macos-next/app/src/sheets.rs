@@ -171,7 +171,7 @@ impl Root {
             DRAFT.with(|d| *d.borrow_mut() = (v[0].clone(), v[1].clone()));
         }
         let field = |cx: &mut Context<Self>, placeholder: &str, lines: usize| {
-            cx.new(|cx| if lines > 1 { TextInput::multiline(cx, placeholder, lines) } else { TextInput::new(cx, placeholder) })
+            cx.new(|cx| if lines > 1 { TextInput::multiline(cx, placeholder, lines).plain() } else { TextInput::new(cx, placeholder).plain() })
         };
         let fields = match kind {
             Kind::Thread => vec![field(cx, "Title", 1), field(cx, "What's it about? @mention people or agents", 8)],

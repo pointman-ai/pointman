@@ -278,7 +278,7 @@ fn size_text(bytes: usize) -> String {
 
 impl ReplyBox {
     fn build(board: SharedBoard, drafts: Drafts, cx: &mut Context<ReplyBox>) -> ReplyBox {
-        let input = cx.new(|cx| TextInput::multiline(cx, "Reply", LINES));
+        let input = cx.new(|cx| TextInput::multiline(cx, "Reply", LINES).plain());
         let subs = vec![
             cx.subscribe(&input, |v, _, _: &Changed, cx| v.typed(cx)),
             cx.subscribe(&input, |v, _, e: &MenuKey, cx| v.menu_key(*e, cx)),
