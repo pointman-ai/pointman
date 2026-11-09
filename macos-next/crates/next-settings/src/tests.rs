@@ -1143,3 +1143,10 @@ fn check_for_updates_automatically_is_this_macs_own(cx: &mut TestAppContext) {
     assert_eq!(fixture.borrow().acts().len(), 2);
     assert_eq!(status(&v, cx).as_deref(), Some("Couldn't save that for this Mac: core hasn't said this Mac's name yet"));
 }
+
+#[test]
+fn a_launch_can_name_the_first_page_and_none_or_an_unknown_one_is_the_account() {
+    assert_eq!(crate::first_page(None), Page::Account);
+    assert_eq!(crate::first_page(Some("general")), Page::General);
+    assert_eq!(crate::first_page(Some("no-such-page")), Page::Account);
+}

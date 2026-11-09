@@ -190,6 +190,12 @@ fn on_chrome(p: &Palette) -> Rgba {
     if p.chrome != p.accent { p.top } else { p.ink }
 }
 
+/// The page it opens on: Account, unless `POINTMAN_NEXT_SETTINGS_PAGE` names another (`general`, a page's id or a word
+/// its links use), so a still can show the page Swift's Settings opens on (General) without pressing keys in it.
+fn first_page(named: Option<&str>) -> Page {
+    named.and_then(Page::from_path).unwrap_or(Page::Account)
+}
+
 /// Whether a row sits in a section's rounded group (a grouped Form's rows), not between them (a header, a footer).
 fn grouped(kind: &Kind) -> bool {
     !matches!(kind, Kind::Section(_) | Kind::Note(_))
@@ -245,7 +251,7 @@ impl SettingsView {
             keys,
             data,
             seen,
-            page: Page::Account,
+            page: first_page(std::env::var("POINTMAN_NEXT_SETTINGS_PAGE").ok().as_deref()),
             rows: vec![],
             stop: None,
             side: Side::Pages,
