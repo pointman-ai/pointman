@@ -39,6 +39,34 @@ pub fn activates_at_launch(no_activate: Option<&str>) -> bool {
     !matches!(no_activate.map(str::trim), Some("1" | "true" | "yes"))
 }
 
+/// The keys.toml actions `POINTMAN_NEXT_OPEN` names, read once at launch: a sheet or picker up over the window from
+/// the start, for a still of it taken without pressing its keys. Unset or unknown: None, nothing opens.
+pub fn opens_at_launch(open: Option<&str>) -> Option<&'static str> {
+    Some(match open?.trim() {
+        "jump" => "go.jump",
+        "refs" => "task.references",
+        "new-thread" => "new.thread",
+        "new-channel" => "new.channel",
+        "new-dm" => "new.dm",
+        "shortcuts" => "view.shortcuts",
+        "update" => "app.check_updates",
+        _ => return None,
+    })
+}
+
+/// Opens what `POINTMAN_NEXT_OPEN` named (`opens_at_launch`), as its keys would. Open a Reference needs something with
+/// the keys: the Inbox's first thread and its newest post have them first, as ⇧⌘I, the list's first row and → would.
+pub fn open_at_launch(root: &mut Root, action: &str, window: &mut gpui::Window, cx: &mut gpui::Context<Root>) -> bool {
+    if action == "task.references" {
+        for step in ["go.inbox", "list.first", "thread.select_post"] {
+            root.run(step, window, cx);
+        }
+    }
+    let done = root.run(action, window, cx);
+    cx.notify();
+    done
+}
+
 /// Every key pressed in the main window goes to its key monitor (`Root::on_key`) first, before the window's own
 /// actions. Only the main window's keys: another window (Settings) has keys of its own, and j there is its, not the
 /// sidebar's.
@@ -64,6 +92,85 @@ mod launch_tests {
         for no in ["1", "true", "yes", " 1 "] {
             assert!(!super::activates_at_launch(Some(no)), "{no:?}: stays behind");
         }
+    }
+}
+
+/// POINTMAN_NEXT_OPEN: each value opens its sheet or picker over a window as launched; unset or unknown opens nothing.
+#[cfg(test)]
+mod open_tests {
+    use gpui::{Entity, TestAppContext, VisualTestContext};
+
+    use crate::root::{Root, refs::Level, sheets::Kind};
+
+    /// A window as main.rs opens it over the fixture, then what `open` names opened in it as main.rs does.
+    fn launched<'a>(cx: &'a mut TestAppContext, open: &str) -> (Entity<Root>, &'a mut VisualTestContext) {
+        cx.update(|cx| {
+            next_theme::install(cx, "day");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| Root::new(next_board::fixture(), next_theme::settings::Settings::default(), window, cx));
+        let action = super::opens_at_launch(Some(open)).unwrap_or_else(|| panic!("{open:?} is a value it knows"));
+        root.update_in(cx, |r, window, cx| {
+            window.focus(&r.focus);
+            assert!(super::open_at_launch(r, action, window, cx), "{open:?} opened");
+        });
+        (root, cx)
+    }
+
+    #[test]
+    fn unset_or_unknown_opens_nothing() {
+        assert_eq!(super::opens_at_launch(None), None);
+        for v in ["", "Jump", "settings", "new_thread", "1"] {
+            assert_eq!(super::opens_at_launch(Some(v)), None, "{v:?}");
+        }
+        assert_eq!(super::opens_at_launch(Some(" jump ")), Some("go.jump"), "spaces around it are fine");
+    }
+
+    #[gpui::test]
+    fn jump_opens_jump_to(cx: &mut TestAppContext) {
+        let (root, cx) = launched(cx, "jump");
+        root.read_with(cx, |r, _| assert!(r.jump.is_some() && r.sheet.is_none() && r.refs.is_none()));
+    }
+
+    #[gpui::test]
+    fn refs_opens_a_reference_on_the_inboxs_first_threads_newest_post(cx: &mut TestAppContext) {
+        let (root, cx) = launched(cx, "refs");
+        root.read_with(cx, |r, _| {
+            let refs = r.refs.as_ref().expect("the picker is up");
+            assert_eq!(refs.level, Level::Post, "a post's references: {}", refs.title);
+            assert!(!refs.targets.is_empty());
+            assert!(r.status.is_empty(), "nothing said instead: {:?}", r.status);
+        });
+    }
+
+    #[gpui::test]
+    fn new_thread_opens_new_thread(cx: &mut TestAppContext) {
+        let (root, cx) = launched(cx, "new-thread");
+        root.read_with(cx, |r, _| assert_eq!(r.sheet.as_ref().map(|s| s.kind), Some(Kind::Thread)));
+    }
+
+    #[gpui::test]
+    fn new_channel_opens_new_channel(cx: &mut TestAppContext) {
+        let (root, cx) = launched(cx, "new-channel");
+        root.read_with(cx, |r, _| assert_eq!(r.sheet.as_ref().map(|s| s.kind), Some(Kind::Channel)));
+    }
+
+    #[gpui::test]
+    fn new_dm_opens_new_dm(cx: &mut TestAppContext) {
+        let (root, cx) = launched(cx, "new-dm");
+        root.read_with(cx, |r, _| assert_eq!(r.sheet.as_ref().map(|s| s.kind), Some(Kind::Dm)));
+    }
+
+    #[gpui::test]
+    fn shortcuts_opens_keyboard_shortcuts(cx: &mut TestAppContext) {
+        let (root, cx) = launched(cx, "shortcuts");
+        root.read_with(cx, |r, _| assert!(r.keymap && r.jump.is_none()));
+    }
+
+    #[gpui::test]
+    fn update_opens_the_update_prompt(cx: &mut TestAppContext) {
+        let (root, cx) = launched(cx, "update");
+        root.read_with(cx, |r, _| assert!(r.updater.prompting && r.updater.asked, "Check for Updates…'s prompt"));
     }
 }
 
