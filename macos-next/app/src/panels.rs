@@ -238,7 +238,7 @@ pub const ROWS: [(Kind, &str, Option<&str>); 14] = [
     (Kind::Inbox, "Inbox", Some("not in Next yet")),
     (Kind::NeedsYou, "Needs you", Some("not in Next yet")),
     (Kind::Machines, "Machines", None),
-    (Kind::Usage, "Usage", Some("not in Next yet")),
+    (Kind::Usage, "Telemetry", Some("not in Next yet")),
     (Kind::Pinned, "Pinned", None),
     (Kind::Workflows, "Workflows", None),
     (Kind::Extensions, "Extensions", None),
@@ -1763,8 +1763,11 @@ impl Root {
                     .child(track(&self.rects, panel_node(tile, P_ROW0 + pos.min(P_ROWS as usize - 1) as u64)))
                     .children((n <= 9).then_some(badge))
                     .child(div().flex().flex_none().justify_center().w(pt(18.)).child(icon(row_symbol(kind)).color(p.text)))
-                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(title))
-                    .children(why.map(|w| div().flex_none().typed(TypeStyle::Caption, &p).text_color(p.faint).child(w)))
+                    // the title, Spacer(minLength: Space.s), then why: both give way as the room runs out, neither cut to
+                    // a stub (KeyPicker.swift's row)
+                    .child(div().flex_initial().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(title))
+                    .child(div().flex_1().min_w(pt(Space::S)))
+                    .children(why.map(|w| div().flex_initial().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().typed(TypeStyle::Caption, &p).text_color(p.faint).child(w)))
                     .on_click(cx.listener(move |r, _, window, cx| {
                         r.panels.tiles.focus(tile);
                         r.pick(kind, window, cx);
