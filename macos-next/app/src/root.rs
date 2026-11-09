@@ -359,11 +359,13 @@ impl Root {
     /// The middle column's rows for a place: its threads (a project's: its tasks).
     fn place_items(&self, place: &Place) -> Vec<Item> {
         let b = self.board.borrow();
+        let me = b.me();
+        let of = |t: &next_board::Thread| Item::of(t, &*b, &me);
         match place {
-            Place::Today | Place::NeedsYou => b.needs_you().iter().map(Item::of).collect(),
-            Place::Inbox => b.inbox().iter().map(Item::of).collect(),
+            Place::Today | Place::NeedsYou => b.needs_you().iter().map(of).collect(),
+            Place::Inbox => b.inbox().iter().map(of).collect(),
             Place::Traces | Place::Telemetry | Place::Projects | Place::Files | Place::Workflows | Place::Terminals => vec![],
-            Place::Channel(id) => b.threads(id).iter().map(Item::of).collect(),
+            Place::Channel(id) => b.threads(id).iter().map(of).collect(),
             Place::Project(key) => b
                 .tasks(key)
                 .iter()
@@ -1274,6 +1276,18 @@ impl Root {
                 }
                 true
             }
+            // Mark All Read (ThreadListView.swift:102, the list's toolbar): every thread in the list with something new;
+            // false with nothing to mark
+            "list.mark_all_read" => {
+                let unread: Vec<String> = self.items.iter().filter(|i| i.unread > 0).filter_map(|i| i.thread.clone()).collect();
+                for t in &unread {
+                    self.board.borrow_mut().read(t);
+                }
+                if !unread.is_empty() {
+                    self.refresh_rows();
+                }
+                !unread.is_empty()
+            }
             "thread.mark_channel_read" | "list.mark_read" => {
                 if let Some(t) = self.current_thread() {
                     self.board.borrow_mut().read(&t);
@@ -1863,8 +1877,12 @@ impl Root {
             .when(self.place == Place::Today, |d| d.child(div().flex_1().min_h_0().w_full().child(self.today.clone())))
             .when(self.place != Place::Today, |d| {
                 let empty = self.list_empty(cx);
-                // the channel's topic over its rows, then the rows, or why there are none (list.rs)
-                d.children(self.list_header(&p))
+                let stale = self.list_stale(&p, cx);
+                // a refresh that failed over what's still shown, the room under the toolbar, the channel's topic over its
+                // rows, then the rows, or why there are none (list.rs)
+                d.children(stale)
+                    .child(self.list_top())
+                    .children(self.list_header(&p))
                     .when_some(empty, |d, e| d.child(div().flex_1().min_h_0().w_full().child(e)))
                     .when(!self.items.is_empty(), |d| {
                         d.child(list(self.items_list.clone(), move |ix, _, cx| me.update(cx, |v, cx| v.item_row(ix, cx))).flex_1().w_full())
@@ -2762,6 +2780,7 @@ fn today_place(link: &str) -> Option<Place> {
 mod tests {
     use super::*;
     use gpui::{Keystroke, TestAppContext};
+    use next_board::ListLoad;
 
     fn ids(cx: &mut gpui::VisualTestContext, window: gpui::WindowId) -> Vec<u64> {
         cx.update(|_, cx| a11y::nodes(cx, window).iter().map(|(id, _)| id.0).collect())
@@ -2799,6 +2818,93 @@ mod tests {
         cx.simulate_mouse_move(gpui::point(gpui::px(1.), gpui::px(1.)), None, gpui::Modifiers::none());
         draw(cx);
         assert_eq!(root.read_with(cx, |r, _| r.hovered_item), None, "off the rows");
+    }
+
+    fn list_window(cx: &mut TestAppContext, board: SharedBoard) -> (Entity<Root>, &mut gpui::VisualTestContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(board, Settings::default(), window, cx)
+        })
+    }
+
+    fn list_draw(cx: &mut gpui::VisualTestContext) {
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.run_until_parked();
+    }
+
+    /// A thread row's second line (ThreadListView.swift:446): its newest post as "Airlane: Notarised and live.", "You: …"
+    /// for yours, as one plain line; with no reply yet, how the thread starts.
+    #[gpui::test]
+    fn a_thread_rows_second_line_says_who_said_its_last_post(cx: &mut TestAppContext) {
+        let board = next_board::fixture();
+        let (root, cx) = list_window(cx, board.clone());
+        let line = |cx: &mut gpui::VisualTestContext, t: &str| {
+            root.update(cx, |r, _| r.open_place(Place::Channel("ch_3".into())));
+            root.read_with(cx, |r, _| r.items.iter().find(|i| i.thread.as_deref() == Some(t)).map(|i| i.sub.clone())).expect("its row")
+        };
+        assert_eq!(line(cx, "thr_31001"), "Airlane: Notarised and live.");
+        let starts = board.borrow().threads("ch_3").iter().find(|t| t.id == "thr_31002").and_then(|t| t.preview.clone()).expect("a preview");
+        assert_eq!(line(cx, "thr_31002"), super::list::flatten(&starts), "no reply yet: how it starts");
+        assert!(board.borrow_mut().reply("thr_31002", "**In** Settings, under Nodes.\nMore to come.").is_some());
+        assert_eq!(line(cx, "thr_31002"), "You: In Settings, under Nodes.", "yours, its first line, plain");
+        list_draw(cx);
+    }
+
+    /// A channel's list says how far core has got with its threads (LoadStates.swift): Loading… and LoadFailedView with
+    /// no rows ("Can't load" in core's words, or "You're offline"), "No threads yet" once loaded; over rows it couldn't
+    /// refresh, StaleBanner. Each draws.
+    #[gpui::test]
+    fn a_channels_list_says_whether_its_threads_are_loading_or_failed(cx: &mut TestAppContext) {
+        // (rows, what's in their place, the banner over them) for a channel whose threads' load is `load`
+        let shown = |cx: &mut TestAppContext, ch: &str, load: ListLoad| {
+            let board = next_board::fixture_with(|b| {
+                b.loads.insert(format!("threads:{ch}"), load.clone());
+            });
+            let (root, cx) = list_window(cx, board);
+            root.update(cx, |r, _| r.open_place(Place::Channel(ch.into())));
+            assert_eq!(root.read_with(cx, |r, _| r.list_load()), load);
+            let got = root.update(cx, |r, cx| (r.items.len(), r.list_empty(cx).is_some(), r.list_stale(&palette(cx).clone(), cx).is_some()));
+            list_draw(cx);
+            got
+        };
+        let refused = ListLoad::Failed { why: "page.limit: 1 to 100".into(), offline: false };
+        let offline = ListLoad::Failed { why: "can't reach https://pointman.ai".into(), offline: true };
+        // rows core couldn't refresh: they stay, with the banner over them
+        assert_eq!(shown(cx, "ch_3", refused.clone()), (3, false, true));
+        assert_eq!(shown(cx, "ch_3", offline.clone()), (3, false, true));
+        assert_eq!(shown(cx, "ch_3", ListLoad::Loaded), (3, false, false), "as core has them");
+        // no rows (#releases): Loading…, Can't load, You're offline, No threads yet; never the banner
+        for load in [ListLoad::Loading, refused, offline, ListLoad::Loaded] {
+            assert_eq!(shown(cx, "ch_4", load.clone()), (0, true, false), "{load:?}");
+        }
+    }
+
+    /// LoadFailure's words (LoadStates.swift:15): core's refusal as it said it, never nothing; offline, the connection's.
+    #[test]
+    fn a_failed_load_is_worded_as_the_swift_apps() {
+        let refused = super::list::Failure::of("  page.limit: 1 to 100 ", false);
+        assert_eq!((refused.message.as_str(), refused.title(), refused.icon()), ("page.limit: 1 to 100", "Can't load", "exclamationmark.triangle"));
+        assert_eq!(super::list::Failure::of(" ", false).message, "Something went wrong.");
+        let off = super::list::Failure::of("error sending request: connection refused", true);
+        assert_eq!((off.message.as_str(), off.title(), off.icon()), ("The board isn't answering.", "You're offline", "wifi.slash"));
+    }
+
+    /// Mark All Read (ThreadListView.swift:102): every thread in the list with something new is read; with nothing new
+    /// it does nothing.
+    #[gpui::test]
+    fn mark_all_read_reads_every_thread_in_the_list(cx: &mut TestAppContext) {
+        let (root, cx) = list_window(cx, next_board::fixture());
+        let unread = |cx: &mut gpui::VisualTestContext| {
+            root.update(cx, |r, _| r.open_place(Place::Channel("ch_2".into())));
+            root.read_with(cx, |r, _| r.items.iter().filter(|i| i.unread > 0).count())
+        };
+        assert!(unread(cx) > 0, "the fixture's #pm-velocity has something new");
+        let run = |cx: &mut gpui::VisualTestContext| cx.update(|window, cx| root.update(cx, |r, cx| r.run("list.mark_all_read", window, cx)));
+        assert!(run(cx));
+        assert_eq!(unread(cx), 0);
+        assert!(!run(cx), "nothing left to mark");
     }
 
     /// VEL-44: the board's mode stays on the status line whenever nothing else is said there.
