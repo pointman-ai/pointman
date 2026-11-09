@@ -1692,6 +1692,13 @@ impl Root {
         self.current_thread().filter(|_| thread_alone)
     }
 
+    /// Several panels go up into the window's header, with no band over them: each names itself on its strip, and the
+    /// window has no title (PanelsView.swift:103, MainWindow.swift's `panelsReachTop`). Not in full screen, where the
+    /// toolbar keeps its room.
+    pub(crate) fn panels_reach_top(&self, window: &Window) -> bool {
+        self.panels.count() > 1 && !window.is_fullscreen()
+    }
+
     /// A thread's title (else "Thread") and its channel's title, for the thread's part of the toolbar: as core's channel
     /// title has it (ThreadView.swift:353 `channel.title`), a channel's "#pm-velocity", a direct message's people by name.
     /// Kept until the thread or the board changes: Root draws often.
@@ -2072,8 +2079,16 @@ impl Render for Root {
             None => (None, None),
         };
         let band = crate::columns::toolbar("thread-toolbar", &p, title.map(Into::into), channel.map(Into::into), vec![], false);
+        let reach_top = self.panels_reach_top(window);
         let panels = self.panels_element(thread_column.into_any_element(), cx);
-        let panels = div().relative().flex_1().min_w_0().flex().flex_col().child(band).child(div().relative().flex_1().min_h_0().flex().child(panels));
+        let panels = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .when(!reach_top, |d| d.child(band))
+            .child(div().relative().flex_1().min_h_0().flex().child(panels));
         // the terminal beside the thread: on the window's right, as the SwiftUI app's panel; the divider between them
         // drags, and each thread keeps where you left it (layout.rs)
         let share = layout::clamp(self.pane_share(), detail_width, min_side);

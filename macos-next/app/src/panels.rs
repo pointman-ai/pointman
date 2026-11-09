@@ -2903,6 +2903,7 @@ mod tests {
         cx.update(|window, cx| root.update(cx, |r, cx| assert!(r.pick(Kind::Project, window, cx))));
         draw(cx);
         assert_eq!(root.read_with(cx, |r, _| r.band_thread()), None, "two panels: each has its own strip");
+        cx.update(|window, cx| assert!(root.read(cx).panels_reach_top(window), "and no band: they go up into the header"));
         act(&root, cx, "panels.focus_left");
         act(&root, cx, "panels.close");
         root.read_with(cx, |r, _| {
@@ -2911,6 +2912,7 @@ mod tests {
             assert_eq!(r.current_thread(), first, "the window's thread is still the open one");
             assert_eq!(r.band_thread(), None, "but no thread's title over a project's board");
         });
+        cx.update(|window, cx| assert!(!root.read(cx).panels_reach_top(window), "one panel: the band's back, empty"));
     }
 
     /// What goes here?'s Terminal row (4): Open a terminal, and a number opens one of the board's terminals in the panel
