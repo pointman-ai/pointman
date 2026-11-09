@@ -211,9 +211,10 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
         .when(pinned.is_some(), |d| {
             d.bg(alpha(p.pinned, Fill::PINNED)).child(div().absolute().left_0().top_0().bottom_0().w(pt(3.)).bg(p.pinned))
         })
-        .child(div().w_full().max_w(pt(COLUMN)).flex().gap(pt(10.)).child(gutter).child(body));
+        // min_w_0: a long code line scrolls in its box, not widening the post past its panel
+        .child(div().w_full().min_w_0().max_w(pt(COLUMN)).flex().gap(pt(10.)).child(gutter).child(body));
     match &item.new_day {
-        Some(day) => div().flex().flex_col().child(day_line(day, &p)).child(row).into_any_element(),
+        Some(day) => div().w_full().flex().flex_col().child(day_line(day, &p)).child(row).into_any_element(),
         None => row.into_any_element(),
     }
 }

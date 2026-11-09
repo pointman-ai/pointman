@@ -7,14 +7,14 @@ use gpui::{
     AnyElement, FontWeight, IntoElement, ObjectFit, Rgba, SharedString, StyledImage, div, img, prelude::*, px, relative, rems,
 };
 use next_board::pb::{self, Ask, Chart, Code, Files, List, Spawn};
-use next_theme::tokens::{Radius, Space, TypeStyle, Typed, alpha, pt};
+use next_theme::tokens::{Fill, Radius, Space, TypeStyle, Typed, alpha, pt};
 use next_theme::{Palette, icon};
 use next_ui::track;
 
 use crate::ctx::{PostCtx, PostEvent};
 use crate::fmt;
 use crate::md;
-use crate::text::{Base, MONO, rich, with_alpha};
+use crate::text::{Base, rich, with_alpha};
 
 type Family = pb::__buffa::oneof::block::Family;
 
@@ -91,7 +91,7 @@ pub fn block_view(b: &pb::Block, bx: &Bx, block_ix: usize) -> AnyElement {
         Some(Family::Chart(c)) => chart_view(c, bx, &key),
         Some(Family::List(l)) => list_view(l, bx, &key),
         Some(Family::Files(f)) => files_view(f, bx, block_ix),
-        Some(Family::Code(c)) => code_view(c, p, &key),
+        Some(Family::Code(c)) => post_code_view(c, bx, &key),
         Some(Family::Layout(l)) => layout_view(l, bx, &key, block_ix),
         Some(Family::Ask(a)) => ask_view(a, bx, &key),
         Some(Family::Spawn(s)) => spawn_view(s, bx, &key),
@@ -144,102 +144,304 @@ pub fn object_target(o: &pb::ObjectRef, ctx: &PostCtx) -> Option<String> {
     })
 }
 
-// ---- code
+// ---- code (PostBody.swift:185's PostCode, CodeBoxes.swift's file and diff boxes)
 
-/// Lines of code in a card: an optional header (a path), numbers from `first_line`.
-pub fn code_card(text: &str, language: Option<&str>, header: Option<&str>, first_line: Option<i32>, p: &Palette, id: SharedString) -> AnyElement {
-    let lines: Vec<&str> = text.split('\n').collect();
-    let first = first_line.unwrap_or(1).max(0) as usize;
-    let width = (first + lines.len()).to_string().len();
-    let mut col = div().flex().flex_col().text_size(rems(0.8125)).font_family(MONO).line_height(relative(1.45));
-    for (i, l) in lines.iter().enumerate() {
-        col = col.child(
-            div()
-                .flex()
-                .gap(rems(0.75))
-                .when(first_line.is_some(), |d| {
-                    d.child(div().flex_none().w(rems(0.6 * width as f32)).text_color(p.dim).text_right().child((first + i).to_string()))
-                })
-                .child(div().flex_1().min_w_0().child(if l.is_empty() { " ".to_string() } else { l.to_string() })),
-        );
-    }
-    let head = match (header, language) {
-        (Some(h), Some(l)) => Some(format!("{h} · {l}")),
-        (Some(h), None) => Some(h.to_string()),
-        (None, Some(l)) => Some(l.to_string()),
-        _ => None,
-    };
+/// a code line's text: mono callout, 2 pt between lines (CodeBoxes.swift:41, PostBody.swift:191)
+fn code_text(d: gpui::Div) -> gpui::Div {
+    d.mono(TypeStyle::Callout).font_weight(FontWeight::NORMAL).line_height(relative(1.45))
+}
+
+/// the width of `digits` digits of mono callout, for a column of line numbers
+fn digits_w(digits: usize) -> gpui::Rems {
+    pt(TypeStyle::Callout.size() * 0.6 * digits.max(1) as f32)
+}
+
+/// added and removed lines' colour (the theme's syntax added and removed; vel63-token: done and alert stand in)
+fn added(p: &Palette) -> Rgba {
+    p.done
+}
+fn removed(p: &Palette) -> Rgba {
+    p.alert
+}
+
+/// Copy over a code block (PostBody.swift:270's CopyCode): all of it to the clipboard
+fn copy_button(p: &Palette, id: SharedString, text: String) -> AnyElement {
     div()
         .id(id)
         .flex()
-        .flex_col()
-        .gap(rems(0.3))
-        .px(rems(0.75))
-        .py(rems(0.55))
-        .rounded(rems(0.5))
-        .bg(p.surface)
-        .border_1()
-        .border_color(p.edge)
-        .when_some(head, |d, h| d.child(small(p, h)))
-        .child(col)
+        .flex_none()
+        .items_center()
+        .gap(pt(Space::XS))
+        .px(pt(Space::S))
+        .h(pt(24.))
+        .cursor_pointer()
+        .typed(TypeStyle::Caption2, p)
+        .text_color(p.dim)
+        .child(icon("doc.on.doc").size(TypeStyle::Caption2.size()).weight(FontWeight::SEMIBOLD).color(p.dim))
+        .child("Copy")
+        .on_click(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone())))
         .into_any_element()
 }
 
-/// A code block: a file's lines, or a diff's files with their patches.
+/// A box of code: a header on the theme's track, then its rows on the surface, which scroll sideways together
+/// (CodeBoxes.swift:322's CodeBox). `rows` None: folded to its header.
+fn code_box(p: &Palette, id: SharedString, header: AnyElement, rows: Option<gpui::Div>) -> AnyElement {
+    div()
+        .id(id.clone())
+        .flex()
+        .flex_col()
+        .w_full()
+        .rounded(pt(Radius::CONTROL))
+        .bg(p.surface)
+        .border_1()
+        .border_color(p.edge)
+        .overflow_hidden()
+        .child(div().flex().items_center().gap(pt(Space::S)).px(pt(Space::S)).py(pt(6.)).bg(p.track).child(header))
+        .when_some(rows, |d, r| d.child(div().id(SharedString::from(format!("{id}-x"))).w_full().overflow_x_scroll().child(r.flex_none().min_w_full())))
+        .into_any_element()
+}
+
+/// One row of a box: its numbers in a gutter, a marker, the code; tinted by what happened to it (CodeBoxes.swift:382)
+#[allow(clippy::too_many_arguments)]
+fn code_row(p: &Palette, numbers: &[Option<i64>], digits: usize, marker: Option<(&str, Rgba)>, text: &str, tint: Option<Rgba>, gutter: Option<Rgba>, dimmed: bool) -> gpui::Div {
+    let mut nums = div().flex().flex_none().gap(pt(Space::S)).px(pt(Space::S)).text_color(p.dim);
+    for n in numbers {
+        nums = nums.child(div().w(digits_w(digits)).text_right().child(n.map(|n| n.to_string()).unwrap_or_default()));
+    }
+    let line = if text.is_empty() { " ".to_string() } else { text.replace('\t', "    ") };
+    code_text(div())
+        .flex()
+        .whitespace_nowrap()
+        .when_some(tint, |d, t| d.bg(t))
+        .child(nums.when_some(gutter, |d, g| d.bg(g)))
+        .when_some(marker, |d, (m, c)| d.child(div().flex_none().w(pt(14.)).text_center().text_color(c).child(m.to_string())))
+        .child(div().pr(pt(Space::M)).when(marker.is_none(), |d| d.pl(pt(Space::XS))).when(dimmed, |d| d.text_color(p.dim)).child(line))
+}
+
+/// Lines of code. With a path or line numbers, a file's box (CodeBoxes.swift:176's CodeFileBox): its path over
+/// numbered lines, the lines `picked` tinted in the highlight. Without, a post's fenced code (PostBody.swift:185):
+/// its language and Copy over the lines, on the theme's track.
+pub fn code_card(text: &str, language: Option<&str>, header: Option<&str>, first_line: Option<i32>, p: &Palette, id: SharedString) -> AnyElement {
+    file_or_code(text, language, header, first_line, None, p, id)
+}
+
+fn file_or_code(text: &str, language: Option<&str>, path: Option<&str>, first_line: Option<i32>, picked: Option<(i32, i32)>, p: &Palette, id: SharedString) -> AnyElement {
+    let text = text.strip_suffix('\n').unwrap_or(text);
+    let lines: Vec<&str> = text.split('\n').collect();
+    if path.is_none() && first_line.is_none() && picked.is_none() {
+        let mut col = code_text(div()).flex().flex_col().whitespace_nowrap().px(pt(Space::M)).pb(pt(Space::S));
+        for l in &lines {
+            col = col.child(div().child(if l.is_empty() { " ".to_string() } else { l.replace('\t', "    ") }));
+        }
+        return div()
+            .id(id.clone())
+            .flex()
+            .flex_col()
+            .w_full()
+            .rounded(pt(Radius::CONTROL))
+            .bg(p.track)
+            .border_1()
+            .border_color(p.edge)
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(pt(Space::S))
+                    .pl(pt(Space::M))
+                    .pr(pt(Space::XS))
+                    .pt(pt(2.))
+                    .when_some(language, |d, l| d.child(div().mono(TypeStyle::Caption2).text_color(p.dim).child(l.to_string())))
+                    .child(div().flex_1())
+                    .child(copy_button(p, SharedString::from(format!("{id}-copy")), text.to_string())),
+            )
+            .child(div().id(SharedString::from(format!("{id}-x"))).w_full().overflow_x_scroll().child(col.flex_none().min_w_full()))
+            .into_any_element();
+    }
+    let first = first_line.unwrap_or(1).max(0) as i64;
+    let digits = (first + lines.len() as i64).to_string().len();
+    let mut rows = div().flex().flex_col();
+    for (i, l) in lines.iter().enumerate() {
+        let n = first + i as i64;
+        let on = picked.is_some_and(|(a, b)| n >= a as i64 && n <= b as i64);
+        let (tint, gutter) = if on { (Some(alpha(p.highlight, Fill::CHIP)), Some(alpha(p.highlight, Fill::EDGE))) } else { (None, None) };
+        rows = rows.child(code_row(p, &[Some(n)], digits, None, l, tint, gutter, false));
+    }
+    let header = div()
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .items_center()
+        .gap(pt(Space::S))
+        .child(icon("doc.text").color(p.dim))
+        .child(code_text(div()).font_weight(FontWeight::SEMIBOLD).min_w_0().truncate().child(path.unwrap_or(language.unwrap_or("")).to_string()))
+        .child(div().flex_1())
+        .when_some(picked, |d, (a, b)| {
+            let words = if a == b { format!("line {a}") } else { format!("lines {a}–{b}") };
+            d.child(div().flex_none().typed(TypeStyle::Caption, p).text_color(p.highlight).child(words))
+        })
+        .into_any_element();
+    code_box(p, id, header, Some(rows))
+}
+
+/// A diff's line, numbered from its hunk's header
+#[derive(Clone, Debug, PartialEq)]
+pub enum DiffLine {
+    Hunk(String),
+    Note(String),
+    Added(i64, String),
+    Removed(i64, String),
+    Context(i64, i64, String),
+}
+
+/// A unified diff's lines, each with its old and new numbers from the "@@ -a,b +c,d @@" before it
+pub fn diff_lines(patch: &str) -> Vec<DiffLine> {
+    let (mut old, mut new) = (0i64, 0i64);
+    let mut out = vec![];
+    let patch = patch.strip_suffix('\n').unwrap_or(patch);
+    for l in patch.split('\n') {
+        if let Some(rest) = l.strip_prefix("@@") {
+            let num = |sign: char| {
+                rest.split_whitespace().find_map(|w| w.strip_prefix(sign)).and_then(|w| w.split(',').next()).and_then(|n| n.parse::<i64>().ok())
+            };
+            old = num('-').unwrap_or(0);
+            new = num('+').unwrap_or(0);
+            out.push(DiffLine::Hunk(l.to_string()));
+        } else if l.starts_with('\\') {
+            out.push(DiffLine::Note(l.to_string()));
+        } else if let Some(t) = l.strip_prefix('+') {
+            out.push(DiffLine::Added(new, t.to_string()));
+            new += 1;
+        } else if let Some(t) = l.strip_prefix('-') {
+            out.push(DiffLine::Removed(old, t.to_string()));
+            old += 1;
+        } else {
+            out.push(DiffLine::Context(old, new, l.strip_prefix(' ').unwrap_or(l).to_string()));
+            old += 1;
+            new += 1;
+        }
+    }
+    out
+}
+
+/// In a post, a changed file over this many lines starts folded to its header (CodeBoxes.swift:123)
+pub const DIFF_FOLDS: usize = 20;
+
+/// One changed file (CodeBoxes.swift:251's CodeDiffBox): a header with its status, path and +/− counts, then its
+/// lines numbered old and new, added and removed ones tinted. `folded`: Some(true) folded to its header, Some(false)
+/// open with a chevron, None no chevron.
+fn diff_box(f: &pb::code::diff::FileDiff, p: &Palette, id: SharedString, folded: Option<bool>) -> gpui::Stateful<gpui::Div> {
+    let lines = diff_lines(&f.patch);
+    let digits = lines
+        .iter()
+        .map(|l| match l {
+            DiffLine::Added(n, _) | DiffLine::Removed(n, _) => *n,
+            DiffLine::Context(a, b, _) => (*a).max(*b),
+            _ => 0,
+        })
+        .max()
+        .unwrap_or(0)
+        .to_string()
+        .len();
+    let (symbol, tone) = match f.status.as_str() {
+        "added" => ("plus.square", added(p)),
+        "removed" => ("minus.square", removed(p)),
+        "renamed" | "copied" => ("arrow.right.square", p.dim),
+        _ => ("square.and.pencil", p.dim),
+    };
+    let name = match f.previous_path.as_deref() {
+        Some(was) if was != f.path => format!("{was} → {}", f.path),
+        _ => f.path.clone(),
+    };
+    let header = div()
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .items_center()
+        .gap(pt(Space::S))
+        .typed(TypeStyle::Callout, p)
+        .when_some(folded, |d, folded| {
+            d.child(icon(if folded { "chevron.right" } else { "chevron.down" }).size(TypeStyle::Caption.size()).weight(FontWeight::SEMIBOLD).color(p.dim))
+        })
+        .child(icon(symbol).color(tone))
+        .child(code_text(div()).font_weight(FontWeight::SEMIBOLD).min_w_0().truncate().child(name))
+        .child(div().flex_1())
+        .child(div().flex_none().mono(TypeStyle::Callout).font_weight(FontWeight::NORMAL).text_color(added(p)).child(format!("+{}", f.additions.unwrap_or(0))))
+        .child(div().flex_none().mono(TypeStyle::Callout).font_weight(FontWeight::NORMAL).text_color(removed(p)).child(format!("−{}", f.deletions.unwrap_or(0))))
+        .into_any_element();
+    let rows = (folded != Some(true)).then(|| {
+        let mut rows = div().flex().flex_col();
+        if f.patch.is_empty() {
+            let words = if f.status == "renamed" && f.additions.unwrap_or(0) + f.deletions.unwrap_or(0) == 0 {
+                "Renamed, with no changes."
+            } else {
+                "No diff to show: a binary file, or too big for GitHub to send."
+            };
+            return rows.child(div().p(pt(Space::S)).typed(TypeStyle::Caption, p).text_color(p.dim).child(words));
+        }
+        for l in &lines {
+            rows = rows.child(match l {
+                DiffLine::Hunk(t) => code_row(p, &[None, None], digits, None, t, Some(alpha(p.text, 0.05)), None, true),
+                DiffLine::Note(t) => code_row(p, &[None, None], digits, None, t, None, None, true),
+                DiffLine::Added(n, t) => {
+                    code_row(p, &[None, Some(*n)], digits, Some(("+", added(p))), t, Some(alpha(added(p), 0.13)), Some(alpha(added(p), 0.22)), false)
+                }
+                DiffLine::Removed(n, t) => {
+                    code_row(p, &[Some(*n), None], digits, Some(("−", removed(p))), t, Some(alpha(removed(p), 0.13)), Some(alpha(removed(p), 0.22)), false)
+                }
+                DiffLine::Context(a, b, t) => code_row(p, &[Some(*a), Some(*b)], digits, Some((" ", p.dim)), t, None, None, false),
+            });
+        }
+        rows
+    });
+    div().id(SharedString::from(format!("{id}-box"))).w_full().child(code_box(p, id, header, rows))
+}
+
+/// A code block: a file's lines, or a diff's files with their patches. As a pane draws it: every file open.
 pub fn code_view(c: &Code, p: &Palette, key: &SharedString) -> AnyElement {
     use pb::__buffa::oneof::code::Kind;
     match &c.kind {
-        Some(Kind::Source(s)) => code_card(&s.text, s.language.as_deref(), s.path.as_deref(), s.first_line, p, key.clone()),
+        Some(Kind::Source(s)) => source_view(s, p, key),
         Some(Kind::Diff(d)) => {
-            let mut col = div().flex().flex_col().gap(rems(0.5));
+            let mut col = div().flex().flex_col().gap(pt(Space::M));
             for (fi, f) in d.files.iter().enumerate() {
-                let mut lines = div().flex().flex_col().text_size(rems(0.8125)).font_family(MONO).line_height(relative(1.45));
-                for l in f.patch.split('\n') {
-                    let (bg, fg) = match l.chars().next() {
-                        Some('+') => (Some(with_alpha(p.done, 0.16)), p.text),
-                        Some('-') => (Some(with_alpha(p.alert, 0.16)), p.text),
-                        Some('@') => (None, p.accent),
-                        _ => (None, p.text),
-                    };
-                    lines = lines.child(
-                        div()
-                            .px(rems(0.3))
-                            .text_color(fg)
-                            .when_some(bg, |d, b| d.bg(b))
-                            .child(if l.is_empty() { " ".to_string() } else { l.to_string() }),
-                    );
-                }
-                let adds = f.additions.map(|a| format!("+{a}")).unwrap_or_default();
-                let dels = f.deletions.map(|a| format!("−{a}")).unwrap_or_default();
-                col = col.child(
-                    div()
-                        .id(SharedString::from(format!("{key}-f{fi}")))
-                        .flex()
-                        .flex_col()
-                        .gap(rems(0.3))
-                        .px(rems(0.5))
-                        .py(rems(0.5))
-                        .rounded(rems(0.5))
-                        .bg(p.surface)
-                        .border_1()
-                        .border_color(p.edge)
-                        .child(
-                            div()
-                                .flex()
-                                .gap(rems(0.5))
-                                .text_size(rems(0.75))
-                                .child(div().font_weight(FontWeight::SEMIBOLD).child(f.path.clone()))
-                                .child(div().text_color(p.dim).child(f.status.clone()))
-                                .child(div().text_color(p.done).child(adds))
-                                .child(div().text_color(p.alert).child(dels)),
-                        )
-                        .child(lines),
-                );
+                col = col.child(diff_box(f, p, SharedString::from(format!("{key}-f{fi}")), None));
             }
             col.into_any_element()
         }
         None => div().into_any_element(),
     }
+}
+
+fn source_view(s: &pb::code::Source, p: &Palette, key: &SharedString) -> AnyElement {
+    let picked = s.from_line.map(|a| (a, s.to_line.unwrap_or(a)));
+    file_or_code(&s.text, s.language.as_deref(), s.path.as_deref(), s.first_line, picked, p, key.clone())
+}
+
+/// A code block in a post: a changed file over 20 lines starts folded to its header, and a click on a header folds or
+/// opens it (CodeBoxes.swift:290, PaneBlocksView.swift:656's PaneDiff).
+fn post_code_view(c: &Code, bx: &Bx, key: &SharedString) -> AnyElement {
+    use pb::__buffa::oneof::code::Kind;
+    let (p, ctx) = (bx.p, bx.ctx);
+    let Some(Kind::Diff(d)) = &c.kind else { return code_view(c, p, key) };
+    let mut col = div().flex().flex_col().gap(pt(Space::M));
+    for (fi, f) in d.files.iter().enumerate() {
+        let id = format!("{key}-f{fi}");
+        let long = diff_lines(&f.patch).len() > DIFF_FOLDS;
+        let flipped = ctx.state.borrow().expanded.contains(&id);
+        let folded = long != flipped;
+        let (c2, index, id2) = (ctx.clone(), bx.index, id.clone());
+        col = col.child(diff_box(f, p, SharedString::from(id), Some(folded)).cursor_pointer().on_click(move |_, _, cx| {
+            {
+                let mut s = c2.state.borrow_mut();
+                if !s.expanded.remove(&id2) {
+                    s.expanded.insert(id2.clone());
+                }
+            }
+            (c2.refresh)(index, cx);
+        }));
+    }
+    col.into_any_element()
 }
 
 // ---- charts
