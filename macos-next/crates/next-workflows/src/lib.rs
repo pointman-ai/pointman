@@ -990,17 +990,18 @@ impl WorkflowsView {
                     .flex_col()
                     .items_center()
                     .gap(pt(2.))
+                    // the Mac's switch as it draws in a list row: 54 by 24, its knob a 31 by 19 capsule
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .w(pt(32.))
-                            .h(pt(18.))
-                            .p(pt(2.))
+                            .w(pt(54.))
+                            .h(pt(24.))
+                            .px(pt(2.5))
                             .rounded_full()
                             .bg(if wf.on { p.accent } else { alpha(p.quaternary, 2.) })
                             .when(wf.on, |d| d.justify_end())
-                            .child(div().size(pt(14.)).rounded_full().bg(gpui::white())),
+                            .child(div().w(pt(31.)).h(pt(19.)).rounded_full().bg(gpui::white())),
                     )
                     .child(div().typed(TypeStyle::Caption, &p).text_color(p.dim).child(if wf.on { "On" } else { "Off" })),
             )
@@ -1051,17 +1052,49 @@ impl WorkflowsView {
                     .border_color(p.edge)
                     .child(div().typed(TypeStyle::Title2, &p).font_weight(FontWeight::BOLD).child("Workflows"))
                     .child(div().typed(TypeStyle::Callout, &p).font_weight(FontWeight::NORMAL).text_color(p.dim).child(summary))
+                    // "Make a workflow" (the ink button: the highlight, the sky's colour on it) beside the search, a
+                    // field filled with the quaternary, the accent's edge while you type (WorkflowsList.swift:77-106)
                     .child(
                         div()
-                            .relative()
-                            .px(pt(6.))
-                            .py(pt(2.))
-                            .rounded(pt(Radius::CHIP))
-                            .bg(p.top)
-                            .border_1()
-                            .border_color(if self.area == Area::Search { p.accent } else { p.edge })
-                            .child(track(&self.rects, A_SEARCH))
-                            .child(self.search.clone()),
+                            .flex()
+                            .items_center()
+                            .gap(pt(Space::S))
+                            .child(
+                                div()
+                                    .id("workflows-make")
+                                    .flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .gap(pt(6.))
+                                    .px(pt(Space::M))
+                                    .py(pt(3.))
+                                    .rounded(pt(Radius::CHIP))
+                                    .bg(p.highlight)
+                                    .text_color(p.top)
+                                    .typed(TypeStyle::Body, &p)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .cursor_pointer()
+                                    .child(icon("plus").size(TypeStyle::Body.size()).weight(FontWeight::MEDIUM).color(p.top))
+                                    .child("Make a workflow")
+                                    .on_click(cx.listener(|v, _, window, cx| {
+                                        v.run("workflows.new", window, cx);
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .relative()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .px(pt(6.))
+                                    .py(pt(3.))
+                                    .rounded(pt(Radius::CHIP))
+                                    .bg(p.quaternary)
+                                    .border_1()
+                                    .border_color(if self.area == Area::Search { p.accent } else { alpha(p.accent, 0.) })
+                                    .child(track(&self.rects, A_SEARCH))
+                                    .child(self.search.clone()),
+                            ),
                     ),
             )
             // none yet: the glyph in largeTitle, the words in headline, what a workflow is in callout, centred, 24 round
@@ -1087,7 +1120,7 @@ impl WorkflowsView {
                 d.child(div().p(pt(Space::L)).typed(TypeStyle::Callout, &p).font_weight(FontWeight::NORMAL).text_color(p.dim).child("None found"))
             })
             .child(list(self.list.clone(), move |ix, _, cx| me.update(cx, |v, cx| v.row(ix, cx))).flex_1().w_full())
-            .child(div().px(pt(Space::L)).py(pt(6.)).border_t_1().border_color(p.edge).mono(TypeStyle::Caption).text_color(p.dim).child(hints))
+            .child(div().px(pt(Space::L)).py(pt(6.)).border_t_1().border_color(p.edge).typed(TypeStyle::Caption, &p).font_weight(FontWeight::NORMAL).text_color(p.dim).child(hints))
     }
 
     fn detail_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
