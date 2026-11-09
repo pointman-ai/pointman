@@ -69,6 +69,9 @@ fn tls() -> Result<TlsConfig, Error> {
         .build())
 }
 
+/// Connections kept open to the board between calls (ureq's default is 3).
+pub(crate) const IDLE_PER_HOST: usize = 8;
+
 fn agent(inner: &Inner) -> Result<&ureq::Agent, Error> {
     inner
         .agent
@@ -79,7 +82,10 @@ fn agent(inner: &Inner) -> Result<&ureq::Agent, Error> {
             let mut config = ureq::Agent::config_builder()
                 .http_status_as_error(false)
                 .timeout_global(Some(Duration::from_secs(60)))
-                .user_agent(concat!("pointman-client/", env!("CARGO_PKG_VERSION")));
+                .user_agent(concat!("pointman-client/", env!("CARGO_PKG_VERSION")))
+                // a connection kept for each of the app's calls at once (6 channels' threads, posts, Today): ureq keeps
+                // 3 a host, and a fourth call opens a new TLS connection, about 0.6 s more to a board far away
+                .max_idle_connections_per_host(IDLE_PER_HOST);
             if inner.base.starts_with("https://") {
                 config = config.tls_config(tls()?);
             }

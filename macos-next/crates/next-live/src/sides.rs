@@ -233,12 +233,12 @@ mod tests {
                               side("post_5", "mem_3", "Aside.", "2026-11-07T07:30:00Z", false)],
                     "activity": [{"post": {"id": "post_5"}, "reactions": [{"emoji": "👀", "by": [{"id": "mem_1"}]}]}],
                     "page": {}})),
-                ("GET", r) if r.ends_with("/posts") => (200, json!({
+                ("GET", r) if r.ends_with("/posts") => (200, crate::in_asked_order(query, json!({
                     "posts": [post("post_1", "mem_2", "Start.", "2026-11-07T07:00:00Z"),
                               post("post_2", "mem_2", "On it.", "2026-11-07T08:00:00Z")],
                     "activity": [{"post": {"id": "post_1"}, "side": {"count": 1, "last": {"id": "post_5"},
                                   "lastAt": "2026-11-07T07:30:00Z", "people": [{"id": "mem_3"}]}}],
-                    "page": {}})),
+                    "page": {}}))),
                 ("POST", r) if r.ends_with("/posts") => {
                     let mut p = post("post_900", "mem_1", req["blocks"][0]["text"]["markdown"].as_str().unwrap_or(""), "2026-11-07T09:00:00Z");
                     for k in ["sideOf", "replyTo", "alsoInThread"] {

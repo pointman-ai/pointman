@@ -74,6 +74,38 @@ pub struct Connection {
     pub core_version: Option<String>,
 }
 
+/// A thread's newest post as its row in the thread list says it (Swift's `LastPost`: ListThreads'
+/// `linked.posts[thread.last_post]` and `linked.members`): "James: looks good".
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LastPost {
+    /// who wrote it, by handle (the row says "You" for yours)
+    pub author: String,
+    /// their name, else their handle
+    pub author_name: String,
+    /// the first line of its words, cut at [`PREVIEW_CHARS`]
+    pub preview: String,
+    /// when it was posted, in seconds
+    pub at: i64,
+}
+
+/// How far a list has got: still coming, here, or failed (why in core's words; `offline`: core couldn't be reached,
+/// not a refusal). A failed list keeps showing what it had before.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ListLoad {
+    Loading,
+    Loaded,
+    Failed { why: String, offline: bool },
+}
+
+/// The most a [`LastPost`]'s preview holds.
+pub const PREVIEW_CHARS: usize = 120;
+
+/// A post's words as a row previews them: their first line with words on it, trimmed, at most [`PREVIEW_CHARS`].
+pub fn preview_line(text: &str) -> String {
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    line.chars().take(PREVIEW_CHARS).collect::<String>().trim_end().to_string()
+}
+
 /// What views hold: one board, shared on the main thread.
 pub type SharedBoard = std::rc::Rc<std::cell::RefCell<dyn Board>>;
 
@@ -632,6 +664,28 @@ pub trait Board {
     fn open_dm(&mut self, _handle: &str) -> Result<Channel, String> {
         Err("this board can't open DMs yet".into())
     }
+    /// Whether a thread's posts are still coming: none here yet, or older pages on their way (VEL-64), so the thread
+    /// can say it's loading rather than look empty. A board that has them all at once says false.
+    fn posts_loading(&self, _thread: &str) -> bool {
+        false
+    }
+    /// A thread's newest reply for its row ("James: looks good"); None: it has none yet (core's `last_post` is unset
+    /// until there's one), or the board doesn't know it, and the row shows how the thread starts.
+    fn thread_last_post(&self, _thread: &str) -> Option<LastPost> {
+        None
+    }
+    /// how far a channel's threads have got (ListThreads): Loading until core first answers
+    fn threads_load(&self, _channel: &str) -> ListLoad {
+        ListLoad::Loaded
+    }
+    /// how far Today has got (GetToday)
+    fn today_load(&self) -> ListLoad {
+        ListLoad::Loaded
+    }
+    /// how far the projects have got (ListProjects)
+    fn projects_load(&self) -> ListLoad {
+        ListLoad::Loaded
+    }
     /// asks the data to reload (a live one asks core; the fixture has nothing to ask)
     fn refresh(&mut self) {}
     /// Goes up whenever what the methods give has changed (a live board's cache filling), so a view can draw again;
@@ -1084,6 +1138,8 @@ pub struct FixtureBoard {
     pub pane_delay: std::time::Duration,
     /// set: they refuse every input sent from now on, saying this
     pub pane_refuse: Option<String>,
+    /// threads whose posts are still coming, as a live board's are while core answers (`posts_loading`, VEL-64)
+    pub posts_coming: Vec<String>,
     /// a rendition's sha256 -> why its bytes don't come (`media_problem`): set, `media` gives none for it
     pub media_problems: std::collections::HashMap<String, String>,
     /// a rendition's sha256 -> its bytes on this Mac so far, a fetch under way (`media_progress`): set, `media` gives
@@ -1128,6 +1184,8 @@ pub struct FixtureBoard {
     pub wf: workflow_writes::WorkflowsFixture,
     /// everything added to the workspace (ListExtensions), MCP servers' saves and removals applied (mcp_writes.rs)
     pub extensions: Vec<Extension>,
+    /// lists' loads as a test sets them, keyed `threads:<channel>`, `today`, `projects`; any other is Loaded
+    pub loads: std::collections::HashMap<String, ListLoad>,
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -1285,8 +1343,13 @@ impl FixtureBoard {
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
             ("thr_30003".to_string(), response_of(BLOCKS))];
         FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), mac_updates: true, config_device: Some("mac-m4".into()),
-            pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
-            machines: Default::default(), controlled: controlled_from_env(), status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default(), extensions: settings_fixture::extensions(), wf: Default::default() }
+            pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, posts_coming: vec![], media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
+            machines: Default::default(), controlled: controlled_from_env(), status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default(), extensions: settings_fixture::extensions(), wf: Default::default(), loads: Default::default() }
+    }
+
+    /// A list's load as a test set it (`loads`), else Loaded.
+    fn load(&self, key: &str) -> ListLoad {
+        self.loads.get(key).cloned().unwrap_or(ListLoad::Loaded)
     }
 
     /// The inputs answered as taken so far, applied to the panes' content as an extension would: a row ticked, a form's
@@ -1797,6 +1860,41 @@ impl Board for FixtureBoard {
 
     fn posts_shared(&self, thread: &str) -> std::sync::Arc<Vec<Post>> {
         self.posts.iter().find(|(t, _)| t == thread).map(|(_, p)| p.clone()).unwrap_or_default()
+    }
+
+    fn posts_loading(&self, thread: &str) -> bool {
+        self.posts_coming.iter().any(|t| t == thread)
+    }
+
+    /// The thread's newest post once it has a reply (core's `last_post`: none until there's one), its author by the
+    /// fixture's members, by id then handle (a post's `author.name` is its handle), then the thread's `linked` ones,
+    /// else the post's own name as both.
+    fn thread_last_post(&self, thread: &str) -> Option<LastPost> {
+        let posts = self.posts_shared(thread);
+        if posts.len() < 2 {
+            return None;
+        }
+        let p = posts.iter().max_by_key(|p| p.created_at.as_option().map(|t| (t.seconds, t.nanos)).unwrap_or_default())?;
+        let by = p.author.as_option()?;
+        let linked = self.context.iter().find(|(t, _)| t == thread).and_then(|(_, c)| c.linked.as_option()).map_or(&[][..], |l| l.members.as_slice());
+        let who = self.members.iter().find(|m| m.id == by.id).or_else(|| self.members.iter().find(|m| m.handle == by.name))
+            .map(|m| (m.handle.clone(), m.name.clone()))
+            .or_else(|| linked.iter().find(|m| m.id == by.id).map(|m| (m.handle.clone(), m.name.clone())))
+            .unwrap_or_else(|| (by.name.clone(), by.name.clone()));
+        let author_name = if who.1.is_empty() { who.0.clone() } else { who.1 };
+        Some(LastPost { author: who.0, author_name, preview: preview_line(&post_text(p)), at: p.created_at.as_option().map_or(0, |t| t.seconds) })
+    }
+
+    fn threads_load(&self, channel: &str) -> ListLoad {
+        self.load(&format!("threads:{channel}"))
+    }
+
+    fn today_load(&self) -> ListLoad {
+        self.load("today")
+    }
+
+    fn projects_load(&self) -> ListLoad {
+        self.load("projects")
     }
 
     fn side_posts(&self, thread: &str, root: &str) -> Vec<Post> {
@@ -2754,6 +2852,58 @@ mod tests {
             fn read(&mut self, _: &str) {}
         }
         assert_eq!((Bare.trace_days(), Bare.secrets().len()), (None, 0));
+        assert_eq!(Bare.thread_last_post("thr_1"), None, "no last post: the row shows how the thread starts");
+        assert_eq!((Bare.threads_load("ch_1"), Bare.today_load(), Bare.projects_load()), (ListLoad::Loaded, ListLoad::Loaded, ListLoad::Loaded));
+    }
+
+    /// A thread's row says its newest reply ("Airlane: Notarised and live."), as Swift's `LastPost` from ListThreads'
+    /// `linked`: the author's handle and name, the first line of the words, when. A thread with no reply has none (core's
+    /// `last_post` is unset until there's one), and one that arrives is the last post at once.
+    #[test]
+    fn a_threads_last_post_is_its_newest_reply_with_its_authors_handle_and_name() {
+        let mut b = FixtureBoard::new();
+        let release = LastPost { author: "airlane".into(), author_name: "Airlane".into(), preview: "Notarised and live.".into(), at: 1_793_962_800 };
+        assert_eq!(b.thread_last_post("thr_31001"), Some(release), "2026-11-06T11:00:00Z, the second of two");
+        assert_eq!(b.thread_last_post("thr_31002"), None, "its first post alone");
+        assert_eq!(b.thread_last_post("thr_nope"), None);
+        // the real planning thread: its newest post, its author as the members say them
+        let planning = b.thread_last_post("thr_28818").expect("a planning reply");
+        let newest = b.posts("thr_28818").iter().map(|p| p.created_at.as_option().map_or(0, |t| t.seconds)).max().unwrap();
+        assert_eq!(planning.at, newest);
+        assert!(!planning.author.is_empty() && !planning.author_name.is_empty(), "{planning:?}");
+        let long = format!("\n  \n  {}  \nthe second line", "word ".repeat(40));
+        b.arrive(from(json!({"id": "post_99", "thread": {"id": "thr_31001"}, "author": {"id": "mem_20805", "name": "velocity"},
+            "createdAt": "2026-11-08T09:30:00Z", "blocks": [{"id": "block_99", "text": {"markdown": long}}]})));
+        let got = b.thread_last_post("thr_31001").unwrap();
+        assert_eq!((got.author.as_str(), got.author_name.as_str(), got.at), ("velocity", "Velocity", 1_794_130_200), "by id: {got:?}");
+        assert_eq!(got.preview, "word ".repeat(24).trim_end(), "its first line with words, cut at 120");
+        assert_eq!(got.preview.chars().count(), 119);
+    }
+
+    #[test]
+    fn a_post_previews_as_its_first_line_with_words_at_most_120_chars() {
+        assert_eq!(preview_line("Looks good.\nShip it."), "Looks good.");
+        assert_eq!(preview_line("\n\n   \n  Hi  \nthere"), "Hi");
+        assert_eq!(preview_line(""), "");
+        let long = "é".repeat(200);
+        assert_eq!(preview_line(&long).chars().count(), PREVIEW_CHARS, "cut by characters, not bytes");
+    }
+
+    /// The fixture's lists are loaded unless a test says otherwise (`loads`, keyed `threads:<channel>`, `today`,
+    /// `projects`), so the thread list's loading, failed and offline looks can be drawn without a board.
+    #[test]
+    fn the_fixtures_lists_are_loaded_unless_a_test_sets_them() {
+        let mut b = FixtureBoard::new();
+        assert_eq!((b.threads_load("ch_2"), b.today_load(), b.projects_load()), (ListLoad::Loaded, ListLoad::Loaded, ListLoad::Loaded));
+        let off = ListLoad::Failed { why: "can't reach https://pointman.ai".into(), offline: true };
+        let refused = ListLoad::Failed { why: "page.limit: 1 to 100".into(), offline: false };
+        b.loads.insert("threads:ch_2".into(), ListLoad::Loading);
+        b.loads.insert("today".into(), off.clone());
+        b.loads.insert("projects".into(), refused.clone());
+        assert_eq!(b.threads_load("ch_2"), ListLoad::Loading);
+        assert_eq!(b.threads_load("ch_3"), ListLoad::Loaded, "another channel");
+        assert_eq!((b.today_load(), b.projects_load()), (off, refused));
+        assert_eq!(b.threads("ch_2").len(), 4, "its threads still show");
     }
 
     #[test]
