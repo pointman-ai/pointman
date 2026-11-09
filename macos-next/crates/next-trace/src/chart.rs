@@ -7,6 +7,7 @@
 use gpui::{AnyElement, Bounds, FontWeight, Hsla, IntoElement, PathBuilder, Pixels, Rgba, canvas, div, point, prelude::*, px, relative, rems};
 use next_board::pb;
 use next_theme::Palette;
+use next_theme::tokens::{TypeStyle, Typed};
 use pb::chart::{FieldType, Type, number_format::{Notation, Style}};
 
 use crate::tint;
@@ -240,7 +241,7 @@ pub fn draw(p: &Palette, c: &pb::Chart) -> AnyElement {
         Form::Pie => pie(p, c),
         Form::Scatter => scatter(p, c),
         Form::Heatmap => heatmap(p, c),
-        Form::NoData => div().size_full().flex().items_center().justify_center().text_sm().text_color(p.dim).child("No data").into_any_element(),
+        Form::NoData => div().size_full().flex().items_center().justify_center().typed(TypeStyle::Subheadline, p).text_color(p.dim).child("No data").into_any_element(),
     }
 }
 
@@ -278,8 +279,8 @@ fn stat(p: &Palette, c: &pb::Chart) -> AnyElement {
         .flex_col()
         .gap(rems(0.1))
         .child(div().text_size(rems(1.6)).font_weight(FontWeight::SEMIBOLD).text_color(tone_color(p, c).unwrap_or(p.text)).child(value))
-        .children(label.map(|l| div().text_xs().text_color(p.dim).truncate().child(l)))
-        .when(!beneath.is_empty(), |d| d.child(div().text_xs().text_color(p.dim).truncate().child(beneath.join(" · "))))
+        .children(label.map(|l| div().typed(TypeStyle::Caption, p).text_color(p.dim).truncate().child(l)))
+        .when(!beneath.is_empty(), |d| d.child(div().typed(TypeStyle::Caption, p).text_color(p.dim).truncate().child(beneath.join(" · "))))
         .into_any_element()
 }
 
@@ -306,7 +307,7 @@ fn table(p: &Palette, c: &pb::Chart) -> AnyElement {
     div()
         .flex()
         .flex_col()
-        .text_xs()
+        .typed(TypeStyle::Caption, p)
         // a heading lines up as its column's cells do: numbers to the right
         .child(line(
             d.columns
@@ -336,7 +337,7 @@ fn ranking(p: &Palette, c: &pb::Chart) -> AnyElement {
         .flex()
         .flex_col()
         .gap(rems(0.25))
-        .text_xs()
+        .typed(TypeStyle::Caption, p)
         .children(rows.into_iter().map(|(name, v)| {
             div()
                 .flex()
@@ -397,7 +398,7 @@ fn grid(c: &pb::Chart) -> Option<Grid> {
 
 fn legend(p: &Palette, series: &[String]) -> impl IntoElement {
     let cs = colors(p);
-    div().flex().flex_wrap().gap_x_2().text_xs().text_color(p.dim).children(series.iter().enumerate().filter(|(_, s)| !s.is_empty()).map(move |(k, s)| {
+    div().flex().flex_wrap().gap_x_2().typed(TypeStyle::Caption, p).text_color(p.dim).children(series.iter().enumerate().filter(|(_, s)| !s.is_empty()).map(move |(k, s)| {
         div().flex().items_center().gap_1().child(div().size(rems(0.5)).rounded_sm().bg(cs[k % cs.len()])).child(s.clone())
     }))
 }
@@ -420,7 +421,7 @@ fn columns(p: &Palette, c: &pb::Chart) -> AnyElement {
         .flex_col()
         .gap_1()
         .size_full()
-        .child(div().text_xs().text_color(p.dim).child(number(max, fmt)))
+        .child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(number(max, fmt)))
         .child(
             div().flex().flex_1().min_h_0().items_end().gap_1().border_b_1().border_color(p.edge).children(g.values.iter().map(|vs| {
                 let col = div().flex().flex_1().h_full().items_end();
@@ -435,7 +436,7 @@ fn columns(p: &Palette, c: &pb::Chart) -> AnyElement {
                 }
             })),
         )
-        .child(div().flex().gap_1().text_xs().text_color(p.dim).children(g.xs.iter().map(|x| {
+        .child(div().flex().gap_1().typed(TypeStyle::Caption, p).text_color(p.dim).children(g.xs.iter().map(|x| {
             div().flex_1().flex().justify_center().truncate().child(if temporal { day_label(x) } else { x.clone() })
         })))
         .when(g.series.len() > 1, |d| d.child(legend(p, &g.series)))
@@ -474,7 +475,7 @@ fn lines(p: &Palette, c: &pb::Chart) -> AnyElement {
         .flex_col()
         .gap_1()
         .size_full()
-        .child(div().text_xs().text_color(p.dim).child(number(max, fmt)))
+        .child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(number(max, fmt)))
         .child(
             div().relative().flex_1().min_h_0().w_full().child(
                 canvas(|b, _, _| b, move |b: Bounds<Pixels>, _: Bounds<Pixels>, window, _| {
@@ -506,7 +507,7 @@ fn lines(p: &Palette, c: &pb::Chart) -> AnyElement {
                 .size_full(),
             ),
         )
-        .child(div().flex().justify_between().text_xs().text_color(p.dim).child(first).child(last))
+        .child(div().flex().justify_between().typed(TypeStyle::Caption, p).text_color(p.dim).child(first).child(last))
         .when(g.series.len() > 1, |d| d.child(legend(p, &g.series)))
         .into_any_element()
 }
@@ -629,7 +630,7 @@ pub fn sector(center: (f32, f32), r: f32, inner: f32, a0: f32, a1: f32, inset: f
 }
 
 fn swatches(items: Vec<(String, Hsla)>, p: &Palette) -> impl IntoElement {
-    div().flex().flex_wrap().gap_x_2().text_xs().text_color(p.dim).children(items.into_iter().map(|(name, color)| {
+    div().flex().flex_wrap().gap_x_2().typed(TypeStyle::Caption, p).text_color(p.dim).children(items.into_iter().map(|(name, color)| {
         div().flex().items_center().gap_1().child(div().size(rems(0.5)).rounded_full().bg(color)).child(name)
     }))
 }
@@ -821,7 +822,7 @@ fn scatter(p: &Palette, c: &pb::Chart) -> AnyElement {
         .flex_col()
         .gap_1()
         .size_full()
-        .child(div().text_xs().text_color(p.dim).child(y1))
+        .child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(y1))
         .child(
             div().relative().flex_1().min_h_0().w_full().child(
                 canvas(|b, _, _| b, move |b: Bounds<Pixels>, _: Bounds<Pixels>, window, _| {
@@ -847,7 +848,7 @@ fn scatter(p: &Palette, c: &pb::Chart) -> AnyElement {
                 .size_full(),
             ),
         )
-        .child(div().flex().justify_between().text_xs().text_color(p.dim).child(x0).child(x1))
+        .child(div().flex().justify_between().typed(TypeStyle::Caption, p).text_color(p.dim).child(x0).child(x1))
         .when(legend, |d| d.child(swatches(keys, p)))
         .into_any_element()
 }
@@ -925,7 +926,7 @@ fn heatmap(p: &Palette, c: &pb::Chart) -> AnyElement {
         .flex_col()
         .gap_1()
         .size_full()
-        .text_xs()
+        .typed(TypeStyle::Caption, p)
         .text_color(p.dim)
         .child(div().flex().flex_col().flex_1().min_h_0().children(grid.into_iter().enumerate().map(|(b, row)| {
             div()

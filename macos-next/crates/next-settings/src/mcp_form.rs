@@ -843,7 +843,7 @@ impl SettingsView {
                 .py_1()
                 .rounded_md()
                 .cursor_pointer()
-                .text_sm()
+                .typed(TypeStyle::Subheadline, p)
                 .font_weight(if default { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
                 .bg(if default && alert { p.alert } else if default { p.accent } else { p.edge })
                 .text_color(if default && alert { p.alert_ink } else if default { p.ink } else { p.text })
@@ -854,16 +854,16 @@ impl SettingsView {
             div().relative().w(rems(26.)).p_4().flex().flex_col().gap_2().rounded_lg().border_1().border_color(p.edge).bg(p.top).shadow_lg().child(track(&self.rects, a))
         };
         let inner = if self.mcp.github {
-            let mut c = card(A_SHEET).child(div().text_lg().font_weight(FontWeight::BOLD).child("GitHub"));
+            let mut c = card(A_SHEET).child(div().typed(TypeStyle::Title3, p).font_weight(FontWeight::BOLD).child("GitHub"));
             for (k, (title, sub)) in github_lines(&self.data).into_iter().enumerate() {
                 let heading = sub.is_empty() && matches!(title.as_str(), "Accounts" | "Repos");
                 let line = div().relative().flex().flex_col().child(track(&self.rects, A_SHEET_LINE0 + k as u64));
                 c = c.child(if heading {
-                    line.pt_2().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.dim).child(title.to_uppercase())
+                    line.pt_2().typed(TypeStyle::Caption, p).font_weight(FontWeight::SEMIBOLD).text_color(p.dim).child(title.to_uppercase())
                 } else if sub.is_empty() {
-                    line.text_sm().text_color(p.dim).child(title)
+                    line.typed(TypeStyle::Subheadline, p).text_color(p.dim).child(title)
                 } else {
-                    line.child(div().child(title)).child(div().text_xs().text_color(p.dim).child(sub))
+                    line.child(div().child(title)).child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(sub))
                 });
             }
             c.child(
@@ -877,7 +877,7 @@ impl SettingsView {
             let name = self.mcp.removing.clone()?;
             card(A_REMOVE)
                 .child(div().font_weight(FontWeight::BOLD).child(format!("Remove {name}?")))
-                .child(div().text_sm().text_color(p.dim).child(REMOVE_WHY))
+                .child(div().typed(TypeStyle::Subheadline, p).text_color(p.dim).child(REMOVE_WHY))
                 .child(
                     div()
                         .flex()

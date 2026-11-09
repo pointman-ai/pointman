@@ -578,7 +578,7 @@ pub fn agent_bars(p: &Palette, tree: &Tree) -> AnyElement {
             .items_center()
             .gap_2()
             .h(rems(1.))
-            .child(div().w(rems(7.)).flex_none().truncate().text_xs().child(l.name.clone()))
+            .child(div().w(rems(7.)).flex_none().truncate().typed(TypeStyle::Caption, p).child(l.name.clone()))
             .child(div().flex_1().h_full().flex().child(tr::lane(p, l)))
     }))
     .into_any_element()

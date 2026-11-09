@@ -190,7 +190,7 @@ impl TelemetryView {
             .px_2()
             .py(rems(0.15))
             .rounded_md()
-            .text_xs()
+            .typed(TypeStyle::Caption, p)
             .cursor_pointer()
             .when(on, |d| d.bg(p.surface).border_1().border_color(p.edge).font_weight(FontWeight::SEMIBOLD))
             .when(!on, |d| d.text_color(p.dim))
@@ -215,7 +215,7 @@ impl TelemetryView {
                     .flex()
                     .items_center()
                     .gap_1()
-                    .child(div().text_xs().text_color(p.dim).child("By"))
+                    .child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child("By"))
                     .child(div().flex().gap(px(2.)).p(px(2.)).rounded_lg().bg(tint(p.text, 0.06)).children(BREAKDOWNS.iter().enumerate().map(|(k, by)| {
                         let by = *by;
                         let mut name = by.to_string();
@@ -235,7 +235,7 @@ impl TelemetryView {
                         .rounded_md()
                         .border_1()
                         .border_color(if self.adding { p.accent } else { p.edge })
-                        .text_xs()
+                        .typed(TypeStyle::Caption, p)
                         .cursor_pointer()
                         .child(track(&self.rects, A_ADD))
                         .child("＋ Add Panel")
@@ -263,8 +263,8 @@ impl TelemetryView {
                 .bg(p.surface)
                 .cursor_pointer()
                 .child(track(&self.rects, A_ADDABLE0 + k as u64))
-                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
-                .when(!description.is_empty(), |d| d.child(div().text_xs().text_color(p.dim).truncate().child(description)))
+                .child(div().typed(TypeStyle::Subheadline, p).font_weight(FontWeight::MEDIUM).child(title))
+                .when(!description.is_empty(), |d| d.child(div().typed(TypeStyle::Caption, p).text_color(p.dim).truncate().child(description)))
                 .on_click(cx.listener(move |v, _, _, cx| v.add(&panel, cx)))
         }))
     }
@@ -387,7 +387,7 @@ impl Render for TelemetryView {
                     .child(self.controls(&p, cx))
                     .when(self.adding, |d| d.child(self.addable_list(&p, cx)))
                     .children(self.error.clone().map(|e| {
-                        div().flex().items_center().gap_2().text_sm().text_color(p.dim).child(e).child(
+                        div().flex().items_center().gap_2().typed(TypeStyle::Subheadline, &p).text_color(p.dim).child(e).child(
                             div()
                                 .id("telemetry-retry")
                                 .relative()

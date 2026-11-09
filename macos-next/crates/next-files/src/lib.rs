@@ -2802,7 +2802,7 @@ impl FilesView {
                     .rounded_full()
                     .bg(gpui::white())
                     .text_color(gpui::black())
-                    .text_xs()
+                    .typed(TypeStyle::Caption, &p)
                     .font_weight(FontWeight::BOLD)
                     .flex()
                     .items_center()
@@ -2936,7 +2936,7 @@ impl FilesView {
             .py_1()
             .rounded_md()
             .cursor_pointer()
-            .text_sm()
+            .typed(TypeStyle::Subheadline, p)
             .font_weight(if fill.is_some() { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
             .bg(fill.map_or(p.edge, |f| f.0))
             .text_color(fill.map_or(p.text, |f| f.1))
@@ -2983,8 +2983,8 @@ impl FilesView {
         let card = self
             .card(p, A_ASK, 24.)
             .child(div().font_weight(FontWeight::BOLD).child(share::DELETE_ASK))
-            .child(div().text_sm().truncate().child(name.to_string()))
-            .child(div().text_sm().text_color(p.dim).child(share::DELETE_WHY))
+            .child(div().typed(TypeStyle::Subheadline, p).truncate().child(name.to_string()))
+            .child(div().typed(TypeStyle::Subheadline, p).text_color(p.dim).child(share::DELETE_WHY))
             .child(
                 div()
                     .flex()
@@ -3023,7 +3023,7 @@ impl FilesView {
                 })
                 .child(input)
         };
-        let label = |t: &'static str| div().pt_1().text_xs().text_color(p.dim).child(t);
+        let label = |t: &'static str| div().pt_1().typed(TypeStyle::Caption, p).text_color(p.dim).child(t);
         let arrow = |id: &'static str, glyph: &'static str, by: i32, cx: &mut Context<Self>| {
             div()
                 .id(id)
@@ -3077,7 +3077,7 @@ impl FilesView {
             threads = threads.child(row(("files-sheet-thread", i), A_SHEET_THREAD0 + i as u64, t.clone(), s.pick == i + 1, i + 1, cx));
         }
         if s.threads.is_empty() {
-            threads = threads.child(div().px_2().text_sm().text_color(p.dim).child("No threads in this channel yet"));
+            threads = threads.child(div().px_2().typed(TypeStyle::Subheadline, p).text_color(p.dim).child("No threads in this channel yet"));
         }
         let card = self
             .card(p, A_SHEET, 28.)
@@ -3089,12 +3089,12 @@ impl FilesView {
             .child(label("Thread"))
             .child(threads)
             .children(self.sheet_problem.clone().map(|why| {
-                div().relative().text_sm().text_color(p.alert).child(track(&self.rects, A_SHEET_PROBLEM)).child(why)
+                div().relative().typed(TypeStyle::Subheadline, p).text_color(p.alert).child(track(&self.rects, A_SHEET_PROBLEM)).child(why)
             }))
             .child(
                 div()
                     .relative()
-                    .text_xs()
+                    .typed(TypeStyle::Caption, p)
                     .text_color(p.dim)
                     .child(track(&self.rects, A_SHEET_KEYS))
                     .child(SHEET_KEYS),
@@ -3175,7 +3175,7 @@ fn pin(x: f32, y: f32, label: &str, bg: gpui::Rgba, ink: gpui::Rgba) -> AnyEleme
         .border_2()
         .border_color(gpui::white())
         .text_color(ink)
-        .text_xs()
+        .text_size(TypeStyle::Caption.rems())
         .font_weight(FontWeight::BOLD)
         .flex()
         .items_center()

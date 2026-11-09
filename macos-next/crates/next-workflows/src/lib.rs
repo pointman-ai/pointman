@@ -1243,15 +1243,15 @@ impl WorkflowsView {
                             .items_baseline()
                             .child(icon(w::node_symbol(&n.kind)).size(TypeStyle::Callout.size()).color(p.accent))
                             .child(div().font_weight(FontWeight::SEMIBOLD).child(n.id.clone()))
-                            .child(div().text_sm().text_color(p.dim).child(w::node_name(&n.kind)))
-                            .when(!after.is_empty(), |d| d.child(div().flex_1()).child(div().text_xs().text_color(p.dim).child(format!("after {}", after.join(", "))))),
+                            .child(div().typed(TypeStyle::Subheadline, &p).text_color(p.dim).child(w::node_name(&n.kind)))
+                            .when(!after.is_empty(), |d| d.child(div().flex_1()).child(div().typed(TypeStyle::Caption, &p).text_color(p.dim).child(format!("after {}", after.join(", "))))),
                     )
                     .children(n.with.iter().map(|(k, v)| {
                         let text = match v {
                             serde_json::Value::String(s) => w::step_line(s),
                             other => w::value(other, w::STEP_SHOWN),
                         };
-                        div().flex().gap(rems(0.5)).text_sm().child(div().flex_none().w(rems(7.)).text_color(p.dim).truncate().child(k.clone())).child(div().flex_1().min_w_0().child(text))
+                        div().flex().gap(rems(0.5)).typed(TypeStyle::Subheadline, &p).child(div().flex_none().w(rems(7.)).text_color(p.dim).truncate().child(k.clone())).child(div().flex_1().min_w_0().child(text))
                     }))
                     .on_click(cx.listener(move |v, _, _, cx| v.pick_node(&id, cx)))
                     .into_any_element()
@@ -1271,7 +1271,7 @@ impl WorkflowsView {
                 .px(rems(0.5))
                 .py(rems(0.125))
                 .rounded(rems(0.5))
-                .text_xs()
+                .typed(TypeStyle::Caption, &p)
                 .cursor_pointer()
                 .when(on, |d| d.bg(p.surface).border_1().border_color(p.accent))
                 .when(!on, |d| d.border_1().border_color(p.edge).text_color(p.dim))
@@ -1298,9 +1298,9 @@ impl WorkflowsView {
             .child(chip("graph-data", format!("Data {}", k("graph.data_wires")), s.show_data, "graph.data_wires"))
             .when(traced, |d| d.child(chip("graph-values", format!("All values {}", k("graph.all_values")), s.all_values, "graph.all_values")))
             .child(chip("graph-fit", if s.zoomed { format!("Fit {}", k("graph.fit")) } else { format!("Full size {}", k("graph.fit")) }, false, "graph.fit"))
-            .when(passes > 1, |d| d.child(div().text_xs().text_color(p.dim).child(format!("time {} of {passes} · [ ]", s.pass.unwrap_or(passes)))))
+            .when(passes > 1, |d| d.child(div().typed(TypeStyle::Caption, &p).text_color(p.dim).child(format!("time {} of {passes} · [ ]", s.pass.unwrap_or(passes)))))
             .child(div().flex_1())
-            .child(div().text_xs().text_color(p.dim).child("solid: what runs next · dashed: where a value comes from"))
+            .child(div().typed(TypeStyle::Caption, &p).text_color(p.dim).child("solid: what runs next · dashed: where a value comes from"))
             .into_any_element()
     }
 
@@ -1323,7 +1323,7 @@ impl WorkflowsView {
                 Mark::Removed => "Removed in the draft: the revision that runs has it".into(),
             };
             let hue = canvas::mark_hue(&p, m);
-            div().flex().gap(rems(0.5)).text_xs().child(canvas::mark_badge(&p, m, rems(1.))).child(div().text_color(hue).child(words)).into_any_element()
+            div().flex().gap(rems(0.5)).typed(TypeStyle::Caption, &p).child(canvas::mark_badge(&p, m, rems(1.))).child(div().text_color(hue).child(words)).into_any_element()
         });
         let problem_lines: Vec<AnyElement> = problems
             .iter()
@@ -1333,7 +1333,7 @@ impl WorkflowsView {
                 div()
                     .flex()
                     .gap(rems(0.5))
-                    .text_xs()
+                    .typed(TypeStyle::Caption, &p)
                     .child(div().flex_none().text_color(if pr.warning { p.warm } else { p.alert }).child(if pr.warning { "⚠" } else { "!" }))
                     .child(div().flex_1().child(format!("{}{fix}", pr.message)))
                     .into_any_element()
@@ -1361,7 +1361,7 @@ impl WorkflowsView {
                 div()
                     .flex()
                     .gap(rems(0.5))
-                    .text_xs()
+                    .typed(TypeStyle::Caption, &p)
                     .child(div().flex_none().w(rems(1.)).text_color(p.dim).child(if port.out { "→" } else { "←" }))
                     .child(div().flex_none().w(rems(7.)).truncate().text_color(if port.unknown { p.alert } else { p.text }).child(port.name.clone()))
                     .child(div().flex_none().w(rems(4.)).text_color(p.dim).child(if port.order { "run order".to_string() } else { port.ty.clone() }))
@@ -1388,7 +1388,7 @@ impl WorkflowsView {
                         .gap(rems(0.5))
                         .child(div().font_weight(FontWeight::SEMIBOLD).child(n.id.clone()))
                         .child(div().text_color(p.dim).child(format!("{}{outcome}", w::node_name(&n.kind))))
-                        .child(div().flex_1().text_xs().text_color(p.dim).truncate().child(o.kinds.help(&n.kind).to_string())),
+                        .child(div().flex_1().typed(TypeStyle::Caption, &p).text_color(p.dim).truncate().child(o.kinds.help(&n.kind).to_string())),
                 )
                 .children(mark_line)
                 .children(problem_lines)
@@ -1415,7 +1415,7 @@ impl WorkflowsView {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .child(div().px(rems(1.)).pt(rems(0.5)).text_sm().text_color(p.dim).child(summary))
+            .child(div().px(rems(1.)).pt(rems(0.5)).typed(TypeStyle::Subheadline, &p).text_color(p.dim).child(summary))
             .when_some(run_title.filter(|_| has_graph), |d, t| d.child(div().px(rems(1.)).pt(rems(0.25)).font_weight(FontWeight::SEMIBOLD).child(t)))
             .children(switches)
             .children(canvas)
@@ -1432,7 +1432,7 @@ impl WorkflowsView {
                     .overflow_y_scroll()
                     .when(empty, |d| d.child(div().text_color(p.dim).child("No runs yet.")))
                     .children(cards)
-                    .when(unmatched > 0, |d| d.child(div().text_sm().text_color(p.dim).child(format!("{unmatched} of the last {events} events didn't match the filter")))),
+                    .when(unmatched > 0, |d| d.child(div().typed(TypeStyle::Subheadline, &p).text_color(p.dim).child(format!("{unmatched} of the last {events} events didn't match the filter")))),
             )
             .into_any_element()
     }
@@ -1465,12 +1465,12 @@ impl WorkflowsView {
                 div()
                     .flex()
                     .gap(rems(0.5))
-                    .text_sm()
+                    .typed(TypeStyle::Subheadline, &p)
                     .when(skipped, |d| d.text_color(p.dim))
                     .child(div().flex_none().w(rems(0.75)).text_color(if bad { p.alert } else if skipped { p.dim } else { p.done }).child(if bad { "✗" } else if skipped { "–" } else { "✓" }))
-                    .child(div().flex_none().w(rems(7.)).truncate().font_family("Menlo").text_xs().text_color(p.dim).child(l.step.clone()))
+                    .child(div().flex_none().w(rems(7.)).truncate().mono(TypeStyle::Caption).text_color(p.dim).child(l.step.clone()))
                     .child(div().flex_1().min_w_0().when(bad, |d| d.text_color(p.alert)).child(w::step_line(&what)))
-                    .child(div().flex_none().font_family("Menlo").text_xs().text_color(p.dim).child(l.at.as_option().map(|t| w::clock(t.seconds)).unwrap_or_default()))
+                    .child(div().flex_none().mono(TypeStyle::Caption).text_color(p.dim).child(l.at.as_option().map(|t| w::clock(t.seconds)).unwrap_or_default()))
                     .into_any_element()
             })
             .collect();
@@ -1496,22 +1496,22 @@ impl WorkflowsView {
                     .items_baseline()
                     .child(icon(state_symbol(st)).size(TypeStyle::Caption.size()).weight(FontWeight::BOLD).color(tone(&p, st)))
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(started))
-                    .child(div().text_sm().text_color(p.dim).child(format!("{} · revision {}", w::state(st), r.revision)))
-                    .when_some(waiting, |d, t| d.child(div().text_sm().text_color(p.warm).child(t)))
-                    .when(r.skipped > 0, |d| d.child(div().text_sm().text_color(p.dim).child(format!("· {} skipped over the limit", r.skipped))))
+                    .child(div().typed(TypeStyle::Subheadline, &p).text_color(p.dim).child(format!("{} · revision {}", w::state(st), r.revision)))
+                    .when_some(waiting, |d, t| d.child(div().typed(TypeStyle::Subheadline, &p).text_color(p.warm).child(t)))
+                    .when(r.skipped > 0, |d| d.child(div().typed(TypeStyle::Subheadline, &p).text_color(p.dim).child(format!("· {} skipped over the limit", r.skipped))))
                     .child(div().flex_1())
-                    .when_some(r.acts_as.as_option().filter(|m| !m.name.is_empty()), |d, m| d.child(div().text_xs().text_color(p.dim).child(format!("as {}", w::name(&format!("@{}", m.name)))))),
+                    .when_some(r.acts_as.as_option().filter(|m| !m.name.is_empty()), |d, m| d.child(div().typed(TypeStyle::Caption, &p).text_color(p.dim).child(format!("as {}", w::name(&format!("@{}", m.name)))))),
             )
             .children(lines)
             // why it failed shows once: on the step that failed, else under the run
             .when_some(r.error.clone().filter(|_| !failed_step), |d, e| {
-                d.child(div().text_sm().text_color(if st == Some(State::STATE_FAILED) { p.alert } else { p.dim }).child(w::step_line(&e)))
+                d.child(div().typed(TypeStyle::Subheadline, &p).text_color(if st == Some(State::STATE_FAILED) { p.alert } else { p.dim }).child(w::step_line(&e)))
             })
             .child(
                 div()
                     .id(("workflow-run-event", i))
                     .relative()
-                    .text_sm()
+                    .typed(TypeStyle::Subheadline, &p)
                     .font_weight(FontWeight::MEDIUM)
                     .cursor_pointer()
                     .child(track(&self.rects, A_RUN_EVENT + i as u64))
@@ -1545,7 +1545,7 @@ impl WorkflowsView {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .child(div().text_sm().text_color(p.dim).child(summary))
+            .child(div().typed(TypeStyle::Subheadline, &p).text_color(p.dim).child(summary))
             .when(n == 0, |d| d.child(div().text_color(p.dim).child("Its trigger hasn't seen anything this week.")))
             .children(rows)
             .into_any_element()
@@ -1585,12 +1585,12 @@ impl WorkflowsView {
                     .items_baseline()
                     .child(div().text_color(if e.matched { p.done } else { p.dim }).child(if e.matched { "●" } else { "○" }))
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(at))
-                    .child(div().text_sm().text_color(p.dim).child(if e.matched { "matched" } else { "didn't match the filter" }))
+                    .child(div().typed(TypeStyle::Subheadline, &p).text_color(p.dim).child(if e.matched { "matched" } else { "didn't match the filter" }))
                     .when_some(run_word, |d, (t, c)| {
                         d.child(
                             div()
                                 .id(("workflow-event-run", i))
-                                .text_sm()
+                                .typed(TypeStyle::Subheadline, &p)
                                 .text_color(c)
                                 .cursor_pointer()
                                 .child(format!("· {t} ›"))
@@ -1600,9 +1600,9 @@ impl WorkflowsView {
                                 })),
                         )
                     })
-                    .when(e.matched && run.is_none() && e.run.is_set(), |d| d.child(div().text_sm().text_color(p.dim).child("· its run is past the last 50"))),
+                    .when(e.matched && run.is_none() && e.run.is_set(), |d| d.child(div().typed(TypeStyle::Subheadline, &p).text_color(p.dim).child("· its run is past the last 50"))),
             )
-            .child(div().text_sm().text_color(p.dim).truncate().child(if open { "▾ ".to_string() } else { "▸ ".to_string() } + &gist))
+            .child(div().typed(TypeStyle::Subheadline, &p).text_color(p.dim).truncate().child(if open { "▾ ".to_string() } else { "▸ ".to_string() } + &gist))
             .when(open, |d| d.child(json_lines(&json, &p)))
             .on_click(cx.listener(move |v, _, _, cx| {
                 v.area = Area::Detail;
@@ -1630,8 +1630,8 @@ fn json_lines(v: &serde_json::Value, p: &Palette) -> AnyElement {
         .p(rems(0.5))
         .rounded(rems(0.375))
         .bg(p.top)
-        .font_family("Menlo")
-        .text_xs()
+        .mono(TypeStyle::Caption)
+        
         .children(w::lines(v).into_iter().map(|l| div().child(SharedString::from(l))))
         .into_any_element()
 }
@@ -1675,7 +1675,7 @@ impl Render for WorkflowsView {
             .size_full()
             .child(track(&self.rects, A_ROOT))
             .child(div().flex().flex_1().min_h_0().child(list).child(detail))
-            .when(!status.is_empty(), |d| d.child(div().px(rems(0.75)).py(rems(0.25)).border_t_1().border_color(p.edge).text_xs().text_color(p.warm).child(status)))
+            .when(!status.is_empty(), |d| d.child(div().px(rems(0.75)).py(rems(0.25)).border_t_1().border_color(p.edge).typed(TypeStyle::Caption, &p).text_color(p.warm).child(status)))
             .children(self.ask_el(&p, cx))
             .children(self.editor_el(&p, cx))
     }
@@ -1696,7 +1696,7 @@ impl WorkflowsView {
                 .py(rems(0.25))
                 .rounded_md()
                 .cursor_pointer()
-                .text_sm()
+                .typed(TypeStyle::Subheadline, p)
                 .font_weight(if default { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
                 .bg(if default { if danger { p.alert } else { p.accent } } else { p.edge })
                 .text_color(if default { if danger { p.alert_ink } else { p.ink } } else { p.text })
@@ -1724,10 +1724,10 @@ impl WorkflowsView {
             .shadow_lg()
             .child(track(&self.rects, A_ASK))
             .child(div().font_weight(FontWeight::BOLD).child(shown.title.clone()))
-            .children(shown.words.iter().map(|t| div().text_sm().text_color(p.dim).child(t.clone())))
+            .children(shown.words.iter().map(|t| div().typed(TypeStyle::Subheadline, p).text_color(p.dim).child(t.clone())))
             .child(
                 div().id("workflow-ask-steps").flex().flex_col().gap(rems(0.25)).overflow_y_scroll().children(
-                    shown.steps.iter().enumerate().map(|(i, l)| div().relative().text_sm().child(track(&self.rects, A_ASK_LINE + i as u64)).child(l.clone())),
+                    shown.steps.iter().enumerate().map(|(i, l)| div().relative().typed(TypeStyle::Subheadline, p).child(track(&self.rects, A_ASK_LINE + i as u64)).child(l.clone())),
                 ),
             )
             .child(row);

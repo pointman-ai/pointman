@@ -709,7 +709,7 @@ impl TraceView {
                             .px_2()
                             .py(rems(0.15))
                             .rounded_md()
-                            .text_xs()
+                            .typed(TypeStyle::Caption, p)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(state_color)
                             .bg(tint(state_color, 0.15))
@@ -864,7 +864,7 @@ impl TraceView {
             .flex_none()
             .pr_2()
             .overflow_hidden()
-            .text_sm()
+            .typed(TypeStyle::Subheadline, p)
             // a guide for each level it's under
             .children((0..row.depth).map(|_| {
                 div().w(rems(1.)).h_full().flex_none().flex().justify_center().child(div().w(px(1.)).h_full().bg(p.edge))
@@ -875,7 +875,7 @@ impl TraceView {
                     .relative()
                     .w(rems(0.8))
                     .flex_none()
-                    .text_xs()
+                    .typed(TypeStyle::Caption, p)
                     .text_color(p.dim)
                     .when(row.foldable, |d| {
                         d.child(track(&self.rects, chevron_node))
@@ -897,7 +897,7 @@ impl TraceView {
                     .border_1()
                     .border_color(p.edge)
                     .bg(p.surface)
-                    .text_xs()
+                    .typed(TypeStyle::Caption, p)
                     .text_color(icon_color)
                     .child(l.glyph),
             )
@@ -914,7 +914,7 @@ impl TraceView {
                     .child(l.name.clone()),
             )
             .child(div().flex_1().min_w_0().truncate().text_color(p.dim).child(l.dim.clone()))
-            .when(l.error || l.errors_below > 0, |d| d.child(div().flex_none().text_xs().text_color(p.alert).child("▲")))
+            .when(l.error || l.errors_below > 0, |d| d.child(div().flex_none().typed(TypeStyle::Caption, p).text_color(p.alert).child("▲")))
             .when(l.running, |d| d.child(div().flex_none().size(rems(0.45)).rounded_full().bg(p.accent)))
             .children(l.count.map(|n| {
                 div()
@@ -922,7 +922,7 @@ impl TraceView {
                     .px(rems(0.35))
                     .rounded_md()
                     .bg(tint(p.text, 0.08))
-                    .text_xs()
+                    .typed(TypeStyle::Caption, p)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.dim)
                     .child(format!("+{}", model::grouped_thousands(n as i64)))
@@ -1048,15 +1048,15 @@ impl TraceView {
                     .flex_col()
                     .gap_1()
                     .child(track(&self.rects, A_CARD_IO0 + k as u64))
-                    .child(div().text_xs().text_color(p.dim).child(label.to_uppercase()))
+                    .child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(label.to_uppercase()))
                     .child(match words {
-                        Some(w) => div().text_sm().text_color(p.dim).child(w).into_any_element(),
+                        Some(w) => div().typed(TypeStyle::Subheadline, p).text_color(p.dim).child(w).into_any_element(),
                         None => div()
                             .id(("trace-card-text", k))
                             .max_h(rems(7.5))
                             .overflow_y_scroll()
-                            .font_family("Menlo")
-                            .text_xs()
+                            .mono(TypeStyle::Caption)
+                            
                             .child(text.unwrap_or_default())
                             .into_any_element(),
                     })
@@ -1269,7 +1269,7 @@ pub fn lane(p: &Palette, l: Look) -> AnyElement {
         .items_center()
         .gap_1()
         .whitespace_nowrap()
-        .text_xs()
+        .typed(TypeStyle::Caption, p)
         .text_color(label_color)
         .child(l.label.clone())
         .when(l.slowest, |d| {
@@ -1404,7 +1404,7 @@ fn axis_header(p: &Palette, axis: &Axis, lane_width: Rc<std::cell::Cell<f64>>, n
         .flex()
         .items_center()
         .h(rems(1.75))
-        .text_xs()
+        .typed(TypeStyle::Caption, p)
         .text_color(p.dim)
         // narrow: no SPAN column, the times as wide as the rows' bars (from Space.m in)
         .when(!narrow, |d| d.child(div().w(relative(0.36)).min_w(rems(14.)).max_w(rems(24.)).flex_none().pl_3().font_weight(FontWeight::SEMIBOLD).child("SPAN")))

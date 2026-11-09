@@ -2019,7 +2019,7 @@ impl SettingsView {
                 .py_1()
                 .rounded_md()
                 .cursor_pointer()
-                .text_sm()
+                .typed(TypeStyle::Subheadline, p)
                 .font_weight(if default { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
                 .bg(if default { p.alert } else { p.edge })
                 .text_color(if default { p.alert_ink } else { p.text })
@@ -2040,7 +2040,7 @@ impl SettingsView {
             .shadow_lg()
             .child(track(&self.rects, A_ASK))
             .child(div().font_weight(FontWeight::BOLD).child(rows::trace_ask(days)))
-            .child(div().text_sm().text_color(p.dim).child(rows::TRACE_ASK_WHY))
+            .child(div().typed(TypeStyle::Subheadline, p).text_color(p.dim).child(rows::TRACE_ASK_WHY))
             .child(
                 div()
                     .flex()
@@ -2100,7 +2100,7 @@ impl SettingsView {
                         .size(rems(1.125))
                         .rounded_sm()
                         .bg(p.edge)
-                        .text_xs()
+                        .typed(TypeStyle::Caption, p)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(if number.is_some() { p.dim } else { p.done })
                         .child(number.map(|n| n.to_string()).unwrap_or_else(|| "+".into())),
@@ -2112,7 +2112,7 @@ impl SettingsView {
                         .min_w_0()
                         .text_color(if number.is_some() { p.text } else { p.dim })
                         .child(div().font_weight(if number.is_some() { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).child(s.title.clone()))
-                        .when(!s.detail.is_empty(), |d| d.child(div().text_xs().text_color(p.dim).child(s.detail.clone()))),
+                        .when(!s.detail.is_empty(), |d| d.child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(s.detail.clone()))),
                 )
                 .on_click(cx.listener(move |v, ev: &gpui::ClickEvent, _, cx| {
                     if let Some(e) = v.editing.as_mut() {
@@ -2125,10 +2125,10 @@ impl SettingsView {
                 }))
                 .into_any_element()
         };
-        let heading = |t: &'static str| div().pt_2().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.dim).child(t.to_uppercase());
+        let heading = |t: &'static str| div().pt_2().typed(TypeStyle::Caption, p).font_weight(FontWeight::SEMIBOLD).text_color(p.dim).child(t.to_uppercase());
         let mut list = div().flex().flex_col().gap(rems(0.125)).child(heading("Shown"));
         if shown.is_empty() {
-            list = list.child(div().px_2().py_1().text_sm().text_color(p.dim).child("None: Today shows only the date."));
+            list = list.child(div().px_2().py_1().typed(TypeStyle::Subheadline, p).text_color(p.dim).child("None: Today shows only the date."));
         }
         for (k, s) in shown.iter().enumerate() {
             list = list.child(row(k, s, Some(k + 1)));
@@ -2152,7 +2152,7 @@ impl SettingsView {
                 .py_1()
                 .rounded_md()
                 .cursor_pointer()
-                .text_sm()
+                .typed(TypeStyle::Subheadline, p)
                 .font_weight(if default { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
                 .bg(if default { p.accent } else { p.edge })
                 .text_color(if default { p.ink } else { p.text })
@@ -2173,17 +2173,17 @@ impl SettingsView {
             .bg(p.top)
             .shadow_lg()
             .child(track(&self.rects, A_EDIT))
-            .child(div().text_lg().font_weight(FontWeight::BOLD).child("Today's sections"))
-            .child(div().text_sm().text_color(p.dim).child("What Today shows, and in what order: app.today.sections, in app.toml too"))
+            .child(div().typed(TypeStyle::Title3, p).font_weight(FontWeight::BOLD).child("Today's sections"))
+            .child(div().typed(TypeStyle::Subheadline, p).text_color(p.dim).child("What Today shows, and in what order: app.today.sections, in app.toml too"))
             .child(div().id("today-edit-list").flex_1().min_h_0().overflow_y_scroll().child(list))
-            .children(notes.into_iter().map(|n| div().text_sm().text_color(p.dim).child(n)))
+            .children(notes.into_iter().map(|n| div().typed(TypeStyle::Subheadline, p).text_color(p.dim).child(n)))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
                     .pt_2()
-                    .child(div().flex_1().text_xs().text_color(p.dim).child("↑↓ pick   ⌥↑↓ move   space hide or show"))
+                    .child(div().flex_1().typed(TypeStyle::Caption, p).text_color(p.dim).child("↑↓ pick   ⌥↑↓ move   space hide or show"))
                     .child(button("today-edit-cancel", A_EDIT_CANCEL, "Cancel", false).on_click(cx.listener(|v, _, _, cx| v.edit_cancel(cx))))
                     .child(button("today-edit-save", A_EDIT_SAVE, "Save", true).on_click(cx.listener(|v, _, _, cx| v.edit_save(cx)))),
             );
