@@ -2,13 +2,11 @@
 //! one row to the next dirties this small view and the window's root, and leaves the cached thread view (and its
 //! 15 ms of layout) alone. Before, each row's `.hover()` styling notified the whole `ThreadView`.
 
-use std::rc::Rc;
-
-use gpui::{App, Bounds, Context, IntoElement, Pixels, Render, SharedString, Window, anchored, deferred, div, point, prelude::*};
+use gpui::{Bounds, Context, IntoElement, Pixels, Render, SharedString, Window, anchored, deferred, div, point, prelude::*};
 use next_theme::palette;
 use next_theme::tokens::{Space, TypeStyle, Typed, alpha, pt};
 
-use crate::ctx::PostEvent;
+use crate::ctx::{Emit, PostEvent};
 use crate::post::{COLUMN, FACE};
 use crate::text::with_alpha;
 
@@ -30,7 +28,7 @@ pub const QUICK_REACTIONS: [&str; 4] = ["👍", "👀", "✅", "❤️"];
 pub struct RowHover {
     row: Option<HoverRow>,
     /// where a quick reaction goes: the thread's events (`ThreadView::on_event`)
-    emit: Option<Rc<dyn Fn(PostEvent, &mut App)>>,
+    emit: Option<Emit>,
 }
 
 impl RowHover {
@@ -39,7 +37,7 @@ impl RowHover {
     }
 
     /// what a quick reaction's click asks, and of whom
-    pub fn set_emit(&mut self, emit: Rc<dyn Fn(PostEvent, &mut App)>) {
+    pub fn set_emit(&mut self, emit: Emit) {
         self.emit = Some(emit);
     }
 
@@ -89,7 +87,7 @@ impl Render for RowHover {
 /// Slack's way, as MessageRow has it (MessageViews.swift:393): the quick reactions in a small bar over the post's
 /// top corner, on the surface with a hairline and a soft shadow. At the row's top, inside it, so reaching for it keeps
 /// the post hovered. (Its ⋯ menu waits for Next's post menu.)
-fn actions(post: &str, emit: Rc<dyn Fn(PostEvent, &mut App)>, p: &next_theme::Palette) -> impl IntoElement + use<> {
+fn actions(post: &str, emit: Emit, p: &next_theme::Palette) -> impl IntoElement + use<> {
     let mut bar = div()
         .absolute()
         .top(pt(-3.))

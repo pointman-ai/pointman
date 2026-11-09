@@ -43,6 +43,9 @@ pub struct TextRegion {
 
 pub type TextMap = Rc<RefCell<Vec<TextRegion>>>;
 
+/// where a post's events go: the app answers them (`ThreadView::on_event`)
+pub type Emit = Rc<dyn Fn(PostEvent, &mut App)>;
+
 /// What a click changes without asking the board: the tab in front, a list shown in full, a table's rows.
 #[derive(Default)]
 pub struct UiState {
@@ -64,7 +67,7 @@ pub struct PostCtx {
     /// the item h/l have ringed (ring.rs): its post's id and its own
     pub ring: RefCell<Option<(String, String)>>,
     images: RefCell<HashMap<String, Option<Arc<gpui::Image>>>>,
-    pub on_event: Rc<dyn Fn(PostEvent, &mut App)>,
+    pub on_event: Emit,
     /// asks the list to measure post `index` again (its height changed: a tab, "Show all")
     pub refresh: Rc<dyn Fn(usize, &mut App)>,
 }

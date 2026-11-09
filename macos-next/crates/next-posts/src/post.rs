@@ -45,7 +45,7 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
     let (ctx, post) = (&item.ctx, &item.post);
     let base = base_of(item.index);
     ctx.seen.borrow_mut().insert(base, item.index);
-    let bx = Bx { ctx, p: &p, post: &post.id, base, index: item.index };
+    let bx = Bx { ctx, p, post: &post.id, base, index: item.index };
     let at = post.created_at.as_option().map(|t| t.seconds).unwrap_or(0);
     let author = post.author.as_option();
     let handle = author.map(|a| ctx.member_handle(&a.id, &a.name)).unwrap_or_default();
@@ -60,14 +60,14 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
         .flex()
         .items_baseline()
         .gap(pt(6.))
-        .child(div().typed(TypeStyle::Headline, &p).child(name.clone()))
-        .when(robot, |d| d.child(tag(&p, "BOT")))
+        .child(div().typed(TypeStyle::Headline, p).child(name.clone()))
+        .when(robot, |d| d.child(tag(p, "BOT")))
         .child(div().mono(TypeStyle::Caption).text_color(p.dim).child(fmt::clock(at)))
-        .when(post.edited_at.as_option().is_some(), |d| d.child(div().typed(TypeStyle::Caption2, &p).text_color(p.faint).child("edited")));
+        .when(post.edited_at.as_option().is_some(), |d| d.child(div().typed(TypeStyle::Caption2, p).text_color(p.faint).child("edited")));
 
     // its tasks and links show while it's selected; at rest a post has its author, time, words and blocks
     // (MessageViews.swift:244)
-    let chips = if item.selected { chips(item, &p) } else { vec![] };
+    let chips = if item.selected { chips(item, p) } else { vec![] };
     // pinned: its mark over its words, and its tint down its leading edge (PostPins.swift's PinMark)
     let pinned = ctx.board.borrow().pinned(&post.id);
     let mut body = div().flex().flex_col().gap(pt(5.)).flex_1().min_w_0();
@@ -77,7 +77,7 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
                 .flex()
                 .items_center()
                 .gap(pt(Space::XS))
-                .typed(TypeStyle::Caption, &p)
+                .typed(TypeStyle::Caption, p)
                 .child(icon("pin.fill").size(TypeStyle::Caption.size()).weight(FontWeight::MEDIUM).color(p.pinned))
                 .child(div().text_color(p.dim).child(pin_words(side))),
         );
@@ -97,7 +97,7 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
                 .flex()
                 .gap(pt(6.))
                 .items_center()
-                .typed(TypeStyle::Footnote, &p)
+                .typed(TypeStyle::Footnote, p)
                 .cursor_pointer()
                 .child(div().flex_none().w(pt(2.)).h(pt(14.)).rounded(pt(1.)).bg(p.faint))
                 .child(icon("arrowshape.turn.up.left").size(TypeStyle::Caption2.size()).weight(FontWeight::SEMIBOLD).color(p.faint))
@@ -142,7 +142,7 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
                 .id(SharedString::from(format!("{}-fold", post.id)))
                 .relative()
                 // PostBody.swift:133: footnote semibold, in the accent
-                .typed(TypeStyle::Footnote, &p)
+                .typed(TypeStyle::Footnote, p)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.accent)
                 .cursor_pointer()
@@ -156,7 +156,7 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
     }
     if let Some(a) = &item.activity {
         if !a.reactions.is_empty() {
-            body = body.child(reactions(item, &p, base));
+            body = body.child(reactions(item, p, base));
         }
         if let Some(side) = a.side.as_option().filter(|s| s.count > 0 && !item.in_side) {
             // "3 replies · 1 new ›" and nothing else (MessageViews.swift:532's QuietSideLine): who replied is in its
@@ -170,7 +170,7 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
                     .items_center()
                     .gap(pt(Space::XS))
                     .py(pt(2.))
-                    .typed(TypeStyle::Footnote, &p)
+                    .typed(TypeStyle::Footnote, p)
                     .cursor_pointer()
                     .child(track(&ctx.rects, base + OFF_SIDE))
                     .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.accent).child(if side.count == 1 { "1 reply".to_string() } else { format!("{} replies", side.count) }))
@@ -185,7 +185,7 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
     // keeps its time, shown on hover (hover.rs draws it)
     let gutter = if item.show_header {
         let ringed = ring::is_ringed(ctx, &post.id, "author");
-        face(&handle, &name, agent, FACE, &p).when(ringed, |d| d.child(ring::mark(ctx, &p, !agent))).into_any_element()
+        face(&handle, &name, agent, FACE, p).when(ringed, |d| d.child(ring::mark(ctx, p, !agent))).into_any_element()
     } else {
         div()
             .flex_none()
@@ -219,9 +219,9 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
             .w_full()
             .flex()
             .flex_col()
-            .when_some(day.as_ref(), |d, day| d.child(day_line(day, &p)))
+            .when_some(day.as_ref(), |d, day| d.child(day_line(day, p)))
             .child(row)
-            .when_some(replies, |d, n| d.child(replies_line(n, &p)))
+            .when_some(replies, |d, n| d.child(replies_line(n, p)))
             .into_any_element(),
     }
 }
@@ -414,12 +414,12 @@ fn reactions(item: &PostItem, p: &Palette, base: u64) -> AnyElement {
                 .border_color(if mine { alpha(p.accent, 0.6) } else { alpha(p.text, 0.0) })
                 .bg(if mine { alpha(p.accent, 0.18) } else { alpha(p.dim, 0.12) })
                 .cursor_pointer()
-                .typed(TypeStyle::Body, &p)
+                .typed(TypeStyle::Body, p)
                 // one line: Geist's own height (body's 1.55 is the room between lines)
                 .line_height(gpui::relative(1.3))
                 .child(track(&ctx.rects, node))
                 .child(r.emoji.clone())
-                .child(div().typed(TypeStyle::Caption, &p).font_weight(FontWeight::SEMIBOLD).child(r.by.len().to_string()))
+                .child(div().typed(TypeStyle::Caption, p).font_weight(FontWeight::SEMIBOLD).child(r.by.len().to_string()))
                 .on_click(move |_, _, cx| c2.emit(PostEvent::React { post: post.clone(), emoji: emoji.clone() }, cx)),
         );
     }

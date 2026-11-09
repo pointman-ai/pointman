@@ -468,11 +468,11 @@ impl Render for ThreadView {
         // one line is its row; more fold into the pill, their rows above it while it's open
         let status = if status::folds(&self.status) {
             let open = status::pill_open(cx, &self.ctx.thread, &self.status);
-            let mut rows = if open { status::status_rows(&self.status, &self.ctx, &p) } else { vec![] };
-            rows.push(status::pill(&self.status, open, &self.ctx, &p));
+            let mut rows = if open { status::status_rows(&self.status, &self.ctx, p) } else { vec![] };
+            rows.push(status::pill(&self.status, open, &self.ctx, p));
             rows
         } else {
-            status::status_rows(&self.status, &self.ctx, &p)
+            status::status_rows(&self.status, &self.ctx, p)
         };
         div()
             .relative()
@@ -492,14 +492,14 @@ impl Render for ThreadView {
                     .bg(p.top)
                     .border_b_1()
                     .border_color(p.edge)
-                    .child(div().typed(TypeStyle::Title2, &p).font_weight(gpui::FontWeight::BOLD).line_clamp(2).child(title))
+                    .child(div().typed(TypeStyle::Title2, p).font_weight(gpui::FontWeight::BOLD).line_clamp(2).child(title))
                     .child(
                         div()
                             .flex()
                             .flex_wrap()
                             .items_center()
                             .gap(pt(6.))
-                            .typed(TypeStyle::Callout, &p)
+                            .typed(TypeStyle::Callout, p)
                             .text_color(p.dim)
                             .child(where_)
                             .when(archived, |d| {
@@ -510,7 +510,7 @@ impl Render for ThreadView {
                                         .py(pt(2.))
                                         .rounded_full()
                                         .bg(alpha(p.dim, 0.12))
-                                        .typed(TypeStyle::Caption, &p)
+                                        .typed(TypeStyle::Caption, p)
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .child("Archived"),
                                 )
