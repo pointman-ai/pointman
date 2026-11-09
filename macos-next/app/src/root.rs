@@ -12,7 +12,7 @@ use gpui::{
     size,
 };
 use next_actions::{Keys, Outcome, Stroke};
-use next_board::{SharedBoard, Thread};
+use next_board::SharedBoard;
 use next_theme::settings::Settings;
 use next_theme::tokens::{Fill, Parts, Radius, Shell, Space, TypeStyle, Typed, alpha, label, pt};
 use next_theme::{palette, zoom};
@@ -32,6 +32,12 @@ use crate::thread;
 /// the panels right of the list (a child of this module: it reaches the window's fields)
 #[path = "panels.rs"]
 pub mod panels;
+/// the middle column's list of threads, drawn as the Swift app's ThreadListView (a child of this module: it reaches the
+/// window's fields)
+#[path = "list.rs"]
+pub mod list;
+#[path = "list_panels.rs"]
+pub mod list_panels;
 #[path = "refs.rs"]
 pub mod refs;
 /// Jump To… (⌘K), a sheet over the window (a child of this module: it reaches the window's fields)
@@ -79,20 +85,22 @@ pub enum Area {
     Thread,
 }
 
-/// A row of the middle column: a thread, or (a project's) a task.
-#[derive(Clone, Debug, PartialEq)]
+/// A row of the middle column: a thread, or (a project's) a task. A thread's is made by `Item::of` (list.rs).
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Item {
     pub thread: Option<String>,
     pub title: String,
     pub sub: String,
     pub unread: i32,
     pub mentions: i32,
-}
-
-impl Item {
-    fn of(t: &Thread) -> Item {
-        Item { thread: Some(t.id.clone()), title: t.title.clone(), sub: t.preview.clone().unwrap_or_default(), unread: t.unread, mentions: t.mentions }
-    }
+    /// when it last moved (its last post, else its start), in seconds since 1970; 0: not known
+    pub at: i64,
+    pub replies: i32,
+    /// files on its first post
+    pub files: i32,
+    /// the folder or file it's auto-synced from
+    pub sync: Option<String>,
+    pub archived: bool,
 }
 
 pub struct Root {
@@ -136,6 +144,10 @@ pub struct Root {
     pub place: Place,
     pub items: Vec<Item>,
     pub item_ix: Option<usize>,
+    /// the thread row under the pointer (ThreadListView.swift:415 `.onHover { hovering = $0 }`): its details show
+    pub hovered_item: Option<usize>,
+    /// the Inbox and Needs you panels' own state (For you or Pinned, the picked row), by their panels' keys
+    pub list_panels: list_panels::ListPanels,
     pub items_list: ListState,
     pub posts: Vec<thread::Row>,
     pub post_ix: Option<usize>,
@@ -273,6 +285,8 @@ impl Root {
             place: Place::Today,
             items: vec![],
             item_ix: None,
+            hovered_item: None,
+            list_panels: Default::default(),
             items_list: ListState::new(0, ListAlignment::Top, px(300.)),
             posts: vec![],
             post_ix: None,
@@ -350,20 +364,20 @@ impl Root {
     /// The middle column's rows for a place: its threads (a project's: its tasks).
     fn place_items(&self, place: &Place) -> Vec<Item> {
         let b = self.board.borrow();
+        let me = b.me();
+        let of = |t: &next_board::Thread| Item::of(t, &*b, &me);
         match place {
-            Place::Today | Place::NeedsYou => b.needs_you().iter().map(Item::of).collect(),
-            Place::Inbox => b.inbox().iter().map(Item::of).collect(),
+            Place::Today | Place::NeedsYou => b.needs_you().iter().map(of).collect(),
+            Place::Inbox => b.inbox().iter().map(of).collect(),
             Place::Traces | Place::Telemetry | Place::Projects | Place::Files | Place::Workflows | Place::Terminals => vec![],
-            Place::Channel(id) => b.threads(id).iter().map(Item::of).collect(),
+            Place::Channel(id) => b.threads(id).iter().map(of).collect(),
             Place::Project(key) => b
                 .tasks(key)
                 .iter()
                 .map(|t| Item {
                     thread: None,
                     title: format!("{}  {}", t.r#ref, t.work.as_option().map(|w| w.title.clone()).unwrap_or_default()),
-                    sub: String::new(),
-                    unread: 0,
-                    mentions: 0,
+                    ..Item::default()
                 })
                 .collect(),
         }
@@ -442,10 +456,22 @@ impl Root {
                 _ => {}
             }
         }
+        self.reload_list_panels(cx);
         self.refresh_rows();
         let open = self.current_thread();
+        // the middle column keeps your place (VEL-64): scrolled down it, the thread at its top stays there; at its top,
+        // it stays at the top, where new threads come in
+        let top = self.items_list.logical_scroll_top();
+        let place = (top.item_ix > 0 || top.offset_in_item > px(0.))
+            .then(|| self.items.get(top.item_ix).and_then(|i| i.thread.clone()).map(|t| (t, top.offset_in_item)))
+            .flatten();
         self.items = self.place_items(&self.place.clone());
         self.items_list.reset(self.items.len());
+        if let Some((thread, offset_in_item)) = place {
+            if let Some(item_ix) = self.items.iter().position(|i| i.thread.as_ref() == Some(&thread)) {
+                self.items_list.scroll_to(ListOffset { item_ix, offset_in_item });
+            }
+        }
         self.item_ix = open.as_ref().and_then(|id| self.items.iter().position(|i| i.thread.as_ref() == Some(id)));
         if let Some(id) = open {
             let before = self.posts.len();
@@ -1256,6 +1282,18 @@ impl Root {
                 }
                 true
             }
+            // Mark All Read (ThreadListView.swift:102, the list's toolbar): every thread in the list with something new;
+            // false with nothing to mark
+            "list.mark_all_read" => {
+                let unread: Vec<String> = self.items.iter().filter(|i| i.unread > 0).filter_map(|i| i.thread.clone()).collect();
+                for t in &unread {
+                    self.board.borrow_mut().read(t);
+                }
+                if !unread.is_empty() {
+                    self.refresh_rows();
+                }
+                !unread.is_empty()
+            }
             "thread.mark_channel_read" | "list.mark_read" => {
                 if let Some(t) = self.current_thread() {
                     self.board.borrow_mut().read(&t);
@@ -1838,17 +1876,34 @@ impl Root {
             .border_r_1()
             .border_color(p.edge)
             .child(track(&self.rects, A_THREADS))
-            // Today is its own screen in this column (its title its own), as the Swift app's content column has it
+            // its part of the toolbar (list.rs): Today's has its title only, as `.navigationTitle("Today")` gives it
+            // (Today.swift:213) with no buttons of its own on the Mac (MainWindow.swift:140)
+            .child(self.list_toolbar(&p, cx))
+            // Today is its own screen in this column, as the Swift app's content column has it
             .when(self.place == Place::Today, |d| d.child(div().flex_1().min_h_0().w_full().child(self.today.clone())))
             .when(self.place != Place::Today, |d| {
-                d.child(div().px_3().py_2().font_weight(gpui::FontWeight::SEMIBOLD).child(self.place_title()))
-                    .child(list(self.items_list.clone(), move |ix, _, cx| me.update(cx, |v, cx| v.item_row(ix, cx))).flex_1().w_full())
+                let empty = self.list_empty(cx);
+                let stale = self.list_stale(&p, cx);
+                // a refresh that failed over what's still shown, the room under the toolbar, the channel's topic over its
+                // rows, then the rows, or why there are none (list.rs)
+                d.children(stale)
+                    .child(self.list_top())
+                    .children(self.list_header(&p))
+                    .when_some(empty, |d, e| d.child(div().flex_1().min_h_0().w_full().child(e)))
+                    .when(!self.items.is_empty(), |d| {
+                        d.child(list(self.items_list.clone(), move |ix, _, cx| me.update(cx, |v, cx| v.item_row(ix, cx))).flex_1().w_full())
+                    })
             })
+            .children(self.list_keys_edge(&p))
             .into_any_element()
     }
 
     fn item_row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let Some(t) = self.items.get(ix) else { return div().into_any_element() };
+        // a thread's row as the Swift app draws it (list.rs); a project's task as before
+        if t.thread.is_some() {
+            return self.thread_row(ix, cx);
+        }
         let p = palette(cx).clone();
         let on = Some(ix) == self.item_ix;
         div()
@@ -2000,7 +2055,7 @@ impl Render for Root {
         });
         let mid_sig = sig(&|h| {
             use std::hash::Hasher;
-            h.write(format!("{:?}|{:?}|{:?}|{}", self.items, self.item_ix, self.area == Area::List, self.place_title()).as_bytes())
+            h.write(format!("{:?}|{:?}|{:?}|{}|{}", self.items, self.item_ix, self.area == Area::List, self.place_title(), self.list_sig()).as_bytes())
         });
         let column = |col: &Entity<Column>, sig: u64, width: f32, cx: &mut Context<Self>| {
             let changed = Column::show(col, sig, cx);
@@ -2731,9 +2786,187 @@ fn today_place(link: &str) -> Option<Place> {
 mod tests {
     use super::*;
     use gpui::{Keystroke, TestAppContext};
+    use next_board::ListLoad;
 
     fn ids(cx: &mut gpui::VisualTestContext, window: gpui::WindowId) -> Vec<u64> {
         cx.update(|_, cx| a11y::nodes(cx, window).iter().map(|(id, _)| id.0).collect())
+    }
+
+    /// A thread row under the pointer shows its number and counts (ThreadListView.swift:418, showsDetails = hovering ||
+    /// selected), from the row's own hover kept on Root. Moving from row to row draws each frame without a panic: the
+    /// details were a group_hover style before, and gpui works a style out again between prepaint and paint.
+    #[gpui::test]
+    fn the_thread_row_under_the_pointer_shows_its_details(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(next_board::fixture(), Settings::default(), window, cx)
+        });
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+        };
+        root.update(cx, |r, _| {
+            let channel = sidebar::channel_order(&r.rows).into_iter().find(|c| r.board.borrow().threads(c).len() >= 3).expect("a channel");
+            r.open_place(Place::Channel(channel));
+        });
+        draw(cx);
+        let row = |cx: &mut gpui::VisualTestContext, ix: u64| root.read_with(cx, |r, _| r.rects.borrow().get(&(A_THREAD_ROW + ix)).copied()).expect("the row");
+        assert_eq!(root.read_with(cx, |r, _| r.hovered_item), None);
+        // the middle column is a cached view: a row's hover has to change its signature, or the details never draw
+        let sig = |cx: &mut gpui::VisualTestContext| root.read_with(cx, |r, _| r.list_sig());
+        let mut was = sig(cx);
+        for ix in [1usize, 2, 1] {
+            let at = row(cx, ix as u64).center();
+            cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+            draw(cx);
+            assert_eq!(root.read_with(cx, |r, _| r.hovered_item), Some(ix), "row {ix} under the pointer");
+            let now = sig(cx);
+            assert_ne!(now, was, "row {ix}'s hover redraws the column");
+            was = now;
+        }
+        // off the list: no row's details
+        cx.simulate_mouse_move(gpui::point(gpui::px(1.), gpui::px(1.)), None, gpui::Modifiers::none());
+        draw(cx);
+        assert_eq!(root.read_with(cx, |r, _| r.hovered_item), None, "off the rows");
+        assert_ne!(sig(cx), was, "and its going redraws it");
+    }
+
+    fn list_window(cx: &mut TestAppContext, board: SharedBoard) -> (Entity<Root>, &mut gpui::VisualTestContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(board, Settings::default(), window, cx)
+        })
+    }
+
+    fn list_draw(cx: &mut gpui::VisualTestContext) {
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.run_until_parked();
+    }
+
+    /// A thread row's second line (ThreadListView.swift:446): its newest post as "Airlane: Notarised and live.", "You: …"
+    /// for yours, as one plain line; with no reply yet, how the thread starts.
+    #[gpui::test]
+    fn a_thread_rows_second_line_says_who_said_its_last_post(cx: &mut TestAppContext) {
+        let board = next_board::fixture();
+        let (root, cx) = list_window(cx, board.clone());
+        let line = |cx: &mut gpui::VisualTestContext, t: &str| {
+            root.update(cx, |r, _| r.open_place(Place::Channel("ch_3".into())));
+            root.read_with(cx, |r, _| r.items.iter().find(|i| i.thread.as_deref() == Some(t)).map(|i| i.sub.clone())).expect("its row")
+        };
+        assert_eq!(line(cx, "thr_31001"), "Airlane: Notarised and live.");
+        let starts = board.borrow().threads("ch_3").iter().find(|t| t.id == "thr_31002").and_then(|t| t.preview.clone()).expect("a preview");
+        assert_eq!(line(cx, "thr_31002"), super::list::flatten(&starts), "no reply yet: how it starts");
+        assert!(board.borrow_mut().reply("thr_31002", "**In** Settings, under Nodes.\nMore to come.").is_some());
+        assert_eq!(line(cx, "thr_31002"), "You: In Settings, under Nodes.", "yours, its first line, plain");
+        list_draw(cx);
+    }
+
+    /// A channel's list says how far core has got with its threads (LoadStates.swift): Loading… and LoadFailedView with
+    /// no rows ("Can't load" in core's words, or "You're offline"), "No threads yet" once loaded; over rows it couldn't
+    /// refresh, StaleBanner. Each draws.
+    #[gpui::test]
+    fn a_channels_list_says_whether_its_threads_are_loading_or_failed(cx: &mut TestAppContext) {
+        // (rows, what's in their place, the banner over them) for a channel whose threads' load is `load`; no channel:
+        // a new one, with no threads (every channel of the fixture has some)
+        let shown = |cx: &mut TestAppContext, ch: Option<&str>, load: ListLoad| {
+            let mut id = ch.unwrap_or_default().to_string();
+            let board = next_board::fixture_with(|b| {
+                if ch.is_none() {
+                    id = next_board::Board::create_channel(b, "quiet", None).expect("a new channel").id;
+                }
+                b.loads.insert(format!("threads:{id}"), load.clone());
+            });
+            assert!(ch.is_some() || board.borrow().threads(&id).is_empty(), "{id} has no threads");
+            let (root, cx) = list_window(cx, board);
+            root.update(cx, |r, _| r.open_place(Place::Channel(id.clone())));
+            assert_eq!(root.read_with(cx, |r, _| r.list_load()), load);
+            let got = root.update(cx, |r, cx| (r.items.len(), r.list_empty(cx).is_some(), r.list_stale(&palette(cx).clone(), cx).is_some()));
+            list_draw(cx);
+            got
+        };
+        let refused = ListLoad::Failed { why: "page.limit: 1 to 100".into(), offline: false };
+        let offline = ListLoad::Failed { why: "can't reach https://pointman.ai".into(), offline: true };
+        // rows core couldn't refresh: they stay, with the banner over them
+        assert_eq!(shown(cx, Some("ch_3"), refused.clone()), (3, false, true));
+        assert_eq!(shown(cx, Some("ch_3"), offline.clone()), (3, false, true));
+        assert_eq!(shown(cx, Some("ch_3"), ListLoad::Loaded), (3, false, false), "as core has them");
+        // no rows: Loading…, Can't load, You're offline, No threads yet; never the banner
+        for load in [ListLoad::Loading, refused, offline, ListLoad::Loaded] {
+            assert_eq!(shown(cx, None, load.clone()), (0, true, false), "{load:?}");
+        }
+    }
+
+    /// Mark All Read (ThreadListView.swift:102): every thread in the list with something new is read; with nothing new
+    /// it does nothing.
+    #[gpui::test]
+    fn mark_all_read_reads_every_thread_in_the_list(cx: &mut TestAppContext) {
+        let (root, cx) = list_window(cx, next_board::fixture());
+        let unread = |cx: &mut gpui::VisualTestContext| {
+            root.update(cx, |r, _| r.open_place(Place::Channel("ch_2".into())));
+            root.read_with(cx, |r, _| r.items.iter().filter(|i| i.unread > 0).count())
+        };
+        assert!(unread(cx) > 0, "the fixture's #pm-velocity has something new");
+        let run = |cx: &mut gpui::VisualTestContext| cx.update(|window, cx| root.update(cx, |r, cx| r.run("list.mark_all_read", window, cx)));
+        assert!(run(cx));
+        assert_eq!(unread(cx), 0);
+        assert!(!run(cx), "nothing left to mark");
+    }
+
+    /// Inbox and Needs you as panels (MainWindow.swift:733-743): a row per thread, saying why it's there as InboxWhy
+    /// words it (a direct message, a mention of you, else new; Needs you's all waiting on you), where, who said its last
+    /// post and what, with the thread's number as Swift's Text prints it.
+    #[gpui::test]
+    fn the_inbox_and_needs_you_panels_say_why_each_thread_is_there(cx: &mut TestAppContext) {
+        use super::list_panels::Which;
+        let (root, cx) = list_window(cx, next_board::fixture());
+        let mut inbox = root.read_with(cx, |r, _| r.panel_rows(Which::Inbox));
+        inbox.sort_by(|a, b| a.thread.cmp(&b.thread));
+        let said: Vec<(&str, String, &str)> = inbox.iter().map(|r| (r.thread.as_str(), r.kind(), r.symbol())).collect();
+        assert_eq!(
+            said,
+            vec![
+                ("thr_17421", "New in #pm-velocity".to_string(), "tray.fill"),
+                ("thr_28818", "Mentioned you in #pm-velocity".to_string(), "at"),
+                ("thr_31001", "New in #pm-pointman".to_string(), "tray.fill"),
+                ("thr_35001", "Direct message".to_string(), "bubble.left.fill"),
+            ],
+            "the fixture's threads with something new"
+        );
+        let row = |id: &str| inbox.iter().find(|r| r.thread == id).unwrap().clone();
+        let release = row("thr_31001");
+        assert_eq!((release.name.as_str(), release.agent, release.words.as_str()), ("Airlane", true, "Notarised and live."), "an agent's face");
+        let dm = row("thr_35001");
+        assert_eq!((dm.name.as_str(), dm.agent, dm.words.as_str(), dm.place.as_str()), ("James Briggs", false, "Thanks.", "DM"), "a person's face");
+        assert_eq!(row("thr_28818").number(), "#28,818");
+        assert_eq!(row("thr_31001").number(), "#31,001");
+
+        let mut needs: Vec<(String, &str, String)> =
+            root.read_with(cx, |r, _| r.panel_rows(Which::NeedsYou)).into_iter().map(|r| (r.thread, r.why, r.place)).collect();
+        needs.sort();
+        assert_eq!(needs, vec![("thr_28818".into(), "needs", "#pm-velocity".into()), ("thr_35001".into(), "needs", "DM".into())]);
+    }
+
+    /// Each list panel keeps its own state by its panel's key (For you or Pinned, the picked row), the Pinned list made
+    /// the first time it's shown, until the panel closes.
+    #[gpui::test]
+    fn a_list_panel_keeps_its_own_state_until_it_closes(cx: &mut TestAppContext) {
+        let (root, cx) = list_window(cx, next_board::fixture());
+        root.update(cx, |r, cx| {
+            r.inbox_panel("panel:2", cx);
+            r.needs_you_panel("panel:3", cx);
+            assert!(!r.list_panels["panel:2"].pinned, "the Inbox opens on For you");
+            assert!(r.list_panels["panel:2"].pins.is_none(), "no Pinned list until it's shown");
+            r.list_panels.get_mut("panel:2").unwrap().pinned = true;
+            r.inbox_panel("panel:2", cx);
+            assert!(r.list_panels["panel:2"].pins.is_some(), "Pinned shows the Pinned list");
+            r.drop_list_panel("panel:2");
+            assert!(!r.list_panels.contains_key("panel:2"), "gone with its panel");
+            assert!(r.list_panels.contains_key("panel:3"), "the other panel's stays");
+        });
     }
 
     /// VEL-44: the board's mode stays on the status line whenever nothing else is said there.
@@ -2748,6 +2981,61 @@ mod tests {
         assert_eq!(root.read_with(cx, |r, _| r.status_line()), "Not sent: Next is read-only (your post)");
         root.update(cx, |r, _| r.status.clear());
         assert_eq!(root.read_with(cx, |r, _| r.status_line()), "Read-only: james.pointman.network", "back once it's said");
+    }
+
+    /// VEL-64: scrolled down a channel's threads, the board changing (a new thread) keeps the thread at the top where it
+    /// was; at the top, the list stays there, where the new thread comes in. Every change once put it back at its top.
+    #[gpui::test]
+    fn scrolled_down_a_channels_threads_the_board_changing_keeps_your_place(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        for i in 0..40 {
+            board.borrow_mut().start_thread("ch_2", &format!("thread {i}"), "words").unwrap();
+        }
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx)
+        });
+        cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+        };
+        let top = |cx: &mut gpui::VisualTestContext| {
+            root.read_with(cx, |r, _| {
+                let t = r.items_list.logical_scroll_top();
+                (r.items.get(t.item_ix).and_then(|i| i.thread.clone()), t.offset_in_item)
+            })
+        };
+        root.update(cx, |r, _| r.open_place(Place::Channel("ch_2".into())));
+        draw(cx);
+        let first = top(cx);
+        root.update(cx, |r, cx| {
+            r.items_list.scroll_by(px(900.));
+            cx.notify();
+        });
+        draw(cx);
+        let was = top(cx);
+        assert!(was.0.is_some() && was != first, "scrolled down: {was:?}");
+        let version = board.borrow().version();
+        board.borrow_mut().start_thread("ch_2", "the newest", "words").unwrap();
+        assert!(board.borrow().version() > version, "the board changed");
+        root.update(cx, |r, cx| r.sync_board(cx));
+        draw(cx);
+        assert_eq!(top(cx), was, "the same thread at the top");
+        // at the top: the new thread shows there
+        root.update(cx, |r, cx| {
+            r.items_list.scroll_to(ListOffset { item_ix: 0, offset_in_item: px(0.) });
+            cx.notify();
+        });
+        draw(cx);
+        board.borrow_mut().start_thread("ch_2", "newer still", "words").unwrap();
+        root.update(cx, |r, cx| r.sync_board(cx));
+        draw(cx);
+        let now = top(cx);
+        assert_eq!(now.1, px(0.), "at the top");
+        assert_eq!(root.read_with(cx, |r, _| r.items.first().and_then(|i| i.thread.clone())), now.0, "the newest first, shown");
     }
 
     /// VEL-61: a click into a thread draws its posts in the click's own frame. The posts view is cached and pointed at
