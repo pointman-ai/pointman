@@ -286,22 +286,16 @@ impl Root {
             .when(t.replies > 0, |d| d.child(format!("{} {}", glyph("bubble.left"), t.replies)))
             .when(t.files > 0, |d| d.child(format!("{} {}", glyph("paperclip"), t.files)));
 
-        div()
-            .id(("item-row", ix))
-            .group(ROW)
+        let row = div()
             .relative()
             .flex()
             .items_start()
             .gap(pt(Space::S))
-            .mx(pt(Shell::ROW_INSET))
-            .my(px(1.))
             .px(pt(Space::S - 2.))
             .py(pt(Space::XS + 3.))
             .rounded(pt(Radius::CONTROL))
-            .cursor_pointer()
             .when(on, |d| d.bg(pick))
             .when(t.archived, |d| d.opacity(0.6))
-            .child(track(&self.rects, A_THREAD_ROW + ix as u64))
             // the one dot for new: there or not, it keeps its room, so every title starts in one place
             .child(div().flex_none().mt(pt((TITLE_LINE - 7.) / 2.)).size(pt(7.)).rounded_full().when(t.unread > 0, |d| d.bg(p.accent)))
             .child(
@@ -341,7 +335,19 @@ impl Root {
                             .child(details)
                             .when(t.archived, |d| d.child(archived(&p))),
                     ),
-            )
+            );
+        // the column's whole width, its inset too, is the row's to click (RowClick, ThreadListView.swift:813); the
+        // picked tint sits inside the inset (PickedRowBackground's padding)
+        div()
+            .id(("item-row", ix))
+            .group(ROW)
+            .relative()
+            .w_full()
+            .px(pt(Shell::ROW_INSET))
+            .py(px(1.))
+            .cursor_pointer()
+            .child(track(&self.rects, A_THREAD_ROW + ix as u64))
+            .child(row)
             .on_click(cx.listener(move |r, _, window, cx| {
                 r.area = Area::List;
                 r.open_item_here(ix, window, cx);
