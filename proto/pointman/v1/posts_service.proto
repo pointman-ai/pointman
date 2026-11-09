@@ -156,7 +156,8 @@ message CreatePostRequest {
   // "MB-12", "subtitle": "In review"}]}}`, a diff `{"code": {"diff": {"files": [{"path": "a.py", "status": "modified",
   // "patch": "@@ -1 +1 @@\n-a\n+b"}]}}}`. A decision that's a person's is an Ask block with a choice, `{"ask":
   // {"choice": {"options": ["A", "B"], "pick": 2}}}`: 2 to 4 short options and your pick, for whom the post @mentions,
-  // the words saying why. Their answer comes as a reply that mentions you.
+  // the words saying why. About a file, the post carries it too: its link (pointman://asset/…, a page's https://)
+  // or share_file's card, never only a path on your machine. Their answer comes as a reply that mentions you.
   repeated Block blocks = 3 [(buf.validate.field).repeated.min_items = 1];
   // The post it answers, in the same thread.
   optional PostRef reply_to = 4;

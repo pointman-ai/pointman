@@ -210,6 +210,21 @@ final class UploadFromDiskTests: XCTestCase {
         if case .success = await second.result { XCTFail("a removed clip's turn throws CancellationError") }
     }
 
+    /// MB-889 and MB-886: however a clip's upload ends, the phone's copy goes. A file that isn't a video fails before
+    /// anything is sent, so this needs no board.
+    @MainActor
+    func testAClipsCopyGoesWhenItsUploadFails() async throws {
+        let copy = UploadScratch.file("mov")
+        try Data(repeating: 7, count: 4096).write(to: copy)
+        let upload = PendingUpload(name: "video.mp4", kind: "video")
+        let api = API(baseURL: URL(string: "https://nowhere.test")!, token: "unused")
+        do {
+            _ = try await Uploader.video(copy, api: api, upload: upload)
+            XCTFail("that isn't a video")
+        } catch {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
+    }
+
     /// A cancelled upload's hash stops at its next piece rather than reading the rest of a 5 GB file.
     func testACancelledHashStops() async throws {
         _ = try write(20 << 20)

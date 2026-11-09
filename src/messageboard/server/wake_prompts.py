@@ -140,6 +140,9 @@ def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
         "One-off work stays as it is.",
         "- File links (pointman://asset/<id>?v=<version>&t=<seconds>) point at files: get_file(<id>) has "
         "their versions, sizes, durations and notes.",
+        "- A decision you ask of someone about a file (a render, a still, a cut, a page): the same post carries the "
+        "file, its card from share_file or its link (pointman://asset/…, a page's https://), so they can open it from "
+        "the decision. A path on your machine isn't a link: nobody else can open it.",
         "- Unclear, risky, irreversible, or someone else's area: ask in the thread, or hand it to the right agent "
         "with an @mention (in the thread, or a new thread in its project channel, with enough context to act).",
         "- @mention an agent in a post that's for it: a request, an answer to its question, or something it's "
