@@ -23,12 +23,12 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use gpui::{AnyElement, Context, Entity, Focusable, FontWeight, Window, div, prelude::*, rems};
+use gpui::{AnyElement, Context, Entity, Focusable, FontWeight, Rgba, Window, div, prelude::*, rems};
 use next_reply::looks;
 use next_theme::tokens::{Fill, Radius, Space, TypeStyle, alpha, pt};
 use next_board::{Member, pb};
 use next_live::sign_in;
-use next_theme::palette;
+use next_theme::{Palette, palette};
 use next_ui::accesskit::{Action as A11yAction, ActionData, ActionRequest, Node, NodeId, Role};
 use next_ui::text_input::{Changed, TextInput};
 use next_ui::track;
@@ -55,6 +55,21 @@ pub const A_SHEET_ROBOTS: u64 = 68_008;
 pub const A_SHEET_ROW0: u64 = 68_100;
 pub const A_SHEET_END: u64 = 69_000;
 const ROWS: usize = (A_SHEET_END - A_SHEET_ROW0) as usize;
+
+/// A sheet as macOS 26 draws a SwiftUI `.sheet`: on the system's sheet colour, with 26 pt corners and no edge.
+pub(crate) fn sheet_card(p: &Palette) -> gpui::Div {
+    div().relative().flex().flex_col().rounded(pt(looks::SHEET_RADIUS)).bg(looks::sheet_fill(p)).shadow_lg()
+}
+
+/// The window dimmed, as macOS dims it under a sheet, with `sheet` in its middle.
+pub(crate) fn over_window(p: &Palette, sheet: impl IntoElement) -> gpui::Div {
+    div().absolute().top_0().left_0().size_full().flex().justify_center().items_center().bg(looks::sheet_scrim(p)).child(sheet)
+}
+
+/// New Thread's Post in: a channel by its name with its #, a DM by its title (`Channel.title`, as the picker lists them)
+fn place_name(c: &next_board::Channel) -> String {
+    if next_board::is_dm(c) { next_board::title(c) } else { format!("#{}", next_board::title(c)) }
+}
 
 /// What the sheet makes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,6 +139,8 @@ pub struct Sheet {
     pub at: usize,
     /// New DM: the row picked, by handle; None: the first
     pub picked: Option<String>,
+    /// New Thread: Post in's list of channels is open
+    pub picking: bool,
     /// core's refusal of the last try, until the next
     pub error: Option<String>,
     /// the reply box had the keys: Esc gives them back to it
@@ -171,7 +188,7 @@ impl Root {
             DRAFT.with(|d| *d.borrow_mut() = (v[0].clone(), v[1].clone()));
         }
         let field = |cx: &mut Context<Self>, placeholder: &str, lines: usize| {
-            cx.new(|cx| if lines > 1 { TextInput::multiline(cx, placeholder, lines).plain() } else { TextInput::new(cx, placeholder).plain() })
+            cx.new(|cx| if lines > 1 { TextInput::multiline(cx, placeholder, lines).plain() } else { TextInput::new(cx, placeholder).plain().prompt(looks::prompt) })
         };
         let fields = match kind {
             Kind::Thread => vec![field(cx, "Title", 1), field(cx, "What's it about? @mention people or agents", 8)],
@@ -202,7 +219,7 @@ impl Root {
         self.jump = None;
         self.refs = None;
         self.status.clear();
-        self.sheet = Some(Sheet { kind, channel, fields, at: 0, picked: None, error: None, typing, deferred: None, sign_in: None });
+        self.sheet = Some(Sheet { kind, channel, fields, at: 0, picked: None, picking: false, error: None, typing, deferred: None, sign_in: None });
         cx.notify();
         true
     }
@@ -399,6 +416,15 @@ impl Root {
         cx.notify();
     }
 
+    /// New Thread's Post in: the thread goes to channel `id`; the list closes.
+    fn sheet_pick(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(s) = self.sheet.as_mut() {
+            s.channel = Some(id.to_string());
+            s.picking = false;
+        }
+        cx.notify();
+    }
+
     /// New DM's ↑↓: the next (1) or previous (-1) person in the list, from the one picked (Swift's `move`).
     fn sheet_move(&mut self, by: i32, cx: &mut Context<Self>) {
         let list: Vec<String> = self.sheet_people(cx).into_iter().map(|m| m.handle).collect();
@@ -416,7 +442,7 @@ impl Root {
     /// you type, the editing keys, ⌘Q), and nothing under the sheet acts on it.
     pub(super) fn sheet_key(&mut self, ks: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) -> Option<bool> {
         let s = self.sheet.as_ref()?;
-        let (kind, at, n) = (s.kind, s.at, s.fields.len());
+        let (kind, at, n, picking) = (s.kind, s.at, s.fields.len(), s.picking);
         let field = s.fields.get(at).cloned()?;
         // Return and Esc belong to the input method while it composes
         if field.read(cx).is_composing() {
@@ -427,6 +453,13 @@ impl Root {
         let shift = m.shift && m.number_of_modifiers() == 1;
         let cmd = m.platform && m.number_of_modifiers() == 1;
         match ks.key.as_str() {
+            // Post in's list open: Esc closes it, as a pop-up button's menu
+            "escape" if plain && picking => {
+                if let Some(s) = self.sheet.as_mut() {
+                    s.picking = false;
+                }
+                cx.notify();
+            }
             "escape" if plain => self.close_sheet(window, cx),
             "tab" if plain => self.sheet_field((at + 1) % n, window, cx),
             "tab" if shift => self.sheet_field((at + n - 1) % n, window, cx),
@@ -492,7 +525,8 @@ impl Root {
         let can = self.sheet_can_go(cx);
         let edge = looks::secondary(&p, 0.25);
         let caption = |text: String| div().text_size(TypeStyle::Caption.rems()).font_weight(FontWeight::MEDIUM).text_color(p.dim).child(text);
-        // a rounded-border field (`.textFieldStyle(.roundedBorder)`), its edge the accent while it has the keys
+        // a rounded-border field (`.textFieldStyle(.roundedBorder)`): on the sheet's own colour, its edge the text at 5%,
+        // the accent while it has the keys
         let boxed = |id: u64, f: &Entity<TextInput>, on: bool| {
             div()
                 .relative()
@@ -500,8 +534,7 @@ impl Root {
                 .py(pt(4.))
                 .rounded(pt(Radius::CHIP))
                 .border_1()
-                .border_color(if on { p.accent } else { edge })
-                .bg(p.surface)
+                .border_color(if on { p.accent } else { looks::field_edge(&p) })
                 .child(track(&self.rects, id))
                 .child(f.clone())
         };
@@ -516,8 +549,9 @@ impl Root {
                 .rounded(pt(Radius::CHIP))
                 .text_size(TypeStyle::Body.rems())
                 .when(primary && on, |d| d.cursor_pointer().bg(p.highlight).text_color(p.top))
-                .when(primary && !on, |d| d.bg(looks::quaternary(&p)).text_color(p.dim))
-                .when(!primary, |d| d.cursor_pointer().bg(looks::quaternary(&p)).text_color(p.text))
+                // a disabled one: the text at 4% under its words in tertiary (245 on white, as Swift's Post)
+                .when(primary && !on, |d| d.bg(Rgba { a: 0.04, ..p.text }).text_color(looks::tertiary(&p))) // vel63-token
+                .when(!primary, |d| d.cursor_pointer().bg(looks::control_fill(&p)).text_color(p.text))
                 .child(track(&self.rects, node))
                 .child(text.to_string())
         };
@@ -525,17 +559,98 @@ impl Root {
         body = body.child(div().text_size(TypeStyle::Title3.rems()).font_weight(FontWeight::BOLD).child(self.sheet_title()));
         match s.kind {
             Kind::Thread => {
-                let place = s.channel.as_ref().and_then(|id| self.board.borrow().channels().into_iter().find(|c| &c.id == id));
-                let place = match place {
-                    Some(c) if next_board::is_dm(&c) => format!("Post in the DM with {}", next_board::title(&c)),
-                    Some(c) => format!("Post in #{}", next_board::title(&c)),
-                    None => "No channel to post in".to_string(),
-                };
+                let channels = self.board.borrow().channels();
+                let place = s.channel.as_ref().and_then(|id| channels.iter().find(|c| &c.id == id)).map(place_name);
+                // Post in: Swift's Picker, a pop-up button with its label at the trailing edge of a column before it; a
+                // click lists the channels under it, the one it's in ticked
+                let mut popup = div()
+                    .id("sheet-where")
+                    .relative()
+                    .min_w(pt(137.))
+                    .flex()
+                    .items_center()
+                    .gap(pt(8.))
+                    .pl(pt(12.))
+                    .pr(pt(8.))
+                    .py(pt(3.))
+                    .rounded(pt(Radius::CHIP))
+                    .bg(looks::control_fill(&p))
+                    .cursor_pointer()
+                    .child(track(&self.rects, A_SHEET_WHERE))
+                    .child(div().flex_1().child(place.unwrap_or_else(|| "No channel".into())))
+                    .child(next_reply::icons::symbol("chevron.up.chevron.down", TypeStyle::Caption.size(), p.text))
+                    .on_click(cx.listener(|r, _, _, cx| {
+                        if let Some(s) = r.sheet.as_mut() {
+                            s.picking = !s.picking;
+                        }
+                        cx.notify();
+                    }));
+                if s.picking {
+                    let picked = s.channel.clone();
+                    let rows = channels.iter().enumerate().take(ROWS).map(|(pos, c)| {
+                        let (id, on) = (c.id.clone(), picked.as_deref() == Some(c.id.as_str()));
+                        div()
+                            .id(("sheet-where-row", pos))
+                            .relative()
+                            .flex()
+                            .items_center()
+                            .gap(pt(6.))
+                            .px(pt(8.))
+                            .py(pt(2.))
+                            .rounded(pt(5.))
+                            .cursor_pointer()
+                            .hover(|d| d.bg(p.accent).text_color(p.ink))
+                            .child(track(&self.rects, A_SHEET_ROW0 + pos as u64))
+                            .child(div().w(pt(12.)).flex_none().when(on, |d| d.child("\u{2713}")))
+                            .child(place_name(c))
+                            .on_click(cx.listener(move |r, _, _, cx| r.sheet_pick(&id, cx)))
+                    });
+                    let menu = div()
+                        .id("sheet-where-menu")
+                        .absolute()
+                        .top(pt(26.))
+                        .left_0()
+                        .min_w_full()
+                        .max_h(pt(300.))
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .p(pt(5.))
+                        .rounded(pt(8.))
+                        .border_1()
+                        .border_color(p.edge)
+                        .bg(looks::sheet_fill(&p))
+                        .shadow_md()
+                        .occlude()
+                        .children(rows)
+                        .on_mouse_down_out(cx.listener(|r, _, _, cx| {
+                            if let Some(s) = r.sheet.as_mut().filter(|s| s.picking) {
+                                s.picking = false;
+                                cx.notify();
+                            }
+                        }));
+                    popup = popup.child(gpui::deferred(menu).with_priority(1));
+                }
+                let post_in = div()
+                    .flex()
+                    .items_center()
+                    .gap(pt(9.))
+                    .text_size(TypeStyle::Body.rems())
+                    .child(div().w(pt(108.)).flex_none().flex().justify_end().child("Post in"))
+                    .child(popup);
                 body = body
-                    .child(div().relative().text_size(TypeStyle::Body.rems()).child(track(&self.rects, A_SHEET_WHERE)).child(place))
+                    .child(post_in)
                     .child(div().text_size(TypeStyle::Title3.rems()).child(boxed(A_SHEET_FIELD0, &s.fields[0], s.at == 0)))
-                    // the text: at least 140 pt tall, its edge 25% grey
-                    .child(div().min_h(pt(140.)).flex().flex_col().child(boxed(A_SHEET_FIELD0 + 1, &s.fields[1], s.at == 1).flex_1()))
+                    // the text: a text editor, 140 pt and its 6 pt padding each way, on the text background, its edge 25%
+                    // grey; 12 pt further down than the stack's spacing, where Swift's empty suggestion lists sit
+                    .child(
+                        div().mt(pt(12.)).min_h(pt(152.)).flex().flex_col().child(
+                            boxed(A_SHEET_FIELD0 + 1, &s.fields[1], s.at == 1)
+                                .flex_1()
+                                .bg(looks::text_field_fill(&p))
+                                .border_color(if s.at == 1 { p.accent } else { edge }),
+                        ),
+                    )
                     .child(div().relative().child(track(&self.rects, A_SHEET_NOTE)).child(caption("Files can't be attached here yet: post, then add them in the thread".into())));
             }
             Kind::Channel => {
@@ -567,7 +682,7 @@ impl Root {
                     .rounded(pt(Radius::CHIP))
                     .border_1()
                     .border_color(edge)
-                    .bg(p.surface);
+                    .bg(looks::text_field_fill(&p));
                 let first_robot = list.iter().position(is_robot);
                 for (pos, m) in list.iter().enumerate().take(ROWS) {
                     if Some(pos) == first_robot {
@@ -673,26 +788,17 @@ impl Root {
             .child(caption(hint.into()).flex_1())
             .child(button("sheet-cancel", A_SHEET_CANCEL, cancel, false, true).on_click(cx.listener(|r, _, window, cx| r.close_sheet(window, cx))))
             .when_some(go, |d, go| d.child(button("sheet-go", A_SHEET_GO, go, true, can).on_click(cx.listener(|r, _, window, cx| r.sheet_go(window, cx)))));
-        let sheet = div()
-            .relative()
+        let sheet = sheet_card(&p)
             .w(match s.kind {
                 Kind::Thread => pt(560.),
                 Kind::Channel => pt(420.),
                 Kind::Dm => pt(460.),
                 Kind::SignIn => rems(32.),
             })
-            .mt(rems(4.))
-            .flex()
-            .flex_col()
-            .rounded_lg()
-            .border_1()
-            .border_color(p.edge)
-            .bg(p.top)
-            .shadow_lg()
             .child(track(&self.rects, A_SHEET))
             .child(body.child(buttons));
         // modal, as Swift's sheets are: a click beside it reaches nothing under it
-        Some(div().id("sheet-backdrop").absolute().top_0().left_0().size_full().occlude().flex().justify_center().items_start().child(sheet).into_any_element())
+        Some(over_window(&p, sheet).id("sheet-backdrop").occlude().into_any_element())
     }
 
     /// The sheet's nodes, while it's up: a dialog, its fields (the one with the keys has the focus), core's refusal,
@@ -716,12 +822,29 @@ impl Root {
         };
         let values = self.sheet_values(cx);
         if s.kind == Kind::Thread {
-            let mut n = Node::new(Role::Label);
-            n.set_label(match &s.channel {
-                Some(id) => format!("Post in {}", self.board.borrow().channels().iter().find(|c| &c.id == id).map(next_board::title).unwrap_or_default()),
+            // Post in: a pop-up button, its channel as its value; open, its channels as menu items
+            let channels = self.board.borrow().channels();
+            let here = s.channel.as_ref().and_then(|id| channels.iter().find(|c| &c.id == id));
+            let mut n = Node::new(Role::ComboBox);
+            n.set_label(match here {
+                Some(c) => format!("Post in {}", next_board::title(c)),
                 None => "No channel to post in".into(),
             });
+            n.set_value(here.map(place_name).unwrap_or_default());
+            n.add_action(A11yAction::Click);
+            if s.picking {
+                n.set_expanded(true);
+            }
             add(A_SHEET_WHERE, n, nodes);
+            if s.picking {
+                for (pos, c) in channels.iter().enumerate().take(ROWS) {
+                    let mut item = Node::new(Role::MenuItem);
+                    item.set_label(place_name(c));
+                    item.set_selected(s.channel.as_deref() == Some(c.id.as_str()));
+                    item.add_action(A11yAction::Click);
+                    add(A_SHEET_ROW0 + pos as u64, item, nodes);
+                }
+            }
         }
         if s.kind == Kind::SignIn {
             let mut n = Node::new(Role::Label);
@@ -809,6 +932,13 @@ impl Root {
             (A11yAction::Focus, Some(i)) => s.deferred = Some(Deferred::Field(i)),
             (A11yAction::Click, _) if id == A_SHEET_CANCEL => s.deferred = Some(Deferred::Cancel),
             (A11yAction::Click, _) if id == A_SHEET_GO => s.deferred = Some(Deferred::Go),
+            (A11yAction::Click, _) if id == A_SHEET_WHERE && s.kind == Kind::Thread => s.picking = !s.picking,
+            (A11yAction::Click, _) if id >= A_SHEET_ROW0 && s.kind == Kind::Thread => {
+                let channels = self.board.borrow().channels();
+                let Some(c) = channels.get((id - A_SHEET_ROW0) as usize) else { return false };
+                let c = c.id.clone();
+                self.sheet_pick(&c, cx);
+            }
             (A11yAction::Click, _) if id >= A_SHEET_ROW0 => {
                 let list = self.sheet_people(cx);
                 let Some(m) = list.get((id - A_SHEET_ROW0) as usize) else { return false };
@@ -959,6 +1089,54 @@ mod tests {
         // the draft went with it
         press(cx, "cmd-n");
         assert_eq!(values(&root, cx), ["", ""]);
+    }
+
+    /// Post in, as Swift's Picker: a pop-up button with the channel it's in; its list has every channel, the one it's
+    /// in ticked; Esc shuts the list and not the sheet; a channel picked from it is where the thread goes.
+    #[gpui::test]
+    fn new_thread_post_in_lists_the_channels_and_posts_in_the_one_picked(cx: &mut TestAppContext) {
+        let (root, cx, fixture) = window(cx, |_| {});
+        let click = |root: &Entity<Root>, cx: &mut VisualTestContext, id: u64| {
+            let req = ActionRequest { action: A11yAction::Click, target_tree: next_ui::accesskit::TreeId::ROOT, target_node: NodeId(id), data: None };
+            let done = cx.update(|_, cx| root.update(cx, |r, cx| r.sheet_act(&req, cx)));
+            draw(cx);
+            done
+        };
+        root.update(cx, |r, _| {
+            r.open_place(Place::Channel("ch_3".into()));
+            r.area = Area::List;
+        });
+        draw(cx);
+        press(cx, "cmd-n");
+        let channels = fixture.borrow().channels();
+        let (label, value, _) = node(cx, A_SHEET_WHERE).expect("Post in's node");
+        assert_eq!((label.as_str(), value.as_str()), ("Post in pm-pointman", "#pm-pointman"));
+        assert!(node(cx, A_SHEET_ROW0).is_none(), "its list shut");
+        assert!(click(&root, cx, A_SHEET_WHERE), "a click opens its list");
+        let listed: Vec<String> = (0..channels.len()).filter_map(|i| node(cx, A_SHEET_ROW0 + i as u64).map(|n| n.0)).collect();
+        assert_eq!(listed, channels.iter().map(place_name).collect::<Vec<_>>(), "every channel");
+        let here = channels.iter().position(|c| c.id == "ch_3").unwrap();
+        let ticked = cx.update(|window, cx| {
+            next_ui::a11y::nodes(cx, window.window_handle().window_id()).into_iter().find(|(n, _)| n.0 == A_SHEET_ROW0 + here as u64).map(|(_, n)| n.is_selected())
+        });
+        assert_eq!(ticked, Some(Some(true)), "the one it's in, ticked");
+        press(cx, "escape");
+        assert_eq!(kind(&root, cx), Some(Kind::Thread), "Esc shuts the list, not the sheet");
+        assert!(node(cx, A_SHEET_ROW0).is_none());
+        let other = channels.iter().position(|c| c.id != "ch_3" && !next_board::is_dm(c)).unwrap();
+        let id = channels[other].id.clone();
+        assert!(click(&root, cx, A_SHEET_WHERE));
+        assert!(click(&root, cx, A_SHEET_ROW0 + other as u64), "a channel from the list");
+        root.read_with(cx, |r, _| {
+            let s = r.sheet.as_ref().unwrap();
+            assert_eq!((s.channel.as_deref(), s.picking), (Some(id.as_str()), false), "picked, and the list shut");
+        });
+        assert_eq!(node(cx, A_SHEET_WHERE).map(|n| n.1), Some(place_name(&channels[other])));
+        let before = fixture.borrow().threads(&id).len();
+        typed(cx, "Somewhere else");
+        press(cx, "cmd-enter");
+        assert_eq!(kind(&root, cx), None, "posted");
+        assert_eq!(fixture.borrow().threads(&id).len(), before + 1, "in the channel picked");
     }
 
     #[gpui::test]

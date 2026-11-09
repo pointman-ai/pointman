@@ -91,6 +91,8 @@ pub struct TextInput {
     file_paste: Option<fn() -> Vec<std::path::PathBuf>>,
     /// no box of its own (`plain`)
     plain: bool,
+    /// the prompt's colour, where it isn't the theme's tertiary (`prompt`)
+    prompt: Option<fn(&next_theme::Palette) -> gpui::Rgba>,
 }
 
 /// What a key meant for the open suggestion list.
@@ -122,7 +124,7 @@ impl TextInput {
             selected_range: 0..0, selection_reversed: false, marked_range: None,
             layout: vec![], line_height: px(0.), last_bounds: None, is_selecting: false,
             multiline: false, max_lines: 1, scroll_y: px(0.), goal_x: None, menu_open: false, pass_keys: false,
-            file_paste: None, plain: false,
+            file_paste: None, plain: false, prompt: None,
         }
     }
 
@@ -130,6 +132,12 @@ impl TextInput {
     /// draws the box (the reply box's panel, a sheet's rounded-border field).
     pub fn plain(self) -> Self {
         TextInput { plain: true, ..self }
+    }
+
+    /// Its prompt in `color`'s colour for the theme rather than the theme's tertiary: a one-line SwiftUI TextField on a
+    /// sheet draws its prompt darker than a text editor's overlaid one (Jump To's, New Thread's Title).
+    pub fn prompt(self, color: fn(&next_theme::Palette) -> gpui::Rgba) -> Self {
+        TextInput { prompt: Some(color), ..self }
     }
 
     /// A box that wraps and breaks lines, growing to `max_lines` before it scrolls. Submit doesn't clear it: the
@@ -837,7 +845,7 @@ impl Element for TextElement {
         let lines = shape(window, content.clone(), &runs, font_size, wrap);
         let placeholder = if content.is_empty() {
             // placeholderTextColor: the theme's tertiary text, as a Swift field's prompt
-            let runs = runs_for(&placeholder_text, None, &style, gpui::Hsla::from(p.faint));
+            let runs = runs_for(&placeholder_text, None, &style, gpui::Hsla::from(input.prompt.map_or(p.faint, |f| f(p))));
             shape(window, placeholder_text, &runs, font_size, wrap)
         } else {
             vec![]

@@ -8,7 +8,7 @@
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
 
-use gpui::{AnyElement, Context, Focusable, FontWeight, Window, div, prelude::*, px, rems};
+use gpui::{AnyElement, Context, Focusable, FontWeight, Window, div, prelude::*, px};
 use next_reply::looks;
 use next_theme::tokens::{TypeStyle, alpha, pt};
 use next_board::Board;
@@ -119,7 +119,7 @@ fn plural(n: i32, noun: &str) -> String {
     format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
 }
 
-fn channel_item(c: &next_board::Channel) -> Item {
+fn channel_item(c: &next_board::Channel, me: &str) -> Item {
     let dm = c.kind.as_known() == Some(next_board::pb::channel::Kind::KIND_DM);
     let news = if c.mentions > 0 {
         format!("@{} · ", c.mentions)
@@ -129,6 +129,7 @@ fn channel_item(c: &next_board::Channel) -> Item {
         String::new()
     };
     let what = if dm { DM.to_string() } else { plural(c.thread_count, "thread") };
+    let _ = me;
     let title = if dm { next_board::title(c) } else { format!("#{}", next_board::title(c)) };
     Item { id: format!("channel-{}", c.id), title, detail: news + &what, target: Target::Channel(c.id.clone()) }
 }
@@ -143,10 +144,11 @@ fn best(mut v: Vec<(i32, Item)>, n: usize) -> Vec<Item> {
 pub fn items(b: &dyn Board, query: &str) -> Vec<Item> {
     let q = query.trim();
     let channels = b.channels();
+    let me = b.me();
     let inbox = || Item { id: "inbox".into(), title: "Inbox".into(), detail: "Mentions, DMs and replies".into(), target: Target::Inbox };
     if q.is_empty() {
         let (fresh, rest): (Vec<_>, Vec<_>) = channels.iter().partition(|c| c.unread > 0);
-        return std::iter::once(inbox()).chain(fresh.into_iter().chain(rest).take(9).map(channel_item)).collect();
+        return std::iter::once(inbox()).chain(fresh.into_iter().chain(rest).take(9).map(|c| channel_item(c, &me))).collect();
     }
     // what's here: a thread's number, the Inbox, channels and DMs, people, actions
     let mut local: Vec<(i32, Item)> = vec![];
@@ -158,10 +160,9 @@ pub fn items(b: &dyn Board, query: &str) -> Vec<Item> {
     }
     for c in &channels {
         if let Some(s) = score(&next_board::title(c), q) {
-            local.push((s, channel_item(c)));
+            local.push((s, channel_item(c, &me)));
         }
     }
-    let me = b.me();
     let dm_with: Vec<String> = channels
         .iter()
         .filter(|c| c.kind.as_known() == Some(next_board::pb::channel::Kind::KIND_DM) && c.members.len() <= 2)
@@ -211,7 +212,7 @@ pub fn items(b: &dyn Board, query: &str) -> Vec<Item> {
         for t in b.threads(&c.id) {
             if let Some(s) = score(&t.title, q).filter(|s| *s >= 2) {
                 let number = t.id.trim_start_matches("thr_");
-                threads.push((s, Item { id: format!("thread-{number}"), title: t.title.clone(), detail: format!("{} · thread {number}", channel_item(c).title), target: Target::Thread(t.id.clone()) }));
+                threads.push((s, Item { id: format!("thread-{number}"), title: t.title.clone(), detail: format!("#{} · thread {number}", next_board::title(c)), target: Target::Thread(t.id.clone()) }));
             }
         }
     }
@@ -420,19 +421,10 @@ impl Root {
                     .when(!j.query.is_empty(), |d| d.child(div().min_w_0().truncate().child(j.query.clone())))
                     // the caret where the words end, as a field with the keys shows it
                     .child(div().flex_none().w(px(2.)).h(pt(TypeStyle::Title3.size() + 3.)).bg(p.highlight))
-                    .when(j.query.is_empty(), |d| d.child(div().text_color(looks::tertiary(&p)).child("Jump to a task, thread, channel, person or action"))),
+                    .when(j.query.is_empty(), |d| d.child(div().text_color(looks::prompt(&p)).child("Jump to a task, thread, channel, person or action"))),
             );
-        let sheet = div()
-            .relative()
+        let sheet = super::sheets::sheet_card(&p)
             .w(pt(620.))
-            .mt(rems(4.))
-            .flex()
-            .flex_col()
-            .rounded_lg()
-            .border_1()
-            .border_color(p.edge)
-            .bg(p.top)
-            .shadow_lg()
             .child(track(&self.rects, A_JUMP))
             .child(div().border_b_1().border_color(p.edge).child(field))
             .child(
@@ -464,7 +456,7 @@ impl Root {
                     .child(div().flex_1())
                     .child(caption(&self.keys.keys("view.shortcuts").first().map(|k| format!("{} every key", k.symbol())).unwrap_or_else(|| "\u{2318}/ every key".into()))),
             );
-        Some(div().absolute().top_0().left_0().size_full().flex().justify_center().items_start().child(sheet).into_any_element())
+        Some(super::sheets::over_window(&p, sheet).into_any_element())
     }
 
     /// The sheet's nodes, while it's up: a dialog, its field (with the focus) and its rows.
