@@ -254,6 +254,8 @@ impl Root {
         let thread = thread_of(spec);
         let before = self.panels.tiles.focused;
         let keys = window.focused(cx);
+        // why something of it didn't go, said in place of "arranged your panes"
+        let mut why: Option<String> = None;
         if let Some(t) = thread.as_deref().and_then(|t| self.thread_tile(t)) {
             self.panels.tiles.focus(t);
         }
@@ -264,9 +266,9 @@ impl Root {
                 // it's open); one that can't be says why
                 if spec.get("kind").and_then(Value::as_str) == Some("terminal")
                     && spec.get("terminal").and_then(|t| t.get("driver")).is_some()
-                    && let Err(why) = self.board.borrow_mut().open_agent_shell(spec)
+                    && let Err(e) = self.board.borrow_mut().open_agent_shell(spec)
                 {
-                    self.status = format!("@{by}'s shell: {why}");
+                    why = Some(format!("@{by}'s shell: {e}"));
                 }
                 self.own_panel(c, window, cx).map(|(p, wants)| {
                 let (tile, k) = self.put_beside(p);
@@ -295,7 +297,7 @@ impl Root {
         }
         let (tile, panel) = made?;
         self.opened(cx).push(Entry { key, panel, spec: spec.clone() });
-        self.status = format!("@{by} arranged your panes");
+        self.status = why.unwrap_or_else(|| format!("@{by} arranged your panes"));
         Some(tile)
     }
 
