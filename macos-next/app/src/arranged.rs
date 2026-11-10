@@ -515,6 +515,25 @@ mod tests {
     }
 
     #[gpui::test]
+    fn an_agents_task_pane_opens_its_card_and_your_keys_stay_where_they_were(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        let had = cx.update(|window, cx| window.focused(cx));
+        let count = root.read_with(cx, |r, _| r.panels.count());
+        let item = m(json!({"kind": "item", "item": "VEL-37", "opened_by": "velocity"}));
+        layout::fixture_arrange(Arranged::Open { spec: item.clone(), by: "velocity".into() });
+        sync(&root, cx);
+        let cards = |root: &Entity<Root>, cx: &mut VisualTestContext| root.read_with(cx, |r, _| {
+            r.panels.tiles.leaves().iter().filter(|t| matches!(t.content.key().and_then(|k| r.panels.held.get(&k)), Some(Panel::Card(_)))).count()
+        });
+        assert_eq!(cards(&root, cx), 1, "its card in a panel");
+        assert_eq!(root.read_with(cx, |r, _| r.panels.count()), count + 1);
+        assert_eq!(cx.update(|window, cx| window.focused(cx)), had, "the keys stay where they were");
+        layout::fixture_arrange(Arranged::Close { spec: item });
+        sync(&root, cx);
+        assert_eq!(cards(&root, cx), 0);
+    }
+
+    #[gpui::test]
     fn a_pane_next_cant_show_yet_says_so_and_opens_nothing(cx: &mut TestAppContext) {
         let (root, cx) = open(cx);
         let count = root.read_with(cx, |r, _| r.panels.count());
