@@ -302,31 +302,20 @@ impl Lines for Wrapper {
     }
 }
 
-/// A word's letters as gpui's wrapper keeps them together (LineWrapper::is_word_char, ASCII and Latin)
+/// A word's letters as gpui's wrapper keeps them together (LineWrapper::is_word_char, ASCII and Latin, and "…" with
+/// the word before it)
 fn word_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || matches!(c, '\u{00C0}'..='\u{024F}' | '\u{0400}'..='\u{04FF}') || "-_.'$%@#^~,=:".contains(c)
+    c.is_ascii_alphanumeric() || matches!(c, '\u{00C0}'..='\u{024F}' | '\u{0400}'..='\u{04FF}') || "-_.'$%@#^~,=:…".contains(c)
 }
 
-/// A title in at most `most` lines, wrapped at its words; the last line, or a word too long for a line, is cut to end in
-/// "…" (gpui's two-line clamp cuts its second line with none, and breaks a long word across lines: "Termin / al")
-fn fit_lines(text: &str, most: usize, lines: &mut impl Lines) -> Vec<String> {
-    let mut out = vec![];
-    let mut rest = text.trim();
-    while !rest.is_empty() {
-        let Some(at) = lines.first_break(rest).filter(|at| *at > 0 && *at < rest.len()) else {
-            out.push(rest.to_string());
-            break;
-        };
-        let (head, tail) = rest.split_at(at);
-        let mid_word = head.chars().last().is_some_and(word_char) && tail.chars().next().is_some_and(word_char);
-        if out.len() + 1 >= most || mid_word {
-            out.push(lines.cut(rest));
-            break;
-        }
-        out.push(head.trim_end().to_string());
-        rest = tail.trim_start();
-    }
-    out
+/// A title whose first word is too long for its line, cut to that one line ending in "…": gpui would break the word
+/// across two ("Termin / al"). None when gpui's own clamp draws it right, its last line ending in "…" (VEL-65).
+fn long_word_cut(text: &str, lines: &mut impl Lines) -> Option<String> {
+    let text = text.trim();
+    let at = lines.first_break(text).filter(|at| *at > 0 && *at < text.len())?;
+    let (head, tail) = text.split_at(at);
+    let mid_word = head.chars().last().is_some_and(word_char) && tail.chars().next().is_some_and(word_char);
+    mid_word.then(|| lines.cut(text))
 }
 
 /// Records a panel's bar as it's painted: the bar's top and width (`top`), else its words' height and width, in points
@@ -1766,9 +1755,9 @@ impl Root {
         (!tallest.is_nan()).then_some(tallest)
     }
 
-    /// A bar's title as it's drawn (VEL-75): two lines at most, each cut with "…", at its words' width as last
-    /// painted; None before the bar's first paint (gpui's clamp draws it then)
-    fn title_lines(&self, id: TileId, title: &str, p: &next_theme::Palette, cx: &gpui::App) -> Option<Vec<String>> {
+    /// A bar's title cut to one line when its first word won't fit (VEL-75), at its words' width as last painted; None
+    /// when gpui's two-line clamp draws it (and before the bar's first paint)
+    fn title_cut(&self, id: TileId, title: &str, p: &next_theme::Palette, cx: &gpui::App) -> Option<String> {
         let b = *self.panels.bars.borrow().get(&id)?;
         if !(b.words_px > 0. && b.rem > 0.) {
             return None;
@@ -1778,7 +1767,7 @@ impl Root {
         let size = gpui::px(TypeStyle::Title3.size() * b.rem / 16.);
         // a pixel in hand: the wrapper adds up each letter, the line drawn is shaped as one
         let mut w = Wrapper(cx.text_system().line_wrapper(font, size), gpui::px(b.words_px - 1.));
-        Some(fit_lines(title, 2, &mut w))
+        long_word_cut(title, &mut w)
     }
 
     /// Whether a panel's bar, as last painted, is narrow: its Split Right and Split Down go in its ⋯ menu (VEL-75)
@@ -1839,7 +1828,7 @@ impl Root {
             .text_color(if focused { p.ink } else { p.dim })
             .child(number.to_string());
         let menu_open = self.panels.panel_menu == Some(id);
-        let lines = self.title_lines(id, &title, &p, cx);
+        let cut = self.title_cut(id, &title, &p, cx);
         let controls = div()
             .flex()
             .flex_none()
@@ -1934,12 +1923,11 @@ impl Root {
                     .flex_col()
                     .gap(pt(2.))
                     .child(bar_measure(&self.panels.bars, id, false))
-                    // two lines at most, each cut with "…": a narrow panel shows the whole name
+                    // two lines at most, the last ending in "…" (VEL-65), so a narrow panel shows the whole name; a first
+                    // word too long for its line is cut on that line rather than broken in two
                     .child(
-                        match lines {
-                            Some(lines) => div().flex().flex_col().min_w_0().children(
-                                lines.into_iter().map(|l| div().min_w_0().overflow_hidden().whitespace_nowrap().child(l)),
-                            ),
+                        match cut {
+                            Some(line) => div().min_w_0().overflow_hidden().whitespace_nowrap().child(line),
                             None => div().line_clamp(2).text_ellipsis().child(title),
                         }
                         .typed(TypeStyle::Title3, &p)
@@ -4121,10 +4109,10 @@ mod tests {
         assert_eq!(About { pieces, loading: None, archived: false }.said(), "pm-velocity · Thread 30001 · 1 reply · 6 files");
     }
 
-    /// A bar's title (VEL-75): wrapped at its words into two lines at most; the second, too long, ends in "…", and so
-    /// does a word too long for a line, rather than breaking across two ("Termin / al").
+    /// A bar's title (VEL-75): gpui's clamp wraps it at its words and ends its last line in "…" (VEL-65); only a first
+    /// word too long for its line is cut by the bar, on that line, rather than broken across two ("Termin / al").
     #[test]
-    fn a_bars_title_takes_two_lines_at_most_and_cuts_with_an_ellipsis() {
+    fn a_bars_title_cuts_a_first_word_too_long_for_its_line() {
         // each letter one unit wide, as gpui's wrapper adds them up: a line ends before the word that won't fit
         struct Units(usize);
         impl Lines for Units {
@@ -4139,11 +4127,11 @@ mod tests {
                 format!("{}…", s.chars().take(self.0 - 1).collect::<String>())
             }
         }
-        assert_eq!(fit_lines("Planning", 2, &mut Units(14)), ["Planning"]);
-        assert_eq!(fit_lines("VEL-29 shell: window and sidebar", 2, &mut Units(14)), ["VEL-29 shell:", "window and si…"]);
-        assert_eq!(fit_lines("VEL-29 shell: window", 2, &mut Units(14)), ["VEL-29 shell:", "window"]);
-        assert_eq!(fit_lines("Terminal", 2, &mut Units(5)), ["Term…"], "a word too long for its line is cut, not broken");
-        assert_eq!(fit_lines("Go to market", 2, &mut Units(5)), ["Go", "to m…"]);
+        assert_eq!(long_word_cut("Planning", &mut Units(14)), None, "fits");
+        assert_eq!(long_word_cut("VEL-29 shell: window and sidebar", &mut Units(14)), None, "breaks at a word: gpui's clamp");
+        assert_eq!(long_word_cut("Go to market", &mut Units(5)), None, "breaks at a word: gpui's clamp");
+        assert_eq!(long_word_cut("Terminal", &mut Units(5)).as_deref(), Some("Term…"), "a word too long for its line is cut");
+        assert_eq!(long_word_cut("Termination of all", &mut Units(5)).as_deref(), Some("Term…"));
     }
 
     /// What goes here?'s Terminal row (4): Open a terminal, and a number opens one of the board's terminals in the panel
