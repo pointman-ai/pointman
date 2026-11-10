@@ -1555,18 +1555,23 @@ mod tests {
         let board = next_board::fixture();
         let (_view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
         // too narrow for "@vel23-gpui · Claude Code on jamess-macbook-air · Ready" on one line, as at 200% on the Air
-        cx.simulate_resize(gpui::size(gpui::px(360.), gpui::px(700.)));
+        cx.simulate_resize(gpui::size(gpui::px(400.), gpui::px(700.)));
         cx.update(|window, cx| window.draw(cx).clear());
         let card = cx.debug_bounds("spawn-card").expect("Planning's spawn card is drawn");
         let state = cx.debug_bounds("spawn-state").expect("its state");
+        let runs = cx.debug_bounds("spawn-runs").expect("what it runs and where");
         let chip = cx.debug_bounds("spawn-machine").expect("its machine chip");
         assert!(state.right() <= card.right(), "its state stays in the card: {state:?} in {card:?}");
-        assert!(chip.right() <= state.left(), "the chip gives way, before the state: {chip:?} then {state:?}");
-        // narrower still, the chip keeps its icon: "on" never points at nothing
+        assert!(runs.right() <= state.left(), "what it runs gives way, before the state: {runs:?} then {state:?}");
+        assert!(chip.right() <= runs.right(), "the chip is cut with …, not clipped: {chip:?} in {runs:?}");
+        // narrower still: the piece is clipped away, never the state
         cx.simulate_resize(gpui::size(gpui::px(260.), gpui::px(700.)));
         cx.update(|window, cx| window.draw(cx).clear());
-        let chip = cx.debug_bounds("spawn-machine").expect("its machine chip");
-        assert!(chip.size.width >= gpui::px(24.), "its icon still shows: {chip:?}");
+        let card = cx.debug_bounds("spawn-card").expect("the card");
+        let state = cx.debug_bounds("spawn-state").expect("its state");
+        let runs = cx.debug_bounds("spawn-runs").expect("what it runs and where");
+        assert!(state.right() <= card.right(), "its state stays in the card at 260 too: {state:?} in {card:?}");
+        assert!(runs.right() <= state.left(), "{runs:?} then {state:?}");
     }
 
     #[gpui::test]

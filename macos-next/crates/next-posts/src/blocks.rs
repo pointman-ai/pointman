@@ -1124,7 +1124,21 @@ fn spawn_view(s: &Spawn, bx: &Bx, key: &SharedString) -> AnyElement {
     let dot = || div().text_color(p.faint).child("·");
 
     // the handle and the state keep their room; what it runs and where give way first (SpawnCard.swift's layoutPriority:
-    // 3 for those two, 1 for its kind and its machine chip)
+    // 3 for those two, 1 for its kind and its machine chip). They're one piece: its kind and machine name end in "…" as
+    // it narrows, and at the narrowest the piece is clipped away whole, never the state.
+    let runs = (kind.is_some() || machine.is_some()).then(|| {
+        div()
+            .debug_selector(|| "spawn-runs".into())
+            .flex()
+            .min_w_0()
+            .overflow_hidden()
+            .items_center()
+            .gap(pt(6.))
+            .when_some(kind.clone(), |d, k| d.child(dot()).child(div().min_w_0().truncate().text_color(p.dim).child(k)))
+            .when_some(machine, |d, m| {
+                d.when(kind.is_none(), |d| d.child(dot())).child(div().flex_none().text_color(p.dim).child("on")).child(machine_chip(&m, p))
+            })
+    });
     let line = div()
         .flex()
         .min_w_0()
@@ -1133,10 +1147,7 @@ fn spawn_view(s: &Spawn, bx: &Bx, key: &SharedString) -> AnyElement {
         .typed(TypeStyle::Callout, p)
         .child(crate::post::face(&handle, &name, true, 18., p).when(despawned, |d| d.opacity(0.5)))
         .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(format!("@{handle}")))
-        .when_some(kind.clone(), |d, k| d.child(dot()).child(div().min_w_0().truncate().text_color(p.dim).child(k)))
-        .when_some(machine, |d, m| {
-            d.when(kind.is_none(), |d| d.child(dot())).child(div().flex_none().text_color(p.dim).child("on")).child(machine_chip(&m, p))
-        })
+        .children(runs)
         .child(dot())
         .child(
             div()
@@ -1206,7 +1217,7 @@ fn machine_chip(name: &str, p: &Palette) -> AnyElement {
     div()
         .debug_selector(|| "spawn-machine".into())
         .flex()
-        // no narrower than its icon, so "on" never points at nothing
+        // no narrower than its icon, so "on" never points at nothing (the piece it's in is clipped instead)
         .min_w(pt(TypeStyle::Caption2.size() + 14.))
         .overflow_hidden()
         .items_center()
