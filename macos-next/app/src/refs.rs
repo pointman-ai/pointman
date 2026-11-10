@@ -4,8 +4,8 @@
 //!
 //! What it lists, as the Mac app does: a thread-list row names its thread, then its channel; the open thread's header
 //! (the posts with none selected, or the reply box) names its channel; a selected post names its author, its machine
-//! and its tasks. A machine opens the Machines panel at it, and a task its card in a panel beside the thread; profiles
-//! aren't in Next yet, so their rows say so and picking one leaves the picker up. The sidebar's (you, from its foot) needs profiles: the status says so
+//! and its tasks. A machine opens the Machines panel at it; a task its card, and a person or an agent their profile, in a
+//! panel beside the thread. The sidebar's (you, from its foot) needs profiles: the status says so
 //! and no picker opens.
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
@@ -32,7 +32,7 @@ pub enum Target {
     Channel(String),
     /// a machine, by its name: the Machines panel, at it
     Machine(String),
-    /// a person or an agent, by their id: their profile (not in Next yet)
+    /// a person or an agent, by their id: their profile, in a panel beside the thread
     Member(String),
     /// a task, by its key: its card, in a panel beside the thread
     Task(String),
@@ -70,7 +70,6 @@ impl Ref {
     /// Why Next can't open it yet, if it can't: its row says so, and picking it leaves the picker up.
     pub fn why_not(&self) -> Option<&'static str> {
         match self.target {
-            Target::Member(_) => Some("profiles aren't in Pointman Next yet"),
             _ => None,
         }
     }
@@ -237,7 +236,11 @@ impl Root {
         }
         self.refs = None;
         match &r.target {
-            Target::Member(_) => {}
+            // dd-tasks: their profile in a panel beside the thread (task_panels.rs)
+            Target::Member(who) => {
+                self.open_profile_panel(who, window, cx);
+                return;
+            }
             // dd-tasks: its card in a panel beside the thread (task_panels.rs), with the keys
             Target::Task(task) => {
                 self.open_item_panel(task, window, cx);

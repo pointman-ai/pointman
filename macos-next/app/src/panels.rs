@@ -3237,7 +3237,7 @@ impl Root {
                 What::Terminal(spec)
             }
             Panel::Kept(c) => return Some(c.clone()),
-            Panel::Card(c) => return Some(c.content()),
+            Panel::Card(c) => return Some(c.content(cx)),
         };
         let mut c = kept::content(&what)?;
         // who opened it, its state and a workflow's instructions, while it's on what its layout gave it

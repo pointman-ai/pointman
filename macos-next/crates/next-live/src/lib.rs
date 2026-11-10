@@ -24,6 +24,7 @@ mod pins;
 mod search;
 mod settings;
 mod sides;
+mod profiles;
 mod task_writes;
 mod tasks;
 mod today;
@@ -110,6 +111,8 @@ enum Want {
     File(String),
     /// posts, threads, files and tasks with these words (SearchPosts; search.rs)
     Search(String),
+    /// dd-tasks: someone's profile, by handle (GetProfile; profiles.rs)
+    Profile(String),
     Stop,
 }
 
@@ -129,6 +132,8 @@ struct State {
     /// how the last ListProjects went (`projects_load`); None: core hasn't answered yet (Loading)
     projects_load: Option<ListLoad>,
     posts: HashMap<String, Arc<Vec<Post>>>,
+    /// dd-tasks: profiles by handle, once read (profiles.rs)
+    profiles: HashMap<String, pb::GetProfileResponse>,
     /// thread id -> what's around its main stream's posts (ListPosts' activity): reactions, side threads' lines, refs
     activity: HashMap<String, Vec<PostActivity>>,
     /// root post id -> its side thread, once loaded (sides.rs)
@@ -805,6 +810,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::ThreadFiles(t) => files::thread_files_of(shared, client, t),
         Want::File(f) => files::file_of(shared, client, f),
         Want::Search(q) => search::search_of(shared, client, q),
+        Want::Profile(h) => profiles::profile_of(shared, client, h),
         Want::Attention => attention(shared, client),
         Want::Read(t) => {
             let _: Value = call(client, "UpdateThreadReadState", json!({"thread": ws(t)}))?;
@@ -2055,6 +2061,16 @@ impl Board for LiveBoard {
             return Err(why);
         }
         tasks::discuss(&self.shared, &self.client, task)
+    }
+
+    fn member_profile(&self, handle: &str) -> Option<pb::GetProfileResponse> {
+        let st = self.shared.state.lock().unwrap();
+        if let Some(p) = st.profiles.get(handle) {
+            return Some(p.clone());
+        }
+        drop(st);
+        self.shared.want_once(Want::Profile(handle.to_string()));
+        None
     }
 }
 

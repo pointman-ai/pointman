@@ -35,13 +35,15 @@ pub enum Writes {
 /// node's token sending `Pointman-Reads-As: owner`, which this client never sends. GetToday builds its sections from
 /// reads alone (VEL-44's audit of core's server/v1/today.py: SELECTs, and the nodes' extensions as they reported them;
 /// the inbox it counts isn't taken). SearchPosts notes which tasks it showed a person (`search_impressions`, for
-/// search's ranking): allowed, as it changes nothing anyone sees (VEL-67). Every call with a token also stamps its
+/// search's ranking): allowed, as it changes nothing anyone sees (VEL-67). GetProfile (VEL-86's audit of core's
+/// conversations.py `get_profile`: `member_row`, `member_posts` and `profile_stats`) only selects. Every call with a token also stamps its
 /// last use (core's sign-in check), whatever the method. Anything not here is a write.
 pub const READS: &[&str] = &[
     "GetConfig",
     "GetFile",
     "GetMe",
     "GetPost",
+    "GetProfile",
     "GetThread",
     "GetToday",
     "GetTrace",
@@ -266,5 +268,9 @@ mod tests {
         let naming = json!({"task": {"id": "task_40"}, "thread": {"id": "thr_43983"}});
         assert!(is_withheld(check(&scratch, "DiscussTask", &naming, "tok", &no_ask)), "naming the scratch thread doesn't let it in");
         assert_eq!(check(&scratch, "DiscussTask", &req, "tok", &no_ask).unwrap_err().to_string(), "DiscussTask not sent: Next writes only in thr_43983");
+        // someone's profile is a read: it goes while writes are held
+        let profile = json!({"member": {"name": "velocity"}});
+        assert!(check(&scratch, "GetProfile", &profile, "tok", &no_ask).is_ok());
+        assert!(check(&Writes::None, "GetProfile", &profile, "tok", &no_ask).is_ok());
     }
 }

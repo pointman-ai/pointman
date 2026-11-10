@@ -35,6 +35,7 @@ pub mod pane_input;
 pub mod pins;
 pub mod reactions;
 pub mod search;
+pub mod profiles;
 pub mod task_writes;
 pub mod tasks;
 pub mod terminal_stream;
@@ -1174,6 +1175,11 @@ pub trait Board {
     /// asks (a post sent to `tasks::task_thread`), never opening the card. An Err: core's words, nothing made.
     fn discuss_task(&mut self, _task: &str) -> Result<String, String> {
         Err(writes::CANT.into())
+    }
+    /// Someone's profile, by handle (GetProfile; profiles.rs): who they are, their posts you can see, newest first, and
+    /// where they post most. None while it loads (asked the first time), or for no one by that handle.
+    fn member_profile(&self, _handle: &str) -> Option<pb::GetProfileResponse> {
+        None
     }
 }
 
@@ -2686,6 +2692,10 @@ impl Board for FixtureBoard {
     // dd-tasks
     fn discuss_task(&mut self, task: &str) -> Result<String, String> {
         self.discuss(task)
+    }
+
+    fn member_profile(&self, handle: &str) -> Option<pb::GetProfileResponse> {
+        self.profile_of(handle)
     }
 }
 
