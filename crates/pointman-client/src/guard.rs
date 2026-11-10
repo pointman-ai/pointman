@@ -51,6 +51,9 @@ pub const READS: &[&str] = &[
     "GetWorkflowSchema",
     "GetWorkspace",
     "ListChannels",
+    // what "/" offers (VEL-83): core's commands.py `list_commands` only SELECTs (its listings of agents, machines,
+    // folders and vault names)
+    "ListCommands",
     "ListDevices",
     "ListEpics",
     "ListExtensions",
@@ -81,7 +84,7 @@ pub const READS: &[&str] = &[
 /// The writes [`Writes::Thread`] lets through, when they land in its thread: by the thread they name, or by their
 /// post's thread (asked of core first, with GetPost).
 const BY_THREAD: &[&str] = &["CreatePost", "UpdateThreadReadState"];
-const BY_POST: &[&str] = &["UpdatePost", "DeletePost", "CreateReaction", "DeleteReaction", "ClearNeedsYou"];
+const BY_POST: &[&str] = &["UpdatePost", "DeletePost", "CreateReaction", "DeleteReaction", "ClearNeedsYou", "AnswerDecision"];
 
 /// The writes that make a reply's files (VEL-84; upload.rs): they name no thread, so [`Writes::Thread`] lets them through
 /// only for a post in its thread ([`For::Thread`], [`crate::Client::call_for`]). `UploadBytes` is the plain PUT of an
@@ -141,8 +144,9 @@ fn thread_of(req: &Value) -> Option<&str> {
     req.pointer("/thread/id").and_then(Value::as_str)
 }
 
+/// The post a request names: its `post`, or the `decision` an answer names (AnswerDecision's is the post that asks it).
 fn post_of(req: &Value) -> Option<&str> {
-    req.pointer("/post/id").and_then(Value::as_str)
+    req.pointer("/post/id").or_else(|| req.pointer("/decision/id")).and_then(Value::as_str)
 }
 
 /// Whether `method` with `req` may go out under `writes`, on a client signed in with `token`. `ask` reads a post's
@@ -246,6 +250,8 @@ mod tests {
             assert!(crate::http::door_of(r).is_ok(), "{r} isn't a method of the API");
         }
         for w in ["TakeInbox", "UpdateThreadReadState", "CreatePost", "UpdatePost", "DeletePost", "OpenDm", "TestWorkflow", "CreateDevice", "RunCommand", "CreateJob",
+            // answering a decision (VEL-83)
+            "AnswerDecision", "SettleDecision",
             // Needs you's and the inbox's writes, beside the reads that list them (VEL-82)
             "ClearNeedsYou", "AcknowledgeNeedRecord", "DismissNeedRecord", "UpdateInboxReadState"] {
             assert!(!READS.contains(&w), "{w} writes");
@@ -395,6 +401,32 @@ mod tests {
         assert!(asked.borrow().contains(&"ListNotes".to_string()) && asked.borrow().contains(&"ListFilePosts".to_string()));
         let said = check(&w, "CreateNote", &note("file_both"), "tok", &ask).unwrap_err().to_string();
         assert_eq!(said, "CreateNote not sent: Next writes only in thr_43983");
+    }
+
+    /// VEL-83: an answer, an edit and a delete from a client held to one thread go only for that thread's posts (an
+    /// answer by the decision it names, asked of core with GetPost); read-only, none go; the "/" list is a read.
+    #[test]
+    fn a_scratch_client_answers_edits_and_deletes_only_in_its_thread() {
+        let w = Writes::Thread("thr_43983".into());
+        let ask = |_: &str, req: Value| -> Result<Value, Error> {
+            let thread = if req["post"]["id"] == "post_in" { "thr_43983" } else { "thr_28818" };
+            Ok(json!({"post": {"id": req["post"]["id"], "thread": {"id": thread}}}))
+        };
+        let answer = |post: &str| json!({"decision": {"id": post}, "choice": 1});
+        assert!(check(&w, "AnswerDecision", &answer("post_in"), "tok", &ask).is_ok(), "the scratch thread's decision");
+        assert!(is_withheld(check(&w, "AnswerDecision", &answer("post_out"), "tok", &ask)), "another thread's decision");
+        assert!(is_withheld(check(&w, "AnswerDecision", &json!({"choice": 1}), "tok", &ask)), "no decision named");
+        let edit = |post: &str| json!({"post": {"id": post}, "blocks": [{"text": {"markdown": "fixed"}}]});
+        assert!(check(&w, "UpdatePost", &edit("post_in"), "tok", &ask).is_ok());
+        assert!(is_withheld(check(&w, "UpdatePost", &edit("post_out"), "tok", &ask)));
+        assert!(check(&w, "DeletePost", &json!({"post": {"id": "post_in"}}), "tok", &ask).is_ok());
+        assert!(is_withheld(check(&w, "DeletePost", &json!({"post": {"id": "post_out"}}), "tok", &ask)));
+        let said = check(&w, "AnswerDecision", &answer("post_out"), "tok", &ask).unwrap_err().to_string();
+        assert_eq!(said, "AnswerDecision not sent: Next writes only in thr_43983");
+        for none in [Writes::None] {
+            assert!(is_withheld(check(&none, "AnswerDecision", &answer("post_in"), "tok", &no_ask)), "read-only");
+            assert!(check(&none, "ListCommands", &json!({}), "tok", &no_ask).is_ok(), "the / list is a read");
+        }
     }
 
     #[test]

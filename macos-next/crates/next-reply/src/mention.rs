@@ -161,6 +161,11 @@ impl Picker {
                 active: false,
             })
             .collect();
+        self.load_commands(board);
+    }
+
+    /// The board's "/" commands, read again (typing "/": a live board's come from core, and change).
+    pub fn load_commands(&mut self, board: &dyn Board) {
         self.commands = board
             .commands()
             .iter()

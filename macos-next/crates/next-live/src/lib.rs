@@ -25,6 +25,7 @@ pub mod open;
 mod pane_edits;
 mod panes;
 mod pins;
+mod posts;
 mod search;
 mod settings;
 mod sides;
@@ -216,6 +217,8 @@ struct State {
     searches: search::Searches,
     /// this device's layout in core, and what agents changed in it (layout.rs)
     layout: layout::Layout,
+    /// answers and your posts' edits and deletes on their way, and the "/" list (posts.rs)
+    post_writes: posts::PostWrites,
 }
 
 struct Shared {
@@ -979,7 +982,9 @@ fn posts_of(shared: &Shared, client: &Client, thread: &str) -> Result<(), String
         let next = got.page.next.clone().filter(|n| !n.is_empty());
         if showing && next.is_some() {
             let mut st = shared.state.lock().unwrap();
-            st.posts.insert(thread.to_string(), Arc::new(posts.clone()));
+            let mut shown = posts.clone();
+            posts::overlay(&st, &mut shown);
+            st.posts.insert(thread.to_string(), Arc::new(shown));
             st.activity.insert(thread.to_string(), activity.clone());
             drop(st);
             shared.changed();
@@ -990,6 +995,8 @@ fn posts_of(shared: &Shared, client: &Client, thread: &str) -> Result<(), String
         }
     }
     let mut st = shared.state.lock().unwrap();
+    // what a write still on its way shows, in place of core's answer from before it (posts.rs)
+    posts::overlay(&st, &mut posts);
     st.posts.insert(thread.to_string(), Arc::new(posts));
     st.activity.insert(thread.to_string(), activity);
     Ok(())
@@ -2152,6 +2159,39 @@ impl Board for LiveBoard {
     /// UpdateNote {resolved}, then the note as core has it, here (note_writes.rs).
     fn resolve_note(&mut self, note: &str, resolved: bool) -> Option<pb::Note> {
         note_writes::resolve(self, note, resolved)
+    }
+
+    // dd-posts (VEL-83; posts.rs): core's "/" list, answering a decision, your own posts' Edit… and Delete
+
+    /// core's "/" list (ListCommands), kept and read again when it's 30 s old; none before core first answers
+    fn commands(&self) -> Vec<next_board::Command> {
+        posts::commands(&self.shared, &self.client)
+    }
+
+    fn is_mine(&self, post: &Post) -> bool {
+        let st = self.shared.state.lock().unwrap();
+        next_board::posts::is_mine(post, &st.me, Some(&st.me_id))
+    }
+
+    fn answer_ask(&mut self, post: &str, choice: Option<i32>, text: Option<&str>) -> Result<(), String> {
+        if let Some(why) = self.withheld("your answer", posts::thread_of(&self.shared, post).as_deref()) {
+            return Err(why);
+        }
+        posts::answer(&self.shared, &self.client, post, choice, text)
+    }
+
+    fn edit_post(&mut self, post: &str, text: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("your edit", posts::thread_of(&self.shared, post).as_deref()) {
+            return Err(why);
+        }
+        posts::edit(&self.shared, &self.client, post, text)
+    }
+
+    fn delete_post(&mut self, post: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("deleting your post", posts::thread_of(&self.shared, post).as_deref()) {
+            return Err(why);
+        }
+        posts::delete(&self.shared, &self.client, post)
     }
 }
 

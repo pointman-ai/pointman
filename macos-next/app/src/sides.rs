@@ -67,6 +67,10 @@ impl Root {
                 next_posts::ctx::PostEvent::React { post, emoji } => {
                     let _ = me.update(cx, |r, cx| r.react(&post, &emoji, cx));
                 }
+                // dd-posts: a decision's option (post_writes.rs)
+                next_posts::ctx::PostEvent::Answer { post, option } => {
+                    let _ = me.update(cx, |r, cx| r.answer_ask(&post, option, cx));
+                }
                 _ => {}
             })
         });
