@@ -517,7 +517,10 @@ mod tests {
     #[gpui::test]
     fn an_agents_task_pane_opens_its_card_and_your_keys_stay_where_they_were(cx: &mut TestAppContext) {
         let (root, cx) = open(cx);
+        // the keys on the window, as the app always has them somewhere (a test window starts with none)
+        cx.update(|window, cx| root.update(cx, |r, _| window.focus(&r.focus)));
         let had = cx.update(|window, cx| window.focused(cx));
+        assert!(had.is_some());
         let count = root.read_with(cx, |r, _| r.panels.count());
         let item = m(json!({"kind": "item", "item": "VEL-37", "opened_by": "velocity"}));
         layout::fixture_arrange(Arranged::Open { spec: item.clone(), by: "velocity".into() });
