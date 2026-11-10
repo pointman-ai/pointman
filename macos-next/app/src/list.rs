@@ -34,13 +34,16 @@ impl Root {
         let mut trailing = vec![];
         if matches!(self.place, Place::Channel(_)) {
             // ThreadListView.swift:95-104: New Thread, then Mark All Read, grouped on the toolbar's glass
-            trailing.push(glass(
-                p,
-                vec![
-                    tool_button("list-new-thread", "square.and.pencil", "new.thread", p, cx),
-                    tool_button("list-mark-all-read", "checkmark.circle", "list.mark_all_read", p, cx),
-                ],
-            ));
+            trailing.push(
+                crate::columns::glass(
+                    p,
+                    vec![
+                        tool_button("list-new-thread", "square.and.pencil", "new.thread", p, cx),
+                        tool_button("list-mark-all-read", "checkmark.circle", "list.mark_all_read", p, cx),
+                    ],
+                )
+                .into_any_element(),
+            );
         }
         crate::columns::toolbar(
             "list-toolbar",
@@ -394,30 +397,6 @@ fn ink_button(id: &'static str, words: &'static str, run: &'static str, p: &Pale
             r.run(run, window, cx);
             cx.notify();
         }))
-}
-
-/// The toolbar's glass under a group of items (macOS 26 draws it; nothing in Tokens.swift): a capsule, white with a
-/// soft shadow by day, near-black with a faint edge at night, as mac-main-light/dark.png show it.
-fn glass(p: &Palette, items: Vec<AnyElement>) -> AnyElement {
-    let fill = if p.dark { gpui::rgb(0x1c1c1c) } else { gpui::rgb(0xffffff) };
-    div()
-        .flex_none()
-        .flex()
-        .items_center()
-        .rounded_full()
-        .bg(fill)
-        .border_1()
-        .border_color(alpha(p.text, if p.dark { 0.14 } else { 0.05 }))
-        .when(!p.dark, |d| {
-            d.shadow(vec![gpui::BoxShadow {
-                color: gpui::hsla(0., 0., 0., 0.08),
-                offset: gpui::point(px(0.), px(1.)),
-                blur_radius: px(6.),
-                spread_radius: px(0.),
-            }])
-        })
-        .children(items)
-        .into_any_element()
 }
 
 /// CountBadge (ios/MessageBoard/Support/Tokens.swift:169, ThreadBadge): "@2" in the alert while some of what's new

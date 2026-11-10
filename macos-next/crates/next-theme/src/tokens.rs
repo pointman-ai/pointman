@@ -103,6 +103,13 @@ impl Fill {
     pub const SIDEBAR_RIM: Lit = Lit { day: 1.0, night: 0.125 };
     /// lit: its shadow, in black (by day 3% darker at its sides, more under it)
     pub const SIDEBAR_SHADOW: Lit = Lit { day: 0.1, night: 0.24 };
+    /// lit: a toolbar item's glass (macOS 26 draws it; nothing in Tokens.swift), an opaque grey this light (the Mac
+    /// app's stills: FFFFFF by day, 1C1C1C by night)
+    pub const GLASS: Lit = Lit { day: 1., night: 28. / 255. };
+    /// lit: its hairline, in the text colour
+    pub const GLASS_EDGE: Lit = Lit { day: 0.05, night: 0.14 };
+    /// lit: its soft shadow, in black: by day only
+    pub const GLASS_SHADOW: Lit = Lit { day: 0.08, night: 0. };
     /// lit: the sidebar's search field, the highlight over the card (EDEDED by day, 3B3B3B by night)
     pub const SEARCH_FIELD: Lit = Lit { day: 0.06, night: 0.14 };
     /// lit: `.bar`, the material behind the search's toolbar and chips (SearchResultsView's top inset), the highlight
@@ -439,6 +446,15 @@ impl Font {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_toolbar_glass_is_the_mac_apps_white_and_1c1c1c() {
+        let (day, night) = (gpui::rgb(0xffffff), gpui::rgb(0x1c1c1c));
+        assert_eq!((Fill::GLASS.day, Fill::GLASS.night), (day.r, night.r));
+        assert_eq!((night.r, night.g), (night.g, night.b));
+        assert_eq!((Fill::GLASS_EDGE.day, Fill::GLASS_EDGE.night), (0.05, 0.14));
+        assert_eq!((Fill::GLASS_SHADOW.day, Fill::GLASS_SHADOW.night), (0.08, 0.));
+    }
 
     #[test]
     fn the_macs_type_scale() {
