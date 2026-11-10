@@ -287,8 +287,10 @@ impl Render for PagePanel {
         let focused = self.focus.is_focused(window);
         let (page, had, visible) = (self.page.clone(), self.had_focus.clone(), self.visible.clone());
         let (page2, visible2) = (self.page.clone(), self.visible.clone());
-        // what the page says before it's drawn (a test window has no page at all)
-        let under = div().size_full().flex().items_center().justify_center().text_color(p.dim).typed(TypeStyle::Callout, &p).child(format!("Opening {}…", host(&self.url).unwrap_or_else(|| self.url.clone())));
+        // what the page says before it's drawn (a test window has no page at all): over the slot, not in its flow, and the
+        // page's canvas with explicit insets, as next-terminal's: after a full-height line in the flow, an absolute child
+        // with none starts where that line ends, a slot's height down, and none of the page shows (VEL-92)
+        let under = div().absolute().inset_0().flex().items_center().justify_center().text_color(p.dim).typed(TypeStyle::Callout, &p).child(format!("Opening {}…", host(&self.url).unwrap_or_else(|| self.url.clone())));
         let slot = div()
             .id("page-slot")
             .relative()
@@ -302,10 +304,11 @@ impl Render for PagePanel {
                 canvas(
                     |_, window, _| next_terminal::clear_covers(window.window_handle().window_id()),
                     move |bounds, _, window, _| {
+                        // what of it shows: kept in a test window too, which has no page
+                        let clip = window.content_mask().bounds;
+                        visible.set(Some(bounds.intersect(&clip)));
                         #[cfg(target_os = "macos")]
                         if let Some(gv) = web::gpui_view(window) {
-                            let clip = window.content_mask().bounds;
-                            visible.set(Some(bounds.intersect(&clip)));
                             let was_hidden = page.is_hidden();
                             page.place(gv, bounds, clip);
                             // GPUI's focus came to the panel: the page takes AppKit's keys; it left: GPUI's view has them.
@@ -320,11 +323,11 @@ impl Render for PagePanel {
                             }
                         }
                         #[cfg(not(target_os = "macos"))]
-                        let _ = (&page, &had, &visible, bounds, window, focused);
+                        let _ = (&page, &had, focused);
                     },
                 )
                 .absolute()
-                .size_full(),
+                .inset_0(),
             )
             // last of the frame: a menu GPUI drew over the page hides it while it's there
             .child(
@@ -338,7 +341,7 @@ impl Render for PagePanel {
                         },
                     )
                     .absolute()
-                    .size_full(),
+                    .inset_0(),
                 )
                 .with_priority(usize::MAX - 1),
             );
@@ -489,5 +492,18 @@ mod tests {
         let n = cx.new(|cx| PagePanel::new(s, cx));
         n.read_with(cx, |v, _| assert_eq!(v.title(), "VEL-85 · Panes"));
         assert_eq!(PageSpec::of(json!({"kind": "page", "url": "file:///etc/hosts"}).as_object().unwrap()), None, "not a web link: no panel");
+    }
+
+    /// The page is drawn in its slot, under the bar, so some of it shows (VEL-92: placed after the Opening line, it sat
+    /// a slot's height down, below its clip, and none of it showed)
+    #[gpui::test]
+    fn the_page_is_drawn_in_its_slot_not_below_it(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let s = PageSpec::of(json!({"kind": "page", "url": "https://example.com/"}).as_object().unwrap()).unwrap();
+        let (v, cx) = cx.add_window_view(|_, cx| PagePanel::new(s, cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear());
+        let shows = v.read_with(cx, |v, _| v.visible.get()).expect("its slot drawn");
+        assert!(shows.size.height > gpui::px(0.) && shows.size.width > gpui::px(0.), "some of it shows: {shows:?}");
     }
 }
