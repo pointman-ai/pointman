@@ -158,6 +158,9 @@ pub enum What {
     Side(String, String),
     /// a web page (`{kind: "page", url, thread?, title?}`, as the Mac app keeps one): kept as it came
     Page(Map<String, Value>),
+    /// one extension's pane in a panel of its own (VEL-89): Swift's `.pane` panel's spec (`{extension, open, target}`,
+    /// with the pane's `id` once Next knows it), and the thread it was opened from, if one
+    Pane(Map<String, Value>, Option<i64>),
     /// a panel Next can't show yet, kept as it came: its title
     Kept(String),
 }
@@ -189,7 +192,11 @@ pub fn what(content: Option<&Map<String, Value>>) -> What {
                     Some(t) => What::Trace(t.to_string()),
                     None => What::Traces,
                 },
-                _ => What::Kept(title(c)),
+                // an extension's pane (a call's names none: kept as it came)
+                _ => match pane.filter(|p| p.get("extension").and_then(Value::as_str).is_some_and(|e| !e.is_empty())) {
+                    Some(p) => What::Pane(p.clone(), n("thread")),
+                    None => What::Kept(title(c)),
+                },
             }
         }
         "page" if s("url").and_then(crate::page::web_link).is_some() => What::Page(c.clone()),
@@ -216,6 +223,8 @@ pub fn content(what: &What) -> Option<Map<String, Value>> {
         What::Extensions => json!({"kind": "extensions"}),
         What::Traces => json!({"kind": "pane", "pane": {"kind": "next.traces"}}),
         What::Trace(t) => json!({"kind": "pane", "pane": {"kind": "next.trace", "thread": t}}),
+        What::Pane(spec, Some(t)) => json!({"kind": "pane", "pane": spec, "thread": t}),
+        What::Pane(spec, None) => json!({"kind": "pane", "pane": spec}),
         What::Terminal(Some(spec)) => json!({"kind": "terminal", "pane": spec}),
         What::Terminal(None) => json!({"kind": "terminal"}),
         What::Side(t, r) => match (thread_number(t), r.strip_prefix("post_").and_then(|n| n.parse::<i64>().ok())) {
@@ -516,6 +525,22 @@ mod tests {
             assert_eq!(what(content(&w).as_ref()), w, "{w:?} reads back as it was");
         }
         assert_eq!(content(&What::Empty), None, "an empty panel has no content, as Swift's nil");
+    }
+
+    #[test]
+    fn an_extensions_pane_is_a_panel_of_its_own_kept_as_swifts_pane_panel() {
+        // Swift's Panels.openPane: the pane's spec, and the thread it was opened beside
+        let swift = json!({"kind": "pane", "thread": 40, "pane": {"extension": "linear", "open": "board", "target": {"issue": "VEL-29"}}});
+        let spec = json!({"extension": "linear", "open": "board", "target": {"issue": "VEL-29"}}).as_object().cloned().unwrap();
+        let w = what(swift.as_object());
+        assert_eq!(w, What::Pane(spec.clone(), Some(40)));
+        assert_eq!(Value::Object(content(&w).unwrap()), swift, "written back as Swift wrote it");
+        // one picked in an empty panel: no thread
+        let picked = json!({"kind": "pane", "pane": {"extension": "screen", "open": "live", "target": {}, "id": "pane_12"}});
+        assert_eq!(Value::Object(content(&what(picked.as_object())).unwrap()), picked, "Next's pane id rides along in the spec");
+        // a call's pane names no extension: kept as it came; the trace extension's are Next's own
+        assert_eq!(what(json!({"kind": "pane", "pane": {"kind": "call", "call": "call_9", "machine": "mac-m4"}}).as_object()), What::Kept("Pane".into()));
+        assert_eq!(what(json!({"kind": "pane", "pane": {"kind": "next.traces"}}).as_object()), What::Traces);
     }
 
     #[test]

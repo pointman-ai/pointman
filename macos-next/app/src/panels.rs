@@ -103,6 +103,8 @@ fn panel_symbol(panel: Option<&Panel>) -> &'static str {
         // the trace extension's panes, as an extension's pane is
         Some(Panel::Traces(_) | Panel::Trace(..)) => "square.on.square",
         Some(Panel::Panes(_)) => "puzzlepiece.extension",
+        // one extension's pane (PanelKind.pane)
+        Some(Panel::Pane(..)) => "square.on.square",
         Some(Panel::Terminal(..)) => "apple.terminal",
         Some(Panel::Pinned(_)) => "pin",
         Some(Panel::Machines(_)) => "desktopcomputer",
@@ -524,6 +526,9 @@ pub enum Panel {
     Trace(Entity<next_trace::TraceView>, String),
     /// the panes extensions have open (Extensions): the fixture's, or the live board's as its stream brings them
     Panes(Entity<next_panes::PanesView>),
+    /// one extension's pane in a panel of its own (VEL-89, Swift's `.pane` panel): its view keeps its spec; and the
+    /// thread it was opened beside, if one
+    Pane(Entity<next_panes::PanesView>, Option<i64>),
     /// a terminal (TerminalPanel.swift): one of the board's, or Open a terminal; and what a layout said it held, kept as
     /// it came until it opens another
     Terminal(Entity<TerminalPanel>, Option<Map<String, Value>>),
@@ -675,7 +680,7 @@ impl Panels {
             Panel::Workflows(v) => Some(v.focus_handle(cx)),
             Panel::Traces(v) => Some(v.focus_handle(cx)),
             Panel::Trace(v, _) => Some(v.focus_handle(cx)),
-            Panel::Panes(v) => Some(v.focus_handle(cx)),
+            Panel::Panes(v) | Panel::Pane(v, _) => Some(v.focus_handle(cx)),
             Panel::Terminal(v, _) => Some(v.focus_handle(cx)),
             Panel::Pinned(v) => Some(v.focus_handle(cx)),
             Panel::Machines(v) => Some(v.focus_handle(cx)),
@@ -1734,6 +1739,7 @@ impl Root {
             Some(Panel::Traces(v)) => ("Traces".into(), v.clone().into_any_element()),
             Some(Panel::Trace(v, thread)) => (self.trace_title(thread), v.clone().into_any_element()),
             Some(Panel::Panes(v)) => ("Extensions".into(), v.clone().into_any_element()),
+            Some(Panel::Pane(v, _)) => (v.read(cx).title(), v.clone().into_any_element()),
             Some(Panel::Terminal(v, _)) => (terminals::panel_title(v, cx), v.clone().into_any_element()),
             Some(Panel::Pinned(v)) => ("Pinned".into(), v.clone().into_any_element()),
             Some(Panel::Machines(v)) => ("Machines".into(), v.clone().into_any_element()),
@@ -1924,6 +1930,7 @@ impl Root {
             Some(Panel::Thread(None)) => self.shown_thread().and_then(|t| self.thread_channel(&t)),
             Some(Panel::Thread(Some(s))) => s.thread.as_ref().and_then(|t| self.thread_channel(t)),
             Some(Panel::Terminal(v, _)) => terminals::panel_subtitle(v, cx),
+            Some(Panel::Pane(v, _)) => v.read(cx).subtitle(),
             _ => None,
         };
         let keys = match held {
@@ -2356,6 +2363,11 @@ impl Root {
                 Panel::Page(_) => continue,
                 // a side thread's views are in the tree in its own scope (side_screens)
                 Panel::Side(_) => continue,
+                // each pane panel, as each terminal panel, in its panel's scope (`scope_thread_panels`)
+                Panel::Pane(v, _) => {
+                    out.push(v.entity_id());
+                    continue;
+                }
                 // each terminal panel and its terminal, in its panel's scope (`scope_thread_panels`)
                 Panel::Terminal(v, _) => {
                     out.push(v.entity_id());
@@ -2394,6 +2406,10 @@ impl Root {
             next_ui::a11y::set_scope(cx, self.window_id, e, active);
         }
         for t in self.panels.tiles.leaves() {
+            if let Some(Panel::Pane(v, _)) = self.panels.key_of(t.id).and_then(|k| self.panels.held.get(&k)) {
+                next_ui::a11y::set_scope(cx, self.window_id, v.entity_id(), self.scope_of(t.id));
+                continue;
+            }
             if let Some(Panel::Terminal(v, _)) = self.panels.key_of(t.id).and_then(|k| self.panels.held.get(&k)) {
                 let k = self.scope_of(t.id);
                 next_ui::a11y::set_scope(cx, self.window_id, v.entity_id(), k);
@@ -2431,6 +2447,7 @@ impl Root {
                 Some(Panel::Traces(_)) => "Traces".into(),
                 Some(Panel::Trace(_, thread)) => self.trace_title(thread),
                 Some(Panel::Panes(_)) => "Extensions".into(),
+                Some(Panel::Pane(v, _)) => v.read(cx).title(),
                 Some(Panel::Pinned(_)) => "Pinned".into(),
                 Some(Panel::Machines(_)) => "Machines".into(),
                 Some(Panel::Inbox) => "Inbox".into(),
@@ -2709,6 +2726,99 @@ impl Root {
         self.status.clear();
         self.enter_panel(false, window, cx);
         cx.notify();
+    }
+
+    /// One extension's pane in a panel of its own (VEL-89): its view on the spec (next_panes::one), in its panel's scope
+    /// of the window's tree; `thread`, the one it was opened beside.
+    pub(super) fn pane_panel(&mut self, spec: Map<String, Value>, thread: Option<i64>, cx: &mut Context<Self>) -> Panel {
+        let v = next_panes::one_view(self.board.clone(), spec, cx);
+        next_ui::a11y::add_screen_for(cx, self.window_id, &v);
+        Panel::Pane(v, thread)
+    }
+
+    /// The tile of the panel showing this pane spec, if one does (next_panes::one::same_spec).
+    fn pane_tile(&self, spec: &Map<String, Value>, cx: &gpui::App) -> Option<TileId> {
+        self.panels.tiles.leaves().iter().find_map(|t| match t.content.key().and_then(|k| self.panels.held.get(&k)) {
+            Some(Panel::Pane(v, _)) if v.read(cx).spec().is_some_and(|s| next_panes::one::same_spec(&s, spec)) => Some(t.id),
+            _ => None,
+        })
+    }
+
+    /// An extension's pane (a layout's spec: `{extension, open, target}`, as an agent's open_pane brings it) in a panel
+    /// of its own, as Swift's Panels.openPane puts it. A panel already showing it takes the focus. Failing that, the
+    /// pane panel of the same extension beside that thread takes it. Failing that, a new panel goes beside the
+    /// thread's panel (else the focused one), on its roomier side, with the focus. The keys stay where they are.
+    /// None: the spec names no extension.
+    pub fn open_pane_panel(&mut self, spec: &Map<String, Value>, from_thread: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> Option<TileId> {
+        let ext = next_panes::one::extension(spec)?.to_string();
+        self.back_to_panels();
+        let thread = from_thread.and_then(kept::thread_number);
+        if let Some(tile) = self.pane_tile(spec, cx) {
+            self.panels.tiles.zoomed = None;
+            self.panels.tiles.focus(tile);
+            cx.notify();
+            return Some(tile);
+        }
+        let same_ext = thread.and_then(|n| {
+            self.panels.tiles.leaves().iter().find_map(|t| match t.content.key().and_then(|k| self.panels.held.get(&k)) {
+                Some(Panel::Pane(v, Some(of))) if *of == n && v.read(cx).spec().as_ref().and_then(next_panes::one::extension) == Some(ext.as_str()) => Some(t.id),
+                _ => None,
+            })
+        });
+        let tile = match same_ext {
+            Some(tile) => {
+                self.panels.tiles.zoomed = None;
+                tile
+            }
+            None => {
+                // beside the thread's panel, where there's one
+                let beside = from_thread.and_then(|t| {
+                    self.panels.tiles.leaves().iter().find_map(|l| match l.content.key().and_then(|k| self.panels.held.get(&k)) {
+                        Some(Panel::Thread(None)) if self.shown_thread().as_deref() == Some(t) => Some(l.id),
+                        Some(Panel::Thread(Some(s))) if s.thread.as_deref() == Some(t) => Some(l.id),
+                        _ => None,
+                    })
+                });
+                if let Some(b) = beside {
+                    self.panels.tiles.focus(b);
+                }
+                self.panels.tiles.zoomed = None;
+                let axis = self.room_for_new();
+                self.panels.tiles.split(axis)
+            }
+        };
+        let panel = self.pane_panel(spec.clone(), thread, cx);
+        if let Some(old) = self.panels.key_of(tile) {
+            self.panels.held.remove(&old);
+        }
+        let key = self.panels.fresh_key();
+        self.panels.held.insert(key.clone(), panel);
+        self.panels.tiles.set_content(tile, Content::Host(key));
+        self.panels.pickers.remove(&tile);
+        self.panels.tiles.focus(tile);
+        let _ = window;
+        cx.notify();
+        Some(tile)
+    }
+
+    /// Closes every panel showing this pane (by its id, as `close_pane` names it), as ⌘W does: how many closed.
+    pub fn close_pane_panels(&mut self, pane_id: &str, window: &mut Window, cx: &mut Context<Self>) -> usize {
+        let tiles: Vec<TileId> = self
+            .panels
+            .tiles
+            .leaves()
+            .iter()
+            .filter_map(|t| match t.content.key().and_then(|k| self.panels.held.get(&k)) {
+                Some(Panel::Pane(v, _)) => {
+                    let v = v.read(cx);
+                    let id = v.spec().and_then(|s| s.get("id").and_then(Value::as_str).map(str::to_string));
+                    (id.as_deref() == Some(pane_id) || v.shown_pane().and_then(|p| p.id.as_deref()) == Some(pane_id)).then_some(t.id)
+                }
+                _ => None,
+            })
+            .collect();
+        // the last panel isn't the panels' to close (close_panel): it stays, showing its pane closed
+        tiles.into_iter().filter(|t| self.close_panel(Some(*t), window, cx)).count()
     }
 
     /// One thread's trace in a panel of its own (popped out, or kept so): Esc with nothing of its own to close gives the
@@ -3214,6 +3324,7 @@ impl Root {
             Panel::Traces(_) => What::Traces,
             Panel::Trace(_, thread) => What::Trace(thread.clone()),
             Panel::Panes(_) => What::Extensions,
+            Panel::Pane(v, thread) => What::Pane(v.read(cx).spec().unwrap_or_default(), *thread),
             Panel::Pinned(_) => What::Pinned,
             Panel::Machines(_) => What::Machines,
             Panel::Page(v) => What::Page(v.read(cx).content()),
@@ -3484,6 +3595,7 @@ impl Root {
                     What::NeedsYou => self.make_panel(Kind::NeedsYou, window, cx),
                     What::Traces => self.make_panel(Kind::Traces, window, cx),
                     What::Trace(t) => Some(self.trace_panel(t.clone(), window, cx)),
+                    What::Pane(spec, t) => Some(self.pane_panel(spec.clone(), *t, cx)),
                     What::Terminal(_) => self.terminal_panel(panel.content.clone(), window, cx),
                     What::Side(t, r) => Some(Panel::Side(self.make_side(t, r, window, cx))),
                     What::Page(c) => self.page_panel(c, window, cx),
@@ -3692,6 +3804,86 @@ mod tests {
 
     fn json(b: &[u8]) -> serde_json::Value {
         serde_json::from_slice(b).expect("json")
+    }
+
+    /// Each extension's pane is a panel of its own, as the Mac app keeps them (VEL-89): a kept `.pane` panel opens on the
+    /// board's pane its spec is, named for it in its bar and the window's tree, and is kept again as Swift wrote it, with
+    /// the pane's id beside.
+    #[gpui::test]
+    fn a_kept_pane_panel_opens_on_its_pane_and_is_kept_as_swift_keeps_it(cx: &mut TestAppContext) {
+        let kept = serde_json::json!({
+            "tree": {"split": {"axis": "h", "ratio": 0.5,
+                "first": {"leaf": {"_0": {"id": "A1111111-1111-4111-8111-111111111111", "content": {"kind": "thread"}}}},
+                "second": {"leaf": {"_0": {"id": "B2222222-2222-4222-8222-222222222222", "content": {"kind": "pane", "thread": 28818,
+                    "pane": {"extension": "github", "open": "view", "target": {}}}}}}}},
+            "focused": "A1111111-1111-4111-8111-111111111111",
+            "layouts": [{"id": "C3333333-3333-4333-8333-333333333333", "name": "Chat",
+                         "tree": {"leaf": {"_0": {"id": "D4444444-4444-4444-8444-444444444444"}}}}],
+            "current": 0
+        });
+        let file = temp("pane-panel");
+        std::fs::write(&file, serde_json::to_vec(&kept).unwrap()).unwrap();
+        let (root, cx) = open(cx);
+        let f = file.clone();
+        cx.update(|window, cx| root.update(cx, |r, cx| r.restore_panels(Store::File(f), window, cx)));
+        draw(cx);
+        let window = root.read_with(cx, |r, _| r.window_id);
+        root.read_with(cx, |r, cx| {
+            let key = r.panels.tiles.leaves()[1].content.key().unwrap();
+            match r.panels.held.get(&key) {
+                Some(Panel::Pane(v, thread)) => {
+                    assert_eq!(v.read(cx).shown_pane().and_then(|p| p.id.as_deref()), Some("pane_2"), "the board's GitHub pane");
+                    assert_eq!(*thread, Some(28818));
+                }
+                _ => panic!("a pane panel, not kept as not in Next yet"),
+            }
+        });
+        let named = cx.update(|_, cx| next_ui::a11y::nodes(cx, window).iter().any(|(_, n)| n.label() == Some("Panel: GitHub")));
+        assert!(named, "the panel is named for its pane in the window's tree");
+        let again = root.update(cx, |r, cx| r.saved_panels(cx).tree.leaves()[1].content.clone().map(serde_json::Value::Object));
+        assert_eq!(again, Some(serde_json::json!({"kind": "pane", "thread": 28818,
+            "pane": {"extension": "github", "open": "view", "target": {}, "id": "pane_2"}})), "kept as Swift wrote it, the pane's id beside");
+        let _ = std::fs::remove_file(&file);
+    }
+
+    /// An agent's pane (open_pane: a layout's spec) opens in a panel of its own beside the thread it came from, as Swift's
+    /// Panels.openPane: once, however often it's asked; the board asked to open it, and the panel on it when it's listed.
+    /// close_pane closes that panel.
+    #[gpui::test]
+    fn an_agents_pane_opens_beside_its_thread_once_and_close_pane_closes_it(cx: &mut TestAppContext) {
+        let fx = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        let (root, cx) = open_on(cx, fx.clone());
+        let thread = thread(&root, cx).expect("a thread open");
+        let spec = serde_json::json!({"extension": "screen", "open": "live", "target": {}, "opened_by": "board"}).as_object().cloned().unwrap();
+        let first = cx.update(|window, cx| root.update(cx, |r, cx| r.open_pane_panel(&spec, Some(&thread), window, cx)));
+        draw(cx);
+        let tile = first.expect("a panel for it");
+        root.read_with(cx, |r, cx| {
+            assert_eq!(r.panels.count(), 2, "beside the thread's panel");
+            assert_eq!(r.panels.tiles.focused, tile, "with the focus");
+            match r.panels.focused_panel() {
+                Some(Panel::Pane(v, of)) => {
+                    assert_eq!(v.read(cx).shown_pane().and_then(|p| p.id.as_deref()), Some("pane_101"), "on the pane the board opened");
+                    assert_eq!(*of, kept::thread_number(&thread));
+                }
+                _ => panic!("a pane panel"),
+            }
+        });
+        assert_eq!(fx.borrow().panes_asked.len(), 1, "the board asked once");
+        let again = cx.update(|window, cx| root.update(cx, |r, cx| r.open_pane_panel(&spec, Some(&thread), window, cx)));
+        draw(cx);
+        assert_eq!(again, Some(tile), "the panel already showing it takes the focus");
+        assert_eq!(root.read_with(cx, |r, _| r.panels.count()), 2);
+        assert_eq!(fx.borrow().panes_asked.len(), 1, "and nothing more is asked");
+        let none = cx.update(|window, cx| root.update(cx, |r, cx| r.open_pane_panel(&serde_json::Map::new(), Some(&thread), window, cx)));
+        assert_eq!(none, None, "a spec with no extension is no pane");
+        let closed = cx.update(|window, cx| root.update(cx, |r, cx| r.close_pane_panels("pane_101", window, cx)));
+        draw(cx);
+        assert_eq!(closed, 1);
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.panels.count(), 1);
+            assert!(matches!(r.panels.focused_panel(), Some(Panel::Thread(_))), "the thread's panel is left");
+        });
     }
 
     /// The Mac app's window, as it kept it (written by its own types: tests/fixtures/make_swift_panels.sh), opens in Next

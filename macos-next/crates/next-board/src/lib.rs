@@ -1179,6 +1179,13 @@ pub trait Board {
     /// A panel an agent opened (`spec`, as `take_arranged` gave it) was closed here: it goes from this device's layout
     /// in core too (UpdatePaneLayout), so the agent's read_pane_layout doesn't list it.
     fn arranged_closed(&mut self, _spec: &serde_json::Map<String, Value>) {}
+    // dd-panes implements (the live board's CreatePane, under the client's write guard)
+    /// Asks core to open an extension's pane as a layout says it (Swift's PaneLayout.Spec: `{extension, open, target}`),
+    /// for a panel that shows one no pane the board lists matches yet, as Swift's pane panel asks once it's shown. The
+    /// pane comes in `panes()` once it opens. An Err: nothing sent, and why.
+    fn open_pane(&mut self, _spec: &serde_json::Map<String, Value>) -> Result<(), String> {
+        Err("This board can't open a pane.".into())
+    }
 }
 
 /// The fixture's `app.sidebar.items`: every row Next's sidebar has (Next's own `traces`, `files`, `terminals` and
@@ -1229,6 +1236,10 @@ pub struct FixtureBoard {
     pub pane_delay: std::time::Duration,
     /// set: they refuse every input sent from now on, saying this
     pub pane_refuse: Option<String>,
+    /// the panes `open_pane` was asked for, in order (VEL-89): each is listed after the fixture's own, open, until
+    /// `open_refuse` is set, when each ask is refused with it
+    pub panes_asked: Vec<serde_json::Map<String, Value>>,
+    pub open_refuse: Option<String>,
     /// threads whose posts are still coming, as a live board's are while core answers (`posts_loading`, VEL-64)
     pub posts_coming: Vec<String>,
     /// what the app last said is in view (`load_first`), the first first
@@ -1479,6 +1490,8 @@ impl FixtureBoard {
             ("thr_30003".to_string(), response_of(BLOCKS))];
         FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), mac_updates: true, config_device: Some("mac-m4".into()),
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, posts_coming: vec![], in_view: Default::default(), media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
+            // VEL-89's, on a line of their own
+            panes_asked: vec![], open_refuse: None,
             machines: Default::default(), controlled: controlled_from_env(), today_unread: false, status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default(), extensions: settings_fixture::extensions(), wf: Default::default(), loads: Default::default(), searched: vec![] }
     }
 
@@ -1938,7 +1951,23 @@ impl Board for FixtureBoard {
                 b("crashes", json!({"empty": {"title": "No crashes", "note": "Nothing in the last 24 hours."}}))]}});
         let mut panes = vec![linear, github, page, video, away, release];
         self.apply_taken(&mut panes);
+        // the ones asked for (open_pane), each open as a line of text once asked: pane_101 on
+        for (i, a) in self.panes_asked.iter().enumerate() {
+            let (ext, open) = (a.get("extension").and_then(Value::as_str).unwrap_or_default(), a.get("open").and_then(Value::as_str).unwrap_or_default());
+            panes.push(json!({"id": format!("pane_{}", 101 + i), "extension": {"id": ext}, "open": open, "title": format!("{ext} {open}"),
+                "state": "STATE_OPEN", "format": "PANE_FORMAT_BLOCKS", "snapshot": {"format": "PANE_FORMAT_BLOCKS", "title": format!("{ext} {open}"),
+                    "blocks": [text(&format!("block_{}", 900 + i), &format!("{ext}'s {open} pane"), None)]}}));
+        }
         panes.into_iter().map(from).collect()
+    }
+
+    fn open_pane(&mut self, spec: &serde_json::Map<String, Value>) -> Result<(), String> {
+        if let Some(why) = &self.open_refuse {
+            return Err(why.clone());
+        }
+        self.panes_asked.push(spec.clone());
+        self.changes += 1;
+        Ok(())
     }
 
     fn pane_input(&mut self, pane: &str, input: PaneInput) -> Result<u64, String> {

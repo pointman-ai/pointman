@@ -307,9 +307,11 @@ impl Root {
         }
     }
 
-    /// An extension's pane: vel63-panels' pane panel, once it's here (VEL-89); till then, a panel Next can't show.
-    fn extension_arranged(&mut self, spec: &Map<String, Value>, _thread: Option<&str>, _window: &mut Window, _cx: &mut Context<Self>) -> Option<(TileId, String)> {
-        Some(self.put_beside(Panel::Kept(kept_pane(spec))))
+    /// An extension's pane: a pane panel (VEL-89's), which asks core to open the pane (`Board::open_pane`) while the
+    /// board lists none that's it.
+    fn extension_arranged(&mut self, spec: &Map<String, Value>, thread: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> Option<(TileId, String)> {
+        let tile = self.open_pane_panel(spec, thread, window, cx)?;
+        Some((tile, self.panels.key_of(tile)?))
     }
 
     /// A file: dd-tasks' file panel, once it's here (VEL-86); till then, a panel Next can't show.
@@ -473,6 +475,26 @@ mod tests {
         sync(&root, cx);
         sync(&root, cx);
         assert_eq!(layout::fixture_closed(), vec![page]);
+    }
+
+    #[gpui::test]
+    fn an_agents_extension_pane_opens_in_a_pane_panel_and_closes_with_its_close(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        let (count, focused) = root.read_with(cx, |r, _| (r.panels.count(), r.panels.tiles.focused));
+        let linear = m(json!({"kind": "extension", "extension": "linear", "open": "board", "target": {"project": "ALA"}, "opened_by": "cairn"}));
+        layout::fixture_arrange(Arranged::Open { spec: linear.clone(), by: "cairn".into() });
+        sync(&root, cx);
+        let panes = |root: &Entity<Root>, cx: &mut VisualTestContext| root.read_with(cx, |r, _| {
+            r.panels.tiles.leaves().iter().filter(|t| matches!(t.content.key().and_then(|k| r.panels.held.get(&k)), Some(Panel::Pane(..)))).count()
+        });
+        assert_eq!(panes(&root, cx), 1, "a pane panel of its own");
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.panels.count(), count + 1);
+            assert_eq!(r.panels.tiles.focused, focused, "the panel you were in keeps the focus");
+        });
+        layout::fixture_arrange(Arranged::Close { spec: linear });
+        sync(&root, cx);
+        assert_eq!(panes(&root, cx), 0);
     }
 
     #[gpui::test]

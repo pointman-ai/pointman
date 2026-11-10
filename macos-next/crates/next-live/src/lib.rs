@@ -2059,6 +2059,14 @@ impl Board for LiveBoard {
             layout::closed(&self.shared, &self.client, spec);
         }
     }
+
+    /// CreatePane, on the writer (pane_open.rs): an extension's pane belongs to no thread, so only with every write.
+    fn open_pane(&mut self, spec: &serde_json::Map<String, Value>) -> Result<(), String> {
+        if let Some(why) = self.withheld("an extension's pane", None) {
+            return Err(why);
+        }
+        pane_open::open(&self.shared, &self.client, spec)
+    }
 }
 
 /// Where the app keeps that core has its device key: in its folder, beside its settings.
