@@ -256,3 +256,8 @@ The sidebar's (you) needs profiles: the status says so and no picker opens.
 
 The tests open the app's own window (the app's library, `pointman_next`: app/src/lib.rs) over the fixture board, with
 a scratch settings file, one window at a time (the drafts file is the process's).
+
+A check that something is no longer drawn can't use `cx.debug_bounds(selector)` being `None`: gpui's `Frame::clear`
+(vendor/gpui/src/window.rs) never empties `debug_bounds`, so a selector keeps the bounds it was last drawn at after its
+element is gone. Read the state that decides it instead (next-posts' spawn card test reads the line's fit, not the
+kind's bounds), or the accessibility tree.
