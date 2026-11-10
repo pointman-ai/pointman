@@ -3572,8 +3572,10 @@ mod tests {
     }
 
     /// Today keeps the thread that's open, as the Mac app does (its sidebar never changes the thread open,
-    /// Navigator.swift): one that isn't Today's stays beside its list, through the board changing; one that is gets
-    /// picked in it. A pick in Today's list opens that one, and its channel picks it in its own list.
+    /// Navigator.swift): one that isn't Today's stays beside its list, through the board changing. A pick in Today's list
+    /// opens that one, and its channel picks it in its own list. On the fixture, Today is the threads that mention you
+    /// and opening one reads it, so a thread opened from Today isn't Today's once Today opens again: it stays beside the
+    /// list too. (Picked in the place's list when it's one of its own: a_channel_keeps_the_thread_that_is_open.)
     #[gpui::test]
     fn today_keeps_the_thread_that_is_open(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
@@ -3599,30 +3601,33 @@ mod tests {
         board.borrow_mut().start_thread("ch_2", "the newest", "words").unwrap();
         root.update(cx, |r, cx| r.sync_board(cx));
         assert_eq!(root.read_with(cx, |r, _| r.current_thread()), Some(other.clone()), "kept through the board changing");
-        // one of Today's, opened from its channel: picked in Today's list
-        let second = today[1].clone();
-        root.update(cx, |r, _| {
-            r.open_thread_by_id(&second);
-            r.open_place(Place::Today);
-        });
-        root.read_with(cx, |r, _| {
-            assert_eq!(r.current_thread().as_deref(), Some(second.as_str()));
-            assert_eq!(r.item_ix.and_then(|i| r.items[i].thread.clone()).as_deref(), Some(second.as_str()), "picked in Today's list");
-            assert!(r.kept.is_none());
-        });
-        // a pick in Today's list opens it; its channel, #pm-velocity, keeps it, picked in its own list
-        root.update(cx, |r, _| {
+        // a pick in Today's list opens it, and the kept one goes; its channel keeps it, picked in its own list
+        let picked = root.update(cx, |r, _| {
             r.open_thread_by_id(&other);
             r.open_place(Place::Today);
-            let first = r.items.iter().position(|i| i.thread.is_some()).unwrap();
+            let first = r.items.iter().position(|i| i.thread.is_some()).expect("a thread in Today's list");
             r.open_item(first);
+            r.items[first].thread.clone().unwrap()
         });
-        assert_eq!(root.read_with(cx, |r, _| (r.current_thread(), r.kept.is_none())), (Some(today[0].clone()), true));
-        root.update(cx, |r, _| r.open_place(Place::Channel("ch_2".into())));
+        assert_eq!(root.read_with(cx, |r, _| (r.current_thread(), r.kept.is_none())), (Some(picked.clone()), true));
+        let channel = {
+            let b = board.borrow();
+            b.channels().iter().find(|c| b.threads(&c.id).iter().any(|t| t.id == picked)).map(|c| c.id.clone()).expect("its channel")
+        };
+        root.update(cx, |r, _| r.open_place(Place::Channel(channel)));
         root.read_with(cx, |r, _| {
-            assert_eq!(r.current_thread(), Some(today[0].clone()), "the thread stays open");
-            assert_eq!(r.item_ix.and_then(|i| r.items[i].thread.clone()), Some(today[0].clone()), "picked in its channel's list");
+            assert_eq!(r.current_thread(), Some(picked.clone()), "the thread stays open");
+            assert_eq!(r.item_ix.and_then(|i| r.items[i].thread.clone()), Some(picked.clone()), "picked in its channel's list");
             assert!(r.kept.is_none());
+        });
+        // Today again: opening it read it, so it's no longer one of Today's (the threads that mention you): it stays
+        // open beside the list, nothing picked
+        root.update(cx, |r, _| r.open_place(Place::Today));
+        root.read_with(cx, |r, _| {
+            assert!(r.items.iter().all(|i| i.thread.as_deref() != Some(picked.as_str())), "read, it isn't one of Today's now");
+            assert_eq!(r.current_thread(), Some(picked.clone()), "the thread stays open beside Today");
+            assert_eq!(r.item_ix, None, "nothing picked in Today's list");
+            assert!(!r.posts.is_empty(), "its posts stay");
         });
     }
 
