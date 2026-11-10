@@ -811,6 +811,64 @@ g_updates_prompt() {
     ok "⌃⌘U again, then Esc: closed" lacks_id "update-prompt"
 }
 
+# stills (VEL-76): with POINTMAN_NEXT_STILLS=<dir>, a SIGUSR1 has each open window write a still of itself there,
+# <window>-<unix ms>.png, and print "still: <path>", with no Screen Recording and no focus taken (the Swift keys-smoke's
+# capture(), main.swift:67). Only this scenario's app starts with it. (No GPUI twin: a test's window has no window server;
+# app/src/stills.rs tests the names, the signal's pipe and the PNG writer.)
+still_count() { find "$work/stills" -name '*.png' 2>/dev/null | wc -l | tr -d ' '; }
+wait_stills() {
+    local want="$1"
+    for _ in $(seq 1 30); do
+        [[ "$(still_count)" -ge "$want" ]] && return 0
+        sleep 0.1
+    done
+    echo "  $(still_count) stills, wanted $want"
+    return 1
+}
+# Whether a PNG is a window's picture, not one colour: at least 400x300, and 16 colours or more once sips shrinks it.
+not_blank() {
+    local png="$1" small="$work/not-blank.bmp"
+    [[ -s "$png" ]] || { echo "  no file at $png"; return 1; }
+    sips -s format bmp -Z 256 "$png" --out "$small" >/dev/null 2>&1 || { echo "  sips can't read $png"; return 1; }
+    python3 -I - "$png" "$small" "$(sips -g pixelWidth -g pixelHeight "$png" 2>/dev/null | awk '/pixel/ {print $2}' | tr '\n' ' ')" <<'PY'
+import struct, sys
+png, bmp, size = sys.argv[1], sys.argv[2], sys.argv[3].split()
+w, h = (int(size[0]), int(size[1])) if len(size) == 2 else (0, 0)
+data = open(bmp, "rb").read()
+off = struct.unpack_from("<I", data, 10)[0]
+bw, bh = struct.unpack_from("<ii", data, 18)
+bpp = struct.unpack_from("<H", data, 28)[0] // 8
+row = (abs(bw) * bpp + 3) & ~3
+colours = set()
+for y in range(abs(bh)):
+    line = data[off + y * row: off + y * row + abs(bw) * bpp]
+    colours.update(line[i:i + bpp] for i in range(0, len(line), bpp))
+if w < 400 or h < 300:
+    print(f"  {w}x{h}: too small for a window")
+    sys.exit(1)
+if len(colours) < 16:
+    print(f"  {w}x{h} but only {len(colours)} colours: blank")
+    sys.exit(1)
+PY
+}
+g_stills_on_sigusr1() {
+    local keys main before
+    keys="$(focused)"
+    kill -USR1 "$pid"
+    ok "SIGUSR1 writes a still of the main window" wait_stills 1
+    main="$(find "$work/stills" -name 'pointman-next-*.png' 2>/dev/null | head -1)"
+    ok "named for its window: pointman-next-<unix ms>.png" test -n "$main"
+    ok "its path printed" grep -qF "still: $main" "$work/app.log"
+    ok "it isn't blank" not_blank "$main"
+    ok "the app runs on, the keys where they were" eq "$(kill -0 "$pid" && focused)" "$keys"
+    key "cmd+,"
+    sleep 1
+    before="$(still_count)"
+    kill -USR1 "$pid"
+    ok "with Settings open, a still of each window" wait_stills $((before + 2))
+    ok "Settings' own, not blank" not_blank "$(find "$work/stills" -name 'settings-*.png' 2>/dev/null | head -1)"
+}
+
 # control: the banner (ControlledBanner.swift; the Mac app's Control.swift:230). The app starts with a grant on this Mac
 # (POINTMAN_NEXT_CONTROLLED, set to agent.toml's name for this scenario only): the banner's own window, with the Mac
 # app's words and identifiers, and the keys still in the main window. It shows on screen for the scenario's few seconds.
@@ -1024,7 +1082,7 @@ all=(
     g_tracefocus_trace_panel_keeps_keys g_panelfocus_one_mark s08_two_thread_panels_both_in_the_tree
     g_refs_row_names_its_thread_first g_refs_header_names_its_channel_first
     g_panes_tap_an_action g_panes_submit_a_form g_panes_tab_skips_the_credential g_panels_resize_by_keys
-    g_panels_terminal_by_keys s10_today_by_keys g_search_jump_to g_updates_prompt g_sidebar_panel_rows g_controlled_banner g_pinned_posts g_projects_writes g_tracekeep_an_owners_changes g_sheets_new_thread_channel_dm
+    g_panels_terminal_by_keys s10_today_by_keys g_search_jump_to g_updates_prompt g_stills_on_sigusr1 g_sidebar_panel_rows g_controlled_banner g_pinned_posts g_projects_writes g_tracekeep_an_owners_changes g_sheets_new_thread_channel_dm
     g_instructions_pane_card
 )
 
@@ -1048,6 +1106,8 @@ for s in "${all[@]}"; do
         continue
     fi
     if [[ "$s" == g_updates_prompt ]]; then export POINTMAN_NEXT_BUILD=202611061200; else unset POINTMAN_NEXT_BUILD; fi
+    # only g_stills_on_sigusr1 starts with a stills folder (else a SIGUSR1 ends the app, as it always has)
+    if [[ "$s" == g_stills_on_sigusr1 ]]; then export POINTMAN_NEXT_STILLS="$work/stills"; else unset POINTMAN_NEXT_STILLS; fi
     # only g_controlled_banner starts with a grant on this Mac, named as its node is (agent.toml's name)
     unset POINTMAN_NEXT_CONTROLLED
     if [[ "$s" == g_controlled_banner ]]; then
