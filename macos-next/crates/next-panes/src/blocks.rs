@@ -438,7 +438,9 @@ pub fn ring(c: &pb::Chart, p: &Palette, key: SharedString) -> AnyElement {
         .text_color(p.text)
         .child(shown)
         .when_some(of, |d, of| d.child(div().typed(TypeStyle::Title3, p).font_weight(FontWeight::NORMAL).text_color(p.dim).child(format!("/{of}"))));
-    let square = div().relative().flex_none().size(pt(RING_SIDE)).flex().items_center().justify_center().child(dots).child(number);
+    // VEL-91: as wide as its share allows, up to RING_SIDE, so in a narrow panel the dots (drawn on the shorter side)
+    // stay inside it, clear of its edge
+    let square = div().relative().w_full().max_w(pt(RING_SIDE)).h(pt(RING_SIDE)).flex().items_center().justify_center().child(dots).child(number);
     div()
         .id(key)
         // its share: a basis of nought points (not 0%, which a pass with no width yet can't resolve)
