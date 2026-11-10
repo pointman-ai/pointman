@@ -24,6 +24,9 @@ pub const THROUGH_CORE: u64 = 16 * 1024 * 1024;
 /// Past it, the pieces sent through core.
 pub const PIECE: u64 = 4 * 1024 * 1024;
 const ROUNDS: usize = 5;
+/// How long CompleteUpload may take: core stitches and checks a big file's parts, which can take minutes (Swift's
+/// `timeoutInterval = 600`).
+pub const COMPLETE_WAIT: Duration = Duration::from_secs(600);
 
 /// Bytes to upload, read a range at a time: a file on disk is never read whole.
 pub trait Bytes: Sync {
@@ -208,7 +211,7 @@ fn to_bucket(inner: &Inner, bytes: &dyn Bytes, up: &Plan, what: &For, sent: &dyn
             _ => return Ok(false),
         }
     }
-    match crate::http::call_for(inner, "CompleteUpload", json!({"upload": {"id": up.id}}), what) {
+    match crate::http::call_timed(inner, "CompleteUpload", json!({"upload": {"id": up.id}}), what, Some(COMPLETE_WAIT)) {
         Ok(_) => Ok(true),
         Err(Error::Status { status: 409, .. }) => Ok(false),
         Err(e) => Err(e),

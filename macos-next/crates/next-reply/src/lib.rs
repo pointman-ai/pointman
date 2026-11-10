@@ -917,12 +917,16 @@ impl ReplyBox {
             };
             let tile = div().size(pt(52.)).rounded(pt(Radius::CONTROL)).overflow_hidden();
             let tile = match picture {
-                Some(src) => tile.child(gpui::img(src).size_full().object_fit(gpui::ObjectFit::Cover)),
+                // the picture clipped to the chip's own radius, as the veil over it is (loupe, VEL-84)
+                Some(src) => tile.child(gpui::img(src).size_full().object_fit(gpui::ObjectFit::Cover).rounded(pt(Radius::CONTROL))),
+                // the surface with its edge: a faint fill alone was #111 on black in the dark theme
                 None => tile
                     .flex()
                     .items_center()
                     .justify_center()
-                    .bg(looks::quaternary(p))
+                    .bg(p.surface)
+                    .border_1()
+                    .border_color(p.edge)
                     .child(icons::symbol(kind_symbol(&f.file.mime), TypeStyle::Body.size(), p.dim)),
             };
             div()
@@ -945,6 +949,9 @@ impl ReplyBox {
                         .justify_center()
                         .rounded_full()
                         .bg(gpui::Rgba { r: 0., g: 0., b: 0., a: 0.6 })
+                        // a ring, so the circle shows on a dark chip too
+                        .border_1()
+                        .border_color(gpui::Rgba { r: 1., g: 1., b: 1., a: 0.85 })
                         .text_color(gpui::white())
                         .cursor_pointer()
                         .child(track(&self.rects, A_CHIP_CLEAR0 + ix as u64))

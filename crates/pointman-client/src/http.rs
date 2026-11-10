@@ -96,13 +96,14 @@ pub(crate) fn agent(inner: &Inner) -> Result<&ureq::Agent, Error> {
 }
 
 /// The text of one request: (status, body). A 401 has the sign-in asked for its token again (auth.rs) and, with
-/// another, the request sent once more with it: core turned the first away before acting on it.
-fn send(inner: &Inner, method: &str, path: &str, body: Option<&Value>) -> Result<(u16, String), Error> {
+/// another, the request sent once more with it: core turned the first away before acting on it. `timeout`: a call that
+/// may take longer than the agent's minute (CompleteUpload stitching a big file's parts).
+fn send(inner: &Inner, method: &str, path: &str, body: Option<&Value>, timeout: Option<Duration>) -> Result<(u16, String), Error> {
     let token = inner.auth.token();
-    let got = send_as(inner, &token, method, path, body)?;
+    let got = send_as(inner, &token, method, path, body, timeout)?;
     if got.0 == 401 && !token.is_empty() {
         if let Some(fresh) = inner.auth.refused(&token) {
-            return send_as(inner, &fresh, method, path, body);
+            return send_as(inner, &fresh, method, path, body, timeout);
         }
     }
     Ok(got)
@@ -110,7 +111,7 @@ fn send(inner: &Inner, method: &str, path: &str, body: Option<&Value>) -> Result
 
 /// [`send`] with `token`. Tried again when it never left (a connection that failed), and a read also after a 5xx;
 /// anything else that was sent is never sent twice by itself.
-fn send_as(inner: &Inner, token: &str, method: &str, path: &str, body: Option<&Value>) -> Result<(u16, String), Error> {
+fn send_as(inner: &Inner, token: &str, method: &str, path: &str, body: Option<&Value>, timeout: Option<Duration>) -> Result<(u16, String), Error> {
     let agent = agent(inner)?;
     let url = format!("{}{path}", inner.base);
     let verb = Method::from_bytes(method.as_bytes()).map_err(|e| Error::Request(format!("{method}: {e}")))?;
@@ -126,6 +127,11 @@ fn send_as(inner: &Inner, token: &str, method: &str, path: &str, body: Option<&V
         }
         let last = attempt == TRIES;
         let req = req.body(bytes.clone()).map_err(|e| Error::Request(e.to_string()))?;
+        // a call that may take longer than the agent's minute (CompleteUpload stitching a big file's parts)
+        let req = match timeout {
+            Some(t) => agent.configure_request(req).timeout_global(Some(t)).build(),
+            None => req,
+        };
         match agent.run(req) {
             Ok(mut r) => {
                 let status = r.status().as_u16();
@@ -175,7 +181,7 @@ fn workspace(inner: &Inner) -> Result<String, Error> {
     }
     let d = door_of("GetMe")?;
     let (path, query) = route(d, &json!({}), &[]).map_err(|e| Error::Request(e.to_string()))?;
-    let (status, text) = send(inner, &d.http, &format!("{path}{query}"), None)?;
+    let (status, text) = send(inner, &d.http, &format!("{path}{query}"), None, None)?;
     if status >= 400 {
         return Err(status_error(status, &text));
     }
@@ -195,7 +201,12 @@ pub(crate) fn call(inner: &Inner, method: &str, req: Value) -> Result<Value, Err
 }
 
 /// [`call`], with what the write is for when its request doesn't say (guard.rs's `For`).
-pub(crate) fn call_for(inner: &Inner, method: &str, mut req: Value, what: &crate::guard::For) -> Result<Value, Error> {
+pub(crate) fn call_for(inner: &Inner, method: &str, req: Value, what: &crate::guard::For) -> Result<Value, Error> {
+    call_timed(inner, method, req, what, None)
+}
+
+/// [`call_for`], waiting up to `timeout` for core's answer in place of the agent's minute.
+pub(crate) fn call_timed(inner: &Inner, method: &str, mut req: Value, what: &crate::guard::For, timeout: Option<Duration>) -> Result<Value, Error> {
     let d = door_of(method)?;
     let bad = |e: anyhow::Error| Error::Request(format!("{method}: {e:#}"));
     if !req.is_object() {
@@ -214,7 +225,7 @@ pub(crate) fn call_for(inner: &Inner, method: &str, mut req: Value, what: &crate
         .map_err(|e| Error::Request(format!("{method}: not a {}: {e}", d.input)))?;
     let (path, query) = route(d, &req, &given(d, &req)).map_err(bad)?;
     let body = (d.place == "body").then_some(&req);
-    let (status, text) = send(inner, &d.http, &format!("{path}{query}"), body)?;
+    let (status, text) = send(inner, &d.http, &format!("{path}{query}"), body, timeout)?;
     if status >= 400 {
         return Err(status_error(status, &text));
     }
@@ -241,6 +252,33 @@ mod tests {
         let d = door_of(method).unwrap();
         let (path, query) = route(d, &req, &given(d, &req)).unwrap();
         (d.http.clone(), format!("{path}{query}"), d.place == "body")
+    }
+
+    /// A call given its own limit (CompleteUpload's ten minutes) waits that long and no longer, in place of the agent's
+    /// minute: a core slower than a short limit fails at it, one inside a longer limit answers.
+    #[test]
+    fn a_calls_own_limit_replaces_the_agents() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let Ok(mut conn) = conn else { continue };
+                let mut buf = [0u8; 8192];
+                let _ = conn.read(&mut buf);
+                std::thread::sleep(Duration::from_millis(1500));
+                let body = r#"{"upload": {"id": "upl_1", "done": true}}"#;
+                let _ = write!(conn, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        let c = crate::Client::new(&url, "tok").with_workspace("ws_1");
+        let req = || json!({"upload": {"id": "upl_1"}});
+        let at = std::time::Instant::now();
+        let short = call_timed(&c.inner, "CompleteUpload", req(), &crate::guard::For::Nothing, Some(Duration::from_millis(400)));
+        assert!(matches!(short, Err(Error::Network(_))), "{short:?}");
+        assert!(at.elapsed() < Duration::from_millis(1400), "it gave up at its own limit: {:?}", at.elapsed());
+        let long = call_timed(&c.inner, "CompleteUpload", req(), &crate::guard::For::Nothing, Some(Duration::from_secs(10)));
+        assert_eq!(long.unwrap()["upload"]["done"], true);
     }
 
     #[test]

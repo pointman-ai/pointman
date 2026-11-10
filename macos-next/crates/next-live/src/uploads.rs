@@ -20,7 +20,7 @@ use pointman_client::{Client, FileBytes, For};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::{LiveBoard, Shared};
+use crate::{LiveBoard, Shared, image_prep, video_prep};
 
 /// One upload under way, or ended and not yet sent or removed.
 struct Going {
@@ -95,13 +95,79 @@ pub(crate) fn cancel(ticket: u64) {
     }
 }
 
-/// One file's bytes up and a file made of them, blocking: (the file, its version). `sent(bytes, of)` hears how far.
+/// One file's bytes up and a file made of them, blocking: (the file, its version). `sent(bytes, of)` hears how far. A
+/// picture goes as Swift's Uploader sends it (image_prep.rs): its 4096 px JPEG and a 640 px thumbnail, both up, then one
+/// file of the two; a GIF keeps its frames, and one ImageIO can't read goes as it is.
 pub(crate) fn up(client: &Client, thread: &str, file: &Attachment, sent: &dyn Fn(u64, u64), stop: &AtomicBool) -> Result<(String, String), String> {
     let unreadable = |e: std::io::Error| format!("couldn't read {}: {}", file.name, io_reason(&e));
     let bytes: Box<dyn pointman_client::Bytes> = match &file.source {
         Source::Path(p) => Box::new(FileBytes::open(p).map_err(unreadable)?),
         Source::Bytes(b) => Box::new(Held(b.clone())),
     };
+    let (kind, role) = kind_of(&file.mime, &file.name);
+    if role == "image" && !file.mime.eq_ignore_ascii_case("image/gif") {
+        let whole = bytes.read(0..bytes.len()).map_err(unreadable)?;
+        if let Some(p) = image_prep::prepare(&whole) {
+            return up_picture(client, thread, file, &p, sent, stop);
+        }
+    }
+    // a video on disk: its length, size and poster, as Swift reads them (video_prep.rs)
+    let facts = match (&file.source, role) {
+        (Source::Path(p), "video") => video_prep::read(p),
+        _ => video_prep::Facts::default(),
+    };
+    let extras: u64 = [&facts.poster, &facts.thumb].iter().filter_map(|x| x.as_ref()).map(|(b, _)| b.len() as u64).sum();
+    let of = bytes.len() + extras;
+    sent(0, of);
+    let sha = put_up(client, thread, &file.name, &*bytes, &file.mime, &|n| sent(n, of), stop)?;
+    let mut rendition = json!({"sha256": sha, "name": file.name, "role": role, "mime": file.mime});
+    if let Some((w, h)) = facts.size {
+        rendition["width"] = json!(w);
+        rendition["height"] = json!(h);
+    }
+    if let Some(d) = facts.duration {
+        rendition["duration"] = json!(video_prep::duration_json(d));
+    }
+    let mut renditions = vec![];
+    let mut done = bytes.len();
+    for (part, role, name) in [(&facts.poster, "poster", "poster.jpg"), (&facts.thumb, "thumb", "thumb.jpg")] {
+        if let Some((jpeg, (w, h))) = part {
+            let at = done;
+            let psha = put_up(client, thread, &file.name, &jpeg.as_slice(), "image/jpeg", &|n| sent(at + n, of), stop)?;
+            done += jpeg.len() as u64;
+            renditions.push(json!({"sha256": psha, "name": name, "role": role, "mime": "image/jpeg", "width": w, "height": h}));
+        }
+    }
+    // an image's size, as Swift's Uploader gives it (posts draw the picture at it before its bytes come)
+    if role == "image"
+        && let Some((w, h)) = bytes.read(0..of.min(IMAGE_HEAD)).ok().and_then(|head| image_size(&head))
+    {
+        rendition["width"] = json!(w);
+        rendition["height"] = json!(h);
+    }
+    renditions.insert(0, rendition);
+    make_file(client, thread, &file.name, kind, renditions, stop)
+}
+
+/// A picture's two JPEGs up, the picture then its thumbnail (Swift's ring follows the picture alone; here both count),
+/// then one file of them named `<stem>.jpg`.
+fn up_picture(client: &Client, thread: &str, file: &Attachment, p: &image_prep::Prepared, sent: &dyn Fn(u64, u64), stop: &AtomicBool) -> Result<(String, String), String> {
+    let (big, thumb) = (p.big.as_slice(), p.thumb.as_slice());
+    let of = (big.len() + thumb.len()) as u64;
+    sent(0, of);
+    let sha = put_up(client, thread, &file.name, &big, "image/jpeg", &|n| sent(n, of), stop)?;
+    let done = big.len() as u64;
+    let tsha = put_up(client, thread, &file.name, &thumb, "image/jpeg", &|n| sent(done + n, of), stop)?;
+    let name = image_prep::jpg_name(&file.name);
+    let renditions = vec![
+        json!({"sha256": sha, "name": name, "role": "image", "mime": "image/jpeg", "width": p.big_size.0, "height": p.big_size.1}),
+        json!({"sha256": tsha, "name": "thumb.jpg", "role": "thumb", "mime": "image/jpeg", "width": p.thumb_size.0, "height": p.thumb_size.1}),
+    ];
+    make_file(client, thread, &name, "FILE_KIND_IMAGE", renditions, stop)
+}
+
+/// Bytes hashed (sha256, a piece at a time) and sent up as core says: their sha256.
+fn put_up(client: &Client, thread: &str, name: &str, bytes: &dyn pointman_client::Bytes, mime: &str, sent: &dyn Fn(u64), stop: &AtomicBool) -> Result<String, String> {
     let of = bytes.len();
     let mut hash = Sha256::new();
     let mut at = 0;
@@ -110,26 +176,21 @@ pub(crate) fn up(client: &Client, thread: &str, file: &Attachment, sent: &dyn Fn
             return Err("stopped".into());
         }
         let end = (at + HASH_PIECE).min(of);
-        hash.update(bytes.read(at..end).map_err(unreadable)?);
+        hash.update(bytes.read(at..end).map_err(|e| format!("couldn't read {name}: {}", io_reason(&e)))?);
         at = end;
     }
     let sha: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    sent(0, of);
-    client.upload(&*bytes, &sha, &file.mime, thread, &|n| sent(n, of), stop).map_err(|e| e.to_string())?;
+    client.upload(bytes, &sha, mime, thread, sent, stop).map_err(|e| e.to_string())?;
+    Ok(sha)
+}
+
+/// CreateFile of uploaded bytes, for a post in `thread`: (the file, its version).
+fn make_file(client: &Client, thread: &str, name: &str, kind: &str, renditions: Vec<Value>, stop: &AtomicBool) -> Result<(String, String), String> {
     // removed while its last bytes went: nothing's made of them
     if stop.load(Ordering::Relaxed) {
         return Err("stopped".into());
     }
-    let (kind, role) = kind_of(&file.mime, &file.name);
-    let mut rendition = json!({"sha256": sha, "name": file.name, "role": role, "mime": file.mime});
-    // an image's size, as Swift's Uploader gives it (posts draw the picture at it before its bytes come)
-    if role == "image"
-        && let Some((w, h)) = bytes.read(0..of.min(IMAGE_HEAD)).ok().and_then(|head| image_size(&head))
-    {
-        rendition["width"] = json!(w);
-        rendition["height"] = json!(h);
-    }
-    let req = json!({"name": file.name, "kind": kind, "requestId": crate::create::request_id(), "renditions": [rendition]});
+    let req = json!({"name": name, "kind": kind, "requestId": crate::create::request_id(), "renditions": renditions});
     let made: Value = futures::executor::block_on(client.call_for::<Value, Value>("CreateFile", &req, For::Thread(thread.to_string())))
         .map_err(|e| e.to_string())?;
     let f = &made["file"];
@@ -345,6 +406,65 @@ mod tests {
         let out = Outgoing { text: "x".into(), files: vec![png(7)], ..Default::default() };
         b.send_uploaded("thr_43983", out, &[t]).unwrap();
         assert_eq!(writes(&seen).len(), 4, "upload, its bytes, the file, the post");
+    }
+
+    /// A picture goes as Swift's Uploader sends it: its JPEG and a thumbnail up, then one file of both, named .jpg.
+    #[test]
+    fn a_picture_goes_up_as_a_jpeg_and_its_thumbnail() {
+        let c = Core::default();
+        let (mut b, seen) = board(&c, Writes::All);
+        let png = include_bytes!("../../next-board/fixtures/img/file_2610.png");
+        let (w, h) = next_board::uploads::image_size(png).unwrap();
+        let shot = Attachment { name: "Screenshot at 16.20.png".into(), mime: "image/png".into(), bytes: png.len(), source: Source::Bytes(Arc::from(&png[..])) };
+        let t = b.start_upload("thr_28818", &shot).unwrap();
+        until("it's up", || matches!(b.upload_state(t), Some(UploadState::Done { .. })));
+        let w_ = writes(&seen);
+        let creates: Vec<&Value> = w_.iter().filter(|(_, p, _)| p.ends_with("/uploads")).map(|(_, _, r)| r).collect();
+        assert_eq!(creates.len(), 2, "the picture, then its thumbnail");
+        assert!(creates.iter().all(|r| r["mime"] == "image/jpeg"));
+        let file = &w_.iter().find(|(_, p, _)| p.ends_with("/files")).unwrap().2;
+        assert_eq!((file["name"].as_str(), file["kind"].as_str()), (Some("Screenshot at 16.20.jpg"), Some("FILE_KIND_IMAGE")));
+        let r = &file["renditions"];
+        assert_eq!((r[0]["role"].as_str(), r[0]["mime"].as_str(), r[0]["name"].as_str()), (Some("image"), Some("image/jpeg"), Some("Screenshot at 16.20.jpg")));
+        assert_eq!((r[0]["width"].as_u64(), r[0]["height"].as_u64()), (Some(w as u64), Some(h as u64)), "a small one stays its size");
+        assert_eq!((r[1]["role"].as_str(), r[1]["name"].as_str()), (Some("thumb"), Some("thumb.jpg")));
+        assert!(r[1]["width"].as_u64().unwrap() <= 640 && r[1]["height"].as_u64().unwrap() <= 640);
+        assert_eq!(r[0]["sha256"], creates[0]["sha256"]);
+        assert_eq!(r[1]["sha256"], creates[1]["sha256"]);
+        // a GIF keeps its frames: up as it is
+        let gif = [b"GIF89a".as_slice(), &[0x02, 0x00, 0x02, 0x00]].concat();
+        let anim = Attachment { name: "loop.gif".into(), mime: "image/gif".into(), bytes: gif.len(), source: Source::Bytes(Arc::from(gif)) };
+        let t = b.start_upload("thr_28818", &anim).unwrap();
+        until("it's up", || matches!(b.upload_state(t), Some(UploadState::Done { .. })));
+        let file = &writes(&seen).into_iter().filter(|(_, p, _)| p.ends_with("/files")).last().unwrap().2;
+        assert_eq!((file["name"].as_str(), file["renditions"][0]["mime"].as_str()), (Some("loop.gif"), Some("image/gif")));
+        assert_eq!((file["renditions"][0]["width"].as_u64(), file["renditions"].as_array().unwrap().len()), (Some(2), 1));
+    }
+
+    /// A clip on disk goes as Swift's Uploader sends it: the clip as it is with its size and length, then its poster and
+    /// thumbnail, one file of the three.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_clip_goes_up_with_its_poster_length_and_size() {
+        let c = Core::default();
+        let (mut b, seen) = board(&c, Writes::All);
+        let clip = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../next-board/fixtures/media/demo-cut.mp4");
+        let len = std::fs::metadata(&clip).unwrap().len() as usize;
+        let cut = Attachment { name: "demo-cut.mp4".into(), mime: "video/mp4".into(), bytes: len, source: Source::Path(clip) };
+        let t = b.start_upload("thr_28818", &cut).unwrap();
+        until("it's up", || matches!(b.upload_state(t), Some(UploadState::Done { .. })));
+        let w = writes(&seen);
+        let creates: Vec<&Value> = w.iter().filter(|(_, p, _)| p.ends_with("/uploads")).map(|(_, _, r)| r).collect();
+        assert_eq!(creates.iter().map(|r| r["mime"].as_str().unwrap()).collect::<Vec<_>>(), ["video/mp4", "image/jpeg", "image/jpeg"]);
+        assert_eq!(creates[0]["size"].as_str(), Some(len.to_string().as_str()), "the clip as it is");
+        let file = &w.iter().find(|(_, p, _)| p.ends_with("/files")).unwrap().2;
+        assert_eq!((file["name"].as_str(), file["kind"].as_str()), (Some("demo-cut.mp4"), Some("FILE_KIND_VIDEO")));
+        let r = file["renditions"].as_array().unwrap();
+        assert_eq!(r.iter().map(|x| x["role"].as_str().unwrap()).collect::<Vec<_>>(), ["video", "poster", "thumb"]);
+        assert!(r[0]["width"].as_u64().unwrap() > 0 && r[0]["height"].as_u64().unwrap() > 0, "its size");
+        assert!(r[0]["duration"].as_str().unwrap().ends_with('s'), "its length, as core's Duration: {}", r[0]["duration"]);
+        assert_eq!((r[1]["name"].as_str(), r[2]["name"].as_str()), (Some("poster.jpg"), Some("thumb.jpg")));
+        assert!(r[2]["width"].as_u64().unwrap() <= 640);
     }
 
     /// The bytes as the chip's progress reads them: `sent` only goes up, to all of them.
