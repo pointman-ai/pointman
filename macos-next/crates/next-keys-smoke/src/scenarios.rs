@@ -2703,6 +2703,39 @@ fn g_clicks_on_todays_cards(cx: &mut TestAppContext) {
     assert_eq!(click(&mut s, other, done.x1 - 4., at).as_deref(), Some("thr_28818"), "the line's right end opens it too");
 }
 
+/// clicks (Today's part, the frame between): Today holds still in the frame drawn between a click's mouse down and
+/// its mouse up, the one where the keys come to Today and the list column is laid out in the window's tree rather than
+/// as its cached view. A ring sized from its share of the row came out two by two in that frame, so everything under
+/// the rings sat 126 points lower for it: the mouse up wasn't on the card any more, and every other click on one missed.
+#[gpui::test]
+fn g_today_holds_still_in_the_frame_a_click_brings_it_the_keys(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    assert_eq!(s.place(), Place::Today, "the window opens on Today");
+    let drawn = |s: &mut harness::Smoke| -> Vec<(u64, Option<next_ui::accesskit::Rect>)> {
+        let mut v: Vec<_> = s.nodes().into_iter().filter(|(id, _)| (next_today::A_ROOT..next_today::A_ROOT + 10_000).contains(id)).map(|(id, n)| (id, n.bounds())).collect();
+        v.sort_by_key(|(id, _)| *id);
+        v
+    };
+    let first = s.read(|r| (r.items[0].title.clone(), r.items[0].thread.clone()));
+    let card = s
+        .nodes()
+        .into_iter()
+        .find(|(id, n)| (next_today::A_ROOT..next_today::A_ROOT + 10_000).contains(id) && n.role() == Role::List && n.label().is_some_and(|l| l.starts_with(&first.0)))
+        .and_then(|(_, n)| n.bounds())
+        .expect("Waiting on you's cards are drawn");
+    // the keys elsewhere, on another card's thread; then the mouse goes down on the first card
+    s.update(|r, _| r.open_item(1));
+    s.draw();
+    let before = drawn(&mut s);
+    let at = gpui::point(gpui::px((card.x0 + 24.) as f32), gpui::px((card.y0 + 40.) as f32));
+    s.cx.simulate_event(gpui::MouseDownEvent { position: at, modifiers: gpui::Modifiers::none(), button: gpui::MouseButton::Left, click_count: 1, first_mouse: false });
+    assert_eq!(s.area(), Area::List, "the mouse down brought the keys to Today");
+    assert_eq!(drawn(&mut s), before, "Today drawn where it was in the frame between the mouse down and its mouse up");
+    s.cx.simulate_event(gpui::MouseUpEvent { position: at, modifiers: gpui::Modifiers::none(), button: gpui::MouseButton::Left, click_count: 1 });
+    s.draw();
+    assert_eq!(s.thread(), first.1, "so the click opened the card's thread");
+}
+
 /// clicks (the thread list's part): a click on a row's words opens it as a click on its padding does
 #[gpui::test]
 fn g_clicks_on_a_thread_rows_words(cx: &mut TestAppContext) {

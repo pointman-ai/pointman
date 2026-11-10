@@ -365,14 +365,18 @@ pub fn ring_lit(fill: f32) -> usize {
 
 /// a ring's dots (DotRing.count)
 pub const RING_DOTS: usize = 24;
-/// across a ring at most (TodayRing.ringSize: 92 pt and its line's 7)
-const RING_MOST: f32 = 99.;
+/// across a ring: a size of its own, not a share of its row. Four sit in one row in the window's list column (320 pt,
+/// 288 inside Today's margins). A square sized from its row's width (`w_full` with an aspect ratio) came out at another
+/// size whenever the list column was laid out in the window's tree rather than as its cached view (the frame where the
+/// keys come to Today, say): two by two, so for that frame everything under the rings sat 126 pt lower, and a click
+/// whose mouse-up fell in that frame missed what it was on.
+pub const RING_SIDE: f32 = 64.;
 
 /// A ring, the Swift app's TodayRing (Today.swift:97), wherever a `ring` block is: DotRing's 24 dots round the number,
 /// lit from the top in its tone, brightening to the head, which glows, the rest the mark at 20% (Dots.swift:164); the
 /// number with "/max" after it, smaller and secondary, where it has a max; the title under it and its line under that,
-/// centred. Its share of the row wide (four sit in one row), up to 99 pt, and square.
-fn ring(c: &pb::Chart, p: &Palette, key: SharedString) -> AnyElement {
+/// centred. `RING_SIDE` square, in an equal share of its row (a basis of nought, so rings never wrap).
+pub fn ring(c: &pb::Chart, p: &Palette, key: SharedString) -> AnyElement {
     let (v, max) = stat_value(c);
     let lit = ring_lit(ring_fill(c));
     let detail = ring_detail(c);
@@ -418,11 +422,13 @@ fn ring(c: &pb::Chart, p: &Palette, key: SharedString) -> AnyElement {
         .text_color(p.text)
         .child(shown)
         .when_some(of, |d, of| d.child(div().typed(TypeStyle::Title3, p).font_weight(FontWeight::NORMAL).text_color(p.dim).child(format!("/{of}"))));
-    let mut square = div().relative().w_full().max_w(pt(RING_MOST)).flex().items_center().justify_center().child(dots).child(number);
-    square.style().aspect_ratio = Some(1.0);
+    let square = div().relative().flex_none().size(pt(RING_SIDE)).flex().items_center().justify_center().child(dots).child(number);
     div()
         .id(key)
-        .flex_1()
+        // its share: a basis of nought points (not 0%, which a pass with no width yet can't resolve)
+        .flex_grow()
+        .flex_shrink()
+        .flex_basis(px(0.))
         .min_w_0()
         .flex()
         .flex_col()
