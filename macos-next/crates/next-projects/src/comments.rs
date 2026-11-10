@@ -158,6 +158,7 @@ impl ProjectsView {
                     marked: false,
                     keys: false,
                     flash: None,
+                    editing: false,
                     new_day: None,
                     new_posts: None,
                     in_side: false,
