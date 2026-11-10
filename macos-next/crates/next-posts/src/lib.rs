@@ -1562,6 +1562,11 @@ mod tests {
         let chip = cx.debug_bounds("spawn-machine").expect("its machine chip");
         assert!(state.right() <= card.right(), "its state stays in the card: {state:?} in {card:?}");
         assert!(chip.right() <= state.left(), "the chip gives way, before the state: {chip:?} then {state:?}");
+        // narrower still, the chip keeps its icon: "on" never points at nothing
+        cx.simulate_resize(gpui::size(gpui::px(260.), gpui::px(700.)));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let chip = cx.debug_bounds("spawn-machine").expect("its machine chip");
+        assert!(chip.size.width >= gpui::px(24.), "its icon still shows: {chip:?}");
     }
 
     #[gpui::test]

@@ -1206,7 +1206,8 @@ fn machine_chip(name: &str, p: &Palette) -> AnyElement {
     div()
         .debug_selector(|| "spawn-machine".into())
         .flex()
-        .min_w_0()
+        // no narrower than its icon, so "on" never points at nothing
+        .min_w(pt(TypeStyle::Caption2.size() + 14.))
         .overflow_hidden()
         .items_center()
         .gap(pt(3.))
