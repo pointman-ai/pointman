@@ -598,8 +598,50 @@ fn days_from_civil(y: i32, m: u32, d: u32) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// "Saturday 7 November", with the year when it isn't `this_year`'s
+/// A day written out as the Mac writes it, as Swift's Today does (Today.swift:357, `.dateTime.weekday(.wide).day()
+/// .month(.wide)` in the Mac's own locale): "Saturday, November 7" in the US, "Saturday 7 November" in Britain, with the
+/// year when it isn't `this_year`'s. Under test, and off the Mac, always `english_day`'s, so a test reads the same anywhere.
 pub fn long_day(day: &str, this_year: Option<i32>) -> String {
+    #[cfg(all(target_os = "macos", not(test)))]
+    if let Some(words) = mac_day(day, this_year, None) {
+        return words;
+    }
+    english_day(day, this_year)
+}
+
+/// `day` in the Mac's words: Foundation's date format for the template "EEEEMMMMd" (with "y" when the year differs from
+/// `this_year`) in `locale` (an identifier such as "en_US"), or the Mac's own locale when none. Each day's words are kept
+/// once worked out, since Today asks for them on every frame. None when `day` isn't a day.
+#[cfg(target_os = "macos")]
+pub fn mac_day(day: &str, this_year: Option<i32>, locale: Option<&str>) -> Option<String> {
+    use objc2_foundation::{NSDate, NSDateFormatter, NSLocale, NSString, NSTimeZone};
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    thread_local! {
+        static KEPT: RefCell<HashMap<(String, Option<i32>, Option<String>), String>> = RefCell::new(HashMap::new());
+    }
+    let (y, m, d) = parse_day(day)?;
+    let key = (day.to_string(), this_year.filter(|t| *t != y), locale.map(str::to_string));
+    if let Some(words) = KEPT.with(|k| k.borrow().get(&key).cloned()) {
+        return Some(words);
+    }
+    let f = NSDateFormatter::new();
+    let loc = match locale {
+        Some(id) => NSLocale::localeWithLocaleIdentifier(&NSString::from_str(id)),
+        None => NSLocale::currentLocale(),
+    };
+    f.setLocale(Some(&loc));
+    // the day's noon in UTC, read in UTC, so no time zone moves it to the day before or after
+    f.setTimeZone(Some(&NSTimeZone::timeZoneForSecondsFromGMT(0)));
+    f.setLocalizedDateFormatFromTemplate(&NSString::from_str(if key.1.is_some() { "yEEEEMMMMd" } else { "EEEEMMMMd" }));
+    let at = NSDate::dateWithTimeIntervalSince1970((days_from_civil(y, m, d) * 86_400 + 43_200) as f64);
+    let words = f.stringFromDate(&at).to_string();
+    KEPT.with(|k| k.borrow_mut().insert(key, words.clone()));
+    Some(words)
+}
+
+/// "Saturday 7 November", with the year when it isn't `this_year`'s: Today's day in English, day before month
+pub fn english_day(day: &str, this_year: Option<i32>) -> String {
     let Some((y, m, d)) = parse_day(day) else { return day.to_string() };
     let weekday = WEEKDAYS[(days_from_civil(y, m, d) + 4).rem_euclid(7) as usize];
     let base = format!("{weekday} {d} {}", MONTHS[m as usize - 1]);

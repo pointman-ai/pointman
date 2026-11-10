@@ -228,6 +228,15 @@ fn days_are_named_as_the_history_names_them() {
     assert_eq!(long_day("nope", None), "nope");
 }
 
+/// On the Mac, a day in the locale's own order, as Swift's Today writes it: month first in the US, day first in Britain.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_mac_writes_the_day_in_its_locales_order() {
+    assert_eq!(crate::mac_day("2026-11-07", None, Some("en_US")).as_deref(), Some("Saturday, November 7"));
+    assert_eq!(crate::mac_day("2026-11-07", None, Some("en_GB")).as_deref(), Some("Saturday 7 November"));
+    assert_eq!(crate::mac_day("nope", None, Some("en_US")), None);
+}
+
 /// As TodayContent: an empty section isn't drawn (bar the todos, which keep their Add field), "Nothing's waiting on
 /// you." once every one of core's sections bar the rings is empty, and while core hasn't answered, the rings at nought.
 #[test]
