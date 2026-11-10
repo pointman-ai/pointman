@@ -3,6 +3,8 @@
 //! buttons, versions or notes around it (those are the Files screen's).
 
 use gpui::{AnyElement, Context, Window, div, prelude::*};
+use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
+use next_ui::arect;
 use next_theme::tokens::{Fill, Space, TypeStyle, Typed, alpha, pt};
 use next_theme::{icon, palette};
 use next_ui::track;
@@ -13,6 +15,8 @@ use crate::{FilesView, OPENING};
 pub const A_ZOOM_OUT: u64 = 183_000;
 pub const A_ZOOM_FIT: u64 = 183_001;
 pub const A_ZOOM_IN: u64 = 183_002;
+/// the pins' eye after them (Swift's ZoomControls' eye): shows or hides the image's pins
+pub const A_PINS_EYE: u64 = 183_003;
 
 /// The least a file's name has beside its page's buttons (Share…, Delete…, More, its kind): narrower, the buttons go
 /// under it, as a narrow panel needs.
@@ -69,7 +73,14 @@ impl FilesView {
             )
             .child(button("files-zoom-in", A_ZOOM_IN, glyph("plus.magnifyingglass")).on_click(cx.listener(|v, _, _, cx| {
                 v.zoom_key(1, cx);
-            })));
+            })))
+            // the pins' eye, only while the version shown has pins
+            .when(!self.pin_numbers().is_empty(), |d| {
+                d.child(div().w(gpui::px(1.)).h(pt(18.)).bg(p.edge)).child(
+                    button("files-pins-eye", A_PINS_EYE, glyph(if self.pins_hidden { "eye.slash" } else { "eye" }))
+                        .on_click(cx.listener(|v, _, _, cx| v.toggle_pins(cx))),
+                )
+            });
         div()
             .relative()
             .flex_1()
@@ -80,6 +91,53 @@ impl FilesView {
             .child(div().flex_1().min_h_0().flex().flex_col().child(viewer))
             .child(controls)
             .into_any_element()
+    }
+
+    /// The eye: the image's pins hidden, or shown again.
+    pub fn toggle_pins(&mut self, cx: &mut Context<Self>) {
+        self.pins_hidden = !self.pins_hidden;
+        cx.notify();
+    }
+
+    /// Whether the eye has the pins hidden.
+    pub fn pins_hidden(&self) -> bool {
+        self.pins_hidden
+    }
+
+    /// The panel's buttons in the tree: − Fit + and the eye, each as drawn.
+    pub(crate) fn file_only_nodes(&self, rects: &std::collections::HashMap<u64, gpui::Bounds<gpui::Pixels>>, nodes: &mut Vec<(NodeId, Node)>) -> Vec<NodeId> {
+        if !self.file_only {
+            return vec![];
+        }
+        let eye = if self.pins_hidden { "Show Pins" } else { "Hide Pins" };
+        let mut out = vec![];
+        for (id, label) in [(A_ZOOM_OUT, "Zoom Out"), (A_ZOOM_FIT, "Fit"), (A_ZOOM_IN, "Zoom In"), (A_PINS_EYE, eye)] {
+            let Some(b) = rects.get(&id) else { continue };
+            let mut n = Node::new(Role::Button);
+            n.set_label(label);
+            n.add_action(A11yAction::Click);
+            n.set_bounds(arect(*b));
+            nodes.push((NodeId(id), n));
+            out.push(NodeId(id));
+        }
+        out
+    }
+
+    /// A click from the tree on one of the panel's buttons; None: not one of them.
+    pub(crate) fn file_only_act(&mut self, req: &accesskit::ActionRequest, cx: &mut Context<Self>) -> Option<bool> {
+        if !self.file_only || req.action != A11yAction::Click {
+            return None;
+        }
+        match req.target_node.0 {
+            A_ZOOM_OUT => Some(self.zoom_key(-1, cx)),
+            A_ZOOM_FIT => Some(self.zoom_key(0, cx)),
+            A_ZOOM_IN => Some(self.zoom_key(1, cx)),
+            A_PINS_EYE => {
+                self.toggle_pins(cx);
+                Some(true)
+            }
+            _ => None,
+        }
     }
 
     /// One file alone, no list beside it (a file panel); off, the Files screen as it always is.
@@ -147,5 +205,25 @@ mod tests {
         assert!(v.read_with(cx, |v, _| v.zoom().scale > 1.));
         v.update(cx, |v, cx| assert!(v.zoom_key(0, cx)));
         assert_eq!(v.read_with(cx, |v, _| v.zoom()), crate::zoom::ImageZoom::default(), "Fit");
+        // render.jpg's newest version has pins: the eye is there, from the tree too, and hides them
+        assert!(rect(cx, super::A_PINS_EYE).is_some(), "the pins' eye");
+        let press = |id: u64| next_ui::accesskit::ActionRequest {
+            action: next_ui::accesskit::Action::Click,
+            target_tree: next_ui::accesskit::TreeId::ROOT,
+            target_node: next_ui::accesskit::NodeId(id),
+            data: None,
+        };
+        let pins_drawn = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear());
+            v.read_with(cx, |v, _| v.pin_numbers().len())
+        };
+        let before = pins_drawn(cx);
+        assert!(before > 0);
+        use next_ui::a11y::Screen as _;
+        v.update(cx, |v, cx| assert!(v.act(&press(super::A_PINS_EYE), cx)));
+        assert!(v.read_with(cx, |v, _| v.pins_hidden()));
+        v.update(cx, |v, cx| assert!(v.act(&press(super::A_PINS_EYE), cx)));
+        assert!(!v.read_with(cx, |v, _| v.pins_hidden()), "and shows them again");
+        assert_eq!(pins_drawn(cx), before);
     }
 }
