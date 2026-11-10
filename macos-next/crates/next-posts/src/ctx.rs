@@ -198,6 +198,8 @@ pub struct PostItem {
     /// nothing over `post::FLASH_FOR`. None after, with the keys elsewhere (its grey bar is enough), for anything else
     /// that marks a post, and with Reduce Motion on.
     pub flash: Option<f32>,
+    /// its words are in the reply box to change: marked in the accent, wherever the keys are (dd-posts)
+    pub editing: bool,
     /// the first post of its day: "Today", "Yesterday", "Monday 3 November" in a divider over it
     pub new_day: Option<String>,
     /// the first post you hadn't read when the thread opened: the thread's unread count then, for the "N new" line

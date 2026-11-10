@@ -2916,6 +2916,13 @@ impl Root {
         {
             moved = true;
         }
+        // the post being edited in the reply box, marked in the accent so the edit line says which (loupe, 48484)
+        let editing = self.reply.read(cx).editing().filter(|e| self.current_thread().as_deref() == Some(e.thread.as_str())).map(|e| e.post.clone());
+        if let Some(v) = self.posts_view.clone()
+            && v.update(cx, |v, _| v.set_editing_in_draw(editing))
+        {
+            moved = true;
+        }
         // The posts are drawn again only when they change or the window refreshes, so a keystroke in the reply box no longer
         // draws the thread (VEL-56: typing's draw 12.8 ms to 6.6 ms). POINTMAN_NEXT_CACHE=0 turns it off. Pointed elsewhere
         // just now, they're drawn afresh in this very frame (VEL-61): changed mid-draw, a cached view would otherwise show

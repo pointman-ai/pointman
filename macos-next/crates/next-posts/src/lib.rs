@@ -84,6 +84,8 @@ pub struct ThreadView {
     /// its chips, only then. The app says for a thread's main stream (`set_keys_here_in_draw`); a side thread's view
     /// knows from its own focus (`render`).
     keys_here: bool,
+    /// the post whose words are in the reply box to change (dd-posts, VEL-83): marked in the accent (`set_editing_in_draw`)
+    editing: Option<String>,
     /// the post a jump just landed on, and when: it flashes (`post::flash_at`) while the keys are in the posts. A
     /// jump's only, not where a thread opens, and none with Reduce Motion on.
     flash: Option<(String, std::time::Instant)>,
@@ -196,6 +198,7 @@ impl ThreadView {
             new_mark: None,
             opening: None,
             keys_here: true,
+            editing: None,
             flash: None,
             reduce_motion,
             header: true,
@@ -496,6 +499,12 @@ impl ThreadView {
         std::mem::replace(&mut self.keys_here, on) != on
     }
 
+    /// The post being edited in the reply box (Edit…, E), from inside a draw, as `set_keys_here_in_draw`: marked, its bar
+    /// the accent's wherever the keys are, so "Editing your post" says which (loupe, 48484). True when it changed.
+    pub fn set_editing_in_draw(&mut self, post: Option<String>) -> bool {
+        std::mem::replace(&mut self.editing, post.clone()) != post
+    }
+
     /// whether the posts have the keys, as last told (`set_keys_here_in_draw`): the mark's accent, else its grey
     pub fn keys_here(&self) -> bool {
         self.keys_here
@@ -722,7 +731,8 @@ impl ThreadView {
         // in the posts and grey while they're elsewhere (VEL-75's c); a jump's post flashes the accent as it lands, but
         // only with the keys here, so blue only ever means them
         let landed = self.landed.as_ref().is_some_and(|(id, _)| *id == post.id);
-        let marked = self.selected == Some(ix) || landed;
+        let editing = self.editing.as_deref() == Some(post.id.as_str());
+        let marked = self.selected == Some(ix) || landed || editing;
         let flash = self
             .flash
             .as_ref()
@@ -750,6 +760,7 @@ impl ThreadView {
             selected,
             landed,
             marked,
+            editing,
             keys: self.keys_here,
             flash,
             new_day,
@@ -1627,6 +1638,28 @@ mod tests {
             assert_eq!(look(v), Some((true, Some(p.accent), true)), "back: the accent and the chips again");
         });
         cx.update(|window, cx| window.draw(cx).clear());
+    }
+
+    /// The post being edited is marked in the accent wherever the keys are (they're in the reply box while it's
+    /// edited), beside the selected post's own mark; done editing, it's a post like the rest (loupe, 48484).
+    #[gpui::test]
+    fn the_post_being_edited_is_marked_in_the_accent(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        let p = cx.update(|_, cx| palette(cx).clone());
+        let (last, id) = view.read_with(cx, |v, _| (v.posts.len() - 1, v.posts[v.posts.len() - 2].id.clone()));
+        let look = |v: &ThreadView, ix: usize| v.item(ix).map(|it| (it.marked, it.editing, post::mark_color(&it, &p)));
+        view.update(cx, |v, cx| v.select(Some(last), cx));
+        view.update(cx, |v, _| {
+            assert!(v.set_keys_here_in_draw(false), "the keys in the reply box");
+            assert!(v.set_editing_in_draw(Some(id.clone())));
+            assert!(!v.set_editing_in_draw(Some(id.clone())), "the same: no change");
+            assert_eq!(look(v, last - 1), Some((true, true, Some(p.accent))), "edited: the accent's bar");
+            assert_eq!(look(v, last), Some((true, false, Some(p.highlight))), "the selected post keeps its grey");
+            assert!(v.set_editing_in_draw(None));
+            assert_eq!(look(v, last - 1), Some((false, false, None)), "done: unmarked");
+        });
     }
 
     /// VoiceOver hears a post as selected only while the posts have the keys, as the mark shows (ThreadView.swift:168's
