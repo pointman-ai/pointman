@@ -67,6 +67,9 @@ pub enum Heard {
     /// A terminal's frame, `{"term": …}` or `{"termCtl": …}`, as core relayed it: still sealed, for the app to open.
     /// Or a pane's, `{"pane": …}` or `{"paneCtl": …}`, as it came.
     Frame(Value),
+    /// The stream is back after a break it said (an `Err` item): core welcomed it again, so it's live before anything
+    /// new comes (what it missed comes after this).
+    Back,
 }
 
 /// The events as a `futures` stream: what the following task sends. Dropping it ends the task.
@@ -78,7 +81,7 @@ impl futures_core::Stream for Events {
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         loop {
             return match self.0.poll_recv(cx) {
-                Poll::Ready(Some(Ok(Heard::Frame(_)))) => continue,
+                Poll::Ready(Some(Ok(Heard::Frame(_) | Heard::Back))) => continue,
                 Poll::Ready(Some(Ok(Heard::Event(e)))) => Poll::Ready(Some(Ok(e))),
                 Poll::Ready(Some(Err(e))) => Poll::Ready(Some(Err(e))),
                 Poll::Ready(None) => Poll::Ready(None),
@@ -386,7 +389,10 @@ async fn session(
     if after.is_none() && !welcome.cursor.id.is_empty() {
         *after = Some(welcome.cursor.id.clone());
     }
-    *told = false;
+    // back after a break it said: the app hears so at once, not only with the next event
+    if std::mem::take(told) && tx.send(Ok(Heard::Back)).await.is_err() {
+        return Ended::Dropped;
+    }
     let ping = welcome
         .ping
         .as_option()

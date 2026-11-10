@@ -41,6 +41,7 @@ fn core() -> (String, Arc<Mutex<Vec<String>>>) {
     (url, seen)
 }
 
+#[allow(clippy::result_large_err)] // (the client's own Error)
 fn get_me(client: &Client) -> Result<Value, Error> {
     futures::executor::block_on(client.call::<Value, Value>("GetMe", &json!({})))
 }
