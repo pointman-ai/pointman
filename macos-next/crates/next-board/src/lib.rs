@@ -33,6 +33,7 @@ pub mod mcp_writes;
 
 pub mod pane_input;
 pub mod pins;
+pub mod search;
 pub mod task_writes;
 pub mod terminal_stream;
 pub mod today;
@@ -42,6 +43,7 @@ pub mod writes;
 pub use pane_input::{PaneAnswer, PaneInput, WAITS, pane_closed};
 pub use terminal_stream::{TermFrame, TermInput, TerminalStream};
 pub use today::TodayAnswer;
+pub use search::{SEARCH_LIMIT, SearchFile, SearchPost, SearchResults, SearchTask, SearchThread};
 pub use pins::Pin;
 pub use mcp_writes::McpDraft;
 pub use file_writes::{DELETE_REFUSED, REQUEST_REFUSED, SHARE_REFUSED, ShareTo};
@@ -726,6 +728,19 @@ pub trait Board {
     fn projects_load(&self) -> ListLoad {
         ListLoad::Loaded
     }
+    /// Asks the board for posts, threads, files and tasks with these words (SearchPosts, VEL-67). The caller waits
+    /// for typing to pause first (about 250 ms, as SearchResultsView's `.task(id:)`); words asked again are asked
+    /// again, their last answer kept until the new one comes.
+    fn search(&mut self, _query: &str) {}
+    /// What the board found for these words; None until it has answered them (or a board that can't search).
+    fn search_results(&self, _query: &str) -> Option<SearchResults> {
+        None
+    }
+    /// How far a search for these words has got: Loading from being asked until core answers, Failed in core's
+    /// words (its last results stay). A board that can't search says so.
+    fn search_load(&self, _query: &str) -> ListLoad {
+        ListLoad::Failed { why: "This board can't search.".into(), offline: false }
+    }
     /// The channels a screen shows, the first first (the open thread's, then the sidebar's): a live board lists their
     /// threads before the rest's in its first load (VEL-66). A board that has them all at once has nothing to order.
     fn load_first(&self, _channels: &[String]) {}
@@ -1242,8 +1257,10 @@ pub struct FixtureBoard {
     pub wf: workflow_writes::WorkflowsFixture,
     /// everything added to the workspace (ListExtensions), MCP servers' saves and removals applied (mcp_writes.rs)
     pub extensions: Vec<Extension>,
-    /// lists' loads as a test sets them, keyed `threads:<channel>`, `today`, `projects`; any other is Loaded
+    /// lists' loads as a test sets them, keyed `threads:<channel>`, `today`, `projects`, `search`; any other is Loaded
     pub loads: std::collections::HashMap<String, ListLoad>,
+    /// the words searched for, in order (`search`)
+    pub searched: Vec<String>,
 }
 
 pub(crate) fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
@@ -1440,7 +1457,7 @@ impl FixtureBoard {
             ("thr_30003".to_string(), response_of(BLOCKS))];
         FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), mac_updates: true, config_device: Some("mac-m4".into()),
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, posts_coming: vec![], in_view: Default::default(), media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
-            machines: Default::default(), controlled: controlled_from_env(), today_unread: false, status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default(), extensions: settings_fixture::extensions(), wf: Default::default(), loads: Default::default() }
+            machines: Default::default(), controlled: controlled_from_env(), today_unread: false, status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default(), extensions: settings_fixture::extensions(), wf: Default::default(), loads: Default::default(), searched: vec![] }
     }
 
     /// A list's load as a test set it (`loads`), else Loaded.
@@ -1995,6 +2012,21 @@ impl Board for FixtureBoard {
 
     fn projects_load(&self) -> ListLoad {
         self.load("projects")
+    }
+
+    fn search(&mut self, query: &str) {
+        self.searched.push(query.to_string());
+    }
+
+    /// The fixture's own posts, threads, files and tasks with the words (search::search_held), once they're asked
+    /// for and unless a test failed the search (`loads["search"]`).
+    fn search_results(&self, query: &str) -> Option<SearchResults> {
+        let asked = self.searched.iter().any(|q| q == query);
+        (asked && self.load("search") == ListLoad::Loaded).then(|| search::search_held(self, query))
+    }
+
+    fn search_load(&self, query: &str) -> ListLoad {
+        if self.searched.iter().any(|q| q == query) { self.load("search") } else { ListLoad::Loading }
     }
 
     fn side_posts(&self, thread: &str, root: &str) -> Vec<Post> {
