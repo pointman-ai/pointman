@@ -22,9 +22,9 @@ use gpui::{Bounds, Pixels, px};
 pub enum KeyGoes {
     /// ⌘R: the page again
     Reload,
-    /// ⌘[: the page before
+    /// ⌘[: the page before (nothing when there's none)
     Back,
-    /// ⌘]: the page after
+    /// ⌘]: the page after (nothing when there's none)
     Forward,
     /// to the page: typing, its fields' editing keys
     Page,
@@ -449,6 +449,8 @@ mod mac {
                     );
                     match goes {
                         KeyGoes::Reload => p.reload(),
+                        // back and forward only, nothing when there's no page that way: one key, one meaning (loupe);
+                        // the panels' other keys still move between panels
                         KeyGoes::Back => p.back(),
                         KeyGoes::Forward => p.forward(),
                         KeyGoes::Page => return ev.as_ptr(),

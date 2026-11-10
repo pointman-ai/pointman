@@ -196,6 +196,7 @@ impl Root {
     pub(super) fn page_panel(&mut self, spec: &Map<String, Value>, window: &mut Window, cx: &mut Context<Self>) -> Option<Panel> {
         let s = PageSpec::of(spec)?;
         let v: Entity<PagePanel> = cx.new(|cx| PagePanel::new(s, cx));
+        next_ui::a11y::add_screen_for(cx, self.window_id, &v);
         cx.subscribe_in(&v, window, |r: &mut Root, v, e: &PageEvent, window, cx| match e {
             PageEvent::Clicked => {
                 let tile = r.panels.tiles.leaves().iter().find(|t| matches!(t.content.key().and_then(|k| r.panels.held.get(&k)), Some(Panel::Page(p)) if p == v)).map(|t| t.id);

@@ -2421,8 +2421,11 @@ impl Root {
                 Panel::Panes(v) => (5, v.entity_id()),
                 Panel::Pinned(v) => (6, v.entity_id()),
                 Panel::Machines(v) => (7, v.entity_id()),
-                // a web page has nothing of GPUI's to read: its bar's buttons only
-                Panel::Page(_) => continue,
+                // a page panel's bar (the page itself is WebKit's, outside this tree), in its panel's scope
+                Panel::Page(v) => {
+                    out.push(v.entity_id());
+                    continue;
+                }
                 Panel::Card(c) => c.screen(),
                 // a side thread's views are in the tree in its own scope (side_screens)
                 Panel::Side(_) => continue,
