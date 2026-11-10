@@ -152,10 +152,8 @@ fn main() {
             })
             .unwrap();
         // POINTMAN_NEXT_STILLS=<dir>: each SIGUSR1 has every open window write a still of itself there and print its
-        // path, with no Screen Recording and no focus taken (stills.rs)
-        if let Some(dir) = pointman_next::stills::dir_from(std::env::var(pointman_next::stills::ENV).ok().as_deref()) {
-            pointman_next::stills::listen(dir, cx);
-        }
+        // path, with no Screen Recording and no focus taken (stills.rs); unset, a SIGUSR1 is dropped (VEL-93)
+        pointman_next::stills::follow(std::env::var(pointman_next::stills::ENV).ok().as_deref(), cx);
         // live updates again at once when this Mac wakes (wake.rs)
         pointman_next::wake::follow(window, cx);
         // every key in this window goes to its key monitor first

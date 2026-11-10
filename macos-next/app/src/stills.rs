@@ -18,8 +18,8 @@ pub const ENV: &str = "POINTMAN_NEXT_STILLS";
 /// A frame at 60 Hz, near enough: a signal within it of the last round's is of the same frame, and is that round's.
 pub const FRAME_MS: u128 = 16;
 
-/// The folder the stills go in, from `POINTMAN_NEXT_STILLS`: None when unset or empty, and then a `SIGUSR1` is left as
-/// it was (it ends the app).
+/// The folder the stills go in, from `POINTMAN_NEXT_STILLS`: None when unset or empty, and then a `SIGUSR1` is dropped
+/// (`ignore`).
 pub fn dir_from(value: Option<&str>) -> Option<PathBuf> {
     value.map(str::trim).filter(|v| !v.is_empty()).map(PathBuf::from)
 }
@@ -62,6 +62,8 @@ pub fn listen(dir: PathBuf, cx: &mut App) {
             Ok(rx) => rx,
             Err(e) => {
                 eprintln!("still: SIGUSR1 can't be listened for ({e}): no stills");
+                // a pipe that didn't open left no handler: a signal would end the app
+                ignore();
                 return;
             }
         };
@@ -85,6 +87,25 @@ pub fn listen(dir: PathBuf, cx: &mut App) {
     {
         let _ = (dir, cx);
         eprintln!("still: stills are the Mac's only");
+    }
+}
+
+/// At launch, from `POINTMAN_NEXT_STILLS`'s value (main.rs): stills on `SIGUSR1` when it names a folder, else the
+/// signal is dropped, so a stray one can't end the app (VEL-93).
+pub fn follow(value: Option<&str>, cx: &mut App) {
+    match dir_from(value) {
+        Some(dir) => listen(dir, cx),
+        None => ignore(),
+    }
+}
+
+/// From now on a `SIGUSR1` is caught and dropped, unless something has it already (the stills' own handler, or an
+/// ignore the app was launched with). Caught, not `SIG_IGN`: an ignored signal stays ignored through exec, so every
+/// shell in the app's terminals would ignore it too; a caught one is the default again in a child.
+pub fn ignore() {
+    #[cfg(target_os = "macos")]
+    if let Err(e) = native::drop_signals() {
+        eprintln!("still: SIGUSR1 can't be dropped ({e}): one would end the app");
     }
 }
 
@@ -247,6 +268,30 @@ mod native {
         Ok(rx)
     }
 
+    extern "C" fn dropped(_: libc::c_int) {}
+
+    /// A handler that does nothing, for `SIGUSR1`, if it has none and isn't ignored (else it's left as it is).
+    pub fn drop_signals() -> std::io::Result<()> {
+        // SAFETY: sigaction reads the signal's disposition, then sets one whose handler does nothing at all
+        unsafe {
+            let mut now: libc::sigaction = std::mem::zeroed();
+            if libc::sigaction(libc::SIGUSR1, std::ptr::null(), &mut now) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            if now.sa_sigaction != libc::SIG_DFL {
+                return Ok(());
+            }
+            let mut sa: libc::sigaction = std::mem::zeroed();
+            sa.sa_sigaction = dropped as extern "C" fn(libc::c_int) as usize;
+            sa.sa_flags = libc::SA_RESTART;
+            libc::sigemptyset(&mut sa.sa_mask);
+            if libc::sigaction(libc::SIGUSR1, &sa, std::ptr::null_mut()) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+        }
+        Ok(())
+    }
+
     /// The window's title and its number with the window server, while it's on screen (a test's window has no
     /// NSWindow: None, as scheme.rs's `native`).
     pub fn window_of(window: &Window) -> Option<(String, isize)> {
@@ -371,6 +416,45 @@ mod native {
             unsafe { libc::raise(libc::SIGUSR1) };
             let heard = got.recv_timeout(std::time::Duration::from_secs(5)).expect("the listener woke within 5 s");
             assert_eq!(heard, Some(()));
+        }
+
+        /// Set for the child below, so it does its part only when the test below starts it.
+        const CHILD: &str = "POINTMAN_NEXT_STILLS_TEST_CHILD";
+
+        /// The child's half of the test below: run on its own, in a process of its own, by it.
+        #[test]
+        #[ignore]
+        fn child_is_sent_a_sigusr1_with_no_folder() {
+            use std::os::unix::process::ExitStatusExt;
+            if std::env::var_os(CHILD).is_none() {
+                return;
+            }
+            // main.rs's call, with the variable empty
+            gpui::TestAppContext::single().update(|cx| crate::stills::follow(Some(""), cx));
+            // SAFETY: a signal to this process, as `kill -USR1 <pid>` sends
+            unsafe { libc::kill(libc::getpid(), libc::SIGUSR1) };
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            println!("stills-test: still up");
+            let sh = std::process::Command::new("/bin/sh").args(["-c", "kill -USR1 $$; echo shell-still-up"]).output().unwrap();
+            println!("stills-test: shell ended by {:?} {}", sh.status.signal(), String::from_utf8_lossy(&sh.stdout).trim());
+        }
+
+        /// With no stills folder, a SIGUSR1 sent to the app is dropped and the app stays up (VEL-93); a shell it starts
+        /// after has the signal's default, so its own SIGUSR1 still ends it (no SIG_IGN handed down).
+        #[test]
+        fn with_no_folder_a_sigusr1_leaves_the_app_up_and_its_shells_as_they_were() {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "stills::native::tests::child_is_sent_a_sigusr1_with_no_folder", "--ignored", "--test-threads=1", "--nocapture"])
+                .env(CHILD, "1")
+                .env_remove(crate::stills::ENV)
+                .stderr(std::process::Stdio::null())
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success(), "the child ended by itself: {:?}\n{text}", out.status);
+            assert!(text.contains("stills-test: still up"), "{text}");
+            assert!(text.contains(&format!("stills-test: shell ended by Some({})", libc::SIGUSR1)), "{text}");
+            assert!(!text.contains("shell-still-up"), "{text}");
         }
 
         /// CGWindowListCreateImage is still in CoreGraphics on this Mac, though the SDK no longer declares it.
