@@ -1125,7 +1125,8 @@ fn spawn_view(s: &Spawn, bx: &Bx, key: &SharedString) -> AnyElement {
 
     // the handle and the state keep their room; what it runs and where give way first (SpawnCard.swift's layoutPriority:
     // 3 for those two, 1 for its kind and its machine chip). They're one piece: its kind and machine name end in "…" as
-    // it narrows, and at the narrowest the piece is clipped away whole, never the state.
+    // it narrows, and at the narrowest the piece is clipped away whole, never the state. The "·" after it is its own, so
+    // it goes with it.
     let runs = (kind.is_some() || machine.is_some()).then(|| {
         div()
             .debug_selector(|| "spawn-runs".into())
@@ -1134,10 +1135,9 @@ fn spawn_view(s: &Spawn, bx: &Bx, key: &SharedString) -> AnyElement {
             .overflow_hidden()
             .items_center()
             .gap(pt(6.))
-            .when_some(kind.clone(), |d, k| d.child(dot()).child(div().min_w_0().truncate().text_color(p.dim).child(k)))
-            .when_some(machine, |d, m| {
-                d.when(kind.is_none(), |d| d.child(dot())).child(div().flex_none().text_color(p.dim).child("on")).child(machine_chip(&m, p))
-            })
+            .when_some(kind.clone(), |d, k| d.child(div().min_w_0().truncate().text_color(p.dim).child(k)))
+            .when_some(machine, |d, m| d.child(div().flex_none().text_color(p.dim).child("on")).child(machine_chip(&m, p)))
+            .child(dot())
     });
     let line = div()
         .flex()
@@ -1147,8 +1147,8 @@ fn spawn_view(s: &Spawn, bx: &Bx, key: &SharedString) -> AnyElement {
         .typed(TypeStyle::Callout, p)
         .child(crate::post::face(&handle, &name, true, 18., p).when(despawned, |d| d.opacity(0.5)))
         .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(format!("@{handle}")))
-        .children(runs)
         .child(dot())
+        .children(runs)
         .child(
             div()
                 .debug_selector(|| "spawn-state".into())
