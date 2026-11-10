@@ -140,9 +140,10 @@ pub struct Root {
     posts_view: Option<Entity<next_posts::ThreadView>>,
     posts_thread: Option<String>,
     posts_stale: bool,
-    /// a thread just opened from the list, and its unread count before opening marked it read: the posts view's
-    /// "N new" line (taken when the view is pointed at it)
-    opened_unread: Option<(String, i32)>,
+    /// a thread just opened from the list, its unread count before opening marked it read, and whether you opened it
+    /// (not a channel's first thread, nor a panel coming back): the posts view's "N new" line and the post it lands on
+    /// (taken when the view is pointed at it)
+    opened_unread: Option<(String, i32, bool)>,
     pub keys: Keys,
     pub settings: Settings,
     pub settings_seen: Option<std::time::SystemTime>,
@@ -452,6 +453,15 @@ impl Root {
         self.post_list.reset(0);
         if let Some(ix) = self.items.iter().position(|i| i.thread.is_some()) {
             self.open_item(ix);
+            self.open_unasked();
+        }
+    }
+
+    /// The thread just opened wasn't opened by you (a place's first thread, a panel coming back): it marks only a post
+    /// you hadn't read, not its newest (ThreadView.swift's showFocused, Navigator.swift:180).
+    pub(crate) fn open_unasked(&mut self) {
+        if let Some(o) = self.opened_unread.as_mut() {
+            o.2 = false;
         }
     }
 
@@ -551,7 +561,13 @@ impl Root {
         self.posts_stale = true;
         self.post_list.reset(self.posts.len());
         self.post_list.scroll_to(ListOffset { item_ix: self.posts.len().saturating_sub(1), offset_in_item: px(0.) });
-        self.opened_unread = Some((id.clone(), item.unread));
+        // opened again before the view took it (a channel's first thread, then the same thread by id, as kept panels
+        // come back): the count from before the first open marked it read
+        let unread = match &self.opened_unread {
+            Some((t, u, _)) if *t == id => (*u).max(item.unread),
+            _ => item.unread,
+        };
+        self.opened_unread = Some((id.clone(), unread, true));
         if item.unread > 0 || item.mentions > 0 {
             self.board.borrow_mut().read(&id);
             if let Some(i) = self.items.get_mut(ix) {
@@ -2492,11 +2508,12 @@ impl Root {
             });
             self.reply_thread = Some(id.clone());
         }
-        // just opened from the list: the "N new" line over the first post you hadn't read, and the thread opens there
-        // (a post to land on, below, wins)
-        if let (Some((t, unread)), Some(v)) = (self.opened_unread.take(), self.posts_view.clone()) {
+        // just opened from the list: the "N new" line over the first post you hadn't read, and the thread opens there,
+        // landed on (that post, else, opened by you, the newest: ThreadView.swift's markOpening). A post to land on,
+        // below, wins.
+        if let (Some((t, unread, asked)), Some(v)) = (self.opened_unread.take(), self.posts_view.clone()) {
             if t == id {
-                v.update(cx, |v, _| v.mark_new_in_draw(unread));
+                v.update(cx, |v, _| v.opened_in_draw(unread, asked));
                 moved = true;
             }
         }
@@ -2504,6 +2521,13 @@ impl Root {
         if let (Some(ix), Some(v)) = (self.reveal_post.take(), self.posts_view.clone()) {
             v.update(cx, |v, _| v.land_in_draw(ix));
             moved = true;
+        }
+        // the post it landed on is the keys' pick: j and k go on from it (ThreadView.swift:1046)
+        if let (true, Some(v)) = (moved, &self.posts_view) {
+            let v = v.read(cx);
+            if v.landed().is_some() {
+                self.post_ix = v.selected();
+            }
         }
         // The posts are drawn again only when they change or the window refreshes, so a keystroke in the reply box no longer
         // draws the thread (VEL-56: typing's draw 12.8 ms to 6.6 ms). POINTMAN_NEXT_CACHE=0 turns it off. Pointed elsewhere
@@ -3316,6 +3340,113 @@ mod tests {
         assert_eq!(line(cx), None, "a thread with nothing new has no line");
         open(cx, "thr_28818");
         assert_eq!(line(cx), None, "opened again: read, so no line");
+    }
+
+    /// Where a thread opens is marked as a jump's post is (ThreadView.swift:1069's markOpening): the first post you
+    /// hadn't read, else, opened by you, the newest; a place's first thread, opened for you, marks only what's new. The
+    /// post it lands on is the keys' pick: k goes on to the one above it, and the mark goes.
+    #[gpui::test]
+    fn a_thread_opens_landed_on_its_first_unread_post_else_on_its_newest(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (root, cx) = cx.add_window_view(|window, cx| Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx));
+        cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear());
+        let open = |cx: &mut gpui::VisualTestContext, t: &str| {
+            root.update(cx, |r, cx| {
+                let ix = r.items.iter().position(|i| i.thread.as_deref() == Some(t)).expect(t);
+                r.open_item(ix);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+        };
+        // what the view has landed on, the "N new" line's post, the keys' pick and the newest post's index
+        let state = |cx: &mut gpui::VisualTestContext| {
+            root.read_with(cx, |r, cx| {
+                let v = r.posts_view().expect("the posts view").read(cx);
+                let ix_of = |id: &str| v.posts().iter().position(|p| p.id == id);
+                (v.landed().and_then(ix_of), v.new_line().and_then(|(p, _)| ix_of(p)), r.post_ix, v.posts().len().checked_sub(1))
+            })
+        };
+        // the window opens on Planning, which has 2 unread: opened for you, it lands on the first of them all the same
+        let (landed, new, keys, _) = state(cx);
+        assert!(new.is_some() && landed == new && keys == new, "Planning lands on its first unread post: landed {landed:?}, line {new:?}, keys {keys:?}");
+        let launched = state(cx);
+        // its channel picked: its first thread, Planning again, opened for you with nothing new now: its line and mark
+        // stay as they were, not moved to its newest
+        root.update(cx, |r, cx| {
+            r.open_place(Place::Channel("ch_2".into()));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"), "the channel opens on Planning");
+        assert_eq!(state(cx), launched, "opened for you again, nothing new: the same line, mark and pick");
+        // Updates, opened by you with 1 unread: on that post
+        open(cx, "thr_17421");
+        let (landed, new, keys, _) = state(cx);
+        assert!(new.is_some() && landed == new && keys == new, "Updates lands on its unread post: landed {landed:?}, line {new:?}, keys {keys:?}");
+        // a thread with nothing new, opened by you: on its newest post
+        open(cx, "thr_30001");
+        let (landed, new, keys, newest) = state(cx);
+        assert_eq!((landed, new, keys), (newest, None, newest), "nothing new: it lands on the newest post");
+        // k goes on from it to the post above, which the keys mark: the landed mark goes
+        cx.update(|window, cx| assert!(root.update(cx, |r, cx| r.run("post.previous", window, cx))));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let (landed, _, keys, newest) = state(cx);
+        assert_eq!((landed, keys), (None, newest.map(|i| i.saturating_sub(1))), "k: the one above, picked with the keys");
+    }
+
+    /// Kept panels coming back at launch aren't an open by you: Planning, kept in its panel with 2 unread, keeps its
+    /// "N new" line though its channel opened it again first, and lands on that post, not its newest. Both ways round:
+    /// restored before the window's first frame, and after it, as main.rs does (open_window draws once).
+    #[gpui::test]
+    fn a_kept_thread_comes_back_landed_on_its_first_unread_post(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        kept_thread_comes_back(cx, true);
+        kept_thread_comes_back(cx, false);
+    }
+
+    fn kept_thread_comes_back(cx: &mut TestAppContext, before_first_frame: bool) {
+        let board = next_board::fixture();
+        let kept = serde_json::json!({
+            "tree": {"leaf": {"_0": {"id": "8A7A5C33-79BA-4DDC-889A-CAE510C6608F", "content": {"kind": "thread", "thread": 28818}}}},
+            "focused": "8A7A5C33-79BA-4DDC-889A-CAE510C6608F",
+            "layouts": [{"id": "A48492E1-75D7-43FE-866E-8B690EA09704", "name": "Chat",
+                         "tree": {"leaf": {"_0": {"id": "75171306-8E2B-4A12-A738-A962167BB3A6"}}}}],
+            "current": 0
+        });
+        let file = std::env::temp_dir().join(format!("next-kept-open-{}-{before_first_frame}.json", std::process::id()));
+        std::fs::write(&file, serde_json::to_vec(&kept).unwrap()).unwrap();
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            let mut r = Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx);
+            if before_first_frame {
+                r.restore_panels(crate::kept::Store::File(file.clone()), window, cx);
+            }
+            r
+        });
+        cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear());
+        if !before_first_frame {
+            let f = file.clone();
+            cx.update(|window, cx| root.update(cx, |r, cx| r.restore_panels(crate::kept::Store::File(f), window, cx)));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+        }
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"), "the kept thread");
+        let (landed, line, keys, newest) = root.read_with(cx, |r, cx| {
+            let v = r.posts_view().expect("the posts view").read(cx);
+            let ix_of = |id: &str| v.posts().iter().position(|p| p.id == id);
+            (v.landed().and_then(ix_of), v.new_line().map(|(p, n)| (ix_of(p), n)), r.post_ix, v.posts().len().checked_sub(1))
+        });
+        let w = if before_first_frame { "restored before the first frame" } else { "restored after it" };
+        let (at, n) = line.unwrap_or_else(|| panic!("{w}: the kept thread keeps its N new line"));
+        assert_eq!(n, 2, "{w}: the count from before its channel's open marked it read");
+        assert!(at.is_some() && at != newest && landed == at && keys == at, "{w}: landed on its first unread post: landed {landed:?}, line {at:?}, keys {keys:?}, newest {newest:?}");
     }
 
     #[gpui::test]

@@ -77,6 +77,9 @@ pub struct ThreadView {
     /// the first post you hadn't read as the thread opened, and the thread's unread count then: the "N new" line goes
     /// over it until another thread opens (ThreadView.swift's firstUnread and newCount)
     new_mark: Option<(String, usize)>,
+    /// opened and not landed yet, its posts still coming: the thread's unread count as it opened, and whether you opened
+    /// it (`opened_in_draw`)
+    opening: Option<(i32, bool)>,
 }
 
 /// The screen: a thread's posts (the first thread of the first channel, until the app says which; the
@@ -151,6 +154,7 @@ impl ThreadView {
             channel_title: String::new(),
             files: 0,
             new_mark: None,
+            opening: None,
         };
         v.load(thread);
         v
@@ -261,6 +265,7 @@ impl ThreadView {
         self.list.reset(self.posts.len());
         self.selected = None;
         self.landed = None;
+        self.opening = None;
     }
 
     /// The thread's posts read again, keeping your place (VEL-64): following the newest, the list goes on following it;
@@ -282,6 +287,10 @@ impl ThreadView {
             }
         }
         self.selected = selected.and_then(|s| self.posts.iter().position(|p| p.id == s));
+        // opened before its posts came: it lands now they're in
+        if let Some((unread, asked)) = self.opening {
+            self.opened_in_draw(unread, asked);
+        }
     }
 
     /// Where the list is: None while it follows the newest (its end), else the post at its top and how far into it.
@@ -372,8 +381,10 @@ impl ThreadView {
     }
 
     pub fn select(&mut self, ix: Option<usize>, cx: &mut Context<Self>) {
-        // picked with the keys: the accent's mark from now on, a landed post's goes (ThreadView.swift:272)
+        // picked with the keys: the accent's mark from now on, a landed post's goes (ThreadView.swift:272), and an open
+        // still waiting for its posts lands nowhere
         self.landed = None;
+        self.opening = None;
         let was = self.selected;
         self.selected = ix.filter(|i| *i < self.posts.len());
         // the ring is the selected post's
@@ -432,6 +443,7 @@ impl ThreadView {
     /// `land` from inside a draw that draws this view afresh after it (see `open_in_draw`)
     pub fn land_in_draw(&mut self, ix: usize) {
         if ix < self.posts.len() {
+            self.opening = None; // a jump marks its own post (ThreadView.swift:1078)
             self.selected = Some(ix);
             self.landed = Some((self.posts[ix].id.clone(), std::time::Instant::now()));
             self.list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: px(0.) });
@@ -448,6 +460,34 @@ impl ThreadView {
         self.new_mark = at.map(|ix| (self.posts[ix].id.clone(), unread as usize));
         if let Some(ix) = at {
             self.list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: px(0.) });
+        }
+    }
+
+    /// A thread opened (the app has its unread count as it opened, before opening marked it read): the "N new" line
+    /// (`mark_new_in_draw`), and where it opened marked as a jump's post is (ThreadView.swift:1069's markOpening,
+    /// JumpToLatest.swift's OpenMark): the first post you hadn't read, else, opened by you (`asked`: its row in the
+    /// list, a search hit, a link), the newest. It has placed itself there already (the first unread's scroll, the
+    /// list's end), so only the mark comes, and that post is the keys' pick, as a jump's is. Posts still coming: once
+    /// they're in. Call it after `open_in_draw`, from inside the same draw.
+    pub fn opened_in_draw(&mut self, unread: i32, asked: bool) {
+        if self.posts.is_empty() {
+            self.opening = Some((unread, asked));
+            return;
+        }
+        self.opening = None;
+        // opened again with nothing new (the kept panels coming back on the thread the window first drew, its row
+        // clicked again): its line stays as the first open put it (ThreadView.swift sets firstUnread once), and only an
+        // open by you lands again, on the newest (its reopened)
+        let first = if unread > 0 {
+            self.mark_new_in_draw(unread);
+            self.new_mark.as_ref().and_then(|(id, _)| self.posts.iter().position(|p| p.id == *id))
+        } else {
+            None
+        };
+        let ix = first.or_else(|| asked.then(|| self.posts.len() - 1));
+        if let Some(ix) = ix {
+            self.selected = Some(ix);
+            self.landed = Some((self.posts[ix].id.clone(), std::time::Instant::now()));
         }
     }
 
@@ -1208,6 +1248,41 @@ mod tests {
             assert_eq!(marked(v).len(), 1);
             v.open_in_draw("thr_30003", cx);
             assert!(marked(v).is_empty(), "another thread opened: the line goes");
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+    }
+
+    /// Where a thread opens is landed on, as a jump's post is (ThreadView.swift:1069's markOpening, JumpToLatest.swift's
+    /// OpenMark): the first post you hadn't read (the "N new" line's), else, opened by you, the newest; opened for you
+    /// with nothing new, nothing. The post it lands on is the selected one, and a jump since marks its own.
+    #[gpui::test]
+    fn a_thread_opens_landed_on_the_first_post_you_hadnt_read_else_on_its_newest(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        let ix_of = |v: &ThreadView, id: Option<&str>| id.and_then(|id| v.posts.iter().position(|p| p.id == id));
+        view.update(cx, |v, _| {
+            let newest = v.posts.len() - 1;
+            v.opened_in_draw(3, true);
+            let line = ix_of(v, v.new_line().map(|(p, _)| p));
+            assert!(line.is_some_and(|i| i < newest), "3 unread: a line above the newest: {line:?}");
+            assert_eq!((ix_of(v, v.landed()), v.selected()), (line, line), "landed on the first unread post, and selected");
+            assert!(v.item(line.unwrap()).is_some_and(|it| it.landed && !it.selected), "drawn with the landed mark, not the keys'");
+
+            v.opened_in_draw(0, true);
+            assert_eq!((ix_of(v, v.landed()), v.selected()), (Some(newest), Some(newest)), "nothing new, opened by you: the newest");
+        });
+        view.update(cx, |v, cx| {
+            v.open_in_draw("thr_28818", cx);
+            v.opened_in_draw(0, false);
+            assert_eq!((v.landed(), v.selected()), (None, None), "opened for you, nothing new: no mark");
+            v.opened_in_draw(2, false);
+            assert!(v.landed().is_some() && ix_of(v, v.landed()) == ix_of(v, v.new_line().map(|(p, _)| p)), "opened for you with something new: on it");
+            let was = (v.new_line().map(|(p, n)| (p.to_string(), n)), v.landed().map(str::to_string));
+            v.opened_in_draw(0, false);
+            assert_eq!((v.new_line().map(|(p, n)| (p.to_string(), n)), v.landed().map(str::to_string)), was, "opened for you again, nothing new: line and mark stay");
+            v.land_in_draw(5);
+            assert_eq!((ix_of(v, v.landed()), v.selected()), (Some(5), Some(5)), "a jump since: its own post");
         });
         cx.update(|window, cx| window.draw(cx).clear());
     }
