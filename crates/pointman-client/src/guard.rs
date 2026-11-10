@@ -250,4 +250,27 @@ mod tests {
         assert_eq!(stricter(&t("a"), &t("b")), Writes::None);
         assert!(frames(&Writes::All) && !frames(&Writes::None) && !frames(&t("a")));
     }
+
+    // dd-panes
+    /// The panes an agent arranges (VEL-85): reading this device's layout claims the one from before panes went per
+    /// device for it (core's panes.layout_of `claim`), saving it changes the person's screen, and opening an
+    /// extension's pane starts it on a machine. All three are writes: a scratch-only client sends none, whatever thread
+    /// it names, and only a client let write everything sends them.
+    #[test]
+    fn the_layout_and_an_extensions_pane_are_writes_held_outside_all() {
+        let scratch = Writes::Thread("thr_43983".into());
+        let calls = [
+            ("GetPaneLayout", json!({})),
+            ("UpdatePaneLayout", json!({"version": 3, "windows": [{"tab": 0, "tabs": [{"root": {}}]}]})),
+            ("CreatePane", json!({"extension": {"id": "linear"}, "open": "board", "target": {"project": "ALA"}, "context": {"thread": "thr_43983"}})),
+        ];
+        for (m, req) in &calls {
+            assert!(crate::http::door_of(m).is_ok(), "{m} is a method of the API");
+            assert!(!READS.contains(m), "{m} isn't a read");
+            assert!(is_withheld(check(&scratch, m, req, "tok", &no_ask)), "{m} from a scratch-only client");
+            assert!(is_withheld(check(&scratch, m, &json!({"thread": {"id": "thr_43983"}}), "tok", &no_ask)), "{m}, even naming the scratch thread");
+            assert!(is_withheld(check(&Writes::None, m, req, "tok", &no_ask)), "{m} read-only");
+            assert!(check(&Writes::All, m, req, "tok", &no_ask).is_ok(), "{m} with every write");
+        }
+    }
 }

@@ -1,0 +1,306 @@
+//! This device's layout in core, as far as agents arrange it (VEL-85; docs/dev/panes.md, "Agents drive panes"; Swift's
+//! LayoutSync). It's read with everything (GetPaneLayout: this device's own, unless it shares) and moved on by
+//! `layout.updated`, which core sends only to the apps that use that layout, after an agent's `open_pane`,
+//! `move_pane`, `close_pane` or `set_pane`, or another of your devices that shares it. What an agent changed
+//! (next_board::arranged) waits for the app (`take_arranged`), as your settings allow (`app.panes.agents`,
+//! `app.panes.blocked`). A pane the person closes here goes from core's layout too (UpdatePaneLayout at the version
+//! read; a 409 reads it again, up to 3 times), so `read_pane_layout` shows the agent what's on the screen.
+//!
+//! GetPaneLayout isn't one of the client's reads: core gives the first device to read it the layout from before
+//! panes went per device (`claim`), so it's held as a write is (guard.rs). With writes held to a thread or none,
+//! there's no layout read: the first `layout.updated` is all there is, and every pane someone opened in it counts as
+//! new (the app doesn't open one it shows already).
+
+use std::sync::Arc;
+
+use next_board::arranged::{self, Arranged};
+use pointman_client::Client;
+use serde_json::{Map, Value, json};
+
+use crate::writes::{Work, send_work, words};
+use crate::{Shared, State, call, call_as};
+
+/// how many times a save tries again when another device or an agent saved first
+const TRIES: usize = 3;
+
+#[derive(Default)]
+pub(crate) struct Layout {
+    /// this device's layout as core last said it (GetPaneLayout, layout.updated, a save's answer); None until heard
+    now: Option<Value>,
+    /// what agents changed since the app last took it
+    pending: Vec<Arranged>,
+    /// the extensions' panes asked of core and not answered yet, by what they are (`arranged::key`; pane_open.rs)
+    pub(crate) asking: std::collections::HashSet<String>,
+}
+
+/// GetPaneLayout, with everything: the layout to follow from (and, read again after a break, what agents changed
+/// meanwhile). Held (writes to a thread or none): no layout, and no error.
+pub(crate) fn read(shared: &Shared, client: &Client) -> Result<(), String> {
+    match call_as::<Value>(client, "GetPaneLayout", json!({})) {
+        Ok(got) => {
+            heard(shared, got.get("layout").cloned().unwrap_or_else(|| json!({})));
+            Ok(())
+        }
+        Err(pointman_client::Error::Withheld(_)) => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// `layout.updated`'s layout (the event's payload, as JSON).
+pub(crate) fn updated(shared: &Shared, layout: Option<Value>) {
+    if let Some(l) = layout {
+        heard(shared, l);
+    }
+}
+
+/// Core's layout as it is now: kept, unless an older one than what's here; what an agent changed in it waits for the
+/// app. A change you made (another of your devices that shares it, or a save from here) opens nothing here, but a pane
+/// it took out still closes.
+fn heard(shared: &Shared, layout: Value) {
+    let mut st = shared.state.lock().unwrap();
+    let before = st.layout.now.take();
+    if before.as_ref().is_some_and(|b| arranged::version(b) > arranged::version(&layout)) {
+        st.layout.now = before;
+        return;
+    }
+    let mine = !st.me_id.is_empty() && arranged::updated_by(&layout) == Some(st.me_id.as_str());
+    let values = st.config.as_ref().map(|c| c.values.clone()).unwrap_or_default();
+    let changes = arranged::changes(before.as_ref(), &layout);
+    let some = !changes.is_empty();
+    for c in changes {
+        match &c {
+            Arranged::Open { by, .. } if mine || !arranged::allowed(&values, by) => continue,
+            _ => st.layout.pending.push(c),
+        }
+    }
+    st.layout.now = Some(layout);
+    drop(st);
+    if some {
+        shared.changed();
+    }
+}
+
+pub(crate) fn take(shared: &Shared) -> Vec<Arranged> {
+    std::mem::take(&mut shared.state.lock().unwrap().layout.pending)
+}
+
+/// The person closed a panel an agent opened (`spec`): this device's layout without it, saved on the writer in its
+/// turn, at the version read then. Not in the layout (gone already): nothing goes.
+pub(crate) fn closed(shared: &Arc<Shared>, client: &Client, spec: &Map<String, Value>) {
+    if shared.state.lock().unwrap().layout.now.as_ref().and_then(|l| arranged::without(l, spec)).is_none() {
+        return;
+    }
+    let spec = spec.clone();
+    send_work(shared, client, Work::Run {
+        run: Box::new(move |shared, client| {
+            for _ in 0..TRIES {
+                let Some(now) = shared.state.lock().unwrap().layout.now.clone() else { return Ok(Value::Null) };
+                let Some(after) = arranged::without(&now, &spec) else { return Ok(Value::Null) };
+                let req = json!({"version": arranged::version(&now), "windows": arranged::windows(&after)});
+                match call::<Value>(client, "UpdatePaneLayout", req) {
+                    Ok(v) => return Ok(v),
+                    // saved first by another device or an agent: theirs, then this on top of it
+                    Err(e) if e.contains("409") || e.contains("conflict") => read(shared, client)?,
+                    Err(e) => return Err(e),
+                }
+            }
+            Err("another device or an agent kept saving first".into())
+        }),
+        back: Box::new(|_: &mut State, e: &str| Some(format!("Couldn't take that pane off your layout in core: {}", words(e)))),
+        took: Box::new(|st: &mut State, v: Value| {
+            let Some(l) = v.get("layout").filter(|l| l.is_object()) else { return };
+            if st.layout.now.as_ref().is_none_or(|now| arranged::version(l) >= arranged::version(now)) {
+                st.layout.now = Some(l.clone());
+            }
+        }),
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    use next_board::Board;
+    use next_board::arranged::Arranged;
+    use pointman_client::Writes;
+    use serde_json::{Value, json};
+
+    use crate::LiveBoard;
+
+    fn until(what: &str, mut ok: impl FnMut() -> bool) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !ok() {
+            assert!(Instant::now() < end, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn page(url: &str, by: &str) -> Value {
+        json!({"kind": "page", "url": url, "thread": "thr_28818", "opened_by": by})
+    }
+
+    /// this Mac's layout at `version`, saved by `by` (a member's id), its panes `panes` side by side
+    fn layout(version: i64, by: &str, panes: &[Value]) -> Value {
+        let root = match panes {
+            [] => json!({}),
+            [one] => json!({"pane": one}),
+            many => json!({"split": {"axis": "AXIS_H", "children": many.iter().map(|p| json!({"pane": p})).collect::<Vec<_>>()}}),
+        };
+        json!({"version": version, "updatedBy": {"id": by}, "windows": [{"tab": 0, "tabs": [{"title": "Panes", "root": root}]}]})
+    }
+
+    struct Core {
+        /// what GetPaneLayout answers
+        layout: Mutex<Value>,
+        /// your settings' values (GetConfig)
+        values: Mutex<Value>,
+        /// what UpdatePaneLayout was sent, in order
+        saves: Mutex<Vec<Value>>,
+        /// UpdatePaneLayout says 409 this many times first
+        conflicts: AtomicI64,
+        /// GetPaneLayout was asked
+        read: AtomicBool,
+    }
+
+    fn core(start: Value) -> (Arc<Core>, String, next_device::stand_in::Seen) {
+        let c = Arc::new(Core {
+            layout: Mutex::new(start),
+            values: Mutex::new(json!({})),
+            saves: Mutex::default(),
+            conflicts: AtomicI64::new(0),
+            read: AtomicBool::new(false),
+        });
+        let k = c.clone();
+        let (url, seen) = next_device::stand_in::core(move |method, path, body| {
+            let route = path.split_once('?').map(|(r, _)| r).unwrap_or(path);
+            match (method, route) {
+                ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_2", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                ("GET", "/v1/workspaces/ws_1/layout") => {
+                    k.read.store(true, Ordering::SeqCst);
+                    (200, json!({"layout": k.layout.lock().unwrap().clone()}))
+                }
+                ("PATCH", "/v1/workspaces/ws_1/layout") => {
+                    let body = body.clone();
+                    k.saves.lock().unwrap().push(body.clone());
+                    if k.conflicts.fetch_sub(1, Ordering::SeqCst) > 0 {
+                        // an agent saved first: its layout is a version on
+                        let mut l = k.layout.lock().unwrap();
+                        l["version"] = json!(l["version"].as_i64().unwrap_or(0) + 1);
+                        return (409, json!({"error": {"code": "conflict", "message": "the layout is at a newer version now: read it again"}}));
+                    }
+                    let mut l = k.layout.lock().unwrap();
+                    let v = l["version"].as_i64().unwrap_or(0) + 1;
+                    *l = json!({"version": v, "updatedBy": {"id": "mem_2"}, "windows": body["windows"].clone()});
+                    (200, json!({"layout": l.clone()}))
+                }
+                ("GET", "/v1/me/config") => (200, json!({"config": {"version": 1, "values": k.values.lock().unwrap().clone()}})),
+                _ => (200, json!({})),
+            }
+        });
+        (c, url, seen)
+    }
+
+    fn board(url: &str, writes: Writes) -> LiveBoard {
+        LiveBoard::with_client(pointman_client::Client::new(url, "tok").with_writes(writes.clone())).with_writes(writes)
+    }
+
+    /// an event from the stream, as core sends it
+    fn hear(b: &LiveBoard, e: Value) {
+        crate::apply(&b.shared, serde_json::from_value::<next_board::pb::Event>(e).unwrap());
+    }
+
+    /// the layout.updated core sends after an agent's open_pane
+    fn event(l: &Value) -> Value {
+        json!({"layoutUpdated": {"layout": l}})
+    }
+
+    /// the version of the layout the board holds
+    fn held(b: &LiveBoard) -> Option<i64> {
+        b.shared.state.lock().unwrap().layout.now.as_ref().map(next_board::arranged::version)
+    }
+
+    fn setting(b: &LiveBoard, key: &str) -> Option<Value> {
+        b.shared.state.lock().unwrap().config.as_ref().and_then(|c| c.values.get(key).cloned())
+    }
+
+    #[test]
+    fn an_agents_page_and_its_close_reach_the_app_once_each() {
+        let pr = page("https://github.com/pointman-ai/pointman/pull/42", "velocity");
+        let (core, url, _) = core(layout(3, "mem_2", &[json!({"kind": "thread", "thread": "thr_28818"})]));
+        let mut b = board(&url, Writes::All);
+        until("the layout read", || core.read.load(Ordering::SeqCst) && held(&b) == Some(3));
+        assert_eq!(b.take_arranged(), vec![], "what was there at launch isn't new");
+        hear(&b, event(&layout(4, "mem_20805", &[json!({"kind": "thread", "thread": "thr_28818"}), pr.clone()])));
+        let got = b.take_arranged();
+        assert_eq!(got, vec![Arranged::Open { spec: pr.as_object().cloned().unwrap(), by: "velocity".into() }]);
+        assert_eq!(b.take_arranged(), vec![], "taken once");
+        // an older layout coming late changes nothing
+        hear(&b, event(&layout(2, "mem_20805", &[])));
+        assert_eq!(b.take_arranged(), vec![]);
+        hear(&b, event(&layout(5, "mem_20805", &[json!({"kind": "thread", "thread": "thr_28818"})])));
+        assert_eq!(b.take_arranged(), vec![Arranged::Close { spec: pr.as_object().cloned().unwrap() }]);
+    }
+
+    #[test]
+    fn your_own_change_opens_nothing_and_your_settings_hold_agents_back() {
+        let (core, url, _) = core(layout(1, "mem_2", &[]));
+        let mut b = board(&url, Writes::All);
+        until("the layout read", || held(&b) == Some(1));
+        // another of your devices that shares it: yours, not an agent's
+        hear(&b, event(&layout(2, "mem_2", &[page("https://a.test", "velocity")])));
+        assert_eq!(b.take_arranged(), vec![]);
+        // agents turned off: velocity's next page doesn't open, a workflow's does
+        *core.values.lock().unwrap() = json!({"app.panes.agents": false});
+        hear(&b, json!({"configUpdated": {}}));
+        until("the settings read", || setting(&b, next_board::arranged::AGENTS_KEY) == Some(json!(false)));
+        hear(&b, event(&layout(3, "mem_20805", &[page("https://a.test", "velocity"), page("https://b.test", "velocity"), page("https://c.test", "board")])));
+        let got = b.take_arranged();
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(matches!(&got[0], Arranged::Open { by, .. } if by == "board"));
+        // on again, but cairn blocked
+        *core.values.lock().unwrap() = json!({"app.panes.blocked": ["@cairn"]});
+        hear(&b, json!({"configUpdated": {}}));
+        until("the settings read again", || setting(&b, next_board::arranged::BLOCKED_KEY).is_some());
+        hear(&b, event(&layout(4, "mem_20805", &[page("https://a.test", "velocity"), page("https://b.test", "velocity"), page("https://c.test", "board"), page("https://d.test", "cairn"), page("https://e.test", "velocity")])));
+        let got = b.take_arranged();
+        assert_eq!(got, vec![Arranged::Open { spec: page("https://e.test", "velocity").as_object().cloned().unwrap(), by: "velocity".into() }]);
+    }
+
+    #[test]
+    fn a_pane_closed_here_goes_from_cores_layout_at_its_version_and_again_after_a_409() {
+        let (a, b_) = (page("https://a.test", "velocity"), page("https://b.test", "velocity"));
+        let (core, url, _) = core(layout(7, "mem_20805", &[a.clone(), b_.clone()]));
+        core.conflicts.store(1, Ordering::SeqCst);
+        let mut b = board(&url, Writes::All);
+        until("the layout read", || held(&b) == Some(7));
+        b.arranged_closed(a.as_object().unwrap());
+        until("the save", || core.saves.lock().unwrap().len() == 2);
+        let saves = core.saves.lock().unwrap().clone();
+        assert_eq!(saves[0]["version"], json!(7));
+        assert_eq!(saves[1]["version"], json!(8), "read again after the 409, sent at its version");
+        assert_eq!(saves[1]["windows"][0]["tabs"][0]["root"], json!({"pane": b_}), "the split folds to what's left");
+        until("the answer kept", || held(&b) == Some(9));
+        assert_eq!(b.take_refused(), Vec::<String>::new());
+        // closed again (gone already): nothing goes
+        b.arranged_closed(a.as_object().unwrap());
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(core.saves.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_scratch_only_board_reads_no_layout_and_saves_none_but_follows_the_events() {
+        let a = page("https://a.test", "velocity");
+        let (core, url, seen) = core(layout(3, "mem_20805", &[a.clone()]));
+        let mut b = board(&url, Writes::Thread("thr_43983".into()));
+        until("everything loaded", || b.loaded());
+        assert!(!core.read.load(Ordering::SeqCst), "GetPaneLayout claims a layout: held");
+        hear(&b, event(&layout(4, "mem_20805", &[a.clone()])));
+        assert_eq!(b.take_arranged(), vec![Arranged::Open { spec: a.as_object().cloned().unwrap(), by: "velocity".into() }], "no layout before: what's in it is new");
+        b.arranged_closed(a.as_object().unwrap());
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(core.saves.lock().unwrap().is_empty(), "UpdatePaneLayout never left the Mac");
+        assert!(!seen.lock().unwrap().iter().any(|(m, p, _)| m == "PATCH" && p.contains("/layout")));
+    }
+}

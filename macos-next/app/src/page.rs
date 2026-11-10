@@ -1,0 +1,351 @@
+//! A web page in a panel (VEL-85): Swift's PagePane in a Tiles panel (ios/MessageBoard/Support/Docs.swift), for a page
+//! an agent opens beside the thread (`open_pane(page=…)`, a layout's `{kind: "page", url, thread}`). Its bar: the
+//! page's title (else its host) and, while it loads, Loading…; then the page before (when there is one), Reload, and
+//! Open in Browser. Under it the page itself, a WKWebView (next-panes' web.rs), placed in the panel each frame, hidden
+//! with it and under GPUI's menus. The page takes the keys with its panel's focus, and a click in it gives its panel
+//! the focus (`PageEvent::Clicked`).
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui::{App, Bounds, Context, EventEmitter, FocusHandle, Focusable, IntoElement, Pixels, Render, SharedString, Task, Window, canvas, deferred, div, prelude::*};
+use next_panes::web::{self, Page, Shown};
+use next_theme::tokens::{Fill, Parts, Radius, Space, TypeStyle, Typed, alpha, pt};
+use next_theme::{icon, palette};
+use serde_json::{Map, Value, json};
+
+/// how often the bar reads the page's title, loading and history, and whether it was clicked
+const POLL: Duration = Duration::from_millis(250);
+
+/// What a page panel tells the window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PageEvent {
+    /// the person clicked in the page: its panel takes the focus
+    Clicked,
+}
+
+pub struct PagePanel {
+    page: Rc<Page>,
+    /// where it opened
+    url: String,
+    /// the thread it was opened from (`thr_…`), as the layout said
+    thread: Option<String>,
+    /// its name, if the layout gave one
+    named: Option<String>,
+    /// what the bar shows of it, as last read
+    shown: Shown,
+    focus: FocusHandle,
+    had_focus: Rc<Cell<bool>>,
+    /// the part of it that shows, as last placed: what a menu over it is checked against
+    visible: Rc<Cell<Option<Bounds<Pixels>>>>,
+    _poll: Task<()>,
+}
+
+impl EventEmitter<PageEvent> for PagePanel {}
+
+impl Focusable for PagePanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+/// A web link a page panel may open: http or https only (Swift's `URL(string:)` and the page kind's check in core).
+pub fn web_link(url: &str) -> Option<String> {
+    let u = url.trim();
+    let lower = u.to_ascii_lowercase();
+    let rest = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://"))?;
+    (!rest.is_empty() && !rest.starts_with('/') && !u.chars().any(char::is_whitespace)).then(|| u.to_string())
+}
+
+/// A link's host, for a bar before its page has a title: `github.com` of `https://github.com/pointman-ai/…`.
+pub fn host(url: &str) -> Option<String> {
+    let rest = url.split_once("://")?.1;
+    let host = rest.split(['/', '?', '#']).next()?.rsplit('@').next()?;
+    let host = host.split(':').next()?;
+    (!host.is_empty()).then(|| host.to_string())
+}
+
+/// The thread a spec names: `thr_28818`, from a layout's string or a kept panel's number.
+fn thread_of(spec: &Map<String, Value>) -> Option<String> {
+    match spec.get("thread") {
+        Some(Value::String(t)) if !t.is_empty() => Some(if t.starts_with("thr_") { t.clone() } else { format!("thr_{t}") }),
+        Some(Value::Number(n)) => n.as_i64().map(|n| format!("thr_{n}")),
+        _ => None,
+    }
+}
+
+/// What a page panel opens, from a layout's or a kept panel's spec (`{kind: "page", url, thread?, title?}`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageSpec {
+    pub url: String,
+    pub thread: Option<String>,
+    pub named: Option<String>,
+}
+
+impl PageSpec {
+    /// None when its url isn't a web link.
+    pub fn of(spec: &Map<String, Value>) -> Option<PageSpec> {
+        Some(PageSpec {
+            url: web_link(spec.get("url").and_then(Value::as_str)?)?,
+            thread: thread_of(spec),
+            named: spec.get("title").and_then(Value::as_str).filter(|t| !t.is_empty()).map(str::to_string),
+        })
+    }
+}
+
+impl PagePanel {
+    pub fn new(spec: PageSpec, cx: &mut Context<Self>) -> PagePanel {
+        let PageSpec { url, thread, named } = spec;
+        let poll = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(POLL).await;
+                if this.update(cx, |v, cx| v.poll(cx)).is_err() {
+                    break;
+                }
+            }
+        });
+        PagePanel {
+            page: Page::new(&url),
+            url,
+            thread,
+            named,
+            shown: Shown::default(),
+            focus: cx.focus_handle(),
+            had_focus: Rc::new(Cell::new(false)),
+            visible: Rc::new(Cell::new(None)),
+            _poll: poll,
+        }
+    }
+
+    fn poll(&mut self, cx: &mut Context<Self>) {
+        let now = self.page.shown();
+        if now != self.shown {
+            self.shown = now;
+            cx.notify();
+        }
+        if self.page.take_clicked() {
+            cx.emit(PageEvent::Clicked);
+        }
+    }
+
+    /// where it opened
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    /// the thread it was opened from
+    pub fn thread(&self) -> Option<&str> {
+        self.thread.as_deref()
+    }
+
+    /// Its strip's title, as Swift's PanelsView names a page panel: the layout's name, else the page's title, else its
+    /// host, else Page.
+    pub fn title(&self) -> String {
+        if let Some(n) = &self.named {
+            return n.clone();
+        }
+        if !self.shown.title.trim().is_empty() {
+            return self.shown.title.trim().to_string();
+        }
+        let now = if self.shown.url.is_empty() { &self.url } else { &self.shown.url };
+        host(now).unwrap_or_else(|| "Page".into())
+    }
+
+    /// What the window keeps of it, as Swift's PanelContent keeps a page: its kind, where it opened, its thread (a
+    /// number, as Swift keeps a thread), its name if it has one.
+    pub fn content(&self) -> Map<String, Value> {
+        let mut c = json!({"kind": "page", "url": self.url});
+        if let Some(n) = self.thread.as_deref().and_then(crate::kept::thread_number) {
+            c["thread"] = json!(n);
+        }
+        if let Some(t) = &self.named {
+            c["title"] = json!(t);
+        }
+        c.as_object().cloned().unwrap_or_default()
+    }
+
+    /// The keys to the page (its panel took the focus).
+    pub fn take_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus);
+        cx.notify();
+    }
+
+    pub fn reload(&mut self) {
+        self.page.reload();
+    }
+
+    pub fn back(&mut self) {
+        self.page.back();
+    }
+
+    pub fn open_in_browser(&self) {
+        self.page.open_in_browser();
+    }
+
+    fn button(&self, id: &'static str, symbol: &'static str, cx: &mut Context<Self>, f: impl Fn(&mut Self, &mut Context<Self>) + 'static) -> impl IntoElement {
+        let p = palette(cx).clone();
+        div()
+            .id(id)
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .min_w(pt(Parts::HOVER_TARGET))
+            .h(pt(Parts::HOVER_TARGET))
+            .rounded(pt(Radius::CHIP))
+            .cursor_pointer()
+            .hover(|d| d.bg(alpha(p.text, Fill::HOVER_TARGET)))
+            .child(icon(symbol).color(p.dim))
+            .on_click(cx.listener(move |v, _, _, cx| f(v, cx)))
+    }
+}
+
+impl Render for PagePanel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = palette(cx).clone();
+        let title: SharedString = if self.shown.title.trim().is_empty() {
+            host(if self.shown.url.is_empty() { &self.url } else { &self.shown.url }).unwrap_or_else(|| "Page".into()).into()
+        } else {
+            self.shown.title.trim().to_string().into()
+        };
+        // the bar, as PagePane's: the page's icon and its title, Loading… while it loads, then its buttons
+        let bar = div()
+            .flex()
+            .flex_row()
+            .flex_none()
+            .items_center()
+            .gap(pt(Space::XS))
+            .h(pt(Parts::PANEL_STRIP))
+            .px(pt(Space::M))
+            .bg(p.top)
+            .border_b_1()
+            .border_color(p.edge)
+            .typed(TypeStyle::Callout, &p)
+            .child(icon("doc.richtext").color(p.dim))
+            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.text).child(title))
+            .children(self.shown.loading.then(|| div().flex_none().text_color(p.dim).child("Loading…")))
+            .child(div().flex_1().min_w(pt(Space::S)))
+            .children(self.shown.back.then(|| self.button("page-back", "chevron.backward", cx, |v, _| v.back())))
+            .child(self.button("page-reload", "arrow.clockwise", cx, |v, _| v.reload()))
+            .child(self.button("page-browser", "safari", cx, |v, _| v.open_in_browser()));
+        let focused = self.focus.is_focused(window);
+        let (page, had, visible) = (self.page.clone(), self.had_focus.clone(), self.visible.clone());
+        let (page2, visible2) = (self.page.clone(), self.visible.clone());
+        // what the page says before it's drawn (a test window has no page at all)
+        let under = div().size_full().flex().items_center().justify_center().text_color(p.dim).typed(TypeStyle::Callout, &p).child(format!("Opening {}…", host(&self.url).unwrap_or_else(|| self.url.clone())));
+        let slot = div()
+            .id("page-slot")
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .rounded_b(pt(Radius::CARD))
+            .overflow_hidden()
+            .child(under)
+            .child(
+                canvas(
+                    |_, window, _| next_terminal::clear_covers(window.window_handle().window_id()),
+                    move |bounds, _, window, _| {
+                        #[cfg(target_os = "macos")]
+                        if let Some(gv) = web::gpui_view(window) {
+                            let clip = window.content_mask().bounds;
+                            visible.set(Some(bounds.intersect(&clip)));
+                            let was_hidden = page.is_hidden();
+                            page.place(gv, bounds, clip);
+                            // GPUI's focus came to the panel: the page takes AppKit's keys; it left: GPUI's view has them.
+                            // Shown again with the focus (hiding gave the keys back): it takes them again.
+                            if focused != had.get() || (focused && was_hidden) {
+                                had.set(focused);
+                                if focused {
+                                    page.take_keys();
+                                } else {
+                                    page.give_back();
+                                }
+                            }
+                        }
+                        #[cfg(not(target_os = "macos"))]
+                        let _ = (&page, &had, &visible, bounds, window, focused);
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
+            // last of the frame: a menu GPUI drew over the page hides it while it's there
+            .child(
+                deferred(
+                    canvas(
+                        |_, _, _| (),
+                        move |_, _, window, _| {
+                            let covers = next_terminal::covers(window.window_handle().window_id());
+                            let on = visible2.get().is_some_and(|v| web::covered(v, &covers));
+                            page2.set_covered(on);
+                        },
+                    )
+                    .absolute()
+                    .size_full(),
+                )
+                .with_priority(usize::MAX - 1),
+            );
+        div()
+            .id("page-panel")
+            .track_focus(&self.focus)
+            .key_context("Page")
+            .size_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .child(bar)
+            .child(slot)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_web_links_open_in_a_page_panel() {
+        assert_eq!(web_link(" https://github.com/pointman-ai/pointman/pull/42 ").as_deref(), Some("https://github.com/pointman-ai/pointman/pull/42"));
+        assert_eq!(web_link("http://localhost:8080/x").as_deref(), Some("http://localhost:8080/x"));
+        assert_eq!(web_link("HTTPS://Example.com").as_deref(), Some("HTTPS://Example.com"));
+        for no in ["file:///etc/passwd", "javascript:alert(1)", "pointman://asset/2610", "https://", "https:///x", "ftp://a.test", "https://a b.test", ""] {
+            assert_eq!(web_link(no), None, "{no:?}");
+        }
+    }
+
+    #[test]
+    fn a_links_host_is_its_name_before_it_has_a_title() {
+        assert_eq!(host("https://github.com/pointman-ai/pointman/pull/42").as_deref(), Some("github.com"));
+        assert_eq!(host("https://me:pw@spacesheep.dev:8443/@james/x?y#z").as_deref(), Some("spacesheep.dev"));
+        assert_eq!(host("https://a.test#top").as_deref(), Some("a.test"));
+        assert_eq!(host("nothing"), None);
+    }
+
+    #[test]
+    fn its_thread_reads_from_a_layout_or_a_kept_panel() {
+        let m = |v: Value| v.as_object().cloned().unwrap();
+        assert_eq!(thread_of(&m(json!({"thread": "thr_28818"}))).as_deref(), Some("thr_28818"), "a layout's");
+        assert_eq!(thread_of(&m(json!({"thread": 28818}))).as_deref(), Some("thr_28818"), "a kept panel's (Swift's number)");
+        assert_eq!(thread_of(&m(json!({"thread": "28818"}))).as_deref(), Some("thr_28818"));
+        assert_eq!(thread_of(&m(json!({}))), None);
+    }
+
+    #[gpui::test]
+    fn a_page_panel_keeps_what_swift_keeps_and_names_itself_by_its_host(cx: &mut gpui::TestAppContext) {
+        cx.update(next_theme::init_for_tests);
+        let spec = json!({"kind": "page", "url": "https://github.com/pointman-ai/pointman/pull/42", "thread": "thr_28818", "opened_by": "velocity", "state": {"anchor": "files"}});
+        let s = PageSpec::of(spec.as_object().unwrap()).expect("a web link");
+        let v = cx.new(|cx| PagePanel::new(s, cx));
+        v.read_with(cx, |v, _| {
+            assert_eq!(v.title(), "github.com", "no title yet: its host");
+            assert_eq!(v.thread(), Some("thr_28818"));
+            assert_eq!(v.content(), json!({"kind": "page", "url": "https://github.com/pointman-ai/pointman/pull/42", "thread": 28818}).as_object().cloned().unwrap());
+        });
+        let named = json!({"kind": "page", "url": "https://spacesheep.dev/@james/x", "title": "VEL-85 · Panes"});
+        let s = PageSpec::of(named.as_object().unwrap()).unwrap();
+        let n = cx.new(|cx| PagePanel::new(s, cx));
+        n.read_with(cx, |v, _| assert_eq!(v.title(), "VEL-85 · Panes"));
+        assert_eq!(PageSpec::of(json!({"kind": "page", "url": "file:///etc/hosts"}).as_object().unwrap()), None, "not a web link: no panel");
+    }
+}

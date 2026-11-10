@@ -673,9 +673,9 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             let now = next_theme::zoom::snap(settings.zoom);
             let current = steps.iter().position(|s| (s - now).abs() < 0.001).unwrap_or(5);
             out.push(Row::stop("general.zoom", Kind::Choice { title: "Zoom".into(), options: zoom_words(), current }));
-            // Next has no page pane, so a pane's links open in the browser too
+            // an agent's page opens in a pane (VEL-85: app's page.rs); a link you click opens in the browser yet
             out.push(Row::note(
-                "Agents open web pages in a pane to show you, unless they open in your browser. Zoom is this Mac's, as View › Zoom In (⌘+) and Zoom Out (⌘−) set it. Pointman Next has no pane for pages yet: a link opens in this Mac's browser either way.",
+                "Agents open web pages in a pane to show you, unless they open in your browser. Zoom is this Mac's, as View › Zoom In (⌘+) and Zoom Out (⌘−) set it. In Pointman Next an agent's page opens in a pane; a link you click opens in this Mac's browser either way, for now.",
             ));
             out.push(Row::section("Notifications"));
             out.push(Row::stop(
@@ -688,7 +688,7 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
                 let words = if on { "On" } else { "Off" };
                 out.push(Row::info(Some("general.share-panes".into()), "Share panes with my other devices", vec![], Some((words.into(), Tone::Plain))));
                 out.push(Row::note(
-                    "Each device has panes of its own, unless you share them: devices that share show the same ones. Changing it, and panes kept in step through core: not in Pointman Next yet.",
+                    "Each device has panes of its own, unless you share them: devices that share show the same ones. Panes agents open and close on this Mac show here. Changing it, and your own panes kept in step through core: not in Pointman Next yet.",
                 ));
             }
             if let Some(u) = &data.updates {

@@ -159,7 +159,13 @@ fn main() {
         cx.spawn(async move |cx| {
             loop {
                 cx.background_executor().timer(Duration::from_millis(500)).await;
-                if handle.update(cx, |root, _, cx| root.sync_board(cx)).is_err() {
+                // and what agents arranged on this Mac's screen (VEL-85: arranged.rs), with the window to open it in
+                if handle.update(cx, |root, window, cx| {
+                    root.sync_board(cx);
+                    root.sync_arranged(window, cx);
+                })
+                .is_err()
+                {
                     return;
                 }
             }

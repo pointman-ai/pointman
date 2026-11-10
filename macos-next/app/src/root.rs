@@ -2659,6 +2659,8 @@ impl Render for Root {
             .children(self.toast_element(cx))
             // last: a terminal this frame didn't draw comes off the window
             .children(Terminals::sweep())
+            // and a web page (VEL-85)
+            .child(next_panes::web::sweep())
     }
 }
 

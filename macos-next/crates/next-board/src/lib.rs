@@ -21,6 +21,7 @@ pub use pb::{GetWorkflowResponse, Workflow, WorkflowEvent, WorkflowGraph, Workfl
 mod workflows;
 pub use pb::{CreateNoteRequest, File, FilePost, FileSummary, FileVersion, Folder, ListThreadFilesResponse, Note, Rendition};
 
+pub mod arranged;
 pub mod awake;
 pub mod config_writes;
 pub use config_writes::{CONFIG_CONFLICT, CONFIG_REFUSED};
@@ -1168,6 +1169,16 @@ pub trait Board {
     fn web_url(&self, url: &str) -> Option<String> {
         file_writes::absolute(&self.connection().board, url)
     }
+    // dd-panes
+    /// What agents changed on this Mac's screen since the last take (open_pane, close_pane: core's `layout.updated`
+    /// for this device, arranged.rs), oldest first, each taken once. Only what the person lets them (Settings ›
+    /// "Let agents arrange my panes", and who's blocked).
+    fn take_arranged(&mut self) -> Vec<arranged::Arranged> {
+        Vec::new()
+    }
+    /// A panel an agent opened (`spec`, as `take_arranged` gave it) was closed here: it goes from this device's layout
+    /// in core too (UpdatePaneLayout), so the agent's read_pane_layout doesn't list it.
+    fn arranged_closed(&mut self, _spec: &serde_json::Map<String, Value>) {}
 }
 
 /// The fixture's `app.sidebar.items`: every row Next's sidebar has (Next's own `traces`, `files`, `terminals` and
@@ -2667,6 +2678,15 @@ impl Board for FixtureBoard {
 
     fn workflow_schema(&self) -> WorkflowSchema {
         workflows::fixture().schema.clone()
+    }
+
+    // dd-panes
+    fn take_arranged(&mut self) -> Vec<arranged::Arranged> {
+        arranged::fixture_take()
+    }
+
+    fn arranged_closed(&mut self, spec: &serde_json::Map<String, Value>) {
+        arranged::fixture_closed_now(spec);
     }
 }
 

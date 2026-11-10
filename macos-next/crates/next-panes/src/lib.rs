@@ -15,6 +15,7 @@ pub mod blocks;
 pub mod content;
 pub mod inputs;
 pub mod slot;
+pub mod web;
 pub mod tiles;
 
 use std::cell::RefCell;

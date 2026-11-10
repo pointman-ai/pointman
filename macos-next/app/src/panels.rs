@@ -30,6 +30,10 @@ use crate::terminals::{self, PanelEvent, TerminalPanel};
 /// side threads, inside their thread's panel or in panels of their own (a child of this module)
 #[path = "sides.rs"]
 pub mod sides;
+/// what an agent arranges on this Mac's screen, followed in the panels (VEL-85; a child of this module: it reaches
+/// the panels' own makers)
+#[path = "arranged.rs"]
+pub mod arranged;
 pub use sides::{Side, SidePlace};
 
 /// the panels' node ids: 40_000 to 49_999. A panel's: 40_100 + 40 a place (its tile id mod 200) + one of these
@@ -104,6 +108,7 @@ fn panel_symbol(panel: Option<&Panel>) -> &'static str {
         Some(Panel::Machines(_)) => "desktopcomputer",
         Some(Panel::Inbox) => "tray",
         Some(Panel::NeedsYou) => "hand.point.up.left",
+        Some(Panel::Page(_)) => "globe",
         Some(Panel::Kept(c)) => kind_symbol(c.get("kind").and_then(|k| k.as_str()).unwrap_or_default()),
     }
 }
@@ -532,6 +537,8 @@ pub enum Panel {
     NeedsYou,
     /// a side thread in a panel of its own (moved out of its thread's, ⇧⌘O)
     Side(Side),
+    /// a web page (page.rs, VEL-85): one an agent opened, or the Mac app's page panel
+    Page(Entity<crate::page::PagePanel>),
     /// a panel the Mac app left that Next can't show yet (a terminal, a file, a page…): kept as it came, so saving the
     /// window doesn't lose it
     Kept(Map<String, Value>),
@@ -672,6 +679,7 @@ impl Panels {
             Panel::Terminal(v, _) => Some(v.focus_handle(cx)),
             Panel::Pinned(v) => Some(v.focus_handle(cx)),
             Panel::Machines(v) => Some(v.focus_handle(cx)),
+            Panel::Page(v) => Some(v.focus_handle(cx)),
             // a side thread's keys are its own (sides::side_key), the window's go on; the Inbox's and Needs you's
             // come with their rows' keys (list.rs)
             Panel::Thread(_) | Panel::Kept(_) | Panel::Side(_) | Panel::Inbox | Panel::NeedsYou => None,
@@ -1729,6 +1737,7 @@ impl Root {
             Some(Panel::Terminal(v, _)) => (terminals::panel_title(v, cx), v.clone().into_any_element()),
             Some(Panel::Pinned(v)) => ("Pinned".into(), v.clone().into_any_element()),
             Some(Panel::Machines(v)) => ("Machines".into(), v.clone().into_any_element()),
+            Some(Panel::Page(v)) => (v.read(cx).title(), v.clone().into_any_element()),
             Some(Panel::Inbox) => ("Inbox".into(), self.inbox_panel(key.as_deref().unwrap_or_default(), cx)),
             Some(Panel::NeedsYou) => ("Needs you".into(), self.needs_you_panel(key.as_deref().unwrap_or_default(), cx)),
             Some(Panel::Side(s)) => ("Side thread".into(), self.side_element(s, id, false, cx)),
@@ -2343,6 +2352,8 @@ impl Root {
                 Panel::Panes(v) => (5, v.entity_id()),
                 Panel::Pinned(v) => (6, v.entity_id()),
                 Panel::Machines(v) => (7, v.entity_id()),
+                // a web page has nothing of GPUI's to read: its bar's buttons only
+                Panel::Page(_) => continue,
                 // a side thread's views are in the tree in its own scope (side_screens)
                 Panel::Side(_) => continue,
                 // each terminal panel and its terminal, in its panel's scope (`scope_thread_panels`)
@@ -2425,6 +2436,7 @@ impl Root {
                 Some(Panel::Inbox) => "Inbox".into(),
                 Some(Panel::NeedsYou) => "Needs you".into(),
                 Some(Panel::Side(_)) => "Side thread".into(),
+                Some(Panel::Page(v)) => v.read(cx).title(),
                 Some(Panel::Terminal(v, _)) => match terminals::panel_shows(v, cx) {
                     Some(_) => format!("Terminal: {}", terminals::panel_title(v, cx)),
                     None => "Terminal".into(),
@@ -3204,6 +3216,7 @@ impl Root {
             Panel::Panes(_) => What::Extensions,
             Panel::Pinned(_) => What::Pinned,
             Panel::Machines(_) => What::Machines,
+            Panel::Page(v) => What::Page(v.read(cx).content()),
             Panel::Inbox => What::Inbox,
             Panel::NeedsYou => What::NeedsYou,
             Panel::Side(s) => What::Side(s.thread.clone(), s.root.clone()),
@@ -3473,6 +3486,7 @@ impl Root {
                     What::Trace(t) => Some(self.trace_panel(t.clone(), window, cx)),
                     What::Terminal(_) => self.terminal_panel(panel.content.clone(), window, cx),
                     What::Side(t, r) => Some(Panel::Side(self.make_side(t, r, window, cx))),
+                    What::Page(c) => self.page_panel(c, window, cx),
                     What::Kept(_) => panel.content.clone().map(Panel::Kept),
                 };
                 let content = match made {

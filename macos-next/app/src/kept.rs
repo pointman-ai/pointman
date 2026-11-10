@@ -156,6 +156,8 @@ pub enum What {
     /// a side thread in a panel of its own: its thread and its post (`thr_40`, `post_7`), Swift's thread panel with a
     /// `root`
     Side(String, String),
+    /// a web page (`{kind: "page", url, thread?, title?}`, as the Mac app keeps one): kept as it came
+    Page(Map<String, Value>),
     /// a panel Next can't show yet, kept as it came: its title
     Kept(String),
 }
@@ -190,6 +192,7 @@ pub fn what(content: Option<&Map<String, Value>>) -> What {
                 _ => What::Kept(title(c)),
             }
         }
+        "page" if s("url").and_then(crate::page::web_link).is_some() => What::Page(c.clone()),
         _ => What::Kept(title(c)),
     }
 }
@@ -198,6 +201,7 @@ pub fn what(content: Option<&Map<String, Value>>) -> What {
 pub fn content(what: &What) -> Option<Map<String, Value>> {
     let v = match what {
         What::Empty | What::Kept(_) => return None,
+        What::Page(c) => return Some(c.clone()),
         What::Thread(t) => match t.as_deref().and_then(thread_number) {
             Some(n) => json!({"kind": "thread", "thread": n}),
             None => json!({"kind": "thread"}),
