@@ -270,8 +270,8 @@ impl Root {
         for (i, row) in rows.into_iter().enumerate() {
             let on = at == Some(i);
             // the Inbox's line between rows: none under the last, none beside the picked one, whose tint stands alone;
-            // Needs you's rows are cards of their own
-            let separator = which == Which::Inbox && i + 1 < n && !on && at != Some(i + 1);
+            // Needs you's posts are cards of their own, its records plain rows with the line (ThreadListView.swift:1003)
+            let separator = row.lined_in(which) && i + 1 < n && !on && at != Some(i + 1);
             list = list.child(self.panel_row(key, which, row, on, separator, p, cx));
         }
         div().size_full().flex().flex_col().children(stale).child(list).into_any_element()
@@ -279,7 +279,7 @@ impl Root {
 
     /// A row: InboxRow (ThreadListView.swift:1134) or NeedsYouRow (NeedsYou.swift:76). The face; why it's there with its
     /// symbol, when, and a dot while there's something new; the title (the Inbox's with its number); who and what they
-    /// said, two lines. Needs you's rows are lit (NeedsYouLit), a picked row the highlight's chip.
+    /// said, two lines. Needs you's posts are lit (NeedsYouLit), its records plain; a picked row the highlight's chip.
     #[allow(clippy::too_many_arguments)]
     fn panel_row(&self, key: &str, which: Which, row: PanelRow, on: bool, separator: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let needs = which == Which::NeedsYou;
@@ -343,7 +343,8 @@ impl Root {
                     .children(record.is_none().then_some(said))
                     .children(record),
             );
-        let lit = needs && !on;
+        // lit: Needs you's posts, in red; a record isn't (its themedRow has no `lit:`), its state's mark says what it is
+        let lit = row.lit_in(which) && !on;
         let thread = row.thread.clone();
         let (picks, item) = (row.key().to_string(), row.item.clone());
         let panel = key.to_string();
