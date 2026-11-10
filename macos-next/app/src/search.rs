@@ -1214,7 +1214,7 @@ impl Root {
         let Some(hit) = self.search.rows().get(ix) else { return div().into_any_element() };
         let words = words(&self.search.shown_for);
         let on = self.search.picked == Some(ix);
-        let keys = self.area == Area::List;
+        let keys = self.keys_edge() == Some(Area::List);
         let pick = alpha(if keys { p.accent } else { p.highlight }, Fill::CHIP);
         let inner = match hit {
             Hit::Task { task_ref, title, state, category } => task_row(task_ref, title, state, *category, &words, p),

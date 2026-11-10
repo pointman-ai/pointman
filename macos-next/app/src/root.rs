@@ -171,6 +171,8 @@ pub struct Root {
     bar_in_list: bool,
     /// whether the bar has the keys in a key window this frame: its focus ring shows (search.rs)
     bar_keys: bool,
+    /// whether the bar has the keys this frame: then no column draws the keys edge, nor its picked row in the accent
+    bar_has_keys: bool,
     /// a file a search result opened, for Files to open once its view is made (`view_here`)
     file_wanted: Option<String>,
     /// the thread row under the pointer (ThreadListView.swift:415 `.onHover { hovering = $0 }`): its details show
@@ -367,6 +369,7 @@ impl Root {
             side_wanted: None,
             bar_in_list: false,
             bar_keys: false,
+            bar_has_keys: false,
             press_wanted: None,
             jump_deferred: None,
             sheet: None,
@@ -1724,7 +1727,7 @@ impl Root {
     fn sidebar_row(&self, i: usize, key: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
         let row = &self.rows[i];
-        let keys = self.area == Area::Sidebar;
+        let keys = self.keys_edge() == Some(Area::Sidebar);
         // the picked row (PaneBackdrop.swift PickedRowBackground): where the keys are while the sidebar has them, else
         // what's open; in the accent while the sidebar has the keys in the key window, the highlight's tint otherwise:
         // AppKit greys a selection in a window that isn't key (Mail, Finder), as the reply box hides its caret then
@@ -1936,7 +1939,7 @@ impl Root {
             )
             // the card's lit rim, over the foot too
             .child(card().border_pt(1.).border_color(alpha(white, Fill::SIDEBAR_RIM.of(&p))))
-            .when(self.area == Area::Sidebar, |d| {
+            .when(self.keys_edge() == Some(Area::Sidebar), |d| {
                 d.child(
                     div()
                         .absolute()
@@ -2407,24 +2410,26 @@ impl Render for Root {
         };
         // the window's key state too: the picked row greys while it isn't (sidebar_row)
         let key = window.is_window_active();
+        // the ⌘K bar with the keys: no column's keys edge, its focus ring in a key window (search.rs)
+        self.bar_has_keys = self.search.field.focus_handle(cx).is_focused(window);
+        self.bar_keys = self.bar_has_keys && key;
         let side_sig = sig(&|h| {
             use std::hash::Hasher;
             h.write(
-                format!("{:?}|{}|{:?}|{:?}|{}|{:?}|{:?}|{}", self.rows, self.cursor, self.area == Area::Sidebar, self.place, self.status, self.footer, self.machine_here, key).as_bytes(),
+                format!("{:?}|{}|{:?}|{:?}|{}|{:?}|{:?}|{}", self.rows, self.cursor, self.keys_edge(), self.place, self.status, self.footer, self.machine_here, key).as_bytes(),
             )
         });
         // the ⌘K bar: in the band over the thread or a screen's toolbar, or at the list column's top while several
         // panels are up in the header with no band; and whether it has words (its ✕ shows then, search.rs)
         let reach_top = self.panels_reach_top(window);
         self.bar_in_list = reach_top && view.is_none();
-        // Go to for an empty bar goes with the keys, and where they are is kept for Esc in the bar; its focus ring
+        // Go to for an empty bar goes with the keys, and where they are is kept for Esc in the bar
         self.search_follow_keys(window, cx);
-        self.bar_keys = self.search.field.focus_handle(cx).is_focused(window) && key;
         let field_words = !self.search.field.read(cx).value().is_empty();
         let mid_sig = sig(&|h| {
             use std::hash::Hasher;
             h.write(
-                format!("{:?}|{:?}|{:?}|{}|{}|{}|{}|{}", self.items, self.item_ix, self.area == Area::List, self.place_title(), self.list_sig(), self.search_sig(), self.bar_in_list, field_words)
+                format!("{:?}|{:?}|{:?}|{}|{}|{}|{}|{}", self.items, self.item_ix, self.keys_edge(), self.place_title(), self.list_sig(), self.search_sig(), self.bar_in_list, field_words)
                     .as_bytes(),
             )
         });
@@ -2905,6 +2910,13 @@ impl Root {
     /// The open thread's posts have the keys (ThreadView.swift's postsFocused): the window's own handle has them, in the
     /// thread's panel, and no screen is up. The reply box, a side thread, a terminal or another panel with them, or the
     /// list or the sidebar, and they don't.
+    /// The column whose keys edge shows (and whose picked row has the accent): where the keys are, the sidebar or the
+    /// list; none while the ⌘K bar has them, so the keys show in one place only (the bar's focus ring). Esc in the bar
+    /// gives them back, edge and all.
+    pub fn keys_edge(&self) -> Option<Area> {
+        (!self.bar_has_keys && matches!(self.area, Area::Sidebar | Area::List)).then_some(self.area)
+    }
+
     fn keys_in_posts(&self, window: &Window) -> bool {
         self.area == Area::Thread
             && !self.shows_view()

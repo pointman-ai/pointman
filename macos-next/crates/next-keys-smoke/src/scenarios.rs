@@ -4628,7 +4628,8 @@ fn g_search_bar_where_and_what(cx: &mut TestAppContext) {
     assert!(s.read(|r| !r.search_shown()) && !s.nodes().iter().any(|(i, _)| *i == A_THREADS), "the bar closed: Files alone again");
 }
 
-/// The ⌘K bar with nothing typed (VEL-75 b, as Jump To's sheet listed before you typed): ⌘K puts the keys in it (its
+/// The ⌘K bar with nothing typed (VEL-75 b, as Jump To's sheet listed before you typed): while it has the keys, no
+/// column draws the keys edge (Esc gives the sidebar its edge back). ⌘K puts the keys in it (its
 /// focus ring needs a key window, which a test's isn't: the stills show it), and the list column has Go to alone: the Inbox first (↩ goes there), then channels with something
 /// new; ⌘K ↓ ↓ ↩ goes to the first channel with something new and closes it. ⌘K then Esc closes it and the place's
 /// list is back. A click into the bar from the reply box, then Esc, gives the keys back to the reply box, as ⌘K does.
@@ -4637,6 +4638,12 @@ fn g_search_empty_bar_goes_to(cx: &mut TestAppContext) {
     use pointman_next::root::jump::Target;
     use pointman_next::root::search::{A_SEARCH_FIELD, A_SEARCH_GO, A_SEARCH_KEYS};
     let mut s = harness::open(cx);
+    // the keys show in one place at a time: the sidebar's edge at launch; none while the bar has them; back on Esc
+    assert_eq!(s.read(|r| r.keys_edge()), Some(Area::Sidebar), "at launch: the sidebar's keys edge");
+    s.press("cmd+k");
+    assert_eq!(s.read(|r| r.keys_edge()), None, "⌘K: no column's keys edge while the bar has the keys");
+    s.press("escape");
+    assert_eq!(s.read(|r| r.keys_edge()), Some(Area::Sidebar), "Esc: the keys back in the sidebar, edge and all");
     s.press("cmd+k");
     assert_eq!(s.focused().0, A_SEARCH_FIELD, "⌘K: the empty bar has the keys");
     assert!(s.read(|r| r.search_shown() && !r.searching()), "Go to alone, nothing typed");
