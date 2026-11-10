@@ -2529,6 +2529,15 @@ impl Root {
                 self.post_ix = v.selected();
             }
         }
+        // the keys' mark on the selected post (the accent's row and bar, its chips) only while the posts have the keys
+        // (ThreadView.swift:168's postsFocused): not while the reply box, the list, the sidebar, another panel or a screen
+        // has them. The post stays selected, for when they come back.
+        let keys_here = self.keys_in_posts(window);
+        if let Some(v) = self.posts_view.clone()
+            && v.update(cx, |v, _| v.set_keys_here_in_draw(keys_here))
+        {
+            moved = true;
+        }
         // The posts are drawn again only when they change or the window refreshes, so a keystroke in the reply box no longer
         // draws the thread (VEL-56: typing's draw 12.8 ms to 6.6 ms). POINTMAN_NEXT_CACHE=0 turns it off. Pointed elsewhere
         // just now, they're drawn afresh in this very frame (VEL-61): changed mid-draw, a cached view would otherwise show
@@ -2620,6 +2629,16 @@ impl Root {
         }
         self.status = if files.is_empty() { "That post has no file" } else { "That post's file isn't on this Mac" }.into();
         true
+    }
+
+    /// The open thread's posts have the keys (ThreadView.swift's postsFocused): the window's own handle has them, in the
+    /// thread's panel, and no screen is up. The reply box, a side thread, a terminal or another panel with them, or the
+    /// list or the sidebar, and they don't.
+    fn keys_in_posts(&self, window: &Window) -> bool {
+        self.area == Area::Thread
+            && !self.shows_view()
+            && self.focus.is_focused(window)
+            && (self.panels.count() <= 1 || self.panels.active_tile() == Some(self.panels.tiles.focused))
     }
 
     /// the open thread's posts view, once one is drawn (what it shows: its text map, its status lines)
@@ -3407,6 +3426,54 @@ mod tests {
         cx.update(|cx| next_theme::install(cx, "day"));
         kept_thread_comes_back(cx, true);
         kept_thread_comes_back(cx, false);
+    }
+
+    /// The keys' mark is the posts' while they have the keys (ThreadView.swift:168's postsFocused): with the list or the
+    /// reply box having them, the post picked with the keys draws no accent bar and stays picked; back in the posts, the
+    /// bar is there again.
+    #[gpui::test]
+    fn the_keys_mark_goes_while_the_keys_are_out_of_the_posts(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (root, cx) = cx.add_window_view(|window, cx| Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx));
+        cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
+        cx.update(|window, cx| window.focus(&root.read(cx).focus));
+        cx.run_until_parked();
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.update(|window, cx| window.draw(cx).clear());
+        };
+        draw(cx);
+        let mark = |cx: &mut gpui::VisualTestContext| {
+            root.read_with(cx, |r, cx| r.posts_view().expect("the posts view").read(cx).ctx().rects.borrow().get(&next_posts::post::A_MARK).copied())
+        };
+        let picked = |cx: &mut gpui::VisualTestContext| root.read_with(cx, |r, cx| (r.post_ix, r.posts_view().expect("the posts view").read(cx).selected()));
+        // into the posts on the newest, then k: picked with the keys, the accent's bar on it
+        cx.update(|window, cx| assert!(root.update(cx, |r, cx| r.run("thread.select_post", window, cx))));
+        cx.update(|window, cx| assert!(root.update(cx, |r, cx| r.run("post.previous", window, cx))));
+        draw(cx);
+        let at = picked(cx);
+        assert!(at.0.is_some() && at.0 == at.1, "a post picked with the keys: {at:?}");
+        assert!(mark(cx).is_some(), "the keys in the posts: the accent's bar");
+        // the list has the keys
+        root.update(cx, |r, cx| {
+            r.area = Area::List;
+            cx.notify();
+        });
+        draw(cx);
+        assert_eq!((mark(cx), picked(cx)), (None, at), "the list has the keys: no bar, the post still picked");
+        // back in the posts
+        root.update(cx, |r, cx| {
+            r.area = Area::Thread;
+            cx.notify();
+        });
+        draw(cx);
+        assert!(mark(cx).is_some(), "back in the posts: the bar again");
+        // the reply box has them
+        root.update(cx, |r, cx| r.reply.update(cx, |b, cx| b.focus(cx)));
+        draw(cx);
+        assert!(cx.update(|window, cx| root.read(cx).reply.focus_handle(cx).is_focused(window)), "the reply box has the keys");
+        assert_eq!((mark(cx), picked(cx)), (None, at), "the reply box has the keys: no bar, the post still picked");
     }
 
     fn kept_thread_comes_back(cx: &mut TestAppContext, before_first_frame: bool) {

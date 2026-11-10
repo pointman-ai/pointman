@@ -80,6 +80,9 @@ pub struct ThreadView {
     /// opened and not landed yet, its posts still coming: the thread's unread count as it opened, and whether you opened
     /// it (`opened_in_draw`)
     opening: Option<(i32, bool)>,
+    /// the posts have the keys (ThreadView.swift's postsFocused): the selected post draws the keys' mark and its chips
+    /// only then. The app says (`set_keys_here_in_draw`); a view it doesn't tell keeps them on.
+    keys_here: bool,
 }
 
 /// The screen: a thread's posts (the first thread of the first channel, until the app says which; the
@@ -155,6 +158,7 @@ impl ThreadView {
             files: 0,
             new_mark: None,
             opening: None,
+            keys_here: true,
         };
         v.load(thread);
         v
@@ -402,6 +406,17 @@ impl ThreadView {
         self.selected
     }
 
+    /// Whether the posts have the keys (ThreadView.swift's postsFocused), from inside a draw that draws this view afresh
+    /// when it changed (see `open_in_draw`): the selected post keeps its place, but the keys' mark and its chips show only
+    /// while they're here (ThreadView.swift:168). True when it changed.
+    pub fn set_keys_here_in_draw(&mut self, on: bool) -> bool {
+        // the keys gone, the item h/l ringed goes with them (ThreadView.swift:292)
+        if !on {
+            self.ctx.ring.borrow_mut().take();
+        }
+        std::mem::replace(&mut self.keys_here, on) != on
+    }
+
     /// the post a jump landed on, while it's marked so
     pub fn landed(&self) -> Option<&str> {
         self.landed.as_ref().map(|(id, _)| id.as_str())
@@ -593,7 +608,8 @@ impl ThreadView {
         let activity = self.activity.iter().find(|a| a.post.as_option().is_some_and(|p| p.id == post.id)).cloned();
         // the post a jump landed on draws as the Mac's does, unpicked (MessageViews.swift:372's highlighted): no accent, no chips
         let landed = self.landed.as_ref().is_some_and(|(id, _)| *id == post.id);
-        let selected = self.selected == Some(ix) && !landed;
+        // the keys' mark only while the posts have them (ThreadView.swift:168's postsFocused)
+        let selected = self.selected == Some(ix) && !landed && self.keys_here;
         // a day's first post has the day over it (ThreadView.swift:1416), and its name and face
         let new_day = (ix == 0 || fmt::date_of(at(&self.posts[ix - 1])) != fmt::date_of(at(&post))).then(|| fmt::day(at(&post), fmt::now()));
         // a spawn's post is its card alone, and the post after one has its name and face (PostEntry.swift:48)
@@ -1283,6 +1299,28 @@ mod tests {
             assert_eq!((v.new_line().map(|(p, n)| (p.to_string(), n)), v.landed().map(str::to_string)), was, "opened for you again, nothing new: line and mark stay");
             v.land_in_draw(5);
             assert_eq!((ix_of(v, v.landed()), v.selected()), (Some(5), Some(5)), "a jump since: its own post");
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+    }
+
+    /// The keys' mark is while the posts have the keys (ThreadView.swift:168's postsFocused): told they've gone, the
+    /// selected post stays selected but draws no accent and no chips, and the item h/l ringed goes; back, the mark is too.
+    #[gpui::test]
+    fn the_keys_mark_shows_only_while_the_posts_have_the_keys(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        let last = view.read_with(cx, |v, _| v.posts.len() - 1);
+        view.update(cx, |v, cx| v.select(Some(last), cx));
+        view.read_with(cx, |v, _| assert!(v.item(last).is_some_and(|it| it.selected), "the keys here: the selected post has their mark"));
+        view.update(cx, |v, _| {
+            assert!(!v.set_keys_here_in_draw(true), "already here: no change");
+            assert!(v.set_keys_here_in_draw(false), "gone: a change");
+            assert_eq!(v.selected(), Some(last), "still the selected post");
+            assert!(v.item(last).is_some_and(|it| !it.selected), "no mark, no chips");
+            assert!(v.ctx.ring.borrow().is_none(), "no ring");
+            assert!(v.set_keys_here_in_draw(true));
+            assert!(v.item(last).is_some_and(|it| it.selected), "back: the mark again");
         });
         cx.update(|window, cx| window.draw(cx).clear());
     }
