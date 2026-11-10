@@ -441,7 +441,9 @@ impl Root {
             .items_center()
             .gap(pt(10.))
             .p(pt(14.))
+            // JumpSheet.swift:223 `.font(.title3)`: the app's title3 is semibold (Type.swift), prompt and words alike
             .text_size(TypeStyle::Title3.rems())
+            .font_weight(TypeStyle::Title3.weight())
             .child(track(&self.rects, A_JUMP_FIELD))
             .child(next_reply::icons::symbol("magnifyingglass", TypeStyle::Title3.size(), p.dim))
             .child(

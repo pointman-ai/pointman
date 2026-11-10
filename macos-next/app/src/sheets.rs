@@ -640,7 +640,9 @@ impl Root {
                     .child(popup);
                 body = body
                     .child(post_in)
-                    .child(div().text_size(TypeStyle::Title3.rems()).child(boxed(A_SHEET_FIELD0, &s.fields[0], s.at == 0)))
+                    // Sheets.swift:34 `.font(.title3)`: the app's title3 is semibold (Type.swift), prompt and words alike
+                    .child(div().text_size(TypeStyle::Title3.rems()).font_weight(TypeStyle::Title3.weight())
+                        .child(boxed(A_SHEET_FIELD0, &s.fields[0], s.at == 0)))
                     // the text: a text editor, 140 pt and its 6 pt padding each way, on the text background, its edge 25%
                     // grey; 12 pt further down than the stack's spacing, where Swift's empty suggestion lists sit
                     .child(
