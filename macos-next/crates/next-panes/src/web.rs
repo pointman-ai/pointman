@@ -144,8 +144,10 @@ mod mac {
         static MONITOR: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
     }
 
-    /// GPUI's own NSView in `window` (None in a test window).
+    /// GPUI's own NSView in `window`. None off AppKit's main thread: GPUI's tests run elsewhere, and their windows have
+    /// no platform window behind them (asking one panics), as next-terminal's `native` says.
     pub fn gpui_view(window: &Window) -> Option<&'static NSView> {
+        MainThreadMarker::new()?;
         let h = HasWindowHandle::window_handle(window).ok()?;
         match h.as_raw() {
             RawWindowHandle::AppKit(a) => Some(unsafe { &*(a.ns_view.as_ptr() as *const NSView) }),
