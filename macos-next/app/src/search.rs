@@ -32,6 +32,15 @@ pub const A_SEARCH_ROW: u64 = 65_100;
 pub const PAUSE: Duration = Duration::from_millis(250);
 /// a thread result's face (SearchHitRow.face on the Mac)
 const FACE: f32 = 24.;
+/// a row's words in from the column's sides, and the room over and under a row (an inset list's; a task's chip has more
+/// over it), as the Mac app's stills measure them
+const ROW_LEAD: f32 = 16.;
+const ROW_OVER: f32 = 4.;
+const TASK_OVER: f32 = 12.;
+const ROW_UNDER: f32 = 1.5;
+/// a section's header: the room over it after another section, and under its words to its line (the Mac app's stills)
+const SECTION_GAP: f32 = 27.5;
+const HEADING_UNDER: f32 = 5.5;
 /// a file result's picture (SearchResultsView's Files rows)
 const THUMB: f32 = 36.;
 
@@ -39,7 +48,8 @@ const THUMB: f32 = 36.;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Hit {
     /// a task that matched by its words (core's `items`; a ref typed whole is that task, first)
-    Task { task_ref: String, title: String, state: String },
+    /// `category`: its state's column (core's StateCategory: 1 triage … 7 dropped; 0 not known), for its chip's dot
+    Task { task_ref: String, title: String, state: String, category: i32 },
     /// a thread that matched, with its best post (BoardSearch.hits): who wrote it, its words, when; how many matched
     Thread { thread: String, title: String, channel: String, post: Option<String>, handle: String, name: String, agent: bool, body: String, at: i64, matches: usize },
     /// a file whose name or path has the words
@@ -50,7 +60,7 @@ impl Hit {
     /// its row's words for the accessibility tree
     pub fn words(&self) -> String {
         match self {
-            Hit::Task { task_ref, title, state } => format!("{task_ref}, {state}: {title}"),
+            Hit::Task { task_ref, title, state, .. } => format!("{task_ref}, {state}: {title}"),
             Hit::Thread { title, name, body, matches, .. } => {
                 let more = if *matches > 1 { format!(", {matches} posts match") } else { String::new() };
                 format!("{title}{more}. {name}: {}", flatten_line(body))
@@ -477,12 +487,16 @@ impl Root {
     fn search_line(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
         match self.search.lines.get(ix) {
+            // an inset list's section header (SearchResultsView's `Section`, `.listStyle(.inset)`): small, semibold,
+            // quiet, with the list's line under it
             Some(Line::Heading(words)) => div()
+                .relative()
                 .w_full()
-                .px(pt(Shell::ROW_INSET + Space::S))
-                .pt(pt(if ix == 0 { Space::S } else { Space::M }))
-                .pb(pt(Space::XS))
-                .typed(TypeStyle::Subheadline, &p)
+                .px(pt(ROW_LEAD))
+                .pt(pt(if ix == 0 { Space::S } else { SECTION_GAP }))
+                .pb(pt(HEADING_UNDER))
+                .child(div().absolute().bottom_0().left(pt(ROW_LEAD)).right(pt(ROW_LEAD)).h(px(1.)).bg(p.edge))
+                .typed(TypeStyle::Caption, &p)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.dim)
                 .child(words.clone())
@@ -500,7 +514,7 @@ impl Root {
         let keys = self.area == Area::List;
         let pick = alpha(if keys { p.accent } else { p.highlight }, Fill::CHIP);
         let inner = match hit {
-            Hit::Task { task_ref, title, state } => task_row(task_ref, title, state, &words, p),
+            Hit::Task { task_ref, title, state, category } => task_row(task_ref, title, state, *category, &words, p),
             Hit::Thread { thread, title, channel, handle, name, agent, body, at, matches, .. } => {
                 let channel = self.search_channel(channel);
                 let who = if !handle.is_empty() && self.me.as_ref().is_some_and(|(_, me)| me == handle) { "You".to_string() } else { name.clone() };
@@ -508,14 +522,21 @@ impl Root {
             }
             Hit::File { name, path, kind, .. } => file_row(name, path, kind, p),
         };
+        // the list's line under each row, from where its words start (a thread's after its face) to the column's inset
+        let lead = match hit {
+            Hit::Thread { .. } => ROW_LEAD + FACE + Space::M,
+            _ => ROW_LEAD,
+        };
         div()
             .id(("search-row", ix))
             .relative()
             .w_full()
             .px(pt(Shell::ROW_INSET))
-            .py(px(1.))
+            .pt(pt(if matches!(hit, Hit::Task { .. }) { TASK_OVER } else { ROW_OVER }))
+            .pb(pt(ROW_UNDER))
             .cursor_pointer()
             .child(track(&self.rects, A_SEARCH_ROW + ix as u64))
+            .child(div().absolute().bottom_0().left(pt(lead)).right(pt(ROW_LEAD)).h(px(1.)).bg(p.edge))
             .child(
                 div()
                     .px(pt(Space::S - 2.))
@@ -582,22 +603,34 @@ fn retry_button(p: &Palette, cx: &mut Context<Root>) -> AnyElement {
         .into_any_element()
 }
 
-/// SearchTaskRow: its chip (the ref, its state), then its title with the words that matched in bold.
-fn task_row(task_ref: &str, title: &str, state: &str, words: &[String], p: &Palette) -> AnyElement {
+/// SearchTaskRow: its chip (TaskChipLabel, ProjectBoard.swift:1090: its column's dot, the ref in the accent, "·", its
+/// state, on the secondary's chip fill), then its title with the words that matched in bold.
+fn task_row(task_ref: &str, title: &str, state: &str, category: i32, words: &[String], p: &Palette) -> AnyElement {
+    // ColumnDot, as next-projects draws it: not started a dashed ring, to do a ring, in progress and in review filling in
+    // the accent, done a green dot
+    let dot = match category {
+        1 | 2 => Some(("circle.dashed", p.dim)),
+        3 => Some(("circle", p.dim)),
+        4 => Some(("circle.lefthalf.filled", p.accent)),
+        5 => Some(("circle.inset.filled", p.accent)),
+        6 => Some(("circle.fill", p.done)),
+        7 => Some(("xmark.circle", p.dim)),
+        _ => None,
+    };
     let chip = div()
         .flex_none()
         .flex()
         .items_center()
-        .gap(pt(4.))
-        .px(pt(6.))
-        .py(pt(1.))
-        .rounded_full()
-        .bg(alpha(p.accent, 0.14))
-        .text_color(p.accent)
+        .gap(pt(5.))
+        .px(pt(7.))
+        .py(pt(3.))
+        .rounded(pt(Radius::CHIP))
+        .bg(alpha(p.dim, Fill::CHIP))
         .typed(TypeStyle::Caption, p)
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(task_ref.to_string())
-        .when(!state.is_empty(), |d| d.child(div().font_weight(FontWeight::NORMAL).text_color(p.dim).child(state.to_string())));
+        .font_weight(FontWeight::MEDIUM)
+        .when_some(dot, |d, (name, color)| d.child(icon(name).size(9.).weight(FontWeight::SEMIBOLD).color(color)))
+        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.accent).child(if task_ref.is_empty() { "Task".to_string() } else { task_ref.to_string() }))
+        .when(!state.is_empty(), |d| d.child(div().text_color(p.faint).child("\u{b7}")).child(div().text_color(p.dim).child(state.to_string())));
     div()
         .flex()
         .flex_col()
@@ -611,7 +644,7 @@ fn task_row(task_ref: &str, title: &str, state: &str, words: &[String], p: &Pale
 /// matches bold, then its channel, its number and how many posts matched.
 #[allow(clippy::too_many_arguments)]
 fn thread_row(thread: &str, title: &str, channel: &str, handle: &str, name: &str, agent: bool, who: &str, body: &str, at: i64, matches: usize, words: &[String], p: &Palette) -> AnyElement {
-    let number = thread.rsplit('_').next().unwrap_or(thread).to_string();
+    let number = grouped(thread.rsplit('_').next().unwrap_or(thread));
     let face = if handle.is_empty() {
         div().flex_none().size(pt(FACE)).rounded_full().bg(alpha(p.text, Fill::CHIP))
     } else {
@@ -654,6 +687,21 @@ fn thread_row(thread: &str, title: &str, channel: &str, handle: &str, name: &str
                 .child(meta),
         )
         .into_any_element()
+}
+
+/// A number's digits in threes, as Swift's `formatted()` writes it in English: 28818 → "28,818".
+fn grouped(digits: &str) -> String {
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return digits.to_string();
+    }
+    let n = digits.len();
+    digits.chars().enumerate().fold(String::new(), |mut out, (i, c)| {
+        if i > 0 && (n - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+        out
+    })
 }
 
 /// A file that matched: its picture's place, its name and path, its kind.
@@ -818,7 +866,17 @@ pub fn snippet(body: &str, words: &[String], length: usize) -> (String, Vec<Rang
 pub fn found(b: &dyn Board, query: &str) -> (Option<Vec<Hit>>, ListLoad) {
     let load = b.search_load(query);
     let Some(r) = b.search_results(query) else { return (None, load) };
-    let mut out: Vec<Hit> = r.tasks.iter().map(|t| Hit::Task { task_ref: t.task_ref.clone(), title: t.title.clone(), state: t.state.clone() }).collect();
+    // each task's column, from the board's own record of it (core's search answer names its state only)
+    let category = |id: &str| -> i32 {
+        b.projects()
+            .iter()
+            .flat_map(|p| b.tasks(&p.id))
+            .find(|t| t.id == id)
+            .and_then(|t| t.work.as_option().and_then(|w| w.state.as_option()).map(|s| s.category.to_i32()))
+            .unwrap_or(0)
+    };
+    let mut out: Vec<Hit> =
+        r.tasks.iter().map(|t| Hit::Task { task_ref: t.task_ref.clone(), title: t.title.clone(), state: t.state.clone(), category: category(&t.id) }).collect();
     for t in &r.threads {
         let best = t.post_ids.first().and_then(|id| r.posts.iter().find(|p| &p.id == id));
         out.push(Hit::Thread {
@@ -880,6 +938,14 @@ mod tests {
         assert_eq!(words("from:@james the Deploy in:#ops of releases"), ["deploy", "releases"]);
         assert_eq!(words("a"), Vec::<String>::new());
         assert_eq!(text("deploy has:file  after:2026-10-01 now"), "deploy now");
+    }
+
+    #[test]
+    fn a_threads_number_has_its_thousands_marked() {
+        assert_eq!(grouped("28818"), "28,818");
+        assert_eq!(grouped("1234567"), "1,234,567");
+        assert_eq!(grouped("999"), "999");
+        assert_eq!(grouped("thr_x"), "thr_x", "not a number: as it is");
     }
 
     #[test]
