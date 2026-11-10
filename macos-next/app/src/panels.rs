@@ -175,21 +175,10 @@ fn layout_picture(tree: &SNode, on: bool, p: &next_theme::Palette) -> gpui::Div 
     div().flex_none().flex().w(pt(18.)).h(pt(12.)).child(node(tree, if on { p.accent } else { p.dim }))
 }
 
-/// What a panel says when it has nothing to show (SwiftUI's ContentUnavailableView): the symbol, the title, and a
-/// dimmer line under it, in the middle of the space it has
-fn unavailable(p: &next_theme::Palette, symbol: &'static str, title: &'static str, note: String) -> gpui::Div {
-    div()
-        .flex_1()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap(pt(Space::S))
-        .p(pt(Space::XL))
-        .text_center()
-        .child(icon(symbol).size(TypeStyle::LargeTitle.size()).color(p.dim))
-        .child(div().typed(TypeStyle::Headline, p).text_color(p.text).child(title))
-        .child(div().typed(TypeStyle::Callout, p).text_color(p.dim).child(note))
+/// What a panel says when it has nothing to show (SwiftUI's ContentUnavailableView): the list's one empty state
+/// ([`super::list::unavailable`]), in the middle of the space the panel gives it
+fn unavailable(p: &next_theme::Palette, symbol: &'static str, title: &str, note: &str) -> gpui::Div {
+    div().flex_1().min_h_0().min_w_0().flex().child(super::list::unavailable(p, symbol, title, note))
 }
 
 /// A panel's edge (PanelEdge), over what it shows: the theme's edge, or the keys' mark (the chrome, 1.5) while it has
@@ -1426,7 +1415,7 @@ impl Root {
                     .min_w_0()
                     // none yet: what opens here (PanelsView.swift:595, ContentUnavailableView)
                     .when(slot.thread.is_none(), |d| {
-                        d.child(unavailable(&p, "bubble.left", "Pick a thread", "A thread picked in the list opens here.".into()))
+                        d.child(unavailable(&p, "bubble.left", "Pick a thread", "A thread picked in the list opens here."))
                     })
                     .child(div().relative().flex_1().w_full().min_h_0().children(slot.posts_view.clone()))
                     // no line over the reply box: under the posts, the at-work bar, then the composer (ThreadView.swift)
@@ -1664,7 +1653,13 @@ impl Root {
             .child(badge)
             .child(icon(symbol).color(p.dim))
             .child(words(div()).font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.text).child(title))
-            .children(subtitle.map(|s| words(div()).text_color(p.dim).child(s)))
+            // what it's in gives way first, all of it, before its title loses a letter (as a picker row's note does): a narrow
+            // thread panel says "Planning", not "P #p"
+            .children(subtitle.map(|s| {
+                let mut d = words(div()).text_color(p.dim).child(s);
+                d.style().flex_shrink = Some(1000.);
+                d
+            }))
             .child(div().flex_1().min_w(pt(Space::S)))
             .child(controls)
             .into_any_element()
@@ -2360,7 +2355,7 @@ impl Root {
             Some(k) => format!("Pick a thread, or start one with {k}."),
             None => "Pick a thread, or start one.".into(),
         };
-        div().relative().flex_1().min_w_0().h_full().flex().child(unavailable(&p, "bubble.left.and.bubble.right", "No thread selected", note)).into_any_element()
+        div().relative().flex_1().min_w_0().h_full().flex().child(unavailable(&p, "bubble.left.and.bubble.right", "No thread selected", &note)).into_any_element()
     }
 
     /// The thread the window's own thread panel shows, for its strip: the one on screen (kept while the list shows
@@ -2840,6 +2835,9 @@ impl Root {
             self.open_kept_sides(sides, window, cx);
         }
         self.panels.kept = self.saved_panels(cx).bytes();
+        // the keys where they were left, in the focused panel (Panels.swift keeps it), once the window has taken its own
+        // focus as it opens (main.rs); nothing kept leaves them in the sidebar
+        cx.defer_in(window, |r, window, cx| r.enter_panel(false, window, cx));
     }
 
     /// ⌃1–9: a saved layout. Its panels come back as they were saved, the focus on its first thread panel; a panel saved
@@ -3077,6 +3075,9 @@ impl Root {
                             r.side_wanted = Some((thread, post, None));
                             cx.notify();
                         });
+                    }
+                    next_posts::ctx::PostEvent::React { post, emoji } => {
+                        let _ = root.update(cx, |r, cx| r.react(&post, &emoji, cx));
                     }
                     _ => {}
                 })
@@ -3329,6 +3330,11 @@ mod tests {
         let f = file.clone();
         cx.update(|window, cx| root.update(cx, |r, cx| r.restore_panels(Store::File(f), window, cx)));
         draw(cx);
+        cx.update(|window, cx| {
+            let r = root.read(cx);
+            assert_eq!(r.area, Area::Thread, "the keys where they were left, in the focused panel");
+            assert!(r.panels.focused_view(cx).is_some_and(|h| h.is_focused(window)), "VEL's board has them");
+        });
         root.update(cx, |r, cx| {
             assert_eq!(r.panels.count(), 5);
             let s = r.saved_panels(cx);
@@ -3642,27 +3648,26 @@ mod tests {
         assert_eq!(thread(&root, cx), second, "with its thread");
     }
 
-    /// The toolbar over the panels names the open thread only while its column is the one panel (ThreadView.swift's
-    /// ThreadWindowTitle is on the thread's view): with several, each names itself on its strip, and a Project panel left
-    /// alone has no thread's title over it.
+    /// Several panels go up into the window's header, with no band over them (each names itself on its strip), and a
+    /// Project panel left alone brings the band back, with the window's thread still the open one. The band names no
+    /// thread: the Mac app's window title is the list's, over the middle column (its stills of the main window and
+    /// Today show nothing over the thread but its menu).
     #[gpui::test]
-    fn the_toolbar_names_the_thread_only_while_the_thread_is_the_one_panel(cx: &mut TestAppContext) {
+    fn several_panels_go_up_into_the_header_and_one_brings_the_band_back(cx: &mut TestAppContext) {
         let (root, cx) = open(cx);
         let first = thread(&root, cx);
         assert!(first.is_some(), "a thread is open");
-        assert_eq!(root.read_with(cx, |r, _| r.band_thread()), first, "the one thread panel: its thread over it");
+        cx.update(|window, cx| assert!(!root.read(cx).panels_reach_top(window), "one panel: under the band"));
         act(&root, cx, "panels.split_right");
         cx.update(|window, cx| root.update(cx, |r, cx| assert!(r.pick(Kind::Project, window, cx))));
         draw(cx);
-        assert_eq!(root.read_with(cx, |r, _| r.band_thread()), None, "two panels: each has its own strip");
-        cx.update(|window, cx| assert!(root.read(cx).panels_reach_top(window), "and no band: they go up into the header"));
+        cx.update(|window, cx| assert!(root.read(cx).panels_reach_top(window), "two panels: no band, they go up into the header"));
         act(&root, cx, "panels.focus_left");
         act(&root, cx, "panels.close");
         root.read_with(cx, |r, _| {
             assert_eq!(r.panels.count(), 1);
             assert!(matches!(r.panels.focused_panel(), Some(Panel::Project(_))), "the Project panel, alone");
             assert_eq!(r.current_thread(), first, "the window's thread is still the open one");
-            assert_eq!(r.band_thread(), None, "but no thread's title over a project's board");
         });
         cx.update(|window, cx| assert!(!root.read(cx).panels_reach_top(window), "one panel: the band's back, empty"));
     }
