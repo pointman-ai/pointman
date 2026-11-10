@@ -129,6 +129,11 @@ fn main() {
                 }
             })
             .unwrap();
+        // POINTMAN_NEXT_STILLS=<dir>: each SIGUSR1 has every open window write a still of itself there and print its
+        // path, with no Screen Recording and no focus taken (stills.rs)
+        if let Some(dir) = pointman_next::stills::dir_from(std::env::var(pointman_next::stills::ENV).ok().as_deref()) {
+            pointman_next::stills::listen(dir, cx);
+        }
         // every key in this window goes to its key monitor first
         let handle = window;
         let root = window.entity(cx).unwrap();

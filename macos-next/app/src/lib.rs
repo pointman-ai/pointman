@@ -12,6 +12,8 @@ pub mod links;
 pub mod menus;
 pub mod root;
 pub mod sidebar;
+/// `POINTMAN_NEXT_STILLS`: each window's still on SIGUSR1 (VEL-76): main.rs listens
+pub mod stills;
 pub mod terminals;
 pub mod warm;
 pub mod thread;

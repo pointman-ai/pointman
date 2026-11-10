@@ -4977,9 +4977,11 @@ dependencies = [
 name = "pointman-next"
 version = "0.0.0"
 dependencies = [
+ "futures",
  "gpui",
  "gpui-a11y",
  "jiff",
+ "libc",
  "next-actions",
  "next-board",
  "next-example",

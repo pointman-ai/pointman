@@ -36,6 +36,9 @@ objc2-foundation = "0.3"
 objc2 = "0.6"
 objc2-app-kit = "0.3"
 raw-window-handle = "0.6"
+# stills.rs: the SIGUSR1 handler and its pipe, and the channel to the main thread
+libc = "0.2"
+futures = "0.3"
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
