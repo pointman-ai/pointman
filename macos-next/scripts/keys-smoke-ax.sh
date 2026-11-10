@@ -852,7 +852,7 @@ if len(colours) < 16:
 PY
 }
 g_stills_on_sigusr1() {
-    local keys main before
+    local keys main before settings
     keys="$(focused)"
     kill -USR1 "$pid"
     ok "SIGUSR1 writes a still of the main window" wait_stills 1
@@ -866,7 +866,12 @@ g_stills_on_sigusr1() {
     before="$(still_count)"
     kill -USR1 "$pid"
     ok "with Settings open, a still of each window" wait_stills $((before + 2))
-    ok "Settings' own, not blank" not_blank "$(find "$work/stills" -name 'settings-*.png' 2>/dev/null | head -1)"
+    # Settings' window is titled for its page (account-devices-<ms>.png at launch), so its still is the one
+    # that isn't the main window's.
+    settings="$(find "$work/stills" -name '*.png' ! -name 'pointman-next-*' 2>/dev/null | head -1)"
+    ok "Settings' still, named for its page" test -n "$settings"
+    ok "its path printed" grep -qF "still: $settings" "$work/app.log"
+    ok "Settings' own, not blank" not_blank "$settings"
 }
 
 # control: the banner (ControlledBanner.swift; the Mac app's Control.swift:230). The app starts with a grant on this Mac
