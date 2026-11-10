@@ -13,7 +13,7 @@
 
 use std::collections::HashMap;
 
-use gpui::{AnyElement, Context, Entity, Focusable, IntoElement, Window, div, prelude::*, relative, rems};
+use gpui::{AnyElement, Context, Entity, Focusable, IntoElement, SharedString, Window, div, prelude::*, relative, rems};
 use next_actions::Stroke;
 use next_panes::tiles::{Axis, Content, Dir, Node as TreeNode, Tile, TileId, Tiles, Zone};
 use next_reply::ReplyBox;
@@ -198,8 +198,28 @@ fn edge(p: &next_theme::Palette, marked: bool, lone: bool) -> gpui::Div {
         .border_color(if marked { p.chrome } else { p.edge })
 }
 
-/// A panel's bar as last painted: its top, the height its words take and its width (points), and its words' width and
-/// the rem (the window's px), NaN before its first paint (VEL-75)
+/// A bar's help tag: its panel's number and whole name, once the bar cuts or drops some of it (VEL-75)
+struct BarTip(SharedString);
+
+impl gpui::Render for BarTip {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = palette(cx).clone();
+        div()
+            .px(pt(Space::XS + 2.))
+            .py(pt(2.))
+            .rounded(pt(Radius::CHIP))
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.edge)
+            .shadow_sm()
+            .typed(TypeStyle::Caption, &p)
+            .text_color(p.text)
+            .child(self.0.clone())
+    }
+}
+
+/// A panel's bar as last painted: its top, the height its words take and its width (points), its words' width and
+/// the rem (the window's px), and its terminal's keys button's width (points), NaN before its first paint (VEL-75)
 #[derive(Clone, Copy, Debug)]
 pub struct Bar {
     pub top: f32,
@@ -207,11 +227,12 @@ pub struct Bar {
     pub width: f32,
     pub words_px: f32,
     pub rem: f32,
+    pub keys: f32,
 }
 
 impl Default for Bar {
     fn default() -> Bar {
-        Bar { top: f32::NAN, words: f32::NAN, width: f32::NAN, words_px: f32::NAN, rem: f32::NAN }
+        Bar { top: f32::NAN, words: f32::NAN, width: f32::NAN, words_px: f32::NAN, rem: f32::NAN, keys: f32::NAN }
     }
 }
 
@@ -221,6 +242,77 @@ pub type Bars = std::rc::Rc<std::cell::RefCell<HashMap<TileId, Bar>>>;
 /// A bar narrower than this (points) puts Split Right and Split Down in its ⋯ menu, so its title keeps room for a few
 /// words beside the ⋯ and Close (VEL-75: a narrow panel shows its whole name, at the largest text too)
 pub const NARROW_BAR: f32 = 288.;
+
+/// A bar too narrow for its number, ⋯ and Close at their usual spacing (the largest text, three panels side by side)
+/// closes up: its edges and gaps this wide and no gap between its buttons; their targets stay 24 pt, the desktop's
+/// smallest (VEL-75)
+const TIGHT_SPACE: f32 = 2.; // vel63-token
+/// what a kind's icon takes in its bar, at most (a symbol at Body size)
+const ICON_ROOM: f32 = 24.; // vel63-token
+/// what a bar's number takes (its badge)
+const BADGE: f32 = 16.;
+/// Fewer letters than this of a title, or of a where-line's first piece, don't show: they'd be a sliver ("…", "#…")
+const FEWEST_LETTERS: usize = 3;
+
+/// What a bar has room for besides its words (VEL-75). Its words go first (they take what's left), then the kind's
+/// icon, then its spaces close up (`tight`), then its number (⌘-number, VoiceOver and its help tag still name the
+/// panel); ⋯ and Close always stay.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Fit {
+    icon: bool,
+    tight: bool,
+    number: bool,
+}
+
+/// A bar `width` points wide: what it has room for, with the kind's icon or not (a thread's bar has none), a terminal's
+/// keys button `keys` points wide (0: none) and Split Right and Split Down beside ⋯ and Close or not. Before its first
+/// paint (NaN), everything.
+fn bar_fit(width: f32, icon: bool, keys: f32, splits: bool) -> Fit {
+    let need = |icon: bool, tight: bool, number: bool| {
+        let (space, between) = if tight { (TIGHT_SPACE, 0.) } else { (Space::S, Space::S) };
+        let gap = space;
+        let buttons = if splits { 4. } else { 2. };
+        let controls = buttons * Parts::HOVER_TARGET + (buttons - 1.) * between + if keys > 0. { keys + between } else { 0. };
+        // its edges, then the number, the icon and the words (none left), each with its gap, then the buttons
+        2. * space + if number { BADGE + gap } else { 0. } + if icon { ICON_ROOM + gap } else { 0. } + gap + controls
+    };
+    let fits = |icon, tight, number| width.is_nan() || need(icon, tight, number) <= width;
+    if fits(icon, false, true) {
+        Fit { icon, tight: false, number: true }
+    } else if fits(false, false, true) {
+        Fit { icon: false, tight: false, number: true }
+    } else {
+        Fit { icon: false, tight: true, number: fits(false, true, true) }
+    }
+}
+
+/// How a bar shows its title at its words' width (VEL-75)
+#[derive(Clone, Debug, PartialEq)]
+enum Title {
+    /// gpui's two-line clamp draws it whole
+    Whole,
+    /// gpui's clamp cuts its second line with "…" (VEL-65)
+    Clamped,
+    /// a first word too long for its line, cut on that line
+    Cut(String),
+    /// too narrow for a few letters: none of it shows (its help tag and VoiceOver have it)
+    Gone,
+}
+
+impl Title {
+    /// what a bar shows of `title` at the width its `lines` lay it out in
+    fn of(title: &str, lines: &mut impl Lines) -> Title {
+        if !shows_some(title, lines) {
+            Title::Gone
+        } else if let Some(cut) = long_word_cut(title, lines) {
+            Title::Cut(cut)
+        } else if lines.count(title.trim(), 3) > 2 {
+            Title::Clamped
+        } else {
+            Title::Whole
+        }
+    }
+}
 
 /// What a thread panel's bar says under its title, its thread's own header gone (VEL-75's panel headers, a: one bar):
 /// the where-line's pieces, the loading word and Archived.
@@ -286,6 +378,29 @@ trait Lines {
     fn first_break(&mut self, s: &str) -> Option<usize>;
     /// `s` cut to one line ending in "…"
     fn cut(&mut self, s: &str) -> String;
+    /// how many lines `s` takes, counting up to `most`
+    fn count(&mut self, s: &str, most: usize) -> usize {
+        let (mut n, mut rest) = (1, s);
+        while n < most {
+            match self.first_break(rest).filter(|at| *at > 0 && *at < rest.len()) {
+                Some(at) => {
+                    rest = rest[at..].trim_start();
+                    n += 1;
+                }
+                None => break,
+            }
+        }
+        n
+    }
+}
+
+/// Whether at least the first few letters of `text`, and their "…", fit on one line (VEL-75): fewer are a sliver, and
+/// the bar drops it whole
+fn shows_some(text: &str, lines: &mut impl Lines) -> bool {
+    let text = text.trim();
+    let head: String = text.chars().take(FEWEST_LETTERS).collect();
+    let probe = if head.len() == text.len() { head } else { format!("{}…", head.trim_end()) };
+    lines.first_break(&probe).is_none()
 }
 
 /// gpui's own line wrapper at the title's font, size and width: the lines it draws
@@ -318,11 +433,22 @@ fn long_word_cut(text: &str, lines: &mut impl Lines) -> Option<String> {
     mid_word.then(|| lines.cut(text))
 }
 
-/// Records a panel's bar as it's painted: the bar's top and width (`top`), else its words' height and width, in points
-/// (the window's px over the rem, as the status line's keys do), and the rem. A change draws the window again once this frame is done (a window
-/// refreshed while it draws isn't drawn again), so the bars side by side take one height a frame later; the words' height
-/// doesn't hang on the bar's, so the second frame changes nothing.
-fn bar_measure(bars: &Bars, id: TileId, top: bool) -> impl IntoElement + use<> {
+/// What part of a bar a [`bar_measure`] records
+#[derive(Clone, Copy, PartialEq)]
+enum Measure {
+    /// the bar's top and width
+    Bar,
+    /// its words' height and width, and the rem
+    Words,
+    /// its terminal's keys button's width
+    Keys,
+}
+
+/// Records a panel's bar as it's painted: the bar's top and width, its words' height and width, or its keys button's
+/// width, in points (the window's px over the rem, as the status line's keys do), and the rem. A change draws the window
+/// again once this frame is done (a window refreshed while it draws isn't drawn again), so the bars side by side take
+/// one height a frame later; the words' height doesn't hang on the bar's, so the second frame changes nothing.
+fn bar_measure(bars: &Bars, id: TileId, what: Measure) -> impl IntoElement + use<> {
     let bars = bars.clone();
     gpui::canvas(
         |_, _, _| (),
@@ -337,13 +463,17 @@ fn bar_measure(bars: &Bars, id: TileId, top: bool) -> impl IntoElement + use<> {
                     moved = true;
                 }
             };
-            if top {
-                set(&mut e.top, points(b.top()));
-                set(&mut e.width, points(b.size.width));
-            } else {
-                set(&mut e.words, points(b.size.height));
-                set(&mut e.words_px, f32::from(b.size.width));
-                set(&mut e.rem, f32::from(window.rem_size()));
+            match what {
+                Measure::Bar => {
+                    set(&mut e.top, points(b.top()));
+                    set(&mut e.width, points(b.size.width));
+                }
+                Measure::Words => {
+                    set(&mut e.words, points(b.size.height));
+                    set(&mut e.words_px, f32::from(b.size.width));
+                    set(&mut e.rem, f32::from(window.rem_size()));
+                }
+                Measure::Keys => set(&mut e.keys, points(b.size.width)),
             }
             if moved {
                 cx.defer(|cx| cx.refresh_windows());
@@ -1755,19 +1885,37 @@ impl Root {
         (!tallest.is_nan()).then_some(tallest)
     }
 
-    /// A bar's title cut to one line when its first word won't fit (VEL-75), at its words' width as last painted; None
-    /// when gpui's two-line clamp draws it (and before the bar's first paint)
-    fn title_cut(&self, id: TileId, title: &str, p: &next_theme::Palette, cx: &gpui::App) -> Option<String> {
+    /// gpui's line wrapper for a bar's words in `style` (bold or not), at its words' width as last painted; None before
+    /// its first paint
+    fn bar_lines(&self, id: TileId, style: TypeStyle, bold: bool, p: &next_theme::Palette, cx: &gpui::App) -> Option<Wrapper> {
         let b = *self.panels.bars.borrow().get(&id)?;
-        if !(b.words_px > 0. && b.rem > 0.) {
+        if !(b.words_px >= 0. && b.rem > 0.) {
             return None;
         }
-        let mut font = gpui::font(TypeStyle::Title3.family(p));
-        font.weight = gpui::FontWeight::BOLD;
-        let size = gpui::px(TypeStyle::Title3.size() * b.rem / 16.);
-        // a pixel in hand: the wrapper adds up each letter, the line drawn is shaped as one
-        let mut w = Wrapper(cx.text_system().line_wrapper(font, size), gpui::px(b.words_px - 1.));
-        long_word_cut(title, &mut w)
+        let mut font = gpui::font(style.family(p));
+        if bold {
+            font.weight = gpui::FontWeight::BOLD;
+        }
+        let size = gpui::px(style.size() * b.rem / 16.);
+        // a pixel in hand: the wrapper adds up each letter, the line drawn is shaped as one (and no room is a pixel's)
+        Some(Wrapper(cx.text_system().line_wrapper(font, size), gpui::px((b.words_px - 1.).max(1.))))
+    }
+
+    /// How a bar shows its title (VEL-75), at its words' width as last painted: whole before its first paint
+    fn bar_title(&self, id: TileId, title: &str, p: &next_theme::Palette, cx: &gpui::App) -> Title {
+        self.bar_lines(id, TypeStyle::Title3, true, p, cx).map_or(Title::Whole, |mut w| Title::of(title, &mut w))
+    }
+
+    /// Whether a bar's where-line (or subtitle) shows: a few letters of its first piece fit (VEL-75)
+    fn bar_where_shows(&self, id: TileId, first: &str, p: &next_theme::Palette, cx: &gpui::App) -> bool {
+        self.bar_lines(id, TypeStyle::Footnote, false, p, cx).is_none_or(|mut w| shows_some(first, &mut w))
+    }
+
+    /// What a panel's bar has room for besides its words (VEL-75), as last painted
+    fn bar_fits(&self, id: TileId, icon: bool, keys: bool) -> Fit {
+        let b = self.panels.bars.borrow().get(&id).copied().unwrap_or_default();
+        let keys = if keys && !b.keys.is_nan() { b.keys } else { 0. };
+        bar_fit(b.width, icon, keys, b.width.is_nan() || b.width >= NARROW_BAR)
     }
 
     /// Whether a panel's bar, as last painted, is narrow: its Split Right and Split Down go in its ⋯ menu (VEL-75)
@@ -1828,17 +1976,29 @@ impl Root {
             .text_color(if focused { p.ink } else { p.dim })
             .child(number.to_string());
         let menu_open = self.panels.panel_menu == Some(id);
-        let cut = self.title_cut(id, &title, &p, cx);
+        // the words go first, then the kind's icon, then the spaces close up, then the number; ⋯ and Close stay (VEL-75)
+        let has_icon = about.is_none();
+        let fit = self.bar_fits(id, has_icon, keys.is_some());
+        let space = if fit.tight { TIGHT_SPACE } else { Space::S };
+        let look = self.bar_title(id, &title, &p, cx);
+        let first = match (&about, &subtitle) {
+            (Some(a), _) => a.pieces.first().cloned(),
+            (None, s) => s.clone(),
+        };
+        let where_shows = first.as_deref().is_none_or(|f| self.bar_where_shows(id, f, &p, cx));
+        // a help tag with its whole name once the bar cuts or drops any of it, as AppKit gives a cut title
+        let tip = (look != Title::Whole || !fit.number || !where_shows).then(|| SharedString::from(format!("Panel {number}: {title}")));
         let controls = div()
             .flex()
             .flex_none()
             .items_center()
-            .gap(pt(Space::S))
+            .gap(pt(if fit.tight { 0. } else { Space::S }))
             .when_some(keys, |d, (v, (action, label))| {
                 d.child(
                     div()
                         .id(("panel-keys", id as usize))
                         .relative()
+                        .child(bar_measure(&self.panels.bars, id, Measure::Keys))
                         .flex_none()
                         .px(pt(Space::XS))
                         .h(pt(Parts::HOVER_TARGET))
@@ -1895,12 +2055,13 @@ impl Root {
                     cx.new(|_| PanelDragView(title.clone(), symbol))
                 }
             })
+            .when_some(tip, |d, tip| d.tooltip(move |_, cx| cx.new(|_| BarTip(tip.clone())).into()))
             .relative()
             .flex()
             .flex_none()
             .items_center()
-            .gap(pt(Space::S))
-            .px(pt(Space::S))
+            .gap(pt(space))
+            .px(pt(space))
             .py(pt(Space::S))
             .min_h(pt(Parts::PANEL_STRIP))
             .when_some(self.bar_height(id), |d, h| d.h(pt(h)))
@@ -1910,31 +2071,34 @@ impl Root {
             .bg(p.top)
             .typed(TypeStyle::Callout, &p)
             .child(track(&self.rects, panel_node(id, P_BAR)))
-            .child(bar_measure(&self.panels.bars, id, true))
-            .child(badge)
+            .child(bar_measure(&self.panels.bars, id, Measure::Bar))
+            .when(fit.number, |d| d.child(badge))
             // a thread's bar is its title (as the sketch James picked); the others keep what kind of panel they are
-            .when(about.is_none(), |d| d.child(icon(symbol).color(p.dim)))
+            .when(has_icon && fit.icon, |d| d.child(icon(symbol).color(p.dim)))
             .child(
                 div()
                     .relative()
                     .flex_1()
                     .min_w_0()
+                    // what doesn't fit never reaches the buttons
+                    .overflow_hidden()
                     .flex()
                     .flex_col()
                     .gap(pt(2.))
-                    .child(bar_measure(&self.panels.bars, id, false))
+                    .child(bar_measure(&self.panels.bars, id, Measure::Words))
                     // two lines at most, the last ending in "…" (VEL-65), so a narrow panel shows the whole name; a first
-                    // word too long for its line is cut on that line rather than broken in two
-                    .child(
-                        match cut {
-                            Some(line) => div().min_w_0().overflow_hidden().whitespace_nowrap().child(line),
-                            None => div().line_clamp(2).text_ellipsis().child(title),
+                    // word too long for its line is cut on that line rather than broken in two; too narrow for a few
+                    // letters, none of it
+                    .children(
+                        match look {
+                            Title::Gone => None,
+                            Title::Cut(line) => Some(div().min_w_0().overflow_hidden().whitespace_nowrap().child(line)),
+                            Title::Whole | Title::Clamped => Some(div().line_clamp(2).text_ellipsis().child(title)),
                         }
-                        .typed(TypeStyle::Title3, &p)
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(p.text),
+                        .map(|d| d.typed(TypeStyle::Title3, &p).font_weight(gpui::FontWeight::BOLD).text_color(p.text)),
                     )
                     .children(match (&about, subtitle) {
+                        _ if !where_shows => None,
                         (Some(a), _) => Some(where_row(a, &p)),
                         // one line, wrapped and clamped with its "…" (a cut nowrap line in a column shows only "…")
                         (None, Some(s)) => Some(
@@ -4094,6 +4258,80 @@ mod tests {
         assert!(root.read_with(cx, |r, cx| r.posts_view.as_ref().expect("the window's posts").read(cx).header()), "the header's back");
     }
 
+    /// A narrow thread panel's bar (VEL-75): at 150 pt it keeps its number, ⋯ and Close at their spacing; at ~72 pt (the
+    /// largest text, three panels) its title and where-line are gone, its spaces close up and its number goes, but ⋯ and
+    /// Close stay whole inside it, 24 pt each. VoiceOver still names the panel and its thread, and so does its help tag.
+    #[gpui::test]
+    fn a_narrow_bar_keeps_its_menu_and_close_whole_and_its_name_findable(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(900.)));
+        root.update(cx, |r, _| r.open_place(Place::Channel("ch_2".into())));
+        draw(cx);
+        let ix = |cx: &mut VisualTestContext, id: &str| {
+            root.read_with(cx, |r, _| r.items.iter().position(|i| i.thread.as_deref() == Some(id))).expect("in the list")
+        };
+        let planning = ix(cx, "thr_28818");
+        root.update(cx, |r, _| r.open_item(planning));
+        draw(cx);
+        act(&root, cx, "panels.split_right");
+        let shell = ix(cx, "thr_30001");
+        let row = root.read_with(cx, |r, _| r.rects.borrow().get(&(crate::root::A_THREAD_ROW + shell as u64)).copied()).expect("its row");
+        cx.simulate_click(row.center(), gpui::Modifiers::none());
+        draw(cx);
+        let (one, two) = root.read_with(cx, |r, _| {
+            let l = r.panels.tiles.leaves();
+            (l[0].id, l[1].id)
+        });
+        let width = |cx: &mut VisualTestContext, id: TileId| root.read_with(cx, |r, _| r.panels.bars.borrow().get(&id).map(|b| b.width)).expect("measured");
+        // panel 2's bar `points` wide: the split's share from both bars' widths as painted
+        let narrow_to = |cx: &mut VisualTestContext, points: f32| {
+            let all = width(cx, one) + width(cx, two);
+            let mut ratio = 1. - points / all;
+            for _ in 0..4 {
+                assert!((0.15..=0.85).contains(&ratio), "{points} of {all}");
+                root.update(cx, |r, _| r.panels.tiles.set_ratio(&[], ratio));
+                draw(cx);
+                draw(cx);
+                // the gap between them isn't in the bars: move by what's left over
+                ratio += (width(cx, two) - points) / all;
+            }
+            let w = width(cx, two);
+            assert!((w - points).abs() < 3., "{w} for {points}");
+        };
+        let rect = |cx: &mut VisualTestContext, part: u64| root.read_with(cx, |r, _| r.rects.borrow().get(&panel_node(two, part)).copied());
+        let whole_inside = |cx: &mut VisualTestContext| {
+            let bar = rect(cx, P_BAR).expect("its bar");
+            for part in [P_MENU, P_CLOSE] {
+                let b = rect(cx, part).expect("drawn");
+                assert!(b.left() >= bar.left() && b.right() <= bar.right(), "{part} whole inside {bar:?}: {b:?}");
+                let rem = root.read_with(cx, |r, _| r.panels.bars.borrow().get(&two).map(|b| b.rem)).expect("measured");
+                assert!(f32::from(b.size.width) * 16. / rem >= Parts::HOVER_TARGET - 0.5, "a 24 pt target: {b:?}");
+            }
+        };
+        let title = root.read_with(cx, |r, _| r.thread_title("thr_30001")).expect("its title");
+        let look = |cx: &mut VisualTestContext| root.read_with(cx, |r, cx| r.bar_title(two, &title, &palette(cx).clone(), cx));
+        let fits = |cx: &mut VisualTestContext| root.read_with(cx, |r, _| r.bar_fits(two, false, false));
+        narrow_to(cx, 150.);
+        assert_eq!(fits(cx), Fit { icon: false, tight: false, number: true }, "150 pt: its number, ⋯ and Close at their spacing");
+        whole_inside(cx);
+        // ~72 pt, as the largest text gives three panels in a 1668 pt window
+        cx.simulate_resize(gpui::size(gpui::px(1668.), gpui::px(900.)));
+        root.update_in(cx, |r, window, _| r.set_zoom(2.0, window, false));
+        draw(cx);
+        draw(cx);
+        narrow_to(cx, 71.);
+        assert_eq!(fits(cx), Fit { icon: false, tight: true, number: false }, "~72 pt: the spaces close up and the number goes");
+        assert_eq!(look(cx), Title::Gone, "no sliver of its title");
+        assert!(!root.read_with(cx, |r, cx| r.bar_where_shows(two, "pm-velocity", &palette(cx).clone(), cx)), "nor of its where-line");
+        whole_inside(cx);
+        let label = root.read_with(cx, |r, cx| {
+            let mut nodes = vec![];
+            r.panel_nodes(&mut nodes, cx);
+            nodes.into_iter().find(|(id, _)| id.0 == panel_node(two, P_PANEL)).and_then(|(_, n)| n.label().map(str::to_string))
+        });
+        assert_eq!(label, Some(format!("Panel: Thread: {title}")), "VoiceOver still names it");
+    }
+
     /// A bar's where-line (VEL-75): each piece after the first carries its "·", so pieces that don't fit go with their
     /// dots and what shows never ends on a bare "·"; VoiceOver hears it all, then the loading word and Archived.
     #[test]
@@ -4109,24 +4347,62 @@ mod tests {
         assert_eq!(About { pieces, loading: None, archived: false }.said(), "pm-velocity · Thread 30001 · 1 reply · 6 files");
     }
 
+    /// each letter one unit wide, as gpui's wrapper adds them up: a line ends before the word that won't fit
+    struct Units(usize);
+
+    impl Lines for Units {
+        fn first_break(&mut self, s: &str) -> Option<usize> {
+            if s.chars().count() <= self.0 {
+                return None;
+            }
+            let start = s.char_indices().rfind(|(i, c)| *i > 0 && *i <= self.0 && *c != ' ' && s[..*i].ends_with(' '));
+            Some(start.map_or(self.0, |(i, _)| i))
+        }
+        fn cut(&mut self, s: &str) -> String {
+            format!("{}…", s.chars().take(self.0 - 1).collect::<String>())
+        }
+    }
+
+    /// A narrow bar (VEL-75, the largest text): fewer than 3 letters of its title, or of its where-line's first piece,
+    /// don't show at all ("…" over "#…" says nothing); else gpui's clamp, or the bar's cut of a long first word.
+    #[test]
+    fn a_bars_title_and_where_line_drop_whole_rather_than_show_a_sliver() {
+        assert!(!shows_some("Planning", &mut Units(3)), "\"Pla…\" doesn't fit: none of it");
+        assert!(shows_some("Planning", &mut Units(4)), "\"Pla…\"");
+        assert!(shows_some("Go to market", &mut Units(3)), "\"Go…\": its space doesn't count");
+        assert!(shows_some("#p", &mut Units(2)) && !shows_some("#pm", &mut Units(2)), "short: whole or none");
+        assert!(!shows_some("#pm-velocity", &mut Units(2)));
+        assert_eq!(Title::of("Planning", &mut Units(20)), Title::Whole);
+        assert_eq!(Title::of("Planning", &mut Units(5)), Title::Cut("Plan…".into()));
+        assert_eq!(Title::of("Planning", &mut Units(3)), Title::Gone);
+        assert_eq!(Title::of("VEL-29 shell: window and sidebar", &mut Units(14)), Title::Clamped, "three lines: gpui cuts the second");
+        assert_eq!(Title::of("VEL-29 shell: window", &mut Units(14)), Title::Whole, "two lines");
+    }
+
+    /// What gives way in a narrow bar (VEL-75), in order: the words (they take what's left), then the kind's icon, then
+    /// its spaces close up, then its number; ⋯ and Close, 24 pt each, always stay.
+    #[test]
+    fn a_narrow_bar_gives_up_its_words_then_its_icon_then_its_spaces_then_its_number() {
+        let fit = |icon, tight, number| Fit { icon, tight, number };
+        assert_eq!(bar_fit(f32::NAN, true, 0., true), fit(true, false, true), "before its first paint: everything");
+        assert_eq!(bar_fit(400., true, 0., true), fit(true, false, true));
+        // 150 pt: a thread's bar (no icon) and a project's keep their spacing and number
+        assert_eq!(bar_fit(150., false, 0., false), fit(false, false, true));
+        assert_eq!(bar_fit(150., true, 0., false), fit(true, false, true));
+        // the icon goes before the spaces close up
+        assert_eq!(bar_fit(120., true, 0., false), fit(false, false, true));
+        assert_eq!(bar_fit(104., false, 0., false), fit(false, false, true), "its edges, number, ⋯ and Close at their spacing");
+        assert_eq!(bar_fit(100., false, 0., false), fit(false, true, true), "the spaces close up");
+        assert_eq!(bar_fit(72., false, 0., false), fit(false, true, true), "tight: 2 + 16 + 2 + 2 + 24 + 24 + 2");
+        assert_eq!(bar_fit(71.5, false, 0., false), fit(false, true, false), "~72 pt: the number goes, ⋯ and Close stay");
+        // a terminal's keys button counts beside them
+        assert_eq!(bar_fit(150., true, 70., false), fit(false, true, true));
+    }
+
     /// A bar's title (VEL-75): gpui's clamp wraps it at its words and ends its last line in "…" (VEL-65); only a first
     /// word too long for its line is cut by the bar, on that line, rather than broken across two ("Termin / al").
     #[test]
     fn a_bars_title_cuts_a_first_word_too_long_for_its_line() {
-        // each letter one unit wide, as gpui's wrapper adds them up: a line ends before the word that won't fit
-        struct Units(usize);
-        impl Lines for Units {
-            fn first_break(&mut self, s: &str) -> Option<usize> {
-                if s.chars().count() <= self.0 {
-                    return None;
-                }
-                let start = s.char_indices().rfind(|(i, c)| *i > 0 && *i <= self.0 && *c != ' ' && s[..*i].ends_with(' '));
-                Some(start.map_or(self.0, |(i, _)| i))
-            }
-            fn cut(&mut self, s: &str) -> String {
-                format!("{}…", s.chars().take(self.0 - 1).collect::<String>())
-            }
-        }
         assert_eq!(long_word_cut("Planning", &mut Units(14)), None, "fits");
         assert_eq!(long_word_cut("VEL-29 shell: window and sidebar", &mut Units(14)), None, "breaks at a word: gpui's clamp");
         assert_eq!(long_word_cut("Go to market", &mut Units(5)), None, "breaks at a word: gpui's clamp");
