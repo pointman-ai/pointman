@@ -60,6 +60,9 @@ pub mod banner;
 /// a window's own light or dark (its title bar) as the theme's
 #[path = "scheme.rs"]
 pub mod scheme;
+/// Search the board (VEL-67): the sidebar's field and its results in the middle column
+#[path = "search.rs"]
+pub mod search;
 use panels::Panels;
 
 // accessibility node ids: the app shell's, all below 50,000 (screen crates have 100,000 and up)
@@ -156,6 +159,10 @@ pub struct Root {
     /// changes the thread open (Navigator.swift `sidebar` and `thread`). None while the open thread is the list's
     /// picked row (`item_ix`). It counts only while its posts are on screen: whatever closes the thread clears them.
     pub kept: Option<Item>,
+    /// Search the board: the sidebar's field, and while it has words their results in the middle column (search.rs)
+    pub search: search::Search,
+    /// a file a search result opened, for Files to open once its view is made (`view_here`)
+    file_wanted: Option<String>,
     /// the thread row under the pointer (ThreadListView.swift:415 `.onHover { hovering = $0 }`): its details show
     pub hovered_item: Option<usize>,
     /// the Inbox and Needs you panels' own state (For you or Pinned, the picked row), by their panels' keys
@@ -249,6 +256,7 @@ impl Root {
         let me = cx.weak_entity();
         let (side_col, mid_col) = (cx.new(|_| Column::new(me.clone(), Which::Side)), cx.new(|_| Column::new(me.clone(), Which::Middle)));
         let today = next_today::view(board.clone(), cx);
+        let search = search::Search::new(window, cx);
         a11y::add_screen_for(cx, window.window_handle().window_id(), &today);
         cx.subscribe_in(&today, window, |r: &mut Root, _, e: &next_today::TodayEvent, window, cx| r.today_event(e, window, cx)).detach();
         Root::watch_reply(&reply, window.window_handle().window_id(), window, cx);
@@ -304,6 +312,8 @@ impl Root {
             items: vec![],
             item_ix: None,
             kept: None,
+            search,
+            file_wanted: None,
             hovered_item: None,
             list_panels: Default::default(),
             items_list: ListState::new(0, ListAlignment::Top, px(300.)),
@@ -502,6 +512,10 @@ impl Root {
             }
         }
         self.board_version.set(v);
+        // the search's answer may have come in, or the board moved under it
+        if self.searching() {
+            self.search_read(cx);
+        }
         // app.mac.updates, as Settings shows it
         self.publish_updates(cx);
         let tc = self.board.borrow().terminal_config();
@@ -1071,6 +1085,10 @@ impl Root {
         if self.place == Place::Today && self.today.read(cx).has_keys(window, cx) && next_today::owns(ks, self.today.read(cx), window, cx) {
             return false;
         }
+        // the search field, or its results in the middle column, have the keys (search.rs)
+        if let Some(done) = self.search_key(ks, window, cx) {
+            return done;
+        }
         let Some(stroke) = Stroke::from_gpui(ks) else { return false };
         let now = Instant::now();
         // the focused panel's instructions (FLOW-4): Esc puts them away, ⌘↩ is Done, while that panel has the keys
@@ -1475,6 +1493,11 @@ impl Root {
             "view.terminal" => self.show_terminal(window, cx),
             "task.references" => self.open_references(window, cx),
             "go.jump" => self.open_jump(window, cx),
+            // ⌘F, and / in the sidebar, the list or the posts: the sidebar's field (MainWindow.swift's `.searchable`)
+            "go.search" | "sidebar.search" | "list.search" | "post.search" => {
+                self.search_focus(window, cx);
+                true
+            }
             "new.thread" | "new.channel" | "new.dm" => self.open_sheet(sheets::Kind::of(id).expect("a new.* action"), window, cx),
             "app.check_updates" => self.check_updates(window, cx),
             "view.shortcuts" | "list.shortcuts" | "post.shortcuts" => self.open_keymap(window),
@@ -1844,6 +1867,8 @@ impl Root {
                     .flex()
                     .flex_col()
                     .child(crate::columns::sidebar_toolbar("side-toolbar", &p, trailing))
+                    // Search the board, under the toolbar (search.rs)
+                    .child(self.search_field_element(&p, cx))
                     .child(div().id("sidebar-scroll").flex_1().overflow_y_scroll().pb(pt(Space::S)).children(side_rows))
                     .child(
                         // the foot: a hairline over it, on the foot of the sky to the card's rounded corners
@@ -2003,6 +2028,7 @@ impl Root {
     /// the middle column's element (the `Column` view draws it)
     pub fn middle_element(&self, cx: &mut Context<Self>) -> AnyElement {
         forget(&self.rects, A_THREADS..A_REPLY);
+        forget(&self.rects, search::A_SEARCH_ROW..search::A_SEARCH_ROW + 10_000);
         let me = cx.entity();
         let p = palette(cx).clone();
         div()
@@ -2014,11 +2040,17 @@ impl Root {
             .border_color(p.edge)
             .child(track(&self.rects, A_THREADS))
             // its part of the toolbar (list.rs): Today's has its title only, as `.navigationTitle("Today")` gives it
-            // (Today.swift:213) with no buttons of its own on the Mac (MainWindow.swift:140)
-            .child(self.list_toolbar(&p, cx))
+            // (Today.swift:213) with no buttons of its own on the Mac (MainWindow.swift:140); while the search field has
+            // words, "Search" (SearchResultsView's title) over its results, in place of the place's list (search.rs)
+            .child(if self.searching() {
+                crate::columns::toolbar("search-toolbar", &p, Some("Search".into()), None, vec![], !self.sidebar_shown)
+            } else {
+                self.list_toolbar(&p, cx)
+            })
+            .when(self.searching(), |d| d.child(self.search_column(cx)))
             // Today is its own screen in this column, as the Swift app's content column has it
-            .when(self.place == Place::Today, |d| d.child(div().flex_1().min_h_0().w_full().child(self.today.clone())))
-            .when(self.place != Place::Today, |d| {
+            .when(!self.searching() && self.place == Place::Today, |d| d.child(div().flex_1().min_h_0().w_full().child(self.today.clone())))
+            .when(!self.searching() && self.place != Place::Today, |d| {
                 let empty = self.list_empty(cx);
                 let stale = self.list_stale(&p, cx);
                 // a refresh that failed over what's still shown, the room under the toolbar, the channel's topic over its
@@ -2187,13 +2219,18 @@ impl Render for Root {
         };
         // the window's key state too: the picked row greys while it isn't (sidebar_row)
         let key = window.is_window_active();
+        // and whether the search field has words: its ✕ shows then (search.rs)
+        let field_words = !self.search.field.read(cx).value().is_empty();
         let side_sig = sig(&|h| {
             use std::hash::Hasher;
-            h.write(format!("{:?}|{}|{:?}|{:?}|{}|{:?}|{:?}|{}", self.rows, self.cursor, self.area == Area::Sidebar, self.place, self.status, self.footer, self.machine_here, key).as_bytes())
+            h.write(
+                format!("{:?}|{}|{:?}|{:?}|{}|{:?}|{:?}|{}|{}", self.rows, self.cursor, self.area == Area::Sidebar, self.place, self.status, self.footer, self.machine_here, key, field_words)
+                    .as_bytes(),
+            )
         });
         let mid_sig = sig(&|h| {
             use std::hash::Hasher;
-            h.write(format!("{:?}|{:?}|{:?}|{}|{}", self.items, self.item_ix, self.area == Area::List, self.place_title(), self.list_sig()).as_bytes())
+            h.write(format!("{:?}|{:?}|{:?}|{}|{}|{}", self.items, self.item_ix, self.area == Area::List, self.place_title(), self.list_sig(), self.search_sig()).as_bytes())
         });
         let column = |col: &Entity<Column>, sig: u64, width: f32, cx: &mut Context<Self>| {
             let changed = Column::show(col, sig, cx);
@@ -2415,6 +2452,10 @@ impl Root {
                     a11y::add_screen_for(cx, id, &v);
                     let online = self.footer.0;
                     v.update(cx, |v, _| v.set_mac_online(online));
+                    // a search result's file, asked for before this screen was made (search.rs `reveal_file`)
+                    if let Some(file) = self.file_wanted.take() {
+                        v.update(cx, |v, cx| v.open_file(&file, None, cx));
+                    }
                     self.files = Some(v);
                     self.files_thread = Some(thread.clone());
                 } else if self.files_thread.as_ref() != Some(&thread) && !thread.is_empty() {
@@ -2665,7 +2706,11 @@ impl Screen for Root {
     /// While the window's own handle has the keys, where they act (`area`): the sidebar, the thread list, or the open
     /// thread's posts (the panels'). A screen that has GPUI's focus itself (the reply box, a terminal, a view) says so
     /// instead; with neither, the tree's focus is Root's own top node, the window's root view (next-ui's fallback).
-    fn focus(&self, window: &Window, _cx: &App) -> Option<NodeId> {
+    fn focus(&self, window: &Window, cx: &App) -> Option<NodeId> {
+        // the sidebar's search field has the keys (search.rs)
+        if self.sidebar_shown && self.search.field.focus_handle(cx).is_focused(window) {
+            return Some(NodeId(search::A_SEARCH_FIELD));
+        }
         if !self.focus.is_focused(window) {
             return None;
         }
@@ -2714,6 +2759,14 @@ impl Screen for Root {
         sidebar.set_label("Sidebar");
         let mut kids: Vec<NodeId> = side.iter().map(|i| NodeId(A_SIDE_ROW + *i as u64)).collect();
         if self.sidebar_shown {
+            // Search the board, over the rows (search.rs)
+            let mut field = Node::new(Role::SearchInput);
+            field.set_label("Search the board");
+            field.set_value(self.search.field.read(cx).value().to_string());
+            field.set_author_id("search-field");
+            bounds(search::A_SEARCH_FIELD, &mut field);
+            nodes.push((NodeId(search::A_SEARCH_FIELD), field));
+            kids.insert(0, NodeId(search::A_SEARCH_FIELD));
             // the footer: Mac online or offline (a button to Machines once this Mac's node is set up), live updates off
             let (online, live) = self.footer;
             let words = if online { "Mac online" } else { "Mac offline" };
@@ -2757,20 +2810,36 @@ impl Screen for Root {
         }
         // the middle column and the reply box: not there while a trace, telemetry or projects view fills the window
         let columns = !self.shows_view();
-        let its = if columns { visible(A_THREAD_ROW, self.items.len()) } else { vec![] };
-        for i in &its {
-            let t = &self.items[*i];
-            let mut n = Node::new(Role::ListItem);
-            n.set_label(format!("{}{}", t.title, if t.unread > 0 { format!(", {} unread", t.unread) } else { String::new() }));
-            n.set_description(t.sub.clone());
-            n.set_selected(self.item_ix == Some(*i));
-            n.add_action(A11yAction::Click);
-            bounds(A_THREAD_ROW + *i as u64, &mut n);
-            nodes.push((NodeId(A_THREAD_ROW + *i as u64), n));
-        }
         let mut threads = Node::new(Role::List);
-        threads.set_label(format!("{}: {} threads", self.place_title(), self.items.len()));
-        threads.set_children(its.iter().map(|i| NodeId(A_THREAD_ROW + *i as u64)).collect::<Vec<_>>());
+        if self.searching() {
+            // the search's results in the middle column (search.rs)
+            let hits = self.search.rows();
+            let shown = if columns { visible(search::A_SEARCH_ROW, hits.len()) } else { vec![] };
+            for i in &shown {
+                let mut n = Node::new(Role::ListItem);
+                n.set_label(hits[*i].words());
+                n.set_selected(self.search.picked == Some(*i));
+                n.add_action(A11yAction::Click);
+                bounds(search::A_SEARCH_ROW + *i as u64, &mut n);
+                nodes.push((NodeId(search::A_SEARCH_ROW + *i as u64), n));
+            }
+            threads.set_label(format!("Search: {} results", hits.len()));
+            threads.set_children(shown.iter().map(|i| NodeId(search::A_SEARCH_ROW + *i as u64)).collect::<Vec<_>>());
+        } else {
+            let its = if columns { visible(A_THREAD_ROW, self.items.len()) } else { vec![] };
+            for i in &its {
+                let t = &self.items[*i];
+                let mut n = Node::new(Role::ListItem);
+                n.set_label(format!("{}{}", t.title, if t.unread > 0 { format!(", {} unread", t.unread) } else { String::new() }));
+                n.set_description(t.sub.clone());
+                n.set_selected(self.item_ix == Some(*i));
+                n.add_action(A11yAction::Click);
+                bounds(A_THREAD_ROW + *i as u64, &mut n);
+                nodes.push((NodeId(A_THREAD_ROW + *i as u64), n));
+            }
+            threads.set_label(format!("{}: {} threads", self.place_title(), self.items.len()));
+            threads.set_children(its.iter().map(|i| NodeId(A_THREAD_ROW + *i as u64)).collect::<Vec<_>>());
+        }
         bounds(A_THREADS, &mut threads);
         if columns {
             nodes.push((NodeId(A_THREADS), threads));

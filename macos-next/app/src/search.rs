@@ -5,36 +5,31 @@
 //! Typing waits for a 250 ms pause before the words go to the board; ↓ in the field gives the results the keys, ↩ opens
 //! the top row (once the board answers, if it hasn't yet), ⎋ empties the field, then gives the keys back.
 //!
-//! The board's half (next-board's `search`, `search_results`, `search_load`) is vel29-term2's; until it lands, `found`
-//! matches what the board already holds (`standin`), so this side can be drawn and tested. Only `found` changes then.
+//! The board's half is next-board's `search` (ask), `search_results` and `search_load` (what it has for the words):
+//! core's SearchPosts on a live board, what the fixture holds on the fixture (next-board's search.rs).
 
 use std::ops::Range;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, HighlightStyle, IntoElement, Keystroke, ListAlignment, ListState, SharedString,
+    AnyElement, Context, Entity, Focusable, FontWeight, HighlightStyle, IntoElement, Keystroke, ListAlignment, ListState,
     StyledText, Task, Window, div, list, prelude::*, px,
 };
 use next_board::{Board, ListLoad};
 use next_theme::tokens::{Fill, Radius, Shell, Space, TypeStyle, Typed, alpha, pt};
 use next_theme::{Palette, icon, palette};
 use next_ui::text_input::{Changed, Escaped, TextInput};
-use next_ui::track;
+use next_ui::{LoadFailure, stale_banner, track};
 
-use super::list::{Failure, ago, loading, now, unavailable};
-use super::{Area, Root};
+use super::list::{ago, loading, now, unavailable};
+use super::{Area, Place, Root};
 
-/// the field, the results' list, Try Again, and each result row by its place in the list
+/// the field, and each result row by its place in the list
 pub const A_SEARCH_FIELD: u64 = 65_000;
-pub const A_SEARCH_RETRY: u64 = 65_002;
 pub const A_SEARCH_ROW: u64 = 65_100;
 
 /// typing pauses this long before the words go to the board (SearchResultsView's `.task(id: asked)`)
 pub const PAUSE: Duration = Duration::from_millis(250);
-/// how many posts the board is asked for (SearchResultsView's `api.search(q, limit: 60)`)
-pub const LIMIT: usize = 60;
-/// tasks that match by words, at most (core's SearchPostsResponse.items)
-const TASKS: usize = 5;
 /// a thread result's face (SearchHitRow.face on the Mac)
 const FACE: f32 = 24.;
 /// a file result's picture (SearchResultsView's Files rows)
@@ -175,7 +170,7 @@ impl Root {
         self.search.pause = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(PAUSE).await;
             this.update(cx, |r, cx| {
-                r.search_send();
+                r.search_send(cx);
                 cx.notify();
             })
             .ok();
@@ -183,18 +178,19 @@ impl Root {
         cx.notify();
     }
 
-    /// The words asked go to the board, and what it has for them shows.
-    pub fn search_send(&mut self) {
+    /// The words asked go to the board, and what it has for them so far shows (the board's answer comes in through
+    /// `sync_board`, which reads it again).
+    pub fn search_send(&mut self, cx: &mut Context<Self>) {
         self.search.pause = None;
         if self.search.asked.is_empty() {
             return;
         }
-        // the board's search starts here once next-board has it (`search(&mut self, query)`); the stand-in reads at once
-        self.search_read();
+        self.board.borrow_mut().search(&self.search.asked);
+        self.search_read(cx);
     }
 
     /// What the board has for the words asked: the results, or why there are none. Read again as the board changes.
-    pub(super) fn search_read(&mut self) {
+    pub(super) fn search_read(&mut self, cx: &mut Context<Self>) {
         let q = self.search.asked.clone();
         if q.is_empty() {
             return;
@@ -212,9 +208,22 @@ impl Root {
             self.search.open_when_answered = false;
             if !self.search.rows().is_empty() {
                 self.search.picked = Some(0);
-                self.search_open(0);
+                self.search_open(0, cx);
             }
         }
+    }
+
+    /// `POINTMAN_NEXT_SEARCH=<words>` (main.rs): the field with those words and what they found, from the start, for a
+    /// still taken without typing.
+    pub fn search_at_launch(&mut self, words: &str, cx: &mut Context<Self>) {
+        let words = words.trim().to_string();
+        if words.is_empty() {
+            return;
+        }
+        self.search.field.update(cx, |f, cx| f.set_text(&words, cx));
+        self.search.asked = words;
+        self.search_send(cx);
+        cx.notify();
     }
 
     /// ⌘F, or / in the sidebar or the list: the field takes the keys, its words selected, the sidebar shown.
@@ -251,12 +260,12 @@ impl Root {
         window.focus(&self.focus);
         if self.search.shown_for == self.search.asked && self.search.pause.is_none() && !self.search.rows().is_empty() {
             self.search.picked = Some(0);
-            self.search_open(0);
+            self.search_open(0, cx);
         } else {
             self.search.open_when_answered = true;
             if self.search.pause.is_some() {
                 // ↩ doesn't wait out the pause
-                self.search_send();
+                self.search_send(cx);
             }
         }
         cx.notify();
@@ -316,7 +325,7 @@ impl Root {
             },
             ("enter" | "l" | "right", true) => {
                 if let Some(p) = picked {
-                    self.search_open(p);
+                    self.search_open(p, cx);
                 }
             }
             ("escape", true) | ("/", true) => {
@@ -344,44 +353,56 @@ impl Root {
 
     /// A result opens (↩ on it, a click, the top one after ↩ in the field): a task's card, a thread at the post that
     /// matched, a file's page in Files. The keys stay in the results.
-    pub fn search_open(&mut self, ix: usize) {
+    pub fn search_open(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(hit) = self.search.rows().get(ix).cloned() else { return };
         self.search.picked = Some(ix);
         match hit {
             Hit::Task { task_ref, .. } => {
-                self.open_link_now(&format!("messageboard://item/{task_ref}"));
+                self.open_link(&format!("messageboard://item/{task_ref}"), cx);
             }
             Hit::Thread { thread, post, .. } => {
                 let link = match post {
                     Some(post) => format!("messageboard://post/{post}"),
                     None => format!("messageboard://thread/{thread}"),
                 };
-                if !self.open_link_now(&link) && !self.open_thread_found(&thread) {
+                if !self.open_link(&link, cx) && !self.open_thread_found(&thread) {
                     self.status = format!("Couldn't find thread {} on this board", thread.trim_start_matches("thr_"));
                 }
             }
-            Hit::File { id, .. } => self.reveal_file(&id),
+            Hit::File { id, .. } => self.reveal_file(&id, cx),
         }
         self.area = Area::List;
+    }
+
+    /// A file's page in Files (a search result's file): at once while Files' screen is made, else once it is
+    /// (`view_here` reads `file_wanted`).
+    fn reveal_file(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.place != Place::Files {
+            self.open_place(Place::Files);
+        }
+        match self.files.clone() {
+            Some(f) => f.update(cx, |f, cx| f.open_file(id, None, cx)),
+            None => self.file_wanted = Some(id.to_string()),
+        }
     }
 
     // ---- drawing
 
     /// The field at the sidebar's top, under its toolbar (the Mac's sidebar search field): a capsule on the sidebar's
-    /// fill, the magnifying glass, "Search the board"; ✕ while it has words.
+    /// card, in from its sides as its rows' picks are, the magnifying glass, "Search the board"; ✕ while it has words.
     pub(super) fn search_field_element(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let has_words = !self.search.field.read(cx).value().is_empty();
         div()
             .flex_none()
-            .mx(pt(Shell::ROW_INSET + 4.))
-            .mb(pt(Space::S))
-            .h(pt(28.))
-            .px(pt(Space::S))
+            .mx(pt(Shell::ROW_INSET))
+            .my(pt(Shell::SEARCH_FIELD_Y))
+            .h(pt(Shell::SEARCH_FIELD))
+            .px(pt(Shell::SEARCH_FIELD_X))
             .flex()
             .items_center()
-            .gap(pt(6.))
+            .gap(pt(Shell::SEARCH_FIELD_GAP))
             .rounded_full()
-            .bg(alpha(p.text, Fill::CHIP))
+            .bg(alpha(p.highlight, Fill::SEARCH_FIELD.of(p)))
             .relative()
             .child(track(&self.rects, A_SEARCH_FIELD))
             .child(icon("magnifyingglass").size(TypeStyle::Body.size()).color(p.dim))
@@ -412,7 +433,7 @@ impl Root {
         let me = cx.entity();
         let s = &self.search;
         let body = match (&s.hits, &s.failed) {
-            (None, Some((why, offline))) => self.search_failed(&p, &Failure::of(why, *offline), cx),
+            (None, Some((why, offline))) => self.search_failed(&p, &LoadFailure::of(why, *offline), cx),
             (None, None) => loading(&p),
             (Some(hits), _) if hits.is_empty() => {
                 let words = if s.shown_for.is_empty() { s.asked.clone() } else { s.shown_for.clone() };
@@ -427,36 +448,29 @@ impl Root {
             .w_full()
             .flex()
             .flex_col()
-            .children(s.hits.is_some().then(|| s.failed.as_ref()).flatten().map(|(why, offline)| self.search_stale(&p, &Failure::of(why, *offline), cx)))
+            .children(s.hits.is_some().then(|| s.failed.as_ref()).flatten().map(|(why, offline)| self.search_stale(&p, why, *offline, cx)))
             .child(div().flex_1().min_h_0().w_full().child(body))
             .into_any_element()
     }
 
     /// LoadFailedView with Try Again, as the place lists have it (list.rs `load_failed`).
-    fn search_failed(&self, p: &Palette, f: &Failure, cx: &mut Context<Self>) -> AnyElement {
+    fn search_failed(&self, p: &Palette, f: &LoadFailure, cx: &mut Context<Self>) -> AnyElement {
         let words = if f.offline { format!("{} It tries again by itself when you're back.", f.message) } else { f.message.clone() };
-        unavailable(p, f.icon(), f.title(), &words).child(retry_button("search-try-again", "Try Again", p, true, cx)).into_any_element()
+        unavailable(p, f.icon(), f.title(), &words).child(retry_button(p, cx)).into_any_element()
     }
 
-    /// StaleBanner over results for earlier words (SearchResultsView's bottom inset): why, and Retry.
-    fn search_stale(&self, p: &Palette, f: &Failure, cx: &mut Context<Self>) -> AnyElement {
-        let words = if f.offline { "Offline: this may be out of date".to_string() } else { format!("Couldn't refresh: {}", f.message) };
-        div()
-            .flex_none()
-            .w_full()
-            .flex()
-            .items_center()
-            .gap(pt(Space::S))
-            .px(pt(Space::M))
-            .py(pt(Space::XS))
-            .typed(TypeStyle::Footnote, p)
-            .bg(p.surface)
-            .border_b_1()
-            .border_color(p.edge)
-            .child(icon(f.icon()).size(TypeStyle::Footnote.size()).color(if f.offline { p.dim } else { p.alert }))
-            .child(div().flex_1().min_w_0().line_clamp(2).text_color(p.text).child(words))
-            .child(retry_button("search-retry", "Retry", p, false, cx))
-            .into_any_element()
+    /// StaleBanner over results for earlier words (SearchResultsView's bottom inset): why, and Retry, as the place
+    /// lists' (next_ui's `stale_banner`).
+    fn search_stale(&self, p: &Palette, why: &str, offline: bool, cx: &mut Context<Self>) -> AnyElement {
+        let me = cx.entity().downgrade();
+        stale_banner("search-stale", why, offline, p, move |_, _, cx| {
+            me.update(cx, |r, cx| {
+                r.search_send(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .into_any_element()
     }
 
     /// One line of the list: a section's heading, or a result's row.
@@ -524,7 +538,7 @@ impl Root {
             }))
             .on_click(cx.listener(move |r, _, window, cx| {
                 window.focus(&r.focus);
-                r.search_open(ix);
+                r.search_open(ix, cx);
                 cx.notify();
             }))
             .into_any_element()
@@ -547,25 +561,25 @@ impl Root {
     }
 }
 
-/// Try Again (in the ink, under LoadFailedView's words) or a stale banner's Retry (the accent's words): the words go to
-/// the board again.
-fn retry_button(id: &'static str, words: &'static str, p: &Palette, ink: bool, cx: &mut Context<Root>) -> AnyElement {
-    let d = div().id(id).flex_none().cursor_pointer().child(words);
-    let d = if ink {
-        d.mt(pt(Space::XS)).px(pt(Space::M)).py(pt(3.)).rounded(pt(Radius::CHIP)).bg(p.highlight).text_color(p.top).typed(TypeStyle::Callout, p)
-    } else {
-        d.font_weight(FontWeight::SEMIBOLD).text_color(p.accent)
-    };
-    d.child(track_retry())
+/// Try Again, in the ink under LoadFailedView's words: the words go to the board again.
+fn retry_button(p: &Palette, cx: &mut Context<Root>) -> AnyElement {
+    div()
+        .id("search-try-again")
+        .flex_none()
+        .cursor_pointer()
+        .mt(pt(Space::XS))
+        .px(pt(Space::M))
+        .py(pt(3.))
+        .rounded(pt(Radius::CHIP))
+        .bg(p.highlight)
+        .text_color(p.top)
+        .typed(TypeStyle::Callout, p)
+        .child("Try Again")
         .on_click(cx.listener(|r, _, _, cx| {
-            r.search_send();
+            r.search_send(cx);
             cx.notify();
         }))
         .into_any_element()
-}
-
-fn track_retry() -> impl IntoElement {
-    div()
 }
 
 /// SearchTaskRow: its chip (the ref, its state), then its title with the words that matched in bold.
@@ -798,106 +812,68 @@ pub fn snippet(body: &str, words: &[String], length: usize) -> (String, Vec<Rang
 
 // ---- what the board found
 
-/// What the board has for `query`: its results (None until it answers), and how far it got.
+/// What the board has for `query`: its results as rows (None until it answers), and how far it got. Tasks first (a ref
+/// typed whole is the first of them), then each thread with its best post (the first of its matches: core gives them
+/// best first) and how many matched, then files, as SearchResultsView's sections.
 pub fn found(b: &dyn Board, query: &str) -> (Option<Vec<Hit>>, ListLoad) {
-    standin::found(b, query)
-}
-
-/// Until next-board's search lands: core's SearchPosts answered from what the board already holds. A thread matches when
-/// every word is in its title or one of its posts (its best post: the newest that has them all); a task when every word
-/// is in its title, or its ref is the query; a file when every word is in its name or path. A board whose
-/// `load("search")` failed answers with that.
-mod standin {
-    use super::*;
-
-    pub fn found(b: &dyn Board, query: &str) -> (Option<Vec<Hit>>, ListLoad) {
-        if let failed @ ListLoad::Failed { .. } = b.load("search") {
-            return (None, failed);
-        }
-        let words = words(query);
-        let all = |text: &str| -> bool {
-            let ws: Vec<&str> = text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
-            !words.is_empty() && words.iter().all(|t| ws.iter().any(|w| matches(w, std::slice::from_ref(t))))
-        };
-        let members = b.members();
-        let whole = query.trim().to_uppercase();
-        // tasks: a ref typed whole first, then by their words
-        let mut tasks: Vec<Hit> = vec![];
-        for project in b.projects() {
-            for t in b.tasks(&project.id) {
-                let title = t.work.as_option().map(|w| w.title.clone()).unwrap_or_default();
-                let state = t.work.as_option().and_then(|w| w.state.as_option()).map(|s| s.name.clone()).unwrap_or_default();
-                let hit = Hit::Task { task_ref: t.r#ref.clone(), title: title.clone(), state };
-                if t.r#ref == whole {
-                    tasks.insert(0, hit);
-                } else if all(&title) {
-                    tasks.push(hit);
-                }
-            }
-        }
-        tasks.truncate(TASKS);
-        // threads, newest match first
-        let mut threads: Vec<Hit> = vec![];
-        let mut files: Vec<Hit> = vec![];
-        let mut seen_files: Vec<String> = vec![];
-        for c in b.channels() {
-            for t in b.threads(&c.id) {
-                let posts = b.posts(&t.id);
-                let found: Vec<&next_board::Post> = posts.iter().filter(|p| all(&next_board::post_text(p))).collect();
-                let titled = all(&t.title);
-                if found.is_empty() && !titled {
-                    continue;
-                }
-                let best = found.iter().max_by_key(|p| p.created_at.as_option().map_or(0, |at| at.seconds)).copied().or(posts.first());
-                let (handle, name, agent) = best
-                    .and_then(|p| p.author.as_option())
-                    .map(|a| {
-                        let m = members.iter().find(|m| m.id == a.id || (!a.name.is_empty() && m.handle == a.name));
-                        let handle = m.map_or(a.name.clone(), |m| m.handle.clone());
-                        let name = m.map(|m| m.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| handle.clone());
-                        (handle, name, m.is_some_and(|m| m.kind.to_i32() == 2))
-                    })
-                    .unwrap_or_default();
-                let at = best.and_then(|p| p.created_at.as_option()).map_or(0, |at| at.seconds);
-                threads.push(Hit::Thread {
-                    thread: t.id.clone(),
-                    title: t.title.clone(),
-                    channel: c.id.clone(),
-                    post: found.iter().max_by_key(|p| p.created_at.as_option().map_or(0, |at| at.seconds)).map(|p| p.id.clone()),
-                    handle,
-                    name,
-                    agent,
-                    body: best.map(next_board::post_text).unwrap_or_default(),
-                    at,
-                    matches: found.len(),
-                });
-                for f in b.thread_files(&t.id).linked.files {
-                    if seen_files.contains(&f.id) {
-                        continue;
-                    }
-                    let path = b.file(&f.id).map(|x| x.path).unwrap_or_default();
-                    if all(&format!("{} {path}", f.name)) {
-                        seen_files.push(f.id.clone());
-                        files.push(Hit::File { id: f.id.clone(), name: f.name.clone(), path, kind: f.kind.clone() });
-                    }
-                }
-            }
-        }
-        threads.sort_by_key(|h| match h {
-            Hit::Thread { at, .. } => -*at,
-            _ => 0,
+    let load = b.search_load(query);
+    let Some(r) = b.search_results(query) else { return (None, load) };
+    let mut out: Vec<Hit> = r.tasks.iter().map(|t| Hit::Task { task_ref: t.task_ref.clone(), title: t.title.clone(), state: t.state.clone() }).collect();
+    for t in &r.threads {
+        let best = t.post_ids.first().and_then(|id| r.posts.iter().find(|p| &p.id == id));
+        out.push(Hit::Thread {
+            thread: t.id.clone(),
+            title: t.title.clone(),
+            channel: t.channel.clone(),
+            post: best.map(|p| p.id.clone()),
+            handle: best.map(|p| p.author.clone()).unwrap_or_default(),
+            name: best.map(|p| p.author_name.clone()).unwrap_or_default(),
+            agent: best.is_some_and(|p| p.agent),
+            body: best.map(|p| p.text.clone()).unwrap_or_default(),
+            at: best.map_or(0, |p| p.at),
+            matches: t.post_ids.len(),
         });
-        threads.truncate(LIMIT);
-        let mut out = tasks;
-        out.extend(threads);
-        out.extend(files);
-        (Some(out), ListLoad::Loaded)
     }
+    // core's file summary has no path: the board's own record of the file has it, when it's read one
+    out.extend(r.files.iter().map(|f| Hit::File { id: f.id.clone(), name: f.name.clone(), path: b.file(&f.id).map(|x| x.path).unwrap_or_default(), kind: f.kind.clone() }));
+    (Some(out), load)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::TestAppContext;
+
+    /// Words in the field go to the board once typing pauses, and what it found shows in the middle column: tasks,
+    /// threads, files, in that order. A thread's result opens it; ⎋ empties the field and the place's list is back.
+    #[gpui::test]
+    fn words_in_the_field_show_what_the_board_found_and_a_thread_result_opens_it(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let (root, cx) = cx.add_window_view(|window, cx| Root::new(next_board::fixture(), next_theme::settings::Settings::default(), window, cx));
+        root.update(cx, |r, cx| {
+            r.search.field.update(cx, |f, cx| f.set_text("release", cx));
+            r.search_typed(cx);
+        });
+        assert!(root.read_with(cx, |r, _| r.searching() && r.search.hits.is_none()), "asked, waiting out the pause");
+        cx.executor().advance_clock(PAUSE * 2);
+        cx.run_until_parked();
+        let (thread, ix) = root.read_with(cx, |r, _| {
+            assert_eq!(r.search.shown_for, "release");
+            let kinds: Vec<u8> = r.search.rows().iter().map(|h| match h {
+                Hit::Task { .. } => 0,
+                Hit::Thread { .. } => 1,
+                Hit::File { .. } => 2,
+            }).collect();
+            assert!(kinds.windows(2).all(|w| w[0] <= w[1]), "tasks, threads, files: {kinds:?}");
+            let ix = r.search.rows().iter().position(|h| matches!(h, Hit::Thread { .. })).expect("the fixture has threads about releases");
+            let Hit::Thread { thread, .. } = &r.search.rows()[ix] else { unreachable!() };
+            (thread.clone(), ix)
+        });
+        root.update(cx, |r, cx| r.search_open(ix, cx));
+        assert_eq!(root.read_with(cx, |r, _| r.current_thread()), Some(thread), "its thread opens");
+        root.update_in(cx, |r, window, cx| r.search_escape(window, cx));
+        assert!(root.read_with(cx, |r, cx| !r.searching() && r.search.field.read(cx).value().is_empty()), "⎋ empties the field");
+    }
 
     #[test]
     fn the_words_are_the_querys_without_filters_or_small_words() {

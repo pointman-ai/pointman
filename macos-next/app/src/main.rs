@@ -119,6 +119,10 @@ fn main() {
                 else if let Some(action) = pointman_next::opens_at_launch(std::env::var("POINTMAN_NEXT_OPEN").ok().as_deref()) {
                     pointman_next::open_at_launch(root, action, window, cx);
                 }
+                // POINTMAN_NEXT_SEARCH=<words>: the sidebar's search with those words and their results, for a still
+                if let Ok(words) = std::env::var("POINTMAN_NEXT_SEARCH") {
+                    root.search_at_launch(&words, cx);
+                }
                 // (POINTMAN_NEXT_NO_ACTIVATE=1: a copy for a still stays behind the person's windows, taking no focus)
                 if pointman_next::activates_at_launch(std::env::var("POINTMAN_NEXT_NO_ACTIVATE").ok().as_deref()) {
                     cx.activate(true);

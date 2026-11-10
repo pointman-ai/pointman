@@ -103,6 +103,8 @@ impl Fill {
     pub const SIDEBAR_RIM: Lit = Lit { day: 1.0, night: 0.125 };
     /// lit: its shadow, in black (by day 3% darker at its sides, more under it)
     pub const SIDEBAR_SHADOW: Lit = Lit { day: 0.1, night: 0.24 };
+    /// lit: the sidebar's search field, the highlight over the card (EDEDED by day, 3B3B3B by night)
+    pub const SEARCH_FIELD: Lit = Lit { day: 0.06, night: 0.14 };
 }
 
 /// The one status card's fill and edge (Tokens.swift `statusCard`): a light tint of what it's about and a border, at
@@ -217,6 +219,12 @@ impl Shell {
     pub const LABEL_LEAD: f32 = 10.5;
     pub const CHANNEL_LEAD: f32 = 6.;
     pub const ROW_TRAIL: f32 = 6.;
+    /// the sidebar's search field (the Mac app's stills): its height, the room over and under it, its icon in from its
+    /// start and the gap to its words
+    pub const SEARCH_FIELD: f32 = 28.;
+    pub const SEARCH_FIELD_Y: f32 = 9.;
+    pub const SEARCH_FIELD_X: f32 = 9.;
+    pub const SEARCH_FIELD_GAP: f32 = 7.;
     /// the sidebar's foot (MacStatusFooter): across, and up and down; its avatar
     pub const FOOTER_X: f32 = 12.;
     pub const FOOTER_Y: f32 = 8.;
