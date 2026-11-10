@@ -22,9 +22,9 @@ use gpui::{Bounds, Pixels, px};
 pub enum KeyGoes {
     /// ⌘R: the page again
     Reload,
-    /// ⌘[: the page before
+    /// ⌘[: the page before (nothing when there's none)
     Back,
-    /// ⌘]: the page after
+    /// ⌘]: the page after (nothing when there's none)
     Forward,
     /// to the page: typing, its fields' editing keys
     Page,
@@ -126,10 +126,10 @@ mod mac {
 
     use gpui::{Bounds, IntoElement, Pixels, Window, canvas, deferred, prelude::*};
     use objc2::rc::Retained;
-    use objc2::runtime::AnyObject;
-    use objc2::{MainThreadMarker, MainThreadOnly};
+    use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, Sel};
+    use objc2::{ClassType, MainThreadMarker, MainThreadOnly, msg_send, sel};
     use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSResponder, NSView, NSWindow, NSWorkspace};
-    use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest};
+    use objc2_foundation::{NSArray, NSMutableArray, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest};
     use objc2_web_kit::{WKWebView, WKWebViewConfiguration, WKWebsiteDataStore};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -223,6 +223,7 @@ mod mac {
                 clip.setHidden(true);
                 clip.addSubview(&web);
                 gpui.addSubview(&clip);
+                ax_install(gpui);
                 Some(Views { clip, web, gpui: Retained::retain(gpui as *const NSView as *mut NSView)? })
             }
         }
@@ -426,6 +427,91 @@ mod mac {
         .with_priority(usize::MAX)
     }
 
+    // ---------------------------------------------------------------- the accessibility tree (VEL-92)
+    //
+    // GPUI's window answers accessibility through accesskit's subclassing adapter, which replaces its view's
+    // `accessibilityChildren` and `accessibilityHitTest:` with accesskit's own tree: a native view on it (a page's
+    // web view) never joins. So the view gets one more subclass, of the class it has then (accesskit's): its children
+    // are accesskit's and then each page's web view showing on it, and a hit test inside a showing page is WebKit's.
+    // A page that's hidden (under a menu, off screen) is neither, so what's drawn over it keeps its own.
+
+    /// Each class we made, by the class it's made from (their addresses).
+    static AX_CLASSES: std::sync::Mutex<Vec<(usize, usize)>> = std::sync::Mutex::new(Vec::new());
+
+    /// The class ours was made from, for `super`: None when `class` isn't one of ours.
+    fn ax_base_of(class: &AnyClass) -> Option<&'static AnyClass> {
+        let mine = class as *const AnyClass as usize;
+        let base = AX_CLASSES.lock().unwrap().iter().find(|(_, m)| *m == mine).map(|(b, _)| *b)?;
+        Some(unsafe { &*(base as *const AnyClass) })
+    }
+
+    /// Ours, from the view's class now (made once per class).
+    fn ax_class_of(base: &'static AnyClass) -> Option<&'static AnyClass> {
+        let key = base as *const AnyClass as usize;
+        if let Some(&(_, mine)) = AX_CLASSES.lock().unwrap().iter().find(|(b, _)| *b == key) {
+            return Some(unsafe { &*(mine as *const AnyClass) });
+        }
+        let name = std::ffi::CString::new(format!("PointmanNextPagesOf{}", base.name().to_string_lossy())).ok()?;
+        let mut builder = ClassBuilder::new(&name, base)?;
+        unsafe {
+            builder.add_method(sel!(accessibilityChildren), ax_children as unsafe extern "C-unwind" fn(_, _) -> _);
+            builder.add_method(sel!(accessibilityHitTest:), ax_hit_test as unsafe extern "C-unwind" fn(_, _, _) -> _);
+        }
+        let mine: &'static AnyClass = builder.register();
+        AX_CLASSES.lock().unwrap().push((key, mine as *const AnyClass as usize));
+        Some(mine)
+    }
+
+    /// GPUI's view takes our subclass, unless it has it already.
+    fn ax_install(gpui: &NSView) {
+        let any: &AnyObject = gpui;
+        let now = any.class();
+        if ax_base_of(now).is_some() {
+            return;
+        }
+        if let Some(mine) = ax_class_of(now) {
+            unsafe { AnyObject::set_class(any, mine) };
+        }
+    }
+
+    /// the web views of the pages showing on `gpui`
+    fn showing_on(gpui: &NSView) -> Vec<Retained<WKWebView>> {
+        live().iter().filter(|p| p.is_on(gpui) && !p.hidden.get()).filter_map(|p| p.web()).collect()
+    }
+
+    unsafe extern "C-unwind" fn ax_children(this: &NSView, _cmd: Sel) -> *mut AnyObject {
+        let any: &AnyObject = this;
+        let base = ax_base_of(any.class()).unwrap_or(NSView::class());
+        let theirs: *mut NSArray<AnyObject> = unsafe { msg_send![super(this, base), accessibilityChildren] };
+        let webs = showing_on(this);
+        if webs.is_empty() {
+            return theirs.cast();
+        }
+        let all: Retained<NSMutableArray<AnyObject>> = NSMutableArray::new();
+        if let Some(t) = unsafe { theirs.as_ref() } {
+            all.addObjectsFromArray(t);
+        }
+        for w in &webs {
+            let any: &AnyObject = w;
+            all.addObject(any);
+        }
+        Retained::autorelease_return(all).cast()
+    }
+
+    unsafe extern "C-unwind" fn ax_hit_test(this: &NSView, _cmd: Sel, point: NSPoint) -> *mut AnyObject {
+        let any: &AnyObject = this;
+        let base = ax_base_of(any.class()).unwrap_or(NSView::class());
+        // the part of a page that shows, as a click's (`under`): not a part its clip hides, nor a page under a menu
+        if let Some(window) = this.window() {
+            let at = window.convertPointFromScreen(point);
+            let page = live().into_iter().find(|p| p.is_on(this) && p.under(&window, at));
+            if let Some(web) = page.and_then(|p| p.web()) {
+                return unsafe { msg_send![&*web, accessibilityHitTest: point] };
+            }
+        }
+        unsafe { msg_send![super(this, base), accessibilityHitTest: point] }
+    }
+
     /// Keys and clicks, before AppKit sends them on: see the module's words.
     fn monitor(mtm: MainThreadMarker) {
         if MONITOR.with(|m| m.borrow().is_some()) {
@@ -449,6 +535,8 @@ mod mac {
                     );
                     match goes {
                         KeyGoes::Reload => p.reload(),
+                        // back and forward only, nothing when there's no page that way: one key, one meaning (loupe);
+                        // the panels' other keys still move between panels
                         KeyGoes::Back => p.back(),
                         KeyGoes::Forward => p.forward(),
                         KeyGoes::Page => return ev.as_ptr(),

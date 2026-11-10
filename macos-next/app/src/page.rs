@@ -10,6 +10,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{App, Bounds, Context, EventEmitter, FocusHandle, Focusable, IntoElement, Pixels, Render, SharedString, Task, Window, canvas, deferred, div, prelude::*};
+use next_ui::a11y::{Fragment, Screen};
+use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
+use next_ui::{Rects, arect, track};
 use next_panes::web::{self, Page, Shown};
 use next_theme::tokens::{Fill, Parts, Radius, Space, TypeStyle, Typed, alpha, pt};
 use next_theme::{icon, palette};
@@ -17,6 +20,18 @@ use serde_json::{Map, Value, json};
 
 /// how often the bar reads the page's title, loading and history, and whether it was clicked
 const POLL: Duration = Duration::from_millis(250);
+
+/// The page panel's nodes in the window's tree (in its panel's scope): the panel, then its bar's buttons.
+pub const A_PAGE: u64 = 146_000;
+pub const A_PAGE_BACK: u64 = 146_001;
+pub const A_PAGE_RELOAD: u64 = 146_002;
+pub const A_PAGE_BROWSER: u64 = 146_003;
+pub const A_PAGE_END: u64 = 146_010;
+
+/// The bar's buttons, their names in the tree and their help: Back (⌘[), Reload (⌘R), Open in Browser.
+pub const BACK: &str = "Back";
+pub const RELOAD: &str = "Reload";
+pub const BROWSER: &str = "Open in Browser";
 
 /// What a page panel tells the window.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,6 +54,8 @@ pub struct PagePanel {
     had_focus: Rc<Cell<bool>>,
     /// the part of it that shows, as last placed: what a menu over it is checked against
     visible: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// where its tracked parts (the panel, its buttons) were drawn
+    rects: Rects,
     _poll: Task<()>,
 }
 
@@ -148,6 +165,7 @@ impl PagePanel {
             focus: cx.focus_handle(),
             had_focus: Rc::new(Cell::new(false)),
             visible: Rc::new(Cell::new(None)),
+            rects: Rects::default(),
             _poll: poll,
         }
     }
@@ -217,10 +235,12 @@ impl PagePanel {
         self.page.open_in_browser();
     }
 
-    fn button(&self, id: &'static str, symbol: &'static str, cx: &mut Context<Self>, f: impl Fn(&mut Self, &mut Context<Self>) + 'static) -> impl IntoElement {
+    fn button(&self, id: &'static str, node: u64, symbol: &'static str, cx: &mut Context<Self>, f: impl Fn(&mut Self, &mut Context<Self>) + 'static) -> impl IntoElement {
         let p = palette(cx).clone();
         div()
             .id(id)
+            .relative()
+            .child(track(&self.rects, node))
             .flex()
             .flex_none()
             .items_center()
@@ -261,9 +281,9 @@ impl Render for PagePanel {
             .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.dim).child(title))
             .children(self.shown.loading.then(|| div().flex_none().text_color(p.dim).child("Loading…")))
             .child(div().flex_1().min_w(pt(Space::S)))
-            .children(self.shown.back.then(|| self.button("page-back", "chevron.backward", cx, |v, _| v.back())))
-            .child(self.button("page-reload", "arrow.clockwise", cx, |v, _| v.reload()))
-            .child(self.button("page-browser", "safari", cx, |v, _| v.open_in_browser()));
+            .children(self.shown.back.then(|| self.button("page-back", A_PAGE_BACK, "chevron.backward", cx, |v, _| v.back())))
+            .child(self.button("page-reload", A_PAGE_RELOAD, "arrow.clockwise", cx, |v, _| v.reload()))
+            .child(self.button("page-browser", A_PAGE_BROWSER, "safari", cx, |v, _| v.open_in_browser()));
         let focused = self.focus.is_focused(window);
         let (page, had, visible) = (self.page.clone(), self.had_focus.clone(), self.visible.clone());
         let (page2, visible2) = (self.page.clone(), self.visible.clone());
@@ -326,12 +346,70 @@ impl Render for PagePanel {
             .id("page-panel")
             .track_focus(&self.focus)
             .key_context("Page")
+            .relative()
             .size_full()
             .flex()
             .flex_col()
             .overflow_hidden()
+            .child(track(&self.rects, A_PAGE))
             .child(bar)
             .child(slot)
+    }
+}
+
+/// The page panel in the window's tree: a group named for its page, with its bar's buttons, each clickable. The page
+/// itself is the web view's own tree (WebKit's), beside it.
+impl Screen for PagePanel {
+    fn rects(&self) -> Rects {
+        self.rects.clone()
+    }
+
+    fn focus(&self, window: &Window, _cx: &App) -> Option<NodeId> {
+        self.focus.is_focused(window).then_some(NodeId(A_PAGE))
+    }
+
+    fn fragment(&self, _cx: &App) -> Fragment {
+        let rects = self.rects.borrow();
+        let mut nodes: Vec<(NodeId, Node)> = vec![];
+        let mut kids = vec![];
+        let buttons: [(u64, &str, &str, bool); 3] = [
+            (A_PAGE_BACK, BACK, "The page before this one (⌘[)", self.shown.back),
+            (A_PAGE_RELOAD, RELOAD, "Load this page again (⌘R)", true),
+            (A_PAGE_BROWSER, BROWSER, "Open this page in your browser", true),
+        ];
+        for (id, name, help, shown) in buttons {
+            let Some(b) = rects.get(&id).filter(|_| shown) else { continue };
+            let mut n = Node::new(Role::Button);
+            n.set_label(name);
+            n.set_description(help);
+            n.add_action(A11yAction::Click);
+            n.set_bounds(arect(*b));
+            nodes.push((NodeId(id), n));
+            kids.push(NodeId(id));
+        }
+        let mut root = Node::new(Role::Group);
+        root.set_label(format!("Page: {}", self.title()));
+        root.set_author_id("page-panel");
+        root.set_children(kids);
+        if let Some(b) = rects.get(&A_PAGE) {
+            root.set_bounds(arect(*b));
+        }
+        nodes.push((NodeId(A_PAGE), root));
+        Fragment { root: NodeId(A_PAGE), nodes, focus: None }
+    }
+
+    fn act(&mut self, req: &accesskit::ActionRequest, cx: &mut Context<Self>) -> bool {
+        if req.action != A11yAction::Click {
+            return (A_PAGE..A_PAGE_END).contains(&req.target_node.0) && req.action == A11yAction::Focus;
+        }
+        match req.target_node.0 {
+            A_PAGE_BACK => self.back(),
+            A_PAGE_RELOAD => self.reload(),
+            A_PAGE_BROWSER => self.open_in_browser(),
+            _ => return false,
+        }
+        cx.notify();
+        true
     }
 }
 
@@ -347,6 +425,27 @@ mod tests {
         for no in ["file:///etc/passwd", "javascript:alert(1)", "pointman://asset/2610", "https://", "https:///x", "ftp://a.test", "https://a b.test", ""] {
             assert_eq!(web_link(no), None, "{no:?}");
         }
+    }
+
+    /// The bar in the window's tree: the panel named for its page, Reload and Open in Browser as labelled buttons (Back
+    /// only once there's a page before), each a click.
+    #[gpui::test]
+    fn the_page_bar_is_in_the_tree_with_labelled_buttons(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let s = PageSpec::of(json!({"kind": "page", "url": "https://example.com/"}).as_object().unwrap()).unwrap();
+        let (v, cx) = cx.add_window_view(|_, cx| PagePanel::new(s, cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear());
+        let f = v.read_with(cx, |v, cx| v.fragment(cx));
+        let node = |id: u64| f.nodes.iter().find(|(n, _)| n.0 == id).map(|(_, n)| n.clone());
+        let root = node(A_PAGE).expect("the panel");
+        assert_eq!(root.label(), Some("Page: example.com"));
+        let labels: Vec<String> = root.children().iter().filter_map(|c| node(c.0)).filter_map(|n| n.label().map(str::to_string)).collect();
+        assert_eq!(labels, [RELOAD, BROWSER], "no Back with no page before");
+        assert!(node(A_PAGE_RELOAD).is_some_and(|n| n.role() == Role::Button && n.supports_action(A11yAction::Click)));
+        let click = |id: u64| accesskit::ActionRequest { action: A11yAction::Click, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(id), data: None };
+        assert!(v.update(cx, |v, cx| v.act(&click(A_PAGE_RELOAD), cx)));
+        assert!(!v.update(cx, |v, cx| v.act(&click(A_PAGE_END + 1), cx)), "not its node");
     }
 
     #[test]

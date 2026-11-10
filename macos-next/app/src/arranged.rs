@@ -163,6 +163,18 @@ impl Root {
         cx.notify();
     }
 
+    /// A page panel shown on the link `spec` names: its tile and key.
+    fn page_tile(&self, spec: &Map<String, Value>, cx: &gpui::App) -> Option<(TileId, String)> {
+        let url = word(spec, "url").and_then(web_link)?;
+        self.panels.tiles.leaves().iter().find_map(|t| {
+            let key = t.content.key()?;
+            match self.panels.held.get(&key) {
+                Some(Panel::Page(v)) if v.read(cx).url() == url => Some((t.id, key)),
+                _ => None,
+            }
+        })
+    }
+
     /// The tile showing panel `key`.
     fn tile_of(&self, key: &str) -> Option<TileId> {
         self.panels.tiles.leaves().iter().find(|t| t.content.key().as_deref() == Some(key)).map(|t| t.id)
@@ -196,6 +208,7 @@ impl Root {
     pub(super) fn page_panel(&mut self, spec: &Map<String, Value>, window: &mut Window, cx: &mut Context<Self>) -> Option<Panel> {
         let s = PageSpec::of(spec)?;
         let v: Entity<PagePanel> = cx.new(|cx| PagePanel::new(s, cx));
+        next_ui::a11y::add_screen_for(cx, self.window_id, &v);
         cx.subscribe_in(&v, window, |r: &mut Root, v, e: &PageEvent, window, cx| match e {
             PageEvent::Clicked => {
                 let tile = r.panels.tiles.leaves().iter().find(|t| matches!(t.content.key().and_then(|k| r.panels.held.get(&k)), Some(Panel::Page(p)) if p == v)).map(|t| t.id);
@@ -260,7 +273,11 @@ impl Root {
             self.panels.tiles.focus(t);
         }
         let made: Option<(TileId, String)> = match opens(spec) {
-            Opens::Page(s) if crate::page::panes_on() => self.page_panel(&s, window, cx).map(|p| self.put_beside(p)),
+            // a page panel already on that link (one kept from before, or opened by hand) is the one: no second
+            Opens::Page(s) if crate::page::panes_on() => match self.page_tile(&s, cx) {
+                Some(shown) => Some(shown),
+                None => self.page_panel(&s, window, cx).map(|p| self.put_beside(p)),
+            },
             // page panels switched off: the page opens in your browser
             Opens::Page(s) => {
                 if let Some(url) = word(&s, "url") {
@@ -510,7 +527,7 @@ mod tests {
         let on: Vec<String> = root.read_with(cx, |r, _| {
             r.panels.held.values().filter_map(|p| match p { Panel::Thread(Some(s)) => s.thread.clone(), _ => None }).collect()
         });
-        assert_eq!(on, [other.clone()], "a thread panel of its own, on that thread");
+        assert_eq!(on, std::slice::from_ref(&other), "a thread panel of its own, on that thread");
         // a page beside it: it goes next to that thread's panel
         let page = m(json!({"kind": "page", "url": "https://a.test/", "thread": other, "opened_by": "cairn"}));
         let beside = root.read_with(cx, |r, _| r.thread_tile(&other)).expect("its panel");
@@ -665,6 +682,26 @@ mod tests {
         assert_eq!(pages(&root, cx), Vec::<String>::new(), "not a page panel");
         let kept_as_it_came = root.read_with(cx, |r, _| r.panels.held.values().any(|p| matches!(p, Panel::Kept(c) if *c == content)));
         assert!(kept_as_it_came, "kept as it came, so saving the window keeps it");
+    }
+
+    /// A page panel already on the link (kept from an earlier launch, say) is the one an agent's page opens: no second,
+    /// and the agent's close closes it.
+    #[gpui::test]
+    fn an_agents_page_on_a_link_already_shown_takes_that_panel(cx: &mut TestAppContext) {
+        crate::page::force_panes(Some(true));
+        let (root, cx) = open(cx);
+        let first = m(json!({"kind": "page", "url": "https://example.com/", "opened_by": "cairn"}));
+        layout::fixture_arrange(Arranged::Open { spec: first, by: "cairn".into() });
+        sync(&root, cx);
+        assert_eq!(pages(&root, cx), ["https://example.com/"]);
+        // another agent's pane on the same link (a different spec): the same panel
+        let second = m(json!({"kind": "page", "url": " https://example.com/ ", "opened_by": "velocity", "thread": "thr_28818"}));
+        layout::fixture_arrange(Arranged::Open { spec: second.clone(), by: "velocity".into() });
+        sync(&root, cx);
+        assert_eq!(pages(&root, cx), ["https://example.com/"], "one panel for one link");
+        layout::fixture_arrange(Arranged::Close { spec: second });
+        sync(&root, cx);
+        assert_eq!(pages(&root, cx), Vec::<String>::new());
     }
 
     #[gpui::test]
