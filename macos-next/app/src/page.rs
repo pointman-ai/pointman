@@ -50,6 +50,26 @@ impl Focusable for PagePanel {
     }
 }
 
+/// Whether web pages open in a panel at all, unless `POINTMAN_NEXT_PAGE_PANES` says (`0`, `off`, `false`: no). Off, an
+/// agent's page opens in your browser and a kept page panel stays as it came (VEL-85's fallback: the panel only once
+/// its web view is seen solid).
+pub const PAGE_PANES: bool = true;
+
+/// `PAGE_PANES`, unless the variable's value says otherwise.
+pub fn panes_on_from(value: Option<&str>) -> bool {
+    match value.map(|v| v.trim().to_ascii_lowercase()) {
+        Some(v) if ["0", "off", "false", "no"].contains(&v.as_str()) => false,
+        Some(v) if ["1", "on", "true", "yes"].contains(&v.as_str()) => true,
+        _ => PAGE_PANES,
+    }
+}
+
+/// Whether this launch opens web pages in panels (read once).
+pub fn panes_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| panes_on_from(std::env::var("POINTMAN_NEXT_PAGE_PANES").ok().as_deref()))
+}
+
 /// A web link a page panel may open: http or https only (Swift's `URL(string:)` and the page kind's check in core).
 pub fn web_link(url: &str) -> Option<String> {
     let u = url.trim();
@@ -313,6 +333,14 @@ mod tests {
         for no in ["file:///etc/passwd", "javascript:alert(1)", "pointman://asset/2610", "https://", "https:///x", "ftp://a.test", "https://a b.test", ""] {
             assert_eq!(web_link(no), None, "{no:?}");
         }
+    }
+
+    #[test]
+    fn page_panels_turn_off_by_their_switch() {
+        assert_eq!(panes_on_from(None), PAGE_PANES);
+        assert!(!panes_on_from(Some("0")) && !panes_on_from(Some(" Off ")) && !panes_on_from(Some("false")));
+        assert!(panes_on_from(Some("1")) && panes_on_from(Some("on")));
+        assert_eq!(panes_on_from(Some("maybe")), PAGE_PANES, "not a word it knows: the default");
     }
 
     #[test]

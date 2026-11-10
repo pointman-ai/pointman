@@ -260,7 +260,15 @@ impl Root {
             self.panels.tiles.focus(t);
         }
         let made: Option<(TileId, String)> = match opens(spec) {
-            Opens::Page(s) => self.page_panel(&s, window, cx).map(|p| self.put_beside(p)),
+            Opens::Page(s) if crate::page::panes_on() => self.page_panel(&s, window, cx).map(|p| self.put_beside(p)),
+            // page panels switched off: the page opens in your browser
+            Opens::Page(s) => {
+                if let Some(url) = word(&s, "url") {
+                    cx.open_url(url);
+                    self.status = format!("@{by} opened {} for you, in your browser", crate::page::host(url).unwrap_or_else(|| url.to_string()));
+                }
+                None
+            }
             Opens::Own(c) => {
                 // a shell an agent asked to type in: opened here at once, signed by this Mac (its panel shows it once
                 // it's open); one that can't be says why
