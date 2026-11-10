@@ -20,6 +20,9 @@ pub const KEY: &str = "panels.window.v1";
 pub const SEEN_KEY: &str = "machinesSeenAt";
 /// the most saved layouts there are (⌃1–9)
 pub const MOST_LAYOUTS: usize = 9;
+/// Your sidebar's items as the last launch read them from your settings: Next's own key (the Mac app opens on its whole
+/// config, kept in its disk cache's config.json, which Next doesn't keep yet).
+pub const SIDEBAR_KEPT_KEY: &str = "next.sidebar.items.v1";
 
 /// Panels.swift's `Saved`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -355,6 +358,29 @@ impl Store {
             Store::Defaults(_) => defaults::write_double(SEEN_KEY, secs as f64),
         }
     }
+
+    /// Your sidebar's items as a launch last read them from your settings (None: never), for the next to open on before
+    /// it reads them again; kept where the panels are: [`SIDEBAR_KEPT_KEY`] in UserDefaults, else `sidebar_items.json`
+    /// beside the panels' file.
+    pub fn sidebar_items(&self) -> Option<Vec<String>> {
+        let bytes = match self {
+            Store::None => None,
+            Store::File(p) => std::fs::read(p.with_file_name("sidebar_items.json")).ok(),
+            Store::Defaults(_) => defaults::read(SIDEBAR_KEPT_KEY),
+        }?;
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    pub fn set_sidebar_items(&self, items: &[String]) {
+        let Ok(bytes) = serde_json::to_vec(items) else { return };
+        match self {
+            Store::None => {}
+            Store::File(p) => {
+                let _ = std::fs::write(p.with_file_name("sidebar_items.json"), bytes);
+            }
+            Store::Defaults(_) => defaults::write(SIDEBAR_KEPT_KEY, &bytes),
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -503,6 +529,21 @@ mod tests {
         assert_eq!(Store::from_env(None, None), Store::Defaults(KEY.into()), "the Mac app's place");
         assert_eq!(Store::from_env(None, Some("/tmp/k/state/settings.toml".into())), Store::File("/tmp/k/state/panels.json".into()));
         assert_eq!(Store::from_env(Some("/tmp/p.json".into()), Some("/tmp/k/settings.toml".into())), Store::File("/tmp/p.json".into()));
+    }
+
+    /// The sidebar's items are kept beside the panels' file, and read back as they were; none kept, none read.
+    #[test]
+    fn the_sidebars_items_are_kept_beside_the_panels() {
+        let f = std::env::temp_dir().join(format!("next-kept-sidebar-{}", std::process::id())).join("panels.json");
+        let _ = std::fs::create_dir_all(f.parent().unwrap());
+        let _ = std::fs::remove_file(f.with_file_name("sidebar_items.json"));
+        let store = Store::File(f.clone());
+        assert_eq!(store.sidebar_items(), None, "never read");
+        let items = ["today", "needs_you", "inbox"].map(String::from);
+        store.set_sidebar_items(&items);
+        assert_eq!(store.sidebar_items().as_deref(), Some(&items[..]));
+        assert_eq!(Store::None.sidebar_items(), None);
+        let _ = std::fs::remove_dir_all(f.parent().unwrap());
     }
 
     #[cfg(target_os = "macos")]

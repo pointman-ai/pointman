@@ -1278,6 +1278,11 @@ impl Board for LiveBoard {
         self.shared.state.lock().unwrap().projects_load.clone().unwrap_or(ListLoad::Loading)
     }
 
+    /// Loading until GetConfig first answers (a failed read too: what's kept from the last launch stays in use)
+    fn config_load(&self) -> ListLoad {
+        if self.shared.state.lock().unwrap().config.is_some() { ListLoad::Loaded } else { ListLoad::Loading }
+    }
+
     fn inbox(&self) -> Vec<Thread> {
         let st = self.shared.state.lock().unwrap();
         st.inbox.iter().filter_map(|id| find(&st, id).cloned()).collect()

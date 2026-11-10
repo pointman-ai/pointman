@@ -2777,7 +2777,9 @@ impl Root {
     pub fn restore_panels(&mut self, store: Store, window: &mut Window, cx: &mut Context<Self>) {
         let saved = store.read().and_then(|b| Saved::read(&b));
         self.machines_seen_at = store.seen_at();
+        self.sidebar_kept = store.sidebar_items();
         self.panels.store = store;
+        self.refresh_rows();
         let Some(saved) = saved else { return };
         self.panels.layouts = saved.layouts.clone();
         self.panels.current = saved.current;
@@ -3873,6 +3875,34 @@ mod tests {
         let _ = std::fs::remove_file(&seen);
     }
 
+    /// A launch opens its sidebar on the items the last one read from your settings, while the board hasn't read them
+    /// yet; once it has, yours show and are kept for the next launch.
+    #[gpui::test]
+    fn the_sidebar_opens_on_its_kept_items_until_your_settings_are_read(cx: &mut TestAppContext) {
+        // a folder of its own: other tests keep their sidebar beside their panels in the temp folder
+        let dir = std::env::temp_dir().join(format!("next-panels-sidebar-kept-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let f = dir.join("panels.json");
+        let kept = ["today", "needs_you", "inbox", "pinned", "machines", "board"].map(String::from);
+        Store::File(f.clone()).set_sidebar_items(&kept);
+        let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        fixture.borrow_mut().loads.insert("config".into(), next_board::ListLoad::Loading);
+        let board: next_board::SharedBoard = fixture.clone();
+        let (root, cx) = open_on(cx, board);
+        cx.update(|window, cx| root.update(cx, |r, cx| r.restore_panels(Store::File(f.clone()), window, cx)));
+        let top = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            let rows = root.read_with(cx, |r, _| r.rows.clone());
+            rows.iter().take_while(|x| !matches!(x, sidebar::Row::Heading { .. })).map(|x| x.title().to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(top(&root, cx), ["Today", "Needs you", "Inbox", "Pinned", "Machines"], "the kept items before GetConfig");
+        // GetConfig answers: the board's own (the fixture's every row), shown and kept
+        fixture.borrow_mut().loads.remove("config");
+        root.update(cx, |r, _| r.refresh_rows());
+        assert_eq!(top(&root, cx).len(), 11, "{:?}", top(&root, cx));
+        assert_eq!(Store::File(f.clone()).sidebar_items(), Some(fixture.borrow().sidebar_items.clone()), "kept for the next launch");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The sidebar's footer (the Mac app's MacStatusFooter): Mac online while this Mac's node is, its name a button to
     /// Machines; with no node set up here, Mac offline and nothing to open.
     #[gpui::test]
@@ -3903,6 +3933,18 @@ mod tests {
         });
         draw(cx);
         assert_eq!(label(cx, super::super::A_SIDE_MAC).as_deref(), Some("Mac offline: nixos in Machines"));
+        // your avatar (the fixture's you, @james): Settings, on Account. A test window can't open Settings (no platform
+        // view for its accessibility), so this reads the ask; keys-smoke's g_settings_from_your_avatar opens the window
+        assert_eq!(label(cx, super::super::A_SIDE_ME).as_deref(), Some("Signed in as James (@james): Settings \u{203a} Account"));
+        assert_eq!(root.read_with(cx, |r, _| r.settings_asked), None);
+        let click = ActionRequest { action: A11yAction::Click, target_tree: TreeId::ROOT, target_node: NodeId(super::super::A_SIDE_ME), data: None };
+        root.update(cx, |r, cx| assert!(next_ui::a11y::Screen::act(r, &click, cx)));
+        assert_eq!(root.read_with(cx, |r, _| r.settings_asked), Some(next_settings::pages::Page::Account), "Settings, on Account");
+        // and a click on the face, as the mouse's: the same ask
+        root.update(cx, |r, _| r.settings_asked = None);
+        let face = root.read_with(cx, |r, _| r.rects.borrow().get(&super::super::A_SIDE_ME).copied()).expect("the avatar is drawn");
+        cx.simulate_click(face.center(), gpui::Modifiers::none());
+        assert_eq!(root.read_with(cx, |r, _| r.settings_asked), Some(next_settings::pages::Page::Account), "a click: Settings, on Account");
     }
 
     #[gpui::test]

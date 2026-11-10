@@ -808,8 +808,9 @@ fn g_paneldrag_every_panel(cx: &mut TestAppContext) {
     assert_eq!(kinds(&mut s), ["thread", "picker"], "Esc mid-drag: nothing moved");
 }
 
-/// 8d. full screen: ⌃⌘F puts the window in full screen and back (the View menu's Toggle Full Screen); the panels' tops
-/// stay where they were, in it and after (Next raises no panels into a toolbar, so there's no header for them to go under)
+/// 8d. full screen: ⌃⌘F puts the window in full screen and back (the View menu's Toggle Full Screen). Several panels go
+/// up into the window's header, but not in full screen: there they stay under the toolbar's band, and go up again after
+/// (MainWindow.swift's panelsReachTop; the Swift keys-smoke's 8d checks the same)
 #[gpui::test]
 fn s08d_full_screen_panels(cx: &mut TestAppContext) {
     let mut s = harness::open(cx);
@@ -826,7 +827,9 @@ fn s08d_full_screen_panels(cx: &mut TestAppContext) {
     assert!(!full(&mut s));
     s.press("ctrl+cmd+f");
     assert!(full(&mut s), "⌃⌘F: full screen");
-    assert_eq!(tops(&mut s), before, "the panels' tops stay in full screen");
+    let band = next_theme::tokens::Shell::TOOLBAR;
+    let in_full = tops(&mut s);
+    assert!(in_full.iter().zip(&before).all(|(t, b)| (t - (b + band)).abs() < 1.), "in full screen, under the band: {in_full:?}, before {before:?}");
     s.press("ctrl+cmd+f");
     assert!(!full(&mut s), "⌃⌘F again: back");
     assert_eq!(tops(&mut s), before, "and after");
@@ -2157,6 +2160,38 @@ fn g_settings_window(cx: &mut TestAppContext) {
     assert_eq!(windows(&mut s), 2, "⌘, again: the same window");
 }
 
+/// settings: the sidebar footer's avatar (MainWindow.swift:1022, your profile there) opens Settings on its Account page,
+/// clicked as agent-desktop's AXPress does; with Settings open on another page, that one window comes forward on the
+/// Account rather than a second
+#[gpui::test]
+fn g_settings_from_your_avatar(cx: &mut TestAppContext) {
+    use next_settings::pages::Page;
+    use next_ui::accesskit::{Action, ActionRequest, NodeId, TreeId};
+    let mut s = harness::open(cx);
+    let windows = |s: &mut harness::Smoke| s.cx.update(|_, cx| cx.windows().len());
+    let me = NodeId(pointman_next::root::A_SIDE_ME);
+    let label = s.nodes().into_iter().find(|(id, _)| *id == me.0).and_then(|(_, n)| n.label().map(str::to_string));
+    assert_eq!(label.as_deref(), Some("Signed in as James (@james): Settings \u{203a} Account"), "the fixture's you, in the footer");
+    assert_eq!(windows(&mut s), 1);
+    let click = ActionRequest { action: Action::Click, target_tree: TreeId::ROOT, target_node: me, data: None };
+    s.cx.update(|window, cx| next_ui::a11y::perform(cx, window, click.clone()));
+    s.draw();
+    assert_eq!(windows(&mut s), 2, "the avatar opens Settings");
+    let handle = s.cx.update(|_, cx| cx.windows().into_iter().nth(1)).expect("the Settings window");
+    let view =
+        s.cx.update(|_, cx| handle.downcast::<next_settings::SettingsView>().and_then(|h| h.entity(cx).ok())).expect("Settings' view");
+    let page = |s: &mut harness::Smoke| s.cx.update(|_, cx| view.read(cx).page());
+    assert_eq!(page(&mut s), Page::Account, "on Account");
+    // Settings goes on to another page (↓ in its sidebar), and the avatar again
+    s.cx.update(|_, cx| view.update(cx, |v, cx| v.step_page(1, cx)));
+    s.draw();
+    assert_ne!(page(&mut s), Page::Account, "Settings on another page");
+    s.cx.update(|window, cx| next_ui::a11y::perform(cx, window, click));
+    s.draw();
+    assert_eq!(windows(&mut s), 2, "again: the same window");
+    assert_eq!(page(&mut s), Page::Account, "back on Account");
+}
+
 /// tracekeep, a member's half (TraceKeep.swift): Settings › Privacy & Security, → into the page, ↓ to Traces kept for: it
 /// reads the workspace's 90 days; → changes nothing and sends nothing; ← goes back to the sidebar
 #[gpui::test]
@@ -2508,8 +2543,9 @@ fn g_settings_github_and_mcp_sheets(cx: &mut TestAppContext) {
     assert!(s.fixture.borrow().acts().is_empty(), "nothing saved or removed");
 }
 
-/// settings (rows): → into General, ↓ to Zoom, → a step up and ← back, to Notifications (above Zoom in Next) and Space
-/// turns the banners off, each written to the settings file; Esc back to the pages
+/// settings (rows): → into General, ↓ to Zoom, → a step up and ← back, ↓ to Notifications (after Zoom, as Swift's
+/// General has it: Zoom is in its first section, SettingsPageContent.swift:190-197) and Space turns the banners off,
+/// each written to the settings file; Esc back to the pages
 #[gpui::test]
 fn g_settings_rows_by_keys(cx: &mut TestAppContext) {
     use next_settings::Side;
@@ -2556,7 +2592,7 @@ fn g_settings_rows_by_keys(cx: &mut TestAppContext) {
     w.simulate_keystrokes("left");
     settle(&mut w);
     assert_eq!(Settings::load().zoom, 1.0, "← a step back");
-    to(&mut w, "general.notifications", "up");
+    to(&mut w, "general.notifications", "down");
     assert!(Settings::load().notifications);
     w.simulate_keystrokes("space");
     settle(&mut w);

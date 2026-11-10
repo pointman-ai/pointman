@@ -68,6 +68,8 @@ pub const A_SIDE: u64 = 100;
 /// the sidebar's footer: Mac online or offline (opens Machines once this Mac's node is set up), and live updates off
 pub const A_SIDE_MAC: u64 = 150;
 pub const A_SIDE_LIVE: u64 = 151;
+/// the footer's avatar: you, opening Settings on Account
+pub const A_SIDE_ME: u64 = 152;
 pub const A_SIDE_ROW: u64 = 200;
 pub const A_THREADS: u64 = 2000;
 pub const A_THREAD_ROW: u64 = 2100;
@@ -186,6 +188,8 @@ pub struct Root {
     deferred: Option<u64>,
     /// when you last looked at Machines (seconds since 1970): its panel shown or gone, as the Mac app's `sawMachines`
     pub machines_seen_at: i64,
+    /// your sidebar's items as the last launch read them from your settings, kept beside the panels (`Store`)
+    pub sidebar_kept: Option<Vec<String>>,
     /// whether a Machines panel was in the window at the last look
     machines_shown: bool,
     /// this Mac's name among your machines (agent.toml's), read once at launch by main; None: no node set up here
@@ -199,6 +203,11 @@ pub struct Root {
     pub banner_problem: Option<String>,
     /// the footer as the board has it: (this Mac's node online, live updates)
     footer: (bool, bool),
+    /// you, for the footer's avatar: your name on the board (else your handle) and your handle
+    me: Option<(String, String)>,
+    /// the page Settings was last asked for from here (your avatar asks for the Account), kept before its window opens:
+    /// a unit test's window can't open Settings (no platform window for its accessibility), so the tests read this
+    pub(crate) settings_asked: Option<next_settings::pages::Page>,
     /// Open a Reference… (⌥⌘L) while its picker is up (refs.rs)
     pub refs: Option<refs::Refs>,
     /// a click on one of its rows from the accessibility tree, opened on the next draw
@@ -309,6 +318,7 @@ impl Root {
             panels: Panels::new(),
             deferred: None,
             machines_seen_at: 0,
+            sidebar_kept: None,
             machines_shown: false,
             machine_here: None,
             banner: None,
@@ -316,6 +326,8 @@ impl Root {
             pin_undo: None,
             banner_problem: None,
             footer: (false, true),
+            me: None,
+            settings_asked: None,
             refs: None,
             refs_deferred: None,
             side_wanted: None,
@@ -357,9 +369,22 @@ impl Root {
 
     pub fn refresh_rows(&mut self) {
         let machines = next_machines::badge_of(&self.board, self.machines_seen_at) as u32;
-        self.rows = sidebar::rows(&*self.board.borrow(), &self.folded, machines);
+        self.rows = sidebar::rows(&*self.board.borrow(), self.sidebar_kept.as_deref(), &self.folded, machines);
         let b = self.board.borrow();
+        // your settings' items once read, kept for the next launch to open on
+        if b.config_load() == next_board::ListLoad::Loaded {
+            let items = b.sidebar_items();
+            if self.sidebar_kept.as_ref() != Some(&items) {
+                self.panels.store.set_sidebar_items(&items);
+                self.sidebar_kept = Some(items);
+            }
+        }
         self.footer = (sidebar::mac_online(&b.nodes(), self.machine_here.as_deref()), b.connection().live);
+        let handle = b.me();
+        self.me = b.members().into_iter().find(|m| !handle.is_empty() && m.handle == handle).map(|m| {
+            let name = if m.name.is_empty() { m.handle.clone() } else { m.name.clone() };
+            (name, m.handle)
+        });
         self.cursor = self.cursor.min(self.rows.len().saturating_sub(1));
         drop(b);
         self.say_in_view();
@@ -1664,8 +1689,9 @@ impl Root {
     }
 
     /// The Mac app's MacStatusFooter: whether this Mac's node is online, as a link to it in Machines once it's set up here;
-    /// and a sign while live updates are off (refreshing every few seconds). Its avatar (your profile) waits for profiles.
-    /// 12 by 8 pt, a hairline over it, on the foot of the sky (MainWindow.swift:1002-1031).
+    /// a sign while live updates are off (refreshing every few seconds); and your avatar, which opens Settings on Account,
+    /// the nearest Next has to the Mac app's profile (MainWindow.swift:1022). 12 by 8 pt, a hairline over it, on the foot of
+    /// the sky (MainWindow.swift:1002-1031).
     fn footer_element(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
         let (online, live) = self.footer;
@@ -1699,7 +1725,31 @@ impl Root {
             .child(div().flex_1())
             // bolt.slash: live updates unavailable
             .when(!live, |d| d.child(div().child(track(&self.rects, A_SIDE_LIVE)).child(next_theme::icon("bolt.slash").size(TypeStyle::Caption.size()).color(p.dim))))
+            // your avatar (Avatar(member: me, size: 18)): Settings on Account
+            .when_some(self.me.as_ref(), |d, (name, _)| {
+                d.child(
+                    div()
+                        .id("side-me")
+                        .flex_none()
+                        .cursor_pointer()
+                        .child(track(&self.rects, A_SIDE_ME))
+                        .child(Self::side_mark(&p, "@", name, false))
+                        .on_click(cx.listener(|r, _, _, cx| r.open_account(cx))),
+                )
+            })
             .into_any_element()
+    }
+
+    /// Your avatar's click: Settings on its Account page, the nearest Next has to the Mac app's profile. The ask is kept
+    /// first (`settings_asked`), then the window opens, but not in a unit test, whose window has no platform view for
+    /// Settings' accessibility (keys-smoke's g_settings_from_your_avatar opens the real one). Every time on Account: an
+    /// open window comes forward on it, else one opens there (`show_settings`).
+    fn open_account(&mut self, cx: &mut Context<Self>) {
+        let page = next_settings::pages::Page::Account;
+        self.settings_asked = Some(page);
+        if !cfg!(test) {
+            self.show_settings(page, cx);
+        }
     }
 
     /// The status line: the last thing said, else the board's mode (VEL-44's read-only), else the app's name.
@@ -2667,6 +2717,15 @@ impl Screen for Root {
                 nodes.push((NodeId(A_SIDE_LIVE), n));
                 kids.push(NodeId(A_SIDE_LIVE));
             }
+            // your avatar, with the Mac app's help words for it, where it goes in Next
+            if let Some((name, handle)) = &self.me {
+                let mut n = Node::new(Role::Button);
+                n.set_label(format!("Signed in as {name} (@{handle}): Settings \u{203a} Account"));
+                n.add_action(A11yAction::Click);
+                bounds(A_SIDE_ME, &mut n);
+                nodes.push((NodeId(A_SIDE_ME), n));
+                kids.push(NodeId(A_SIDE_ME));
+            }
         }
         sidebar.set_children(kids);
         bounds(A_SIDE, &mut sidebar);
@@ -2784,6 +2843,10 @@ impl Screen for Root {
             }
             (A11yAction::Decrement, A_DIVIDER) => {
                 self.step_divider(-layout::STEP, cx);
+                true
+            }
+            (A11yAction::Click, A_SIDE_ME) if self.me.is_some() => {
+                self.open_account(cx);
                 true
             }
             (A11yAction::Click, A_SIDE_MAC) if self.machine_here.is_some() => {

@@ -726,6 +726,11 @@ pub trait Board {
     fn projects_load(&self) -> ListLoad {
         ListLoad::Loaded
     }
+    /// how far your settings have got (GetConfig): until they're read, what comes from them (the sidebar's items) is
+    /// the defaults', not yours
+    fn config_load(&self) -> ListLoad {
+        ListLoad::Loaded
+    }
     /// The channels a screen shows, the first first (the open thread's, then the sidebar's): a live board lists their
     /// threads before the rest's in its first load (VEL-66). A board that has them all at once has nothing to order.
     fn load_first(&self, _channels: &[String]) {}
@@ -1995,6 +2000,10 @@ impl Board for FixtureBoard {
 
     fn projects_load(&self) -> ListLoad {
         self.load("projects")
+    }
+
+    fn config_load(&self) -> ListLoad {
+        self.load("config")
     }
 
     fn side_posts(&self, thread: &str, root: &str) -> Vec<Post> {
