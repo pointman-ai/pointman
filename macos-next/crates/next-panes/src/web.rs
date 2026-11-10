@@ -1,0 +1,580 @@
+//! A web page's view in its panel (VEL-85): a WKWebView, an NSView over GPUI's own, as the risk check found works
+//! (spike/vel29-risks, check 1: it draws, clips and scrolls; GPUI can't draw over it; it keeps the ⌘-keys; a click on
+//! GPUI doesn't take the keys back). So, as next-terminal's host does for a terminal:
+//!
+//!   - the panel's canvas places it at its bounds, clipped to what's visible, every frame (`Page::place`);
+//!   - the window's last element (`sweep`) hides a page that frame didn't draw (its panel off screen, another screen
+//!     up), and gives its keys back;
+//!   - where GPUI draws over it (a menu: next-terminal's covers) it's hidden while that's there;
+//!   - while it has the keys, a local event monitor sends the browser's ⌘-keys to it (⌘R reload, ⌘[ back, ⌘]
+//!     forward), leaves it the editing ones (⌘C ⌘V ⌘X ⌘A ⌘Z), and gives every other ⌘-key and Esc to GPUI first
+//!     (⌘W closes the panel, ⌘K the bar…), as Swift's page panel does through the responder chain;
+//!   - a click in it says so (`take_clicked`), so its panel takes GPUI's focus; a click anywhere else of the window's
+//!     takes the keys back to GPUI.
+//!
+//! Its website data is the default store, kept, so a sign-in lasts (Swift's WebPageModel). Nothing here runs in a test
+//! window: with no AppKit view to sit on, no web view is made.
+
+use gpui::{Bounds, Pixels, px};
+
+/// Where a key goes while a page has the keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyGoes {
+    /// ⌘R: the page again
+    Reload,
+    /// ⌘[: the page before
+    Back,
+    /// ⌘]: the page after
+    Forward,
+    /// to the page: typing, its fields' editing keys
+    Page,
+    /// to the app: GPUI takes the keys back first, then has this one
+    App,
+}
+
+/// AppKit's key code for Esc
+pub const ESC: u16 = 53;
+
+/// What a key does while the page has the keys: `chars` as AppKit gives them ignoring modifiers.
+pub fn key_goes(chars: &str, key_code: u16, cmd: bool, ctrl: bool, opt: bool) -> KeyGoes {
+    if key_code == ESC {
+        return KeyGoes::App;
+    }
+    if !cmd {
+        return KeyGoes::Page;
+    }
+    if ctrl || opt {
+        return KeyGoes::App;
+    }
+    let lower = chars.to_lowercase();
+    match lower.as_str() {
+        "r" => KeyGoes::Reload,
+        "[" => KeyGoes::Back,
+        "]" => KeyGoes::Forward,
+        // a field's own: copy, paste, cut, select all, undo (⇧⌘Z redo)
+        "c" | "v" | "x" | "a" | "z" => KeyGoes::Page,
+        // ⌘ and an arrow (AppKit's function-key characters): a field's line and word moves
+        s if s.chars().next().is_some_and(|c| ('\u{F700}'..='\u{F703}').contains(&c)) => KeyGoes::Page,
+        _ => KeyGoes::App,
+    }
+}
+
+/// Where a page sits, as AppKit wants it: GPUI's bounds and clip (window points, top-left), and the height of GPUI's
+/// view (AppKit counts up from its bottom unless it's flipped).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Placed {
+    pub bounds: Bounds<Pixels>,
+    pub clip: Bounds<Pixels>,
+    pub parent_h: f64,
+}
+
+fn f(p: Pixels) -> f64 {
+    f32::from(p) as f64
+}
+
+impl Placed {
+    /// the part of it that shows
+    pub fn visible(&self) -> Bounds<Pixels> {
+        self.bounds.intersect(&self.clip)
+    }
+
+    /// whether any of it shows
+    pub fn shows(&self) -> bool {
+        let v = self.visible();
+        v.size.width > px(0.) && v.size.height > px(0.)
+    }
+
+    /// the clipping view's frame in GPUI's view: (x, y, width, height)
+    pub fn clip_frame(&self, flipped: bool) -> (f64, f64, f64, f64) {
+        let v = self.visible();
+        let y = if flipped { f(v.origin.y) } else { self.parent_h - f(v.bottom()) };
+        (f(v.origin.x), y, f(v.size.width), f(v.size.height))
+    }
+
+    /// the web view's frame in the clipping view: the whole page, of which the clip shows part
+    pub fn page_frame(&self, flipped: bool) -> (f64, f64, f64, f64) {
+        let (v, b) = (self.visible(), self.bounds);
+        let y = if flipped { f(b.origin.y) - f(v.origin.y) } else { f(v.bottom()) - f(b.bottom()) };
+        (f(b.origin.x) - f(v.origin.x), y, f(b.size.width), f(b.size.height))
+    }
+}
+
+/// Whether something GPUI drew over the page this frame (a menu) is over the part that shows.
+pub fn covered(visible: Bounds<Pixels>, covers: &[Bounds<Pixels>]) -> bool {
+    covers.iter().any(|c| {
+        let i = c.intersect(&visible);
+        i.size.width > px(0.) && i.size.height > px(0.)
+    })
+}
+
+/// What the page says of itself now: the bar shows it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Shown {
+    pub title: String,
+    /// where it is now (after links followed); empty before it's made
+    pub url: String,
+    pub loading: bool,
+    pub back: bool,
+    pub forward: bool,
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use std::cell::{Cell, RefCell};
+    use std::ptr::NonNull;
+    use std::rc::{Rc, Weak};
+
+    use gpui::{Bounds, IntoElement, Pixels, Window, canvas, deferred, prelude::*};
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2::{MainThreadMarker, MainThreadOnly};
+    use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSResponder, NSView, NSWindow, NSWorkspace};
+    use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest};
+    use objc2_web_kit::{WKWebView, WKWebViewConfiguration, WKWebsiteDataStore};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    use super::{KeyGoes, Placed, Shown, key_goes};
+
+    thread_local! {
+        /// every page made, for the frame's sweep and the key monitor
+        static PAGES: RefCell<Vec<Weak<Page>>> = const { RefCell::new(vec![]) };
+        /// the frame being drawn (`sweep` ends one)
+        static FRAME: Cell<u64> = const { Cell::new(0) };
+        /// the key and click monitor, made with the first page (kept for good)
+        static MONITOR: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
+    }
+
+    /// GPUI's own NSView in `window`. None off AppKit's main thread: GPUI's tests run elsewhere, and their windows have
+    /// no platform window behind them (asking one panics), as next-terminal's `native` says.
+    pub fn gpui_view(window: &Window) -> Option<&'static NSView> {
+        MainThreadMarker::new()?;
+        let h = HasWindowHandle::window_handle(window).ok()?;
+        match h.as_raw() {
+            RawWindowHandle::AppKit(a) => Some(unsafe { &*(a.ns_view.as_ptr() as *const NSView) }),
+            _ => None,
+        }
+    }
+
+    fn rect((x, y, w, h): (f64, f64, f64, f64)) -> NSRect {
+        NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
+    }
+
+    /// whether the window's first responder is `v` or a view inside it
+    fn is_responder(w: &NSWindow, v: &NSView) -> bool {
+        w.firstResponder().is_some_and(|r: Retained<NSResponder>| {
+            let any: &AnyObject = &r;
+            any.downcast_ref::<NSView>().is_some_and(|view| std::ptr::eq(view, v) || view.isDescendantOf(v))
+        })
+    }
+
+    struct Views {
+        clip: Retained<NSView>,
+        web: Retained<WKWebView>,
+        gpui: Retained<NSView>,
+    }
+
+    /// One page's web view: made the first time it's placed, loading `url`; gone with the last handle.
+    pub struct Page {
+        url: String,
+        views: RefCell<Option<Views>>,
+        drawn: Cell<u64>,
+        /// where this frame put it
+        placed: Cell<Option<Placed>>,
+        /// where its views were last set
+        set: Cell<Option<Placed>>,
+        hidden: Cell<bool>,
+        covered: Cell<bool>,
+        clicked: Cell<bool>,
+    }
+
+    impl Page {
+        pub fn new(url: &str) -> Rc<Page> {
+            let p = Rc::new(Page {
+                url: url.to_string(),
+                views: RefCell::new(None),
+                drawn: Cell::new(u64::MAX),
+                placed: Cell::new(None),
+                set: Cell::new(None),
+                hidden: Cell::new(true),
+                covered: Cell::new(false),
+                clicked: Cell::new(false),
+            });
+            PAGES.with(|ps| {
+                let mut ps = ps.borrow_mut();
+                ps.retain(|w| w.strong_count() > 0);
+                ps.push(Rc::downgrade(&p));
+            });
+            p
+        }
+
+        fn make(&self, gpui: &NSView) -> Option<Views> {
+            let mtm = MainThreadMarker::new()?;
+            monitor(mtm);
+            unsafe {
+                let config = WKWebViewConfiguration::new(mtm);
+                config.setWebsiteDataStore(&WKWebsiteDataStore::defaultDataStore(mtm));
+                let web = WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), rect((0., 0., 100., 100.)), &config);
+                web.setAllowsBackForwardNavigationGestures(true);
+                if let Some(url) = NSURL::URLWithString(&NSString::from_str(&self.url)) {
+                    web.loadRequest(&NSURLRequest::requestWithURL(&url));
+                }
+                let clip = NSView::initWithFrame(NSView::alloc(mtm), rect((0., 0., 1., 1.)));
+                clip.setClipsToBounds(true);
+                clip.setHidden(true);
+                clip.addSubview(&web);
+                gpui.addSubview(&clip);
+                Some(Views { clip, web, gpui: Retained::retain(gpui as *const NSView as *mut NSView)? })
+            }
+        }
+
+        /// At `bounds` (window points, top-left), clipped to `clip`, over `gpui`: the panel's paint, each frame.
+        pub fn place(&self, gpui: &NSView, bounds: Bounds<Pixels>, clip: Bounds<Pixels>) {
+            if self.views.borrow().is_none() {
+                let made = self.make(gpui);
+                *self.views.borrow_mut() = made;
+            }
+            self.drawn.set(FRAME.with(|f| f.get()));
+            self.placed.set(Some(Placed { bounds, clip, parent_h: gpui.bounds().size.height }));
+            self.apply();
+        }
+
+        /// Something of GPUI's is over it this frame (a menu): hidden while it's there, shown again once it's gone.
+        pub fn set_covered(&self, on: bool) {
+            self.covered.set(on);
+            if self.drawn.get() == FRAME.with(|f| f.get()) {
+                self.apply();
+            }
+        }
+
+        /// Shown where it was placed, unless none of it shows or something's over it.
+        fn apply(&self) {
+            let Some(now) = self.placed.get() else { return };
+            if !now.shows() || self.covered.get() {
+                self.hide();
+                return;
+            }
+            if self.set.get() == Some(now) && !self.hidden.get() {
+                return;
+            }
+            let views = self.views.borrow();
+            let Some(v) = views.as_ref() else { return };
+            let flipped = v.gpui.isFlipped();
+            v.clip.setFrame(rect(now.clip_frame(flipped)));
+            v.web.setFrame(rect(now.page_frame(flipped)));
+            v.clip.setHidden(false);
+            self.set.set(Some(now));
+            self.hidden.set(false);
+        }
+
+        /// Off the window: it stops showing, and if it had the keys, GPUI's view has them again.
+        pub fn hide(&self) {
+            if self.hidden.get() {
+                return;
+            }
+            self.give_back();
+            if let Some(v) = self.views.borrow().as_ref() {
+                v.clip.setHidden(true);
+            }
+            self.hidden.set(true);
+        }
+
+        fn web(&self) -> Option<Retained<WKWebView>> {
+            self.views.borrow().as_ref().map(|v| v.web.clone())
+        }
+
+        pub fn reload(&self) {
+            if let Some(w) = self.web() {
+                unsafe { w.reload() };
+            }
+        }
+
+        pub fn back(&self) {
+            if let Some(w) = self.web() {
+                unsafe { w.goBack() };
+            }
+        }
+
+        pub fn forward(&self) {
+            if let Some(w) = self.web() {
+                unsafe { w.goForward() };
+            }
+        }
+
+        /// The page in the browser: where it is now, else where it started.
+        pub fn open_in_browser(&self) {
+            let now = self.shown().url;
+            let url = if now.is_empty() { self.url.clone() } else { now };
+            if let Some(u) = NSURL::URLWithString(&NSString::from_str(&url)) {
+                NSWorkspace::sharedWorkspace().openURL(&u);
+            }
+        }
+
+        pub fn shown(&self) -> Shown {
+            let Some(w) = self.web() else { return Shown::default() };
+            unsafe {
+                Shown {
+                    title: w.title().map(|t| t.to_string()).unwrap_or_default(),
+                    url: w.URL().and_then(|u| u.absoluteString()).map(|s| s.to_string()).unwrap_or_default(),
+                    loading: w.isLoading(),
+                    back: w.canGoBack(),
+                    forward: w.canGoForward(),
+                }
+            }
+        }
+
+        /// The page takes the keys: AppKit's first responder (its panel took GPUI's focus).
+        pub fn take_keys(&self) {
+            if self.hidden.get() {
+                return;
+            }
+            if let Some(v) = self.views.borrow().as_ref()
+                && let Some(w) = v.web.window()
+                && !is_responder(&w, &v.web)
+            {
+                w.makeFirstResponder(Some(&v.web));
+            }
+        }
+
+        /// GPUI's view takes the keys back, if the page has them.
+        pub fn give_back(&self) {
+            if let Some(v) = self.views.borrow().as_ref()
+                && let Some(w) = v.web.window()
+                && is_responder(&w, &v.web)
+            {
+                w.makeFirstResponder(Some(&v.gpui));
+            }
+        }
+
+        pub fn has_keys(&self) -> bool {
+            self.views.borrow().as_ref().is_some_and(|v| v.web.window().is_some_and(|w| is_responder(&w, &v.web)))
+        }
+
+        /// off the window now (not drawn last frame, under a menu, or not made yet)
+        pub fn is_hidden(&self) -> bool {
+            self.hidden.get()
+        }
+
+        /// Whether it was clicked since last asked (its panel takes the focus then).
+        pub fn take_clicked(&self) -> bool {
+            self.clicked.replace(false)
+        }
+
+        /// whether a click at `at` (window points, AppKit's) in `window` lands on it
+        fn under(&self, window: &NSWindow, at: NSPoint) -> bool {
+            let views = self.views.borrow();
+            let Some(v) = views.as_ref() else { return false };
+            if self.hidden.get() || v.clip.window().is_none_or(|w| !std::ptr::eq(&*w, window)) {
+                return false;
+            }
+            let p = v.clip.convertPoint_fromView(at, None);
+            let b = v.clip.bounds();
+            p.x >= 0. && p.y >= 0. && p.x < b.size.width && p.y < b.size.height
+        }
+
+        fn is_on(&self, gpui: &NSView) -> bool {
+            self.views.borrow().as_ref().is_some_and(|v| std::ptr::eq(&*v.gpui, gpui))
+        }
+    }
+
+    impl Drop for Page {
+        fn drop(&mut self) {
+            if let Some(v) = self.views.borrow_mut().take() {
+                if let Some(w) = v.web.window()
+                    && is_responder(&w, &v.web)
+                {
+                    w.makeFirstResponder(Some(&v.gpui));
+                }
+                unsafe { v.web.stopLoading() };
+                v.clip.removeFromSuperview();
+            }
+        }
+    }
+
+    fn live() -> Vec<Rc<Page>> {
+        PAGES.with(|ps| {
+            let mut ps = ps.borrow_mut();
+            ps.retain(|w| w.strong_count() > 0);
+            ps.iter().filter_map(Weak::upgrade).collect()
+        })
+    }
+
+    /// Ends a frame of the window GPUI's view `gpui` is in: a page there this frame didn't draw is hidden.
+    pub fn sweep_view(gpui: &NSView) {
+        let frame = FRAME.with(|f| f.get());
+        for p in live() {
+            if p.is_on(gpui) && p.drawn.get() != frame {
+                p.hide();
+            }
+        }
+        FRAME.with(|f| f.set(frame.wrapping_add(1)));
+    }
+
+    /// The window's last element: a page this frame didn't draw comes off it.
+    pub fn sweep() -> impl IntoElement {
+        deferred(
+            canvas(
+                |_, _, _| (),
+                |_, _, window, _| {
+                    if let Some(v) = gpui_view(window) {
+                        sweep_view(v);
+                    }
+                },
+            )
+            .absolute()
+            .size_0(),
+        )
+        .with_priority(usize::MAX)
+    }
+
+    /// Keys and clicks, before AppKit sends them on: see the module's words.
+    fn monitor(mtm: MainThreadMarker) {
+        if MONITOR.with(|m| m.borrow().is_some()) {
+            return;
+        }
+        let block = block2::RcBlock::new(move |ev: NonNull<NSEvent>| -> *mut NSEvent {
+            let e = unsafe { ev.as_ref() };
+            let Some(window) = e.window(mtm) else { return ev.as_ptr() };
+            let pages = live();
+            match e.r#type() {
+                NSEventType::KeyDown => {
+                    let Some(p) = pages.iter().find(|p| p.has_keys()) else { return ev.as_ptr() };
+                    let m = e.modifierFlags();
+                    let chars = e.charactersIgnoringModifiers().map(|s| s.to_string()).unwrap_or_default();
+                    let goes = key_goes(
+                        &chars,
+                        e.keyCode(),
+                        m.contains(NSEventModifierFlags::Command),
+                        m.contains(NSEventModifierFlags::Control),
+                        m.contains(NSEventModifierFlags::Option),
+                    );
+                    match goes {
+                        KeyGoes::Reload => p.reload(),
+                        KeyGoes::Back => p.back(),
+                        KeyGoes::Forward => p.forward(),
+                        KeyGoes::Page => return ev.as_ptr(),
+                        KeyGoes::App => {
+                            p.give_back();
+                            return ev.as_ptr();
+                        }
+                    }
+                    std::ptr::null_mut()
+                }
+                NSEventType::LeftMouseDown | NSEventType::RightMouseDown => {
+                    let at = e.locationInWindow();
+                    match pages.iter().find(|p| p.under(&window, at)) {
+                        Some(p) => p.clicked.set(true),
+                        None => {
+                            for p in pages.iter().filter(|p| p.has_keys()) {
+                                p.give_back();
+                            }
+                        }
+                    }
+                    ev.as_ptr()
+                }
+                _ => ev.as_ptr(),
+            }
+        });
+        let mask = NSEventMask::KeyDown | NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown;
+        let m = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &block) };
+        MONITOR.with(|slot| *slot.borrow_mut() = m);
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub use mac::{Page, gpui_view, sweep, sweep_view};
+
+/// Off the Mac: a page with no view.
+#[cfg(not(target_os = "macos"))]
+mod other {
+    use std::rc::Rc;
+
+    use super::Shown;
+
+    pub struct Page;
+
+    impl Page {
+        pub fn new(_: &str) -> Rc<Page> {
+            Rc::new(Page)
+        }
+        pub fn set_covered(&self, _: bool) {}
+        pub fn hide(&self) {}
+        pub fn reload(&self) {}
+        pub fn back(&self) {}
+        pub fn forward(&self) {}
+        pub fn open_in_browser(&self) {}
+        pub fn shown(&self) -> Shown {
+            Shown::default()
+        }
+        pub fn take_keys(&self) {}
+        pub fn give_back(&self) {}
+        pub fn has_keys(&self) -> bool {
+            false
+        }
+        pub fn is_hidden(&self) -> bool {
+            true
+        }
+        pub fn take_clicked(&self) -> bool {
+            false
+        }
+    }
+
+    pub fn sweep() -> impl gpui::IntoElement {
+        gpui::div()
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub use other::{Page, sweep};
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Bounds, point, px, size};
+
+    use super::*;
+
+    fn b(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
+        Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
+    }
+
+    #[test]
+    fn the_browsers_keys_go_to_the_page_the_apps_to_the_app() {
+        assert_eq!(key_goes("r", 15, true, false, false), KeyGoes::Reload);
+        assert_eq!(key_goes("[", 33, true, false, false), KeyGoes::Back);
+        assert_eq!(key_goes("]", 30, true, false, false), KeyGoes::Forward);
+        assert_eq!(key_goes("R", 15, true, false, false), KeyGoes::Reload, "⇧⌘R too");
+        for k in ["c", "v", "x", "a", "z", "Z"] {
+            assert_eq!(key_goes(k, 0, true, false, false), KeyGoes::Page, "⌘{k}: the page's field");
+        }
+        assert_eq!(key_goes("\u{F702}", 123, true, false, false), KeyGoes::Page, "⌘←: a field's line start");
+        for k in ["w", "k", "1", "t", "f", "=", "-", "0", "o"] {
+            assert_eq!(key_goes(k, 0, true, false, false), KeyGoes::App, "⌘{k}: the app's");
+        }
+        assert_eq!(key_goes("r", 15, true, true, false), KeyGoes::App, "⌃⌘R isn't reload");
+        assert_eq!(key_goes("[", 33, true, false, true), KeyGoes::App, "⌥⌘[ isn't back");
+        assert_eq!(key_goes("\u{1b}", ESC, false, false, false), KeyGoes::App, "Esc leaves the page");
+        assert_eq!(key_goes("j", 38, false, false, false), KeyGoes::Page, "typing");
+        assert_eq!(key_goes("r", 15, false, false, false), KeyGoes::Page, "r alone is typing");
+    }
+
+    #[test]
+    fn a_page_sits_in_its_clip_counted_from_the_bottom_unless_flipped() {
+        // a 400×300 page at (100, 50), its top 20 under the panel's strip: 280 of it shows, in an 800-high window
+        let p = Placed { bounds: b(100., 50., 400., 300.), clip: b(0., 70., 800., 730.), parent_h: 800. };
+        assert!(p.shows());
+        assert_eq!(p.visible(), b(100., 70., 400., 280.));
+        assert_eq!(p.clip_frame(false), (100., 800. - 350., 400., 280.), "AppKit counts up from the bottom");
+        assert_eq!(p.page_frame(false), (0., 0., 400., 300.), "the whole page, its top past the clip's");
+        assert_eq!(p.clip_frame(true), (100., 70., 400., 280.));
+        assert_eq!(p.page_frame(true), (0., -20., 400., 300.));
+        let gone = Placed { bounds: b(100., 50., 400., 300.), clip: b(0., 400., 800., 400.), parent_h: 800. };
+        assert!(!gone.shows(), "scrolled out of its clip");
+    }
+
+    #[test]
+    fn only_what_overlaps_the_page_covers_it() {
+        let page = b(100., 100., 400., 300.);
+        assert!(!covered(page, &[]));
+        assert!(!covered(page, &[b(0., 0., 100., 100.), b(500., 100., 50., 50.)]), "beside it, touching");
+        assert!(covered(page, &[b(0., 0., 100., 100.), b(450., 380., 100., 100.)]), "a menu over its corner");
+    }
+}

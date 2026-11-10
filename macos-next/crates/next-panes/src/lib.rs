@@ -14,7 +14,9 @@
 pub mod blocks;
 pub mod content;
 pub mod inputs;
+pub mod one;
 pub mod slot;
+pub mod web;
 pub mod tiles;
 
 use std::cell::RefCell;
@@ -102,11 +104,23 @@ pub struct PanesView {
     polling: bool,
     /// the board's version when its panes were last read
     seen_version: u64,
+    /// a panel of its own showing one pane (VEL-89, one.rs): its spec as kept, with the pane's id once found. None: the
+    /// Extensions panel, its bar and tiles
+    one: Option<serde_json::Map<String, serde_json::Value>>,
+    /// what came of asking the board to open the spec's pane while none it lists is it: None, not asked
+    asked: Option<Result<(), String>>,
 }
 
 /// The pane area: Linear's pane open first (the fixture's first), the rest in the bar to open.
 pub fn view(board: SharedBoard, cx: &mut App) -> Entity<PanesView> {
     cx.new(|cx| PanesView::new(board, cx))
+}
+
+/// One extension's pane in a panel of its own (VEL-89), as the Mac app's `.pane` panel: the board's pane its spec is
+/// (one.rs), drawn without the Extensions panel's bar or a strip of its own, as the panel's bar names it. Until the
+/// board lists it, the board is asked once to open it (Swift's pane panel asks core once it's shown).
+pub fn one_view(board: SharedBoard, spec: serde_json::Map<String, serde_json::Value>, cx: &mut App) -> Entity<PanesView> {
+    cx.new(|cx| PanesView::one(board, spec, cx))
 }
 
 impl PanesView {
@@ -139,6 +153,93 @@ impl PanesView {
             scrolls: Default::default(),
             polling: false,
             seen_version: 0,
+            one: None,
+            asked: None,
+        }
+    }
+}
+
+// ---- one pane in a panel of its own (VEL-89)
+impl PanesView {
+    /// See `one_view`.
+    pub fn one(board: SharedBoard, spec: serde_json::Map<String, serde_json::Value>, cx: &mut Context<Self>) -> PanesView {
+        let mut v = PanesView::new(board, cx);
+        v.tiles = Tiles::new();
+        v.one = Some(spec);
+        v.find_one();
+        v
+    }
+
+    /// Its spec as a layout keeps it (one.rs), with the pane's id once it's found; None for the Extensions panel.
+    pub fn spec(&self) -> Option<serde_json::Map<String, serde_json::Value>> {
+        self.one.clone()
+    }
+
+    /// The pane it shows, once the board lists it.
+    pub fn shown_pane(&self) -> Option<&Pane> {
+        match self.tiles.tile(self.tiles.focused).map(|t| &t.content) {
+            Some(Content::Extension(p)) => Some(p),
+            _ => None,
+        }
+    }
+
+    /// Its name: its pane's title once listed, else its extension's (Swift's paneTitle); the Extensions panel's,
+    /// "Extensions".
+    pub fn title(&self) -> String {
+        match (&self.one, self.shown_pane()) {
+            (None, _) => "Extensions".into(),
+            (Some(_), Some(p)) => content::title(p),
+            (Some(s), None) => one::title(s),
+        }
+    }
+
+    /// What's up with its pane, said beside its name: opening, away, closed, or why it couldn't be asked for.
+    pub fn note(&self) -> Option<String> {
+        self.one.as_ref()?;
+        match self.shown_pane() {
+            Some(p) if content::is_away(p) => Some("away: as it was".into()),
+            Some(p) => content::closed_words(p).or_else(|| content::is_opening(p).then(|| "opening…".into())),
+            None => match &self.asked {
+                Some(Err(why)) => Some(why.clone()),
+                _ => Some("opening…".into()),
+            },
+        }
+    }
+
+    /// What its panel's bar names under its name (Swift's PanelTitles.subtitle): what's up with it, else the agent
+    /// that opened it (not you), else its machine.
+    pub fn subtitle(&self) -> Option<String> {
+        self.note().or_else(|| {
+            let p = self.shown_pane()?;
+            let me = self.board.borrow().me();
+            let by = p.opened_by.as_option().map(|m| m.name.clone()).filter(|n| !n.is_empty() && *n != me);
+            by.map(|n| format!("@{n}")).or_else(|| p.machine.as_option().map(|m| m.name.clone()).filter(|n| !n.is_empty()))
+        })
+    }
+
+    /// Whether it shows this pane (by id, else its extension and open).
+    pub fn shows(&self, p: &Pane) -> bool {
+        self.one.as_ref().is_some_and(|s| one::same(s, p))
+    }
+
+    /// Its spec's pane among the board's, into its one tile, the spec taking the pane's id; none listed: the board is
+    /// asked once to open it.
+    fn find_one(&mut self) {
+        let Some(spec) = self.one.clone() else { return };
+        match one::find(&spec, &self.available).cloned() {
+            Some(p) => {
+                if let (Some(s), Some(id)) = (self.one.as_mut(), p.id.clone()) {
+                    s.insert("id".into(), serde_json::Value::String(id));
+                }
+                let t = self.tiles.focused;
+                self.tiles.set_content(t, Content::Extension(p));
+            }
+            None if self.asked.is_none() => {
+                let mut ask = spec.clone();
+                ask.remove("id");
+                self.asked = Some(self.board.borrow_mut().open_pane(&ask));
+            }
+            None => {}
         }
     }
 }
@@ -386,6 +487,8 @@ impl PanesView {
         let base = A_TILE0 + s * 10;
         let focused = id == self.tiles.focused;
         let alone = self.tiles.count() == 1;
+        // a panel of its own (VEL-89): the panel's bar names it and its frame marks the keys, so no strip or frame here
+        let lone = self.one.is_some();
         let (title, note, body) = match &t.content {
             Content::Empty | Content::Host(_) => ("New pane".to_string(), None, None),
             Content::Extension(pane) => {
@@ -445,6 +548,13 @@ impl PanesView {
             }));
         let mut main = div().id(("tile-body", id as usize)).relative().flex_1().min_h_0().overflow_hidden().p_2();
         match body {
+            None if lone => {
+                let why = match &self.asked {
+                    Some(Err(why)) => format!("Couldn't open it: {why}"),
+                    _ => "Opening…".into(),
+                };
+                main = main.child(note_text(&p, why));
+            }
             None => {
                 main = main.child(note_text(&p, "Empty: open a pane from the bar above.".into()));
             }
@@ -518,12 +628,14 @@ impl PanesView {
             .overflow_hidden()
             // as a panel (PanelsView.swift's PanelFrame): rounded 12, its own sky, the theme's edge, or the keys' mark in
             // the chrome at 1.5
-            .rounded(pt(Radius::CARD))
-            .bg(sky(&p))
-            .border(px(if focused { Parts::KEYS_EDGE } else { 1. }))
-            .border_color(if focused { p.chrome } else { p.edge })
+            .when(!lone, |d| {
+                d.rounded(pt(Radius::CARD))
+                    .bg(sky(&p))
+                    .border(px(if focused { Parts::KEYS_EDGE } else { 1. }))
+                    .border_color(if focused { p.chrome } else { p.edge })
+            })
             .child(track(&self.rects, base + T_TILE))
-            .child(header)
+            .when(!lone, |d| d.child(header))
             .child(main)
             .on_mouse_down(MouseButton::Left, cx.listener(move |v, _, window, cx| {
                 window.focus(&v.focus);
@@ -657,6 +769,9 @@ impl PanesView {
             .collect();
         for (t, p) in fresh {
             self.tiles.set_content(t, Content::Extension(p));
+        }
+        if self.one.is_some() && self.shown_pane().is_none() {
+            self.find_one();
         }
     }
 
@@ -1033,8 +1148,8 @@ impl Render for PanesView {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
             .child(track(&self.rects, A_ROOT))
-            .child(self.bar(cx))
-            .child(div().flex_1().min_h_0().p(pt(Parts::PANEL_GAP)).child(area))
+            .when(self.one.is_none(), |d| d.child(self.bar(cx)))
+            .child(div().flex_1().min_h_0().when(self.one.is_none(), |d| d.p(pt(Parts::PANEL_GAP))).child(area))
     }
 }
 
@@ -1795,5 +1910,77 @@ mod tests {
         assert_eq!(at(&v, cx), None, "Tab finds nothing to stop on");
         v.update(cx, |v, cx| v.press(v.tiles.focused, Control::Button { block: "go".into(), button: "ship".into() }, None, cx));
         assert!(fx.borrow().pane_inputs.is_empty(), "nothing goes to a machine that's away");
+    }
+
+    fn lone(spec: serde_json::Value, cx: &mut TestAppContext) -> (Entity<PanesView>, Rc<RefCell<next_board::FixtureBoard>>, &mut gpui::VisualTestContext) {
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let fx = Rc::new(RefCell::new(next_board::FixtureBoard::new()));
+        let board: SharedBoard = fx.clone();
+        let spec = spec.as_object().cloned().unwrap();
+        let (v, cx) = cx.add_window_view(move |_, cx| PanesView::one(board, spec, cx));
+        (v, fx, cx)
+    }
+
+    #[gpui::test]
+    fn a_panel_of_its_own_shows_the_one_pane_its_spec_is_with_no_bar_or_strip(cx: &mut TestAppContext) {
+        let (v, fx, cx) = lone(serde_json::json!({"extension": "github", "open": "view", "target": {}}), cx);
+        draw(&v, cx);
+        v.read_with(cx, |v, _| {
+            assert_eq!(v.shown_pane().and_then(|p| p.id.as_deref()), Some("pane_2"));
+            assert_eq!(v.title(), "GitHub");
+            assert_eq!(v.note(), None);
+            assert_eq!(v.spec().and_then(|s| s.get("id").cloned()), Some(serde_json::json!("pane_2")), "kept with its pane's id");
+            assert_eq!(v.tiles.count(), 1);
+        });
+        assert!(fx.borrow().panes_asked.is_empty(), "a listed pane isn't asked for");
+        let frag = v.read_with(cx, |v, cx| v.fragment(cx));
+        let labels: Vec<String> = frag.nodes.iter().filter_map(|(_, n)| n.label().map(str::to_string)).collect();
+        assert!(!labels.iter().any(|l| l.starts_with("Open ") || l.starts_with("Close:") || l == "Split right"), "no bar, no strip: {labels:?}");
+        assert!(frag.nodes.iter().any(|(i, _)| (A_BLOCK0..A_END).contains(&i.0)), "its blocks are in the tree");
+    }
+
+    #[gpui::test]
+    fn a_pane_not_listed_is_asked_for_once_and_shown_when_it_comes(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let fx = Rc::new(RefCell::new(next_board::FixtureBoard::new()));
+        let board: SharedBoard = fx.clone();
+        let spec = serde_json::json!({"extension": "screen", "open": "live", "target": {"display": "main"}, "id": "pane_77"});
+        // made, not drawn yet: the board's been asked, and the pane isn't listed yet
+        let v = cx.update(|cx| one_view(board, spec.as_object().cloned().unwrap(), cx));
+        v.read_with(cx, |v, _| {
+            assert!(v.shown_pane().is_none());
+            assert_eq!(v.title(), "Screen", "its extension's name until it's listed");
+            assert_eq!(v.note().as_deref(), Some("opening…"));
+        });
+        // each draw reads the board anew: the pane it asked for is listed now
+        for _ in 0..3 {
+            v.update(cx, |v, cx| v.prepare_inputs(cx));
+        }
+        let asked = fx.borrow().panes_asked.clone();
+        assert_eq!(asked.len(), 1, "asked once, however often it's drawn");
+        assert_eq!(serde_json::Value::Object(asked[0].clone()), serde_json::json!({"extension": "screen", "open": "live", "target": {"display": "main"}}),
+            "Swift's spec as it was kept, without the old pane's id");
+        v.read_with(cx, |v, _| {
+            assert_eq!(v.shown_pane().and_then(|p| p.id.as_deref()), Some("pane_101"));
+            assert_eq!(v.title(), "screen live");
+            assert_eq!(v.note(), None);
+            assert_eq!(v.spec().and_then(|s| s.get("id").cloned()), Some(serde_json::json!("pane_101")));
+        });
+    }
+
+    #[gpui::test]
+    fn a_pane_the_board_wont_open_says_why(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let fx = Rc::new(RefCell::new(next_board::FixtureBoard::new()));
+        fx.borrow_mut().open_refuse = Some("Writes go to the scratch thread only.".into());
+        let board: SharedBoard = fx.clone();
+        let spec = serde_json::json!({"extension": "screen", "open": "live"}).as_object().cloned().unwrap();
+        let (v, cx) = cx.add_window_view(move |_, cx| PanesView::one(board, spec, cx));
+        draw(&v, cx);
+        v.read_with(cx, |v, _| {
+            assert_eq!(v.note().as_deref(), Some("Writes go to the scratch thread only."));
+            assert!(v.shown_pane().is_none());
+        });
+        assert!(fx.borrow().panes_asked.is_empty());
     }
 }

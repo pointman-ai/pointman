@@ -11,6 +11,8 @@ pub mod kept;
 pub mod layout;
 pub mod links;
 pub mod menus;
+/// a web page in a panel (VEL-85)
+pub mod page;
 pub mod root;
 pub mod sidebar;
 /// `POINTMAN_NEXT_STILLS`: each window's still on SIGUSR1 (VEL-76): main.rs listens

@@ -11,6 +11,8 @@ mod copies;
 mod create;
 mod file_writes;
 mod files;
+mod layout;
+mod pane_open;
 pub mod local;
 mod mcp_writes;
 mod media;
@@ -110,6 +112,8 @@ enum Want {
     File(String),
     /// posts, threads, files and tasks with these words (SearchPosts; search.rs)
     Search(String),
+    /// this device's layout in core (GetPaneLayout; layout.rs)
+    Layout,
     Stop,
 }
 
@@ -203,6 +207,8 @@ struct State {
     files: HashMap<String, files::Read>,
     /// the last few searches, by their words (search.rs)
     searches: search::Searches,
+    /// this device's layout in core, and what agents changed in it (layout.rs)
+    layout: layout::Layout,
 }
 
 struct Shared {
@@ -758,7 +764,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
                         let _ = device_of(shared, &c);
                     });
                 }
-                for w in [Want::Workspace, Want::Secrets, Want::Config, Want::Pins, Want::Follows, Want::Extensions] {
+                for w in [Want::Workspace, Want::Secrets, Want::Config, Want::Pins, Want::Follows, Want::Extensions, Want::Layout] {
                     let c = client.clone();
                     s.spawn(move || {
                         if let Err(e) = serve(shared, &c, &w) {
@@ -788,6 +794,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::Pins => pins::pins_of(shared, client),
         Want::Today => today::today_of(shared, client),
         Want::Follows => writes::follows_of(shared, client),
+        Want::Layout => layout::read(shared, client),
         Want::PostThread(p) => settings::post_thread_of(shared, client, p),
         Want::Lists => lists(shared, client),
         Want::Threads(c) => threads(shared, client, c),
@@ -1130,6 +1137,8 @@ fn apply(shared: &Shared, event: pb::Event) {
             shared.state.lock().unwrap().controlled.take(&c, next_board::unix_now());
             shared.changed();
         }
+        // this device's layout, after an agent arranged it or another device that shares it saved (layout.rs)
+        Some(P::LayoutUpdated(l)) => layout::updated(shared, l.layout.as_option().and_then(|l| serde_json::to_value(l).ok())),
         // a held trace's run did more, or one started or ended: its newest page again
         Some(P::RunEvents(_)) => traces::heard(shared, Some(thread.as_str()).filter(|t| !t.is_empty())),
         Some(P::RunUpdated(r)) => {
@@ -2043,6 +2052,26 @@ impl Board for LiveBoard {
     /// GetPost answered, with no thread: gone, or not yours to see
     fn post_gone(&self, post: &str) -> bool {
         matches!(self.shared.state.lock().unwrap().post_threads.get(post), Some(None))
+    }
+
+    // dd-panes
+    fn take_arranged(&mut self) -> Vec<next_board::arranged::Arranged> {
+        layout::take(&self.shared)
+    }
+
+    /// Only with every write allowed: the layout is no thread's (its client holds it back too, guard.rs).
+    fn arranged_closed(&mut self, spec: &serde_json::Map<String, Value>) {
+        if self.writes == Writes::All {
+            layout::closed(&self.shared, &self.client, spec);
+        }
+    }
+
+    /// CreatePane, on the writer (pane_open.rs): an extension's pane belongs to no thread, so only with every write.
+    fn open_pane(&mut self, spec: &serde_json::Map<String, Value>) -> Result<(), String> {
+        if let Some(why) = self.withheld("an extension's pane", None) {
+            return Err(why);
+        }
+        pane_open::open(&self.shared, &self.client, spec)
     }
 
     // dd-tasks

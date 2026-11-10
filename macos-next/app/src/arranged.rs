@@ -1,0 +1,550 @@
+//! An agent arranges this Mac's screen (VEL-85; docs/dev/panes.md, "Agents drive panes"; Swift's LayoutSync). What
+//! it opens in this device's layout (open_pane: a web page, a thread, a project, one of the lists, a shell, an
+//! extension's pane, a file, a task) opens here in a panel of its own beside the panels, beside the thread it names
+//! when a panel shows that thread; what it closes (close_pane) closes that panel. The panel you're in keeps the focus
+//! and the keys. A panel an agent opened that you close goes from core's layout too (`Board::arranged_closed`), so
+//! the agent's read_pane_layout says what's on your screen. Your settings say whether agents may at all (next-live
+//! holds back what they don't allow).
+//!
+//! Which panel was opened for which pane is this window's, kept beside it (`Opened`), not saved: after a relaunch the
+//! layout core read at launch is what's there already, and nothing opens again.
+
+use std::collections::{HashMap, HashSet};
+
+use gpui::{Context, Entity, Global, Window, WindowId};
+use next_board::arranged::{self as layout, Arranged};
+use serde_json::{Map, Value, json};
+
+use super::*;
+use crate::page::{PageEvent, PagePanel, PageSpec, web_link};
+
+/// One panel opened here for an agent's pane.
+#[derive(Clone, Debug)]
+struct Entry {
+    /// what the pane is (`arranged::key`)
+    key: String,
+    /// its panel's key (`panel:7`)
+    panel: String,
+    /// the pane as the layout had it
+    spec: Map<String, Value>,
+}
+
+/// The panels opened for agents' panes, window by window.
+#[derive(Default)]
+struct Opened(HashMap<WindowId, Vec<Entry>>);
+
+impl Global for Opened {}
+
+/// What an agent's pane opens as here.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Opens {
+    /// a web page: `{kind: "page", url, thread?}`
+    Page(Map<String, Value>),
+    /// one of the app's own panels, as the Mac app keeps its content (kept.rs reads it)
+    Own(Map<String, Value>),
+    /// an extension's pane: its spec (extension, open, target)
+    Extension(Map<String, Value>),
+    /// a file on the board: its spec (asset, version, seek, thread)
+    File(Map<String, Value>),
+    /// a task's card: its id or ref
+    Item(String),
+    /// nothing Next opens yet: what it is, in words
+    Not(String),
+}
+
+fn word<'a>(spec: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
+    spec.get(k).and_then(Value::as_str).filter(|s| !s.is_empty())
+}
+
+/// a number a layout gives as `thr_40`, `40` or 40
+fn number(spec: &Map<String, Value>, k: &str, prefix: &str) -> Option<i64> {
+    match spec.get(k)? {
+        Value::String(s) => s.strip_prefix(prefix).unwrap_or(s).parse().ok(),
+        v => v.as_i64(),
+    }
+}
+
+/// The thread a pane names (`thr_40`), for where it goes.
+pub fn thread_of(spec: &Map<String, Value>) -> Option<String> {
+    number(spec, "thread", "thr_").map(|n| format!("thr_{n}"))
+}
+
+/// What a layout's pane opens as here, as Swift's PanelLayoutBridge.mapped reads it.
+pub fn opens(spec: &Map<String, Value>) -> Opens {
+    let kind = word(spec, "kind").unwrap_or(if spec.contains_key("extension") { "extension" } else { "" });
+    let own = |v: Value| Opens::Own(v.as_object().cloned().unwrap_or_default());
+    match kind {
+        "page" => match word(spec, "url").and_then(web_link) {
+            Some(_) => Opens::Page(spec.clone()),
+            None => Opens::Not("a page that isn't a web link".into()),
+        },
+        // github's view pane is gone (github 0.6.0): its link opens as a page
+        "extension" if word(spec, "extension") == Some("github") && word(spec, "open") == Some("view") => {
+            match spec.get("target").and_then(|t| t.get("url")).and_then(Value::as_str).and_then(web_link) {
+                Some(url) => {
+                    let mut p = json!({"kind": "page", "url": url});
+                    if let Some(t) = spec.get("thread") {
+                        p["thread"] = t.clone();
+                    }
+                    Opens::Page(p.as_object().cloned().unwrap_or_default())
+                }
+                None => Opens::Extension(spec.clone()),
+            }
+        }
+        "extension" => Opens::Extension(spec.clone()),
+        "asset" => Opens::File(spec.clone()),
+        "item" => match word(spec, "item") {
+            Some(i) => Opens::Item(i.to_string()),
+            None => Opens::Not("a task".into()),
+        },
+        "thread" => match (number(spec, "thread", "thr_"), number(spec, "root", "post_")) {
+            (Some(t), Some(r)) => own(json!({"kind": "thread", "thread": t, "root": r})),
+            (Some(t), None) => own(json!({"kind": "thread", "thread": t})),
+            _ => Opens::Not("a thread".into()),
+        },
+        "project" if spec.get("roadmap") == Some(&Value::Bool(true)) => Opens::Not("the Roadmap".into()),
+        "project" => match word(spec, "project") {
+            Some(p) => own(json!({"kind": "project", "project": p})),
+            None => own(json!({"kind": "project"})),
+        },
+        "inbox" if word(spec, "list") == Some("usage") => Opens::Not("Telemetry".into()),
+        "inbox" => match word(spec, "list") {
+            Some(l) => own(json!({"kind": "inbox", "list": l})),
+            None => own(json!({"kind": "inbox"})),
+        },
+        "extensions" if spec.contains_key("listing") => Opens::Not("an extension's page".into()),
+        "extensions" => own(json!({"kind": "extensions"})),
+        "terminal" => own(json!({"kind": "terminal", "pane": spec})),
+        "" => Opens::Not("a pane".into()),
+        k => Opens::Not(format!("a {k} pane")),
+    }
+}
+
+impl Root {
+    fn opened<'a>(&self, cx: &'a mut gpui::App) -> &'a mut Vec<Entry> {
+        cx.default_global::<Opened>().0.entry(self.window_id).or_default()
+    }
+
+    /// Every poll, with the window (main.rs): a panel an agent opened that you closed since goes from core's layout;
+    /// what agents changed on this Mac's screen, followed.
+    pub fn sync_arranged(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shown: HashSet<String> = self.panels.tiles.leaves().iter().filter_map(|t| t.content.key()).collect();
+        let gone: Vec<Entry> = {
+            let list = self.opened(cx);
+            let (gone, kept): (Vec<Entry>, Vec<Entry>) = list.drain(..).partition(|e| !shown.contains(&e.panel));
+            *list = kept;
+            gone
+        };
+        for e in gone {
+            self.board.borrow_mut().arranged_closed(&e.spec);
+        }
+        let changes = self.board.borrow_mut().take_arranged();
+        if changes.is_empty() {
+            return;
+        }
+        for c in changes {
+            match c {
+                Arranged::Open { spec, by } => {
+                    self.open_arranged(&spec, &by, window, cx);
+                }
+                Arranged::Close { spec } => self.close_arranged(&spec, window, cx),
+            }
+        }
+        cx.notify();
+    }
+
+    /// The tile showing panel `key`.
+    fn tile_of(&self, key: &str) -> Option<TileId> {
+        self.panels.tiles.leaves().iter().find(|t| t.content.key().as_deref() == Some(key)).map(|t| t.id)
+    }
+
+    /// A panel showing thread `thread`: the window's own thread panel while it's on it, or one of its own.
+    fn thread_tile(&self, thread: &str) -> Option<TileId> {
+        let window_on = self.current_thread().as_deref() == Some(thread);
+        self.panels.tiles.leaves().iter().find_map(|t| {
+            let on = match t.content.key().and_then(|k| self.panels.held.get(&k)) {
+                Some(Panel::Thread(None)) => window_on,
+                Some(Panel::Thread(Some(s))) => s.thread.as_deref() == Some(thread),
+                _ => false,
+            };
+            on.then_some(t.id)
+        })
+    }
+
+    /// `panel` in a new tile beside the focused one, on its roomier side: its tile and key.
+    fn put_beside(&mut self, panel: Panel) -> (TileId, String) {
+        let axis = self.room_for_new();
+        let tile = self.panels.tiles.split(axis);
+        let key = self.panels.fresh_key();
+        self.panels.held.insert(key.clone(), panel);
+        self.panels.tiles.set_content(tile, Content::Host(key.clone()));
+        self.panels.pickers.remove(&tile);
+        (tile, key)
+    }
+
+    /// A page panel for `spec`: a click in its page gives it the focus and the keys.
+    pub(super) fn page_panel(&mut self, spec: &Map<String, Value>, window: &mut Window, cx: &mut Context<Self>) -> Option<Panel> {
+        let s = PageSpec::of(spec)?;
+        let v: Entity<PagePanel> = cx.new(|cx| PagePanel::new(s, cx));
+        cx.subscribe_in(&v, window, |r: &mut Root, v, e: &PageEvent, window, cx| match e {
+            PageEvent::Clicked => {
+                let tile = r.panels.tiles.leaves().iter().find(|t| matches!(t.content.key().and_then(|k| r.panels.held.get(&k)), Some(Panel::Page(p)) if p == v)).map(|t| t.id);
+                if let Some(tile) = tile
+                    && r.panels.tiles.focused != tile
+                {
+                    r.panels.tiles.focus(tile);
+                    r.enter_panel(false, window, cx);
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
+        Some(Panel::Page(v))
+    }
+
+    /// One of the app's own panels for what a layout says it holds (kept_tree's, for the kinds an agent opens).
+    fn own_panel(&mut self, content: Map<String, Value>, window: &mut Window, cx: &mut Context<Self>) -> Option<(Panel, Option<String>)> {
+        let what = kept::what(Some(&content));
+        let panel = match &what {
+            What::Thread(t) => Panel::Thread(Some(self.kept_slot(t.clone(), window, cx))),
+            What::Side(t, r) => Panel::Side(self.make_side(t, r, window, cx)),
+            What::Project(p) => {
+                let made = self.make_panel(Kind::Project, window, cx)?;
+                if let (Panel::Project(v), Some(p)) = (&made, p) {
+                    v.update(cx, |v, cx| v.open_project(p, cx));
+                    if v.read(cx).open_key().is_none() {
+                        // its board hasn't loaded yet: it opens when it has (sync_board)
+                        return Some((made, Some(p.clone())));
+                    }
+                }
+                made
+            }
+            What::Workflows => self.make_panel(Kind::Workflows, window, cx)?,
+            What::Extensions => self.make_panel(Kind::Extensions, window, cx)?,
+            What::Pinned => self.make_panel(Kind::Pinned, window, cx)?,
+            What::Machines => self.make_panel(Kind::Machines, window, cx)?,
+            What::Inbox => self.make_panel(Kind::Inbox, window, cx)?,
+            What::NeedsYou => self.make_panel(Kind::NeedsYou, window, cx)?,
+            What::Terminal(_) => self.terminal_panel(Some(content), window, cx)?,
+            _ => return None,
+        };
+        Some((panel, None))
+    }
+
+    /// Opens what an agent (`by`) put on this Mac's screen, beside the thread it names if a panel shows it, else beside
+    /// the focused panel; the focused panel stays so. Its tile, or None when Next doesn't open that yet (the status line
+    /// says so).
+    pub fn open_arranged(&mut self, spec: &Map<String, Value>, by: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<TileId> {
+        let key = layout::key(spec);
+        if let Some(e) = self.opened(cx).iter().find(|e| e.key == key).cloned()
+            && let Some(tile) = self.tile_of(&e.panel)
+        {
+            return Some(tile);
+        }
+        let thread = thread_of(spec);
+        let before = self.panels.tiles.focused;
+        let keys = window.focused(cx);
+        if let Some(t) = thread.as_deref().and_then(|t| self.thread_tile(t)) {
+            self.panels.tiles.focus(t);
+        }
+        let made: Option<(TileId, String)> = match opens(spec) {
+            Opens::Page(s) => self.page_panel(&s, window, cx).map(|p| self.put_beside(p)),
+            Opens::Own(c) => self.own_panel(c, window, cx).map(|(p, wants)| {
+                let (tile, k) = self.put_beside(p);
+                if let Some(project) = wants {
+                    self.panels.wants.insert(k.clone(), project);
+                }
+                (tile, k)
+            }),
+            Opens::Extension(s) => self.extension_arranged(&s, thread.as_deref(), window, cx),
+            Opens::File(s) => self.file_arranged(&s, thread.as_deref(), window, cx),
+            Opens::Item(i) => self.item_arranged(&i, window, cx),
+            Opens::Not(what) => {
+                self.status = format!("@{by} opened {what} for you: Pointman Next can't show that yet");
+                None
+            }
+        };
+        // the panel you were in keeps the focus, and whatever had the keys has them again (a panel's opener may take them)
+        if self.panels.tiles.leaves().iter().any(|t| t.id == before) {
+            self.panels.tiles.focus(before);
+        }
+        if let Some(k) = keys
+            && !k.is_focused(window)
+        {
+            window.focus(&k);
+        }
+        let (tile, panel) = made?;
+        self.opened(cx).push(Entry { key, panel, spec: spec.clone() });
+        self.status = format!("@{by} arranged your panes");
+        Some(tile)
+    }
+
+    /// Closes the panel an agent's pane opened here. One this window didn't open (kept from before a relaunch): a page
+    /// panel on the same link.
+    pub fn close_arranged(&mut self, spec: &Map<String, Value>, window: &mut Window, cx: &mut Context<Self>) {
+        let key = layout::key(spec);
+        let entry = {
+            let list = self.opened(cx);
+            list.iter().position(|e| e.key == key).map(|i| list.remove(i))
+        };
+        let tile = match entry {
+            Some(e) => self.tile_of(&e.panel),
+            None => {
+                let url = match opens(spec) {
+                    Opens::Page(s) => word(&s, "url").map(str::to_string),
+                    _ => None,
+                };
+                url.and_then(|u| {
+                    self.panels.tiles.leaves().iter().find_map(|t| match t.content.key().and_then(|k| self.panels.held.get(&k)) {
+                        Some(Panel::Page(v)) if v.read(cx).url() == u => Some(t.id),
+                        _ => None,
+                    })
+                })
+            }
+        };
+        let Some(tile) = tile else { return };
+        if !self.close_panel(Some(tile), window, cx) {
+            // the window's last panel: What goes here? again, as Esc leaves an empty one
+            if let Some(k) = self.panels.key_of(tile) {
+                self.panels.held.remove(&k);
+            }
+            self.panels.tiles.set_content(tile, Content::Empty);
+            self.panels.pickers.insert(tile, Picker::default());
+        }
+    }
+
+    /// An extension's pane: a pane panel (VEL-89's), which asks core to open the pane (`Board::open_pane`) while the
+    /// board lists none that's it.
+    fn extension_arranged(&mut self, spec: &Map<String, Value>, thread: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> Option<(TileId, String)> {
+        let tile = self.open_pane_panel(spec, thread, window, cx)?;
+        Some((tile, self.panels.key_of(tile)?))
+    }
+
+    /// A file on the board, at the version and place the layout says (`asset: 2610`, `version: 70`, `seek`): a file
+    /// panel (VEL-86's).
+    fn file_arranged(&mut self, spec: &Map<String, Value>, thread: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> Option<(TileId, String)> {
+        let (file, version, seek) = file_of(spec)?;
+        let tile = self.open_file_panel(&file, version, seek, thread, window, cx)?;
+        Some((tile, self.panels.key_of(tile)?))
+    }
+
+    /// A task's card (`item: "VEL-51"`): a task panel (VEL-86's).
+    fn item_arranged(&mut self, item: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<(TileId, String)> {
+        let tile = self.open_item_panel(item, window, cx)?;
+        Some((tile, self.panels.key_of(tile)?))
+    }
+}
+
+/// A layout's file pane as a file panel opens it: Next's file id (`file_2610`, from `asset_2610` or 2610), its version
+/// (`ver_70`, from 70) and where in it (seconds).
+pub fn file_of(spec: &Map<String, Value>) -> Option<(String, Option<String>, Option<f64>)> {
+    let n = number(spec, "asset", "asset_").or_else(|| number(spec, "asset", "file_"))?;
+    let version = number(spec, "version", "ver_").map(|v| format!("ver_{v}"));
+    let seek = spec.get("seek").and_then(Value::as_f64).filter(|s| s.is_finite() && *s >= 0.);
+    Some((format!("file_{n}"), version, seek))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn m(v: Value) -> Map<String, Value> {
+        v.as_object().cloned().unwrap()
+    }
+
+    #[test]
+    fn each_kind_of_pane_opens_as_the_mac_app_maps_it() {
+        let page = m(json!({"kind": "page", "url": "https://github.com/pointman-ai/pointman/pull/42", "thread": "thr_28818", "opened_by": "velocity"}));
+        assert_eq!(opens(&page), Opens::Page(page.clone()));
+        assert_eq!(opens(&m(json!({"kind": "page", "url": "file:///etc/hosts"}))), Opens::Not("a page that isn't a web link".into()));
+        let gh = m(json!({"kind": "extension", "extension": "github", "open": "view", "target": {"url": "https://github.com/a/b"}, "thread": "thr_9"}));
+        assert_eq!(opens(&gh), Opens::Page(m(json!({"kind": "page", "url": "https://github.com/a/b", "thread": "thr_9"}))), "github's view pane is a page now");
+        let linear = m(json!({"kind": "extension", "extension": "linear", "open": "board", "target": {"project": "ALA"}}));
+        assert_eq!(opens(&linear), Opens::Extension(linear.clone()));
+        let bare = m(json!({"extension": "linear", "open": "board"}));
+        assert_eq!(opens(&bare), Opens::Extension(bare.clone()), "an extension's pane with no kind");
+        let asset = m(json!({"kind": "asset", "asset": "asset_2610", "version": 70}));
+        assert_eq!(opens(&asset), Opens::File(asset.clone()));
+        assert_eq!(opens(&m(json!({"kind": "item", "item": "VEL-51"}))), Opens::Item("VEL-51".into()));
+        assert_eq!(opens(&m(json!({"kind": "thread", "thread": "thr_28818"}))), Opens::Own(m(json!({"kind": "thread", "thread": 28818}))));
+        assert_eq!(opens(&m(json!({"kind": "thread", "thread": "thr_28818", "root": "post_46602"}))), Opens::Own(m(json!({"kind": "thread", "thread": 28818, "root": 46602}))), "a side thread");
+        assert_eq!(opens(&m(json!({"kind": "project", "project": "VEL", "state": {"view": "board"}}))), Opens::Own(m(json!({"kind": "project", "project": "VEL"}))));
+        assert_eq!(opens(&m(json!({"kind": "project", "roadmap": true}))), Opens::Not("the Roadmap".into()));
+        assert_eq!(opens(&m(json!({"kind": "inbox", "list": "needs_you"}))), Opens::Own(m(json!({"kind": "inbox", "list": "needs_you"}))));
+        assert_eq!(opens(&m(json!({"kind": "inbox"}))), Opens::Own(m(json!({"kind": "inbox"}))));
+        assert_eq!(opens(&m(json!({"kind": "inbox", "list": "usage"}))), Opens::Not("Telemetry".into()));
+        let shell = m(json!({"kind": "terminal", "terminal": {"kind": "shell", "machine": "mac-m4", "folder": "~/vel29", "driver": "velocity"}, "ref": "r1"}));
+        assert_eq!(opens(&shell), Opens::Own(m(json!({"kind": "terminal", "pane": shell}))));
+        assert_eq!(opens(&m(json!({"kind": "profile", "handle": "cairn"}))), Opens::Not("a profile pane".into()));
+        assert_eq!(file_of(&asset), Some(("file_2610".into(), Some("ver_70".into()), None)));
+        assert_eq!(file_of(&m(json!({"kind": "asset", "asset": 2610, "version": "ver_3", "seek": 12.5}))), Some(("file_2610".into(), Some("ver_3".into()), Some(12.5))));
+        assert_eq!(file_of(&m(json!({"kind": "asset", "asset": "file_9", "seek": -1}))), Some(("file_9".into(), None, None)), "a place before its start is left out");
+        assert_eq!(file_of(&m(json!({"kind": "asset"}))), None);
+        assert_eq!(thread_of(&page).as_deref(), Some("thr_28818"));
+        assert_eq!(thread_of(&m(json!({"thread": 40}))).as_deref(), Some("thr_40"));
+    }
+
+    #[test]
+    fn a_page_panel_the_mac_app_kept_opens_as_a_page_again() {
+        let c = m(json!({"kind": "page", "url": "https://spacesheep.dev/@james/x", "thread": 40}));
+        assert_eq!(kept::what(Some(&c)), What::Page(c.clone()));
+        assert_eq!(kept::content(&What::Page(c.clone())), Some(c));
+        assert_eq!(kept::what(Some(&m(json!({"kind": "page", "url": "file:///etc/hosts"})))), What::Kept("Page".into()), "not a web link: kept as it came");
+    }
+
+    use gpui::{TestAppContext, VisualTestContext};
+    use next_theme::settings::Settings;
+
+    fn open(cx: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
+        cx.update(|cx| {
+            next_theme::install(cx, "day");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(next_board::fixture(), Settings::default(), window, cx)
+        });
+        cx.update(|_, cx| next_ui::a11y::add_screen(cx, &root));
+        draw(cx);
+        (root, cx)
+    }
+
+    fn draw(cx: &mut VisualTestContext) {
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.run_until_parked();
+    }
+
+    /// the window's poll
+    fn sync(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| root.update(cx, |r, cx| r.sync_arranged(window, cx)));
+        draw(cx);
+    }
+
+    fn pages(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<String> {
+        root.read_with(cx, |r, cx| {
+            r.panels
+                .tiles
+                .leaves()
+                .iter()
+                .filter_map(|t| match t.content.key().and_then(|k| r.panels.held.get(&k)) {
+                    Some(Panel::Page(v)) => Some(v.read(cx).url().to_string()),
+                    _ => None,
+                })
+                .collect()
+        })
+    }
+
+    #[gpui::test]
+    fn an_agents_page_opens_beside_the_panels_you_keep_your_focus_and_its_close_closes_it(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        let (count, focused) = root.read_with(cx, |r, _| (r.panels.count(), r.panels.tiles.focused));
+        let page = m(json!({"kind": "page", "url": "https://github.com/pointman-ai/pointman/pull/42", "opened_by": "velocity"}));
+        layout::fixture_arrange(Arranged::Open { spec: page.clone(), by: "velocity".into() });
+        sync(&root, cx);
+        assert_eq!(pages(&root, cx), ["https://github.com/pointman-ai/pointman/pull/42"]);
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.panels.count(), count + 1);
+            assert_eq!(r.panels.tiles.focused, focused, "the panel you were in keeps the focus");
+            assert_eq!(r.status, "@velocity arranged your panes");
+        });
+        // the same pane again (core's layout unread at launch): not a second panel
+        layout::fixture_arrange(Arranged::Open { spec: page.clone(), by: "velocity".into() });
+        sync(&root, cx);
+        assert_eq!(pages(&root, cx).len(), 1);
+        // close_pane: it goes, and core isn't told again
+        layout::fixture_arrange(Arranged::Close { spec: page });
+        sync(&root, cx);
+        assert_eq!(pages(&root, cx), Vec::<String>::new());
+        assert_eq!(root.read_with(cx, |r, _| r.panels.count()), count);
+        sync(&root, cx);
+        assert!(layout::fixture_closed().is_empty(), "the agent closed it: its layout says so already");
+    }
+
+    #[gpui::test]
+    fn a_page_you_close_goes_from_cores_layout_and_a_thread_opens_beside_its_own(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        let other = root.read_with(cx, |r, _| {
+            let now = r.current_thread();
+            r.items.iter().filter_map(|i| i.thread.clone()).find(|t| Some(t) != now.as_ref()).expect("another thread")
+        });
+        let thread = m(json!({"kind": "thread", "thread": other, "opened_by": "cairn"}));
+        layout::fixture_arrange(Arranged::Open { spec: thread, by: "cairn".into() });
+        sync(&root, cx);
+        let on: Vec<String> = root.read_with(cx, |r, _| {
+            r.panels.held.values().filter_map(|p| match p { Panel::Thread(Some(s)) => s.thread.clone(), _ => None }).collect()
+        });
+        assert_eq!(on, [other.clone()], "a thread panel of its own, on that thread");
+        // a page beside it: it goes next to that thread's panel
+        let page = m(json!({"kind": "page", "url": "https://a.test/", "thread": other, "opened_by": "cairn"}));
+        let beside = root.read_with(cx, |r, _| r.thread_tile(&other)).expect("its panel");
+        layout::fixture_arrange(Arranged::Open { spec: page.clone(), by: "cairn".into() });
+        sync(&root, cx);
+        let tile = root.read_with(cx, |r, cx| {
+            r.panels.tiles.leaves().iter().find(|t| matches!(t.content.key().and_then(|k| r.panels.held.get(&k)), Some(Panel::Page(v)) if v.read(cx).url() == "https://a.test/")).map(|t| t.id)
+        });
+        let tile = tile.expect("the page's panel");
+        let order: Vec<TileId> = root.read_with(cx, |r, _| r.panels.tiles.leaves().iter().map(|t| t.id).collect());
+        let at = |id: TileId| order.iter().position(|t| *t == id).unwrap();
+        assert_eq!(at(tile), at(beside) + 1, "right after the thread it names: {order:?}");
+        // you close it: core's layout is told, once
+        cx.update(|window, cx| root.update(cx, |r, cx| r.close_panel(Some(tile), window, cx)));
+        sync(&root, cx);
+        sync(&root, cx);
+        assert_eq!(layout::fixture_closed(), vec![page]);
+    }
+
+    #[gpui::test]
+    fn an_agents_extension_pane_opens_in_a_pane_panel_and_closes_with_its_close(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        let (count, focused) = root.read_with(cx, |r, _| (r.panels.count(), r.panels.tiles.focused));
+        let linear = m(json!({"kind": "extension", "extension": "linear", "open": "board", "target": {"project": "ALA"}, "opened_by": "cairn"}));
+        layout::fixture_arrange(Arranged::Open { spec: linear.clone(), by: "cairn".into() });
+        sync(&root, cx);
+        let panes = |root: &Entity<Root>, cx: &mut VisualTestContext| root.read_with(cx, |r, _| {
+            r.panels.tiles.leaves().iter().filter(|t| matches!(t.content.key().and_then(|k| r.panels.held.get(&k)), Some(Panel::Pane(..)))).count()
+        });
+        assert_eq!(panes(&root, cx), 1, "a pane panel of its own");
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.panels.count(), count + 1);
+            assert_eq!(r.panels.tiles.focused, focused, "the panel you were in keeps the focus");
+        });
+        layout::fixture_arrange(Arranged::Close { spec: linear });
+        sync(&root, cx);
+        assert_eq!(panes(&root, cx), 0);
+    }
+
+    #[gpui::test]
+    fn an_agents_task_pane_opens_its_card_and_your_keys_stay_where_they_were(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        // the keys on the window, as the app always has them somewhere (a test window starts with none)
+        cx.update(|window, cx| root.update(cx, |r, _| window.focus(&r.focus)));
+        let had = cx.update(|window, cx| window.focused(cx));
+        assert!(had.is_some());
+        let count = root.read_with(cx, |r, _| r.panels.count());
+        let item = m(json!({"kind": "item", "item": "VEL-37", "opened_by": "velocity"}));
+        layout::fixture_arrange(Arranged::Open { spec: item.clone(), by: "velocity".into() });
+        sync(&root, cx);
+        let cards = |root: &Entity<Root>, cx: &mut VisualTestContext| root.read_with(cx, |r, _| {
+            r.panels.tiles.leaves().iter().filter(|t| matches!(t.content.key().and_then(|k| r.panels.held.get(&k)), Some(Panel::Card(_)))).count()
+        });
+        assert_eq!(cards(&root, cx), 1, "its card in a panel");
+        assert_eq!(root.read_with(cx, |r, _| r.panels.count()), count + 1);
+        assert_eq!(cx.update(|window, cx| window.focused(cx)), had, "the keys stay where they were");
+        layout::fixture_arrange(Arranged::Close { spec: item });
+        sync(&root, cx);
+        assert_eq!(cards(&root, cx), 0);
+    }
+
+    #[gpui::test]
+    fn a_pane_next_cant_show_yet_says_so_and_opens_nothing(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        let count = root.read_with(cx, |r, _| r.panels.count());
+        layout::fixture_arrange(Arranged::Open { spec: m(json!({"kind": "profile", "handle": "cairn", "opened_by": "velocity"})), by: "velocity".into() });
+        sync(&root, cx);
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.panels.count(), count);
+            assert_eq!(r.status, "@velocity opened a profile pane for you: Pointman Next can't show that yet");
+        });
+    }
+}
