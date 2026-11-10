@@ -1188,9 +1188,9 @@ impl Root {
         found.into_iter().map(|(_, r)| r).collect()
     }
 
-    /// A key while an empty panel's picker has the keys: its number picks a row, ↑ ↓ (⌃P ⌃N) move, ↩ picks, typing finds,
-    /// ⌫ takes a letter back, Esc clears what's typed and then closes the panel. None: not the picker's (a ⌘ key, a
-    /// sequence of the window's).
+    /// A key while an empty panel's picker has the keys: its number picks a row while nothing's typed, ↑ ↓ (⌃P ⌃N) move,
+    /// ↩ picks, typing finds, ⌫ takes a letter back, Esc clears what's typed and then closes the panel. None: not the
+    /// picker's (a ⌘ key, a sequence of the window's).
     pub(super) fn picker_key(&mut self, stroke: &Stroke, ks: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) -> Option<bool> {
         let tile = self.panels.tiles.focused;
         let picker = self.panels.pickers.entry(tile).or_default().clone();
@@ -1229,7 +1229,9 @@ impl Root {
                     1 => ks.key.clone(),
                     _ => String::new(),
                 });
-                if let Some(d) = typed.parse::<usize>().ok().filter(|d| (1..=9).contains(d)) {
+                // a number picks its row while nothing's typed; after that it's part of what's typed, as the badges are
+                // gone by then (KeyPicker.pickNumber)
+                if let Some(d) = typed.parse::<usize>().ok().filter(|d| picker.query.is_empty() && (1..=9).contains(d)) {
                     if let Some(row) = rows.get(d - 1) {
                         self.pick(row.kind, window, cx);
                     }
@@ -1281,7 +1283,7 @@ impl Root {
             return;
         };
         let o = scroll.offset();
-        // never above the top (the field and the title stay reachable by scrolling back)
+        // never above the first row (the title and the field are above the rows, not in their scroll)
         scroll.set_offset(gpui::point(o.x, (o.y + dy).min(gpui::px(0.))));
     }
 
@@ -2483,7 +2485,8 @@ impl Root {
                     .cursor_pointer()
                     .when(why.is_some(), |d| d.opacity(0.5))
                     .child(track(&self.rects, panel_node(tile, P_ROW0 + pos.min(P_ROWS as usize - 1) as u64)))
-                    .children((n <= 9).then_some(badge))
+                    // rows 1 to 9 show their number while nothing's typed, as KeyPicker's (`numbered && query.isEmpty`)
+                    .children((n <= 9 && picker.query.is_empty()).then_some(badge))
                     .child(div().flex().flex_none().justify_center().w(pt(18.)).child(icon(row_symbol(kind)).color(p.text)))
                     // the title, Spacer(minLength: Space.s), then why (KeyPicker.swift's row): why gives way first, all of
                     // it, and the title keeps its width; only a title wider than the row on its own is cut, at the row's end
@@ -2544,28 +2547,48 @@ impl Root {
             } else {
                 div().text_color(p.text).child(picker.query.clone())
             });
-        // in the middle while it fits, from the top and scrolling in a panel too short for it (never past the strip)
+        // in the middle while it fits; in a panel too short for it the title and the field stay where they are and only
+        // the rows scroll, as KeyPicker's ScrollView holds its rows under its field (never past the strip)
         let scroll = self.panels.picker_scrolls.borrow_mut().entry(tile).or_default().clone();
         div()
-            .id(("panel-picker", tile as usize))
             .size_full()
             .flex()
             .flex_col()
             .items_center()
-            .overflow_y_scroll()
-            .track_scroll(&scroll)
+            .overflow_hidden()
             .p(pt(Space::XL))
             .child(
                 div()
                     .my_auto()
+                    .max_h_full()
+                    .min_h_0()
                     .flex()
                     .flex_col()
                     .items_center()
                     .gap(pt(Space::M))
                     .w_full()
                     .max_w(pt(320.))
-                    .child(div().typed(TypeStyle::Headline, &p).child("What goes here?"))
-                    .child(div().flex().flex_col().gap(pt(Space::XS)).w_full().child(field).child(list)),
+                    .child(div().flex_none().typed(TypeStyle::Headline, &p).child("What goes here?"))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_shrink()
+                            .min_h_0()
+                            .gap(pt(Space::XS))
+                            .w_full()
+                            .child(field.flex_none())
+                            .child(
+                                div()
+                                    .id(("panel-picker", tile as usize))
+                                    .flex_shrink()
+                                    .min_h_0()
+                                    .w_full()
+                                    .overflow_y_scroll()
+                                    .track_scroll(&scroll)
+                                    .child(list),
+                            ),
+                    ),
             )
             .into_any_element()
     }
@@ -4144,7 +4167,9 @@ mod tests {
     #[gpui::test]
     fn the_pickers_row_with_the_keys_stays_in_sight_in_a_short_panel(cx: &mut TestAppContext) {
         let (root, cx) = open(cx);
-        for _ in 0..3 {
+        // a quarter of the column: room for the title, the field and a few rows, not all of them (an eighth leaves no row
+        // under the title and the field, in KeyPicker too)
+        for _ in 0..2 {
             act(&root, cx, "panels.split_down");
         }
         let tile = root.read_with(cx, |r, _| r.panels.tiles.focused);
@@ -4154,9 +4179,14 @@ mod tests {
                 let row = r.rects.borrow().get(&panel_node(tile, P_ROW0 + at as u64)).copied().expect("the row is drawn");
                 let view = r.panels.picker_scrolls.borrow().get(&tile).map(|s| s.bounds()).expect("the picker scrolls");
                 assert!(view.size.height < gpui::px(600.), "a short panel: {view:?}");
+                assert!(view.size.height >= row.size.height, "room for a row under the field: {view:?}");
                 row.top() >= view.top() && row.bottom() <= view.bottom()
             })
         };
+        let field = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |r, _| r.rects.borrow().get(&panel_node(tile, P_FIELD)).copied().expect("the field is drawn"))
+        };
+        let top = field(&root, cx);
         let rows = root.read_with(cx, |r, _| r.picker_rows("").len());
         assert_eq!(rows, ROWS.len() + 6);
         for at in 1..rows.min(P_ROWS as usize) {
@@ -4165,11 +4195,48 @@ mod tests {
             assert_eq!(root.read_with(cx, |r, _| r.panels.pickers.get(&tile).map(|p| p.at)), Some(at));
             assert!(in_sight(&root, cx, at), "↓ to row {}: in sight", at + 1);
         }
+        // at the last row the title and the field are where they were, above the rows that scrolled (KeyPicker's field
+        // sits outside its ScrollView): what's typed stays in sight
+        let view = root.read_with(cx, |r, _| r.panels.picker_scrolls.borrow().get(&tile).map(|s| s.bounds()).expect("the picker scrolls"));
+        assert_eq!(field(&root, cx), top, "the field stays put as the rows scroll");
+        assert!(top.bottom() <= view.top(), "the field is above the rows' scroll, not in it: {top:?} {view:?}");
         for at in (0..rows.min(P_ROWS as usize) - 1).rev() {
             cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&key("up"), window, cx)));
             draw(cx);
             assert!(in_sight(&root, cx, at), "↑ to row {}: in sight", at + 1);
         }
+    }
+
+    /// A number picks its row only while nothing's typed (KeyPicker.pickNumber); after a letter it's part of what's typed,
+    /// as the rows' numbers are gone by then: t then 4 finds "t4" and opens nothing, where it opened the 4th row found
+    /// (Traces) while 4's badge sat on Terminal.
+    #[gpui::test]
+    fn a_number_typed_after_a_letter_goes_into_what_is_typed(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        act(&root, cx, "panels.split_right");
+        let tile = root.read_with(cx, |r, _| r.panels.tiles.focused);
+        let key = |k: &str| Keystroke::parse(k).unwrap();
+        let press = |root: &Entity<Root>, cx: &mut VisualTestContext, k: &str| {
+            cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&key(k), window, cx)));
+            draw(cx);
+        };
+        root.read_with(cx, |r, _| {
+            let found = r.picker_rows("t");
+            assert!(found.len() >= 4 && found[3].n != 4, "the 4th row found for t isn't row 4: {:?}", found.iter().map(|r| r.n).collect::<Vec<_>>());
+        });
+        for k in ["t", "4"] {
+            press(&root, cx, k);
+        }
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.panels.pickers.get(&tile).map(|p| p.query.as_str()), Some("t4"), "the 4 is typed");
+            assert_eq!(r.panels.key_of(tile), None, "and the panel still asks What goes here?");
+            assert_eq!(r.panels.count(), 2);
+        });
+        // with nothing typed again, a number picks its row
+        for k in ["backspace", "backspace", "1"] {
+            press(&root, cx, k);
+        }
+        root.read_with(cx, |r, _| assert!(matches!(r.panels.focused_panel(), Some(Panel::Thread(_))), "1 picks Thread"));
     }
 
     /// An agent's pane (open_pane: a layout's spec) opens in a panel of its own beside the thread it came from, as Swift's
