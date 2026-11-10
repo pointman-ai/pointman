@@ -617,8 +617,10 @@ pub fn mac_day(day: &str, this_year: Option<i32>, locale: Option<&str>) -> Optio
     use objc2_foundation::{NSDate, NSDateFormatter, NSLocale, NSString, NSTimeZone};
     use std::cell::RefCell;
     use std::collections::HashMap;
+    /// a day's words kept by the day, the year shown (when it isn't this one) and the locale asked for
+    type Key = (String, Option<i32>, Option<String>);
     thread_local! {
-        static KEPT: RefCell<HashMap<(String, Option<i32>, Option<String>), String>> = RefCell::new(HashMap::new());
+        static KEPT: RefCell<HashMap<Key, String>> = RefCell::new(HashMap::new());
     }
     let (y, m, d) = parse_day(day)?;
     let key = (day.to_string(), this_year.filter(|t| *t != y), locale.map(str::to_string));
