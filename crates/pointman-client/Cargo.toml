@@ -24,3 +24,5 @@ ureq = { version = "3", default-features = false, features = ["rustls-no-provide
 
 [dev-dependencies]
 futures = "0.3"
+# examples/soak_core.rs reads and writes its sockets
+tokio = { version = "1", default-features = false, features = ["io-util"] }

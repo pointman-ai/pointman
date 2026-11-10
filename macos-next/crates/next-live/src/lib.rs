@@ -11,9 +11,16 @@ mod copies;
 mod create;
 mod file_writes;
 mod files;
+mod layout;
+mod pane_open;
 pub mod local;
+mod locks;
+#[cfg(test)]
+mod stable_tests;
 mod mcp_writes;
 mod media;
+/// the Inbox, Needs you, Asked of you and records item by item (VEL-82)
+mod notify;
 pub mod open;
 /// A pane's edits applied the one way core, the node and the Swift app apply them: the node's own file, shared as it is,
 /// with its test of every case in proto/fixtures/panes/edits.json.
@@ -21,10 +28,12 @@ pub mod open;
 mod pane_edits;
 mod panes;
 mod pins;
+mod posts;
 mod search;
 mod settings;
 mod sides;
 mod task_writes;
+mod tasks;
 mod today;
 pub mod board;
 pub mod sign_in;
@@ -46,8 +55,10 @@ mod types {
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
+
+use locks::Mutex;
 
 use futures::StreamExt;
 use next_board::{
@@ -114,6 +125,8 @@ enum Want {
     File(String),
     /// posts, threads, files and tasks with these words (SearchPosts; search.rs)
     Search(String),
+    /// this device's layout in core (GetPaneLayout; layout.rs)
+    Layout,
     Stop,
 }
 
@@ -143,6 +156,8 @@ struct State {
     /// thread ids, as the inbox and Needs you list them
     inbox: Vec<String>,
     needs_you: Vec<String>,
+    /// the same lists item by item, with Asked of you and Needs you's records (notify.rs)
+    attention: notify::Kept,
     /// Threads asked for from outside the cached channels (an inbox's thread of a channel not loaded yet).
     extra: HashMap<String, Thread>,
     /// your terminals open now, from all your devices
@@ -207,6 +222,10 @@ struct State {
     files: HashMap<String, files::Read>,
     /// the last few searches, by their words (search.rs)
     searches: search::Searches,
+    /// this device's layout in core, and what agents changed in it (layout.rs)
+    layout: layout::Layout,
+    /// answers and your posts' edits and deletes on their way, and the "/" list (posts.rs)
+    post_writes: posts::PostWrites,
 }
 
 struct Shared {
@@ -238,7 +257,8 @@ struct Shared {
     trace_asks: Mutex<Sender<traces::Ask>>,
     /// what's been done in panes from here, and what came of it (panes.rs)
     inputs: Mutex<panes::Inputs>,
-    /// the stream ended for good (core turned it down): nothing more goes up it
+    /// the stream ended, or core turned its token down and it waits for another (pointman-client's auth.rs): nothing
+    /// goes up it meanwhile
     stream_gone: AtomicBool,
     /// the stream broke and hasn't heard core since (it's reconnecting): the footer's "live updates unavailable"
     stream_down: AtomicBool,
@@ -465,6 +485,12 @@ impl LiveBoard {
     /// Keeps images' copies at sizes in `dir` in place of `~/Library/Caches/Pointman Next/images` (tests).
     pub fn with_image_dir(self, dir: std::path::PathBuf) -> LiveBoard {
         self.shared.media.copies.set_dir(dir);
+        self
+    }
+
+    /// Gets its token again from `refresh` when core refuses it (pointman-client's auth.rs): the Keychain's item.
+    pub fn with_refresh(self, refresh: pointman_client::Refresh) -> LiveBoard {
+        let _ = self.client.clone().with_refresh(refresh);
         self
     }
 
@@ -762,7 +788,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
                         let _ = device_of(shared, &c);
                     });
                 }
-                for w in [Want::Workspace, Want::Secrets, Want::Config, Want::Pins, Want::Follows, Want::Extensions] {
+                for w in [Want::Workspace, Want::Secrets, Want::Config, Want::Pins, Want::Follows, Want::Extensions, Want::Layout] {
                     let c = client.clone();
                     s.spawn(move || {
                         if let Err(e) = serve(shared, &c, &w) {
@@ -792,6 +818,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::Pins => pins::pins_of(shared, client),
         Want::Today => today::today_of(shared, client),
         Want::Follows => writes::follows_of(shared, client),
+        Want::Layout => layout::read(shared, client),
         Want::PostThread(p) => settings::post_thread_of(shared, client, p),
         Want::Lists => lists(shared, client),
         Want::Threads(c) => threads(shared, client, c),
@@ -969,7 +996,9 @@ fn posts_of(shared: &Shared, client: &Client, thread: &str) -> Result<(), String
         let next = got.page.next.clone().filter(|n| !n.is_empty());
         if showing && next.is_some() {
             let mut st = shared.state.lock().unwrap();
-            st.posts.insert(thread.to_string(), Arc::new(posts.clone()));
+            let mut shown = posts.clone();
+            posts::overlay(&st, &mut shown);
+            st.posts.insert(thread.to_string(), Arc::new(shown));
             st.activity.insert(thread.to_string(), activity.clone());
             drop(st);
             shared.changed();
@@ -980,6 +1009,8 @@ fn posts_of(shared: &Shared, client: &Client, thread: &str) -> Result<(), String
         }
     }
     let mut st = shared.state.lock().unwrap();
+    // what a write still on its way shows, in place of core's answer from before it (posts.rs)
+    posts::overlay(&st, &mut posts);
     st.posts.insert(thread.to_string(), Arc::new(posts));
     st.activity.insert(thread.to_string(), activity);
     Ok(())
@@ -995,11 +1026,13 @@ fn tasks_of(shared: &Shared, client: &Client, project: &str) -> Result<(), Strin
 /// The inbox's and Needs you's threads, in their order, and a thread of theirs the cache hasn't got.
 fn attention(shared: &Shared, client: &Client) -> Result<(), String> {
     // both at once, and the threads they name that aren't here AT_ONCE at a time (VEL-66: round trips to the board)
-    let (inbox, needs) = std::thread::scope(|s| {
-        let (c1, c2) = (client.clone(), client.clone());
+    let (inbox, needs, more) = std::thread::scope(|s| {
+        let (c1, c2, c3) = (client.clone(), client.clone(), client.clone());
         let inbox = s.spawn(move || call::<pb::ListInboxResponse>(&c1, "ListInbox", json!({"page": {"limit": 100}})));
         let needs = s.spawn(move || call::<pb::ListNeedsYouResponse>(&c2, "ListNeedsYou", json!({})));
-        (inbox.join().unwrap(), needs.join().unwrap())
+        // Asked of you and Needs you's records beside them (notify.rs)
+        let more = s.spawn(move || notify::more(&c3));
+        (inbox.join().unwrap(), needs.join().unwrap(), more.join().unwrap())
     });
     let (inbox, needs) = (inbox?, needs?);
     let ids = |posts: Vec<&Post>| -> Vec<String> {
@@ -1035,6 +1068,9 @@ fn attention(shared: &Shared, client: &Client) -> Result<(), String> {
     let mut st = shared.state.lock().unwrap();
     st.inbox = inbox_ids;
     st.needs_you = needs_ids;
+    drop(st);
+    // item by item, with Asked of you and the records (notify.rs)
+    notify::keep(shared, &inbox, &needs, more);
     Ok(())
 }
 
@@ -1056,6 +1092,10 @@ fn follow_events(
         if shared.stream_down.swap(stream_down(&item), Ordering::Relaxed) != stream_down(&item) {
             shared.changed();
         }
+        // heard from core: signed in again after a refusal, the stream takes frames up again
+        if !stream_down(&item) {
+            shared.stream_gone.store(false, Ordering::Relaxed);
+        }
         match item {
             Ok(Heard::Event(event)) => apply(&shared, event),
             Ok(Heard::Frame(frame)) => route(&shared, frame),
@@ -1064,11 +1104,11 @@ fn follow_events(
                 shared.want(Want::Everything);
                 traces::rehold(&shared);
             }
+            // signed out (pointman-client's auth.rs): the stream waits for a token, and goes on with it, no relaunch
             Err(pointman_client::Error::Refused(m)) => {
                 shared.state.lock().unwrap().error = Some(m);
                 shared.stream_gone.store(true, Ordering::Relaxed);
                 shared.changed();
-                return;
             }
             Err(e) => {
                 shared.state.lock().unwrap().error = Some(e.to_string());
@@ -1134,6 +1174,8 @@ fn apply(shared: &Shared, event: pb::Event) {
             shared.state.lock().unwrap().controlled.take(&c, next_board::unix_now());
             shared.changed();
         }
+        // this device's layout, after an agent arranged it or another device that shares it saved (layout.rs)
+        Some(P::LayoutUpdated(l)) => layout::updated(shared, l.layout.as_option().and_then(|l| serde_json::to_value(l).ok())),
         // a held trace's run did more, or one started or ended: its newest page again
         Some(P::RunEvents(_)) => traces::heard(shared, Some(thread.as_str()).filter(|t| !t.is_empty())),
         Some(P::RunUpdated(r)) => {
@@ -1215,6 +1257,8 @@ fn apply(shared: &Shared, event: pb::Event) {
         Some(
             P::ChannelUpdated(_) | P::ChannelDeleted(_) | P::ChannelRestored(_) | P::ProjectUpdated(_) | P::ProjectArchived(_),
         ) => shared.want(Want::Lists),
+        // what waits on you changed: Needs you, Asked of you and the records again, with their names (notify.rs)
+        Some(P::NeedsYouChanged(_)) => shared.want(Want::Attention),
         // the rest (presence, runs, jobs…) isn't drawn yet
         _ => {}
     }
@@ -1641,6 +1685,11 @@ impl Board for LiveBoard {
 
     /// `send`, the files those uploads (uploads.rs): the post names the files they made.
     fn send_uploaded(&mut self, thread: &str, out: Outgoing, tickets: &[u64]) -> Result<Post, SendError> {
+        // dd-tasks: a task's first comment makes its thread, then goes there (tasks.rs)
+        if let Some(task) = next_board::tasks::task_of(thread) {
+            let made = self.discuss_task(task).map_err(SendError)?;
+            return self.send_uploaded(&made, out, tickets);
+        }
         if let Some(why) = self.withheld("your post", Some(thread)) {
             return Err(SendError(why));
         }
@@ -1901,6 +1950,24 @@ impl Board for LiveBoard {
         next_board::Connection { board: self.address.clone(), live, core_version: None }
     }
 
+    /// Core refused its token and the Keychain had no other (pointman-client's auth.rs, VEL-87).
+    fn signed_out(&self) -> bool {
+        self.client.signed_out()
+    }
+
+    /// The Keychain read again after a pairing: a new token goes on at once (the stream connects, everything reloads).
+    fn sign_in_again(&mut self) -> bool {
+        let renewed = self.client.refresh_now();
+        if renewed {
+            self.shared.want(Want::Everything);
+        }
+        renewed
+    }
+
+    fn reconnect(&self) {
+        self.client.reconnect();
+    }
+
     /// A thread's files as ListThreadFiles gave them; none until they've come (files.rs).
     fn thread_files(&self, thread: &str) -> pb::ListThreadFilesResponse {
         let st = self.shared.state.lock().unwrap();
@@ -2049,6 +2116,61 @@ impl Board for LiveBoard {
         matches!(self.shared.state.lock().unwrap().post_threads.get(post), Some(None))
     }
 
+    // dd-panes
+    fn take_arranged(&mut self) -> Vec<next_board::arranged::Arranged> {
+        layout::take(&self.shared)
+    }
+
+    /// Only with every write allowed: the layout is no thread's (its client holds it back too, guard.rs).
+    fn arranged_closed(&mut self, spec: &serde_json::Map<String, Value>) {
+        if self.writes == Writes::All {
+            layout::closed(&self.shared, &self.client, spec);
+        }
+    }
+
+    /// CreatePane, on the writer (pane_open.rs): an extension's pane belongs to no thread, so only with every write.
+    fn open_pane(&mut self, spec: &serde_json::Map<String, Value>) -> Result<(), String> {
+        if let Some(why) = self.withheld("an extension's pane", None) {
+            return Err(why);
+        }
+        pane_open::open(&self.shared, &self.client, spec)
+    }
+
+    // dd-tasks
+    /// The task's thread: the one it has, else made now (DiscussTask), unless writes are held (it'd be a new thread).
+    fn discuss_task(&mut self, task: &str) -> Result<String, String> {
+        if let Some(thread) = tasks::known(&self.shared, task) {
+            return Ok(thread);
+        }
+        if let Some(why) = self.withheld("a task's thread", None) {
+            return Err(why);
+        }
+        tasks::discuss(&self.shared, &self.client, task)
+    }
+    // dd-notify
+    fn inbox_items(&self) -> Option<Vec<next_board::notify::Item>> {
+        self.shared.state.lock().unwrap().attention.inbox.clone()
+    }
+
+    fn asked_items(&self) -> Vec<next_board::notify::Item> {
+        self.shared.state.lock().unwrap().attention.asked.clone()
+    }
+
+    fn needs_items(&self) -> Vec<next_board::notify::Item> {
+        self.shared.state.lock().unwrap().attention.needs.clone()
+    }
+
+    fn need_records(&self) -> Option<Vec<next_board::notify::Record>> {
+        self.shared.state.lock().unwrap().attention.records.clone()
+    }
+
+    fn clear_needs_you(&mut self, post: &str, dismissed: bool) -> Result<(), String> {
+        if let Some(why) = self.withheld("taking it off Needs you", self.post_thread(post).as_deref()) {
+            return Err(why);
+        }
+        notify::clear(&self.shared, &self.client, post, dismissed)
+    }
+
     // dd-files
     /// Its bytes go up at once, on a thread of their own (uploads.rs). Held to writes that don't reach `thread`, it
     /// fails at once, nothing sent, its chip saying why.
@@ -2073,6 +2195,39 @@ impl Board for LiveBoard {
     /// UpdateNote {resolved}, then the note as core has it, here (note_writes.rs).
     fn resolve_note(&mut self, note: &str, resolved: bool) -> Option<pb::Note> {
         note_writes::resolve(self, note, resolved)
+    }
+
+    // dd-posts (VEL-83; posts.rs): core's "/" list, answering a decision, your own posts' Edit… and Delete
+
+    /// core's "/" list (ListCommands), kept and read again when it's 30 s old; none before core first answers
+    fn commands(&self) -> Vec<next_board::Command> {
+        posts::commands(&self.shared, &self.client)
+    }
+
+    fn is_mine(&self, post: &Post) -> bool {
+        let st = self.shared.state.lock().unwrap();
+        next_board::posts::is_mine(post, &st.me, Some(&st.me_id))
+    }
+
+    fn answer_ask(&mut self, post: &str, choice: Option<i32>, text: Option<&str>) -> Result<(), String> {
+        if let Some(why) = self.withheld("your answer", posts::thread_of(&self.shared, post).as_deref()) {
+            return Err(why);
+        }
+        posts::answer(&self.shared, &self.client, post, choice, text)
+    }
+
+    fn edit_post(&mut self, post: &str, text: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("your edit", posts::thread_of(&self.shared, post).as_deref()) {
+            return Err(why);
+        }
+        posts::edit(&self.shared, &self.client, post, text)
+    }
+
+    fn delete_post(&mut self, post: &str) -> Result<(), String> {
+        if let Some(why) = self.withheld("deleting your post", posts::thread_of(&self.shared, post).as_deref()) {
+            return Err(why);
+        }
+        posts::delete(&self.shared, &self.client, post)
     }
 }
 
@@ -2153,9 +2308,14 @@ fn open_test_board(url: &str, here: &dyn test_board::Here) -> Launch {
             None,
         );
     };
+    // a token from the Keychain is read again when core refuses it (VEL-87); one from the environment can't change
+    let refresh = (from == test_board::Source::Keychain).then(|| here.refresh(test_board::TOKEN_SERVICE, &host)).flatten();
     match test_board::open_in(url, &token, here) {
         Ok(board) => Launch {
-            board: std::rc::Rc::new(std::cell::RefCell::new(board)),
+            board: std::rc::Rc::new(std::cell::RefCell::new(match refresh {
+                Some(r) => board.with_refresh(r),
+                None => board,
+            })),
             status: Some(format!("Test board: {host}")),
             test_board: Some(test_board::Facts { host, token: Some(from), problem: None }),
             sign_in: None,

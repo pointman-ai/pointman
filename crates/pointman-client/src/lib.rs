@@ -5,6 +5,7 @@
 //! The routes are the node CLI's (doors.rs, route.rs: the same derivation from the .proto files), the requests and
 //! answers [`pb`]'s messages in protobuf's standard JSON.
 
+mod auth;
 pub mod doors;
 mod error;
 mod events;
@@ -13,13 +14,14 @@ mod http;
 pub mod route;
 mod upload;
 
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
+pub use auth::Refresh;
 pub use error::Error;
-pub use events::{Heard, Upstream};
+pub use events::{Heard, Timing, Upstream};
 pub use guard::{For, Writes, lock_process, stricter};
 pub use upload::{Bytes, FileBytes, Uploaded};
 pub use pointman_types::pb;
@@ -33,7 +35,12 @@ pub struct Client {
 
 pub(crate) struct Inner {
     pub(crate) base: String,
-    pub(crate) token: String,
+    /// the token it sends, and where it gets one again when core refuses it (auth.rs)
+    pub(crate) auth: Arc<auth::Auth>,
+    /// counts [`Client::reconnect`]s: the stream hears each and connects again at once
+    pub(crate) kick: tokio::sync::watch::Sender<u64>,
+    /// the stream's waits (events.rs): a test's are short
+    pub(crate) timing: events::Timing,
     /// The caller's workspace, found once (`GetMe`) for a method that acts in one.
     pub(crate) workspace: Mutex<Option<String>>,
     /// what it may write (guard.rs); the process's lock holds it too
@@ -44,7 +51,7 @@ pub(crate) struct Inner {
 
 impl Inner {
     pub(crate) fn effective_writes(&self) -> Writes {
-        guard::stricter(&self.writes.lock().unwrap(), &guard::process())
+        guard::stricter(&self.writes.lock().unwrap_or_else(PoisonError::into_inner), &guard::process())
     }
 }
 
@@ -61,7 +68,9 @@ impl Client {
         Client {
             inner: Arc::new(Inner {
                 base: base_url.trim().trim_end_matches('/').to_string(),
-                token: token.to_string(),
+                auth: Arc::new(auth::Auth::new(token)),
+                kick: tokio::sync::watch::channel(0).0,
+                timing: events::Timing::default(),
                 workspace: Mutex::new(None),
                 writes: Arc::new(Mutex::new(Writes::All)),
                 agent: OnceLock::new(),
@@ -72,7 +81,7 @@ impl Client {
 
     /// The workspace calls that act in one use, where its request says none (the token's person's first, else).
     pub fn with_workspace(self, id: &str) -> Client {
-        *self.inner.workspace.lock().unwrap() = Some(id.to_string());
+        *self.inner.workspace.lock().unwrap_or_else(PoisonError::into_inner) = Some(id.to_string());
         self
     }
 
@@ -81,7 +90,7 @@ impl Client {
     /// ([`lock_process`]) holds it as well.
     pub fn with_writes(self, writes: Writes) -> Client {
         {
-            let mut w = self.inner.writes.lock().unwrap();
+            let mut w = self.inner.writes.lock().unwrap_or_else(PoisonError::into_inner);
             *w = guard::stricter(&w, &writes);
         }
         self
@@ -90,6 +99,44 @@ impl Client {
     /// What this client may write now: its own and the process's, the stricter.
     pub fn writes(&self) -> Writes {
         self.inner.effective_writes()
+    }
+
+    /// Where it gets its token again when core refuses the one it has (auth.rs): asked once per refused token, a new
+    /// one carries on (the call sent again once, the stream reconnected). Without one, a refusal signs it out.
+    pub fn with_refresh(self, refresh: Refresh) -> Client {
+        self.inner.auth.set_refresh(refresh);
+        self
+    }
+
+    /// Core refused its token and nothing has given a better one: the app says to sign in again.
+    pub fn signed_out(&self) -> bool {
+        self.inner.auth.signed_out()
+    }
+
+    /// Asks its refresh for a token now, as after the person signed in again: true when it gave another, which it
+    /// carries on with (a stream waiting, signed out, connects with it).
+    pub fn refresh_now(&self) -> bool {
+        self.inner.auth.renew()
+    }
+
+    /// Signed in again: `token` from now on, for its calls and its stream (one waiting, signed out, connects with it).
+    pub fn set_token(&self, token: &str) {
+        self.inner.auth.set(token);
+    }
+
+    /// Connects its stream again at once, as after this Mac wakes from sleep: a connection that died while it slept
+    /// would otherwise take three missed pings to notice, and one waiting to try again stops waiting. It goes on after
+    /// the last event it gave, as after any drop.
+    pub fn reconnect(&self) {
+        self.inner.kick.send_modify(|n| *n += 1);
+    }
+
+    /// The stream's waits (events.rs) as `timing`, for a test that takes a stand-in core away: before anything is
+    /// followed. Panics on a client that's been cloned.
+    #[doc(hidden)]
+    pub fn with_timing(mut self, timing: events::Timing) -> Client {
+        Arc::get_mut(&mut self.inner).expect("a client of its own").timing = timing;
+        self
     }
 
     /// One /v1 call by its method's name (`"ListThreads"`, or `"ThreadService.ListThreads"`): `req` is checked against

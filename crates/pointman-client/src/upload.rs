@@ -166,7 +166,7 @@ fn through_core(inner: &Inner, bytes: &dyn Bytes, up: &Plan, what: &For, sent: &
         let body = bytes.read(offset..end).map_err(|e| Error::Request(format!("couldn't read the file: {e}")))?;
         let url = format!("{}/v1/workspaces/{ws}/uploads/{}?offset={offset}", inner.base, up.id);
         let at = offset;
-        let (status, text) = put(inner, &url, Some(&inner.token), body, what, &|n| sent(at + n))?;
+        let (status, text) = put(inner, &url, Some(&inner.auth.token()), body, what, &|n| sent(at + n))?;
         if status >= 400 {
             return Err(crate::http::status_error(status, &text));
         }
@@ -237,7 +237,7 @@ impl Read for Counted<'_> {
 /// One PUT of `body` to `url` (with the token: core's; without: a bucket's signed URL), held by the guard as
 /// `UploadBytes`. Sent once: a body that went isn't sent again by itself. (status, its text).
 fn put(inner: &Inner, url: &str, token: Option<&str>, body: Vec<u8>, what: &For, heard: &dyn Fn(u64)) -> Result<(u16, String), Error> {
-    crate::guard::check_for(&inner.effective_writes(), "UploadBytes", &Value::Null, &inner.token, &|m, r| crate::http::call(inner, m, r), what)?;
+    crate::guard::check_for(&inner.effective_writes(), "UploadBytes", &Value::Null, &inner.auth.token(), &|m, r| crate::http::call(inner, m, r), what)?;
     let agent = crate::http::agent(inner)?;
     let len = body.len();
     let mut counted = Counted { body: std::io::Cursor::new(body), read: 0, heard };

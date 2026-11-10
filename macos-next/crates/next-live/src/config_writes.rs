@@ -8,7 +8,9 @@
 //! unless that key's been changed again since, and its line ("Couldn't save that: …") waits in `take_refused`.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+
+use crate::locks::Mutex;
 
 use next_board::config_writes::{NO_DEVICE, OWN_LAYER, Shown, by_layer, layer, refused_line};
 use next_board::CONFIG_CONFLICT;

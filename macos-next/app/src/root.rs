@@ -54,12 +54,20 @@ pub mod updates;
 /// board writes from the window: pins and Undo, follows, Stop (VEL-46)
 #[path = "writes.rs"]
 pub mod writes;
+// answering a decision, your own posts' Edit… and Delete, a post's menu (VEL-83)
+#[path = "post_writes.rs"]
+pub mod post_writes;
 /// the banner while this Mac is controlled from another device, a window of its own
 #[path = "banner.rs"]
 pub mod banner;
+/// banners for what's for you, the Dock's badge, and the Inbox's and Needs you's rows item by item (VEL-82)
+#[path = "notify.rs"]
+pub mod notify;
 // dd-files: pointman://asset links open their file (VEL-84)
 #[path = "asset_links.rs"]
 pub mod asset_links;
+#[path = "signed_out.rs"]
+pub mod signed_out;
 /// a window's own light or dark (its title bar) as the theme's
 #[path = "scheme.rs"]
 pub mod scheme;
@@ -281,6 +289,8 @@ pub struct Root {
     thread_menu_deferred: Option<&'static str>,
     /// what was last said, as a notice at the window's top (MainWindow.swift:97), and since when: it goes after 5 s
     notice: Option<(String, Instant)>,
+    /// a post's menu, open where it was right-clicked (post_writes.rs)
+    post_menu: Option<post_writes::PostMenu>,
 }
 
 impl Root {
@@ -376,6 +386,7 @@ impl Root {
             banner: None,
             banner_line: None,
             pin_undo: None,
+            post_menu: None,
             banner_problem: None,
             footer: (false, true),
             me: None,
@@ -537,6 +548,8 @@ impl Root {
             cx.notify();
         }
         self.open_wanted_projects(cx);
+        // dd-tasks: kept task panels whose task has come since (task_panels.rs)
+        self.open_wanted_cards(cx);
         // this Mac's banner, every poll: a grant runs out without a word from core
         self.sync_banner(cx);
         // writes core turned down since the last poll, and Undo's time
@@ -813,13 +826,14 @@ impl Root {
                 }
             }
             Link::Task(task) => {
-                let Some(place) = self.task_place(&task) else {
+                if self.task_place(&task).is_none() {
                     self.pending_link = Some((link.to_string(), Instant::now()));
                     self.status = format!("Opening {task}…");
                     return false;
-                };
-                self.reveal_task = Some(place);
-                self.open_place(Place::Projects);
+                }
+                // dd-tasks: its card in a panel beside the thread, as the frame draws (it needs the window), as the Mac
+                // app's task refs open (Navigator.open's .item, MB-737)
+                self.refs_deferred = Some(refs::Ref { title: task.clone(), target: refs::Target::Task(task) });
             }
             Link::Channel(c) => {
                 if self.board.borrow().channels().iter().any(|x| x.id == c) {
@@ -1534,6 +1548,8 @@ impl Root {
                 true
             }
             "post.show_in_finder" => self.show_post_in_finder(cx),
+            // E, dd, ⌘E: your post's words in the reply box, "Delete this post?" (post_writes.rs)
+            "post.edit" | "post.delete" | "thread.edit_last" => self.run_post_write(id, window, cx),
             // ⇧P ⌥⇧P pin the selected post, F follows its side thread (writes.rs)
             "post.pin" | "post.pin_side" | "post.follow" => {
                 let (Some(thread), Some(ix)) = (self.current_thread(), self.post_ix) else { return false };
@@ -2441,6 +2457,8 @@ impl Render for Root {
         match &view {
             Some(v) => {
                 shown.push(v.entity_id());
+                // dd-tasks: the Projects screen's task card's comment box (task_panels.rs)
+                shown.extend(self.projects_box(v.entity_id(), cx));
                 // the Terminals screen's terminal is a screen of its own
                 shown.extend(self.terminals.shown_ids(on_screen, other_view, cx));
             }
@@ -2658,14 +2676,18 @@ impl Render for Root {
             .when(view.is_none(), |d| d.child(detail))
             .children(self.new_menu_element(cx))
             .children(self.thread_menu_element(cx))
+            .children(self.signed_out_element(cx))
             .children(self.notice_element(cx))
             .children(self.references_element(cx))
             .children(self.sheet_element(window, cx))
             .children(self.keymap_element(window, cx))
             .children(self.update_element(cx))
             .children(self.toast_element(cx))
+            .children(self.post_menu_element(cx))
             // last: a terminal this frame didn't draw comes off the window
             .children(Terminals::sweep())
+            // and a web page (VEL-85)
+            .child(next_panes::web::sweep())
     }
 }
 
@@ -2727,6 +2749,8 @@ impl Root {
                 if self.projects.is_none() {
                     let v = next_projects::view(self.board.clone(), cx);
                     a11y::add_screen_for(cx, id, &v);
+                    // dd-tasks: what a task's comments ask (task_panels.rs)
+                    Root::watch_comments(&v, cx);
                     self.projects = Some(v);
                 }
                 let v = self.projects.clone()?;
@@ -2831,6 +2855,17 @@ impl Root {
                         }
                         next_posts::ctx::PostEvent::React { post, emoji } => {
                             let _ = root.update(cx, |r, cx| r.react(&post, &emoji, cx));
+                        }
+                        // dd-posts: a decision's option, a post's menu (post_writes.rs)
+                        next_posts::ctx::PostEvent::Answer { post, option } => {
+                            let _ = root.update(cx, |r, cx| r.answer_ask(&post, option, cx));
+                        }
+                        next_posts::ctx::PostEvent::Menu { post, at } => {
+                            let _ = root.update(cx, |r, cx| {
+                                if let Some(t) = r.current_thread() {
+                                    r.open_post_menu(&t, &post, at, cx);
+                                }
+                            });
                         }
                         _ => {}
                     })
@@ -3765,16 +3800,14 @@ mod tests {
         let needs: Vec<(String, &str, String)> = rows(Which::NeedsYou).into_iter().map(|r| (r.thread, r.why, r.place)).collect();
         assert_eq!(needs, vec![("thr_28818".into(), "needs", "#pm-velocity".into()), ("thr_35001".into(), "needs", "DM".into())]);
 
-        // launched, the window opens Today (Needs you's threads) on its first, Planning, and reads it
+        // launched, the window opens Today (Needs you's threads) on its first, Planning, and reads it; the fixture has
+        // core's items, so the panels have a row per item in place of these (notify.rs), which reading a thread
+        // doesn't take off, as core's inbox keeps them
         let (root, cx) = list_window(cx, board.clone());
         assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"), "Today's first thread open");
-        let ids = |rows: Vec<PanelRow>| {
-            let mut ids: Vec<String> = rows.into_iter().map(|r| r.thread).collect();
-            ids.sort();
-            ids
-        };
-        assert_eq!(ids(root.read_with(cx, |r, _| r.panel_rows(Which::Inbox))), ["thr_17421", "thr_31001", "thr_35001"], "read, so not new");
-        assert_eq!(ids(root.read_with(cx, |r, _| r.panel_rows(Which::NeedsYou))), ["thr_35001"], "read, so not waiting");
+        let items = |rows: Vec<PanelRow>| rows.iter().all(|r| r.item.is_some()) && !rows.is_empty();
+        assert!(items(root.read_with(cx, |r, _| r.panel_rows(Which::Inbox))), "the Inbox's rows are items");
+        assert!(items(root.read_with(cx, |r, _| r.panel_rows(Which::NeedsYou))), "and Needs you's");
     }
 
     /// Each list panel keeps its own state by its panel's key (For you or Pinned, the picked row), the Pinned list made
@@ -5055,27 +5088,140 @@ mod tests {
         assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"));
     }
 
+    /// The task a panel shows: its id, and the card's page title (the task's ref).
+    fn card_shown(root: &Entity<Root>, cx: &mut gpui::VisualTestContext) -> Vec<(String, String)> {
+        root.read_with(cx, |r, cx| {
+            r.panels
+                .tiles
+                .leaves()
+                .iter()
+                .filter_map(|t| match t.content.key().and_then(|k| r.panels.held.get(&k)) {
+                    Some(panels::Panel::Card(panels::task_panels::Card::Item(v, id))) => Some((id.clone(), v.read(cx).page_title())),
+                    _ => None,
+                })
+                .collect()
+        })
+    }
+
+    /// As the Mac app's task refs (Navigator.open's .item, MB-737): its card opens in a panel beside the thread, by its
+    /// id or its ref, and a link to a task a panel shows already brings that panel forward rather than opening another.
     #[gpui::test]
-    fn a_task_link_opens_the_task_in_projects(cx: &mut TestAppContext) {
+    fn a_task_link_opens_its_card_in_a_panel_beside_the_thread(cx: &mut TestAppContext) {
         let (root, vcx) = planning(next_board::fixture(), cx);
         // by its id (core's reference)
         tap(&root, vcx, "pm:task:task_1829");
-        assert_eq!(root.read_with(vcx, |r, _| r.place.clone()), Place::Projects);
-        let projects = root.read_with(vcx, |r, _| r.projects.clone()).expect("Projects is drawn");
-        assert_eq!(projects.read_with(vcx, |p, _| p.page_title()), "VEL-29", "on the task");
+        assert_eq!(card_shown(&root, vcx), [("task_1829".to_string(), "VEL-29".to_string())]);
+        assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"), "the thread stays beside it");
+        assert_eq!(root.read_with(vcx, |r, _| r.panels.count()), 2);
         assert_eq!(vcx.opened_url(), None);
-        // by its ref, as pointman://item/… writes it
+        // by its ref, as pointman://item/… writes it: a second card
         tap(&root, vcx, "pointman://item/VEL-32");
-        assert_eq!(projects.read_with(vcx, |p, _| p.page_title()), "VEL-32");
+        assert_eq!(card_shown(&root, vcx).len(), 2);
+        assert_eq!(card_shown(&root, vcx)[1].1, "VEL-32");
+        // one shown already: its panel comes forward, no third
+        tap(&root, vcx, "pointman://item/VEL-29");
+        assert_eq!(card_shown(&root, vcx).len(), 2);
+        let focused = root.read_with(vcx, |r, _| match r.panels.focused_panel() {
+            Some(panels::Panel::Card(panels::task_panels::Card::Item(_, id))) => Some(id.clone()),
+            _ => None,
+        });
+        assert_eq!(focused.as_deref(), Some("task_1829"), "VEL-29's panel has the keys");
         // one no project has: it waits for the tasks to load, then says so
         tap(&root, vcx, "pm:task:task_9");
         assert_eq!(status(&root, vcx), "Opening task_9…");
-        assert_eq!(projects.read_with(vcx, |p, _| p.page_title()), "VEL-32", "the task shown stays");
-        // Project boards always has its list behind the board: Back (the chevron, ⎋) goes to the board, then the list
-        projects.update(vcx, |p, cx| p.back(cx));
-        assert_eq!(projects.read_with(vcx, |p, _| p.page_title()), "VEL · Board");
-        projects.update(vcx, |p, cx| p.back(cx));
-        assert!(projects.read_with(vcx, |p, _| p.in_list()), "and the list after it");
+        assert_eq!(card_shown(&root, vcx).len(), 2, "nothing opened for it");
+    }
+
+    /// A task panel's comment box is in the window's tree as its own text field ("Comment on VEL-29"), beside the
+    /// thread's reply box, so VoiceOver and the desktop tools can type in it.
+    #[gpui::test]
+    fn a_task_panels_comment_box_is_in_the_tree(cx: &mut TestAppContext) {
+        let (root, vcx) = planning(next_board::fixture(), cx);
+        tap(&root, vcx, "pm:task:task_1829");
+        vcx.update(|window, cx| window.draw(cx).clear());
+        let inputs = vcx.update(|window, cx| {
+            window.draw(cx).clear();
+            a11y::nodes(cx, window.window_handle().window_id())
+                .into_iter()
+                .filter(|(_, n)| n.role() == Role::MultilineTextInput)
+                .map(|(id, n)| (id.0, n.label().unwrap_or_default().to_string()))
+                .collect::<Vec<_>>()
+        });
+        let labels: Vec<&str> = inputs.iter().map(|(_, l)| l.as_str()).collect();
+        assert!(labels.contains(&"Comment on VEL-29"), "{inputs:?}");
+        assert!(labels.contains(&"Reply to Planning"), "the thread's box too: {inputs:?}");
+        let ids: std::collections::HashSet<u64> = inputs.iter().map(|(id, _)| *id).collect();
+        assert_eq!(ids.len(), inputs.len(), "each at its own id: {inputs:?}");
+    }
+
+    /// ⌥⌘L's row for a post's task opens its card beside the thread too (it said "not in Pointman Next yet").
+    #[gpui::test]
+    fn a_tasks_reference_opens_its_card(cx: &mut TestAppContext) {
+        let (root, vcx) = planning(next_board::fixture(), cx);
+        let r = refs::Ref { title: "VEL-33".into(), target: refs::Target::Task("VEL-33".into()) };
+        assert_eq!(r.why_not(), None);
+        vcx.update(|window, cx| root.update(cx, |root, cx| root.open_reference(&r, window, cx)));
+        vcx.update(|window, cx| window.draw(cx).clear());
+        assert_eq!(card_shown(&root, vcx).iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>(), ["VEL-33"]);
+        assert_eq!(status(&root, vcx), "");
+        // one not on this board says so, and opens nothing
+        let r = refs::Ref { title: "ZZ-1".into(), target: refs::Target::Task("ZZ-1".into()) };
+        vcx.update(|window, cx| root.update(cx, |root, cx| root.open_reference(&r, window, cx)));
+        assert_eq!(status(&root, vcx), "Couldn't find ZZ-1 on this board");
+        assert_eq!(card_shown(&root, vcx).len(), 1);
+    }
+
+    /// A file in a panel beside the thread (an asset link, an agent's pane): its Files screen on that file, kept as
+    /// Swift keeps it; asked again, the same panel comes forward at the new version.
+    #[gpui::test]
+    fn a_file_opens_in_a_panel_beside_the_thread_and_is_kept_as_swift_keeps_it(cx: &mut TestAppContext) {
+        use panels::task_panels::Card;
+        let (root, vcx) = planning(next_board::fixture(), cx);
+        let tile = vcx.update(|window, cx| {
+            root.update(cx, |r, cx| r.open_file_panel("file_2610", None, Some(4.0), Some("thr_28818"), window, cx))
+        });
+        vcx.update(|window, cx| window.draw(cx).clear());
+        let tile = tile.expect("a panel");
+        let shown = |vcx: &mut gpui::VisualTestContext| {
+            root.read_with(vcx, |r, cx| match r.panels.key_of(tile).and_then(|k| r.panels.held.get(&k)) {
+                Some(panels::Panel::Card(c @ Card::File(v, _))) => Some((v.read(cx).file().map(|f| f.id.clone()), c.content())),
+                _ => None,
+            })
+        };
+        let (file, kept) = shown(vcx).expect("a file panel");
+        assert_eq!(file.as_deref(), Some("file_2610"));
+        assert_eq!(serde_json::Value::Object(kept), serde_json::json!({"kind": "file", "asset": 2610, "seek": 4.0, "thread": 28818}));
+        assert_eq!(root.read_with(vcx, |r, _| r.panels.count()), 2);
+        // again, at a version: the same panel, forward
+        let again = vcx.update(|window, cx| root.update(cx, |r, cx| r.open_file_panel("file_2610", Some("ver_3".into()), None, None, window, cx)));
+        assert_eq!(again, Some(tile));
+        assert_eq!(root.read_with(vcx, |r, _| r.panels.count()), 2);
+        assert_eq!(root.read_with(vcx, |r, _| r.panels.tiles.focused), tile);
+        let (_, kept) = shown(vcx).unwrap();
+        assert_eq!(kept.get("version"), Some(&serde_json::json!(3)));
+        // a kept task panel and a kept file panel come back as cards; another kind stays as it came
+        let back = |c: serde_json::Value, vcx: &mut gpui::VisualTestContext| {
+            vcx.update(|window, cx| {
+                root.update(cx, |r, cx| match r.kept_or_card(c.as_object().cloned(), window, cx) {
+                    Some(panels::Panel::Card(c)) => c.content().get("kind").and_then(|k| k.as_str()).unwrap_or_default().to_string(),
+                    Some(panels::Panel::Kept(_)) => "kept".into(),
+                    _ => "other".into(),
+                })
+            })
+        };
+        assert_eq!(back(serde_json::json!({"kind": "item", "item": "task_1829"}), vcx), "item");
+        assert_eq!(back(serde_json::json!({"kind": "file", "asset": 3711}), vcx), "file");
+        assert_eq!(back(serde_json::json!({"kind": "page", "url": "https://example.com"}), vcx), "kept");
+        assert_eq!(back(serde_json::json!({"kind": "item", "item": "ZZ-1"}), vcx), "kept", "a task not here yet stays as it came");
+        // ...until its task is on the board: then its card opens there
+        let key = root.update(vcx, |r, _| {
+            let key = "panel:kept-card".to_string();
+            r.panels.held.insert(key.clone(), panels::Panel::Kept(serde_json::json!({"kind": "item", "item": "VEL-41"}).as_object().cloned().unwrap()));
+            key
+        });
+        root.update(vcx, |r, cx| r.open_wanted_cards(cx));
+        let now = root.read_with(vcx, |r, _| matches!(r.panels.held.get(&key), Some(panels::Panel::Card(Card::Item(_, id))) if id == "task_1841"));
+        assert!(now, "VEL-41's card");
     }
 
     #[gpui::test]

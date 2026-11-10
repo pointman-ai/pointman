@@ -35,8 +35,10 @@ pub enum Writes {
 /// node's token sending `Pointman-Reads-As: owner`, which this client never sends. GetToday builds its sections from
 /// reads alone (VEL-44's audit of core's server/v1/today.py: SELECTs, and the nodes' extensions as they reported them;
 /// the inbox it counts isn't taken). SearchPosts notes which tasks it showed a person (`search_impressions`, for
-/// search's ranking): allowed, as it changes nothing anyone sees (VEL-67). Every call with a token also stamps its
-/// last use (core's sign-in check), whatever the method. Anything not here is a write.
+/// search's ranking): allowed, as it changes nothing anyone sees (VEL-67). ListAsked is the other half of ListNeedsYou's
+/// own query (server/v1/conversations.py's `waiting_items`), and ListNeedRecords only SELECTs (server/needs.py's
+/// `for_member`): the Inbox and Needs you item by item (VEL-82). Every call with a token also stamps its last use
+/// (core's sign-in check), whatever the method. Anything not here is a write.
 pub const READS: &[&str] = &[
     "GetConfig",
     "GetFile",
@@ -49,14 +51,19 @@ pub const READS: &[&str] = &[
     "GetWorkflowSchema",
     "GetWorkspace",
     "ListChannels",
+    // what "/" offers (VEL-83): core's commands.py `list_commands` only SELECTs (its listings of agents, machines,
+    // folders and vault names)
+    "ListCommands",
     "ListDevices",
     "ListEpics",
     "ListExtensions",
     "ListFilePosts",
     "ListFollows",
+    "ListAsked",
     "ListInbox",
     "ListMachines",
     "ListMembers",
+    "ListNeedRecords",
     "ListNeedsYou",
     "ListNodes",
     "ListNotes",
@@ -77,7 +84,7 @@ pub const READS: &[&str] = &[
 /// The writes [`Writes::Thread`] lets through, when they land in its thread: by the thread they name, or by their
 /// post's thread (asked of core first, with GetPost).
 const BY_THREAD: &[&str] = &["CreatePost", "UpdateThreadReadState"];
-const BY_POST: &[&str] = &["UpdatePost", "DeletePost", "CreateReaction", "DeleteReaction"];
+const BY_POST: &[&str] = &["UpdatePost", "DeletePost", "CreateReaction", "DeleteReaction", "ClearNeedsYou", "AnswerDecision"];
 
 /// The writes that make a reply's files (VEL-84; upload.rs): they name no thread, so [`Writes::Thread`] lets them through
 /// only for a post in its thread ([`For::Thread`], [`crate::Client::call_for`]). `UploadBytes` is the plain PUT of an
@@ -137,8 +144,9 @@ fn thread_of(req: &Value) -> Option<&str> {
     req.pointer("/thread/id").and_then(Value::as_str)
 }
 
+/// The post a request names: its `post`, or the `decision` an answer names (AnswerDecision's is the post that asks it).
 fn post_of(req: &Value) -> Option<&str> {
-    req.pointer("/post/id").and_then(Value::as_str)
+    req.pointer("/post/id").or_else(|| req.pointer("/decision/id")).and_then(Value::as_str)
 }
 
 /// Whether `method` with `req` may go out under `writes`, on a client signed in with `token`. `ask` reads a post's
@@ -243,7 +251,11 @@ mod tests {
         for r in READS {
             assert!(crate::http::door_of(r).is_ok(), "{r} isn't a method of the API");
         }
-        for w in ["TakeInbox", "UpdateThreadReadState", "CreatePost", "UpdatePost", "DeletePost", "OpenDm", "TestWorkflow", "CreateDevice", "RunCommand", "CreateJob"] {
+        for w in ["TakeInbox", "UpdateThreadReadState", "CreatePost", "UpdatePost", "DeletePost", "OpenDm", "TestWorkflow", "CreateDevice", "RunCommand", "CreateJob",
+            // answering a decision (VEL-83)
+            "AnswerDecision", "SettleDecision",
+            // Needs you's and the inbox's writes, beside the reads that list them (VEL-82)
+            "ClearNeedsYou", "AcknowledgeNeedRecord", "DismissNeedRecord", "UpdateInboxReadState"] {
             assert!(!READS.contains(&w), "{w} writes");
         }
     }
@@ -303,6 +315,39 @@ mod tests {
         assert_eq!(said, "CreatePost not sent: Next writes only in thr_9");
     }
 
+    /// The Inbox and Needs you item by item (VEL-82): their four reads go read-only and in a scratch thread alike;
+    /// acknowledging or dismissing a record and marking the inbox seen stay writes, withheld (taking a post off Needs
+    /// you is a post's: clearing_needs_you_goes_only_for_a_post_in_the_thread).
+    #[test]
+    fn inbox_and_needs_you_items_are_read_and_their_marks_are_writes() {
+        for w in [Writes::None, Writes::Thread("thr_43983".into())] {
+            for read in ["ListInbox", "ListNeedsYou", "ListAsked", "ListNeedRecords"] {
+                assert!(check(&w, read, &json!({}), "tok", &no_ask).is_ok(), "{read} under {w:?}");
+            }
+            assert!(is_withheld(check(&w, "AcknowledgeNeedRecord", &json!({"record": {"id": "a/b"}, "version": 1}), "tok", &no_ask)));
+            assert!(is_withheld(check(&w, "DismissNeedRecord", &json!({"record": {"id": "a/b"}, "version": 1}), "tok", &no_ask)));
+            assert!(is_withheld(check(&w, "UpdateInboxReadState", &json!({"through": {"id": "post_1"}}), "tok", &no_ask)));
+        }
+    }
+
+    /// Taking a post off Needs you (ClearNeedsYou: a Needs you banner's Mark Complete and Dismiss, VEL-82) is a post's
+    /// write: in a scratch thread it goes only for a post in it; read-only, never; with every write allowed, always.
+    #[test]
+    fn clearing_needs_you_goes_only_for_a_post_in_the_thread() {
+        let w = Writes::Thread("thr_43983".into());
+        let ask = |m: &str, req: Value| -> Result<Value, Error> {
+            assert_eq!(m, "GetPost");
+            let thread = if req["post"]["id"] == "post_in" { "thr_43983" } else { "thr_1" };
+            Ok(json!({"post": {"id": req["post"]["id"], "thread": {"id": thread}}}))
+        };
+        let clear = |post: &str| json!({"post": {"id": post}, "reason": "REASON_DISMISSED"});
+        assert!(check(&w, "ClearNeedsYou", &clear("post_in"), "tok", &ask).is_ok(), "a post in the scratch thread");
+        assert!(is_withheld(check(&w, "ClearNeedsYou", &clear("post_out"), "tok", &ask)), "outside it");
+        assert!(is_withheld(check(&w, "ClearNeedsYou", &json!({}), "tok", &ask)), "no post named");
+        assert!(is_withheld(check(&Writes::None, "ClearNeedsYou", &clear("post_in"), "tok", &no_ask)), "read-only");
+        assert!(check(&Writes::All, "ClearNeedsYou", &clear("post_out"), "tok", &no_ask).is_ok());
+    }
+
     /// A reply's uploads and the file made of them name no thread: held to one, they go for a post in it, only.
     #[test]
     fn a_threads_uploads_go_for_its_posts_only() {
@@ -360,6 +405,32 @@ mod tests {
         assert_eq!(said, "CreateNote not sent: Next writes only in thr_43983");
     }
 
+    /// VEL-83: an answer, an edit and a delete from a client held to one thread go only for that thread's posts (an
+    /// answer by the decision it names, asked of core with GetPost); read-only, none go; the "/" list is a read.
+    #[test]
+    fn a_scratch_client_answers_edits_and_deletes_only_in_its_thread() {
+        let w = Writes::Thread("thr_43983".into());
+        let ask = |_: &str, req: Value| -> Result<Value, Error> {
+            let thread = if req["post"]["id"] == "post_in" { "thr_43983" } else { "thr_28818" };
+            Ok(json!({"post": {"id": req["post"]["id"], "thread": {"id": thread}}}))
+        };
+        let answer = |post: &str| json!({"decision": {"id": post}, "choice": 1});
+        assert!(check(&w, "AnswerDecision", &answer("post_in"), "tok", &ask).is_ok(), "the scratch thread's decision");
+        assert!(is_withheld(check(&w, "AnswerDecision", &answer("post_out"), "tok", &ask)), "another thread's decision");
+        assert!(is_withheld(check(&w, "AnswerDecision", &json!({"choice": 1}), "tok", &ask)), "no decision named");
+        let edit = |post: &str| json!({"post": {"id": post}, "blocks": [{"text": {"markdown": "fixed"}}]});
+        assert!(check(&w, "UpdatePost", &edit("post_in"), "tok", &ask).is_ok());
+        assert!(is_withheld(check(&w, "UpdatePost", &edit("post_out"), "tok", &ask)));
+        assert!(check(&w, "DeletePost", &json!({"post": {"id": "post_in"}}), "tok", &ask).is_ok());
+        assert!(is_withheld(check(&w, "DeletePost", &json!({"post": {"id": "post_out"}}), "tok", &ask)));
+        let said = check(&w, "AnswerDecision", &answer("post_out"), "tok", &ask).unwrap_err().to_string();
+        assert_eq!(said, "AnswerDecision not sent: Next writes only in thr_43983");
+        for none in [Writes::None] {
+            assert!(is_withheld(check(&none, "AnswerDecision", &answer("post_in"), "tok", &no_ask)), "read-only");
+            assert!(check(&none, "ListCommands", &json!({}), "tok", &no_ask).is_ok(), "the / list is a read");
+        }
+    }
+
     #[test]
     fn the_stricter_of_two_wins() {
         let t = |s: &str| Writes::Thread(s.into());
@@ -371,5 +442,45 @@ mod tests {
         assert_eq!(stricter(&t("a"), &t("a")), t("a"));
         assert_eq!(stricter(&t("a"), &t("b")), Writes::None);
         assert!(frames(&Writes::All) && !frames(&Writes::None) && !frames(&t("a")));
+    }
+
+    // dd-panes
+    /// The panes an agent arranges (VEL-85): reading this device's layout claims the one from before panes went per
+    /// device for it (core's panes.layout_of `claim`), saving it changes the person's screen, and opening an
+    /// extension's pane starts it on a machine. All three are writes: a scratch-only client sends none, whatever thread
+    /// it names, and only a client let write everything sends them.
+    #[test]
+    fn the_layout_and_an_extensions_pane_are_writes_held_outside_all() {
+        let scratch = Writes::Thread("thr_43983".into());
+        let calls = [
+            ("GetPaneLayout", json!({})),
+            ("UpdatePaneLayout", json!({"version": 3, "windows": [{"tab": 0, "tabs": [{"root": {}}]}]})),
+            ("CreatePane", json!({"extension": {"id": "linear"}, "open": "board", "target": {"project": "ALA"}, "context": {"thread": "thr_43983"}})),
+        ];
+        for (m, req) in &calls {
+            assert!(crate::http::door_of(m).is_ok(), "{m} is a method of the API");
+            assert!(!READS.contains(m), "{m} isn't a read");
+            assert!(is_withheld(check(&scratch, m, req, "tok", &no_ask)), "{m} from a scratch-only client");
+            assert!(is_withheld(check(&scratch, m, &json!({"thread": {"id": "thr_43983"}}), "tok", &no_ask)), "{m}, even naming the scratch thread");
+            assert!(is_withheld(check(&Writes::None, m, req, "tok", &no_ask)), "{m} read-only");
+            assert!(check(&Writes::All, m, req, "tok", &no_ask).is_ok(), "{m} with every write");
+        }
+    }
+
+    // dd-tasks
+    /// A task's first comment asks core for its thread (DiscussTask): a write, and one that makes a new thread, so only
+    /// "all" lets it go; the scratch thread's lock withholds it whatever thread the request names.
+    #[test]
+    fn a_tasks_new_thread_goes_only_when_everything_may() {
+        assert!(crate::http::door_of("DiscussTask").is_ok(), "a method of the API");
+        assert!(!READS.contains(&"DiscussTask"), "it writes");
+        let req = json!({"task": {"id": "task_40"}});
+        assert!(check(&Writes::All, "DiscussTask", &req, "tok", &no_ask).is_ok());
+        assert!(is_withheld(check(&Writes::None, "DiscussTask", &req, "tok", &no_ask)));
+        let scratch = Writes::Thread("thr_43983".into());
+        assert!(is_withheld(check(&scratch, "DiscussTask", &req, "tok", &no_ask)));
+        let naming = json!({"task": {"id": "task_40"}, "thread": {"id": "thr_43983"}});
+        assert!(is_withheld(check(&scratch, "DiscussTask", &naming, "tok", &no_ask)), "naming the scratch thread doesn't let it in");
+        assert_eq!(check(&scratch, "DiscussTask", &req, "tok", &no_ask).unwrap_err().to_string(), "DiscussTask not sent: Next writes only in thr_43983");
     }
 }

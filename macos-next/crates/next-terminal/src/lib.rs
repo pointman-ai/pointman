@@ -995,11 +995,12 @@ thread_local! {
     static COVERS: RefCell<HashMap<WindowId, Vec<Bounds<Pixels>>>> = RefCell::new(HashMap::new());
 }
 
-fn clear_covers(w: WindowId) {
+/// (dd-panes: a web page's panel clears and reads them too, as a terminal's does)
+pub fn clear_covers(w: WindowId) {
     COVERS.with(|c| c.borrow_mut().remove(&w));
 }
 
-fn covers(w: WindowId) -> Vec<Bounds<Pixels>> {
+pub fn covers(w: WindowId) -> Vec<Bounds<Pixels>> {
     COVERS.with(|c| c.borrow().get(&w).cloned().unwrap_or_default())
 }
 

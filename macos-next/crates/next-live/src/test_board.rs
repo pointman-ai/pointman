@@ -52,6 +52,10 @@ pub fn allowed(url: &str) -> Result<(), String> {
 
 /// Its token when it's set here, in place of the Keychain's.
 pub const TOKEN_VAR: &str = "POINTMAN_TEST_TOKEN";
+
+/// Set: the test board opens with no device key, so nothing is read from or kept in the Keychain (a soak on someone's
+/// Mac, VEL-87). Terminals can't open then.
+pub const NO_DEVICE_VAR: &str = "POINTMAN_TEST_NO_DEVICE";
 /// Its "device registered" mark, beside the app's (`device-registered`) in the app's folder.
 pub const MARK: &str = "device-registered-test";
 
@@ -70,6 +74,11 @@ pub trait Here {
     fn trust(&self, service: &str) -> MachineTrust;
     /// the app's folder, where its device marks are kept
     fn folder(&self) -> PathBuf;
+    /// where a board's client gets its token again when core refuses it (VEL-87): the Keychain item `service`,
+    /// `account`, read again then; None: nowhere (a stand-in's, unless it says)
+    fn refresh(&self, _service: &str, _account: &str) -> Option<pointman_client::Refresh> {
+        None
+    }
 }
 
 /// This Mac: the app's environment, its Keychain and `~/Library/Application Support/Pointman Next`.
@@ -99,6 +108,11 @@ impl Here for ThisMac {
 
     fn folder(&self) -> PathBuf {
         PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("Library/Application Support/Pointman Next")
+    }
+
+    fn refresh(&self, service: &str, account: &str) -> Option<pointman_client::Refresh> {
+        let (service, account) = (service.to_string(), account.to_string());
+        Some(std::sync::Arc::new(move || ThisMac.password(&service, &account)))
     }
 }
 
@@ -150,7 +164,8 @@ pub fn open(url: &str, token: &str) -> Result<LiveBoard, String> {
 pub fn open_in(url: &str, token: &str, here: &dyn Here) -> Result<LiveBoard, String> {
     allowed(url)?;
     let board = here.board(url.trim(), token).with_trust(here.trust(TRUST_SERVICE));
-    match here.device_key(DEVICE_SERVICE) {
+    let key = if here.var(NO_DEVICE_VAR).is_some() { None } else { here.device_key(DEVICE_SERVICE) };
+    match key {
         Some(key) => board.register_device(key, token, here.folder().join(MARK)),
         None => *board.shared.device.lock().unwrap() = Some(next_board::DeviceState::Problem(next_device::Problem::NoEnclave.to_string())),
     }
@@ -376,7 +391,10 @@ mod tests {
         let m = Mac::new("open").enclave();
         let b = open_in(&url, "tok_test", &m).unwrap();
         assert_eq!(b.address, url);
-        assert_eq!(m.asked(), vec![format!("open {url}"), format!("trust {TRUST_SERVICE}"), format!("device key {DEVICE_SERVICE}")]);
+        assert_eq!(
+            m.asked(),
+            vec![format!("open {url}"), format!("trust {TRUST_SERVICE}"), format!("var {NO_DEVICE_VAR}"), format!("device key {DEVICE_SERVICE}")]
+        );
         let mark = m.folder.join("device-registered-test");
         wait_for("its mark", || mark.exists());
         assert!(!m.folder.join("device-registered").exists(), "the app's mark is the app's");
@@ -386,6 +404,12 @@ mod tests {
         let m = Mac::new("open-no-enclave");
         let b = open_in(&url, "tok_test", &m).unwrap();
         assert_eq!(b.shared.device.lock().unwrap().clone(), Some(next_board::DeviceState::Problem(next_device::Problem::NoEnclave.to_string())));
+        assert!(!m.folder.exists());
+        // POINTMAN_TEST_NO_DEVICE (a soak on someone's Mac, VEL-87): the Keychain's device key never asked for
+        let m = Mac::new("open-no-device").enclave().var(NO_DEVICE_VAR, "1");
+        let b = open_in(&url, "tok_test", &m).unwrap();
+        assert!(!m.asked().iter().any(|a| a.starts_with("device key")), "{:?}", m.asked());
+        assert!(matches!(b.shared.device.lock().unwrap().clone(), Some(next_board::DeviceState::Problem(_))));
         assert!(!m.folder.exists());
         // not an address, or http to another machine: refused before anything
         for bad in ["test.pointman.network", "http://test.pointman.network", ""] {

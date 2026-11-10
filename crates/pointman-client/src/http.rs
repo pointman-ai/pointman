@@ -2,7 +2,7 @@
 //! library, on ureq with the system's root certificates and ring.
 
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, PoisonError};
 use std::time::Duration;
 
 use buffa_descriptor::DynamicMessage;
@@ -95,9 +95,23 @@ pub(crate) fn agent(inner: &Inner) -> Result<&ureq::Agent, Error> {
         .map_err(Clone::clone)
 }
 
-/// The text of one request: (status, body). Tried again when it never left (a connection that failed), and a read
-/// also after a 5xx; anything else that was sent is never sent twice by itself.
+/// The text of one request: (status, body). A 401 has the sign-in asked for its token again (auth.rs) and, with
+/// another, the request sent once more with it: core turned the first away before acting on it. `timeout`: a call that
+/// may take longer than the agent's minute (CompleteUpload stitching a big file's parts).
 fn send(inner: &Inner, method: &str, path: &str, body: Option<&Value>, timeout: Option<Duration>) -> Result<(u16, String), Error> {
+    let token = inner.auth.token();
+    let got = send_as(inner, &token, method, path, body, timeout)?;
+    if got.0 == 401 && !token.is_empty() {
+        if let Some(fresh) = inner.auth.refused(&token) {
+            return send_as(inner, &fresh, method, path, body, timeout);
+        }
+    }
+    Ok(got)
+}
+
+/// [`send`] with `token`. Tried again when it never left (a connection that failed), and a read also after a 5xx;
+/// anything else that was sent is never sent twice by itself.
+fn send_as(inner: &Inner, token: &str, method: &str, path: &str, body: Option<&Value>, timeout: Option<Duration>) -> Result<(u16, String), Error> {
     let agent = agent(inner)?;
     let url = format!("{}{path}", inner.base);
     let verb = Method::from_bytes(method.as_bytes()).map_err(|e| Error::Request(format!("{method}: {e}")))?;
@@ -107,7 +121,7 @@ fn send(inner: &Inner, method: &str, path: &str, body: Option<&Value>, timeout: 
         let mut req = Request::builder()
             .method(verb.clone())
             .uri(&url)
-            .header("Authorization", format!("Bearer {}", inner.token));
+            .header("Authorization", format!("Bearer {token}"));
         if body.is_some() {
             req = req.header("Content-Type", "application/json");
         }
@@ -162,7 +176,7 @@ pub(crate) fn status_error(status: u16, text: &str) -> Error {
 
 /// The caller's workspace: the one given, else the token's person's first (`GetMe`), kept.
 pub(crate) fn workspace(inner: &Inner) -> Result<String, Error> {
-    if let Some(ws) = inner.workspace.lock().unwrap().clone() {
+    if let Some(ws) = inner.workspace.lock().unwrap_or_else(PoisonError::into_inner).clone() {
         return Ok(ws);
     }
     let d = door_of("GetMe")?;
@@ -176,7 +190,7 @@ pub(crate) fn workspace(inner: &Inner) -> Result<String, Error> {
         .as_str()
         .ok_or_else(|| Error::Request("this token's person isn't in a workspace".into()))?
         .to_string();
-    *inner.workspace.lock().unwrap() = Some(id.clone());
+    *inner.workspace.lock().unwrap_or_else(PoisonError::into_inner) = Some(id.clone());
     Ok(id)
 }
 
@@ -199,7 +213,7 @@ pub(crate) fn call_timed(inner: &Inner, method: &str, mut req: Value, what: &cra
         return Err(Error::Request(format!("{method}: a request is an object, not {req}")));
     }
     // before anything is asked of core, even the workspace: a write it may not send never leaves (guard.rs)
-    crate::guard::check_for(&inner.effective_writes(), &d.method, &req, &inner.token, &|m, r| call(inner, m, r), what)?;
+    crate::guard::check_for(&inner.effective_writes(), &d.method, &req, &inner.auth.token(), &|m, r| call(inner, m, r), what)?;
     if in_workspace(d).map_err(bad)? && req.get("workspace").is_none() {
         req["workspace"] = json!({"id": workspace(inner)?});
     }
@@ -222,7 +236,7 @@ pub(crate) fn call_timed(inner: &Inner, method: &str, mut req: Value, what: &cra
     };
     // a GetMe asked for answers the workspace too: the calls after it don't each ask core for it again
     if d.method == "GetMe" {
-        let mut ws = inner.workspace.lock().unwrap();
+        let mut ws = inner.workspace.lock().unwrap_or_else(PoisonError::into_inner);
         if ws.is_none() {
             *ws = out["me"]["workspaces"][0]["id"].as_str().map(str::to_string);
         }

@@ -22,7 +22,9 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
+
+use crate::locks::Mutex;
 use std::time::{Duration, Instant};
 
 use next_board::pb::Rendition;

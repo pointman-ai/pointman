@@ -20,7 +20,9 @@
 //! 422's problems and a 409's revision, read from the client's error before it's made words (these writes only).
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+
+use crate::locks::Mutex;
 
 use next_board::pb::{GetWorkflowResponse, GetWorkflowSchemaResponse, ListWorkflowEventsResponse, ListWorkflowsResponse, Workflow, WorkflowEvent, WorkflowSchema};
 use next_board::workflow_writes::{self, DELETE_REFUSED, DryRun, Refused, SWITCH_REFUSED, title_of};

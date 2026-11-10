@@ -6,11 +6,14 @@
 #[cfg(feature = "bench")]
 pub mod bench;
 pub mod columns;
+pub mod crashlog;
 pub mod frame;
 pub mod kept;
 pub mod layout;
 pub mod links;
 pub mod menus;
+/// a web page in a panel (VEL-85)
+pub mod page;
 pub mod root;
 // dd-files: POINTMAN_NEXT_OPEN=reply-files (VEL-84)
 pub mod reply_files;
@@ -18,6 +21,7 @@ pub mod sidebar;
 /// `POINTMAN_NEXT_STILLS`: each window's still on SIGUSR1 (VEL-76): main.rs listens
 pub mod stills;
 pub mod terminals;
+pub mod wake;
 pub mod warm;
 pub mod thread;
 

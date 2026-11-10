@@ -21,6 +21,7 @@ pub use pb::{GetWorkflowResponse, Workflow, WorkflowEvent, WorkflowGraph, Workfl
 mod workflows;
 pub use pb::{CreateNoteRequest, File, FilePost, FileSummary, FileVersion, Folder, ListThreadFilesResponse, Note, Rendition};
 
+pub mod arranged;
 pub mod awake;
 pub mod config_writes;
 pub use config_writes::{CONFIG_CONFLICT, CONFIG_REFUSED};
@@ -30,12 +31,16 @@ pub mod file_writes;
 pub mod files;
 pub mod machines;
 pub mod mcp_writes;
+/// Inbox and Needs you item by item, banners and the Dock's badge (VEL-82)
+pub mod notify;
 
 pub mod pane_input;
 pub mod pins;
+pub mod posts;
 pub mod reactions;
 pub mod search;
 pub mod task_writes;
+pub mod tasks;
 pub mod terminal_stream;
 pub mod today;
 pub mod trace_pages;
@@ -770,6 +775,17 @@ pub trait Board {
     fn connection(&self) -> Connection {
         Connection::default()
     }
+    /// core refused the sign-in and the Keychain had no other (VEL-87): the app says to sign in again
+    fn signed_out(&self) -> bool {
+        false
+    }
+    /// signed in again (a pairing kept a new token): the board takes it and carries on, no relaunch; false: it had
+    /// none to take
+    fn sign_in_again(&mut self) -> bool {
+        false
+    }
+    /// this Mac woke from sleep: its live updates connect again at once
+    fn reconnect(&self) {}
     /// your devices' keys, this one's `current` (`ListDevices`)
     fn devices(&self) -> Vec<Device> {
         vec![]
@@ -1171,6 +1187,56 @@ pub trait Board {
     fn web_url(&self, url: &str) -> Option<String> {
         file_writes::absolute(&self.connection().board, url)
     }
+    // dd-panes
+    /// What agents changed on this Mac's screen since the last take (open_pane, close_pane: core's `layout.updated`
+    /// for this device, arranged.rs), oldest first, each taken once. Only what the person lets them (Settings ›
+    /// "Let agents arrange my panes", and who's blocked).
+    fn take_arranged(&mut self) -> Vec<arranged::Arranged> {
+        Vec::new()
+    }
+    /// A panel an agent opened (`spec`, as `take_arranged` gave it) was closed here: it goes from this device's layout
+    /// in core too (UpdatePaneLayout), so the agent's read_pane_layout doesn't list it.
+    fn arranged_closed(&mut self, _spec: &serde_json::Map<String, Value>) {}
+    // dd-panes implements (the live board's CreatePane, under the client's write guard)
+    /// Asks core to open an extension's pane as a layout says it (Swift's PaneLayout.Spec: `{extension, open, target}`),
+    /// for a panel that shows one no pane the board lists matches yet, as Swift's pane panel asks once it's shown. The
+    /// pane comes in `panes()` once it opens. An Err: nothing sent, and why.
+    fn open_pane(&mut self, _spec: &serde_json::Map<String, Value>) -> Result<(), String> {
+        Err("This board can't open a pane.".into())
+    }
+
+    // dd-tasks
+    /// A task's own thread, made the first time it's asked for (DiscussTask; tasks.rs): its id. Only the first comment
+    /// asks (a post sent to `tasks::task_thread`), never opening the card. An Err: core's words, nothing made.
+    fn discuss_task(&mut self, _task: &str) -> Result<String, String> {
+        Err(writes::CANT.into())
+    }
+    // dd-notify
+    /// Core's inbox (ListInbox), item by item, newest first: why each is there, read or not, whether it notifies you
+    /// (notify.rs). None until core has first answered, so the first banners' look waits for it.
+    fn inbox_items(&self) -> Option<Vec<notify::Item>> {
+        None
+    }
+    /// Asked of you (ListAsked): agents' questions and requests, and posts that name you, oldest first
+    fn asked_items(&self) -> Vec<notify::Item> {
+        Vec::new()
+    }
+    /// Needs you's posts (ListNeedsYou), newest first: decisions put to you, stuck and offline runs
+    fn needs_items(&self) -> Vec<notify::Item> {
+        Vec::new()
+    }
+    /// Needs you's records (ListNeedRecords), newest first: blocked, failed, and done until seen. None until core has
+    /// first answered, so a launch's first banners' look waits for it.
+    fn need_records(&self) -> Option<Vec<notify::Record>> {
+        None
+    }
+    /// Takes a post off Needs you and Asked of you (ClearNeedsYou {post, reason}): complete (dealt with elsewhere) or
+    /// `dismissed` (taken off without acting), as a Needs you banner's Mark Complete and Dismiss do. It leaves both at
+    /// once, then core; one core turns down is put back, and its line waits in `take_refused`. An Err: nothing sent.
+    fn clear_needs_you(&mut self, _post: &str, _dismissed: bool) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+
 
     // dd-files
     /// Starts a reply's file going up at once, for a post in `thread` (VEL-84; Uploader.swift's `start`, as its chip is
@@ -1188,6 +1254,28 @@ pub trait Board {
     /// the files they made. A board that starts none sends as `send` does.
     fn send_uploaded(&mut self, thread: &str, out: Outgoing, _tickets: &[u64]) -> Result<Post, SendError> {
         self.send(thread, out)
+    }
+
+
+    // dd-posts (VEL-83; posts.rs): answering a decision, and your own posts' Edit… and Delete. Each shows at once and
+    // core is told after; one core turns down is put back, its line in `take_refused`. An Err: nothing changed or sent.
+
+    /// whether a post is yours, for its Edit… and Delete (by handle here; a live board knows your id)
+    fn is_mine(&self, post: &Post) -> bool {
+        posts::is_mine(post, &self.me(), None)
+    }
+    /// Answers a post's open decision with an option (from 1) or your own words (AnswerDecision, Swift's `answer`):
+    /// answered by you at once, then core's decision in its place and your answer posted as your reply
+    fn answer_ask(&mut self, _post: &str, _choice: Option<i32>, _text: Option<&str>) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Your post's words changed (UpdatePost, Swift's `edit`: its first text block, its other blocks kept)
+    fn edit_post(&mut self, _post: &str, _text: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Your post deleted (DeletePost), gone from its thread at once; asked first by the window ("Delete this post?")
+    fn delete_post(&mut self, _post: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
     }
 }
 
@@ -1239,6 +1327,10 @@ pub struct FixtureBoard {
     pub pane_delay: std::time::Duration,
     /// set: they refuse every input sent from now on, saying this
     pub pane_refuse: Option<String>,
+    /// the panes `open_pane` was asked for, in order (VEL-89): each is listed after the fixture's own, open, until
+    /// `open_refuse` is set, when each ask is refused with it
+    pub panes_asked: Vec<serde_json::Map<String, Value>>,
+    pub open_refuse: Option<String>,
     /// threads whose posts are still coming, as a live board's are while core answers (`posts_loading`, VEL-64)
     pub posts_coming: Vec<String>,
     /// what the app last said is in view (`load_first`), the first first
@@ -1489,7 +1581,11 @@ impl FixtureBoard {
             ("thr_30003".to_string(), response_of(BLOCKS))];
         FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), mac_updates: true, config_device: Some("mac-m4".into()),
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, posts_coming: vec![], in_view: Default::default(), media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
+            // VEL-89's, on a line of their own
+            panes_asked: vec![], open_refuse: None,
             machines: Default::default(), controlled: controlled_from_env(), today_unread: false, status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default(), extensions: settings_fixture::extensions(), wf: Default::default(), loads: Default::default(), searched: vec![] }
+            // dd-tasks: VEL-37's comments (tasks.rs)
+            .with_task_comments()
     }
 
     /// A list's load as a test set it (`loads`), else Loaded.
@@ -1948,7 +2044,23 @@ impl Board for FixtureBoard {
                 b("crashes", json!({"empty": {"title": "No crashes", "note": "Nothing in the last 24 hours."}}))]}});
         let mut panes = vec![linear, github, page, video, away, release];
         self.apply_taken(&mut panes);
+        // the ones asked for (open_pane), each open as a line of text once asked: pane_101 on
+        for (i, a) in self.panes_asked.iter().enumerate() {
+            let (ext, open) = (a.get("extension").and_then(Value::as_str).unwrap_or_default(), a.get("open").and_then(Value::as_str).unwrap_or_default());
+            panes.push(json!({"id": format!("pane_{}", 101 + i), "extension": {"id": ext}, "open": open, "title": format!("{ext} {open}"),
+                "state": "STATE_OPEN", "format": "PANE_FORMAT_BLOCKS", "snapshot": {"format": "PANE_FORMAT_BLOCKS", "title": format!("{ext} {open}"),
+                    "blocks": [text(&format!("block_{}", 900 + i), &format!("{ext}'s {open} pane"), None)]}}));
+        }
         panes.into_iter().map(from).collect()
+    }
+
+    fn open_pane(&mut self, spec: &serde_json::Map<String, Value>) -> Result<(), String> {
+        if let Some(why) = &self.open_refuse {
+            return Err(why.clone());
+        }
+        self.panes_asked.push(spec.clone());
+        self.changes += 1;
+        Ok(())
     }
 
     fn pane_input(&mut self, pane: &str, input: PaneInput) -> Result<u64, String> {
@@ -2183,6 +2295,11 @@ impl Board for FixtureBoard {
     }
 
     fn send(&mut self, thread: &str, out: Outgoing) -> Result<Post, SendError> {
+        // dd-tasks: a task's first comment makes its thread, then goes there (tasks.rs)
+        if let Some(task) = tasks::task_of(thread) {
+            let made = self.discuss(task).map_err(SendError)?;
+            return self.send(&made, out);
+        }
         if !self.posts.iter().any(|(t, _)| t == thread) {
             return Err(SendError(format!("no thread {thread}")));
         }
@@ -2690,6 +2807,36 @@ impl Board for FixtureBoard {
         workflows::fixture().schema.clone()
     }
 
+    // dd-panes
+    fn take_arranged(&mut self) -> Vec<arranged::Arranged> {
+        arranged::fixture_take()
+    }
+
+    fn arranged_closed(&mut self, spec: &serde_json::Map<String, Value>) {
+        arranged::fixture_closed_now(spec);
+    }
+
+    // dd-tasks
+    fn discuss_task(&mut self, task: &str) -> Result<String, String> {
+        self.discuss(task)
+    }
+    // dd-notify
+    fn inbox_items(&self) -> Option<Vec<notify::Item>> {
+        Some(self.notify_inbox())
+    }
+
+    fn asked_items(&self) -> Vec<notify::Item> {
+        self.notify_asked()
+    }
+
+    fn needs_items(&self) -> Vec<notify::Item> {
+        self.notify_needs()
+    }
+
+    fn need_records(&self) -> Option<Vec<notify::Record>> {
+        Some(self.notify_records())
+    }
+
     // dd-files: staged by the file's name (uploads.rs)
     fn start_upload(&mut self, _thread: &str, file: &Attachment) -> Option<u64> {
         self.fixture_start_upload(file)
@@ -2701,6 +2848,17 @@ impl Board for FixtureBoard {
 
     fn cancel_upload(&mut self, ticket: u64) {
         self.fixture_cancel_upload(ticket)
+    }
+
+    // dd-posts (posts.rs)
+    fn answer_ask(&mut self, post: &str, choice: Option<i32>, text: Option<&str>) -> Result<(), String> {
+        self.fixture_answer(post, choice, text)
+    }
+    fn edit_post(&mut self, post: &str, text: &str) -> Result<(), String> {
+        self.fixture_edit(post, text)
+    }
+    fn delete_post(&mut self, post: &str) -> Result<(), String> {
+        self.fixture_delete(post)
     }
 }
 

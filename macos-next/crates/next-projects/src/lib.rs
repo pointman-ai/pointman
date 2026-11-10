@@ -8,6 +8,8 @@
 //!   - an accessibility tree in node ids 120_000–129_999, so agent-desktop can read and click it.
 //! Sizes are rems, colours come from `palette(cx)`.
 
+pub mod card;
+pub mod comments;
 pub mod gantt;
 pub mod model;
 
@@ -263,6 +265,12 @@ pub struct ProjectsView {
     rects: Rects,
     meta: HashMap<u64, Meta>,
     focus: FocusHandle,
+    /// dd-tasks: the open task's comments and their box (comments.rs)
+    comments: Option<comments::Comments>,
+    /// dd-tasks: a task's card alone, in a panel of its own (comments.rs `card_only`): no header, no Back
+    card_only: bool,
+    /// dd-tasks: the card's open menu, its state pill's or ⋯ (card.rs)
+    card_menu: Option<card::CardMenu>,
 }
 
 /// The screen: the projects list.
@@ -298,6 +306,9 @@ pub fn view(board: SharedBoard, cx: &mut App) -> Entity<ProjectsView> {
             rects: Rects::default(),
             meta: HashMap::new(),
             focus: cx.focus_handle(),
+            comments: None,
+            card_only: false,
+            card_menu: None,
         }
     })
 }
@@ -1265,80 +1276,11 @@ impl ProjectsView {
 
     // a task's detail
 
+    /// dd-tasks: the task's card as Swift's (card.rs), its comments under it and the box to add one (comments.rs)
     fn detail(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let Some(t) = self.task().cloned() else { return div().p_4().child("No such task").into_any_element() };
-        let w = t.work.as_option().cloned().unwrap_or_default();
-        let cat = model::task_cat(&t);
-        let mut fields: Vec<(&str, String)> = vec![("State", model::state_name(&t))];
-        if let Some(o) = w.owner.as_option().filter(|o| !o.name.is_empty()) {
-            fields.push(("Owner", format!("@{}", o.name)));
-        }
-        if !w.doers.is_empty() {
-            fields.push(("Doing it", w.doers.iter().map(|m| format!("@{}", m.name)).collect::<Vec<_>>().join(", ")));
-        }
-        if !w.reviewers.is_empty() {
-            fields.push(("Reviewing", w.reviewers.iter().map(|m| format!("@{}", m.name)).collect::<Vec<_>>().join(", ")));
-        }
-        if let Some(pr) = model::priority(&t) {
-            fields.push(("Priority", pr.to_string()));
-        }
-        if let Some(e) = t.epic.as_option().filter(|e| !e.name.is_empty()) {
-            let title = self.epics.iter().find(|x| x.id == e.id).and_then(|x| x.work.as_option()).map(|w| w.title.clone());
-            fields.push(("Epic", match title { Some(ti) => format!("{} {}", e.name, ti), None => e.name.clone() }));
-        }
-        if let Some(s) = t.sprint.as_option().and_then(|s| self.sprints.iter().find(|x| x.id == s.id)) {
-            fields.push(("Sprint", s.name.clone()));
-        }
-        for (name, d) in [("Start", w.start.as_option()), ("Target", w.target.as_option()), ("Deadline", w.deadline.as_option())] {
-            if let Some(text) = model::date_text(d) {
-                fields.push((name, text));
-            }
-        }
-        let bar = model::task_item(&t).bar(self.today, None, &[]);
-        fields.push(("Where it stands", words::status(&bar, self.today).0));
-        if !w.labels.is_empty() {
-            fields.push(("Labels", w.labels.join(", ")));
-        }
-        if !w.needs.is_empty() {
-            fields.push(("Needs", w.needs.iter().map(|n| n.name.clone()).collect::<Vec<_>>().join(", ")));
-        }
-        if !w.done_when.is_empty() {
-            fields.push(("Done when", w.done_when.join(", ")));
-        }
-        if let Some(why) = w.why.as_ref() {
-            fields.push(("Why", why.clone()));
-        }
-        for l in &w.links {
-            fields.push(("Link", l.clone()));
-        }
-        let mut col = div().id("projects-task").flex().flex_col().gap_3().p_4().size_full().overflow_y_scroll();
-        col = col.child(div().flex().flex_col().gap_1().child(div().text_size(rems(1.25)).font_weight(gpui::FontWeight::BOLD).child(task_title(&t))).child(
-            div().text_color(p.dim).child(format!("{} · {}", t.r#ref, model::state_name(&t))),
-        ));
-        if let Some(body) = w.body.clone() {
-            col = col.child(div().child(body));
-        }
-        let mut grid = div().flex().flex_col().gap_1().p_3().rounded_md().bg(p.surface).border_1().border_color(p.edge);
-        for (i, (name, value)) in fields.into_iter().enumerate() {
-            let tag = self.node(A_FIELD0 + i as u64, Role::Label, format!("{name}: {value}"), false, false);
-            grid = grid.child(
-                div()
-                    .relative()
-                    .flex()
-                    .gap_3()
-                    .child(tag)
-                    .child(div().w(rems(9.)).text_color(p.dim).child(name.to_string()))
-                    .child(div().flex_1().min_w_0().child(value)),
-            );
-        }
-        col = col.child(grid);
-        let mut moves = div().flex().flex_wrap().gap_1().items_center().child(div().text_color(p.dim).pr_2().child("Move to"));
-        for (i, c) in Cat::COLUMNS.into_iter().enumerate() {
-            let id = t.id.clone();
-            let here = c == cat;
-            moves = moves.child(self.button(A_MOVE0 + i as u64, c.title(), here, p, cx, move |v, cx| v.move_to(&id, c, cx)));
-        }
-        col.child(moves).into_any_element()
+        let card = self.card_page(&t, p, cx);
+        self.with_comments(card, &t, p, cx)
     }
 
     // the Timeline (A)
@@ -1718,7 +1660,14 @@ impl ProjectsView {
         let k = e.keystroke.key.as_str();
         let cmd = e.keystroke.modifiers.platform;
         match (k, cmd, self.page.clone()) {
+            // dd-tasks: a card's open menu closes first (card.rs)
+            ("escape", _, _) if self.card_menu.is_some() => {
+                self.card_menu = None;
+                cx.notify();
+            }
             ("escape", _, Page::List) => {}
+            // dd-tasks: a card alone has no board behind it to go back to
+            ("escape", _, _) if self.card_only => {}
             ("escape", _, _) => self.back(cx),
             ("right", true, Page::Project) | ("right", true, Page::Task(_)) => self.move_next(cx),
             ("=", true, _) | ("+", true, _) => self.zoom_by(1.0 / gantt::zoom::STEP, cx),
@@ -1889,7 +1838,7 @@ impl Render for ProjectsView {
         // no header over either
         let choosing = self.choosing();
         let waiting = self.waiting();
-        let head = (!choosing && !waiting).then(|| self.header(&p, cx));
+        let head = (!choosing && !waiting && !self.card_only).then(|| self.header(&p, cx));
         let body = match (&self.page, self.tab) {
             (Page::List, _) if waiting => self.waiting_for(&p, cx),
             (Page::List, _) if choosing => self.which(&p, cx),
@@ -1908,7 +1857,12 @@ impl Render for ProjectsView {
             .size_full()
             .key_context("Projects")
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|v, e: &KeyDownEvent, _, cx| v.key(e, cx)))
+            .on_key_down(cx.listener(|v, e: &KeyDownEvent, window, cx| {
+                // dd-tasks: a comment being typed has the keys (comments.rs)
+                if !v.typing_comment(window, cx) {
+                    v.key(e, cx)
+                }
+            }))
             .on_mouse_down(gpui::MouseButton::Left, cx.listener(|v, _, window, _| window.focus(&v.focus)))
             .on_drop(cx.listener(|v, _: &Grip, _, cx| v.drop_grip(cx)))
             .child(root)
@@ -2020,9 +1974,13 @@ impl Screen for ProjectsView {
             }
             i if (A_MOVE0..A_MOVE0 + 6).contains(&i) => {
                 if let Page::Task(id) = self.page.clone() {
+                    self.card_menu = None;
                     self.move_to(&id, Cat::COLUMNS[(i - A_MOVE0) as usize], cx);
                 }
             }
+            // dd-tasks: the card's state pill and ⋯ (card.rs)
+            card::A_STATE => self.toggle_card_menu(card::CardMenu::State, cx),
+            card::A_CARD_MORE => self.toggle_card_menu(card::CardMenu::More, cx),
             i if (A_GROW0..A_GROW0 + 1000).contains(&i) => {
                 let rows = self.plan().timeline(self.today, self.unscheduled);
                 if let Some(r) = rows.get((i - A_GROW0) as usize).filter(|r| r.kind == RowKind::Task) {

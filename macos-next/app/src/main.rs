@@ -11,6 +11,8 @@ use next_theme::tokens::Shell;
 use pointman_next::{layout, menus, root::Root};
 
 fn main() {
+    // a panic leaves its log, and stderr goes to next.log rather than nowhere (crashlog.rs)
+    pointman_next::crashlog::install(&pointman_next::crashlog::dir());
     #[cfg(feature = "bench")]
     let started = std::time::Instant::now();
     Application::new().run(move |cx: &mut App| {
@@ -146,6 +148,8 @@ fn main() {
         if let Some(dir) = pointman_next::stills::dir_from(std::env::var(pointman_next::stills::ENV).ok().as_deref()) {
             pointman_next::stills::listen(dir, cx);
         }
+        // live updates again at once when this Mac wakes (wake.rs)
+        pointman_next::wake::follow(window, cx);
         // every key in this window goes to its key monitor first
         let handle = window;
         let root = window.entity(cx).unwrap();
@@ -159,7 +163,24 @@ fn main() {
         cx.spawn(async move |cx| {
             loop {
                 cx.background_executor().timer(Duration::from_millis(500)).await;
-                if handle.update(cx, |root, _, cx| root.sync_board(cx)).is_err() {
+                // and what agents arranged on this Mac's screen (VEL-85: arranged.rs), with the window to open it in
+                if handle.update(cx, |root, window, cx| {
+                    root.sync_board(cx);
+                    root.sync_arranged(window, cx);
+                })
+                .is_err()
+                {
+                    return;
+                }
+            }
+        })
+        .detach();
+        // banners for what's for you and the Dock's badge, on the same look (root/notify.rs): permission asked once, here
+        pointman_next::root::notify::start(cx);
+        cx.spawn(async move |cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(500)).await;
+                if handle.update(cx, |root, window, cx| root.sync_notify(window, cx)).is_err() {
                     return;
                 }
             }
