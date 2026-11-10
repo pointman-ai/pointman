@@ -527,6 +527,8 @@ fn panel_kind(s: &mut harness::Smoke, tile: u64) -> &'static str {
         Some(Panel::Inbox) => "inbox",
         Some(Panel::NeedsYou) => "needs_you",
         Some(Panel::Side(_)) => "side",
+        Some(Panel::Page(_)) => "page",
+        Some(Panel::Card(_)) => "card",
         Some(Panel::Kept(_)) => "kept",
     })
 }

@@ -1186,3 +1186,21 @@ fn its_window_is_titled_with_the_page_it_shows(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(cx.window_title().as_deref(), Some("General"));
 }
+
+// dd-panes
+/// Agents & Extensions has the Mac's "Let agents arrange my panes": a switch, on unless you've turned it off, saved for
+/// every device (app.panes.agents), as Swift's AgentPanesSection.
+#[gpui::test]
+fn let_agents_arrange_my_panes_is_a_switch_saved_for_every_device(cx: &mut TestAppContext) {
+    let (fixture, board) = shared(FixtureBoard::new());
+    let (v, cx) = windowed(cx, "agents-panes", board.clone());
+    let (role, label) = row_node(&v, cx, Page::Agents, "agents.panes");
+    assert_eq!((role, label.as_str()), (Role::Switch, "Let agents arrange my panes"));
+    assert!(matches!(v.read_with(cx, |v, _| v.rows()[stop_of(v, "agents.panes")].kind.clone()), Kind::Toggle { on: true, .. }), "unset is on");
+    press(cx, "space");
+    assert!(!board.borrow().panes_agents(), "off at once");
+    assert!(matches!(v.read_with(cx, |v, _| v.rows()[stop_of(v, "agents.panes")].kind.clone()), Kind::Toggle { on: false, .. }));
+    assert_eq!(fixture.borrow().acts(), ["UpdateConfig app.panes.agents=false"], "every device's: no layer of its own");
+    press(cx, "space");
+    assert!(board.borrow().panes_agents());
+}

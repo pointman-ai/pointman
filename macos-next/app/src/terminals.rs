@@ -225,6 +225,11 @@ mod mac {
         v.update(cx, |v, cx| v.let_go(id, cx));
     }
 
+    /// a terminal opened for this panel elsewhere (an agent's shell, VEL-85): it shows once it's this app's
+    pub fn panel_wait_for(v: &Entity<TerminalPanelView>, id: &str, cx: &mut App) {
+        v.update(cx, |v, cx| v.wait_for(id, cx));
+    }
+
     /// what its strip says under the title (the pane has no bar of its own in a panel): the path, a session's keys
     pub fn panel_subtitle(v: &Entity<TerminalPanelView>, cx: &App) -> Option<String> {
         v.read(cx).pane().and_then(|p| p.read(cx).subtitle())
@@ -244,8 +249,13 @@ mod mac {
 
 #[cfg(target_os = "macos")]
 pub use mac::{new_panel, panel_keys, panel_let_go, panel_pane, panel_run, panel_shows, panel_spec, panel_subtitle, panel_title};
+// dd-panes
+#[cfg(target_os = "macos")]
+pub use mac::panel_wait_for;
 #[cfg(not(target_os = "macos"))]
 pub use elsewhere::{new_panel, panel_keys, panel_let_go, panel_pane, panel_run, panel_shows, panel_spec, panel_subtitle, panel_title};
+#[cfg(not(target_os = "macos"))]
+pub use elsewhere::panel_wait_for;
 
 #[cfg(not(target_os = "macos"))]
 mod elsewhere {
@@ -352,6 +362,7 @@ mod elsewhere {
         None
     }
     pub fn panel_let_go(_: &Entity<TerminalPanel>, _: &str, _: &mut App) {}
+    pub fn panel_wait_for(_: &Entity<TerminalPanel>, _: &str, _: &mut App) {}
     pub fn panel_subtitle(_: &Entity<TerminalPanel>, _: &App) -> Option<String> {
         None
     }

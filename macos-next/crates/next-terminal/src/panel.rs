@@ -341,6 +341,16 @@ impl TerminalPanelView {
         cx.notify();
     }
 
+    /// A terminal opened for this panel by something else (an agent's shell, which the app opens itself; dd-panes): it
+    /// shows here once it's this Mac's, as a picked row's open does. Nothing while it shows already, or shows another.
+    pub fn wait_for(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.pane.is_some() || self.waiting.as_ref().is_some_and(|(w, _)| w == id) {
+            return;
+        }
+        self.waiting = Some((id.to_string(), RowAction::OpenHere));
+        cx.notify();
+    }
+
     /// Another place shows its terminal now (another panel, beside the thread): this one goes back to Open a terminal,
     /// with the line to open it again.
     pub fn let_go(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -861,6 +871,23 @@ mod tests {
         assert!(cx.update(|window, cx| v.read(cx).focus.is_focused(window)), "the keys came back to the panel");
         cx.simulate_keystrokes("enter");
         v.read_with(cx, |v, cx| assert_eq!(v.shows(cx).as_deref(), Some("term_11")));
+    }
+
+    // dd-panes
+    /// A terminal opened for the panel elsewhere (an agent's shell): the panel shows it once the board has it, with no
+    /// row picked; told again, or of another while it shows one, nothing changes.
+    #[gpui::test]
+    fn a_terminal_it_waits_for_shows_once_the_board_has_it(cx: &mut TestAppContext) {
+        let (v, cx, _) = open(cx, next_board::fixture(), None);
+        v.update(cx, |v, cx| v.wait_for("term_11", cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.run_until_parked();
+        v.read_with(cx, |v, cx| assert_eq!(v.shows(cx).as_deref(), Some("term_11")));
+        v.update(cx, |v, cx| v.wait_for("term_10", cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.run_until_parked();
+        v.read_with(cx, |v, cx| assert_eq!(v.shows(cx).as_deref(), Some("term_11"), "it keeps what it shows"));
     }
 
     #[gpui::test]

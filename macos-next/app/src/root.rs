@@ -2077,6 +2077,7 @@ impl Root {
                         .line_clamp(3)
                         .cursor_pointer()
                         .child(said)
+                        .relative().children(Terminals::cover())
                         .on_click(cx.listener(|r, _, _, cx| {
                             r.notice = r.notice.take().map(|(said, at)| (said, at - std::time::Duration::from_secs(5)));
                             cx.notify();
@@ -2238,7 +2239,8 @@ impl Root {
                         .bg(p.surface)
                         .shadow_md()
                         .text_color(p.text)
-                        .children(items),
+                        .children(items)
+                        .children(Terminals::cover()),
                 )
                 .into_any_element(),
         )

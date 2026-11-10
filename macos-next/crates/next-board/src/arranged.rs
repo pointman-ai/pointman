@@ -226,6 +226,19 @@ pub fn fixture_closed_now(spec: &Map<String, Value>) {
     FIXTURE_CLOSED.with(|f| f.borrow_mut().push(spec.clone()));
 }
 
+thread_local! {
+    /// the fixture board's `app.panes.agents` (its settings are its own fields elsewhere; this one's beside its agents)
+    static FIXTURE_AGENTS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+pub fn fixture_agents() -> bool {
+    FIXTURE_AGENTS.with(|a| a.get())
+}
+
+pub fn fixture_agents_set(on: bool) {
+    FIXTURE_AGENTS.with(|a| a.set(on));
+}
+
 /// The panes the fixture board was told the person closed, oldest first (tests).
 pub fn fixture_closed() -> Vec<Map<String, Value>> {
     FIXTURE_CLOSED.with(|f| f.borrow().clone())

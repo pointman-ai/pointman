@@ -1204,6 +1204,22 @@ pub trait Board {
     fn open_pane(&mut self, _spec: &serde_json::Map<String, Value>) -> Result<(), String> {
         Err("This board can't open a pane.".into())
     }
+    // dd-panes
+    /// Opens the shell an agent's layout pane asks for (`{terminal: {kind: shell, machine, folder?, command?, driver},
+    /// ref}`), signed by this Mac's device as `open_terminal` opens one, with that agent let type in it for an hour (signed
+    /// too): once per pane while the app runs. Err at once when it can't (writes held, the device isn't in, it isn't an
+    /// agent's shell); a failure later is `open_problem`'s.
+    fn open_agent_shell(&mut self, _spec: &serde_json::Map<String, Value>) -> Result<(), String> {
+        Err("This board opens no terminals.".into())
+    }
+    /// The terminal an agent's shell pane opened as, once core has answered.
+    fn agent_shell(&self, _spec: &serde_json::Map<String, Value>) -> Option<String> {
+        None
+    }
+    /// Your "Let agents arrange my panes" (`app.panes.agents`), as this device reads it: unset is on.
+    fn panes_agents(&self) -> bool {
+        true
+    }
 
     // dd-tasks
     /// A task's own thread, made the first time it's asked for (DiscussTask; tasks.rs): its id. Only the first comment
@@ -2814,6 +2830,10 @@ impl Board for FixtureBoard {
 
     fn arranged_closed(&mut self, spec: &serde_json::Map<String, Value>) {
         arranged::fixture_closed_now(spec);
+    }
+
+    fn panes_agents(&self) -> bool {
+        self.shown().panes_agents
     }
 
     // dd-tasks

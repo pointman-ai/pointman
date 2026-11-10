@@ -39,6 +39,8 @@ pub struct Shown {
     pub today_sections: Vec<String>,
     pub terminal_config: TerminalConfig,
     pub mac_updates: bool,
+    /// Settings › Agents & Extensions › "Let agents arrange my panes" (`app.panes.agents`; dd-panes)
+    pub panes_agents: bool,
 }
 
 impl Shown {
@@ -50,6 +52,8 @@ impl Shown {
             terminal_config: TerminalConfig::from_config(values),
             // as the Mac app reads it: a bool, else on
             mac_updates: values.get(MAC_UPDATES_KEY).and_then(Value::as_bool).unwrap_or(true),
+            // unset is on, as core reads it (pane_agents.allowed)
+            panes_agents: values.get(crate::arranged::AGENTS_KEY).and_then(Value::as_bool).unwrap_or(true),
         }
     }
 
@@ -62,6 +66,7 @@ impl Shown {
             TERMINAL_THEME_KEY => Value::from(self.terminal_config.theme.clone()),
             TERMINAL_OPACITY_KEY => Value::from(self.terminal_config.opacity),
             MAC_UPDATES_KEY => Value::from(self.mac_updates),
+            crate::arranged::AGENTS_KEY => Value::from(self.panes_agents),
             _ => return None,
         })
     }
@@ -80,6 +85,7 @@ impl Shown {
             TERMINAL_THEME_KEY => self.terminal_config.theme = read.terminal_config.theme,
             TERMINAL_OPACITY_KEY => self.terminal_config.opacity = read.terminal_config.opacity,
             MAC_UPDATES_KEY => self.mac_updates = read.mac_updates,
+            crate::arranged::AGENTS_KEY => self.panes_agents = read.panes_agents,
             _ => {}
         }
     }
@@ -149,6 +155,7 @@ impl FixtureBoard {
             today_sections: self.today_sections.clone(),
             terminal_config: self.terminal_config.clone(),
             mac_updates: self.mac_updates,
+            panes_agents: crate::arranged::fixture_agents(),
         }
     }
 
@@ -157,6 +164,7 @@ impl FixtureBoard {
         self.today_sections = s.today_sections;
         self.terminal_config = s.terminal_config;
         self.mac_updates = s.mac_updates;
+        crate::arranged::fixture_agents_set(s.panes_agents);
         self.changes += 1;
     }
 

@@ -36,6 +36,8 @@ pub struct Data {
     pub terminal_config: next_board::TerminalConfig,
     /// whether this Mac checks for a newer build by itself (`app.mac.updates`)
     pub mac_updates: bool,
+    /// whether agents may arrange your panes (`app.panes.agents`; dd-panes)
+    pub panes_agents: bool,
     /// the vault's items: only their names, kinds and expiry are shown (a note is the item's page's, as in Vault.swift)
     pub secrets: Vec<pb::Secret>,
     /// your terminals open now, from all your devices
@@ -108,6 +110,7 @@ impl Data {
             shares_panes: board.shares_panes(),
             terminal_config: board.terminal_config(),
             mac_updates: board.mac_updates(),
+            panes_agents: board.panes_agents(),
             held: terminals.iter().filter(|t| board.holds_terminal(&t.id)).map(|t| t.id.clone()).collect(),
             terminals,
             device_state: board.device_state(),
@@ -801,6 +804,10 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
                 out.push(Row::stop(crate::mcp_form::ADD, Kind::Button { title: "Add MCP Server…".into(), role: ButtonRole::Plain, enabled: true }));
             }
             out.push(Row::note("Anything added to Pointman, MCP servers and the clients agents run on too. Some run on your machines' nodes, some in core. GitHub's Return shows its accounts and repos. Adding an extension to a machine, removing one, and signing in: not in Pointman Next yet."));
+            // dd-panes: PaneSettings.swift's AgentPanesSection, as a plain row (its look is loupe's)
+            out.push(Row::section("Panes"));
+            out.push(Row::stop("agents.panes", Kind::Toggle { title: "Let agents arrange my panes".into(), on: data.panes_agents }));
+            out.push(Row::note("Agents open, move and close panes on your screen to show you what they're on: a page, a thread, a shell to type in. Off, they can't, and they're told so. Holding back one agent, and Allow for one held back: not in Pointman Next yet."));
             if !profiles.is_empty() {
                 out.push(Row::section("Agent profiles"));
                 for (i, e) in ordered(&profiles).iter().enumerate() {

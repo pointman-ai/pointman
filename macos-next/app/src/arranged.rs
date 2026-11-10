@@ -138,6 +138,16 @@ impl Root {
         for e in gone {
             self.board.borrow_mut().arranged_closed(&e.spec);
         }
+        // an agent's shell the board has opened since: its panel shows it
+        let entries = self.opened(cx).clone();
+        for e in entries {
+            let Some(id) = self.board.borrow().agent_shell(&e.spec) else { continue };
+            let v = match self.panels.held.get(&e.panel) {
+                Some(Panel::Terminal(v, _)) => v.clone(),
+                _ => continue,
+            };
+            terminals::panel_wait_for(&v, &id, cx);
+        }
         let changes = self.board.borrow_mut().take_arranged();
         if changes.is_empty() {
             return;
@@ -203,7 +213,7 @@ impl Root {
     }
 
     /// One of the app's own panels for what a layout says it holds (kept_tree's, for the kinds an agent opens).
-    fn own_panel(&mut self, content: Map<String, Value>, window: &mut Window, cx: &mut Context<Self>) -> Option<(Panel, Option<String>)> {
+    fn own_panel(&mut self, content: Map<String, Value>, window: &mut Window, cx: &mut Context<Self>) -> Option<(Panel, Option<String>, What)> {
         let what = kept::what(Some(&content));
         let panel = match &what {
             What::Thread(t) => Panel::Thread(Some(self.kept_slot(t.clone(), window, cx))),
@@ -214,7 +224,7 @@ impl Root {
                     v.update(cx, |v, cx| v.open_project(p, cx));
                     if v.read(cx).open_key().is_none() {
                         // its board hasn't loaded yet: it opens when it has (sync_board)
-                        return Some((made, Some(p.clone())));
+                        return Some((made, Some(p.clone()), what.clone()));
                     }
                 }
                 made
@@ -228,7 +238,7 @@ impl Root {
             What::Terminal(_) => self.terminal_panel(Some(content), window, cx)?,
             _ => return None,
         };
-        Some((panel, None))
+        Some((panel, None, what))
     }
 
     /// Opens what an agent (`by`) put on this Mac's screen, beside the thread it names if a panel shows it, else beside
@@ -244,18 +254,34 @@ impl Root {
         let thread = thread_of(spec);
         let before = self.panels.tiles.focused;
         let keys = window.focused(cx);
+        // why something of it didn't go, said in place of "arranged your panes"
+        let mut why: Option<String> = None;
         if let Some(t) = thread.as_deref().and_then(|t| self.thread_tile(t)) {
             self.panels.tiles.focus(t);
         }
         let made: Option<(TileId, String)> = match opens(spec) {
             Opens::Page(s) => self.page_panel(&s, window, cx).map(|p| self.put_beside(p)),
-            Opens::Own(c) => self.own_panel(c, window, cx).map(|(p, wants)| {
+            Opens::Own(c) => {
+                // a shell an agent asked to type in: opened here at once, signed by this Mac (its panel shows it once
+                // it's open); one that can't be says why
+                if spec.get("kind").and_then(Value::as_str) == Some("terminal")
+                    && spec.get("terminal").and_then(|t| t.get("driver")).is_some()
+                    && let Err(e) = self.board.borrow_mut().open_agent_shell(spec)
+                {
+                    why = Some(format!("@{by}'s shell: {e}"));
+                }
+                self.own_panel(c, window, cx).map(|(p, wants, what)| {
                 let (tile, k) = self.put_beside(p);
                 if let Some(project) = wants {
                     self.panels.wants.insert(k.clone(), project);
                 }
+                // a thread's or project's spec, kept as a kept layout's is: a workflow's instructions show over it
+                if matches!(what, What::Thread(_) | What::Project(_)) {
+                    self.panels.specs.insert(k.clone(), (what, spec.clone()));
+                }
                 (tile, k)
-            }),
+            })
+            }
             Opens::Extension(s) => self.extension_arranged(&s, thread.as_deref(), window, cx),
             Opens::File(s) => self.file_arranged(&s, thread.as_deref(), window, cx),
             Opens::Item(i) => self.item_arranged(&i, window, cx),
@@ -275,7 +301,7 @@ impl Root {
         }
         let (tile, panel) = made?;
         self.opened(cx).push(Entry { key, panel, spec: spec.clone() });
-        self.status = format!("@{by} arranged your panes");
+        self.status = why.unwrap_or_else(|| format!("@{by} arranged your panes"));
         Some(tile)
     }
 
@@ -534,6 +560,68 @@ mod tests {
         layout::fixture_arrange(Arranged::Close { spec: item });
         sync(&root, cx);
         assert_eq!(cards(&root, cx), 0);
+    }
+
+    /// What GPUI draws over the panels marks where it is (next-terminal's covers), so a terminal is masked and a web
+    /// page hidden under it: the window's scrim behind New Thread (and Keyboard Shortcuts, References and the update
+    /// prompt, which share it), the thread's menu, and a notice. Nothing's marked while none is up.
+    #[gpui::test]
+    fn overlays_over_the_panels_mark_their_covers_while_theyre_up(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        root.update(cx, |r, _| {
+            let channel = crate::sidebar::channel_order(&r.rows).into_iter().find(|c| r.board.borrow().threads(c).len() >= 3).expect("a channel");
+            r.open_place(crate::sidebar::Place::Channel(channel));
+            r.area = Area::Thread;
+        });
+        draw(cx);
+        let wid = cx.update(|window, _| window.window_handle().window_id());
+        let size = cx.update(|window, _| window.viewport_size());
+        let covers = |cx: &mut VisualTestContext| {
+            next_terminal::clear_covers(wid);
+            draw(cx);
+            next_terminal::covers(wid)
+        };
+        assert_eq!(covers(cx), vec![], "nothing up");
+        cx.update(|window, cx| root.update(cx, |r, cx| r.run("new.thread", window, cx)));
+        let c = covers(cx);
+        assert!(c.iter().any(|b| b.size.width >= size.width && b.size.height >= size.height), "New Thread's scrim covers the window: {c:?}");
+        root.update(cx, |r, cx| {
+            r.sheet = None;
+            r.keymap = true;
+            cx.notify();
+        });
+        assert!(covers(cx).iter().any(|b| b.size.width >= size.width), "Keyboard Shortcuts' too");
+        root.update(cx, |r, cx| {
+            r.keymap = false;
+            r.thread_menu = true;
+            cx.notify();
+        });
+        let c = covers(cx);
+        assert!(!c.is_empty() && c.iter().all(|b| b.size.width < size.width / 2.), "the thread's menu, its own size: {c:?}");
+        root.update(cx, |r, cx| {
+            r.thread_menu = false;
+            r.status = "Saved".into();
+            cx.notify();
+        });
+        let c = covers(cx);
+        assert!(!c.is_empty() && c.iter().all(|b| b.size.width < size.width / 2.), "a notice, its pill only: {c:?}");
+    }
+
+    /// A workflow's panel step (`opened_by: "board"`) opens a thread with instructions: they show over its panel, as a
+    /// kept layout's do.
+    #[gpui::test]
+    fn a_workflows_thread_pane_shows_its_instructions(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        let other = root.read_with(cx, |r, _| {
+            let now = r.current_thread();
+            r.items.iter().filter_map(|i| i.thread.clone()).find(|t| Some(t) != now.as_ref()).expect("another thread")
+        });
+        let spec = m(json!({"kind": "thread", "thread": other, "opened_by": "board", "instructions": "Ship what's green."}));
+        layout::fixture_arrange(Arranged::Open { spec, by: "board".into() });
+        sync(&root, cx);
+        let tile = root.read_with(cx, |r, _| r.thread_tile(&other)).expect("its panel");
+        let i = cx.update(|_, cx| root.read(cx).instructions_of(tile, cx)).expect("its instructions");
+        assert_eq!((i.text.as_str(), i.by.as_deref()), ("Ship what's green.", Some("board")));
     }
 
     #[gpui::test]
