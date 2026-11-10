@@ -72,4 +72,25 @@ mod tests {
         assert_eq!(seek, Some(("file_9001".to_string(), 12.5)), "the moment waits for its player");
         assert!(root.read_with(cx, |r, _| r.status.is_empty()), "no line saying it can't: {:?}", root.read_with(cx, |r, _| r.status.clone()));
     }
+
+    /// `POINTMAN_NEXT_OPEN=asset-panel`, as main.rs opens it, for stills: a thread, and the link's panel beside it.
+    #[gpui::test]
+    fn asset_panel_opens_a_thread_with_a_file_links_panel(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            next_theme::install(cx, "day");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| Root::new(next_board::fixture(), next_theme::settings::Settings::default(), window, cx));
+        let action = crate::opens_at_launch(Some("asset-panel")).expect("a value it knows");
+        root.update_in(cx, |r, window, cx| assert!(crate::open_at_launch(r, action, window, cx)));
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert!(root.read_with(cx, |r, _| r.current_thread()).is_some(), "a thread's open");
+        let shown = root.read_with(cx, |r, cx| {
+            r.panels.held.values().find_map(|p| match p {
+                panels::Panel::Card(Card::File(v, _)) => v.read(cx).shown_version().map(|v| v.id.clone()),
+                _ => None,
+            })
+        });
+        assert_eq!(shown.as_deref(), Some("ver_9101"), "{}", crate::ASSET_PANEL_LINK);
+    }
 }
