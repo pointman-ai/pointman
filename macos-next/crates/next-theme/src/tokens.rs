@@ -96,6 +96,13 @@ impl Fill {
     pub const PROGRESS: f32 = 0.4;
     /// an icon button under the pointer (Tokens.swift HoverTarget: the text colour at 0.08)
     pub const HOVER_TARGET: f32 = 0.08;
+    /// lit: the sidebar's card, the highlight over the sky (the Mac app's stills: FBFBFB on white by day, 121212 on
+    /// black by night, as Next's stills measure them: a window's midtones come out a little lighter than drawn)
+    pub const SIDEBAR: Lit = Lit { day: 0.02, night: 0.055 };
+    /// lit: its rim, in white over the card (by day white, by night 424242 fading to 303030)
+    pub const SIDEBAR_RIM: Lit = Lit { day: 1.0, night: 0.125 };
+    /// lit: its shadow, in black (by day 3% darker at its sides, more under it)
+    pub const SIDEBAR_SHADOW: Lit = Lit { day: 0.1, night: 0.24 };
 }
 
 /// The one status card's fill and edge (Tokens.swift `statusCard`): a light tint of what it's about and a border, at
@@ -172,12 +179,21 @@ pub struct Shell;
 impl Shell {
     /// the title bar and toolbar over the columns: "52 pt of sky" (MainWindow.swift, panelsReachTop)
     pub const TOOLBAR: f32 = 52.;
-    /// the room the leftmost column's band leaves at its start for the traffic lights, where AppKit puts them
-    pub const LIGHTS_ROOM: f32 = 80.;
-    /// the sidebar's width: least, ideal, most
+    /// the traffic lights: where GPUI puts the close button, from the window's top left (TitlebarOptions). The Mac app's
+    /// are in its sidebar's card, the first centred 25.75 pt across and down, in line with the toolbar's buttons (its
+    /// stills: 10 pt right of and below AppKit's place for them in a window with no toolbar)
+    pub const LIGHTS: (f32, f32) = (19., 19.);
+    /// the room the leftmost column's band leaves at its start for the traffic lights: past the third, and 10 pt more
+    pub const LIGHTS_ROOM: f32 = 90.;
+    /// the sidebar's width: least, ideal, most. Its card's width: the card is in from the window's top, left and bottom
+    /// by `SIDEBAR_INSET` (macOS 26's sidebar, a card of glass on the window; the Mac app's stills), and the list starts
+    /// at its right edge
     pub const SIDEBAR_MIN: f32 = 180.;
     pub const SIDEBAR: f32 = 220.;
     pub const SIDEBAR_MAX: f32 = 280.;
+    pub const SIDEBAR_INSET: f32 = 8.;
+    /// the sidebar card's corners
+    pub const SIDEBAR_RADIUS: f32 = 16.;
     /// the list's width: least, ideal, most
     pub const LIST_MIN: f32 = 260.;
     pub const LIST: f32 = 320.;
@@ -195,6 +211,12 @@ impl Shell {
     pub const GROUP_INDENT: f32 = 14.;
     /// a list's picked row, in from the list's sides (PickedRowBackground: where AppKit drew its own)
     pub const ROW_INSET: f32 = 10.;
+    /// a sidebar row's content, in from its picked row's edges (the Mac app's stills, measured): a `Label` row's (a
+    /// place, a panel, a project) icon column; a channel's or DM's (SidebarChannelRow), a heading's and Direct
+    /// messages'; and the badge's or chevron's end
+    pub const LABEL_LEAD: f32 = 10.5;
+    pub const CHANNEL_LEAD: f32 = 6.;
+    pub const ROW_TRAIL: f32 = 6.;
     /// the sidebar's foot (MacStatusFooter): across, and up and down; its avatar
     pub const FOOTER_X: f32 = 12.;
     pub const FOOTER_Y: f32 = 8.;
@@ -309,6 +331,20 @@ pub const MONO: &str = "Geist Mono";
 /// The theme's sky behind everything, top to bottom (Looks.swift SkyBackground: its first stop to its last).
 pub fn sky(p: &Palette) -> Background {
     linear_gradient(180., linear_color_stop(p.top, 0.), linear_color_stop(p.bottom, 1.))
+}
+
+/// `c` at `a` over `under`, as one opaque colour
+pub fn over(under: Rgba, c: Rgba, a: f32) -> Rgba {
+    let a = c.a * a;
+    let mix = |u: f32, v: f32| u * (1. - a) + v * a;
+    Rgba { r: mix(under.r, c.r), g: mix(under.g, c.g), b: mix(under.b, c.b), a: 1. }
+}
+
+/// The sidebar's card: the highlight over the sky, top to bottom (Fill::SIDEBAR), opaque, so its own shadow doesn't show
+/// through it
+pub fn sidebar_card(p: &Palette) -> Background {
+    let a = Fill::SIDEBAR.of(p);
+    linear_gradient(180., linear_color_stop(over(p.top, p.highlight, a), 0.), linear_color_stop(over(p.bottom, p.highlight, a), 1.))
 }
 
 /// A text style on anything that takes text styles: its face, size, weight and (for body) line height.

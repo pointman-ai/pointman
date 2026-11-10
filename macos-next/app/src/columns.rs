@@ -50,9 +50,10 @@ pub fn toolbar(
         .into_any_element()
 }
 
-/// The sidebar's own part of the toolbar: room for the traffic lights, then its buttons at its right end and the
-/// sidebar's switch last, as macOS 26 lays out a shown sidebar's (the Mac app's stills: New's + and its menu's chevron,
-/// then the switch). Folded away, the switch moves beside the lights, on the list's part (`toolbar`'s `lights`).
+/// The sidebar's own part of the toolbar, in its card (from the card's left edge): room for the traffic lights, then
+/// its buttons at its right end and the sidebar's switch last, as macOS 26 lays out a shown sidebar's (the Mac app's
+/// stills: New's + and its menu's chevron, then the switch). Folded away, the switch moves beside the lights, on the
+/// list's part (`toolbar`'s `lights`).
 pub fn sidebar_toolbar(id: impl Into<ElementId>, p: &Palette, trailing: Vec<AnyElement>) -> AnyElement {
     div()
         .id(id)
@@ -64,7 +65,7 @@ pub fn sidebar_toolbar(id: impl Into<ElementId>, p: &Palette, trailing: Vec<AnyE
         .items_center()
         .justify_end()
         .gap(pt(Space::S))
-        .pl(pt(Shell::LIGHTS_ROOM))
+        .pl(pt(Shell::LIGHTS_ROOM - Shell::SIDEBAR_INSET))
         .pr(pt(Space::M))
         .on_click(|e: &ClickEvent, window, _| {
             if e.click_count() == 2 {

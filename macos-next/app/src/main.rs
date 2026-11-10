@@ -4,8 +4,9 @@
 
 use std::time::Duration;
 
-use gpui::{App, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
+use gpui::{App, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, prelude::*, px, size};
 use next_theme::settings::Settings;
+use next_theme::tokens::Shell;
 
 use pointman_next::{layout, menus, root::Root};
 
@@ -53,8 +54,13 @@ fn main() {
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     // the title bar see-through over the theme's sky, as the Mac app's window (MainWindow.swift:142):
-                    // each column draws its own part of the toolbar (columns.rs)
-                    titlebar: Some(TitlebarOptions { title: Some("Pointman Next".into()), appears_transparent: true, ..Default::default() }),
+                    // each column draws its own part of the toolbar (columns.rs); the traffic lights in the sidebar's
+                    // card, in line with its buttons (Shell::LIGHTS)
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("Pointman Next".into()),
+                        appears_transparent: true,
+                        traffic_light_position: Some(point(px(Shell::LIGHTS.0), px(Shell::LIGHTS.1))),
+                    }),
                     ..Default::default()
                 },
                 move |window, cx| {

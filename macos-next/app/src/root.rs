@@ -1538,15 +1538,15 @@ impl Root {
 
     /// A row that goes somewhere (a place, or a panel): its icon in an 18 pt column, its title, and its count
     /// (MainWindow.swift's `Label` rows and SidebarChannelRow: a channel is semibold and primary while it has something
-    /// new, else quiet).
+    /// new, else quiet). `lead`: its icon column in from its picked row's edge, a `Label`'s or a channel's (Shell).
     #[allow(clippy::too_many_arguments)]
-    fn side_item(base: gpui::Stateful<gpui::Div>, p: &next_theme::Palette, title: &str, badge: Option<u32>, tone: Tone, icon: AnyElement, indent: u8, new: Option<bool>, mentions: u32) -> AnyElement {
+    fn side_item(base: gpui::Stateful<gpui::Div>, p: &next_theme::Palette, title: &str, badge: Option<u32>, tone: Tone, icon: AnyElement, lead: f32, indent: u8, new: Option<bool>, mentions: u32) -> AnyElement {
         let (weight, color) = match new {
             Some(true) => (gpui::FontWeight::SEMIBOLD, p.text),
             Some(false) => (gpui::FontWeight::NORMAL, p.dim),
             None => (gpui::FontWeight::NORMAL, p.text),
         };
-        base.pl(pt(Space::S + Shell::GROUP_INDENT * indent as f32))
+        base.pl(pt(lead + Shell::GROUP_INDENT * indent as f32))
             .child(div().flex_none().w(pt(Shell::SIDEBAR_ICON)).flex().items_center().justify_center().child(icon))
             .child(div().flex_1().min_w_0().truncate().font_weight(weight).text_color(color).child(title.to_string()))
             .when_some(badge, |d, n| {
@@ -1637,7 +1637,7 @@ impl Root {
             .items_center()
             .h(pt(Shell::SIDEBAR_ROW))
             .mx(pt(Shell::ROW_INSET))
-            .pr(pt(Space::S))
+            .pr(pt(Shell::ROW_TRAIL))
             .gap(pt(Shell::SIDEBAR_GAP))
             .rounded(pt(Radius::CONTROL))
             .cursor_pointer()
@@ -1657,7 +1657,7 @@ impl Root {
             // Board's Direct messages: small, quietest, not a row the keys are on (SidebarSubheading)
             Row::Label(t) => div()
                 .mx(pt(Shell::ROW_INSET))
-                .px(pt(Space::S))
+                .px(pt(Shell::CHANNEL_LEAD))
                 .pt(pt(6.))
                 .pb(pt(Space::XS))
                 .typed(TypeStyle::Caption, &p)
@@ -1667,7 +1667,7 @@ impl Root {
                 .into_any_element(),
             // a group of yours: its folder, its name, its channels' badge while folded, then the chevron
             Row::Heading { id, title, folded, unread, mentions, .. } if id.starts_with("group:") => base
-                .pl(pt(Space::S))
+                .pl(pt(Shell::CHANNEL_LEAD))
                 .gap(pt(Shell::HEADING_GAP))
                 .child(div().flex_none().w(pt(Shell::SIDEBAR_ICON)).flex().items_center().justify_center().child(next_theme::icon(if *folded { "folder" } else { "folder.fill" }).color(p.dim)))
                 .child(div().flex_1().min_w_0().truncate().font_weight(gpui::FontWeight::MEDIUM).child(title.clone()))
@@ -1679,23 +1679,27 @@ impl Root {
                 .into_any_element(),
             // a section's (Projects, Board): a section label, small and quiet, the chevron at its end
             Row::Heading { title, folded, .. } => base
-                .pl(pt(Space::S))
+                .pl(pt(Shell::CHANNEL_LEAD))
                 .gap(pt(Shell::HEADING_GAP))
                 .child(div().flex_1().min_w_0().truncate().typed(TypeStyle::Label, &p).text_color(p.dim).child(label(title)))
                 .child(chevron(*folded))
                 .into_any_element(),
             Row::Item { place, title, badge, tone, icon, indent, new, mentions } => {
                 let mark = Self::side_mark(&p, icon, title, matches!(place, Place::Project(_)));
-                Self::side_item(base, &p, title, *badge, *tone, mark, *indent, *new, *mentions)
+                // a channel's or DM's row starts further left than a `Label`'s (SidebarChannelRow)
+                let lead = if matches!(place, Place::Channel(_)) { Shell::CHANNEL_LEAD } else { Shell::LABEL_LEAD };
+                Self::side_item(base, &p, title, *badge, *tone, mark, lead, *indent, *new, *mentions)
             }
-            Row::Panel { title, badge, tone, icon, .. } => Self::side_item(base, &p, title, *badge, *tone, Self::side_mark(&p, icon, title, false), 0, None, 0),
+            Row::Panel { title, badge, tone, icon, .. } => {
+                Self::side_item(base, &p, title, *badge, *tone, Self::side_mark(&p, icon, title, false), Shell::LABEL_LEAD, 0, None, 0)
+            }
         }
     }
 
     /// The Mac app's MacStatusFooter: whether this Mac's node is online, as a link to it in Machines once it's set up here;
     /// a sign while live updates are off (refreshing every few seconds); and your avatar, which opens Settings on Account,
-    /// the nearest Next has to the Mac app's profile (MainWindow.swift:1022). 12 by 8 pt, a hairline over it, on the foot of
-    /// the sky (MainWindow.swift:1002-1031).
+    /// the nearest Next has to the Mac app's profile (MainWindow.swift:1022). 12 by 8 pt (MainWindow.swift:1002-1031); the
+    /// hairline over it and the foot of the sky under it are the sidebar's (`sidebar_element`), round the board's mode too.
     fn footer_element(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
         let (online, live) = self.footer;
@@ -1715,9 +1719,6 @@ impl Root {
             });
         div()
             .flex_none()
-            .border_t_1()
-            .border_color(p.edge)
-            .bg(p.bottom)
             .px(pt(Shell::FOOTER_X))
             .py(pt(Shell::FOOTER_Y))
             .flex()
@@ -1765,9 +1766,10 @@ impl Root {
         }
     }
 
-    /// the sidebar's element (the `Column` view draws it): on the window's sky with no edge of its own (the Mac app's
-    /// sidebar is glass over the sky), its part of the toolbar at its top with the traffic lights, New and the sidebar's
-    /// switch, the rows, the foot, and the keys' edge round it all while it has them (KeysEdge)
+    /// the sidebar's element (the `Column` view draws it): a card on the window's sky, in from its top, left and bottom
+    /// (macOS 26's sidebar, glass over the sky, its rim lit and a soft shadow under it: the Mac app's stills), with its
+    /// part of the toolbar at its top round the traffic lights, New and the sidebar's switch, the rows, the foot on the
+    /// foot of the sky under a hairline, and the keys' edge inside it while it has them (KeysEdge)
     /// `key`: whether the window is the key window (`window.is_window_active()`), for the picked row's colour.
     pub fn sidebar_element(&self, key: bool, cx: &mut Context<Self>) -> AnyElement {
         forget(&self.rects, A_SIDE..A_THREADS);
@@ -1789,25 +1791,57 @@ impl Root {
         .child(next_theme::icon("chevron.down").size(TypeStyle::Caption2.size()).weight(gpui::FontWeight::SEMIBOLD).color(p.dim))
         .into_any_element();
         let trailing = vec![new];
+        let (inset, radius) = (Shell::SIDEBAR_INSET, Shell::SIDEBAR_RADIUS);
+        // the card's place: in from the window's top, left and bottom, to the column's right edge
+        let card = || div().absolute().top(pt(inset)).left(pt(inset)).bottom(pt(inset)).right_0().rounded(pt(radius));
+        let white = gpui::Rgba { r: 1., g: 1., b: 1., a: 1. };
+        let shadow = gpui::BoxShadow {
+            color: gpui::hsla(0., 0., 0., Fill::SIDEBAR_SHADOW.of(&p)),
+            offset: gpui::point(px(0.), px(2.)),
+            blur_radius: px(16.),
+            spread_radius: px(0.),
+        };
         div()
             .relative()
             .size_full()
-            .flex()
-            .flex_col()
             .child(track(&self.rects, A_SIDE))
-            .child(crate::columns::sidebar_toolbar("side-toolbar", &p, trailing))
-            .child(div().id("sidebar-scroll").flex_1().overflow_y_scroll().pb(pt(Space::S)).children(side_rows))
-            .child(self.footer_element(cx))
-            // the board's mode (VEL-44: read-only), Next's own, under the foot while there's one; what's said goes to the
-            // notice at the window's top
-            .when_some(self.mode.clone(), |d, mode| {
-                d.child(div().flex_none().bg(p.bottom).px(pt(Shell::FOOTER_X)).pb(pt(Shell::FOOTER_Y)).typed(TypeStyle::Caption, &p).text_color(p.dim).truncate().child(mode))
-            })
+            .child(card().bg(next_theme::tokens::sidebar_card(&p)).shadow(vec![shadow]))
+            .child(
+                div()
+                    .relative()
+                    .size_full()
+                    .pl(pt(inset))
+                    .pb(pt(inset))
+                    .flex()
+                    .flex_col()
+                    .child(crate::columns::sidebar_toolbar("side-toolbar", &p, trailing))
+                    .child(div().id("sidebar-scroll").flex_1().overflow_y_scroll().pb(pt(Space::S)).children(side_rows))
+                    .child(
+                        // the foot: a hairline over it, on the foot of the sky to the card's rounded corners
+                        div()
+                            .flex_none()
+                            .border_t_1()
+                            .border_color(p.edge)
+                            .rounded_b(pt(radius))
+                            .bg(p.bottom)
+                            .child(self.footer_element(cx))
+                            // the board's mode (VEL-44: read-only), Next's own, under the foot while there's one; what's
+                            // said goes to the notice at the window's top
+                            .when_some(self.mode.clone(), |d, mode| {
+                                d.child(div().px(pt(Shell::FOOTER_X)).pb(pt(Shell::FOOTER_Y)).typed(TypeStyle::Caption, &p).text_color(p.dim).truncate().child(mode))
+                            }),
+                    ),
+            )
+            // the card's lit rim, over the foot too
+            .child(card().border_pt(1.).border_color(alpha(white, Fill::SIDEBAR_RIM.of(&p))))
             .when(self.area == Area::Sidebar, |d| {
                 d.child(
                     div()
                         .absolute()
-                        .inset(pt(Parts::KEYS_EDGE_INSET))
+                        .top(pt(inset + Parts::KEYS_EDGE_INSET))
+                        .left(pt(inset + Parts::KEYS_EDGE_INSET))
+                        .bottom(pt(inset + Parts::KEYS_EDGE_INSET))
+                        .right(pt(Parts::KEYS_EDGE_INSET))
                         .rounded(pt(Radius::CARD))
                         .border_pt(Parts::KEYS_EDGE)
                         .border_color(p.chrome),
@@ -1922,7 +1956,7 @@ impl Root {
                         .occlude()
                         .absolute()
                         .top(pt(Shell::TOOLBAR - Space::S))
-                        .left(pt(Shell::SIDEBAR - Space::M - width))
+                        .left(pt(Shell::SIDEBAR_INSET + Shell::SIDEBAR - Space::M - width))
                         .w(pt(width))
                         .p(pt(Space::XS))
                         .rounded(pt(Radius::CONTROL))
@@ -2138,8 +2172,8 @@ impl Render for Root {
             let inner: AnyElement = if changed { view.into_any_element() } else { view.cached(gpui::StyleRefinement::default().size_full()).into_any_element() };
             div().relative().w(rems(width)).h_full().flex_none().child(inner)
         };
-        // the sidebar at its ideal 220 pt (MainWindow.swift:210), the list at 320
-        let sidebar = column(&self.side_col, side_sig, Shell::SIDEBAR / 16., cx);
+        // the sidebar's card at its ideal 220 pt (MainWindow.swift:210) and its inset, the list at 320
+        let sidebar = column(&self.side_col, side_sig, (Shell::SIDEBAR_INSET + Shell::SIDEBAR) / 16., cx);
         let middle = column(&self.mid_col, mid_sig, 20., cx);
         let thread_column = div()
             .relative()
