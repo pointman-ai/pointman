@@ -580,7 +580,10 @@ mod tests {
         until("core's list", || names(&b) == ["spawn", "pin"]);
         for _ in 0..5 {
             assert_eq!(names(&b), ["spawn", "pin"]);
+            // time for a read asked for here to reach core, if one was
+            std::thread::sleep(Duration::from_millis(100));
         }
+        assert_eq!(names(&b), ["spawn", "pin"]);
         assert_eq!(c.listed.load(Ordering::SeqCst), 1, "read once, then kept");
         assert!(seen.lock().unwrap().iter().any(|(m, p, _)| m == "GET" && p.starts_with("/v1/workspaces/ws_1/commands")));
         assert_ne!(names(&b), next_board::fixture_commands().into_iter().map(|c| c.name).collect::<Vec<_>>());
