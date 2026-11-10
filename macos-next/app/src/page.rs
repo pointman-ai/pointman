@@ -50,10 +50,21 @@ impl Focusable for PagePanel {
     }
 }
 
-/// Whether web pages open in a panel at all, unless `POINTMAN_NEXT_PAGE_PANES` says (`0`, `off`, `false`: no). Off, an
-/// agent's page opens in your browser and a kept page panel stays as it came (VEL-85's fallback: the panel only once
-/// its web view is seen solid).
-pub const PAGE_PANES: bool = true;
+/// Whether web pages open in a panel at all, unless `POINTMAN_NEXT_PAGE_PANES` says (`1`/`on`: yes; `0`/`off`: no). Off,
+/// an agent's page opens in your browser and a kept page panel stays as it came. Off until VEL-92: the web view isn't
+/// in the window's accessibility tree (GPUI's host owns its view's children), so neither VoiceOver nor an agent can
+/// read a page, and it wasn't seen on screen.
+pub const PAGE_PANES: bool = false;
+
+thread_local! {
+    /// a test's own choice, whatever the launch's (`force_panes`)
+    static FORCED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Page panels on or off on this thread, whatever the switch says (tests of the panel, and of the fallback).
+pub fn force_panes(on: Option<bool>) {
+    FORCED.with(|f| f.set(on));
+}
 
 /// `PAGE_PANES`, unless the variable's value says otherwise.
 pub fn panes_on_from(value: Option<&str>) -> bool {
@@ -66,6 +77,9 @@ pub fn panes_on_from(value: Option<&str>) -> bool {
 
 /// Whether this launch opens web pages in panels (read once).
 pub fn panes_on() -> bool {
+    if let Some(on) = FORCED.with(|f| f.get()) {
+        return on;
+    }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| panes_on_from(std::env::var("POINTMAN_NEXT_PAGE_PANES").ok().as_deref()))
 }
