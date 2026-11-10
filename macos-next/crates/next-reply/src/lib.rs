@@ -1035,6 +1035,8 @@ impl Render for ReplyBox {
             .px(pt(16.))
             .py(pt(10.))
             .bg(sky)
+            // the sky's own colour, darker toward the window's edges with your vignette (Looks.swift skyEdgeBackground)
+            .child(next_theme::vignette::shade())
             .on_action(cx.listener(|v, _: &Attach, window, cx| v.choose(window, cx)))
             .on_action(cx.listener(|v, _: &FocusReply, _, cx| v.focus(cx)))
             .capture_key_down(cx.listener(Self::vim_key))

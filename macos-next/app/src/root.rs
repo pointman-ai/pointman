@@ -125,6 +125,9 @@ pub struct Root {
     pub board_version: Cell<u64>,
     /// your terminal panes' settings as the terminals have them (the board's `app.panes.terminal.*`)
     terminal_config: next_board::TerminalConfig,
+    /// your panels' bar and opacity and the window's vignette (the board's `app.panes.bar`, `app.panes.opacity`,
+    /// `app.vignette`), as the window draws them
+    pub(crate) look: next_board::LookConfig,
     settings_window: Option<AnyWindowHandle>,
     window_id: WindowId,
     /// the trace navigator and the telemetry board, made when their sidebar row is first opened
@@ -304,9 +307,11 @@ impl Root {
         Terminals::set_terminal_config(&terminal_config, cx);
         let zoom = settings.zoom;
         let version = board.borrow().version();
+        let look = board.borrow().look_config();
         let mut root = Root {
             board_version: Cell::new(version),
             terminal_config,
+            look,
             side_col,
             mid_col,
             today,
@@ -572,6 +577,7 @@ impl Root {
             Terminals::set_terminal_config(&tc, cx);
             self.terminal_config = tc;
         }
+        self.look = self.board.borrow().look_config();
         self.today.update(cx, |t, cx| t.reload(cx));
         // Pinned and Machines panels read the board again
         for p in self.panels.held.values() {
@@ -2365,6 +2371,15 @@ impl Render for Root {
         let title_end = self.band_title_end();
         let min_side = f32::from(window.rem_size()) * layout::MIN_REMS;
         self.divider_room.set(detail_width.map(|w| (w, min_side)));
+        // the window's vignette (`app.vignette`, MainWindow.swift's `.vignetteWindow`): off in each panel with several on
+        // screen, which floats on it as it is (TilesView.swift), as they were last laid out (before their rects are forgotten)
+        let off = if self.panels.count() > 1 {
+            let rects = self.rects.borrow();
+            self.panels.tiles.leaves().iter().filter_map(|l| rects.get(&panels::panel_node(l.id, panels::P_PANEL)).copied()).collect()
+        } else {
+            vec![]
+        };
+        next_theme::vignette::set(next_theme::vignette::Vignette { strength: self.look.vignette as f32, off }, cx);
         // the sidebar's and the middle column's rects (100..9000, and search's) are their views' to forget: they are drawn
         // rarely
         forget(&self.rects, A_REPLY..search::A_SEARCH_IDS.start);
@@ -2607,8 +2622,10 @@ impl Render for Root {
             }))
             .flex()
             .size_full()
-            // the theme's sky behind every column, under the see-through title bar (Looks.swift SkyBackground)
+            // the theme's sky behind every column, under the see-through title bar (Looks.swift SkyBackground), darker
+            // toward the window's edges with your vignette
             .bg(next_theme::tokens::sky(&p))
+            .child(next_theme::vignette::shade())
             .text_color(p.text)
             .font_family(p.font.family())
             .text_size(rems(0.875))
@@ -2765,6 +2782,8 @@ impl Root {
             Place::Workflows => {
                 if self.workflows.is_none() {
                     let v = next_workflows::view(self.board.clone(), cx);
+                    // the band over it says "Workflows": the list's top doesn't again (Swift has it once, in a panel)
+                    v.update(cx, |v, _| v.set_heading(false));
                     a11y::add_screen_for(cx, id, &v);
                     Self::watch_workflows(&v, cx);
                     self.workflows = Some(v);
@@ -4931,6 +4950,11 @@ mod tests {
         assert!(has(&open, workflows), "Workflows' own nodes are there");
         assert!(!has(&open, files), "no Files nodes with Workflows open");
         assert!(!open.contains(&A_THREADS) && !has(&open, 110_000..120_000));
+        // its name once: in the band over it, not again at the list's top (Swift's Workflows has one)
+        assert_eq!(root.read_with(cx, |r, _| r.place_title()), "Workflows");
+        assert!(!root.read_with(cx, |r, cx| r.workflows.as_ref().expect("the screen").read(cx).heading()), "no heading under the band");
+        let panel = cx.update(|_, cx| next_workflows::view(next_board::fixture(), cx));
+        assert!(panel.read_with(cx, |v, _| v.heading()), "a panel's has it, as Swift's");
     }
 
     // ---- links in posts (VEL-47 round 7)

@@ -55,6 +55,7 @@ fn retype(st: &mut State) {
     st.links_open = shown.links_open;
     st.today_sections = Some(shown.today_sections);
     st.terminal_config = shown.terminal_config;
+    st.look_config = shown.look_config;
     st.mac_updates = Some(shown.mac_updates);
 }
 

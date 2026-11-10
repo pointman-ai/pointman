@@ -34,6 +34,8 @@ pub struct Data {
     pub shares_panes: Option<bool>,
     /// your terminal panes' settings (`app.panes.terminal.*`)
     pub terminal_config: next_board::TerminalConfig,
+    /// your panes' bar and opacity and the window's vignette (`app.panes.bar`, `app.panes.opacity`, `app.vignette`)
+    pub look_config: next_board::LookConfig,
     /// whether this Mac checks for a newer build by itself (`app.mac.updates`)
     pub mac_updates: bool,
     /// the vault's items: only their names, kinds and expiry are shown (a note is the item's page's, as in Vault.swift)
@@ -107,6 +109,7 @@ impl Data {
             today_sections: board.today_sections(),
             shares_panes: board.shares_panes(),
             terminal_config: board.terminal_config(),
+            look_config: board.look_config(),
             mac_updates: board.mac_updates(),
             held: terminals.iter().filter(|t| board.holds_terminal(&t.id)).map(|t| t.id.clone()).collect(),
             terminals,
@@ -159,8 +162,8 @@ pub enum Kind {
     Toggle { title: String, on: bool },
     /// one of a few: ←→ or a click pick another
     Choice { title: String, options: Vec<String>, current: usize },
-    /// an opacity, 10% to 100%: ←→ by 5% (PaneSettings.swift's OpacityRow)
-    Slider { title: String, value: f64 },
+    /// a share, `least` to 100%: ←→ by 5% (PaneSettings.swift's OpacityRow, VignetteRow), and a line under its title
+    Slider { title: String, value: f64, least: f64, caption: Option<String> },
     /// the themes, as a grid of swatches: "automatic" then every theme's id
     Themes { options: Vec<String>, current: usize },
     /// an action and its keys in force
@@ -257,7 +260,41 @@ pub fn percent(opacity: f64) -> String {
 
 /// An opacity `by` 5% steps on, in whole percents, kept to 10–100% (PaneLooks.stepped).
 pub fn opacity_stepped(value: f64, by: i32) -> f64 {
-    (((value + 0.05 * by as f64) * 100.).round() / 100.).clamp(next_board::LEAST_OPACITY, 1.)
+    stepped(value, by, next_board::LEAST_OPACITY)
+}
+
+/// A slider's share `by` 5% steps on, in whole percents, kept to `least`–100% (PaneLooks.stepped, VignetteRow.stepped).
+pub fn stepped(value: f64, by: i32, least: f64) -> f64 {
+    (((value + 0.05 * by as f64) * 100.).round() / 100.).clamp(least, 1.)
+}
+
+/// What a slider row changes, by its id: its key in your settings and the least it goes to.
+pub fn slider(id: &str) -> Option<(&'static str, f64)> {
+    match id {
+        "terminals.opacity" => Some((next_board::TERMINAL_OPACITY_KEY, next_board::LEAST_OPACITY)),
+        "appearance.pane-opacity" => Some((next_board::PANES_OPACITY_KEY, next_board::LEAST_OPACITY)),
+        "appearance.vignette" => Some((next_board::VIGNETTE_KEY, 0.)),
+        _ => None,
+    }
+}
+
+/// A slider's value as `data` reads it, and set while it moves, by its row's id.
+pub fn slider_value<'a>(data: &'a mut Data, id: &str) -> Option<&'a mut f64> {
+    match id {
+        "terminals.opacity" => Some(&mut data.terminal_config.opacity),
+        "appearance.pane-opacity" => Some(&mut data.look_config.opacity),
+        "appearance.vignette" => Some(&mut data.look_config.vignette),
+        _ => None,
+    }
+}
+
+/// `app.panes.bar` in the Mac's words, in its picker's order (PaneSettings.swift's PaneLookSection)
+pub fn pane_bar_words(bar: next_board::PaneBar) -> &'static str {
+    match bar {
+        next_board::PaneBar::Always => "Always",
+        next_board::PaneBar::Hover => "On hover",
+        next_board::PaneBar::Hidden => "Hidden",
+    }
 }
 
 /// "Open web links in"'s choices, in the Mac's order and words.
@@ -266,7 +303,7 @@ pub const LINKS_CHOICES: [(next_board::LinksOpen, &str); 2] =
 
 /// The choices ←→ go round, as Swift's `cycled`; the rest stop at either end.
 pub fn wraps(id: &str) -> bool {
-    matches!(id, "general.links" | "terminals.on-exit" | "terminals.theme")
+    matches!(id, "general.links" | "terminals.on-exit" | "terminals.theme" | "appearance.pane-bar")
 }
 
 /// A row that opens something (Return, Space or a click): Today's sections' editor.
@@ -711,6 +748,31 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             let current = options.iter().position(|t| *t == settings.theme).unwrap_or(0);
             out.push(Row::stop("appearance.theme", Kind::Themes { options, current }));
             out.push(Row::note("Automatic is Day by day and Night by night, as the Mac's appearance is. The theme is this Mac's own."));
+            // the Mac's Scene (ThemeSettings): Background and Motion switch a theme's scene, which Pointman Next doesn't draw
+            // yet, so only the Vignette (VignetteRow)
+            let look = &data.look_config;
+            out.push(Row::section("Scene"));
+            out.push(Row::stop(
+                "appearance.vignette",
+                Kind::Slider {
+                    title: "Vignette".into(),
+                    value: look.vignette,
+                    least: 0.,
+                    caption: Some("Darker toward the window's edges, for glasses".into()),
+                },
+            ));
+            // the Mac's Panes (PaneSettings.swift's PaneLookSection)
+            out.push(Row::section("Panes"));
+            let current = next_board::PaneBar::ALL.iter().position(|b| *b == look.bar).unwrap_or(1);
+            let options = next_board::PaneBar::ALL.iter().map(|b| pane_bar_words(*b).to_string()).collect();
+            out.push(Row::stop("appearance.pane-bar", Kind::Choice { title: "Pane bar".into(), options, current }));
+            out.push(Row::stop(
+                "appearance.pane-opacity",
+                Kind::Slider { title: "Pane opacity".into(), value: look.opacity, least: next_board::LEAST_OPACITY, caption: None },
+            ));
+            out.push(Row::note(
+                "Below 100%, the theme's backdrop shows through panes. These follow you to each of your devices and to ~/.config/pointman/app.toml, unless a group's or a device's file there sets one.",
+            ));
         }
         Page::Keys => {
             // the Mac's Keys page starts with the reply box's Vim keys (SettingsPageContent.swift's ReplyBoxSection)
@@ -779,7 +841,10 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             let current = themes.iter().position(|(id, _)| *id == tc.theme).unwrap_or(0);
             let options = themes.into_iter().map(|(_, name)| name).collect();
             out.push(Row::stop("terminals.theme", Kind::Choice { title: "Terminal theme".into(), options, current }));
-            out.push(Row::stop("terminals.opacity", Kind::Slider { title: "Terminal opacity".into(), value: tc.opacity }));
+            out.push(Row::stop(
+                "terminals.opacity",
+                Kind::Slider { title: "Terminal opacity".into(), value: tc.opacity, least: next_board::LEAST_OPACITY, caption: None },
+            ));
             out.push(Row::note(
                 "Below 100%, the theme's backdrop shows behind a terminal's text. These follow you to each of your devices and to ~/.config/pointman/app.toml, unless a group's or a device's file there sets one.",
             ));

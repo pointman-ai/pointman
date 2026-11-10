@@ -1,8 +1,9 @@
 //! Your settings' writes (VEL-46): the Settings rows kept in your config (GetConfig's `app.*` keys) change on the board,
 //! as the Swift app's `setConfig` (ios/MessageBoard/Support/AppConfig.swift): General › Open web links in
 //! (`app.links.open`), Today's sections (`app.today.sections`), the Terminals page's When a terminal ends, Terminal theme
-//! and Terminal opacity (`app.panes.terminal.*`), and Updates' checks (`app.mac.updates`). Each shows at once
-//! (`links_open`, `today_sections`, `terminal_config`, `mac_updates` read the new values), then core is told. A value
+//! and Terminal opacity (`app.panes.terminal.*`), Appearance's Vignette, Pane bar and Pane opacity (`app.vignette`,
+//! `app.panes.bar`, `app.panes.opacity`), and Updates' checks (`app.mac.updates`). Each shows at once (`links_open`,
+//! `today_sections`, `terminal_config`, `look_config`, `mac_updates` read the new values), then core is told. A value
 //! of null takes the key off: back to its default. One core turns down is put back, unless it's been changed again
 //! since, and its line ("Couldn't save that: …", in core's words) waits in `take_refused`, as Swift's notice.
 //!
@@ -18,8 +19,8 @@ use serde_json::{Map, Value};
 
 use crate::writes::Back;
 use crate::{
-    FixtureBoard, LINKS_KEY, LinksOpen, MAC_UPDATES_KEY, OnExit, TERMINAL_ON_EXIT_KEY, TERMINAL_OPACITY_KEY, TERMINAL_THEME_AUTO,
-    TERMINAL_THEME_KEY, TODAY_KEY, TerminalConfig, today_from_config,
+    FixtureBoard, LINKS_KEY, LinksOpen, LookConfig, MAC_UPDATES_KEY, OnExit, PANES_BAR_KEY, PANES_OPACITY_KEY, TERMINAL_ON_EXIT_KEY,
+    TERMINAL_OPACITY_KEY, TERMINAL_THEME_AUTO, TERMINAL_THEME_KEY, TODAY_KEY, TerminalConfig, VIGNETTE_KEY, today_from_config,
 };
 
 /// What a change core turned down says first (Swift's notice, "Couldn't save that: <core's words>"); this Mac's own
@@ -38,6 +39,7 @@ pub struct Shown {
     pub links_open: LinksOpen,
     pub today_sections: Vec<String>,
     pub terminal_config: TerminalConfig,
+    pub look_config: LookConfig,
     pub mac_updates: bool,
 }
 
@@ -48,6 +50,7 @@ impl Shown {
             links_open: LinksOpen::from_config(values.get(LINKS_KEY).and_then(Value::as_str)),
             today_sections: today_from_config(values.get(TODAY_KEY)),
             terminal_config: TerminalConfig::from_config(values),
+            look_config: LookConfig::from_config(values),
             // as the Mac app reads it: a bool, else on
             mac_updates: values.get(MAC_UPDATES_KEY).and_then(Value::as_bool).unwrap_or(true),
         }
@@ -61,6 +64,9 @@ impl Shown {
             TERMINAL_ON_EXIT_KEY => Value::from(self.terminal_config.on_exit.word()),
             TERMINAL_THEME_KEY => Value::from(self.terminal_config.theme.clone()),
             TERMINAL_OPACITY_KEY => Value::from(self.terminal_config.opacity),
+            PANES_BAR_KEY => Value::from(self.look_config.bar.word()),
+            PANES_OPACITY_KEY => Value::from(self.look_config.opacity),
+            VIGNETTE_KEY => Value::from(self.look_config.vignette),
             MAC_UPDATES_KEY => Value::from(self.mac_updates),
             _ => return None,
         })
@@ -79,6 +85,9 @@ impl Shown {
             TERMINAL_ON_EXIT_KEY => self.terminal_config.on_exit = read.terminal_config.on_exit,
             TERMINAL_THEME_KEY => self.terminal_config.theme = read.terminal_config.theme,
             TERMINAL_OPACITY_KEY => self.terminal_config.opacity = read.terminal_config.opacity,
+            PANES_BAR_KEY => self.look_config.bar = read.look_config.bar,
+            PANES_OPACITY_KEY => self.look_config.opacity = read.look_config.opacity,
+            VIGNETTE_KEY => self.look_config.vignette = read.look_config.vignette,
             MAC_UPDATES_KEY => self.mac_updates = read.mac_updates,
             _ => {}
         }
@@ -148,6 +157,7 @@ impl FixtureBoard {
             links_open: self.links_open,
             today_sections: self.today_sections.clone(),
             terminal_config: self.terminal_config.clone(),
+            look_config: self.look_config.clone(),
             mac_updates: self.mac_updates,
         }
     }
@@ -156,6 +166,7 @@ impl FixtureBoard {
         self.links_open = s.links_open;
         self.today_sections = s.today_sections;
         self.terminal_config = s.terminal_config;
+        self.look_config = s.look_config;
         self.mac_updates = s.mac_updates;
         self.changes += 1;
     }

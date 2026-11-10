@@ -169,6 +169,8 @@ struct State {
     today_load: Option<ListLoad>,
     /// your `app.panes.terminal.*` (GetConfig); app.toml's defaults until core has said
     terminal_config: next_board::TerminalConfig,
+    /// your `app.panes.bar`, `app.panes.opacity` and `app.vignette` (GetConfig); app.toml's defaults until core has said
+    look_config: next_board::LookConfig,
     /// your `app.mac.updates` (GetConfig); None until core has said (on, app.toml's default)
     mac_updates: Option<bool>,
     /// your settings as core last said them (GetConfig, UpdateConfig): the version a change goes at, where each key
@@ -1992,6 +1994,10 @@ impl Board for LiveBoard {
 
     fn terminal_config(&self) -> next_board::TerminalConfig {
         self.shared.state.lock().unwrap().terminal_config.clone()
+    }
+
+    fn look_config(&self) -> next_board::LookConfig {
+        self.shared.state.lock().unwrap().look_config.clone()
     }
 
     fn mac_updates(&self) -> bool {

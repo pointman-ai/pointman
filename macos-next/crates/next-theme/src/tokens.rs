@@ -394,6 +394,13 @@ pub fn sky(p: &Palette) -> Background {
     linear_gradient(180., linear_color_stop(p.top, 0.), linear_color_stop(p.bottom, 1.))
 }
 
+/// A panel's own sky, `opacity` of it (Looks.swift PaneSky, `app.panes.opacity`): what's behind the panel shows through.
+pub fn sky_at(p: &Palette, opacity: f32) -> Background {
+    let a = opacity.clamp(0., 1.);
+    let (top, bottom) = (Rgba { a: p.top.a * a, ..p.top }, Rgba { a: p.bottom.a * a, ..p.bottom });
+    linear_gradient(180., linear_color_stop(top, 0.), linear_color_stop(bottom, 1.))
+}
+
 /// `c` at `a` over `under`, as one opaque colour
 pub fn over(under: Rgba, c: Rgba, a: f32) -> Rgba {
     let a = c.a * a;
