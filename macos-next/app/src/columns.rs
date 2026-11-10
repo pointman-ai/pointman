@@ -20,6 +20,21 @@ pub fn toolbar(
     trailing: Vec<AnyElement>,
     lights: bool,
 ) -> AnyElement {
+    toolbar_measured(id, p, title, subtitle, trailing, lights, None)
+}
+
+/// `toolbar`, keeping where its title's words end in `rects` at `title_at` (the words' own width, not the room they're
+/// given): a screen's band keeps the ⌘K bar clear of them (search::bar_room).
+pub fn toolbar_measured(
+    id: impl Into<ElementId>,
+    p: &Palette,
+    title: Option<SharedString>,
+    subtitle: Option<SharedString>,
+    trailing: Vec<AnyElement>,
+    lights: bool,
+    title_at: Option<(&next_ui::Rects, u64)>,
+) -> AnyElement {
+    let title_at = title_at.map(|(r, id)| next_ui::track(r, id));
     div()
         .id(id)
         .relative()
@@ -43,7 +58,14 @@ pub fn toolbar(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .when_some(title, |d, t| d.child(div().typed(TypeStyle::Title3, p).text_color(p.text).truncate().child(t)))
+                .when_some(title, |d, t| {
+                    let words = div().typed(TypeStyle::Title3, p).text_color(p.text).truncate().child(t);
+                    match title_at {
+                        // in a row, the words are as wide as they are (down to nothing, truncated), and that's measured
+                        Some(at) => d.child(div().flex().min_w_0().child(words.relative().min_w_0().child(at))),
+                        None => d.child(words),
+                    }
+                })
                 .when_some(subtitle, |d, s| d.child(div().typed(TypeStyle::Caption, p).text_color(p.dim).truncate().child(s))),
         )
         .children(trailing)

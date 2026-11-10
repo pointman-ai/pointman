@@ -4748,7 +4748,11 @@ fn g_search_bar_takes_the_panels_mark(cx: &mut TestAppContext) {
 /// de8c02e8: a 12 pt strip over ⋯). A band that can't give it that and the room at its ends sends it to the top of the
 /// list column, where several panels put it, and ⋯ is never under it: an 820 pt window at 100% (a 272 pt band), and
 /// the Air's 1470 at 200% (~187 pt), where ⌘K and words keep it there with the keys. Wide again at 100%, it's back in
-/// the band over the thread. Each resize draws twice: where the bar goes is chosen on the band's last width.
+/// the band over the thread. Beside a screen (Workflows) with no list column it keeps clear of the screen's title,
+/// centred on the band, at 1920 pt at 100% and the Air's 1470 at 200% (where "Workflows" ends past the 72 pt room);
+/// an 820 pt window at 200% folds it to its button at the band's right end, and ⌘K, or VoiceOver's press on it, gives
+/// it the keys at the top of the list column, Esc folds it again. Each resize draws twice: where the bar goes is
+/// chosen on the band's last width.
 #[gpui::test]
 fn g_search_bar_leaves_a_narrow_band(cx: &mut TestAppContext) {
     use next_theme::tokens::Shell;
@@ -4796,6 +4800,72 @@ fn g_search_bar_leaves_a_narrow_band(cx: &mut TestAppContext) {
     s.settings("zoom = 1.0\n");
     resize(&mut s, 1920., 1080.);
     in_band(&mut s, "wide again, at 100%");
+
+    // a screen in the middle (Workflows) with nobody searching: no list column. The bar is centred on the band, clear
+    // of the screen's title; a band that can't give it its floor clear of the title folds it to its button at its right
+    // end, until ⌘K or a press on it (VoiceOver's too) gives it the keys at the top of the list column that comes then
+    use next_ui::accesskit::{Action, ActionRequest, NodeId, TreeId};
+    use pointman_next::root::{A_BAND, A_BAND_TITLE};
+    let role = |s: &mut harness::Smoke| s.nodes().into_iter().find(|(i, _)| *i == A_SEARCH_FIELD).map(|(_, n)| n.role()).expect("the bar's node");
+    let clear_of_title = |s: &mut harness::Smoke, why: &str| {
+        let (bar, band, title) = (at(s, A_SEARCH_FIELD).expect("the bar"), at(s, A_BAND).expect("the band"), at(s, A_BAND_TITLE).expect("the title"));
+        assert_eq!(role(s), Role::SearchInput, "{why}: the bar, not its button");
+        assert!(bar.left() > title.right() && bar.right() <= band.right(), "{why}: in the band, clear of the title: {bar:?}, title {title:?}, band {band:?}");
+        assert!(f32::from(bar.center().x - band.center().x).abs() < 2., "{why}: centred on the band: {bar:?}, band {band:?}");
+        let floor = floor(s);
+        assert!(bar.size.width >= floor, "{why}: at least its floor wide ({floor:?}): {bar:?}");
+    };
+    let folded = |s: &mut harness::Smoke, why: &str| {
+        let (button, band, title) = (at(s, A_SEARCH_FIELD).expect("the button"), at(s, A_BAND).expect("the band"), at(s, A_BAND_TITLE).expect("the title"));
+        assert_eq!(role(s), Role::Button, "{why}: folded to its button");
+        assert_ne!(s.focused().0, A_SEARCH_FIELD, "{why}: without the keys");
+        assert!(button.left() > title.right() && button.right() <= band.right(), "{why}: clear of the title: {button:?}, title {title:?}");
+        assert!(band.right() - button.right() < button.size.width, "{why}: at the band's right end: {button:?}, band {band:?}");
+        assert!(button.size.width < floor(s), "{why}: a button, not a bar: {button:?}");
+    };
+    let in_list = |s: &mut harness::Smoke, why: &str| {
+        let (bar, list) = (at(s, A_SEARCH_FIELD).expect("the bar"), at(s, A_THREADS).expect("the list column"));
+        assert_eq!(s.focused().0, A_SEARCH_FIELD, "{why}: the bar has the keys");
+        assert_eq!(role(s), Role::SearchInput, "{why}: the bar again");
+        assert!(bar.left() >= list.left() && bar.right() <= list.right() && bar.top() >= list.top(), "{why}: at the list column's top: {bar:?}, list {list:?}");
+        let floor = floor(s);
+        assert!(bar.size.width >= floor, "{why}: at least its floor wide ({floor:?}): {bar:?}");
+    };
+    s.press("shift+cmd+e");
+    assert_eq!(s.place(), Place::Workflows, "⇧⌘E: Workflows");
+    resize(&mut s, 1920., 1080.);
+    clear_of_title(&mut s, "Workflows, 1920 pt at 100%");
+    // 200% in the Air's window: "Workflows" ends past the 72 pt room, so the room grows on both sides
+    s.settings("zoom = 2.0\n");
+    resize(&mut s, 1470., 900.);
+    clear_of_title(&mut s, "Workflows in the Air's 1470 pt at 200%");
+    // an 820 pt window at 200%: a 364 px band, folded
+    resize(&mut s, 820., 900.);
+    folded(&mut s, "Workflows, 820 pt at 200%");
+    s.press("cmd+k");
+    s.draw();
+    s.draw();
+    in_list(&mut s, "⌘K on the folded bar");
+    s.type_text("release");
+    s.cx.executor().advance_clock(PAUSE * 2);
+    s.draw();
+    assert!(s.read(|r| r.searching()), "what's typed is in it");
+    in_list(&mut s, "searching beside Workflows at 200%");
+    s.press("escape escape");
+    s.draw();
+    s.draw();
+    assert_eq!(s.place(), Place::Workflows, "Esc: still on Workflows");
+    folded(&mut s, "Esc twice: folded again");
+    // VoiceOver presses the button
+    let press = ActionRequest { action: Action::Click, target_tree: TreeId::ROOT, target_node: NodeId(A_SEARCH_FIELD), data: None };
+    s.cx.update(|window, cx| next_ui::a11y::perform(cx, window, press));
+    s.draw();
+    s.draw();
+    in_list(&mut s, "a press on the folded bar");
+    s.press("escape");
+    s.draw();
+    s.draw();
+    folded(&mut s, "Esc: folded again");
 }
 
 /// keys-smoke-ax.sh's g_panels_terminal_by_keys: ⌃W v and 4 make a terminal panel at Open a terminal, with the keys on

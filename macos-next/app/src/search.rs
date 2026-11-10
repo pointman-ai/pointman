@@ -109,10 +109,19 @@ pub enum BarAt {
 }
 
 /// Whether a band `band` px wide, at a rem of `rem` px (the zoom), gives the bar its floor (`SEARCH_BAR_MIN`: its icon,
-/// a few words and ⌘K at the text size) with the room at each end that keeps it off the thread's More. One that
-/// doesn't sends it to the list column's top, so it never shrinks to a sliver over ⋯.
-pub fn bar_fits(band: f32, rem: f32) -> bool {
-    band >= (Shell::SEARCH_BAR_MIN + 2. * Shell::SEARCH_BAR_ROOM) * rem / 16.
+/// a few words and ⌘K at the text size) with its room at each end (`bar_room`). One that doesn't sends it to the list
+/// column's top, or folds it to its button while there's no list column beside a screen, so it never shrinks to a
+/// sliver over ⋯ nor runs over a screen's title.
+pub fn bar_fits(band: f32, rem: f32, title: f32) -> bool {
+    band >= Shell::SEARCH_BAR_MIN * rem / 16. + 2. * bar_room(rem, title)
+}
+
+/// The room the bar leaves at each end of the band, in px, the same at both so it stays centred: `SEARCH_BAR_ROOM`
+/// (the thread's More is in the right end's), or more where a screen's title (`title` px from the band's left edge to
+/// where its words end) needs it, with a gap after the words.
+pub fn bar_room(rem: f32, title: f32) -> f32 {
+    let room = Shell::SEARCH_BAR_ROOM * rem / 16.;
+    if title > 0. { room.max(title + Space::S * rem / 16.) } else { room }
 }
 
 /// Go to's rows for what's typed: the top `GO_TO` of what Jump To lists for the words without their filters (none for
@@ -707,8 +716,9 @@ impl Root {
     /// The ⌘K bar: a capsule in the search field's fill with a hairline round it (the accent and a focus ring while it
     /// has the keys in a key window), the magnifying glass, "Jump to or search", and ⌘K's keycap at its end while it's
     /// empty (✕ while it has words). In the band it's centred, at most
-    /// `SEARCH_BAR_W` wide and never under `SEARCH_BAR_MIN`, clear of the band's ends (the thread's More); at the top of
-    /// the list column it's the column's width, in from its sides. A click anywhere on it gives it the keys.
+    /// `SEARCH_BAR_W` wide and never under `SEARCH_BAR_MIN`, clear of the band's ends (the thread's More, a screen's
+    /// title: `bar_room`); at the top of the list column it's the column's width, in from its sides. A click anywhere on
+    /// it gives it the keys.
     pub(super) fn search_bar_element(&self, at: BarAt, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let has_words = !self.search.field.read(cx).value().is_empty();
         let keys = self.keys.keys("go.jump").first().map(|k| k.symbol()).unwrap_or_else(|| "\u{2318}K".into());
@@ -787,8 +797,8 @@ impl Root {
                 .absolute()
                 .top_0()
                 .bottom_0()
-                .left(pt(Shell::SEARCH_BAR_ROOM))
-                .right(pt(Shell::SEARCH_BAR_ROOM))
+                .left(px(self.band_room))
+                .right(px(self.band_room))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -802,6 +812,33 @@ impl Root {
                 .child(bar.w_full())
                 .into_any_element(),
         }
+    }
+
+    /// The bar folded to its button, at the band's right end in the More's glass, as a Mac toolbar's search field folds
+    /// when the window is too narrow for it: beside a screen with no list column, in a band that can't give the bar its
+    /// floor clear of the screen's title (`bar_fits`). A click, as ⌘K, gives the bar the keys, and it opens at the top
+    /// of the list column that comes then. Its help tag says what it is and its keys, as the bar's words did.
+    pub(super) fn search_fold_element(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let keys = self.keys.keys("go.jump").first().map(|k| k.symbol()).unwrap_or_else(|| "\u{2318}K".into());
+        let button = div()
+            .id("search-fold")
+            .relative()
+            .size(pt(super::THREAD_MORE_H))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .cursor_pointer()
+            .hover(|d| d.bg(alpha(p.text, Fill::HOVER_TARGET)))
+            .child(track(&self.rects, A_SEARCH_FIELD))
+            .child(icon("magnifyingglass").size(TypeStyle::Title3.size()).color(p.text))
+            .tooltip(next_ui::tip(format!("{PROMPT} ({keys})")))
+            .on_click(cx.listener(|r, _, window, cx| {
+                cx.stop_propagation();
+                r.search_focus(window, cx);
+            }));
+        // 8 pt from the window's edge, as the thread's More
+        crate::columns::glass(p, vec![button.into_any_element()]).mr(pt(8. - Space::M)).into_any_element()
     }
 
     /// Go to, over the chips: its heading, then its rows (a face for a person or a DM, else the kind's symbol; the words,
@@ -1929,11 +1966,16 @@ mod tests {
     fn the_bar_fits_a_band_with_its_floor_and_room_at_both_ends() {
         let need = Shell::SEARCH_BAR_MIN + 2. * Shell::SEARCH_BAR_ROOM;
         assert_eq!(need, 304.);
-        assert!(bar_fits(need, 16.) && !bar_fits(need - 1., 16.), "100%: 304 px fits, 303 doesn't");
-        assert!(bar_fits(2. * need, 32.) && !bar_fits(need, 32.), "200%: twice the px");
+        assert!(bar_fits(need, 16., 0.) && !bar_fits(need - 1., 16., 0.), "100%: 304 px fits, 303 doesn't");
+        assert!(bar_fits(2. * need, 32., 0.) && !bar_fits(need, 32., 0.), "200%: twice the px");
         // the Air at 200%: 1470 px less the sidebar's 228 pt and the list's 320, 2 px a pt
-        assert!(!bar_fits(1470. - (228. + 320.) * 2., 32.), "the Air at 200%: no room in the band");
-        assert!(bar_fits(1470. - (228. + 320.), 16.), "the Air at 100%: room");
+        assert!(!bar_fits(1470. - (228. + 320.) * 2., 32., 0.), "the Air at 200%: no room in the band");
+        assert!(bar_fits(1470. - (228. + 320.), 16., 0.), "the Air at 100%: room");
+        // a screen's title shorter than the room changes nothing; a longer one takes its words and a gap at both ends
+        assert_eq!(bar_room(16., 40.), Shell::SEARCH_BAR_ROOM, "a short title: the room as it is");
+        assert_eq!(bar_room(16., 100.), 108., "a long title: its words and 8 pt");
+        assert_eq!(bar_room(32., 200.), 216., "at 200%: the gap's twice too");
+        assert!(bar_fits(160. + 2. * 108., 16., 100.) && !bar_fits(160. + 2. * 108. - 1., 16., 100.), "the floor between the rooms");
     }
 
     /// Words in the field go to the board once typing pauses, and what it found shows in the middle column: tasks,
