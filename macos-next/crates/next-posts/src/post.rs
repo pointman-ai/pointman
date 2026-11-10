@@ -218,6 +218,7 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
         })
         // min_w_0: a long code line scrolls in its box, not widening the post past its panel
         .child(div().w_full().min_w_0().max_w(pt(COLUMN)).flex().gap(pt(10.)).child(gutter).child(body));
+    let row = mark(row, item, p);
     match (&item.new_day, item.new_posts, item.side_replies) {
         (None, None, None) => row.into_any_element(),
         (day, new, replies) => div()
@@ -231,6 +232,24 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
             .when_some(replies, |d, n| d.child(replies_line(n, p)))
             .into_any_element(),
     }
+}
+
+/// A post a jump landed on: the highlight at 10% behind its row and the highlight's 3 pt bar down its leading edge
+/// (MessageViews.swift:372's highlighted, JumpToLatest.swift:133's LandedMark). Picked with the keyboard: the accent at
+/// 12% and its bar. Over the row so nothing moves, and on the post's own row only: the day line and the "N new" line
+/// over it stay as they are, as ThreadView.swift draws them outside the message.
+fn mark(row: gpui::Stateful<gpui::Div>, item: &PostItem, p: &Palette) -> AnyElement {
+    let (color, tint, node) = match (item.landed, item.selected) {
+        (true, _) => (p.highlight, 0.10, A_LANDED),
+        (false, true) => (p.accent, 0.12, A_MARK),
+        (false, false) => return row.into_any_element(),
+    };
+    div()
+        .relative()
+        .bg(alpha(color, tint))
+        .child(row)
+        .child(div().absolute().left_0().top_0().bottom_0().w(pt(3.)).bg(color).child(track(&item.ctx.rects, node)))
+        .into_any_element()
 }
 
 /// Under a side thread's root: "3 replies" in footnote semibold secondary, then a hairline (SideThread.swift:333)

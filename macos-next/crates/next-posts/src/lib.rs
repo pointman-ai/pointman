@@ -708,31 +708,8 @@ impl Render for ThreadView {
                 list(self.list.clone(), move |ix, _, cx| {
                     gpui::frame_stats::count("posts: item built");
                     let Some(item) = me.read(cx).item(ix) else { return div().into_any_element() };
-                    let (selected, landed) = (item.selected, item.landed);
-                    let el = post_view(&item, cx);
-                    if landed {
-                        // a jump landed on it: the highlight at 10% behind it and the highlight's 3 pt bar down its leading
-                        // edge (MessageViews.swift:372's highlighted, JumpToLatest.swift:133's LandedMark), over the row
-                        let p = palette(cx);
-                        div()
-                            .relative()
-                            .bg(alpha(p.highlight, 0.10))
-                            .child(el)
-                            .child(div().absolute().left_0().top_0().bottom_0().w(pt(3.)).bg(p.highlight).child(next_ui::track(&item.ctx.rects, post::A_LANDED)))
-                            .into_any_element()
-                    } else if selected {
-                        // picked with the keyboard: the accent at 12% behind it and a 3 pt bar down its leading edge,
-                        // over the row so nothing moves (MessageViews.swift:372)
-                        let p = palette(cx);
-                        div()
-                            .relative()
-                            .bg(alpha(p.accent, 0.12))
-                            .child(el)
-                            .child(div().absolute().left_0().top_0().bottom_0().w(pt(3.)).bg(p.accent).child(next_ui::track(&item.ctx.rects, post::A_MARK)))
-                            .into_any_element()
-                    } else {
-                        el
-                    }
+                    // a landed or picked post's mark is on its own row, under its day and "N new" lines (post.rs's mark)
+                    post_view(&item, cx)
                 })
                 .size_full(),
                 )
@@ -1519,5 +1496,48 @@ mod tests {
         draw(cx);
         assert_eq!(view.read_with(cx, |v, _| v.landed().map(str::to_string)), None, "out of sight a second after landing: unmarked");
         assert_eq!(bars(cx).0, None, "no landed bar drawn");
+    }
+
+    /// A marked post's tint and bar are on its own row: the day line and the "N new" line over it stay unmarked, as
+    /// ThreadView.swift draws its dividers outside the message. Which posts start a day depends on this machine's zone,
+    /// so the test finds one.
+    #[gpui::test]
+    fn a_marked_post_under_a_day_or_new_line_has_its_bar_on_its_row_only(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::bench_fixture(300);
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        cx.simulate_resize(gpui::size(px(900.), px(800.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            view.update(cx, |_, cx| cx.notify());
+            cx.update(|window, cx| window.draw(cx).clear());
+        };
+        let rect = |cx: &mut gpui::VisualTestContext, id: u64| view.read_with(cx, |v, _| v.ctx.rects.borrow().get(&id).copied());
+        let on_row = |bar: Option<gpui::Bounds<gpui::Pixels>>, row: gpui::Bounds<gpui::Pixels>| {
+            let near = |a: gpui::Pixels, b: gpui::Pixels| (f32::from(a) - f32::from(b)).abs() < 0.5;
+            bar.is_some_and(|bar| near(bar.top(), row.top()) && near(bar.bottom(), row.bottom()))
+        };
+        draw(cx);
+
+        // a day's first post, landed on, then picked with the keys
+        let ix = view.read_with(cx, |v, _| (1..v.posts().len()).rev().find(|&ix| v.item(ix).is_some_and(|it| it.new_day.is_some())));
+        let ix = ix.expect("some post starts a day");
+        view.update(cx, |v, cx| v.land(ix, cx));
+        draw(cx);
+        let row = rect(cx, post::base_of(ix)).expect("drawn");
+        let landed = rect(cx, post::A_LANDED);
+        assert!(on_row(landed, row), "the landed bar on the row, not over its day line: {landed:?}, row {row:?}");
+        view.update(cx, |v, cx| v.select(Some(ix), cx));
+        draw(cx);
+        let row = rect(cx, post::base_of(ix)).expect("drawn");
+        let mark = rect(cx, post::A_MARK);
+        assert!(on_row(mark, row), "the keys' bar on the row, not over its day line: {mark:?}, row {row:?}");
+
+        // opened with 2 unread: landed on the first, under its "N new" line
+        view.update(cx, |v, _| v.opened_in_draw(2, false));
+        draw(cx);
+        let ix = view.read_with(cx, |v, _| v.new_line().and_then(|(id, _)| v.posts().iter().position(|p| p.id == id))).expect("a new line");
+        let row = rect(cx, post::base_of(ix)).expect("drawn");
+        let landed = rect(cx, post::A_LANDED);
+        assert!(on_row(landed, row), "the landed bar on the row, not over the new line: {landed:?}, row {row:?}");
     }
 }
