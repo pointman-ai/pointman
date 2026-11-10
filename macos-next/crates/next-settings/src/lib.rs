@@ -144,6 +144,8 @@ pub struct SettingsView {
     opacity_moving: Option<f64>,
     opacity_moves: u64,
     zoom_to_apply: Option<f32>,
+    /// the page the window's title last named (Swift's Settings window is titled with its page: "General")
+    titled: Option<Page>,
     list: ListState,
     rects: Rects,
     focus: FocusHandle,
@@ -288,6 +290,7 @@ impl SettingsView {
             opacity_moving: None,
             opacity_moves: 0,
             zoom_to_apply: None,
+            titled: None,
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             rects: Rects::default(),
             focus: cx.focus_handle(),
@@ -890,7 +893,7 @@ impl SettingsView {
             Some(id) if id.starts_with("mcp.edit.") => {
                 self.mcp_toggle(id, on, cx);
             }
-            Some("general.vim") => self.set_vim(on, cx),
+            Some("keys.vim") => self.set_vim(on, cx),
             // this Mac's own, on its own layer (Swift's setMacUpdates)
             Some("general.updates") => self.send_config(next_board::MAC_UPDATES_KEY, serde_json::json!(on), cx),
             _ => self.set_notifications(on, cx),
@@ -1503,23 +1506,25 @@ impl SettingsView {
         let Some(row) = self.rows.get(ix).cloned() else { return div().into_any_element() };
         let p = palette(cx).clone();
         let body: AnyElement = match row.kind {
-            // a Section's header as written, over its group (a grouped Form's: bold, in the text's colour)
+            // a Section's header as written, over its group: as the Swift Settings stills draw it, 13 pt regular in the
+            // text's colour, about 30 pt below what's above it and 10 pt above its group
             Kind::Section(t) => div()
                 .relative()
-                .pt(pt(Space::L))
-                .pb(pt(6.))
+                .pt(pt(if ix == 0 { 0. } else { Space::XL + Space::XS }))
+                .pb(pt(10.))
                 .px(pt(Space::XS))
-                .typed(TypeStyle::Headline, &p)
+                .typed(TypeStyle::Subheadline, &p)
+                .font_weight(FontWeight::NORMAL)
                 .child(track(&self.rects, A_ROW0 + ix as u64))
                 .child(t)
                 .into_any_element(),
-            // a Section's footer, under its group, in the secondary
+            // a Section's footer, under its group, in the secondary: 13 pt, as the rows' own size in the Swift stills
             Kind::Note(t) => div()
                 .relative()
-                .pt(pt(6.))
+                .pt(pt(Space::M))
                 .pb(pt(Space::XS))
                 .px(pt(Space::XS))
-                .typed(TypeStyle::Footnote, &p)
+                .typed(TypeStyle::Subheadline, &p)
                 .font_weight(FontWeight::NORMAL)
                 .text_color(p.dim)
                 .child(track(&self.rects, A_ROW0 + ix as u64))
@@ -1695,6 +1700,7 @@ impl SettingsView {
                     .items_center()
                     .gap(pt(Space::M))
                     .child(div().flex_1().min_w_0().child(title))
+                    // as the Swift stills draw a Form's pop-up: what's picked in plain words, then its ⌃⌄ in a 20 pt circle
                     .child(
                         div()
                             .id(("settings-pop-up", ix))
@@ -1702,15 +1708,20 @@ impl SettingsView {
                             .flex()
                             .flex_none()
                             .items_center()
-                            .gap(pt(6.))
-                            .pl(pt(Space::S))
-                            .pr(pt(6.))
-                            .py(pt(2.))
-                            .rounded(pt(Radius::CHIP))
-                            .bg(p.quaternary)
+                            .gap(pt(Space::M))
                             .cursor_pointer()
                             .child(picked)
-                            .child(icon("chevron.up.chevron.down").size(9.).weight(FontWeight::SEMIBOLD).color(p.dim))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .justify_center()
+                                    .size(pt(20.))
+                                    .rounded_full()
+                                    .bg(p.quaternary)
+                                    .child(icon("chevron.up.chevron.down").size(9.).weight(FontWeight::SEMIBOLD).color(p.text)),
+                            )
                             .children(menu)
                             .on_click(cx.listener(move |v, _, _, cx| {
                                 cx.stop_propagation();
@@ -1961,6 +1972,10 @@ impl Render for SettingsView {
         if let Some(z) = self.zoom_to_apply.take() {
             zoom::apply(window, z);
         }
+        if self.titled != Some(self.page) {
+            self.titled = Some(self.page);
+            window.set_window_title(self.page.title());
+        }
         if self.focus_pages {
             self.focus_pages = false;
             window.focus(&self.focus);
@@ -2015,7 +2030,8 @@ impl Render for SettingsView {
                             .relative()
                             .px(pt(Space::XL))
                             .pt(pt(Space::L))
-                            .pb(pt(Space::XS))
+                            // its first group 35 pt below the title's middle, as in the Swift stills
+                            .pb(pt(Space::XL))
                             .typed(TypeStyle::Title2, &p)
                             .font_weight(FontWeight::BOLD)
                             .child(track(&self.rects, A_TITLE))

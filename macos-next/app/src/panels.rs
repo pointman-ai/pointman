@@ -1638,7 +1638,13 @@ impl Root {
             .child(badge)
             .child(icon(symbol).color(p.dim))
             .child(words(div()).font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.text).child(title))
-            .children(subtitle.map(|s| words(div()).text_color(p.dim).child(s)))
+            // what it's in gives way first, all of it, before its title loses a letter (as a picker row's note does): a narrow
+            // thread panel says "Planning", not "P #p"
+            .children(subtitle.map(|s| {
+                let mut d = words(div()).text_color(p.dim).child(s);
+                d.style().flex_shrink = Some(1000.);
+                d
+            }))
             .child(div().flex_1().min_w(pt(Space::S)))
             .child(controls)
             .into_any_element()
