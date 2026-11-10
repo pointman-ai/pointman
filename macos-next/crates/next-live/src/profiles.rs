@@ -55,6 +55,8 @@ mod tests {
         until("velocity's profile", || b.member_profile("velocity").is_some());
         let p = b.member_profile("velocity").unwrap();
         assert_eq!(p.member.as_option().map(|m| m.name.clone()).as_deref(), Some("Velocity"));
+        // what the panel's About says (core's member_pb sets it on GetProfile's member)
+        assert_eq!(p.member.as_option().and_then(|m| m.description.clone()).as_deref(), Some("Leads the Next work."));
         assert_eq!(next_board::profiles::activity_line(&p), "2 posts, mostly in #pm-velocity");
         let asked = |seen: &next_device::stand_in::Seen| seen.lock().unwrap().iter().filter(|(_, p, _)| p.contains("/members/velocity")).count();
         assert_eq!(asked(&seen), 1);

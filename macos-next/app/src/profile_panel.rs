@@ -133,6 +133,7 @@ impl Render for ProfileView {
                         .flex()
                         .flex_col()
                         .gap(pt(3.))
+                        .flex_1()
                         .min_w_0()
                         .child(
                             div()
@@ -294,5 +295,20 @@ mod tests {
         });
         let nobody = cx.update(|cx| cx.new(|cx| ProfileView::new(next_board::fixture(), "nobody", cx)));
         nobody.read_with(cx, |v, _| assert_eq!(v.title(), "@nobody"));
+    }
+
+    /// The column beside the 64 pt face takes the rest of its row, so their name, @handle and kind are drawn rather
+    /// than squeezed to nothing (as round-q's stills showed).
+    #[gpui::test]
+    fn the_name_beside_the_face_has_the_rest_of_the_row(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (view, cx) = cx.add_window_view(|_, cx| ProfileView::new(board, "velocity", cx));
+        cx.simulate_resize(gpui::size(gpui::px(600.), gpui::px(700.)));
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.update(|window, cx| window.draw(cx).clear());
+        let name = view.read_with(cx, |v, _| v.rects.borrow().get(&A_NAME).copied()).expect("the name column");
+        assert!(name.size.width > gpui::px(300.), "the row's rest beside the face: {name:?}");
+        assert!(name.size.height > gpui::px(40.), "name, @handle and kind, one under another: {name:?}");
     }
 }
