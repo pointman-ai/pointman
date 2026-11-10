@@ -21,7 +21,7 @@ pub struct Section {
 /// (`ext:github/reviews`) its name and where it's from.
 pub fn section(id: &str) -> Section {
     let (title, detail) = match id {
-        "rings" => ("Rings".to_string(), "Needs you, asked, agents, nodes".to_string()),
+        "rings" => ("Summary".to_string(), "Needs you, asked, agents, nodes".to_string()),
         "needs_you" => ("Waiting on you".into(), "Decisions, and runs that are stuck".into()),
         "todos" => ("Todos".into(), "Yours, ticked off through the day".into()),
         "done" => ("Done today".into(), "Results and tasks closed".into()),
