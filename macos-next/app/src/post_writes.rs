@@ -63,6 +63,16 @@ impl Root {
         cx.notify();
     }
 
+    /// A permission card's Approve (signed by this Mac's device) or Not now: on the board, or why not on the status line.
+    pub(crate) fn decide_permission(&mut self, post: &str, approve: bool, cx: &mut Context<Self>) {
+        let done = self.board.borrow_mut().decide_permission(post, approve);
+        match done {
+            Ok(()) => self.posts_stale = true,
+            Err(why) => self.status = why,
+        }
+        cx.notify();
+    }
+
     /// The selected post in the open thread: (thread, post id).
     fn selected_post(&self) -> Option<(String, String)> {
         let thread = self.current_thread()?;
@@ -391,6 +401,19 @@ mod tests {
         emit(&root, cx, next_posts::PostEvent::Answer { post: decision.clone(), option: 1 });
         assert_eq!(status(&root, cx), "That's been answered already");
         assert_eq!(fixture.borrow().posts(&thread).len(), before + 1, "nothing more posted");
+    }
+
+    /// A permission card's Approve or Not now goes to the board (it was dropped): decided by you; a second tap says
+    /// it's been answered.
+    #[gpui::test]
+    fn a_permission_cards_buttons_decide_it_on_the_board(cx: &mut TestAppContext) {
+        let (root, cx, fixture, thread, _) = window(cx);
+        let perm = fixture.borrow().posts(&thread).iter().find(|p| posts::open_permission(p).is_some()).map(|p| p.id.clone()).expect("an open permission");
+        emit(&root, cx, next_posts::PostEvent::Decide { post: perm.clone(), approve: false });
+        let p = fixture.borrow().posts(&thread).into_iter().find(|p| p.id == perm).unwrap();
+        assert_eq!(posts::ask_of(&p).unwrap().state.to_i32(), 4, "declined");
+        emit(&root, cx, next_posts::PostEvent::Decide { post: perm.clone(), approve: true });
+        assert_eq!(status(&root, cx), "That's been answered already");
     }
 
     /// E on your post: its words in the reply box; Return saves them to the post. On someone else's: says so.

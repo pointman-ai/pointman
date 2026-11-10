@@ -2841,6 +2841,9 @@ impl Root {
                         next_posts::ctx::PostEvent::Answer { post, option } => {
                             let _ = root.update(cx, |r, cx| r.answer_ask(&post, option, cx));
                         }
+                        next_posts::ctx::PostEvent::Decide { post, approve } => {
+                            let _ = root.update(cx, |r, cx| r.decide_permission(&post, approve, cx));
+                        }
                         next_posts::ctx::PostEvent::Menu { post, at } => {
                             let _ = root.update(cx, |r, cx| {
                                 if let Some(t) = r.current_thread() {
