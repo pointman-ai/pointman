@@ -128,7 +128,7 @@ pub fn rows(board: &dyn Board, kept: Option<&[String]>, folded: &HashSet<String>
         match name.as_str() {
             "today" => out.push(item(Place::Today, "Today", badge(counts.today_waiting), Tone::NeedsYou, "sun.horizon")),
             // their lists in panels, with their counts (MainWindow.swift:733-744's panelRows)
-            "needs_you" => out.push(panel(SidePanel::NeedsYou, "Needs you", badge(counts.needs_you), Tone::NeedsYou, "hand.point.up.left")),
+            "needs_you" => out.push(panel(SidePanel::NeedsYou, "Needs you", badge(crate::root::notify::needs_badge(board)), Tone::NeedsYou, "hand.point.up.left")),
             "inbox" => out.push(panel(SidePanel::Inbox, "Inbox", badge(counts.inbox_unread), Tone::Plain, "tray")),
             // your extensions' panes, in a panel (PanelKind.extensions)
             "extensions" => out.push(panel(SidePanel::Extensions, "Extensions", None, Tone::Plain, "puzzlepiece.extension")),
@@ -368,18 +368,22 @@ mod tests {
     }
 
     /// Inbox and Needs you open their lists in panels (MainWindow.swift:733-744, `panelRow(.list(.inbox))`), with their
-    /// counts: the Inbox's unread plain, Needs you's red.
+    /// counts: the Inbox's unread plain, Needs you's red, one for each row its panel shows, its records too
+    /// (AppModel.countNeedsYou, AppModel.swift:1425).
     #[test]
     fn inbox_and_needs_you_are_panel_rows_with_their_counts() {
         let b = FixtureBoard::new();
         let counts = b.counts();
         assert!(counts.inbox_unread > 0 && counts.needs_you > 0, "the fixture has some of each: {counts:?}");
+        let needs = crate::root::notify::item_rows(&b, crate::root::list_panels::Which::NeedsYou).unwrap().len() as u32;
+        assert!(needs > b.needs_items().len() as u32, "the fixture's Needs you has records beside its posts: {needs} rows");
         let r = rows(&b, None, &HashSet::new(), 0);
         let at = |t: &str| r.iter().find(|x| x.title() == t).cloned().unwrap();
         assert_eq!(at("Inbox"), Row::Panel { panel: SidePanel::Inbox, title: "Inbox".into(), badge: Some(counts.inbox_unread), tone: Tone::Plain, icon: "tray".into() });
         assert_eq!(
             at("Needs you"),
-            Row::Panel { panel: SidePanel::NeedsYou, title: "Needs you".into(), badge: Some(counts.needs_you), tone: Tone::NeedsYou, icon: "hand.point.up.left".into() }
+            Row::Panel { panel: SidePanel::NeedsYou, title: "Needs you".into(), badge: Some(needs), tone: Tone::NeedsYou, icon: "hand.point.up.left".into() },
+            "as many as the panel's rows, not its posts alone"
         );
         assert_eq!(at("Inbox").place(), None, "no place of its own: ↑ ↓ only point at it");
     }

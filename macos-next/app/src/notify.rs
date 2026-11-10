@@ -167,6 +167,18 @@ impl PanelRow {
         self.item.as_ref()?.record.as_ref()
     }
 
+    /// Drawn lit, in red, in `which`'s panel: Needs you's posts (NeedsYouRow's `themedRow(lit: true)`,
+    /// ThreadListView.swift:999). Its records are plain rows (:1003), their state's mark saying what they are.
+    pub fn lit_in(&self, which: Which) -> bool {
+        which == Which::NeedsYou && self.record().is_none()
+    }
+
+    /// With the line under it, between it and the next row: the Inbox's rows, and Needs you's records (a lit post is
+    /// a card of its own).
+    pub fn lined_in(&self, which: Which) -> bool {
+        which == Which::Inbox || self.record().is_some()
+    }
+
     /// Its mark's colour: Needs you's red, Asked of you's orange, a done record's green, else the accent.
     pub fn tint(&self, p: &Palette) -> gpui::Rgba {
         match (self.item.as_ref().map(|i| i.tone), self.record()) {
@@ -324,6 +336,16 @@ pub fn item_rows(b: &dyn next_board::Board, which: Which) -> Option<Vec<PanelRow
             })
             .collect(),
     })
+}
+
+/// The sidebar's Needs you count (AppModel.countNeedsYou, AppModel.swift:1425): a row's worth each, its posts and its
+/// records, as the panel shows them (a post marked complete or dismissed here is off both). A board from before core's
+/// items counts its threads. Approvals wait for signing here, so they aren't in it.
+pub fn needs_badge(b: &dyn next_board::Board) -> u32 {
+    match b.inbox_items() {
+        Some(_) => (b.needs_items().len() + b.need_records().map_or(0, |r| r.len())) as u32,
+        None => b.counts().needs_you,
+    }
 }
 
 /// What the window keeps of banners and the badge, one per app.
@@ -682,7 +704,7 @@ mod tests {
 
     use super::super::Root;
     use super::super::list_panels::Which;
-    use super::{Clicked, NotifyState, clicked, item_rows};
+    use super::{Clicked, NotifyState, clicked, item_rows, needs_badge};
     use crate::kept::Store;
 
     /// The fixture, with an inbox, records and a count of its own, which a test changes as core would.
@@ -1002,6 +1024,10 @@ mod tests {
         assert_eq!((bits.progress, bits.button.as_deref(), bits.machine.as_deref(), bits.agent.as_deref()),
             (Some(60), Some("Open the terminal"), Some("mac-m4"), Some("vel29-term2")), "its bar, its button, where it is");
         assert!(needs[2].record().is_none(), "a post's row has none");
+        let looks: Vec<(bool, bool)> = needs.iter().map(|r| (r.lit_in(Which::NeedsYou), r.lined_in(Which::NeedsYou))).collect();
+        assert_eq!(looks, [(false, true), (false, true), (true, false)], "records plain with their line, the post lit (ThreadListView.swift:999-1003)");
+        assert!(inbox.iter().all(|r| !r.lit_in(Which::Inbox) && r.lined_in(Which::Inbox)), "the Inbox's rows: never lit, lined");
+        assert_eq!(needs_badge(&*board.borrow()), needs.len() as u32, "the sidebar counts a row each, its records too");
         // the window's panels draw them, and a click on the reply's row opens it at its post (Updates: the fixture's
         // short threads share their posts' ids, so a post names one thread only in the longer ones)
         let (root, cx) = window(cx, board.clone(), Settings::default());
