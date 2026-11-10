@@ -19,8 +19,11 @@ const TITLE_LINE: f32 = 18.;
 /// under it (mac-main-light.png: rows with a badge 55 pt, without 54 pt, the extra between title and words)
 const BADGE_LINE: f32 = 1.;
 /// CountBadge's capsule (Tokens.swift:169: caption2 mono's own line, 2 pt over and under), as measured on
-/// mac-main-light.png: 16 pt high
-const BADGE_H: f32 = 16.;
+/// mac-main-light.png through its middle: 18 pt high
+const BADGE_H: f32 = 18.;
+/// ContentUnavailableView's title on the Mac, as measured on mac-inbox-empty-light.png: 26 pt (a 19 pt capital), bold,
+/// in the secondary grey; its symbol in the tertiary
+const UNAVAILABLE_TITLE: f32 = 26.;
 /// ThreadRow's dot for new (ThreadListView.swift:371): 7 pt, a point under the one UnreadDot elsewhere (Parts::DOT)
 const ROW_DOT: f32 = 7.;
 /// a toolbar item on the glass, and its symbol, as measured on mac-main-light.png (1280 by 833 pt at 2x)
@@ -477,7 +480,8 @@ fn archived(p: &Palette) -> AnyElement {
 }
 
 /// ContentUnavailableView as LoadFailedView draws it (ios/MessageBoard/Support/LoadStates.swift:173): the symbol at 44
-/// pt, the title in Title2 bold, the words in the callout, dim, centred, at most 420 pt across.
+/// pt in the tertiary grey, the title at the Mac's [`UNAVAILABLE_TITLE`] bold and the words in the callout, both
+/// secondary, centred, at most 420 pt across.
 pub(super) fn unavailable(p: &Palette, symbol: &'static str, title: &str, words: &str) -> gpui::Div {
     div()
         .size_full()
@@ -487,8 +491,16 @@ pub(super) fn unavailable(p: &Palette, symbol: &'static str, title: &str, words:
         .justify_center()
         .gap(pt(Space::M))
         .p(pt(Space::XL))
-        .child(icon(symbol).size(44.).color(p.dim))
-        .child(div().typed(TypeStyle::Title2, p).font_weight(FontWeight::BOLD).text_color(p.text).text_center().child(title.to_string()))
+        .child(icon(symbol).size(44.).color(p.faint))
+        .child(
+            div()
+                .typed(TypeStyle::LargeTitle, p)
+                .text_size(pt(UNAVAILABLE_TITLE))
+                .font_weight(FontWeight::BOLD)
+                .text_color(p.dim)
+                .text_center()
+                .child(title.to_string()),
+        )
         .child(div().max_w(pt(420.)).typed(TypeStyle::Callout, p).text_color(p.dim).text_center().child(words.to_string()))
 }
 
