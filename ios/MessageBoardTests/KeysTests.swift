@@ -146,6 +146,8 @@ final class KeysTests: XCTestCase {
             "post.task": ["t"], "post.link_task": ["shift+t"], "project.settings": ["cmd+i"],
             // a post's file, or the file open, in Finder when it's on this Mac too (James, thread 649 [16301]): F for Finder
             "post.show_in_finder": ["shift+f"], "files.show_in_finder": ["shift+f"],
+            // a file's pins hidden, or shown again (VEL-86): P, the eye after Fit in Next's file panel
+            "files.toggle_pins": ["p"],
             // a post's long files, folded to their headers, open together and fold again (MB-685): z, as vim's folds
             "post.unfold": ["z"],
             // archiving a board, or bringing it back (MB-537, thread 2141): ⇧⌘A, as Mail's Archive is ⌃⌘A (⌃⌘A is the terminal's)
