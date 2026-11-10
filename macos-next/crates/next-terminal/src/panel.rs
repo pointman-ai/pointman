@@ -341,6 +341,16 @@ impl TerminalPanelView {
         cx.notify();
     }
 
+    /// A terminal opened for this panel by something else (an agent's shell, which the app opens itself; dd-panes): it
+    /// shows here once it's this Mac's, as a picked row's open does. Nothing while it shows already, or shows another.
+    pub fn wait_for(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.pane.is_some() || self.waiting.as_ref().is_some_and(|(w, _)| w == id) {
+            return;
+        }
+        self.waiting = Some((id.to_string(), RowAction::OpenHere));
+        cx.notify();
+    }
+
     /// Another place shows its terminal now (another panel, beside the thread): this one goes back to Open a terminal,
     /// with the line to open it again.
     pub fn let_go(&mut self, id: &str, cx: &mut Context<Self>) {

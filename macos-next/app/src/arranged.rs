@@ -138,6 +138,16 @@ impl Root {
         for e in gone {
             self.board.borrow_mut().arranged_closed(&e.spec);
         }
+        // an agent's shell the board has opened since: its panel shows it
+        let entries = self.opened(cx).clone();
+        for e in entries {
+            let Some(id) = self.board.borrow().agent_shell(&e.spec) else { continue };
+            let v = match self.panels.held.get(&e.panel) {
+                Some(Panel::Terminal(v, _)) => v.clone(),
+                _ => continue,
+            };
+            terminals::panel_wait_for(&v, &id, cx);
+        }
         let changes = self.board.borrow_mut().take_arranged();
         if changes.is_empty() {
             return;
@@ -249,13 +259,23 @@ impl Root {
         }
         let made: Option<(TileId, String)> = match opens(spec) {
             Opens::Page(s) => self.page_panel(&s, window, cx).map(|p| self.put_beside(p)),
-            Opens::Own(c) => self.own_panel(c, window, cx).map(|(p, wants)| {
+            Opens::Own(c) => {
+                // a shell an agent asked to type in: opened here at once, signed by this Mac (its panel shows it once
+                // it's open); one that can't be says why
+                if spec.get("kind").and_then(Value::as_str) == Some("terminal")
+                    && spec.pointer("/terminal/driver").is_some()
+                    && let Err(why) = self.board.borrow_mut().open_agent_shell(spec)
+                {
+                    self.status = format!("@{by}'s shell: {why}");
+                }
+                self.own_panel(c, window, cx).map(|(p, wants)| {
                 let (tile, k) = self.put_beside(p);
                 if let Some(project) = wants {
                     self.panels.wants.insert(k.clone(), project);
                 }
                 (tile, k)
-            }),
+            })
+            }
             Opens::Extension(s) => self.extension_arranged(&s, thread.as_deref(), window, cx),
             Opens::File(s) => self.file_arranged(&s, thread.as_deref(), window, cx),
             Opens::Item(i) => self.item_arranged(&i, window, cx),

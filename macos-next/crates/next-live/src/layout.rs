@@ -31,6 +31,8 @@ pub(crate) struct Layout {
     pending: Vec<Arranged>,
     /// the extensions' panes asked of core and not answered yet, by what they are (`arranged::key`; pane_open.rs)
     pub(crate) asking: std::collections::HashSet<String>,
+    /// the shells opened for agents' panes, and the terminals they opened as (agent_shell.rs)
+    pub(crate) shells: crate::agent_shell::Shells,
 }
 
 /// GetPaneLayout, with everything: the layout to follow from (and, read again after a break, what agents changed

@@ -11,6 +11,7 @@ mod copies;
 mod create;
 mod file_writes;
 mod files;
+mod agent_shell;
 mod layout;
 mod pane_open;
 pub mod local;
@@ -590,6 +591,8 @@ fn target_like(t: &Terminal) -> open::Target {
         handle: t.agent.as_option().map(|a| a.name.clone()).filter(|n| !n.is_empty()),
         folder: if session { None } else { t.folder.clone() },
         command: None,
+        driver: None,
+        pane_ref: None,
     }
 }
 
@@ -2066,6 +2069,51 @@ impl Board for LiveBoard {
         }
     }
 
+    /// As `open_terminal` opens one, with the agent let type for an hour (agent_shell.rs): once per pane.
+    fn open_agent_shell(&mut self, spec: &serde_json::Map<String, Value>) -> Result<(), String> {
+        let (target, key) = agent_shell::target(spec, next_board::unix_now())?;
+        if let Some(why) = self.withheld("an agent's shell", None) {
+            return Err(why);
+        }
+        match self.device_state() {
+            Some(DeviceState::In) => {}
+            Some(DeviceState::Problem(why)) => return Err(why),
+            _ => return Err(next_board::APPROVE.into()),
+        }
+        let device = self.shared.key.lock().unwrap().clone().ok_or(next_board::APPROVE)?;
+        if !self.shared.state.lock().unwrap().layout.shells.claim(&key) {
+            return Ok(());
+        }
+        *self.shared.open_problem.lock().unwrap() = None;
+        let (shared, client) = (self.shared.clone(), self.client.clone());
+        std::thread::Builder::new()
+            .name("live-agent-shell".into())
+            .spawn(move || {
+                let trust = shared.trust();
+                let opened = (|| {
+                    let me: Value = call(&client, "GetMe", json!({}))?;
+                    let ws = me["me"]["workspaces"][0]["id"].as_str().filter(|w| !w.is_empty()).ok_or("You're in no workspace here.")?;
+                    open::open(&client, ws, &device, &trust, &mut |m, f| ask(&shared, m, f), &target, 100, 30)
+                })();
+                match opened {
+                    Ok(o) => {
+                        keep_opened(&shared, &o.id, o.key);
+                        shared.state.lock().unwrap().layout.shells.opened(&key, &o.id);
+                        shared.want(Want::Terminals);
+                    }
+                    Err(why) => *shared.open_problem.lock().unwrap() = Some(why),
+                }
+                shared.changed();
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    fn agent_shell(&self, spec: &serde_json::Map<String, Value>) -> Option<String> {
+        let key = agent_shell::key_of(spec)?;
+        self.shared.state.lock().unwrap().layout.shells.terminal(&key)
+    }
+
     /// CreatePane, on the writer (pane_open.rs): an extension's pane belongs to no thread, so only with every write.
     fn open_pane(&mut self, spec: &serde_json::Map<String, Value>) -> Result<(), String> {
         if let Some(why) = self.withheld("an extension's pane", None) {
@@ -3050,5 +3098,61 @@ mod tests {
             assert!(std::time::Instant::now() < end, "still live with no core");
             std::thread::sleep(Duration::from_millis(30));
         }
+    }
+
+    // dd-panes
+    /// An agent's shell pane (open_pane(shell=…)): opened at once, signed by this Mac's device after the machine's key
+    /// is confirmed, with the agent let type for an hour, the driver signed and the pane's ref sent; once per pane; its
+    /// terminal kept by the pane for its panel.
+    #[test]
+    fn an_agents_shell_opens_once_signed_with_its_driver_and_its_pane_ref() {
+        let key = DeviceKey::new(Arc::new(next_device::stand_in::StandIn::new()));
+        let fp = key.fingerprint().unwrap();
+        let (url, seen) = core_with_device(fp.clone(), "STATE_JOINED");
+        let mut b = LiveBoard::open(&url, "tok").with_trust(MachineTrust::in_memory());
+        let spec = json!({"kind": "terminal", "terminal": {"kind": "shell", "machine": "mac-m4", "folder": "~/vel29", "driver": "velocity"},
+                          "ref": "Rk3x9QpLm2Ab", "opened_by": "velocity"});
+        let spec = spec.as_object().unwrap();
+        assert_eq!(b.open_agent_shell(spec), Err(next_board::APPROVE.to_string()), "not before the device is in");
+        b.register_device(key, "tok", mark("agent-shell"));
+        wait_for("the device's state", || b.device_state() == Some(DeviceState::In));
+        let before = next_board::unix_now();
+        assert_eq!(b.open_agent_shell(spec), Ok(()));
+        wait_for("the key check", || b.key_check().is_some());
+        b.answer_key_check(true);
+        wait_for("its terminal", || b.agent_shell(spec).as_deref() == Some("term_9"));
+        assert!(b.holds_terminal("term_9"));
+        let asked = seen.lock().unwrap().clone();
+        let opens: Vec<&Value> = asked.iter().filter(|(m, p, _)| m == "POST" && p.ends_with("/terminals")).map(|(_, _, r)| r).collect();
+        assert_eq!(opens.len(), 1);
+        let req = opens[0];
+        assert_eq!((req["kind"].as_str(), req["folder"].as_str(), req["paneRef"].as_str()), (Some("KIND_SHELL"), Some("~/vel29"), Some("Rk3x9QpLm2Ab")));
+        assert_eq!((req["driver"]["name"].as_str(), req["driverMode"].as_str()), (Some("velocity"), Some("DRIVER_MODE_TYPE")));
+        let p: Value = serde_json::from_str(req["signed"]["payload"].as_str().unwrap()).unwrap();
+        assert_eq!((p["driver"].as_str(), p["driver_mode"].as_str()), (Some("velocity"), Some("type")), "who may type is signed");
+        let until = p["driver_until"].as_i64().unwrap();
+        assert!((before + 3590..=next_board::unix_now() + 3600).contains(&until), "an hour: {until}");
+        assert_eq!(req["driverUntil"].as_str(), Some(next_board::controlled::rfc3339(until).as_str()));
+        assert!(p.get("pane_ref").is_none() && p.get("paneRef").is_none(), "the ref isn't signed");
+        // the same pane again (a layout read twice): nothing more opens
+        assert_eq!(b.open_agent_shell(spec), Ok(()));
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(seen.lock().unwrap().iter().filter(|(m, p, _)| m == "POST" && p.ends_with("/terminals")).count(), 1);
+        // a shell nobody asked to type in isn't the app's to open by itself
+        let mine = json!({"kind": "terminal", "terminal": {"kind": "shell", "machine": "mac-m4"}});
+        assert!(b.open_agent_shell(mine.as_object().unwrap()).is_err());
+    }
+
+    #[test]
+    fn a_scratch_only_board_opens_no_agents_shell() {
+        let key = DeviceKey::new(Arc::new(next_device::stand_in::StandIn::new()));
+        let (url, seen) = core_with_device(key.fingerprint().unwrap(), "STATE_JOINED");
+        let w = Writes::Thread("thr_43983".into());
+        let mut b = LiveBoard::with_client(pointman_client::Client::new(&url, "tok").with_writes(w.clone())).with_writes(w).with_trust(MachineTrust::in_memory());
+        b.register_device(key, "tok", mark("agent-shell-scratch"));
+        let spec = json!({"kind": "terminal", "terminal": {"kind": "shell", "machine": "mac-m4", "driver": "velocity"}, "ref": "Rk3x9QpLm2Ab"});
+        assert!(b.open_agent_shell(spec.as_object().unwrap()).unwrap_err().contains("thr_43983"));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!seen.lock().unwrap().iter().any(|(m, p, _)| m == "POST" && p.ends_with("/terminals")));
     }
 }

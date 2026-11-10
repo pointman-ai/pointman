@@ -62,6 +62,11 @@ pub struct Target {
     pub folder: Option<String>,
     /// the one line a shell runs instead of a prompt (EXT-16)
     pub command: Option<String>,
+    /// an agent let type in a shell, and until when (unix seconds): an agent's layout pane asks for one (Swift's
+    /// TerminalDriver: always typing, for an hour); signed with the rest, so core can't grant it (dd-panes)
+    pub driver: Option<(String, i64)>,
+    /// the layout pane's `ref` this opens: core routes the agent's typing by it (not signed)
+    pub pane_ref: Option<String>,
 }
 
 /// A machine as core lists it: its key once it's approved.
@@ -132,6 +137,15 @@ pub fn open_payload(target: &Target, machine_name: &str, ws: &str, sealed_key: &
         && let Some(command) = &target.command
     {
         fields.push(("command", command.as_str().into()));
+    }
+    // an agent asked to type in it (TerminalSigning.openPayload): who, until when and how, signed; left out
+    // otherwise, so today's signatures are unchanged
+    if target.kind == Kind::Shell
+        && let Some((driver, until)) = &target.driver
+    {
+        fields.push(("driver", driver.as_str().into()));
+        fields.push(("driver_until", (*until).into()));
+        fields.push(("driver_mode", "type".into()));
     }
     next_device::payload(ws, Some(machine_name), &fields, ts, nonce)
 }
@@ -209,6 +223,14 @@ pub fn open(
         if let Some(command) = &target.command {
             req["command"] = command.as_str().into();
         }
+        if let Some((driver, until)) = &target.driver {
+            req["driver"] = json!({"name": driver});
+            req["driverMode"] = json!("DRIVER_MODE_TYPE");
+            req["driverUntil"] = json!(next_board::controlled::rfc3339(*until));
+        }
+        if let Some(r) = &target.pane_ref {
+            req["paneRef"] = r.as_str().into();
+        }
     }
     let made: Value = futures::executor::block_on(client.call("CreateTerminal", &req)).map_err(|e| e.to_string())?;
     let id = made["terminal"]["id"].as_str().filter(|i| !i.is_empty()).ok_or("Core's answer had no terminal.")?;
@@ -268,14 +290,14 @@ mod tests {
 
     #[test]
     fn the_open_signs_what_it_opens_and_the_key_it_carries() {
-        let shell = Target { machine: "machine_4".into(), kind: Kind::Shell, handle: None, folder: Some("~/x".into()), command: Some("nvim .".into()) };
+        let shell = Target { machine: "machine_4".into(), kind: Kind::Shell, handle: None, folder: Some("~/x".into()), command: Some("nvim .".into()), driver: None, pane_ref: None };
         let p = open_payload(&shell, "mac-m4", "ws_1", CRYPTOKIT_SEALED, "oid_0123456789abcdef", 1791800000, "00112233445566778899aabbccddeeff");
         let sha = sealed_key_sha256(CRYPTOKIT_SEALED);
         assert_eq!(sha, Sha256::digest(B64.decode(CRYPTOKIT_SEALED).unwrap()).iter().map(|b| format!("{b:02x}")).collect::<String>());
         assert_eq!(p, format!(r#"{{"command":"nvim .","folder":"~/x","handle":null,"kind":"shell","machine":"mac-m4","nonce":"00112233445566778899aabbccddeeff","op":"terminal.open","open_id":"oid_0123456789abcdef","sealed_key_sha256":"{sha}","ts":1791800000,"ws":"ws_1"}}"#),
                    "the machine by its name; sorted, no spaces");
         // a session: its agent, no folder, and never a command
-        let session = Target { machine: "mac-m4".into(), kind: Kind::Session, handle: Some("velocity".into()), folder: Some("~/x".into()), command: Some("rm -rf ~".into()) };
+        let session = Target { machine: "mac-m4".into(), kind: Kind::Session, handle: Some("velocity".into()), folder: Some("~/x".into()), command: Some("rm -rf ~".into()), driver: None, pane_ref: None };
         let p: Value = serde_json::from_str(&open_payload(&session, "mac-m4", "ws_1", CRYPTOKIT_SEALED, "oid", 1, "n")).unwrap();
         assert_eq!((p["kind"].as_str(), p["handle"].as_str(), p["folder"].is_null()), (Some("session"), Some("velocity"), true));
         assert!(p.get("command").is_none());
@@ -334,7 +356,7 @@ mod tests {
         let signer = Arc::new(StandIn::new());
         let device = DeviceKey::new(signer.clone());
         let trust = MachineTrust::in_memory();
-        let target = Target { machine: "mac-m4".into(), kind: Kind::Shell, handle: None, folder: Some("~/vel29".into()), command: None };
+        let target = Target { machine: "mac-m4".into(), kind: Kind::Shell, handle: None, folder: Some("~/vel29".into()), command: None, driver: None, pane_ref: None };
         let opened = open(&client, "ws_1", &device, &trust, &mut |_, _| true, &target, 100, 30).unwrap();
         assert_eq!(opened.id, "term_7");
         let seen = seen.lock().unwrap();
@@ -373,7 +395,7 @@ mod tests {
         });
         let client = Client::new(&url, "tok");
         let device = DeviceKey::new(Arc::new(StandIn::new()));
-        let target = Target { machine: "mac-m4".into(), kind: Kind::Session, handle: Some("velocity".into()), folder: None, command: None };
+        let target = Target { machine: "mac-m4".into(), kind: Kind::Session, handle: Some("velocity".into()), folder: None, command: None, driver: None, pane_ref: None };
         assert!(open(&client, "ws_1", &device, &MachineTrust::in_memory(), &mut |_, _| false, &target, 80, 24).is_err());
         assert!(seen.lock().unwrap().iter().all(|(_, p, _)| !p.ends_with("/terminals")), "core never asked to open it");
     }
