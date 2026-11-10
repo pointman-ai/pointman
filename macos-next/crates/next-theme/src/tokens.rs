@@ -119,6 +119,8 @@ impl Fill {
     /// the ⌘K bar's hairline, in the edge colour, and its keycap's fill, in the highlight (VEL-75 b)
     pub const SEARCH_BAR_EDGE: f32 = 0.6;
     pub const KEYCAP: f32 = 0.08;
+    /// a field's focus ring while it has the keys in a key window, in the accent (AppKit's keyboard focus indicator)
+    pub const FOCUS_RING: f32 = 0.45;
 }
 
 /// The one status card's fill and edge (Tokens.swift `statusCard`): a light tint of what it's about and a border, at
@@ -247,6 +249,8 @@ impl Shell {
     pub const SEARCH_BAR_ROOM: f32 = 72.;
     pub const SEARCH_BAR_X: f32 = 12.;
     pub const SEARCH_BAR_Y: f32 = 6.;
+    /// a field's focus ring: how far it reaches out from the field's edge
+    pub const FOCUS_RING: f32 = 3.;
     /// the sidebar's foot (MacStatusFooter): across, and up and down; its avatar
     pub const FOOTER_X: f32 = 12.;
     pub const FOOTER_Y: f32 = 8.;

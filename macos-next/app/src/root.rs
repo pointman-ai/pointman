@@ -169,6 +169,8 @@ pub struct Root {
     pub search: search::Search,
     /// whether the bar is at the top of the list column this frame (several panels up in the header, no band over them)
     bar_in_list: bool,
+    /// whether the bar has the keys in a key window this frame: its focus ring shows (search.rs)
+    bar_keys: bool,
     /// a file a search result opened, for Files to open once its view is made (`view_here`)
     file_wanted: Option<String>,
     /// the thread row under the pointer (ThreadListView.swift:415 `.onHover { hovering = $0 }`): its details show
@@ -364,6 +366,7 @@ impl Root {
             refs_deferred: None,
             side_wanted: None,
             bar_in_list: false,
+            bar_keys: false,
             press_wanted: None,
             jump_deferred: None,
             sheet: None,
@@ -540,9 +543,11 @@ impl Root {
             }
         }
         self.board_version.set(v);
-        // the search's answer may have come in, or the board moved under it
+        // the search's answer may have come in, or the board moved under it (Go to for an empty bar too)
         if self.searching() {
             self.search_read(cx);
+        } else {
+            self.search_browse_read();
         }
         // app.mac.updates, as Settings shows it
         self.publish_updates(cx);
@@ -2196,14 +2201,15 @@ impl Root {
             // its part of the toolbar (list.rs): Today's has its title only, as `.navigationTitle("Today")` gives it
             // (Today.swift:213) with no buttons of its own on the Mac (MainWindow.swift:140); while the ⌘K bar has
             // words, "Search" (SearchResultsView's title) over what it found, in place of the place's list (search.rs)
-            .child(if self.searching() {
+            .child(if self.search_shown() {
                 // in the bar's tint, as the chips under it are (the Mac app's chips' `.background(.bar)` reaches up
-                // under its toolbar)
+                // under its toolbar); "Jump To" over Go to alone, while the bar's empty
+                let title = if self.searching() { "Search" } else { "Jump To" };
                 div()
                     .flex_none()
                     .w_full()
                     .bg(alpha(p.highlight, Fill::BAR.of(&p)))
-                    .child(crate::columns::toolbar("search-toolbar", &p, Some("Search".into()), None, vec![], !self.sidebar_shown))
+                    .child(crate::columns::toolbar("search-toolbar", &p, Some(title.into()), None, vec![], !self.sidebar_shown))
                     .into_any_element()
             } else {
                 self.list_toolbar(&p, cx)
@@ -2214,14 +2220,14 @@ impl Root {
                     div()
                         .flex_none()
                         .w_full()
-                        .when(self.searching(), |d| d.bg(alpha(p.highlight, Fill::BAR.of(&p))))
+                        .when(self.search_shown(), |d| d.bg(alpha(p.highlight, Fill::BAR.of(&p))))
                         .child(self.search_bar_element(search::BarAt::Column, &p, cx)),
                 )
             })
-            .when(self.searching(), |d| d.child(self.search_column(cx)))
+            .when(self.search_shown(), |d| d.child(self.search_column(cx)))
             // Today is its own screen in this column, as the Swift app's content column has it
             .when(self.today_shown(), |d| d.child(div().flex_1().min_h_0().w_full().child(self.today.clone())))
-            .when(!self.searching() && self.place != Place::Today, |d| {
+            .when(!self.search_shown() && self.place != Place::Today, |d| {
                 let empty = self.list_empty(cx);
                 let stale = self.list_stale(&p, cx);
                 // a refresh that failed over what's still shown, the room under the toolbar, the channel's topic over its
@@ -2411,6 +2417,9 @@ impl Render for Root {
         // panels are up in the header with no band; and whether it has words (its ✕ shows then, search.rs)
         let reach_top = self.panels_reach_top(window);
         self.bar_in_list = reach_top && view.is_none();
+        // Go to for an empty bar goes with the keys, and where they are is kept for Esc in the bar; its focus ring
+        self.search_follow_keys(window, cx);
+        self.bar_keys = self.search.field.focus_handle(cx).is_focused(window) && key;
         let field_words = !self.search.field.read(cx).value().is_empty();
         let mid_sig = sig(&|h| {
             use std::hash::Hasher;
@@ -2542,7 +2551,7 @@ impl Render for Root {
             .line_height(relative(next_theme::tokens::natural(&p)))
             .when(self.sidebar_shown, |d| d.child(sidebar))
             // the list column: beside a screen of its own too while the ⌘K bar has words, with what it found
-            .when(view.is_none() || self.searching(), |d| d.child(middle))
+            .when(view.is_none() || self.search_shown(), |d| d.child(middle))
             // a screen of its own (Traces, Files, Workflows…) under its part of the toolbar, its name there as the Mac
             // app's window title, and the ⌘K bar in the middle of it
             .when_some(view.clone(), |d, v| {
@@ -2558,7 +2567,7 @@ impl Render for Root {
                                 .relative()
                                 .flex_none()
                                 .w_full()
-                                .child(crate::columns::toolbar("view-toolbar", &p, Some(self.place_title().into()), None, vec![], !self.sidebar_shown && !self.searching()))
+                                .child(crate::columns::toolbar("view-toolbar", &p, Some(self.place_title().into()), None, vec![], !self.sidebar_shown && !self.search_shown()))
                                 .child(self.search_bar_element(search::BarAt::Band, &p, cx)),
                         )
                         .child(div().relative().flex_1().min_h_0().w_full().child(v)),
@@ -2596,12 +2605,12 @@ impl Root {
 
     /// Whether the list column is there: beside the thread, or beside a screen of its own while the ⌘K bar has words.
     fn list_shown(&self) -> bool {
-        !self.shows_view() || self.searching()
+        !self.shows_view() || self.search_shown()
     }
 
     /// Whether Today's screen is in the middle column: on Today, unless search's results are there in its place.
     fn today_shown(&self) -> bool {
-        self.place == Place::Today && !self.searching()
+        self.place == Place::Today && !self.search_shown()
     }
 
     fn is_view(place: &Place) -> bool {
@@ -3063,7 +3072,7 @@ impl Screen for Root {
         // the key line (after them)
         let mut filters: Vec<NodeId> = vec![];
         let mut after: Vec<NodeId> = vec![];
-        if self.searching() {
+        if self.search_shown() {
             // Go to's rows: where each goes, picked while the keys are on it, or the first while ↩ in the bar goes there
             let go: Vec<NodeId> = (0..self.search.go.len())
                 .map(|i| search::A_SEARCH_GO + 1 + i as u64)
@@ -3106,11 +3115,11 @@ impl Screen for Root {
                 bounds(search::A_SEARCH_ROW + *i as u64, &mut n);
                 nodes.push((NodeId(search::A_SEARCH_ROW + *i as u64), n));
             }
-            threads.set_label(format!("Search: {} results", hits.len()));
+            threads.set_label(if self.searching() { format!("Search: {} results", hits.len()) } else { "Jump To".to_string() });
             threads.set_children(shown.iter().map(|i| NodeId(search::A_SEARCH_ROW + *i as u64)).collect::<Vec<_>>());
             // the filter chips over them: buttons with the Mac app's identifiers (search-chip-from); one that's on is
             // selected and says what a press does, one with a menu says whether it's open (SearchChips' accessibility)
-            if list_shown {
+            if list_shown && self.searching() {
                 let members = self.board.borrow().members();
                 for (i, chip) in search::chips(&self.search.asked).into_iter().enumerate() {
                     let id = search::A_SEARCH_CHIP + i as u64;
@@ -3342,7 +3351,7 @@ impl Screen for Root {
             // a search chip, a row of its menu or of the list beside it: as a click (search.rs)
             (A11yAction::Click, i) if self.searching() && (search::A_SEARCH_CHIP..search::A_SEARCH_END).contains(&i) => self.search_press(i, cx),
             // a Go to row goes there on the next draw; a result opens, as a click on it (search.rs)
-            (A11yAction::Click, i) if self.searching() && (search::A_SEARCH_GO + 1..search::A_SEARCH_KEYS).contains(&i) => self.search_go_press(i),
+            (A11yAction::Click, i) if self.search_shown() && (search::A_SEARCH_GO + 1..search::A_SEARCH_KEYS).contains(&i) => self.search_go_press(i),
             (A11yAction::Click, i) if self.searching() && (search::A_SEARCH_ROW..search::A_SEARCH_IDS.end).contains(&i) => {
                 self.area = Area::List;
                 self.search_open((i - search::A_SEARCH_ROW) as usize, cx);

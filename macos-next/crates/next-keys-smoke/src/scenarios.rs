@@ -4589,8 +4589,57 @@ fn g_search_bar_where_and_what(cx: &mut TestAppContext) {
     assert!(s.nodes().iter().any(|(i, _)| *i == A_THREADS), "the list column beside Files, with what the bar found");
     s.press("down");
     assert_eq!(s.area(), Area::List, "↓: its rows have the keys beside Files");
-    s.press("escape escape");
-    assert!(s.read(|r| !r.searching()) && !s.nodes().iter().any(|(i, _)| *i == A_THREADS), "the bar empty: Files alone again");
+    // Esc back to the bar, Esc empties it, Esc again closes it: Files alone again
+    s.press("escape escape escape");
+    assert!(s.read(|r| !r.search_shown()) && !s.nodes().iter().any(|(i, _)| *i == A_THREADS), "the bar closed: Files alone again");
+}
+
+/// The ⌘K bar with nothing typed (VEL-75 b, as Jump To's sheet listed before you typed): ⌘K puts the keys in it (its
+/// focus ring needs a key window, which a test's isn't: the stills show it), and the list column has Go to alone: the Inbox first (↩ goes there), then channels with something
+/// new; ⌘K ↓ ↓ ↩ goes to the first channel with something new and closes it. ⌘K then Esc closes it and the place's
+/// list is back. A click into the bar from the reply box, then Esc, gives the keys back to the reply box, as ⌘K does.
+#[gpui::test]
+fn g_search_empty_bar_goes_to(cx: &mut TestAppContext) {
+    use pointman_next::root::jump::Target;
+    use pointman_next::root::search::{A_SEARCH_FIELD, A_SEARCH_GO, A_SEARCH_KEYS};
+    let mut s = harness::open(cx);
+    s.press("cmd+k");
+    assert_eq!(s.focused().0, A_SEARCH_FIELD, "⌘K: the empty bar has the keys");
+    assert!(s.read(|r| r.search_shown() && !r.searching()), "Go to alone, nothing typed");
+    let go = s.read(|r| r.search.go.iter().map(|i| i.target.clone()).collect::<Vec<_>>());
+    assert_eq!(go.first(), Some(&Target::Inbox), "the Inbox first: {go:?}");
+    let fresh = s.read(|r| {
+        let b = r.board.borrow();
+        b.channels().iter().filter(|c| c.unread > 0).map(|c| c.id.clone()).collect::<Vec<_>>()
+    });
+    assert!(!fresh.is_empty(), "the fixture has channels with something new");
+    assert_eq!(go.get(1), Some(&Target::Channel(fresh[0].clone())), "then the channels with something new: {go:?}");
+    let first = s.selected_in(A_SEARCH_GO + 1..A_SEARCH_KEYS);
+    assert!(first.as_deref().is_some_and(|l| l.starts_with("Inbox")), "the Inbox's row picked in the tree (↩ goes there): {first:?}");
+    assert!(s.nodes().iter().any(|(i, _)| *i == A_SEARCH_KEYS), "the key line under it");
+    // ↓ onto the Inbox, ↓ onto the first channel with something new, ↩ there: the bar closes
+    s.press("down down enter");
+    assert!(matches!(s.place(), Place::Channel(c) if c == fresh[0]), "⌘K ↓ ↓ ↩: the first channel with something new, {:?}", s.place());
+    assert!(s.read(|r| !r.search_shown()), "and the bar is closed, the channel's list back");
+    // ⌘K, Esc: closed again, the keys back where they were
+    let area = s.area();
+    s.press("cmd+k");
+    assert!(s.read(|r| r.search_shown()));
+    s.press("escape");
+    assert!(s.read(|r| !r.search_shown()), "Esc on the empty bar closes it");
+    assert_eq!(s.area(), area, "and the keys are back where they were");
+    // a click into the bar from the reply box, then Esc: the reply box again
+    s.with_window(|r, window, cx| r.run("list.first", window, cx));
+    s.with_window(|r, window, cx| r.run("list.reply", window, cx));
+    s.draw();
+    assert!(s.typing(), "the reply box has the keys");
+    let bar = s.read(|r| r.rects.borrow().get(&A_SEARCH_FIELD).copied()).expect("the bar is drawn");
+    s.cx.simulate_click(bar.center(), gpui::Modifiers::none());
+    s.draw();
+    assert_eq!(s.focused().0, A_SEARCH_FIELD, "a click: the bar has the keys");
+    assert!(s.read(|r| r.search_shown()), "and Go to is up");
+    s.press("escape");
+    assert!(s.typing(), "Esc on the empty bar: the reply box has the keys again");
 }
 
 /// keys-smoke-ax.sh's g_panels_terminal_by_keys: ⌃W v and 4 make a terminal panel at Open a terminal, with the keys on

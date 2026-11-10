@@ -6,6 +6,10 @@
 //! results (ThreadListView.swift:1206 SearchResultsView's: tasks, threads with the words in bold, files), and a key line
 //! at the foot. Loading, "No Results", failed with Try Again, and a refresh that failed over what's shown.
 //!
+//! With the bar empty and holding the keys (⌘K, a click), the list column has Go to alone, as Jump To's sheet listed
+//! before anything was typed: the Inbox, then channels with something new, then the rest; ⌘K ↓ ↩ goes to the first
+//! channel with something new. The bar has a focus ring while it has the keys, in a key window.
+//!
 //! Keys: ⌘K or ⌘F (/ in the sidebar, the list or the posts) put them in the bar. Typing waits for a 250 ms pause before
 //! the words go to the board, but Go to is there at once. ↩ in the bar goes to Go to's first row (with none, opens the top
 //! result, once the board answers if it hasn't yet); ↓ gives the column the keys on its top row, and ↑↓ (j k) move
@@ -90,7 +94,7 @@ const GO_Y: f32 = 5.;
 const GO_RADIUS: f32 = 7.;
 /// the key line's words: apart, and the key each names (the last is Keyboard Shortcuts', as keys.toml has it)
 const KEYS_GAP: f32 = 14.;
-const KEY_LINE: [&str; 3] = ["\u{2191}\u{2193} move", "\u{21A9} open", "esc clear"];
+const KEY_LINE: [&str; 2] = ["\u{2191}\u{2193} move", "\u{21A9} open"];
 
 /// the bar's prompt, and its label for VoiceOver
 pub const PROMPT: &str = "Jump to or search";
@@ -161,6 +165,9 @@ pub struct Search {
     /// Go to's rows for the words (Jump To's top `GO_TO`), and the one the keys are on (then no result is picked)
     pub go: Vec<Item>,
     pub go_at: Option<usize>,
+    /// the bar is empty and has the keys, or its Go to rows have them: the list column has Go to alone (Jump To's rows
+    /// for nothing typed)
+    pub browsing: bool,
     /// ↩ in the field before the board answered: the top row opens once it does
     pub open_when_answered: bool,
     /// where the keys were before ⌘K put them in the bar (the reply box, a screen, the window's own handle and the part
@@ -181,7 +188,14 @@ pub struct Search {
 impl Search {
     pub fn new(window: &mut Window, cx: &mut Context<Root>) -> Search {
         let field = cx.new(|cx| TextInput::new(cx, PROMPT).plain());
-        cx.subscribe_in(&field, window, |r: &mut Root, _, _: &Changed, _, cx| r.search_typed(cx)).detach();
+        cx.subscribe_in(&field, window, |r: &mut Root, _, _: &Changed, window, cx| {
+            r.search_typed(cx);
+            // its words all gone with the keys still in it: Go to for nothing typed
+            if r.search.asked.is_empty() && r.search.field.focus_handle(cx).is_focused(window) {
+                r.search_browse();
+            }
+        })
+        .detach();
         cx.subscribe_in(&field, window, |r: &mut Root, _, _: &Escaped, window, cx| r.search_escape(window, cx)).detach();
         Search {
             field,
@@ -192,6 +206,7 @@ impl Search {
             picked: None,
             go: vec![],
             go_at: None,
+            browsing: false,
             open_when_answered: false,
             back: None,
             lines: vec![],
@@ -238,6 +253,7 @@ impl Search {
         self.picked = None;
         self.go.clear();
         self.go_at = None;
+        self.browsing = false;
         self.open_when_answered = false;
         self.lines.clear();
         self.list.reset(0);
@@ -256,6 +272,46 @@ impl Root {
     /// Whether the middle column shows the search's results: the field has words.
     pub fn searching(&self) -> bool {
         !self.search.asked.is_empty()
+    }
+
+    /// Whether the list column is the bar's: what its words found, or Go to alone while it's empty with the keys.
+    pub fn search_shown(&self) -> bool {
+        self.searching() || self.search.browsing
+    }
+
+    /// The bar is empty and has the keys: Go to alone in the list column, Jump To's rows for nothing typed (the Inbox,
+    /// then channels with something new, then the rest).
+    pub(super) fn search_browse(&mut self) {
+        self.search.browsing = true;
+        self.search.go = super::jump::items(&*self.board.borrow(), "");
+        self.search.go_at = None;
+        self.search.picked = None;
+    }
+
+    /// Once a frame (Root's render): Go to for an empty bar goes once the keys are neither in the bar nor on its rows,
+    /// and where the keys are, while they're not the bar's, is kept for Esc on the empty bar to give them back to (a
+    /// click into the bar gives them to it before anything else hears of it).
+    pub(super) fn search_follow_keys(&mut self, window: &Window, cx: &App) {
+        let in_bar = self.search.field.focus_handle(cx).is_focused(window);
+        let on_rows = self.search_shown() && self.area == Area::List && self.focus.is_focused(window);
+        if self.search.browsing && !self.searching() && !in_bar && !(on_rows && self.search.go_at.is_some()) {
+            self.search.browsing = false;
+            self.search.go.clear();
+            self.search.go_at = None;
+        }
+        if !in_bar && !on_rows {
+            self.search.back = Some((window.focused(cx), self.area));
+        }
+    }
+
+    /// The board moved while Go to for nothing typed is up: its rows again (new things in other channels).
+    pub(super) fn search_browse_read(&mut self) {
+        if self.search.browsing && !self.searching() {
+            self.search.go = super::jump::items(&*self.board.borrow(), "");
+            if self.search.go_at.is_some_and(|g| g >= self.search.go.len()) {
+                self.search.go_at = None;
+            }
+        }
     }
 
     /// The field's words changed: once typing pauses, they go to the board (an emptied field shows the place's list).
@@ -367,6 +423,9 @@ impl Root {
         if here.as_ref() != Some(&field.focus_handle(cx)) {
             self.search.back = Some((here, self.area));
         }
+        if field.read(cx).value().is_empty() {
+            self.search_browse();
+        }
         field.update(cx, |f, cx| {
             let n = f.value().len();
             f.select(0..n, cx);
@@ -384,7 +443,7 @@ impl Root {
 
     /// ↓ in the bar: the column takes the keys on its top row: Go to's first, else the picked result or the top one.
     fn search_take_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.searching() {
+        if !self.search_shown() {
             return;
         }
         if !self.search.go.is_empty() {
@@ -449,7 +508,7 @@ impl Root {
     /// ↩ in the bar: Go to's first row, as Jump To's ↩ went to its first; with no Go to, the results take the keys and
     /// the top one opens, now or once the board answers what's typed.
     fn search_return(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.searching() {
+        if !self.search_shown() {
             return;
         }
         if !self.search.go.is_empty() {
@@ -482,12 +541,17 @@ impl Root {
         }
         let empty = self.search.field.read(cx).value().is_empty();
         if empty {
+            self.search.browsing = false;
+            self.search.go.clear();
+            self.search.go_at = None;
             let (handle, area) = self.search.back.take().unwrap_or((None, Area::Sidebar));
             self.area = area;
             window.focus(&handle.unwrap_or_else(|| self.focus.clone()));
         } else {
+            // the words go, the keys stay in the bar: Go to for nothing typed
             self.search.field.update(cx, |f, cx| f.set_text("", cx));
             self.search.clear();
+            self.search_browse();
         }
         cx.notify();
     }
@@ -522,7 +586,7 @@ impl Root {
             });
         }
         // the column's rows have the keys (it's there beside a screen of its own too, while searching)
-        if !self.searching() || self.area != Area::List || !self.focus.is_focused(window) {
+        if !self.search_shown() || self.area != Area::List || !self.focus.is_focused(window) {
             return None;
         }
         match (ks.key.as_str(), plain) {
@@ -632,8 +696,9 @@ impl Root {
 
     // ---- drawing
 
-    /// The ⌘K bar: a capsule in the search field's fill with a hairline round it, the magnifying glass, "Jump to or
-    /// search", and ⌘K's keycap at its end while it's empty (✕ while it has words). In the band it's centred, at most
+    /// The ⌘K bar: a capsule in the search field's fill with a hairline round it (the accent and a focus ring while it
+    /// has the keys in a key window), the magnifying glass, "Jump to or search", and ⌘K's keycap at its end while it's
+    /// empty (✕ while it has words). In the band it's centred, at most
     /// `SEARCH_BAR_W` wide, clear of the band's ends (the thread's More); at the top of the list column it's the column's
     /// width, in from its sides. A click anywhere on it gives it the keys.
     pub(super) fn search_bar_element(&self, at: BarAt, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
@@ -653,7 +718,16 @@ impl Root {
             .rounded_full()
             .bg(alpha(p.highlight, Fill::SEARCH_FIELD.of(p)))
             .border_1()
-            .border_color(alpha(p.edge, Fill::SEARCH_BAR_EDGE))
+            .border_color(if self.bar_keys { p.accent } else { alpha(p.edge, Fill::SEARCH_BAR_EDGE) })
+            // its focus ring while it has the keys in a key window, out from its edge, so nothing under it moves
+            .when(self.bar_keys, |d| {
+                d.shadow(vec![gpui::BoxShadow {
+                    color: alpha(p.accent, Fill::FOCUS_RING).into(),
+                    offset: gpui::point(px(0.), px(0.)),
+                    blur_radius: px(0.),
+                    spread_radius: px(Shell::FOCUS_RING * self.zoom),
+                }])
+            })
             .cursor_text()
             .child(track(&self.rects, A_SEARCH_FIELD))
             .child(icon("magnifyingglass").size(TypeStyle::Body.size()).color(p.dim))
@@ -684,6 +758,7 @@ impl Root {
                             r.search.clear();
                             let field = r.search.field.clone();
                             window.focus(&field.focus_handle(cx));
+                            r.search_browse();
                             cx.notify();
                         })),
                 )
@@ -693,8 +768,11 @@ impl Root {
                 if !field.focus_handle(cx).is_focused(window) {
                     r.search.go_at = None;
                     window.focus(&field.focus_handle(cx));
-                    cx.notify();
                 }
+                if field.read(cx).value().is_empty() && !r.search.browsing {
+                    r.search_browse();
+                }
+                cx.notify();
             }));
         match at {
             BarAt::Band => div()
@@ -788,8 +866,10 @@ impl Root {
     }
 
     /// The key line at the column's foot, in the bar's tint with a line over it (Jump To's sheet had one): ↑↓ move, ↩
-    /// open, esc clear, and Keyboard Shortcuts' keys for every key. It wraps rather than cut a word off.
+    /// open, esc clear (esc close with the bar empty), and Keyboard Shortcuts' keys for every key. It wraps rather than
+    /// cut a word off.
     fn search_keys_element(&self, p: &Palette) -> AnyElement {
+        let esc = if self.searching() { "esc clear" } else { "esc close" };
         let every = self.keys.keys("view.shortcuts").first().map(|k| format!("{} every key", k.symbol())).unwrap_or_else(|| "\u{2318}/ every key".into());
         let caption = |words: String| div().flex_none().whitespace_nowrap().typed(TypeStyle::Caption, p).font_weight(FontWeight::MEDIUM).text_color(p.dim).child(words);
         div()
@@ -806,6 +886,7 @@ impl Root {
             .bg(alpha(p.highlight, Fill::BAR.of(p)))
             .child(track(&self.rects, A_SEARCH_KEYS))
             .children(KEY_LINE.iter().map(|w| caption(w.to_string())))
+            .child(caption(esc.to_string()))
             .child(caption(every))
             .into_any_element()
     }
@@ -813,15 +894,27 @@ impl Root {
     /// The key line's words for VoiceOver.
     pub fn search_keys_words(&self) -> String {
         let every = self.keys.keys("view.shortcuts").first().map(|k| k.symbol()).unwrap_or_else(|| "\u{2318}/".into());
-        format!("Keys: up and down arrows move, Return opens, Escape clears, {every} shows every key")
+        let esc = if self.searching() { "Escape clears" } else { "Escape closes" };
+        format!("Keys: up and down arrows move, Return opens, {esc}, {every} shows every key")
     }
 
     /// The middle column under its toolbar while searching: Go to, the filter chips, a failed refresh over what's shown,
-    /// then the results in their sections, or why there are none, and the key line.
+    /// then the results in their sections, or why there are none, and the key line. With the bar empty, Go to alone.
     pub(super) fn search_column(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
         let me = cx.entity();
         let s = &self.search;
+        if !self.searching() {
+            return div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(div().id("search-browse").flex_1().min_h_0().w_full().overflow_y_scroll().children(self.search_go_element(&p, cx)))
+                .child(self.search_keys_element(&p))
+                .into_any_element();
+        }
         let body = match (&s.hits, &s.failed) {
             (None, Some((why, offline))) => self.search_failed(&p, &LoadFailure::of(why, *offline), cx),
             (None, None) => loading(&p),
@@ -1189,7 +1282,7 @@ impl Root {
     pub(super) fn search_sig(&self) -> String {
         let s = &self.search;
         format!(
-            "{}|{}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{}|{:?}|{:?}|{:?}",
+            "{}|{}|{}|{:?}|{:?}|{:?}|{:?}|{}|{:?}|{}|{:?}|{:?}|{:?}|{}",
             s.asked,
             s.shown_for,
             s.rows().len(),
@@ -1197,11 +1290,13 @@ impl Root {
             s.picked,
             s.go,
             s.go_at,
+            s.browsing,
             s.hovered,
             now() / 60,
             self.area,
             s.chip_menu,
-            s.chip_sub
+            s.chip_sub,
+            self.bar_keys
         )
     }
 }
@@ -1840,6 +1935,35 @@ mod tests {
         assert_eq!(root.read_with(cx, |r, _| r.current_thread()), Some(thread), "its thread opens");
         root.update_in(cx, |r, window, cx| r.search_escape(window, cx));
         assert!(root.read_with(cx, |r, cx| !r.searching() && r.search.field.read(cx).value().is_empty()), "⎋ empties the field");
+    }
+
+    /// ⌘K on an empty bar: Go to alone, Jump To's rows for nothing typed (the Inbox first), the column the bar's; words
+    /// typed take it over; Esc on the empty bar closes it, and the place's list is back.
+    #[gpui::test]
+    fn the_empty_bar_with_the_keys_goes_to_the_inbox_then_channels(cx: &mut TestAppContext) {
+        use super::super::jump::Target;
+        cx.update(|cx| {
+            next_theme::install(cx, "day");
+            next_ui::text_input::bind_keys(cx);
+        });
+        let (root, cx) = cx.add_window_view(|window, cx| Root::new(next_board::fixture(), next_theme::settings::Settings::default(), window, cx));
+        root.update_in(cx, |r, window, cx| {
+            window.focus(&r.focus);
+            r.search_focus(window, cx);
+        });
+        root.read_with(cx, |r, _| {
+            assert!(r.search.browsing && r.search_shown() && !r.searching(), "Go to alone, nothing typed");
+            assert_eq!(r.search.go.first().map(|i| i.target.clone()), Some(Target::Inbox));
+            assert!(r.search.go.len() > 1, "then channels");
+        });
+        cx.simulate_input("plan");
+        cx.run_until_parked();
+        root.read_with(cx, |r, _| assert!(r.searching() && r.search.go.first().is_some_and(|i| i.target == Target::Thread("thr_28818".into()))));
+        root.update_in(cx, |r, window, cx| r.search_escape(window, cx));
+        cx.run_until_parked();
+        root.read_with(cx, |r, _| assert!(!r.searching() && r.search.browsing, "the words gone, the keys still in the bar: Go to alone again"));
+        root.update_in(cx, |r, window, cx| r.search_escape(window, cx));
+        root.read_with(cx, |r, _| assert!(!r.search_shown(), "Esc on the empty bar closes it"));
     }
 
     /// Go to's rows are the top of what Jump To finds for the words without their filters: a thread's title is its
