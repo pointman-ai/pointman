@@ -274,7 +274,7 @@ fn card_who(ctx: &PostCtx, members: &[pb::Member], w: &pb::MemberRef) -> (String
         return (ctx.member_handle(&w.id, &w.name), ctx.member_name(&w.id, &w.name), ctx.member_is_agent(&w.id));
     }
     match members.iter().find(|m| (!w.id.is_empty() && m.id == w.id) || (!w.name.is_empty() && m.handle == w.name)) {
-        Some(m) => (m.handle.clone(), if m.name.is_empty() { m.handle.clone() } else { m.name.clone() }, m.kind.to_i32() == 2),
+        Some(m) => (m.handle.clone(), if m.name.is_empty() { m.handle.clone() } else { m.name.clone() }, m.kind.as_known() == Some(pb::member::Kind::KIND_AGENT)),
         None => (w.name.clone(), w.name.clone(), false),
     }
 }
