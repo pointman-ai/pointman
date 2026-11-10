@@ -596,7 +596,15 @@ impl ProjectsView {
             Page::Project => None,
             Page::Task(_) => Some(self.task().map(|t| format!("{} · {}", t.r#ref, task_title(t))).unwrap_or_default()),
         };
-        let mut row = div().flex().items_center().gap_2().px_3().py_2().border_b_1().border_color(p.edge);
+        // the board's picker stands on the board with no line under it (ProjectBoard.swift, mac-board-*.png); the list's and
+        // a task's header keep theirs
+        let mut row = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .when(!matches!(self.page, Page::Project), |d| d.border_b_1().border_color(p.edge));
         let back = match self.page {
             Page::Task(_) => Some("Back to the board"),
             Page::Project if self.from_list => Some("Back to Projects"),
@@ -846,7 +854,8 @@ impl ProjectsView {
                             .pt(pt(Space::S))
                             .child(column_dot(cat, 11., p))
                             .child(div().typed(TypeStyle::Subheadline, p).font_weight(gpui::FontWeight::SEMIBOLD).child(cat.title()))
-                            .child(div().mono(TypeStyle::Subheadline).font_weight(gpui::FontWeight::NORMAL).text_color(p.dim).child(format!("{}", mine.len()))),
+                            // the count in the text face with its digits, not a code face (ProjectBoard.swift:639: .subheadline, .monospacedDigit())
+                            .child(div().typed(TypeStyle::Subheadline, p).text_color(p.dim).child(format!("{}", mine.len()))),
                     )
                     .child(stack),
             );
@@ -888,7 +897,8 @@ impl ProjectsView {
                     .flex()
                     .items_center()
                     .gap(pt(6.))
-                    .child(div().mono(TypeStyle::Caption).font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.dim).child(t.r#ref.clone()))
+                    // the ref in the text face, semibold (ProjectBoard.swift:897: .caption.weight(.semibold), .monospacedDigit()), not a code face
+                    .child(div().typed(TypeStyle::Caption, p).font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.dim).child(t.r#ref.clone()))
                     // KindMark (ProjectBoard.swift:1108): its symbol, small, then the kind, in caption, secondary
                     .child(
                         div()
