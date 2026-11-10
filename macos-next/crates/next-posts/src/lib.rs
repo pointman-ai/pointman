@@ -77,6 +77,12 @@ pub struct ThreadView {
     /// the first post you hadn't read as the thread opened, and the thread's unread count then: the "N new" line goes
     /// over it until another thread opens (ThreadView.swift's firstUnread and newCount)
     new_mark: Option<(String, usize)>,
+    /// opened and not landed yet, its posts still coming: the thread's unread count as it opened, and whether you opened
+    /// it (`opened_in_draw`)
+    opening: Option<(i32, bool)>,
+    /// the posts have the keys (ThreadView.swift's postsFocused): the selected post draws the keys' mark and its chips
+    /// only then. The app says (`set_keys_here_in_draw`); a view it doesn't tell keeps them on.
+    keys_here: bool,
 }
 
 /// The screen: a thread's posts (the first thread of the first channel, until the app says which; the
@@ -151,6 +157,8 @@ impl ThreadView {
             channel_title: String::new(),
             files: 0,
             new_mark: None,
+            opening: None,
+            keys_here: true,
         };
         v.load(thread);
         v
@@ -261,6 +269,7 @@ impl ThreadView {
         self.list.reset(self.posts.len());
         self.selected = None;
         self.landed = None;
+        self.opening = None;
     }
 
     /// The thread's posts read again, keeping your place (VEL-64): following the newest, the list goes on following it;
@@ -282,6 +291,10 @@ impl ThreadView {
             }
         }
         self.selected = selected.and_then(|s| self.posts.iter().position(|p| p.id == s));
+        // opened before its posts came: it lands now they're in
+        if let Some((unread, asked)) = self.opening {
+            self.opened_in_draw(unread, asked);
+        }
     }
 
     /// Where the list is: None while it follows the newest (its end), else the post at its top and how far into it.
@@ -372,8 +385,10 @@ impl ThreadView {
     }
 
     pub fn select(&mut self, ix: Option<usize>, cx: &mut Context<Self>) {
-        // picked with the keys: the accent's mark from now on, a landed post's goes (ThreadView.swift:272)
+        // picked with the keys: the accent's mark from now on, a landed post's goes (ThreadView.swift:272), and an open
+        // still waiting for its posts lands nowhere
         self.landed = None;
+        self.opening = None;
         let was = self.selected;
         self.selected = ix.filter(|i| *i < self.posts.len());
         // the ring is the selected post's
@@ -389,6 +404,17 @@ impl ThreadView {
     /// the selected post's index, if one is
     pub fn selected(&self) -> Option<usize> {
         self.selected
+    }
+
+    /// Whether the posts have the keys (ThreadView.swift's postsFocused), from inside a draw that draws this view afresh
+    /// when it changed (see `open_in_draw`): the selected post keeps its place, but the keys' mark and its chips show only
+    /// while they're here (ThreadView.swift:168). True when it changed.
+    pub fn set_keys_here_in_draw(&mut self, on: bool) -> bool {
+        // the keys gone, the item h/l ringed goes with them (ThreadView.swift:292)
+        if !on {
+            self.ctx.ring.borrow_mut().take();
+        }
+        std::mem::replace(&mut self.keys_here, on) != on
     }
 
     /// the post a jump landed on, while it's marked so
@@ -432,6 +458,7 @@ impl ThreadView {
     /// `land` from inside a draw that draws this view afresh after it (see `open_in_draw`)
     pub fn land_in_draw(&mut self, ix: usize) {
         if ix < self.posts.len() {
+            self.opening = None; // a jump marks its own post (ThreadView.swift:1078)
             self.selected = Some(ix);
             self.landed = Some((self.posts[ix].id.clone(), std::time::Instant::now()));
             self.list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: px(0.) });
@@ -448,6 +475,34 @@ impl ThreadView {
         self.new_mark = at.map(|ix| (self.posts[ix].id.clone(), unread as usize));
         if let Some(ix) = at {
             self.list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: px(0.) });
+        }
+    }
+
+    /// A thread opened (the app has its unread count as it opened, before opening marked it read): the "N new" line
+    /// (`mark_new_in_draw`), and where it opened marked as a jump's post is (ThreadView.swift:1069's markOpening,
+    /// JumpToLatest.swift's OpenMark): the first post you hadn't read, else, opened by you (`asked`: its row in the
+    /// list, a search hit, a link), the newest. It has placed itself there already (the first unread's scroll, the
+    /// list's end), so only the mark comes, and that post is the keys' pick, as a jump's is. Posts still coming: once
+    /// they're in. Call it after `open_in_draw`, from inside the same draw.
+    pub fn opened_in_draw(&mut self, unread: i32, asked: bool) {
+        if self.posts.is_empty() {
+            self.opening = Some((unread, asked));
+            return;
+        }
+        self.opening = None;
+        // opened again with nothing new (the kept panels coming back on the thread the window first drew, its row
+        // clicked again): its line stays as the first open put it (ThreadView.swift sets firstUnread once), and only an
+        // open by you lands again, on the newest (its reopened)
+        let first = if unread > 0 {
+            self.mark_new_in_draw(unread);
+            self.new_mark.as_ref().and_then(|(id, _)| self.posts.iter().position(|p| p.id == *id))
+        } else {
+            None
+        };
+        let ix = first.or_else(|| asked.then(|| self.posts.len() - 1));
+        if let Some(ix) = ix {
+            self.selected = Some(ix);
+            self.landed = Some((self.posts[ix].id.clone(), std::time::Instant::now()));
         }
     }
 
@@ -553,7 +608,8 @@ impl ThreadView {
         let activity = self.activity.iter().find(|a| a.post.as_option().is_some_and(|p| p.id == post.id)).cloned();
         // the post a jump landed on draws as the Mac's does, unpicked (MessageViews.swift:372's highlighted): no accent, no chips
         let landed = self.landed.as_ref().is_some_and(|(id, _)| *id == post.id);
-        let selected = self.selected == Some(ix) && !landed;
+        // the keys' mark only while the posts have them (ThreadView.swift:168's postsFocused)
+        let selected = self.selected == Some(ix) && !landed && self.keys_here;
         // a day's first post has the day over it (ThreadView.swift:1416), and its name and face
         let new_day = (ix == 0 || fmt::date_of(at(&self.posts[ix - 1])) != fmt::date_of(at(&post))).then(|| fmt::day(at(&post), fmt::now()));
         // a spawn's post is its card alone, and the post after one has its name and face (PostEntry.swift:48)
@@ -652,31 +708,8 @@ impl Render for ThreadView {
                 list(self.list.clone(), move |ix, _, cx| {
                     gpui::frame_stats::count("posts: item built");
                     let Some(item) = me.read(cx).item(ix) else { return div().into_any_element() };
-                    let (selected, landed) = (item.selected, item.landed);
-                    let el = post_view(&item, cx);
-                    if landed {
-                        // a jump landed on it: the highlight at 10% behind it and the highlight's 3 pt bar down its leading
-                        // edge (MessageViews.swift:372's highlighted, JumpToLatest.swift:133's LandedMark), over the row
-                        let p = palette(cx);
-                        div()
-                            .relative()
-                            .bg(alpha(p.highlight, 0.10))
-                            .child(el)
-                            .child(div().absolute().left_0().top_0().bottom_0().w(pt(3.)).bg(p.highlight).child(next_ui::track(&item.ctx.rects, post::A_LANDED)))
-                            .into_any_element()
-                    } else if selected {
-                        // picked with the keyboard: the accent at 12% behind it and a 3 pt bar down its leading edge,
-                        // over the row so nothing moves (MessageViews.swift:372)
-                        let p = palette(cx);
-                        div()
-                            .relative()
-                            .bg(alpha(p.accent, 0.12))
-                            .child(el)
-                            .child(div().absolute().left_0().top_0().bottom_0().w(pt(3.)).bg(p.accent).child(next_ui::track(&item.ctx.rects, post::A_MARK)))
-                            .into_any_element()
-                    } else {
-                        el
-                    }
+                    // a landed or picked post's mark is on its own row, under its day and "N new" lines (post.rs's mark)
+                    post_view(&item, cx)
                 })
                 .size_full(),
                 )
@@ -1212,6 +1245,63 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear());
     }
 
+    /// Where a thread opens is landed on, as a jump's post is (ThreadView.swift:1069's markOpening, JumpToLatest.swift's
+    /// OpenMark): the first post you hadn't read (the "N new" line's), else, opened by you, the newest; opened for you
+    /// with nothing new, nothing. The post it lands on is the selected one, and a jump since marks its own.
+    #[gpui::test]
+    fn a_thread_opens_landed_on_the_first_post_you_hadnt_read_else_on_its_newest(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        let ix_of = |v: &ThreadView, id: Option<&str>| id.and_then(|id| v.posts.iter().position(|p| p.id == id));
+        view.update(cx, |v, _| {
+            let newest = v.posts.len() - 1;
+            v.opened_in_draw(3, true);
+            let line = ix_of(v, v.new_line().map(|(p, _)| p));
+            assert!(line.is_some_and(|i| i < newest), "3 unread: a line above the newest: {line:?}");
+            assert_eq!((ix_of(v, v.landed()), v.selected()), (line, line), "landed on the first unread post, and selected");
+            assert!(v.item(line.unwrap()).is_some_and(|it| it.landed && !it.selected), "drawn with the landed mark, not the keys'");
+
+            v.opened_in_draw(0, true);
+            assert_eq!((ix_of(v, v.landed()), v.selected()), (Some(newest), Some(newest)), "nothing new, opened by you: the newest");
+        });
+        view.update(cx, |v, cx| {
+            v.open_in_draw("thr_28818", cx);
+            v.opened_in_draw(0, false);
+            assert_eq!((v.landed(), v.selected()), (None, None), "opened for you, nothing new: no mark");
+            v.opened_in_draw(2, false);
+            assert!(v.landed().is_some() && ix_of(v, v.landed()) == ix_of(v, v.new_line().map(|(p, _)| p)), "opened for you with something new: on it");
+            let was = (v.new_line().map(|(p, n)| (p.to_string(), n)), v.landed().map(str::to_string));
+            v.opened_in_draw(0, false);
+            assert_eq!((v.new_line().map(|(p, n)| (p.to_string(), n)), v.landed().map(str::to_string)), was, "opened for you again, nothing new: line and mark stay");
+            v.land_in_draw(5);
+            assert_eq!((ix_of(v, v.landed()), v.selected()), (Some(5), Some(5)), "a jump since: its own post");
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+    }
+
+    /// The keys' mark is while the posts have the keys (ThreadView.swift:168's postsFocused): told they've gone, the
+    /// selected post stays selected but draws no accent and no chips, and the item h/l ringed goes; back, the mark is too.
+    #[gpui::test]
+    fn the_keys_mark_shows_only_while_the_posts_have_the_keys(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        let last = view.read_with(cx, |v, _| v.posts.len() - 1);
+        view.update(cx, |v, cx| v.select(Some(last), cx));
+        view.read_with(cx, |v, _| assert!(v.item(last).is_some_and(|it| it.selected), "the keys here: the selected post has their mark"));
+        view.update(cx, |v, _| {
+            assert!(!v.set_keys_here_in_draw(true), "already here: no change");
+            assert!(v.set_keys_here_in_draw(false), "gone: a change");
+            assert_eq!(v.selected(), Some(last), "still the selected post");
+            assert!(v.item(last).is_some_and(|it| !it.selected), "no mark, no chips");
+            assert!(v.ctx.ring.borrow().is_none(), "no ring");
+            assert!(v.set_keys_here_in_draw(true));
+            assert!(v.item(last).is_some_and(|it| it.selected), "back: the mark again");
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+    }
+
     #[gpui::test]
     fn the_planning_thread_draws(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
@@ -1406,5 +1496,48 @@ mod tests {
         draw(cx);
         assert_eq!(view.read_with(cx, |v, _| v.landed().map(str::to_string)), None, "out of sight a second after landing: unmarked");
         assert_eq!(bars(cx).0, None, "no landed bar drawn");
+    }
+
+    /// A marked post's tint and bar are on its own row: the day line and the "N new" line over it stay unmarked, as
+    /// ThreadView.swift draws its dividers outside the message. Which posts start a day depends on this machine's zone,
+    /// so the test finds one.
+    #[gpui::test]
+    fn a_marked_post_under_a_day_or_new_line_has_its_bar_on_its_row_only(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::bench_fixture(300);
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        cx.simulate_resize(gpui::size(px(900.), px(800.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            view.update(cx, |_, cx| cx.notify());
+            cx.update(|window, cx| window.draw(cx).clear());
+        };
+        let rect = |cx: &mut gpui::VisualTestContext, id: u64| view.read_with(cx, |v, _| v.ctx.rects.borrow().get(&id).copied());
+        let on_row = |bar: Option<gpui::Bounds<gpui::Pixels>>, row: gpui::Bounds<gpui::Pixels>| {
+            let near = |a: gpui::Pixels, b: gpui::Pixels| (f32::from(a) - f32::from(b)).abs() < 0.5;
+            bar.is_some_and(|bar| near(bar.top(), row.top()) && near(bar.bottom(), row.bottom()))
+        };
+        draw(cx);
+
+        // a day's first post, landed on, then picked with the keys
+        let ix = view.read_with(cx, |v, _| (1..v.posts().len()).rev().find(|&ix| v.item(ix).is_some_and(|it| it.new_day.is_some())));
+        let ix = ix.expect("some post starts a day");
+        view.update(cx, |v, cx| v.land(ix, cx));
+        draw(cx);
+        let row = rect(cx, post::base_of(ix)).expect("drawn");
+        let landed = rect(cx, post::A_LANDED);
+        assert!(on_row(landed, row), "the landed bar on the row, not over its day line: {landed:?}, row {row:?}");
+        view.update(cx, |v, cx| v.select(Some(ix), cx));
+        draw(cx);
+        let row = rect(cx, post::base_of(ix)).expect("drawn");
+        let mark = rect(cx, post::A_MARK);
+        assert!(on_row(mark, row), "the keys' bar on the row, not over its day line: {mark:?}, row {row:?}");
+
+        // opened with 2 unread: landed on the first, under its "N new" line
+        view.update(cx, |v, _| v.opened_in_draw(2, false));
+        draw(cx);
+        let ix = view.read_with(cx, |v, _| v.new_line().and_then(|(id, _)| v.posts().iter().position(|p| p.id == id))).expect("a new line");
+        let row = rect(cx, post::base_of(ix)).expect("drawn");
+        let landed = rect(cx, post::A_LANDED);
+        assert!(on_row(landed, row), "the landed bar on the row, not over the new line: {landed:?}, row {row:?}");
     }
 }

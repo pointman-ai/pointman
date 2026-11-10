@@ -706,6 +706,7 @@ impl Root {
                     Some(ix) => self.open_item(ix),
                     None => self.open_thread_by_id(&t),
                 }
+                self.open_unasked(); // a panel focused isn't an open: no mark unless something's new (PanelsView.swift:151)
                 self.post_ix = slot.post_ix.filter(|i| *i < self.posts.len());
             }
             None => {
@@ -2221,6 +2222,7 @@ impl Root {
             self.open_place(back);
             if let Some(ix) = was.and_then(|t| self.items.iter().position(|i| i.thread.as_deref() == Some(t.as_str()))) {
                 self.open_item(ix);
+                self.open_unasked(); // its panels coming back: no mark unless something's new
             }
         }
     }
@@ -2931,6 +2933,7 @@ impl Root {
                         self.pending_link = Some((format!("pointman://thread/{n}"), std::time::Instant::now()));
                     }
                 }
+                self.open_unasked(); // the panels coming back aren't an open: no mark unless something's new
             }
             None if self.panels.active.is_some() => {
                 self.item_ix = None;
