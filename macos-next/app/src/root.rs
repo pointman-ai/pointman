@@ -2371,14 +2371,15 @@ impl Render for Root {
         let title_end = self.band_title_end();
         let min_side = f32::from(window.rem_size()) * layout::MIN_REMS;
         self.divider_room.set(detail_width.map(|w| (w, min_side)));
-        // the window's vignette (`app.vignette`, MainWindow.swift's `.vignetteWindow`): off in each panel with several on
-        // screen, which floats on it as it is (TilesView.swift), as they were last laid out (before their rects are forgotten)
-        let off = if self.panels.count() > 1 {
+        // the panels as they were last laid out, before their rects are forgotten (a hover bar's cover measures by them); the
+        // window's vignette (`app.vignette`, MainWindow.swift's `.vignetteWindow`) is off in each with several on screen,
+        // which floats on it as it is (TilesView.swift)
+        let laid: std::collections::HashMap<_, _> = {
             let rects = self.rects.borrow();
-            self.panels.tiles.leaves().iter().filter_map(|l| rects.get(&panels::panel_node(l.id, panels::P_PANEL)).copied()).collect()
-        } else {
-            vec![]
+            self.panels.tiles.leaves().iter().filter_map(|l| Some((l.id, *rects.get(&panels::panel_node(l.id, panels::P_PANEL))?))).collect()
         };
+        let off = if self.panels.count() > 1 { laid.values().copied().collect() } else { vec![] };
+        self.panels.laid = laid;
         next_theme::vignette::set(next_theme::vignette::Vignette { strength: self.look.vignette as f32, off }, cx);
         // the sidebar's and the middle column's rects (100..9000, and search's) are their views' to forget: they are drawn
         // rarely

@@ -859,7 +859,9 @@ fn terminal_opacity_moves_by_five_percent_and_is_saved_once_it_rests(cx: &mut Te
     assert_eq!(board.borrow().terminal_config().opacity, 0.15);
     v.update(cx, |v, cx| {
         v.set_query("see-through", cx);
-        assert_eq!(v.hits(), vec!["terminals.opacity"]);
+        assert_eq!(v.hits(), vec!["appearance.pane-opacity", "terminals.opacity"], "the panes' and the terminals', as the Mac's search");
+        v.set_query("terminal opacity", cx);
+        assert_eq!(v.hits()[0], "terminals.opacity");
     });
 }
 

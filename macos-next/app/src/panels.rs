@@ -65,6 +65,8 @@ pub const P_TOP: u64 = 35;
 pub const TOP_BAND: f32 = 42.;
 /// with the bar shown on hover, how far down a workflow's instructions sit: under where the bar shows (PanelsView.swift)
 pub const HOVER_INSTRUCTIONS: f32 = 30.;
+/// with a hover bar over a thread panel, what covers the thread's own header under it
+pub const P_COVER: u64 = 36;
 /// the dividers between panels: A_DIVIDER0 + the split's place in the tree (its order, depth first), up to 89
 pub const A_DIVIDER0: u64 = 40_010;
 /// the saved layouts' line under several panels: each layout's button (A_LAYOUT0 + its index), Save Layout's +, its name
@@ -604,6 +606,8 @@ pub struct Panels {
     pub lifted: Option<(TileId, String, &'static str)>,
     /// with the bar shown on hover (`app.panes.bar`), the panel the pointer's near the top of (PanelFrame's `nearTop`)
     pub near_top: Option<TileId>,
+    /// each panel's bounds as last laid out, kept before the window's rects are forgotten for the next draw
+    pub laid: HashMap<TileId, gpui::Bounds<gpui::Pixels>>,
     next: u64,
 }
 
@@ -640,6 +644,7 @@ impl Panels {
             bars: Default::default(),
             lifted: None,
             near_top: None,
+            laid: HashMap::new(),
             next: 2,
         }
     }
@@ -1791,8 +1796,15 @@ impl Root {
         };
         let bar = (stripped || hovering).then(|| self.strip(t, title, about, cx));
         let (on_top, hover_bar) = if stripped { (bar, None) } else { (None, bar) };
+        // over a thread's own header, the hover bar covers all of it, to its divider, so none of its lines shows cut
+        // under the bar: from the panel's top to where its posts start, as last painted
+        let cover = hover_bar.as_ref().and_then(|_| {
+            let top = self.panels.laid.get(&id)?.top();
+            let posts = self.panel_thread_view(key.as_deref())?.read(cx).ctx().rects.borrow().get(&next_posts::post::A_ROOT).copied()?;
+            Some(f32::from(posts.top() - top)).filter(|h| *h > 0.)
+        });
         // the hover bar over the panel's top, not above it: what's under keeps its size
-        let band = (mode == PaneBar::Hover && !empty).then(|| self.top_band(id, hover_bar, cx));
+        let band = (mode == PaneBar::Hover && !empty).then(|| self.top_band(id, hover_bar, cover, cx));
         let instructions = self.instructions_element(id, if mode == PaneBar::Hover { HOVER_INSTRUCTIONS } else { 0. }, cx);
         // a session's Take Over or Give Back, over the terminal's corner when there's no bar (TerminalPane.swift)
         let corner = terminal_keys.map(|(v, (action, label))| self.corner_keys(id, v, action, label, cx));
@@ -1930,8 +1942,11 @@ impl Root {
 
     /// With the bar shown on hover (`app.panes.bar`): the band at a panel's top, the bar's height and a little more, where
     /// the pointer shows the bar over what's under it, which keeps its size (PanelFrame's `nearTop`); `bar` while it
-    /// shows. Empty, it takes no clicks from what's under it; with the bar, what's under it is behind the bar.
-    fn top_band(&self, id: TileId, bar: Option<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
+    /// shows. Empty, it takes no clicks from what's under it; with the bar, what's under it is behind the bar. `cover`:
+    /// the height (px) of a thread's own header under it, hidden whole in its colour, its divider kept, while the bar shows.
+    fn top_band(&self, id: TileId, bar: Option<AnyElement>, cover: Option<f32>, cx: &mut Context<Self>) -> AnyElement {
+        let p = palette(cx).clone();
+        let shown = bar.is_some();
         div()
             .id(("panel-top", id as usize))
             .absolute()
@@ -1939,8 +1954,23 @@ impl Root {
             .left_0()
             .right_0()
             .min_h(pt(TOP_BAND))
-            .when(bar.is_some(), |d| d.occlude())
+            .when(shown, |d| d.occlude())
             .child(track(&self.rects, panel_node(id, P_TOP)))
+            .when_some(cover.filter(|_| shown), |d, h| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(gpui::px(h))
+                        .rounded_t(pt(Radius::CARD))
+                        .bg(p.top)
+                        .border_b_1()
+                        .border_color(p.edge)
+                        .child(track(&self.rects, panel_node(id, P_COVER))),
+                )
+            })
             .children(bar)
             .on_hover(cx.listener(move |r, near: &bool, _, cx| {
                 let now = if *near {
@@ -4363,6 +4393,14 @@ mod tests {
         let bar = drawn(cx, one, P_BAR).expect("the bar, with the pointer in the band");
         assert_eq!(bar.top(), panel.top(), "over the top, not above it");
         assert!(drawn(cx, one, P_CLOSE).is_some() && posts_top(cx) == before, "its buttons; what's under it stays");
+        // the thread's own header under it is covered whole, to where its posts start: no line of it shows cut
+        draw(cx);
+        let cover = drawn(cx, one, P_COVER).expect("the header covered");
+        let posts = root.read_with(cx, |r, cx| {
+            r.posts_view.as_ref().expect("the window's posts").read(cx).ctx().rects.borrow().get(&next_posts::post::A_ROOT).copied()
+        });
+        let posts = posts.expect("the posts' list");
+        assert!((f32::from(cover.bottom() - posts.top())).abs() < 1. && cover.top() == panel.top(), "{cover:?} to {posts:?}");
         cx.simulate_mouse_move(panel.center(), None, gpui::Modifiers::none());
         draw(cx);
         assert!(drawn(cx, one, P_BAR).is_none(), "gone once the pointer's below the band");

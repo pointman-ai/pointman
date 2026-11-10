@@ -224,7 +224,8 @@ mod tests {
         assert_eq!(ids("retry"), vec!["terminals.on-exit"]);
         assert_eq!(ids("terminal theme")[0], "terminals.theme");
         assert_eq!(ids("app.panes.terminal.theme"), vec!["terminals.theme"]);
-        assert_eq!(ids("see-through"), vec!["terminals.opacity"]);
+        // the panes' opacity and the terminals', the Mac's order (neither title has the words)
+        assert_eq!(ids("see-through"), vec!["appearance.pane-opacity", "terminals.opacity"]);
         assert_eq!(ids("terminal opacity")[0], "terminals.opacity");
         assert!(ids("").is_empty());
         assert!(ids("zzzz").is_empty());
