@@ -81,7 +81,7 @@ pub const READS: &[&str] = &[
 /// The writes [`Writes::Thread`] lets through, when they land in its thread: by the thread they name, or by their
 /// post's thread (asked of core first, with GetPost).
 const BY_THREAD: &[&str] = &["CreatePost", "UpdateThreadReadState"];
-const BY_POST: &[&str] = &["UpdatePost", "DeletePost", "CreateReaction", "DeleteReaction"];
+const BY_POST: &[&str] = &["UpdatePost", "DeletePost", "CreateReaction", "DeleteReaction", "ClearNeedsYou"];
 
 static PROCESS: OnceLock<Writes> = OnceLock::new();
 
@@ -244,19 +244,37 @@ mod tests {
         assert_eq!(said, "CreatePost not sent: Next writes only in thr_9");
     }
 
-    /// The Inbox and Needs you item by item (VEL-82): their four reads go read-only and in a scratch thread alike; taking
-    /// one off Needs you, acknowledging or dismissing a record, and marking the inbox seen stay writes, withheld.
+    /// The Inbox and Needs you item by item (VEL-82): their four reads go read-only and in a scratch thread alike;
+    /// acknowledging or dismissing a record and marking the inbox seen stay writes, withheld (taking a post off Needs
+    /// you is a post's: clearing_needs_you_goes_only_for_a_post_in_the_thread).
     #[test]
     fn inbox_and_needs_you_items_are_read_and_their_marks_are_writes() {
         for w in [Writes::None, Writes::Thread("thr_43983".into())] {
             for read in ["ListInbox", "ListNeedsYou", "ListAsked", "ListNeedRecords"] {
                 assert!(check(&w, read, &json!({}), "tok", &no_ask).is_ok(), "{read} under {w:?}");
             }
-            assert!(is_withheld(check(&w, "ClearNeedsYou", &json!({"post": {"id": "post_1"}}), "tok", &no_ask)));
             assert!(is_withheld(check(&w, "AcknowledgeNeedRecord", &json!({"record": {"id": "a/b"}, "version": 1}), "tok", &no_ask)));
             assert!(is_withheld(check(&w, "DismissNeedRecord", &json!({"record": {"id": "a/b"}, "version": 1}), "tok", &no_ask)));
             assert!(is_withheld(check(&w, "UpdateInboxReadState", &json!({"through": {"id": "post_1"}}), "tok", &no_ask)));
         }
+    }
+
+    /// Taking a post off Needs you (ClearNeedsYou: a Needs you banner's Mark Complete and Dismiss, VEL-82) is a post's
+    /// write: in a scratch thread it goes only for a post in it; read-only, never; with every write allowed, always.
+    #[test]
+    fn clearing_needs_you_goes_only_for_a_post_in_the_thread() {
+        let w = Writes::Thread("thr_43983".into());
+        let ask = |m: &str, req: Value| -> Result<Value, Error> {
+            assert_eq!(m, "GetPost");
+            let thread = if req["post"]["id"] == "post_in" { "thr_43983" } else { "thr_1" };
+            Ok(json!({"post": {"id": req["post"]["id"], "thread": {"id": thread}}}))
+        };
+        let clear = |post: &str| json!({"post": {"id": post}, "reason": "REASON_DISMISSED"});
+        assert!(check(&w, "ClearNeedsYou", &clear("post_in"), "tok", &ask).is_ok(), "a post in the scratch thread");
+        assert!(is_withheld(check(&w, "ClearNeedsYou", &clear("post_out"), "tok", &ask)), "outside it");
+        assert!(is_withheld(check(&w, "ClearNeedsYou", &json!({}), "tok", &ask)), "no post named");
+        assert!(is_withheld(check(&Writes::None, "ClearNeedsYou", &clear("post_in"), "tok", &no_ask)), "read-only");
+        assert!(check(&Writes::All, "ClearNeedsYou", &clear("post_out"), "tok", &no_ask).is_ok());
     }
 
     #[test]

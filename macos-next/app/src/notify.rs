@@ -10,7 +10,8 @@
 //!   Settings › General's switch is off (`notifications`). None for the thread on screen while Next is in front, nor
 //!   for your own posts.
 //! - **A click** brings Next forward at that post (in its side thread when it's in one), a record's button's link, or
-//!   Needs you.
+//!   Needs you. A Needs you post's banner has Mark Complete and Dismiss under its Options (MB-616): either takes the
+//!   post off Needs you (`Board::clear_needs_you`, ClearNeedsYou) without opening anything.
 //! - **The Dock's badge** is the Inbox's count, the sidebar's (`Counts::inbox_unread`), gone at 0.
 //! - What's been announced is kept between launches per board (`kept::Store`: the app's UserDefaults, or `notify.json`
 //!   beside a launch's own settings file), so a relaunch doesn't announce again; the fixture's is kept nowhere.
@@ -19,8 +20,10 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use gpui::{Context, Global, Window};
+use gpui::{AnyElement, Context, Global, IntoElement, SharedString, Window, div, prelude::*, px, relative};
 use next_board::notify::{self as core, Banner, Item, Looking, Notified, Open, Record, Why};
+use next_theme::tokens::{Fill, Radius, Space, TypeStyle, Typed, alpha, pt};
+use next_theme::{Palette, icon};
 
 use super::Root;
 use super::list_panels::{PanelRow, Which};
@@ -28,6 +31,20 @@ use crate::kept::Store;
 
 /// Pointman Next's own bundle id: only it asks for permission and posts banners
 pub const BUNDLE_ID: &str = "ai.aurelio.pointman.next";
+/// a Needs you post's banners' category, with Mark Complete and Dismiss (NeedsBanner.postCategory), and those two
+/// actions' identifiers (NeedsBanner.action)
+pub const NEEDS_POST: &str = "needs-post";
+pub const COMPLETE: &str = "needs-complete";
+pub const DISMISS: &str = "needs-dismissed";
+
+/// What a banner's click or one of its actions asks for.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Clicked {
+    /// Next in front at what it names
+    Open(Open),
+    /// its post off Needs you, complete or dismissed, nothing opened
+    Clear { post: String, dismissed: bool },
+}
 /// where a launch with no settings file of its own keeps what it announced (the app's UserDefaults)
 const DEFAULTS_KEY: &str = "notify.notified.v1";
 
@@ -44,6 +61,25 @@ pub struct RowItem {
     pub symbol: &'static str,
     /// red (needs you), orange (asked of you) or the accent
     pub tone: core::Tone,
+    /// a record's own parts; None: a post's row
+    pub record: Option<RecordBits>,
+}
+
+/// What a record's row draws besides a post's (NeedsYouRow's record): its bar, where it is, its button.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecordBits {
+    /// 0 to 100, when it's known
+    pub progress: Option<i32>,
+    /// its button's label: the row's click opens it too
+    pub button: Option<String>,
+    /// the agent it's about (a handle), the machine it's on, the program that said it
+    pub agent: Option<String>,
+    pub machine: Option<String>,
+    pub app: Option<String>,
+    /// done (or an agent's call): green, else red
+    pub calm: bool,
+    /// its state's mark, an SF Symbol's name
+    pub symbol: &'static str,
 }
 
 impl PanelRow {
@@ -77,6 +113,7 @@ impl PanelRow {
                 label: i.kind(),
                 symbol: i.why.symbol(),
                 tone: i.why.tone(),
+                record: None,
             }),
         }
     }
@@ -95,7 +132,8 @@ impl PanelRow {
             handle: who.clone(),
             name: who,
             agent: r.agent().is_some(),
-            words: [r.msg.clone().unwrap_or_default(), place].into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" · "),
+            // (where it is shows after its state, as Needs you's rows put a place)
+            words: r.msg.clone().unwrap_or_default(),
             item: Some(RowItem {
                 id: format!("record:{}", r.id),
                 open: match (&r.button, &r.thread) {
@@ -106,8 +144,148 @@ impl PanelRow {
                 label: r.header(),
                 symbol: r.symbol(),
                 tone: if r.state == core::RecordState::Done || r.call().is_some() { core::Tone::New } else { core::Tone::NeedsYou },
+                record: Some(RecordBits {
+                    progress: r.progress,
+                    button: r.button.as_ref().map(|(label, _)| label.clone()),
+                    agent: r.agent(),
+                    machine: r.machine(),
+                    app: r.app.clone(),
+                    calm: r.state == core::RecordState::Done || r.call().is_some(),
+                    symbol: r.symbol(),
+                }),
             }),
         }
+    }
+}
+
+/// a row's face's size, as the panels' rows have it (list_panels' FACE)
+const MARK: f32 = 28.;
+
+impl PanelRow {
+    /// A record's own parts, when it's a record's row.
+    pub fn record(&self) -> Option<&RecordBits> {
+        self.item.as_ref()?.record.as_ref()
+    }
+
+    /// Its mark's colour: Needs you's red, Asked of you's orange, a done record's green, else the accent.
+    pub fn tint(&self, p: &Palette) -> gpui::Rgba {
+        match (self.item.as_ref().map(|i| i.tone), self.record()) {
+            (_, Some(r)) if r.calm => p.done,
+            (Some(core::Tone::NeedsYou), _) => p.alert,
+            (Some(core::Tone::Asked), _) => p.warm,
+            (Some(core::Tone::New), _) => p.accent,
+            (None, _) => p.accent,
+        }
+    }
+}
+
+/// A record's face with no agent to show (NeedsYouRow's mark): its state's mark in a circle of its colour.
+pub fn record_mark(row: &PanelRow, p: &Palette) -> Option<AnyElement> {
+    let r = row.record().filter(|r| r.agent.is_none())?;
+    let tint = row.tint(p);
+    Some(
+        div()
+            .flex_none()
+            .size(pt(MARK))
+            .rounded_full()
+            .bg(alpha(tint, Fill::CHIP))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(icon(r.symbol).size(MARK * 0.45).color(tint))
+            .into_any_element(),
+    )
+}
+
+impl Root {
+    /// A record row's lines under its name (NeedsYouRow's record): what it says, its bar when its progress is known,
+    /// then where it is (the agent, the machine with whether it's online, the program) with its button on the right.
+    /// None for a post's row.
+    pub(super) fn record_lines(&self, key: &str, row: &PanelRow, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let r = row.record()?.clone();
+        let item = row.item.clone()?;
+        let online = r.machine.as_ref().map(|m| {
+            self.board.borrow().nodes().iter().any(|n| n.online && (n.name == *m || n.machine.as_option().is_some_and(|x| x.name == *m)))
+        });
+        let said = (!row.words.is_empty())
+            .then(|| div().line_clamp(2).typed(TypeStyle::Subheadline, p).text_color(p.dim).child(row.words.clone()));
+        let bar = r.progress.map(|pct| {
+            div()
+                .flex()
+                .items_center()
+                .gap(pt(Space::S))
+                .child(
+                    div().flex_1().h(px(4.)).rounded_full().bg(alpha(p.text, 0.12)).child(
+                        div().h_full().w(relative(pct as f32 / 100.)).rounded_full().bg(p.accent),
+                    ),
+                )
+                .child(div().flex_none().mono(TypeStyle::Caption).text_color(p.dim).child(format!("{pct}%")))
+        });
+        let sep = || div().flex_none().child("·");
+        let mut place = div()
+            .flex()
+            .items_center()
+            .gap(pt(Space::XS))
+            .min_w_0()
+            .typed(TypeStyle::Caption, p)
+            .text_color(p.dim)
+            .child(icon(if r.machine.is_some() { "desktopcomputer" } else { "person.crop.circle" }).size(TypeStyle::Caption2.size()).color(p.dim));
+        if let Some(a) = &r.agent {
+            place = place.child(div().flex_none().child(format!("@{a}")));
+        }
+        if let (Some(m), Some(on)) = (&r.machine, online) {
+            if r.agent.is_some() {
+                place = place.child(sep());
+            }
+            let tone = if on { p.done } else { p.dim };
+            place = place.child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(pt(Space::XXS + 1.))
+                    .px(pt(Space::XS + 1.))
+                    .rounded(pt(Radius::CHIP))
+                    .bg(alpha(tone, Fill::CHIP))
+                    .text_color(tone)
+                    .child(icon("desktopcomputer").size(TypeStyle::Caption2.size()).color(tone))
+                    .child(format!("{m} {}", if on { "online" } else { "offline" })),
+            );
+        }
+        if let Some(app) = &r.app {
+            if r.agent.is_some() || r.machine.is_some() {
+                place = place.child(sep());
+            }
+            place = place.child(div().min_w_0().truncate().child(app.clone()));
+        }
+        let button = r.button.clone().map(|label| {
+            let symbol = if matches!(&item.open, Open::Link(l) if l.contains("terminal")) { "apple.terminal" } else { "arrow.up.right.square" };
+            let open = item.clone();
+            div()
+                .id(SharedString::from(format!("{key}-row-{}-button", item.id)))
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(pt(Space::XS))
+                .px(pt(Space::S))
+                .py(px(2.))
+                .rounded(pt(Radius::CHIP))
+                .border_1()
+                .border_color(alpha(p.text, 0.2))
+                .bg(p.surface)
+                .typed(TypeStyle::Caption, p)
+                .text_color(p.text)
+                .cursor_pointer()
+                .child(icon(symbol).size(TypeStyle::Caption2.size()).color(p.text))
+                .child(label)
+                .on_click(cx.listener(move |r, _, _, cx| {
+                    cx.stop_propagation();
+                    r.open_row_item(&open, cx);
+                    cx.notify();
+                }))
+        });
+        let foot = div().flex().items_center().gap(pt(Space::S)).child(div().flex_1().min_w_0().child(place)).children(button);
+        Some(div().flex().flex_col().gap(pt(Space::XS)).children(said).children(bar).child(foot).into_any_element())
     }
 }
 
@@ -192,9 +370,9 @@ impl Root {
     /// The window's look at what's for you, twice a second (main.rs): the clicks on banners since the last, the Dock's
     /// badge, and the banners for what's new since the board last changed.
     pub fn sync_notify(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        for (id, group) in mac::take_clicks() {
-            if let Some(open) = clicked(&id, &group) {
-                self.open_banner(open, window, cx);
+        for (id, group, action) in mac::take_clicks() {
+            if let Some(c) = clicked(&id, &group, &action) {
+                self.banner_clicked(c, window, cx);
             }
         }
         let version = self.board.borrow().version();
@@ -257,7 +435,21 @@ impl Root {
         }
     }
 
-    /// A banner clicked: Next in front at what it names (MessageBoardMacApp.swift's `didReceive`).
+    /// A banner clicked, or one of its actions picked (MessageBoardMacApp.swift's `didReceive`).
+    pub fn banner_clicked(&mut self, c: Clicked, window: &mut Window, cx: &mut Context<Self>) {
+        match c {
+            Clicked::Open(open) => self.open_banner(open, window, cx),
+            // done here, without opening anything; one that can't be sent says why on the status line
+            Clicked::Clear { post, dismissed } => {
+                if let Err(why) = self.board.borrow_mut().clear_needs_you(&post, dismissed) {
+                    self.status = why;
+                }
+                cx.notify();
+            }
+        }
+    }
+
+    /// A banner clicked: Next in front at what it names.
     pub fn open_banner(&mut self, open: Open, window: &mut Window, cx: &mut Context<Self>) {
         cx.activate(true);
         match open {
@@ -293,19 +485,23 @@ impl Root {
     }
 }
 
-/// What a click on the banner `id` (its request's identifier) in `group` (its thread identifier) opens: a post's
-/// (`message-12` in `thread-5`), a record's button's link as it was posted, else Needs you; None for one that isn't ours.
-pub fn clicked(id: &str, group: &str) -> Option<Open> {
+/// What a click on the banner `id` (its request's identifier) in `group` (its thread identifier) asks for, `action`
+/// its action's identifier: a post's opens it (`message-12` in `thread-5`), or with Mark Complete or Dismiss takes it off
+/// Needs you; a record's opens its button's link as it was posted, else Needs you. None for one that isn't ours.
+pub fn clicked(id: &str, group: &str, action: &str) -> Option<Clicked> {
     if let Some(n) = id.strip_prefix("message-").filter(|n| n.parse::<u64>().is_ok()) {
         let post = format!("post_{n}");
-        return Some(match group.strip_prefix("thread-").filter(|t| t.parse::<u64>().is_ok_and(|t| t > 0)) {
+        if action == COMPLETE || action == DISMISS {
+            return Some(Clicked::Clear { post, dismissed: action == DISMISS });
+        }
+        return Some(Clicked::Open(match group.strip_prefix("thread-").filter(|t| t.parse::<u64>().is_ok_and(|t| t > 0)) {
             Some(t) => Open::Post { thread: format!("thr_{t}"), post, side_of: None },
             // (no thread: the post's own link finds it)
             None => Open::Link(format!("pm:post:{post}")),
-        });
+        }));
     }
     if id.starts_with("need-") {
-        return Some(mac::link_of(id).map_or(Open::NeedsYou, Open::Link));
+        return Some(Clicked::Open(mac::link_of(id).map_or(Open::NeedsYou, Open::Link)));
     }
     None
 }
@@ -324,13 +520,15 @@ mod mac {
     use objc2::{AllocAnyThread, MainThreadMarker, define_class, msg_send};
     use objc2_app_kit::NSApplication;
     use objc2_foundation::{NSBundle, NSError, NSString};
+    use objc2_foundation::{NSArray, NSSet};
     use objc2_user_notifications::{
-        UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationPresentationOptions, UNNotificationRequest,
+        UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationAction, UNNotificationActionOptions,
+        UNNotificationCategory, UNNotificationCategoryOptions, UNNotificationPresentationOptions, UNNotificationRequest,
         UNNotificationResponse, UNNotificationSound, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
     };
 
-    /// clicks on banners, (identifier, thread identifier), for the window's next look
-    static CLICKS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+    /// clicks on banners, (identifier, thread identifier, action identifier), for the window's next look
+    static CLICKS: Mutex<Vec<(String, String, String)>> = Mutex::new(Vec::new());
     /// a record's banner's link, by its identifier, while this launch runs
     static LINKS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 
@@ -361,8 +559,9 @@ mod mac {
                 let request = response.notification().request();
                 let id = request.identifier().to_string();
                 let group = request.content().threadIdentifier().to_string();
+                let action = response.actionIdentifier().to_string();
                 if let Ok(mut c) = CLICKS.lock() {
-                    c.push((id, group));
+                    c.push((id, group, action));
                 }
                 done.call(());
             }
@@ -393,6 +592,22 @@ mod mac {
         center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         // the center holds its delegate weakly: this one lives as long as the app
         std::mem::forget(delegate);
+        // Mark Complete and Dismiss under a Needs you post's banner's Options (MB-616)
+        let act = |id: &str, title: &str| {
+            UNNotificationAction::actionWithIdentifier_title_options(
+                &NSString::from_str(id),
+                &NSString::from_str(title),
+                UNNotificationActionOptions::AuthenticationRequired,
+            )
+        };
+        let actions = NSArray::from_retained_slice(&[act(super::COMPLETE, "Mark Complete"), act(super::DISMISS, "Dismiss")]);
+        let post = UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
+            &NSString::from_str(super::NEEDS_POST),
+            &actions,
+            &NSArray::new(),
+            UNNotificationCategoryOptions::empty(),
+        );
+        center.setNotificationCategories(&NSSet::from_retained_slice(&[post]));
         let asked = RcBlock::new(|_granted: Bool, _error: *mut NSError| {});
         center.requestAuthorizationWithOptions_completionHandler(
             UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound | UNAuthorizationOptions::Badge,
@@ -409,6 +624,9 @@ mod mac {
         content.setBody(&NSString::from_str(&b.body));
         content.setThreadIdentifier(&NSString::from_str(&b.group));
         content.setSound(Some(&UNNotificationSound::defaultSound()));
+        if b.needs {
+            content.setCategoryIdentifier(&NSString::from_str(super::NEEDS_POST));
+        }
         if let Open::Link(link) = &b.open
             && let Ok(mut l) = LINKS.lock()
         {
@@ -425,7 +643,7 @@ mod mac {
         tile.setBadgeLabel(label.map(NSString::from_str).as_deref());
     }
 
-    pub fn take_clicks() -> Vec<(String, String)> {
+    pub fn take_clicks() -> Vec<(String, String, String)> {
         CLICKS.lock().map(|mut c| std::mem::take(&mut *c)).unwrap_or_default()
     }
 
@@ -444,7 +662,7 @@ mod mac {
     }
     pub fn post(_: &Banner) {}
     pub fn badge(_: Option<&str>) {}
-    pub fn take_clicks() -> Vec<(String, String)> {
+    pub fn take_clicks() -> Vec<(String, String, String)> {
         vec![]
     }
     pub fn link_of(_: &str) -> Option<String> {
@@ -464,7 +682,7 @@ mod tests {
 
     use super::super::Root;
     use super::super::list_panels::Which;
-    use super::{NotifyState, clicked, item_rows};
+    use super::{Clicked, NotifyState, clicked, item_rows};
     use crate::kept::Store;
 
     /// The fixture, with an inbox, records and a count of its own, which a test changes as core would.
@@ -475,6 +693,8 @@ mod tests {
         unread: u32,
         version: u64,
         board: String,
+        /// what's been taken off Needs you: (post, dismissed)
+        cleared: Vec<(String, bool)>,
     }
 
     impl Stub {
@@ -535,6 +755,10 @@ mod tests {
         fn need_records(&self) -> Option<Vec<Record>> {
             self.records.clone()
         }
+        fn clear_needs_you(&mut self, post: &str, dismissed: bool) -> Result<(), String> {
+            self.cleared.push((post.to_string(), dismissed));
+            Ok(())
+        }
     }
 
     fn mention(n: u64, thread: &str, author: &str) -> Item {
@@ -553,7 +777,7 @@ mod tests {
     }
 
     fn stub(inbox: Option<Vec<Item>>, records: Option<Vec<Record>>) -> Rc<RefCell<Stub>> {
-        Rc::new(RefCell::new(Stub { inner: FixtureBoard::new(), inbox, records, unread: 0, version: 1, board: String::new() }))
+        Rc::new(RefCell::new(Stub { inner: FixtureBoard::new(), inbox, records, unread: 0, version: 1, board: String::new(), cleared: vec![] }))
     }
 
     fn window(cx: &mut TestAppContext, board: SharedBoard, settings: Settings) -> (Entity<Root>, &mut VisualTestContext) {
@@ -686,11 +910,52 @@ mod tests {
 
     #[test]
     fn a_click_opens_what_its_banner_named() {
-        assert_eq!(clicked("message-12", "thread-5"), Some(Open::Post { thread: "thr_5".into(), post: "post_12".into(), side_of: None }));
-        assert_eq!(clicked("message-12", ""), Some(Open::Link("pm:post:post_12".into())), "no thread: the post's link finds it");
-        assert_eq!(clicked("need-mac-m4/builds/next-1", "needs"), Some(Open::NeedsYou), "a record with no link kept: Needs you");
-        assert_eq!(clicked("message-x", "thread-5"), None);
-        assert_eq!(clicked("something-else", ""), None, "not ours");
+        let open = |o: Open| Some(Clicked::Open(o));
+        let tap = "com.apple.UNNotificationDefaultActionIdentifier";
+        assert_eq!(clicked("message-12", "thread-5", tap), open(Open::Post { thread: "thr_5".into(), post: "post_12".into(), side_of: None }));
+        assert_eq!(clicked("message-12", "", tap), open(Open::Link("pm:post:post_12".into())), "no thread: the post's link finds it");
+        assert_eq!(clicked("need-mac-m4/builds/next-1", "needs", tap), open(Open::NeedsYou), "a record with no link kept: Needs you");
+        assert_eq!(clicked("message-x", "thread-5", tap), None);
+        assert_eq!(clicked("something-else", "", tap), None, "not ours");
+        // Mark Complete and Dismiss under its Options
+        assert_eq!(clicked("message-12", "thread-5", super::COMPLETE), Some(Clicked::Clear { post: "post_12".into(), dismissed: false }));
+        assert_eq!(clicked("message-12", "thread-5", super::DISMISS), Some(Clicked::Clear { post: "post_12".into(), dismissed: true }));
+    }
+
+    /// Mark Complete or Dismiss on a Needs you banner takes its post off, and opens nothing.
+    #[gpui::test]
+    fn a_banners_mark_complete_and_dismiss_take_it_off_needs_you(cx: &mut TestAppContext) {
+        let s = stub(Some(vec![]), Some(vec![]));
+        let (root, cx) = window(cx, s.clone(), Settings::default());
+        root.update(cx, |r, cx| {
+            r.show_thread("thr_17421", cx);
+        });
+        cx.update(|window, cx| {
+            root.update(cx, |r, cx| {
+                r.banner_clicked(Clicked::Clear { post: "post_7".into(), dismissed: false }, window, cx);
+                r.banner_clicked(Clicked::Clear { post: "post_8".into(), dismissed: true }, window, cx);
+            })
+        });
+        assert_eq!(s.borrow().cleared, [("post_7".to_string(), false), ("post_8".to_string(), true)]);
+        assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("thr_17421"), "nothing opened");
+    }
+
+    /// A banner for a post in Needs you carries the category with Mark Complete and Dismiss; another doesn't.
+    #[gpui::test]
+    fn only_a_needs_you_posts_banner_has_the_actions(cx: &mut TestAppContext) {
+        let s = stub(Some(vec![]), Some(vec![]));
+        let (root, cx) = window(cx, s.clone(), Settings::default());
+        look(&root, cx);
+        s.borrow_mut().inbox = Some(vec![mention(1, "thr_1", "velocity")]);
+        s.borrow_mut().changed();
+        look(&root, cx);
+        let mut needs = mention(3, "thr_1", "velocity");
+        needs.why = Why::Needs;
+        s.borrow_mut().inbox.as_mut().unwrap().splice(0..0, [needs, mention(2, "thr_1", "velocity")]);
+        s.borrow_mut().changed();
+        look(&root, cx);
+        let got: Vec<(String, bool)> = cx.update(|_, cx| cx.default_global::<NotifyState>().posted.iter().map(|b| (b.id.clone(), b.needs)).collect());
+        assert_eq!(got, [("message-2".to_string(), false), ("message-3".to_string(), true)]);
     }
 
     /// A click on a mention's banner opens its thread at the post.
@@ -730,13 +995,22 @@ mod tests {
             said,
             [("record", "Blocked · waiting for permission".to_string()), ("record", "Error".to_string()), ("decision", "Decision".to_string())]
         );
-        assert_eq!(needs[0].words, "@vel29-term2 · mac-m4 · claude-code", "where it is and who said it");
+        assert_eq!(needs[0].place, "@vel29-term2 · mac-m4 · claude-code", "where it is and who said it");
+        assert_eq!(needs[1].words, "3 errors", "what it says");
         assert_eq!(needs[0].item.as_ref().unwrap().open, Open::Link("pointman://terminal/term_42".into()), "a record opens its button");
+        let bits = needs[0].record().expect("a record's row");
+        assert_eq!((bits.progress, bits.button.as_deref(), bits.machine.as_deref(), bits.agent.as_deref()),
+            (Some(60), Some("Open the terminal"), Some("mac-m4"), Some("vel29-term2")), "its bar, its button, where it is");
+        assert!(needs[2].record().is_none(), "a post's row has none");
         // the window's panels draw them, and a click on the reply's row opens it at its post (Updates: the fixture's
         // short threads share their posts' ids, so a post names one thread only in the longer ones)
         let (root, cx) = window(cx, board.clone(), Settings::default());
         let rows = root.read_with(cx, |r, _| r.panel_rows(Which::Inbox));
         assert_eq!(rows.len(), 5, "reading a thread doesn't take its items off: core's inbox keeps them");
+        // each row's colour: Asked of you orange, a mention red, the rest the accent; a failed record red
+        let p = cx.update(|_, cx| next_theme::palette(cx).clone());
+        assert_eq!(inbox.iter().map(|r| r.tint(&p)).collect::<Vec<_>>(), [p.warm, p.accent, p.alert, p.accent, p.accent]);
+        assert_eq!(needs[1].tint(&p), p.alert);
         let reply = rows.iter().find(|r| r.why == "reply").unwrap().item.clone().unwrap();
         root.update(cx, |r, cx| r.open_row_item(&reply, cx));
         assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("thr_17421"));

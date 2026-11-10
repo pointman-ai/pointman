@@ -3,13 +3,18 @@
 //! and ListNeedRecords, read beside them (`more`), so the first load waits no longer. Each item is kept as next_board::notify has
 //! it, with its names from core's `linked`, else from the threads and channels here. A needs_you.changed reads them all
 //! again, as a post that lands does.
+//!
+//! A Needs you banner's Mark Complete and Dismiss (`clear`) take its post off Needs you and Asked of you at once, then
+//! tell core (ClearNeedsYou), on the writer with the other writes; one core turns down is put back.
+
+use std::sync::Arc;
 
 use next_board::notify::{Item, Record, Why, item};
 use next_board::pb;
 use pointman_client::Client;
 use serde_json::json;
 
-use super::{Shared, State, call, find};
+use super::{Shared, State, call, find, writes};
 
 /// What's kept.
 #[derive(Default)]
@@ -64,6 +69,41 @@ pub(crate) fn keep(shared: &Shared, inbox: &pb::ListInboxResponse, needs: &pb::L
     }
     drop(st);
     shared.changed();
+}
+
+/// Takes `post` off Needs you and Asked of you here at once, then core (ClearNeedsYou {post, reason}). One core turns
+/// down is put back where it was, unless it's back already, and says so ("It wasn't marked complete: …", Swift's
+/// words); one core says isn't there (its 404) is off all the same.
+pub(crate) fn clear(shared: &Arc<Shared>, client: &Client, post: &str, dismissed: bool) -> Result<(), String> {
+    let was = {
+        let mut st = shared.state.lock().unwrap();
+        let take = |list: &mut Vec<Item>| list.iter().position(|i| i.post == post).map(|ix| (ix, list.remove(ix)));
+        (take(&mut st.attention.needs), take(&mut st.attention.asked))
+    };
+    shared.changed();
+    let p = post.to_string();
+    writes::send(shared, client, writes::Job {
+        method: "ClearNeedsYou",
+        req: json!({"post": {"id": post}, "reason": if dismissed { "REASON_DISMISSED" } else { "REASON_COMPLETE" }}),
+        late: None,
+        back: Box::new(move |st, e| {
+            if writes::not_found(e) {
+                return None;
+            }
+            let put = |list: &mut Vec<Item>, was: Option<(usize, Item)>| {
+                if let Some((ix, i)) = was
+                    && !list.iter().any(|x| x.post == p)
+                {
+                    list.insert(ix.min(list.len()), i);
+                }
+            };
+            put(&mut st.attention.needs, was.0);
+            put(&mut st.attention.asked, was.1);
+            Some(format!("{}: {}", if dismissed { "It wasn't dismissed" } else { "It wasn't marked complete" }, writes::words(e)))
+        }),
+        took: Box::new(|_, _| {}),
+    });
+    Ok(())
 }
 
 /// `post` as an item, its thread and channels as they're cached here where core's `linked` doesn't name them.
@@ -135,6 +175,59 @@ mod tests {
         for p in ["/inbox", "/needsYou", "/asked", "/needRecords"] {
             assert!(paths.iter().any(|x| x.ends_with(p)), "{p} read: {paths:?}");
         }
+    }
+
+    /// Mark Complete and Dismiss under a Needs you banner: the post leaves Needs you and Asked of you at once, core is
+    /// told with the reason; one core turns down comes back, saying why.
+    #[test]
+    fn clearing_needs_you_takes_it_off_then_tells_core_and_a_refusal_puts_it_back() {
+        let sent: Arc<Mutex<Vec<serde_json::Value>>> = Arc::default();
+        let seen = sent.clone();
+        let (url, _) = next_device::stand_in::core(move |method, path, body| {
+            let path = path.split('?').next().unwrap().to_string();
+            match (method, path.as_str()) {
+                ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                ("GET", p) if p.ends_with("/needsYou") => (200, json!({"items": [
+                    {"kind": "KIND_DECISION", "post": {"id": "post_10", "thread": {"id": "thr_3"}}},
+                    {"kind": "KIND_DECISION", "post": {"id": "post_11", "thread": {"id": "thr_3"}}}]})),
+                ("GET", p) if p.ends_with("/asked") => (200, json!({"items": [
+                    {"kind": "KIND_QUESTION", "post": {"id": "post_10", "thread": {"id": "thr_3"}}}]})),
+                ("POST", p) => {
+                    let said = json!({"path": p, "body": body});
+                    seen.lock().unwrap().push(said.clone());
+                    if said.to_string().contains("post_11") { (500, json!({"error": {"message": "core is down"}})) } else { (200, json!({})) }
+                }
+                _ => (200, json!({})),
+            }
+        });
+        let mut b = LiveBoard::open(&url, "tok");
+        wait_for("Needs you", || b.needs_items().len() == 2 && b.asked_items().len() == 1);
+        b.clear_needs_you("post_10", true).unwrap();
+        assert_eq!(b.needs_items().iter().map(|i| i.post.as_str()).collect::<Vec<_>>(), ["post_11"], "off at once");
+        assert!(b.asked_items().is_empty(), "off Asked of you too");
+        wait_for("core told", || !sent.lock().unwrap().is_empty());
+        let first = sent.lock().unwrap()[0].clone();
+        assert!(first.to_string().contains("post_10") && first.to_string().contains("REASON_DISMISSED"), "{first}");
+        // core turns one down: it's back where it was, and the app hears why
+        b.clear_needs_you("post_11", false).unwrap();
+        assert!(b.needs_items().is_empty());
+        wait_for("put back", || b.needs_items().len() == 1);
+        assert_eq!(b.needs_items()[0].post, "post_11");
+        let said = b.take_refused();
+        assert!(said.iter().any(|l| l.starts_with("It wasn't marked complete")), "{said:?}");
+    }
+
+    /// A scratch-thread board sends no clear for a post outside its thread.
+    #[test]
+    fn a_scratch_board_withholds_a_clear_outside_its_thread() {
+        let (url, _) = next_device::stand_in::core(|method, path, _| match (method, path.split('?').next().unwrap()) {
+            ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+            ("GET", p) if p.ends_with("/posts/post_10") => (200, json!({"post": {"id": "post_10", "thread": {"id": "thr_3"}}})),
+            _ => (200, json!({})),
+        });
+        let mut b = LiveBoard::open(&url, "tok").with_writes(pointman_client::Writes::Thread("thr_43983".into()));
+        let got = b.clear_needs_you("post_10", false);
+        assert!(got.as_ref().is_err_and(|why| why.contains("thr_43983")), "{got:?}");
     }
 
     /// Asked of you and the records that core turns down don't take the inbox with them.

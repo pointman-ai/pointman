@@ -2066,6 +2066,13 @@ impl Board for LiveBoard {
     fn need_records(&self) -> Option<Vec<next_board::notify::Record>> {
         self.shared.state.lock().unwrap().attention.records.clone()
     }
+
+    fn clear_needs_you(&mut self, post: &str, dismissed: bool) -> Result<(), String> {
+        if let Some(why) = self.withheld("taking it off Needs you", self.post_thread(post).as_deref()) {
+            return Err(why);
+        }
+        notify::clear(&self.shared, &self.client, post, dismissed)
+    }
 }
 
 /// Where the app keeps that core has its device key: in its folder, beside its settings.

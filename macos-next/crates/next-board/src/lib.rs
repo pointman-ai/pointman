@@ -1189,6 +1189,12 @@ pub trait Board {
     fn need_records(&self) -> Option<Vec<notify::Record>> {
         None
     }
+    /// Takes a post off Needs you and Asked of you (ClearNeedsYou {post, reason}): complete (dealt with elsewhere) or
+    /// `dismissed` (taken off without acting), as a Needs you banner's Mark Complete and Dismiss do. It leaves both at
+    /// once, then core; one core turns down is put back, and its line waits in `take_refused`. An Err: nothing sent.
+    fn clear_needs_you(&mut self, _post: &str, _dismissed: bool) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
 }
 
 /// The fixture's `app.sidebar.items`: every row Next's sidebar has (Next's own `traces`, `files`, `terminals` and

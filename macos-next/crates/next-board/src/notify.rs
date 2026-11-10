@@ -206,9 +206,16 @@ pub fn words_of(p: &Post) -> String {
 }
 
 /// `post` as an item: names from `linked` (core's, beside the list), else from `thread` (the board's own copy of its
-/// thread) and `channels`.
+/// thread) and `channels`; its author by their id, else by their handle.
 pub fn item(post: &Post, why: Why, unread: bool, alert: bool, linked: &pb::Linked, thread: Option<&Thread>, channels: &[Channel]) -> Item {
-    let thread_id = post.thread.as_option().map(|t| t.id.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| post.id.clone());
+    // a post that doesn't say its thread: the board's, else a thread's first post's own id is its thread's number
+    let thread_id = post
+        .thread
+        .as_option()
+        .map(|t| t.id.clone())
+        .filter(|t| !t.is_empty())
+        .or_else(|| thread.map(|t| t.id.clone()))
+        .unwrap_or_else(|| post.id.replace("post_", "thr_"));
     let summary = linked.threads.iter().find(|t| t.id == thread_id);
     let thread_title = summary
         .map(|t| t.title.clone())
@@ -228,7 +235,9 @@ pub fn item(post: &Post, why: Why, unread: bool, alert: bool, linked: &pb::Linke
         (None, None) => (String::new(), false),
     };
     let by = post.author.as_option();
-    let who = by.and_then(|by| linked.members.iter().find(|m| !by.id.is_empty() && m.id == by.id));
+    let who = by.and_then(|by| {
+        linked.members.iter().find(|m| !by.id.is_empty() && m.id == by.id).or_else(|| linked.members.iter().find(|m| !by.name.is_empty() && m.handle == by.name))
+    });
     let author = who.map(|m| m.handle.clone()).or_else(|| by.map(|b| b.name.clone())).unwrap_or_default();
     let author_name = who.map(|m| m.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| author.clone());
     Item {
@@ -328,6 +337,8 @@ pub struct Record {
     pub app: Option<String>,
     pub title: Option<String>,
     pub msg: Option<String>,
+    /// 0 to 100, when it's known: its row's bar
+    pub progress: Option<i32>,
     /// goes up each time it changes
     pub version: i64,
     /// core says it notifies you: blocked on you or failed, not done
@@ -364,6 +375,7 @@ impl Record {
             app: s(&r.app),
             title: s(&r.title),
             msg: s(&r.msg),
+            progress: r.progress.filter(|p| (0..=100).contains(p)),
             version: r.version,
             alert: r.alert,
             at: r.updated_at.as_option().map(|t| t.seconds).unwrap_or(0),
@@ -721,6 +733,8 @@ impl crate::FixtureBoard {
                 kind: Some(RecordKind::Permission),
                 app: Some("claude-code".into()),
                 title: Some("Allow Bash(cargo test -p next-live)?".into()),
+                msg: Some("Running the crate's tests, 4 of 7 done".into()),
+                progress: Some(60),
                 version: 3,
                 alert: true,
                 at: 1_794_139_200,
@@ -757,7 +771,8 @@ impl crate::FixtureBoard {
                 .collect(),
             ..Default::default()
         };
-        Some(item(p, why, true, false, &linked, Some(t), &self.channels))
+        // read and quiet unless the inbox's row says otherwise: Asked of you's and Needs you's have no dot
+        Some(item(p, why, false, false, &linked, Some(t), &self.channels))
     }
 }
 
@@ -1022,6 +1037,13 @@ mod tests {
         assert_eq!((i.author.as_str(), i.author_name.as_str(), i.agent), ("velocity", "Velocity", true));
         assert_eq!((i.words.as_str(), i.files, i.side_of.as_deref()), ("Hello **you**", 1, Some("post_8")));
         assert_eq!(i.at, 1_794_322_800);
+        // an author linked by handle alone (a ref with no id) is still named
+        let by_handle: Post = crate::from(serde_json::json!({"id": "post_9", "thread": {"id": "thr_3"}, "author": {"name": "velocity"}}));
+        assert_eq!(item(&by_handle, Why::Mention, true, true, &linked, None, &[]).author_name, "Velocity");
+        // a post that doesn't say its thread: the board's thread it was read from
+        let bare: Post = crate::from(serde_json::json!({"id": "post_9"}));
+        let t3: Thread = crate::from(serde_json::json!({"id": "thr_3", "title": "Planning"}));
+        assert_eq!(item(&bare, Why::Dm, true, true, &pb::Linked::default(), Some(&t3), &[]).thread, "thr_3");
         // nothing linked: the board's own thread and channels, the author's handle as their name
         let t: Thread = crate::from(serde_json::json!({"id": "thr_3", "title": "From the board", "channel": {"id": "ch_10"}}));
         let dm: Channel = crate::from(serde_json::json!({"id": "ch_10", "kind": "KIND_DM"}));
@@ -1033,7 +1055,7 @@ mod tests {
     #[test]
     fn a_record_reads_from_core() {
         let r: pb::NeedRecord = crate::from(serde_json::json!({"id": "mac-m4/sessions/scene/perm", "state": "STATE_BLOCKED",
-            "kind": "KIND_PERMISSION", "app": "claude-code", "title": "Allow?", "version": 4, "alert": true,
+            "kind": "KIND_PERMISSION", "app": "claude-code", "title": "Allow?", "progress": 60, "version": 4, "alert": true,
             "updatedAt": "2026-11-10T15:00:00Z", "agent": {"id": "mem_7"}, "node": {"name": "mac-m4"}, "thread": {"id": "thr_3"},
             "action": {"label": "Open", "open": "pointman://terminal/term_1"}}));
         let linked: pb::Linked = crate::from(serde_json::json!({"members": [{"id": "mem_7", "handle": "scene", "name": "Scene"}]}));
@@ -1042,6 +1064,7 @@ mod tests {
         assert_eq!((got.agent().as_deref(), got.machine().as_deref(), got.thread.as_deref()), (Some("scene"), Some("mac-m4"), Some("thr_3")));
         assert_eq!(got.button, Some(("Open".into(), "pointman://terminal/term_1".into())));
         assert_eq!(got.said(), "blocked permission");
+        assert_eq!(got.progress, Some(60));
         // a command's button isn't a link to open
         let r: pb::NeedRecord = crate::from(serde_json::json!({"id": "x/y", "state": "STATE_ERROR",
             "action": {"label": "Retry", "command": {"command": "resolve.render", "machine": {"name": "studio"}}}}));
