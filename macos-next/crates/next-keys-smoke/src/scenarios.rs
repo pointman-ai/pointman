@@ -4439,75 +4439,159 @@ fn g_panels_resize_by_keys(cx: &mut TestAppContext) {
     assert!(near(t.clone(), "50 : 50", 50), "⌃⌘=: even again: {t:?}");
 }
 
-/// search (SearchTasks.swift:53), on the fixture: ⌘F puts the keys in the sidebar's field; a task's ref typed whole is
-/// that task, the first result once typing pauses; ↓ gives the results the keys on it and ↑ gives them back to the
-/// field; ↩ there opens its card on its board; ⌘F again, Esc empties the field and the place's list is back, and Esc
-/// once more gives the keys back to the sidebar (⌘K's half: g_search_jump_to)
+/// search (SearchTasks.swift:53) in the ⌘K bar (VEL-75 b), on the fixture: ⌘F puts the keys in the bar; a task's ref
+/// typed whole is Go to's first row at once, and the search's first result once typing pauses; ↓ gives the column the
+/// keys on Go to's first row, ↓ goes on through Go to into the results and ↑ back, and ↑ from the top gives them back to
+/// the bar; ↩ there goes to Go to's first row (its card on its board) and empties the bar; ⌘F again, Esc empties the bar
+/// and the place's list is back, and Esc once more gives the keys back where they were (⌘K's half: g_search_jump_to)
 #[gpui::test]
 fn g_search_tasks_and_jump(cx: &mut TestAppContext) {
+    use pointman_next::root::jump::Target;
     use pointman_next::root::search::{A_SEARCH_FIELD, Hit, PAUSE};
     let mut s = harness::open(cx);
     s.press("cmd+f");
-    assert_eq!(s.focused().0, A_SEARCH_FIELD, "⌘F: the sidebar's field has the keys");
+    assert_eq!(s.focused().0, A_SEARCH_FIELD, "⌘F: the bar has the keys");
     s.type_text("VEL-44");
+    let go = s.read(|r| r.search.go.iter().map(|i| i.target.clone()).collect::<Vec<_>>());
+    assert_eq!(go.first(), Some(&Target::Task("VEL-44".into())), "Go to's first row at once, before the pause: {go:?}");
     s.cx.executor().advance_clock(PAUSE * 2);
     s.draw();
     let first = s.read(|r| r.search.rows().first().cloned());
     assert!(matches!(&first, Some(Hit::Task { task_ref, .. }) if task_ref == "VEL-44"), "a ref typed whole: its task first: {first:?}");
     s.press("down");
-    assert_eq!(s.area(), Area::List, "↓: the results have the keys");
-    assert_eq!(s.read(|r| r.search.picked), Some(0), "on the top one");
+    assert_eq!(s.area(), Area::List, "↓: the column has the keys");
+    assert_eq!(s.read(|r| (r.search.go_at, r.search.picked)), (Some(0), None), "on Go to's first row");
+    for _ in 1..go.len() {
+        s.press("down");
+    }
+    assert_eq!(s.read(|r| (r.search.go_at, r.search.picked)), (Some(go.len() - 1), None), "Go to's last row");
+    s.press("j");
+    assert_eq!(s.read(|r| (r.search.go_at, r.search.picked)), (None, Some(0)), "↓ from Go to's last: the top result");
     s.press("up");
-    assert_eq!(s.focused().0, A_SEARCH_FIELD, "↑ from the top: back to the field");
+    assert_eq!(s.read(|r| (r.search.go_at, r.search.picked)), (Some(go.len() - 1), None), "↑: back up into Go to");
+    for _ in 1..go.len() {
+        s.press("k");
+    }
+    assert_eq!(s.read(|r| r.search.go_at), Some(0));
+    s.press("up");
+    assert_eq!(s.focused().0, A_SEARCH_FIELD, "↑ from the top: back to the bar");
     s.press("enter");
-    assert_eq!(s.place(), Place::Projects, "↩: the task's card on its board");
+    assert_eq!(s.place(), Place::Projects, "↩: Go to's first row, the task's card on its board");
+    assert!(s.update(|r, cx| !r.searching() && r.search.field.read(cx).value().is_empty()), "and the bar is empty again");
+    s.with_window(|r, window, cx| r.run("focus.sidebar", window, cx));
+    s.draw();
+    let before = s.area();
     s.press("cmd+f");
-    assert_eq!(s.focused().0, A_SEARCH_FIELD);
+    s.type_text("release");
     s.press("escape");
-    assert!(s.read(|r| !r.searching()), "Esc empties the field");
+    assert!(s.read(|r| !r.searching()), "Esc empties the bar");
+    assert_eq!(s.focused().0, A_SEARCH_FIELD, "and it keeps the keys");
     s.press("escape");
-    assert_eq!(s.area(), Area::Sidebar, "Esc again: the sidebar has the keys");
+    assert_eq!(s.area(), before, "Esc again: the keys back where they were");
 }
 
-/// search's ⌘K half (SearchTasks.swift's jumpTaskChecks), on what Next has: ⌘K opens Jump To with the keys in its
-/// field; a task's ref typed whole and ↩ open its card (the project board); a channel's name and ↩ open it; a thread's
-/// title and ↩ open it with the keys in its reply box; Esc closes the sheet and gives the keys back to the reply box
+/// search's ⌘K half: ⌘K puts the keys in the bar, with no sheet over the window; a task's ref typed whole and ↩ open its
+/// card (the project board); a channel's name and ↩ open it, the bar empty and its list back; a thread's title and ↩
+/// open it with the keys in its reply box; from the reply box, ⌘K then Esc gives the keys back to it
 #[gpui::test]
 fn g_search_jump_to(cx: &mut TestAppContext) {
-    use pointman_next::root::jump::{A_JUMP, A_JUMP_FIELD};
+    use pointman_next::root::search::A_SEARCH_FIELD;
     let mut s = harness::open(cx);
-    let sheet = |s: &mut harness::Smoke| s.nodes().iter().any(|(id, n)| *id == A_JUMP && n.role() == Role::Dialog);
+    let dialog = |s: &mut harness::Smoke| s.nodes().iter().any(|(_, n)| n.role() == Role::Dialog);
     s.press("cmd+k");
-    assert!(sheet(&mut s), "⌘K opens Jump To");
-    assert_eq!(s.focused().0, A_JUMP_FIELD, "its field has the keys");
-    for k in ["v", "e", "l", "-", "4", "4"] {
-        s.press(k);
-    }
-    assert_eq!(s.read(|r| r.jump.as_ref().map(|j| j.query.clone())).as_deref(), Some("vel-44"));
-    let first = s.selected_in(pointman_next::root::jump::A_JUMP_ROW0..pointman_next::root::jump::A_JUMP_ROW0 + 30);
-    assert!(first.as_deref().is_some_and(|t| t.starts_with("VEL-44 · ")), "a ref typed whole: its task first, picked: {first:?}");
+    assert_eq!(s.focused().0, A_SEARCH_FIELD, "⌘K: the bar has the keys");
+    assert!(!dialog(&mut s), "no sheet over the window");
+    s.type_text("vel-44");
+    let first = s.selected_in(pointman_next::root::search::A_SEARCH_GO + 1..pointman_next::root::search::A_SEARCH_KEYS);
+    assert!(first.as_deref().is_some_and(|t| t.starts_with("VEL-44 · ")), "a ref typed whole: Go to's first row, picked: {first:?}");
     s.press("enter");
-    assert!(!sheet(&mut s), "↩ closes it");
-    assert_eq!(s.place(), Place::Projects, "and opens the task's card on its board");
+    assert_eq!(s.place(), Place::Projects, "↩ opens the task's card on its board");
     s.press("cmd+k");
-    for k in ["p", "m", "-", "v", "e", "l"] {
-        s.press(k);
-    }
+    s.type_text("pm-vel");
     s.press("enter");
     assert!(matches!(s.place(), Place::Channel(c) if c == "ch_2"), "a channel's name and ↩: the channel, {:?}", s.place());
+    assert!(s.read(|r| !r.searching()), "the bar empty, the channel's list back");
     // a thread by its title: there, with the keys in its reply box (you jumped there to reply)
     s.press("cmd+k");
-    for k in ["p", "l", "a", "n", "n", "i", "n", "g"] {
-        s.press(k);
-    }
+    s.type_text("planning");
     s.press("enter");
     assert_eq!(s.thread().as_deref(), Some("thr_28818"));
     assert!(s.typing(), "the reply box has the keys");
-    // the reply box typing: Esc gives the keys back to it
+    // the reply box typing: ⌘K, then Esc gives the keys back to it
     s.press("cmd+k");
-    assert!(sheet(&mut s) && !s.typing());
+    assert!(s.focused().0 == A_SEARCH_FIELD && !s.typing());
     s.press("escape");
-    assert!(!sheet(&mut s) && s.typing(), "Esc: the sheet goes, the reply box has the keys again");
+    assert!(s.typing(), "Esc on the empty bar: the reply box has the keys again");
+}
+
+/// Where the ⌘K bar is, and what it finds there (VEL-75 b): with one panel it's in the band over the thread, right of
+/// the list column; with two panels up in the header (no band) it's at the top of the list column. While it has words
+/// the column has Go to, the chips and the results, and the key line at its foot, all in the tree; a press on a Go to
+/// row goes there and empties the bar; from a screen of its own (Files) the column comes back beside the screen with
+/// what it found. The chips wrap in a narrow window: none past the column's edge.
+#[gpui::test]
+fn g_search_bar_where_and_what(cx: &mut TestAppContext) {
+    use next_ui::accesskit::{Action, ActionRequest, NodeId, TreeId};
+    use pointman_next::root::search::{A_SEARCH_CHIP, A_SEARCH_FIELD, A_SEARCH_GO, A_SEARCH_KEYS, A_SEARCH_MENU, PAUSE};
+    use pointman_next::root::{A_THREADS, A_POSTS};
+    let mut s = harness::open(cx);
+    // where things are drawn (the window's rects: the thread's column has no node of its own in the tree)
+    let at = |s: &mut harness::Smoke, id: u64| s.read(|r| r.rects.borrow().get(&id).copied());
+    let toolbar = gpui::px(next_theme::tokens::Shell::TOOLBAR);
+    // one panel: in the band, over the thread, clear of the list column
+    let (bar, list) = (at(&mut s, A_SEARCH_FIELD).expect("the bar"), at(&mut s, A_THREADS).expect("the list column"));
+    assert!(bar.bottom() <= list.top() + toolbar && bar.left() >= list.right(), "one panel: the bar in the band over the thread: {bar:?}, list {list:?}");
+    let posts = at(&mut s, A_POSTS).expect("the thread's column");
+    let off = f32::from(bar.center().x - posts.center().x).abs();
+    assert!(off < 2., "centred over the thread: {bar:?}, thread {posts:?}");
+    // two panels up in the header: at the top of the list column
+    s.press("ctrl+w>v");
+    assert_eq!(s.panels().len(), 2);
+    let (bar, list) = (at(&mut s, A_SEARCH_FIELD).expect("the bar"), at(&mut s, A_THREADS).expect("the list column"));
+    assert!(bar.left() >= list.left() && bar.right() <= list.right() && bar.top() >= list.top(), "two panels: the bar in the list column: {bar:?}, list {list:?}");
+    // what it finds, in the tree: Go to, the chips, the results, the key line
+    s.press("cmd+k");
+    s.type_text("release");
+    s.cx.executor().advance_clock(PAUSE * 2);
+    s.draw();
+    let ids: Vec<u64> = s.nodes().into_iter().map(|(i, _)| i).collect();
+    assert!(ids.contains(&A_SEARCH_GO) && ids.contains(&(A_SEARCH_GO + 1)), "Go to and its first row");
+    assert!(ids.contains(&A_SEARCH_CHIP), "the chips");
+    assert!(ids.contains(&A_SEARCH_KEYS), "the key line");
+    let bar = at(&mut s, A_SEARCH_FIELD).expect("the bar");
+    let go = at(&mut s, A_SEARCH_GO).expect("Go to");
+    assert!(go.top() >= bar.bottom(), "Go to under the bar: {go:?}, bar {bar:?}");
+    // a narrow window: every chip inside the column, onto more lines
+    s.cx.simulate_resize(gpui::size(gpui::px(820.), gpui::px(700.)));
+    s.draw();
+    let list = at(&mut s, A_THREADS).expect("the list column");
+    let chips: Vec<_> = (A_SEARCH_CHIP..A_SEARCH_MENU).filter_map(|id| at(&mut s, id)).collect();
+    assert!(chips.len() >= 5, "From, In, Files, Decisions, Date: {chips:?}");
+    for c in &chips {
+        assert!(c.right() <= list.right() + gpui::px(0.5), "a chip inside the column, not cut off: {c:?}, column {list:?}");
+    }
+    assert!(chips.iter().any(|c| c.top() >= chips[0].bottom() - gpui::px(0.5)), "they wrap onto a second line: {chips:?}");
+    // VoiceOver's press on Go to's first row: there, the bar empty
+    let target = s.read(|r| r.search.go.first().map(|i| i.target.clone())).expect("a Go to row");
+    let req = ActionRequest { action: Action::Click, target_tree: TreeId::ROOT, target_node: NodeId(A_SEARCH_GO + 1), data: None };
+    s.cx.update(|window, cx| next_ui::a11y::perform(cx, window, req));
+    s.draw();
+    assert!(s.read(|r| !r.searching()), "a press on a Go to row empties the bar ({target:?})");
+    // from Files: the column comes back beside it with what the bar found, and goes again once the bar is empty
+    s.press("ctrl+w>q");
+    s.sidebar_to("Files");
+    s.press("l");
+    assert_eq!(s.place(), Place::Files);
+    assert!(!s.nodes().iter().any(|(i, _)| *i == A_THREADS), "Files fills the window: no list column");
+    s.press("cmd+k");
+    s.type_text("release");
+    s.cx.executor().advance_clock(PAUSE * 2);
+    s.draw();
+    assert!(s.nodes().iter().any(|(i, _)| *i == A_THREADS), "the list column beside Files, with what the bar found");
+    s.press("down");
+    assert_eq!(s.area(), Area::List, "↓: its rows have the keys beside Files");
+    s.press("escape escape");
+    assert!(s.read(|r| !r.searching()) && !s.nodes().iter().any(|(i, _)| *i == A_THREADS), "the bar empty: Files alone again");
 }
 
 /// keys-smoke-ax.sh's g_panels_terminal_by_keys: ⌃W v and 4 make a terminal panel at Open a terminal, with the keys on

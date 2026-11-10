@@ -56,7 +56,6 @@ impl Root {
     /// Check for Updates… (⌃⌘U): the prompt at once, over any other sheet, with the check's steps and its end.
     pub(super) fn check_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.keymap = false;
-        self.jump = None;
         self.refs = None;
         let feed = self.updater.begin(true, jiff::Timestamp::now());
         self.update_shown = Some(Instant::now());
@@ -116,18 +115,20 @@ impl Root {
         true
     }
 
-    /// Whether something's half typed where the keys are: the reply box with words in it, a field in Today, a
-    /// layout's name.
+    /// Whether something's half typed where the keys are: the reply box with words in it, a field in Today, the ⌘K bar
+    /// with words in it (as Jump To's sheet was up), a layout's name.
     fn typing(&self, window: &Window, cx: &gpui::App) -> bool {
         let reply = self.reply.read(cx);
+        let bar = self.search.field.read(cx);
         (reply.focus_handle(cx).contains_focused(window, cx) && !reply.text(cx).is_empty())
+            || (bar.focus_handle(cx).is_focused(window) && !bar.value().is_empty())
             || self.today.read(cx).typing(window, cx)
             || self.panels.naming.as_ref().is_some_and(|f| f.focus_handle(cx).is_focused(window))
     }
 
     /// Whether another sheet or menu is over the window.
     fn sheet_up(&self) -> bool {
-        self.keymap || self.jump.is_some() || self.refs.is_some() || self.panels.layout_menu.is_some()
+        self.keymap || self.refs.is_some() || self.panels.layout_menu.is_some()
     }
 
     /// `app.mac.updates` as the board has it now, and Settings' rows (next-settings' `Updates`) as the updater has them.

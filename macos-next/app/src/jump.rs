@@ -1,30 +1,24 @@
-//! Jump To… (⌘K, keys.toml's `go.jump`; the Mac app's JumpSheet, Slack's switcher): type part of a channel, a DM, a
-//! thread, a person, a project or an action, or a task's ref; ↑↓ (⌃N ⌃P) pick, ↩ goes, Esc closes and gives the keys
-//! back. With nothing typed: the Inbox, then channels with something new, then the rest.
+//! Jump To's matching (the Mac app's JumpSheet, Slack's switcher): part of a channel, a DM, a thread, a person, a
+//! project or an action, or a task's ref, and where each goes. Next has no sheet for it: since VEL-75 (James's pick b),
+//! ⌘K (keys.toml's `go.jump`) puts the keys in the ⌘K bar, whose "Go to" rows are the top of what this finds for the
+//! bar's words, over what the board's search found (search.rs). With nothing typed: the Inbox, then channels with
+//! something new, then the rest.
 //!
-//! The Mac app matches channels, people and actions itself and asks the board's search for tasks and threads. Next has
-//! no search yet (VEL-44), so it matches the board's threads and tasks itself too: by title, and a task by its ref
-//! (typed whole, it comes first of all, as the Mac app's does). A person's profile isn't in Next yet: picking one says so.
+//! The Mac app matches channels, people and actions itself and asks the board's search for tasks and threads. Here the
+//! board's threads and tasks are matched by title too, and a task by its ref (typed whole, it comes first of all, as the
+//! Mac app's does). A person's profile isn't in Next yet: picking one says so.
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
 
-use gpui::{AnyElement, Context, Focusable, FontWeight, Window, div, prelude::*, px};
-use next_reply::looks;
-use next_theme::tokens::{TypeStyle, alpha, pt};
+use gpui::{AnyElement, Context, FontWeight, Window, div, prelude::*};
 use next_board::Board;
-use next_theme::palette;
-use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
-use next_ui::track;
+use next_theme::tokens::pt;
 
 use super::{Area, Root};
 use crate::links;
 use crate::sidebar::Place;
 
-/// the sheet's node ids: 61_000 to 61_999
-pub const A_JUMP: u64 = 61_000;
-pub const A_JUMP_FIELD: u64 = 61_001;
-/// its rows: A_JUMP_ROW0 + the row's place (up to 30)
-pub const A_JUMP_ROW0: u64 = 61_010;
+/// at most this many rows
 const ROWS: usize = 30;
 
 /// a DM's row says so, and gets the face of who it's with
@@ -42,7 +36,6 @@ fn symbol_of(t: &Target) -> &'static str {
         Target::Action(id) => match id.as_str() {
             "new.thread" => "square.and.pencil",
             "new.dm" => "bubble.left.and.bubble.right",
-            "go.search" => "magnifyingglass",
             "view.shortcuts" => "keyboard",
             "view.refresh" => "arrow.clockwise",
             _ => "number",
@@ -74,21 +67,12 @@ pub struct Item {
     pub target: Target,
 }
 
-/// The sheet while it's up: what's typed and the row it's on.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Jump {
-    pub query: String,
-    pub at: usize,
-    /// the reply box had the keys: Esc gives them back to it
-    pub typing: bool,
-}
-
-/// The actions Jump To finds, as the Mac app's JumpAction: their words and their keys.toml id.
-pub const ACTIONS: [(&str, &str); 6] = [
+/// The actions Jump To finds, as the Mac app's JumpAction: their words and their keys.toml id. Not its Search the
+/// Board: the bar that finds them searches the board too.
+pub const ACTIONS: [(&str, &str); 5] = [
     ("New Thread", "new.thread"),
     ("New Direct Message", "new.dm"),
     ("New Channel", "new.channel"),
-    ("Search the Board", "go.search"),
     ("Keyboard Shortcuts", "view.shortcuts"),
     ("Refresh", "view.refresh"),
 ];
@@ -245,30 +229,12 @@ pub fn items(b: &dyn Board, query: &str) -> Vec<Item> {
 }
 
 impl Root {
-    /// ⌘K: the sheet over the window, the keys in its field.
+    /// ⌘K (Go › Jump To…): the ⌘K bar takes the keys (search.rs), where Jump To's matches are its Go to rows.
     pub(super) fn open_jump(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let typing = self.reply.focus_handle(cx).is_focused(window);
-        self.jump = Some(Jump { typing, ..Jump::default() });
         self.refs = None;
-        window.focus(&self.focus);
         self.status.clear();
+        self.search_focus(window, cx);
         true
-    }
-
-    /// The rows for what's typed now.
-    pub fn jump_items(&self) -> Vec<Item> {
-        self.jump.as_ref().map(|j| items(&*self.board.borrow(), &j.query)).unwrap_or_default()
-    }
-
-    /// Closes the sheet; the keys go back where they were (the reply box, if it had them).
-    pub fn close_jump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(j) = self.jump.take()
-            && j.typing
-        {
-            self.reply.update(cx, |b, cx| b.focus(cx));
-            return;
-        }
-        window.focus(&self.focus);
     }
 
     fn pick_row(&mut self, place: &Place) {
@@ -280,7 +246,6 @@ impl Root {
     /// Goes where a row says: a channel with its list, a thread with the keys in its reply box (you jumped there to
     /// reply, as the Mac app has it), a task's card, a project's board, an action done; a profile says it isn't here yet.
     pub fn open_jump_item(&mut self, item: &Item, window: &mut Window, cx: &mut Context<Self>) {
-        self.jump = None;
         window.focus(&self.focus);
         match &item.target {
             Target::Inbox => {
@@ -319,226 +284,30 @@ impl Root {
         }
         cx.notify();
     }
+}
 
-    /// A key while the sheet is up: all of them are its (it's over the window), but ⌘ keys go on to the window.
-    pub(super) fn jump_key(&mut self, ks: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(mut j) = self.jump.clone() else { return false };
-        let plain = ks.modifiers.number_of_modifiers() == 0 || (ks.modifiers.shift && ks.modifiers.number_of_modifiers() == 1);
-        let ctrl_only = ks.modifiers.control && ks.modifiers.number_of_modifiers() == 1;
-        let rows = self.jump_items();
-        let last = rows.len().saturating_sub(1);
-        match ks.key.as_str() {
-            "down" if plain => j.at = (j.at + 1).min(last),
-            "n" if ctrl_only => j.at = (j.at + 1).min(last),
-            "up" if plain => j.at = j.at.saturating_sub(1),
-            "p" if ctrl_only => j.at = j.at.saturating_sub(1),
-            "enter" if plain => {
-                if let Some(item) = rows.get(j.at).cloned() {
-                    self.open_jump_item(&item, window, cx);
-                }
-                return true;
-            }
-            "escape" if plain => {
-                self.close_jump(window, cx);
-                cx.notify();
-                return true;
-            }
-            "backspace" if plain => {
-                j.query.pop();
-                j.at = 0;
-            }
-            _ if plain => {
-                let typed = ks.key_char.clone().unwrap_or_else(|| match ks.key.as_str() {
-                    "space" => " ".into(),
-                    k if k.chars().count() == 1 && ks.modifiers.shift => k.to_uppercase(),
-                    k if k.chars().count() == 1 => k.into(),
-                    _ => String::new(),
-                });
-                if typed.is_empty() || typed.chars().any(char::is_control) {
-                    return true;
-                }
-                j.query.push_str(&typed);
-                j.at = 0;
-            }
-            _ if ks.modifiers.platform => return false,
-            _ => return true,
-        }
-        self.jump = Some(j);
-        cx.notify();
-        true
-    }
-
-    /// The sheet over the window, while it's up (JumpSheet.swift:217): the field with its magnifier, the rows, the keys.
-    pub(super) fn jump_element(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let j = self.jump.as_ref()?;
-        // a window that isn't key draws no caret (AppKit's fields)
-        let active = window.is_window_active();
-        let p = palette(cx).clone();
-        let rows = self.jump_items();
-        let (channels, me, people) = {
-            let b = self.board.borrow();
-            (b.channels(), b.me(), b.members())
-        };
-        let caption = |text: &str| div().text_size(TypeStyle::Caption.rems()).font_weight(FontWeight::MEDIUM).text_color(p.dim).child(text.to_string());
-        let list = rows.iter().enumerate().map(|(pos, item)| {
-            let on = pos == j.at;
-            let it = item.clone();
-            // its keys, where it's an action (JumpAction.keys)
-            let detail = match &item.target {
-                Target::Action(id) => self.keys.keys(id).first().map(|k| k.symbol()).unwrap_or_default(),
-                _ => item.detail.clone(),
-            };
-            // a face for a person or a DM, an agent's as an agent's, else its kind's symbol (JumpRow: Avatar 24)
-            let mark = match (&item.target, item.detail.ends_with(DM)) {
-                (Target::Profile(_), _) | (Target::Channel(_), true) => {
-                    let face = match face_of(&item.target, &channels, &me, &people) {
-                        Some(m) => next_posts::post::face(&m.handle, &m.name, m.kind.as_known() == Some(next_board::pb::member::Kind::KIND_AGENT), 24., &p),
-                        None => next_posts::post::face(&item.title, &item.title, false, 24., &p),
-                    };
-                    face.into_any_element()
-                }
-                (t, _) => div().size(pt(24.)).flex().flex_none().items_center().justify_center().child(next_reply::icons::weighted(symbol_of(t), 13., FontWeight::MEDIUM, if on { p.ink } else { p.dim })).into_any_element(),
-            };
-            // a task's ref first, in semibold, as its chip says it
-            let title = match &item.target {
-                Target::Task(r) if item.title.starts_with(r.as_str()) => div()
-                    .flex()
-                    .gap(pt(6.))
-                    .min_w_0()
-                    .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(r.clone()))
-                    .child(div().min_w_0().truncate().child(item.title[r.len()..].trim_start_matches(" \u{b7} ").to_string())),
-                _ => div().min_w_0().truncate().child(item.title.clone()),
-            };
-            div()
-                .id(("jump-row", pos))
-                .relative()
-                .flex()
-                .items_center()
-                .gap(pt(10.))
-                .px(pt(10.))
-                .py(pt(7.))
-                .rounded(pt(7.))
-                .cursor_pointer()
-                .text_size(TypeStyle::Body.rems())
-                .text_color(if on { p.ink } else { p.text })
-                .when(on, |d| d.bg(p.accent))
-                .child(track(&self.rects, A_JUMP_ROW0 + pos as u64))
-                .child(mark)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .items_baseline()
-                        .gap(pt(10.))
-                        .child(title)
-                        .child(div().flex_none().text_size(TypeStyle::Callout.rems()).font_weight(FontWeight::MEDIUM).text_color(if on { alpha(p.ink, 0.8) } else { p.dim }).child(detail)),
-                )
-                .when(on, |d| d.child(div().flex_none().text_size(TypeStyle::Callout.rems()).font_weight(FontWeight::SEMIBOLD).text_color(alpha(p.ink, 0.8)).child("\u{21B5}")))
-                .on_click(cx.listener(move |root, _, window, cx| root.open_jump_item(&it, window, cx)))
-        });
-        let field = div()
-            .relative()
+/// A row's mark (JumpRow's): the face of a person or of who a DM is with (an agent's as an agent's), else its kind's
+/// symbol in `color`, `size` across.
+pub fn mark(
+    item: &Item,
+    size: f32,
+    color: gpui::Rgba,
+    (channels, me, people): (&[next_board::Channel], &str, &[next_board::Member]),
+    p: &next_theme::Palette,
+) -> AnyElement {
+    match (&item.target, item.detail.ends_with(DM)) {
+        (Target::Profile(_), _) | (Target::Channel(_), true) => match face_of(&item.target, channels, me, people) {
+            Some(m) => next_posts::post::face(&m.handle, &m.name, m.kind.as_known() == Some(next_board::pb::member::Kind::KIND_AGENT), size, p).into_any_element(),
+            None => next_posts::post::face(&item.title, &item.title, false, size, p).into_any_element(),
+        },
+        (t, _) => div()
+            .size(pt(size))
             .flex()
+            .flex_none()
             .items_center()
-            .gap(pt(10.))
-            .p(pt(14.))
-            // JumpSheet.swift:223 `.font(.title3)`: the app's title3 is semibold (Type.swift), prompt and words alike
-            .text_size(TypeStyle::Title3.rems())
-            .font_weight(TypeStyle::Title3.weight())
-            .child(track(&self.rects, A_JUMP_FIELD))
-            .child(next_reply::icons::symbol("magnifyingglass", TypeStyle::Title3.size(), p.dim))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .min_w_0()
-                    .when(!j.query.is_empty(), |d| d.child(div().min_w_0().truncate().child(j.query.clone())))
-                    // the caret where the words end, as a field with the keys shows it, while the window is key
-                    .when(active, |d| d.child(div().flex_none().w(px(2.)).h(pt(TypeStyle::Title3.size() + 3.)).bg(p.highlight)))
-                    .when(j.query.is_empty(), |d| d.child(div().text_color(looks::prompt(&p)).child("Jump to a task, thread, channel, person or action"))),
-            );
-        let sheet = super::sheets::sheet_card(&p)
-            .w(pt(620.))
-            .child(track(&self.rects, A_JUMP))
-            .child(div().border_b_1().border_color(p.edge).child(field))
-            .child(
-                div()
-                    .id("jump-rows")
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .gap(pt(2.))
-                    .p(pt(6.))
-                    .h(pt(420.))
-                    .overflow_y_scroll()
-                    .children(list)
-                    .when(rows.is_empty(), |d| {
-                        d.justify_center().items_center().child(div().text_color(p.dim).child(format!("Nothing matches \u{201C}{}\u{201D}", j.query)))
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(pt(14.))
-                    .px(pt(14.))
-                    .py(pt(8.))
-                    .border_t_1()
-                    .border_color(p.edge)
-                    .child(caption("\u{2191}\u{2193} move"))
-                    .child(caption("\u{21B5} open"))
-                    .child(caption("esc close"))
-                    .child(div().flex_1())
-                    .child(caption(&self.keys.keys("view.shortcuts").first().map(|k| format!("{} every key", k.symbol())).unwrap_or_else(|| "\u{2318}/ every key".into()))),
-            );
-        Some(super::sheets::over_window(&p, sheet).into_any_element())
-    }
-
-    /// The sheet's nodes, while it's up: a dialog, its field (with the focus) and its rows.
-    pub(super) fn jump_nodes(&self, nodes: &mut Vec<(NodeId, Node)>) -> Option<(NodeId, NodeId)> {
-        let j = self.jump.as_ref()?;
-        let rects = self.rects.borrow();
-        let mut kids = vec![];
-        let mut field = Node::new(Role::SearchInput);
-        field.set_label("Jump to a task, thread, channel, person or action");
-        field.set_value(j.query.clone());
-        field.set_author_id("jump-field");
-        if let Some(b) = rects.get(&A_JUMP_FIELD) {
-            field.set_bounds(next_ui::arect(*b));
-        }
-        nodes.push((NodeId(A_JUMP_FIELD), field));
-        kids.push(NodeId(A_JUMP_FIELD));
-        for (pos, item) in self.jump_items().into_iter().enumerate().take(ROWS) {
-            let id = A_JUMP_ROW0 + pos as u64;
-            let Some(b) = rects.get(&id) else { continue };
-            let mut row = Node::new(Role::ListItem);
-            row.set_label(format!("{}, {}", item.title, item.detail));
-            row.set_selected(pos == j.at);
-            row.add_action(A11yAction::Click);
-            row.set_bounds(next_ui::arect(*b));
-            nodes.push((NodeId(id), row));
-            kids.push(NodeId(id));
-        }
-        let mut dialog = Node::new(Role::Dialog);
-        dialog.set_label("Jump To");
-        dialog.set_author_id("jump-sheet");
-        if let Some(b) = rects.get(&A_JUMP) {
-            dialog.set_bounds(next_ui::arect(*b));
-        }
-        dialog.set_children(kids);
-        nodes.push((NodeId(A_JUMP), dialog));
-        Some((NodeId(A_JUMP), NodeId(A_JUMP_FIELD)))
-    }
-
-    /// A click from the tree on one of the sheet's rows: true if it was one. Opening moves the keys, so it waits for
-    /// the window (the next frame).
-    pub(super) fn jump_click(&mut self, node: u64) -> bool {
-        if self.jump.is_none() || !(A_JUMP_ROW0..A_JUMP_ROW0 + ROWS as u64).contains(&node) {
-            return false;
-        }
-        let Some(item) = self.jump_items().get((node - A_JUMP_ROW0) as usize).cloned() else { return false };
-        self.jump_deferred = Some(item);
-        true
+            .justify_center()
+            .child(next_reply::icons::weighted(symbol_of(t), size * 0.6, FontWeight::MEDIUM, color))
+            .into_any_element(),
     }
 }
 

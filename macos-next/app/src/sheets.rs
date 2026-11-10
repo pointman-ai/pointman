@@ -216,7 +216,6 @@ impl Root {
             .detach();
         }
         window.focus(&fields[0].focus_handle(cx));
-        self.jump = None;
         self.refs = None;
         self.status.clear();
         self.sheet = Some(Sheet { kind, channel, fields, at: 0, picked: None, picking: false, error: None, typing, deferred: None, sign_in: None });
@@ -1249,9 +1248,9 @@ mod tests {
         assert_eq!(kind(&root, cx), Some(Kind::Dm));
         assert_eq!(error(&root, cx).as_deref(), Some("core: 503 down"));
         assert_eq!(values(&root, cx), ["air"]);
-        // ⌘K doesn't open under it: the sheet is modal
+        // ⌘K doesn't take the keys from it into the ⌘K bar: the sheet is modal
         press(cx, "cmd-k");
-        root.read_with(cx, |r, _| assert!(r.jump.is_none() && r.sheet.is_some()));
+        root.update_in(cx, |r, window, cx| assert!(r.sheet.is_some() && !gpui::Focusable::focus_handle(&r.search.field, cx).is_focused(window)));
         press(cx, "escape");
         assert_eq!(kind(&root, cx), None);
     }

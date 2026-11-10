@@ -40,7 +40,7 @@ pub mod list;
 pub mod list_panels;
 #[path = "refs.rs"]
 pub mod refs;
-/// Jump To… (⌘K), a sheet over the window (a child of this module: it reaches the window's fields)
+/// Jump To's matching, for the ⌘K bar's Go to (a child of this module: it reaches the window's fields)
 #[path = "jump.rs"]
 pub mod jump;
 /// Keyboard Shortcuts (⌘/), a sheet over the window
@@ -60,7 +60,7 @@ pub mod banner;
 /// a window's own light or dark (its title bar) as the theme's
 #[path = "scheme.rs"]
 pub mod scheme;
-/// Search the board (VEL-67): the sidebar's field and its results in the middle column
+/// Search the board and Jump To (VEL-67, VEL-75 b): the ⌘K bar, and while it has words what it found in the list column
 #[path = "search.rs"]
 pub mod search;
 use panels::Panels;
@@ -165,8 +165,10 @@ pub struct Root {
     /// changes the thread open (Navigator.swift `sidebar` and `thread`). None while the open thread is the list's
     /// picked row (`item_ix`). It counts only while its posts are on screen: whatever closes the thread clears them.
     pub kept: Option<Item>,
-    /// Search the board: the sidebar's field, and while it has words their results in the middle column (search.rs)
+    /// The ⌘K bar: Jump To and Search the board, and while it has words what they found in the list column (search.rs)
     pub search: search::Search,
+    /// whether the bar is at the top of the list column this frame (several panels up in the header, no band over them)
+    bar_in_list: bool,
     /// a file a search result opened, for Files to open once its view is made (`view_here`)
     file_wanted: Option<String>,
     /// the thread row under the pointer (ThreadListView.swift:415 `.onHover { hovering = $0 }`): its details show
@@ -238,8 +240,7 @@ pub struct Root {
     /// a post pressed from the accessibility tree in this thread view's posts: its panel takes the keys as the frame
     /// draws (`press_in_posts`)
     pub press_wanted: Option<gpui::EntityId>,
-    /// Jump To… (⌘K) while its sheet is up (jump.rs)
-    pub jump: Option<jump::Jump>,
+    /// a Go to row VoiceOver pressed: it goes on the next draw, where there's a window (search.rs)
     jump_deferred: Option<jump::Item>,
     /// New Thread, New Channel or New Direct Message while its sheet is up (sheets.rs)
     pub sheet: Option<sheets::Sheet>,
@@ -362,8 +363,8 @@ impl Root {
             refs: None,
             refs_deferred: None,
             side_wanted: None,
+            bar_in_list: false,
             press_wanted: None,
-            jump: None,
             jump_deferred: None,
             sheet: None,
             keymap: false,
@@ -1103,10 +1104,6 @@ impl Root {
         if let Some(done) = self.sheet_key(ks, window, cx) {
             return done;
         }
-        // Jump To's sheet is over the window: its keys first (⌘ keys go on)
-        if self.jump.is_some() && self.jump_key(ks, window, cx) {
-            return true;
-        }
         // Open a Reference…'s picker is over the window: its keys first (⌘ keys go on)
         if self.refs.is_some() && self.references_key(ks, window, cx) {
             return true;
@@ -1540,7 +1537,7 @@ impl Root {
                 }
                 None => false,
             },
-            // ⌘F, and / in the sidebar, the list or the posts: the sidebar's field (MainWindow.swift's `.searchable`)
+            // ⌘F, and / in the sidebar, the list or the posts: the ⌘K bar, as ⌘K (search.rs)
             "go.search" | "sidebar.search" | "list.search" | "post.search" => {
                 self.search_focus(window, cx);
                 true
@@ -1915,8 +1912,6 @@ impl Root {
                     .flex()
                     .flex_col()
                     .child(crate::columns::sidebar_toolbar("side-toolbar", &p, trailing))
-                    // Search the board, under the toolbar (search.rs)
-                    .child(self.search_field_element(&p, cx))
                     .child(div().id("sidebar-scroll").flex_1().overflow_y_scroll().pb(pt(Space::S)).children(side_rows))
                     .child(
                         // the foot: a hairline over it, on the foot of the sky to the card's rounded corners
@@ -2187,8 +2182,7 @@ impl Root {
     /// the middle column's element (the `Column` view draws it)
     pub fn middle_element(&self, cx: &mut Context<Self>) -> AnyElement {
         forget(&self.rects, A_THREADS..A_REPLY);
-        forget(&self.rects, search::A_SEARCH_ROW..search::A_SEARCH_ROW + 10_000);
-        forget(&self.rects, search::A_SEARCH_CHIP..search::A_SEARCH_END);
+        forget(&self.rects, search::A_SEARCH_IDS);
         let me = cx.entity();
         let p = palette(cx).clone();
         div()
@@ -2200,8 +2194,8 @@ impl Root {
             .border_color(p.edge)
             .child(track(&self.rects, A_THREADS))
             // its part of the toolbar (list.rs): Today's has its title only, as `.navigationTitle("Today")` gives it
-            // (Today.swift:213) with no buttons of its own on the Mac (MainWindow.swift:140); while the search field has
-            // words, "Search" (SearchResultsView's title) over its results, in place of the place's list (search.rs)
+            // (Today.swift:213) with no buttons of its own on the Mac (MainWindow.swift:140); while the ⌘K bar has
+            // words, "Search" (SearchResultsView's title) over what it found, in place of the place's list (search.rs)
             .child(if self.searching() {
                 // in the bar's tint, as the chips under it are (the Mac app's chips' `.background(.bar)` reaches up
                 // under its toolbar)
@@ -2213,6 +2207,16 @@ impl Root {
                     .into_any_element()
             } else {
                 self.list_toolbar(&p, cx)
+            })
+            // the ⌘K bar, while there's no band over the thread for it: at the column's top, over what it finds
+            .when(self.bar_in_list, |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .w_full()
+                        .when(self.searching(), |d| d.bg(alpha(p.highlight, Fill::BAR.of(&p))))
+                        .child(self.search_bar_element(search::BarAt::Column, &p, cx)),
+                )
             })
             .when(self.searching(), |d| d.child(self.search_column(cx)))
             // Today is its own screen in this column, as the Swift app's content column has it
@@ -2301,8 +2305,10 @@ impl Render for Root {
         let detail_width = self.rects.borrow().get(&A_DETAIL).map(|b| f32::from(b.size.width));
         let min_side = f32::from(window.rem_size()) * layout::MIN_REMS;
         self.divider_room.set(detail_width.map(|w| (w, min_side)));
-        // the sidebar's and the middle column's rects (100..9000) are their views' to forget: they are drawn rarely
-        forget(&self.rects, A_REPLY..A_POST_ROW + 1_000_000);
+        // the sidebar's and the middle column's rects (100..9000, and search's) are their views' to forget: they are drawn
+        // rarely
+        forget(&self.rects, A_REPLY..search::A_SEARCH_IDS.start);
+        forget(&self.rects, search::A_SEARCH_IDS.end..A_POST_ROW + 1_000_000);
         if let Some(node) = self.deferred.take()
             && !self.side_act(node, window, cx)
         {
@@ -2322,7 +2328,7 @@ impl Render for Root {
         // the More button and its menu are drawn again below, or not at all
         forget(&self.rects, A_THREAD_MORE..A_THREAD_MORE + 10);
         if let Some(item) = self.jump_deferred.take() {
-            self.open_jump_item(&item, window, cx);
+            self.search_go_item(&item, window, cx);
         }
         self.sheet_deferred(window, cx);
         if let Some(r) = self.refs_deferred.take() {
@@ -2395,18 +2401,23 @@ impl Render for Root {
         };
         // the window's key state too: the picked row greys while it isn't (sidebar_row)
         let key = window.is_window_active();
-        // and whether the search field has words: its ✕ shows then (search.rs)
-        let field_words = !self.search.field.read(cx).value().is_empty();
         let side_sig = sig(&|h| {
             use std::hash::Hasher;
             h.write(
-                format!("{:?}|{}|{:?}|{:?}|{}|{:?}|{:?}|{}|{}", self.rows, self.cursor, self.area == Area::Sidebar, self.place, self.status, self.footer, self.machine_here, key, field_words)
-                    .as_bytes(),
+                format!("{:?}|{}|{:?}|{:?}|{}|{:?}|{:?}|{}", self.rows, self.cursor, self.area == Area::Sidebar, self.place, self.status, self.footer, self.machine_here, key).as_bytes(),
             )
         });
+        // the ⌘K bar: in the band over the thread or a screen's toolbar, or at the list column's top while several
+        // panels are up in the header with no band; and whether it has words (its ✕ shows then, search.rs)
+        let reach_top = self.panels_reach_top(window);
+        self.bar_in_list = reach_top && view.is_none();
+        let field_words = !self.search.field.read(cx).value().is_empty();
         let mid_sig = sig(&|h| {
             use std::hash::Hasher;
-            h.write(format!("{:?}|{:?}|{:?}|{}|{}|{}", self.items, self.item_ix, self.area == Area::List, self.place_title(), self.list_sig(), self.search_sig()).as_bytes())
+            h.write(
+                format!("{:?}|{:?}|{:?}|{}|{}|{}|{}|{}", self.items, self.item_ix, self.area == Area::List, self.place_title(), self.list_sig(), self.search_sig(), self.bar_in_list, field_words)
+                    .as_bytes(),
+            )
         });
         let column = |col: &Entity<Column>, sig: u64, width: f32, cx: &mut Context<Self>| {
             let changed = Column::show(col, sig, cx);
@@ -2455,8 +2466,12 @@ impl Render for Root {
         // the thread column's part of the toolbar names nothing: the window's title is the list's ("#pm-velocity",
         // "Today"), over the middle column, as the Mac app's three columns have it (its stills: nothing over the thread
         // but its menu); the thread names itself in its own header (ThreadView.swift)
-        let band = crate::columns::toolbar("thread-toolbar", &p, None, None, self.thread_more_button(&p, cx).into_iter().collect(), false);
-        let reach_top = self.panels_reach_top(window);
+        let band = div()
+            .relative()
+            .flex_none()
+            .w_full()
+            .child(crate::columns::toolbar("thread-toolbar", &p, None, None, self.thread_more_button(&p, cx).into_iter().collect(), false))
+            .when(!self.bar_in_list, |d| d.child(self.search_bar_element(search::BarAt::Band, &p, cx)));
         let panels = self.panels_element(thread_column.into_any_element(), cx);
         let panels = div()
             .relative()
@@ -2526,8 +2541,10 @@ impl Render for Root {
             // TypeLook.natural: Geist's 1.3), not GPUI's 1.618
             .line_height(relative(next_theme::tokens::natural(&p)))
             .when(self.sidebar_shown, |d| d.child(sidebar))
+            // the list column: beside a screen of its own too while the ⌘K bar has words, with what it found
+            .when(view.is_none() || self.searching(), |d| d.child(middle))
             // a screen of its own (Traces, Files, Workflows…) under its part of the toolbar, its name there as the Mac
-            // app's window title
+            // app's window title, and the ⌘K bar in the middle of it
             .when_some(view.clone(), |d, v| {
                 d.child(
                     div()
@@ -2536,16 +2553,22 @@ impl Render for Root {
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(crate::columns::toolbar("view-toolbar", &p, Some(self.place_title().into()), None, vec![], !self.sidebar_shown))
+                        .child(
+                            div()
+                                .relative()
+                                .flex_none()
+                                .w_full()
+                                .child(crate::columns::toolbar("view-toolbar", &p, Some(self.place_title().into()), None, vec![], !self.sidebar_shown && !self.searching()))
+                                .child(self.search_bar_element(search::BarAt::Band, &p, cx)),
+                        )
                         .child(div().relative().flex_1().min_h_0().w_full().child(v)),
                 )
             })
-            .when(view.is_none(), |d| d.child(middle).child(detail))
+            .when(view.is_none(), |d| d.child(detail))
             .children(self.new_menu_element(cx))
             .children(self.thread_menu_element(cx))
             .children(self.notice_element(cx))
             .children(self.references_element(cx))
-            .children(self.jump_element(window, cx))
             .children(self.sheet_element(window, cx))
             .children(self.keymap_element(window, cx))
             .children(self.update_element(cx))
@@ -2569,6 +2592,11 @@ impl Root {
 
     fn shows_view(&self) -> bool {
         Self::is_view(&self.place)
+    }
+
+    /// Whether the list column is there: beside the thread, or beside a screen of its own while the ⌘K bar has words.
+    fn list_shown(&self) -> bool {
+        !self.shows_view() || self.searching()
     }
 
     /// Whether Today's screen is in the middle column: on Today, unless search's results are there in its place.
@@ -2926,8 +2954,8 @@ impl Screen for Root {
     /// thread's posts (the panels'). A screen that has GPUI's focus itself (the reply box, a terminal, a view) says so
     /// instead; with neither, the tree's focus is Root's own top node, the window's root view (next-ui's fallback).
     fn focus(&self, window: &Window, cx: &App) -> Option<NodeId> {
-        // the sidebar's search field has the keys (search.rs)
-        if self.sidebar_shown && self.search.field.focus_handle(cx).is_focused(window) {
+        // the ⌘K bar has the keys (search.rs)
+        if self.search.field.focus_handle(cx).is_focused(window) {
             return Some(NodeId(search::A_SEARCH_FIELD));
         }
         if !self.focus.is_focused(window) {
@@ -2936,7 +2964,7 @@ impl Screen for Root {
         let columns = !self.shows_view();
         Some(match self.area {
             Area::Sidebar if self.sidebar_shown => NodeId(A_SIDE),
-            Area::List if columns => NodeId(A_THREADS),
+            Area::List if self.list_shown() => NodeId(A_THREADS),
             Area::Thread if columns => self.panels_focus(),
             _ => NodeId(A_ROOT),
         })
@@ -2978,14 +3006,6 @@ impl Screen for Root {
         sidebar.set_label("Sidebar");
         let mut kids: Vec<NodeId> = side.iter().map(|i| NodeId(A_SIDE_ROW + *i as u64)).collect();
         if self.sidebar_shown {
-            // Search the board, over the rows (search.rs)
-            let mut field = Node::new(Role::SearchInput);
-            field.set_label("Search the board");
-            field.set_value(self.search.field.read(cx).value().to_string());
-            field.set_author_id("search-field");
-            bounds(search::A_SEARCH_FIELD, &mut field);
-            nodes.push((NodeId(search::A_SEARCH_FIELD), field));
-            kids.insert(0, NodeId(search::A_SEARCH_FIELD));
             // the footer: Mac online or offline (a button to Machines once this Mac's node is set up), live updates off
             let (online, live) = self.footer;
             let words = if online { "Mac online" } else { "Mac offline" };
@@ -3027,15 +3047,57 @@ impl Screen for Root {
         if self.sidebar_shown {
             nodes.push((NodeId(A_SIDE), sidebar));
         }
+        // the ⌘K bar: in the band over the thread, a screen's toolbar or the list column's top (search.rs)
+        let mut field = Node::new(Role::SearchInput);
+        field.set_label(search::PROMPT);
+        field.set_value(self.search.field.read(cx).value().to_string());
+        field.set_author_id("search-field");
+        bounds(search::A_SEARCH_FIELD, &mut field);
+        nodes.push((NodeId(search::A_SEARCH_FIELD), field));
         // the middle column and the reply box: not there while a trace, telemetry or projects view fills the window
+        // (the middle column is, beside it, while the bar has words)
         let columns = !self.shows_view();
+        let list_shown = self.list_shown();
         let mut threads = Node::new(Role::List);
-        // while searching, the chips over the results, and an open chip's menu (they go before the results)
+        // while searching, Go to, the chips over the results and an open chip's menu (they go before the results), and
+        // the key line (after them)
         let mut filters: Vec<NodeId> = vec![];
+        let mut after: Vec<NodeId> = vec![];
         if self.searching() {
+            // Go to's rows: where each goes, picked while the keys are on it, or the first while ↩ in the bar goes there
+            let go: Vec<NodeId> = (0..self.search.go.len())
+                .map(|i| search::A_SEARCH_GO + 1 + i as u64)
+                .filter(|id| list_shown && rects.contains_key(id))
+                .map(|id| {
+                    let i = (id - search::A_SEARCH_GO - 1) as usize;
+                    let item = &self.search.go[i];
+                    let mut n = Node::new(Role::ListItem);
+                    n.set_label(format!("{}, {}", item.title, item.detail));
+                    n.set_selected(self.search.go_at == Some(i) || (self.search.go_at.is_none() && self.search.picked.is_none() && i == 0));
+                    n.add_action(A11yAction::Click);
+                    bounds(id, &mut n);
+                    nodes.push((NodeId(id), n));
+                    NodeId(id)
+                })
+                .collect();
+            if !go.is_empty() {
+                let mut n = Node::new(Role::List);
+                n.set_label("Go to");
+                n.set_children(go);
+                bounds(search::A_SEARCH_GO, &mut n);
+                nodes.push((NodeId(search::A_SEARCH_GO), n));
+                filters.push(NodeId(search::A_SEARCH_GO));
+            }
+            if list_shown && rects.contains_key(&search::A_SEARCH_KEYS) {
+                let mut n = Node::new(Role::Label);
+                n.set_label(self.search_keys_words());
+                bounds(search::A_SEARCH_KEYS, &mut n);
+                nodes.push((NodeId(search::A_SEARCH_KEYS), n));
+                after.push(NodeId(search::A_SEARCH_KEYS));
+            }
             // the search's results in the middle column (search.rs)
             let hits = self.search.rows();
-            let shown = if columns { visible(search::A_SEARCH_ROW, hits.len()) } else { vec![] };
+            let shown = if list_shown { visible(search::A_SEARCH_ROW, hits.len().min(search::ROWS_MAX)) } else { vec![] };
             for i in &shown {
                 let mut n = Node::new(Role::ListItem);
                 n.set_label(hits[*i].words());
@@ -3048,7 +3110,7 @@ impl Screen for Root {
             threads.set_children(shown.iter().map(|i| NodeId(search::A_SEARCH_ROW + *i as u64)).collect::<Vec<_>>());
             // the filter chips over them: buttons with the Mac app's identifiers (search-chip-from); one that's on is
             // selected and says what a press does, one with a menu says whether it's open (SearchChips' accessibility)
-            if columns {
+            if list_shown {
                 let members = self.board.borrow().members();
                 for (i, chip) in search::chips(&self.search.asked).into_iter().enumerate() {
                     let id = search::A_SEARCH_CHIP + i as u64;
@@ -3137,7 +3199,7 @@ impl Screen for Root {
             threads.set_children(its.iter().map(|i| NodeId(A_THREAD_ROW + *i as u64)).collect::<Vec<_>>());
         }
         bounds(A_THREADS, &mut threads);
-        if columns {
+        if list_shown {
             nodes.push((NodeId(A_THREADS), threads));
         }
         // the divider beside the open thread, while a pane is there: how much of the column the pane takes
@@ -3190,9 +3252,11 @@ impl Screen for Root {
         if self.sidebar_shown {
             kids.push(NodeId(A_SIDE));
         }
-        if columns {
+        kids.push(NodeId(search::A_SEARCH_FIELD));
+        if list_shown {
             kids.extend(filters);
             kids.push(NodeId(A_THREADS));
+            kids.extend(after);
         }
         kids.extend(panels);
         if more {
@@ -3215,14 +3279,6 @@ impl Screen for Root {
         let focus = match self.references_nodes(&mut nodes) {
             Some((picker, field)) => {
                 kids.push(picker);
-                Some(field)
-            }
-            None => focus,
-        };
-        // Jump To's sheet, over the window: its field has the focus
-        let focus = match self.jump_nodes(&mut nodes) {
-            Some((sheet, field)) => {
-                kids.push(sheet);
                 Some(field)
             }
             None => focus,
@@ -3285,6 +3341,13 @@ impl Screen for Root {
             }
             // a search chip, a row of its menu or of the list beside it: as a click (search.rs)
             (A11yAction::Click, i) if self.searching() && (search::A_SEARCH_CHIP..search::A_SEARCH_END).contains(&i) => self.search_press(i, cx),
+            // a Go to row goes there on the next draw; a result opens, as a click on it (search.rs)
+            (A11yAction::Click, i) if self.searching() && (search::A_SEARCH_GO + 1..search::A_SEARCH_KEYS).contains(&i) => self.search_go_press(i),
+            (A11yAction::Click, i) if self.searching() && (search::A_SEARCH_ROW..search::A_SEARCH_IDS.end).contains(&i) => {
+                self.area = Area::List;
+                self.search_open((i - search::A_SEARCH_ROW) as usize, cx);
+                true
+            }
             (A11yAction::Click, A_SIDE_ME) if self.me.is_some() => {
                 self.open_account(cx);
                 true
@@ -3319,7 +3382,6 @@ impl Screen for Root {
             (A11yAction::Click, i) if (panels::A_PANEL0..panels::A_PANELS_END).contains(&i) => self.panel_click(i),
             (A11yAction::Click, i) if (panels::sides::A_SIDES..panels::sides::A_SIDES_END).contains(&i) => self.side_click(i),
             (A11yAction::Click, i) if (refs::A_REFS_ROW0..refs::A_REFS_ROW0 + 30).contains(&i) => self.references_click(i),
-            (A11yAction::Click, i) if (jump::A_JUMP_ROW0..jump::A_JUMP_ROW0 + 30).contains(&i) => self.jump_click(i),
             (_, i) if (sheets::A_SHEET..sheets::A_SHEET_END).contains(&i) => self.sheet_act(req, cx),
             (A11yAction::Click, updates::A_UPDATE_OK) => self.update_click(cx),
             (A11yAction::Click, writes::A_TOAST_UNDO) => self.undo_pin(cx),
@@ -4562,14 +4624,13 @@ mod tests {
         assert!(key(&root, cx, "shift-/"), "? (⇧/)");
         assert!(root.read_with(cx, |r, _| r.keymap), "? in the list");
         assert!(key(&root, cx, "escape"));
-        // from Jump To: "short" ↩
+        // from the ⌘K bar's Go to: "short" ↩
         assert!(key(&root, cx, "cmd-k"));
-        for k in ["s", "h", "o", "r", "t"] {
-            key(&root, cx, k);
-        }
-        assert_eq!(root.read_with(cx, |r, _| r.jump_items().first().map(|i| i.title.clone())).as_deref(), Some("Keyboard Shortcuts"));
+        cx.simulate_input("short");
+        cx.run_until_parked();
+        assert_eq!(root.read_with(cx, |r, _| r.search.go.first().map(|i| i.title.clone())).as_deref(), Some("Keyboard Shortcuts"));
         assert!(key(&root, cx, "enter"));
-        root.read_with(cx, |r, _| assert!(r.keymap && r.jump.is_none(), "Jump To gone, the key map up"));
+        root.read_with(cx, |r, _| assert!(r.keymap && !r.searching(), "the bar emptied, the key map up"));
     }
 
     fn updates_root(cx: &mut TestAppContext) -> (Entity<Root>, &mut gpui::VisualTestContext) {
