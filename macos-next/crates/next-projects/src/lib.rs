@@ -14,8 +14,8 @@ pub mod model;
 use std::collections::HashMap;
 
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, Hsla, IntoElement, KeyDownEvent, Render, Rgba, SharedString, Window,
-    div, prelude::*, relative, rems,
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Hsla, IntoElement, KeyDownEvent, Render, Rgba, SharedString,
+    Window, div, prelude::*, relative, rems,
 };
 use next_actions::Action;
 use next_board::{Epic, ListLoad, PlanEnd, Project, SharedBoard, Task};
@@ -35,6 +35,10 @@ const A_UNDO: u64 = 120_003;
 /// with no projects: Loading…, or why they couldn't load, and its Try Again
 const A_LOAD: u64 = 120_004;
 const A_RETRY: u64 = 120_005;
+/// "Which project?": its title, its field, its rows (+ their place)
+const A_WHICH: u64 = 120_006;
+const A_FIND: u64 = 120_007;
+const A_PICK0: u64 = 126_000;
 const A_BACK: u64 = 120_010;
 const A_TAB0: u64 = 120_020;
 const A_STOP0: u64 = 120_030;
@@ -55,6 +59,67 @@ const A_SROW0: u64 = 124_000;
 /// a bar's ends on the Timeline, two a row (left, right): drag one, or Increment and Decrement it, to move that end
 const A_GRIP0: u64 = 125_000;
 const A_END: u64 = 130_000;
+
+/// KeyPicker.swift's fills: its field and rows (the text colour at 0.05), and the row Return picks (the accent at 0.22,
+/// its edge at 0.6)
+const FIELD: f32 = 0.05;
+const PICKED: f32 = 0.22;
+const PICKED_EDGE: f32 = 0.6;
+
+/// "Which project?"'s words (ProjectChooser)
+pub const WHICH: &str = "Which project?";
+pub const FIND: &str = "Find a project";
+pub const ADD: &str = "Add a project board";
+
+/// What a Project panel says to the window: Esc with nothing typed in "Which project?" goes back to What goes here?.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProjectsEvent {
+    Back,
+}
+
+/// One of "Which project?"'s rows (Swift's KeyPick): a project, by its key, or Add a project board (an action).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Choice {
+    /// the project's key; None: Add a project board
+    pub key: Option<String>,
+    pub title: String,
+}
+
+/// KeyPicks.score: what's typed at the text's start 3, at a word's start 2, anywhere in it 1; None when it isn't there.
+pub fn score(text: &str, query: &str) -> Option<u8> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return Some(0);
+    }
+    let t = text.to_lowercase();
+    if t.starts_with(&q) {
+        Some(3)
+    } else if t.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(&q)) {
+        Some(2)
+    } else if t.contains(&q) {
+        Some(1)
+    } else {
+        None
+    }
+}
+
+/// KeyPicks.filtered: what's typed narrows the rows (a project by its name or its key), best first, the list's own
+/// order among equals; Add a project board stays last.
+pub fn filtered(rows: Vec<Choice>, query: &str) -> Vec<Choice> {
+    if query.trim().is_empty() {
+        return rows;
+    }
+    let mut scored: Vec<(Choice, u8, usize)> = rows
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, r)| {
+            let key = r.key.clone().unwrap_or_default();
+            [score(&r.title, query), score(&key, query)].into_iter().flatten().max().map(|s| (r, s, i))
+        })
+        .collect();
+    scored.sort_by(|a, b| a.0.key.is_none().cmp(&b.0.key.is_none()).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
+    scored.into_iter().map(|(r, _, _)| r).collect()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
@@ -167,6 +232,15 @@ pub struct ProjectsView {
     /// the projects list is behind its board (`open_with_list`), so Back (the chevron, ⎋) goes back to it; a panel kept
     /// on a project has none
     from_list: bool,
+    /// a Project panel: with no project yet it asks "Which project?" rather than listing them (ProjectChooser)
+    chooser: bool,
+    /// a kept Project panel's project that isn't on the board yet: it opens when it is (`open_project` again), and until
+    /// the projects have loaded the panel says it's loading it rather than asking (ProjectPane's LoadingView)
+    wanted: Option<String>,
+    /// what's typed in "Which project?"'s field
+    query: String,
+    /// the row moved to (↑↓, the pointer); None: the first project, as KeyPicker's `current`
+    at: Option<usize>,
     tasks: Vec<Task>,
     epics: Vec<Epic>,
     items: Vec<Item>,
@@ -203,6 +277,10 @@ pub fn view(board: SharedBoard, cx: &mut App) -> Entity<ProjectsView> {
             projects,
             key: String::new(),
             from_list: false,
+            chooser: false,
+            wanted: None,
+            query: String::new(),
+            at: None,
             tasks: vec![],
             epics: vec![],
             items: vec![],
@@ -223,6 +301,16 @@ pub fn view(board: SharedBoard, cx: &mut App) -> Entity<ProjectsView> {
         }
     })
 }
+
+/// A Project panel's screen: with no project yet it asks "Which project?" (ProjectChooser, ProjectPane.swift:582), and
+/// a project picked there opens its board with no list behind it.
+pub fn chooser(board: SharedBoard, cx: &mut App) -> Entity<ProjectsView> {
+    let v = view(board, cx);
+    v.update(cx, |v, _| v.chooser = true);
+    v
+}
+
+impl EventEmitter<ProjectsEvent> for ProjectsView {}
 
 /// Its own actions: ids are `<group>.<name>`, and the group is the screen's.
 pub fn actions() -> Vec<Action> {
@@ -253,8 +341,20 @@ impl ProjectsView {
     }
 
     /// Opens a project's board (by key or id) with no list behind it (a panel kept on a project): no Back to the list.
+    /// One the board hasn't got yet, in "Which project?", is wanted: it opens when this is called again once it has.
     pub fn open_project(&mut self, key: &str, cx: &mut Context<Self>) {
-        let Some(p) = self.projects.iter().find(|p| p.key == key || p.id == key) else { return };
+        if !self.projects.iter().any(|p| p.key == key || p.id == key) {
+            // the projects as the board has them now: they may have come since this was made
+            self.projects = self.board.borrow().projects();
+        }
+        let Some(p) = self.projects.iter().find(|p| p.key == key || p.id == key) else {
+            if self.chooser && self.page == Page::List {
+                self.wanted = Some(key.to_string());
+                cx.notify();
+            }
+            return;
+        };
+        self.wanted = None;
         self.key = p.key.clone();
         self.from_list = false;
         self.page = Page::Project;
@@ -531,6 +631,131 @@ impl ProjectsView {
         self.page == Page::List
     }
 
+    // "Which project?"
+
+    /// It's asking "Which project?": a Project panel with no project yet, and none it's waiting for.
+    pub fn choosing(&self) -> bool {
+        self.chooser && self.page == Page::List && !self.waiting()
+    }
+
+    /// The kept project it's to open once the board has it (`open_project`): none once open, or once another's picked.
+    pub fn wants(&self) -> Option<&str> {
+        self.wanted.as_deref().filter(|_| self.page == Page::List)
+    }
+
+    /// It's waiting for its kept project while the projects load, or can't: it says so, and takes no keys, so nothing
+    /// picked meanwhile is lost when its project opens. Once they've loaded without it, it asks "Which project?".
+    fn waiting(&self) -> bool {
+        self.wants().is_some() && !matches!(self.board.borrow().projects_load(), ListLoad::Loaded)
+    }
+
+    /// what's typed in its field
+    pub fn query(&self) -> &str {
+        &self.query
+    }
+
+    /// Its rows for what's typed (ProjectChooser.rows, then KeyPicks.filtered): the projects, each by its name (its key
+    /// while it has none), out of the list once archived, then Add a project board.
+    pub fn choices(&self) -> Vec<Choice> {
+        let mut rows: Vec<Choice> = self
+            .projects
+            .iter()
+            .filter(|p| p.archived_at.as_option().is_none())
+            .map(|p| {
+                let name = title_of(p);
+                Choice { key: Some(p.key.clone()), title: if name.is_empty() { p.key.clone() } else { name } }
+            })
+            .collect();
+        rows.push(Choice { key: None, title: ADD.into() });
+        filtered(rows, &self.query)
+    }
+
+    /// The row Return picks (KeyPicker's `current`): the one moved to, else the first project. Add a project board only
+    /// when moved to, or when it's all that's left of what's typed (James, 5179 [6036]: Return made a new project when he
+    /// meant Linear's).
+    pub fn current(&self, rows: &[Choice]) -> Option<usize> {
+        if let Some(i) = self.at.filter(|i| *i < rows.len()) {
+            return Some(i);
+        }
+        if let Some(i) = rows.iter().position(|r| r.key.is_some()) {
+            return Some(i);
+        }
+        (!self.query.trim().is_empty() && !rows.is_empty()).then_some(0)
+    }
+
+    /// ↑↓: the row before or after the current one, staying put at either end (KeyPicks.step).
+    fn step(&mut self, by: isize, cx: &mut Context<Self>) {
+        let rows = self.choices();
+        let from = self.current(&rows).map(|i| i as isize).unwrap_or(if by > 0 { -1 } else { rows.len() as isize });
+        let next = from + by;
+        if (0..rows.len() as isize).contains(&next) {
+            self.at = Some(next as usize);
+            cx.notify();
+        }
+    }
+
+    /// Picks row `i`: a project opens its board in the panel, with no list behind it; Add a project board says it isn't
+    /// in Next yet (Swift's AddProjectSheet).
+    pub fn choose(&mut self, i: usize, cx: &mut Context<Self>) {
+        let Some(row) = self.choices().get(i).cloned() else { return };
+        match row.key {
+            Some(key) => {
+                self.query.clear();
+                self.at = None;
+                self.open_project(&key, cx);
+            }
+            None => {
+                self.notice = Some(format!("{ADD}: not in Pointman Next yet"));
+                self.failed = false;
+                cx.notify();
+            }
+        }
+    }
+
+    /// A key while "Which project?" asks (KeyPicker's): typing narrows the rows, ↑↓ (⌃N ⌃P) move, Return picks, Esc
+    /// clears what's typed, then goes back to What goes here?. False: not its own.
+    fn choosing_key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        let k = &e.keystroke;
+        if k.modifiers.platform || k.modifiers.alt || k.modifiers.function {
+            return false;
+        }
+        let ctrl = k.modifiers.control;
+        match k.key.as_str() {
+            "down" if !ctrl => self.step(1, cx),
+            "n" if ctrl => self.step(1, cx),
+            "up" if !ctrl => self.step(-1, cx),
+            "p" if ctrl => self.step(-1, cx),
+            _ if ctrl => return false,
+            "enter" => {
+                let rows = self.choices();
+                if let Some(i) = self.current(&rows) {
+                    self.choose(i, cx);
+                }
+            }
+            "escape" if self.query.is_empty() => cx.emit(ProjectsEvent::Back),
+            "escape" => {
+                self.query.clear();
+                self.at = None;
+                cx.notify();
+            }
+            "backspace" => {
+                self.query.pop();
+                self.at = None;
+                cx.notify();
+            }
+            _ => {
+                let typed = k.key_char.clone().unwrap_or_default();
+                if typed.is_empty() || typed.chars().any(char::is_control) {
+                    return false;
+                }
+                self.query.push_str(&typed);
+                self.at = None;
+                cx.notify();
+            }
+        }
+        true
+    }
+
     // MARK: drawing
 
     fn node(&mut self, id: u64, role: Role, label: String, selected: bool, click: bool) -> impl IntoElement + use<> {
@@ -672,6 +897,111 @@ impl ProjectsView {
         Some(row.into_any_element())
     }
 
+    // "Which project?"
+
+    /// ProjectChooser (ProjectPane.swift:582) in KeyPicker's look: in the panel's middle, Space.xl in, its title in the
+    /// headline, then (Space.m down, at most 320 wide) a 30 pt field on a faint chip with the magnifier, then the rows
+    /// Space.xs apart, each 30 pt: a project's key tile at 22 pt and its name, then Add a project board with a plus, in
+    /// the accent and on nothing. The row Return picks is the accent at 22% with its edge at 60%, the others faint; the
+    /// pointer moves it, as Swift's onHover. Loading…, while core hasn't answered and there's nothing to list; why they
+    /// couldn't load, in the caption over it, when there's none.
+    fn which(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let empty = self.projects.is_empty();
+        let load = self.board.borrow().projects_load();
+        let failure = match load {
+            ListLoad::Loading if empty => {
+                let loading = self.loading(p);
+                return div().size_full().flex().items_center().justify_center().child(loading).into_any_element();
+            }
+            ListLoad::Failed { why, .. } if empty => Some(why),
+            _ => None,
+        };
+        let rows = self.choices();
+        let on = self.current(&rows);
+        let mut list = div().flex().flex_col().gap(pt(Space::XS)).w_full();
+        for (i, r) in rows.iter().enumerate() {
+            let picked = on == Some(i);
+            let action = r.key.is_none();
+            let tag = self.node(A_PICK0 + i as u64, Role::ListItem, r.title.clone(), picked, true);
+            let mark = match &r.key {
+                Some(k) => project_key(k, 22.).into_any_element(),
+                None => div().flex().flex_none().justify_center().w(pt(18.)).child(icon("plus").color(p.accent)).into_any_element(),
+            };
+            let rest = if action { 0. } else { FIELD };
+            list = list.child(
+                div()
+                    .id(("projects-choice", i))
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .gap(pt(Space::S))
+                    .px(pt(Space::S))
+                    .min_h(pt(Parts::PANEL_STRIP))
+                    .rounded(pt(Radius::CHIP))
+                    .border_1()
+                    .border_color(tokens::alpha(p.accent, if picked { PICKED_EDGE } else { 0. }))
+                    .bg(if picked { tokens::alpha(p.accent, PICKED) } else { tokens::alpha(p.text, rest) })
+                    .cursor_pointer()
+                    .typed(TypeStyle::Body, p)
+                    .text_color(if action { p.accent } else { p.text })
+                    .child(tag)
+                    .child(mark)
+                    .child(div().flex_1().min_w_0().truncate().child(r.title.clone()))
+                    .on_hover(cx.listener(move |v, inside: &bool, _, cx| {
+                        if *inside && v.at != Some(i) {
+                            v.at = Some(i);
+                            cx.notify();
+                        }
+                    }))
+                    .on_click(cx.listener(move |v, _, window, cx| {
+                        window.focus(&v.focus);
+                        v.choose(i, cx);
+                    })),
+            );
+        }
+        let typed = !self.query.is_empty();
+        let find = self.node(A_FIND, Role::SearchInput, if typed { self.query.clone() } else { FIND.into() }, false, false);
+        let field = div()
+            .relative()
+            .flex()
+            .items_center()
+            .gap(pt(Space::S))
+            .w_full()
+            .px(pt(Space::S))
+            .h(pt(Parts::PANEL_STRIP))
+            .rounded(pt(Radius::CHIP))
+            .bg(tokens::alpha(p.text, FIELD))
+            .typed(TypeStyle::Body, p)
+            .text_color(if typed { p.text } else { p.dim })
+            .child(find)
+            .child(icon("magnifyingglass").color(p.faint))
+            .child(div().flex_1().min_w_0().truncate().child(if typed { self.query.clone() } else { FIND.to_string() }));
+        let title = self.node(A_WHICH, Role::Heading, WHICH.into(), false, false);
+        div()
+            .id("projects-which")
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(pt(Space::M))
+            .p(pt(Space::XL))
+            .overflow_y_scroll()
+            .children(failure.map(|why| div().typed(TypeStyle::Caption, p).text_color(p.dim).text_center().child(why)))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(pt(Space::M))
+                    .w_full()
+                    .max_w(pt(320.))
+                    .child(div().relative().typed(TypeStyle::Headline, p).text_color(p.text).child(title).child(WHICH))
+                    .child(div().flex().flex_col().gap(pt(Space::XS)).w_full().child(field).child(list)),
+            )
+            .into_any_element()
+    }
+
     // the projects list
 
     /// The projects as ProjectsView lists them (ProjectViews.swift:36), each a ProjectRow (:121): its key's tile, its
@@ -747,6 +1077,17 @@ impl ProjectsView {
             return div().size_full().flex().items_center().justify_center().child(state).into_any_element();
         }
         col.into_any_element()
+    }
+
+    /// A kept Project panel while its project's still to come (ProjectPane.swift:448): Loading… in its middle, as the
+    /// board's own, else why the projects couldn't load, with Try Again.
+    fn waiting_for(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let load = self.board.borrow().projects_load();
+        let state = match load {
+            ListLoad::Failed { why, offline } => self.load_failed(&why, offline, p, cx),
+            _ => self.loading(p),
+        };
+        div().size_full().flex().items_center().justify_center().child(state).into_any_element()
     }
 
     /// LoadingView (LoadStates.swift:159): "Loading…" in callout, secondary (no MarkLoader in Next yet).
@@ -1367,6 +1708,13 @@ impl ProjectsView {
     // MARK: keys
 
     fn key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
+        // waiting for its kept project: nothing to pick yet, so nothing it opens can replace
+        if self.waiting() {
+            return;
+        }
+        if self.choosing() && self.choosing_key(e, cx) {
+            return;
+        }
         let k = e.keystroke.key.as_str();
         let cmd = e.keystroke.modifiers.platform;
         match (k, cmd, self.page.clone()) {
@@ -1553,8 +1901,18 @@ impl Render for ProjectsView {
             self.grip = None;
         }
         let p = palette(cx).clone();
-        let head = self.header(&p, cx);
+        if self.chooser && self.page == Page::List {
+            // the projects as the board has them now: "Which project?" lists those that came after it opened
+            self.projects = self.board.borrow().projects();
+        }
+        // "Which project?" stands alone in its panel, as ProjectChooser does, and so does a kept project's Loading…:
+        // no header over either
+        let choosing = self.choosing();
+        let waiting = self.waiting();
+        let head = (!choosing && !waiting).then(|| self.header(&p, cx));
         let body = match (&self.page, self.tab) {
+            (Page::List, _) if waiting => self.waiting_for(&p, cx),
+            (Page::List, _) if choosing => self.which(&p, cx),
             (Page::List, _) => self.list(&p, self.focus.is_focused(window), cx),
             (Page::Task(_), _) => self.detail(&p, cx),
             (Page::Project, Tab::Board) => self.board(&p, cx),
@@ -1574,7 +1932,7 @@ impl Render for ProjectsView {
             .on_mouse_down(gpui::MouseButton::Left, cx.listener(|v, _, window, _| window.focus(&v.focus)))
             .on_drop(cx.listener(|v, _: &Grip, _, cx| v.drop_grip(cx)))
             .child(root)
-            .child(head)
+            .children(head)
             .child(div().flex_1().min_h_0().child(body))
             .children(toast)
     }
@@ -1661,6 +2019,9 @@ impl Screen for ProjectsView {
             }
             i if (A_TAB0..A_TAB0 + 3).contains(&i) => self.set_tab(Tab::ALL[(i - A_TAB0) as usize], cx),
             i if (A_STOP0..A_STOP0 + 3).contains(&i) => self.set_stop([Stop::Week, Stop::Month, Stop::Quarter][(i - A_STOP0) as usize], cx),
+            // only while it asks: a panel waiting for its kept project has no rows to pick
+            i if (A_PICK0..A_PICK0 + 1000).contains(&i) && self.choosing() => self.choose((i - A_PICK0) as usize, cx),
+            i if (A_PICK0..A_PICK0 + 1000).contains(&i) => return false,
             i if (A_PROJ0..A_PROJ0 + 100).contains(&i) => {
                 if let Some(key) = self.projects.get((i - A_PROJ0) as usize).map(|p| p.key.clone()) {
                     self.picked = (i - A_PROJ0) as usize;
@@ -2075,5 +2436,182 @@ mod tests {
         assert!(first < 0., "the first column has gone off to the left (its right edge at {first})");
         let right = f32::from(col(cx, last).right());
         assert!((right - (pane - Space::L)).abs() < 0.5, "the last column is on the pane, Space.l from its edge: {right}");
+    }
+
+    /// KeyPicks.score and filtered: a start beats a word's start beats anywhere; a key matches as a name does; Add a
+    /// project board stays last whatever it scores.
+    #[test]
+    fn what_is_typed_narrows_the_projects_best_first_with_add_last() {
+        assert_eq!((score("Velocity", "vel"), score("Go to market", "mar"), score("Message Board", "ssa"), score("Velocity", "x")), (Some(3), Some(2), Some(1), None));
+        let row = |key: &str, title: &str| Choice { key: Some(key.into()), title: title.into() };
+        let rows = vec![row("MB", "Message Board"), row("AGC", "Agent clients"), row("GTM", "Go to market"), Choice { key: None, title: ADD.into() }];
+        let titles = |q: &str| filtered(rows.clone(), q).into_iter().map(|c| c.title).collect::<Vec<_>>();
+        assert_eq!(titles(""), ["Message Board", "Agent clients", "Go to market", ADD]);
+        assert_eq!(titles("gtm"), ["Go to market"], "by its key");
+        // "a": Agent clients at its start (3), the others somewhere in them (1) in the list's order; Add (3) still last
+        assert_eq!(titles("a"), ["Agent clients", "Message Board", "Go to market", ADD]);
+        assert_eq!(titles("add"), [ADD]);
+    }
+
+    /// "Which project?" (ProjectChooser in KeyPicker's look): a Project panel with no project yet asks for one, with no
+    /// header over it. Return picks the first project until ↑↓ move it, never Add a project board on its own; typing
+    /// narrows the rows and puts the pick back on the first; Add, picked, says it isn't in Next yet; Esc clears what's
+    /// typed, then says Back (to What goes here?); a project picked opens its board with no list behind it.
+    #[gpui::test]
+    fn a_project_panel_asks_which_project_by_keyboard(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let (host, cx) = cx.add_window_view(|_, cx| Host(chooser(next_board::fixture(), cx)));
+        let v = host.read_with(cx, |h, _| h.0.clone());
+        cx.update(|window, cx| window.focus(&v.read(cx).focus));
+        let heard = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+        let h2 = heard.clone();
+        cx.update(|_, cx| cx.subscribe(&v, move |_, e: &ProjectsEvent, _| h2.borrow_mut().push(e.clone())).detach());
+        let shown = |cx: &mut gpui::VisualTestContext, id: u64| {
+            cx.update(|window, cx| window.draw(cx).clear());
+            v.read_with(cx, |v, _| v.rects.borrow().contains_key(&id).then(|| v.meta[&id].label.clone()))
+        };
+        let keys = |cx: &mut gpui::VisualTestContext| v.read_with(cx, |v, _| v.choices().into_iter().map(|c| c.key).collect::<Vec<_>>());
+        let picked = |cx: &mut gpui::VisualTestContext| {
+            v.read_with(cx, |v, _| {
+                let rows = v.choices();
+                v.current(&rows).map(|i| rows[i].key.clone())
+            })
+        };
+
+        assert!(v.read_with(cx, |v, _| v.choosing()));
+        assert_eq!(shown(cx, A_WHICH).as_deref(), Some(WHICH));
+        assert_eq!(shown(cx, A_FIND).as_deref(), Some(FIND));
+        assert_eq!(shown(cx, A_HEAD), None, "no header over it");
+        let all = keys(cx);
+        assert_eq!(all.len(), 5, "the fixture's 4 projects, then Add: {all:?}");
+        assert_eq!(all.last(), Some(&None), "Add a project board is last");
+        assert_eq!(shown(cx, A_PICK0 + 4).as_deref(), Some(ADD));
+        let first = all[0].clone();
+        assert_eq!(picked(cx), Some(first.clone()), "Return picks the first project");
+
+        // ↑ at the top stays; ↓ to the end lands on Add, and goes no further
+        cx.simulate_keystrokes("up");
+        assert_eq!(picked(cx), Some(first.clone()));
+        cx.simulate_keystrokes("down down down down down down");
+        assert_eq!(picked(cx), Some(None));
+
+        // typing narrows (a key as a name) and puts the pick back on the first
+        cx.simulate_keystrokes("g t m");
+        assert_eq!(v.read_with(cx, |v, _| v.query().to_string()), "gtm");
+        assert_eq!(keys(cx), [Some("GTM".to_string())]);
+        assert_eq!(shown(cx, A_FIND).as_deref(), Some("gtm"));
+        cx.simulate_keystrokes("backspace backspace backspace");
+        assert_eq!(keys(cx), all, "all of them again");
+
+        // Add, when it's all that's left of what's typed: Return picks it, and it says it isn't in Next yet
+        cx.simulate_keystrokes("a d d");
+        assert_eq!(keys(cx), [None]);
+        cx.simulate_keystrokes("enter");
+        v.read_with(cx, |v, _| {
+            assert_eq!(v.notice.as_deref(), Some("Add a project board: not in Pointman Next yet"));
+            assert!(v.choosing(), "still asking");
+        });
+
+        // Esc clears what's typed, then goes back to What goes here?
+        cx.simulate_keystrokes("escape");
+        assert_eq!(v.read_with(cx, |v, _| v.query().to_string()), "");
+        assert!(heard.borrow().is_empty());
+        cx.simulate_keystrokes("escape");
+        assert_eq!(*heard.borrow(), [ProjectsEvent::Back]);
+
+        // Return opens the first project's board, with no list behind it
+        cx.simulate_keystrokes("enter");
+        v.read_with(cx, |v, _| {
+            assert_eq!(v.open_key().map(str::to_string), first);
+            assert!(!v.choosing());
+        });
+        assert_eq!(shown(cx, A_BACK), None, "no list behind it");
+        assert_eq!(shown(cx, A_TAB0).as_deref(), Some("Board"));
+    }
+
+    /// A drawn "Which project?" on a fixture whose projects haven't come yet (Loading), the fixture kept to change
+    /// what the board has.
+    #[allow(clippy::type_complexity)]
+    fn waiting(
+        cx: &mut TestAppContext,
+    ) -> (Entity<ProjectsView>, std::rc::Rc<std::cell::RefCell<next_board::FixtureBoard>>, &mut gpui::VisualTestContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new().with_mode(next_board::FixtureMode::Empty)));
+        fixture.borrow_mut().loads.insert("projects".into(), ListLoad::Loading);
+        let board: SharedBoard = fixture.clone();
+        let (host, cx) = cx.add_window_view(|_, cx| Host(chooser(board, cx)));
+        let v = host.read_with(cx, |h, _| h.0.clone());
+        cx.update(|window, cx| window.focus(&v.read(cx).focus));
+        (v, fixture, cx)
+    }
+
+    /// A Project panel kept on a project the board hasn't got yet says it's loading it (ProjectPane.swift:448), not
+    /// "Which project?", and takes no keys meanwhile, so nothing picked there is replaced when its project opens; if the
+    /// projects can't load, it says why, with Try Again; once the board has it, it opens (as the panels' sync asks).
+    #[gpui::test]
+    fn a_kept_panel_waiting_for_its_project_says_its_loading_not_which_project(cx: &mut TestAppContext) {
+        let (v, fixture, cx) = waiting(cx);
+        let shown = |cx: &mut gpui::VisualTestContext, id: u64| {
+            cx.update(|window, cx| window.draw(cx).clear());
+            v.read_with(cx, |v, _| v.rects.borrow().contains_key(&id).then(|| v.meta[&id].label.clone()))
+        };
+        v.update(cx, |v, cx| v.open_project("VEL", cx));
+        v.read_with(cx, |v, _| {
+            assert_eq!(v.wants(), Some("VEL"), "it waits for its project");
+            assert_eq!(v.open_key(), None);
+            assert!(!v.choosing(), "not asking");
+        });
+        assert_eq!(shown(cx, A_LOAD).as_deref(), Some("Loading…"));
+        assert_eq!(shown(cx, A_WHICH), None, "no Which project? while it waits");
+        assert_eq!(shown(cx, A_FIND), None);
+        assert_eq!(shown(cx, A_HEAD), None, "no header over it");
+
+        // keys meanwhile do nothing: nothing's typed or picked; nor does VoiceOver's press on a row
+        cx.simulate_keystrokes("g t m enter down enter");
+        let press = accesskit::ActionRequest { action: A11yAction::Click, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(A_PICK0), data: None };
+        v.update(cx, |v, cx| assert!(!v.act(&press, cx), "no row to press"));
+        v.read_with(cx, |v, _| {
+            assert_eq!(v.query(), "");
+            assert_eq!((v.open_key(), v.wants()), (None, Some("VEL")));
+        });
+
+        // the projects can't load: why, with Try Again, still no Which project?
+        fixture.borrow_mut().loads.insert("projects".into(), ListLoad::Failed { why: "The board isn't answering.".into(), offline: false });
+        assert_eq!(shown(cx, A_RETRY).as_deref(), Some("Try Again"));
+        assert_eq!(shown(cx, A_WHICH), None);
+
+        // the board has it now: asked again, it opens its board, with no list behind it, and wants nothing more
+        *fixture.borrow_mut() = next_board::FixtureBoard::new();
+        v.update(cx, |v, cx| v.open_project("VEL", cx));
+        v.read_with(cx, |v, _| assert_eq!((v.open_key(), v.wants()), (Some("VEL"), None)));
+        assert_eq!(shown(cx, A_TAB0).as_deref(), Some("Board"));
+        assert_eq!(shown(cx, A_BACK), None, "no list behind it");
+    }
+
+    /// Once the projects have loaded without the kept one, it asks "Which project?" with the projects that came since it
+    /// opened; one picked ends the wait, so the panels' sync doesn't open the kept one over it.
+    #[gpui::test]
+    fn loaded_without_its_kept_project_it_asks_and_a_pick_ends_the_wait(cx: &mut TestAppContext) {
+        let (v, fixture, cx) = waiting(cx);
+        let shown = |cx: &mut gpui::VisualTestContext, id: u64| {
+            cx.update(|window, cx| window.draw(cx).clear());
+            v.read_with(cx, |v, _| v.rects.borrow().contains_key(&id).then(|| v.meta[&id].label.clone()))
+        };
+        v.update(cx, |v, cx| v.open_project("GONE", cx));
+        assert_eq!(shown(cx, A_LOAD).as_deref(), Some("Loading…"));
+
+        *fixture.borrow_mut() = next_board::FixtureBoard::new();
+        assert_eq!(shown(cx, A_WHICH).as_deref(), Some(WHICH), "loaded without it: it asks");
+        v.read_with(cx, |v, _| {
+            assert!(v.choosing());
+            assert_eq!(v.wants(), Some("GONE"), "still its project, should it come");
+            assert_eq!(v.choices().len(), 5, "the fixture's 4 projects, come since it opened, then Add");
+        });
+        let first = v.read_with(cx, |v, _| v.choices()[0].key.clone());
+        cx.simulate_keystrokes("enter");
+        v.read_with(cx, |v, _| {
+            assert_eq!(v.open_key().map(str::to_string), first, "the one picked");
+            assert_eq!(v.wants(), None, "the wait's over");
+        });
     }
 }

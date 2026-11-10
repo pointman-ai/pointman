@@ -12,6 +12,7 @@ next-board.workspace = true
 next-theme.workspace = true
 next-actions.workspace = true
 next-posts.workspace = true
+next-pinned.workspace = true
 next-trace.workspace = true
 next-ui.workspace = true
 serde_json.workspace = true

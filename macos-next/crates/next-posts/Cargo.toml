@@ -15,5 +15,9 @@ next-ui.workspace = true
 serde_json.workspace = true
 jiff = "0.2"
 
+# the Mac's Reduce Motion, read as a jump lands (lib.rs's reduce_motion)
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = "0.3"
+
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

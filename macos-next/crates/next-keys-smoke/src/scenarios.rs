@@ -1635,7 +1635,7 @@ fn g_newest_post_in_sight(cx: &mut TestAppContext) {
     let newest_in_sight = |s: &mut harness::Smoke| {
         let nodes = s.nodes();
         let list = nodes.iter().find(|(id, _)| *id == 100_000).map(|(_, n)| n.children().to_vec()).unwrap_or_default();
-        let last = list.iter().filter(|c| c.0 >= 100_100 && c.0 < 109_000 || c.0 >= 1_000_000).last().copied();
+        let last = list.iter().rfind(|c| c.0 >= 100_100 && c.0 < 109_000 || c.0 >= 1_000_000).copied();
         (list.iter().any(|c| c.0 >= 1_000_000), last.is_some_and(|c| c.0 < 1_000_000))
     };
     let (some_off_screen, in_sight) = newest_in_sight(&mut s);
@@ -2709,6 +2709,39 @@ fn g_clicks_on_todays_cards(cx: &mut TestAppContext) {
     assert_eq!(click(&mut s, other, done.x1 - 4., at).as_deref(), Some("thr_28818"), "the line's right end opens it too");
 }
 
+/// clicks (Today's part, the frame between): Today holds still in the frame drawn between a click's mouse down and
+/// its mouse up, the one where the keys come to Today and the list column is laid out in the window's tree rather than
+/// as its cached view. A ring sized from its share of the row came out two by two in that frame, so everything under
+/// the rings sat 126 points lower for it: the mouse up wasn't on the card any more, and every other click on one missed.
+#[gpui::test]
+fn g_today_holds_still_in_the_frame_a_click_brings_it_the_keys(cx: &mut TestAppContext) {
+    let mut s = harness::open(cx);
+    assert_eq!(s.place(), Place::Today, "the window opens on Today");
+    let drawn = |s: &mut harness::Smoke| -> Vec<(u64, Option<next_ui::accesskit::Rect>)> {
+        let mut v: Vec<_> = s.nodes().into_iter().filter(|(id, _)| (next_today::A_ROOT..next_today::A_ROOT + 10_000).contains(id)).map(|(id, n)| (id, n.bounds())).collect();
+        v.sort_by_key(|(id, _)| *id);
+        v
+    };
+    let first = s.read(|r| (r.items[0].title.clone(), r.items[0].thread.clone()));
+    let card = s
+        .nodes()
+        .into_iter()
+        .find(|(id, n)| (next_today::A_ROOT..next_today::A_ROOT + 10_000).contains(id) && n.role() == Role::List && n.label().is_some_and(|l| l.starts_with(&first.0)))
+        .and_then(|(_, n)| n.bounds())
+        .expect("Waiting on you's cards are drawn");
+    // the keys elsewhere, on another card's thread; then the mouse goes down on the first card
+    s.update(|r, _| r.open_item(1));
+    s.draw();
+    let before = drawn(&mut s);
+    let at = gpui::point(gpui::px((card.x0 + 24.) as f32), gpui::px((card.y0 + 40.) as f32));
+    s.cx.simulate_event(gpui::MouseDownEvent { position: at, modifiers: gpui::Modifiers::none(), button: gpui::MouseButton::Left, click_count: 1, first_mouse: false });
+    assert_eq!(s.area(), Area::List, "the mouse down brought the keys to Today");
+    assert_eq!(drawn(&mut s), before, "Today drawn where it was in the frame between the mouse down and its mouse up");
+    s.cx.simulate_event(gpui::MouseUpEvent { position: at, modifiers: gpui::Modifiers::none(), button: gpui::MouseButton::Left, click_count: 1 });
+    s.draw();
+    assert_eq!(s.thread(), first.1, "so the click opened the card's thread");
+}
+
 /// clicks (the thread list's part): a click on a row's words opens it as a click on its padding does
 #[gpui::test]
 fn g_clicks_on_a_thread_rows_words(cx: &mut TestAppContext) {
@@ -3591,10 +3624,9 @@ fn g_jumps_post_links(cx: &mut TestAppContext) {
     tap_link(&mut s, "pointman://thread/5000?post=5262");
     assert!(landed(&mut s, "post_5262"), "jump: the same link again, after scrolling away, goes back to it");
 
-    // the post it lands on is marked as ThreadView.swift marks a jump's post (its `landed`, JumpToLatest.swift:123's
-    // LandedMark): the highlight's 3 pt bar down its leading edge, where Swift's smoke reads the colour
-    // (main.swift:3628), not the keys' accent bar; over the row so the post stands where the one beside it does; and
-    // selected as the accessibility tree has it, so the keys go on from it
+    // the post it lands on is where you are (VEL-75's c): the mark's 3 pt bar down its leading edge, in the accent as
+    // the keys are in the posts; over the row so the post stands where the one beside it does; and selected as the
+    // accessibility tree has it, so the keys go on from it
     let (marked, _) = drawn_post(&mut s, "post_5262").expect("5262 drawn");
     let (beside, _) = drawn_post(&mut s, "post_5263").expect("5263 drawn");
     assert_eq!(marked.left(), beside.left(), "jump: the mark moves nothing");
@@ -3605,9 +3637,10 @@ fn g_jumps_post_links(cx: &mut TestAppContext) {
             near(b.left(), row.left()) && near(b.top(), row.top()) && near(b.bottom(), row.bottom()) && near(b.size.width, gpui::px(3.))
         })
     };
-    let (landed_bar, keys_bar) = (bar(&mut s, next_posts::post::A_LANDED), bar(&mut s, next_posts::post::A_MARK));
-    assert!(on_edge(landed_bar, marked), "jump: the post it lands on has the highlight's bar down its leading edge: bar {landed_bar:?}, post {marked:?}");
-    assert_eq!(keys_bar, None, "jump: not the keys' accent bar");
+    let keys_bar = bar(&mut s, next_posts::post::A_MARK);
+    assert!(on_edge(keys_bar, marked), "jump: the post it lands on has the bar down its leading edge: bar {keys_bar:?}, post {marked:?}");
+    let keys = s.read(|r| r.posts_view()).is_some_and(|v| s.cx.read_entity(&v, |v, _| v.keys_here()));
+    assert!(keys, "jump: the keys in the posts, so the bar is the accent's");
     let selected: Vec<String> = s
         .nodes()
         .into_iter()
@@ -3617,11 +3650,12 @@ fn g_jumps_post_links(cx: &mut TestAppContext) {
         .collect();
     assert!(selected.len() == 1 && selected[0].contains("Post 5262 of"), "the one selected post: {selected:?}");
 
-    // j goes on from it: the post below, picked with the keys, has the accent's bar; the landed mark is gone
+    // j goes on from it: the post below, picked with the keys, has the bar; the jump's post is no longer landed
     s.press("j");
     let (next, _) = drawn_post(&mut s, "post_5263").expect("5263 drawn");
-    let (landed_bar, keys_bar) = (bar(&mut s, next_posts::post::A_LANDED), bar(&mut s, next_posts::post::A_MARK));
-    assert!(on_edge(keys_bar, next) && landed_bar.is_none(), "j: the accent's bar on 5263, no landed mark: keys {keys_bar:?}, landed {landed_bar:?}, 5263 {next:?}");
+    let keys_bar = bar(&mut s, next_posts::post::A_MARK);
+    let jumped = s.read(|r| r.posts_view()).and_then(|v| s.cx.read_entity(&v, |v, _| v.landed().map(str::to_string)));
+    assert!(on_edge(keys_bar, next) && jumped.is_none(), "j: the bar on 5263, nothing landed: bar {keys_bar:?}, landed {jumped:?}, 5263 {next:?}");
 
     // a post further back than a page of ListPosts (200: 290 posts after it), by an older post's messageboard://: there
     tap_link(&mut s, "messageboard://thread/5000?post=5010");

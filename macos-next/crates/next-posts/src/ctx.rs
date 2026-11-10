@@ -176,10 +176,20 @@ pub struct PostItem {
     pub show_header: bool,
     /// the post it answers, as "name: its first words"
     pub quote: Option<(String, String)>,
-    /// picked with the keyboard: its tasks' and links' chips show (at rest a post has none, MessageViews.swift:244)
+    /// picked with the keyboard, the keys in the posts: its tasks' and links' chips show (at rest a post has none,
+    /// MessageViews.swift:244)
     pub selected: bool,
-    /// a jump landed on it and the keys haven't picked a post since: the highlight's mark, not the accent's
+    /// a jump landed on it and the keys haven't picked a post since: no chips yet
     pub landed: bool,
+    /// you are here: the thread's place, picked with the keys or landed on by a jump, wherever the keys are now. Its
+    /// bar is down its leading edge (post.rs's mark).
+    pub marked: bool,
+    /// the posts have the keys: the mark's bar in the accent, else the highlight (grey)
+    pub keys: bool,
+    /// a jump just landed on it, the keys in the posts: how strong its flash (the accent) is now, from 1 fading to
+    /// nothing over `post::FLASH_FOR`. None after, with the keys elsewhere (its grey bar is enough), for anything else
+    /// that marks a post, and with Reduce Motion on.
+    pub flash: Option<f32>,
     /// the first post of its day: "Today", "Yesterday", "Monday 3 November" in a divider over it
     pub new_day: Option<String>,
     /// the first post you hadn't read when the thread opened: the thread's unread count then, for the "N new" line
