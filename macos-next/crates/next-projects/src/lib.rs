@@ -266,6 +266,8 @@ pub struct ProjectsView {
     focus: FocusHandle,
     /// dd-tasks: the open task's comments and their box (comments.rs)
     comments: Option<comments::Comments>,
+    /// dd-tasks: a task's card alone, in a panel of its own (comments.rs `card_only`): no header, no Back
+    card_only: bool,
 }
 
 /// The screen: the projects list.
@@ -302,6 +304,7 @@ pub fn view(board: SharedBoard, cx: &mut App) -> Entity<ProjectsView> {
             meta: HashMap::new(),
             focus: cx.focus_handle(),
             comments: None,
+            card_only: false,
         }
     })
 }
@@ -1724,6 +1727,8 @@ impl ProjectsView {
         let cmd = e.keystroke.modifiers.platform;
         match (k, cmd, self.page.clone()) {
             ("escape", _, Page::List) => {}
+            // dd-tasks: a card alone has no board behind it to go back to
+            ("escape", _, _) if self.card_only => {}
             ("escape", _, _) => self.back(cx),
             ("right", true, Page::Project) | ("right", true, Page::Task(_)) => self.move_next(cx),
             ("=", true, _) | ("+", true, _) => self.zoom_by(1.0 / gantt::zoom::STEP, cx),
@@ -1894,7 +1899,7 @@ impl Render for ProjectsView {
         // no header over either
         let choosing = self.choosing();
         let waiting = self.waiting();
-        let head = (!choosing && !waiting).then(|| self.header(&p, cx));
+        let head = (!choosing && !waiting && !self.card_only).then(|| self.header(&p, cx));
         let body = match (&self.page, self.tab) {
             (Page::List, _) if waiting => self.waiting_for(&p, cx),
             (Page::List, _) if choosing => self.which(&p, cx),

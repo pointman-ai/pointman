@@ -106,6 +106,13 @@ impl ProjectsView {
         ctx
     }
 
+    /// A task's card alone, as a task panel shows it (Swift's item panel): its panel's bar names it, so no header, and no
+    /// Back to a board (⎋ does nothing of its own).
+    pub fn card_only(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.card_only = on;
+        cx.notify();
+    }
+
     /// Whether the comment box has the keys: the card's own keys (⎋ Back, ⌘→) leave them to it.
     pub fn typing_comment(&self, window: &Window, cx: &gpui::App) -> bool {
         self.comments.as_ref().is_some_and(|c| c.reply.focus_handle(cx).contains_focused(window, cx))
@@ -264,6 +271,22 @@ mod tests {
         assert_eq!(r.read_with(cx, |r, cx| r.text(cx)), "On it");
         assert!(at(&v, cx).starts_with("task:"));
         assert_eq!(drawn(&v, cx), 0);
+    }
+
+    /// A card alone (a task panel): no header over it, and ⎋ leaves it on the card.
+    #[gpui::test]
+    fn a_card_alone_has_no_header_and_no_back(cx: &mut TestAppContext) {
+        let (v, _, _, cx) = card(cx);
+        let header = |v: &Entity<ProjectsView>, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear());
+            v.read_with(cx, |v, _| v.rects.borrow().contains_key(&crate::A_BACK))
+        };
+        assert!(header(&v, cx), "on the Projects screen: Back to the board");
+        v.update(cx, |v, cx| v.card_only(true, cx));
+        assert!(!header(&v, cx), "alone: no header");
+        cx.update(|window, cx| window.focus(&v.read(cx).focus));
+        cx.simulate_keystrokes("escape");
+        v.read_with(cx, |v, _| assert!(matches!(v.page, crate::Page::Task(_)), "⎋ leaves it on the card"));
     }
 
     /// Typing a comment: ⎋ is the box's (it gives the keys back), not the card's Back to the board.

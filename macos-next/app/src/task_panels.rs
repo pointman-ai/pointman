@@ -214,6 +214,7 @@ impl Root {
         v.update(cx, |v, cx| {
             v.open_project(project, cx);
             v.open_task(task, cx);
+            v.card_only(true, cx);
         });
         v
     }
@@ -287,7 +288,10 @@ impl Root {
         })
         .detach();
         let (file, version) = (spec.file.clone(), spec.version.clone());
-        v.update(cx, |v, cx| v.open_file(&file, version, cx));
+        v.update(cx, |v, cx| {
+            v.file_only(true, cx);
+            v.open_file(&file, version, cx);
+        });
         seek_to(spec.seek);
         v
     }
