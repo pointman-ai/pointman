@@ -563,7 +563,7 @@ impl Root {
             .flex()
             .flex_col()
             .child(self.search_chips(&p, cx))
-            .children(s.hits.is_some().then(|| s.failed.as_ref()).flatten().map(|(why, offline)| self.search_stale(&p, why, *offline, cx)))
+            .children(s.hits.as_ref().and(s.failed.as_ref()).map(|(why, offline)| self.search_stale(&p, why, *offline, cx)))
             .child(div().flex_1().min_h_0().w_full().child(body))
             .into_any_element()
     }
@@ -1050,7 +1050,7 @@ fn grouped(digits: &str) -> String {
     }
     let n = digits.len();
     digits.chars().enumerate().fold(String::new(), |mut out, (i, c)| {
-        if i > 0 && (n - i) % 3 == 0 {
+        if i > 0 && (n - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(c);
