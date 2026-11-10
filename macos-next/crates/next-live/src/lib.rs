@@ -12,6 +12,7 @@ mod create;
 mod file_writes;
 mod files;
 pub mod local;
+mod keep;
 mod locks;
 #[cfg(test)]
 mod stable_tests;
@@ -249,6 +250,9 @@ struct Shared {
     local_node: Mutex<Option<local::LocalNode>>,
     /// where writes go to core, in order (writes.rs)
     writer: writes::Writer,
+    /// the next want a loader takes panics (stable_tests.rs: it comes back, keep.rs)
+    #[cfg(test)]
+    panic_once: AtomicBool,
     /// files' bytes fetched to this Mac (media.rs)
     media: media::Media,
 }
@@ -370,14 +374,23 @@ impl LiveBoard {
             local_node: Mutex::new(None),
             writer: Mutex::new(None),
             media: media::Media::default(),
+            #[cfg(test)]
+            panic_once: AtomicBool::new(false),
         });
         shared.want(Want::Everything);
+        // each comes back after a panic (keep.rs)
         let (s, c) = (shared.clone(), client.clone());
-        std::thread::Builder::new().name("live-loader".into()).spawn(move || load_loop(s, c, rx)).unwrap();
+        std::thread::Builder::new().name("live-loader".into()).spawn(move || keep::kept(&s, "live-loader", || load_loop(&s, &c, &rx))).unwrap();
         let (s, c) = (shared.clone(), client.clone());
-        std::thread::Builder::new().name("live-posts".into()).spawn(move || load_loop(s, c, post_rx)).unwrap();
+        std::thread::Builder::new()
+            .name("live-posts".into())
+            .spawn(move || keep::kept(&s, "live-posts", || load_loop(&s, &c, &post_rx)))
+            .unwrap();
         let (s, c) = (shared.clone(), client.clone());
-        std::thread::Builder::new().name("live-traces".into()).spawn(move || traces::load_loop(s, c, trace_rx)).unwrap();
+        std::thread::Builder::new()
+            .name("live-traces".into())
+            .spawn(move || keep::kept(&s, "live-traces", || traces::load_loop(&s, &c, &trace_rx)))
+            .unwrap();
         let s = shared.clone();
         std::thread::Builder::new().name("live-events".into()).spawn(move || follow_events(s, events)).unwrap();
         LiveBoard { shared, client, address: String::new(), writes: Writes::All }
@@ -632,7 +645,7 @@ fn last_post_of(t: &Thread, linked: &pb::Linked) -> Option<LastPost> {
     Some(LastPost { author: who.handle.clone(), author_name, preview: next_board::preview_line(&p.preview), at })
 }
 
-fn load_loop(shared: Arc<Shared>, client: Client, rx: Receiver<Want>) {
+fn load_loop(shared: &Arc<Shared>, client: &Client, rx: &Receiver<Want>) {
     loop {
         let Ok(first) = rx.recv() else { return };
         // what comes together is done together (an event storm is one reload)
@@ -644,7 +657,11 @@ fn load_loop(shared: Arc<Shared>, client: Client, rx: Receiver<Want>) {
             return;
         }
         for want in batch {
-            let result = serve(&shared, &client, &want);
+            #[cfg(test)]
+            if shared.panic_once.swap(false, Ordering::SeqCst) {
+                panic!("a loader's panic (test): {want:?}");
+            }
+            let result = serve(shared, client, &want);
             let mut st = shared.state.lock().unwrap();
             st.asked.remove(&want);
             match result {
@@ -1056,6 +1073,17 @@ fn follow_events(
     events: impl futures::Stream<Item = Result<Heard, pointman_client::Error>> + Send + 'static,
 ) {
     let mut events = Box::pin(events);
+    // it comes back after a panic, on the same stream (keep.rs)
+    keep::kept(&shared, "live-events", || follow(&shared, &mut events));
+    shared.stream_gone.store(true, Ordering::Relaxed);
+}
+
+/// The events as they come, until the stream ends or the board stops.
+fn follow(
+    shared: &Arc<Shared>,
+    events: &mut std::pin::Pin<Box<impl futures::Stream<Item = Result<Heard, pointman_client::Error>> + Send + 'static>>,
+) {
+    let shared = shared.clone();
     while let Some(item) = futures::executor::block_on(events.next()) {
         if shared.stopped.load(Ordering::Relaxed) {
             return;

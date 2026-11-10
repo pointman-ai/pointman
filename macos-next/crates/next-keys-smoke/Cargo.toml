@@ -35,3 +35,7 @@ gpui = { workspace = true, features = ["test-support"] }
 accesskit_consumer = "0.39"
 # the posts and status lines a scenario brings in, and a layout entry's content, in the API's own JSON
 serde_json.workspace = true
+# signed_out.rs: a live board on a stand-in core, its stream a WebSocket (next-live's own tungstenite)
+next-live.workspace = true
+pointman-client.workspace = true
+tungstenite = "0.30"

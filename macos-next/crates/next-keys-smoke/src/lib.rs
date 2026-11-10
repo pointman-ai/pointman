@@ -15,3 +15,5 @@ pub use pointman_next::{menus, root, sidebar, thread};
 mod harness;
 #[cfg(test)]
 mod scenarios;
+#[cfg(test)]
+mod signed_out;

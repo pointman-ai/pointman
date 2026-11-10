@@ -2372,6 +2372,7 @@ impl Render for Root {
         forget(&self.rects, A_REPLY..search::A_SEARCH_IDS.start);
         forget(&self.rects, search::A_SEARCH_IDS.end..A_POST_ROW + 1_000_000);
         if let Some(node) = self.deferred.take()
+            && !self.signed_out_act(node, window, cx)
             && !self.side_act(node, window, cx)
         {
             self.panel_act(node, window, cx);
@@ -3402,6 +3403,10 @@ impl Screen for Root {
         if let Some(toast) = self.toast_nodes(&mut nodes) {
             kids.push(toast);
         }
+        // Signed out's bar, under the toolbar (signed_out.rs)
+        if let Some(bar) = self.signed_out_nodes(&mut nodes) {
+            kids.push(bar);
+        }
         // the updates prompt, over everything, with the focus
         let focus = match self.update_nodes(&mut nodes) {
             Some(prompt) => {
@@ -3489,6 +3494,7 @@ impl Screen for Root {
             (_, i) if (sheets::A_SHEET..sheets::A_SHEET_END).contains(&i) => self.sheet_act(req, cx),
             (A11yAction::Click, updates::A_UPDATE_OK) => self.update_click(cx),
             (A11yAction::Click, writes::A_TOAST_UNDO) => self.undo_pin(cx),
+            (A11yAction::Click, signed_out::A_SIGNED_OUT_SIGN_IN) => self.signed_out_press(),
             (A11yAction::Click, keymap::A_KEYMAP_DONE) if self.keymap => {
                 self.keymap = false;
                 true
