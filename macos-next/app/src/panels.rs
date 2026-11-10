@@ -1220,9 +1220,11 @@ impl Root {
         next_ui::a11y::scoped(active.map_or(0, |t| self.scope_of(t)), NodeId(next_posts::post::A_ROOT))
     }
 
-    /// The panel with the one mark: the focused one, while the panels have the keys.
+    /// The panel with the one mark: the focused one, while the panels have the keys. None while the ⌘K bar has them, as
+    /// the columns' `keys_edge`, so the keys show in one place only (the bar's focus ring); Esc in the bar gives the mark
+    /// back with the keys.
     pub fn marked_panel(&self) -> Option<TileId> {
-        (self.area == Area::Thread && !self.shows_view()).then_some(self.panels.tiles.focused)
+        (!self.bar_has_keys && self.area == Area::Thread && !self.shows_view()).then_some(self.panels.tiles.focused)
     }
 
     /// The column right of the list: the thread as always with one panel, else the tree. `thread` is the active thread

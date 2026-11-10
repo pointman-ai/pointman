@@ -798,12 +798,14 @@ impl Root {
 
     /// Go to, over the chips: its heading, then its rows (a face for a person or a DM, else the kind's symbol; the words,
     /// then where or what it is, an action's keys). The row the keys are on has the accent; with the keys in the bar,
-    /// its first row has the accent's tint and ↩, for that's where ↩ goes.
+    /// its first row has the accent's tint and ↩, for that's where ↩ goes (the highlight's while the window isn't key:
+    /// `search_pick_lit`).
     fn search_go_element(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let s = &self.search;
         if s.go.is_empty() {
             return None;
         }
+        let next_tint = alpha(if self.search_pick_lit() { p.accent } else { p.highlight }, Fill::CHIP);
         let (channels, me, people) = {
             let b = self.board.borrow();
             (b.channels(), b.me(), b.members())
@@ -832,7 +834,7 @@ impl Root {
                 .typed(TypeStyle::Body, p)
                 .text_color(ink)
                 .when(keys_here, |d| d.bg(p.accent))
-                .when(next && !keys_here, |d| d.bg(alpha(p.accent, Fill::CHIP)))
+                .when(next && !keys_here, |d| d.bg(next_tint))
                 .when(!next, |d| d.hover(|d| d.bg(alpha(p.text, Fill::HOVER_TARGET))))
                 .child(track(&self.rects, A_SEARCH_GO + 1 + pos as u64))
                 .child(super::jump::mark(item, GO_MARK, if keys_here { p.ink } else { p.dim }, (&channels, &me, &people), p))
@@ -1209,13 +1211,20 @@ impl Root {
         }
     }
 
-    /// A result's row, picked as a thread row is: the accent's tint while the list has the keys, else the highlight's.
+    /// Whether the search's pick (a result's, Go to's next row) is in the accent: while the column has the keys, or the
+    /// bar has them in the key window (`bar_keys`), as Spotlight and Xcode's Open Quickly keep the row ↩ opens in the
+    /// accent while their field has the keys. The highlight's only while the window isn't key, or the keys are elsewhere.
+    pub fn search_pick_lit(&self) -> bool {
+        self.bar_keys || self.keys_edge() == Some(Area::List)
+    }
+
+    /// A result's row, picked as a thread row is: the accent's tint while the search has the keys
+    /// (`search_pick_lit`), else the highlight's.
     fn search_row(&self, ix: usize, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let Some(hit) = self.search.rows().get(ix) else { return div().into_any_element() };
         let words = words(&self.search.shown_for);
         let on = self.search.picked == Some(ix);
-        let keys = self.area == Area::List;
-        let pick = alpha(if keys { p.accent } else { p.highlight }, Fill::CHIP);
+        let pick = alpha(if self.search_pick_lit() { p.accent } else { p.highlight }, Fill::CHIP);
         let inner = match hit {
             Hit::Task { task_ref, title, state, category } => task_row(task_ref, title, state, *category, &words, p),
             Hit::Thread { thread, title, channel, handle, name, agent, body, at, matches, .. } => {

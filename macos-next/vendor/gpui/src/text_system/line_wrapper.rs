@@ -186,7 +186,8 @@ impl LineWrapper {
         // `2^3`, `a~b`, `a=1`, `Self::new`, etc.
         matches!(c, '-' | '_' | '.' | '\'' | '$' | '%' | '@' | '#' | '^' | '~' | ',' | '=' | ':') ||
         // `⋯` character is special used in Zed, to keep this at the end of the line.
-        matches!(c, '⋯')
+        // Local patch: `…` (U+2026) too, so a word's "…" never wraps onto a line by itself.
+        matches!(c, '⋯' | '…')
     }
 
     #[inline(always)]

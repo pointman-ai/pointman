@@ -146,18 +146,68 @@ sys.exit(2)
 }
 
 # The main window's tree (or another window's, by title), as JSON.
+# A read agent-desktop can't finish in time answers with an error whose disposition says a retry is safe: on the Air
+# the main window's read just after j in Settings timed out ("Accessibility surface resolution exceeded its absolute
+# deadline", 3.1 s, where reads take 190-350 ms), and the read after it was whole (11-10, g_settings_keys). A check
+# then saw "" and failed on it. So snap reads again after the wait the error asks for, at most 3 tries. Each failed
+# read is a line in $work/reads.log, with its time: ok() prints them with a check that fails, and the count at the end
+# lists them, so a slow app still shows.
 snap() {
-    local title="${1:-Pointman Next}" win
+    local title="${1:-Pointman Next}" win out rc try wait
     if [[ "$title" == "Pointman Next" && -n "$MAIN_WIN" ]]; then
         win="$MAIN_WIN"
     else
         win="$(window_id "$title")"
     fi
-    if [[ -n "$win" ]]; then
-        "$AD" snapshot --app "$APP" --window-id "$win" --compact --max-depth 40 ${BOUNDS:-} 2>/dev/null
-    else
-        "$AD" snapshot --app "$APP" --compact --max-depth 40 ${BOUNDS:-} 2>/dev/null
-    fi
+    for try in 1 2 3; do
+        if [[ -n "$win" ]]; then
+            out="$("$AD" snapshot --app "$APP" --window-id "$win" --compact --max-depth 40 ${BOUNDS:-} 2>/dev/null)"
+        else
+            out="$("$AD" snapshot --app "$APP" --compact --max-depth 40 ${BOUNDS:-} 2>/dev/null)"
+        fi
+        rc=$?
+        [[ $rc -eq 0 ]] && break
+        wait="$(read_failed "$try" 3 "${win:-the app}" "$rc" <<<"$out")" || break
+        sleep "$wait"
+    done
+    printf '%s\n' "$out"
+    return "$rc"
+}
+
+# read_failed <try> <of> <window> <exit>, the failed read's answer on stdin: a line in $work/reads.log; prints the
+# seconds to wait when agent-desktop says a retry is safe (error.disposition.retry) and gives the wait
+# (error.recovery.retry_after_ms) and tries are left, else exits 1.
+read_failed() {
+    python3 -I -c '
+import datetime, json, sys
+tr, of, win, rc, log = sys.argv[1:6]
+raw = sys.stdin.read()
+try:
+    e = json.loads(raw).get("error") or {}
+except Exception:
+    e = None
+now = datetime.datetime.now().strftime("%H:%M:%S.%f")[:-3]
+if e is None:
+    line, wait = "no answer (exit %s, %d bytes)" % (rc, len(raw.strip())), None
+else:
+    rec = e.get("recovery") or {}
+    took = (e.get("details") or {}).get("elapsed_ms")
+    line = "%s%s: %s" % (e.get("code") or "error", " after %s ms" % took if took is not None else "", e.get("message") or "")
+    # every snapshot error is "safe" (nothing was done), but only some say waiting helps: a TIMEOUT gives its wait,
+    # a WINDOW_NOT_FOUND has no recovery at all
+    safe = (e.get("disposition") or {}).get("retry") == "safe" and rec.get("retryable") is not False
+    wait = rec["retry_after_ms"] / 1000 if safe and isinstance(rec.get("retry_after_ms"), (int, float)) else None
+if wait is not None and int(tr) < int(of):
+    line += "; read again in %d ms" % (wait * 1000)
+elif wait is not None:
+    line += "; gave up"
+else:
+    line += "; not read again"
+open(log, "a").write("read %s at %s, try %s of %s: %s\n" % (win, now, tr, of, line))
+if wait is None or int(tr) >= int(of):
+    sys.exit(1)
+print(wait)
+' "$1" "$2" "$3" "$4" "$work/reads.log"
 }
 
 # A window's id by its title. agent-desktop's list-windows has the windows' own titles only where the node may record
@@ -306,6 +356,7 @@ trap 'stop_app; [[ $failed -eq 0 ]] && rm -rf "$work"' EXIT
 # ---- checks
 
 current=""
+reads_seen=0
 ok() {
     # ok <what> <test...>: the test's exit status decides
     local what="$1"
@@ -315,10 +366,13 @@ ok() {
         passed=$((passed + 1))
     else
         echo "FAIL $current: $what"
+        # the reads that failed since the last check (a check's reads are its arguments, read before ok runs)
+        [[ -s "$work/reads.log" ]] && tail -n +$((reads_seen + 1)) "$work/reads.log" | sed 's/^/  /'
         failed=$((failed + 1))
         failures+=("$current: $what")
         snap >"$work/$current-$failed.json" 2>/dev/null
     fi
+    if [[ -s "$work/reads.log" ]]; then reads_seen="$(wc -l <"$work/reads.log" | tr -d ' ')"; fi
 }
 skip() {
     echo "SKIP $current: $1"
@@ -1197,6 +1251,10 @@ for s in "${all[@]}"; do
 done
 
 echo "$passed passed, $failed failed, $skipped skipped (the GPUI tests: cargo test -p next-keys-smoke)"
+if [[ -s "$work/reads.log" ]]; then
+    echo "$(wc -l <"$work/reads.log" | tr -d ' ') reads failed (each read again when agent-desktop gave a wait):"
+    sed 's/^/  /' "$work/reads.log"
+fi
 if [[ $failed -gt 0 ]]; then
     printf '  %s\n' "${failures[@]}"
     echo "snapshots of each failure and the app's log: $work"

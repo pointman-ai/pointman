@@ -96,7 +96,7 @@ impl Root {
     /// The list's own edge while it has the keys (PaneBackdrop.swift's KeysEdge), as the sidebar's: round the column,
     /// in from its sides; an overlay, so nothing moves when the keys come and go.
     pub(super) fn list_keys_edge(&self, p: &Palette) -> Option<AnyElement> {
-        (self.area == Area::List && self.place != Place::Today).then(|| {
+        (self.keys_edge() == Some(Area::List) && self.place != Place::Today).then(|| {
             div()
                 .absolute()
                 .inset(pt(Parts::KEYS_EDGE_INSET))
@@ -236,7 +236,8 @@ impl Root {
         // gpui works a style out again between prepaint and paint, and a row the pointer reaches in that frame would
         // paint details that were never prepainted ("must call prepaint before paint")
         let details_shown = on || self.hovered_item == Some(ix);
-        let keys = self.area == Area::List;
+        // the accent where the keys are: not while the ⌘K bar has them (root.rs `keys_edge`)
+        let keys = self.keys_edge() == Some(Area::List);
         let now = now();
         let pick = alpha(if keys { p.accent } else { p.highlight }, Fill::CHIP);
         let number = t.thread.as_deref().map(|id| id.rsplit('_').next().unwrap_or(id).to_string()).unwrap_or_default();
