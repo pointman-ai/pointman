@@ -991,6 +991,13 @@ keys = ["shift+f"]
 doc = "Show the file in Finder, when it's on this Mac too (in its watched folder)"
 on = ["mac"]
 
+[[action]]
+id = "files.toggle_pins"
+name = "Show or Hide Pins"
+keys = ["p"]
+doc = "Hide an image's pins, or show them again: the eye after Fit in a file panel"
+on = ["mac"]
+
 # The extensions manager (extensions.*): its list and an extension's page
 
 [[action]]

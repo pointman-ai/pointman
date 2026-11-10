@@ -188,6 +188,9 @@ pub fn count_line(lines: &[StatusLine]) -> (String, Vec<Range<usize>>) {
     (text, warm)
 }
 
+/// where the pill's counts are drawn (no node of their own: the pill says them), so a test can see they stay inside it
+pub const A_PILL_COUNTS: u64 = 109_994;
+
 /// a pill's face is 20 points across, and the next sits 6 points over it (`HStack(spacing: -6)`)
 const PILL_FACE: f32 = 20.;
 const PILL_STEP: f32 = 14.;
@@ -211,15 +214,20 @@ pub fn pill(lines: &[StatusLine], open: bool, ctx: &Rc<PostCtx>, p: &Palette) ->
     let tone = if warm { p.warm } else { p.accent };
     let (text, hot) = count_line(lines);
     let hot = hot.into_iter().map(|r| (r, HighlightStyle { color: Some(p.warm.into()), ..Default::default() }));
+    // VEL-91: in a narrow panel the counts give way first, cut with …, so the pill stays inside its panel
     let counts = div()
         .flex()
-        .flex_none()
+        .flex_1()
+        .min_w_0()
         .items_center()
         .gap(pt(4.))
         .when(warm, |d| d.child(icon("exclamationmark.circle").size(TypeStyle::Caption.size()).weight(FontWeight::SEMIBOLD).color(p.warm)))
         .child(
             div()
-                .whitespace_nowrap()
+                .relative()
+                .min_w_0()
+                .truncate()
+                .child(track(&ctx.rects, A_PILL_COUNTS))
                 .typed(TypeStyle::Callout, p)
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(if warm { p.text } else { p.ink })
@@ -265,8 +273,7 @@ pub fn pill(lines: &[StatusLine], open: bool, ctx: &Rc<PostCtx>, p: &Palette) ->
         .border_color(if warm { alpha(tone, Fill::EDGE) } else { alpha(tone, 0.) })
         .cursor_pointer()
         .child(track(&ctx.rects, A_PILL))
-        .child(div().flex().flex_none().items_center().gap(pt(8.)).child(faces).child(counts))
-        .child(div().flex_1())
+        .child(div().flex().flex_1().min_w_0().items_center().gap(pt(8.)).child(faces).child(counts))
         .child(
             icon(if open { "chevron.down" } else { "chevron.up" })
                 .size(TypeStyle::Caption.size())

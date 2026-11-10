@@ -296,6 +296,8 @@ pub struct FilesView {
     launch_show: Option<(bool, bool)>,
     /// dd-tasks: one file alone, as a file panel shows it (file_only.rs): no list beside it
     file_only: bool,
+    /// dd-tasks: the pins hidden by the file panel's eye (file_only.rs)
+    pins_hidden: bool,
     /// this Mac's node is online (the app's footer says so): a request says when the Mac will see it
     mac_online: bool,
     /// set: Save As… asks this where to save (a test's answer) in place of the Mac's save panel
@@ -441,6 +443,7 @@ pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView>
             more_open: false,
             launch_show: launch_show(cx),
             file_only: false,
+            pins_hidden: false,
             mac_online: false,
             save_answer: None,
             saving: None,
@@ -1359,6 +1362,11 @@ impl FilesView {
             "view.zoom_out" => self.zoom_key(-1, cx),
             "files.next" => self.step(1, cx),
             "files.previous" => self.step(-1, cx),
+            // dd-tasks: the pins' eye (file_only.rs)
+            "files.toggle_pins" => {
+                self.toggle_pins(cx);
+                true
+            }
             "files.show_in_finder" => {
                 self.show_in_finder(cx);
                 true
@@ -2042,7 +2050,8 @@ impl FilesView {
                 let z = geometry.map(|(fit, bx)| self.zoom.clamped(fit, bx)).unwrap_or_default();
                 let mut pins: Vec<AnyElement> = vec![];
                 if let Some((fit, bx)) = geometry {
-                    for (ix, n) in self.pin_numbers() {
+                    // dd-tasks: the file panel's eye hides them (file_only.rs)
+                    for (ix, n) in self.pin_numbers().into_iter().filter(|_| !self.pins_hidden) {
                         let note = &self.notes[ix];
                         let (x, y) = z.place((note.x.unwrap_or(0.) as f32, note.y.unwrap_or(0.) as f32), fit, bx);
                         pins.push(pin(x, y, &n.to_string(), if note.resolved { p.done } else { p.accent }, p.ink));
@@ -3732,6 +3741,8 @@ impl Screen for FilesView {
             nodes.push((NodeId(A_SHEET), n));
             kids.push(NodeId(A_SHEET));
         }
+        // dd-tasks: a file panel's zoom and pins buttons (file_only.rs)
+        kids.extend(self.file_only_nodes(&rects, &mut nodes));
         if add(A_STATUS, Role::Status, self.status.clone(), false, &mut nodes) {
             kids.push(NodeId(A_STATUS));
         }
@@ -3750,6 +3761,10 @@ impl Screen for FilesView {
         let row = (A_ROW..A_ROW + ROWS as u64).contains(&id).then(|| (id - A_ROW) as usize);
         if row.is_none() && !(A_ROOT..A_END).contains(&id) {
             return false;
+        }
+        // dd-tasks: a file panel's zoom and pins buttons (file_only.rs)
+        if let Some(done) = self.file_only_act(req, cx) {
+            return done;
         }
         // a question or the sheet is up: only theirs, as only their keys work
         if self.asking_delete.is_some() {

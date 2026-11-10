@@ -1845,6 +1845,25 @@ mod tests {
         assert_eq!(seen(&view, cx).1, 0, "folded again");
     }
 
+    /// VEL-91: in a panel a third of a window wide, the pill stays inside it, its counts cut with … rather than running
+    /// past the edge.
+    #[gpui::test]
+    fn the_pill_stays_inside_a_narrow_panel(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let board = next_board::fixture();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        cx.simulate_resize(gpui::size(gpui::px(300.), gpui::px(700.)));
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.update(|window, cx| window.draw(cx).clear());
+        let (pill, counts) = view.read_with(cx, |v, _| {
+            let r = v.ctx().rects.borrow();
+            (r.get(&A_PILL).copied().expect("the pill"), r.get(&status::A_PILL_COUNTS).copied().expect("its counts"))
+        });
+        assert!(pill.right() <= gpui::px(300.), "inside the panel: {pill:?}");
+        assert!(counts.right() <= pill.right() - gpui::px(14.), "its counts end inside it, before its chevron: {counts:?} in {pill:?}");
+        assert!(pill.size.height < gpui::px(60.), "on one line: {pill:?}");
+    }
+
     #[gpui::test]
     fn a_long_post_folds_and_show_more_opens_it(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "night"));
