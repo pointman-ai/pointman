@@ -741,8 +741,31 @@ impl Root {
                 Panel::Thread(Some(Slot { thread: None, posts_view: None, posts_thread: None, reply, reply_thread: None, post_ix: None }))
             }
             Kind::Project => {
-                let v = next_projects::view(board, cx);
+                // "Which project?" until one's picked (ProjectChooser); Esc with nothing typed goes back to What goes here?,
+                // as Open a terminal's does
+                let v = next_projects::chooser(board, cx);
                 next_ui::a11y::add_screen_for(cx, wid, &v);
+                cx.subscribe_in(&v, window, |r: &mut Root, v, e: &next_projects::ProjectsEvent, window, cx| match e {
+                    next_projects::ProjectsEvent::Back => {
+                        let tile = r
+                            .panels
+                            .tiles
+                            .leaves()
+                            .iter()
+                            .find(|t| matches!(t.content.key().and_then(|k| r.panels.held.get(&k)), Some(Panel::Project(o)) if o == v))
+                            .map(|t| t.id);
+                        if let Some(tile) = tile {
+                            if let Some(key) = r.panels.key_of(tile) {
+                                r.panels.held.remove(&key);
+                            }
+                            r.panels.tiles.set_content(tile, Content::Empty);
+                            r.panels.pickers.insert(tile, Picker::default());
+                            r.enter_panel(false, window, cx);
+                        }
+                        cx.notify();
+                    }
+                })
+                .detach();
                 Panel::Project(v)
             }
             Kind::Workflows => {
@@ -3098,8 +3121,13 @@ impl Root {
             match self.panels.held.get(&key) {
                 Some(Panel::Project(v)) => {
                     let v = v.clone();
-                    v.update(cx, |v, cx| v.open_project(&project, cx));
-                    if v.read(cx).open_key().is_some() {
+                    // only while the panel still wants it: once another's picked there, it's that one's panel
+                    v.update(cx, |v, cx| {
+                        if v.wants() == Some(project.as_str()) {
+                            v.open_project(&project, cx)
+                        }
+                    });
+                    if v.read(cx).wants().is_none() {
                         self.panels.wants.remove(&key);
                     }
                 }
@@ -3646,6 +3674,52 @@ mod tests {
         assert_eq!(root.read_with(cx, |r, _| r.panels.count()), 2, "Reopen brings the closed panel back");
         act(&root, cx, "panels.focus_right");
         assert_eq!(thread(&root, cx), second, "with its thread");
+    }
+
+    /// A Project panel kept on VEL, opened while the projects are still loading: it waits for VEL (Loading…, not "Which
+    /// project?", so nothing can be picked there to be replaced), and the sync opens VEL's board once the board has it.
+    #[gpui::test]
+    fn a_kept_project_panel_waits_for_its_project_then_opens_it(cx: &mut TestAppContext) {
+        const SWIFT: &[u8] = include_bytes!("../tests/fixtures/swift_panels.json");
+        const ID: &str = "22222222-2222-4222-8222-222222222222";
+        let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        let (root, cx) = open_on(cx, fixture.clone());
+        // the Mac app's window with only its Project panel on VEL, kept
+        let mut kept = json(SWIFT);
+        kept["tree"] = serde_json::json!({"leaf": {"_0": {"id": ID, "content": {"project": "VEL", "kind": "project"}}}});
+        kept["focused"] = ID.into();
+        kept.as_object_mut().unwrap().remove("sides");
+        let file = temp("wants");
+        std::fs::write(&file, serde_json::to_vec(&kept).unwrap()).unwrap();
+        // at launch: no projects yet, core hasn't answered
+        *fixture.borrow_mut() = next_board::FixtureBoard::new().with_mode(next_board::FixtureMode::Empty);
+        fixture.borrow_mut().loads.insert("projects".into(), next_board::ListLoad::Loading);
+        let f = file.clone();
+        cx.update(|window, cx| root.update(cx, |r, cx| r.restore_panels(Store::File(f), window, cx)));
+        draw(cx);
+        let (key, v) = root.read_with(cx, |r, _| {
+            let key = r.panels.key_of(r.panels.tiles.focused).expect("the Project panel's key");
+            match r.panels.held.get(&key) {
+                Some(Panel::Project(v)) => (key, v.clone()),
+                _ => panic!("the kept panel is a Project panel"),
+            }
+        });
+        root.read_with(cx, |r, cx| {
+            assert_eq!(r.panels.wants.get(&key).map(String::as_str), Some("VEL"), "the panel waits for VEL");
+            let v = v.read(cx);
+            assert_eq!((v.open_key(), v.wants()), (None, Some("VEL")));
+            assert!(!v.choosing(), "it says it's loading, not Which project?");
+        });
+        // the projects come: the next sync opens VEL's board, and the panel wants nothing more
+        *fixture.borrow_mut() = next_board::FixtureBoard::new();
+        root.update(cx, |r, cx| r.open_wanted_projects(cx));
+        draw(cx);
+        root.update(cx, |r, cx| {
+            assert_eq!(v.read(cx).open_key(), Some("VEL"), "VEL's board, as it was kept");
+            assert!(r.panels.wants.is_empty());
+            assert_eq!(r.saved_panels(cx).tree.leaves()[0].content.as_ref().and_then(|c| c.get("project")).and_then(Value::as_str), Some("VEL"));
+        });
+        std::fs::remove_file(file).ok();
     }
 
     /// Several panels go up into the window's header, with no band over them (each names itself on its strip), and a

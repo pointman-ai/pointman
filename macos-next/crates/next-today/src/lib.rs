@@ -598,8 +598,52 @@ fn days_from_civil(y: i32, m: u32, d: u32) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// "Saturday 7 November", with the year when it isn't `this_year`'s
+/// A day written out as the Mac writes it, as Swift's Today does (Today.swift:357, `.dateTime.weekday(.wide).day()
+/// .month(.wide)` in the Mac's own locale): "Saturday, November 7" in the US, "Saturday 7 November" in Britain, with the
+/// year when it isn't `this_year`'s. Under test, and off the Mac, always `english_day`'s, so a test reads the same anywhere.
 pub fn long_day(day: &str, this_year: Option<i32>) -> String {
+    #[cfg(all(target_os = "macos", not(test)))]
+    if let Some(words) = mac_day(day, this_year, None) {
+        return words;
+    }
+    english_day(day, this_year)
+}
+
+/// `day` in the Mac's words: Foundation's date format for the template "EEEEMMMMd" (with "y" when the year differs from
+/// `this_year`) in `locale` (an identifier such as "en_US"), or the Mac's own locale when none. Each day's words are kept
+/// once worked out, since Today asks for them on every frame. None when `day` isn't a day.
+#[cfg(target_os = "macos")]
+pub fn mac_day(day: &str, this_year: Option<i32>, locale: Option<&str>) -> Option<String> {
+    use objc2_foundation::{NSDate, NSDateFormatter, NSLocale, NSString, NSTimeZone};
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    /// a day's words kept by the day, the year shown (when it isn't this one) and the locale asked for
+    type Key = (String, Option<i32>, Option<String>);
+    thread_local! {
+        static KEPT: RefCell<HashMap<Key, String>> = RefCell::new(HashMap::new());
+    }
+    let (y, m, d) = parse_day(day)?;
+    let key = (day.to_string(), this_year.filter(|t| *t != y), locale.map(str::to_string));
+    if let Some(words) = KEPT.with(|k| k.borrow().get(&key).cloned()) {
+        return Some(words);
+    }
+    let f = NSDateFormatter::new();
+    let loc = match locale {
+        Some(id) => NSLocale::localeWithLocaleIdentifier(&NSString::from_str(id)),
+        None => NSLocale::currentLocale(),
+    };
+    f.setLocale(Some(&loc));
+    // the day's noon in UTC, read in UTC, so no time zone moves it to the day before or after
+    f.setTimeZone(Some(&NSTimeZone::timeZoneForSecondsFromGMT(0)));
+    f.setLocalizedDateFormatFromTemplate(&NSString::from_str(if key.1.is_some() { "yEEEEMMMMd" } else { "EEEEMMMMd" }));
+    let at = NSDate::dateWithTimeIntervalSince1970((days_from_civil(y, m, d) * 86_400 + 43_200) as f64);
+    let words = f.stringFromDate(&at).to_string();
+    KEPT.with(|k| k.borrow_mut().insert(key, words.clone()));
+    Some(words)
+}
+
+/// "Saturday 7 November", with the year when it isn't `this_year`'s: Today's day in English, day before month
+pub fn english_day(day: &str, this_year: Option<i32>) -> String {
     let Some((y, m, d)) = parse_day(day) else { return day.to_string() };
     let weekday = WEEKDAYS[(days_from_civil(y, m, d) + 4).rem_euclid(7) as usize];
     let base = format!("{weekday} {d} {}", MONTHS[m as usize - 1]);
@@ -623,6 +667,81 @@ pub fn day_counts(d: &TodoDay) -> String {
         .flatten()
         .collect::<Vec<_>>()
         .join(" · ")
+}
+
+// ---- the summary: plain counts, a ring only for Nodes
+
+/// The count with a whole to be part of (2 of 3 online), so the one that keeps its ring: the machines', as its link
+/// says (each of the summary's counts links where it's about).
+pub fn is_nodes(c: &pb::Chart) -> bool {
+    c.link.as_deref().is_some_and(|l| l.starts_with("messageboard://machines"))
+}
+
+/// The summary's counts in core's order: the charts in its section's blocks (a row of them, `rings`).
+pub fn summary_charts(s: &pb::TodaySection) -> Vec<pb::Chart> {
+    fn walk(lines: &[Line], out: &mut Vec<pb::Chart>) {
+        for l in lines {
+            match l {
+                Line::Chart(_, c) => out.push(c.clone()),
+                Line::Stack { children, .. } => walk(children, out),
+                _ => {}
+            }
+        }
+    }
+    let mut out = vec![];
+    walk(&content::blocks_view(&s.blocks), &mut out);
+    out
+}
+
+/// A count's number as the ring writes it, and the colour it's in: its tone when there's something to count (as a
+/// ring lights its dots), else the secondary colour, as a ring at nought is all unlit.
+fn count_number(c: &pb::Chart, p: &Palette) -> (String, gpui::Rgba) {
+    let (v, _) = pane_blocks::stat_value(c);
+    let f = c.encoding.as_option().and_then(|e| e.y.as_option()).and_then(|y| y.format.as_option());
+    let shown = v.map(|v| next_posts::fmt::number(v, f)).unwrap_or_else(|| "–".into());
+    let t = c.tone.to_i32();
+    let tone = if t == 0 { p.accent } else { next_posts::blocks::tone_color(p, t) };
+    (shown, if v.unwrap_or(0.0) > 0.0 { tone } else { p.dim })
+}
+
+/// Today's summary (VEL-75's c): Needs you, Asked and Agents as their numbers alone, in their tone, each as tall as
+/// Nodes' ring so the numbers sit level with its middle; Nodes keeps its ring (next-panes' `ring`). Each count's name
+/// and its line under it, centred. The counts share the row equally; where their names don't all fit on one line (a
+/// narrow panel, a large zoom) the row wraps, two by two or one under another, and a name is never cut. Every size
+/// here is its own (no share of the row with an aspect ratio), so the row comes out the same in every frame.
+fn summary(charts: &[pb::Chart], p: &Palette, key: &str) -> AnyElement {
+    let mut row = div().flex().flex_wrap().items_start().gap(pt(Space::S));
+    for (i, c) in charts.iter().enumerate() {
+        // each count an equal share of its line (a basis of nought points), but never narrower than its words (no
+        // min_w_0: its least width is its content's), so the row wraps rather than cutting a name
+        let item = div().flex_grow().flex_shrink().flex_basis(gpui::px(0.));
+        if is_nodes(c) {
+            row = row.child(item.child(pane_blocks::ring(c, p, SharedString::from(format!("{key}-ring-{i}")))));
+            continue;
+        }
+        let (shown, color) = count_number(c, p);
+        let number = div()
+            .h(pt(pane_blocks::RING_SIDE))
+            .flex()
+            .items_center()
+            .justify_center()
+            .typed(TypeStyle::LargeTitle, p)
+            .font_weight(FontWeight::NORMAL)
+            .text_color(color)
+            .child(shown);
+        row = row.child(
+            item.flex().flex_col().items_center().gap(pt(Space::XS)).child(number).child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(gpui::px(2.))
+                    .child(div().whitespace_nowrap().typed(TypeStyle::Subheadline, p).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(c.title.clone()))
+                    .children(pane_blocks::ring_detail(c).map(|d| div().text_center().typed(TypeStyle::Caption, p).text_color(p.dim).child(d))),
+            ),
+        );
+    }
+    row.into_any_element()
 }
 
 // ---- drawing
@@ -1024,6 +1143,11 @@ impl Render for TodayView {
                 && let Some(c) = today::checklist(s, TODOS)
             {
                 sec = sec.child(self.checklist_el(c, window, cx));
+            } else if s.id == "rings" {
+                // the summary, its block's node where next-panes would track it (its words are the row's, as before)
+                let key = format!("today-{}", s.id);
+                let row = summary(&summary_charts(s), &p, &key);
+                sec = sec.child(div().relative().child(track(&self.rects, A_BLOCK0 + 30 * si as u64)).child(row));
             } else {
                 let lines = content::blocks_view(&s.blocks);
                 let key = format!("today-{}", s.id);
