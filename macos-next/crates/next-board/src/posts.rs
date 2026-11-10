@@ -1,0 +1,336 @@
+//! Answering an ask, and your own posts' edit and delete (VEL-83), as the Swift app makes them:
+//!   - a decision's option tapped: AnswerDecision {decision, choice} (BoardV1+Board.swift's `answer`): core posts your
+//!     answer in the thread as your reply and answers with the decision now. The card shows it answered at once (by
+//!     you, that option ticked, its buttons quiet), and core's decision in its place once it answers.
+//!   - Edit…: UpdatePost {post, blocks} (`edit`): the post's first text block takes the new words (one put first when
+//!     its first block isn't plain text: a heading, a chart), its other blocks kept as they are.
+//!   - Delete: DeletePost {post} (`delete`), only once you've said yes to "Delete this post?".
+//!
+//! Edit… and Delete are on your own posts only (MessageViews.swift's PostMenu: `mine && open && !isDailies`). One core
+//! turns down is put back, and its line waits in `take_refused`.
+
+use serde_json::{Value, json};
+
+use crate::{Post, pb};
+use pb::__buffa::oneof::block::Family;
+
+/// The starts of a turned-down write's line, as Swift's notices say them (ThreadView.swift's `save`, `remove`; the
+/// DecisionCard's failure line). Not "Couldn't delete": that's a workflow's line (workflow_writes::DELETE_REFUSED).
+pub const ANSWER_REFUSED: &str = "Couldn't answer";
+pub const EDIT_REFUSED: &str = "Couldn't save the edit";
+pub const REMOVE_REFUSED: &str = "Couldn't remove the post";
+
+/// What Delete asks first (ThreadView.swift's alert), and its detail.
+pub const DELETE_ASK: &str = "Delete this post?";
+pub const DELETE_DETAIL: &str = "It can't be undone.";
+
+/// Whether `post` is yours: its author is you, by id where the board knows yours, else by handle (the fixture's
+/// posts name their authors by handle). A deleted post isn't in core's answers at all.
+pub fn is_mine(post: &Post, me: &str, me_id: Option<&str>) -> bool {
+    let Some(a) = post.author.as_option() else { return false };
+    let by_id = me_id.is_some_and(|id| !id.is_empty() && a.id == id);
+    let by_name = !me.is_empty() && a.name == me;
+    by_id || by_name
+}
+
+/// The words Edit… starts from: the post's first text block, when it's plain text (Swift's EditPostSheet opens on
+/// the post's body); "" when it starts with something else.
+pub fn editable_text(post: &Post) -> String {
+    match post.blocks.first().and_then(|b| b.family.as_ref()) {
+        Some(Family::Text(t)) if t.heading.as_option().is_none() => t.markdown.clone(),
+        _ => String::new(),
+    }
+}
+
+/// The post with `text` as its words, as Swift's `edit` makes its blocks: the first block takes them when it's plain
+/// text, else a text block goes first; every other block is kept.
+pub fn edited(post: &Post, text: &str) -> Post {
+    let mut p = post.clone();
+    match p.blocks.first_mut().and_then(|b| b.family.as_mut()) {
+        Some(Family::Text(t)) if t.heading.as_option().is_none() => t.markdown = text.to_string(),
+        _ => p.blocks.insert(0, pb::Block { family: Some(Family::Text(Box::new(pb::Text { markdown: text.to_string(), ..Default::default() }))), ..Default::default() }),
+    }
+    p
+}
+
+/// UpdatePost's request: every block, as the post now has them.
+pub fn edit_request(post: &Post) -> Value {
+    let blocks = serde_json::to_value(&post.blocks).unwrap_or_else(|_| json!([]));
+    json!({"post": {"id": post.id}, "blocks": blocks})
+}
+
+/// DeletePost's request.
+pub fn delete_request(post: &str) -> Value {
+    json!({"post": {"id": post}})
+}
+
+/// AnswerDecision's request: the option (from 1), or your own words.
+pub fn answer_request(post: &str, choice: Option<i32>, text: Option<&str>) -> Value {
+    let mut req = json!({"decision": {"id": post}});
+    match (choice, text) {
+        (Some(n), _) => req["choice"] = json!(n),
+        (None, Some(t)) => req["text"] = json!(t),
+        (None, None) => {}
+    }
+    req
+}
+
+/// The open decision a post asks, its block's index: an ask of options (`choice`) still open.
+pub fn open_decision(post: &Post) -> Option<usize> {
+    post.blocks.iter().position(|b| match &b.family {
+        Some(Family::Ask(a)) => a.state == pb::ask::State::STATE_OPEN && matches!(a.kind, Some(pb::__buffa::oneof::ask::Kind::Choice(_))),
+        _ => false,
+    })
+}
+
+/// Why a post's ask can't be answered from here, in words for the status line: answered already, or a kind this
+/// doesn't answer yet (a session's question goes signed through AnswerQuestion, a permission through Approve).
+pub fn why_not(post: &Post) -> &'static str {
+    use pb::__buffa::oneof::ask::Kind;
+    match ask_of(post) {
+        None => "That post asks nothing",
+        Some(a) if a.state != pb::ask::State::STATE_OPEN => "That's been answered already",
+        Some(a) => match a.kind {
+            Some(Kind::Question(_)) => "Answer a session's question in its terminal: Next doesn't sign answers yet",
+            Some(Kind::Permission(_)) => "Approve a permission in the Mac app: Next doesn't sign approvals yet",
+            _ => "That can't be answered from here",
+        },
+    }
+}
+
+/// The post with its decision answered by `me` as it shows before core says so: answered, the option ticked (its
+/// words as core keeps them: the option's label), how: a tap. None: it asks no open decision, or there's no such option.
+pub fn answered(post: &Post, choice: Option<i32>, text: Option<&str>, me: &pb::MemberRef) -> Option<Post> {
+    let ix = open_decision(post)?;
+    let mut p = post.clone();
+    let Some(Family::Ask(a)) = p.blocks[ix].family.as_mut() else { return None };
+    let label = match (&a.kind, choice) {
+        (Some(pb::__buffa::oneof::ask::Kind::Choice(c)), Some(n)) => Some(c.options.get(usize::try_from(n - 1).ok()?)?.clone()),
+        _ => text.map(str::to_string),
+    };
+    a.state = pb::ask::State::STATE_ANSWERED.into();
+    a.answer = pb::ask::Answer { by: me.clone().into(), choice, text: label, how: pb::ask::answer::How::HOW_ANSWER.into(), ..Default::default() }.into();
+    Some(p)
+}
+
+/// The post with core's decision in place of its ask (AnswerDecision's `ask`): as core has it now.
+pub fn with_ask(post: &Post, ask: pb::Ask) -> Post {
+    let mut p = post.clone();
+    if let Some(b) = p.blocks.iter_mut().find(|b| matches!(b.family, Some(Family::Ask(_)))) {
+        b.family = Some(Family::Ask(Box::new(ask)));
+    }
+    p
+}
+
+/// The decision a post asks, as it is (its first ask block).
+pub fn ask_of(post: &Post) -> Option<&pb::Ask> {
+    post.blocks.iter().find_map(|b| match &b.family {
+        Some(Family::Ask(a)) => Some(&**a),
+        _ => None,
+    })
+}
+
+/// The reply core posts for your answer, as it shows before core's own: your words, answering the decision's post
+/// (DecisionCard's answer goes in the thread as your reply). The fixture keeps it; a live board takes core's.
+pub fn answer_reply(post: &Post, id: &str, words: &str, me: &pb::MemberRef) -> Post {
+    let mut p = Post {
+        id: id.to_string(),
+        thread: post.thread.clone(),
+        author: me.clone().into(),
+        reply_to: pb::PostRef { id: post.id.clone(), ..Default::default() }.into(),
+        ..Default::default()
+    };
+    p.blocks.push(pb::Block { family: Some(Family::Text(Box::new(pb::Text { markdown: words.to_string(), ..Default::default() }))), ..Default::default() });
+    p
+}
+
+// ---- the fixture's own: core's answers, kept in its threads and side threads
+
+impl crate::FixtureBoard {
+    /// you, as the fixture's posts name you
+    fn you(&self) -> pb::MemberRef {
+        use crate::Board;
+        pb::MemberRef { id: "mem_2".into(), name: self.me(), ..Default::default() }
+    }
+
+    /// a post wherever the fixture has it: a thread's main stream, a side thread
+    fn post_anywhere(&self, post: &str) -> Option<Post> {
+        self.posts.iter().flat_map(|(_, l)| l.iter()).chain(self.sides.iter().flat_map(|(_, _, l)| l.iter())).find(|p| p.id == post).cloned()
+    }
+
+    /// Each post the fixture has, wherever it is (a thread's main stream, a side thread), to change in place.
+    fn each_post(&mut self, mut f: impl FnMut(&mut Vec<Post>)) {
+        for (_, list) in self.posts.iter_mut() {
+            f(std::sync::Arc::make_mut(list));
+        }
+        for (_, _, list) in self.sides.iter_mut() {
+            f(list);
+        }
+    }
+
+    /// The first open decision in the fixture's threads: (its thread, its post), for tests and scenarios.
+    pub fn first_open_decision(&self) -> Option<(String, String)> {
+        self.posts.iter().find_map(|(t, l)| l.iter().find(|p| open_decision(p).is_some()).map(|p| (t.clone(), p.id.clone())))
+    }
+
+    pub(crate) fn fixture_answer(&mut self, post: &str, choice: Option<i32>, text: Option<&str>) -> Result<(), String> {
+        let me = self.you();
+        let p = self.post_anywhere(post).ok_or("That post isn't here")?;
+        let now = answered(&p, choice, text, &me).ok_or_else(|| why_not(&p))?;
+        let words = ask_of(&now).and_then(|a| a.answer.as_option()).and_then(|a| a.text.clone()).unwrap_or_default();
+        self.each_post(|l| {
+            if let Some(slot) = l.iter_mut().find(|x| x.id == post) {
+                *slot = now.clone();
+            }
+        });
+        // your answer, posted as your reply to it (core's AnswerDecision posts it)
+        self.next_post += 1;
+        let reply = answer_reply(&p, &format!("post_{}", self.next_post), &words, &me);
+        self.arrive(reply);
+        self.changes += 1;
+        Ok(())
+    }
+
+    pub(crate) fn fixture_edit(&mut self, post: &str, text: &str) -> Result<(), String> {
+        use crate::Board;
+        let p = self.post_anywhere(post).ok_or("That post isn't here")?;
+        if !self.is_mine(&p) {
+            return Err("You can only edit your own posts".into());
+        }
+        let now = edited(&p, text);
+        self.each_post(|l| {
+            if let Some(slot) = l.iter_mut().find(|x| x.id == post) {
+                *slot = now.clone();
+            }
+        });
+        self.changes += 1;
+        Ok(())
+    }
+
+    pub(crate) fn fixture_delete(&mut self, post: &str) -> Result<(), String> {
+        use crate::Board;
+        let p = self.post_anywhere(post).ok_or("That post isn't here")?;
+        if !self.is_mine(&p) {
+            return Err("You can only delete your own posts".into());
+        }
+        self.each_post(|l| l.retain(|x| x.id != post));
+        self.changes += 1;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Board, FixtureBoard, from};
+
+    fn me() -> pb::MemberRef {
+        pb::MemberRef { id: "mem_2".into(), name: "james".into(), ..Default::default() }
+    }
+
+    fn post(v: Value) -> Post {
+        from(v)
+    }
+
+    fn decision() -> Post {
+        post(json!({"id": "post_7", "thread": {"id": "thr_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [
+            {"text": {"markdown": "Which?"}},
+            {"ask": {"state": "STATE_OPEN", "asker": {"id": "mem_5", "name": "velocity"}, "decides": [{"id": "mem_2", "name": "james"}],
+                     "choice": {"options": ["Now", "Later"], "pick": 1}}}]}))
+    }
+
+    /// Yours by id when the board knows it, else by handle; someone else's, or one with no author, isn't.
+    #[test]
+    fn a_post_is_yours_by_your_id_or_your_handle() {
+        let mine = post(json!({"id": "post_1", "author": {"id": "mem_2", "name": "james"}}));
+        assert!(is_mine(&mine, "james", Some("mem_2")));
+        assert!(is_mine(&mine, "james", None), "the fixture's: by handle");
+        assert!(is_mine(&mine, "", Some("mem_2")), "by id alone");
+        assert!(!is_mine(&mine, "velocity", Some("mem_5")));
+        assert!(!is_mine(&decision(), "james", Some("mem_2")), "velocity's");
+        assert!(!is_mine(&post(json!({"id": "post_1"})), "james", Some("mem_2")), "no author");
+        assert!(!is_mine(&mine, "", Some("")), "nobody known");
+    }
+
+    /// Swift's `edit`: the first block's words replaced when it's plain text, its other blocks kept; a heading or
+    /// another kind first gets a text block before it.
+    #[test]
+    fn an_edit_replaces_the_first_plain_text_block_and_keeps_the_rest_as_swifts() {
+        let p = decision();
+        assert_eq!(editable_text(&p), "Which?");
+        let e = edited(&p, "Which one?");
+        assert_eq!(e.blocks.len(), 2);
+        assert_eq!(editable_text(&e), "Which one?");
+        assert!(ask_of(&e).is_some(), "the ask kept");
+        let req = edit_request(&e);
+        assert_eq!(req["post"]["id"], json!("post_7"));
+        assert_eq!(req["blocks"][0]["text"]["markdown"], json!("Which one?"));
+        assert!(req["blocks"][1]["ask"].is_object(), "every block goes back: {req}");
+        // a heading first: a text block goes before it
+        let h = post(json!({"id": "post_8", "blocks": [{"text": {"markdown": "Release", "heading": {"level": 2}}}]}));
+        assert_eq!(editable_text(&h), "");
+        let e = edited(&h, "Notes");
+        assert_eq!(e.blocks.len(), 2);
+        assert_eq!(editable_text(&e), "Notes");
+        let Some(Family::Text(t)) = &e.blocks[1].family else { panic!("the heading kept") };
+        assert_eq!(t.markdown, "Release");
+        // no blocks at all: one
+        assert_eq!(edited(&post(json!({"id": "post_9"})), "hi").blocks.len(), 1);
+    }
+
+    /// AnswerDecision as Swift sends it: the decision's post, and the option from 1 or your own words.
+    #[test]
+    fn the_answers_request_names_the_decision_and_the_option_or_your_words() {
+        assert_eq!(answer_request("post_7", Some(2), None), json!({"decision": {"id": "post_7"}, "choice": 2}));
+        assert_eq!(answer_request("post_7", None, Some("neither")), json!({"decision": {"id": "post_7"}, "text": "neither"}));
+        assert_eq!(delete_request("post_7"), json!({"post": {"id": "post_7"}}));
+    }
+
+    /// Answered as it shows at once: by you, that option and its words, how: a tap; a decision answered already, an
+    /// option past the last, or a post with no decision isn't.
+    #[test]
+    fn a_decision_shows_answered_by_you_with_the_option_you_picked() {
+        let p = answered(&decision(), Some(2), None, &me()).expect("open");
+        let a = ask_of(&p).unwrap();
+        assert_eq!(a.state, pb::ask::State::STATE_ANSWERED);
+        let ans = a.answer.as_option().unwrap();
+        assert_eq!((ans.choice, ans.text.as_deref(), ans.by.as_option().map(|m| m.id.as_str())), (Some(2), Some("Later"), Some("mem_2")));
+        assert_eq!(ans.how, pb::ask::answer::How::HOW_ANSWER);
+        assert!(answered(&p, Some(1), None, &me()).is_none(), "answered already");
+        assert!(answered(&decision(), Some(3), None, &me()).is_none(), "no third option");
+        assert!(answered(&decision(), Some(0), None, &me()).is_none(), "options are from 1");
+        assert!(answered(&post(json!({"id": "post_1", "blocks": [{"text": {"markdown": "hi"}}]})), Some(1), None, &me()).is_none());
+        let words = answered(&decision(), None, Some("Neither"), &me()).unwrap();
+        assert_eq!(ask_of(&words).unwrap().answer.as_option().unwrap().text.as_deref(), Some("Neither"));
+        // core's decision in its place
+        let core: pb::Ask = from(json!({"state": "STATE_SETTLED", "choice": {"options": ["Now", "Later"]}}));
+        assert_eq!(ask_of(&with_ask(&p, core)).unwrap().state, pb::ask::State::STATE_SETTLED);
+    }
+
+    /// The fixture: an answer marks its decision answered and posts your words as a reply to it; an edit and a
+    /// delete change only your own posts.
+    #[test]
+    fn the_fixture_answers_edits_and_deletes_as_core_would() {
+        let mut b = FixtureBoard::new();
+        let (thread, post) = b.first_open_decision().expect("the fixture has an open decision");
+        let before = b.posts(&thread).len();
+        b.answer_ask(&post, Some(1), None).unwrap();
+        let after = b.posts(&thread);
+        let p = after.iter().find(|p| p.id == post).unwrap();
+        assert_eq!(ask_of(p).unwrap().state, pb::ask::State::STATE_ANSWERED);
+        assert_eq!(after.len(), before + 1, "your answer, posted");
+        let reply = after.last().unwrap();
+        assert_eq!(reply.reply_to.as_option().map(|r| r.id.as_str()), Some(post.as_str()));
+        assert!(b.is_mine(reply));
+        assert_eq!(b.answer_ask(&post, Some(1), None), Err("That's been answered already".into()));
+        // your reply edited, then deleted; someone else's post refused
+        let id = reply.id.clone();
+        b.edit_post(&id, "Now, please").unwrap();
+        assert_eq!(editable_text(b.posts(&thread).iter().find(|p| p.id == id).unwrap()), "Now, please");
+        assert!(b.edit_post(&post, "mine now").is_err(), "velocity's post");
+        assert!(b.delete_post(&post).is_err(), "velocity's post");
+        b.delete_post(&id).unwrap();
+        assert!(b.posts(&thread).iter().all(|p| p.id != id));
+        assert!(b.delete_post(&id).is_err(), "gone");
+    }
+}

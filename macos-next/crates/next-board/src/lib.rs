@@ -33,6 +33,7 @@ pub mod mcp_writes;
 
 pub mod pane_input;
 pub mod pins;
+pub mod posts;
 pub mod reactions;
 pub mod search;
 pub mod task_writes;
@@ -1167,6 +1168,27 @@ pub trait Board {
     /// (`/media/…`) on the board's address, a whole one as it is. None: a path, and no address to put it on.
     fn web_url(&self, url: &str) -> Option<String> {
         file_writes::absolute(&self.connection().board, url)
+    }
+
+    // dd-posts (VEL-83; posts.rs): answering a decision, and your own posts' Edit… and Delete. Each shows at once and
+    // core is told after; one core turns down is put back, its line in `take_refused`. An Err: nothing changed or sent.
+
+    /// whether a post is yours, for its Edit… and Delete (by handle here; a live board knows your id)
+    fn is_mine(&self, post: &Post) -> bool {
+        posts::is_mine(post, &self.me(), None)
+    }
+    /// Answers a post's open decision with an option (from 1) or your own words (AnswerDecision, Swift's `answer`):
+    /// answered by you at once, then core's decision in its place and your answer posted as your reply
+    fn answer_ask(&mut self, _post: &str, _choice: Option<i32>, _text: Option<&str>) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Your post's words changed (UpdatePost, Swift's `edit`: its first text block, its other blocks kept)
+    fn edit_post(&mut self, _post: &str, _text: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Your post deleted (DeletePost), gone from its thread at once; asked first by the window ("Delete this post?")
+    fn delete_post(&mut self, _post: &str) -> Result<(), String> {
+        Err(writes::CANT.into())
     }
 }
 
@@ -2667,6 +2689,17 @@ impl Board for FixtureBoard {
 
     fn workflow_schema(&self) -> WorkflowSchema {
         workflows::fixture().schema.clone()
+    }
+
+    // dd-posts (posts.rs)
+    fn answer_ask(&mut self, post: &str, choice: Option<i32>, text: Option<&str>) -> Result<(), String> {
+        self.fixture_answer(post, choice, text)
+    }
+    fn edit_post(&mut self, post: &str, text: &str) -> Result<(), String> {
+        self.fixture_edit(post, text)
+    }
+    fn delete_post(&mut self, post: &str) -> Result<(), String> {
+        self.fixture_delete(post)
     }
 }
 
