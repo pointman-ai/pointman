@@ -814,7 +814,7 @@ g_updates_prompt() {
 # stills (VEL-76): with POINTMAN_NEXT_STILLS=<dir>, a SIGUSR1 has each open window write a still of itself there,
 # <window>-<unix ms>.png, and print "still: <path>", with no Screen Recording and no focus taken (the Swift keys-smoke's
 # capture(), main.swift:67). Only this scenario's app starts with it. (No GPUI twin: a test's window has no window server;
-# app/src/stills.rs tests the names, the signal's pipe and the PNG writer.)
+# app/src/stills.rs tests the names, the signal's pipe, the PNG writer, the .part rename and a round per frame.)
 still_count() { find "$work/stills" -name '*.png' 2>/dev/null | wc -l | tr -d ' '; }
 wait_stills() {
     local want="$1"
@@ -851,6 +851,45 @@ if len(colours) < 16:
     sys.exit(1)
 PY
 }
+# The main window's stills' unix ms, oldest first, one a line.
+main_still_ms() { find "$work/stills" -name 'pointman-next-*.png' 2>/dev/null | sed -n 's/.*-\([0-9]\{13\}\)\.png$/\1/p' | sort -n; }
+# A burst, as thread-stills.sh sends it: 4 SIGUSR1s 60, 90 and 150 ms apart (each sent at its time, spun to, as a busy
+# Mac's sleep runs long). Each is a still of its own, named for when its signal came: each one's ms after the first's
+# within 40 ms of its signal's after the first signal, not queued behind the PNG before it.
+burst_follows_gaps() {
+    local before sent got
+    before="$(main_still_ms | wc -l | tr -d ' ')"
+    sent="$(python3 -I -c '
+import os, signal, sys, time
+pid, start, at, sent = int(sys.argv[1]), time.time(), 0.0, []
+for gap in (0, 0.06, 0.09, 0.15):
+    at += gap
+    while time.time() < start + at:
+        pass
+    sent.append(time.time() * 1000)
+    os.kill(pid, signal.SIGUSR1)
+print(" ".join(f"{s:.1f}" for s in sent))
+' "$pid")"
+    for _ in $(seq 1 40); do
+        [[ "$(main_still_ms | wc -l | tr -d ' ')" -ge $((before + 4)) ]] && break
+        sleep 0.1
+    done
+    sleep 0.3
+    got="$(main_still_ms | tail -n +$((before + 1)) | tr '\n' ' ')"
+    python3 -I -c '
+import sys
+sent = [float(s) for s in sys.argv[1].split()]
+got = [int(g) for g in sys.argv[2].split()]
+signals = [round(s - sent[0]) for s in sent]
+stills = [g - got[0] for g in got]
+if len(got) != len(sent):
+    print(f"  {len(got)} stills for {len(sent)} signals (at {signals} ms): named at {stills} ms")
+    sys.exit(1)
+if any(abs(s - g) > 40 for s, g in zip(signals, stills)):
+    print(f"  signals at {signals} ms, but the stills named at {stills} ms")
+    sys.exit(1)
+' "$sent" "$got"
+}
 g_stills_on_sigusr1() {
     local keys main before settings
     keys="$(focused)"
@@ -861,6 +900,9 @@ g_stills_on_sigusr1() {
     ok "its path printed" grep -qF "still: $main" "$work/app.log"
     ok "it isn't blank" not_blank "$main"
     ok "the app runs on, the keys where they were" eq "$(kill -0 "$pid" && focused)" "$keys"
+    ok "4 signals 60, 90 and 150 ms apart: 4 stills, named 60, 90 and 150 ms apart (±40 ms)" burst_follows_gaps
+    ok "each written as a .part, then renamed: none left" eq "$(find "$work/stills" -name '*.part' | wc -l | tr -d ' ')" 0
+    ok "the app runs on after the burst" kill -0 "$pid"
     key "cmd+,"
     sleep 1
     before="$(still_count)"

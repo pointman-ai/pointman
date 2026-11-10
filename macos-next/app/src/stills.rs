@@ -4,7 +4,9 @@
 //! (macos/Tools/keys-smoke/main.swift:67) takes its stills so. Nothing activates, takes focus or moves.
 //!
 //! The signal only writes a byte to a pipe (all a handler may do); a thread reading the pipe wakes a task on the main
-//! thread, which takes the stills within a frame or two of the signal.
+//! thread, which lists the windows and stamps the time within a frame or two of the signal. Each window's capture and
+//! its PNG are made off the main thread, so the windows go on drawing: signals 60 ms apart are stills 60 ms apart, each
+//! of its own frame. A PNG is written as `<name>.part` and renamed once it's whole, so a `.png` is never half of one.
 
 use std::path::{Path, PathBuf};
 
@@ -12,6 +14,9 @@ use gpui::App;
 
 /// The variable that names the folder.
 pub const ENV: &str = "POINTMAN_NEXT_STILLS";
+
+/// A frame at 60 Hz, near enough: a signal within it of the last round's is of the same frame, and is that round's.
+pub const FRAME_MS: u128 = 16;
 
 /// The folder the stills go in, from `POINTMAN_NEXT_STILLS`: None when unset or empty, and then a `SIGUSR1` is left as
 /// it was (it ends the app).
@@ -46,7 +51,9 @@ pub fn names(titles: &[String], unix_ms: u128) -> Vec<String> {
 }
 
 /// From now on each `SIGUSR1` takes a still of every open window into `dir` (main.rs calls it once, at launch, when
-/// `POINTMAN_NEXT_STILLS` names one). A signal while one is being taken is one more after it, not one each.
+/// `POINTMAN_NEXT_STILLS` names one). A burst inside one frame is one round: the signals waiting when the main thread
+/// gets to them, and any within `FRAME_MS` of the last round. The main thread only lists the windows and stamps the
+/// time; the stills are made off it, so the windows go on drawing between one round and the next.
 pub fn listen(dir: PathBuf, cx: &mut App) {
     #[cfg(target_os = "macos")]
     {
@@ -59,12 +66,17 @@ pub fn listen(dir: PathBuf, cx: &mut App) {
             }
         };
         cx.spawn(async move |cx| {
+            let mut last = None;
             while signals.next().await.is_some() {
                 // a burst of signals is one round
                 while signals.try_recv().is_ok() {}
-                if cx.update(|cx| take(&dir, cx)).is_err() {
-                    return;
+                let Ok(round) = cx.update(Round::now) else { return };
+                if !round.follows(last) {
+                    continue;
                 }
+                last = Some(round.ms);
+                let dir = dir.clone();
+                cx.background_executor().spawn(async move { round.write(&dir) }).detach();
             }
         })
         .detach();
@@ -76,44 +88,80 @@ pub fn listen(dir: PathBuf, cx: &mut App) {
     }
 }
 
-/// One round: every open window of the app, each to its own file, its path printed (or why it isn't).
-pub fn take(dir: &Path, cx: &mut App) -> Vec<PathBuf> {
-    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
-    let mut shots: Vec<(String, isize)> = Vec::new();
-    for handle in cx.windows() {
-        let _ = handle.update(cx, |_, window, _| {
-            #[cfg(target_os = "macos")]
-            if let Some(shot) = native::window_of(window) {
-                shots.push(shot);
-            }
-            #[cfg(not(target_os = "macos"))]
-            let _ = window;
-        });
-    }
-    if shots.is_empty() {
-        return Vec::new();
-    }
-    if let Err(e) = std::fs::create_dir_all(dir) {
-        eprintln!("still: {}: {e}", dir.display());
-        return Vec::new();
-    }
-    let titles: Vec<String> = shots.iter().map(|(t, _)| t.clone()).collect();
-    let mut written = Vec::new();
-    for ((_, number), name) in shots.iter().zip(names(&titles, ms)) {
-        let path = dir.join(name);
-        #[cfg(target_os = "macos")]
-        let done = native::write_png(*number, &path);
-        #[cfg(not(target_os = "macos"))]
-        let done: Result<(), String> = { let _ = number; Err("the Mac's only".into()) };
-        match done {
-            Ok(()) => {
-                println!("still: {}", path.display());
-                written.push(path);
-            }
-            Err(e) => eprintln!("still: {}: {e}", path.display()),
+/// One round of stills: when the signal was taken (unix ms, the stills' names) and the app's windows on screen then,
+/// each its title and its number with the window server.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Round {
+    pub ms: u128,
+    pub windows: Vec<(String, isize)>,
+}
+
+impl Round {
+    /// The main thread's part: the time and the windows, nothing captured or written (a test's windows have no
+    /// NSWindow: none).
+    pub fn now(cx: &mut App) -> Round {
+        let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+        let mut windows: Vec<(String, isize)> = Vec::new();
+        for handle in cx.windows() {
+            let _ = handle.update(cx, |_, window, _| {
+                #[cfg(target_os = "macos")]
+                if let Some(shot) = native::window_of(window) {
+                    windows.push(shot);
+                }
+                #[cfg(not(target_os = "macos"))]
+                let _ = window;
+            });
         }
+        Round { ms, windows }
     }
-    written
+
+    /// Whether this round has stills to take after the last one, taken at `last`: none with no window on screen, and
+    /// none within a frame of the last (the same frame again; in the same ms, the last's names too).
+    pub fn follows(&self, last: Option<u128>) -> bool {
+        !self.windows.is_empty() && last.is_none_or(|l| self.ms.abs_diff(l) >= FRAME_MS)
+    }
+
+    /// The rest, off the main thread: each window captured as the window server has it now and written to `dir`, its
+    /// path printed once it's whole (or why it isn't). No window makes no folder.
+    pub fn write(&self, dir: &Path) -> Vec<PathBuf> {
+        if self.windows.is_empty() {
+            return Vec::new();
+        }
+        if let Err(e) = std::fs::create_dir_all(dir) {
+            eprintln!("still: {}: {e}", dir.display());
+            return Vec::new();
+        }
+        let titles: Vec<String> = self.windows.iter().map(|(t, _)| t.clone()).collect();
+        let mut written = Vec::new();
+        for ((_, number), name) in self.windows.iter().zip(names(&titles, self.ms)) {
+            let path = dir.join(name);
+            #[cfg(target_os = "macos")]
+            let done = native::write_png(*number, &path);
+            #[cfg(not(target_os = "macos"))]
+            let done: Result<(), String> = { let _ = number; Err("the Mac's only".into()) };
+            match done {
+                Ok(()) => {
+                    println!("still: {}", path.display());
+                    written.push(path);
+                }
+                Err(e) => eprintln!("still: {}: {e}", path.display()),
+            }
+        }
+        written
+    }
+}
+
+/// `path` written whole or not at all: `write` makes `<path>.part`, which is then renamed to `path`, so a reader waiting
+/// for a `.png` never copies half of one. When either fails the part is removed.
+pub fn whole(path: &Path, write: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
+    let mut part = path.as_os_str().to_owned();
+    part.push(".part");
+    let part = PathBuf::from(part);
+    let done = write(&part).and_then(|()| std::fs::rename(&part, path).map_err(|e| format!("renaming its .part: {e}")));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    done
 }
 
 #[cfg(target_os = "macos")]
@@ -260,7 +308,8 @@ mod native {
         (sym != 0).then(|| unsafe { std::mem::transmute::<usize, Create>(sym) })
     }
 
-    /// The window as the window server draws it, written to `path` as a PNG.
+    /// The window as the window server draws it, written to `path` as a PNG (through `<path>.part`). Any thread: the
+    /// window server's call and ImageIO need no main thread.
     pub fn write_png(number: isize, path: &Path) -> Result<(), String> {
         let create = create().ok_or("no CGWindowListCreateImage in CoreGraphics")?;
         let number = u32::try_from(number).map_err(|_| format!("window number {number}"))?;
@@ -270,7 +319,7 @@ mod native {
             if image.is_null() {
                 return Err(format!("the window server gave no image of window {number}"));
             }
-            let done = write_image(image, path);
+            let done = super::whole(path, |part| write_image(image, part));
             CFRelease(image);
             done
         }
@@ -397,7 +446,7 @@ mod tests {
         );
     }
 
-    /// A test's windows have no NSWindow: a round writes nothing, and makes no folder.
+    /// A test's windows have no NSWindow: a round has none, isn't taken, writes nothing and makes no folder.
     #[gpui::test]
     fn a_round_with_no_window_on_screen_writes_nothing(cx: &mut gpui::TestAppContext) {
         let dir = std::env::temp_dir().join(format!("next-stills-test-{}", std::process::id()));
@@ -405,8 +454,65 @@ mod tests {
         cx.update(|cx| {
             next_theme::install(cx, "night");
             cx.open_window(Default::default(), |_, cx| cx.new(|_| gpui::Empty)).unwrap();
-            assert!(take(&dir, cx).is_empty());
+            let round = Round::now(cx);
+            assert!(round.windows.is_empty());
+            assert!(!round.follows(None));
+            assert!(round.write(&dir).is_empty());
         });
         assert!(!dir.exists(), "no folder for no stills");
+    }
+
+    /// The main thread stamps the round when it takes the signal: now, to the ms.
+    #[gpui::test]
+    fn a_round_is_stamped_when_its_taken(cx: &mut gpui::TestAppContext) {
+        let ms = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+        let before = ms();
+        let round = cx.update(Round::now);
+        assert!((before..=ms()).contains(&round.ms));
+    }
+
+    /// Rounds a frame or more apart are each taken (thread-stills.sh's 60, 90 and 150 ms); one inside the last's frame,
+    /// or in its very ms (the same names), is the last's. A clock set back by more than a frame doesn't stop the stills.
+    #[test]
+    fn a_round_follows_the_last_unless_its_in_the_same_frame() {
+        let round = |ms| Round { ms, windows: vec![("Pointman Next".into(), 7)] };
+        assert!(round(1_000).follows(None));
+        for later in [16, 60, 90, 150] {
+            assert!(round(1_000 + later).follows(Some(1_000)), "{later} ms on");
+        }
+        for within in [0, 4, 15] {
+            assert!(!round(1_000 + within).follows(Some(1_000)), "{within} ms on");
+        }
+        assert!(round(900).follows(Some(1_000)));
+    }
+
+    /// A still is written to `<name>.part`, then renamed: while it's being written there's no `.png` to copy, and after
+    /// there's no `.part`. A failed one leaves neither.
+    #[test]
+    fn a_still_is_renamed_from_its_part_once_its_whole() {
+        let dir = std::env::temp_dir().join(format!("next-stills-part-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("pointman-next-1762758000123.png");
+        let part = dir.join("pointman-next-1762758000123.png.part");
+        whole(&png, |p| {
+            assert_eq!(p, part);
+            std::fs::write(p, b"half").unwrap();
+            assert!(!png.exists(), "no .png while it's written");
+            std::fs::write(p, b"whole").map_err(|e| e.to_string())
+        })
+        .expect("written");
+        assert_eq!(std::fs::read(&png).unwrap(), b"whole");
+        assert!(!part.exists(), "its .part renamed");
+
+        let failed = dir.join("settings-1762758000123.png");
+        let err = whole(&failed, |p| {
+            std::fs::write(p, b"half").unwrap();
+            Err("ImageIO didn't write it".into())
+        });
+        assert_eq!(err, Err("ImageIO didn't write it".to_string()));
+        assert!(!failed.exists());
+        assert!(!dir.join("settings-1762758000123.png.part").exists(), "a failed one's .part removed");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
