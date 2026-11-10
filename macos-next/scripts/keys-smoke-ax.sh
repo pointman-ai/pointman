@@ -437,8 +437,9 @@ g_sidebar_keys() {
     key "g>g"
     ok "gg: the top" starts "$(sidebar_row)" "Today"
     key j
-    ok "j moves down and opens Inbox" starts "$(sidebar_row)" "Inbox"
-    ok "the list is the inbox's" starts "$(threads_list)" "Inbox:"
+    # Inbox opens its list in a panel (MainWindow.swift:739, a panelRow): the keys only point at it, as the GPUI test
+    ok "j moves down onto Inbox" starts "$(sidebar_row)" "Inbox"
+    ok "j only points at Inbox: the list is still Today's" starts "$(threads_list)" "Today:"
     key k
     ok "k moves up" starts "$(sidebar_row)" "Today"
 }
