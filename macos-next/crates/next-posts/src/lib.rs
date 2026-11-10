@@ -106,6 +106,20 @@ fn reduce_motion() -> bool {
     }
 }
 
+/// ThreadArchive.swift:188's ArchivedMark: "Archived" in a capsule, after a thread's where-line, in its header and in a
+/// panel's bar alike (VEL-75)
+pub fn archived_mark(p: &next_theme::Palette) -> gpui::Div {
+    div()
+        .flex_none()
+        .px(pt(7.))
+        .py(pt(2.))
+        .rounded_full()
+        .bg(alpha(p.dim, 0.12))
+        .typed(TypeStyle::Caption, p)
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .child("Archived")
+}
+
 /// The screen: a thread's posts (the first thread of the first channel, until the app says which; the
 /// `POINTMAN_NEXT_THREAD` variable picks another for the demo).
 pub fn view(board: SharedBoard, cx: &mut App) -> Entity<ThreadView> {
@@ -822,19 +836,7 @@ impl Render for ThreadView {
                             .typed(TypeStyle::Callout, p)
                             .text_color(p.dim)
                             .child(where_)
-                            .when(archived, |d| {
-                                // ThreadArchive.swift:188's ArchivedMark
-                                d.child(
-                                    div()
-                                        .px(pt(7.))
-                                        .py(pt(2.))
-                                        .rounded_full()
-                                        .bg(alpha(p.dim, 0.12))
-                                        .typed(TypeStyle::Caption, p)
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .child("Archived"),
-                                )
-                            }),
+                            .when(archived, |d| d.child(archived_mark(p))),
                     ),
             ))
             .child(

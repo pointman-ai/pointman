@@ -260,19 +260,7 @@ fn where_row(about: &About, p: &next_theme::Palette) -> AnyElement {
         .text_color(p.dim)
         .child(div().flex().flex_wrap().min_w_0().h(pt(line)).overflow_hidden().children(pieces))
         .children(about.loading.map(|w| div().flex_none().whitespace_nowrap().child(format!("· {w}"))))
-        .when(about.archived, |d| {
-            d.child(
-                div()
-                    .flex_none()
-                    .px(pt(7.))
-                    .py(pt(1.))
-                    .rounded_full()
-                    .bg(alpha(p.dim, 0.12))
-                    .typed(TypeStyle::Caption, p)
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Archived"),
-            )
-        })
+        .when(about.archived, |d| d.child(next_posts::archived_mark(p)))
         .into_any_element()
 }
 
