@@ -6,8 +6,9 @@
 //!     (ThreadView.swift's `post.edit`)
 //!   - dd or Delete on the selected post, or Delete in its menu: "Delete this post?" first (ThreadView.swift's alert,
 //!     "It can't be undone."), then the board's `delete_post`
-//!   - a post right-clicked: its menu (MessageViews.swift's PostMenu): Copy Text and Copy Link, and on your own posts
-//!     Edit… and Delete under a line
+//!   - a post right-clicked, or VoiceOver's Show Menu on it: its menu (MessageViews.swift's PostMenu): Copy Text and
+//!     Copy Link, and on your own posts Edit… and Delete under a line; in the accessibility tree a Menu of MenuItems,
+//!     the first with the focus, each pressed as a click (on the next frame, which has the window Delete's sheet needs)
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
 
@@ -15,8 +16,14 @@ use gpui::{AnyElement, Context, Pixels, Point, PromptLevel, Window, div, prelude
 use next_board::posts::{DELETE_ASK, DELETE_DETAIL};
 use next_theme::palette;
 use next_theme::tokens::{Fill, Radius, Space, alpha, pt};
+use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
+use next_ui::{arect, forget, track};
 
 use super::Root;
+
+/// the post menu's node ids: the menu, then its items (9_610..9_620)
+pub const A_POST_MENU: u64 = 9_610;
+const A_POST_MENU_END: u64 = 9_620;
 
 /// A post's menu, open where it was right-clicked.
 #[derive(Clone, Debug, PartialEq)]
@@ -157,6 +164,60 @@ impl Root {
         cx.notify();
     }
 
+    /// Each frame: an item pressed from the accessibility tree runs now that there's a window, and the menu's rects
+    /// are drawn again below, or not at all.
+    pub(super) fn post_menu_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((menu, run)) = self.post_menu_deferred.take() {
+            self.post_menu_run(&menu, run, window, cx);
+        }
+        forget(&self.rects, A_POST_MENU..A_POST_MENU_END);
+    }
+
+    /// An item of the open menu pressed from the accessibility tree: it closes, and the item runs on the next frame.
+    pub(super) fn post_menu_press(&mut self, id: u64, cx: &mut Context<Self>) -> bool {
+        let Some(menu) = self.post_menu.take() else { return false };
+        let Some((_, run, _)) = menu_items(menu.mine).get(id.wrapping_sub(A_POST_MENU + 1) as usize).copied() else {
+            self.post_menu = Some(menu);
+            return false;
+        };
+        self.post_menu_deferred = Some((menu, run));
+        cx.notify();
+        true
+    }
+
+    /// Whether `id` is one of the open menu's items.
+    pub(super) fn is_post_menu_item(&self, id: u64) -> bool {
+        self.post_menu.is_some() && (A_POST_MENU + 1..A_POST_MENU_END).contains(&id)
+    }
+
+    /// The open menu's nodes: a Menu of its MenuItems, as the thread's More's; the focus on its first item.
+    pub(super) fn post_menu_nodes(&self, nodes: &mut Vec<(NodeId, Node)>, kids: &mut Vec<NodeId>) -> Option<NodeId> {
+        let menu = self.post_menu.as_ref()?;
+        let rects = self.rects.borrow();
+        let mut items = vec![];
+        for (i, (title, _, _)) in menu_items(menu.mine).into_iter().enumerate() {
+            let id = A_POST_MENU + 1 + i as u64;
+            let mut n = Node::new(Role::MenuItem);
+            n.set_label(title);
+            n.add_action(A11yAction::Click);
+            if let Some(b) = rects.get(&id) {
+                n.set_bounds(arect(*b));
+            }
+            nodes.push((NodeId(id), n));
+            items.push(NodeId(id));
+        }
+        let first = items.first().copied();
+        let mut m = Node::new(Role::Menu);
+        m.set_label("Post");
+        if let Some(b) = rects.get(&A_POST_MENU) {
+            m.set_bounds(arect(*b));
+        }
+        m.set_children(items);
+        nodes.push((NodeId(A_POST_MENU), m));
+        kids.push(NodeId(A_POST_MENU));
+        first
+    }
+
     fn post_menu_run(&mut self, menu: &PostMenu, run: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.post_menu = None;
         match run {
@@ -191,6 +252,8 @@ impl Root {
             items.push(
                 div()
                     .id(("post-menu-item", i))
+                    .relative()
+                    .child(track(&self.rects, A_POST_MENU + 1 + i as u64))
                     .px(pt(Space::S))
                     .py(pt(Space::XS))
                     .rounded(pt(Radius::CHIP))
@@ -223,6 +286,7 @@ impl Root {
                         .id("post-menu")
                         .occlude()
                         .absolute()
+                        .child(track(&self.rects, A_POST_MENU))
                         .left(menu.at.x)
                         .top(menu.at.y)
                         .min_w(pt(160.))
@@ -378,6 +442,40 @@ mod tests {
         cx.simulate_prompt_answer("Delete");
         draw(cx);
         assert!(!here(&fixture), "deleted");
+    }
+
+    /// From the accessibility tree: Show Menu on your drawn post opens its menu over it, a Menu of MenuItems with the
+    /// focus on the first; pressing Edit… puts the post in the reply box on the next frame, as a click would.
+    #[gpui::test]
+    fn the_post_menu_is_in_the_accessibility_tree_and_its_items_press(cx: &mut TestAppContext) {
+        use next_ui::a11y::Screen;
+        use next_ui::accesskit::{ActionRequest, TreeId};
+        let (root, cx, fixture, thread, _) = window(cx);
+        let mine = fixture.borrow_mut().reply(&thread, "mine").unwrap().id;
+        root.update(cx, |r, cx| r.sync_board(cx));
+        draw(cx);
+        let ix = fixture.borrow().posts(&thread).iter().position(|p| p.id == mine).unwrap();
+        let view = root.read_with(cx, |r, _| r.posts_view.clone()).unwrap();
+        view.update(cx, |v, cx| v.select(Some(ix), cx));
+        draw(cx);
+        let req = |action, n: u64| ActionRequest { action, target_tree: TreeId::ROOT, target_node: NodeId(n), data: None };
+        let base = view.read_with(cx, |v, _| v.ctx().seen.borrow().iter().find(|(_, i)| **i == ix).map(|(b, _)| *b)).expect("drawn");
+        assert!(view.update(cx, |v, cx| v.act(&req(A11yAction::ShowContextMenu, base), cx)));
+        draw(cx);
+        assert_eq!(root.read_with(cx, |r, _| r.post_menu.clone().map(|m| (m.post, m.mine))), Some((mine.clone(), true)));
+        let tree = root.read_with(cx, |r, cx| r.fragment(cx));
+        let menu = tree.nodes.iter().find(|(id, _)| id.0 == A_POST_MENU).map(|(_, n)| n.clone()).expect("the menu's node");
+        assert_eq!(menu.role(), Role::Menu);
+        let labels: Vec<String> = menu.children().iter().filter_map(|c| tree.nodes.iter().find(|(id, _)| id == c)).map(|(_, n)| n.label().unwrap_or_default().to_string()).collect();
+        assert_eq!(labels, ["Copy Text", "Copy Link", "Edit…", "Delete"]);
+        assert_eq!(tree.focus, Some(NodeId(A_POST_MENU + 1)), "the focus on its first item");
+        // Edit… pressed: closed now, run on the next frame
+        assert!(root.update(cx, |r, cx| Screen::act(r, &req(A11yAction::Click, A_POST_MENU + 3), cx)));
+        draw(cx);
+        assert!(root.read_with(cx, |r, _| r.post_menu.is_none()));
+        let reply = root.read_with(cx, |r, _| r.reply.clone());
+        assert_eq!(reply.read_with(cx, |r, _| r.editing().map(|e| e.post.clone())), Some(mine));
+        assert!(!root.read_with(cx, |r, cx| r.fragment(cx)).nodes.iter().any(|(id, _)| id.0 == A_POST_MENU), "gone from the tree");
     }
 
     /// A right-click on a post opens its menu there: Edit… and Delete on yours only; a click outside closes it.
