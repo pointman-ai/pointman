@@ -929,7 +929,8 @@ impl Element for TextElement {
                 let _ = line.paint(point(bounds.left(), y), lh, TextAlign::Left, Some(bounds), window, cx);
                 y += line.size(lh).height;
             }
-            if focused && let Some(c) = cursor {
+            // no caret in a window that isn't key, as AppKit's fields (Mail, Finder): the keys come back with the window
+            if focused && window.is_window_active() && let Some(c) = cursor {
                 window.paint_quad(c);
             }
         });

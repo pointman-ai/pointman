@@ -15,14 +15,23 @@ use crate::sidebar::Place;
 
 /// the title's line: the badge and the time sit centred on it, as Swift's first-text-baseline row has them
 const TITLE_LINE: f32 = 18.;
+/// a title's line with a badge on it is this much taller: the capsule sits on the title's first baseline and hangs
+/// under it (mac-main-light.png: rows with a badge 55 pt, without 54 pt, the extra between title and words)
+const BADGE_LINE: f32 = 1.;
+/// CountBadge's capsule (Tokens.swift:169: caption2 mono's own line, 2 pt over and under), as measured on
+/// mac-main-light.png through its middle: 18 pt high
+const BADGE_H: f32 = 18.;
+/// ContentUnavailableView's title on the Mac, as measured on mac-inbox-empty-light.png: 26 pt (a 19 pt capital), bold,
+/// in the secondary grey; its symbol in the tertiary
+const UNAVAILABLE_TITLE: f32 = 26.;
 /// ThreadRow's dot for new (ThreadListView.swift:371): 7 pt, a point under the one UnreadDot elsewhere (Parts::DOT)
 const ROW_DOT: f32 = 7.;
 /// a toolbar item on the glass, and its symbol, as measured on mac-main-light.png (1280 by 833 pt at 2x)
 const TOOL_W: f32 = 34.;
 const TOOL_H: f32 = 35.;
 const TOOL_SYMBOL: f32 = 17.;
-/// the list's rows start this far under the toolbar (mac-main-light.png: the first row 9 pt lower than Next drew it)
-const LIST_TOP: f32 = 9.;
+/// the list's rows start this far under the toolbar (mac-main-light.png: the first row's tint 62 pt from the window's top)
+const LIST_TOP: f32 = 10.;
 /// the separator between rows: the text's colour this faint (NSColor.separatorColor is black at 10%, white at 10%)
 const SEPARATOR: f32 = 0.1;
 
@@ -34,13 +43,16 @@ impl Root {
         let mut trailing = vec![];
         if matches!(self.place, Place::Channel(_)) {
             // ThreadListView.swift:95-104: New Thread, then Mark All Read, grouped on the toolbar's glass
-            trailing.push(glass(
-                p,
-                vec![
-                    tool_button("list-new-thread", "square.and.pencil", "new.thread", p, cx),
-                    tool_button("list-mark-all-read", "checkmark.circle", "list.mark_all_read", p, cx),
-                ],
-            ));
+            trailing.push(
+                crate::columns::glass(
+                    p,
+                    vec![
+                        tool_button("list-new-thread", "square.and.pencil", "new.thread", p, cx),
+                        tool_button("list-mark-all-read", "checkmark.circle", "list.mark_all_read", p, cx),
+                    ],
+                )
+                .into_any_element(),
+            );
         }
         crate::columns::toolbar(
             "list-toolbar",
@@ -238,13 +250,14 @@ impl Root {
             .font_weight(if t.unread > 0 { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
             .line_clamp(2)
             .child(t.title.clone());
+        let badge = badge(&p, t.unread, t.mentions);
         let end = div()
             .flex_none()
-            .h(pt(TITLE_LINE))
+            .h(pt(TITLE_LINE + if badge.is_some() { BADGE_LINE } else { 0. }))
             .flex()
             .items_center()
             .gap(pt(6.))
-            .children(badge(&p, t.unread, t.mentions))
+            .children(badge)
             .child(div().mono(TypeStyle::Caption).text_color(p.dim).whitespace_nowrap().child(ago(t.at, now)));
         // Label("12", systemImage: "bubble.left") in the caption: the symbol at the caption's size, then the count
         let label = |symbol: &'static str, n: i32| {
@@ -270,7 +283,8 @@ impl Root {
             .items_start()
             .gap(pt(Space::S))
             .px(pt(Space::S - 2.))
-            .py(pt(Space::XS + 3.))
+            // the whole row's height: the picked tint fills it, as Swift's does (mac-main-light.png: tint and row both 54 pt)
+            .py(pt(Space::XS + 4.))
             .rounded(pt(Radius::CONTROL))
             .when(on, |d| d.bg(pick))
             .when(t.archived, |d| d.opacity(0.6))
@@ -328,7 +342,6 @@ impl Root {
             .relative()
             .w_full()
             .px(pt(Shell::ROW_INSET))
-            .py(px(1.))
             .cursor_pointer()
             .child(track(&self.rects, A_THREAD_ROW + ix as u64))
             .child(row)
@@ -396,30 +409,6 @@ fn ink_button(id: &'static str, words: &'static str, run: &'static str, p: &Pale
         }))
 }
 
-/// The toolbar's glass under a group of items (macOS 26 draws it; nothing in Tokens.swift): a capsule, white with a
-/// soft shadow by day, near-black with a faint edge at night, as mac-main-light/dark.png show it.
-fn glass(p: &Palette, items: Vec<AnyElement>) -> AnyElement {
-    let fill = if p.dark { gpui::rgb(0x1c1c1c) } else { gpui::rgb(0xffffff) };
-    div()
-        .flex_none()
-        .flex()
-        .items_center()
-        .rounded_full()
-        .bg(fill)
-        .border_1()
-        .border_color(alpha(p.text, if p.dark { 0.14 } else { 0.05 }))
-        .when(!p.dark, |d| {
-            d.shadow(vec![gpui::BoxShadow {
-                color: gpui::hsla(0., 0., 0., 0.08),
-                offset: gpui::point(px(0.), px(1.)),
-                blur_radius: px(6.),
-                spread_radius: px(0.),
-            }])
-        })
-        .children(items)
-        .into_any_element()
-}
-
 /// CountBadge (ios/MessageBoard/Support/Tokens.swift:169, ThreadBadge): "@2" in the alert while some of what's new
 /// mentions you, else "3 new" in the accent; none with nothing new. Mono caption2, bold, in a capsule.
 fn badge(p: &Palette, unread: i32, mentions: i32) -> Option<AnyElement> {
@@ -433,8 +422,10 @@ fn badge(p: &Palette, unread: i32, mentions: i32) -> Option<AnyElement> {
     Some(
         div()
             .flex_none()
+            .h(pt(BADGE_H))
+            .flex()
+            .items_center()
             .px(pt(Parts::BADGE_X))
-            .py(pt(Parts::BADGE_Y))
             .rounded_full()
             .bg(bg)
             .text_color(fg)
@@ -468,7 +459,8 @@ fn archived(p: &Palette) -> AnyElement {
 }
 
 /// ContentUnavailableView as LoadFailedView draws it (ios/MessageBoard/Support/LoadStates.swift:173): the symbol at 44
-/// pt, the title in Title2 bold, the words in the callout, dim, centred, at most 420 pt across.
+/// pt in the tertiary grey, the title at the Mac's [`UNAVAILABLE_TITLE`] bold and the words in the callout, both
+/// secondary, centred, at most 420 pt across.
 pub(super) fn unavailable(p: &Palette, symbol: &'static str, title: &str, words: &str) -> gpui::Div {
     div()
         .size_full()
@@ -478,8 +470,16 @@ pub(super) fn unavailable(p: &Palette, symbol: &'static str, title: &str, words:
         .justify_center()
         .gap(pt(Space::M))
         .p(pt(Space::XL))
-        .child(icon(symbol).size(44.).color(p.dim))
-        .child(div().typed(TypeStyle::Title2, p).font_weight(FontWeight::BOLD).text_color(p.text).text_center().child(title.to_string()))
+        .child(icon(symbol).size(44.).color(p.faint))
+        .child(
+            div()
+                .typed(TypeStyle::LargeTitle, p)
+                .text_size(pt(UNAVAILABLE_TITLE))
+                .font_weight(FontWeight::BOLD)
+                .text_color(p.dim)
+                .text_center()
+                .child(title.to_string()),
+        )
         .child(div().max_w(pt(420.)).typed(TypeStyle::Callout, p).text_color(p.dim).text_center().child(words.to_string()))
 }
 

@@ -369,8 +369,10 @@ impl Root {
     }
 
     /// The sheet over the window, while it's up (JumpSheet.swift:217): the field with its magnifier, the rows, the keys.
-    pub(super) fn jump_element(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn jump_element(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let j = self.jump.as_ref()?;
+        // a window that isn't key draws no caret (AppKit's fields)
+        let active = window.is_window_active();
         let p = palette(cx).clone();
         let rows = self.jump_items();
         let (channels, me, people) = {
@@ -441,7 +443,9 @@ impl Root {
             .items_center()
             .gap(pt(10.))
             .p(pt(14.))
+            // JumpSheet.swift:223 `.font(.title3)`: the app's title3 is semibold (Type.swift), prompt and words alike
             .text_size(TypeStyle::Title3.rems())
+            .font_weight(TypeStyle::Title3.weight())
             .child(track(&self.rects, A_JUMP_FIELD))
             .child(next_reply::icons::symbol("magnifyingglass", TypeStyle::Title3.size(), p.dim))
             .child(
@@ -450,8 +454,8 @@ impl Root {
                     .items_center()
                     .min_w_0()
                     .when(!j.query.is_empty(), |d| d.child(div().min_w_0().truncate().child(j.query.clone())))
-                    // the caret where the words end, as a field with the keys shows it
-                    .child(div().flex_none().w(px(2.)).h(pt(TypeStyle::Title3.size() + 3.)).bg(p.highlight))
+                    // the caret where the words end, as a field with the keys shows it, while the window is key
+                    .when(active, |d| d.child(div().flex_none().w(px(2.)).h(pt(TypeStyle::Title3.size() + 3.)).bg(p.highlight)))
                     .when(j.query.is_empty(), |d| d.child(div().text_color(looks::prompt(&p)).child("Jump to a task, thread, channel, person or action"))),
             );
         let sheet = super::sheets::sheet_card(&p)

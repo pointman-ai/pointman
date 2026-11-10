@@ -34,8 +34,9 @@ pub enum Writes {
 /// (`run_turns`, as it does for every app that opens Traces), and ListNeedsYou notes an audit row, but only for a
 /// node's token sending `Pointman-Reads-As: owner`, which this client never sends. GetToday builds its sections from
 /// reads alone (VEL-44's audit of core's server/v1/today.py: SELECTs, and the nodes' extensions as they reported them;
-/// the inbox it counts isn't taken). Every call with a token also stamps its last use (core's sign-in check), whatever
-/// the method. Anything not here is a write.
+/// the inbox it counts isn't taken). SearchPosts notes which tasks it showed a person (`search_impressions`, for
+/// search's ranking): allowed, as it changes nothing anyone sees (VEL-67). Every call with a token also stamps its
+/// last use (core's sign-in check), whatever the method. Anything not here is a write.
 pub const READS: &[&str] = &[
     "GetConfig",
     "GetFile",
@@ -70,6 +71,7 @@ pub const READS: &[&str] = &[
     "ListThreads",
     "ListWorkflowEvents",
     "ListWorkflows",
+    "SearchPosts",
 ];
 
 /// The writes [`Writes::Thread`] lets through, when they land in its thread: by the thread they name, or by their
@@ -197,6 +199,8 @@ mod tests {
         assert!(check(&w, "GetMe", &json!({}), "tok", &no_ask).is_ok());
         // Today is read (GetToday only reads), and what's done on it is a write
         assert!(check(&w, "GetToday", &json!({"tz": "Asia/Singapore"}), "tok", &no_ask).is_ok());
+        // search is read (its search_impressions note is allowed: VEL-67)
+        assert!(check(&w, "SearchPosts", &json!({"query": "release", "limit": 60}), "tok", &no_ask).is_ok());
         assert!(is_withheld(check(&w, "InputTodaySection", &json!({"todaySection": "todos"}), "tok", &no_ask)), "a todo ticked");
         let said = check(&w, "CreatePost", &send, "tok", &no_ask).unwrap_err().to_string();
         assert_eq!(said, "CreatePost not sent: Next is read-only");

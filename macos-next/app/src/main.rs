@@ -4,8 +4,9 @@
 
 use std::time::Duration;
 
-use gpui::{App, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
+use gpui::{App, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, prelude::*, px, size};
 use next_theme::settings::Settings;
+use next_theme::tokens::Shell;
 
 use pointman_next::{layout, menus, root::Root};
 
@@ -53,8 +54,13 @@ fn main() {
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     // the title bar see-through over the theme's sky, as the Mac app's window (MainWindow.swift:142):
-                    // each column draws its own part of the toolbar (columns.rs)
-                    titlebar: Some(TitlebarOptions { title: Some("Pointman Next".into()), appears_transparent: true, ..Default::default() }),
+                    // each column draws its own part of the toolbar (columns.rs); the traffic lights in the sidebar's
+                    // card, in line with its buttons (Shell::LIGHTS)
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("Pointman Next".into()),
+                        appears_transparent: true,
+                        traffic_light_position: Some(point(px(Shell::LIGHTS.0), px(Shell::LIGHTS.1))),
+                    }),
                     ..Default::default()
                 },
                 move |window, cx| {
@@ -112,6 +118,10 @@ fn main() {
                 // without pressing keys in it (read once, here)
                 else if let Some(action) = pointman_next::opens_at_launch(std::env::var("POINTMAN_NEXT_OPEN").ok().as_deref()) {
                     pointman_next::open_at_launch(root, action, window, cx);
+                }
+                // POINTMAN_NEXT_SEARCH=<words>: the sidebar's search with those words and their results, for a still
+                if let Ok(words) = std::env::var("POINTMAN_NEXT_SEARCH") {
+                    root.search_at_launch(&words, cx);
                 }
                 // (POINTMAN_NEXT_NO_ACTIVATE=1: a copy for a still stays behind the person's windows, taking no focus)
                 if pointman_next::activates_at_launch(std::env::var("POINTMAN_NEXT_NO_ACTIVATE").ok().as_deref()) {

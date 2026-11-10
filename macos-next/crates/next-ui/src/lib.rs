@@ -88,3 +88,28 @@ pub fn serve<V: 'static>(
     })
     .detach();
 }
+
+/// VEL-70: gpui's line-layout cache keeps a clamped text apart from the same text laid out with no clamp. Files' post
+/// rows (`line_clamp(3)`) were handed a line wrapped at 0 px with no clamp (a wrap at every letter), and shape_text's
+/// count of wrapped lines overflowed on the next line. The fix is the cache key's `max_lines` (vendored gpui,
+/// text_system/line_layout.rs); this keeps it if gpui is synced again.
+#[cfg(test)]
+mod gpui_text_cache {
+    use gpui::{TestAppContext, TextRun, font, px};
+
+    #[gpui::test]
+    fn a_clamped_text_never_gets_its_unclamped_layout(cx: &mut TestAppContext) {
+        let window = cx.add_empty_window();
+        window.update(|window, _| {
+            let text = "Render v2 and the cut.\n[image]";
+            let run = TextRun { len: text.len(), font: font(".SystemUIFont"), color: gpui::black(), background_color: None, underline: None, strikethrough: None };
+            let shaped = |clamp| window.text_system().shape_text(text.into(), px(14.), std::slice::from_ref(&run), Some(px(0.)), clamp).unwrap();
+            let open = shaped(None);
+            assert!(open[0].wrap_boundaries.len() > 2, "at 0 px it wraps at every letter: {}", open[0].wrap_boundaries.len());
+            // before the fix this panicked here: the first line came back with every-letter wraps, past the clamp
+            let clamped = shaped(Some(3));
+            let wraps: usize = clamped.iter().map(|l| l.wrap_boundaries.len()).sum();
+            assert!(wraps <= 2, "3 lines at most, so 2 wraps: {wraps}");
+        });
+    }
+}

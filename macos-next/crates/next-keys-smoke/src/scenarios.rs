@@ -1274,10 +1274,12 @@ fn s11_zoom_steps(cx: &mut TestAppContext) {
 }
 
 /// the lead of the last checks (clicks at a zoom). at 150% a click on a thread row's words opens it, and one on a
-/// sidebar row opens its place: what's drawn and what's clicked agree
+/// sidebar row opens its place: what's drawn and what's clicked agree. The sidebar row is the lowest one on screen with
+/// another place: at 150% the sidebar's channels are under its foot, scrolled out of sight (its rows 32 pt apart, the
+/// search field over them), and a click there isn't on anything drawn
 #[gpui::test]
 fn s13x_clicks_at_150(cx: &mut TestAppContext) {
-    use pointman_next::root::{A_SIDE_ROW, A_THREAD_ROW};
+    use pointman_next::root::{A_SIDE_MAC, A_SIDE_ROW, A_THREAD_ROW};
     let mut s = harness::open(cx);
     s.settings("zoom = 1.5\n");
     assert_eq!(s.read(|r| r.zoom), 1.5, "the window at 150%");
@@ -1288,13 +1290,17 @@ fn s13x_clicks_at_150(cx: &mut TestAppContext) {
     s.draw();
     assert_eq!(s.read(|r| r.item_ix), Some(2), "a click on the third row's words opened it");
     let here = s.place();
-    let (ix, place) = s
-        .read(|r| r.rows.iter().enumerate().find_map(|(i, x)| x.place().filter(|p| matches!(p, Place::Channel(_)) && **p != here).map(|p| (i, p.clone()))))
-        .expect("another channel in the sidebar");
-    let side = rect(&mut s, A_SIDE_ROW + ix as u64).expect("its sidebar row is drawn");
+    // the foot's first line ("Mac online") is under the foot's hairline: a row ending over it is on screen
+    let foot = rect(&mut s, A_SIDE_MAC).expect("the sidebar's foot is drawn");
+    let places: Vec<(usize, Place)> = s.read(|r| r.rows.iter().enumerate().filter_map(|(i, x)| x.place().filter(|p| **p != here).map(|p| (i, p.clone()))).collect());
+    let (place, side) = places
+        .into_iter()
+        .filter_map(|(i, p)| rect(&mut s, A_SIDE_ROW + i as u64).filter(|b| b.bottom() <= foot.top()).map(|b| (p, b)))
+        .last()
+        .expect("a sidebar row with another place, on screen");
     s.cx.simulate_click(side.center(), gpui::Modifiers::none());
     s.draw();
-    assert_eq!(s.place(), place, "a click on a sidebar row opened its channel");
+    assert_eq!(s.place(), place, "a click on a sidebar row opened its place");
 }
 
 /// 11. ⌥⌘R goes to the reply box from the list; ⇧⌘I opens the inbox
@@ -3379,8 +3385,6 @@ needs! {
     g_signinkeep_sign_in_form => "needs the reply box's sign-in form and the page panel";
     /// tasks: T on a post opens its task card; ↩ opens the newest post; ⌘I project settings
     g_tasks_task_card_from_a_post => "needs the task card from a post (post.task)";
-    /// search: ⌘F, AGC-16 ↩ opens the task card, ↓ gives the results the keys (⌘K's half: g_search_jump_to)
-    g_search_tasks_and_jump => "needs search (go.search): Jump To's half passes as g_search_jump_to";
     /// pickers: What goes here?'s 4 swaps in the Terminal picker; ↓↓↩ picks a machine; Esc back
     g_pickers_what_goes_here => "needs terminals as panels of their own and the Terminal picker (machines): Next's terminal sits beside the panels, so What goes here?'s 4 says so";
     /// opens: an opened thread lands on its newest or first unread post, marked; layouts mark only new posts
@@ -3620,18 +3624,23 @@ fn g_jumps_post_links(cx: &mut TestAppContext) {
     tap_link(&mut s, "pointman://thread/5000?post=5262");
     assert!(landed(&mut s, "post_5262"), "jump: the same link again, after scrolling away, goes back to it");
 
-    // the post it lands on is marked as ThreadView.swift marks the selected post (MessageViews.swift:372): the accent's
-    // 3 pt bar down its leading edge, where Swift's smoke reads the colour (main.swift:3628), over the row so the post
-    // stands where the one beside it does; and selected as the accessibility tree has it
+    // the post it lands on is marked as ThreadView.swift marks a jump's post (its `landed`, JumpToLatest.swift:123's
+    // LandedMark): the highlight's 3 pt bar down its leading edge, where Swift's smoke reads the colour
+    // (main.swift:3628), not the keys' accent bar; over the row so the post stands where the one beside it does; and
+    // selected as the accessibility tree has it, so the keys go on from it
     let (marked, _) = drawn_post(&mut s, "post_5262").expect("5262 drawn");
     let (beside, _) = drawn_post(&mut s, "post_5263").expect("5263 drawn");
     assert_eq!(marked.left(), beside.left(), "jump: the mark moves nothing");
-    let bar = s.read(|r| r.posts_view()).and_then(|v| s.cx.read_entity(&v, |v, _| v.ctx().rects.borrow().get(&next_posts::post::A_MARK).copied()));
-    let on_edge = bar.is_some_and(|b| {
-        let near = |a: gpui::Pixels, b: gpui::Pixels| (f32::from(a) - f32::from(b)).abs() < 0.5;
-        near(b.left(), marked.left()) && near(b.top(), marked.top()) && near(b.bottom(), marked.bottom()) && near(b.size.width, gpui::px(3.))
-    });
-    assert!(on_edge, "jump: the post it lands on has the bar down its leading edge: bar {bar:?}, post {marked:?}");
+    let bar = |s: &mut harness::Smoke, id: u64| s.read(|r| r.posts_view()).and_then(|v| s.cx.read_entity(&v, |v, _| v.ctx().rects.borrow().get(&id).copied()));
+    let on_edge = |bar: Option<gpui::Bounds<gpui::Pixels>>, row: gpui::Bounds<gpui::Pixels>| {
+        bar.is_some_and(|b| {
+            let near = |a: gpui::Pixels, b: gpui::Pixels| (f32::from(a) - f32::from(b)).abs() < 0.5;
+            near(b.left(), row.left()) && near(b.top(), row.top()) && near(b.bottom(), row.bottom()) && near(b.size.width, gpui::px(3.))
+        })
+    };
+    let (landed_bar, keys_bar) = (bar(&mut s, next_posts::post::A_LANDED), bar(&mut s, next_posts::post::A_MARK));
+    assert!(on_edge(landed_bar, marked), "jump: the post it lands on has the highlight's bar down its leading edge: bar {landed_bar:?}, post {marked:?}");
+    assert_eq!(keys_bar, None, "jump: not the keys' accent bar");
     let selected: Vec<String> = s
         .nodes()
         .into_iter()
@@ -3640,6 +3649,12 @@ fn g_jumps_post_links(cx: &mut TestAppContext) {
         .filter(|l| l.contains("of the long thread"))
         .collect();
     assert!(selected.len() == 1 && selected[0].contains("Post 5262 of"), "the one selected post: {selected:?}");
+
+    // j goes on from it: the post below, picked with the keys, has the accent's bar; the landed mark is gone
+    s.press("j");
+    let (next, _) = drawn_post(&mut s, "post_5263").expect("5263 drawn");
+    let (landed_bar, keys_bar) = (bar(&mut s, next_posts::post::A_LANDED), bar(&mut s, next_posts::post::A_MARK));
+    assert!(on_edge(keys_bar, next) && landed_bar.is_none(), "j: the accent's bar on 5263, no landed mark: keys {keys_bar:?}, landed {landed_bar:?}, 5263 {next:?}");
 
     // a post further back than a page of ListPosts (200: 290 posts after it), by an older post's messageboard://: there
     tap_link(&mut s, "messageboard://thread/5000?post=5010");
@@ -4454,6 +4469,36 @@ fn g_panels_resize_by_keys(cx: &mut TestAppContext) {
     s.press("ctrl+cmd+=");
     let t = tree(&mut s);
     assert!(near(t.clone(), "50 : 50", 50), "⌃⌘=: even again: {t:?}");
+}
+
+/// search (SearchTasks.swift:53), on the fixture: ⌘F puts the keys in the sidebar's field; a task's ref typed whole is
+/// that task, the first result once typing pauses; ↓ gives the results the keys on it and ↑ gives them back to the
+/// field; ↩ there opens its card on its board; ⌘F again, Esc empties the field and the place's list is back, and Esc
+/// once more gives the keys back to the sidebar (⌘K's half: g_search_jump_to)
+#[gpui::test]
+fn g_search_tasks_and_jump(cx: &mut TestAppContext) {
+    use pointman_next::root::search::{A_SEARCH_FIELD, Hit, PAUSE};
+    let mut s = harness::open(cx);
+    s.press("cmd+f");
+    assert_eq!(s.focused().0, A_SEARCH_FIELD, "⌘F: the sidebar's field has the keys");
+    s.type_text("VEL-44");
+    s.cx.executor().advance_clock(PAUSE * 2);
+    s.draw();
+    let first = s.read(|r| r.search.rows().first().cloned());
+    assert!(matches!(&first, Some(Hit::Task { task_ref, .. }) if task_ref == "VEL-44"), "a ref typed whole: its task first: {first:?}");
+    s.press("down");
+    assert_eq!(s.area(), Area::List, "↓: the results have the keys");
+    assert_eq!(s.read(|r| r.search.picked), Some(0), "on the top one");
+    s.press("up");
+    assert_eq!(s.focused().0, A_SEARCH_FIELD, "↑ from the top: back to the field");
+    s.press("enter");
+    assert_eq!(s.place(), Place::Projects, "↩: the task's card on its board");
+    s.press("cmd+f");
+    assert_eq!(s.focused().0, A_SEARCH_FIELD);
+    s.press("escape");
+    assert!(s.read(|r| !r.searching()), "Esc empties the field");
+    s.press("escape");
+    assert_eq!(s.area(), Area::Sidebar, "Esc again: the sidebar has the keys");
 }
 
 /// search's ⌘K half (SearchTasks.swift's jumpTaskChecks), on what Next has: ⌘K opens Jump To with the keys in its

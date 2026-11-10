@@ -36,9 +36,7 @@ pub fn toolbar(
                 window.titlebar_double_click();
             }
         })
-        .when(lights, |d| d.child(button("toolbar-sidebar", "sidebar.left", p, |window, cx| {
-            window.dispatch_action(Box::new(crate::menus::Run { id: "view.sidebar".into() }), cx)
-        })))
+        .when(lights, |d| d.child(sidebar_switch(p)))
         .child(
             div()
                 .flex_1()
@@ -50,6 +48,69 @@ pub fn toolbar(
         )
         .children(trailing)
         .into_any_element()
+}
+
+/// The sidebar's own part of the toolbar, in its card (from the card's left edge): room for the traffic lights, then
+/// its buttons at its right end and the sidebar's switch last, as macOS 26 lays out a shown sidebar's (the Mac app's
+/// stills: New's + and its menu's chevron, then the switch). Folded away, the switch moves beside the lights, on the
+/// list's part (`toolbar`'s `lights`).
+pub fn sidebar_toolbar(id: impl Into<ElementId>, p: &Palette, trailing: Vec<AnyElement>) -> AnyElement {
+    div()
+        .id(id)
+        .relative()
+        .flex_none()
+        .h(pt(Shell::TOOLBAR))
+        .w_full()
+        .flex()
+        .items_center()
+        .justify_end()
+        .gap(pt(Space::S))
+        .pl(pt(Shell::LIGHTS_ROOM - Shell::SIDEBAR_INSET))
+        .pr(pt(Space::M))
+        .on_click(|e: &ClickEvent, window, _| {
+            if e.click_count() == 2 {
+                window.titlebar_double_click();
+            }
+        })
+        .children(trailing)
+        .child(sidebar_switch(p))
+        .into_any_element()
+}
+
+/// A toolbar item's glass (macOS 26: a capsule of the window's own fill, a hairline round it and a soft shadow by day),
+/// round a button or a group of them: the thread's More, the list's New Thread and Mark All Read. Its shadow drops
+/// `GLASS_SHADOW_Y` and blurs `GLASS_SHADOW_BLUR` (mac-main-light.png).
+pub fn glass(p: &Palette, items: Vec<AnyElement>) -> gpui::Div {
+    let grey = Fill::GLASS.of(p);
+    let shadow = Fill::GLASS_SHADOW.of(p);
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .rounded_full()
+        .bg(gpui::Rgba { r: grey, g: grey, b: grey, a: 1. })
+        .border_1()
+        .border_color(alpha(p.text, Fill::GLASS_EDGE.of(p)))
+        .when(shadow > 0., |d| {
+            d.shadow(vec![gpui::BoxShadow {
+                color: gpui::hsla(0., 0., 0., shadow),
+                offset: gpui::point(gpui::px(0.), gpui::px(GLASS_SHADOW_Y)),
+                blur_radius: gpui::px(GLASS_SHADOW_BLUR),
+                spread_radius: gpui::px(0.),
+            }])
+        })
+        .children(items)
+}
+
+/// the glass's shadow: how far it drops and how wide it blurs, in points
+const GLASS_SHADOW_Y: f32 = 1.;
+const GLASS_SHADOW_BLUR: f32 = 6.;
+
+/// The sidebar's switch (⌃⌘S, View › Show Sidebar)
+fn sidebar_switch(p: &Palette) -> gpui::Stateful<gpui::Div> {
+    button("toolbar-sidebar", "sidebar.left", p, |window, cx| {
+        window.dispatch_action(Box::new(crate::menus::Run { id: "view.sidebar".into() }), cx)
+    })
 }
 
 /// A toolbar's icon button: its SF Symbol, at least 24 pt, a soft fill under the pointer and the hand (Tokens.swift
@@ -103,7 +164,7 @@ impl Column {
 }
 
 impl Render for Column {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         gpui::frame_stats::count(match self.which {
             Which::Side => "Column: sidebar rebuilt",
             Which::Middle => "Column: middle rebuilt",
@@ -112,7 +173,7 @@ impl Render for Column {
         match self.root.upgrade() {
             Some(root) => root.update(cx, |r, cx| -> AnyElement {
                 match which {
-                    Which::Side => r.sidebar_element(cx),
+                    Which::Side => r.sidebar_element(window.is_window_active(), cx),
                     Which::Middle => r.middle_element(cx),
                 }
             }),

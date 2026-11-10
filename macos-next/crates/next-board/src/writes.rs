@@ -10,7 +10,7 @@
 
 use crate::controlled::Grant;
 use crate::pins::Pin;
-use crate::{Board, Epic, FixtureBoard, Post, Task, post_text};
+use crate::{Board, Epic, FixtureBoard, Post, Task, pb, post_text, reactions};
 
 /// A board that can't do a write says so (a board with no core, or one too old).
 pub const CANT: &str = "This board can't do that yet";
@@ -56,6 +56,8 @@ pub(crate) enum Back {
     Share(crate::file_writes::Shared),
     /// a machine asked for work (CreateJob, file_writes.rs): nothing showed for it, so nothing to put back but its line
     Request,
+    /// your reaction as it was (`was`: on), unless it's been changed since (reactions.rs)
+    Reaction { thread: String, post: String, emoji: String, was: bool },
 }
 
 /// A pin as it shows at once, before core's answer: from the post as the thread draws it (Swift's `PostPin(m, side:,
@@ -155,6 +157,35 @@ impl FixtureBoard {
         Ok(())
     }
 
+    /// yours on the post, as the fixture's people name you
+    fn me_ref(&self) -> pb::MemberRef {
+        pb::MemberRef { id: "mem_2".into(), name: self.me(), ..Default::default() }
+    }
+
+    /// a thread's activity, as ListPosts would have it (a thread with none gets an entry)
+    fn activity_mut(&mut self, thread: &str) -> &mut Vec<crate::PostActivity> {
+        let at = match self.context.iter().position(|(t, _)| t == thread) {
+            Some(i) => i,
+            None => {
+                self.context.push((thread.to_string(), Default::default()));
+                self.context.len() - 1
+            }
+        };
+        &mut self.context[at].1.activity
+    }
+
+    pub(crate) fn write_react(&mut self, post: &str, emoji: &str) -> Result<bool, String> {
+        let Some((thread, _)) = self.find_post(post) else { return Err("That post isn't on this board".into()) };
+        let me = self.me_ref();
+        let on = !reactions::mine(&self.activity(&thread), post, emoji, &me);
+        reactions::set(self.activity_mut(&thread), post, emoji, &me, on);
+        self.changes += 1;
+        let (method, _) = reactions::request(post, emoji, on);
+        let back = Back::Reaction { thread, post: post.into(), emoji: emoji.into(), was: !on };
+        self.answer(format!("{method} {post} {emoji}"), Some(back), reactions::REFUSED);
+        Ok(on)
+    }
+
     pub(crate) fn write_stop(&mut self, pane: &str) -> Result<(), String> {
         let Some(grant) = self.controlled.grant(pane) else { return Ok(()) };
         self.controlled.end(pane);
@@ -233,6 +264,13 @@ impl FixtureBoard {
                     }
                 }
                 Back::Request => lines.push(line),
+                Back::Reaction { thread, post, emoji, was } => {
+                    let me = self.me_ref();
+                    if reactions::set(self.activity_mut(&thread), &post, &emoji, &me, was) {
+                        self.changes += 1;
+                        lines.push(line);
+                    }
+                }
             }
         }
         lines.reverse();
