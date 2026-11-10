@@ -152,6 +152,10 @@ pub struct Root {
     pub place: Place,
     pub items: Vec<Item>,
     pub item_ix: Option<usize>,
+    /// The thread open beside a list it isn't in: Today keeps what you were reading, as the Mac app's sidebar never
+    /// changes the thread open (Navigator.swift `sidebar` and `thread`). None while the open thread is the list's
+    /// picked row (`item_ix`). It counts only while its posts are on screen: whatever closes the thread clears them.
+    pub kept: Option<Item>,
     /// the thread row under the pointer (ThreadListView.swift:415 `.onHover { hovering = $0 }`): its details show
     pub hovered_item: Option<usize>,
     /// the Inbox and Needs you panels' own state (For you or Pinned, the picked row), by their panels' keys
@@ -299,6 +303,7 @@ impl Root {
             place: Place::Today,
             items: vec![],
             item_ix: None,
+            kept: None,
             hovered_item: None,
             list_panels: Default::default(),
             items_list: ListState::new(0, ListAlignment::Top, px(300.)),
@@ -431,9 +436,11 @@ impl Root {
         }
     }
 
-    /// Takes the middle column to a place: its threads (a project's: its tasks), the first one open.
+    /// Takes the middle column to a place: its threads (a project's: its tasks), the first one open. Today keeps the
+    /// thread that's open, as the Mac app does: picked in its list when it's one of Today's, else kept beside it.
     pub fn open_place(&mut self, place: Place) {
-        if let Some(t) = self.current_thread() {
+        let open = self.open_thread_item().cloned();
+        if let Some(t) = open.as_ref().and_then(|i| i.thread.clone()) {
             self.last_thread = Some(t);
         }
         if !Self::is_view(&self.place) {
@@ -443,6 +450,12 @@ impl Root {
         self.place = place;
         self.say_in_view();
         self.items_list.reset(self.items.len());
+        if let Some(open) = open.filter(|_| self.place == Place::Today) {
+            self.item_ix = self.items.iter().position(|i| i.thread == open.thread);
+            self.kept = self.item_ix.is_none().then_some(open);
+            return;
+        }
+        self.kept = None;
         self.item_ix = None;
         self.posts.clear();
         self.post_ix = None;
@@ -522,6 +535,10 @@ impl Root {
             }
         }
         self.item_ix = open.as_ref().and_then(|id| self.items.iter().position(|i| i.thread.as_ref() == Some(id)));
+        // a thread Today kept beside its list is picked in it once it's there; else it stays kept
+        if self.item_ix.is_some() {
+            self.kept = None;
+        }
         if let Some(id) = open {
             let before = self.posts.len();
             let n = self.board.borrow().post_count(&id);
@@ -540,6 +557,7 @@ impl Root {
         let _s = gpui::frame_stats::span("Root::open_item");
         let Some(item) = self.items.get(ix).cloned() else { return };
         self.item_ix = Some(ix);
+        self.kept = None;
         let Some(id) = item.thread else { return };
         // Root keeps the count only: the posts view reads and draws the posts
         let n = self.board.borrow().post_count(&id);
@@ -825,7 +843,17 @@ impl Root {
     }
 
     pub fn current_thread(&self) -> Option<String> {
-        self.item_ix.and_then(|i| self.items.get(i)).and_then(|i| i.thread.clone())
+        self.open_thread_item().and_then(|i| i.thread.clone())
+    }
+
+    /// The open thread's row: the list's picked one, else the one Today keeps beside its list (`kept`) while its posts
+    /// are on screen.
+    fn open_thread_item(&self) -> Option<&Item> {
+        match self.item_ix {
+            Some(i) => self.items.get(i),
+            None => self.kept.as_ref().filter(|_| !self.posts.is_empty()),
+        }
+        .filter(|i| i.thread.is_some())
     }
 
     /// The pane's share of the open thread's column: where you left its divider, else half.
@@ -3183,6 +3211,60 @@ mod tests {
         let now = top(cx);
         assert_eq!(now.1, px(0.), "at the top");
         assert_eq!(root.read_with(cx, |r, _| r.items.first().and_then(|i| i.thread.clone())), now.0, "the newest first, shown");
+    }
+
+    /// Today keeps the thread that's open, as the Mac app does (its sidebar never changes the thread open,
+    /// Navigator.swift): one that isn't Today's stays beside its list, through the board changing; one that is gets
+    /// picked in it. A pick in Today's list opens that one, and a channel still opens its first thread.
+    #[gpui::test]
+    fn today_keeps_the_thread_that_is_open(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (root, cx) = cx.add_window_view(|window, cx| Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx));
+        let today: Vec<String> = root.read_with(cx, |r, _| r.items.iter().filter_map(|i| i.thread.clone()).collect());
+        assert!(today.len() >= 2, "Today's threads: {today:?}");
+        let other = {
+            let b = board.borrow();
+            b.channels().iter().flat_map(|c| b.threads(&c.id)).map(|t| t.id.clone()).find(|t| !today.contains(t) && b.post_count(t) > 0)
+        }
+        .expect("a thread with posts that Today doesn't list");
+        root.update(cx, |r, _| {
+            r.open_thread_by_id(&other);
+            r.open_place(Place::Today);
+        });
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.place, Place::Today);
+            assert_eq!(r.current_thread().as_deref(), Some(other.as_str()), "the thread stays open beside Today");
+            assert_eq!(r.item_ix, None, "nothing picked in Today's list");
+            assert!(!r.posts.is_empty(), "its posts stay");
+        });
+        board.borrow_mut().start_thread("ch_2", "the newest", "words").unwrap();
+        root.update(cx, |r, cx| r.sync_board(cx));
+        assert_eq!(root.read_with(cx, |r, _| r.current_thread()), Some(other.clone()), "kept through the board changing");
+        // one of Today's, opened from its channel: picked in Today's list
+        let second = today[1].clone();
+        root.update(cx, |r, _| {
+            r.open_thread_by_id(&second);
+            r.open_place(Place::Today);
+        });
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.current_thread().as_deref(), Some(second.as_str()));
+            assert_eq!(r.item_ix.and_then(|i| r.items[i].thread.clone()).as_deref(), Some(second.as_str()), "picked in Today's list");
+            assert!(r.kept.is_none());
+        });
+        // a pick in Today's list opens it; a channel opens its first thread
+        root.update(cx, |r, _| {
+            r.open_thread_by_id(&other);
+            r.open_place(Place::Today);
+            let first = r.items.iter().position(|i| i.thread.is_some()).unwrap();
+            r.open_item(first);
+        });
+        assert_eq!(root.read_with(cx, |r, _| (r.current_thread(), r.kept.is_none())), (Some(today[0].clone()), true));
+        root.update(cx, |r, _| r.open_place(Place::Channel("ch_2".into())));
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.item_ix, r.items.iter().position(|i| i.thread.is_some()), "a channel opens its first thread");
+            assert!(r.kept.is_none());
+        });
     }
 
     /// VEL-66: the board hears what's in view, the first first: the open channel, then the sidebar's channels from the top
