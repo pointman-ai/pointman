@@ -510,6 +510,32 @@ fn g_controlled_banner(cx: &mut TestAppContext) {
 
 use pointman_next::root::panels::{self, Panel};
 
+/// The focused panel's task card, by its task's ref (VEL-86's task panels): None when the focused panel is no card.
+fn card_focused(s: &mut harness::Smoke) -> Option<String> {
+    s.update(|r, cx| match r.panels.focused_panel() {
+        Some(Panel::Card(panels::task_panels::Card::Item(v, _))) => v.read(cx).task().map(|t| t.r#ref.clone()),
+        _ => None,
+    })
+}
+
+/// The focused panel's profile, by handle (VEL-86's profile panels): None when the focused panel is no profile.
+fn profile_focused(s: &mut harness::Smoke) -> Option<String> {
+    s.update(|r, cx| match r.panels.focused_panel() {
+        Some(Panel::Card(panels::task_panels::Card::Profile(v))) => Some(v.read(cx).handle.clone()),
+        _ => None,
+    })
+}
+
+/// Closes the focused panel and gives the keys back to the thread's posts, as ⌘W then a click on them would.
+fn close_focused_panel(s: &mut harness::Smoke) {
+    s.with_window(|r, window, cx| {
+        r.close_panel(None, window, cx);
+        r.area = Area::Thread;
+        window.focus(&r.focus);
+    });
+    s.draw();
+}
+
 /// The kind of what a panel holds: "picker" for What goes here?, else its panel's.
 fn panel_kind(s: &mut harness::Smoke, tile: u64) -> &'static str {
     s.read(|r| match r.panels.key_of(tile).and_then(|k| r.panels.held.get(&k)) {
@@ -526,6 +552,7 @@ fn panel_kind(s: &mut harness::Smoke, tile: u64) -> &'static str {
         Some(Panel::Inbox) => "inbox",
         Some(Panel::NeedsYou) => "needs_you",
         Some(Panel::Side(_)) => "side",
+        Some(Panel::Card(_)) => "card",
         Some(Panel::Kept(_)) => "kept",
     })
 }
@@ -1085,10 +1112,7 @@ fn g_refs_post_machine_opens_machines_at_it(cx: &mut TestAppContext) {
     assert!(matches!(&refs.targets[0].target, Target::Member(_)), "its author first: {:?}", refs.targets);
     assert_eq!(refs.targets[1].target, Target::Machine("mac-m4".into()), "then its machine");
     let row = s.nodes().into_iter().find(|(id, _)| *id == A_REFS_ROW0).and_then(|(_, n)| n.label().map(str::to_string));
-    assert_eq!(row, Some(format!("1 {author}, Profile: profiles aren't in Pointman Next yet")), "the author's row says why");
-    s.press("enter");
-    assert!(s.read(|r| r.refs.is_some()), "↩ on it: the picker stays");
-    assert!(s.read(|r| r.status.contains("profiles aren't in Pointman Next yet")), "and the status says why");
+    assert_eq!(row, Some(format!("1 {author}, Profile")), "the author's row opens their profile (someones_profile_opens_beside_the_thread)");
     for k in ["m", "a", "c"] {
         s.press(k);
     }
@@ -1424,7 +1448,7 @@ fn g_navkeys_side_threads(cx: &mut TestAppContext) {
     }
     assert!(said[0].ends_with("'s profile, 1 of 2") && said[1] == "@loupe, 2 of 2", "l in a side thread rings a reply's items: {said:?}");
     s.press("enter");
-    assert_eq!(s.read(|r| r.status.clone()), "Profiles: not in Pointman Next yet", "↩ opens the ringed one: @loupe's profile");
+    assert_eq!(profile_focused(&mut s).as_deref(), Some("loupe"), "↩ opens the ringed one: @loupe's profile, beside the thread");
 }
 
 /// navkeys (the main thread's part): with a post selected, l rings its items one at a time, saying each (its author's
@@ -1480,13 +1504,14 @@ fn g_navkeys_post_items_and_quote(cx: &mut TestAppContext) {
     }
     assert_eq!(s.read(|r| r.post_ix), Some(0), "h and l stay on the post");
 
-    // ↩ opens the ringed one as a click does: @james's profile (not in Next yet, so the status line says so), VEL-29's card
+    // ↩ opens the ringed one as a click does: @james's profile in a panel beside the thread, VEL-29's card
     // (the fixture's post names it task_1867, its project doesn't have it, so Next waits for it as it does on a click)
     s.press("h");
     assert_eq!(s.read(|r| r.status.clone()), "@james, 6 of 7");
     s.press("enter");
-    assert_eq!(s.read(|r| r.status.clone()), "Profiles: not in Pointman Next yet", "↩ on @james: their profile");
+    assert_eq!(profile_focused(&mut s).as_deref(), Some("james"), "↩ on @james: their profile, beside the thread");
     assert_eq!(ring(&mut s), None, "and the ring goes");
+    close_focused_panel(&mut s);
     assert_eq!((s.place(), s.area()), (channel.clone(), Area::Thread), "the thread and its posts stay");
     s.press("l l enter");
     assert_eq!(s.read(|r| r.status.clone()), "Opening task_1867…", "↩ on VEL-29's chip: its card, as its click asks");
@@ -4508,8 +4533,13 @@ fn g_search_tasks_and_jump(cx: &mut TestAppContext) {
     assert_eq!(s.read(|r| r.search.go_at), Some(0));
     s.press("up");
     assert_eq!(s.focused().0, A_SEARCH_FIELD, "↑ from the top: back to the bar");
+    // as Swift's Go to (JumpSheet.swift:296, `nav.open(task.route)`): the task's card over the thread, in a panel
+    // beside it with the keys, never its project's board
+    let before = s.place();
     s.press("enter");
-    assert_eq!(s.place(), Place::Projects, "↩: Go to's first row, the task's card on its board");
+    s.draw();
+    assert_eq!(s.place(), before, "↩: Go to's first row, and the place stays where it was");
+    assert_eq!(card_focused(&mut s).as_deref(), Some("VEL-44"), "its card in a panel beside the thread, with the keys");
     assert!(s.update(|r, cx| !r.searching() && r.search.field.read(cx).value().is_empty()), "and the bar is empty again");
     s.with_window(|r, window, cx| r.run("focus.sidebar", window, cx));
     s.draw();
@@ -4524,7 +4554,8 @@ fn g_search_tasks_and_jump(cx: &mut TestAppContext) {
 }
 
 /// search's ⌘K half: ⌘K puts the keys in the bar, with no sheet over the window; a task's ref typed whole and ↩ open its
-/// card (the project board); a channel's name and ↩ open it, the bar empty and its list back; a thread's title and ↩
+/// card in a panel beside the thread (JumpSheet.swift:296, `nav.open(task.route)`), the place as it was; a channel's
+/// name and ↩ open it, the bar empty and its list back; a thread's title and ↩
 /// open it with the keys in its reply box; from the reply box, ⌘K then Esc gives the keys back to it
 #[gpui::test]
 fn g_search_jump_to(cx: &mut TestAppContext) {
@@ -4537,8 +4568,11 @@ fn g_search_jump_to(cx: &mut TestAppContext) {
     s.type_text("vel-44");
     let first = s.selected_in(pointman_next::root::search::A_SEARCH_GO + 1..pointman_next::root::search::A_SEARCH_KEYS);
     assert!(first.as_deref().is_some_and(|t| t.starts_with("VEL-44 · ")), "a ref typed whole: Go to's first row, picked: {first:?}");
+    let before = s.place();
     s.press("enter");
-    assert_eq!(s.place(), Place::Projects, "↩ opens the task's card on its board");
+    s.draw();
+    assert_eq!(s.place(), before, "↩: the place stays where it was");
+    assert_eq!(card_focused(&mut s).as_deref(), Some("VEL-44"), "↩ opens the task's card in a panel beside the thread, with the keys");
     s.press("cmd+k");
     s.type_text("pm-vel");
     s.press("enter");
