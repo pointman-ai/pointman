@@ -31,6 +31,8 @@ pub mod file_writes;
 pub mod files;
 pub mod machines;
 pub mod mcp_writes;
+/// Inbox and Needs you item by item, banners and the Dock's badge (VEL-82)
+pub mod notify;
 
 pub mod pane_input;
 pub mod pins;
@@ -1192,6 +1194,31 @@ pub trait Board {
     /// A task's own thread, made the first time it's asked for (DiscussTask; tasks.rs): its id. Only the first comment
     /// asks (a post sent to `tasks::task_thread`), never opening the card. An Err: core's words, nothing made.
     fn discuss_task(&mut self, _task: &str) -> Result<String, String> {
+        Err(writes::CANT.into())
+    }
+    // dd-notify
+    /// Core's inbox (ListInbox), item by item, newest first: why each is there, read or not, whether it notifies you
+    /// (notify.rs). None until core has first answered, so the first banners' look waits for it.
+    fn inbox_items(&self) -> Option<Vec<notify::Item>> {
+        None
+    }
+    /// Asked of you (ListAsked): agents' questions and requests, and posts that name you, oldest first
+    fn asked_items(&self) -> Vec<notify::Item> {
+        Vec::new()
+    }
+    /// Needs you's posts (ListNeedsYou), newest first: decisions put to you, stuck and offline runs
+    fn needs_items(&self) -> Vec<notify::Item> {
+        Vec::new()
+    }
+    /// Needs you's records (ListNeedRecords), newest first: blocked, failed, and done until seen. None until core has
+    /// first answered, so a launch's first banners' look waits for it.
+    fn need_records(&self) -> Option<Vec<notify::Record>> {
+        None
+    }
+    /// Takes a post off Needs you and Asked of you (ClearNeedsYou {post, reason}): complete (dealt with elsewhere) or
+    /// `dismissed` (taken off without acting), as a Needs you banner's Mark Complete and Dismiss do. It leaves both at
+    /// once, then core; one core turns down is put back, and its line waits in `take_refused`. An Err: nothing sent.
+    fn clear_needs_you(&mut self, _post: &str, _dismissed: bool) -> Result<(), String> {
         Err(writes::CANT.into())
     }
 }
@@ -2736,6 +2763,22 @@ impl Board for FixtureBoard {
     // dd-tasks
     fn discuss_task(&mut self, task: &str) -> Result<String, String> {
         self.discuss(task)
+    }
+    // dd-notify
+    fn inbox_items(&self) -> Option<Vec<notify::Item>> {
+        Some(self.notify_inbox())
+    }
+
+    fn asked_items(&self) -> Vec<notify::Item> {
+        self.notify_asked()
+    }
+
+    fn needs_items(&self) -> Vec<notify::Item> {
+        self.notify_needs()
+    }
+
+    fn need_records(&self) -> Option<Vec<notify::Record>> {
+        Some(self.notify_records())
     }
 }
 

@@ -5,8 +5,8 @@
 //!
 //! The board gives threads (`inbox()`, `needs_you()`), so a row is a thread drawn as Swift's InboxRow and NeedsYouRow
 //! draw a post: why it's there as the thread can say it (a direct message, a mention of you, else new), who wrote its
-//! last post and what they said. Swift's rows per post (why each is there, Asked of you, approvals, records) wait for
-//! core's items in the board (VEL-68).
+//! last post and what they said. A board with core's items has a row per item in their place (notify.rs, VEL-68): why
+//! each is there, Asked of you first, Needs you's records; approvals wait for signing here.
 //!
 //! The panel kinds (panels.rs) call `inbox_panel` and `needs_you_panel` with their panel's key; what each panel has of
 //! its own (For you or Pinned, the picked row) is kept here under that key, and goes with `drop_list_panel`.
@@ -70,6 +70,8 @@ pub struct PanelRow {
     pub agent: bool,
     /// what they said, as one plain line
     pub words: String,
+    /// one of core's items (a post, a record): what a click opens and its first line; None: a thread's row
+    pub item: Option<super::notify::RowItem>,
 }
 
 impl PanelRow {
@@ -114,11 +116,15 @@ impl PanelRow {
             handle,
             agent,
             words,
+            item: None,
         }
     }
 
     /// InboxWhy.label, with where when it says it ("Mentioned you in #pm-velocity"; a direct message is its own place)
     pub fn kind(&self) -> String {
+        if let Some(i) = &self.item {
+            return i.label.clone();
+        }
         let label = match self.why {
             "mention" => "Mentioned you",
             "dm" => "Direct message",
@@ -132,6 +138,9 @@ impl PanelRow {
 
     /// InboxWhy.icon
     pub fn symbol(&self) -> &'static str {
+        if let Some(i) = &self.item {
+            return i.symbol;
+        }
         match self.why {
             "mention" => "at",
             "dm" => "bubble.left.fill",
@@ -198,6 +207,9 @@ impl Root {
     /// A list's rows as the board has them now.
     pub(super) fn panel_rows(&self, which: Which) -> Vec<PanelRow> {
         let b = self.board.borrow();
+        if let Some(rows) = super::notify::item_rows(&*b, which) {
+            return rows;
+        }
         let threads = match which {
             Which::Inbox => b.inbox(),
             Which::NeedsYou => b.needs_you(),
@@ -252,7 +264,7 @@ impl Root {
             _ => None,
         };
         let picked = self.list_panels.get(key).and_then(|s| s.picked.clone());
-        let at = picked.as_deref().and_then(|t| rows.iter().position(|r| r.thread == t));
+        let at = picked.as_deref().and_then(|t| rows.iter().position(|r| r.key() == t));
         let n = rows.len();
         let mut list = div().id(SharedString::from(format!("{key}-rows"))).flex_1().min_h_0().overflow_y_scroll().flex().flex_col().pt(pt(Space::S));
         for (i, row) in rows.into_iter().enumerate() {
@@ -271,10 +283,16 @@ impl Root {
     #[allow(clippy::too_many_arguments)]
     fn panel_row(&self, key: &str, which: Which, row: PanelRow, on: bool, separator: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let needs = which == Which::NeedsYou;
-        let tint = if needs || row.why == "mention" { p.alert } else { p.accent };
-        let face = next_posts::post::face(&row.handle, &row.name, row.agent, FACE, p);
+        let tint = match &row.item {
+            // one of core's items: its own colour (Asked of you's orange, a done record's green: notify.rs)
+            Some(_) => row.tint(p),
+            None if needs || row.why == "mention" => p.alert,
+            None => p.accent,
+        };
+        let face = super::notify::record_mark(&row, p).unwrap_or_else(|| next_posts::post::face(&row.handle, &row.name, row.agent, FACE, p).into_any_element());
+        let record = self.record_lines(key, &row, p, cx);
         // why it's there: the symbol in its tone, the label semibold (Needs you's with "· #channel" after it), then when
-        let label = if needs { "Needs you".to_string() } else { row.kind() };
+        let label = if needs && row.item.is_none() { "Needs you".to_string() } else { row.kind() };
         let what = div()
             .flex()
             .items_center()
@@ -283,7 +301,7 @@ impl Root {
             .text_color(p.dim)
             .child(icon(row.symbol()).size(TypeStyle::Caption2.size()).color(tint))
             .child(div().min_w_0().flex_shrink().truncate().font_weight(FontWeight::SEMIBOLD).child(label))
-            .when(needs && !row.place.is_empty(), |d| d.child(div().min_w_0().flex_shrink().truncate().child(format!("· {}", row.place))))
+            .when(needs && !row.place.is_empty() && record.is_none(), |d| d.child(div().min_w_0().flex_shrink().truncate().child(format!("· {}", row.place))))
             .child(div().flex_1().min_w(pt(4.)))
             .child(div().flex_none().mono(TypeStyle::Caption).whitespace_nowrap().child(ago(row.at, now())))
             .when(row.unread && !needs, |d| d.child(div().flex_none().size(pt(next_theme::tokens::Parts::DOT)).rounded_full().bg(p.accent)));
@@ -312,12 +330,25 @@ impl Root {
             .px(pt(Space::S))
             .py(pt(Space::XS))
             .child(face)
-            .child(div().flex_1().min_w_0().flex().flex_col().gap(pt(if needs { Space::XS } else { 3. })).child(what).child(title).child(said));
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(pt(if needs { Space::XS } else { 3. }))
+                    .child(what)
+                    .child(title)
+                    // a record says what it says, its bar and where it is in place of who said what
+                    .children(record.is_none().then_some(said))
+                    .children(record),
+            );
         let lit = needs && !on;
         let thread = row.thread.clone();
+        let (picks, item) = (row.key().to_string(), row.item.clone());
         let panel = key.to_string();
         div()
-            .id(SharedString::from(format!("{key}-row-{}", row.thread)))
+            .id(SharedString::from(format!("{key}-row-{}", row.key())))
             .relative()
             .mx(pt(INSET - Space::S))
             .my(px(2.))
@@ -331,9 +362,14 @@ impl Root {
             })
             .on_click(cx.listener(move |r, _, _, cx| {
                 if let Some(s) = r.list_panels.get_mut(&panel) {
-                    s.picked = Some(thread.clone());
+                    s.picked = Some(picks.clone());
                 }
-                r.show_thread(&thread, cx);
+                match &item {
+                    Some(item) => r.open_row_item(item, cx),
+                    None => {
+                        r.show_thread(&thread, cx);
+                    }
+                }
                 cx.notify();
             }))
             .into_any_element()
