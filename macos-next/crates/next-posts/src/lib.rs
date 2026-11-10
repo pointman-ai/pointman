@@ -1084,6 +1084,62 @@ mod tests {
         }
     }
 
+    /// A thread at its newest (as every thread opens), a post selected there (↑ into the posts selects the newest, then
+    /// k, a VoiceOver focus) stays where it's drawn: the list goes on following its end and nothing scrolls.
+    /// `scroll_to_reveal_item` puts the post at the list's top for a moment, as the list's end reads as its top; the
+    /// next layout fills up from there and follows the end again. All that moves is a post with tasks or links: its
+    /// chips show while it's selected, and their line stands 1.5 pt taller than its name's, so it and the posts above
+    /// it go up by that.
+    #[gpui::test]
+    fn at_the_newest_selecting_a_post_on_screen_leaves_the_list_where_it_is(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let n = 300;
+        let board = next_board::bench_fixture(n);
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        cx.simulate_resize(gpui::size(px(900.), px(800.)));
+        let draw = |cx: &mut gpui::VisualTestContext| cx.update(|window, cx| window.draw(cx).clear());
+        let drawn = |cx: &mut gpui::VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                let viewport = v.list_viewport();
+                let rects = v.ctx.rects.borrow();
+                // the posts on screen, all of each, and where each is
+                (n - 12..n)
+                    .filter_map(|ix| rects.get(&post::base_of(ix)).map(|r| (ix, *r)))
+                    .filter(|(_, r)| r.top() >= viewport.top() && r.bottom() <= viewport.bottom())
+                    .collect::<Vec<_>>()
+            })
+        };
+        let following = |cx: &mut gpui::VisualTestContext| view.read_with(cx, |v, _| v.list.logical_scroll_top().item_ix >= v.list.item_count());
+        draw(cx);
+        assert!(following(cx), "opened at the newest");
+        let before = drawn(cx);
+        assert!(before.len() >= 3, "a few whole posts on screen: {before:?}");
+        // the newest, then the highest post wholly on screen, then one between
+        let (top, _) = before[0];
+        for ix in [n - 1, top, n - 2] {
+            view.update(cx, |v, cx| v.select(Some(ix), cx));
+            draw(cx);
+            draw(cx);
+            assert_eq!(view.read_with(cx, |v, _| v.selected()), Some(ix));
+            assert!(following(cx), "post {ix} selected: still following the newest");
+            let after = drawn(cx);
+            let at = |ix: usize| after.iter().find(|(i, _)| *i == ix).map(|(_, r)| *r).unwrap_or_else(|| panic!("post {ix} still wholly on screen: {after:?}"));
+            // selected, a post shows its tasks and links beside its name (MessageViews.swift:274, as Swift's does on
+            // hover too): their line can stand a little taller than the name's, and that is all that may move
+            let (was, now) = (before.iter().find(|(i, _)| *i == ix).unwrap().1, at(ix));
+            let grew = now.size.height - was.size.height;
+            let chips = view.read_with(cx, |v, _| !v.posts()[ix].tasks.is_empty() || !v.posts()[ix].links.is_empty());
+            assert!(grew >= px(0.) && grew < px(if chips { 2. } else { 0.01 }), "post {ix} selected grew {grew:?} (chips: {chips})");
+            assert_eq!(now.bottom(), was.bottom(), "post {ix} selected: its foot where it was");
+            for &(j, r) in &before {
+                let moved = if j < ix { r.top() - grew } else { r.top() };
+                if j != ix {
+                    assert_eq!((at(j).top(), at(j).size), (moved, r.size), "post {ix} selected: post {j} where it was");
+                }
+            }
+        }
+    }
+
     /// VEL-64: scrolled up in a thread, the board changing (anything: a live board reloads the thread on every event)
     /// keeps the post at the top where it was, a new post below included; at the newest, a new post is followed. Every
     /// reload once put the list back at its newest, so scrolling up was pulled down again.
