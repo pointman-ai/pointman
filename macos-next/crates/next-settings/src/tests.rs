@@ -423,9 +423,9 @@ fn a_setting_core_turns_down_goes_back_and_says_why(cx: &mut TestAppContext) {
 #[test]
 fn todays_sections_are_said_as_the_mac_says_them() {
     let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    assert_eq!(rows::today_summary(&ids(&next_board::TODAY_DEFAULT), 4), "Rings, Needs you, Todos, Done");
+    assert_eq!(rows::today_summary(&ids(&next_board::TODAY_DEFAULT), 4), "Summary, Needs you, Todos, Done");
     assert_eq!(rows::today_summary(&ids(&["todos", "", "todos", "ext:github/review_requests"]), 4), "Todos, Review requests", "once each, none blank");
-    assert_eq!(rows::today_summary(&ids(&["rings", "needs_you", "todos", "done", "pinned", "ext:linear/my-issues"]), 4), "Rings, Needs you, Todos, Done +2");
+    assert_eq!(rows::today_summary(&ids(&["rings", "needs_you", "todos", "done", "pinned", "ext:linear/my-issues"]), 4), "Summary, Needs you, Todos, Done +2");
     assert_eq!(rows::today_summary(&[], 4), "None, just the date");
 }
 
@@ -435,7 +435,7 @@ fn todays_sections_shows_your_order_and_return_edits_it(cx: &mut TestAppContext)
     let (v, cx) = windowed(cx, "today", board.clone());
     let (role, label) = row_node(&v, cx, Page::General, "general.today");
     assert_eq!(role, Role::Button, "it opens the editor, as the Mac's Edit…");
-    assert_eq!(label, "Today's sections, Rings, Needs you, Todos, Done", "the default until you've said");
+    assert_eq!(label, "Today's sections, Summary, Needs you, Todos, Done", "the default until you've said");
     v.update(cx, |v, cx| {
         v.set_query("todos", cx);
         assert_eq!(v.hits(), vec!["general.today"]);
@@ -452,13 +452,13 @@ fn todays_sections_shows_your_order_and_return_edits_it(cx: &mut TestAppContext)
     let (dialog, rows, focus) = edit(cx);
     assert_eq!(dialog, Some((Role::Dialog, Some("Today's sections".into()))));
     assert_eq!(rows, [
-        "Rings, Needs you, asked, agents, nodes, shown, 1",
+        "Summary, Needs you, asked, agents, nodes, shown, 1",
         "Waiting on you, Decisions, and runs that are stuck, shown, 2",
         "Todos, Yours, ticked off through the day, shown, 3",
         "Done today, Results and tasks closed, shown, 4",
         "Pinned, Your pinned posts and side threads, not shown",
     ], "shown in your order, then the rest");
-    assert_eq!(focus.as_deref(), Some("Rings, Needs you, asked, agents, nodes, shown, 1"), "the first picked");
+    assert_eq!(focus.as_deref(), Some("Summary, Needs you, asked, agents, nodes, shown, 1"), "the first picked");
     // modal: ↓ picks in the editor, not the page's rows
     press(cx, "down");
     assert_eq!(v.read_with(cx, |v, _| v.stop_id().map(str::to_string)), Some("general.today".into()));
@@ -477,7 +477,7 @@ fn todays_sections_shows_your_order_and_return_edits_it(cx: &mut TestAppContext)
     assert!(v.read_with(cx, |v, _| v.editing().is_none()), "closed");
     assert_eq!(board.borrow().today_sections(), ["rings", "todos", "done", "pinned"]);
     assert_eq!(fixture.borrow().acts(), [r#"UpdateConfig app.today.sections=["rings","todos","done","pinned"]"#]);
-    assert_eq!(row_node(&v, cx, Page::General, "general.today").1, "Today's sections, Rings, Todos, Done, Pinned");
+    assert_eq!(row_node(&v, cx, Page::General, "general.today").1, "Today's sections, Summary, Todos, Done, Pinned");
     // Esc cancels, sending nothing; ⌫ hides the one picked
     press(cx, "enter");
     press(cx, "backspace");

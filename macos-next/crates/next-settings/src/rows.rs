@@ -913,7 +913,7 @@ pub fn keys_with(settings: &Settings, id: &str, list: Option<&[String]>) -> Hash
 /// (`ext:github/reviews`) by its name, its first letter capital.
 pub fn today_short(id: &str) -> String {
     match id {
-        "rings" => "Rings".into(),
+        "rings" => "Summary".into(),
         "needs_you" => "Needs you".into(),
         "todos" => "Todos".into(),
         "done" => "Done".into(),
