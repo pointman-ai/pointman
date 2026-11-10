@@ -18,6 +18,10 @@ to answer. No answer by then (its node failed, was slow or isn't on), today's ru
 If a picked agent's machine is off, the backup is the online agent the model scores highest: among the candidates, and
 the backup agents of MB_ROUTER_BACKUPS (`backups`), which the node also scores whenever a candidate's machine is off
 (James's backup rule, JEV-38: the agent closest to the work on a machine that's on, even outside the thread).
+**The combiner's weights are the answering model's** (JEV-87): routing_p1.json has an entry for each model a node may
+run (jev-v3-fit; jev-v3-fit-1call, which scores the gate and the route in one call), as each is fitted to its own
+model's scores, and the answer's `model` picks it. So switching a node's model, or back, is that node's setting only.
+An answer from a model with no entry is no answer: today's rule wakes, and the node shows failing on health.
 
 Only the posts today's rule decides are held for the router: a person's main-stream post with no @mention that replies
 to no one (board.WAKE_RULES' `thread`). A reply to an agent's post and a post in a side thread an agent follows wake
@@ -78,10 +82,24 @@ APP_NODES = ""              # MB_ROUTER_APP_NODES's default: where posts from th
 BACKUPS = ""                # MB_ROUTER_BACKUPS's default: agents the backup can be beyond the post's candidates
 INPUTS = ("v1", "v2", "v3") # MB_ROUTER_INPUT: what the model reads (model_input)
 EARLIER = {"v3": 10}        # the most earlier posts each input shows (bench_plan); the others show the previous one
-P1 = json.loads(Path(__file__).with_name("routing_p1.json").read_text(encoding="utf-8"))
 FEATS = ("last", "reply", "recency", "count", "named", "wrec", "hours")  # P1's signals, after the model's two (combine)
 HOURS_MAX = 72              # `hours` is capped here, and an agent with no post in the thread counts as this long ago
 COMMAND_POSTS = frozenset({"pin", "spawn", "github_watch", "refused_command"})     # is_command
+
+
+def load_p1(path: Path) -> dict:
+    """routing_p1.json: the gate's cut-off, one for every model, as `ask` sends it before a node says which model it
+    runs; and the combiner's weights for each model a node may run (`models`, JEV-87), as each is fitted to its own
+    model's scores. Every model's weights are in the same signals' order (`features`: the model's two, then FEATS)."""
+    p1 = json.loads(path.read_text(encoding="utf-8"))
+    for model, w in p1["models"].items():
+        if not len(w["coef"]) == len(p1["features"]) == 2 + len(FEATS):
+            raise ValueError(f"{path.name}: {model}'s combiner has {len(w['coef'])} weights for "
+                             f"{len(p1['features'])} features; P1 reads {2 + len(FEATS)}")
+    return p1
+
+
+P1 = load_p1(Path(__file__).with_name("routing_p1.json"))
 
 
 def wakeable(conn) -> dict[str, dict]:
@@ -440,19 +458,21 @@ def ask(conn, message_id: int) -> int | None:
     return rid
 
 
-def combine(score: float, top: bool, f: dict) -> float:
-    """P1's combiner: how likely a candidate is the one to answer, from the model's score and the rule's signals."""
+def combine(score: float, top: bool, f: dict, w: dict) -> float:
+    """P1's combiner: how likely a candidate is the one to answer, from the model's score and the rule's signals, with
+    the weights `w` fitted to that model's scores (routing_p1.json's entry for it)."""
     s = min(max(score, 1e-6), 1 - 1e-6)
     x = [math.log(s / (1 - s)), float(top), *(f[k] for k in FEATS)]
-    return 1 / (1 + math.exp(-(P1["intercept"] + sum(c * v for c, v in zip(P1["coef"], x)))))
+    return 1 / (1 + math.exp(-(w["intercept"] + sum(c * v for c, v in zip(w["coef"], x)))))
 
 
 def decide(case: str, rules: list[str], candidates: list[str], feats: dict, p_reply: float, scores: dict[str, float],
-           up: set[str], backups: list[str] = ()) -> dict:
+           up: set[str], backups: list[str] = (), *, model: str) -> dict:
     """P1 for one post: whether anyone answers (`says`), whom it wakes (`pick`, none when the gate says no one), and,
     when a pick's machine is off (not in `up`), the backup: of the candidates and `backups` whose machine is on, the
     one the model scores highest (else the candidate who posted most recently). Only candidates are picked, and only
-    they go through the combiner: it reads their thread's signals, which `backups` have none of."""
+    they go through the combiner: it reads their thread's signals, which `backups` have none of, with the weights of
+    the `model` that scored them (one P1 has an entry for: `settle` checks)."""
     says = p_reply >= P1["cutoff"]
     scored = {h: scores[h] for h in candidates if h in scores}
     combined: dict[str, float] = {}
@@ -462,7 +482,8 @@ def decide(case: str, rules: list[str], candidates: list[str], feats: dict, p_re
             pick = list(rules)
         elif case == "several agents" and len(scored) >= 2:
             top = max(scored, key=scored.get)
-            combined = {h: combine(scored.get(h, 1e-6), h == top, feats[h]) for h in candidates}
+            w = P1["models"][model]
+            combined = {h: combine(scored.get(h, 1e-6), h == top, feats[h], w) for h in candidates}
             pick = [max(candidates, key=combined.get)]
         elif case == "no agent yet":
             pick = [max(scored, key=scored.get)] if scored else candidates[:1] if len(candidates) == 1 else []
@@ -530,6 +551,10 @@ def settle(conn, job) -> None:
     missing = sorted({k for f in signals["feats"].values() for k in FEATS if k not in f}) if answer is not None else []
     if missing:   # asked by the core before (a post that waited across the deploy of P1 v2), so P1 can't read its row
         answer, problem = None, f"asked before P1 v{P1['version']}: its row has no {', '.join(missing)}"
+    elif answer is not None and answer["model"] not in P1["models"]:
+        # its scores are on a scale no combiner here was fitted to (a node switched to a model before core has its
+        # weights), so P1 can't decide from them: no answer, today's rule wakes, and the node shows failing on health
+        answer, problem = None, f"no P1 entry for model {answer['model']!r}"
     if answer is None:
         conn.execute("UPDATE routing_log SET error = ?, decided_by = ? WHERE message_id = ?",
                      (problem[:300], "no answer" if decides(m) else None, row["message_id"]))
@@ -539,7 +564,7 @@ def settle(conn, job) -> None:
         up = {h for h in {*signals["candidates"], *signals["rules"], *extra}  # a continuation's may not be candidates
               if h in wake and machine_of(wake[h]) in online | {None}}
         d = decide(row["rule_case"], signals["rules"], signals["candidates"], signals["feats"], answer["p_reply"],
-                   answer["scores"], up, extra)
+                   answer["scores"], up, extra, model=answer["model"])
         total = (job["updated_at"] - m["created_at"]) * 1000
         conn.execute("""UPDATE routing_log SET p_reply = ?, gate_says = CAST(? AS BIGINT) <> 0, pick = ?, backup = ?,
                             pick_online = CAST(? AS BIGINT) <> 0,

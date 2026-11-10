@@ -664,7 +664,8 @@ model in core decides which agent should answer it first. That agent can hand it
   reply, and who. It runs in each node's `router` extension, for latency and with no new servers.
   With `MB_ROUTER_NODES` on, core sends each post to the node it was written on as a
   `router.decide` job, and posts from the apps to the fastest node that's on (`MB_ROUTER_APP_NODES`). It applies pipeline P1
-  to the answer (`routing_p1.json`), and that decides the wakes (JEV-58, since 8 Nov 2026): the post's wakes
+  to the answer (`routing_p1.json`, its combiner fitted to the model the node says it ran, JEV-87), and that
+  decides the wakes (JEV-58, since 8 Nov 2026): the post's wakes
   wait up to 10 s for it (James's call, JEV-59), then its pick wakes, with a backup when the pick's machine is
   off, or no one when the gate says no one needs to answer. No answer in 10 s: today's rule wakes, and the
   node's router shows failing on health for an hour. Each decision is logged beside whom today's rule would

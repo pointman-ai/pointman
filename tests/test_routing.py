@@ -3,6 +3,7 @@ router.decide job its node gets, and v1's decision under P1 when the node answer
 the shadow logs wakes anyone."""
 
 import json
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -150,9 +151,13 @@ def logged(env, mid):
                 if r["message_id"] == mid)
 
 
+FIT = "jev-v3-fit"          # the model the nodes run (a node's `model_name`), whose combiner P1 has
+ONE_CALL = "jev-v3-fit-1call"   # the one they switch to (JEV-87): the gate and the route in one call, its own combiner
+
+
 def answer(env, rid, **result):
     r = env["c"].patch(f"/api/requests/{rid}", headers=env["nixos"], json={"status": "done", "result": {
-        "model": "jev-v1", "weights_sha256": "0123456789ab", "device": "cuda", "threads": 1, "ms": 23.5, "load_ms": 0,
+        "model": FIT, "weights_sha256": "0123456789ab", "device": "cuda", "threads": 1, "ms": 23.5, "load_ms": 0,
         **result}})
     assert r.status_code == 200, r.text
 
@@ -201,7 +206,7 @@ def test_a_post_after_a_relay_of_your_words_continues_with_the_agent_it_named(en
     b = routing.bench_plan(conn, m, p["candidates"], wake)
     assert b["case"] == "continuation" and b["rules"] == ["scene"]
     assert routing.decide(b["case"], b["rules"], b["candidates"], b["feats"], 0.9, {"scene": 0.2, "editor": 0.9},
-                          {"scene", "editor"})["pick"] == ["scene"]
+                          {"scene", "editor"}, model=FIT)["pick"] == ["scene"]
     assert p["rules"] == ["editor"]                                  # today's rule: the last agent to post, as before
 
     with db.transaction(conn):
@@ -232,9 +237,10 @@ def test_p1_v2_reads_the_whole_thread_so_a_stale_main_stream_poster_doesnt_win(e
     assert (s["wrec"], e["wrec"]) == (0.5, 1.0)                                             # the thread, editor's
     assert s["hours"] == pytest.approx(3.0445, abs=0.01) and e["hours"] == pytest.approx(0, abs=0.01)   # log1p(20)
     scores, up = {"scene": 0.3, "editor": 0.4}, {"scene", "editor"}
-    assert routing.decide(b["case"], b["rules"], b["candidates"], b["feats"], 0.9, scores, up)["pick"] == ["editor"]
-    as_stale = dict(b["feats"], editor=dict(e, wrec=s["wrec"], hours=s["hours"]))
-    assert routing.decide(b["case"], b["rules"], b["candidates"], as_stale, 0.9, scores, up)["pick"] == ["scene"]
+    d = lambda feats: routing.decide(  # noqa: E731
+        b["case"], b["rules"], b["candidates"], feats, 0.9, scores, up, model=FIT)
+    assert d(b["feats"])["pick"] == ["editor"]
+    assert d(dict(b["feats"], editor=dict(e, wrec=s["wrec"], hours=s["hours"])))["pick"] == ["scene"]   # as stale
 
 
 def test_a_post_goes_to_its_node_and_p1_decides_when_it_answers(env, monkeypatch):
@@ -272,7 +278,7 @@ def test_a_post_goes_to_its_node_and_p1_decides_when_it_answers(env, monkeypatch
     assert row["wakes"] == ["editor"] and row["case"] == "several agents" and row["input"] == "v1"
     assert row["gate_says"] is True and row["pick"] == ["editor"] and row["pick_online"] is True and not row["backup"]
     assert (row["node"], row["model"], row["weights"], row["device"], row["model_ms"]) == (
-        "nixos", "jev-v1", "0123456789ab", "cuda", 23.5)
+        "nixos", FIT, "0123456789ab", "cuda", 23.5)
     assert row["total_ms"] > 0 and row["load_ms"] == 0 and row["error"] is None
     assert row["desc_source"] == {"model": 1, "core": 1}       # whose descriptions the node's model read
     assert row["earlier"] is None                               # a router before 0.1.3 doesn't say
@@ -744,7 +750,7 @@ def test_a_pick_outside_the_thread_still_wakes_when_a_mention_comes_first(env, m
 def test_p1_by_case():
     up = {"a", "b", "c"}
     d = lambda case, rules, cands, p, scores, on=up: routing.decide(  # noqa: E731
-        case, rules, cands, {h: FEATS for h in cands}, p, scores, on)
+        case, rules, cands, {h: FEATS for h in cands}, p, scores, on, model=FIT)
     assert d("continuation", ["a", "b"], ["c"], 0.9, {})["pick"] == ["a", "b"]
     assert d("one agent", ["a"], ["a"], 0.9, {})["pick"] == ["a"]
     assert d("one agent", ["a"], ["a"], 0.049, {})["pick"] == []                          # the gate: below 0.05
@@ -756,7 +762,7 @@ def test_p1_by_case():
     assert off["pick_online"] is False and off["backup"] == "b"
     # the backup by the model's score: c, an added backup the combiner never sees, over b, a candidate it does
     off = routing.decide("several agents", ["a"], ["a", "b"], {"a": FEATS, "b": FEATS}, 0.9,
-                         {"a": 0.9, "b": 0.3, "c": 0.5}, {"b", "c"}, ["c"])
+                         {"a": 0.9, "b": 0.3, "c": 0.5}, {"b", "c"}, ["c"], model=FIT)
     assert off["pick"] == ["a"] and off["backup"] == "c" and set(off["combined"]) == {"a", "b"}
 
 
@@ -770,12 +776,57 @@ def test_p1s_combiner_as_it_was_refitted():
                    "wrec": 1.0, "hours": 0.0313},
              "c": {"last": 0.0, "reply": 0.0, "recency": 0.1, "count": 0.0, "named": 0.0,
                    "wrec": 0.3333, "hours": 0.1429}}
-    d = routing.decide("several agents", ["b"], list(feats), feats, 0.9, {"a": 0.6942, "b": 0.707, "c": 0.0442},
-                       set(feats))
-    assert d["pick"] == ["a"] and d["combined"] == {"a": 0.591, "b": 0.538, "c": 0.014}
-    assert routing.P1["version"] == 2 and routing.P1["model"] == "jev-v3-fit" and routing.P1["cutoff"] == 0.05
-    assert routing.P1["coef"][0] == pytest.approx(0.6924, abs=1e-4)
-    assert len(routing.P1["coef"]) == 2 + len(routing.FEATS) == len(routing.P1["features"])
+    d = lambda model: routing.decide("several agents", ["b"], list(feats), feats, 0.9,  # noqa: E731
+                                     {"a": 0.6942, "b": 0.707, "c": 0.0442}, set(feats), model=model)
+    assert d(FIT)["pick"] == ["a"] and d(FIT)["combined"] == {"a": 0.591, "b": 0.538, "c": 0.014}
+    # the one-call model's combiner (JEV-87) is fitted to its own scores: the fit model's, read with it, pick b. So
+    # a node's answer goes through its own model's combiner, never another's
+    assert d(ONE_CALL)["pick"] == ["b"] and d(ONE_CALL)["combined"] == {"a": 0.5776, "b": 0.6081, "c": 0.0298}
+    assert routing.P1["version"] == 2 and routing.P1["cutoff"] == 0.05 and list(routing.P1["models"]) == [FIT, ONE_CALL]
+    assert routing.P1["models"][FIT]["coef"][0] == pytest.approx(0.6924, abs=1e-4)
+    assert routing.P1["models"][ONE_CALL]["coef"][0] == pytest.approx(0.5029, abs=1e-4)
+    assert all(len(w["coef"]) == 2 + len(routing.FEATS) == len(routing.P1["features"])
+               for w in routing.P1["models"].values())
+
+
+def test_p1_refuses_a_models_combiner_with_other_signals(tmp_path):
+    """Each model's weights are read in the same signals' order, so an entry with another count can't load."""
+    p1 = json.loads(Path(routing.__file__).with_name("routing_p1.json").read_text(encoding="utf-8"))
+    p1["models"]["jev-x"] = dict(p1["models"][FIT], coef=p1["models"][FIT]["coef"][:7])
+    (tmp_path / "routing_p1.json").write_text(json.dumps(p1), encoding="utf-8")
+    with pytest.raises(ValueError, match="jev-x's combiner has 7 weights for 9 features; P1 reads 9"):
+        routing.load_p1(tmp_path / "routing_p1.json")
+
+
+def test_each_answer_goes_through_its_models_combiner_and_one_without_is_no_answer(env, monkeypatch):
+    """JEV-87: a node switched to the one-call model has its answers combined with that model's weights; one switched
+    to a model core has no combiner for gets no decision: the row says why, and today's rule wakes, as for a node that
+    didn't answer, so health shows that node failing."""
+    monkeypatch.setenv("MB_ROUTER_NODES", "1")
+    nodes(monkeypatch)
+    path = env["data"] / "board.db"
+    tid = thread(env)
+    cursor, _ = routing.ask_once(path, None)
+    reply(env, tid, "Relit the loft.", "scene")
+    reply(env, tid, "Cut is ready.", "editor")
+    posts = [reply(env, tid, words) for words in ("what's the latest?", "and the cut?", "any news?")]
+    routing.ask_once(path, cursor)
+    scores = {"scene": 0.55, "editor": 0.45}
+    for mid, model in zip(posts, (FIT, ONE_CALL, "jev-v9")):
+        answer(env, job_of(env, mid)["id"], model=model, p_reply=0.9, scores=scores)
+    fit, one, unknown = (logged(env, mid) for mid in posts)
+    assert fit["model"] == FIT and fit["decided_by"] == "router" and fit["error"] is None
+    assert one["model"] == ONE_CALL and one["decided_by"] == "router" and one["error"] is None
+    feats = json.loads(env["conn"].execute("SELECT signals FROM routing_log WHERE message_id = ?",
+                                           (posts[1],)).fetchone()[0])["feats"]
+    w = routing.P1["models"][ONE_CALL]
+    assert one["pick"] == ["editor"] and json.loads(env["conn"].execute(
+        "SELECT combined FROM routing_log WHERE message_id = ?", (posts[1],)).fetchone()[0]) == {
+        h: round(routing.combine(scores[h], h == "scene", feats[h], w), 4) for h in scores}
+    assert unknown["error"] == "no P1 entry for model 'jev-v9'" and unknown["pick"] is None
+    assert unknown["decided_by"] == "no answer" and unknown["p_reply"] is None
+    assert wake_state(env, posts[2]) == {"scene": "skip", "editor": "wakes"}   # today's rule: the last to post
+    assert routing.health(env["conn"]) == {"nixos": {"posts": 3, "no_answer": 1}}
 
 
 def test_a_row_asked_before_p1_v2_gets_no_decision(env, monkeypatch):
