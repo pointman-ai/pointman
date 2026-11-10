@@ -246,7 +246,7 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
 /// The mark's colour (you are here): the accent while the posts have the keys, the highlight (grey) while they're
 /// elsewhere. None: the post isn't marked.
 pub fn mark_color(item: &PostItem, p: &Palette) -> Option<gpui::Rgba> {
-    item.marked.then(|| if item.keys { p.accent } else { p.highlight })
+    item.marked.then(|| if item.keys || item.editing { p.accent } else { p.highlight })
 }
 
 /// A jump's flash `elapsed` after it landed: 1 at first, easing out to nothing at `FLASH_FOR`; None from then on.

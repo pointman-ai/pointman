@@ -119,7 +119,7 @@ pub(crate) fn answer(shared: &Arc<Shared>, client: &Client, post: &str, choice: 
     // a session's question: its option's key, signed (`answer_question`)
     let question = {
         let st = shared.state.lock().unwrap();
-        find(&st, post).and_then(|(_, p)| choice.and_then(|n| posts::question_answer(&p, n)))
+        find(&st, post).and_then(|(_, p)| choice.and_then(|n| posts::question_answer(&p, n, &st.nodes)))
     };
     if let Some(q) = question {
         return answer_question(shared, client, post, q);
@@ -165,7 +165,7 @@ pub(crate) fn answer(shared: &Arc<Shared>, client: &Client, post: &str, choice: 
 }
 
 /// This Mac's device key while it's in (your machines take what it signs); None: there's none to sign with.
-fn signer(shared: &Shared) -> Option<next_device::DeviceKey> {
+pub(crate) fn signer(shared: &Shared) -> Option<next_device::DeviceKey> {
     matches!(*shared.device.lock().unwrap(), Some(next_board::DeviceState::In)).then(|| shared.key.lock().unwrap().clone()).flatten()
 }
 
@@ -226,7 +226,7 @@ pub(crate) fn decide(shared: &Arc<Shared>, client: &Client, post: &str, approve:
     if approve && key.is_none() {
         return Err(posts::NO_KEY.into());
     }
-    let (was, made, write, perm) = {
+    let (was, made, write, perm, machine) = {
         let mut st = shared.state.lock().unwrap();
         let me = me_ref(&st);
         let (_, was) = find(&st, post).ok_or("That post isn't loaded here")?;
@@ -234,10 +234,10 @@ pub(crate) fn decide(shared: &Arc<Shared>, client: &Client, post: &str, approve:
         let made = posts::decided(&was, approve, None, &me).ok_or_else(|| posts::why_not(&was))?;
         show(&mut st, post, Some(&made));
         let write = st.post_writes.hold(post, Shown::Now(made.clone()));
-        (was, made, write, perm)
+        let machine = posts::machine_name(perm.machine.as_option(), &st.nodes).unwrap_or_default();
+        (was, made, write, perm, machine)
     };
     shared.changed();
-    let machine = perm.machine.as_option().map(|m| m.name.clone()).unwrap_or_default();
     let (p1, p2) = (post.to_string(), post.to_string());
     send_work(shared, client, Work::Run {
         run: Box::new(move |_, c| match key.filter(|_| approve) {
@@ -706,8 +706,9 @@ mod tests {
         assert_eq!(c.listed.load(Ordering::SeqCst), 2);
     }
 
-    /// A stand-in core with a session's question (post_5, asked in mac-m4's pane w1:p2) and a permission (post_6, a
-    /// rule for mac-m4) in thr_9; `refuse` turns their answers down.
+    /// A stand-in core with a session's question (post_5, asked in mac-m4's pane w1:p2), a permission (post_6, a
+    /// rule for mac-m4) and a question naming its machine by id alone (post_7, in the Air's pane w2:p1) in thr_9, and
+    /// the workspace's nodes, which name both machines; `refuse` turns their answers down.
     fn signed_core(refuse: Arc<AtomicBool>) -> (String, next_device::stand_in::Seen) {
         next_device::stand_in::core_parallel(move |method, path, _| {
             let (route, _) = path.split_once('?').unwrap_or((path, ""));
@@ -715,7 +716,12 @@ mod tests {
                 ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
                 ("GET", "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [{"id": "ch_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}]})),
                 ("GET", "/v1/workspaces/ws_1/threads") => (200, json!({"threads": [{"id": "thr_9", "title": "Planning", "channel": {"id": "ch_2"}}]})),
+                ("GET", r) if r.ends_with("/nodes") => (200, json!({"nodes": [
+                    {"id": "node_3", "name": "m4", "online": true, "machine": {"id": "machine_1", "name": "mac-m4"}},
+                    {"id": "node_7", "name": "air", "online": true, "machine": {"id": "machine_16530", "name": "jamess-macbook-air"}}]})),
                 ("GET", "/v1/workspaces/ws_1/posts") => (200, json!({"posts": [
+                    {"id": "post_7", "thread": {"id": "thr_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [{"ask": {"state": "STATE_OPEN",
+                        "question": {"id": "q_6", "text": "Go on?", "options": [{"key": "y", "label": "Yes"}], "machine": {"id": "machine_16530"}, "pane": "w2:p1"}}}]},
                     {"id": "post_6", "thread": {"id": "thr_9"}, "author": {"id": "mem_370", "name": "patchbay"}, "blocks": [{"ask": {"state": "STATE_OPEN",
                         "permission": {"id": "perm_3", "rule": "Bash(cargo build:*)", "list": "permissions.allow", "machine": {"id": "machine_1", "name": "mac-m4"},
                                        "file": "~/.claude/settings.json", "why": "builds"}}}]},
@@ -743,7 +749,8 @@ mod tests {
         b.threads("ch_2");
         until("the channel's threads", || b.threads("ch_2").len() == 1);
         b.posts("thr_9");
-        until("the thread's posts", || b.posts("thr_9").len() == 2);
+        until("the thread's posts", || b.posts("thr_9").len() == 3);
+        until("the nodes", || b.nodes().len() >= 2);
         // in, as register_device leaves it once core says so (after the load, which reads this Mac's device)
         if let Some(k) = key {
             *b.shared.key.lock().unwrap() = Some(k);
@@ -792,6 +799,13 @@ mod tests {
         assert_eq!((p["ws"].clone(), p["machine"].clone()), (json!("ws_1"), json!("mac-m4")));
         assert!(p["ts"].as_i64().is_some() && p["nonce"].as_str().is_some_and(|n| n.len() == 32));
         assert!(b.take_refused().is_empty());
+        // its machine sent by id alone: signed for it by the name its node gives it (MachineNames.name)
+        b.answer_ask("post_7", Some(1), None).unwrap();
+        until("the second AnswerQuestion", || writes(&seen).len() == 2);
+        let (_, path, req) = writes(&seen)[1].clone();
+        assert_eq!(path, "/v1/workspaces/ws_1/questions/q_6:answer");
+        let p = signed_payload(&req, &public, &fp);
+        assert_eq!((p["machine"].clone(), p["pane"].clone(), p["key"].clone()), (json!("jamess-macbook-air"), json!("w2:p1"), json!("y")));
         // no device key in: unsigned
         let (mut b, seen, _) = signed_board(None, Writes::All);
         b.answer_ask("post_5", Some(1), None).unwrap();
@@ -810,6 +824,7 @@ mod tests {
         let (key, public) = device();
         let fp = key.fingerprint().unwrap();
         let (mut b, seen, refuse) = signed_board(Some(key), Writes::All);
+        assert!(b.signs(), "a key that's in: the card offers Approve");
         b.decide_permission("post_6", true).unwrap();
         assert_eq!(state(&b, "post_6"), Some(ANSWERED), "approved at once");
         until("ApprovePermission", || !writes(&seen).is_empty());
@@ -822,6 +837,7 @@ mod tests {
         assert!(b.decide_permission("post_6", false).is_err(), "decided already: nothing sent");
         // Not now, and turned down: back to open, saying why
         let (mut b, seen, refuse2) = signed_board(None, Writes::All);
+        assert!(!b.signs(), "no key: the card says so in place of its buttons");
         assert_eq!(b.decide_permission("post_6", true), Err(rules::NO_KEY.into()), "no key: nothing changes");
         assert_eq!(state(&b, "post_6"), Some(OPEN));
         refuse2.store(true, Ordering::SeqCst);

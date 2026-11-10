@@ -1267,6 +1267,11 @@ impl Root {
             cx.notify();
             return true;
         }
+        // A or N on a selected post's open permission card (the Mac's cardKey: not keys.toml's)
+        if scope == "post" && !waiting && self.card_key(ks, cx) {
+            cx.notify();
+            return true;
+        }
         match self.keys.feed(&stroke, scope, several, false, now) {
             // Return in the sidebar (the Mac app's sidebarKey): a heading folds or unfolds, else as sidebar.open (a panel
             // row's panel, a place's list)
@@ -2962,6 +2967,13 @@ impl Root {
         let keys_here = self.keys_in_posts(window);
         if let Some(v) = self.posts_view.clone()
             && v.update(cx, |v, _| v.set_keys_here_in_draw(keys_here))
+        {
+            moved = true;
+        }
+        // the post being edited in the reply box, marked in the accent so the edit line says which (loupe, 48484)
+        let editing = self.reply.read(cx).editing().filter(|e| self.current_thread().as_deref() == Some(e.thread.as_str())).map(|e| e.post.clone());
+        if let Some(v) = self.posts_view.clone()
+            && v.update(cx, |v, _| v.set_editing_in_draw(editing))
         {
             moved = true;
         }

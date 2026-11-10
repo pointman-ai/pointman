@@ -1386,6 +1386,11 @@ pub trait Board {
     fn decide_permission(&mut self, _post: &str, _approve: bool) -> Result<(), String> {
         Err(writes::CANT.into())
     }
+    /// Whether this Mac can sign a permission's Approve (DeviceKey.available): false, its card says so in place of
+    /// Approve and Not now (`posts::NO_KEY`), as Swift's PermissionCard. A board that signs nothing (the fixture): true.
+    fn signs(&self) -> bool {
+        true
+    }
 }
 
 /// The fixture's `app.sidebar.items`: every row Next's sidebar has (Next's own `traces`, `files`, `terminals` and

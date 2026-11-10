@@ -81,6 +81,20 @@ impl Root {
         Some((thread, post))
     }
 
+    /// A or N on the selected post while its permission card is open: Approve or Not now, as the Mac's `cardKey`
+    /// (ThreadView.swift; James, 5179 [5994]), which keys.toml leaves to the card. False: another key, or no such card.
+    pub(super) fn card_key(&mut self, ks: &gpui::Keystroke, cx: &mut Context<Self>) -> bool {
+        if ks.modifiers.number_of_modifiers() != 0 || !matches!(ks.key.as_str(), "a" | "n") {
+            return false;
+        }
+        let Some((thread, post)) = self.selected_post() else { return false };
+        if !self.find(&thread, &post).is_some_and(|p| next_board::posts::open_permission(&p).is_some()) {
+            return false;
+        }
+        self.decide_permission(&post, ks.key == "a", cx);
+        true
+    }
+
     /// E, dd and Edit Your Last Post… (Root::run): the selected post's, or your newest's.
     pub(super) fn run_post_write(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         match id {
@@ -414,6 +428,27 @@ mod tests {
         assert_eq!(posts::ask_of(&p).unwrap().state.to_i32(), 4, "declined");
         emit(&root, cx, next_posts::PostEvent::Decide { post: perm.clone(), approve: true });
         assert_eq!(status(&root, cx), "That's been answered already");
+    }
+
+    /// A and N on a selected post with an open permission card decide it, as the Mac's cardKey: N says not now; A on a
+    /// card decided already says so. On a post with no permission card, they're not the card's.
+    #[gpui::test]
+    fn a_and_n_on_a_selected_permission_card_decide_it(cx: &mut TestAppContext) {
+        let (root, cx, fixture, thread, decision) = window(cx);
+        let key = |root: &gpui::Entity<Root>, cx: &mut VisualTestContext, k: &str| {
+            let done = cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&gpui::Keystroke::parse(k).unwrap(), window, cx)));
+            draw(cx);
+            done
+        };
+        let perm = fixture.borrow().posts(&thread).iter().find(|p| posts::open_permission(p).is_some()).map(|p| p.id.clone()).expect("an open permission");
+        select(&root, cx, &fixture, &thread, &decision);
+        root.update(cx, |r, cx| assert!(!r.card_key(&gpui::Keystroke::parse("a").unwrap(), cx), "a decision: not a permission card's key"));
+        select(&root, cx, &fixture, &thread, &perm);
+        root.update(cx, |r, cx| assert!(!r.card_key(&gpui::Keystroke::parse("cmd-a").unwrap(), cx), "⌘A isn't the card's"));
+        assert!(key(&root, cx, "n"), "N: the card's");
+        let p = fixture.borrow().posts(&thread).into_iter().find(|p| p.id == perm).unwrap();
+        assert_eq!(posts::ask_of(&p).unwrap().state.to_i32(), 4, "declined");
+        root.update(cx, |r, cx| assert!(!r.card_key(&gpui::Keystroke::parse("a").unwrap(), cx), "decided: no longer open, not the card's"));
     }
 
     /// E on your post: its words in the reply box; Return saves them to the post. On someone else's: says so.
