@@ -16,12 +16,15 @@ pub enum Veil {
     Preparing,
     /// how far, in whole percent
     Going(u32),
+    /// every byte up, core making the file of them
+    Finishing,
     Failed,
 }
 
 pub fn veil(state: Option<&UploadState>) -> Veil {
     match state {
         Some(UploadState::Preparing) => Veil::Preparing,
+        Some(s @ UploadState::Going { .. }) if s.finishing() => Veil::Finishing,
         Some(s @ UploadState::Going { .. }) => Veil::Going(s.percent()),
         Some(UploadState::Failed(_)) => Veil::Failed,
         Some(UploadState::Done { .. }) | None => Veil::None,
@@ -34,6 +37,7 @@ pub fn label(name: &str, size: &str, state: Option<&UploadState>) -> String {
     match (veil(state), state) {
         (Veil::Going(n), _) => format!("{name}, {size}, {n} percent uploaded"),
         (Veil::Preparing, _) => format!("{name}, {size}, getting ready to upload"),
+        (Veil::Finishing, _) => format!("{name}, {size}, finishing its upload"),
         (Veil::Failed, Some(UploadState::Failed(why))) => format!("{name}, {size}, didn't upload: {why}"),
         _ => format!("{name}, {size}"),
     }
@@ -64,6 +68,10 @@ pub fn overlay(state: Option<&UploadState>) -> Option<AnyElement> {
         Veil::Preparing => base
             .bg(gpui::Rgba { r: 0., g: 0., b: 0., a: 0.4 })
             .child(div().text_size(pt(caption)).font_weight(FontWeight::BOLD).text_color(white).child("…"))
+            .into_any_element(),
+        Veil::Finishing => base
+            .bg(gpui::Rgba { r: 0., g: 0., b: 0., a: 0.4 })
+            .child(div().text_size(pt(caption)).font_weight(FontWeight::BOLD).text_color(white).child("Finishing"))
             .into_any_element(),
         Veil::Going(n) => base
             .bg(gpui::Rgba { r: 0., g: 0., b: 0., a: 0.4 })
@@ -166,6 +174,9 @@ mod tests {
         let going = UploadState::Going { sent: 42, of: 100 };
         assert_eq!(veil(Some(&going)), Veil::Going(42));
         assert_eq!(veil(Some(&UploadState::Preparing)), Veil::Preparing);
+        let up = UploadState::Going { sent: 100, of: 100 };
+        assert_eq!(veil(Some(&up)), Veil::Finishing, "every byte up: core's making the file");
+        assert_eq!(label("clip.mov", "2 GB", Some(&up)), "clip.mov, 2 GB, finishing its upload");
         assert_eq!(veil(Some(&UploadState::Failed("x".into()))), Veil::Failed);
         assert_eq!(veil(Some(&UploadState::Done { file: "f".into(), version: "v".into() })), Veil::None);
         assert_eq!(veil(None), Veil::None, "a board that uploads at send: the tile as it is");

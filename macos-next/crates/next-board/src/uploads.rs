@@ -23,6 +23,11 @@ impl UploadState {
         matches!(self, UploadState::Preparing | UploadState::Going { .. })
     }
 
+    /// every byte is up, and core is still making them a file (a big one's parts stitched, then CreateFile)
+    pub fn finishing(&self) -> bool {
+        matches!(self, UploadState::Going { sent, of } if *of > 0 && sent >= of)
+    }
+
     /// how far, 0 to 1: a done one is all the way
     pub fn fraction(&self) -> f32 {
         match self {
@@ -242,6 +247,7 @@ mod tests {
         let going = UploadState::Going { sent: 421, of: 1000 };
         assert_eq!((going.percent(), going.going()), (42, true));
         assert_eq!(UploadState::Going { sent: 1000, of: 1000 }.percent(), 99, "100 only once its file is made");
+        assert!(UploadState::Going { sent: 1000, of: 1000 }.finishing() && !going.finishing() && !UploadState::Preparing.finishing());
         assert_eq!(UploadState::Done { file: "f".into(), version: "v".into() }.percent(), 100);
         assert_eq!((UploadState::Preparing.percent(), UploadState::Preparing.going()), (0, true));
         assert!(!UploadState::Failed("x".into()).going());
