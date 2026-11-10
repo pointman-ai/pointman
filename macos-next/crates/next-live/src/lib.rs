@@ -3139,13 +3139,44 @@ mod tests {
         assert!((before + 3590..=next_board::unix_now() + 3600).contains(&until), "an hour: {until}");
         assert_eq!(req["driverUntil"].as_str(), Some(next_board::controlled::rfc3339(until).as_str()));
         assert!(p.get("pane_ref").is_none() && p.get("paneRef").is_none(), "the ref isn't signed");
-        // the same pane again (a layout read twice): nothing more opens
-        assert_eq!(b.open_agent_shell(spec), Ok(()));
-        std::thread::sleep(Duration::from_millis(300));
-        assert_eq!(seen.lock().unwrap().iter().filter(|(m, p, _)| m == "POST" && p.ends_with("/terminals")).count(), 1);
         // a shell nobody asked to type in isn't the app's to open by itself
         let mine = json!({"kind": "terminal", "terminal": {"kind": "shell", "machine": "mac-m4"}});
         assert!(b.open_agent_shell(mine.as_object().unwrap()).is_err());
+    }
+
+    /// The same agent's shell pane again (a layout read twice, its panel drawn again): nothing more opens.
+    #[test]
+    fn an_agents_shell_pane_opens_once() {
+        let key = DeviceKey::new(Arc::new(next_device::stand_in::StandIn::new()));
+        let (url, seen) = core_with_device(key.fingerprint().unwrap(), "STATE_JOINED");
+        let mut b = LiveBoard::open(&url, "tok").with_trust(MachineTrust::in_memory());
+        b.register_device(key, "tok", mark("agent-shell-once"));
+        wait_for("the device's state", || b.device_state() == Some(DeviceState::In));
+        let spec = json!({"kind": "terminal", "terminal": {"kind": "shell", "machine": "mac-m4", "driver": "velocity"}, "ref": "Rk3x9QpLm2Ab"});
+        let spec = spec.as_object().unwrap();
+        assert_eq!(b.open_agent_shell(spec), Ok(()));
+        wait_for("the key check", || b.key_check().is_some());
+        b.answer_key_check(true);
+        wait_for("its terminal", || b.agent_shell(spec).is_some());
+        assert_eq!(b.open_agent_shell(spec), Ok(()));
+        assert_eq!(b.open_agent_shell(spec), Ok(()));
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(seen.lock().unwrap().iter().filter(|(m, p, _)| m == "POST" && p.ends_with("/terminals")).count(), 1);
+    }
+
+    /// Your "Let agents arrange my panes" as this Mac reads your settings: unset is on, as core reads it.
+    #[test]
+    fn agents_may_arrange_unless_your_settings_say_no() {
+        let (url, _) = next_device::stand_in::core(|_, path, _| match path.split('?').next().unwrap() {
+            "/v1/me" => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+            "/v1/me/config" => (200, json!({"config": {"version": 1, "values": {}}})),
+            _ => (200, json!({})),
+        });
+        let b = LiveBoard::open(&url, "tok");
+        wait_for("the first load", || b.loaded());
+        assert!(b.panes_agents(), "unset is on");
+        b.shared.state.lock().unwrap().config.as_mut().unwrap().values.insert("app.panes.agents".into(), json!(false));
+        assert!(!b.panes_agents());
     }
 
     #[test]
