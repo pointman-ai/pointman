@@ -1986,8 +1986,8 @@ impl FilesView {
         let boxed = |d: gpui::Div| {
             d.relative()
                 .w_full()
-                .h(rems(24.))
-                .flex_none()
+                // dd-tasks: a file alone fills its panel, as Swift's file panel does (file_only.rs)
+                .map(|d| if self.file_only { d.flex_1().min_h(rems(12.)) } else { d.h(rems(24.)).flex_none() })
                 .rounded(pt(Radius::CARD))
                 .overflow_hidden()
                 .bg(gpui::black())
@@ -3263,7 +3263,8 @@ impl Render for FilesView {
         }
         let p = palette(cx).clone();
         let left = (!self.file_only).then(|| self.left(cx));
-        let page = self.page(window, cx);
+        // dd-tasks: a file alone is its viewer only (file_only.rs)
+        let page = if self.file_only { self.file_only_page(window, cx) } else { self.page(window, cx) };
         // the toast (AssetDetailView.swift:106-111): a capsule of the material at the bottom's middle, 20 up, callout
         // medium, 14 across and 8 up and down
         let status = (!self.status.is_empty()).then(|| {

@@ -128,9 +128,16 @@ impl ProjectsView {
         let t = fresh(self, t);
         let reply = self.comments_for(&t, cx);
         let posts = thread_of(&t).map(|th| (th.clone(), self.board.borrow().posts(&th))).unwrap_or_default();
-        let mut list = div().flex().flex_col().gap(pt(Space::XS)).pt(pt(Space::M)).child(
-            div().typed(TypeStyle::Headline, p).child(if posts.1.is_empty() { "No comments yet".to_string() } else { "Comments".to_string() }),
-        );
+        // Swift's Activity: its label and a rule, then the thread's posts (or "No comments yet")
+        let mut list = div()
+            .flex()
+            .flex_col()
+            .gap(pt(Space::XS))
+            .child(div().typed(TypeStyle::Label, p).text_color(p.dim).child(next_theme::tokens::label("Activity")))
+            .child(div().h(gpui::px(1.)).w_full().bg(p.quaternary));
+        if posts.1.is_empty() {
+            list = list.child(div().py(pt(Space::M)).typed(TypeStyle::Subheadline, p).text_color(p.dim).child("No comments yet"));
+        }
         if !posts.1.is_empty() {
             let ctx = self.comments_ctx(&posts.0, cx);
             for (ix, post) in posts.1.iter().enumerate() {
@@ -177,6 +184,7 @@ mod tests {
 
     use gpui::{TestAppContext, VisualTestContext};
     use next_board::{Board, FixtureBoard, SharedBoard};
+    use next_ui::a11y::Screen;
 
     use super::*;
 
@@ -277,6 +285,53 @@ mod tests {
         assert_eq!(r.read_with(cx, |r, cx| r.text(cx)), "On it");
         assert!(at(&v, cx).starts_with("task:"));
         assert_eq!(drawn(&v, cx), 0);
+    }
+
+    /// The card as Swift's: its state is a pill whose menu lists the other five columns, and a row there moves it; ⋯
+    /// opens its Copy rows; the box lists only the fields that are set; ⎋ closes a menu before anything else.
+    #[gpui::test]
+    fn the_cards_state_pill_moves_it_and_its_box_lists_what_is_set(cx: &mut TestAppContext) {
+        let (v, fixture, _, cx) = card(cx);
+        let drawn = |v: &Entity<ProjectsView>, cx: &mut VisualTestContext, ids: std::ops::Range<u64>| {
+            cx.update(|window, cx| window.draw(cx).clear());
+            v.read_with(cx, |v, _| {
+                let mut on: Vec<(u64, String)> = v.rects.borrow().keys().filter(|k| ids.contains(k)).map(|k| (*k, v.meta[k].label.clone())).collect();
+                on.sort();
+                on
+            })
+        };
+        let fields: Vec<String> = drawn(&v, cx, crate::A_FIELD0..crate::A_FIELD0 + 20).into_iter().map(|(_, l)| l).collect();
+        assert!(fields.iter().all(|f| !f.starts_with("Owner")), "VEL-40 has no owner: {fields:?}");
+        assert!(fields.iter().any(|f| f.starts_with("Priority: ")), "{fields:?}");
+        assert!(!fields.iter().any(|f| f.starts_with("State") || f.starts_with("Where it stands")), "Swift's rows only: {fields:?}");
+        assert!(drawn(&v, cx, crate::A_MOVE0..crate::A_MOVE0 + 6).is_empty(), "the menu's shut");
+        assert_eq!(drawn(&v, cx, crate::card::A_STATE..crate::card::A_STATE + 1)[0].1, "State: Backlog. Move it");
+
+        // the pill: the five other columns
+        let press = |id: u64| next_ui::accesskit::ActionRequest {
+            action: next_ui::accesskit::Action::Click,
+            target_tree: next_ui::accesskit::TreeId::ROOT,
+            target_node: next_ui::accesskit::NodeId(id),
+            data: None,
+        };
+        v.update(cx, |v, cx| assert!(v.act(&press(crate::card::A_STATE), cx)));
+        let rows: Vec<String> = drawn(&v, cx, crate::A_MOVE0..crate::A_MOVE0 + 6).into_iter().map(|(_, l)| l).collect();
+        assert_eq!(rows, ["Triage", "Todo", "In progress", "In review", "Done"]);
+        // ⎋ shuts it, and stays on the card
+        cx.update(|window, cx| window.focus(&v.read(cx).focus));
+        cx.simulate_keystrokes("escape");
+        assert!(drawn(&v, cx, crate::A_MOVE0..crate::A_MOVE0 + 6).is_empty());
+        v.read_with(cx, |v, _| assert!(matches!(v.page, crate::Page::Task(_))));
+        // a row moves it, as a column's drop does
+        v.update(cx, |v, cx| assert!(v.act(&press(crate::card::A_STATE), cx)));
+        v.update(cx, |v, cx| assert!(v.act(&press(crate::A_MOVE0 + 3), cx)));
+        assert_eq!(fixture.borrow().writes.acts.last().map(String::as_str), Some("TransitionTask VEL-40 to=In progress"));
+        assert_eq!(drawn(&v, cx, crate::card::A_STATE..crate::card::A_STATE + 1)[0].1, "State: In progress. Move it");
+        assert!(drawn(&v, cx, crate::A_MOVE0..crate::A_MOVE0 + 6).is_empty(), "and the menu shuts");
+        // ⋯: Copy VEL-40, Copy Link
+        v.update(cx, |v, cx| assert!(v.act(&press(crate::card::A_CARD_MORE), cx)));
+        let more: Vec<String> = drawn(&v, cx, crate::card::A_COPY_REF..crate::card::A_COPY_LINK + 1).into_iter().map(|(_, l)| l).collect();
+        assert_eq!(more, ["Copy VEL-40", "Copy Link"]);
     }
 
     /// A card alone (a task panel): no header over it, and ⎋ leaves it on the card.
