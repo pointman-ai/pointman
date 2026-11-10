@@ -3820,6 +3820,7 @@ dependencies = [
  "gpui-a11y",
  "next-actions",
  "next-board",
+ "next-pinned",
  "next-posts",
  "next-theme",
  "next-trace",

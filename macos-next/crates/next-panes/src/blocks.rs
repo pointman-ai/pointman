@@ -5,12 +5,12 @@
 
 use std::rc::Rc;
 
-use gpui::{AnyElement, Bounds, FontWeight, IntoElement, Pixels, Rgba, SharedString, canvas, div, point, prelude::*, px, rems};
+use gpui::{AnyElement, Bounds, FontWeight, HighlightStyle, IntoElement, Pixels, Rgba, SharedString, StyledText, canvas, div, point, prelude::*, px, rems};
 use next_board::pb;
 use next_posts::blocks::{self as post_blocks, Bx};
 use next_posts::text::with_alpha;
-use next_posts::{PostCtx, PostEvent, fmt};
-use next_theme::tokens::{Space, TypeStyle, Typed, pt};
+use next_posts::{PostCtx, PostEvent, fmt, md};
+use next_theme::tokens::{Radius, Space, TypeStyle, Typed, pt, status_card};
 use next_theme::{Palette, icon};
 use next_ui::{Rects, track};
 
@@ -73,6 +73,9 @@ fn line(l: &Line, d: &Draw, ix: usize) -> AnyElement {
         Line::Text(t) => div().text_sm().child(t.clone()).into_any_element(),
         Line::Chart(kind, c) => chart(*kind, c, p, key),
         Line::List(_, l) if l.style.as_known() == Some(pb::list::Style::STYLE_LINES) => done_lines(l, d, &key),
+        // Today's own Waiting on you (its section `needs_you`, drawn under the key "today-needs_you") is lit, as Swift's
+        // PaneCardList lights its `needs_you` block's cards
+        Line::List(_, l) if l.style.as_known() == Some(pb::list::Style::STYLE_CARDS) => cards(l, d, &key, d.key.rsplit('-').next() == Some("needs_you")),
         Line::List(_, l) => post_blocks::list_view(l, &d.bx(), &key),
         Line::Code(_, c) => post_blocks::code_view(c, p, &key),
         Line::Files(f) => post_blocks::files_view(f, &d.bx(), ix),
@@ -154,30 +157,114 @@ fn done_lines(l: &pb::List, d: &Draw, key: &SharedString) -> AnyElement {
         );
     }
     if limit.is_some_and(|n| l.items.len() > n) {
+        col = col.child(show_all(l.items.len(), all, id, d));
+    }
+    col.into_any_element()
+}
+
+/// Swift's ShowAll under a list cut at its limit: "Show all N", or "Show fewer" once it's open; the subheadline,
+/// semibold, in the accent, 44 points tall.
+fn show_all(n: usize, all: bool, id: String, d: &Draw) -> AnyElement {
+    let (p, c2) = (d.p, d.ctx.clone());
+    let label = if all { "Show fewer".to_string() } else { format!("Show all {n}") };
+    div()
+        .id(SharedString::from(id.clone()))
+        .min_h(pt(44.))
+        .flex()
+        .items_center()
+        .typed(TypeStyle::Subheadline, p)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(p.accent)
+        .cursor_pointer()
+        .child(label)
+        .on_click(move |_, _, cx| {
+            {
+                let mut s = c2.state.borrow_mut();
+                if !s.expanded.remove(&id) {
+                    s.expanded.insert(id.clone());
+                }
+            }
+            (c2.refresh)(0, cx);
+        })
+        .into_any_element()
+}
+
+/// a card's face (NeedsYouRow's avatarSize on the Mac)
+const CARD_FACE: f32 = 28.;
+
+/// Waiting on you's cards, and any `cards` list's (PaneCardList, TodayBlocks.swift:81), Space.m apart, each a
+/// NeedsYouRow (NeedsYou.swift:76) Space.m in from its card's edge: who asked's face; the kind's symbol in its tone, the
+/// kind (semibold), "· where", then how long ago in mono; the title, semibold, on one line; who asked (medium, in the
+/// text's colour) and what they said, secondary, two lines at most, a mention of you in red; the options on a line.
+/// Today's own (`needs_you`, waiting on you) on Needs you's lit card, NeedsYouLit; any other list's on the surface.
+fn cards(l: &pb::List, d: &Draw, key: &SharedString, lit: bool) -> AnyElement {
+    let (p, ctx) = (d.p, d.ctx);
+    let id = format!("{key}-all");
+    let all = ctx.state.borrow().expanded.contains(&id);
+    let limit = l.limit.filter(|n| *n > 0).map(|n| n as usize);
+    let shown = if all { l.items.len() } else { limit.map_or(l.items.len(), |n| n.min(l.items.len())) };
+    let now = fmt::now();
+    let mut col = div().flex().flex_col().gap(pt(Space::M));
+    for (i, it) in l.items.iter().take(shown).enumerate() {
+        let (handle, who, agent) = it
+            .who
+            .as_option()
+            .map(|w| (ctx.member_handle(&w.id, &w.name), ctx.member_name(&w.id, &w.name), ctx.member_is_agent(&w.id)))
+            .unwrap_or_else(|| (String::new(), "Someone".to_string(), false));
+        let tint = if it.tone.to_i32() == 0 { p.alert } else { post_blocks::tone_color(p, it.tone.to_i32()) };
+        let what = div()
+            .flex()
+            .items_center()
+            .gap(pt(5.))
+            .typed(TypeStyle::Caption, p)
+            .text_color(p.dim)
+            .child(icon(it.icon.clone().unwrap_or_else(|| "questionmark.bubble.fill".to_string())).size(TypeStyle::Caption2.size()).color(tint))
+            .children(it.badge.clone().map(|b| div().flex_none().whitespace_nowrap().font_weight(FontWeight::SEMIBOLD).child(b)))
+            .children(it.context.clone().map(|c| div().min_w_0().flex_shrink().truncate().child(format!("· {c}"))))
+            .child(div().flex_1().min_w(pt(4.)))
+            .children(
+                it.at.as_option().map(|t| div().flex_none().whitespace_nowrap().mono(TypeStyle::Caption).child(next_pinned::ago(t.seconds, now))),
+            );
+        let title = div().truncate().typed(TypeStyle::Body, p).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(it.title.clone());
+        // what they said as a line of words (its marks gone), after their name; a mention of you in red, as the thread has it
+        let inl = md::inline(it.markdown.as_deref().or(it.subtitle.as_deref()).unwrap_or_default());
+        let off = who.len() + 2;
+        let words = format!("{who}  {}", inl.text.replace('\n', " "));
+        let mut lit_runs = vec![(0..who.len(), HighlightStyle { font_weight: Some(FontWeight::MEDIUM), color: Some(p.text.into()), ..Default::default() })];
+        for sp in &inl.spans {
+            if let md::SpanKind::Mention(h) = &sp.kind
+                && h.eq_ignore_ascii_case(&ctx.me)
+            {
+                lit_runs.push((sp.range.start + off..sp.range.end + off, HighlightStyle { color: Some(p.alert.into()), ..Default::default() }));
+            }
+        }
+        let said = div().line_clamp(2).typed(TypeStyle::Subheadline, p).text_color(p.dim).child(StyledText::new(words).with_highlights(lit_runs));
+        let note = it.note.clone().map(|n| div().truncate().typed(TypeStyle::Caption, p).text_color(p.dim).child(n));
+        let (fill, edge) = if lit { status_card(p.alert, false, true, p) } else { (p.surface, p.surface) };
+        let link = it.link.clone();
         let c2 = ctx.clone();
-        let label = if all { "Show fewer".to_string() } else { format!("Show all {}", l.items.len()) };
-        // Swift's ShowAll: the subheadline, semibold, in the accent, 44 points tall
         col = col.child(
             div()
-                .id(SharedString::from(id.clone()))
-                .min_h(pt(44.))
+                .id(SharedString::from(format!("{key}-{i}")))
                 .flex()
-                .items_center()
-                .typed(TypeStyle::Subheadline, p)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.accent)
-                .cursor_pointer()
-                .child(label)
+                .items_start()
+                .gap(pt(10.))
+                .p(pt(Space::M))
+                .rounded(pt(Radius::CARD))
+                .bg(fill)
+                .when(lit, |d| d.border_1().border_color(edge))
+                .when(link.is_some(), |d| d.cursor_pointer())
+                .child(div().pt(px(4.)).child(next_posts::post::face(&handle, &who, agent, CARD_FACE, p)))
+                .child(div().flex_1().min_w_0().flex().flex_col().gap(pt(Space::XS)).py(px(4.)).child(what).child(title).child(said).children(note))
                 .on_click(move |_, _, cx| {
-                    {
-                        let mut s = c2.state.borrow_mut();
-                        if !s.expanded.remove(&id) {
-                            s.expanded.insert(id.clone());
-                        }
+                    if let Some(l) = &link {
+                        c2.emit(PostEvent::Open(l.clone()), cx);
                     }
-                    (c2.refresh)(0, cx);
                 }),
         );
+    }
+    if limit.is_some_and(|n| l.items.len() > n) {
+        col = col.child(show_all(l.items.len(), all, id, d));
     }
     col.into_any_element()
 }
