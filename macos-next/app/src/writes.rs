@@ -117,6 +117,18 @@ impl Root {
         true
     }
 
+    /// An emoji tapped on a post (its quick reactions on hover, or a reaction under it), VEL-74: yours on if it wasn't,
+    /// off if it was, drawn at once and core told after. Refused here (a thread Next may not write in) or by core
+    /// later (`sync_writes`), the status line says why, in core's words; nothing goes quietly.
+    pub(crate) fn react(&mut self, post: &str, emoji: &str, cx: &mut Context<Self>) {
+        let done = self.board.borrow_mut().react(post, emoji);
+        match done {
+            Ok(_) => self.posts_stale = true,
+            Err(why) => self.status = why,
+        }
+        cx.notify();
+    }
+
     /// The Pinned panels read the board again, and the posts draw their pins again.
     fn reload_pinned(&mut self, cx: &mut Context<Self>) {
         for p in self.panels.held.values() {

@@ -2417,6 +2417,9 @@ impl Root {
                                 }
                             });
                         }
+                        next_posts::ctx::PostEvent::React { post, emoji } => {
+                            let _ = root.update(cx, |r, cx| r.react(&post, &emoji, cx));
+                        }
                         _ => {}
                     })
                 });
@@ -2884,6 +2887,61 @@ mod tests {
 
     fn ids(cx: &mut gpui::VisualTestContext, window: gpui::WindowId) -> Vec<u64> {
         cx.update(|_, cx| a11y::nodes(cx, window).iter().map(|(id, _)| id.0).collect())
+    }
+
+    /// VEL-73 and VEL-74 through the window, on a thread at its newest (as every thread opens): the pointer on the
+    /// newest post, with no scroll, shows its quick reactions; 👍 there puts yours on the post and the board asks core as
+    /// Swift does; 👍 again takes it off; one core turns down goes back, the status line saying why in core's words.
+    /// Before, nothing hovered at the newest until a scroll, and a tapped reaction went nowhere, saying nothing.
+    #[gpui::test]
+    fn at_the_newest_the_pointer_shows_the_quick_reactions_and_a_tap_reacts(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        let board: SharedBoard = fixture.clone();
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(board, Settings::default(), window, cx)
+        });
+        cx.simulate_resize(gpui::size(px(1400.), px(900.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+        };
+        draw(cx);
+        root.update(cx, |r, _| r.open_thread_by_id("thr_28818"));
+        draw(cx);
+        let posts = root.read_with(cx, |r, _| r.posts_view.clone()).expect("the thread's posts");
+        let (foot, newest) = posts.read_with(cx, |v, _| {
+            let vp = v.list_viewport();
+            (gpui::point(vp.center().x, vp.bottom() - px(12.)), v.posts().last().expect("posts").id.clone())
+        });
+        cx.simulate_mouse_move(foot, None, gpui::Modifiers::none());
+        draw(cx);
+        let row = posts.read_with(cx, |v, cx| v.hover_view().read(cx).row().map(|r| r.post.clone()));
+        assert_eq!(row, Some(newest.clone()), "the newest post hovered, with no scroll");
+        let mine = |b: &next_board::FixtureBoard| {
+            next_board::reactions::mine(&next_board::Board::activity(b, "thr_28818"), &newest, "👍", &next_board::pb::MemberRef { name: "james".into(), ..Default::default() })
+        };
+        let tap = |cx: &mut gpui::VisualTestContext| {
+            let at = cx.debug_bounds("hover-react-👍").expect("its quick reactions").center();
+            cx.simulate_click(at, gpui::Modifiers::none());
+            draw(cx);
+        };
+        tap(cx);
+        assert!(mine(&fixture.borrow()), "yours on it");
+        assert_eq!(fixture.borrow().acts().last(), Some(&format!("CreateReaction {newest} 👍")));
+        tap(cx);
+        assert!(!mine(&fixture.borrow()), "off again");
+        assert_eq!(fixture.borrow().acts().last(), Some(&format!("DeleteReaction {newest} 👍")));
+        // turned down: shown, then put back at the next poll, saying why
+        fixture.borrow_mut().refuse_writes(Some("not in this thread"));
+        tap(cx);
+        assert!(mine(&fixture.borrow()), "shown before core's answer");
+        root.update(cx, |r, cx| r.sync_board(cx));
+        draw(cx);
+        assert!(!mine(&fixture.borrow()), "put back");
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Couldn't react: not in this thread");
     }
 
     /// A thread row under the pointer shows its number and counts (ThreadListView.swift:418, showsDetails = hovering ||

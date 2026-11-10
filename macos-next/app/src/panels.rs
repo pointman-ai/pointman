@@ -3049,6 +3049,9 @@ impl Root {
                             cx.notify();
                         });
                     }
+                    next_posts::ctx::PostEvent::React { post, emoji } => {
+                        let _ = root.update(cx, |r, cx| r.react(&post, &emoji, cx));
+                    }
                     _ => {}
                 })
             });
