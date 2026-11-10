@@ -507,6 +507,7 @@ impl LineLayoutCache {
             runs,
             wrap_width,
             force_width: None,
+            max_lines,
         } as &dyn AsCacheKeyRef;
 
         let current_frame = self.current_frame.upgradable_read();
@@ -550,6 +551,7 @@ impl LineLayoutCache {
                 runs: SmallVec::from(runs),
                 wrap_width,
                 force_width: None,
+                max_lines,
             });
 
             if keep() {
@@ -582,6 +584,7 @@ impl LineLayoutCache {
             runs,
             wrap_width: None,
             force_width,
+            max_lines: None,
         } as &dyn AsCacheKeyRef;
 
         let current_frame = self.current_frame.upgradable_read();
@@ -625,6 +628,7 @@ impl LineLayoutCache {
                 runs: SmallVec::from(runs),
                 wrap_width: None,
                 force_width,
+                max_lines: None,
             });
             let layout = Arc::new(layout);
             if keep() {
@@ -655,6 +659,9 @@ struct CacheKey {
     runs: SmallVec<[FontRun; 1]>,
     wrap_width: Option<Pixels>,
     force_width: Option<Pixels>,
+    /// a wrapped line's most lines (its line clamp's share): a layout wrapped with no clamp has more boundaries
+    /// than a clamped one may, so the two are cached apart
+    max_lines: Option<usize>,
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, Hash)]
@@ -664,6 +671,7 @@ struct CacheKeyRef<'a> {
     runs: &'a [FontRun],
     wrap_width: Option<Pixels>,
     force_width: Option<Pixels>,
+    max_lines: Option<usize>,
 }
 
 impl PartialEq for dyn AsCacheKeyRef + '_ {
@@ -688,6 +696,7 @@ impl AsCacheKeyRef for CacheKey {
             runs: self.runs.as_slice(),
             wrap_width: self.wrap_width,
             force_width: self.force_width,
+            max_lines: self.max_lines,
         }
     }
 }

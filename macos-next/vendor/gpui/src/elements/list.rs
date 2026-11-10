@@ -395,6 +395,27 @@ impl ListState {
 
         let bounds = state.last_layout_bounds.unwrap_or_default();
         let scroll_top = state.logical_scroll_top();
+        let total = state.items.summary();
+        // Pointman (vendored): a bottom-aligned list that follows its end keeps no scroll top of its own (it reads as
+        // the item count), and layout_items draws its items up from its foot. Measure from there too, or no item has
+        // bounds until a scroll gives the list a top. Only while every item below this one is measured, as the ones
+        // drawn are.
+        if state.alignment == ListAlignment::Bottom && scroll_top.item_ix >= total.count {
+            let mut cursor = state.items.cursor::<ListItemSummary>(());
+            cursor.seek(&Count(ix), Bias::Right);
+            if let Some(&ListItem::Measured { size, .. }) = cursor.item() {
+                let above = cursor.start();
+                if above.count == ix && total.unrendered_count == above.unrendered_count {
+                    let padding = state.last_padding.unwrap_or_default();
+                    let bottom = bounds.bottom() - padding.bottom - (total.height - above.height - size.height);
+                    return Some(Bounds::from_corners(
+                        point(bounds.left(), bottom - size.height),
+                        point(bounds.right(), bottom),
+                    ));
+                }
+            }
+            return None;
+        }
         if ix < scroll_top.item_ix {
             return None;
         }

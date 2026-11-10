@@ -783,6 +783,26 @@ impl Root {
         window.focus(&self.focus);
     }
 
+    /// A post pressed from the accessibility tree in `view`'s posts (VoiceOver's press): that thread panel takes the
+    /// keys, as a click on it does (`leaf`'s mouse down), and the post pressed is the keys' pick.
+    pub(super) fn press_in_posts(&mut self, view: gpui::EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        let is = |v: &Option<Entity<next_posts::ThreadView>>| v.as_ref().is_some_and(|v| v.entity_id() == view);
+        let key = if is(&self.posts_view) {
+            self.panels.active.clone()
+        } else {
+            self.panels.held.iter().find(|(_, p)| matches!(p, Panel::Thread(Some(s)) if is(&s.posts_view))).map(|(k, _)| k.clone())
+        };
+        let tile = key.and_then(|k| self.panels.tiles.leaves().iter().find(|t| t.content.key().as_deref() == Some(k.as_str())).map(|t| t.id));
+        if let Some(tile) = tile {
+            self.panels.tiles.focus(tile);
+        }
+        self.enter_panel(false, window, cx);
+        if let Some(v) = self.posts_view.clone().filter(|v| v.entity_id() == view) {
+            self.post_ix = v.read(cx).selected();
+        }
+        cx.notify();
+    }
+
     /// Makes a thread panel the active one: the window's posts and reply box go into the panel that had them, and this
     /// panel's become the window's; the list's selection follows its thread.
     pub(super) fn activate(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -817,6 +837,7 @@ impl Root {
                     Some(ix) => self.open_item(ix),
                     None => self.open_thread_by_id(&t),
                 }
+                self.open_unasked(); // a panel focused isn't an open: no mark unless something's new (PanelsView.swift:151)
                 self.post_ix = slot.post_ix.filter(|i| *i < self.posts.len());
             }
             None => {
@@ -842,8 +863,31 @@ impl Root {
                 Panel::Thread(Some(Slot { thread: None, posts_view: None, posts_thread: None, reply, reply_thread: None, post_ix: None }))
             }
             Kind::Project => {
-                let v = next_projects::view(board, cx);
+                // "Which project?" until one's picked (ProjectChooser); Esc with nothing typed goes back to What goes here?,
+                // as Open a terminal's does
+                let v = next_projects::chooser(board, cx);
                 next_ui::a11y::add_screen_for(cx, wid, &v);
+                cx.subscribe_in(&v, window, |r: &mut Root, v, e: &next_projects::ProjectsEvent, window, cx| match e {
+                    next_projects::ProjectsEvent::Back => {
+                        let tile = r
+                            .panels
+                            .tiles
+                            .leaves()
+                            .iter()
+                            .find(|t| matches!(t.content.key().and_then(|k| r.panels.held.get(&k)), Some(Panel::Project(o)) if o == v))
+                            .map(|t| t.id);
+                        if let Some(tile) = tile {
+                            if let Some(key) = r.panels.key_of(tile) {
+                                r.panels.held.remove(&key);
+                            }
+                            r.panels.tiles.set_content(tile, Content::Empty);
+                            r.panels.pickers.insert(tile, Picker::default());
+                            r.enter_panel(false, window, cx);
+                        }
+                        cx.notify();
+                    }
+                })
+                .detach();
                 Panel::Project(v)
             }
             Kind::Workflows => {
@@ -1504,6 +1548,11 @@ impl Root {
                 },
             ),
             Some(Panel::Thread(Some(slot))) => {
+                // never the keys': the thread panel with them is the window's (`activate`), so this one's pick shows no
+                // mark and isn't Selected (ThreadView.swift:168), and stays for when they come back
+                if let Some(v) = &slot.posts_view {
+                    v.update(cx, |v, _| v.set_keys_here_in_draw(false));
+                }
                 let title = slot
                     .thread
                     .as_ref()
@@ -2430,6 +2479,7 @@ impl Root {
             self.open_place(back);
             if let Some(ix) = was.and_then(|t| self.items.iter().position(|i| i.thread.as_deref() == Some(t.as_str()))) {
                 self.open_item(ix);
+                self.open_unasked(); // its panels coming back: no mark unless something's new
             }
         }
     }
@@ -3142,6 +3192,7 @@ impl Root {
                         self.pending_link = Some((format!("pointman://thread/{n}"), std::time::Instant::now()));
                     }
                 }
+                self.open_unasked(); // the panels coming back aren't an open: no mark unless something's new
             }
             None if self.panels.active.is_some() => {
                 self.item_ix = None;
@@ -3251,10 +3302,17 @@ impl Root {
             next_ui::a11y::add_screen_for(cx, self.window_id, &v);
             let root = cx.weak_entity();
             let thread = t.clone();
+            let view = v.entity_id();
             v.update(cx, |v, _| {
                 v.on_event(move |e, cx| match e {
                     next_posts::ctx::PostEvent::Open(link) => {
                         let _ = root.update(cx, |r, cx| r.open_link(&link, cx));
+                    }
+                    next_posts::ctx::PostEvent::Pressed => {
+                        let _ = root.update(cx, |r, cx| {
+                            r.press_wanted = Some(view);
+                            cx.notify();
+                        });
                     }
                     next_posts::ctx::PostEvent::OpenSide(post) => {
                         let thread = thread.clone();
@@ -3262,6 +3320,9 @@ impl Root {
                             r.side_wanted = Some((thread, post, None));
                             cx.notify();
                         });
+                    }
+                    next_posts::ctx::PostEvent::React { post, emoji } => {
+                        let _ = root.update(cx, |r, cx| r.react(&post, &emoji, cx));
                     }
                     _ => {}
                 })
@@ -3282,8 +3343,13 @@ impl Root {
             match self.panels.held.get(&key) {
                 Some(Panel::Project(v)) => {
                     let v = v.clone();
-                    v.update(cx, |v, cx| v.open_project(&project, cx));
-                    if v.read(cx).open_key().is_some() {
+                    // only while the panel still wants it: once another's picked there, it's that one's panel
+                    v.update(cx, |v, cx| {
+                        if v.wants() == Some(project.as_str()) {
+                            v.open_project(&project, cx)
+                        }
+                    });
+                    if v.read(cx).wants().is_none() {
                         self.panels.wants.remove(&key);
                     }
                 }
@@ -3762,6 +3828,55 @@ mod tests {
         });
     }
 
+    /// The keys' pick shows as theirs (its mark in the accent, and Selected to VoiceOver) only in the thread panel that
+    /// has the keys (ThreadView.swift:168's postsFocused): the other keeps its pick marked in grey for when they come
+    /// back (VEL-75's c), and a press on one of its posts from the accessibility tree brings them there, as a click on it
+    /// does.
+    #[gpui::test]
+    fn only_the_thread_panel_with_the_keys_shows_its_pick(cx: &mut TestAppContext) {
+        use next_ui::a11y::Screen;
+        use next_ui::accesskit::{Action, ActionRequest, NodeId, Role, TreeId};
+        let (root, cx) = open(cx);
+        cx.update(|window, cx| window.focus(&root.read(cx).focus));
+        // a post picked in the first thread, then a second thread panel on the right with the keys in its posts
+        cx.update(|window, cx| assert!(root.update(cx, |r, cx| r.run("thread.select_post", window, cx))));
+        draw(cx);
+        act(&root, cx, "panels.split_right");
+        let key = |k: &str| Keystroke::parse(k).unwrap();
+        cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&key("1"), window, cx)));
+        draw(cx);
+        root.update(cx, |r, _| r.open_item(1));
+        draw(cx);
+        cx.update(|window, cx| assert!(root.update(cx, |r, cx| r.run("thread.select_post", window, cx))));
+        draw(cx);
+        let (left, right) = root.read_with(cx, |r, _| {
+            let key = r.panels.tiles.leaves()[0].content.key().expect("the left panel");
+            let Some(Panel::Thread(Some(slot))) = r.panels.held.get(&key) else { panic!("the left panel has its own views") };
+            (slot.posts_view.clone().expect("its posts"), r.posts_view().expect("the window's posts"))
+        });
+        // (picked, its mark drawn, the mark the accent's (the keys here) not grey, Selected in the tree)
+        let shows = |v: &Entity<next_posts::ThreadView>, cx: &mut VisualTestContext| {
+            v.read_with(cx, |v, cx| {
+                let mark = v.ctx().rects.borrow().get(&next_posts::post::A_MARK).is_some();
+                let selected = v.fragment(cx).nodes.iter().any(|(_, n)| n.role() == Role::ListItem && n.is_selected() == Some(true));
+                (v.selected().is_some(), mark, v.keys_here(), selected)
+            })
+        };
+        assert_eq!(shows(&right, cx), (true, true, true, true), "the right panel has the keys: its pick marked in the accent, and selected");
+        assert_eq!(shows(&left, cx), (true, true, false, false), "the left panel keeps its pick, marked in grey, not selected");
+
+        // a press on a post in the left panel: it takes the keys
+        let ix = left.read_with(cx, |v, _| v.posts().len() - 2);
+        let press = ActionRequest { action: Action::Click, target_tree: TreeId::ROOT, target_node: NodeId(next_posts::post::A_OFF0 + ix as u64), data: None };
+        assert!(left.update(cx, |v, cx| v.act(&press, cx)));
+        draw(cx);
+        draw(cx);
+        assert_eq!(root.read_with(cx, |r, _| r.posts_view().map(|v| v.entity_id())), Some(left.entity_id()), "the left panel is the window's");
+        assert_eq!((shows(&left, cx), left.read_with(cx, |v, _| v.selected())), ((true, true, true, true), Some(ix)), "pressed: marked in the accent, selected");
+        assert_eq!(root.read_with(cx, |r, _| r.post_ix), Some(ix), "the keys' pick");
+        assert_eq!(shows(&right, cx), (true, true, false, false), "the right keeps its pick, marked in grey, not selected");
+    }
+
     #[gpui::test]
     fn closing_the_active_thread_panel_gives_the_window_another_and_reopen_brings_it_back(cx: &mut TestAppContext) {
         let (root, cx) = open(cx);
@@ -3783,27 +3898,72 @@ mod tests {
         assert_eq!(thread(&root, cx), second, "with its thread");
     }
 
-    /// The toolbar over the panels names the open thread only while its column is the one panel (ThreadView.swift's
-    /// ThreadWindowTitle is on the thread's view): with several, each names itself on its strip, and a Project panel left
-    /// alone has no thread's title over it.
+    /// A Project panel kept on VEL, opened while the projects are still loading: it waits for VEL (Loading…, not "Which
+    /// project?", so nothing can be picked there to be replaced), and the sync opens VEL's board once the board has it.
     #[gpui::test]
-    fn the_toolbar_names_the_thread_only_while_the_thread_is_the_one_panel(cx: &mut TestAppContext) {
+    fn a_kept_project_panel_waits_for_its_project_then_opens_it(cx: &mut TestAppContext) {
+        const SWIFT: &[u8] = include_bytes!("../tests/fixtures/swift_panels.json");
+        const ID: &str = "22222222-2222-4222-8222-222222222222";
+        let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        let (root, cx) = open_on(cx, fixture.clone());
+        // the Mac app's window with only its Project panel on VEL, kept
+        let mut kept = json(SWIFT);
+        kept["tree"] = serde_json::json!({"leaf": {"_0": {"id": ID, "content": {"project": "VEL", "kind": "project"}}}});
+        kept["focused"] = ID.into();
+        kept.as_object_mut().unwrap().remove("sides");
+        let file = temp("wants");
+        std::fs::write(&file, serde_json::to_vec(&kept).unwrap()).unwrap();
+        // at launch: no projects yet, core hasn't answered
+        *fixture.borrow_mut() = next_board::FixtureBoard::new().with_mode(next_board::FixtureMode::Empty);
+        fixture.borrow_mut().loads.insert("projects".into(), next_board::ListLoad::Loading);
+        let f = file.clone();
+        cx.update(|window, cx| root.update(cx, |r, cx| r.restore_panels(Store::File(f), window, cx)));
+        draw(cx);
+        let (key, v) = root.read_with(cx, |r, _| {
+            let key = r.panels.key_of(r.panels.tiles.focused).expect("the Project panel's key");
+            match r.panels.held.get(&key) {
+                Some(Panel::Project(v)) => (key, v.clone()),
+                _ => panic!("the kept panel is a Project panel"),
+            }
+        });
+        root.read_with(cx, |r, cx| {
+            assert_eq!(r.panels.wants.get(&key).map(String::as_str), Some("VEL"), "the panel waits for VEL");
+            let v = v.read(cx);
+            assert_eq!((v.open_key(), v.wants()), (None, Some("VEL")));
+            assert!(!v.choosing(), "it says it's loading, not Which project?");
+        });
+        // the projects come: the next sync opens VEL's board, and the panel wants nothing more
+        *fixture.borrow_mut() = next_board::FixtureBoard::new();
+        root.update(cx, |r, cx| r.open_wanted_projects(cx));
+        draw(cx);
+        root.update(cx, |r, cx| {
+            assert_eq!(v.read(cx).open_key(), Some("VEL"), "VEL's board, as it was kept");
+            assert!(r.panels.wants.is_empty());
+            assert_eq!(r.saved_panels(cx).tree.leaves()[0].content.as_ref().and_then(|c| c.get("project")).and_then(Value::as_str), Some("VEL"));
+        });
+        std::fs::remove_file(file).ok();
+    }
+
+    /// Several panels go up into the window's header, with no band over them (each names itself on its strip), and a
+    /// Project panel left alone brings the band back, with the window's thread still the open one. The band names no
+    /// thread: the Mac app's window title is the list's, over the middle column (its stills of the main window and
+    /// Today show nothing over the thread but its menu).
+    #[gpui::test]
+    fn several_panels_go_up_into_the_header_and_one_brings_the_band_back(cx: &mut TestAppContext) {
         let (root, cx) = open(cx);
         let first = thread(&root, cx);
         assert!(first.is_some(), "a thread is open");
-        assert_eq!(root.read_with(cx, |r, _| r.band_thread()), first, "the one thread panel: its thread over it");
+        cx.update(|window, cx| assert!(!root.read(cx).panels_reach_top(window), "one panel: under the band"));
         act(&root, cx, "panels.split_right");
         cx.update(|window, cx| root.update(cx, |r, cx| assert!(r.pick(Kind::Project, window, cx))));
         draw(cx);
-        assert_eq!(root.read_with(cx, |r, _| r.band_thread()), None, "two panels: each has its own strip");
-        cx.update(|window, cx| assert!(root.read(cx).panels_reach_top(window), "and no band: they go up into the header"));
+        cx.update(|window, cx| assert!(root.read(cx).panels_reach_top(window), "two panels: no band, they go up into the header"));
         act(&root, cx, "panels.focus_left");
         act(&root, cx, "panels.close");
         root.read_with(cx, |r, _| {
             assert_eq!(r.panels.count(), 1);
             assert!(matches!(r.panels.focused_panel(), Some(Panel::Project(_))), "the Project panel, alone");
             assert_eq!(r.current_thread(), first, "the window's thread is still the open one");
-            assert_eq!(r.band_thread(), None, "but no thread's title over a project's board");
         });
         cx.update(|window, cx| assert!(!root.read(cx).panels_reach_top(window), "one panel: the band's back, empty"));
     }

@@ -106,6 +106,7 @@ fn actions(post: &str, emit: Emit, p: &next_theme::Palette) -> impl IntoElement 
         bar = bar.child(
             div()
                 .id(SharedString::from(format!("hover-react-{e}")))
+                .debug_selector(|| format!("hover-react-{e}"))
                 .flex()
                 .items_center()
                 .justify_center()

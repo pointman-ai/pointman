@@ -1,0 +1,33 @@
+# Local changes to the vendored gpui
+
+This is gpui 0.2.2 from crates.io, with the changes below. Bumping gpui means carrying each one over, or checking
+that upstream now does the same, before this copy is replaced. `diff -ru` against the crate in
+`~/.cargo/registry/src/*/gpui-0.2.2` shows them all; nothing else differs.
+
+## Fixes (behaviour: a bump that drops one brings the bug back)
+
+| File | Change | Why | Commit | Test that catches it |
+|---|---|---|---|---|
+| `src/elements/list.rs`, `ListState::bounds_for_item` | A bottom-aligned list that follows its end is measured from its foot | Following the end, the list keeps no scroll top of its own (`logical_scroll_top` reads as the item count), so upstream gave no item bounds. Next found no post under the pointer, so a thread at its newest post had no hover and no react button (VEL-73) | 6af6a598 | `next-posts`: `at_the_newest_the_post_under_the_pointer_is_hovered_without_a_scroll`; `pointman-next`: `at_the_newest_the_pointer_shows_the_quick_reactions_and_a_tap_reacts` |
+| `src/platform/mac/window.rs`, `window_did_change_key_status` | The window's lock is let go before `resignKeyWindow` | A spurious `windowDidBecomeKey` (while AppKit restores a window behind a keychain prompt) calls `resignKeyWindow`, which posts `windowDidResignKey` straight back into this lock: the app froze at launch | 5f39462b | none headless (needs a real window and a keychain prompt) |
+| `src/text_system/line_layout.rs`, `CacheKey` | A wrapped line's cache key carries its `max_lines` | A line wrapped with no clamp was handed back to a clamped text, which then wrapped more lines than its clamp and panicked in `shape_text` (`max_wrap_lines - wrapped_lines`) (VEL-70) | dfb4522b | `next-keys-smoke`: the `g_files_*` and `g_media_zoom` scenarios |
+
+## Speed (a bump that drops one makes Next slower, not wrong)
+
+| File | Change | Commit |
+|---|---|---|
+| `src/text_system/line_layout.rs` | Shaped and wrapped lines kept past gpui's two-frame window (`retained`, `retained_wrapped`, at most 20,000 each, emptied past that); `POINTMAN_NEXT_KEEP=0` turns it off | 3cfeb4de, 3a165b3a, 5d62408d |
+| `src/window.rs` | `Window::redraw_in_this_frame(view_id)`: a cached view changed during a draw draws afresh in that frame (VEL-61) | c86387c0 |
+
+## Measuring (only the bench and the frame-time tests use these)
+
+| File | Change | Commit |
+|---|---|---|
+| `src/frame_stats.rs` (new), `src/gpui.rs` | Frame marks, spans and counts read by Next's bench (`POINTMAN_NEXT_BENCH`, VEL-56) | 1c0cdb11, 50403cc7, 625e9cf7 |
+| `src/window.rs`, `src/view.rs` | `frame_stats` tick, draw done, present done, render counts, layout and paint spans | 1c0cdb11, 625e9cf7, 635c42b7 |
+| `src/elements/list.rs`, `src/platform/mac/{dispatcher,metal_atlas,text_system}.rs`, `src/text_system/line_layout.rs` | `frame_stats` spans and counts only | 625e9cf7, 5d62408d |
+| `src/platform/test/platform.rs` | `GPUI_TEST_TEXT=mac` shapes a test window's text with Core Text, for headless frame times (VEL-61) | c53e849e |
+
+## Packaging
+
+`Cargo.toml` has no `[[example]]` entries: the crate's `examples/` folder isn't vendored.

@@ -60,10 +60,14 @@ impl Root {
         next_ui::a11y::add_screen_for(cx, self.window_id, &posts);
         let me = cx.weak_entity();
         posts.update(cx, |v, _| {
-            v.on_event(move |e, cx| {
-                if let next_posts::ctx::PostEvent::Open(link) = e {
+            v.on_event(move |e, cx| match e {
+                next_posts::ctx::PostEvent::Open(link) => {
                     let _ = me.update(cx, |r, cx| r.open_link(&link, cx));
                 }
+                next_posts::ctx::PostEvent::React { post, emoji } => {
+                    let _ = me.update(cx, |r, cx| r.react(&post, &emoji, cx));
+                }
+                _ => {}
             })
         });
         let reply = next_reply::view(self.board.clone(), cx);

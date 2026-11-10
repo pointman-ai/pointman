@@ -162,10 +162,12 @@ mod open_tests {
         assert_eq!(super::opens_at_launch(Some(" jump ")), Some("go.jump"), "spaces around it are fine");
     }
 
+    /// Jump To is the ⌘K bar's (VEL-75 b): "jump" puts the keys in it, with nothing over the window
     #[gpui::test]
-    fn jump_opens_jump_to(cx: &mut TestAppContext) {
+    fn jump_puts_the_keys_in_the_bar(cx: &mut TestAppContext) {
+        use gpui::Focusable;
         let (root, cx) = launched(cx, "jump");
-        root.read_with(cx, |r, _| assert!(r.jump.is_some() && r.sheet.is_none() && r.refs.is_none()));
+        root.update_in(cx, |r, window, cx| assert!(r.search.field.focus_handle(cx).is_focused(window) && r.sheet.is_none() && r.refs.is_none()));
     }
 
     #[gpui::test]
@@ -200,7 +202,7 @@ mod open_tests {
     #[gpui::test]
     fn shortcuts_opens_keyboard_shortcuts(cx: &mut TestAppContext) {
         let (root, cx) = launched(cx, "shortcuts");
-        root.read_with(cx, |r, _| assert!(r.keymap && r.jump.is_none()));
+        root.read_with(cx, |r, _| assert!(r.keymap));
     }
 
     /// Each line's words stay inside their column, on more lines where they're long, in 4, 3 and 2 columns: never on
@@ -239,7 +241,7 @@ mod open_tests {
         root.read_with(cx, |r, _| {
             assert_eq!(r.place, crate::sidebar::Place::Files);
             assert_eq!(r.rows[r.cursor].place(), Some(&crate::sidebar::Place::Files), "its sidebar row picked");
-            assert!(r.jump.is_none() && r.sheet.is_none() && r.refs.is_none(), "no sheet over it");
+            assert!(r.sheet.is_none() && r.refs.is_none(), "no sheet over it");
         });
     }
 

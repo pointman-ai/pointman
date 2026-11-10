@@ -45,10 +45,9 @@ fn the_keys_go_through_pages_and_into_one(cx: &mut TestAppContext) {
         assert_eq!(v.stop_id(), Some("general.notifications"));
         v.move_stop(1, cx);
         assert_eq!(v.stop_id(), Some("general.share-panes"));
+        // Vim keys are on Keys, as the Mac's (its Reply box section)
         v.move_stop(1, cx);
-        assert_eq!(v.stop_id(), Some("general.vim"));
-        v.move_stop(1, cx);
-        assert_eq!(v.stop_id(), Some("general.vim"), "the last stays");
+        assert_eq!(v.stop_id(), Some("general.share-panes"), "the last stays");
         v.back(cx);
         assert_eq!(v.side(), Side::Pages);
         assert_eq!(v.stop_id(), None);
@@ -90,9 +89,9 @@ fn notifications_zoom_and_theme_go_to_the_file(cx: &mut TestAppContext) {
 fn the_vim_keys_switch_goes_to_the_file_and_keeps_the_rest(cx: &mut TestAppContext) {
     let (v, file) = open(cx, "vim", "# yours\nzoom = 1.5\n[keys]\ngo.inbox = [\"opt+cmd+9\"]\n");
     v.update(cx, |v, cx| {
-        v.show(Page::General, cx);
+        v.show(Page::Keys, cx);
         v.enter_page(cx);
-        while v.stop_id() != Some("general.vim") {
+        while v.stop_id() != Some("keys.vim") {
             v.move_stop(1, cx);
         }
         assert!(matches!(v.rows()[v.stop.unwrap()].kind, Kind::Toggle { on: false, .. }), "off unless turned on");
@@ -108,7 +107,7 @@ fn the_vim_keys_switch_goes_to_the_file_and_keeps_the_rest(cx: &mut TestAppConte
     assert!(!Settings::load_from(&file).vim, "and off again");
     v.update(cx, |v, cx| {
         v.set_query("vim", cx);
-        assert_eq!(v.hits()[0], "general.vim", "a search finds it");
+        assert_eq!(v.hits()[0], "keys.vim", "a search finds it");
     });
 }
 
@@ -424,9 +423,9 @@ fn a_setting_core_turns_down_goes_back_and_says_why(cx: &mut TestAppContext) {
 #[test]
 fn todays_sections_are_said_as_the_mac_says_them() {
     let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    assert_eq!(rows::today_summary(&ids(&next_board::TODAY_DEFAULT), 4), "Rings, Needs you, Todos, Done");
+    assert_eq!(rows::today_summary(&ids(&next_board::TODAY_DEFAULT), 4), "Summary, Needs you, Todos, Done");
     assert_eq!(rows::today_summary(&ids(&["todos", "", "todos", "ext:github/review_requests"]), 4), "Todos, Review requests", "once each, none blank");
-    assert_eq!(rows::today_summary(&ids(&["rings", "needs_you", "todos", "done", "pinned", "ext:linear/my-issues"]), 4), "Rings, Needs you, Todos, Done +2");
+    assert_eq!(rows::today_summary(&ids(&["rings", "needs_you", "todos", "done", "pinned", "ext:linear/my-issues"]), 4), "Summary, Needs you, Todos, Done +2");
     assert_eq!(rows::today_summary(&[], 4), "None, just the date");
 }
 
@@ -436,7 +435,7 @@ fn todays_sections_shows_your_order_and_return_edits_it(cx: &mut TestAppContext)
     let (v, cx) = windowed(cx, "today", board.clone());
     let (role, label) = row_node(&v, cx, Page::General, "general.today");
     assert_eq!(role, Role::Button, "it opens the editor, as the Mac's Edit…");
-    assert_eq!(label, "Today's sections, Rings, Needs you, Todos, Done", "the default until you've said");
+    assert_eq!(label, "Today's sections, Summary, Needs you, Todos, Done", "the default until you've said");
     v.update(cx, |v, cx| {
         v.set_query("todos", cx);
         assert_eq!(v.hits(), vec!["general.today"]);
@@ -453,13 +452,13 @@ fn todays_sections_shows_your_order_and_return_edits_it(cx: &mut TestAppContext)
     let (dialog, rows, focus) = edit(cx);
     assert_eq!(dialog, Some((Role::Dialog, Some("Today's sections".into()))));
     assert_eq!(rows, [
-        "Rings, Needs you, asked, agents, nodes, shown, 1",
+        "Summary, Needs you, asked, agents, nodes, shown, 1",
         "Waiting on you, Decisions, and runs that are stuck, shown, 2",
         "Todos, Yours, ticked off through the day, shown, 3",
         "Done today, Results and tasks closed, shown, 4",
         "Pinned, Your pinned posts and side threads, not shown",
     ], "shown in your order, then the rest");
-    assert_eq!(focus.as_deref(), Some("Rings, Needs you, asked, agents, nodes, shown, 1"), "the first picked");
+    assert_eq!(focus.as_deref(), Some("Summary, Needs you, asked, agents, nodes, shown, 1"), "the first picked");
     // modal: ↓ picks in the editor, not the page's rows
     press(cx, "down");
     assert_eq!(v.read_with(cx, |v, _| v.stop_id().map(str::to_string)), Some("general.today".into()));
@@ -478,7 +477,7 @@ fn todays_sections_shows_your_order_and_return_edits_it(cx: &mut TestAppContext)
     assert!(v.read_with(cx, |v, _| v.editing().is_none()), "closed");
     assert_eq!(board.borrow().today_sections(), ["rings", "todos", "done", "pinned"]);
     assert_eq!(fixture.borrow().acts(), [r#"UpdateConfig app.today.sections=["rings","todos","done","pinned"]"#]);
-    assert_eq!(row_node(&v, cx, Page::General, "general.today").1, "Today's sections, Rings, Todos, Done, Pinned");
+    assert_eq!(row_node(&v, cx, Page::General, "general.today").1, "Today's sections, Summary, Todos, Done, Pinned");
     // Esc cancels, sending nothing; ⌫ hides the one picked
     press(cx, "enter");
     press(cx, "backspace");
@@ -1171,4 +1170,19 @@ fn it_opens_on_a_page_the_app_asks_for_once_then_the_account_again(cx: &mut Test
     v.read_with(cx, |v, _| assert_eq!(v.page(), Page::General));
     let (v, _) = open(cx, "opens-on-again", "");
     v.read_with(cx, |v, _| assert_eq!(v.page(), Page::Account, "used once"));
+}
+
+/// The window's title is its page's, as Swift's (`.navigationTitle(nav.page.title)`, SettingsView.swift:69): "General",
+/// not "Settings", and it follows the page.
+#[gpui::test]
+fn its_window_is_titled_with_the_page_it_shows(cx: &mut TestAppContext) {
+    let (v, cx) = windowed(cx, "window-title", next_board::fixture());
+    let first = v.read_with(cx, |v, _| v.page());
+    assert_eq!(cx.window_title().as_deref(), Some(first.title()));
+    v.update(cx, |v, cx| {
+        v.show(Page::General, cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.window_title().as_deref(), Some("General"));
 }

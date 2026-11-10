@@ -96,6 +96,31 @@ impl Fill {
     pub const PROGRESS: f32 = 0.4;
     /// an icon button under the pointer (Tokens.swift HoverTarget: the text colour at 0.08)
     pub const HOVER_TARGET: f32 = 0.08;
+    /// lit: the sidebar's card, the highlight over the sky (the Mac app's stills: FBFBFB on white by day, 121212 on
+    /// black by night, as Next's stills measure them: a window's midtones come out a little lighter than drawn)
+    pub const SIDEBAR: Lit = Lit { day: 0.02, night: 0.055 };
+    /// lit: its rim, in white over the card (by day white, by night 424242 fading to 303030)
+    pub const SIDEBAR_RIM: Lit = Lit { day: 1.0, night: 0.125 };
+    /// lit: its shadow, in black (by day 3% darker at its sides, more under it)
+    pub const SIDEBAR_SHADOW: Lit = Lit { day: 0.1, night: 0.24 };
+    /// lit: a toolbar item's glass (macOS 26 draws it; nothing in Tokens.swift), an opaque grey this light (the Mac
+    /// app's stills: FFFFFF by day, 1C1C1C by night)
+    pub const GLASS: Lit = Lit { day: 1., night: 28. / 255. };
+    /// lit: its hairline, in the text colour
+    pub const GLASS_EDGE: Lit = Lit { day: 0.05, night: 0.14 };
+    /// lit: its soft shadow, in black: by day only
+    pub const GLASS_SHADOW: Lit = Lit { day: 0.08, night: 0. };
+    /// lit: the sidebar's search field, the highlight over the card (EDEDED by day, 3B3B3B by night)
+    pub const SEARCH_FIELD: Lit = Lit { day: 0.06, night: 0.14 };
+    /// lit: `.bar`, the material behind the search's toolbar and chips (SearchResultsView's top inset), the highlight
+    /// over the sky (the Mac app's stills: 1E1E1E on black by night; by day F8F8F8 on F7F7F7, a level lighter than the
+    /// sky where the day's highlight darkens, so none)
+    pub const BAR: Lit = Lit { day: 0., night: 0.09 };
+    /// the ⌘K bar's hairline, in the edge colour, and its keycap's fill, in the highlight (VEL-75 b)
+    pub const SEARCH_BAR_EDGE: f32 = 0.6;
+    pub const KEYCAP: f32 = 0.08;
+    /// a field's focus ring while it has the keys in a key window, in the accent (AppKit's keyboard focus indicator)
+    pub const FOCUS_RING: f32 = 0.45;
 }
 
 /// The one status card's fill and edge (Tokens.swift `statusCard`): a light tint of what it's about and a border, at
@@ -172,20 +197,30 @@ pub struct Shell;
 impl Shell {
     /// the title bar and toolbar over the columns: "52 pt of sky" (MainWindow.swift, panelsReachTop)
     pub const TOOLBAR: f32 = 52.;
-    /// the room the leftmost column's band leaves at its start for the traffic lights, where AppKit puts them
-    pub const LIGHTS_ROOM: f32 = 80.;
-    /// the sidebar's width: least, ideal, most
+    /// the traffic lights: where GPUI puts the close button, from the window's top left (TitlebarOptions). The Mac app's
+    /// are in its sidebar's card, the first centred 25.75 pt across and down, in line with the toolbar's buttons (its
+    /// stills: 10 pt right of and below AppKit's place for them in a window with no toolbar)
+    pub const LIGHTS: (f32, f32) = (19., 19.);
+    /// the room the leftmost column's band leaves at its start for the traffic lights: past the third, and 10 pt more
+    pub const LIGHTS_ROOM: f32 = 90.;
+    /// the sidebar's width: least, ideal, most. Its card's width: the card is in from the window's top, left and bottom
+    /// by `SIDEBAR_INSET` (macOS 26's sidebar, a card of glass on the window; the Mac app's stills), and the list starts
+    /// at its right edge
     pub const SIDEBAR_MIN: f32 = 180.;
     pub const SIDEBAR: f32 = 220.;
     pub const SIDEBAR_MAX: f32 = 280.;
+    pub const SIDEBAR_INSET: f32 = 8.;
+    /// the sidebar card's corners
+    pub const SIDEBAR_RADIUS: f32 = 16.;
     /// the list's width: least, ideal, most
     pub const LIST_MIN: f32 = 260.;
     pub const LIST: f32 = 320.;
     pub const LIST_MAX: f32 = 420.;
     /// the thread's least width
     pub const DETAIL_MIN: f32 = 400.;
-    /// a sidebar row's height (AppKit's medium sidebar rows, which the Mac app's `.listStyle(.sidebar)` has)
-    pub const SIDEBAR_ROW: f32 = 28.;
+    /// a sidebar row's height (AppKit's medium sidebar rows, which the Mac app's `.listStyle(.sidebar)` has): 32 pt on
+    /// macOS 26 (a `.listStyle(.sidebar)` List measured on 26.5, and the Mac app's sidebar in its stills), 28 before it
+    pub const SIDEBAR_ROW: f32 = 32.;
     /// a sidebar row's icon column (SidebarChannelRow's 18 pt symbol or avatar) and the gap after it
     pub const SIDEBAR_ICON: f32 = 18.;
     pub const SIDEBAR_GAP: f32 = 8.;
@@ -194,6 +229,28 @@ impl Shell {
     pub const GROUP_INDENT: f32 = 14.;
     /// a list's picked row, in from the list's sides (PickedRowBackground: where AppKit drew its own)
     pub const ROW_INSET: f32 = 10.;
+    /// a sidebar row's content, in from its picked row's edges (the Mac app's stills, measured): a `Label` row's (a
+    /// place, a panel, a project) icon column; a channel's or DM's (SidebarChannelRow), a heading's and Direct
+    /// messages'; and the badge's or chevron's end
+    pub const LABEL_LEAD: f32 = 10.5;
+    pub const CHANNEL_LEAD: f32 = 6.;
+    pub const ROW_TRAIL: f32 = 6.;
+    /// the sidebar's search field (the Mac app's stills): its height, the room over and under it, its icon in from its
+    /// start and the gap to its words
+    pub const SEARCH_FIELD: f32 = 28.;
+    pub const SEARCH_FIELD_Y: f32 = 9.;
+    pub const SEARCH_FIELD_X: f32 = 9.;
+    pub const SEARCH_FIELD_GAP: f32 = 7.;
+    /// the ⌘K bar that jumps and searches (VEL-75 b): its height and its width at most, and the room it leaves at each
+    /// end of the band it's centred in (the thread's More is in the right end's); at the top of the list column, in from
+    /// the column's sides and its room over and under it
+    pub const SEARCH_BAR: f32 = 30.;
+    pub const SEARCH_BAR_W: f32 = 380.;
+    pub const SEARCH_BAR_ROOM: f32 = 72.;
+    pub const SEARCH_BAR_X: f32 = 12.;
+    pub const SEARCH_BAR_Y: f32 = 6.;
+    /// a field's focus ring: how far it reaches out from the field's edge
+    pub const FOCUS_RING: f32 = 3.;
     /// the sidebar's foot (MacStatusFooter): across, and up and down; its avatar
     pub const FOOTER_X: f32 = 12.;
     pub const FOOTER_Y: f32 = 8.;
@@ -264,7 +321,7 @@ impl TypeStyle {
         self.line_height().unwrap_or_else(|| natural(p))
     }
 
-    /// letter spacing in em (Type.swift's tracking). GPUI draws none yet: kept so a view can see what Swift has.
+    /// letter spacing in em (Type.swift's tracking). GPUI's text draws none: `tracked` lays a mono style's out with it.
     pub fn tracking(self) -> f32 {
         match self {
             TypeStyle::LargeTitle => -0.045,
@@ -305,9 +362,41 @@ pub fn label(text: &str) -> String {
 pub const SANS: &str = "Geist";
 pub const MONO: &str = "Geist Mono";
 
+/// Geist Mono's advance, every character's, in em
+pub const MONO_ADVANCE: f32 = 0.6;
+
+/// Words in a mono style with its tracking (Type.swift's `tracking`: a label's capitals spaced out, CHANNELS, PROJECTS),
+/// which GPUI's text doesn't draw: each character in a cell of the face's advance plus the tracking, the gap after it, as
+/// Core Text's kern puts it. Only for a mono style (every character the same width), so the cells are exact.
+pub fn tracked(text: &str, style: TypeStyle, p: &Palette) -> gpui::Div {
+    use gpui::{ParentElement, div};
+    let cell = (MONO_ADVANCE + style.tracking()) * style.size();
+    div()
+        .flex()
+        .flex_none()
+        .overflow_hidden()
+        .typed(style, p)
+        .whitespace_nowrap()
+        .children(text.chars().map(|c| div().flex_none().w(pt(cell)).child(c.to_string())))
+}
+
 /// The theme's sky behind everything, top to bottom (Looks.swift SkyBackground: its first stop to its last).
 pub fn sky(p: &Palette) -> Background {
     linear_gradient(180., linear_color_stop(p.top, 0.), linear_color_stop(p.bottom, 1.))
+}
+
+/// `c` at `a` over `under`, as one opaque colour
+pub fn over(under: Rgba, c: Rgba, a: f32) -> Rgba {
+    let a = c.a * a;
+    let mix = |u: f32, v: f32| u * (1. - a) + v * a;
+    Rgba { r: mix(under.r, c.r), g: mix(under.g, c.g), b: mix(under.b, c.b), a: 1. }
+}
+
+/// The sidebar's card: the highlight over the sky, top to bottom (Fill::SIDEBAR), opaque, so its own shadow doesn't show
+/// through it
+pub fn sidebar_card(p: &Palette) -> Background {
+    let a = Fill::SIDEBAR.of(p);
+    linear_gradient(180., linear_color_stop(over(p.top, p.highlight, a), 0.), linear_color_stop(over(p.bottom, p.highlight, a), 1.))
 }
 
 /// A text style on anything that takes text styles: its face, size, weight and (for body) line height.
@@ -372,6 +461,15 @@ impl Font {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_toolbar_glass_is_the_mac_apps_white_and_1c1c1c() {
+        let (day, night) = (gpui::rgb(0xffffff), gpui::rgb(0x1c1c1c));
+        assert_eq!((Fill::GLASS.day, Fill::GLASS.night), (day.r, night.r));
+        assert_eq!((night.r, night.g), (night.g, night.b));
+        assert_eq!((Fill::GLASS_EDGE.day, Fill::GLASS_EDGE.night), (0.05, 0.14));
+        assert_eq!((Fill::GLASS_SHADOW.day, Fill::GLASS_SHADOW.night), (0.08, 0.));
+    }
 
     #[test]
     fn the_macs_type_scale() {

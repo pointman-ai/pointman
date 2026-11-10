@@ -5,12 +5,12 @@
 
 use std::rc::Rc;
 
-use gpui::{AnyElement, Bounds, FontWeight, IntoElement, PathBuilder, Pixels, Rgba, SharedString, canvas, div, point, prelude::*, px, rems};
+use gpui::{AnyElement, Bounds, FontWeight, HighlightStyle, IntoElement, Pixels, Rgba, SharedString, StyledText, canvas, div, point, prelude::*, px, rems};
 use next_board::pb;
 use next_posts::blocks::{self as post_blocks, Bx};
 use next_posts::text::with_alpha;
-use next_posts::{PostCtx, PostEvent, fmt};
-use next_theme::tokens::{Space, TypeStyle, Typed, pt};
+use next_posts::{PostCtx, PostEvent, fmt, md};
+use next_theme::tokens::{Radius, Space, TypeStyle, Typed, pt, status_card};
 use next_theme::{Palette, icon};
 use next_ui::{Rects, track};
 
@@ -73,6 +73,9 @@ fn line(l: &Line, d: &Draw, ix: usize) -> AnyElement {
         Line::Text(t) => div().text_sm().child(t.clone()).into_any_element(),
         Line::Chart(kind, c) => chart(*kind, c, p, key),
         Line::List(_, l) if l.style.as_known() == Some(pb::list::Style::STYLE_LINES) => done_lines(l, d, &key),
+        // Today's own Waiting on you (its section `needs_you`, drawn under the key "today-needs_you") is lit, as Swift's
+        // PaneCardList lights its `needs_you` block's cards
+        Line::List(_, l) if l.style.as_known() == Some(pb::list::Style::STYLE_CARDS) => cards(l, d, &key, d.key.rsplit('-').next() == Some("needs_you")),
         Line::List(_, l) => post_blocks::list_view(l, &d.bx(), &key),
         Line::Code(_, c) => post_blocks::code_view(c, p, &key),
         Line::Files(f) => post_blocks::files_view(f, &d.bx(), ix),
@@ -154,30 +157,114 @@ fn done_lines(l: &pb::List, d: &Draw, key: &SharedString) -> AnyElement {
         );
     }
     if limit.is_some_and(|n| l.items.len() > n) {
+        col = col.child(show_all(l.items.len(), all, id, d));
+    }
+    col.into_any_element()
+}
+
+/// Swift's ShowAll under a list cut at its limit: "Show all N", or "Show fewer" once it's open; the subheadline,
+/// semibold, in the accent, 44 points tall.
+fn show_all(n: usize, all: bool, id: String, d: &Draw) -> AnyElement {
+    let (p, c2) = (d.p, d.ctx.clone());
+    let label = if all { "Show fewer".to_string() } else { format!("Show all {n}") };
+    div()
+        .id(SharedString::from(id.clone()))
+        .min_h(pt(44.))
+        .flex()
+        .items_center()
+        .typed(TypeStyle::Subheadline, p)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(p.accent)
+        .cursor_pointer()
+        .child(label)
+        .on_click(move |_, _, cx| {
+            {
+                let mut s = c2.state.borrow_mut();
+                if !s.expanded.remove(&id) {
+                    s.expanded.insert(id.clone());
+                }
+            }
+            (c2.refresh)(0, cx);
+        })
+        .into_any_element()
+}
+
+/// a card's face (NeedsYouRow's avatarSize on the Mac)
+const CARD_FACE: f32 = 28.;
+
+/// Waiting on you's cards, and any `cards` list's (PaneCardList, TodayBlocks.swift:81), Space.m apart, each a
+/// NeedsYouRow (NeedsYou.swift:76) Space.m in from its card's edge: who asked's face; the kind's symbol in its tone, the
+/// kind (semibold), "· where", then how long ago in mono; the title, semibold, on one line; who asked (medium, in the
+/// text's colour) and what they said, secondary, two lines at most, a mention of you in red; the options on a line.
+/// Today's own (`needs_you`, waiting on you) on Needs you's lit card, NeedsYouLit; any other list's on the surface.
+fn cards(l: &pb::List, d: &Draw, key: &SharedString, lit: bool) -> AnyElement {
+    let (p, ctx) = (d.p, d.ctx);
+    let id = format!("{key}-all");
+    let all = ctx.state.borrow().expanded.contains(&id);
+    let limit = l.limit.filter(|n| *n > 0).map(|n| n as usize);
+    let shown = if all { l.items.len() } else { limit.map_or(l.items.len(), |n| n.min(l.items.len())) };
+    let now = fmt::now();
+    let mut col = div().flex().flex_col().gap(pt(Space::M));
+    for (i, it) in l.items.iter().take(shown).enumerate() {
+        let (handle, who, agent) = it
+            .who
+            .as_option()
+            .map(|w| (ctx.member_handle(&w.id, &w.name), ctx.member_name(&w.id, &w.name), ctx.member_is_agent(&w.id)))
+            .unwrap_or_else(|| (String::new(), "Someone".to_string(), false));
+        let tint = if it.tone.to_i32() == 0 { p.alert } else { post_blocks::tone_color(p, it.tone.to_i32()) };
+        let what = div()
+            .flex()
+            .items_center()
+            .gap(pt(5.))
+            .typed(TypeStyle::Caption, p)
+            .text_color(p.dim)
+            .child(icon(it.icon.clone().unwrap_or_else(|| "questionmark.bubble.fill".to_string())).size(TypeStyle::Caption2.size()).color(tint))
+            .children(it.badge.clone().map(|b| div().flex_none().whitespace_nowrap().font_weight(FontWeight::SEMIBOLD).child(b)))
+            .children(it.context.clone().map(|c| div().min_w_0().flex_shrink().truncate().child(format!("· {c}"))))
+            .child(div().flex_1().min_w(pt(4.)))
+            .children(
+                it.at.as_option().map(|t| div().flex_none().whitespace_nowrap().mono(TypeStyle::Caption).child(next_pinned::ago(t.seconds, now))),
+            );
+        let title = div().truncate().typed(TypeStyle::Body, p).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(it.title.clone());
+        // what they said as a line of words (its marks gone), after their name; a mention of you in red, as the thread has it
+        let inl = md::inline(it.markdown.as_deref().or(it.subtitle.as_deref()).unwrap_or_default());
+        let off = who.len() + 2;
+        let words = format!("{who}  {}", inl.text.replace('\n', " "));
+        let mut lit_runs = vec![(0..who.len(), HighlightStyle { font_weight: Some(FontWeight::MEDIUM), color: Some(p.text.into()), ..Default::default() })];
+        for sp in &inl.spans {
+            if let md::SpanKind::Mention(h) = &sp.kind
+                && h.eq_ignore_ascii_case(&ctx.me)
+            {
+                lit_runs.push((sp.range.start + off..sp.range.end + off, HighlightStyle { color: Some(p.alert.into()), ..Default::default() }));
+            }
+        }
+        let said = div().line_clamp(2).typed(TypeStyle::Subheadline, p).text_color(p.dim).child(StyledText::new(words).with_highlights(lit_runs));
+        let note = it.note.clone().map(|n| div().truncate().typed(TypeStyle::Caption, p).text_color(p.dim).child(n));
+        let (fill, edge) = if lit { status_card(p.alert, false, true, p) } else { (p.surface, p.surface) };
+        let link = it.link.clone();
         let c2 = ctx.clone();
-        let label = if all { "Show fewer".to_string() } else { format!("Show all {}", l.items.len()) };
-        // Swift's ShowAll: the subheadline, semibold, in the accent, 44 points tall
         col = col.child(
             div()
-                .id(SharedString::from(id.clone()))
-                .min_h(pt(44.))
+                .id(SharedString::from(format!("{key}-{i}")))
                 .flex()
-                .items_center()
-                .typed(TypeStyle::Subheadline, p)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.accent)
-                .cursor_pointer()
-                .child(label)
+                .items_start()
+                .gap(pt(10.))
+                .p(pt(Space::M))
+                .rounded(pt(Radius::CARD))
+                .bg(fill)
+                .when(lit, |d| d.border_1().border_color(edge))
+                .when(link.is_some(), |d| d.cursor_pointer())
+                .child(div().pt(px(4.)).child(next_posts::post::face(&handle, &who, agent, CARD_FACE, p)))
+                .child(div().flex_1().min_w_0().flex().flex_col().gap(pt(Space::XS)).py(px(4.)).child(what).child(title).child(said).children(note))
                 .on_click(move |_, _, cx| {
-                    {
-                        let mut s = c2.state.borrow_mut();
-                        if !s.expanded.remove(&id) {
-                            s.expanded.insert(id.clone());
-                        }
+                    if let Some(l) = &link {
+                        c2.emit(PostEvent::Open(l.clone()), cx);
                     }
-                    (c2.refresh)(0, cx);
                 }),
         );
+    }
+    if limit.is_some_and(|n| l.items.len() > n) {
+        col = col.child(show_all(l.items.len(), all, id, d));
     }
     col.into_any_element()
 }
@@ -264,66 +351,98 @@ pub fn stat_value(c: &pb::Chart) -> (Option<f64>, f64) {
     (v, c.options.as_option().and_then(|o| o.max).unwrap_or(0.0))
 }
 
-/// A ring (the Swift app's TodayRing): how full against `options.max`, the number in the middle, the title and
-/// "of max" beside it.
-fn ring(c: &pb::Chart, p: &Palette, key: SharedString) -> AnyElement {
+/// How many of a ring's dots are lit (DotRing.lit, Dots.swift:171): one for anything above nothing, all of them only when
+/// it's full.
+pub fn ring_lit(fill: f32) -> usize {
+    if !fill.is_finite() || fill <= 0.0 {
+        0
+    } else if fill >= 1.0 {
+        RING_DOTS
+    } else {
+        ((fill * RING_DOTS as f32).round() as usize).clamp(1, RING_DOTS - 1)
+    }
+}
+
+/// a ring's dots (DotRing.count)
+pub const RING_DOTS: usize = 24;
+/// across a ring: a size of its own, not a share of its row. Four sit in one row in the window's list column (320 pt,
+/// 288 inside Today's margins). A square sized from its row's width (`w_full` with an aspect ratio) came out at another
+/// size whenever the list column was laid out in the window's tree rather than as its cached view (the frame where the
+/// keys come to Today, say): two by two, so for that frame everything under the rings sat 126 pt lower, and a click
+/// whose mouse-up fell in that frame missed what it was on.
+pub const RING_SIDE: f32 = 64.;
+
+/// A ring, the Swift app's TodayRing (Today.swift:97), wherever a `ring` block is: DotRing's 24 dots round the number,
+/// lit from the top in its tone, brightening to the head, which glows, the rest the mark at 20% (Dots.swift:164); the
+/// number with "/max" after it, smaller and secondary, where it has a max; the title under it and its line under that,
+/// centred. `RING_SIDE` square, in an equal share of its row (a basis of nought, so rings never wrap).
+pub fn ring(c: &pb::Chart, p: &Palette, key: SharedString) -> AnyElement {
     let (v, max) = stat_value(c);
-    let fill = ring_fill(c);
+    let lit = ring_lit(ring_fill(c));
     let detail = ring_detail(c);
     let f = c.encoding.as_option().and_then(|e| e.y.as_option()).and_then(|y| y.format.as_option());
     let shown = v.map(|v| next_posts::fmt::number(v, f)).unwrap_or_else(|| "–".into());
+    let of = (max > 0.0).then(|| next_posts::fmt::number(max, f));
     let color = tone(p, c.tone.to_i32());
-    let track_color = with_alpha(p.text, 0.1);
-    let face = canvas(|b, _, _| b, move |b: Bounds<Pixels>, _: Bounds<Pixels>, window, _| {
+    let unlit = with_alpha(p.text, 0.2);
+    let dots = canvas(|b, _, _| b, move |b: Bounds<Pixels>, _: Bounds<Pixels>, window, _| {
         let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
-        let stroke = 4.0_f32;
-        let r = w.min(h) / 2.0 - stroke / 2.0;
+        let side = w.min(h);
         let (cx, cy) = (f32::from(b.origin.x) + w / 2.0, f32::from(b.origin.y) + h / 2.0);
-        let arc = |to: f32, color: Rgba, window: &mut gpui::Window| {
-            let steps = ((64.0 * to).ceil() as usize).max(1);
-            let at = |k: usize| {
-                let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * to * k as f32 / steps as f32;
-                point(px(cx + r * a.cos()), px(cy + r * a.sin()))
+        // a dot's radius, and the circle they sit on, with the head's glow inside the square
+        let r = side * 3.1 / 96.0;
+        let around = side / 2.0 - 3.0 * r;
+        for i in 0..RING_DOTS {
+            let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * i as f32 / RING_DOTS as f32;
+            let (x, y) = (cx + around * a.cos(), cy + around * a.sin());
+            let mut disc = |rad: f32, color: Rgba| {
+                let at = Bounds::new(point(px(x - rad), px(y - rad)), gpui::size(px(2.0 * rad), px(2.0 * rad)));
+                window.paint_quad(gpui::fill(at, color).corner_radii(px(rad)));
             };
-            let mut pb = PathBuilder::stroke(px(stroke));
-            pb.move_to(at(0));
-            for k in 1..=steps {
-                pb.line_to(at(k));
+            if i + 1 == lit {
+                // the head's glow (DotPaint.glow, 3 dots' radius, 55% at its middle), as discs fading outwards
+                for (k, a) in [(3.0, 0.1), (2.3, 0.14), (1.7, 0.2)] {
+                    disc(k * r, with_alpha(color, a));
+                }
+                disc(r, color);
+            } else if i < lit {
+                disc(r, with_alpha(color, 0.55 + 0.45 * i as f32 / lit as f32));
+            } else {
+                disc(r, unlit);
             }
-            if let Ok(path) = pb.build() {
-                window.paint_path(path, color);
-            }
-        };
-        arc(1.0, track_color, window);
-        if fill > 0.0 {
-            arc(fill, color, window);
         }
     })
     .absolute()
     .size_full();
+    let number = div()
+        .flex()
+        .items_baseline()
+        .typed(TypeStyle::LargeTitle, p)
+        .font_weight(FontWeight::NORMAL)
+        .text_color(p.text)
+        .child(shown)
+        .when_some(of, |d, of| d.child(div().typed(TypeStyle::Title3, p).font_weight(FontWeight::NORMAL).text_color(p.dim).child(format!("/{of}"))));
+    let square = div().relative().flex_none().size(pt(RING_SIDE)).flex().items_center().justify_center().child(dots).child(number);
     div()
         .id(key)
+        // its share: a basis of nought points (not 0%, which a pass with no width yet can't resolve)
+        .flex_grow()
+        .flex_shrink()
+        .flex_basis(px(0.))
+        .min_w_0()
         .flex()
+        .flex_col()
         .items_center()
-        .gap(rems(0.6))
-        .child(
-            div()
-                .relative()
-                .flex_none()
-                .size(rems(3.5))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(face)
-                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(color).child(shown)),
-        )
+        .gap(pt(Space::XS))
+        .child(square)
         .child(
             div()
                 .flex()
                 .flex_col()
-                .child(div().text_sm().child(c.title.clone()))
-                .when_some(detail, |d, line| d.child(div().text_xs().text_color(p.dim).child(line)))
-                .when(max > 0.0 && ring_detail(c).is_none(), |d| d.child(div().text_xs().text_color(p.dim).child(format!("of {}", next_posts::fmt::number(max, f))))),
+                .items_center()
+                .gap(px(2.))
+                .child(div().whitespace_nowrap().typed(TypeStyle::Subheadline, p).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(c.title.clone()))
+                .when_some(detail, |d, line| d.child(div().text_center().typed(TypeStyle::Caption, p).text_color(p.dim).child(line))),
         )
         .into_any_element()
 }

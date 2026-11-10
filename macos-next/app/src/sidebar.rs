@@ -150,7 +150,8 @@ pub fn rows(board: &dyn Board, kept: Option<&[String]>, folded: &HashSet<String>
     out
 }
 
-/// Projects: its heading, then each project (folding), while there are any.
+/// Projects: its heading, then each project (folding), while there are any, not indented: a `Label` row each, as the
+/// places' (MainWindow.swift:768).
 fn projects_part(board: &dyn Board, folded: &HashSet<String>, out: &mut Vec<Row>) {
     let projects = board.projects();
     if !projects.is_empty() {
@@ -159,7 +160,7 @@ fn projects_part(board: &dyn Board, folded: &HashSet<String>, out: &mut Vec<Row>
         if !f {
             for p in &projects {
                 let name = p.work.as_option().map(|w| w.title.clone()).unwrap_or_else(|| p.key.clone());
-                out.push(Row::Item { place: Place::Project(p.key.clone()), title: name, badge: None, tone: Tone::Plain, icon: p.key.clone(), indent: 1, new: None, mentions: 0 });
+                out.push(Row::Item { place: Place::Project(p.key.clone()), title: name, badge: None, tone: Tone::Plain, icon: p.key.clone(), indent: 0, new: None, mentions: 0 });
             }
         }
     }

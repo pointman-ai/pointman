@@ -1016,17 +1016,26 @@ impl WorkflowsView {
     fn list_pane(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let p = palette(cx).clone();
         let me = cx.entity();
+        // WorkflowsList.swift:274-278's line, a bare letter as typed ("j", "d d"): r opens what Next calls Runs (Swift's Log)
         let hints = {
-            let k = |id: &str| self.keys.keys(id).first().map(|t| t.symbol()).unwrap_or_default();
+            let k = |id: &str| {
+                let s = self.keys.keys(id).first().map(|t| t.symbol()).unwrap_or_default();
+                s.split(' ')
+                    .map(|t| if t.len() == 1 && t.chars().all(|c| c.is_ascii_uppercase()) { t.to_ascii_lowercase() } else { t.to_string() })
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            };
             format!(
-                "{}/{} Move · {} Open · {} Runs · {} Search · {} Steps or Graph · {} Page",
+                "{}/{} Move · {} On/Off · {} Open · {} Make one · {} Test · {} Runs · {} Search · {} Delete",
                 k("workflows.next"),
                 k("workflows.previous"),
+                k("workflows.toggle"),
                 k("workflows.open"),
+                k("workflows.new"),
+                k("workflows.test"),
                 k("workflows.log"),
                 k("workflows.search"),
-                k("workflows.graph"),
-                k("workflows.next_page"),
+                k("workflows.delete"),
             )
         };
         let summary = w::summary(&self.rows);

@@ -21,6 +21,7 @@ pub mod open;
 mod pane_edits;
 mod panes;
 mod pins;
+mod search;
 mod settings;
 mod sides;
 mod task_writes;
@@ -106,6 +107,8 @@ enum Want {
     ThreadFiles(String),
     /// a file, its notes and the posts it's on (GetFile, ListNotes, ListFilePosts; files.rs)
     File(String),
+    /// posts, threads, files and tasks with these words (SearchPosts; search.rs)
+    Search(String),
     Stop,
 }
 
@@ -197,6 +200,8 @@ struct State {
     thread_files: HashMap<String, pb::ListThreadFilesResponse>,
     /// file id -> it, its notes and the posts it's on, as last read (files.rs)
     files: HashMap<String, files::Read>,
+    /// the last few searches, by their words (search.rs)
+    searches: search::Searches,
 }
 
 struct Shared {
@@ -265,7 +270,7 @@ impl Shared {
 
     fn want(&self, w: Want) {
         match w {
-            Want::Posts(_) | Want::Side(..) | Want::Today | Want::Threads(_) => {
+            Want::Posts(_) | Want::Side(..) | Want::Today | Want::Threads(_) | Want::Search(_) => {
                 let _ = self.post_wants.lock().unwrap().send(w);
             }
             Want::Stop => {
@@ -798,6 +803,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::Epics(p) => task_writes::epics_of(shared, client, p),
         Want::ThreadFiles(t) => files::thread_files_of(shared, client, t),
         Want::File(f) => files::file_of(shared, client, f),
+        Want::Search(q) => search::search_of(shared, client, q),
         Want::Attention => attention(shared, client),
         Want::Read(t) => {
             let _: Value = call(client, "UpdateThreadReadState", json!({"thread": ws(t)}))?;
@@ -1276,6 +1282,24 @@ impl Board for LiveBoard {
 
     fn projects_load(&self) -> ListLoad {
         self.shared.state.lock().unwrap().projects_load.clone().unwrap_or(ListLoad::Loading)
+    }
+
+    /// Asked on the posts' loader, as a person waits on it; nothing is asked for words that are only spaces.
+    fn search(&mut self, query: &str) {
+        if search::sent(query).is_none() {
+            return;
+        }
+        self.shared.state.lock().unwrap().searches.asked(query);
+        self.shared.changed();
+        self.shared.want(Want::Search(query.to_string()));
+    }
+
+    fn search_results(&self, query: &str) -> Option<next_board::SearchResults> {
+        self.shared.state.lock().unwrap().searches.results(query)
+    }
+
+    fn search_load(&self, query: &str) -> ListLoad {
+        self.shared.state.lock().unwrap().searches.load(query)
     }
 
     /// Loading until GetConfig first answers (a failed read too: what's kept from the last launch stays in use)
@@ -1798,6 +1822,13 @@ impl Board for LiveBoard {
             return Err(why);
         }
         writes::follow(&self.shared, &self.client, root, on)
+    }
+
+    fn react(&mut self, post: &str, emoji: &str) -> Result<bool, String> {
+        if let Some(why) = self.withheld("your reaction", self.post_thread(post).as_deref()) {
+            return Err(why);
+        }
+        writes::react(&self.shared, &self.client, post, emoji)
     }
 
     fn stop_control(&mut self, pane: &str) -> Result<(), String> {
