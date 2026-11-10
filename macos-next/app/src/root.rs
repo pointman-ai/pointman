@@ -940,7 +940,8 @@ impl Root {
             self.settings_window = None;
         }
         let board = self.board.clone();
-        let bounds = Bounds::centered(None, size(px(860.), px(640.)), cx);
+        // SettingsView.swift:66-68: 880 wide, 720 high unless dragged; its title is the page's (`SettingsView` sets it)
+        let bounds = Bounds::centered(None, size(px(880.), px(720.)), cx);
         let opened = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),

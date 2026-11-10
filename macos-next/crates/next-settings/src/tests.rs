@@ -1172,3 +1172,18 @@ fn it_opens_on_a_page_the_app_asks_for_once_then_the_account_again(cx: &mut Test
     let (v, _) = open(cx, "opens-on-again", "");
     v.read_with(cx, |v, _| assert_eq!(v.page(), Page::Account, "used once"));
 }
+
+/// The window's title is its page's, as Swift's (`.navigationTitle(nav.page.title)`, SettingsView.swift:69): "General",
+/// not "Settings", and it follows the page.
+#[gpui::test]
+fn its_window_is_titled_with_the_page_it_shows(cx: &mut TestAppContext) {
+    let (v, cx) = windowed(cx, "window-title", next_board::fixture());
+    let first = v.read_with(cx, |v, _| v.page());
+    assert_eq!(cx.window_title().as_deref(), Some(first.title()));
+    v.update(cx, |v, cx| {
+        v.show(Page::General, cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.window_title().as_deref(), Some("General"));
+}
