@@ -1,6 +1,6 @@
 //! Today (VEL-48; docs/dev/today.md): the first thing the app shows. Core's sections in your order (app.today.sections),
-//! drawn by the blocks every pane uses (next-panes): the rings, what's waiting on you, your todos and what got done
-//! today. The todos are Today's own checklist, as the Swift app's PaneChecklist: add, tick, edit, move and delete, by
+//! drawn by the blocks every pane uses (next-panes): the summary (its counts, a ring for Nodes), what's waiting on you,
+//! your todos and what got done today. The todos are Today's own checklist, as the Swift app's PaneChecklist: add, tick, edit, move and delete, by
 //! keys and by mouse. Each change shows at once and goes to core in order (`Board::today_input`), one at a time, as the
 //! Swift app's TodayStore sends them; core's answer takes its place, and a refusal puts the list back and says why
 //! under it. Your todos' history (⇧⌘Y) is a sheet over Today: the days beside the day picked, ↑↓ or ←→ through them,
@@ -1309,7 +1309,8 @@ impl Screen for TodayView {
                 sk.extend(put(&mut nodes, A_REFUSED, node));
             }
             let mut g = Node::new(Role::Group);
-            g.set_label(s.title.clone().unwrap_or_else(|| "Rings".into()));
+            // core's summary (`rings`) has no title of its own: mostly counts now, so "Summary", as Settings names it
+            g.set_label(s.title.clone().unwrap_or_else(|| "Summary".into()));
             g.set_children(sk);
             kids.extend(put(&mut nodes, A_SECTION0 + si as u64, g));
         }
