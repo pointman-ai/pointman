@@ -165,6 +165,17 @@ fn main() {
             }
         })
         .detach();
+        // banners for what's for you and the Dock's badge, on the same look (root/notify.rs): permission asked once, here
+        pointman_next::root::notify::start(cx);
+        cx.spawn(async move |cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(500)).await;
+                if handle.update(cx, |root, window, cx| root.sync_notify(window, cx)).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
         // yours, from the settings file
         cx.spawn(async move |cx| {
             loop {

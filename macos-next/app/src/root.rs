@@ -57,6 +57,9 @@ pub mod writes;
 /// the banner while this Mac is controlled from another device, a window of its own
 #[path = "banner.rs"]
 pub mod banner;
+/// banners for what's for you, the Dock's badge, and the Inbox's and Needs you's rows item by item (VEL-82)
+#[path = "notify.rs"]
+pub mod notify;
 /// a window's own light or dark (its title bar) as the theme's
 #[path = "scheme.rs"]
 pub mod scheme;
@@ -3757,16 +3760,14 @@ mod tests {
         let needs: Vec<(String, &str, String)> = rows(Which::NeedsYou).into_iter().map(|r| (r.thread, r.why, r.place)).collect();
         assert_eq!(needs, vec![("thr_28818".into(), "needs", "#pm-velocity".into()), ("thr_35001".into(), "needs", "DM".into())]);
 
-        // launched, the window opens Today (Needs you's threads) on its first, Planning, and reads it
+        // launched, the window opens Today (Needs you's threads) on its first, Planning, and reads it; the fixture has
+        // core's items, so the panels have a row per item in place of these (notify.rs), which reading a thread
+        // doesn't take off, as core's inbox keeps them
         let (root, cx) = list_window(cx, board.clone());
         assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"), "Today's first thread open");
-        let ids = |rows: Vec<PanelRow>| {
-            let mut ids: Vec<String> = rows.into_iter().map(|r| r.thread).collect();
-            ids.sort();
-            ids
-        };
-        assert_eq!(ids(root.read_with(cx, |r, _| r.panel_rows(Which::Inbox))), ["thr_17421", "thr_31001", "thr_35001"], "read, so not new");
-        assert_eq!(ids(root.read_with(cx, |r, _| r.panel_rows(Which::NeedsYou))), ["thr_35001"], "read, so not waiting");
+        let items = |rows: Vec<PanelRow>| rows.iter().all(|r| r.item.is_some()) && !rows.is_empty();
+        assert!(items(root.read_with(cx, |r, _| r.panel_rows(Which::Inbox))), "the Inbox's rows are items");
+        assert!(items(root.read_with(cx, |r, _| r.panel_rows(Which::NeedsYou))), "and Needs you's");
     }
 
     /// Each list panel keeps its own state by its panel's key (For you or Pinned, the picked row), the Pinned list made

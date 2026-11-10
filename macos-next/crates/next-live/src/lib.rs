@@ -994,11 +994,13 @@ fn tasks_of(shared: &Shared, client: &Client, project: &str) -> Result<(), Strin
 /// The inbox's and Needs you's threads, in their order, and a thread of theirs the cache hasn't got.
 fn attention(shared: &Shared, client: &Client) -> Result<(), String> {
     // both at once, and the threads they name that aren't here AT_ONCE at a time (VEL-66: round trips to the board)
-    let (inbox, needs) = std::thread::scope(|s| {
-        let (c1, c2) = (client.clone(), client.clone());
+    let (inbox, needs, more) = std::thread::scope(|s| {
+        let (c1, c2, c3) = (client.clone(), client.clone(), client.clone());
         let inbox = s.spawn(move || call::<pb::ListInboxResponse>(&c1, "ListInbox", json!({"page": {"limit": 100}})));
         let needs = s.spawn(move || call::<pb::ListNeedsYouResponse>(&c2, "ListNeedsYou", json!({})));
-        (inbox.join().unwrap(), needs.join().unwrap())
+        // Asked of you and Needs you's records beside them (notify.rs)
+        let more = s.spawn(move || notify::more(&c3));
+        (inbox.join().unwrap(), needs.join().unwrap(), more.join().unwrap())
     });
     let (inbox, needs) = (inbox?, needs?);
     let ids = |posts: Vec<&Post>| -> Vec<String> {
@@ -1035,8 +1037,8 @@ fn attention(shared: &Shared, client: &Client) -> Result<(), String> {
     st.inbox = inbox_ids;
     st.needs_you = needs_ids;
     drop(st);
-    // item by item, and Asked of you and the records after them (notify.rs)
-    notify::read(shared, client, &inbox, &needs);
+    // item by item, with Asked of you and the records (notify.rs)
+    notify::keep(shared, &inbox, &needs, more);
     Ok(())
 }
 
@@ -2061,7 +2063,7 @@ impl Board for LiveBoard {
         self.shared.state.lock().unwrap().attention.needs.clone()
     }
 
-    fn need_records(&self) -> Vec<next_board::notify::Record> {
+    fn need_records(&self) -> Option<Vec<next_board::notify::Record>> {
         self.shared.state.lock().unwrap().attention.records.clone()
     }
 }

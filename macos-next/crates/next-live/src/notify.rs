@@ -1,6 +1,6 @@
 //! The Inbox, Needs you, Asked of you and Needs you's records item by item (VEL-82, VEL-68), as the Mac app reads them:
-//! ListInbox's and ListNeedsYou's items (read beside each other in `attention`, which keeps their threads for the
-//! lists), and ListAsked and ListNeedRecords, read together after them. Each item is kept as next_board::notify has
+//! ListInbox's and ListNeedsYou's items (which `attention` reads, keeping their threads for the lists), and ListAsked
+//! and ListNeedRecords, read beside them (`more`), so the first load waits no longer. Each item is kept as next_board::notify has
 //! it, with its names from core's `linked`, else from the threads and channels here. A needs_you.changed reads them all
 //! again, as a post that lands does.
 
@@ -20,46 +20,47 @@ pub(crate) struct Kept {
     pub asked: Vec<Item>,
     /// Needs you's posts, newest first
     pub needs: Vec<Item>,
-    /// Needs you's records, newest first
-    pub records: Vec<Record>,
+    /// Needs you's records, newest first; None until core has first answered
+    pub records: Option<Vec<Record>>,
 }
 
-/// Keeps `inbox` and `needs` (read by `attention`) item by item, then reads Asked of you and the records, both at once.
-/// One of those two that fails keeps what was read before; the inbox and Needs you are kept whatever they do.
-pub(crate) fn read(shared: &Shared, client: &Client, inbox: &pb::ListInboxResponse, needs: &pb::ListNeedsYouResponse) {
-    {
-        let mut st = shared.state.lock().unwrap();
-        let empty = pb::Linked::default();
-        let linked = inbox.linked.as_option().unwrap_or(&empty);
-        let got: Vec<Item> = inbox
-            .items
-            .iter()
-            .filter_map(|i| Some(of(&st, i.post.as_option()?, Why::of_inbox(i.why.to_i32()), i.unread, i.alert, linked)))
-            .collect();
-        let linked = needs.linked.as_option().unwrap_or(&empty);
-        let needs: Vec<Item> =
-            needs.items.iter().filter_map(|i| Some(of(&st, i.post.as_option()?, Why::of_needs(i.kind.to_i32()), false, false, linked))).collect();
-        st.attention.inbox = Some(got);
-        st.attention.needs = needs;
-    }
-    shared.changed();
-    let (asked, records) = std::thread::scope(|s| {
+/// Asked of you and the records, as core answered each.
+pub(crate) type More = (Result<pb::ListAskedResponse, String>, Result<pb::ListNeedRecordsResponse, String>);
+
+/// Reads Asked of you and the records, both at once.
+pub(crate) fn more(client: &Client) -> More {
+    std::thread::scope(|s| {
         let (c1, c2) = (client.clone(), client.clone());
         let asked = s.spawn(move || call::<pb::ListAskedResponse>(&c1, "ListAsked", json!({})));
         let records = s.spawn(move || call::<pb::ListNeedRecordsResponse>(&c2, "ListNeedRecords", json!({})));
         (asked.join().unwrap(), records.join().unwrap())
-    });
+    })
+}
+
+/// Keeps `inbox` and `needs` (read by `attention`) item by item, and Asked of you and the records (`more`). One of
+/// those two that failed keeps what was read before; the inbox and Needs you are kept whatever they did.
+pub(crate) fn keep(shared: &Shared, inbox: &pb::ListInboxResponse, needs: &pb::ListNeedsYouResponse, (asked, records): More) {
     let mut st = shared.state.lock().unwrap();
+    let empty = pb::Linked::default();
+    let linked = inbox.linked.as_option().unwrap_or(&empty);
+    let got: Vec<Item> = inbox
+        .items
+        .iter()
+        .filter_map(|i| Some(of(&st, i.post.as_option()?, Why::of_inbox(i.why.to_i32()), i.unread, i.alert, linked)))
+        .collect();
+    let linked = needs.linked.as_option().unwrap_or(&empty);
+    let needs: Vec<Item> =
+        needs.items.iter().filter_map(|i| Some(of(&st, i.post.as_option()?, Why::of_needs(i.kind.to_i32()), false, false, linked))).collect();
+    st.attention.inbox = Some(got);
+    st.attention.needs = needs;
     if let Ok(asked) = asked {
-        let empty = pb::Linked::default();
         let linked = asked.linked.as_option().unwrap_or(&empty);
         st.attention.asked =
             asked.items.iter().filter_map(|i| Some(of(&st, i.post.as_option()?, Why::of_needs(i.kind.to_i32()), false, false, linked))).collect();
     }
     if let Ok(records) = records {
-        let empty = pb::Linked::default();
         let linked = records.linked.as_option().unwrap_or(&empty);
-        st.attention.records = records.need_records.iter().map(|r| Record::of(r, linked)).collect();
+        st.attention.records = Some(records.need_records.iter().map(|r| Record::of(r, linked)).collect());
     }
     drop(st);
     shared.changed();
@@ -121,14 +122,14 @@ mod tests {
             }
         });
         let b = LiveBoard::open(&url, "tok");
-        wait_for("the records", || !b.need_records().is_empty());
+        wait_for("the records", || b.need_records().is_some());
         let inbox = b.inbox_items().expect("core answered");
         assert_eq!(inbox.iter().map(|i| (i.post.as_str(), i.why, i.unread, i.alert)).collect::<Vec<_>>(),
             [("post_12", Why::Mention, true, true), ("post_11", Why::Reply, false, false)]);
         assert_eq!((inbox[0].author_name.as_str(), inbox[0].thread_title.as_str(), inbox[0].kind()), ("Velocity", "Planning", "Mentioned you in #pm-velocity".into()));
         assert_eq!(b.needs_items().iter().map(|i| (i.post.as_str(), i.why)).collect::<Vec<_>>(), [("post_10", Why::Decision)]);
         assert_eq!(b.asked_items().iter().map(|i| (i.post.as_str(), i.why)).collect::<Vec<_>>(), [("post_9", Why::Question)]);
-        let r = &b.need_records()[0];
+        let r = &b.need_records().unwrap()[0];
         assert_eq!((r.state, r.alert, r.agent().as_deref(), r.machine().as_deref()), (RecordState::Blocked, true, Some("scene"), Some("mac-m4")));
         let paths = paths.lock().unwrap();
         for p in ["/inbox", "/needsYou", "/asked", "/needRecords"] {
@@ -149,6 +150,6 @@ mod tests {
         let b = LiveBoard::open(&url, "tok");
         wait_for("the inbox", || b.inbox_items().is_some_and(|i| !i.is_empty()));
         assert_eq!(b.inbox_items().unwrap()[0].why, Why::Dm);
-        assert!(b.asked_items().is_empty() && b.need_records().is_empty());
+        assert!(b.asked_items().is_empty() && b.need_records().is_none(), "nothing read: none, not an empty list");
     }
 }

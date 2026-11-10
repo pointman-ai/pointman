@@ -1184,9 +1184,10 @@ pub trait Board {
     fn needs_items(&self) -> Vec<notify::Item> {
         Vec::new()
     }
-    /// Needs you's records (ListNeedRecords), newest first: blocked, failed, and done until seen
-    fn need_records(&self) -> Vec<notify::Record> {
-        Vec::new()
+    /// Needs you's records (ListNeedRecords), newest first: blocked, failed, and done until seen. None until core has
+    /// first answered, so a launch's first banners' look waits for it.
+    fn need_records(&self) -> Option<Vec<notify::Record>> {
+        None
     }
 }
 
@@ -2702,8 +2703,8 @@ impl Board for FixtureBoard {
         self.notify_needs()
     }
 
-    fn need_records(&self) -> Vec<notify::Record> {
-        self.notify_records()
+    fn need_records(&self) -> Option<Vec<notify::Record>> {
+        Some(self.notify_records())
     }
 }
 

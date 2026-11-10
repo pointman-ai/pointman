@@ -442,6 +442,36 @@ impl Record {
         })
     }
 
+    /// its mark (NeedsYouRow.symbol): a call's phone, done's tick, a failure's triangle, else what it's blocked on
+    pub fn symbol(&self) -> &'static str {
+        if self.call().is_some() {
+            return "phone.fill";
+        }
+        match (self.state, self.kind) {
+            (RecordState::Done, _) => "checkmark.circle.fill",
+            (RecordState::Error, _) => "exclamationmark.triangle.fill",
+            (_, Some(RecordKind::Permission)) => "lock.shield.fill",
+            (_, Some(RecordKind::Question)) => "questionmark.bubble.fill",
+            (_, Some(RecordKind::Auth)) => "key.fill",
+            (_, Some(RecordKind::Setup)) => "wrench.and.screwdriver.fill",
+            (_, Some(RecordKind::Decision)) => "hand.point.up.left.fill",
+            _ => "pause.circle.fill",
+        }
+    }
+
+    /// its row's first line (NeedsYouRow.header): "Blocked · waiting for permission", "Error"
+    pub fn header(&self) -> String {
+        match self.kind_words() {
+            Some(w) => format!("{} · {w}", self.state_label()),
+            None => self.state_label().to_string(),
+        }
+    }
+
+    /// where it is and who said it (NeedsYouRow.place): "@scene · mac-m4 · claude-code"
+    pub fn place(&self) -> String {
+        [self.agent().map(|a| format!("@{a}")), self.machine(), self.app.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+    }
+
     /// what its last banner said of it (Banners.said): a record that only changes its words or progress isn't
     /// announced again
     pub fn said(&self) -> String {
@@ -661,7 +691,8 @@ impl crate::FixtureBoard {
             ("thr_35001", Why::Dm, true, true),
             ("thr_28818", Why::Mention, true, true),
             ("thr_17421", Why::Reply, true, false),
-            ("thr_31001", Why::Side, false, false),
+            // (Every block's posts have ids of their own: the fixture's short threads share theirs)
+            ("thr_30003", Why::Side, false, false),
         ];
         rows.iter()
             .filter_map(|(t, why, unread, alert)| {
@@ -877,6 +908,23 @@ mod tests {
     }
 
     #[test]
+    fn a_records_row_says_its_state_what_it_waits_on_and_where() {
+        let mut r = record("mac-m4/sessions/scene/perm", RecordState::Blocked, Some(RecordKind::Permission), true);
+        r.app = Some("claude-code".into());
+        assert_eq!((r.symbol(), r.header(), r.place()), ("lock.shield.fill", "Blocked · waiting for permission".into(), "@scene · mac-m4 · claude-code".into()));
+        let failed = record("core/builds/x", RecordState::Error, None, true);
+        assert_eq!((failed.symbol(), failed.header(), failed.place()), ("exclamationmark.triangle.fill", "Error".into(), String::new()));
+        let done = record("studio/render", RecordState::Done, Some(RecordKind::Auth), false);
+        assert_eq!((done.symbol(), done.header()), ("checkmark.circle.fill", "Done".into()), "done says no kind");
+        let call = record("core/calls/call_3", RecordState::Blocked, None, true);
+        assert_eq!((call.symbol(), call.header()), ("phone.fill", "Call".into()));
+        let waiting = record("agents/velocity/x", RecordState::Blocked, None, true);
+        assert_eq!(waiting.symbol(), "pause.circle.fill");
+        let workflow = record("workflows/release/failed", RecordState::Error, None, true);
+        assert_eq!(workflow.machine(), None, "a workflow's is core's, on no machine");
+    }
+
+    #[test]
     fn a_records_banner_opens_its_button_else_needs_you() {
         let mut n = Notified { since: 0, told: Some(BTreeMap::new()) };
         let mut linked = record("mac-m4/sessions/x/permission", RecordState::Blocked, Some(RecordKind::Permission), true);
@@ -1009,6 +1057,6 @@ mod tests {
         assert!(inbox[0].dm && inbox[1].channel_name == "pm-velocity");
         assert_eq!(b.asked_items().iter().map(|i| i.why).collect::<Vec<_>>(), [Why::Question]);
         assert_eq!(b.needs_items().iter().map(|i| i.why).collect::<Vec<_>>(), [Why::Decision]);
-        assert_eq!(b.need_records().iter().map(|r| r.state).collect::<Vec<_>>(), [RecordState::Blocked, RecordState::Error]);
+        assert_eq!(b.need_records().unwrap().iter().map(|r| r.state).collect::<Vec<_>>(), [RecordState::Blocked, RecordState::Error]);
     }
 }
