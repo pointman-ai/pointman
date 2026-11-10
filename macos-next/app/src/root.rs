@@ -1783,6 +1783,10 @@ impl Root {
             .ok();
         })
         .when(self.new_menu, |d| d.bg(alpha(p.text, Fill::HOVER_TARGET)))
+        // a pull-down's chevron after the +, as the Mac app's New menu has (MainWindow.swift:666)
+        .w(pt(Parts::HOVER_TARGET + Space::M))
+        .gap(pt(1.))
+        .child(next_theme::icon("chevron.down").size(TypeStyle::Caption2.size()).weight(gpui::FontWeight::SEMIBOLD).color(p.dim))
         .into_any_element();
         let trailing = vec![new];
         div()
@@ -1791,7 +1795,7 @@ impl Root {
             .flex()
             .flex_col()
             .child(track(&self.rects, A_SIDE))
-            .child(crate::columns::toolbar("side-toolbar", &p, None, None, trailing, true))
+            .child(crate::columns::sidebar_toolbar("side-toolbar", &p, trailing))
             .child(div().id("sidebar-scroll").flex_1().overflow_y_scroll().pb(pt(Space::S)).children(side_rows))
             .child(self.footer_element(cx))
             // the board's mode (VEL-44: read-only), Next's own, under the foot while there's one; what's said goes to the
