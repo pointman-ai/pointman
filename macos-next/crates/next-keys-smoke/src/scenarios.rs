@@ -4744,6 +4744,60 @@ fn g_search_bar_takes_the_panels_mark(cx: &mut TestAppContext) {
     assert_eq!(s.read(|r| r.marked_panel()), Some(two[0]), "marked again");
 }
 
+/// The ⌘K bar never shrinks below its floor, its icon, a few words and ⌘K at the text size (VEL-75 b, 200% stills of
+/// de8c02e8: a 12 pt strip over ⋯). A band that can't give it that and the room at its ends sends it to the top of the
+/// list column, where several panels put it, and ⋯ is never under it: an 820 pt window at 100% (a 272 pt band), and
+/// the Air's 1470 at 200% (~187 pt), where ⌘K and words keep it there with the keys. Wide again at 100%, it's back in
+/// the band over the thread. Each resize draws twice: where the bar goes is chosen on the band's last width.
+#[gpui::test]
+fn g_search_bar_leaves_a_narrow_band(cx: &mut TestAppContext) {
+    use next_theme::tokens::Shell;
+    use pointman_next::root::search::{A_SEARCH_FIELD, PAUSE};
+    use pointman_next::root::{A_POSTS, A_THREAD_MORE, A_THREADS};
+    let mut s = harness::open(cx);
+    let at = |s: &mut harness::Smoke, id: u64| s.read(|r| r.rects.borrow().get(&id).copied());
+    let resize = |s: &mut harness::Smoke, w: f32, h: f32| {
+        s.cx.simulate_resize(gpui::size(gpui::px(w), gpui::px(h)));
+        s.draw();
+        s.draw();
+    };
+    // the bar's floor in window px at the zoom
+    let floor = |s: &mut harness::Smoke| gpui::px(s.cx.update(|window, _| f32::from(window.rem_size())) * Shell::SEARCH_BAR_MIN / 16.);
+    let in_band = |s: &mut harness::Smoke, why: &str| {
+        let (bar, list, more) = (at(s, A_SEARCH_FIELD).expect("the bar"), at(s, A_THREADS).expect("the list column"), at(s, A_THREAD_MORE).expect("⋯"));
+        assert!(bar.left() >= list.right() && bar.right() <= more.left(), "{why}: the bar in the band, clear of ⋯: {bar:?}, list {list:?}, ⋯ {more:?}");
+        let posts = at(s, A_POSTS).expect("the thread's column");
+        assert!(f32::from(bar.center().x - posts.center().x).abs() < 2., "{why}: centred over the thread: {bar:?}, thread {posts:?}");
+    };
+    let in_column = |s: &mut harness::Smoke, why: &str| {
+        let (bar, list, more) = (at(s, A_SEARCH_FIELD).expect("the bar"), at(s, A_THREADS).expect("the list column"), at(s, A_THREAD_MORE).expect("⋯"));
+        assert!(bar.left() >= list.left() && bar.right() <= list.right() && bar.top() >= list.top(), "{why}: the bar at the list column's top: {bar:?}, list {list:?}");
+        assert!(!bar.intersects(&more), "{why}: ⋯ not under it: {bar:?}, ⋯ {more:?}");
+        let floor = floor(s);
+        assert!(bar.size.width >= floor, "{why}: at least its floor wide ({floor:?}): {bar:?}");
+    };
+    in_band(&mut s, "wide, at 100%");
+    resize(&mut s, 820., 900.);
+    in_column(&mut s, "an 820 pt window at 100%");
+    // 200% in the Air's window: the band is ~187 pt
+    s.settings("zoom = 2.0\n");
+    resize(&mut s, 1470., 900.);
+    assert_eq!(s.read(|r| r.zoom), 2.0);
+    in_column(&mut s, "the Air's 1470 pt at 200%");
+    s.press("cmd+k");
+    s.type_text("release");
+    s.cx.executor().advance_clock(PAUSE * 2);
+    s.draw();
+    assert_eq!(s.focused().0, A_SEARCH_FIELD, "⌘K and words at 200%: the bar has the keys");
+    assert!(s.read(|r| r.searching()), "and what's typed is in it");
+    in_column(&mut s, "searching at 200%");
+    // empty and closed, back at 100% in a wide window: in the band again
+    s.press("escape escape");
+    s.settings("zoom = 1.0\n");
+    resize(&mut s, 1920., 1080.);
+    in_band(&mut s, "wide again, at 100%");
+}
+
 /// keys-smoke-ax.sh's g_panels_terminal_by_keys: ⌃W v and 4 make a terminal panel at Open a terminal, with the keys on
 /// its first row; 1 opens the board's first terminal there, and the panel's name in the tree says which
 #[gpui::test]
