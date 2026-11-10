@@ -1190,6 +1190,11 @@ pub trait Board {
     fn delete_post(&mut self, _post: &str) -> Result<(), String> {
         Err(writes::CANT.into())
     }
+    /// A permission card's Approve, signed by this device (ApprovePermission, `permission.add`), or its Not now
+    /// (DeclinePermission, unsigned), as Swift's PermissionCard. A session question's option is `answer_ask`'s.
+    fn decide_permission(&mut self, _post: &str, _approve: bool) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
 }
 
 /// The fixture's `app.sidebar.items`: every row Next's sidebar has (Next's own `traces`, `files`, `terminals` and
@@ -2700,6 +2705,9 @@ impl Board for FixtureBoard {
     }
     fn delete_post(&mut self, post: &str) -> Result<(), String> {
         self.fixture_delete(post)
+    }
+    fn decide_permission(&mut self, post: &str, approve: bool) -> Result<(), String> {
+        self.fixture_decide(post, approve)
     }
 }
 

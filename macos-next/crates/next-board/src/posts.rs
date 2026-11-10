@@ -91,8 +91,8 @@ pub fn why_not(post: &Post) -> &'static str {
         None => "That post asks nothing",
         Some(a) if a.state != pb::ask::State::STATE_OPEN => "That's been answered already",
         Some(a) => match a.kind {
-            Some(Kind::Question(_)) => "Answer a session's question in its terminal: Next doesn't sign answers yet",
-            Some(Kind::Permission(_)) => "Approve a permission in the Mac app: Next doesn't sign approvals yet",
+            Some(Kind::Question(_)) => "That option isn't one of the question's",
+            Some(Kind::Permission(_)) => "A permission is approved or declined, not answered",
             _ => "That can't be answered from here",
         },
     }
@@ -144,6 +144,84 @@ pub fn answer_reply(post: &Post, id: &str, words: &str, me: &pb::MemberRef) -> P
     p
 }
 
+// ---- a session's question, a permission (VEL-83): signed by this device, as Swift's QuestionCard and PermissionCard
+
+/// The starts of their turned-down lines, as Swift's notices (PermissionCard.swift's `approve`, `decline`).
+pub const APPROVE_REFUSED: &str = "Couldn't approve it";
+pub const DECLINE_REFUSED: &str = "Couldn't decline it";
+/// Approve with no key to sign with, as the card says it (PermissionCard.swift)
+pub const NO_KEY: &str = "This Mac has no key to sign with yet: approve it from a paired iPhone, iPad or Mac";
+
+/// A session question's option as it's answered: the question, the option's key and words, and where the session is
+/// (its machine's name and pane), which a signed answer names.
+#[derive(Clone, Debug, PartialEq)]
+pub struct QuestionAnswer {
+    pub question: String,
+    pub key: String,
+    pub label: String,
+    pub machine: Option<String>,
+    pub pane: Option<String>,
+}
+
+/// The open question a post asks, with option `option` (from 1).
+pub fn question_answer(post: &Post, option: i32) -> Option<QuestionAnswer> {
+    use pb::__buffa::oneof::ask::Kind;
+    let a = ask_of(post).filter(|a| a.state == pb::ask::State::STATE_OPEN)?;
+    let Some(Kind::Question(q)) = &a.kind else { return None };
+    let o = q.options.get(usize::try_from(option - 1).ok()?)?;
+    let machine = q.machine.as_option().map(|m| m.name.clone()).filter(|n| !n.is_empty());
+    Some(QuestionAnswer { question: q.id.clone(), key: o.key.clone(), label: o.label.clone(), machine, pane: q.pane.clone().filter(|p| !p.is_empty()) })
+}
+
+/// What a session's answer signs (TerminalSigning.answerPayload): `next_device::payload` adds ws, machine, ts, nonce.
+pub fn answer_fields(q: &QuestionAnswer) -> Vec<(&'static str, Value)> {
+    vec![("op", json!("session.answer")), ("question", json!(q.question)), ("pane", json!(q.pane)), ("key", json!(q.key))]
+}
+
+/// AnswerQuestion's request, with the signature when there is one (Swift answers unsigned without a pane or a key).
+pub fn question_request(q: &QuestionAnswer, signed: Option<Value>) -> Value {
+    let mut req = json!({"question": {"id": q.question}, "key": q.key});
+    if let Some(s) = signed {
+        req["signed"] = s;
+    }
+    req
+}
+
+/// The open permission a post asks.
+pub fn open_permission(post: &Post) -> Option<pb::ask::Permission> {
+    use pb::__buffa::oneof::ask::Kind;
+    let a = ask_of(post).filter(|a| a.state == pb::ask::State::STATE_OPEN)?;
+    match &a.kind {
+        Some(Kind::Permission(p)) => Some((**p).clone()),
+        _ => None,
+    }
+}
+
+/// What Approve signs (PermissionSigning.addPayload): the card's request, rule, list and file.
+pub fn approve_fields(p: &pb::ask::Permission) -> Vec<(&'static str, Value)> {
+    vec![("op", json!("permission.add")), ("request", json!(p.id)), ("rule", json!(p.rule)), ("list", json!(p.list)), ("file", json!(p.file))]
+}
+
+/// ApprovePermission's request (signed) or DeclinePermission's (`signed` None).
+pub fn permission_request(p: &pb::ask::Permission, signed: Option<Value>) -> Value {
+    let mut req = json!({"permission": {"id": p.id}});
+    if let Some(s) = signed {
+        req["signed"] = s;
+    }
+    req
+}
+
+/// The post with its ask decided by `me` as it shows before core says so: a question answered with that option's
+/// words, a permission approved (answered) or declined.
+pub fn decided(post: &Post, approve: bool, words: Option<&str>, me: &pb::MemberRef) -> Option<Post> {
+    let mut p = post.clone();
+    let b = p.blocks.iter_mut().find(|b| matches!(&b.family, Some(Family::Ask(a)) if a.state == pb::ask::State::STATE_OPEN))?;
+    let Some(Family::Ask(a)) = b.family.as_mut() else { return None };
+    a.state = if approve { pb::ask::State::STATE_ANSWERED.into() } else { pb::ask::State::STATE_DECLINED.into() };
+    a.answer = pb::ask::Answer { by: me.clone().into(), text: words.map(str::to_string), how: pb::ask::answer::How::HOW_ANSWER.into(), ..Default::default() }.into();
+    Some(p)
+}
+
 // ---- the fixture's own: core's answers, kept in its threads and side threads
 
 impl crate::FixtureBoard {
@@ -176,6 +254,17 @@ impl crate::FixtureBoard {
     pub(crate) fn fixture_answer(&mut self, post: &str, choice: Option<i32>, text: Option<&str>) -> Result<(), String> {
         let me = self.you();
         let p = self.post_anywhere(post).ok_or("That post isn't here")?;
+        // a session's question: answered with the option's words, typed into its pane (nothing posted)
+        if let Some(q) = choice.and_then(|n| question_answer(&p, n)) {
+            let now = decided(&p, true, Some(&q.label), &me).ok_or_else(|| why_not(&p))?;
+            self.each_post(|l| {
+                if let Some(slot) = l.iter_mut().find(|x| x.id == post) {
+                    *slot = now.clone();
+                }
+            });
+            self.changes += 1;
+            return Ok(());
+        }
         let now = answered(&p, choice, text, &me).ok_or_else(|| why_not(&p))?;
         let words = ask_of(&now).and_then(|a| a.answer.as_option()).and_then(|a| a.text.clone()).unwrap_or_default();
         self.each_post(|l| {
@@ -187,6 +276,20 @@ impl crate::FixtureBoard {
         self.next_post += 1;
         let reply = answer_reply(&p, &format!("post_{}", self.next_post), &words, &me);
         self.arrive(reply);
+        self.changes += 1;
+        Ok(())
+    }
+
+    pub(crate) fn fixture_decide(&mut self, post: &str, approve: bool) -> Result<(), String> {
+        let me = self.you();
+        let p = self.post_anywhere(post).ok_or("That post isn't here")?;
+        open_permission(&p).ok_or_else(|| why_not(&p))?;
+        let now = decided(&p, approve, None, &me).ok_or_else(|| why_not(&p))?;
+        self.each_post(|l| {
+            if let Some(slot) = l.iter_mut().find(|x| x.id == post) {
+                *slot = now.clone();
+            }
+        });
         self.changes += 1;
         Ok(())
     }
@@ -305,6 +408,43 @@ mod tests {
         // core's decision in its place
         let core: pb::Ask = from(json!({"state": "STATE_SETTLED", "choice": {"options": ["Now", "Later"]}}));
         assert_eq!(ask_of(&with_ask(&p, core)).unwrap().state, pb::ask::State::STATE_SETTLED);
+    }
+
+    fn question() -> Post {
+        post(json!({"id": "post_8", "thread": {"id": "thr_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [
+            {"ask": {"state": "STATE_OPEN", "question": {"id": "q_4", "text": "Run it?", "options": [{"key": "1", "label": "Yes"}, {"key": "esc", "label": "No"}],
+                     "machine": {"id": "machine_1", "name": "mac-m4"}, "pane": "w1:p2"}}}]}))
+    }
+
+    fn permission() -> Post {
+        post(json!({"id": "post_9", "thread": {"id": "thr_9"}, "author": {"id": "mem_370", "name": "patchbay"}, "blocks": [
+            {"ask": {"state": "STATE_OPEN", "permission": {"id": "perm_3", "rule": "Bash(cargo build:*)", "list": "permissions.allow",
+                     "machine": {"id": "machine_1", "name": "mac-m4"}, "file": "~/.claude/settings.json", "why": "builds"}}}]}))
+    }
+
+    /// A session's question as Swift answers it: the option's key, the pane and machine its signature names, the
+    /// fields TerminalSigning.answerPayload signs; a permission's Approve signs PermissionSigning.addPayload's.
+    #[test]
+    fn a_question_and_a_permission_carry_what_swift_signs() {
+        let q = question_answer(&question(), 2).expect("open, a second option");
+        assert_eq!(q, QuestionAnswer { question: "q_4".into(), key: "esc".into(), label: "No".into(), machine: Some("mac-m4".into()), pane: Some("w1:p2".into()) });
+        assert!(question_answer(&question(), 3).is_none() && question_answer(&question(), 0).is_none() && question_answer(&decision(), 1).is_none());
+        let fields: serde_json::Map<String, Value> = answer_fields(&q).into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+        assert_eq!(Value::Object(fields), json!({"op": "session.answer", "question": "q_4", "pane": "w1:p2", "key": "esc"}));
+        assert_eq!(question_request(&q, None), json!({"question": {"id": "q_4"}, "key": "esc"}));
+        assert_eq!(question_request(&q, Some(json!({"device": "D"})))["signed"]["device"], json!("D"));
+        let p = open_permission(&permission()).expect("open");
+        let fields: serde_json::Map<String, Value> = approve_fields(&p).into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+        assert_eq!(Value::Object(fields), json!({"op": "permission.add", "request": "perm_3", "rule": "Bash(cargo build:*)", "list": "permissions.allow", "file": "~/.claude/settings.json"}));
+        assert_eq!(permission_request(&p, None), json!({"permission": {"id": "perm_3"}}), "Not now: unsigned");
+        assert!(open_permission(&decision()).is_none());
+        // decided as it shows at once: approved is answered, Not now declined, by you
+        let ok = decided(&permission(), true, None, &me()).unwrap();
+        assert_eq!(ask_of(&ok).unwrap().state, pb::ask::State::STATE_ANSWERED);
+        let no = decided(&permission(), false, None, &me()).unwrap();
+        assert_eq!(ask_of(&no).unwrap().state, pb::ask::State::STATE_DECLINED);
+        assert!(open_permission(&no).is_none(), "decided: not open");
+        assert_eq!(ask_of(&no).unwrap().answer.as_option().unwrap().by.as_option().unwrap().id, "mem_2");
     }
 
     /// The fixture: an answer marks its decision answered and posts your words as a reply to it; an edit and a
