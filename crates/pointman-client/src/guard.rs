@@ -50,6 +50,7 @@ pub const READS: &[&str] = &[
     "GetToday",
     "GetTrace",
     "GetWorkflow",
+    "GetWorkflowLayout",
     "GetWorkflowSchema",
     "GetWorkspace",
     "ListChannels",

@@ -24,7 +24,7 @@ use std::sync::Arc;
 
 use crate::locks::Mutex;
 
-use next_board::pb::{GetWorkflowResponse, GetWorkflowSchemaResponse, ListWorkflowEventsResponse, ListWorkflowsResponse, Workflow, WorkflowEvent, WorkflowSchema};
+use next_board::pb::{GetWorkflowLayoutResponse, GetWorkflowResponse, GetWorkflowSchemaResponse, ListWorkflowEventsResponse, ListWorkflowsResponse, Workflow, WorkflowEvent, WorkflowLayout, WorkflowSchema};
 use next_board::workflow_writes::{self, DELETE_REFUSED, DryRun, Refused, SWITCH_REFUSED, title_of};
 use pointman_client::{Client, Error};
 use serde_json::{Value, json};
@@ -49,6 +49,9 @@ pub(crate) struct FlowsState {
     pub(crate) schema: Option<WorkflowSchema>,
     /// what each workflow's trigger saw lately (ListWorkflowEvents), once read
     pub(crate) events: HashMap<String, Vec<WorkflowEvent>>,
+    /// where each workflow's nodes sit on the canvas (GetWorkflowLayout), read with its file; none, or core couldn't
+    /// say: the app lays them out
+    pub(crate) layouts: HashMap<String, WorkflowLayout>,
 }
 
 /// What core sent refusing a save, a rejection or a dry run, as Swift's `WorkflowCalls.refused` reads it: its status,
@@ -113,10 +116,21 @@ pub(crate) fn events_of(shared: &Shared, client: &Client, name: &str) -> Result<
     Ok(())
 }
 
-/// A workflow's newest revision, its file and graph (GetWorkflow).
+/// A workflow's newest revision, its file and graph (GetWorkflow), and where its nodes sit (GetWorkflowLayout), read
+/// with it as Swift's editor reads both (WorkflowEditor.swift: with no places the app lays the graph out), so the places
+/// are there when the graph is. Core saying there are none takes them away; core not answering this time keeps the
+/// ones read before, so a read again that fails once doesn't move every node.
 pub(crate) fn workflow_of(shared: &Shared, client: &Client, name: &str) -> Result<(), String> {
     let got: GetWorkflowResponse = call(client, "GetWorkflow", json!({"workflow": flow(name)}))?;
-    shared.state.lock().unwrap().flows.details.insert(name.to_string(), got);
+    let layout = call::<GetWorkflowLayoutResponse>(client, "GetWorkflowLayout", json!({"workflow": flow(name)}));
+    let mut state = shared.state.lock().unwrap();
+    if let Ok(l) = layout {
+        match l.layout.as_option().filter(|l| !l.nodes.is_empty()).cloned() {
+            Some(l) => state.flows.layouts.insert(name.to_string(), l),
+            None => state.flows.layouts.remove(name),
+        };
+    }
+    state.flows.details.insert(name.to_string(), got);
     Ok(())
 }
 
@@ -342,6 +356,11 @@ mod tests {
     /// A stand-in core with two workflows on (canary at revision 12, its file saying `on = true`; release-core): a
     /// save takes the `on` line it's sent, a dry run answers its steps, and a delete is refused unless `deletes`.
     fn core(deletes: bool) -> (String, next_device::stand_in::Seen) {
+        core_failing(deletes, Default::default())
+    }
+
+    /// `core`, whose GetWorkflowLayout answers 503 while `fails` is set.
+    fn core_failing(deletes: bool, fails: std::sync::Arc<std::sync::atomic::AtomicBool>) -> (String, next_device::stand_in::Seen) {
         let on = std::sync::Arc::new(Mutex::new(true));
         let text = |on: bool| format!("name = \"canary\"\ntitle = \"Canary fired\"\non = {on}\n\n[trigger]\nkind = \"canary\"\n\n[[step]]\nkind = \"post\"");
         next_device::stand_in::core(move |method, path, body| {
@@ -363,6 +382,11 @@ mod tests {
                     std::thread::sleep(Duration::from_millis(150));
                     if deletes { (200, json!({})) } else { (409, json!({"error": {"code": "conflict", "message": "canary isn't archived: archive it first"}})) }
                 }
+                // canary's places on the canvas (GetWorkflowLayout: its name where the route has its id)
+                ("GET", r) if r.ends_with("/layout") && fails.load(std::sync::atomic::Ordering::SeqCst) => {
+                    (503, json!({"error": {"code": "unavailable", "message": "core is restarting"}}))
+                }
+                ("GET", r) if r.ends_with("/workflows/canary/layout") => (200, json!({"layout": {"nodes": {"trigger": {"x": 40, "y": 80}}}})),
                 ("GET", _) => (200, json!({})),
                 (_, r) if r.ends_with(":save") => {
                     std::thread::sleep(Duration::from_millis(150));
@@ -391,6 +415,43 @@ mod tests {
 
     fn on(b: &LiveBoard, name: &str) -> Option<bool> {
         b.workflows().iter().find(|w| w.name == name).map(|w| w.on)
+    }
+
+    /// Where a workflow's nodes sit comes with its file, as Swift's editor reads both: canary's saved place, by its name
+    /// in GetWorkflowLayout's route; release-core has none, so the app lays it out.
+    #[test]
+    fn a_workflows_saved_places_come_with_its_file() {
+        let (b, seen) = board(true);
+        assert!(b.workflow_layout("canary").is_none(), "not read yet");
+        assert!(b.workflow("canary").is_none(), "asked for");
+        until("canary's file", || b.workflow("canary").is_some());
+        let l = b.workflow_layout("canary").expect("its places, read with its file");
+        assert_eq!(l.nodes.get("trigger").map(|p| (p.x as f64, p.y as f64)), Some((40.0, 80.0)));
+        let asked = seen.lock().unwrap().iter().filter(|(m, p, _)| m == "GET" && p.contains("/workflows/canary/layout")).count();
+        assert_eq!(asked, 1, "GetWorkflowLayout once, with GetWorkflow");
+        assert!(b.workflow("release-core").is_none());
+        until("release-core's file", || b.workflow("release-core").is_some());
+        assert!(b.workflow_layout("release-core").is_none(), "no places: the app lays it out");
+    }
+
+    /// A read again whose GetWorkflowLayout fails keeps the places read before, so the nodes don't jump to the app's
+    /// own layout; core answering with none (release-core) takes them away.
+    #[test]
+    fn a_failed_layout_read_keeps_the_places_read_before() {
+        let fails = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (url, _) = core_failing(true, fails.clone());
+        let b = LiveBoard::open(&url, "tok");
+        until("the first load", || b.loaded());
+        assert!(b.workflow("canary").is_none());
+        until("canary's file", || b.workflow("canary").is_some());
+        assert!(b.workflow_layout("canary").is_some());
+        fails.store(true, std::sync::atomic::Ordering::SeqCst);
+        super::workflow_of(&b.shared, &b.client, "canary").unwrap();
+        let kept = b.workflow_layout("canary").expect("kept through the failed read");
+        assert_eq!(kept.nodes.get("trigger").map(|p| (p.x as f64, p.y as f64)), Some((40.0, 80.0)));
+        fails.store(false, std::sync::atomic::Ordering::SeqCst);
+        super::workflow_of(&b.shared, &b.client, "release-core").unwrap();
+        assert!(b.workflow_layout("release-core").is_none(), "core says none: none");
     }
 
     #[test]

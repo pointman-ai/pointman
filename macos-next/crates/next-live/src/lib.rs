@@ -1456,6 +1456,11 @@ impl Board for LiveBoard {
         got
     }
 
+    /// where its nodes sit, as core keeps it for every device: read with its file (`workflow`), so None until then
+    fn workflow_layout(&self, name: &str) -> Option<next_board::WorkflowLayout> {
+        self.shared.state.lock().unwrap().flows.layouts.get(name).cloned()
+    }
+
     fn switch_workflow(&mut self, name: &str, on: bool) -> Result<(), String> {
         if let Some(why) = self.withheld("switching a workflow", None) {
             return Err(why);
