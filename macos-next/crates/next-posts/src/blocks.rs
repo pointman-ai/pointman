@@ -4,7 +4,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, FontWeight, IntoElement, ObjectFit, Rgba, SharedString, StyledImage, div, img, prelude::*, px, relative, rems,
+    AnyElement, Font, FontWeight, IntoElement, ObjectFit, Pixels, Rgba, SharedString, StyledImage, TextRun, Window, canvas, div, img, prelude::*, px,
+    relative, rems,
 };
 use next_board::pb::{self, Ask, Chart, Code, Files, List, Spawn};
 use next_theme::tokens::{Fill, Radius, Space, TypeStyle, Typed, alpha, pt, status_card};
@@ -1124,22 +1125,46 @@ fn spawn_view(s: &Spawn, bx: &Bx, key: &SharedString) -> AnyElement {
     let dot = || div().text_color(p.faint).child("·");
 
     // the handle and the state keep their room; what it runs and where give way first (SpawnCard.swift's layoutPriority:
-    // 3 for those two, 1 for its kind and its machine chip). They're one piece: its kind and machine name end in "…" as
-    // it narrows, and at the narrowest the piece is clipped away whole, never the state. The "·" after it is its own, so
-    // it goes with it.
-    let runs = (kind.is_some() || machine.is_some()).then(|| {
+    // 3 for those two, 1 for its kind and its machine chip). They're one piece, with the "·" after it: as the line
+    // narrows its kind and machine name end in "…". Where even that can't fit, a piece goes whole, never half a word
+    // (Mail drops a whole piece of a row too): its kind first, then "on" and the chip with the "·", so the line reads
+    // "@handle · Ready". The line measures itself as it's laid out (`SpawnLine::fit`) and is drawn again if that changed.
+    let fit_id = format!("{key}-fit");
+    let fit = ctx.state.borrow().spawn_fit.get(&fit_id).copied().unwrap_or(FIT_ALL);
+    let shown_kind = kind.clone().filter(|_| fit == FIT_ALL);
+    let shown_machine = machine.clone().filter(|_| fit != FIT_NONE);
+    let runs = (shown_kind.is_some() || shown_machine.is_some()).then(|| {
         div()
-            .debug_selector(|| "spawn-runs".into())
+            .debug_selector(|| format!("spawn-runs {key}"))
             .flex()
             .min_w_0()
             .overflow_hidden()
             .items_center()
             .gap(pt(6.))
-            .when_some(kind.clone(), |d, k| d.child(div().min_w_0().truncate().text_color(p.dim).child(k)))
-            .when_some(machine, |d, m| d.child(div().flex_none().text_color(p.dim).child("on")).child(machine_chip(&m, p)))
+            .when_some(shown_kind, |d, k| d.child(div().debug_selector(|| format!("spawn-kind {key}")).min_w(pt(KIND_LEAST)).truncate().text_color(p.dim).child(k)))
+            .when_some(shown_machine, |d, m| d.child(div().flex_none().text_color(p.dim).child("on")).child(machine_chip(&m, p, key)))
             .child(dot())
     });
+    let measure = {
+        let need = SpawnLine { handle: format!("@{handle}"), words, kind: kind.is_some(), machine: machine.is_some(), folds };
+        let (c2, index) = (ctx.clone(), bx.index);
+        canvas(
+            move |bounds, window, cx| {
+                let want = need.fit(bounds.size.width, window);
+                let mut s = c2.state.borrow_mut();
+                if s.spawn_fit.get(&fit_id).copied().unwrap_or(FIT_ALL) != want {
+                    s.spawn_fit.insert(fit_id, want);
+                    let refresh = c2.refresh.clone();
+                    cx.defer(move |cx| refresh(index, cx));
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full()
+    };
     let line = div()
+        .relative()
         .flex()
         .min_w_0()
         .items_center()
@@ -1151,7 +1176,7 @@ fn spawn_view(s: &Spawn, bx: &Bx, key: &SharedString) -> AnyElement {
         .children(runs)
         .child(
             div()
-                .debug_selector(|| "spawn-state".into())
+                .debug_selector(|| format!("spawn-state {key}"))
                 .flex()
                 .flex_none()
                 .items_center()
@@ -1163,7 +1188,8 @@ fn spawn_view(s: &Spawn, bx: &Bx, key: &SharedString) -> AnyElement {
         .child(div().flex_1())
         .when(folds, |d| {
             d.child(icon(if open { "chevron.down" } else { "chevron.right" }).size(TypeStyle::Caption2.size()).weight(FontWeight::SEMIBOLD).color(p.faint))
-        });
+        })
+        .child(measure);
     let line = if folds {
         let (c2, index, id) = (ctx.clone(), bx.index, id.clone());
         div().id(SharedString::from(id.clone())).cursor_pointer().child(line).on_click(move |_, _, cx| {
@@ -1196,7 +1222,7 @@ fn spawn_view(s: &Spawn, bx: &Bx, key: &SharedString) -> AnyElement {
             .when_some(folder.clone(), |d, f| d.child(div().mono(TypeStyle::Caption).text_color(p.dim).whitespace_nowrap().overflow_hidden().child(f)))
     });
     div()
-        .debug_selector(|| "spawn-card".into())
+        .debug_selector(|| format!("spawn-card {key}"))
         .flex()
         .flex_col()
         .gap(pt(Space::XS))
@@ -1211,14 +1237,70 @@ fn spawn_view(s: &Spawn, bx: &Bx, key: &SharedString) -> AnyElement {
         .into_any_element()
 }
 
+/// The narrowest a machine chip goes, in points: its icon (Caption2, 10.5), its padding (6 each side) and its edge
+const CHIP_LEAST: f32 = 24.5;
+/// The narrowest a spawn's kind goes, in points: a letter and its "…"
+const KIND_LEAST: f32 = 24.;
+/// How much of a spawn card's line fits its width: all of it, all but its kind, or neither its kind nor its machine
+const FIT_ALL: u8 = 0;
+const FIT_NO_KIND: u8 = 1;
+const FIT_NONE: u8 = 2;
+
+/// What a spawn card's line holds, to measure how much of it fits
+struct SpawnLine {
+    handle: String,
+    words: &'static str,
+    kind: bool,
+    machine: bool,
+    folds: bool,
+}
+
+impl SpawnLine {
+    /// At the line's width, in its own text (Callout): all of it if its kind and chip fit at their narrowest; else all
+    /// but its kind if "on" and the chip's icon fit; else neither, the handle and the state alone.
+    fn fit(&self, width: Pixels, window: &mut Window) -> u8 {
+        let rem = window.rem_size();
+        let at = |points: f32| pt(points).to_pixels(rem);
+        let ts = window.text_style();
+        let size = ts.font_size.to_pixels(rem);
+        let wide = |text: &str, weight: FontWeight, window: &mut Window| {
+            let run = TextRun { len: text.len(), font: Font { weight, ..ts.font() }, color: ts.color, background_color: None, underline: None, strikethrough: None };
+            window.text_system().shape_line(SharedString::from(text.to_string()), size, &[run], None).width
+        };
+        let gap = at(6.);
+        let dot = wide("·", ts.font_weight, window);
+        // without the piece: its face, @handle, "·", its state (icon, 3 pt, words), the spacer, the chevron, their gaps
+        let items = 5 + self.folds as usize;
+        let state = at(TypeStyle::Callout.size() * 1.2 + 3.) + wide(self.words, ts.font_weight, window);
+        let chevron = if self.folds { at(TypeStyle::Caption2.size() * 1.2) } else { px(0.) };
+        let fixed = at(18.) + wide(&self.handle, FontWeight::SEMIBOLD, window) + dot + state + chevron + gap * (items - 1) as f32;
+        // what's left for the piece, past its own gap, with 2 px to spare
+        let room = width - fixed - gap - px(2.);
+        let on = if self.machine { wide("on", ts.font_weight, window) } else { px(0.) };
+        let least = |kind: bool| {
+            let n = 1 + kind as usize + if self.machine { 2 } else { 0 };
+            let kind_w = if kind { at(KIND_LEAST) } else { px(0.) };
+            let machine_w = if self.machine { on + at(CHIP_LEAST) } else { px(0.) };
+            dot + kind_w + machine_w + gap * (n - 1) as f32
+        };
+        if room >= least(self.kind) {
+            FIT_ALL
+        } else if self.kind && self.machine && room >= least(false) {
+            FIT_NO_KIND
+        } else {
+            FIT_NONE
+        }
+    }
+}
+
 /// A machine as a small chip (RefLink.swift:342's RefChip, small): its icon and name in the accent, on the accent at
 /// 16% with an edge at 35%. In a line too narrow for it, it gives way and its name ends in "…", as the Mac's chip does.
-fn machine_chip(name: &str, p: &Palette) -> AnyElement {
+fn machine_chip(name: &str, p: &Palette, key: &str) -> AnyElement {
     div()
-        .debug_selector(|| "spawn-machine".into())
+        .debug_selector(|| format!("spawn-machine {key}"))
         .flex()
-        // no narrower than its icon, so "on" never points at nothing (the piece it's in is clipped instead)
-        .min_w(pt(TypeStyle::Caption2.size() + 14.))
+        // no narrower than its icon, so "on" never points at nothing (spawn_view drops the chip whole before that)
+        .min_w(pt(CHIP_LEAST))
         .overflow_hidden()
         .items_center()
         .gap(pt(3.))

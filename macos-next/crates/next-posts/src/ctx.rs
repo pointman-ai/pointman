@@ -54,6 +54,8 @@ pub type Emit = Rc<dyn Fn(PostEvent, &mut App)>;
 pub struct UiState {
     pub tabs: HashMap<String, String>,
     pub expanded: HashSet<String>,
+    /// how much of each spawn card's line fits its width, as it last measured itself (blocks.rs `SpawnLine::fit`)
+    pub spawn_fit: HashMap<String, u8>,
 }
 
 pub struct PostCtx {
