@@ -2819,6 +2819,9 @@ impl Root {
             self.open_kept_sides(sides, window, cx);
         }
         self.panels.kept = self.saved_panels(cx).bytes();
+        // the keys where they were left, in the focused panel (Panels.swift keeps it), once the window has taken its own
+        // focus as it opens (main.rs); nothing kept leaves them in the sidebar
+        cx.defer_in(window, |r, window, cx| r.enter_panel(false, window, cx));
     }
 
     /// ⌃1–9: a saved layout. Its panels come back as they were saved, the focus on its first thread panel; a panel saved
@@ -3300,6 +3303,11 @@ mod tests {
         let f = file.clone();
         cx.update(|window, cx| root.update(cx, |r, cx| r.restore_panels(Store::File(f), window, cx)));
         draw(cx);
+        cx.update(|window, cx| {
+            let r = root.read(cx);
+            assert_eq!(r.area, Area::Thread, "the keys where they were left, in the focused panel");
+            assert!(r.panels.focused_view(cx).is_some_and(|h| h.is_focused(window)), "VEL's board has them");
+        });
         root.update(cx, |r, cx| {
             assert_eq!(r.panels.count(), 5);
             let s = r.saved_panels(cx);
