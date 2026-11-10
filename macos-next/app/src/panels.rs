@@ -3572,27 +3572,6 @@ mod tests {
         });
     }
 
-    #[gpui::test]
-    fn closing_the_active_thread_panel_gives_the_window_another_and_reopen_brings_it_back(cx: &mut TestAppContext) {
-        let (root, cx) = open(cx);
-        let first = thread(&root, cx);
-        act(&root, cx, "panels.split_right");
-        let key = |k: &str| Keystroke::parse(k).unwrap();
-        cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&key("1"), window, cx)));
-        draw(cx);
-        root.update(cx, |r, _| r.open_item(1));
-        draw(cx);
-        let second = thread(&root, cx);
-        assert_ne!(first, second);
-        act(&root, cx, "panels.close");
-        assert_eq!(root.read_with(cx, |r, _| r.panels.count()), 1);
-        assert_eq!(thread(&root, cx), first, "the other thread panel has the window's views: its thread is open");
-        act(&root, cx, "panels.reopen");
-        assert_eq!(root.read_with(cx, |r, _| r.panels.count()), 2, "Reopen brings the closed panel back");
-        act(&root, cx, "panels.focus_right");
-        assert_eq!(thread(&root, cx), second, "with its thread");
-    }
-
     /// The keys' pick shows (its mark, and Selected to VoiceOver) only in the thread panel that has the keys
     /// (ThreadView.swift:168's postsFocused): the other keeps its pick for when they come back, and a press on one of its
     /// posts from the accessibility tree brings them there, as a click on it does.
@@ -3639,6 +3618,27 @@ mod tests {
         assert_eq!((shows(&left, cx), left.read_with(cx, |v, _| v.selected())), ((true, true, true), Some(ix)), "pressed: marked, selected");
         assert_eq!(root.read_with(cx, |r, _| r.post_ix), Some(ix), "the keys' pick");
         assert_eq!(shows(&right, cx), (true, false, false), "the right keeps its pick, unmarked and not selected");
+    }
+
+    #[gpui::test]
+    fn closing_the_active_thread_panel_gives_the_window_another_and_reopen_brings_it_back(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        let first = thread(&root, cx);
+        act(&root, cx, "panels.split_right");
+        let key = |k: &str| Keystroke::parse(k).unwrap();
+        cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&key("1"), window, cx)));
+        draw(cx);
+        root.update(cx, |r, _| r.open_item(1));
+        draw(cx);
+        let second = thread(&root, cx);
+        assert_ne!(first, second);
+        act(&root, cx, "panels.close");
+        assert_eq!(root.read_with(cx, |r, _| r.panels.count()), 1);
+        assert_eq!(thread(&root, cx), first, "the other thread panel has the window's views: its thread is open");
+        act(&root, cx, "panels.reopen");
+        assert_eq!(root.read_with(cx, |r, _| r.panels.count()), 2, "Reopen brings the closed panel back");
+        act(&root, cx, "panels.focus_right");
+        assert_eq!(thread(&root, cx), second, "with its thread");
     }
 
     /// The toolbar over the panels names the open thread only while its column is the one panel (ThreadView.swift's
