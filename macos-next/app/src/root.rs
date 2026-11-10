@@ -66,6 +66,8 @@ pub mod notify;
 // dd-files: pointman://asset links open their file (VEL-84)
 #[path = "asset_links.rs"]
 pub mod asset_links;
+#[path = "signed_out.rs"]
+pub mod signed_out;
 /// a window's own light or dark (its title bar) as the theme's
 #[path = "scheme.rs"]
 pub mod scheme;
@@ -2674,6 +2676,7 @@ impl Render for Root {
             .when(view.is_none(), |d| d.child(detail))
             .children(self.new_menu_element(cx))
             .children(self.thread_menu_element(cx))
+            .children(self.signed_out_element(cx))
             .children(self.notice_element(cx))
             .children(self.references_element(cx))
             .children(self.sheet_element(window, cx))

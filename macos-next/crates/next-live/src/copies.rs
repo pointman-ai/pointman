@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use crate::locks::Mutex;
 use std::time::{Duration, SystemTime};
 
 /// The most the copies may take on disk: 200 MB. A 160-pixel copy (a Files row's thumbnail) is a WebP of 5–10 KB, so

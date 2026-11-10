@@ -6,6 +6,7 @@
 #[cfg(feature = "bench")]
 pub mod bench;
 pub mod columns;
+pub mod crashlog;
 pub mod frame;
 pub mod kept;
 pub mod layout;
@@ -20,6 +21,7 @@ pub mod sidebar;
 /// `POINTMAN_NEXT_STILLS`: each window's still on SIGUSR1 (VEL-76): main.rs listens
 pub mod stills;
 pub mod terminals;
+pub mod wake;
 pub mod warm;
 pub mod thread;
 

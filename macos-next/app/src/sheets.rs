@@ -283,7 +283,8 @@ impl Root {
     /// the field, the link kept to try again.
     pub fn signed_in(&mut self, done: Result<(), String>, cx: &mut Context<Self>) {
         if done.is_ok() {
-            self.status = SIGNED_IN.into();
+            // a board that was signed out takes the new token and carries on (signed_out.rs); else Next opens again
+            self.status = if self.signed_in_again() { super::signed_out::SIGNED_IN_AGAIN } else { SIGNED_IN }.into();
         }
         if let Some(s) = self.sheet.as_mut().filter(|s| s.kind == Kind::SignIn) {
             if let Some(i) = s.sign_in.as_mut() {

@@ -37,7 +37,15 @@ pub fn status(url: &str, writes: &Writes) -> String {
 /// The board at `url`, signed in with `token`, under `writes`. No device key is registered while it's read-only
 /// (terminals need it, and they're writes).
 pub fn open(url: &str, token: &str, writes: &Writes) -> Launch {
-    let board = open_board(url, token, writes);
+    open_with_refresh(url, token, writes, None)
+}
+
+/// [`open`], its token got again from `refresh` (the Keychain's item) when core refuses it (VEL-87).
+pub fn open_with_refresh(url: &str, token: &str, writes: &Writes, refresh: Option<pointman_client::Refresh>) -> Launch {
+    let mut board = open_board(url, token, writes);
+    if let Some(r) = refresh {
+        board = board.with_refresh(r);
+    }
     Launch { board: Rc::new(RefCell::new(board)), status: Some(status(url, writes)), test_board: None, sign_in: None }
 }
 

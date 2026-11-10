@@ -48,7 +48,7 @@ pub(crate) enum Work {
 }
 
 /// The writer: one thread, made with the first write, taking them in order.
-pub(crate) type Writer = std::sync::Mutex<Option<Sender<Work>>>;
+pub(crate) type Writer = crate::locks::Mutex<Option<Sender<Work>>>;
 
 pub(crate) fn send(shared: &Arc<Shared>, client: &Client, job: Job) {
     send_work(shared, client, Work::Call(job));

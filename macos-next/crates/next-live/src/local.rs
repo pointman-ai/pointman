@@ -12,7 +12,9 @@
 
 use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+
+use crate::locks::Mutex;
 use std::time::{Duration, Instant};
 
 use base64::Engine;

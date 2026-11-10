@@ -37,6 +37,7 @@ objc2 = "0.6"
 objc2-app-kit = "0.3"
 # notify.rs: banners for what's for you, and the clicks on them (VEL-82)
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "bitflags", "block2", "UNNotification", "UNNotificationAction", "UNNotificationCategory", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter"] }
+# wake.rs: NSWorkspace's didWake, observed with a block
 block2 = "0.6"
 raw-window-handle = "0.6"
 # stills.rs: the SIGUSR1 handler and its pipe, and the channel to the main thread

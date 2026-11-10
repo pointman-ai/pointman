@@ -11,6 +11,8 @@ use next_theme::tokens::Shell;
 use pointman_next::{layout, menus, root::Root};
 
 fn main() {
+    // a panic leaves its log, and stderr goes to next.log rather than nowhere (crashlog.rs)
+    pointman_next::crashlog::install(&pointman_next::crashlog::dir());
     #[cfg(feature = "bench")]
     let started = std::time::Instant::now();
     Application::new().run(move |cx: &mut App| {
@@ -146,6 +148,8 @@ fn main() {
         if let Some(dir) = pointman_next::stills::dir_from(std::env::var(pointman_next::stills::ENV).ok().as_deref()) {
             pointman_next::stills::listen(dir, cx);
         }
+        // live updates again at once when this Mac wakes (wake.rs)
+        pointman_next::wake::follow(window, cx);
         // every key in this window goes to its key monitor first
         let handle = window;
         let root = window.entity(cx).unwrap();

@@ -171,7 +171,7 @@ pub(crate) fn launch(url: &str, writes: Option<&str>, here: &dyn test_board::Her
         Err(why) => return fixture(format!("Board: {why}"), None),
     };
     match token(url, here) {
-        Some(t) => board::open(url, &t, &board::writes(writes)),
+        Some(t) => board::open_with_refresh(url, &t, &board::writes(writes), here.refresh(TOKEN_SERVICE, &host)),
         None => fixture(format!("Not signed in to {host}"), Some(url.to_string())),
     }
 }
