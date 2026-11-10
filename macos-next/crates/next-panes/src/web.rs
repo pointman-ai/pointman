@@ -188,6 +188,10 @@ mod mac {
         hidden: Cell<bool>,
         covered: Cell<bool>,
         clicked: Cell<bool>,
+        /// for POINTMAN_NEXT_AX_TRACE: what hid it last, and how often it's been set showing and been hidden
+        hid_by: Cell<&'static str>,
+        shown_n: Cell<u32>,
+        hidden_n: Cell<u32>,
     }
 
     impl Page {
@@ -201,6 +205,9 @@ mod mac {
                 hidden: Cell::new(true),
                 covered: Cell::new(false),
                 clicked: Cell::new(false),
+                hid_by: Cell::new("never shown"),
+                shown_n: Cell::new(0),
+                hidden_n: Cell::new(0),
             });
             PAGES.with(|ps| {
                 let mut ps = ps.borrow_mut();
@@ -254,6 +261,7 @@ mod mac {
         fn apply(&self) {
             let Some(now) = self.placed.get() else { return };
             if !now.shows() || self.covered.get() {
+                self.hid_by.set(if self.covered.get() { "covered" } else { "none of it shows" });
                 self.hide();
                 return;
             }
@@ -261,13 +269,17 @@ mod mac {
                 return;
             }
             let views = self.views.borrow();
-            let Some(v) = views.as_ref() else { return };
+            let Some(v) = views.as_ref() else {
+                self.hid_by.set("not made");
+                return;
+            };
             let flipped = v.gpui.isFlipped();
             v.clip.setFrame(rect(now.clip_frame(flipped)));
             v.web.setFrame(rect(now.page_frame(flipped)));
             v.clip.setHidden(false);
             self.set.set(Some(now));
             self.hidden.set(false);
+            self.shown_n.set(self.shown_n.get().wrapping_add(1));
         }
 
         /// Off the window: it stops showing, and if it had the keys, GPUI's view has them again.
@@ -280,6 +292,7 @@ mod mac {
                 v.clip.setHidden(true);
             }
             self.hidden.set(true);
+            self.hidden_n.set(self.hidden_n.get().wrapping_add(1));
         }
 
         fn web(&self) -> Option<Retained<WKWebView>> {
@@ -378,6 +391,29 @@ mod mac {
         fn is_on(&self, gpui: &NSView) -> bool {
             self.views.borrow().as_ref().is_some_and(|v| std::ptr::eq(&*v.gpui, gpui))
         }
+
+        /// for the trace: whether it's on `gpui` and showing, and if not, what hid it last
+        fn why(&self, gpui: &NSView) -> String {
+            let made = self.views.borrow().is_some();
+            let placed = match self.placed.get() {
+                Some(p) => {
+                    let v = p.visible();
+                    format!("{}x{}", f32::from(v.size.width), f32::from(v.size.height))
+                }
+                None => "never".to_string(),
+            };
+            format!(
+                "made {made}, on {}, hidden {}, covered {}, showing {placed}, drawn {} in frame {}, hid by {}, set showing {} hidden {} times",
+                self.is_on(gpui),
+                self.hidden.get(),
+                self.covered.get(),
+                self.drawn.get(),
+                FRAME.with(|f| f.get()),
+                self.hid_by.get(),
+                self.shown_n.get(),
+                self.hidden_n.get()
+            )
+        }
     }
 
     impl Drop for Page {
@@ -407,6 +443,7 @@ mod mac {
         let frame = FRAME.with(|f| f.get());
         for p in live() {
             if p.is_on(gpui) && p.drawn.get() != frame {
+                p.hid_by.set("not drawn this frame");
                 p.hide();
             }
         }
@@ -557,7 +594,9 @@ mod mac {
         let webs = showing_on(this);
         if webs.is_empty() {
             if tracing() {
-                trace(format!("children: accesskit's only ({} pages made)", live().len()));
+                let pages = live();
+                let each: Vec<String> = pages.iter().map(|p| p.why(this)).collect();
+                trace(format!("children: accesskit's only ({} pages made: {})", pages.len(), each.join("; ")));
             }
             return theirs;
         }
