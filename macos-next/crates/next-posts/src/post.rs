@@ -35,9 +35,9 @@ pub const A_PILL: u64 = 109_990;
 pub const A_MARK: u64 = 109_992;
 /// A marked pinned post's gold edge, beside the mark's bar so it still shows: where it's drawn
 pub const A_PIN_EDGE: u64 = 109_993;
-/// How long a jump's flash takes to fade (the mark's colour behind the row, from `FLASH` to nothing)
+/// How long a jump's flash takes to fade (the accent behind the row, from `FLASH` to nothing)
 pub const FLASH_FOR: std::time::Duration = std::time::Duration::from_millis(900);
-/// a jump's flash at its strongest: the mark's colour at 40% behind the row
+/// a jump's flash at its strongest: the accent at 40% behind the row
 pub const FLASH: f32 = 0.40;
 /// What the tree says of the marked post, after what it says of a pin
 pub const HERE_WORDS: &str = "You are here";
@@ -255,7 +255,8 @@ pub fn flash_at(elapsed: std::time::Duration) -> Option<f32> {
 
 /// You are here: the thread's place, picked with the keys or landed on by a jump, has a 3 pt bar down its leading
 /// edge and no tint, in the accent while the posts have the keys and the highlight while they're elsewhere (VEL-75's
-/// c). A jump's post flashes the mark's colour behind its row for a moment (`flash_at`). A pinned post keeps its gold
+/// c). A jump that leaves the keys in the posts flashes the accent behind its row for a moment (`flash_at`); one that
+/// leaves them elsewhere doesn't, its grey bar enough, so blue only ever means the keys. A pinned post keeps its gold
 /// edge, just inside the bar. Over the row so nothing moves, and on the post's own row only: the day line and the "N
 /// new" line over it stay as they are.
 fn mark(row: gpui::Stateful<gpui::Div>, item: &PostItem, pinned: bool, p: &Palette) -> AnyElement {
@@ -263,7 +264,7 @@ fn mark(row: gpui::Stateful<gpui::Div>, item: &PostItem, pinned: bool, p: &Palet
     let edge = |left: f32, color, node| div().absolute().left(pt(left)).top_0().bottom_0().w(pt(3.)).bg(color).child(track(&item.ctx.rects, node));
     div()
         .relative()
-        .when_some(item.flash, |d, f| d.bg(alpha(color, FLASH * f)))
+        .when_some(item.flash, |d, f| d.bg(alpha(p.accent, FLASH * f)))
         .child(row)
         .child(edge(0., color, A_MARK))
         .when(pinned, |d| d.child(edge(3., p.pinned, A_PIN_EDGE)))

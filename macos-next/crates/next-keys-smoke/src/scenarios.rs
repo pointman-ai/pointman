@@ -1635,7 +1635,7 @@ fn g_newest_post_in_sight(cx: &mut TestAppContext) {
     let newest_in_sight = |s: &mut harness::Smoke| {
         let nodes = s.nodes();
         let list = nodes.iter().find(|(id, _)| *id == 100_000).map(|(_, n)| n.children().to_vec()).unwrap_or_default();
-        let last = list.iter().filter(|c| c.0 >= 100_100 && c.0 < 109_000 || c.0 >= 1_000_000).last().copied();
+        let last = list.iter().filter(|c| c.0 >= 100_100 && c.0 < 109_000 || c.0 >= 1_000_000).next_back().copied();
         (list.iter().any(|c| c.0 >= 1_000_000), last.is_some_and(|c| c.0 < 1_000_000))
     };
     let (some_off_screen, in_sight) = newest_in_sight(&mut s);

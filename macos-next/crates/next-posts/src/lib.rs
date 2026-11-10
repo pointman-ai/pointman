@@ -84,8 +84,8 @@ pub struct ThreadView {
     /// its chips, only then. The app says for a thread's main stream (`set_keys_here_in_draw`); a side thread's view
     /// knows from its own focus (`render`).
     keys_here: bool,
-    /// the post a jump just landed on, and when: it flashes (`post::flash_at`). A jump's only, not where a thread
-    /// opens, and none with Reduce Motion on.
+    /// the post a jump just landed on, and when: it flashes (`post::flash_at`) while the keys are in the posts. A
+    /// jump's only, not where a thread opens, and none with Reduce Motion on.
     flash: Option<(String, std::time::Instant)>,
     /// whether the Mac asks for less motion (Accessibility, Display, Reduce motion): read as a jump lands
     reduce_motion: fn() -> bool,
@@ -644,7 +644,8 @@ impl ThreadView {
         &self.ctx
     }
 
-    fn item(&self, ix: usize) -> Option<PostItem> {
+    /// Post `ix` with everything drawn around it, as its row draws it now: its mark and its colour, its chips, its flash
+    pub fn item(&self, ix: usize) -> Option<PostItem> {
         let post = self.posts.get(ix)?.clone();
         let author = |p: &Post| p.author.as_option().map(|a| a.id.clone());
         let at = |p: &Post| p.created_at.as_option().map(|t| t.seconds).unwrap_or(0);
@@ -669,10 +670,15 @@ impl ThreadView {
         });
         let activity = self.activity.iter().find(|a| a.post.as_option().is_some_and(|p| p.id == post.id)).cloned();
         // you are here: the selected post (or a jump's) is marked wherever the keys are, its bar the accent's while they're
-        // in the posts and grey while they're elsewhere (VEL-75's c); a jump's post flashes as it lands
+        // in the posts and grey while they're elsewhere (VEL-75's c); a jump's post flashes the accent as it lands, but
+        // only with the keys here, so blue only ever means them
         let landed = self.landed.as_ref().is_some_and(|(id, _)| *id == post.id);
         let marked = self.selected == Some(ix) || landed;
-        let flash = self.flash.as_ref().filter(|(id, _)| marked && *id == post.id).and_then(|(_, at)| post::flash_at(at.elapsed()));
+        let flash = self
+            .flash
+            .as_ref()
+            .filter(|(id, _)| marked && self.keys_here && *id == post.id)
+            .and_then(|(_, at)| post::flash_at(at.elapsed()));
         // its chips only while the keys picked it and are in the posts (ThreadView.swift:168's postsFocused): not a
         // jump's post till the keys move on from it
         let selected = self.selected == Some(ix) && !landed && self.keys_here;
@@ -1776,6 +1782,28 @@ mod tests {
         assert!(1. > a && a > b && b > c && c > 0., "fading all the way: {a} {b} {c}");
         assert!(b < 0.2, "most of it gone in the first third: {b}");
         assert_eq!((at(900), at(2_000)), (None, None), "done at FLASH_FOR");
+    }
+
+    /// A jump that leaves the keys elsewhere lands on its grey bar, without a flash: blue only ever means the keys. When
+    /// they come to the posts while it would still be flashing, it flashes the accent for what's left of it.
+    #[gpui::test]
+    fn a_jump_with_the_keys_elsewhere_lands_grey_without_a_flash(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        let p = cx.update(|_, cx| palette(cx).clone());
+        view.update(cx, |v, cx| {
+            v.reduce_motion = || false;
+            v.set_keys_here_in_draw(false);
+            v.land(5, cx);
+            let it = v.item(5).expect("the post");
+            assert_eq!((it.marked, post::mark_color(&it, &p), it.flash), (true, Some(p.highlight), None), "the keys elsewhere: grey, no flash");
+            v.set_keys_here_in_draw(true);
+            let it = v.item(5).expect("the post");
+            assert_eq!(post::mark_color(&it, &p), Some(p.accent), "the keys come: the accent");
+            assert!(it.flash.is_some(), "and the flash, while it lasts");
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
     }
 
     /// Opening a thread lands where it opens without a flash: only a jump flashes.

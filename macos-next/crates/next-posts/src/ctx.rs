@@ -186,8 +186,9 @@ pub struct PostItem {
     pub marked: bool,
     /// the posts have the keys: the mark's bar in the accent, else the highlight (grey)
     pub keys: bool,
-    /// a jump just landed on it: how strong its flash is now, from 1 fading to nothing over `post::FLASH_FOR`. None
-    /// after, for anything else that marks a post, and with Reduce Motion on.
+    /// a jump just landed on it, the keys in the posts: how strong its flash (the accent) is now, from 1 fading to
+    /// nothing over `post::FLASH_FOR`. None after, with the keys elsewhere (its grey bar is enough), for anything else
+    /// that marks a post, and with Reduce Motion on.
     pub flash: Option<f32>,
     /// the first post of its day: "Today", "Yesterday", "Monday 3 November" in a divider over it
     pub new_day: Option<String>,

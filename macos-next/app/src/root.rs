@@ -3988,11 +3988,11 @@ mod tests {
         kept_thread_comes_back(cx, false);
     }
 
-    /// The keys' mark is the posts' while they have the keys (ThreadView.swift:168's postsFocused): with the list or the
-    /// reply box having them, the post picked with the keys draws no accent bar and stays picked; back in the posts, the
-    /// bar is there again.
+    /// You are here, wherever the keys are (VEL-75's c): with the list or the reply box having them, the post picked with
+    /// the keys stays picked and keeps its bar, in grey (the highlight), with no chips and not Selected in the tree;
+    /// back in the posts, the bar is the accent's again (ThreadView.swift:168's postsFocused), with its chips, Selected.
     #[gpui::test]
-    fn the_keys_mark_goes_while_the_keys_are_out_of_the_posts(cx: &mut TestAppContext) {
+    fn the_mark_goes_grey_while_the_keys_are_out_of_the_posts(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::fixture();
         let (root, cx) = cx.add_window_view(|window, cx| Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx));
@@ -4008,32 +4008,46 @@ mod tests {
             root.read_with(cx, |r, cx| r.posts_view().expect("the posts view").read(cx).ctx().rects.borrow().get(&next_posts::post::A_MARK).copied())
         };
         let picked = |cx: &mut gpui::VisualTestContext| root.read_with(cx, |r, cx| (r.post_ix, r.posts_view().expect("the posts view").read(cx).selected()));
+        // the picked post as it's drawn: (its bar's colour, its chips showing, Selected in the tree)
+        let p = cx.update(|_, cx| next_theme::palette(cx).clone());
+        let drawn = |cx: &mut gpui::VisualTestContext| {
+            root.read_with(cx, |r, cx| {
+                use next_ui::a11y::Screen as _;
+                let v = r.posts_view().expect("the posts view").read(cx);
+                let it = v.selected().and_then(|ix| v.item(ix)).expect("a picked post");
+                let selected = v.fragment(cx).nodes.iter().any(|(_, n)| n.role() == next_ui::accesskit::Role::ListItem && n.is_selected() == Some(true));
+                (next_posts::post::mark_color(&it, &p), it.selected, selected)
+            })
+        };
         // into the posts on the newest, then k: picked with the keys, the accent's bar on it
         cx.update(|window, cx| assert!(root.update(cx, |r, cx| r.run("thread.select_post", window, cx))));
         cx.update(|window, cx| assert!(root.update(cx, |r, cx| r.run("post.previous", window, cx))));
         draw(cx);
         let at = picked(cx);
         assert!(at.0.is_some() && at.0 == at.1, "a post picked with the keys: {at:?}");
-        assert!(mark(cx).is_some(), "the keys in the posts: the accent's bar");
+        assert!(mark(cx).is_some(), "the keys in the posts: a bar");
+        assert_eq!(drawn(cx), (Some(p.accent), true, true), "the keys in the posts: the accent's bar, its chips, Selected");
         // the list has the keys
         root.update(cx, |r, cx| {
             r.area = Area::List;
             cx.notify();
         });
         draw(cx);
-        assert_eq!((mark(cx), picked(cx)), (None, at), "the list has the keys: no bar, the post still picked");
+        assert_eq!((mark(cx).is_some(), picked(cx)), (true, at), "the list has the keys: the bar stays, the post still picked");
+        assert_eq!(drawn(cx), (Some(p.highlight), false, false), "the list has the keys: grey, no chips, not Selected");
         // back in the posts
         root.update(cx, |r, cx| {
             r.area = Area::Thread;
             cx.notify();
         });
         draw(cx);
-        assert!(mark(cx).is_some(), "back in the posts: the bar again");
+        assert_eq!(drawn(cx), (Some(p.accent), true, true), "back in the posts: the accent's bar, its chips, Selected again");
         // the reply box has them
         root.update(cx, |r, cx| r.reply.update(cx, |b, cx| b.focus(cx)));
         draw(cx);
         assert!(cx.update(|window, cx| root.read(cx).reply.focus_handle(cx).is_focused(window)), "the reply box has the keys");
-        assert_eq!((mark(cx), picked(cx)), (None, at), "the reply box has the keys: no bar, the post still picked");
+        assert_eq!((mark(cx).is_some(), picked(cx)), (true, at), "the reply box has the keys: the bar stays, the post still picked");
+        assert_eq!(drawn(cx), (Some(p.highlight), false, false), "the reply box has the keys: grey, no chips, not Selected");
     }
 
     fn kept_thread_comes_back(cx: &mut TestAppContext, before_first_frame: bool) {
