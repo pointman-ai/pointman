@@ -462,7 +462,17 @@ fn heading(p: &Palette, rects: &Rects, node: u64, title: &str) -> Div {
         .gap(pt(Space::XS))
         .child(track(rects, node))
         .child(div().px(pt(Shell::ROW_INSET)).typed(TypeStyle::Caption, p).font_weight(FontWeight::BOLD).text_color(p.dim).child(title.to_string()))
+        .child(rule(p))
 }
+
+/// the inset list's line (mac-machines-*.png): under a section's header, and under each of its rows, from the row's
+/// inset to its end, in the text's colour this faint (NSColor.separatorColor), as the Inbox panel's
+fn rule(p: &Palette) -> Div {
+    div().mx(pt(Shell::ROW_INSET)).h(px(1.)).bg(alpha(p.text, SEPARATOR))
+}
+
+/// a separator's strength over the text's colour (list_panels.rs's SEPARATOR)
+const SEPARATOR: f32 = 0.1;
 
 /// A section's rows: on the list itself, no card behind them (`.listStyle(.inset)`).
 fn card(_p: &Palette) -> Div {
@@ -528,6 +538,7 @@ impl MachinesView {
                     .child(icon(if n == 0 { "circle.dashed" } else { "checkmark.circle.fill" }).color(if n == 0 { p.dim } else { p.done }))
                     .child(all_good(n)),
             );
+            c = c.child(rule(p));
         }
         for (i, pr) in s.problems.iter().enumerate().take(100) {
             let stop = Stop::Problem(pr.id.clone());
@@ -545,6 +556,7 @@ impl MachinesView {
                             .when(!pr.detail.is_empty(), |d| d.child(div().typed(TypeStyle::Callout, p).text_color(p.dim).line_clamp(3).child(pr.detail.clone()))),
                     ),
             );
+            c = c.child(rule(p));
         }
         let show_card = !s.problems.is_empty() || s.loaded;
         heading(p, &self.rects, A_STATUS, title).when(show_card, |d| d.child(c)).into_any_element()
@@ -560,6 +572,7 @@ impl MachinesView {
                 Some(_) => ("Everything's up to date", p.done),
             };
             c = c.child(line(&self.rects, A_UPKEEP_STATE, 0.).py(pt(Space::XS)).typed(TypeStyle::Body, p).text_color(color).child(words));
+            c = c.child(rule(p));
         }
         for (i, n) in s.upkeep.iter().enumerate().take(100) {
             let mark = n.mark();
@@ -580,6 +593,7 @@ impl MachinesView {
                         div().flex_none().typed(TypeStyle::Caption, p).font_weight(FontWeight::SEMIBOLD).text_color(color).child(m)
                     })),
             );
+            c = c.child(rule(p));
         }
         heading(p, &self.rects, A_UPKEEP, "Updates and sign-ins").child(c).into_any_element()
     }
@@ -652,6 +666,8 @@ impl MachinesView {
                 );
             }
         }
+        // the machine, its nodes and what its agents use are one row of the list: its line under them all
+        c = c.child(rule(p));
         // a shell there: owners only
         if s.owner {
             let takes = m.takes_terminals();
@@ -681,6 +697,7 @@ impl MachinesView {
                         .child(div().typed(TypeStyle::Caption, p).text_color(p.dim).child(caption)),
                 ),
             );
+            c = c.child(rule(p));
         }
         // What it runs, and Permissions
         for (fold, title, off) in [(Fold::Runs, "What it runs", M_RUNS), (Fold::Rules, "Permissions", M_RULES)] {
@@ -698,6 +715,7 @@ impl MachinesView {
                     Fold::Rules => self.rules_el(place, &name, p),
                 });
             }
+            c = c.child(rule(p));
         }
         c.into_any_element()
     }
@@ -799,6 +817,7 @@ impl MachinesView {
                     )
                     .child(div().flex_none().mono(TypeStyle::Caption).text_color(p.dim).child(event_time(at, s.now))),
             );
+            c = c.child(rule(p));
         }
         Some(
             heading(p, &self.rects, A_NEW_AGENTS, "New agents")
