@@ -1,6 +1,7 @@
 use crate::{FontId, FontRun, Pixels, PlatformTextSystem, SharedString, TextRun, px};
 use collections::HashMap;
 use std::{iter, sync::Arc};
+use unicode_segmentation::UnicodeSegmentation;
 
 /// The GPUI line wrapper, used to wrap lines of text to a given width.
 pub struct LineWrapper {
@@ -9,6 +10,8 @@ pub struct LineWrapper {
     pub(crate) font_size: Pixels,
     cached_ascii_char_widths: [Option<Pixels>; 128],
     cached_other_char_widths: HashMap<char, Pixels>,
+    /// Local patch (VEL-79): grapheme clusters of more than one character, laid out whole
+    cached_cluster_widths: HashMap<String, Pixels>,
 }
 
 impl LineWrapper {
@@ -26,6 +29,7 @@ impl LineWrapper {
             font_size,
             cached_ascii_char_widths: [None; 128],
             cached_other_char_widths: HashMap::default(),
+            cached_cluster_widths: HashMap::default(),
         }
     }
 
@@ -129,6 +133,9 @@ impl LineWrapper {
     }
 
     /// Truncate a line of text to the given width with this wrapper's font and font size.
+    ///
+    /// Local patch (VEL-79): it goes a grapheme cluster at a time, so a flag or a family emoji counts as the one glyph
+    /// it's drawn as, and a cut never splits one. Upstream added up each code point laid out alone.
     pub fn truncate_line(
         &mut self,
         line: SharedString,
@@ -137,18 +144,14 @@ impl LineWrapper {
         runs: &mut Vec<TextRun>,
     ) -> SharedString {
         let mut width = px(0.);
-        let mut suffix_width = truncation_suffix
-            .chars()
-            .map(|c| self.width_for_char(c))
-            .fold(px(0.0), |a, x| a + x);
-        let mut char_indices = line.char_indices();
+        let suffix_width = self.letters_width(truncation_suffix, Pixels::MAX);
         let mut truncate_ix = 0;
-        for (ix, c) in char_indices {
+        for (ix, cluster) in line.grapheme_indices(true) {
             if width + suffix_width < truncate_width {
                 truncate_ix = ix;
             }
 
-            let char_width = self.width_for_char(c);
+            let char_width = self.width_for_cluster(cluster);
             width += char_width;
 
             if width.floor() > truncate_width {
@@ -161,6 +164,48 @@ impl LineWrapper {
         }
 
         line
+    }
+
+    /// Local patch (VEL-79): the width `text` adds up to, a grapheme cluster at a time, each laid out alone (so
+    /// without kerning between them), as `truncate_line` measures it. It stops once it's past `cap`, so a long text
+    /// is only read as far as it matters.
+    pub(crate) fn letters_width(&mut self, text: &str, cap: Pixels) -> Pixels {
+        let mut width = px(0.);
+        for cluster in text.graphemes(true) {
+            width += self.width_for_cluster(cluster);
+            if width > cap {
+                break;
+            }
+        }
+        width
+    }
+
+    /// A grapheme cluster's width laid out alone: a single character's from the per-character cache, a longer cluster
+    /// (a flag, a family emoji, a letter with its marks) laid out whole and kept.
+    fn width_for_cluster(&mut self, cluster: &str) -> Pixels {
+        let mut chars = cluster.chars();
+        match (chars.next(), chars.next()) {
+            (Some(c), None) => self.width_for_char(c),
+            (None, _) => px(0.),
+            _ => {
+                if let Some(width) = self.cached_cluster_widths.get(cluster) {
+                    return *width;
+                }
+                let width = self
+                    .platform_text_system
+                    .layout_line(
+                        cluster,
+                        self.font_size,
+                        &[FontRun {
+                            len: cluster.len(),
+                            font_id: self.font_id,
+                        }],
+                    )
+                    .width;
+                self.cached_cluster_widths.insert(cluster.into(), width);
+                width
+            }
+        }
     }
 
     /// Any character in this list should be treated as a word character,
@@ -225,7 +270,7 @@ impl LineWrapper {
     }
 }
 
-fn update_runs_after_truncation(result: &str, ellipsis: &str, runs: &mut Vec<TextRun>) {
+pub(crate) fn update_runs_after_truncation(result: &str, ellipsis: &str, runs: &mut Vec<TextRun>) {
     let mut truncate_at = result.len() - ellipsis.len();
     for (run_index, run) in runs.iter_mut().enumerate() {
         if run.len <= truncate_at {

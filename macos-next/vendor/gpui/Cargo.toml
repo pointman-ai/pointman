@@ -298,6 +298,10 @@ version = "=0.9.0"
 [dependencies.thiserror]
 version = "2.0.12"
 
+# Local patch (VEL-79): one-line truncation goes a grapheme cluster at a time
+[dependencies.unicode-segmentation]
+version = "1.10"
+
 [dependencies.usvg]
 version = "0.45.0"
 default-features = false
