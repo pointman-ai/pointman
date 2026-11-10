@@ -1218,22 +1218,28 @@ impl Root {
     }
 
     /// Scrolls a picker so the row the keys are on is in sight, as KeyPicker's list does (VEL-89: James moves by keys
-    /// alone, and a row per pane makes the picker longer than a split panel). It reads where the rows were drawn last,
-    /// row 1's top and row 2's, so it works for any row: call it as the keys move, before the next frame.
+    /// alone, and a row per pane makes the picker longer than a split panel). It reads where that row was drawn last
+    /// (its own rect, for the first P_ROWS - 1 rows; past them, the last of those and the spacing before it), so call it
+    /// as the keys move, before the next frame.
     fn reveal_picker_row(&self, tile: TileId) {
         let at = self.panels.pickers.get(&tile).map_or(0, |p| p.at);
         let Some(scroll) = self.panels.picker_scrolls.borrow().get(&tile).cloned() else { return };
         let rects = self.rects.borrow();
-        let (Some(first), Some(second)) = (rects.get(&panel_node(tile, P_ROW0)).copied(), rects.get(&panel_node(tile, P_ROW0 + 1)).copied()) else {
-            return;
+        let row = |i: usize| rects.get(&panel_node(tile, P_ROW0 + i as u64)).copied();
+        // rows from P_ROWS - 1 on share one tracked id: only the ones before it are each where they were drawn
+        let known = at.min(P_ROWS as usize - 2);
+        let Some(base) = row(known) else { return };
+        let (top, height) = if known == at {
+            (base.top(), base.size.height)
+        } else {
+            let Some(before) = row(known - 1) else { return };
+            (base.top() + (base.top() - before.top()) * (at - known) as f32, base.size.height)
         };
         let view = scroll.bounds();
         if view.size.height <= gpui::px(0.) {
             return;
         }
-        let pitch = second.top() - first.top();
-        let top = first.top() + pitch * at as f32;
-        let bottom = top + first.size.height;
+        let bottom = top + height;
         let margin = gpui::px(8.);
         let dy = if bottom > view.bottom() - margin {
             view.bottom() - margin - bottom
