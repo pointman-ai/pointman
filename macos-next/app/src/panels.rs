@@ -175,21 +175,10 @@ fn layout_picture(tree: &SNode, on: bool, p: &next_theme::Palette) -> gpui::Div 
     div().flex_none().flex().w(pt(18.)).h(pt(12.)).child(node(tree, if on { p.accent } else { p.dim }))
 }
 
-/// What a panel says when it has nothing to show (SwiftUI's ContentUnavailableView): the symbol, the title, and a
-/// dimmer line under it, in the middle of the space it has
-fn unavailable(p: &next_theme::Palette, symbol: &'static str, title: &'static str, note: String) -> gpui::Div {
-    div()
-        .flex_1()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap(pt(Space::S))
-        .p(pt(Space::XL))
-        .text_center()
-        .child(icon(symbol).size(TypeStyle::LargeTitle.size()).color(p.dim))
-        .child(div().typed(TypeStyle::Headline, p).text_color(p.text).child(title))
-        .child(div().typed(TypeStyle::Callout, p).text_color(p.dim).child(note))
+/// What a panel says when it has nothing to show (SwiftUI's ContentUnavailableView): the list's one empty state
+/// ([`super::list::unavailable`]), in the middle of the space the panel gives it
+fn unavailable(p: &next_theme::Palette, symbol: &'static str, title: &str, note: &str) -> gpui::Div {
+    div().flex_1().min_h_0().min_w_0().flex().child(super::list::unavailable(p, symbol, title, note))
 }
 
 /// A panel's edge (PanelEdge), over what it shows: the theme's edge, or the keys' mark (the chrome, 1.5) while it has
@@ -1426,7 +1415,7 @@ impl Root {
                     .min_w_0()
                     // none yet: what opens here (PanelsView.swift:595, ContentUnavailableView)
                     .when(slot.thread.is_none(), |d| {
-                        d.child(unavailable(&p, "bubble.left", "Pick a thread", "A thread picked in the list opens here.".into()))
+                        d.child(unavailable(&p, "bubble.left", "Pick a thread", "A thread picked in the list opens here."))
                     })
                     .child(div().relative().flex_1().w_full().min_h_0().children(slot.posts_view.clone()))
                     // no line over the reply box: under the posts, the at-work bar, then the composer (ThreadView.swift)
@@ -2366,7 +2355,7 @@ impl Root {
             Some(k) => format!("Pick a thread, or start one with {k}."),
             None => "Pick a thread, or start one.".into(),
         };
-        div().relative().flex_1().min_w_0().h_full().flex().child(unavailable(&p, "bubble.left.and.bubble.right", "No thread selected", note)).into_any_element()
+        div().relative().flex_1().min_w_0().h_full().flex().child(unavailable(&p, "bubble.left.and.bubble.right", "No thread selected", &note)).into_any_element()
     }
 
     /// The thread the window's own thread panel shows, for its strip: the one on screen (kept while the list shows
