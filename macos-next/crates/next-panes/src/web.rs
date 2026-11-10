@@ -398,7 +398,8 @@ mod mac {
             let placed = match self.placed.get() {
                 Some(p) => {
                     let v = p.visible();
-                    format!("{}x{}", f32::from(v.size.width), f32::from(v.size.height))
+                    // its own box and its clip as GPUI gave them: which of the two has no height
+                    format!("{}x{} ({p:?})", f32::from(v.size.width), f32::from(v.size.height))
                 }
                 None => "never".to_string(),
             };
