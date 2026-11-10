@@ -1929,8 +1929,9 @@ impl Root {
             .relative()
             .size_full()
             .child(track(&self.rects, A_SIDE))
-            // the card, darker toward the window's edges with your vignette, as Swift's glass over the sky is
-            .child(card().bg(next_theme::tokens::sidebar_card(&p)).shadow(vec![shadow]).child(next_theme::vignette::shade_rounded(radius)))
+            // the card, darker toward the window's edges with your vignette as much as Swift's glass over the sky lets
+            // through: some in light, none in dark
+            .child(card().bg(next_theme::tokens::sidebar_card(&p)).shadow(vec![shadow]).child(next_theme::vignette::shade_glass(radius, p.dark)))
             .child(
                 div()
                     .relative()
