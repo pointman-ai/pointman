@@ -7,6 +7,7 @@ use crate::{
 };
 use anyhow::Context as _;
 use smallvec::SmallVec;
+use unicode_segmentation::UnicodeSegmentation as _;
 use std::{
     cell::{Cell, RefCell},
     mem,
@@ -417,11 +418,15 @@ impl TextLayout {
                     // pointman (VEL-65): cut a copy of the runs, as the text is: a measure at another width starts
                     // again from the whole text
                     let mut cut_runs = runs.clone();
-                    let text = line_wrapper.truncate_line(
+                    // pointman (VEL-79): near the edge, the shaped width decides (fit_one_line)
+                    let text = fit_one_line(
+                        window,
+                        &mut line_wrapper,
                         text.clone(),
-                        truncate_width,
-                        &truncation_suffix,
+                        font_size,
                         &mut cut_runs,
+                        (truncate_width, &truncation_suffix),
+                        (wrap_width, text_style.line_clamp),
                     );
                     clamped_runs = Some(cut_runs);
                     text
@@ -663,6 +668,73 @@ impl TextLayout {
 
         lines.join("\n")
     }
+}
+
+/// How far over its box, by the letters' widths added up, a one-line text may be and still be shaped whole to see
+/// whether it fits (VEL-79). Kerning and ligatures take a few per cent off a line; further over, it can't fit.
+const SHAPE_WITHIN: f32 = 1.25;
+
+/// pointman (VEL-79): one line cut to `width` with `suffix`, deciding by its shaped width near the edge.
+///
+/// Upstream's `truncate_line` adds up each letter laid out alone, without kerning, so a text in a box exactly its own
+/// shaped width added up wider and lost its end to "…" (the band title's "Workflo…" at 200%). Now:
+/// - letters that add up to the width or less: left whole, as before;
+/// - more than `SHAPE_WITHIN` over (a long post on a thread row), or more than one line: upstream's cut, a grapheme
+///   cluster at a time, never shaped whole;
+/// - in between: shaped whole with the same arguments as the layout's own shape, so when it fits that shape is the
+///   one the layout uses (from the frame's cache, not shaped again). Too wide: cut at the last cluster whose glyph
+///   leaves room for the suffix, and only then is the cut text shaped.
+fn fit_one_line(
+    window: &Window,
+    letters: &mut crate::LineWrapper,
+    text: SharedString,
+    font_size: Pixels,
+    runs: &mut Vec<TextRun>,
+    (width, suffix): (Pixels, &str),
+    (wrap_width, line_clamp): (Option<Pixels>, Option<usize>),
+) -> SharedString {
+    let summed = letters.letters_width(&text, width * SHAPE_WITHIN);
+    if summed.floor() <= width {
+        return text;
+    }
+    if summed > width * SHAPE_WITHIN || text.contains('\n') {
+        return letters.truncate_line(text, width, suffix, runs);
+    }
+    crate::frame_stats::count("text: one line shaped to see whether it fits (VEL-79)");
+    let Some(shaped) = window
+        .text_system()
+        .shape_text(text.clone(), font_size, runs, wrap_width, line_clamp)
+        .log_err()
+    else {
+        return letters.truncate_line(text, width, suffix, runs);
+    };
+    let Some(line) = shaped.first() else {
+        return text;
+    };
+    let layout = &line.unwrapped_layout;
+    // within a pixel, as the letters' own test above (upstream's) allows: a box laid out at the text's shaped width
+    // can come back a hair under it from the layout's own arithmetic
+    if layout.width.floor() <= width {
+        return text;
+    }
+    let room = width - letters.letters_width(suffix, Pixels::MAX);
+    let mut cut = 0;
+    for glyph in layout.runs.iter().flat_map(|run| &run.glyphs) {
+        if glyph.position.x > room {
+            break;
+        }
+        cut = cut.max(glyph.index);
+    }
+    // a cut on a cluster's start only, never between a letter and its marks
+    let cut = text
+        .grapheme_indices(true)
+        .map(|(ix, _)| ix)
+        .take_while(|ix| *ix <= cut)
+        .last()
+        .unwrap_or(0);
+    let result = SharedString::from(format!("{}{}", &text[..cut], suffix));
+    crate::text_system::update_runs_after_truncation(&result, suffix, runs);
+    result
 }
 
 /// pointman (VEL-75): the text as at most `max_lines` lines at `wrap_width`, its last line cut and ended in `suffix`
