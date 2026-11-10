@@ -527,7 +527,7 @@ mod tests {
         let on: Vec<String> = root.read_with(cx, |r, _| {
             r.panels.held.values().filter_map(|p| match p { Panel::Thread(Some(s)) => s.thread.clone(), _ => None }).collect()
         });
-        assert_eq!(on, [other.clone()], "a thread panel of its own, on that thread");
+        assert_eq!(on, std::slice::from_ref(&other), "a thread panel of its own, on that thread");
         // a page beside it: it goes next to that thread's panel
         let page = m(json!({"kind": "page", "url": "https://a.test/", "thread": other, "opened_by": "cairn"}));
         let beside = root.read_with(cx, |r, _| r.thread_tile(&other)).expect("its panel");
