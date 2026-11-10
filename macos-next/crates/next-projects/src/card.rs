@@ -19,6 +19,17 @@ pub(crate) const A_COPY_REF: u64 = 122_210;
 pub(crate) const A_COPY_LINK: u64 = 122_211;
 /// its links' cards: A_LINK0 + its place
 pub(crate) const A_LINK0: u64 = 122_300;
+/// its Posts' rows (posts about it elsewhere): A_POST0 + their place
+pub(crate) const A_POST0: u64 = 122_400;
+/// the ↓ over the comment box while there's more of the card below (Swift's scroll-to-the-end button)
+pub(crate) const A_MORE_BELOW: u64 = 122_202;
+/// the box of its set fields
+pub(crate) const A_FIELDS: u64 = 122_203;
+
+/// Whether the card scrolls on below what's shown: its scroll's room left, more than a point.
+pub(crate) fn more_below(scroll: &gpui::ScrollHandle) -> bool {
+    f32::from(scroll.max_offset().height + scroll.offset().y) > 1.
+}
 
 /// Which of the card's menus is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,7 +102,38 @@ pub fn field_rows(view: &ProjectsView, t: &Task) -> Vec<(&'static str, String)> 
     rows
 }
 
+/// The card's rows a click from the tree acts on: ⋯'s Copy rows, its links, its Posts.
+pub(crate) fn clicks(id: u64) -> bool {
+    id == A_MORE_BELOW || id == A_COPY_REF || id == A_COPY_LINK || (A_LINK0..A_LINK0 + 100).contains(&id) || (A_POST0..A_POST0 + 100).contains(&id)
+}
+
 impl ProjectsView {
+    /// A click from the tree on one of the card's rows (`clicks`), as the pointer's would: true if it was one shown.
+    pub(crate) fn card_click(&mut self, id: u64, cx: &mut Context<Self>) -> bool {
+        if id == A_MORE_BELOW {
+            self.card_scroll.scroll_to_bottom();
+            cx.notify();
+            return true;
+        }
+        let Some(t) = self.task().cloned() else { return false };
+        if id == A_COPY_REF || id == A_COPY_LINK {
+            let text = if id == A_COPY_REF { t.r#ref.clone() } else { format!("pointman://item/{}", t.r#ref) };
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            self.card_menu = None;
+            cx.notify();
+            return true;
+        }
+        if (A_LINK0..A_LINK0 + 100).contains(&id) {
+            let Some(url) = t.work.as_option().and_then(|w| w.links.get((id - A_LINK0) as usize).cloned()) else { return false };
+            cx.open_url(&url);
+            return true;
+        }
+        let posts = self.board.borrow().task_posts(&t.id).unwrap_or_default();
+        let Some((post, _)) = posts.get((id - A_POST0) as usize) else { return false };
+        cx.emit(crate::comments::CommentEvent::Post(next_posts::ctx::PostEvent::Open(format!("pm:post:{}", post.id))));
+        true
+    }
+
     /// Opens or closes one of the card's menus.
     pub(crate) fn toggle_card_menu(&mut self, menu: CardMenu, cx: &mut Context<Self>) {
         self.card_menu = if self.card_menu == Some(menu) { None } else { Some(menu) };
@@ -107,7 +149,7 @@ impl ProjectsView {
     pub(crate) fn card_page(&mut self, t: &Task, p: &Palette, cx: &mut Context<Self>) -> Stateful<Div> {
         let w = t.work.as_option().cloned().unwrap_or_default();
         let cat = model::task_cat(t);
-        let mut col = div().id("projects-task").flex().flex_col().gap(pt(Space::L)).p(pt(Space::L)).size_full().overflow_y_scroll();
+        let mut col = div().id("projects-task").flex().flex_col().gap(pt(Space::L)).p(pt(Space::L)).size_full().overflow_y_scroll().track_scroll(&self.card_scroll);
 
         // its kind, ref and project (KindMark, the ref in caption semibold, the project's chip)
         let (symbol, kind) = model::kind_mark(&model::task_kind(t));
@@ -184,7 +226,8 @@ impl ProjectsView {
         // the fields that are set, in a rounded box
         let rows = field_rows(self, t);
         if !rows.is_empty() {
-            let mut boxed = card_box(p);
+            let tag = self.node(A_FIELDS, Role::List, "Fields".into(), false, false);
+            let mut boxed = card_box(p).relative().child(tag);
             for (i, (name, value)) in rows.into_iter().enumerate() {
                 let tag = self.node(crate::A_FIELD0 + i as u64, Role::Label, format!("{name}: {value}"), false, false);
                 boxed = boxed.child(
@@ -287,6 +330,59 @@ impl ProjectsView {
                 );
             }
             col = col.child(div().flex().flex_col().gap(pt(Space::S)).child(self.section_label("Links and PRs", p)).child(list));
+        }
+
+        // its Posts: who said what about it in other threads, each opening where it is (TaskPostsSection), while core
+        // counts any
+        if w.post_count > 0 {
+            let got = self.board.borrow().task_posts(&t.id);
+            let mut list = card_box(p);
+            match &got {
+                None => list = list.child(div().px(pt(Space::M)).min_h(pt(40.)).flex().items_center().text_color(p.dim).child("Loading…")),
+                Some(posts) => {
+                    for (i, (post, thread)) in posts.iter().enumerate() {
+                        let who = post.author.as_option().map(|a| a.name.clone()).unwrap_or_else(|| "Someone".into());
+                        let words: String = post
+                            .blocks
+                            .iter()
+                            .filter_map(|b| match &b.family {
+                                Some(next_board::types::pointman::v1::__buffa::oneof::block::Family::Text(x)) => Some(x.markdown.clone()),
+                                _ => None,
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        let preview = next_board::preview_line(&words);
+                        let tag = self.node(A_POST0 + i as u64, Role::Link, format!("{who} in {thread}: {preview}"), false, true);
+                        let link = format!("pm:post:{}", post.id);
+                        list = list.child(
+                            div()
+                                .id(("projects-task-post", i))
+                                .relative()
+                                .flex()
+                                .flex_col()
+                                .gap(pt(2.))
+                                .px(pt(Space::M))
+                                .py(pt(Space::S))
+                                .cursor_pointer()
+                                .child(tag)
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_baseline()
+                                        .gap(pt(Space::S))
+                                        .child(div().typed(TypeStyle::Subheadline, p).font_weight(FontWeight::SEMIBOLD).child(who))
+                                        .child(div().typed(TypeStyle::Caption, p).text_color(p.dim).truncate().child(format!("in {thread}"))),
+                                )
+                                .child(div().typed(TypeStyle::Subheadline, p).text_color(p.dim).truncate().child(preview))
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    cx.emit(crate::comments::CommentEvent::Post(next_posts::ctx::PostEvent::Open(link.clone())))
+                                })),
+                        );
+                    }
+                }
+            }
+            let n = got.as_ref().map_or(w.post_count as usize, |g| g.len().max(w.post_count as usize));
+            col = col.child(div().flex().flex_col().gap(pt(Space::S)).child(self.section_label(&next_board::tasks::posts_title(n), p)).child(list));
         }
         col
     }
@@ -400,12 +496,67 @@ pub fn link_words(url: &str) -> (String, String) {
 
 /// Swift's `.card()`: the surface, its edge, a card's corners.
 fn card_box(p: &Palette) -> Div {
-    div().flex().flex_col().rounded(pt(Radius::CARD)).bg(p.surface).border_1().border_color(p.edge).overflow_hidden()
+    // flex_none: in the card's scroll, a box that clips its corners would otherwise shrink to nothing
+    div().flex().flex_none().flex_col().rounded(pt(Radius::CARD)).bg(p.surface).border_1().border_color(p.edge).overflow_hidden()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A task core counts posts about: its card lists them under Posts, each saying who and where; a row opens its post.
+    #[gpui::test]
+    fn a_card_lists_the_posts_about_it_elsewhere(cx: &mut gpui::TestAppContext) {
+        use next_board::{Board, FixtureBoard, SharedBoard};
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let mut fixture = FixtureBoard::new();
+        // VEL-40 carried by a post in Spike results, and counted on the task, as core does
+        let post = {
+            let mut p = fixture.posts("thr_30002")[0].clone();
+            p.id = "post_77001".into();
+            p.thread = next_board::pb::ThreadRef { id: "thr_30002".into(), ..Default::default() }.into();
+            p.tasks = vec![next_board::pb::TaskRef { id: "task_1840".into(), name: "VEL-40".into(), ..Default::default() }];
+            p
+        };
+        fixture.arrive(post);
+        fixture.set_post_count("VEL-40", 1);
+        let fixture = std::rc::Rc::new(std::cell::RefCell::new(fixture));
+        let board: SharedBoard = fixture.clone();
+        struct Host(gpui::Entity<ProjectsView>);
+        impl gpui::Render for Host {
+            fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().child(self.0.clone())
+            }
+        }
+        let (host, cx) = cx.add_window_view(|_, cx| Host(crate::view(board, cx)));
+        let v = host.read_with(cx, |h, _| h.0.clone());
+        let opened = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+        let o = opened.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&v, move |_, e: &crate::comments::CommentEvent, _| {
+                if let crate::comments::CommentEvent::Post(next_posts::ctx::PostEvent::Open(l)) = e {
+                    o.borrow_mut().push(l.clone());
+                }
+            })
+            .detach()
+        });
+        v.update(cx, |v, cx| {
+            v.open_project("VEL", cx);
+            v.open_task("task_1840", cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+        let row = v.read_with(cx, |v, _| v.meta.get(&A_POST0).map(|m| m.label.clone()));
+        assert!(row.as_deref().is_some_and(|l| l.contains("in Spike results")), "{row:?}");
+        use next_ui::a11y::Screen;
+        let press = next_ui::accesskit::ActionRequest {
+            action: next_ui::accesskit::Action::Click,
+            target_tree: next_ui::accesskit::TreeId::ROOT,
+            target_node: next_ui::accesskit::NodeId(A_POST0),
+            data: None,
+        };
+        v.update(cx, |v, cx| assert!(v.act(&press, cx)));
+        assert_eq!(*opened.borrow(), ["pm:post:post_77001"]);
+    }
 
     #[test]
     fn the_cards_words_are_swifts() {

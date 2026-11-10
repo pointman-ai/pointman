@@ -113,6 +113,8 @@ enum Want {
     Search(String),
     /// dd-tasks: someone's profile, by handle (GetProfile; profiles.rs)
     Profile(String),
+    /// dd-tasks: the posts about a task outside its thread (ListPosts {task, elsewhere}; tasks.rs)
+    TaskPosts(String),
     Stop,
 }
 
@@ -134,6 +136,8 @@ struct State {
     posts: HashMap<String, Arc<Vec<Post>>>,
     /// dd-tasks: profiles by handle, once read (profiles.rs)
     profiles: HashMap<String, pb::GetProfileResponse>,
+    /// dd-tasks: the posts about a task elsewhere, by the task as asked, each with its thread's title (tasks.rs)
+    task_posts: HashMap<String, Vec<(Post, String)>>,
     /// thread id -> what's around its main stream's posts (ListPosts' activity): reactions, side threads' lines, refs
     activity: HashMap<String, Vec<PostActivity>>,
     /// root post id -> its side thread, once loaded (sides.rs)
@@ -811,6 +815,7 @@ fn serve(shared: &Shared, client: &Client, want: &Want) -> Result<(), String> {
         Want::File(f) => files::file_of(shared, client, f),
         Want::Search(q) => search::search_of(shared, client, q),
         Want::Profile(h) => profiles::profile_of(shared, client, h),
+        Want::TaskPosts(t) => tasks::posts_about(shared, client, t),
         Want::Attention => attention(shared, client),
         Want::Read(t) => {
             let _: Value = call(client, "UpdateThreadReadState", json!({"thread": ws(t)}))?;
@@ -2070,6 +2075,16 @@ impl Board for LiveBoard {
         }
         drop(st);
         self.shared.want_once(Want::Profile(handle.to_string()));
+        None
+    }
+
+    fn task_posts(&self, task: &str) -> Option<Vec<(Post, String)>> {
+        let st = self.shared.state.lock().unwrap();
+        if let Some(p) = st.task_posts.get(task) {
+            return Some(p.clone());
+        }
+        drop(st);
+        self.shared.want_once(Want::TaskPosts(task.to_string()));
         None
     }
 }

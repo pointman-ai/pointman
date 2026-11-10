@@ -1181,6 +1181,11 @@ pub trait Board {
     fn member_profile(&self, _handle: &str) -> Option<pb::GetProfileResponse> {
         None
     }
+    /// The posts about a task outside its own thread (ListPosts {task, elsewhere}; tasks.rs), newest first, a page,
+    /// each with its thread's title: the card's Posts. None while it loads (asked the first time).
+    fn task_posts(&self, _task: &str) -> Option<Vec<(Post, String)>> {
+        None
+    }
 }
 
 /// The fixture's `app.sidebar.items`: every row Next's sidebar has (Next's own `traces`, `files`, `terminals` and
@@ -2696,6 +2701,10 @@ impl Board for FixtureBoard {
 
     fn member_profile(&self, handle: &str) -> Option<pb::GetProfileResponse> {
         self.profile_of(handle)
+    }
+
+    fn task_posts(&self, task: &str) -> Option<Vec<(Post, String)>> {
+        self.posts_about(task)
     }
 }
 

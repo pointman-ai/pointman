@@ -49,6 +49,14 @@ pub fn with_thread(t: &Task, thread: &str) -> Task {
     from(v)
 }
 
+/// The card's Posts section's title, as TaskPosts.title: "Posts · 3", "Posts".
+pub fn posts_title(n: usize) -> String {
+    if n > 0 { format!("Posts · {n}") } else { "Posts".into() }
+}
+
+/// How many posts a card's Posts section shows: Swift's first page.
+pub const POSTS_PAGE: usize = 10;
+
 /// The fixture's task with comments (VEL-37, "Projects: board, task, Gantt"): its thread, outside every channel's list
 /// as a task's own is in a fixture, and the comments in it.
 pub const COMMENTED: (&str, &str) = ("VEL-37", "thr_30037");
@@ -75,6 +83,37 @@ impl FixtureBoard {
             .collect();
         self.posts.push((thread.to_string(), std::sync::Arc::new(posts)));
         self
+    }
+
+    /// ListPosts {task, elsewhere}: the posts that carry the task, outside its own thread, newest first, each with its
+    /// thread's title; a page of them.
+    pub(crate) fn posts_about(&self, task: &str) -> Option<Vec<(crate::Post, String)>> {
+        let t = self.tasks.iter().find(|t| t.id == task || t.r#ref == task)?;
+        let own = thread_of(t);
+        let mut out: Vec<(crate::Post, String)> = self
+            .posts
+            .iter()
+            .filter(|(th, _)| Some(th) != own.as_ref())
+            .flat_map(|(th, ps)| ps.iter().map(move |p| (th, p)))
+            .filter(|(_, p)| p.tasks.iter().any(|r| r.id == t.id || r.name == t.r#ref))
+            .map(|(th, p)| {
+                let title = self.threads.iter().find(|(_, x)| x.id == *th).map(|(_, x)| x.title.clone()).unwrap_or_else(|| th.clone());
+                (p.clone(), title)
+            })
+            .collect();
+        out.sort_by_key(|(p, _)| std::cmp::Reverse(p.created_at.as_option().map(|t| t.seconds).unwrap_or(0)));
+        out.truncate(POSTS_PAGE);
+        Some(out)
+    }
+
+    /// How many posts core counts about a task (`work.post_count`), as a test sets it.
+    pub fn set_post_count(&mut self, task: &str, n: i32) {
+        if let Some(at) = self.tasks.iter().position(|t| t.id == task || t.r#ref == task) {
+            let mut v = serde_json::to_value(&self.tasks[at]).unwrap_or_default();
+            v["work"]["postCount"] = json!(n);
+            self.tasks[at] = from(v);
+            self.changes += 1;
+        }
     }
 
     /// DiscussTask: the task's thread, made the first time (no posts in it yet), as core answers.
@@ -158,6 +197,31 @@ mod tests {
         assert_eq!(b.discuss_task(r).as_deref(), Ok(thread));
         assert!(b.writes.acts.is_empty());
         assert!(!b.channels().iter().any(|c| b.threads(&c.id).iter().any(|t| t.id == thread)), "in no channel's list");
+    }
+
+    /// The posts about a task elsewhere: those that carry it, in any thread but its own, newest first, with their
+    /// threads' titles.
+    #[test]
+    fn a_tasks_posts_elsewhere_are_those_that_carry_it() {
+        let mut b = FixtureBoard::new();
+        assert_eq!(b.task_posts("VEL-40").map(|v| v.len()), Some(0));
+        let (_, list) = b.posts.iter_mut().find(|(t, _)| t == "thr_30002").unwrap();
+        let mut p = list[0].clone();
+        p.tasks = vec![from(json!({"id": "task_1840", "name": "VEL-40"}))];
+        std::sync::Arc::make_mut(list).push(p.clone());
+        let got = b.task_posts("VEL-40").unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!((got[0].0.id.as_str(), got[0].1.as_str()), (p.id.as_str(), "Spike results"));
+        assert_eq!(b.task_posts("task_1840").unwrap().len(), 1, "by its id too");
+        // its own thread's posts are its comments, not here
+        let (_, thread) = COMMENTED;
+        let (_, own) = b.posts.iter_mut().find(|(t, _)| t == thread).unwrap();
+        let mut q = own[0].clone();
+        q.tasks = vec![from(json!({"id": "task_1837", "name": "VEL-37"}))];
+        std::sync::Arc::make_mut(own).push(q);
+        assert_eq!(b.task_posts("VEL-37").unwrap().len(), 0);
+        assert_eq!(b.task_posts("VEL-99"), None);
+        assert_eq!((posts_title(0), posts_title(3)), ("Posts".to_string(), "Posts · 3".to_string()));
     }
 
     /// Core turning the thread down: its words come back, nothing's posted, and the task has no thread.
