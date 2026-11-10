@@ -175,7 +175,7 @@ pub(crate) fn status_error(status: u16, text: &str) -> Error {
 }
 
 /// The caller's workspace: the one given, else the token's person's first (`GetMe`), kept.
-fn workspace(inner: &Inner) -> Result<String, Error> {
+pub(crate) fn workspace(inner: &Inner) -> Result<String, Error> {
     if let Some(ws) = inner.workspace.lock().unwrap_or_else(PoisonError::into_inner).clone() {
         return Ok(ws);
     }
