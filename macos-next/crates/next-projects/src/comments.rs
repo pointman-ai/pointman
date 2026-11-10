@@ -56,10 +56,10 @@ impl ProjectsView {
                 c.ctx = None;
                 let (reply, ph) = (c.reply.clone(), placeholder(t));
                 reply.update(cx, |r, cx| {
+                    r.call(Some(ph), cx);
                     if moved_on || !at.starts_with(next_board::tasks::TASK_THREAD) {
                         r.open_quiet(Target::thread(&at), cx);
                     }
-                    r.input().update(cx, |i, cx| i.set_placeholder(&ph, cx));
                 });
             }
             return c.reply.clone();
@@ -67,8 +67,8 @@ impl ProjectsView {
         let reply = self.make_box(cx);
         let ph = placeholder(t);
         reply.update(cx, |r, cx| {
+            r.call(Some(ph), cx);
             r.open_quiet(Target::thread(&at), cx);
-            r.input().update(cx, |i, cx| i.set_placeholder(&ph, cx));
         });
         // a comment sent: the task's thread may be new, so its card reads the board again and the box follows it there
         cx.subscribe(&reply, |v: &mut ProjectsView, _, _: &Sent, cx| {
@@ -111,6 +111,11 @@ impl ProjectsView {
     pub fn card_only(&mut self, on: bool, cx: &mut Context<Self>) {
         self.card_only = on;
         cx.notify();
+    }
+
+    /// The open task's comment box, once it's been drawn: the app puts it in the window's accessibility tree.
+    pub fn comment_box(&self) -> Option<Entity<ReplyBox>> {
+        self.comments.as_ref().filter(|_| matches!(self.page, crate::Page::Task(_))).map(|c| c.reply.clone())
     }
 
     /// Whether the comment box has the keys: the card's own keys (⎋ Back, ⌘→) leave them to it.
@@ -243,6 +248,7 @@ mod tests {
         let id = v.read_with(cx, |v, _| v.task().map(|t| t.id.clone()).unwrap());
         assert_eq!(at(&v, cx), format!("task:{id}"));
         assert_eq!(v.read_with(cx, |v, _| v.task().map(placeholder)).as_deref(), Some("Comment on VEL-40"));
+        assert_eq!(reply(&v, cx).read_with(cx, |r, _| r.placeholder()), "Comment on VEL-40", "the box says so, for VoiceOver too");
         assert!(fixture.borrow().writes.acts.is_empty(), "opening the card sends nothing");
         assert_eq!(drawn(&v, cx), 0, "no comments yet");
         assert_eq!(*heard.borrow(), ["made"]);

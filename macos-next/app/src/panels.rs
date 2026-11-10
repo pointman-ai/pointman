@@ -1020,6 +1020,8 @@ impl Root {
                 // as Open a terminal's does
                 let v = next_projects::chooser(board, cx);
                 next_ui::a11y::add_screen_for(cx, wid, &v);
+                // dd-tasks: what a task's comments ask (task_panels.rs)
+                Root::watch_comments(&v, cx);
                 cx.subscribe_in(&v, window, |r: &mut Root, v, e: &next_projects::ProjectsEvent, window, cx| match e {
                     next_projects::ProjectsEvent::Back => {
                         let tile = r
@@ -2341,6 +2343,8 @@ impl Root {
         };
         let mut kinds = vec![];
         let mut out = vec![];
+        // dd-tasks: the task panels' comment boxes shown (task_panels.rs)
+        let boxes: Vec<gpui::EntityId> = self.card_boxes(&shown, cx).into_iter().map(|(_, b)| b).collect();
         for t in shown {
             let Some(panel) = self.panels.key_of(t).and_then(|k| self.panels.held.get(&k)) else { continue };
             let (kind, id) = match panel {
@@ -2374,6 +2378,8 @@ impl Root {
                 out.push(id);
             }
         }
+        // dd-tasks: every task panel's comment box, each in its own scope (task_panels.rs)
+        out.extend(boxes);
         out
     }
 
@@ -2404,6 +2410,11 @@ impl Root {
             for e in slot.posts_view.iter().map(|v| v.entity_id()).chain([slot.reply.entity_id()]) {
                 next_ui::a11y::set_scope(cx, self.window_id, e, self.scope_of(t.id));
             }
+        }
+        // dd-tasks: task panels' comment boxes (task_panels.rs)
+        let tiles: Vec<TileId> = self.panels.tiles.leaves().iter().map(|t| t.id).collect();
+        for (k, b) in self.card_boxes(&tiles, cx) {
+            next_ui::a11y::set_scope(cx, self.window_id, b, k);
         }
     }
 

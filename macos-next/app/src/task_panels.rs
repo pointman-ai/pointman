@@ -226,6 +226,9 @@ impl Root {
             CommentEvent::Made(reply) => {
                 let vim = r.settings.vim;
                 reply.update(cx, |b, cx| b.set_vim(vim, cx));
+                // in the window's tree while its card is shown (card_boxes, projects_box), as a thread panel's box is
+                next_ui::a11y::add_screen_for(cx, r.window_id, reply);
+                cx.observe(reply, |_, _, cx| cx.notify()).detach();
             }
             CommentEvent::Post(next_posts::ctx::PostEvent::Open(link)) => {
                 r.open_link(link, cx);
@@ -314,6 +317,27 @@ impl Root {
 }
 
 impl Root {
+    /// The comment boxes of the task panels shown (`tiles`), each with its scope in the window's tree: its tile's,
+    /// never 0, so it's never at the window's own reply box's ids, even as the only panel.
+    pub(super) fn card_boxes(&self, tiles: &[TileId], cx: &gpui::App) -> Vec<(u64, gpui::EntityId)> {
+        tiles
+            .iter()
+            .filter_map(|t| match self.panels.key_of(*t).and_then(|k| self.panels.held.get(&k)) {
+                Some(Panel::Card(Card::Item(v, _))) => v.read(cx).comment_box().map(|b| (*t % 1000 + 1, b.entity_id())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The Projects screen's comment box while it shows a task (`view` is the screen drawn), at the window's ids: the
+    /// window's own reply box isn't drawn beside it.
+    pub(crate) fn projects_box(&self, view: gpui::EntityId, cx: &gpui::App) -> Option<gpui::EntityId> {
+        let v = self.projects.as_ref().filter(|v| v.entity_id() == view)?;
+        let b = v.read(cx).comment_box()?.entity_id();
+        next_ui::a11y::set_scope(cx, self.window_id, b, 0);
+        Some(b)
+    }
+
     /// Kept task panels whose task wasn't on the board yet when they came back (a live board's projects still loading):
     /// each opens its card once its task is there (sync_board, each poll).
     pub(crate) fn open_wanted_cards(&mut self, cx: &mut Context<Self>) {

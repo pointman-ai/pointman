@@ -2315,19 +2315,23 @@ impl FilesView {
             .child(
                 div()
                     .flex()
+                    // dd-tasks: in a narrow panel the buttons go under the name rather than squeeze it
+                    .flex_wrap()
                     .items_start()
                     .gap(pt(Space::S))
                     .child(
                         div()
                             .relative()
                             .flex_1()
-                            .min_w_0()
+                            .min_w(pt(file_only::NAME_LEAST))
                             .flex()
                             .flex_col()
                             .gap(pt(3.))
                             .child(track(&self.rects, A_TITLE))
                             // AssetDetailView.swift:184-193: title2 bold, its path in callout under it, both whole
-                            .child(div().typed(TypeStyle::Title2, &p).font_weight(FontWeight::BOLD).child(f.name.clone()))
+                            // dd-tasks: on one line, cut with … where the buttons leave it too little (a file panel), never a
+                            // word broken across lines
+                            .child(div().typed(TypeStyle::Title2, &p).font_weight(FontWeight::BOLD).truncate().child(f.name.clone()))
                             .child(
                                 div()
                                     .flex()

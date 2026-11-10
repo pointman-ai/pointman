@@ -2437,6 +2437,8 @@ impl Render for Root {
         match &view {
             Some(v) => {
                 shown.push(v.entity_id());
+                // dd-tasks: the Projects screen's task card's comment box (task_panels.rs)
+                shown.extend(self.projects_box(v.entity_id(), cx));
                 // the Terminals screen's terminal is a screen of its own
                 shown.extend(self.terminals.shown_ids(on_screen, other_view, cx));
             }
@@ -2723,6 +2725,8 @@ impl Root {
                 if self.projects.is_none() {
                     let v = next_projects::view(self.board.clone(), cx);
                     a11y::add_screen_for(cx, id, &v);
+                    // dd-tasks: what a task's comments ask (task_panels.rs)
+                    Root::watch_comments(&v, cx);
                     self.projects = Some(v);
                 }
                 let v = self.projects.clone()?;
@@ -5092,6 +5096,28 @@ mod tests {
         tap(&root, vcx, "pm:task:task_9");
         assert_eq!(status(&root, vcx), "Opening task_9…");
         assert_eq!(card_shown(&root, vcx).len(), 2, "nothing opened for it");
+    }
+
+    /// A task panel's comment box is in the window's tree as its own text field ("Comment on VEL-29"), beside the
+    /// thread's reply box, so VoiceOver and the desktop tools can type in it.
+    #[gpui::test]
+    fn a_task_panels_comment_box_is_in_the_tree(cx: &mut TestAppContext) {
+        let (root, vcx) = planning(next_board::fixture(), cx);
+        tap(&root, vcx, "pm:task:task_1829");
+        vcx.update(|window, cx| window.draw(cx).clear());
+        let inputs = vcx.update(|window, cx| {
+            window.draw(cx).clear();
+            a11y::nodes(cx, window.window_handle().window_id())
+                .into_iter()
+                .filter(|(_, n)| n.role() == Role::MultilineTextInput)
+                .map(|(id, n)| (id.0, n.label().unwrap_or_default().to_string()))
+                .collect::<Vec<_>>()
+        });
+        let labels: Vec<&str> = inputs.iter().map(|(_, l)| l.as_str()).collect();
+        assert!(labels.contains(&"Comment on VEL-29"), "{inputs:?}");
+        assert!(labels.contains(&"Reply to Planning"), "the thread's box too: {inputs:?}");
+        let ids: std::collections::HashSet<u64> = inputs.iter().map(|(id, _)| *id).collect();
+        assert_eq!(ids.len(), inputs.len(), "each at its own id: {inputs:?}");
     }
 
     /// ⌥⌘L's row for a post's task opens its card beside the thread too (it said "not in Pointman Next yet").
