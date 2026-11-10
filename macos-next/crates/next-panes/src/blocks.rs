@@ -204,13 +204,10 @@ fn cards(l: &pb::List, d: &Draw, key: &SharedString, lit: bool) -> AnyElement {
     let limit = l.limit.filter(|n| *n > 0).map(|n| n as usize);
     let shown = if all { l.items.len() } else { limit.map_or(l.items.len(), |n| n.min(l.items.len())) };
     let now = fmt::now();
+    let members = ctx.board.borrow().members();
     let mut col = div().flex().flex_col().gap(pt(Space::M));
     for (i, it) in l.items.iter().take(shown).enumerate() {
-        let (handle, who, agent) = it
-            .who
-            .as_option()
-            .map(|w| (ctx.member_handle(&w.id, &w.name), ctx.member_name(&w.id, &w.name), ctx.member_is_agent(&w.id)))
-            .unwrap_or_else(|| (String::new(), "Someone".to_string(), false));
+        let (handle, who, agent) = it.who.as_option().map(|w| card_who(ctx, &members, w)).unwrap_or_else(|| (String::new(), "Someone".to_string(), false));
         let tint = if it.tone.to_i32() == 0 { p.alert } else { post_blocks::tone_color(p, it.tone.to_i32()) };
         let what = div()
             .flex()
@@ -273,6 +270,19 @@ fn cards(l: &pb::List, d: &Draw, key: &SharedString, lit: bool) -> AnyElement {
         col = col.child(show_all(l.items.len(), all, id, d));
     }
     col.into_any_element()
+}
+
+/// Who asked, as a thread's header shows them: (handle, name, an agent?). A thread's own members first; else the
+/// workspace's, by id or handle, since Today's cards come with an id and a handle only and Today has no thread's
+/// members (so velocity drew as a person's circle saying "velocity", not an agent's square saying "Velocity").
+fn card_who(ctx: &PostCtx, members: &[pb::Member], w: &pb::MemberRef) -> (String, String, bool) {
+    if ctx.linked.members.iter().any(|m| !w.id.is_empty() && m.id == w.id) {
+        return (ctx.member_handle(&w.id, &w.name), ctx.member_name(&w.id, &w.name), ctx.member_is_agent(&w.id));
+    }
+    match members.iter().find(|m| (!w.id.is_empty() && m.id == w.id) || (!w.name.is_empty() && m.handle == w.name)) {
+        Some(m) => (m.handle.clone(), if m.name.is_empty() { m.handle.clone() } else { m.name.clone() }, m.kind.as_known() == Some(pb::member::Kind::KIND_AGENT)),
+        None => (w.name.clone(), w.name.clone(), false),
+    }
 }
 
 /// A post's first line as a line of its own, as Swift's TodayText.headline: no ✅, @mentions or markdown marks, no
@@ -502,6 +512,22 @@ fn tabs_view(tabs: &[Tab], selected: Option<&str>, d: &Draw, key: &SharedString,
 #[cfg(test)]
 mod tests {
     use super::headline;
+
+    /// A card's face and name come from the workspace's members when its thread's aren't there (Today's): velocity
+    /// is an agent called Velocity, found by handle or by id
+    #[test]
+    fn a_cards_who_is_the_workspaces_member() {
+        use super::{card_who, pb};
+        use next_board::SharedBoard;
+        let board: SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        let ctx = next_posts::PostCtx::new(board.clone(), "");
+        let members = board.borrow().members();
+        let by = |id: &str, name: &str| card_who(&ctx, &members, &pb::MemberRef { id: id.into(), name: name.into(), ..Default::default() });
+        let velocity = ("velocity".to_string(), "Velocity".to_string(), true);
+        assert_eq!(by("", "velocity"), velocity, "by handle, as the fixture's cards come");
+        assert_eq!(by("mem_20805", ""), velocity, "by id, as core's do");
+        assert_eq!(by("", "nobody-here"), ("nobody-here".to_string(), "nobody-here".to_string(), false), "unknown: its handle, a person's face");
+    }
 
     /// Done today's results as Swift's TodayText.headline says them
     #[test]
