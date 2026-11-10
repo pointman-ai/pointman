@@ -1943,9 +1943,14 @@ mod tests {
         cx.simulate_input("later");
         let dir = attach(&view, cx, &["cut-uploading-10.mov"]);
         cx.simulate_keystrokes("enter");
+        // elsewhere, with words of its own typed: the tick sends neither reply
         opened(&view, cx, Target::thread("thr_30004"));
+        cx.simulate_input("a draft of its own");
+        let elsewhere = board.borrow().posts("thr_30004").len();
         board.borrow_mut().finish_uploads();
         view.update(cx, |r, cx| r.uploads_moved(cx));
+        assert_eq!(board.borrow().posts("thr_30004").len(), elsewhere, "the other place's draft isn't sent");
+        assert_eq!(cx.read_entity(&view, |r, cx| r.text(cx)), "a draft of its own");
         let before = board.borrow().posts("thr_30001").len();
         assert!(post_text(board.borrow().posts("thr_30001").last().unwrap()) != "later\n\u{1F4CE} cut-uploading-10.mov", "not sent from elsewhere");
         opened(&view, cx, Target::thread("thr_30001"));

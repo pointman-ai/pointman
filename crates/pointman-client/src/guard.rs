@@ -142,7 +142,9 @@ fn post_of(req: &Value) -> Option<&str> {
 }
 
 /// Whether `method` with `req` may go out under `writes`, on a client signed in with `token`. `ask` reads a post's
-/// thread from core (GetPost), for the writes that name only a post. Ok: send it; Err: it's withheld.
+/// thread from core (GetPost), for the writes that name only a post. Ok: send it; Err: it's withheld. The client calls
+/// `check_for`; this is it with nothing said of what a write is for (the tests' shorthand).
+#[cfg(test)]
 pub fn check(
     writes: &Writes,
     method: &str,
