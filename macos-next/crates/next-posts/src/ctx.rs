@@ -175,6 +175,8 @@ pub struct PostItem {
     pub quote: Option<(String, String)>,
     /// picked with the keyboard: its tasks' and links' chips show (at rest a post has none, MessageViews.swift:244)
     pub selected: bool,
+    /// a jump landed on it and the keys haven't picked a post since: the highlight's mark, not the accent's
+    pub landed: bool,
     /// the first post of its day: "Today", "Yesterday", "Monday 3 November" in a divider over it
     pub new_day: Option<String>,
     /// the first post you hadn't read when the thread opened: the thread's unread count then, for the "N new" line
