@@ -731,8 +731,31 @@ impl Root {
                 Panel::Thread(Some(Slot { thread: None, posts_view: None, posts_thread: None, reply, reply_thread: None, post_ix: None }))
             }
             Kind::Project => {
-                let v = next_projects::view(board, cx);
+                // "Which project?" until one's picked (ProjectChooser); Esc with nothing typed goes back to What goes here?,
+                // as Open a terminal's does
+                let v = next_projects::chooser(board, cx);
                 next_ui::a11y::add_screen_for(cx, wid, &v);
+                cx.subscribe_in(&v, window, |r: &mut Root, v, e: &next_projects::ProjectsEvent, window, cx| match e {
+                    next_projects::ProjectsEvent::Back => {
+                        let tile = r
+                            .panels
+                            .tiles
+                            .leaves()
+                            .iter()
+                            .find(|t| matches!(t.content.key().and_then(|k| r.panels.held.get(&k)), Some(Panel::Project(o)) if o == v))
+                            .map(|t| t.id);
+                        if let Some(tile) = tile {
+                            if let Some(key) = r.panels.key_of(tile) {
+                                r.panels.held.remove(&key);
+                            }
+                            r.panels.tiles.set_content(tile, Content::Empty);
+                            r.panels.pickers.insert(tile, Picker::default());
+                            r.enter_panel(false, window, cx);
+                        }
+                        cx.notify();
+                    }
+                })
+                .detach();
                 Panel::Project(v)
             }
             Kind::Workflows => {
