@@ -234,6 +234,9 @@ pub struct ProjectsView {
     from_list: bool,
     /// a Project panel: with no project yet it asks "Which project?" rather than listing them (ProjectChooser)
     chooser: bool,
+    /// a kept Project panel's project that isn't on the board yet: it opens when it is (`open_project` again), and until
+    /// the projects have loaded the panel says it's loading it rather than asking (ProjectPane's LoadingView)
+    wanted: Option<String>,
     /// what's typed in "Which project?"'s field
     query: String,
     /// the row moved to (↑↓, the pointer); None: the first project, as KeyPicker's `current`
@@ -275,6 +278,7 @@ pub fn view(board: SharedBoard, cx: &mut App) -> Entity<ProjectsView> {
             key: String::new(),
             from_list: false,
             chooser: false,
+            wanted: None,
             query: String::new(),
             at: None,
             tasks: vec![],
@@ -337,8 +341,20 @@ impl ProjectsView {
     }
 
     /// Opens a project's board (by key or id) with no list behind it (a panel kept on a project): no Back to the list.
+    /// One the board hasn't got yet, in "Which project?", is wanted: it opens when this is called again once it has.
     pub fn open_project(&mut self, key: &str, cx: &mut Context<Self>) {
-        let Some(p) = self.projects.iter().find(|p| p.key == key || p.id == key) else { return };
+        if !self.projects.iter().any(|p| p.key == key || p.id == key) {
+            // the projects as the board has them now: they may have come since this was made
+            self.projects = self.board.borrow().projects();
+        }
+        let Some(p) = self.projects.iter().find(|p| p.key == key || p.id == key) else {
+            if self.chooser && self.page == Page::List {
+                self.wanted = Some(key.to_string());
+                cx.notify();
+            }
+            return;
+        };
+        self.wanted = None;
         self.key = p.key.clone();
         self.from_list = false;
         self.page = Page::Project;
@@ -617,9 +633,20 @@ impl ProjectsView {
 
     // "Which project?"
 
-    /// It's asking "Which project?": a Project panel with no project yet.
+    /// It's asking "Which project?": a Project panel with no project yet, and none it's waiting for.
     pub fn choosing(&self) -> bool {
-        self.chooser && self.page == Page::List
+        self.chooser && self.page == Page::List && !self.waiting()
+    }
+
+    /// The kept project it's to open once the board has it (`open_project`): none once open, or once another's picked.
+    pub fn wants(&self) -> Option<&str> {
+        self.wanted.as_deref().filter(|_| self.page == Page::List)
+    }
+
+    /// It's waiting for its kept project while the projects load, or can't: it says so, and takes no keys, so nothing
+    /// picked meanwhile is lost when its project opens. Once they've loaded without it, it asks "Which project?".
+    fn waiting(&self) -> bool {
+        self.wants().is_some() && !matches!(self.board.borrow().projects_load(), ListLoad::Loaded)
     }
 
     /// what's typed in its field
@@ -1050,6 +1077,17 @@ impl ProjectsView {
             return div().size_full().flex().items_center().justify_center().child(state).into_any_element();
         }
         col.into_any_element()
+    }
+
+    /// A kept Project panel while its project's still to come (ProjectPane.swift:448): Loading… in its middle, as the
+    /// board's own, else why the projects couldn't load, with Try Again.
+    fn waiting_for(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let load = self.board.borrow().projects_load();
+        let state = match load {
+            ListLoad::Failed { why, offline } => self.load_failed(&why, offline, p, cx),
+            _ => self.loading(p),
+        };
+        div().size_full().flex().items_center().justify_center().child(state).into_any_element()
     }
 
     /// LoadingView (LoadStates.swift:159): "Loading…" in callout, secondary (no MarkLoader in Next yet).
@@ -1670,6 +1708,10 @@ impl ProjectsView {
     // MARK: keys
 
     fn key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
+        // waiting for its kept project: nothing to pick yet, so nothing it opens can replace
+        if self.waiting() {
+            return;
+        }
         if self.choosing() && self.choosing_key(e, cx) {
             return;
         }
@@ -1859,10 +1901,17 @@ impl Render for ProjectsView {
             self.grip = None;
         }
         let p = palette(cx).clone();
-        // "Which project?" stands alone in its panel, as ProjectChooser does: no header over it
+        if self.chooser && self.page == Page::List {
+            // the projects as the board has them now: "Which project?" lists those that came after it opened
+            self.projects = self.board.borrow().projects();
+        }
+        // "Which project?" stands alone in its panel, as ProjectChooser does, and so does a kept project's Loading…:
+        // no header over either
         let choosing = self.choosing();
-        let head = (!choosing).then(|| self.header(&p, cx));
+        let waiting = self.waiting();
+        let head = (!choosing && !waiting).then(|| self.header(&p, cx));
         let body = match (&self.page, self.tab) {
+            (Page::List, _) if waiting => self.waiting_for(&p, cx),
             (Page::List, _) if choosing => self.which(&p, cx),
             (Page::List, _) => self.list(&p, self.focus.is_focused(window), cx),
             (Page::Task(_), _) => self.detail(&p, cx),
@@ -1970,7 +2019,9 @@ impl Screen for ProjectsView {
             }
             i if (A_TAB0..A_TAB0 + 3).contains(&i) => self.set_tab(Tab::ALL[(i - A_TAB0) as usize], cx),
             i if (A_STOP0..A_STOP0 + 3).contains(&i) => self.set_stop([Stop::Week, Stop::Month, Stop::Quarter][(i - A_STOP0) as usize], cx),
-            i if (A_PICK0..A_PICK0 + 1000).contains(&i) => self.choose((i - A_PICK0) as usize, cx),
+            // only while it asks: a panel waiting for its kept project has no rows to pick
+            i if (A_PICK0..A_PICK0 + 1000).contains(&i) && self.choosing() => self.choose((i - A_PICK0) as usize, cx),
+            i if (A_PICK0..A_PICK0 + 1000).contains(&i) => return false,
             i if (A_PROJ0..A_PROJ0 + 100).contains(&i) => {
                 if let Some(key) = self.projects.get((i - A_PROJ0) as usize).map(|p| p.key.clone()) {
                     self.picked = (i - A_PROJ0) as usize;
@@ -2476,5 +2527,91 @@ mod tests {
         });
         assert_eq!(shown(cx, A_BACK), None, "no list behind it");
         assert_eq!(shown(cx, A_TAB0).as_deref(), Some("Board"));
+    }
+
+    /// A drawn "Which project?" on a fixture whose projects haven't come yet (Loading), the fixture kept to change
+    /// what the board has.
+    #[allow(clippy::type_complexity)]
+    fn waiting(
+        cx: &mut TestAppContext,
+    ) -> (Entity<ProjectsView>, std::rc::Rc<std::cell::RefCell<next_board::FixtureBoard>>, &mut gpui::VisualTestContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new().with_mode(next_board::FixtureMode::Empty)));
+        fixture.borrow_mut().loads.insert("projects".into(), ListLoad::Loading);
+        let board: SharedBoard = fixture.clone();
+        let (host, cx) = cx.add_window_view(|_, cx| Host(chooser(board, cx)));
+        let v = host.read_with(cx, |h, _| h.0.clone());
+        cx.update(|window, cx| window.focus(&v.read(cx).focus));
+        (v, fixture, cx)
+    }
+
+    /// A Project panel kept on a project the board hasn't got yet says it's loading it (ProjectPane.swift:448), not
+    /// "Which project?", and takes no keys meanwhile, so nothing picked there is replaced when its project opens; if the
+    /// projects can't load, it says why, with Try Again; once the board has it, it opens (as the panels' sync asks).
+    #[gpui::test]
+    fn a_kept_panel_waiting_for_its_project_says_its_loading_not_which_project(cx: &mut TestAppContext) {
+        let (v, fixture, cx) = waiting(cx);
+        let shown = |cx: &mut gpui::VisualTestContext, id: u64| {
+            cx.update(|window, cx| window.draw(cx).clear());
+            v.read_with(cx, |v, _| v.rects.borrow().contains_key(&id).then(|| v.meta[&id].label.clone()))
+        };
+        v.update(cx, |v, cx| v.open_project("VEL", cx));
+        v.read_with(cx, |v, _| {
+            assert_eq!(v.wants(), Some("VEL"), "it waits for its project");
+            assert_eq!(v.open_key(), None);
+            assert!(!v.choosing(), "not asking");
+        });
+        assert_eq!(shown(cx, A_LOAD).as_deref(), Some("Loading…"));
+        assert_eq!(shown(cx, A_WHICH), None, "no Which project? while it waits");
+        assert_eq!(shown(cx, A_FIND), None);
+        assert_eq!(shown(cx, A_HEAD), None, "no header over it");
+
+        // keys meanwhile do nothing: nothing's typed or picked; nor does VoiceOver's press on a row
+        cx.simulate_keystrokes("g t m enter down enter");
+        let press = accesskit::ActionRequest { action: A11yAction::Click, target_tree: accesskit::TreeId::ROOT, target_node: NodeId(A_PICK0), data: None };
+        v.update(cx, |v, cx| assert!(!v.act(&press, cx), "no row to press"));
+        v.read_with(cx, |v, _| {
+            assert_eq!(v.query(), "");
+            assert_eq!((v.open_key(), v.wants()), (None, Some("VEL")));
+        });
+
+        // the projects can't load: why, with Try Again, still no Which project?
+        fixture.borrow_mut().loads.insert("projects".into(), ListLoad::Failed { why: "The board isn't answering.".into(), offline: false });
+        assert_eq!(shown(cx, A_RETRY).as_deref(), Some("Try Again"));
+        assert_eq!(shown(cx, A_WHICH), None);
+
+        // the board has it now: asked again, it opens its board, with no list behind it, and wants nothing more
+        *fixture.borrow_mut() = next_board::FixtureBoard::new();
+        v.update(cx, |v, cx| v.open_project("VEL", cx));
+        v.read_with(cx, |v, _| assert_eq!((v.open_key(), v.wants()), (Some("VEL"), None)));
+        assert_eq!(shown(cx, A_TAB0).as_deref(), Some("Board"));
+        assert_eq!(shown(cx, A_BACK), None, "no list behind it");
+    }
+
+    /// Once the projects have loaded without the kept one, it asks "Which project?" with the projects that came since it
+    /// opened; one picked ends the wait, so the panels' sync doesn't open the kept one over it.
+    #[gpui::test]
+    fn loaded_without_its_kept_project_it_asks_and_a_pick_ends_the_wait(cx: &mut TestAppContext) {
+        let (v, fixture, cx) = waiting(cx);
+        let shown = |cx: &mut gpui::VisualTestContext, id: u64| {
+            cx.update(|window, cx| window.draw(cx).clear());
+            v.read_with(cx, |v, _| v.rects.borrow().contains_key(&id).then(|| v.meta[&id].label.clone()))
+        };
+        v.update(cx, |v, cx| v.open_project("GONE", cx));
+        assert_eq!(shown(cx, A_LOAD).as_deref(), Some("Loading…"));
+
+        *fixture.borrow_mut() = next_board::FixtureBoard::new();
+        assert_eq!(shown(cx, A_WHICH).as_deref(), Some(WHICH), "loaded without it: it asks");
+        v.read_with(cx, |v, _| {
+            assert!(v.choosing());
+            assert_eq!(v.wants(), Some("GONE"), "still its project, should it come");
+            assert_eq!(v.choices().len(), 5, "the fixture's 4 projects, come since it opened, then Add");
+        });
+        let first = v.read_with(cx, |v, _| v.choices()[0].key.clone());
+        cx.simulate_keystrokes("enter");
+        v.read_with(cx, |v, _| {
+            assert_eq!(v.open_key().map(str::to_string), first, "the one picked");
+            assert_eq!(v.wants(), None, "the wait's over");
+        });
     }
 }
