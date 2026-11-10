@@ -813,7 +813,9 @@ impl Screen for ThreadView {
             n.add_action(A11yAction::ScrollIntoView);
             n.add_action(A11yAction::Click);
             n.add_action(A11yAction::Focus);
-            n.set_selected(self.selected == Some(ix));
+            // selected as it's drawn: only while the posts have the keys (ThreadView.swift:168's postsFocused && selected);
+            // the pick stays for when they come back
+            n.set_selected(self.selected == Some(ix) && self.keys_here);
             if let Some(side) = self.ctx.board.borrow().pinned(&post.id) {
                 n.set_description(post::pin_words(side));
             }
@@ -974,6 +976,10 @@ impl Screen for ThreadView {
                     } else {
                         // a click or focus on a row selects it, which scrolls it into view
                         self.select(Some(i), cx);
+                        // pressed: the keys come here, so the pick shows (`keys_here`)
+                        if req.action == A11yAction::Click {
+                            self.ctx.emit(PostEvent::Pressed, cx);
+                        }
                     }
                     true
                 }
@@ -1398,6 +1404,42 @@ mod tests {
             assert!(v.item(last).is_some_and(|it| it.selected), "back: the mark again");
         });
         cx.update(|window, cx| window.draw(cx).clear());
+    }
+
+    /// VoiceOver hears a post as selected only while the posts have the keys, as the mark shows (ThreadView.swift:168's
+    /// postsFocused && selected), and a press on a post from the tree asks for the keys (`PostEvent::Pressed`).
+    #[gpui::test]
+    fn a_post_is_selected_to_voiceover_only_with_the_keys_and_a_press_asks_for_them(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        let pressed = Rc::new(std::cell::Cell::new(0));
+        let seen = pressed.clone();
+        view.update(cx, |v, _| {
+            v.on_event(move |e, _| {
+                if matches!(e, PostEvent::Pressed) {
+                    seen.set(seen.get() + 1);
+                }
+            })
+        });
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            view.update(cx, |_, cx| cx.notify());
+            cx.update(|window, cx| window.draw(cx).clear());
+        };
+        let selected = |cx: &mut gpui::VisualTestContext| {
+            view.read_with(cx, |v, cx| v.fragment(cx).nodes.iter().filter(|(_, n)| n.role() == Role::ListItem && n.is_selected() == Some(true)).count())
+        };
+        let last = view.read_with(cx, |v, _| v.posts.len() - 1);
+        view.update(cx, |v, cx| v.select(Some(last), cx));
+        draw(cx);
+        assert_eq!(selected(cx), 1, "the keys here: the pick is selected");
+        view.update(cx, |v, _| assert!(v.set_keys_here_in_draw(false)));
+        draw(cx);
+        assert_eq!(selected(cx), 0, "the keys elsewhere: nothing selected");
+        assert_eq!(view.read_with(cx, |v, _| v.selected()), Some(last), "the pick stays for when they come back");
+        // pressed from the tree: picked, and the keys asked for
+        assert!(view.update(cx, |v, cx| v.act(&click(A_OFF0 + (last - 1) as u64), cx)));
+        assert_eq!((view.read_with(cx, |v, _| v.selected()), pressed.get()), (Some(last - 1), 1), "picked, the keys asked for");
     }
 
     #[gpui::test]

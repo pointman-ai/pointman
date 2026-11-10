@@ -28,6 +28,9 @@ pub enum PostEvent {
     GoTo(String),
     /// a file tile: open it
     OpenFile(String),
+    /// a post pressed from the accessibility tree (VoiceOver's press): it's picked, and the keys come to these posts, as
+    /// a click on its panel brings them (a row tapped in ThreadView.swift focuses its posts)
+    Pressed,
 }
 
 /// A run of words on screen, for text selection across blocks (vel29-risks' check 2): which post and block, the

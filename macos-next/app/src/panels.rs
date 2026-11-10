@@ -672,6 +672,26 @@ impl Root {
         window.focus(&self.focus);
     }
 
+    /// A post pressed from the accessibility tree in `view`'s posts (VoiceOver's press): that thread panel takes the
+    /// keys, as a click on it does (`leaf`'s mouse down), and the post pressed is the keys' pick.
+    pub(super) fn press_in_posts(&mut self, view: gpui::EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        let is = |v: &Option<Entity<next_posts::ThreadView>>| v.as_ref().is_some_and(|v| v.entity_id() == view);
+        let key = if is(&self.posts_view) {
+            self.panels.active.clone()
+        } else {
+            self.panels.held.iter().find(|(_, p)| matches!(p, Panel::Thread(Some(s)) if is(&s.posts_view))).map(|(k, _)| k.clone())
+        };
+        let tile = key.and_then(|k| self.panels.tiles.leaves().iter().find(|t| t.content.key().as_deref() == Some(k.as_str())).map(|t| t.id));
+        if let Some(tile) = tile {
+            self.panels.tiles.focus(tile);
+        }
+        self.enter_panel(false, window, cx);
+        if let Some(v) = self.posts_view.clone().filter(|v| v.entity_id() == view) {
+            self.post_ix = v.read(cx).selected();
+        }
+        cx.notify();
+    }
+
     /// Makes a thread panel the active one: the window's posts and reply box go into the panel that had them, and this
     /// panel's become the window's; the list's selection follows its thread.
     pub(super) fn activate(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -1388,6 +1408,11 @@ impl Root {
                 },
             ),
             Some(Panel::Thread(Some(slot))) => {
+                // never the keys': the thread panel with them is the window's (`activate`), so this one's pick shows no
+                // mark and isn't Selected (ThreadView.swift:168), and stays for when they come back
+                if let Some(v) = &slot.posts_view {
+                    v.update(cx, |v, _| v.set_keys_here_in_draw(false));
+                }
                 let title = slot
                     .thread
                     .as_ref()
@@ -3043,10 +3068,17 @@ impl Root {
             next_ui::a11y::add_screen_for(cx, self.window_id, &v);
             let root = cx.weak_entity();
             let thread = t.clone();
+            let view = v.entity_id();
             v.update(cx, |v, _| {
                 v.on_event(move |e, cx| match e {
                     next_posts::ctx::PostEvent::Open(link) => {
                         let _ = root.update(cx, |r, cx| r.open_link(&link, cx));
+                    }
+                    next_posts::ctx::PostEvent::Pressed => {
+                        let _ = root.update(cx, |r, cx| {
+                            r.press_wanted = Some(view);
+                            cx.notify();
+                        });
                     }
                     next_posts::ctx::PostEvent::OpenSide(post) => {
                         let thread = thread.clone();
@@ -3555,6 +3587,54 @@ mod tests {
             Some(Panel::Thread(Some(slot))) => assert_eq!(slot.thread, first),
             _ => panic!("the first panel is a thread panel with its own views"),
         });
+    }
+
+    /// The keys' pick shows (its mark, and Selected to VoiceOver) only in the thread panel that has the keys
+    /// (ThreadView.swift:168's postsFocused): the other keeps its pick for when they come back, and a press on one of its
+    /// posts from the accessibility tree brings them there, as a click on it does.
+    #[gpui::test]
+    fn only_the_thread_panel_with_the_keys_shows_its_pick(cx: &mut TestAppContext) {
+        use next_ui::a11y::Screen;
+        use next_ui::accesskit::{Action, ActionRequest, NodeId, Role, TreeId};
+        let (root, cx) = open(cx);
+        cx.update(|window, cx| window.focus(&root.read(cx).focus));
+        // a post picked in the first thread, then a second thread panel on the right with the keys in its posts
+        cx.update(|window, cx| assert!(root.update(cx, |r, cx| r.run("thread.select_post", window, cx))));
+        draw(cx);
+        act(&root, cx, "panels.split_right");
+        let key = |k: &str| Keystroke::parse(k).unwrap();
+        cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&key("1"), window, cx)));
+        draw(cx);
+        root.update(cx, |r, _| r.open_item(1));
+        draw(cx);
+        cx.update(|window, cx| assert!(root.update(cx, |r, cx| r.run("thread.select_post", window, cx))));
+        draw(cx);
+        let (left, right) = root.read_with(cx, |r, _| {
+            let key = r.panels.tiles.leaves()[0].content.key().expect("the left panel");
+            let Some(Panel::Thread(Some(slot))) = r.panels.held.get(&key) else { panic!("the left panel has its own views") };
+            (slot.posts_view.clone().expect("its posts"), r.posts_view().expect("the window's posts"))
+        });
+        // (picked, its mark drawn, Selected in the tree)
+        let shows = |v: &Entity<next_posts::ThreadView>, cx: &mut VisualTestContext| {
+            v.read_with(cx, |v, cx| {
+                let mark = v.ctx().rects.borrow().get(&next_posts::post::A_MARK).is_some();
+                let selected = v.fragment(cx).nodes.iter().any(|(_, n)| n.role() == Role::ListItem && n.is_selected() == Some(true));
+                (v.selected().is_some(), mark, selected)
+            })
+        };
+        assert_eq!(shows(&right, cx), (true, true, true), "the right panel has the keys: its pick marked and selected");
+        assert_eq!(shows(&left, cx), (true, false, false), "the left panel keeps its pick, unmarked and not selected");
+
+        // a press on a post in the left panel: it takes the keys
+        let ix = left.read_with(cx, |v, _| v.posts().len() - 2);
+        let press = ActionRequest { action: Action::Click, target_tree: TreeId::ROOT, target_node: NodeId(next_posts::post::A_OFF0 + ix as u64), data: None };
+        assert!(left.update(cx, |v, cx| v.act(&press, cx)));
+        draw(cx);
+        draw(cx);
+        assert_eq!(root.read_with(cx, |r, _| r.posts_view().map(|v| v.entity_id())), Some(left.entity_id()), "the left panel is the window's");
+        assert_eq!((shows(&left, cx), left.read_with(cx, |v, _| v.selected())), ((true, true, true), Some(ix)), "pressed: marked, selected");
+        assert_eq!(root.read_with(cx, |r, _| r.post_ix), Some(ix), "the keys' pick");
+        assert_eq!(shows(&right, cx), (true, false, false), "the right keeps its pick, unmarked and not selected");
     }
 
     #[gpui::test]

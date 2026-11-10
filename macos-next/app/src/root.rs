@@ -219,6 +219,9 @@ pub struct Root {
     refs_deferred: Option<refs::Ref>,
     /// a link to a post in a side thread: (its thread, the side thread's post, the post), opened as the frame draws
     pub side_wanted: Option<(String, String, Option<String>)>,
+    /// a post pressed from the accessibility tree in this thread view's posts: its panel takes the keys as the frame
+    /// draws (`press_in_posts`)
+    pub press_wanted: Option<gpui::EntityId>,
     /// Jump To… (⌘K) while its sheet is up (jump.rs)
     pub jump: Option<jump::Jump>,
     jump_deferred: Option<jump::Item>,
@@ -335,6 +338,7 @@ impl Root {
             refs: None,
             refs_deferred: None,
             side_wanted: None,
+            press_wanted: None,
             jump: None,
             jump_deferred: None,
             sheet: None,
@@ -2066,6 +2070,9 @@ impl Render for Root {
         if let Some((thread, root, post)) = self.side_wanted.take() {
             self.open_side(&thread, &root, post.as_deref(), panels::SidePlace::Inside, false, window, cx);
         }
+        if let Some(view) = self.press_wanted.take() {
+            self.press_in_posts(view, window, cx);
+        }
         // side threads inside panels that show another thread now close
         self.keep_sides();
         if let Some(item) = self.jump_deferred.take() {
@@ -2419,10 +2426,17 @@ impl Root {
                 a11y::add_screen_for(cx, self.window_id, &v);
                 // a link tapped in a post opens here (the view only draws)
                 let root = cx.entity().downgrade();
+                let view = v.entity_id();
                 v.update(cx, |v, _| {
                     v.on_event(move |e, cx| match e {
                         next_posts::ctx::PostEvent::Open(link) => {
                             let _ = root.update(cx, |r, cx| r.open_link(&link, cx));
+                        }
+                        next_posts::ctx::PostEvent::Pressed => {
+                            let _ = root.update(cx, |r, cx| {
+                                r.press_wanted = Some(view);
+                                cx.notify();
+                            });
                         }
                         // a post's replies chip: its side thread inside the panel, as the frame draws
                         next_posts::ctx::PostEvent::OpenSide(post) => {
