@@ -1242,6 +1242,11 @@ impl Root {
             cx.notify();
             return true;
         }
+        // A or N on a selected post's open permission card (the Mac's cardKey: not keys.toml's)
+        if scope == "post" && !waiting && self.card_key(ks, cx) {
+            cx.notify();
+            return true;
+        }
         match self.keys.feed(&stroke, scope, several, false, now) {
             // Return in the sidebar (the Mac app's sidebarKey): a heading folds or unfolds, else as sidebar.open (a panel
             // row's panel, a place's list)
