@@ -52,7 +52,7 @@ fn todays_sections_in_your_order_drawn_with_their_nodes(cx: &mut TestAppContext)
         let f = v.fragment(cx);
         let label = |id: u64| f.nodes.iter().find(|(n, _)| n.0 == id).and_then(|(_, n)| n.label().map(str::to_string));
         assert_eq!(label(A_HEADER).as_deref(), Some("Today, Saturday 7 November"));
-        assert_eq!(label(A_SECTION0).as_deref(), Some("Rings"));
+        assert_eq!(label(A_SECTION0).as_deref(), Some("Summary"));
         assert_eq!(label(A_SECTION0 + 1).as_deref(), Some("Waiting on you"));
         assert_eq!(label(A_SECTION0 + 2).as_deref(), Some("Todos"));
         assert_eq!(label(A_SECTION0 + 3).as_deref(), Some("Done today"));
