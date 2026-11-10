@@ -150,7 +150,7 @@ fn row_symbol(kind: Kind) -> &'static str {
         Kind::Pinned => "pin",
         Kind::Workflows => "arrow.triangle.branch",
         Kind::Extensions => "puzzlepiece.extension",
-        Kind::Traces => "square.on.square",
+        Kind::Traces | Kind::Pane(_) => "square.on.square",
     }
 }
 
@@ -483,6 +483,20 @@ pub enum Kind {
     Workflows,
     Extensions,
     Traces,
+    /// one of the panes the board lists, by its place in that list, in a panel of its own (VEL-89; PanelChooser's menu
+    /// panes, after its kinds)
+    Pane(u16),
+}
+
+/// A row of What goes here?: its number, what it puts in the panel, its title, why it can't go here yet if it can't,
+/// and a dim word after the title (a pane's extension, as PanelChooser's menu rows have).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    pub n: usize,
+    pub kind: Kind,
+    pub title: SharedString,
+    pub why: Option<&'static str>,
+    pub detail: Option<SharedString>,
 }
 
 /// What goes here?'s rows, in the Mac app's order (PanelsView.swift's PanelChooser: its kinds, Inbox's lists beside
@@ -1082,6 +1096,11 @@ impl Root {
             }
             Kind::Inbox => Panel::Inbox,
             Kind::NeedsYou => Panel::NeedsYou,
+            // a pane the board lists, kept as Swift's spec with its id
+            Kind::Pane(i) => {
+                let pane = self.board.borrow().panes().into_iter().nth(i as usize)?;
+                self.pane_panel(next_panes::one::spec_of(&pane), None, cx)
+            }
             _ => return None,
         };
         Some(panel)
@@ -1120,13 +1139,35 @@ impl Root {
         true
     }
 
+    /// What goes here?'s rows for what's typed: its kinds (`Panels::rows`), then each pane the board lists (not closed),
+    /// numbered on after them, its extension beside it; the best match first, the list's order among equals.
+    pub fn picker_rows(&self, query: &str) -> Vec<Row> {
+        let q = query.trim().to_lowercase();
+        let mut found: Vec<(u8, Row)> = ROWS
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (k, t, why))| match_score(t, &q).map(|s| (s, Row { n: i + 1, kind: *k, title: (*t).into(), why: *why, detail: None })))
+            .collect();
+        // numbered on after the kinds, as the board lists them (a closed one has no row, nor a number)
+        let panes = self.board.borrow().panes();
+        for (j, (i, pane)) in panes.iter().enumerate().filter(|(_, p)| !next_panes::content::is_closed(p)).enumerate() {
+            let title = next_panes::content::title(pane);
+            let ext = pane.extension.as_option().map(|e| e.id.clone()).unwrap_or_default();
+            let Some(score) = match_score(&title, &q).max(match_score(&ext, &q)) else { continue };
+            let detail = (!ext.is_empty() && !title.to_lowercase().starts_with(&ext.to_lowercase())).then(|| ext.into());
+            found.push((score, Row { n: ROWS.len() + 1 + j, kind: Kind::Pane(i as u16), title: title.into(), why: None, detail }));
+        }
+        found.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.n.cmp(&b.1.n)));
+        found.into_iter().map(|(_, r)| r).collect()
+    }
+
     /// A key while an empty panel's picker has the keys: its number picks a row, ↑ ↓ (⌃P ⌃N) move, ↩ picks, typing finds,
     /// ⌫ takes a letter back, Esc clears what's typed and then closes the panel. None: not the picker's (a ⌘ key, a
     /// sequence of the window's).
     pub(super) fn picker_key(&mut self, stroke: &Stroke, ks: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) -> Option<bool> {
         let tile = self.panels.tiles.focused;
         let picker = self.panels.pickers.entry(tile).or_default().clone();
-        let rows = Panels::rows(&picker.query);
+        let rows = self.picker_rows(&picker.query);
         let plain = ks.modifiers.number_of_modifiers() == 0 || (ks.modifiers.shift && ks.modifiers.number_of_modifiers() == 1);
         let ctrl_only = ks.modifiers.control && ks.modifiers.number_of_modifiers() == 1;
         let set = |r: &mut Root, p: Picker| {
@@ -1139,8 +1180,8 @@ impl Root {
             "up" if plain => set(self, Picker { at: (picker.at + n - 1) % n, ..picker }),
             "p" if ctrl_only => set(self, Picker { at: (picker.at + n - 1) % n, ..picker }),
             "enter" if plain => {
-                if let Some((_, kind, _, _)) = rows.get(picker.at) {
-                    self.pick(*kind, window, cx);
+                if let Some(row) = rows.get(picker.at) {
+                    self.pick(row.kind, window, cx);
                 }
             }
             "escape" if plain => {
@@ -1162,8 +1203,8 @@ impl Root {
                     _ => String::new(),
                 });
                 if let Some(d) = typed.parse::<usize>().ok().filter(|d| (1..=9).contains(d)) {
-                    if let Some((_, kind, _, _)) = rows.get(d - 1) {
-                        self.pick(*kind, window, cx);
+                    if let Some(row) = rows.get(d - 1) {
+                        self.pick(row.kind, window, cx);
                     }
                 } else if !typed.is_empty() && !typed.chars().any(char::is_control) {
                     set(self, Picker { query: format!("{}{typed}", picker.query), at: 0 });
@@ -2234,7 +2275,7 @@ impl Root {
         // KeyPicker's look: a 30 pt field on a faint chip, then 30 pt rows, each with its number's badge; the row Return
         // picks in the accent (22%, its edge at 60%), the others faint; one that can't go here at half, why at its end
         let mut list = div().flex().flex_col().gap(pt(Space::XS));
-        for (pos, (n, kind, title, why)) in Panels::rows(&picker.query).into_iter().enumerate() {
+        for (pos, Row { n, kind, title, why, detail }) in self.picker_rows(&picker.query).into_iter().enumerate() {
             let on = pos == picker.at;
             let badge = div()
                 .flex()
@@ -2276,6 +2317,19 @@ impl Root {
                             .flex()
                             .items_center()
                             .child(div().flex_none().whitespace_nowrap().child(title))
+                            // a pane's extension, dim, as PanelChooser's menu rows' detail
+                            .children(detail.map(|d| {
+                                div()
+                                    .flex_initial()
+                                    .min_w_0()
+                                    .ml(pt(Space::S))
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .typed(TypeStyle::Caption, &p)
+                                    .text_color(p.dim)
+                                    .child(d)
+                            }))
                             .child(div().flex_1().min_w(pt(Space::S)))
                             .children(why.map(|w| {
                                 div()
@@ -2509,13 +2563,14 @@ impl Root {
                         focus = Some(NodeId(panel_node(id, P_FIELD)));
                     }
                 }
-                for (pos, (num, _, title, why)) in Panels::rows(&picker.query).into_iter().enumerate().take(P_ROWS as usize) {
+                for (pos, Row { n: num, title, why, detail, .. }) in self.picker_rows(&picker.query).into_iter().enumerate().take(P_ROWS as usize) {
                     let rid = panel_node(id, P_ROW0 + pos as u64);
                     let Some(r) = rects.get(&rid) else { continue };
                     let mut row = Node::new(Role::ListItem);
-                    row.set_label(match why {
-                        Some(w) => format!("{num} {title}: {w}"),
-                        None => format!("{num} {title}"),
+                    row.set_label(match (why, detail) {
+                        (Some(w), _) => format!("{num} {title}: {w}"),
+                        (None, Some(d)) => format!("{num} {title}, {d}"),
+                        (None, None) => format!("{num} {title}"),
                     });
                     row.set_selected(pos == picker.at);
                     row.add_action(A11yAction::Click);
@@ -3053,9 +3108,9 @@ impl Root {
             }
             p if (P_ROW0..P_ROW0 + P_ROWS).contains(&p) => {
                 let query = self.panels.pickers.get(&tile).map(|p| p.query.clone()).unwrap_or_default();
-                let Some((_, kind, _, _)) = Panels::rows(&query).into_iter().nth((p - P_ROW0) as usize) else { return false };
+                let Some(row) = self.picker_rows(&query).into_iter().nth((p - P_ROW0) as usize) else { return false };
                 self.panels.tiles.focus(tile);
-                self.pick(kind, window, cx)
+                self.pick(row.kind, window, cx)
             }
             _ => false,
         }
@@ -3844,6 +3899,40 @@ mod tests {
         assert_eq!(again, Some(serde_json::json!({"kind": "pane", "thread": 28818,
             "pane": {"extension": "github", "open": "view", "target": {}, "id": "pane_2"}})), "kept as Swift wrote it, the pane's id beside");
         let _ = std::fs::remove_file(&file);
+    }
+
+    /// What goes here? lists each pane the board has after its kinds, as PanelChooser lists extensions' menu panes, its
+    /// extension dim beside it where its title doesn't say it; typing finds one, and ↩ puts it in the panel on its own.
+    #[gpui::test]
+    fn what_goes_here_lists_each_pane_and_picks_one_into_a_panel_of_its_own(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        act(&root, cx, "panels.split_right");
+        root.read_with(cx, |r, _| {
+            let rows = r.picker_rows("");
+            assert_eq!(rows.len(), ROWS.len() + 6, "the kinds, then the fixture's six panes");
+            let panes: Vec<(usize, String, Option<String>)> =
+                rows.iter().filter(|r| matches!(r.kind, Kind::Pane(_))).map(|r| (r.n, r.title.to_string(), r.detail.as_ref().map(|d| d.to_string()))).collect();
+            assert_eq!(panes[0], (ROWS.len() + 1, "Linear".into(), None), "numbered on after the kinds; Linear's name says its extension");
+            assert_eq!(panes[2], (ROWS.len() + 3, "VEL-29 plan".into(), Some("spacesheep".into())));
+            let found = r.picker_rows("plan");
+            assert_eq!(found[0].title.as_ref(), "VEL-29 plan", "typing finds a pane by its name");
+            assert!(r.picker_rows("youtube").iter().any(|r| r.title.as_ref() == "Demo cut"), "or by its extension");
+        });
+        let key = |k: &str| Keystroke::parse(k).unwrap();
+        for k in ["r", "e", "l", "e", "a", "s", "e", "enter"] {
+            cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&key(k), window, cx)));
+        }
+        draw(cx);
+        root.read_with(cx, |r, cx| match r.panels.focused_panel() {
+            Some(Panel::Pane(v, None)) => {
+                assert_eq!(v.read(cx).shown_pane().and_then(|p| p.id.as_deref()), Some("pane_6"), "Release 18, on its own");
+                assert_eq!(v.read(cx).spec().and_then(|s| s.get("extension").cloned()), Some(serde_json::json!("release")));
+            }
+            _ => panic!("a pane panel"),
+        });
+        let window = root.read_with(cx, |r, _| r.window_id);
+        let named = cx.update(|_, cx| next_ui::a11y::nodes(cx, window).iter().any(|(_, n)| n.label() == Some("Panel: Release 18")));
+        assert!(named, "named for its pane in the window's tree");
     }
 
     /// An agent's pane (open_pane: a layout's spec) opens in a panel of its own beside the thread it came from, as Swift's
