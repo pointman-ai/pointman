@@ -1733,7 +1733,8 @@ impl Root {
             Row::Heading { title, folded, .. } => base
                 .pl(pt(Shell::CHANNEL_LEAD))
                 .gap(pt(Shell::HEADING_GAP))
-                .child(div().flex_1().min_w_0().truncate().typed(TypeStyle::Label, &p).text_color(p.dim).child(label(title)))
+                // its capitals spaced out as Swift's label style has them (0.14 em: `tracked`)
+                .child(div().flex_1().min_w_0().overflow_hidden().text_color(p.dim).child(next_theme::tokens::tracked(&label(title), TypeStyle::Label, &p)))
                 .child(chevron(*folded))
                 .into_any_element(),
             Row::Item { place, title, badge, tone, icon, indent, new, mentions } => {

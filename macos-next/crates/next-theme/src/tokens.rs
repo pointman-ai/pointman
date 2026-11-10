@@ -295,7 +295,7 @@ impl TypeStyle {
         self.line_height().unwrap_or_else(|| natural(p))
     }
 
-    /// letter spacing in em (Type.swift's tracking). GPUI draws none yet: kept so a view can see what Swift has.
+    /// letter spacing in em (Type.swift's tracking). GPUI's text draws none: `tracked` lays a mono style's out with it.
     pub fn tracking(self) -> f32 {
         match self {
             TypeStyle::LargeTitle => -0.045,
@@ -335,6 +335,24 @@ pub fn label(text: &str) -> String {
 /// Brand v2's typefaces (Type.swift `Typeface`), built in from ios/Fonts.
 pub const SANS: &str = "Geist";
 pub const MONO: &str = "Geist Mono";
+
+/// Geist Mono's advance, every character's, in em
+pub const MONO_ADVANCE: f32 = 0.6;
+
+/// Words in a mono style with its tracking (Type.swift's `tracking`: a label's capitals spaced out, CHANNELS, PROJECTS),
+/// which GPUI's text doesn't draw: each character in a cell of the face's advance plus the tracking, the gap after it, as
+/// Core Text's kern puts it. Only for a mono style (every character the same width), so the cells are exact.
+pub fn tracked(text: &str, style: TypeStyle, p: &Palette) -> gpui::Div {
+    use gpui::{ParentElement, div};
+    let cell = (MONO_ADVANCE + style.tracking()) * style.size();
+    div()
+        .flex()
+        .flex_none()
+        .overflow_hidden()
+        .typed(style, p)
+        .whitespace_nowrap()
+        .children(text.chars().map(|c| div().flex_none().w(pt(cell)).child(c.to_string())))
+}
 
 /// The theme's sky behind everything, top to bottom (Looks.swift SkyBackground: its first stop to its last).
 pub fn sky(p: &Palette) -> Background {
