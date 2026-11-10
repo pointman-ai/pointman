@@ -4628,15 +4628,22 @@ fn g_search_bar_where_and_what(cx: &mut TestAppContext) {
     assert!(s.read(|r| !r.search_shown()) && !s.nodes().iter().any(|(i, _)| *i == A_THREADS), "the bar closed: Files alone again");
 }
 
-/// The ⌘K bar with nothing typed (VEL-75 b, as Jump To's sheet listed before you typed): ⌘K puts the keys in it (its
+/// The ⌘K bar with nothing typed (VEL-75 b, as Jump To's sheet listed before you typed): while it has the keys, no
+/// column draws the keys edge (Esc gives the sidebar its edge back). ⌘K puts the keys in it (its
 /// focus ring needs a key window, which a test's isn't: the stills show it), and the list column has Go to alone: the Inbox first (↩ goes there), then channels with something
 /// new; ⌘K ↓ ↓ ↩ goes to the first channel with something new and closes it. ⌘K then Esc closes it and the place's
 /// list is back. A click into the bar from the reply box, then Esc, gives the keys back to the reply box, as ⌘K does.
 #[gpui::test]
 fn g_search_empty_bar_goes_to(cx: &mut TestAppContext) {
     use pointman_next::root::jump::Target;
-    use pointman_next::root::search::{A_SEARCH_FIELD, A_SEARCH_GO, A_SEARCH_KEYS};
+    use pointman_next::root::search::{A_SEARCH_FIELD, A_SEARCH_GO, A_SEARCH_KEYS, PAUSE};
     let mut s = harness::open(cx);
+    // the keys show in one place at a time: the sidebar's edge at launch; none while the bar has them; back on Esc
+    assert_eq!(s.read(|r| r.keys_edge()), Some(Area::Sidebar), "at launch: the sidebar's keys edge");
+    s.press("cmd+k");
+    assert_eq!(s.read(|r| r.keys_edge()), None, "⌘K: no column's keys edge while the bar has the keys");
+    s.press("escape");
+    assert_eq!(s.read(|r| r.keys_edge()), Some(Area::Sidebar), "Esc: the keys back in the sidebar, edge and all");
     s.press("cmd+k");
     assert_eq!(s.focused().0, A_SEARCH_FIELD, "⌘K: the empty bar has the keys");
     assert!(s.read(|r| r.search_shown() && !r.searching()), "Go to alone, nothing typed");
@@ -4674,6 +4681,67 @@ fn g_search_empty_bar_goes_to(cx: &mut TestAppContext) {
     assert!(s.read(|r| r.search_shown()), "and Go to is up");
     s.press("escape");
     assert!(s.typing(), "Esc on the empty bar: the reply box has the keys again");
+    // the pick keeps the accent while the bar has the keys in the key window, as Spotlight's and Open Quickly's do:
+    // ⌘K and words, ↓ onto a result, Esc back to the bar; the highlight only once the window isn't key
+    s.cx.update(|window, _| window.activate_window());
+    s.draw();
+    s.press("cmd+k");
+    s.type_text("release");
+    s.cx.executor().advance_clock(PAUSE * 2);
+    s.draw();
+    assert!(s.read(|r| r.search_pick_lit()), "⌘K and words in the key window: Go to's next row in the accent");
+    s.press("down");
+    assert_eq!(s.area(), Area::List, "↓: the column has the keys");
+    let rows = s.read(|r| r.search.go.len() + r.search.rows().len());
+    for _ in 0..rows {
+        if s.read(|r| r.search.picked.is_some()) {
+            break;
+        }
+        s.press("down");
+    }
+    let picked = s.read(|r| r.search.picked);
+    assert!(picked.is_some(), "↓ onto a result: {rows} rows");
+    assert!(s.read(|r| r.search_pick_lit()), "⌘K ↓: the picked result in the accent");
+    s.press("escape");
+    assert_eq!(s.focused().0, A_SEARCH_FIELD, "Esc in the column: the bar has the keys back");
+    assert_eq!(s.read(|r| r.search.picked), picked, "and the result stays picked, where ↩ in the column goes");
+    assert!(s.read(|r| r.search_pick_lit()), "in the accent, not the highlight, while the bar has the keys");
+    assert_eq!(s.read(|r| r.keys_edge()), None, "with no column's keys edge");
+    s.cx.deactivate_window();
+    s.draw();
+    assert!(s.read(|r| !r.search_pick_lit()), "the window not key: the pick in the highlight");
+}
+
+/// The thread panel's keys mark (its edge in the chrome) goes while the ⌘K bar has the keys and comes back with them on
+/// Esc, as the columns' keys edge does: one panel, then two (the bar at the list column's top). The keys start in the
+/// posts.
+#[gpui::test]
+fn g_search_bar_takes_the_panels_mark(cx: &mut TestAppContext) {
+    use pointman_next::root::search::A_SEARCH_FIELD;
+    let mut s = harness::open(cx);
+    in_the_posts(&mut s, 1);
+    let lone = s.focused_panel();
+    assert_eq!(s.read(|r| r.marked_panel()), Some(lone), "the posts have the keys: their panel's mark");
+    s.press("cmd+k");
+    assert_eq!(s.focused().0, A_SEARCH_FIELD, "⌘K: the bar has the keys");
+    assert_eq!(s.read(|r| r.marked_panel()), None, "and no panel's mark while it has them");
+    assert_eq!(s.read(|r| r.keys_edge()), None, "nor a column's keys edge");
+    s.press("escape");
+    assert!(!s.typing() && s.area() == Area::Thread, "Esc on the empty bar: the posts have the keys again");
+    assert_eq!(s.read(|r| r.marked_panel()), Some(lone), "and their panel's mark is back");
+    // two panels: ⌃W v, ⌃W h back to the thread's
+    s.press("ctrl+w>v");
+    s.press("ctrl+w>h");
+    let two = s.panels();
+    assert_eq!(two.len(), 2, "⌃W v: two panels");
+    assert_eq!((s.focused_panel(), s.area()), (two[0], Area::Thread), "⌃W h: the thread's panel has the keys");
+    assert_eq!(s.read(|r| r.marked_panel()), Some(two[0]), "its mark");
+    s.press("cmd+k");
+    assert_eq!(s.focused().0, A_SEARCH_FIELD, "⌘K: the bar at the list column's top has the keys");
+    assert_eq!(s.read(|r| r.marked_panel()), None, "and neither panel is marked");
+    s.press("escape");
+    assert_eq!(s.area(), Area::Thread, "Esc: the thread's panel has the keys again");
+    assert_eq!(s.read(|r| r.marked_panel()), Some(two[0]), "marked again");
 }
 
 /// keys-smoke-ax.sh's g_panels_terminal_by_keys: ⌃W v and 4 make a terminal panel at Open a terminal, with the keys on
