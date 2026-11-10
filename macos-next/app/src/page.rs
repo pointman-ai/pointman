@@ -333,7 +333,7 @@ mod tests {
 
     #[gpui::test]
     fn a_page_panel_keeps_what_swift_keeps_and_names_itself_by_its_host(cx: &mut gpui::TestAppContext) {
-        cx.update(next_theme::init_for_tests);
+        cx.update(|cx| next_theme::install(cx, "day"));
         let spec = json!({"kind": "page", "url": "https://github.com/pointman-ai/pointman/pull/42", "thread": "thr_28818", "opened_by": "velocity", "state": {"anchor": "files"}});
         let s = PageSpec::of(spec.as_object().unwrap()).expect("a web link");
         let v = cx.new(|cx| PagePanel::new(s, cx));

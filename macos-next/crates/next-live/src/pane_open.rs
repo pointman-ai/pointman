@@ -108,7 +108,7 @@ mod tests {
                 ("POST", "/v1/workspaces/ws_1/panes") if body["extension"]["id"] == "linear" => {
                     (200, json!({"pane": {"id": "pane_12", "extension": {"id": "linear"}, "open": "board", "state": "STATE_OPENING"}}))
                 }
-                ("POST", "/v1/workspaces/ws_1/panes") => (422, json!({"code": "invalid_request", "message": "no machine runs nope"})),
+                ("POST", "/v1/workspaces/ws_1/panes") => (422, json!({"error": {"code": "invalid_request", "message": "no machine runs nope"}})),
                 _ => (200, json!({})),
             }
         })
