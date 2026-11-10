@@ -4712,6 +4712,38 @@ fn g_search_empty_bar_goes_to(cx: &mut TestAppContext) {
     assert!(s.read(|r| !r.search_pick_lit()), "the window not key: the pick in the highlight");
 }
 
+/// The thread panel's keys mark (its edge in the chrome) goes while the ⌘K bar has the keys and comes back with them on
+/// Esc, as the columns' keys edge does: one panel, then two (the bar at the list column's top). The keys start in the
+/// posts.
+#[gpui::test]
+fn g_search_bar_takes_the_panels_mark(cx: &mut TestAppContext) {
+    use pointman_next::root::search::A_SEARCH_FIELD;
+    let mut s = harness::open(cx);
+    in_the_posts(&mut s, 1);
+    let lone = s.focused_panel();
+    assert_eq!(s.read(|r| r.marked_panel()), Some(lone), "the posts have the keys: their panel's mark");
+    s.press("cmd+k");
+    assert_eq!(s.focused().0, A_SEARCH_FIELD, "⌘K: the bar has the keys");
+    assert_eq!(s.read(|r| r.marked_panel()), None, "and no panel's mark while it has them");
+    assert_eq!(s.read(|r| r.keys_edge()), None, "nor a column's keys edge");
+    s.press("escape");
+    assert!(!s.typing() && s.area() == Area::Thread, "Esc on the empty bar: the posts have the keys again");
+    assert_eq!(s.read(|r| r.marked_panel()), Some(lone), "and their panel's mark is back");
+    // two panels: ⌃W v, ⌃W h back to the thread's
+    s.press("ctrl+w>v");
+    s.press("ctrl+w>h");
+    let two = s.panels();
+    assert_eq!(two.len(), 2, "⌃W v: two panels");
+    assert_eq!((s.focused_panel(), s.area()), (two[0], Area::Thread), "⌃W h: the thread's panel has the keys");
+    assert_eq!(s.read(|r| r.marked_panel()), Some(two[0]), "its mark");
+    s.press("cmd+k");
+    assert_eq!(s.focused().0, A_SEARCH_FIELD, "⌘K: the bar at the list column's top has the keys");
+    assert_eq!(s.read(|r| r.marked_panel()), None, "and neither panel is marked");
+    s.press("escape");
+    assert_eq!(s.area(), Area::Thread, "Esc: the thread's panel has the keys again");
+    assert_eq!(s.read(|r| r.marked_panel()), Some(two[0]), "marked again");
+}
+
 /// keys-smoke-ax.sh's g_panels_terminal_by_keys: ⌃W v and 4 make a terminal panel at Open a terminal, with the keys on
 /// its first row; 1 opens the board's first terminal there, and the panel's name in the tree says which
 #[gpui::test]
