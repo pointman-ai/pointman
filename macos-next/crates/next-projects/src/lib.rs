@@ -271,6 +271,8 @@ pub struct ProjectsView {
     card_only: bool,
     /// dd-tasks: the card's open menu, its state pill's or ⋯ (card.rs)
     card_menu: Option<card::CardMenu>,
+    /// dd-tasks: ⎋ in the comment box: the card takes the keys back at the next draw (comments.rs)
+    keys_back: bool,
 }
 
 /// The screen: the projects list.
@@ -309,6 +311,7 @@ pub fn view(board: SharedBoard, cx: &mut App) -> Entity<ProjectsView> {
             comments: None,
             card_only: false,
             card_menu: None,
+            keys_back: false,
         }
     })
 }
@@ -1826,6 +1829,10 @@ impl Render for ProjectsView {
         forget(&self.rects, A_ROOT..A_END);
         self.meta.clear();
         a11y::request(window, cx);
+        // dd-tasks: ⎋ in the comment box gives the keys back to the card (comments.rs)
+        if std::mem::take(&mut self.keys_back) {
+            window.focus(&self.focus);
+        }
         if self.grip.is_some() && !cx.has_active_drag() {
             self.grip = None;
         }

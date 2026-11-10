@@ -76,6 +76,12 @@ impl ProjectsView {
             cx.notify();
         })
         .detach();
+        // ⎋ with no list open: the keys go back to the card, the draft kept (as a thread's box gives them to its posts)
+        cx.subscribe(&reply, |v: &mut ProjectsView, _, _: &next_reply::Left, cx| {
+            v.keys_back = true;
+            cx.notify();
+        })
+        .detach();
         cx.emit(CommentEvent::Made(reply.clone()));
         self.comments = Some(Comments { task: t.id.clone(), at, reply: reply.clone(), ctx: None });
         reply
@@ -198,7 +204,10 @@ mod tests {
     /// A drawn window on the fixture's VEL-40 (no comments yet), the fixture kept to see what's asked of core, and what
     /// the card told the app.
     fn card(cx: &mut TestAppContext) -> (Entity<ProjectsView>, Rc<RefCell<FixtureBoard>>, Rc<RefCell<Vec<String>>>, &mut VisualTestContext) {
-        cx.update(|cx| next_theme::install(cx, "night"));
+        cx.update(|cx| {
+            next_theme::install(cx, "night");
+            next_ui::text_input::bind_keys(cx);
+        });
         let fixture = Rc::new(RefCell::new(FixtureBoard::new()));
         let board: SharedBoard = fixture.clone();
         let (host, cx) = cx.add_window_view(|_, cx| Host(crate::view(board, cx)));
@@ -359,6 +368,8 @@ mod tests {
         assert!(cx.update(|window, cx| v.read(cx).typing_comment(window, cx)));
         cx.simulate_keystrokes("escape");
         v.read_with(cx, |v, _| assert!(matches!(v.page, crate::Page::Task(_)), "still on the card"));
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert!(cx.update(|window, cx| !v.read(cx).typing_comment(window, cx) && v.read(cx).focus.is_focused(window)), "the card has the keys back");
         // with the card's own keys, ⎋ goes back to the board
         cx.update(|window, cx| window.focus(&v.read(cx).focus));
         cx.simulate_keystrokes("escape");
