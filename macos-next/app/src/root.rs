@@ -5152,6 +5152,15 @@ mod tests {
         assert_eq!((shown[0].0.as_str(), shown[0].1.as_str()), ("velocity", "Velocity"));
         assert_eq!(serde_json::Value::Object(shown[0].2.clone()), serde_json::json!({"kind": "profile", "handle": "velocity"}));
         assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"), "the thread stays beside it");
+        // in the window's tree: who it is, and their posts, each a row a click opens
+        let tree = vcx.update(|window, cx| {
+            window.draw(cx).clear();
+            a11y::nodes(cx, window.window_handle().window_id())
+        });
+        let label = |id: u64| tree.iter().find(|(n, _)| n.0 == id).and_then(|(_, n)| n.label().map(str::to_string));
+        assert_eq!(label(panels::task_panels::profile::A_PROFILE).as_deref(), Some("Profile: Velocity"));
+        assert!(label(panels::task_panels::profile::A_NAME).is_some_and(|l| l.starts_with("Velocity, @velocity")), "{:?}", label(panels::task_panels::profile::A_NAME));
+        assert!(label(panels::task_panels::profile::A_POST0).is_some(), "a post's row");
         tap(&root, vcx, "pm:member:velocity");
         assert_eq!(profiles(&root, vcx).len(), 1, "the same panel, forward");
         tap(&root, vcx, "pm:member:james");

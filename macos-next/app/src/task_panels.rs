@@ -309,6 +309,7 @@ impl Root {
     /// A profile's view: a post's link or reaction goes as any post's does, and a post opens where it is.
     pub(super) fn profile_view(&mut self, handle: &str, cx: &mut Context<Self>) -> Entity<ProfileView> {
         let v = cx.new(|cx| ProfileView::new(self.board.clone(), handle, cx));
+        next_ui::a11y::add_screen_for(cx, self.window_id, &v);
         cx.subscribe(&v, |r: &mut Root, _, e: &ProfileEvent, cx| match e {
             ProfileEvent::Open(link) | ProfileEvent::Post(next_posts::ctx::PostEvent::Open(link)) => {
                 r.open_link(link, cx);
