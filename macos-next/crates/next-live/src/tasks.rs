@@ -85,6 +85,7 @@ mod tests {
                 ("GET", "/v1/workspaces/ws_1/projects") => (200, json!({"projects": [{"id": "project_1", "key": "VEL"}]})),
                 ("GET", "/v1/workspaces/ws_1/tasks") => (200, json!({"tasks": [task("task_40", "VEL-40", None), task("task_41", "VEL-41", Some("thr_43983"))]})),
                 ("GET", _) => (200, json!({})),
+                ("POST", r) if r.ends_with(":transition") => (200, json!({"task": task("task_40", "VEL-40", None), "move": {"id": "move_1"}})),
                 ("POST", r) if r.ends_with(":discuss") => {
                     if *refuse.lock().unwrap() {
                         return (403, json!({"error": {"code": "permission_denied", "message": "not yours to discuss"}}));
@@ -151,6 +152,22 @@ mod tests {
         let w = writes(&seen);
         assert_eq!(w.iter().filter(|(r, _)| r.ends_with(":discuss")).count(), 1, "one thread: {w:?}");
         assert_eq!(w.len(), 3);
+    }
+
+    /// Every column a card can be moved to goes as its category's word (Swift's ProjectColumn raw values), which core's
+    /// TransitionTask takes for every kind of task: its `state_for` matches a state's name, then a category, and the
+    /// built-in task, bug and feature all have a state in each of the six (src/messageboard/projects/model.py's
+    /// STATES_TASK; checked against core's own code for VEL-86). A kind's own state names never go out.
+    #[test]
+    fn each_column_goes_to_core_as_the_category_every_kind_takes() {
+        let (mut b, seen) = board(Writes::All, false);
+        for (name, _) in next_board::STATES {
+            b.move_task("VEL-40", name).expect("a column");
+        }
+        until("the six moves", || writes(&seen).len() == 6);
+        let to: Vec<String> = writes(&seen).iter().map(|(_, b)| b["to"].as_str().unwrap_or_default().to_string()).collect();
+        assert_eq!(to, ["triage", "backlog", "todo", "active", "review", "done"]);
+        assert!(writes(&seen).iter().all(|(r, _)| r == "/v1/workspaces/ws_1/tasks/task_40:transition"));
     }
 
     /// Core turning the thread down: its words, no post, and the task still has no thread.

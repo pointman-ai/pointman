@@ -1476,6 +1476,8 @@ impl FixtureBoard {
         FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), mac_updates: true, config_device: Some("mac-m4".into()),
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, posts_coming: vec![], in_view: Default::default(), media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
             machines: Default::default(), controlled: controlled_from_env(), today_unread: false, status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default(), extensions: settings_fixture::extensions(), wf: Default::default(), loads: Default::default(), searched: vec![] }
+            // dd-tasks: VEL-37's comments (tasks.rs)
+            .with_task_comments()
     }
 
     /// A list's load as a test set it (`loads`), else Loaded.

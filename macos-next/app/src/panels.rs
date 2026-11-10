@@ -30,6 +30,9 @@ use crate::terminals::{self, PanelEvent, TerminalPanel};
 /// side threads, inside their thread's panel or in panels of their own (a child of this module)
 #[path = "sides.rs"]
 pub mod sides;
+/// dd-tasks: task and file panels (a child of this module)
+#[path = "task_panels.rs"]
+pub mod task_panels;
 pub use sides::{Side, SidePlace};
 
 /// the panels' node ids: 40_000 to 49_999. A panel's: 40_100 + 40 a place (its tile id mod 200) + one of these
@@ -105,6 +108,7 @@ fn panel_symbol(panel: Option<&Panel>) -> &'static str {
         Some(Panel::Inbox) => "tray",
         Some(Panel::NeedsYou) => "hand.point.up.left",
         Some(Panel::Kept(c)) => kind_symbol(c.get("kind").and_then(|k| k.as_str()).unwrap_or_default()),
+        Some(Panel::Card(c)) => c.symbol(),
     }
 }
 
@@ -535,6 +539,8 @@ pub enum Panel {
     /// a panel the Mac app left that Next can't show yet (a terminal, a file, a page…): kept as it came, so saving the
     /// window doesn't lose it
     Kept(Map<String, Value>),
+    /// dd-tasks: a task's card, or a file (task_panels.rs)
+    Card(task_panels::Card),
 }
 
 /// An empty panel's picker: what's typed in its field, and the row it's on.
@@ -672,6 +678,7 @@ impl Panels {
             Panel::Terminal(v, _) => Some(v.focus_handle(cx)),
             Panel::Pinned(v) => Some(v.focus_handle(cx)),
             Panel::Machines(v) => Some(v.focus_handle(cx)),
+            Panel::Card(c) => Some(c.focus_handle(cx)),
             // a side thread's keys are its own (sides::side_key), the window's go on; the Inbox's and Needs you's
             // come with their rows' keys (list.rs)
             Panel::Thread(_) | Panel::Kept(_) | Panel::Side(_) | Panel::Inbox | Panel::NeedsYou => None,
@@ -1732,6 +1739,7 @@ impl Root {
             Some(Panel::Inbox) => ("Inbox".into(), self.inbox_panel(key.as_deref().unwrap_or_default(), cx)),
             Some(Panel::NeedsYou) => ("Needs you".into(), self.needs_you_panel(key.as_deref().unwrap_or_default(), cx)),
             Some(Panel::Side(s)) => ("Side thread".into(), self.side_element(s, id, false, cx)),
+            Some(Panel::Card(c)) => (c.title(cx), c.element()),
             Some(Panel::Kept(c)) => {
                 let title = kept::title(c);
                 // as the Mac app's empty panels say why (ContentUnavailableView): a title, and a dimmer line under it
@@ -2343,6 +2351,7 @@ impl Root {
                 Panel::Panes(v) => (5, v.entity_id()),
                 Panel::Pinned(v) => (6, v.entity_id()),
                 Panel::Machines(v) => (7, v.entity_id()),
+                Panel::Card(c) => c.screen(),
                 // a side thread's views are in the tree in its own scope (side_screens)
                 Panel::Side(_) => continue,
                 // each terminal panel and its terminal, in its panel's scope (`scope_thread_panels`)
@@ -2430,6 +2439,7 @@ impl Root {
                     None => "Terminal".into(),
                 },
                 Some(Panel::Kept(c)) => kept::title(c),
+                Some(Panel::Card(c)) => c.title(cx),
             };
             let mut n = Node::new(Role::Group);
             n.set_label(format!("Panel: {title}"));
@@ -3216,6 +3226,7 @@ impl Root {
                 What::Terminal(spec)
             }
             Panel::Kept(c) => return Some(c.clone()),
+            Panel::Card(c) => return Some(c.content()),
         };
         let mut c = kept::content(&what)?;
         // who opened it, its state and a workflow's instructions, while it's on what its layout gave it
@@ -3473,7 +3484,7 @@ impl Root {
                     What::Trace(t) => Some(self.trace_panel(t.clone(), window, cx)),
                     What::Terminal(_) => self.terminal_panel(panel.content.clone(), window, cx),
                     What::Side(t, r) => Some(Panel::Side(self.make_side(t, r, window, cx))),
-                    What::Kept(_) => panel.content.clone().map(Panel::Kept),
+                    What::Kept(_) => self.kept_or_card(panel.content.clone(), window, cx),
                 };
                 let content = match made {
                     Some(p) => {

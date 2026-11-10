@@ -4,8 +4,8 @@
 //!
 //! What it lists, as the Mac app does: a thread-list row names its thread, then its channel; the open thread's header
 //! (the posts with none selected, or the reply box) names its channel; a selected post names its author, its machine
-//! and its tasks. A machine opens the Machines panel at it; profiles and task cards aren't in Next yet, so their rows
-//! say so and picking one leaves the picker up. The sidebar's (you, from its foot) needs profiles: the status says so
+//! and its tasks. A machine opens the Machines panel at it, and a task its card in a panel beside the thread; profiles
+//! aren't in Next yet, so their rows say so and picking one leaves the picker up. The sidebar's (you, from its foot) needs profiles: the status says so
 //! and no picker opens.
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
@@ -34,7 +34,7 @@ pub enum Target {
     Machine(String),
     /// a person or an agent, by their id: their profile (not in Next yet)
     Member(String),
-    /// a task, by its key: its card (not in Next yet)
+    /// a task, by its key: its card, in a panel beside the thread
     Task(String),
 }
 
@@ -71,7 +71,6 @@ impl Ref {
     pub fn why_not(&self) -> Option<&'static str> {
         match self.target {
             Target::Member(_) => Some("profiles aren't in Pointman Next yet"),
-            Target::Task(_) => Some("task cards aren't in Pointman Next yet"),
             _ => None,
         }
     }
@@ -238,7 +237,12 @@ impl Root {
         }
         self.refs = None;
         match &r.target {
-            Target::Member(_) | Target::Task(_) => {}
+            Target::Member(_) => {}
+            // dd-tasks: its card in a panel beside the thread (task_panels.rs), with the keys
+            Target::Task(task) => {
+                self.open_item_panel(task, window, cx);
+                return;
+            }
             Target::Machine(name) => {
                 self.open_side_panel(super::sidebar::SidePanel::Machines, window, cx);
                 if let Some(super::panels::Panel::Machines(v)) = self.panels.focused_panel() {

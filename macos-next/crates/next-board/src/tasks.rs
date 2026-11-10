@@ -49,7 +49,34 @@ pub fn with_thread(t: &Task, thread: &str) -> Task {
     from(v)
 }
 
+/// The fixture's task with comments (VEL-37, "Projects: board, task, Gantt"): its thread, outside every channel's list
+/// as a task's own is in a fixture, and the comments in it.
+pub const COMMENTED: (&str, &str) = ("VEL-37", "thr_30037");
+
 impl FixtureBoard {
+    /// VEL-37's thread with three comments, so a card with comments can be drawn (`COMMENTED`); every other task has
+    /// none yet.
+    pub(crate) fn with_task_comments(mut self) -> FixtureBoard {
+        let (r, thread) = COMMENTED;
+        let Some(at) = self.tasks.iter().position(|t| t.r#ref == r) else { return self };
+        self.tasks[at] = with_thread(&self.tasks[at], thread);
+        let said = [
+            ("mem_2", "james", "2026-11-06T09:12:00Z", "The Gantt's bars should line up with the sprint lines, as Swift's do."),
+            ("mem_20805", "velocity", "2026-11-06T09:20:00Z", "On it: sprint lines first, then **today's** line."),
+            ("mem_2", "james", "2026-11-07T08:02:00Z", "Looks right now. Close it once the stills are in."),
+        ];
+        let posts: Vec<crate::Post> = said
+            .iter()
+            .enumerate()
+            .map(|(i, (id, name, at, text))| {
+                from(json!({"id": format!("post_3003{i}"), "thread": {"id": thread}, "author": {"id": id, "name": name},
+                    "createdAt": at, "blocks": [{"id": format!("block_3003{i}"), "text": {"markdown": text}}]}))
+            })
+            .collect();
+        self.posts.push((thread.to_string(), std::sync::Arc::new(posts)));
+        self
+    }
+
     /// DiscussTask: the task's thread, made the first time (no posts in it yet), as core answers.
     pub(crate) fn discuss(&mut self, task: &str) -> Result<String, String> {
         let at = self.tasks.iter().position(|t| t.id == task || t.r#ref == task).ok_or_else(|| format!("no task {task}"))?;
@@ -119,6 +146,18 @@ mod tests {
         b.send(&task_thread("VEL-40"), Outgoing { text: "Again".into(), ..Default::default() }).unwrap();
         assert_eq!(words(&b, &thread), ["On it", "Done", "Again"]);
         assert_eq!(b.writes.acts, ["DiscussTask VEL-40"], "one thread");
+    }
+
+    /// VEL-37 has three comments in its thread; asking for its thread makes none.
+    #[test]
+    fn the_fixtures_commented_task_has_its_thread_and_comments() {
+        let mut b = FixtureBoard::new();
+        let (r, thread) = COMMENTED;
+        assert_eq!(thread_of(&task(&b, r)).as_deref(), Some(thread));
+        assert_eq!(words(&b, thread).len(), 3);
+        assert_eq!(b.discuss_task(r).as_deref(), Ok(thread));
+        assert!(b.writes.acts.is_empty());
+        assert!(!b.channels().iter().any(|c| b.threads(&c.id).iter().any(|t| t.id == thread)), "in no channel's list");
     }
 
     /// Core turning the thread down: its words come back, nothing's posted, and the task has no thread.
