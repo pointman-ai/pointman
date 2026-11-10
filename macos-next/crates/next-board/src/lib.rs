@@ -767,6 +767,17 @@ pub trait Board {
     fn connection(&self) -> Connection {
         Connection::default()
     }
+    /// core refused the sign-in and the Keychain had no other (VEL-87): the app says to sign in again
+    fn signed_out(&self) -> bool {
+        false
+    }
+    /// signed in again (a pairing kept a new token): the board takes it and carries on, no relaunch; false: it had
+    /// none to take
+    fn sign_in_again(&mut self) -> bool {
+        false
+    }
+    /// this Mac woke from sleep: its live updates connect again at once
+    fn reconnect(&self) {}
     /// your devices' keys, this one's `current` (`ListDevices`)
     fn devices(&self) -> Vec<Device> {
         vec![]

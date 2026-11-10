@@ -12,6 +12,9 @@ mod create;
 mod file_writes;
 mod files;
 pub mod local;
+mod locks;
+#[cfg(test)]
+mod stable_tests;
 mod mcp_writes;
 mod media;
 pub mod open;
@@ -41,8 +44,10 @@ mod types {
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
+
+use locks::Mutex;
 
 use futures::StreamExt;
 use next_board::{
@@ -233,7 +238,8 @@ struct Shared {
     trace_asks: Mutex<Sender<traces::Ask>>,
     /// what's been done in panes from here, and what came of it (panes.rs)
     inputs: Mutex<panes::Inputs>,
-    /// the stream ended for good (core turned it down): nothing more goes up it
+    /// the stream ended, or core turned its token down and it waits for another (pointman-client's auth.rs): nothing
+    /// goes up it meanwhile
     stream_gone: AtomicBool,
     /// the stream broke and hasn't heard core since (it's reconnecting): the footer's "live updates unavailable"
     stream_down: AtomicBool,
@@ -460,6 +466,12 @@ impl LiveBoard {
     /// Keeps images' copies at sizes in `dir` in place of `~/Library/Caches/Pointman Next/images` (tests).
     pub fn with_image_dir(self, dir: std::path::PathBuf) -> LiveBoard {
         self.shared.media.copies.set_dir(dir);
+        self
+    }
+
+    /// Gets its token again from `refresh` when core refuses it (pointman-client's auth.rs): the Keychain's item.
+    pub fn with_refresh(self, refresh: pointman_client::Refresh) -> LiveBoard {
+        let _ = self.client.clone().with_refresh(refresh);
         self
     }
 
@@ -1051,6 +1063,10 @@ fn follow_events(
         if shared.stream_down.swap(stream_down(&item), Ordering::Relaxed) != stream_down(&item) {
             shared.changed();
         }
+        // heard from core: signed in again after a refusal, the stream takes frames up again
+        if !stream_down(&item) {
+            shared.stream_gone.store(false, Ordering::Relaxed);
+        }
         match item {
             Ok(Heard::Event(event)) => apply(&shared, event),
             Ok(Heard::Frame(frame)) => route(&shared, frame),
@@ -1059,11 +1075,11 @@ fn follow_events(
                 shared.want(Want::Everything);
                 traces::rehold(&shared);
             }
+            // signed out (pointman-client's auth.rs): the stream waits for a token, and goes on with it, no relaunch
             Err(pointman_client::Error::Refused(m)) => {
                 shared.state.lock().unwrap().error = Some(m);
                 shared.stream_gone.store(true, Ordering::Relaxed);
                 shared.changed();
-                return;
             }
             Err(e) => {
                 shared.state.lock().unwrap().error = Some(e.to_string());
@@ -1891,6 +1907,24 @@ impl Board for LiveBoard {
         next_board::Connection { board: self.address.clone(), live, core_version: None }
     }
 
+    /// Core refused its token and the Keychain had no other (pointman-client's auth.rs, VEL-87).
+    fn signed_out(&self) -> bool {
+        self.client.signed_out()
+    }
+
+    /// The Keychain read again after a pairing: a new token goes on at once (the stream connects, everything reloads).
+    fn sign_in_again(&mut self) -> bool {
+        let renewed = self.client.refresh_now();
+        if renewed {
+            self.shared.want(Want::Everything);
+        }
+        renewed
+    }
+
+    fn reconnect(&self) {
+        self.client.reconnect();
+    }
+
     /// A thread's files as ListThreadFiles gave them; none until they've come (files.rs).
     fn thread_files(&self, thread: &str) -> pb::ListThreadFilesResponse {
         let st = self.shared.state.lock().unwrap();
@@ -2117,9 +2151,14 @@ fn open_test_board(url: &str, here: &dyn test_board::Here) -> Launch {
             None,
         );
     };
+    // a token from the Keychain is read again when core refuses it (VEL-87); one from the environment can't change
+    let refresh = (from == test_board::Source::Keychain).then(|| here.refresh(test_board::TOKEN_SERVICE, &host)).flatten();
     match test_board::open_in(url, &token, here) {
         Ok(board) => Launch {
-            board: std::rc::Rc::new(std::cell::RefCell::new(board)),
+            board: std::rc::Rc::new(std::cell::RefCell::new(match refresh {
+                Some(r) => board.with_refresh(r),
+                None => board,
+            })),
             status: Some(format!("Test board: {host}")),
             test_board: Some(test_board::Facts { host, token: Some(from), problem: None }),
             sign_in: None,

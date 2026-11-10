@@ -17,7 +17,9 @@
 //! The key never leaves this module but sealed, and nothing here logs what a frame holds.
 
 use std::sync::mpsc::{Receiver, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+
+use crate::locks::Mutex;
 use std::time::{Duration, Instant};
 
 use base64::Engine;

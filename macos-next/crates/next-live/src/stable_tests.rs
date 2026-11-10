@@ -1,0 +1,147 @@
+//! VEL-87: a board that keeps going. Core refusing the token: the Keychain's new one taken, or Signed out until the
+//! person signs in again, with no relaunch; the events going on after a refusal; a panic with a lock held taking
+//! nothing down after it.
+
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex as StdMutex};
+use std::time::{Duration, Instant};
+
+use next_board::Board;
+use pointman_client::{Client, Error, Heard};
+use serde_json::json;
+
+use crate::LiveBoard;
+
+fn wait_for(what: &str, mut ok: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(30);
+    while !ok() {
+        assert!(Instant::now() < end, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
+/// A stand-in core with one channel and one thread that takes only `Bearer new` (401 else, as core's "unknown
+/// token"). Each request's token is kept.
+fn core() -> (String, Arc<StdMutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let seen = Arc::new(StdMutex::new(vec![]));
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for conn in listener.incoming() {
+            let Ok(mut conn) = conn else { continue };
+            let mut buf = vec![];
+            let mut chunk = [0u8; 4096];
+            while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = conn.read(&mut chunk).unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&chunk[..n]);
+            }
+            let head = String::from_utf8_lossy(&buf).to_string();
+            let path = head.split(' ').nth(1).unwrap_or("").split('?').next().unwrap_or("").to_string();
+            let token = head
+                .lines()
+                .find_map(|l| l.to_lowercase().strip_prefix("authorization: bearer ").map(|t| t.trim().to_string()))
+                .unwrap_or_default();
+            log.lock().unwrap().push(token.clone());
+            let (status, body) = match (token == "new", path.as_str()) {
+                (false, _) => (401, json!({"error": {"code": "unauthenticated", "message": "unknown token"}})),
+                (true, "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                (true, "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [{"id": "ch_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}]})),
+                (true, "/v1/workspaces/ws_1/threads") => {
+                    (200, json!({"threads": [{"id": "thr_8", "title": "Planning", "channel": {"id": "ch_2"}}]}))
+                }
+                (true, _) => (200, json!({})),
+            };
+            let body = body.to_string();
+            let _ = write!(conn, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    (url, seen)
+}
+
+fn has_planning(b: &LiveBoard) -> bool {
+    b.threads("ch_2").iter().any(|t| t.id == "thr_8")
+}
+
+#[test]
+fn a_refused_token_is_swapped_for_the_keychain_s_new_one_and_the_board_loads() {
+    let (url, seen) = core();
+    let b = LiveBoard::with_client(Client::new(&url, "old")).with_refresh(Arc::new(|| Some("new".into())));
+    b.load_first(&["ch_2".to_string()]);
+    wait_for("the threads, with the new token", || has_planning(&b));
+    assert!(!b.signed_out());
+    assert!(seen.lock().unwrap().iter().any(|t| t == "old"), "it was turned away first");
+}
+
+#[test]
+fn with_no_new_token_it_is_signed_out_and_signing_in_again_carries_on_without_a_relaunch() {
+    let (url, _seen) = core();
+    let keychain = Arc::new(StdMutex::new(None::<String>));
+    let k = keychain.clone();
+    let mut b = LiveBoard::with_client(Client::new(&url, "old")).with_refresh(Arc::new(move || k.lock().unwrap().clone()));
+    b.load_first(&["ch_2".to_string()]);
+    wait_for("Signed out", || b.signed_out());
+    assert!(!has_planning(&b));
+    assert!(b.error().is_some(), "the refusal said");
+    assert!(!b.sign_in_again(), "nothing new in the Keychain yet");
+    // the person pairs again: the sign-in sheet keeps a new token, and the board takes it
+    *keychain.lock().unwrap() = Some("new".into());
+    assert!(b.sign_in_again());
+    assert!(!b.signed_out());
+    wait_for("everything loaded again", || has_planning(&b));
+}
+
+#[test]
+fn the_events_go_on_after_core_refuses_the_stream() {
+    // a stream that's refused, then signed in again: before VEL-87 the events stopped at the refusal
+    let b = LiveBoard::with_client(Client::new("http://127.0.0.1:9", "tok"));
+    let (items, events) = futures::channel::mpsc::unbounded::<Result<Heard, Error>>();
+    let taken = Arc::new(AtomicUsize::new(0));
+    let t = taken.clone();
+    let events = events.inspect(move |_| {
+        t.fetch_add(1, Ordering::SeqCst);
+    });
+    let shared = b.shared.clone();
+    let following = std::thread::spawn(move || crate::follow_events(shared, events));
+    items.unbounded_send(Err(Error::Refused("core refused the stream: HTTP 403".into()))).unwrap();
+    // (the error line isn't checked here: this board's own loads, at no core, say theirs too)
+    wait_for("signed out: nothing goes up it", || b.shared.stream_gone.load(Ordering::Relaxed));
+    // signed in again: core is heard, and the events go on
+    items.unbounded_send(Ok(Heard::Event(Default::default()))).unwrap();
+    items.unbounded_send(Ok(Heard::Event(Default::default()))).unwrap();
+    wait_for("every item after the refusal taken too", || taken.load(Ordering::SeqCst) == 3);
+    wait_for("back once core is heard again: panes' input goes up it", || !b.shared.stream_gone.load(Ordering::Relaxed));
+    assert!(!following.is_finished(), "still following");
+    drop(items);
+    following.join().unwrap();
+}
+
+#[test]
+fn a_panic_with_the_board_s_locks_held_takes_nothing_down_after_it() {
+    let mut b = LiveBoard::with_client(Client::new("http://127.0.0.1:9", "tok"));
+    let shared = b.shared.clone();
+    let _ = std::thread::Builder::new()
+        .name("live-loader".into())
+        .spawn(move || {
+            let _st = shared.state.lock().unwrap();
+            let _first = shared.first.lock().unwrap();
+            let _w = shared.writer.lock().unwrap();
+            panic!("a loader's panic, the board's locks held");
+        })
+        .unwrap()
+        .join();
+    assert!(b.shared.state.is_poisoned());
+    // reads and writes after it work as before
+    assert!(!b.loaded());
+    let _ = b.threads("ch_2");
+    b.load_first(&["ch_2".to_string()]);
+    let _ = b.reply("thr_1", "hi");
+    drop(b);
+}
+
+use futures::StreamExt as _;

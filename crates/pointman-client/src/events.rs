@@ -5,20 +5,24 @@
 //! docs/dev/panes.md "Frames"), and sends the app's own up.
 
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::time::{interval_at, sleep, timeout, Instant, MissedTickBehavior};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::{self, Message};
 
+use crate::auth::Auth;
 use crate::pb::{self, frame::Kind as K};
 use crate::{Error, Inner};
+
+#[cfg(test)]
+mod drops;
 
 /// The stream's protocol (stream.md).
 const PROTOCOL: u32 = 2;
@@ -27,6 +31,34 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// Ping every this often unless `welcome` says otherwise; a peer silent for three of them is gone.
 const DEFAULT_PING: Duration = Duration::from_secs(20);
 const DEAD_AFTER_PINGS: u32 = 3;
+
+/// The stream's waits. [`Timing::default`] is the app's; a test that takes its stand-in core away for minutes scales
+/// them down ([`crate::Client::with_timing`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Timing {
+    /// the first wait before connecting again; doubled each failed try, back to it once core has welcomed one
+    pub first: Duration,
+    /// the longest wait between tries
+    pub most: Duration,
+    /// at most this much more on each wait, so Macs that lost core together don't come back at once
+    pub jitter: Duration,
+    /// connecting, and waiting for `welcome`
+    pub connect: Duration,
+    /// the shortest ping `welcome` may ask for (and the longest is 120 s)
+    pub ping_floor: Duration,
+}
+
+impl Default for Timing {
+    fn default() -> Timing {
+        Timing {
+            first: Duration::from_millis(500),
+            most: Duration::from_secs(30),
+            jitter: Duration::from_millis(250),
+            connect: CONNECT_TIMEOUT,
+            ping_floor: Duration::from_secs(5),
+        }
+    }
+}
 
 /// What the app's stream hears: core's events, and terminals' frames as they came.
 #[derive(Debug, Clone, PartialEq)]
@@ -78,7 +110,7 @@ impl Upstream {
     /// A client that may not write everything (guard.rs) sends none: a terminal's keys and a pane's edits are writes
     /// on someone's machine, in no thread. False then too.
     pub fn send(&self, frame: &Value) -> bool {
-        let writes = crate::guard::stricter(&self.1.lock().unwrap(), &crate::guard::process());
+        let writes = crate::guard::stricter(&self.1.lock().unwrap_or_else(PoisonError::into_inner), &crate::guard::process());
         crate::guard::frames(&writes) && self.0.send(frame.to_string()).is_ok()
     }
 }
@@ -88,9 +120,8 @@ pub(crate) fn follow(
     since: Option<String>,
 ) -> impl futures_core::Stream<Item = Result<pb::Event, Error>> + Send + 'static {
     let (tx, rx) = mpsc::channel(256);
-    let url = stream_url(&inner.base);
-    let token = inner.token.clone();
-    inner.rt.spawn(async move { run(url, token, since, tx, None).await });
+    let ends = Ends::of(inner);
+    inner.rt.spawn(async move { run(ends, since, tx, None).await });
     Events(rx)
 }
 
@@ -101,10 +132,32 @@ pub(crate) fn stream(
 ) -> (impl futures_core::Stream<Item = Result<Heard, Error>> + Send + 'static, Upstream) {
     let (tx, rx) = mpsc::channel(256);
     let (up, up_rx) = mpsc::unbounded_channel();
-    let url = stream_url(&inner.base);
-    let token = inner.token.clone();
-    inner.rt.spawn(async move { run(url, token, since, tx, Some(up_rx)).await });
+    let ends = Ends::of(inner);
+    inner.rt.spawn(async move { run(ends, since, tx, Some(up_rx)).await });
     (Both(rx), Upstream(up, inner.writes.clone()))
+}
+
+/// What the following task takes of its client: never the client itself, whose last clone it mustn't drop on its own
+/// runtime.
+struct Ends {
+    url: String,
+    auth: Arc<Auth>,
+    /// [`crate::Client::reconnect`]s
+    kick: watch::Receiver<u64>,
+    timing: Timing,
+}
+
+impl Ends {
+    fn of(inner: &Inner) -> Ends {
+        Ends { url: stream_url(&inner.base), auth: inner.auth.clone(), kick: inner.kick.subscribe(), timing: inner.timing }
+    }
+}
+
+/// The next change `rx` hears; never, once its sender is gone (the client with it).
+async fn changed(rx: &mut watch::Receiver<u64>) {
+    if rx.changed().await.is_err() {
+        std::future::pending::<()>().await
+    }
 }
 
 /// `wss://host/v1/stream` for `https://host`.
@@ -142,8 +195,12 @@ enum Ended {
     Dropped,
     /// It dropped; reconnect. `welcomed`: it got as far as `welcome`.
     Lost { welcomed: bool, why: Error },
-    /// Core refused the token.
+    /// It can't connect at all (a bad URL, no TLS roots, an old core): trying again won't help.
     Refused(Error),
+    /// Core refused the token (HTTP 401/403, a close 4401/4403): a fresh one may do (auth.rs).
+    SignedOut(Error),
+    /// [`crate::Client::reconnect`]: connect again at once.
+    Kicked,
 }
 
 /// The app's frames to send: none for [`follow`]. `pending` is one whose write failed, sent first on the next connection.
@@ -172,28 +229,57 @@ impl Up {
 }
 
 async fn run(
-    url: String,
-    token: String,
+    mut ends: Ends,
     since: Option<String>,
     tx: mpsc::Sender<Result<Heard, Error>>,
     up: Option<mpsc::UnboundedReceiver<String>>,
 ) {
     let mut up = up.map(|rx| Up { rx, pending: None });
     let mut after = since;
-    let mut delay = Duration::from_millis(500);
+    let timing = ends.timing;
+    let mut delay = timing.first;
     // (a failure is told once, not each try)
     let mut told = false;
-    let tls = url.starts_with("wss://").then(crate::http::stream_tls);
+    let tls = ends.url.starts_with("wss://").then(crate::http::stream_tls);
+    let mut tokens = ends.auth.subscribe();
+    ends.kick.borrow_and_update();
     loop {
-        match session(&url, &token, &tls, &mut after, &tx, &mut told, &mut up).await {
+        let token = ends.auth.token();
+        let ended = session(&ends.url, &token, &tls, &timing, &mut after, &tx, &mut told, &mut up, &mut ends.kick).await;
+        match ended {
             Ended::Dropped => return,
             Ended::Refused(e) => {
                 let _ = tx.send(Err(e)).await;
                 return;
             }
+            Ended::SignedOut(why) => {
+                // the sign-in's token now (a Keychain read, off the runtime's workers): another one connects at once
+                tokens.borrow_and_update();
+                let auth = ends.auth.clone();
+                let sent = token.clone();
+                if tokio::task::spawn_blocking(move || auth.refused(&sent)).await.ok().flatten().is_some() {
+                    delay = timing.first;
+                    continue;
+                }
+                // signed out: said, then it waits for a token (signed in again, or a call's refresh found one)
+                if tx.send(Err(why)).await.is_err() {
+                    return;
+                }
+                told = true;
+                tokio::select! {
+                    _ = changed(&mut tokens) => {}
+                    _ = tx.closed() => return,
+                }
+                delay = timing.first;
+                continue;
+            }
+            Ended::Kicked => {
+                delay = timing.first;
+                continue;
+            }
             Ended::Lost { welcomed, why } => {
                 if welcomed {
-                    delay = Duration::from_millis(500);
+                    delay = timing.first;
                 }
                 if !told {
                     told = true;
@@ -203,13 +289,14 @@ async fn run(
                 }
             }
         }
-        // a growing, jittered wait
-        let jitter = Duration::from_millis(u64::from(std::process::id() ^ (delay.as_millis() as u32)) % 250);
+        // a growing, jittered wait; a reconnect asked for ends it
+        let spread = (timing.jitter.as_millis() as u64).max(1);
+        let jitter = Duration::from_millis(u64::from(std::process::id() ^ (delay.as_millis() as u32)) % spread);
         tokio::select! {
-            _ = sleep(delay + jitter) => {}
+            _ = sleep(delay + jitter) => delay = (delay * 2).min(timing.most),
+            _ = changed(&mut ends.kick) => delay = timing.first,
             _ = tx.closed() => return,
         }
-        delay = (delay * 2).min(Duration::from_secs(30));
     }
 }
 
@@ -217,15 +304,20 @@ fn refusal(code: Option<u16>) -> bool {
     matches!(code, Some(401 | 403 | 4401 | 4403))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn session(
     url: &str,
     token: &str,
     tls: &Option<Result<Arc<rustls::ClientConfig>, Error>>,
+    timing: &Timing,
     after: &mut Option<String>,
     tx: &mpsc::Sender<Result<Heard, Error>>,
     told: &mut bool,
     up: &mut Option<Up>,
+    kick: &mut watch::Receiver<u64>,
 ) -> Ended {
+    // (a reconnect asked for before this connection is this connection)
+    kick.borrow_and_update();
     let lost = |welcomed: bool, m: String| Ended::Lost { welcomed, why: Error::Stream(m) };
     let mut req = match url.into_client_request() {
         Ok(r) => r,
@@ -242,22 +334,22 @@ async fn session(
         Some(Err(e)) => return Ended::Refused(e.clone()),
         None => None,
     };
-    let (ws, _) = match timeout(CONNECT_TIMEOUT, tokio_tungstenite::connect_async_tls_with_config(req, None, true, connector))
+    let (ws, _) = match timeout(timing.connect, tokio_tungstenite::connect_async_tls_with_config(req, None, true, connector))
         .await
     {
         Err(_) => return lost(false, format!("connecting to {url} timed out")),
         Ok(Err(tungstenite::Error::Http(resp))) if refusal(Some(resp.status().as_u16())) => {
-            return Ended::Refused(Error::Refused(format!("core refused the stream: HTTP {}", resp.status())))
+            return Ended::SignedOut(Error::Refused(format!("core refused the stream: HTTP {}", resp.status())))
         }
         Ok(Err(e)) => return lost(false, format!("can't connect to {url}: {e}")),
         Ok(Ok(x)) => x,
     };
     let (mut sink, mut source) = ws.split();
-    if timeout(CONNECT_TIMEOUT, sink.send(Message::text(hello(after.as_deref())))).await.is_err() {
+    if timeout(timing.connect, sink.send(Message::text(hello(after.as_deref())))).await.is_err() {
         return lost(false, "sending hello timed out".into());
     }
     // welcome (or core's reason for not)
-    let welcome = timeout(CONNECT_TIMEOUT, async {
+    let welcome = timeout(timing.connect, async {
         loop {
             match source.next().await {
                 Some(Ok(Message::Text(t))) => {
@@ -273,7 +365,7 @@ async fn session(
                 Some(Ok(Message::Close(c))) => {
                     let code = c.as_ref().map(|c| u16::from(c.code));
                     return Err(if refusal(code) {
-                        Ended::Refused(Error::Refused(format!("core closed the stream before welcome ({code:?})")))
+                        Ended::SignedOut(Error::Refused(format!("core closed the stream before welcome ({code:?})")))
                     } else {
                         lost(false, format!("core closed the stream before welcome ({code:?})"))
                     });
@@ -300,7 +392,7 @@ async fn session(
         .as_option()
         .map(secs)
         .filter(|p| p.is_finite())
-        .map(|p| Duration::from_secs_f64(p.clamp(5.0, 120.0)))
+        .map(|p| Duration::from_secs_f64(p.clamp(timing.ping_floor.as_secs_f64(), 120.0)))
         .unwrap_or(DEFAULT_PING);
     let dead = ping * DEAD_AFTER_PINGS;
     let mut pings = interval_at(Instant::now() + ping, ping);
@@ -349,7 +441,7 @@ async fn session(
                     Some(Ok(Message::Close(c))) => {
                         let code = c.as_ref().map(|c| u16::from(c.code));
                         return if refusal(code) {
-                            Ended::Refused(Error::Refused(format!("core closed the stream ({code:?})")))
+                            Ended::SignedOut(Error::Refused(format!("core closed the stream ({code:?})")))
                         } else {
                             lost(true, "core closed the stream".into())
                         };
@@ -373,6 +465,16 @@ async fn session(
                 }
             }
             _ = &mut silence => return lost(true, format!("nothing from core for {dead:?}: the stream is dead")),
+            _ = changed(kick) => {
+                // (said as a break: the app refreshes its lists, and what was missed comes after the last event)
+                if !*told {
+                    *told = true;
+                    if tx.send(Err(Error::Stream("reconnecting now".into()))).await.is_err() {
+                        return Ended::Dropped;
+                    }
+                }
+                return Ended::Kicked;
+            }
         }
     }
 }
@@ -624,9 +726,12 @@ mod tests {
         assert!(matches!(next(&mut stream), Some(Err(Error::Stream(_)))));
         assert_eq!(next(&mut stream), Some(Err(Error::Gap("evt_90233".into()))));
         assert!(matches!(next(&mut stream), Some(Err(Error::Stream(_)))));
-        // then core refuses the token: told, and the stream ends
+        // then core refuses the token: told, and with no fresh token the client is signed out; the stream waits for one
+        // (auth.rs, VEL-87) rather than ending
         assert!(matches!(next(&mut stream), Some(Err(Error::Refused(_)))));
-        assert!(next(&mut stream).is_none());
+        assert!(client.signed_out());
+        let waited = rt.block_on(async { timeout(Duration::from_millis(1500), stream.next()).await });
+        assert!(waited.is_err(), "nothing more until it's signed in again: {waited:?}");
         let after: Vec<Value> = std::iter::from_fn(|| hellos.try_recv().ok()).map(|h| h["appHello"]["after"]["id"].clone()).collect();
         assert_eq!(after, [json!("evt_5"), json!("evt_15"), json!("evt_90233")]);
     }
