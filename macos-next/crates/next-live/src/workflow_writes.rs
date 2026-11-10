@@ -22,7 +22,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use next_board::pb::{GetWorkflowResponse, GetWorkflowSchemaResponse, ListWorkflowEventsResponse, ListWorkflowsResponse, Workflow, WorkflowEvent, WorkflowSchema};
+use next_board::pb::{GetWorkflowLayoutResponse, GetWorkflowResponse, GetWorkflowSchemaResponse, ListWorkflowEventsResponse, ListWorkflowsResponse, Workflow, WorkflowEvent, WorkflowLayout, WorkflowSchema};
 use next_board::workflow_writes::{self, DELETE_REFUSED, DryRun, Refused, SWITCH_REFUSED, title_of};
 use pointman_client::{Client, Error};
 use serde_json::{Value, json};
@@ -47,6 +47,9 @@ pub(crate) struct FlowsState {
     pub(crate) schema: Option<WorkflowSchema>,
     /// what each workflow's trigger saw lately (ListWorkflowEvents), once read
     pub(crate) events: HashMap<String, Vec<WorkflowEvent>>,
+    /// where each workflow's nodes sit on the canvas (GetWorkflowLayout), read with its file; none, or core couldn't
+    /// say: the app lays them out
+    pub(crate) layouts: HashMap<String, WorkflowLayout>,
 }
 
 /// What core sent refusing a save, a rejection or a dry run, as Swift's `WorkflowCalls.refused` reads it: its status,
@@ -111,10 +114,20 @@ pub(crate) fn events_of(shared: &Shared, client: &Client, name: &str) -> Result<
     Ok(())
 }
 
-/// A workflow's newest revision, its file and graph (GetWorkflow).
+/// A workflow's newest revision, its file and graph (GetWorkflow), and where its nodes sit (GetWorkflowLayout), read
+/// with it as Swift's editor reads both (WorkflowEditor.swift: a layout core can't give is none, and the app lays the
+/// graph out), so the places are there when the graph is.
 pub(crate) fn workflow_of(shared: &Shared, client: &Client, name: &str) -> Result<(), String> {
     let got: GetWorkflowResponse = call(client, "GetWorkflow", json!({"workflow": flow(name)}))?;
-    shared.state.lock().unwrap().flows.details.insert(name.to_string(), got);
+    let layout = call::<GetWorkflowLayoutResponse>(client, "GetWorkflowLayout", json!({"workflow": flow(name)}))
+        .ok()
+        .and_then(|l| l.layout.as_option().cloned());
+    let mut state = shared.state.lock().unwrap();
+    match layout {
+        Some(l) => state.flows.layouts.insert(name.to_string(), l),
+        None => state.flows.layouts.remove(name),
+    };
+    state.flows.details.insert(name.to_string(), got);
     Ok(())
 }
 
@@ -361,6 +374,8 @@ mod tests {
                     std::thread::sleep(Duration::from_millis(150));
                     if deletes { (200, json!({})) } else { (409, json!({"error": {"code": "conflict", "message": "canary isn't archived: archive it first"}})) }
                 }
+                // canary's places on the canvas (GetWorkflowLayout: its name where the route has its id)
+                ("GET", r) if r.ends_with("/workflows/canary/layout") => (200, json!({"layout": {"nodes": {"trigger": {"x": 40, "y": 80}}}})),
                 ("GET", _) => (200, json!({})),
                 (_, r) if r.ends_with(":save") => {
                     std::thread::sleep(Duration::from_millis(150));
@@ -389,6 +404,23 @@ mod tests {
 
     fn on(b: &LiveBoard, name: &str) -> Option<bool> {
         b.workflows().iter().find(|w| w.name == name).map(|w| w.on)
+    }
+
+    /// Where a workflow's nodes sit comes with its file, as Swift's editor reads both: canary's saved place, by its name
+    /// in GetWorkflowLayout's route; release-core has none, so the app lays it out.
+    #[test]
+    fn a_workflows_saved_places_come_with_its_file() {
+        let (b, seen) = board(true);
+        assert!(b.workflow_layout("canary").is_none(), "not read yet");
+        assert!(b.workflow("canary").is_none(), "asked for");
+        until("canary's file", || b.workflow("canary").is_some());
+        let l = b.workflow_layout("canary").expect("its places, read with its file");
+        assert_eq!(l.nodes.get("trigger").map(|p| (p.x as f64, p.y as f64)), Some((40.0, 80.0)));
+        let asked = seen.lock().unwrap().iter().filter(|(m, p, _)| m == "GET" && p.contains("/workflows/canary/layout")).count();
+        assert_eq!(asked, 1, "GetWorkflowLayout once, with GetWorkflow");
+        assert!(b.workflow("release-core").is_none());
+        until("release-core's file", || b.workflow("release-core").is_some());
+        assert!(b.workflow_layout("release-core").is_none(), "no places: the app lays it out");
     }
 
     #[test]
