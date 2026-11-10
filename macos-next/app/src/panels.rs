@@ -4531,9 +4531,9 @@ mod tests {
     }
 
     /// VEL-75's panel headers (a: one bar): a thread panel's bar carries its thread's title and where-line, and the thread
-    /// draws no header of its own. Side by side, the narrow panel's long title takes two lines, and both bars take its
-    /// height, so their posts start on one line. VoiceOver hears the where-line on the panel. Alone again, the thread's
-    /// own header is back.
+    /// draws no header of its own. Side by side, the narrow panel's long title keeps to one line, cut with "…" (VEL-89),
+    /// and both bars have one height, so their posts start on one line. VoiceOver hears the where-line on the panel.
+    /// Alone again, the thread's own header is back.
     #[gpui::test]
     fn thread_panels_side_by_side_have_one_bar_each_and_one_height(cx: &mut TestAppContext) {
         let (root, cx) = open(cx);
@@ -4571,7 +4571,12 @@ mod tests {
         draw(cx);
         let bar = |cx: &mut VisualTestContext, id: TileId| root.read_with(cx, |r, _| r.rects.borrow().get(&panel_node(id, P_BAR)).copied()).expect("its bar");
         let words = |cx: &mut VisualTestContext, id: TileId| root.read_with(cx, |r, _| r.panels.bars.borrow().get(&id).map(|b| b.words)).expect("measured");
-        assert!(words(cx, two) > words(cx, one) + 10., "the narrow one's title takes two lines: {} against {}", words(cx, two), words(cx, one));
+        // the narrow one's title would take two lines at its width (it did before VEL-89): one line now, as the wide one's
+        assert!((words(cx, two) - words(cx, one)).abs() < 0.5, "the narrow one's title keeps to one line: {} against {}", words(cx, two), words(cx, one));
+        // cut, the whole title is still in reach: its bar has a tip with it on hover (drawn while the title isn't whole)
+        let full = root.read_with(cx, |r, _| r.thread_title("thr_30001")).expect("its title");
+        assert_eq!(full, "VEL-29 shell: window and sidebar");
+        assert_eq!(root.read_with(cx, |r, cx| r.bar_title(two, &full, palette(cx), cx)), Title::Clamped, "cut with \"…\", so its bar has the tip");
         let (b1, b2) = (bar(cx, one), bar(cx, two));
         assert_eq!(b1.top(), b2.top(), "side by side");
         assert!((f32::from(b1.size.height) - f32::from(b2.size.height)).abs() < 0.5, "one height: {b1:?} {b2:?}");
@@ -4583,11 +4588,14 @@ mod tests {
                 _ => panic!("panel 1 keeps its thread"),
             }
         });
-        let said = root.read_with(cx, |r, cx| {
+        let (label, said) = root.read_with(cx, |r, cx| {
             let mut nodes = vec![];
             r.panel_nodes(&mut nodes, cx);
-            nodes.into_iter().find(|(id, _)| id.0 == panel_node(two, P_PANEL)).and_then(|(_, n)| n.description().map(str::to_string))
+            let n = nodes.into_iter().find(|(id, _)| id.0 == panel_node(two, P_PANEL)).map(|(_, n)| n);
+            (n.as_ref().and_then(|n| n.label().map(str::to_string)), n.as_ref().and_then(|n| n.description().map(str::to_string)))
         });
+        // and VoiceOver hears it whole, though the bar shows it cut
+        assert_eq!(label.as_deref(), Some("Panel: Thread: VEL-29 shell: window and sidebar"));
         assert!(said.as_deref().is_some_and(|s| s.contains("Thread 30001") && s.contains("repl")), "{said:?}");
         // alone again: no bar, so the thread's own header names it
         act(&root, cx, "panels.close");
