@@ -9,6 +9,7 @@ pub mod demo;
 pub mod load;
 pub mod pasteboard;
 pub mod text_input;
+pub mod tip;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -19,6 +20,7 @@ use gpui::{Bounds, IntoElement, Pixels, canvas, prelude::*};
 pub use gpui_a11y::accesskit;
 pub use load::{LoadFailure, stale_banner};
 pub use text_input::{Submitted, TextInput};
+pub use tip::tip;
 
 /// Accessibility node id bands, one per screen, so two screens never share an id:
 ///

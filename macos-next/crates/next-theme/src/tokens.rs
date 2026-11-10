@@ -22,6 +22,8 @@ pub fn pt(points: f32) -> Rems {
 /// Spacing steps (Tokens.swift `Space`): 4, 8, 12, 16, 24, and 32 between sections.
 pub struct Space;
 impl Space {
+    /// the tightest: a panel's bar too narrow for its buttons at their spacing closes its edges and gaps to this
+    pub const XXS: f32 = 2.;
     pub const XS: f32 = 4.;
     pub const S: f32 = 8.;
     pub const M: f32 = 12.;
@@ -190,6 +192,10 @@ impl Parts {
     pub const PANEL_GAP: f32 = 6.;
     /// a panel's strip, a picker's field and rows, the panels' status line (PanelsView.swift: height 30)
     pub const PANEL_STRIP: f32 = 30.;
+    /// a panel's number in its bar: its badge's least width and height
+    pub const PANEL_BADGE: f32 = 16.;
+    /// the most a panel kind's symbol takes in its bar (a symbol at Body size)
+    pub const BAR_ICON: f32 = 24.;
 }
 
 /// The window's shell: its toolbar, columns, sidebar and foot (MainWindow.swift's BoardSplitView and Sidebar).

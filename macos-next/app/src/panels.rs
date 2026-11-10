@@ -198,26 +198,6 @@ fn edge(p: &next_theme::Palette, marked: bool, lone: bool) -> gpui::Div {
         .border_color(if marked { p.chrome } else { p.edge })
 }
 
-/// A bar's help tag: its panel's number and whole name, once the bar cuts or drops some of it (VEL-75)
-struct BarTip(SharedString);
-
-impl gpui::Render for BarTip {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = palette(cx).clone();
-        div()
-            .px(pt(Space::XS + 2.))
-            .py(pt(2.))
-            .rounded(pt(Radius::CHIP))
-            .bg(p.surface)
-            .border_1()
-            .border_color(p.edge)
-            .shadow_sm()
-            .typed(TypeStyle::Caption, &p)
-            .text_color(p.text)
-            .child(self.0.clone())
-    }
-}
-
 /// A panel's bar as last painted: its top, the height its words take and its width (points), its words' width and
 /// the rem (the window's px), and its terminal's keys button's width (points), NaN before its first paint (VEL-75)
 #[derive(Clone, Copy, Debug)]
@@ -243,14 +223,6 @@ pub type Bars = std::rc::Rc<std::cell::RefCell<HashMap<TileId, Bar>>>;
 /// words beside the ⋯ and Close (VEL-75: a narrow panel shows its whole name, at the largest text too)
 pub const NARROW_BAR: f32 = 288.;
 
-/// A bar too narrow for its number, ⋯ and Close at their usual spacing (the largest text, three panels side by side)
-/// closes up: its edges and gaps this wide and no gap between its buttons; their targets stay 24 pt, the desktop's
-/// smallest (VEL-75)
-const TIGHT_SPACE: f32 = 2.; // vel63-token
-/// what a kind's icon takes in its bar, at most (a symbol at Body size)
-const ICON_ROOM: f32 = 24.; // vel63-token
-/// what a bar's number takes (its badge)
-const BADGE: f32 = 16.;
 /// Fewer letters than this of a title, or of a where-line's first piece, don't show: they'd be a sliver ("…", "#…")
 const FEWEST_LETTERS: usize = 3;
 
@@ -269,12 +241,12 @@ struct Fit {
 /// paint (NaN), everything.
 fn bar_fit(width: f32, icon: bool, keys: f32, splits: bool) -> Fit {
     let need = |icon: bool, tight: bool, number: bool| {
-        let (space, between) = if tight { (TIGHT_SPACE, 0.) } else { (Space::S, Space::S) };
+        let (space, between) = if tight { (Space::XXS, 0.) } else { (Space::S, Space::S) };
         let gap = space;
         let buttons = if splits { 4. } else { 2. };
         let controls = buttons * Parts::HOVER_TARGET + (buttons - 1.) * between + if keys > 0. { keys + between } else { 0. };
         // its edges, then the number, the icon and the words (none left), each with its gap, then the buttons
-        2. * space + if number { BADGE + gap } else { 0. } + if icon { ICON_ROOM + gap } else { 0. } + gap + controls
+        2. * space + if number { Parts::PANEL_BADGE + gap } else { 0. } + if icon { Parts::BAR_ICON + gap } else { 0. } + gap + controls
     };
     let fits = |icon, tight, number| width.is_nan() || need(icon, tight, number) <= width;
     if fits(icon, false, true) {
@@ -1970,8 +1942,8 @@ impl Root {
             .flex_none()
             .items_center()
             .justify_center()
-            .min_w(pt(16.))
-            .h(pt(16.))
+            .min_w(pt(Parts::PANEL_BADGE))
+            .h(pt(Parts::PANEL_BADGE))
             .rounded(pt(4.))
             .bg(if focused { p.accent } else { alpha(p.text, Fill::HOVER_TARGET) })
             .typed(TypeStyle::Caption2, &p)
@@ -1981,7 +1953,7 @@ impl Root {
         // the words go first, then the kind's icon, then the spaces close up, then the number; ⋯ and Close stay (VEL-75)
         let has_icon = about.is_none();
         let fit = self.bar_fits(id, has_icon, keys.is_some());
-        let space = if fit.tight { TIGHT_SPACE } else { Space::S };
+        let space = if fit.tight { Space::XXS } else { Space::S };
         let look = self.bar_title(id, &title, &p, cx);
         let first = match (&about, &subtitle) {
             (Some(a), _) => a.pieces.first().cloned(),
@@ -2057,7 +2029,7 @@ impl Root {
                     cx.new(|_| PanelDragView(title.clone(), symbol))
                 }
             })
-            .when_some(tip, |d, tip| d.tooltip(move |_, cx| cx.new(|_| BarTip(tip.clone())).into()))
+            .when_some(tip, |d, tip| d.tooltip(next_ui::tip(tip)))
             .relative()
             .flex()
             .flex_none()

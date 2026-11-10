@@ -808,7 +808,7 @@ impl ProjectsView {
             .hover(move |d| d.bg(hover))
             .child(tag)
             .child(icon("chevron.left").color(p.text))
-            .tooltip(move |_, cx| cx.new(|_| Tip(help.clone())).into())
+            .tooltip(next_ui::tip(help))
             .on_click(cx.listener(|v, _, _, cx| v.back(cx)))
             .into_any_element()
     }
@@ -1863,26 +1863,6 @@ fn help(what: &str) -> String {
     match keys.filter(|k| !k.is_empty()) {
         Some(k) => format!("{what} ({k})"),
         None => what.to_string(),
-    }
-}
-
-/// A control's help tag, as SwiftUI's `.help`: its words in a small box by the pointer, while it rests there.
-struct Tip(SharedString);
-
-impl Render for Tip {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = palette(cx).clone();
-        div()
-            .px(pt(Space::XS + 2.))
-            .py(pt(2.))
-            .rounded(pt(Radius::CHIP))
-            .bg(p.surface)
-            .border_1()
-            .border_color(p.edge)
-            .shadow_sm()
-            .typed(TypeStyle::Caption, &p)
-            .text_color(p.text)
-            .child(self.0.clone())
     }
 }
 
