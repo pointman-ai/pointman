@@ -209,7 +209,8 @@ impl Render for PagePanel {
         } else {
             self.shown.title.trim().to_string().into()
         };
-        // the bar, as PagePane's: the page's icon and its title, Loading… while it loads, then its buttons
+        // the bar, as PagePane's: the page's icon and its title (all of it secondary, as Swift's bar), Loading… while it
+        // loads, then its buttons
         let bar = div()
             .flex()
             .flex_row()
@@ -223,7 +224,7 @@ impl Render for PagePanel {
             .border_color(p.edge)
             .typed(TypeStyle::Callout, &p)
             .child(icon("doc.richtext").color(p.dim))
-            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.text).child(title))
+            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.dim).child(title))
             .children(self.shown.loading.then(|| div().flex_none().text_color(p.dim).child("Loading…")))
             .child(div().flex_1().min_w(pt(Space::S)))
             .children(self.shown.back.then(|| self.button("page-back", "chevron.backward", cx, |v, _| v.back())))
