@@ -108,6 +108,8 @@ pub struct PanesView {
     one: Option<serde_json::Map<String, serde_json::Value>>,
     /// what came of asking the board to open the spec's pane while none it lists is it: None, not asked
     asked: Option<Result<(), String>>,
+    /// the panes' ids the board listed when it was asked: the one that comes after is the spec's (one::newly_opened)
+    before: Vec<String>,
 }
 
 /// The pane area: Linear's pane open first (the fixture's first), the rest in the bar to open.
@@ -154,6 +156,7 @@ impl PanesView {
             seen_version: 0,
             one: None,
             asked: None,
+            before: vec![],
         }
     }
 }
@@ -225,7 +228,11 @@ impl PanesView {
     /// asked once to open it.
     fn find_one(&mut self) {
         let Some(spec) = self.one.clone() else { return };
-        match one::find(&spec, &self.available).cloned() {
+        let came = match &self.asked {
+            Some(Ok(())) => one::newly_opened(&spec, &self.available, &self.before),
+            _ => None,
+        };
+        match one::find(&spec, &self.available).or(came).cloned() {
             Some(p) => {
                 if let (Some(s), Some(id)) = (self.one.as_mut(), p.id.clone()) {
                     s.insert("id".into(), serde_json::Value::String(id));
@@ -236,6 +243,7 @@ impl PanesView {
             None if self.asked.is_none() => {
                 let mut ask = spec.clone();
                 ask.remove("id");
+                self.before = self.available.iter().filter_map(|p| p.id.clone()).collect();
                 self.asked = Some(self.board.borrow_mut().open_pane(&ask));
             }
             None => {}
@@ -1963,6 +1971,23 @@ mod tests {
             assert_eq!(v.shown_pane().and_then(|p| p.id.as_deref()), Some("pane_101"));
             assert_eq!(v.title(), "screen live");
             assert_eq!(v.note(), None);
+            assert_eq!(v.spec().and_then(|s| s.get("id").cloned()), Some(serde_json::json!("pane_101")));
+        });
+    }
+
+    #[gpui::test]
+    fn a_spec_with_a_target_asks_for_its_own_pane_and_takes_the_one_that_comes(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let fx = Rc::new(RefCell::new(next_board::FixtureBoard::new()));
+        let board: SharedBoard = fx.clone();
+        // the fixture lists Linear's board (pane_1): an issue's Linear board isn't it
+        let spec = serde_json::json!({"extension": "linear", "open": "board", "target": {"issue": "VEL-29"}});
+        let v = cx.update(|cx| one_view(board, spec.as_object().cloned().unwrap(), cx));
+        v.read_with(cx, |v, _| assert!(v.shown_pane().is_none(), "not pane_1"));
+        assert_eq!(fx.borrow().panes_asked.len(), 1, "asked for its own");
+        v.update(cx, |v, cx| v.prepare_inputs(cx));
+        v.read_with(cx, |v, _| {
+            assert_eq!(v.shown_pane().and_then(|p| p.id.as_deref()), Some("pane_101"), "the one that came with the ask");
             assert_eq!(v.spec().and_then(|s| s.get("id").cloned()), Some(serde_json::json!("pane_101")));
         });
     }

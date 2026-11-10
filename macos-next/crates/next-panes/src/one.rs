@@ -2,8 +2,11 @@
 //! `PaneLayout.Spec`): which of the board's panes a panel's spec is, and the spec a pane is kept as.
 //!
 //! A spec is Swift's own, `{extension, open, target}`, and Next adds the pane's `id` once it knows it (Swift reads only
-//! the other three). A panel shows the board's pane with that id; else the first with the same extension and open, as
-//! Swift's pane hub matches a panel's request.
+//! the other three). A panel shows the board's pane with that id. Failing that, a spec with no target takes the first
+//! pane of its extension and open the board lists. A spec with a target (an issue, a display) takes only the pane
+//! opened for it: in Swift each pane panel opens its own pane (PanePanel.swift:61, :67, `hub.open(r, in: panel.id)`)
+//! and is named by the whole request, target and all (PanelsView.swift:232; PaneRequest, PaneHub.swift:31), and the
+//! board's panes don't say their target, so the one that comes after the ask is it (`newly_opened`).
 
 use next_board::Pane;
 use serde_json::{Map, Value, json};
@@ -17,11 +20,21 @@ fn open(spec: &Map<String, Value>) -> &str {
     spec.get("open").and_then(Value::as_str).unwrap_or_default()
 }
 
+/// Whether a spec names what in its pane (its target isn't empty): an issue, a display.
+pub fn has_target(spec: &Map<String, Value>) -> bool {
+    match spec.get("target") {
+        None | Some(Value::Null) => false,
+        Some(Value::Object(o)) => !o.is_empty(),
+        Some(_) => true,
+    }
+}
+
 fn pane_extension(p: &Pane) -> &str {
     p.extension.as_option().map(|e| e.id.as_str()).unwrap_or_default()
 }
 
-/// The pane a spec is, of those the board lists: the one with its id, else the first of its extension and open.
+/// The pane a spec is, of those the board lists: the one with its id; else, for a spec with no target, the first of
+/// its extension and open. A spec with a target and no pane of its id listed has none here (see `newly_opened`).
 pub fn find<'a>(spec: &Map<String, Value>, panes: &'a [Pane]) -> Option<&'a Pane> {
     let ext = extension(spec)?;
     if let Some(id) = spec.get("id").and_then(Value::as_str) {
@@ -29,7 +42,19 @@ pub fn find<'a>(spec: &Map<String, Value>, panes: &'a [Pane]) -> Option<&'a Pane
             return Some(p);
         }
     }
+    if has_target(spec) {
+        return None;
+    }
     panes.iter().find(|p| pane_extension(p) == ext && p.open == open(spec))
+}
+
+/// The pane opened for a spec after it was asked for: the first of its extension and open the board lists now that
+/// wasn't listed (`before`, the panes' ids) when it was asked.
+pub fn newly_opened<'a>(spec: &Map<String, Value>, panes: &'a [Pane], before: &[String]) -> Option<&'a Pane> {
+    let ext = extension(spec)?;
+    panes.iter().find(|p| {
+        pane_extension(p) == ext && p.open == open(spec) && p.id.as_ref().is_some_and(|id| !before.contains(id))
+    })
 }
 
 /// The spec a pane is kept as: Swift's `.ext(extension, open: open, target: [:])`, with the pane's id.
@@ -118,6 +143,22 @@ mod tests {
         assert!(same_spec(&a, &spec(json!({"extension": "linear", "open": "board"}))), "no id: no target is Swift's [:]");
         assert!(!same_spec(&a, &spec(json!({"extension": "linear", "open": "board", "target": {"issue": "VEL-29"}}))));
         assert!(!same_spec(&spec(json!({"kind": "call"})), &spec(json!({"kind": "call"}))), "no extension: no pane");
+    }
+
+    #[test]
+    fn a_spec_with_a_target_is_only_the_pane_opened_for_it() {
+        let panes = [pane("pane_1", "linear", "board"), pane("pane_2", "linear", "board")];
+        let issue = spec(json!({"extension": "linear", "open": "board", "target": {"issue": "VEL-29"}}));
+        assert!(has_target(&issue) && !has_target(&spec(json!({"extension": "linear", "open": "board", "target": {}}))));
+        assert!(find(&issue, &panes).is_none(), "another Linear board isn't this issue's");
+        let mut kept = issue.clone();
+        kept.insert("id".into(), json!("pane_2"));
+        assert_eq!(find(&kept, &panes).and_then(|p| p.id.as_deref()), Some("pane_2"), "its own, by its id");
+        // asked for while pane_1 was listed: pane_3 is the one that came
+        let now = [panes[0].clone(), panes[1].clone(), pane("pane_3", "linear", "board")];
+        let before = ["pane_1".to_string(), "pane_2".to_string()];
+        assert_eq!(newly_opened(&issue, &now, &before).and_then(|p| p.id.as_deref()), Some("pane_3"));
+        assert!(newly_opened(&issue, &panes, &before).is_none(), "nothing new yet");
     }
 
     #[test]

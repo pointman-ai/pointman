@@ -571,6 +571,8 @@ pub struct Panels {
     pub active: Option<String>,
     /// each empty tile's picker, by tile id
     pub pickers: HashMap<TileId, Picker>,
+    /// each picker's scroll, so the row the keys are on is kept in sight (VEL-89: a row per pane makes it long)
+    pub picker_scrolls: std::cell::RefCell<HashMap<TileId, gpui::ScrollHandle>>,
     /// the reply box had the keys when the terminal beside the panels took them: Focus Left gives them back to it
     pub typing_before_terminal: bool,
     /// while a panel is dragged by its bar: the panel under the pointer and the side of it the pointer is nearest
@@ -648,6 +650,7 @@ impl Panels {
             panel_menu: None,
             hints_fit: std::rc::Rc::new(std::cell::Cell::new((false, 0., 270.))),
             bars: Default::default(),
+            picker_scrolls: Default::default(),
             lifted: None,
             next: 2,
         }
@@ -1209,8 +1212,39 @@ impl Root {
                 return None;
             }
         }
+        self.reveal_picker_row(tile);
         cx.notify();
         Some(true)
+    }
+
+    /// Scrolls a picker so the row the keys are on is in sight, as KeyPicker's list does (VEL-89: James moves by keys
+    /// alone, and a row per pane makes the picker longer than a split panel). It reads where the rows were drawn last,
+    /// row 1's top and row 2's, so it works for any row: call it as the keys move, before the next frame.
+    fn reveal_picker_row(&self, tile: TileId) {
+        let at = self.panels.pickers.get(&tile).map_or(0, |p| p.at);
+        let Some(scroll) = self.panels.picker_scrolls.borrow().get(&tile).cloned() else { return };
+        let rects = self.rects.borrow();
+        let (Some(first), Some(second)) = (rects.get(&panel_node(tile, P_ROW0)).copied(), rects.get(&panel_node(tile, P_ROW0 + 1)).copied()) else {
+            return;
+        };
+        let view = scroll.bounds();
+        if view.size.height <= gpui::px(0.) {
+            return;
+        }
+        let pitch = second.top() - first.top();
+        let top = first.top() + pitch * at as f32;
+        let bottom = top + first.size.height;
+        let margin = gpui::px(8.);
+        let dy = if bottom > view.bottom() - margin {
+            view.bottom() - margin - bottom
+        } else if top < view.top() + margin {
+            view.top() + margin - top
+        } else {
+            return;
+        };
+        let o = scroll.offset();
+        // never above the top (the field and the title stay reachable by scrolling back)
+        scroll.set_offset(gpui::point(o.x, (o.y + dy).min(gpui::px(0.))));
     }
 
     /// A thread picked in the list goes into the empty panel with the focus, as What goes here? says: that panel becomes
@@ -2358,6 +2392,7 @@ impl Root {
                 div().text_color(p.text).child(picker.query.clone())
             });
         // in the middle while it fits, from the top and scrolling in a panel too short for it (never past the strip)
+        let scroll = self.panels.picker_scrolls.borrow_mut().entry(tile).or_default().clone();
         div()
             .id(("panel-picker", tile as usize))
             .size_full()
@@ -2365,6 +2400,7 @@ impl Root {
             .flex_col()
             .items_center()
             .overflow_y_scroll()
+            .track_scroll(&scroll)
             .p(pt(Space::XL))
             .child(
                 div()
@@ -3919,6 +3955,39 @@ mod tests {
         let window = root.read_with(cx, |r, _| r.window_id);
         let named = cx.update(|_, cx| next_ui::a11y::nodes(cx, window).iter().any(|(_, n)| n.label() == Some("Panel: Release 18")));
         assert!(named, "named for its pane in the window's tree");
+    }
+
+    /// The row the keys are on stays in sight as ↓ and ↑ walk What goes here? in a panel too short for all its rows (the
+    /// kinds and a row per pane), as KeyPicker's list scrolls (VEL-89; James moves by keys alone).
+    #[gpui::test]
+    fn the_pickers_row_with_the_keys_stays_in_sight_in_a_short_panel(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        for _ in 0..3 {
+            act(&root, cx, "panels.split_down");
+        }
+        let tile = root.read_with(cx, |r, _| r.panels.tiles.focused);
+        let key = |k: &str| Keystroke::parse(k).unwrap();
+        let in_sight = |root: &Entity<Root>, cx: &mut VisualTestContext, at: usize| {
+            root.read_with(cx, |r, _| {
+                let row = r.rects.borrow().get(&panel_node(tile, P_ROW0 + at as u64)).copied().expect("the row is drawn");
+                let view = r.panels.picker_scrolls.borrow().get(&tile).map(|s| s.bounds()).expect("the picker scrolls");
+                assert!(view.size.height < gpui::px(600.), "a short panel: {view:?}");
+                row.top() >= view.top() && row.bottom() <= view.bottom()
+            })
+        };
+        let rows = root.read_with(cx, |r, _| r.picker_rows("").len());
+        assert_eq!(rows, ROWS.len() + 6);
+        for at in 1..rows.min(P_ROWS as usize) {
+            cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&key("down"), window, cx)));
+            draw(cx);
+            assert_eq!(root.read_with(cx, |r, _| r.panels.pickers.get(&tile).map(|p| p.at)), Some(at));
+            assert!(in_sight(&root, cx, at), "↓ to row {}: in sight", at + 1);
+        }
+        for at in (0..rows.min(P_ROWS as usize) - 1).rev() {
+            cx.update(|window, cx| root.update(cx, |r, cx| r.on_key(&key("up"), window, cx)));
+            draw(cx);
+            assert!(in_sight(&root, cx, at), "↑ to row {}: in sight", at + 1);
+        }
     }
 
     /// An agent's pane (open_pane: a layout's spec) opens in a panel of its own beside the thread it came from, as Swift's
