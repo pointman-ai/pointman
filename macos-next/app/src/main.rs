@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use gpui::{App, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, prelude::*, px, size};
+use gpui::{App, Application, TitlebarOptions, WindowOptions, point, prelude::*, px};
 use next_theme::settings::Settings;
 use next_theme::tokens::Shell;
 
@@ -28,9 +28,16 @@ fn main() {
         cx.intercept_keystrokes(|_, _, _| pointman_next::warm::touch()).detach();
         cx.on_action(|_: &menus::Quit, cx| cx.quit());
         cx.on_action(|_: &menus::About, _| {});
-        let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
         #[cfg(feature = "bench")]
         let bench_out = pointman_next::bench::enabled();
+        // where you left the window, on its screen, full screen if it was: the settings file's `[window]` (frame.rs,
+        // VEL-78); none kept, centred at 1280×800. A bench run always opens at that first size and keeps none.
+        let settings_file = next_theme::settings::path();
+        #[cfg(feature = "bench")]
+        let keeps_frame = bench_out.is_none();
+        #[cfg(not(feature = "bench"))]
+        let keeps_frame = true;
+        let (bounds, display_id) = pointman_next::frame::open_at(keeps_frame.then_some(settings_file.as_path()), cx);
         // the board: `[board] url` signed in by pairing, else a test board when the settings file names one (VEL-44),
         // never the real one then
         #[cfg(feature = "bench")]
@@ -52,7 +59,8 @@ fn main() {
         let window = cx
             .open_window(
                 WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    window_bounds: Some(bounds),
+                    display_id,
                     // the title bar see-through over the theme's sky, as the Mac app's window (MainWindow.swift:142):
                     // each column draws its own part of the toolbar (columns.rs); the traffic lights in the sidebar's
                     // card, in line with its buttons (Shell::LIGHTS)
@@ -100,6 +108,10 @@ fn main() {
                 pointman_next::root::scheme::follow_theme(window, cx);
                 // the panels as the last launch left them, kept from now on (the Mac app's place and shape); a bench run keeps none
                 root.restore_panels(keep, window, cx);
+                // its frame kept from now on, written once a move or resize settles
+                if keeps_frame {
+                    pointman_next::frame::keep(settings_file, window, cx);
+                }
                 root.install_menus(cx);
                 // a newer Pointman Next looked for a minute from now, then every four hours (a bench run looks for none)
                 #[cfg(feature = "bench")]
