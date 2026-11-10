@@ -7,11 +7,12 @@
 
 use std::sync::Arc;
 
-use gpui::{AnyElement, Context, div, prelude::*};
+use gpui::{AnyElement, Context, Window, div, prelude::*};
 use next_reply::looks;
 use next_theme::palette;
 use next_theme::tokens::{Radius, Shell, Space, TypeStyle, Typed, pt};
-use next_ui::track;
+use next_ui::accesskit::{Action as A11yAction, Node, NodeId, Role};
+use next_ui::{arect, track};
 
 use super::Root;
 
@@ -30,7 +31,7 @@ impl Root {
             return None;
         }
         let p = palette(cx).clone();
-        let board = self.settings.board_url.clone().filter(|u| !u.trim().is_empty());
+        let board = self.sign_in_board();
         let bar = div()
             .id("signed-out")
             .occlude()
@@ -77,6 +78,60 @@ impl Root {
                 .child(bar)
                 .into_any_element(),
         )
+    }
+
+    /// `[board] url`, when Sign In can open its pairing sheet.
+    fn sign_in_board(&self) -> Option<String> {
+        self.settings.board_url.clone().filter(|u| !u.trim().is_empty())
+    }
+
+    /// The bar's nodes while it shows: a status with its words, and Sign In as a button that presses.
+    pub(super) fn signed_out_nodes(&self, nodes: &mut Vec<(NodeId, Node)>) -> Option<NodeId> {
+        if !self.board.borrow().signed_out() {
+            return None;
+        }
+        let rects = self.rects.borrow();
+        let mut kids = vec![];
+        if self.sign_in_board().is_some() {
+            let mut b = Node::new(Role::Button);
+            b.set_label("Sign In");
+            b.set_author_id("signed-out-sign-in");
+            b.add_action(A11yAction::Click);
+            if let Some(r) = rects.get(&A_SIGNED_OUT_SIGN_IN) {
+                b.set_bounds(arect(*r));
+            }
+            nodes.push((NodeId(A_SIGNED_OUT_SIGN_IN), b));
+            kids.push(NodeId(A_SIGNED_OUT_SIGN_IN));
+        }
+        let mut bar = Node::new(Role::Status);
+        bar.set_label(WORDS);
+        bar.set_author_id("signed-out");
+        if let Some(r) = rects.get(&A_SIGNED_OUT) {
+            bar.set_bounds(arect(*r));
+        }
+        bar.set_children(kids);
+        nodes.push((NodeId(A_SIGNED_OUT), bar));
+        Some(NodeId(A_SIGNED_OUT))
+    }
+
+    /// Sign In pressed from the tree: its sheet opens on the next draw, where there's a window.
+    pub(super) fn signed_out_press(&mut self) -> bool {
+        let pressable = self.board.borrow().signed_out() && self.sign_in_board().is_some();
+        if pressable {
+            self.deferred = Some(A_SIGNED_OUT_SIGN_IN);
+        }
+        pressable
+    }
+
+    /// A press waiting for the draw: Sign In's sheet. False: not this bar's.
+    pub(super) fn signed_out_act(&mut self, node: u64, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if node != A_SIGNED_OUT_SIGN_IN {
+            return false;
+        }
+        if let Some(url) = self.sign_in_board() {
+            self.open_sign_in(url, Arc::new(next_live::sign_in::ThisMac), window, cx);
+        }
+        true
     }
 
     /// Signed in from the sheet: a signed-out board takes the token kept just now. True when it did (no relaunch).

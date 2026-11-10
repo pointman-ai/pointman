@@ -48,8 +48,8 @@ pub(crate) struct Traces {
     before: HashMap<(String, i64), Option<pb::WaterfallView>>,
     /// the threads named in the stream's `traces_held`, the last shown last
     held: Vec<String>,
-    /// asked for and not yet loaded: asking again is once
-    asked: HashSet<Ask>,
+    /// asked for and not yet loaded: asking again is once (cleared when its loader comes back from a panic, keep.rs)
+    pub(crate) asked: HashSet<Ask>,
     /// when each thread's newest page was last asked of core
     last: HashMap<String, Instant>,
     /// when core last failed to answer each ask
@@ -144,7 +144,7 @@ fn ask(shared: &Shared, t: &mut Traces, a: Ask) {
 
 // ---------------------------------------------------------------- the loader
 
-pub(crate) fn load_loop(shared: Arc<Shared>, client: Client, rx: Receiver<Ask>) {
+pub(crate) fn load_loop(shared: &Arc<Shared>, client: &Client, rx: &Receiver<Ask>) {
     loop {
         // (woken now and then to see whether the board's gone: its asks' sender lives as long as the loader does)
         let a = match rx.recv_timeout(Duration::from_secs(1)) {
@@ -169,9 +169,9 @@ pub(crate) fn load_loop(shared: Arc<Shared>, client: Client, rx: Receiver<Ask>) 
         let got = match &a {
             Ask::Newest(thread) => {
                 let since = shared.traces.lock().unwrap().anchor.get(thread).copied();
-                get(&client, thread, since, None)
+                get(client, thread, since, None)
             }
-            Ask::Before(thread, until) => page_before(&client, thread, *until),
+            Ask::Before(thread, until) => page_before(client, thread, *until),
         };
         let mut t = shared.traces.lock().unwrap();
         t.asked.remove(&a);

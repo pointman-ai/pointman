@@ -23,7 +23,7 @@ fn wait_for(what: &str, mut ok: impl FnMut() -> bool) {
 }
 
 /// A stand-in core with one channel and one thread that takes only `Bearer new` (401 else, as core's "unknown
-/// token"). Each request's token is kept.
+/// token"). Each request's token and path are kept: "new /v1/me".
 fn core() -> (String, Arc<StdMutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -47,7 +47,7 @@ fn core() -> (String, Arc<StdMutex<Vec<String>>>) {
                 .lines()
                 .find_map(|l| l.to_lowercase().strip_prefix("authorization: bearer ").map(|t| t.trim().to_string()))
                 .unwrap_or_default();
-            log.lock().unwrap().push(token.clone());
+            log.lock().unwrap().push(format!("{token} {path}"));
             let (status, body) = match (token == "new", path.as_str()) {
                 (false, _) => (401, json!({"error": {"code": "unauthenticated", "message": "unknown token"}})),
                 (true, "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
@@ -75,7 +75,7 @@ fn a_refused_token_is_swapped_for_the_keychain_s_new_one_and_the_board_loads() {
     b.load_first(&["ch_2".to_string()]);
     wait_for("the threads, with the new token", || has_planning(&b));
     assert!(!b.signed_out());
-    assert!(seen.lock().unwrap().iter().any(|t| t == "old"), "it was turned away first");
+    assert!(seen.lock().unwrap().iter().any(|t| t.starts_with("old ")), "it was turned away first");
 }
 
 #[test]
@@ -119,6 +119,25 @@ fn the_events_go_on_after_core_refuses_the_stream() {
     assert!(!following.is_finished(), "still following");
     drop(items);
     following.join().unwrap();
+}
+
+#[test]
+fn a_loader_that_panics_comes_back_after_its_wait_and_serves_the_next_read() {
+    let (url, seen) = core();
+    let b = LiveBoard::with_client(Client::new(&url, "new"));
+    b.load_first(&["ch_2".to_string()]);
+    wait_for("the first load", || has_planning(&b));
+    // reads, not the stream's tries to connect (this core has no stream)
+    let reads = || seen.lock().unwrap().iter().filter(|r| !r.ends_with("/v1/stream")).count();
+    b.shared.panic_once.store(true, Ordering::SeqCst);
+    b.shared.want(crate::Want::Lists);
+    wait_for("the loader's panic", || !b.shared.panic_once.load(Ordering::SeqCst));
+    let panicked = Instant::now();
+    let before = reads();
+    b.shared.want(crate::Want::Lists);
+    wait_for("the next read, served by the loader come back", || reads() > before);
+    assert!(panicked.elapsed() >= Duration::from_millis(900), "after its first wait (1 s): {:?}", panicked.elapsed());
+    assert!(has_planning(&b), "and what it had is still there");
 }
 
 #[test]
