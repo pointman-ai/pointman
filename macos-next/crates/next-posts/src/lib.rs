@@ -988,7 +988,7 @@ impl Screen for ThreadView {
                     }
                     o if (OFF_OPTION..OFF_OPTION + 5).contains(&o) => k.set_label(self.option_label(post, (o - OFF_OPTION) as usize)),
                     OFF_APPROVE => k.set_label("Approve"),
-                    OFF_DECLINE => k.set_label("Decline"),
+                    OFF_DECLINE => k.set_label("Not now"),
                     o if (OFF_FILE..OFF_FILE + 5).contains(&o) => {
                         k.set_role(Role::Image);
                         k.set_label(self.file_label(post, (o - OFF_FILE) as usize));
@@ -1239,6 +1239,73 @@ mod tests {
             assert!(seen > 0, "posts were drawn");
             assert!(!v.ctx().text_regions().is_empty(), "the text map has the words on screen");
         });
+    }
+
+    /// VEL-83: an open permission card offers Approve and Not now on a Mac that can sign, and with no key to sign with
+    /// says where to approve it in their place, as Swift's PermissionCard (`buttons`, on DeviceKey.available). An open
+    /// session question that names no machine says its answer goes unsigned; one that names its machine and pane, or
+    /// any on a Mac with no key (Swift says nothing either way), doesn't.
+    #[gpui::test]
+    fn a_permission_card_with_no_key_says_where_to_approve_it(cx: &mut TestAppContext) {
+        use next_board::pb::Channel;
+        use next_board::{Board, Counts, FixtureBoard, Group, Pane, Project, Task};
+        /// the fixture, on a Mac that signs or not, with two session questions at the end of "Every block"
+        struct Mac(FixtureBoard, bool);
+        impl Board for Mac {
+            fn me(&self) -> String { self.0.me() }
+            fn counts(&self) -> Counts { self.0.counts() }
+            fn projects(&self) -> Vec<Project> { self.0.projects() }
+            fn channels(&self) -> Vec<Channel> { self.0.channels() }
+            fn groups(&self) -> Vec<Group> { self.0.groups() }
+            fn threads(&self, channel: &str) -> Vec<Thread> { self.0.threads(channel) }
+            fn inbox(&self) -> Vec<Thread> { self.0.inbox() }
+            fn needs_you(&self) -> Vec<Thread> { self.0.needs_you() }
+            fn tasks(&self, project: &str) -> Vec<Task> { self.0.tasks(project) }
+            fn panes(&self) -> Vec<Pane> { self.0.panes() }
+            fn posts(&self, thread: &str) -> Vec<Post> {
+                let mut l = self.0.posts(thread);
+                let q = |id: &str, machine: serde_json::Value| -> Post {
+                    serde_json::from_value(serde_json::json!({"id": id, "thread": {"id": thread}, "author": {"id": "mem_20805", "name": "velocity"},
+                        "createdAt": "2026-11-07T09:00:00Z", "blocks": [{"ask": {"state": "STATE_OPEN", "asker": {"id": "mem_20805", "name": "velocity"},
+                        "question": {"id": "q_4", "text": "Run it?", "options": [{"key": "1", "label": "Yes"}, {"key": "esc", "label": "No"}],
+                                     "machine": machine, "pane": "w1:p2"}}}]}))
+                    .unwrap()
+                };
+                if thread == "thr_30003" {
+                    l.push(q("post_q1", serde_json::json!({"name": "mac-m4"})));
+                    l.push(q("post_q2", serde_json::json!({})));
+                }
+                l
+            }
+            fn reply(&mut self, thread: &str, text: &str) -> Option<Post> { self.0.reply(thread, text) }
+            fn read(&mut self, thread: &str) { self.0.read(thread) }
+            fn signs(&self) -> bool { self.1 }
+        }
+        cx.update(|cx| next_theme::install(cx, "day"));
+        for signs in [true, false] {
+            let board: SharedBoard = Rc::new(std::cell::RefCell::new(Mac(FixtureBoard::new(), signs)));
+            let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_30003", cx));
+            vcx.simulate_resize(gpui::size(px(900.), px(1600.)));
+            let at = view.read_with(vcx, |v, _| v.posts().iter().position(|p| p.id == "post_70006")).expect("the fixture's open permission");
+            view.update(vcx, |v, cx| v.land(at, cx));
+            vcx.update(|window, cx| window.draw(cx).clear());
+            let buttons: Vec<String> = view.read_with(vcx, |v, cx| {
+                v.fragment(cx).nodes.into_iter().filter(|(_, n)| n.role() == Role::Button).filter_map(|(_, n)| n.label().map(str::to_string)).filter(|l| l == "Approve" || l == "Not now").collect()
+            });
+            let note = vcx.debug_bounds("permission-nokey post_70006-b1").is_some();
+            if signs {
+                assert_eq!((buttons, note), (vec!["Approve".to_string(), "Not now".to_string()], false), "a key to sign with: its buttons");
+            } else {
+                assert_eq!((buttons, note), (vec![], true), "no key: the line saying where, no buttons");
+            }
+            // the questions, at the thread's end
+            let last = view.read_with(vcx, |v, _| v.posts().len() - 1);
+            view.update(vcx, |v, cx| v.land(last, cx));
+            vcx.update(|window, cx| window.draw(cx).clear());
+            let named = vcx.debug_bounds("question-unsigned post_q1-b0").is_some();
+            let unnamed = vcx.debug_bounds("question-unsigned post_q2-b0").is_some();
+            assert_eq!((named, unnamed), (false, signs), "unsigned said only for the one with no machine, on a Mac that signs");
+        }
     }
 
     /// VEL-61: a frame builds the posts it shows, never the thread. Opening a 1,000-post thread (a click) builds those on

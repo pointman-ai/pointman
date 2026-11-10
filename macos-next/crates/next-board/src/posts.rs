@@ -163,14 +163,43 @@ pub struct QuestionAnswer {
     pub pane: Option<String>,
 }
 
-/// The open question a post asks, with option `option` (from 1).
-pub fn question_answer(post: &Post, option: i32) -> Option<QuestionAnswer> {
+/// The open question a post asks, with option `option` (from 1); its machine named as `machine_name` finds it.
+pub fn question_answer(post: &Post, option: i32, nodes: &[crate::Node]) -> Option<QuestionAnswer> {
     use pb::__buffa::oneof::ask::Kind;
     let a = ask_of(post).filter(|a| a.state == pb::ask::State::STATE_OPEN)?;
     let Some(Kind::Question(q)) = &a.kind else { return None };
     let o = q.options.get(usize::try_from(option - 1).ok()?)?;
-    let machine = q.machine.as_option().map(|m| m.name.clone()).filter(|n| !n.is_empty());
+    let machine = machine_name(q.machine.as_option(), nodes);
     Some(QuestionAnswer { question: q.id.clone(), key: o.key.clone(), label: o.label.clone(), machine, pane: q.pane.clone().filter(|p| !p.is_empty()) })
+}
+
+/// A card's machine by the name a signature names it by (the node checks its own name; DeviceKey.swift's
+/// SignedPayload.make signs `MachineNames.name`): the ref's name, or for a ref core sent by id alone, the name of the
+/// workspace node's machine with that id. None: neither, and what it would sign goes unsigned.
+pub fn machine_name(m: Option<&pb::MachineRef>, nodes: &[crate::Node]) -> Option<String> {
+    let m = m?;
+    if !m.name.is_empty() {
+        return Some(m.name.clone());
+    }
+    nodes.iter().filter_map(|n| n.machine.as_option()).find(|r| !m.id.is_empty() && r.id == m.id && !r.name.is_empty()).map(|r| r.name.clone())
+}
+
+/// An open question's card while its answer can't be signed: no machine named (core joins in its name, so a session
+/// on a machine core doesn't know has none) or no pane. Swift answers those unsigned without a word.
+pub const UNSIGNED: &str = "Your answer goes unsigned: the question doesn't name its machine and pane";
+
+/// Whether an answer to `q` is signed, given a key to sign with: its machine named (`machine_name`) and its pane.
+pub fn signs_answer(q: &pb::ask::Question, nodes: &[crate::Node]) -> bool {
+    machine_name(q.machine.as_option(), nodes).is_some() && q.pane.as_deref().is_some_and(|p| !p.is_empty())
+}
+
+/// The option an answered question's answer chose, from 1: core's choice (it sends the option's place and label), or
+/// the option with the words Next shows at once (`decided`). None: open, or an answer that's none of its options.
+pub fn question_chosen(a: &pb::Ask) -> Option<i32> {
+    use pb::__buffa::oneof::ask::Kind;
+    let Some(Kind::Question(q)) = &a.kind else { return None };
+    let ans = a.answer.as_option()?;
+    ans.choice.or_else(|| ans.text.as_deref().and_then(|t| q.options.iter().position(|o| o.label == t)).map(|i| i as i32 + 1))
 }
 
 /// What a session's answer signs (TerminalSigning.answerPayload): `next_device::payload` adds ws, machine, ts, nonce.
@@ -255,7 +284,7 @@ impl crate::FixtureBoard {
         let me = self.you();
         let p = self.post_anywhere(post).ok_or("That post isn't here")?;
         // a session's question: answered with the option's words, typed into its pane (nothing posted)
-        if let Some(q) = choice.and_then(|n| question_answer(&p, n)) {
+        if let Some(q) = choice.and_then(|n| question_answer(&p, n, &[])) {
             let now = decided(&p, true, Some(&q.label), &me).ok_or_else(|| why_not(&p))?;
             self.each_post(|l| {
                 if let Some(slot) = l.iter_mut().find(|x| x.id == post) {
@@ -426,9 +455,9 @@ mod tests {
     /// fields TerminalSigning.answerPayload signs; a permission's Approve signs PermissionSigning.addPayload's.
     #[test]
     fn a_question_and_a_permission_carry_what_swift_signs() {
-        let q = question_answer(&question(), 2).expect("open, a second option");
+        let q = question_answer(&question(), 2, &[]).expect("open, a second option");
         assert_eq!(q, QuestionAnswer { question: "q_4".into(), key: "esc".into(), label: "No".into(), machine: Some("mac-m4".into()), pane: Some("w1:p2".into()) });
-        assert!(question_answer(&question(), 3).is_none() && question_answer(&question(), 0).is_none() && question_answer(&decision(), 1).is_none());
+        assert!(question_answer(&question(), 3, &[]).is_none() && question_answer(&question(), 0, &[]).is_none() && question_answer(&decision(), 1, &[]).is_none());
         let fields: serde_json::Map<String, Value> = answer_fields(&q).into_iter().map(|(k, v)| (k.to_string(), v)).collect();
         assert_eq!(Value::Object(fields), json!({"op": "session.answer", "question": "q_4", "pane": "w1:p2", "key": "esc"}));
         assert_eq!(question_request(&q, None), json!({"question": {"id": "q_4"}, "key": "esc"}));
@@ -445,6 +474,42 @@ mod tests {
         assert_eq!(ask_of(&no).unwrap().state, pb::ask::State::STATE_DECLINED);
         assert!(open_permission(&no).is_none(), "decided: not open");
         assert_eq!(ask_of(&no).unwrap().answer.as_option().unwrap().by.as_option().unwrap().id, "mem_2");
+    }
+
+    /// A question core sent with its machine's id alone is signed for that machine by its name, as Swift's
+    /// MachineNames gives it: the workspace's node on that machine names it. Neither: no machine, so it goes unsigned.
+    #[test]
+    fn a_machine_sent_by_id_alone_is_named_by_its_node() {
+        let nodes: Vec<crate::Node> = vec![
+            from(json!({"id": "node_7", "name": "air", "machine": {"id": "machine_16530", "name": "jamess-macbook-air"}})),
+            from(json!({"id": "node_3", "name": "m4", "machine": {"id": "machine_1", "name": "mac-m4"}})),
+        ];
+        let by_id = |m: Value| question_answer(&post(json!({"id": "post_8", "thread": {"id": "thr_9"}, "blocks": [
+            {"ask": {"state": "STATE_OPEN", "question": {"id": "q_4", "text": "Run it?", "options": [{"key": "1", "label": "Yes"}], "machine": m, "pane": "w1:p2"}}}]})), 1, &nodes)
+            .unwrap()
+            .machine;
+        assert_eq!(by_id(json!({"id": "machine_1"})).as_deref(), Some("mac-m4"), "named by its node");
+        assert_eq!(by_id(json!({"id": "machine_1", "name": "studio"})).as_deref(), Some("studio"), "its own name first");
+        assert_eq!(by_id(json!({"id": "machine_9"})), None, "no node on it");
+        assert_eq!(machine_name(None, &nodes), None);
+        let q = |m: Value, pane: Value| -> pb::ask::Question { from(json!({"id": "q_4", "text": "Run it?", "machine": m, "pane": pane})) };
+        assert!(signs_answer(&q(json!({"name": "mac-m4"}), json!("w1:p2")), &[]), "named, in a pane");
+        assert!(signs_answer(&q(json!({"id": "machine_1"}), json!("w1:p2")), &nodes), "named by its node");
+        assert!(!signs_answer(&q(json!({"id": "machine_9"}), json!("w1:p2")), &nodes), "no name");
+        assert!(!signs_answer(&q(json!({"name": "mac-m4"}), json!("")), &nodes), "no pane");
+        assert!(!signs_answer(&from(json!({"id": "q_4", "text": "Run it?", "pane": "w1:p2"})), &nodes), "no machine");
+        // the option chosen: as Next shows it at once (its words), as core sends it (its place), none while open
+        let shown = decided(&question(), true, Some("No"), &me()).unwrap();
+        assert_eq!(question_chosen(ask_of(&shown).unwrap()), Some(2));
+        let core: pb::Ask = from(json!({"state": "STATE_ANSWERED", "answer": {"by": {"id": "mem_2", "name": "james"}, "choice": 1, "text": "Yes"},
+            "question": {"id": "q_4", "text": "Run it?", "options": [{"key": "1", "label": "Yes"}, {"key": "esc", "label": "No"}]}}));
+        assert_eq!(question_chosen(&core), Some(1));
+        assert_eq!(question_chosen(ask_of(&question()).unwrap()), None, "open");
+        let typed = decided(&question(), true, Some("something else"), &me()).unwrap();
+        assert_eq!(question_chosen(ask_of(&typed).unwrap()), None, "none of its options");
+        assert_eq!(question_chosen(ask_of(&decision()).unwrap()), None, "a decision isn't a question");
+        let unnamed: pb::MachineRef = from(json!({"name": ""}));
+        assert_eq!(machine_name(Some(&unnamed), &nodes), None, "no id, no name: not the first node's");
     }
 
     /// The fixture: an answer marks its decision answered and posts your words as a reply to it; an edit and a

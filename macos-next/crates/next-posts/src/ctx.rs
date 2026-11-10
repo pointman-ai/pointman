@@ -22,7 +22,7 @@ pub enum PostEvent {
     OpenSide(String),
     /// an option of a decision or a question; from 1
     Answer { post: String, option: i32 },
-    /// a permission card's Approve (true) or Decline
+    /// a permission card's Approve (true) or Not now
     Decide { post: String, approve: bool },
     /// the quote above a reply: go to the post it answers
     GoTo(String),

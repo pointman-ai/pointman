@@ -2088,6 +2088,11 @@ impl Board for LiveBoard {
         }
         posts::decide(&self.shared, &self.client, post, approve)
     }
+
+    /// this Mac's device key while it's in: what `decide_permission`'s Approve signs with
+    fn signs(&self) -> bool {
+        posts::signer(&self.shared).is_some()
+    }
 }
 
 /// Where the app keeps that core has its device key: in its folder, beside its settings.
