@@ -88,6 +88,8 @@ pub const A_REPLY: u64 = 9000;
 pub const A_DETAIL: u64 = 9400;
 /// the band over the thread or a screen: its width decides whether the ⌘K bar is in it (search::bar_fits)
 pub const A_BAND: u64 = 9420;
+/// where a screen's title in its band ends (its words' own width): the bar keeps clear of it (search::bar_room)
+pub const A_BAND_TITLE: u64 = 9421;
 pub const A_BESIDE: u64 = 9450;
 pub const A_DIVIDER: u64 = 9500;
 pub const A_POSTS: u64 = 10_000;
@@ -171,6 +173,12 @@ pub struct Root {
     pub search: search::Search,
     /// whether the bar is at the top of the list column this frame (several panels up in the header, no band over them)
     bar_in_list: bool,
+    /// whether the bar is folded to its button this frame: a screen's band with no list column too narrow for it
+    bar_folded: bool,
+    /// the room the bar leaves at each end of the band this frame, in px (search::bar_room)
+    band_room: f32,
+    /// the folded bar was pressed (VoiceOver): it takes the keys on the next draw, as ⌘K
+    search_wanted: bool,
     /// whether the bar has the keys in a key window this frame: its focus ring shows (search.rs)
     bar_keys: bool,
     /// whether the bar has the keys this frame: then no column draws the keys edge, nor its picked row in the accent
@@ -370,6 +378,9 @@ impl Root {
             refs_deferred: None,
             side_wanted: None,
             bar_in_list: false,
+            bar_folded: false,
+            band_room: 0.,
+            search_wanted: false,
             bar_keys: false,
             bar_has_keys: false,
             press_wanted: None,
@@ -1964,16 +1975,20 @@ impl Root {
         self.panels.count() > 1 && !window.is_fullscreen()
     }
 
-    /// Measures the band over the thread or a screen as it's laid out (`A_BAND`). Where the ⌘K bar goes was chosen on
-    /// the last frame's width (`fits`), so a band whose width now gives the other answer (a resize, a zoom, a pane
-    /// beside the thread) draws once more, with the bar where it belongs (search::bar_fits).
-    fn band_meter(&self, fits: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// Measures the band over the thread or a screen as it's laid out (`A_BAND`). Where the ⌘K bar goes and the room it
+    /// leaves at the band's ends were chosen on the last frame's width and title (`fits`, `room`), so a band that now
+    /// gives another answer (a resize, a zoom, a pane beside the thread, another screen's title) draws once more, with
+    /// the bar where it belongs (search::bar_fits). It goes after the band's toolbar, so a screen's title is measured
+    /// first (`A_BAND_TITLE`).
+    fn band_meter(&self, fits: bool, room: f32, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let rects = self.rects.clone();
         let root = cx.entity().downgrade();
         gpui::canvas(
             move |b, window, _| {
+                let title = rects.borrow().get(&A_BAND_TITLE).copied();
                 rects.borrow_mut().insert(A_BAND, b);
-                if search::bar_fits(f32::from(b.size.width), f32::from(window.rem_size())) != fits {
+                let (rem, title) = (f32::from(window.rem_size()), band_title(Some(b), title));
+                if search::bar_fits(f32::from(b.size.width), rem, title) != fits || (search::bar_room(rem, title) - room).abs() > 0.5 {
                     window.on_next_frame(move |_, cx| {
                         root.update(cx, |_, cx| cx.notify()).ok();
                     });
@@ -1986,6 +2001,12 @@ impl Root {
         .left_0()
         .right_0()
         .bottom_0()
+    }
+
+    /// How far from the band's left edge a screen's title in it ends, in px (0: no title, the thread's band).
+    fn band_title_end(&self) -> f32 {
+        let r = self.rects.borrow();
+        band_title(r.get(&A_BAND).copied(), r.get(&A_BAND_TITLE).copied())
     }
 
     /// What was last said, as the Mac app's notice (MainWindow.swift:97-112): a capsule at the top of the window, under
@@ -2338,8 +2359,10 @@ impl Render for Root {
             self.layouts.save();
         }
         let detail_width = self.rects.borrow().get(&A_DETAIL).map(|b| f32::from(b.size.width));
-        // the band's width as it was last laid out (band_meter draws again when it gives another answer)
+        // the band's width as it was last laid out, and where a screen's title in it ended (band_meter draws again when
+        // they give another answer)
         let band_width = self.rects.borrow().get(&A_BAND).map(|b| f32::from(b.size.width));
+        let title_end = self.band_title_end();
         let min_side = f32::from(window.rem_size()) * layout::MIN_REMS;
         self.divider_room.set(detail_width.map(|w| (w, min_side)));
         // the sidebar's and the middle column's rects (100..9000, and search's) are their views' to forget: they are drawn
@@ -2366,6 +2389,9 @@ impl Render for Root {
         forget(&self.rects, A_THREAD_MORE..A_THREAD_MORE + 10);
         if let Some(item) = self.jump_deferred.take() {
             self.search_go_item(&item, window, cx);
+        }
+        if std::mem::take(&mut self.search_wanted) {
+            self.search_focus(window, cx);
         }
         self.sheet_deferred(window, cx);
         if let Some(r) = self.refs_deferred.take() {
@@ -2449,11 +2475,14 @@ impl Render for Root {
         });
         // the ⌘K bar: in the band over the thread or a screen's toolbar, or at the list column's top while several
         // panels are up in the header with no band, or while the band is too narrow for it (and the column is drawn:
-        // beside a screen only while searching); and whether it has words (its ✕ shows then, search.rs)
+        // beside a screen only while searching; with none, it folds to its button); and whether it has words (its ✕
+        // shows then, search.rs)
         let reach_top = self.panels_reach_top(window);
-        let band_fits = band_width.is_none_or(|w| search::bar_fits(w, rem));
+        let band_fits = band_width.is_none_or(|w| search::bar_fits(w, rem, title_end));
         let list_drawn = view.is_none() || self.search_shown();
         self.bar_in_list = list_drawn && ((reach_top && view.is_none()) || !band_fits);
+        self.bar_folded = !list_drawn && !band_fits;
+        self.band_room = search::bar_room(rem, title_end);
         // Go to for an empty bar goes with the keys, and where they are is kept for Esc in the bar
         self.search_follow_keys(window, cx);
         let field_words = !self.search.field.read(cx).value().is_empty();
@@ -2515,8 +2544,8 @@ impl Render for Root {
             .relative()
             .flex_none()
             .w_full()
-            .child(self.band_meter(band_fits, cx))
             .child(crate::columns::toolbar("thread-toolbar", &p, None, None, self.thread_more_button(&p, cx).into_iter().collect(), false))
+            .child(self.band_meter(band_fits, self.band_room, cx))
             .when(!self.bar_in_list, |d| d.child(self.search_bar_element(search::BarAt::Band, &p, cx)));
         let panels = self.panels_element(thread_column.into_any_element(), cx);
         let panels = div()
@@ -2604,9 +2633,17 @@ impl Render for Root {
                                 .relative()
                                 .flex_none()
                                 .w_full()
-                                .child(self.band_meter(band_fits, cx))
-                                .child(crate::columns::toolbar("view-toolbar", &p, Some(self.place_title().into()), None, vec![], !self.sidebar_shown && !self.search_shown()))
-                                .when(!self.bar_in_list, |d| d.child(self.search_bar_element(search::BarAt::Band, &p, cx))),
+                                .child(crate::columns::toolbar_measured(
+                                    "view-toolbar",
+                                    &p,
+                                    Some(self.place_title().into()),
+                                    None,
+                                    self.bar_folded.then(|| self.search_fold_element(&p, cx)).into_iter().collect(),
+                                    !self.sidebar_shown && !self.search_shown(),
+                                    Some((&self.rects, A_BAND_TITLE)),
+                                ))
+                                .child(self.band_meter(band_fits, self.band_room, cx))
+                                .when(!self.bar_in_list && !self.bar_folded, |d| d.child(self.search_bar_element(search::BarAt::Band, &p, cx))),
                         )
                         .child(div().relative().flex_1().min_h_0().w_full().child(v)),
                 )
@@ -3102,9 +3139,14 @@ impl Screen for Root {
             nodes.push((NodeId(A_SIDE), sidebar));
         }
         // the ⌘K bar: in the band over the thread, a screen's toolbar or the list column's top (search.rs)
-        let mut field = Node::new(Role::SearchInput);
+        // folded to its button (a narrow screen's band): a button that gives it the keys
+        let mut field = Node::new(if self.bar_folded { Role::Button } else { Role::SearchInput });
         field.set_label(search::PROMPT);
-        field.set_value(self.search.field.read(cx).value().to_string());
+        if self.bar_folded {
+            field.add_action(A11yAction::Click);
+        } else {
+            field.set_value(self.search.field.read(cx).value().to_string());
+        }
         field.set_author_id("search-field");
         bounds(search::A_SEARCH_FIELD, &mut field);
         nodes.push((NodeId(search::A_SEARCH_FIELD), field));
@@ -3382,6 +3424,11 @@ impl Screen for Root {
                 self.step_divider(-layout::STEP, cx);
                 true
             }
+            // the bar folded to its button: it takes the keys on the next draw, as ⌘K
+            (A11yAction::Click, search::A_SEARCH_FIELD) if self.bar_folded => {
+                self.search_wanted = true;
+                true
+            }
             // the thread's More: its menu opens or closes; an item of it runs on the next draw
             (A11yAction::Click, A_THREAD_MORE) => {
                 self.thread_menu = !self.thread_menu;
@@ -3449,6 +3496,14 @@ impl Screen for Root {
             cx.notify();
         }
         handled
+    }
+}
+
+/// How far from the band's left edge the title in it ends, in px: 0 with no title (the thread's band, or no layout yet).
+fn band_title(band: Option<Bounds<gpui::Pixels>>, title: Option<Bounds<gpui::Pixels>>) -> f32 {
+    match (band, title) {
+        (Some(b), Some(t)) => f32::from(t.right() - b.left()).max(0.),
+        _ => 0.,
     }
 }
 
