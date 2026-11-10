@@ -64,6 +64,7 @@ pub(crate) fn sheet_card(p: &Palette) -> gpui::Div {
 /// The window dimmed, as macOS dims it under a sheet, with `sheet` in its middle.
 pub(crate) fn over_window(p: &Palette, sheet: impl IntoElement) -> gpui::Div {
     div().absolute().top_0().left_0().size_full().flex().justify_center().items_center().bg(looks::sheet_scrim(p)).child(sheet)
+        .children(crate::terminals::Terminals::cover())
 }
 
 /// New Thread's Post in: a channel by its name with its #, a DM by its title (`Channel.title`, as the picker lists them)

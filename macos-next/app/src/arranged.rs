@@ -556,6 +556,51 @@ mod tests {
         assert_eq!(cards(&root, cx), 0);
     }
 
+    /// What GPUI draws over the panels marks where it is (next-terminal's covers), so a terminal is masked and a web
+    /// page hidden under it: the window's scrim behind New Thread (and Keyboard Shortcuts, References and the update
+    /// prompt, which share it), the thread's menu, and a notice. Nothing's marked while none is up.
+    #[gpui::test]
+    fn overlays_over_the_panels_mark_their_covers_while_theyre_up(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        root.update(cx, |r, _| {
+            let channel = crate::sidebar::channel_order(&r.rows).into_iter().find(|c| r.board.borrow().threads(c).len() >= 3).expect("a channel");
+            r.open_place(crate::sidebar::Place::Channel(channel));
+            r.area = Area::Thread;
+        });
+        draw(cx);
+        let wid = cx.update(|window, _| window.window_handle().window_id());
+        let size = cx.update(|window, _| window.viewport_size());
+        let covers = |cx: &mut VisualTestContext| {
+            next_terminal::clear_covers(wid);
+            draw(cx);
+            next_terminal::covers(wid)
+        };
+        assert_eq!(covers(cx), vec![], "nothing up");
+        cx.update(|window, cx| root.update(cx, |r, cx| r.run("new.thread", window, cx)));
+        let c = covers(cx);
+        assert!(c.iter().any(|b| b.size.width >= size.width && b.size.height >= size.height), "New Thread's scrim covers the window: {c:?}");
+        root.update(cx, |r, cx| {
+            r.sheet = None;
+            r.keymap = true;
+            cx.notify();
+        });
+        assert!(covers(cx).iter().any(|b| b.size.width >= size.width), "Keyboard Shortcuts' too");
+        root.update(cx, |r, cx| {
+            r.keymap = false;
+            r.thread_menu = true;
+            cx.notify();
+        });
+        let c = covers(cx);
+        assert!(!c.is_empty() && c.iter().all(|b| b.size.width < size.width / 2.), "the thread's menu, its own size: {c:?}");
+        root.update(cx, |r, cx| {
+            r.thread_menu = false;
+            r.status = "Saved".into();
+            cx.notify();
+        });
+        let c = covers(cx);
+        assert!(!c.is_empty() && c.iter().all(|b| b.size.width < size.width / 2.), "a notice, its pill only: {c:?}");
+    }
+
     #[gpui::test]
     fn a_pane_next_cant_show_yet_says_so_and_opens_nothing(cx: &mut TestAppContext) {
         let (root, cx) = open(cx);
