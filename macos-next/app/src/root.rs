@@ -1100,7 +1100,7 @@ impl Root {
         }
         // Today has the keys: its own go to it (what's typed in its fields, Space ↩ ↑↓ ←, ⌘⌫ and ⌥⌘↑↓ on a todo, its
         // history's arrows and Esc); other ⌘ keys go on to the window's
-        if self.place == Place::Today && self.today.read(cx).has_keys(window, cx) && next_today::owns(ks, self.today.read(cx), window, cx) {
+        if self.today_shown() && self.today.read(cx).has_keys(window, cx) && next_today::owns(ks, self.today.read(cx), window, cx) {
             return false;
         }
         // the search field, or its results in the middle column, have the keys (search.rs)
@@ -2196,7 +2196,7 @@ impl Root {
             })
             .when(self.searching(), |d| d.child(self.search_column(cx)))
             // Today is its own screen in this column, as the Swift app's content column has it
-            .when(!self.searching() && self.place == Place::Today, |d| d.child(div().flex_1().min_h_0().w_full().child(self.today.clone())))
+            .when(self.today_shown(), |d| d.child(div().flex_1().min_h_0().w_full().child(self.today.clone())))
             .when(!self.searching() && self.place != Place::Today, |d| {
                 let empty = self.list_empty(cx);
                 let stale = self.list_stale(&p, cx);
@@ -2308,8 +2308,9 @@ impl Render for Root {
         let p = palette(cx).clone();
         let me = cx.entity();
 
-        // Today in the middle column: the keys in the list are Today's, and a click in Today puts them there
-        if self.place == Place::Today {
+        // Today in the middle column: the keys in the list are Today's, and a click in Today puts them there (not while
+        // search's results are in its place: those keys are the results')
+        if self.today_shown() {
             let mut has = self.today.read(cx).has_keys(window, cx);
             if has && !self.today_keys && self.area != Area::List {
                 self.area = Area::List; // a click in Today
@@ -2335,7 +2336,7 @@ impl Render for Root {
         }
         // the window's tree has the screens drawn now and no others: Root's own, then the one view or the open thread
         let mut shown = vec![me.entity_id()];
-        if self.place == Place::Today {
+        if self.today_shown() {
             shown.push(self.today.entity_id());
         }
         match &view {
@@ -2545,6 +2546,11 @@ impl Root {
 
     fn shows_view(&self) -> bool {
         Self::is_view(&self.place)
+    }
+
+    /// Whether Today's screen is in the middle column: on Today, unless search's results are there in its place.
+    fn today_shown(&self) -> bool {
+        self.place == Place::Today && !self.searching()
     }
 
     fn is_view(place: &Place) -> bool {
