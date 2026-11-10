@@ -31,6 +31,8 @@ pub enum PostEvent {
     /// a post pressed from the accessibility tree (VoiceOver's press): it's picked, and the keys come to these posts, as
     /// a click on its panel brings them (a row tapped in ThreadView.swift focuses its posts)
     Pressed,
+    /// dd-posts (VEL-83): a post right-clicked, where (window points): its menu (Swift's PostMenu)
+    Menu { post: String, at: gpui::Point<gpui::Pixels> },
 }
 
 /// A run of words on screen, for text selection across blocks (vel29-risks' check 2): which post and block, the

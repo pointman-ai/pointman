@@ -54,6 +54,9 @@ pub mod updates;
 /// board writes from the window: pins and Undo, follows, Stop (VEL-46)
 #[path = "writes.rs"]
 pub mod writes;
+// answering a decision, your own posts' Edit… and Delete, a post's menu (VEL-83)
+#[path = "post_writes.rs"]
+pub mod post_writes;
 /// the banner while this Mac is controlled from another device, a window of its own
 #[path = "banner.rs"]
 pub mod banner;
@@ -276,6 +279,8 @@ pub struct Root {
     thread_menu_deferred: Option<&'static str>,
     /// what was last said, as a notice at the window's top (MainWindow.swift:97), and since when: it goes after 5 s
     notice: Option<(String, Instant)>,
+    /// a post's menu, open where it was right-clicked (post_writes.rs)
+    post_menu: Option<post_writes::PostMenu>,
 }
 
 impl Root {
@@ -370,6 +375,7 @@ impl Root {
             banner: None,
             banner_line: None,
             pin_undo: None,
+            post_menu: None,
             banner_problem: None,
             footer: (false, true),
             me: None,
@@ -1527,6 +1533,8 @@ impl Root {
                 true
             }
             "post.show_in_finder" => self.show_post_in_finder(cx),
+            // E, dd, ⌘E: your post's words in the reply box, "Delete this post?" (post_writes.rs)
+            "post.edit" | "post.delete" | "thread.edit_last" => self.run_post_write(id, window, cx),
             // ⇧P ⌥⇧P pin the selected post, F follows its side thread (writes.rs)
             "post.pin" | "post.pin_side" | "post.follow" => {
                 let (Some(thread), Some(ix)) = (self.current_thread(), self.post_ix) else { return false };
@@ -2657,6 +2665,7 @@ impl Render for Root {
             .children(self.keymap_element(window, cx))
             .children(self.update_element(cx))
             .children(self.toast_element(cx))
+            .children(self.post_menu_element(cx))
             // last: a terminal this frame didn't draw comes off the window
             .children(Terminals::sweep())
     }
@@ -2823,6 +2832,17 @@ impl Root {
                         }
                         next_posts::ctx::PostEvent::React { post, emoji } => {
                             let _ = root.update(cx, |r, cx| r.react(&post, &emoji, cx));
+                        }
+                        // dd-posts: a decision's option, a post's menu (post_writes.rs)
+                        next_posts::ctx::PostEvent::Answer { post, option } => {
+                            let _ = root.update(cx, |r, cx| r.answer_ask(&post, option, cx));
+                        }
+                        next_posts::ctx::PostEvent::Menu { post, at } => {
+                            let _ = root.update(cx, |r, cx| {
+                                if let Some(t) = r.current_thread() {
+                                    r.open_post_menu(&t, &post, at, cx);
+                                }
+                            });
                         }
                         _ => {}
                     })

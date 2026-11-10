@@ -207,9 +207,12 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
             .child(fmt::clock(at))
             .into_any_element()
     };
+    let (menu_ctx, menu_post) = (ctx.clone(), post.id.clone());
     let row = div()
         .id(id)
         .group(SharedString::from(format!("g-{}", post.id)))
+        // a right-click: its menu (VEL-83, the app draws it)
+        .on_mouse_down(gpui::MouseButton::Right, move |e, _, cx| menu_ctx.emit(PostEvent::Menu { post: menu_post.clone(), at: e.position }, cx))
         .relative()
         .w_full()
         .flex()
