@@ -316,6 +316,8 @@ struct TextLayoutInner {
     lines: SmallVec<[WrappedLine; 1]>,
     line_height: Pixels,
     wrap_width: Option<Pixels>,
+    /// pointman (VEL-65): the width a one-line text was cut at, part of what its layout is kept for
+    truncate_width: Option<Pixels>,
     size: Option<Size<Pixels>>,
     bounds: Option<Bounds<Pixels>>,
 }
@@ -334,7 +336,7 @@ impl TextLayout {
             .line_height
             .to_pixels(font_size.into(), window.rem_size());
 
-        let mut runs = if let Some(runs) = runs {
+        let runs = if let Some(runs) = runs {
             runs
         } else {
             vec![text_style.to_run(text.len())]
@@ -353,11 +355,17 @@ impl TextLayout {
                     None
                 };
 
-                // pointman (VEL-75): line_clamp with text_ellipsis, at a known width, cuts the last line itself and ends
-                // it in the suffix (clamp_lines), rather than truncating the whole text to n widths as one line
-                let clamp = match (&text_style.text_overflow, text_style.line_clamp, wrap_width) {
-                    (Some(TextOverflow::Truncate(suffix)), Some(max_lines), Some(width)) => {
-                        Some((suffix.clone(), max_lines, width))
+                // pointman (VEL-75, VEL-65): any line_clamp, at a known width, cuts its last line itself and ends it in
+                // the suffix (clamp_lines): text_ellipsis's, else "…", as SwiftUI's lineLimit and CSS's line-clamp draw
+                // it. Upstream truncated the whole text to n widths as one line, or with no ellipsis left the rest on
+                // the last line, where the box clipped it mid-letter.
+                let clamp = match (text_style.line_clamp, wrap_width) {
+                    (Some(max_lines), Some(width)) => {
+                        let suffix = match &text_style.text_overflow {
+                            Some(TextOverflow::Truncate(suffix)) => suffix.clone(),
+                            None => SharedString::new_static("…"),
+                        };
+                        Some((suffix, max_lines, width))
                     }
                     _ => None,
                 };
@@ -383,6 +391,9 @@ impl TextLayout {
                 if let Some(text_layout) = element_state.0.borrow().as_ref()
                     && text_layout.size.is_some()
                     && (wrap_width.is_none() || wrap_width == text_layout.wrap_width)
+                    // pointman (VEL-65): and cut at the same width. Text that doesn't wrap kept its first layout,
+                    // often measured before its width was known, so a one-line truncate() was clipped with no "…".
+                    && truncate_width == text_layout.truncate_width
                 {
                     return text_layout.size.unwrap();
                 }
@@ -403,12 +414,17 @@ impl TextLayout {
                     clamped_runs = Some(cut_runs);
                     text
                 } else if let Some(truncate_width) = truncate_width {
-                    line_wrapper.truncate_line(
+                    // pointman (VEL-65): cut a copy of the runs, as the text is: a measure at another width starts
+                    // again from the whole text
+                    let mut cut_runs = runs.clone();
+                    let text = line_wrapper.truncate_line(
                         text.clone(),
                         truncate_width,
                         &truncation_suffix,
-                        &mut runs,
-                    )
+                        &mut cut_runs,
+                    );
+                    clamped_runs = Some(cut_runs);
+                    text
                 } else {
                     text.clone()
                 };
@@ -431,6 +447,7 @@ impl TextLayout {
                         len: 0,
                         line_height,
                         wrap_width,
+                        truncate_width,
                         size: Some(Size::default()),
                         bounds: None,
                     });
@@ -449,6 +466,7 @@ impl TextLayout {
                     len,
                     line_height,
                     wrap_width,
+                    truncate_width,
                     size: Some(size),
                     bounds: None,
                 });
@@ -650,8 +668,8 @@ impl TextLayout {
 /// pointman (VEL-75): the text as at most `max_lines` lines at `wrap_width`, its last line cut and ended in `suffix`
 /// when there's more, as CSS's line-clamp and SwiftUI's lineLimit draw it. `line_clamp` alone stops wrapping at its
 /// last line and leaves all the rest on it, where the box clips it mid-letter. Text that fits comes back as it is;
-/// `runs` are cut to match, the suffix in the style of the run it follows. A text's element uses it for
-/// `line_clamp(n).text_ellipsis()` once its width is known.
+/// `runs` are cut to match, the suffix in the style of the run it follows. A text's element uses it for every
+/// `line_clamp(n)` once its width is known, with `text_ellipsis`'s suffix or "…" (VEL-65).
 pub fn clamp_lines(
     window: &Window,
     text: SharedString,
