@@ -4534,19 +4534,20 @@ fn g_search_bar_where_and_what(cx: &mut TestAppContext) {
     use pointman_next::root::search::{A_SEARCH_CHIP, A_SEARCH_FIELD, A_SEARCH_GO, A_SEARCH_KEYS, A_SEARCH_MENU, PAUSE};
     use pointman_next::root::{A_THREADS, A_POSTS};
     let mut s = harness::open(cx);
-    let at = |s: &mut harness::Smoke, id: u64| s.nodes().into_iter().find(|(i, _)| *i == id).and_then(|(_, n)| n.bounds());
-    let toolbar = s.read(|_| next_theme::tokens::Shell::TOOLBAR as f64);
+    // where things are drawn (the window's rects: the thread's column has no node of its own in the tree)
+    let at = |s: &mut harness::Smoke, id: u64| s.read(|r| r.rects.borrow().get(&id).copied());
+    let toolbar = gpui::px(next_theme::tokens::Shell::TOOLBAR);
     // one panel: in the band, over the thread, clear of the list column
     let (bar, list) = (at(&mut s, A_SEARCH_FIELD).expect("the bar"), at(&mut s, A_THREADS).expect("the list column"));
-    assert!(bar.y1 <= list.y0 + toolbar * 2. && bar.x0 >= list.x1, "one panel: the bar in the band over the thread: {bar:?}, list {list:?}");
-    let posts = at(&mut s, A_POSTS).expect("the thread");
-    let middle = (bar.x0 + bar.x1) / 2.;
-    assert!((middle - (posts.x0 + posts.x1) / 2.).abs() < 2., "centred over the thread: {bar:?}, thread {posts:?}");
+    assert!(bar.bottom() <= list.top() + toolbar && bar.left() >= list.right(), "one panel: the bar in the band over the thread: {bar:?}, list {list:?}");
+    let posts = at(&mut s, A_POSTS).expect("the thread's column");
+    let off = f32::from(bar.center().x - posts.center().x).abs();
+    assert!(off < 2., "centred over the thread: {bar:?}, thread {posts:?}");
     // two panels up in the header: at the top of the list column
     s.press("ctrl+w>v");
     assert_eq!(s.panels().len(), 2);
     let (bar, list) = (at(&mut s, A_SEARCH_FIELD).expect("the bar"), at(&mut s, A_THREADS).expect("the list column"));
-    assert!(bar.x0 >= list.x0 && bar.x1 <= list.x1 && bar.y0 >= list.y0, "two panels: the bar in the list column: {bar:?}, list {list:?}");
+    assert!(bar.left() >= list.left() && bar.right() <= list.right() && bar.top() >= list.top(), "two panels: the bar in the list column: {bar:?}, list {list:?}");
     // what it finds, in the tree: Go to, the chips, the results, the key line
     s.press("cmd+k");
     s.type_text("release");
@@ -4558,7 +4559,7 @@ fn g_search_bar_where_and_what(cx: &mut TestAppContext) {
     assert!(ids.contains(&A_SEARCH_KEYS), "the key line");
     let bar = at(&mut s, A_SEARCH_FIELD).expect("the bar");
     let go = at(&mut s, A_SEARCH_GO).expect("Go to");
-    assert!(go.y0 >= bar.y1, "Go to under the bar: {go:?}, bar {bar:?}");
+    assert!(go.top() >= bar.bottom(), "Go to under the bar: {go:?}, bar {bar:?}");
     // a narrow window: every chip inside the column, onto more lines
     s.cx.simulate_resize(gpui::size(gpui::px(820.), gpui::px(700.)));
     s.draw();
@@ -4566,9 +4567,9 @@ fn g_search_bar_where_and_what(cx: &mut TestAppContext) {
     let chips: Vec<_> = (A_SEARCH_CHIP..A_SEARCH_MENU).filter_map(|id| at(&mut s, id)).collect();
     assert!(chips.len() >= 5, "From, In, Files, Decisions, Date: {chips:?}");
     for c in &chips {
-        assert!(c.x1 <= list.x1 + 0.5, "a chip inside the column, not cut off: {c:?}, column {list:?}");
+        assert!(c.right() <= list.right() + gpui::px(0.5), "a chip inside the column, not cut off: {c:?}, column {list:?}");
     }
-    assert!(chips.iter().any(|c| c.y0 >= chips[0].y1 - 0.5), "they wrap onto a second line: {chips:?}");
+    assert!(chips.iter().any(|c| c.top() >= chips[0].bottom() - gpui::px(0.5)), "they wrap onto a second line: {chips:?}");
     // VoiceOver's press on Go to's first row: there, the bar empty
     let target = s.read(|r| r.search.go.first().map(|i| i.target.clone())).expect("a Go to row");
     let req = ActionRequest { action: Action::Click, target_tree: TreeId::ROOT, target_node: NodeId(A_SEARCH_GO + 1), data: None };
