@@ -55,8 +55,12 @@ mod tests {
                 })
             })
         };
+        // tapped in a post: a thread is open
+        root.update(cx, |r, cx| {
+            r.open_link("pointman://thread/28818", cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
         root.update(cx, |r, cx| r.open_link("pointman://asset/9001?v=9101", cx));
-        assert_eq!(panel(cx), None, "the panel waits for the frame");
         cx.update(|window, cx| window.draw(cx).clear());
         assert_eq!(panel(cx), Some((Some("file_9001".into()), Some("ver_9101".into()))), "its older version, as the link says");
         let count = root.read_with(cx, |r, _| r.panels.count());

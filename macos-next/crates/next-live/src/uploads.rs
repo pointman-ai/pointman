@@ -431,8 +431,12 @@ mod tests {
         assert!(r[1]["width"].as_u64().unwrap() <= 640 && r[1]["height"].as_u64().unwrap() <= 640);
         assert_eq!(r[0]["sha256"], creates[0]["sha256"]);
         assert_eq!(r[1]["sha256"], creates[1]["sha256"]);
-        // a GIF keeps its frames: up as it is
-        let gif = [b"GIF89a".as_slice(), &[0x02, 0x00, 0x02, 0x00]].concat();
+        // a GIF keeps its frames: up as it is (a real one, that ImageIO could make a JPEG of)
+        let mut gif = vec![];
+        image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(2, 2, image::Rgba([200, 30, 30, 255])))
+            .write_to(&mut std::io::Cursor::new(&mut gif), image::ImageFormat::Gif)
+            .unwrap();
+        assert!(crate::image_prep::prepare(&gif).is_some(), "a picture ImageIO reads, so only the rule keeps it a GIF");
         let anim = Attachment { name: "loop.gif".into(), mime: "image/gif".into(), bytes: gif.len(), source: Source::Bytes(Arc::from(gif)) };
         let t = b.start_upload("thr_28818", &anim).unwrap();
         until("it's up", || matches!(b.upload_state(t), Some(UploadState::Done { .. })));
