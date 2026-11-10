@@ -60,6 +60,9 @@ pub struct ThreadView {
     status: Vec<StatusLine>,
     ctx: Rc<PostCtx>,
     selected: Option<usize>,
+    /// the post a jump landed on, and when (ThreadView.swift's `landed`): marked with the highlight, not the keys'
+    /// accent, till the keys pick a post or it's scrolled out of sight (JumpToLatest.swift's LandedMark)
+    landed: Option<(String, std::time::Instant)>,
     list: ListState,
     focus: FocusHandle,
     handler: Handler,
@@ -113,7 +116,9 @@ impl ThreadView {
                     v.update(cx, |v, cx| {
                         if let Some(ix) = v.posts.iter().position(|p| p.id == *post) {
                             l3.scroll_to_reveal_item(ix);
+                            // a quote's post: landed on, as the Mac's onQuote goes there (ThreadView.swift:1038)
                             v.selected = Some(ix);
+                            v.landed = Some((post.clone(), std::time::Instant::now()));
                             cx.notify();
                         }
                     });
@@ -136,6 +141,7 @@ impl ThreadView {
             status: vec![],
             ctx: Rc::new(ctx),
             selected: None,
+            landed: None,
             list,
             focus: cx.focus_handle(),
             handler,
@@ -254,6 +260,7 @@ impl ThreadView {
         self.read(thread);
         self.list.reset(self.posts.len());
         self.selected = None;
+        self.landed = None;
     }
 
     /// The thread's posts read again, keeping your place (VEL-64): following the newest, the list goes on following it;
@@ -365,6 +372,8 @@ impl ThreadView {
     }
 
     pub fn select(&mut self, ix: Option<usize>, cx: &mut Context<Self>) {
+        // picked with the keys: the accent's mark from now on, a landed post's goes (ThreadView.swift:272)
+        self.landed = None;
         let was = self.selected;
         self.selected = ix.filter(|i| *i < self.posts.len());
         // the ring is the selected post's
@@ -382,6 +391,29 @@ impl ThreadView {
         self.selected
     }
 
+    /// the post a jump landed on, while it's marked so
+    pub fn landed(&self) -> Option<&str> {
+        self.landed.as_ref().map(|(id, _)| id.as_str())
+    }
+
+    /// The landed post scrolled out of sight a second or more after it landed: its mark goes (ThreadView.swift:184).
+    /// Read from the last frame's rows, before this frame forgets them.
+    fn unland_when_out_of_sight(&mut self) {
+        let Some((id, at)) = &self.landed else { return };
+        if at.elapsed() < std::time::Duration::from_secs(1) {
+            return;
+        }
+        let in_sight = self.posts.iter().position(|p| p.id == *id).is_some_and(|ix| {
+            let base = post::base_of(ix);
+            let rects = self.ctx.rects.borrow();
+            self.ctx.seen.borrow().get(&base) == Some(&ix)
+                && matches!((rects.get(&base), rects.get(&A_ROOT)), (Some(r), Some(root)) if r.intersects(root))
+        });
+        if !in_sight {
+            self.landed = None;
+        }
+    }
+
     /// scrolls the posts by `dy` pixels, as a wheel event does (positive: towards older posts)
     pub fn scroll_by(&mut self, dy: gpui::Pixels, cx: &mut Context<Self>) {
         self.list.scroll_by(dy);
@@ -389,8 +421,9 @@ impl ThreadView {
     }
 
     /// A jump's post (a link to it): selected, at the top of the posts (the list fills from the bottom when it's one of
-    /// the newest). Put there exactly, whatever rows between have been drawn: `scroll_to_reveal_item` counts a row not
-    /// drawn yet as no height, so going far down a long thread it stops short.
+    /// the newest), and landed on: the highlight's mark, till the keys pick a post (`landed`). Put there exactly,
+    /// whatever rows between have been drawn: `scroll_to_reveal_item` counts a row not drawn yet as no height, so going
+    /// far down a long thread it stops short.
     pub fn land(&mut self, ix: usize, cx: &mut Context<Self>) {
         self.land_in_draw(ix);
         cx.notify();
@@ -400,6 +433,7 @@ impl ThreadView {
     pub fn land_in_draw(&mut self, ix: usize) {
         if ix < self.posts.len() {
             self.selected = Some(ix);
+            self.landed = Some((self.posts[ix].id.clone(), std::time::Instant::now()));
             self.list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: px(0.) });
         }
     }
@@ -455,6 +489,7 @@ impl ThreadView {
     /// relay, 2 of 5"), Err with what to say when it has none.
     pub fn ring_step(&mut self, by: i32, cx: &mut Context<Self>) -> Result<String, &'static str> {
         let Some(ix) = self.selected.filter(|i| *i < self.posts.len()) else { return Err("No post is selected") };
+        self.landed = None; // the keys are on it now: the accent's mark, and its chips to ring
         let all = self.ring_items();
         let from = self.ringed().map(|i| i.id);
         let Some(item) = ring::step(&all, from.as_deref(), by).cloned() else { return Err("That post has nothing to open") };
@@ -516,7 +551,9 @@ impl ThreadView {
             Some((who, if words.is_empty() { "Deleted post".into() } else { words }))
         });
         let activity = self.activity.iter().find(|a| a.post.as_option().is_some_and(|p| p.id == post.id)).cloned();
-        let selected = self.selected == Some(ix);
+        // the post a jump landed on draws as the Mac's does, unpicked (MessageViews.swift:372's highlighted): no accent, no chips
+        let landed = self.landed.as_ref().is_some_and(|(id, _)| *id == post.id);
+        let selected = self.selected == Some(ix) && !landed;
         // a day's first post has the day over it (ThreadView.swift:1416), and its name and face
         let new_day = (ix == 0 || fmt::date_of(at(&self.posts[ix - 1])) != fmt::date_of(at(&post))).then(|| fmt::day(at(&post), fmt::now()));
         // a spawn's post is its card alone, and the post after one has its name and face (PostEntry.swift:48)
@@ -527,7 +564,7 @@ impl ThreadView {
         let show_header = !spawn(&post) && (!same_before || after_spawn || quote.is_some() || new_day.is_some() || new_posts.is_some());
         let in_side = self.side_of.is_some();
         let side_replies = (in_side && ix == 0).then(|| self.posts.len().saturating_sub(1));
-        Some(PostItem { post, activity, index: ix, show_header, quote, selected, new_day, new_posts, in_side, side_replies, ctx: self.ctx.clone() })
+        Some(PostItem { post, activity, index: ix, show_header, quote, selected, landed, new_day, new_posts, in_side, side_replies, ctx: self.ctx.clone() })
     }
 }
 
@@ -548,6 +585,7 @@ impl Focusable for ThreadView {
 
 impl Render for ThreadView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.unland_when_out_of_sight();
         forget(&self.ctx.rects, A_ROOT..A_POST0 + 10_000);
         self.ctx.seen.borrow_mut().clear();
         self.ctx.text_map.borrow_mut().clear();
@@ -614,9 +652,19 @@ impl Render for ThreadView {
                 list(self.list.clone(), move |ix, _, cx| {
                     gpui::frame_stats::count("posts: item built");
                     let Some(item) = me.read(cx).item(ix) else { return div().into_any_element() };
-                    let selected = item.selected;
+                    let (selected, landed) = (item.selected, item.landed);
                     let el = post_view(&item, cx);
-                    if selected {
+                    if landed {
+                        // a jump landed on it: the highlight at 10% behind it and the highlight's 3 pt bar down its leading
+                        // edge (MessageViews.swift:372's highlighted, JumpToLatest.swift:133's LandedMark), over the row
+                        let p = palette(cx);
+                        div()
+                            .relative()
+                            .bg(alpha(p.highlight, 0.10))
+                            .child(el)
+                            .child(div().absolute().left_0().top_0().bottom_0().w(pt(3.)).bg(p.highlight).child(next_ui::track(&item.ctx.rects, post::A_LANDED)))
+                            .into_any_element()
+                    } else if selected {
                         // picked with the keyboard: the accent at 12% behind it and a 3 pt bar down its leading edge,
                         // over the row so nothing moves (MessageViews.swift:372)
                         let p = palette(cx);
@@ -1295,5 +1343,68 @@ mod tests {
             window.draw(cx).clear();
             assert_eq!(next_ui::a11y::focused(cx, window), NodeId(A_POST0 + 3 * PER_POST));
         });
+    }
+
+    /// A jump's post is marked as the Mac marks the post it lands on (ThreadView.swift:167, JumpToLatest.swift:123): the
+    /// highlight's 3 pt bar down its leading edge, not the keys' accent bar, and selected all the same, so the keys go on
+    /// from it. Picking a post with the keys gives the accent's mark; a landed post scrolled out of sight a second after
+    /// it landed loses its mark.
+    #[gpui::test]
+    fn a_jump_lands_with_the_highlights_mark_till_the_keys_pick_a_post(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::bench_fixture(300);
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        cx.simulate_resize(gpui::size(px(900.), px(800.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            view.update(cx, |_, cx| cx.notify());
+            cx.update(|window, cx| window.draw(cx).clear());
+        };
+        let bars = |cx: &mut gpui::VisualTestContext| {
+            view.read_with(cx, |v, _| {
+                let r = v.ctx.rects.borrow();
+                (r.get(&post::A_LANDED).copied(), r.get(&post::A_MARK).copied())
+            })
+        };
+        let row = |cx: &mut gpui::VisualTestContext, ix: usize| view.read_with(cx, |v, _| v.ctx.rects.borrow().get(&post::base_of(ix)).copied());
+        let on_edge = |bar: gpui::Bounds<gpui::Pixels>, row: gpui::Bounds<gpui::Pixels>| {
+            let near = |a: gpui::Pixels, b: gpui::Pixels| (f32::from(a) - f32::from(b)).abs() < 0.5;
+            near(bar.left(), row.left()) && near(bar.top(), row.top()) && near(bar.bottom(), row.bottom()) && near(bar.size.width, px(3.))
+        };
+        draw(cx);
+
+        // a jump: the highlight's bar on its leading edge, no accent bar, and it's the selected post
+        view.update(cx, |v, cx| v.land(250, cx));
+        draw(cx);
+        let id = view.read_with(cx, |v, _| v.posts()[250].id.clone());
+        view.read_with(cx, |v, _| assert_eq!((v.landed(), v.selected()), (Some(id.as_str()), Some(250)), "landed on and selected"));
+        let (landed, mark) = bars(cx);
+        let at = row(cx, 250).expect("the landed post is drawn");
+        assert!(landed.is_some_and(|b| on_edge(b, at)), "the highlight's bar down its leading edge: {landed:?}, row {at:?}");
+        assert_eq!(mark, None, "not the keys' accent bar");
+
+        // the keys pick the next post: the accent's mark there, the landed mark gone
+        view.update(cx, |v, cx| v.select(Some(251), cx));
+        draw(cx);
+        let (landed, mark) = bars(cx);
+        let next = row(cx, 251).expect("the next post is drawn");
+        assert_eq!((landed, view.read_with(cx, |v, _| v.landed().map(str::to_string))), (None, None), "picked with the keys: no landed mark");
+        assert!(mark.is_some_and(|b| on_edge(b, next)), "the accent's bar on the post the keys picked: {mark:?}, row {next:?}");
+
+        // landed again, then scrolled away: kept within the second it landed, gone after it
+        view.update(cx, |v, cx| v.land(100, cx));
+        draw(cx);
+        view.update(cx, |v, cx| v.jump_to_latest(cx));
+        draw(cx);
+        draw(cx);
+        assert!(view.read_with(cx, |v, _| v.landed().is_some()), "scrolled away within a second of landing: still marked");
+        view.update(cx, |v, _| {
+            let at = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(2)).unwrap_or_else(std::time::Instant::now);
+            if let Some(l) = v.landed.as_mut() {
+                l.1 = at;
+            }
+        });
+        draw(cx);
+        assert_eq!(view.read_with(cx, |v, _| v.landed().map(str::to_string)), None, "out of sight a second after landing: unmarked");
+        assert_eq!(bars(cx).0, None, "no landed bar drawn");
     }
 }
