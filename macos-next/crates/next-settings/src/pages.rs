@@ -121,6 +121,10 @@ pub const ITEMS: &[Item] = &[
     item("general.share-panes", "Share panes with my other devices", General, "panes same sync devices layout"),
     item("general.zoom", "Zoom", General, "size bigger smaller actual size text scale"),
     item("appearance.theme", "Theme", Appearance, "look automatic dark light colours colors night day dusk aurora"),
+    // the Mac's Scene and Panes (SettingsPages.swift): Background and Motion wait for Next to draw scenes
+    item("appearance.vignette", "Vignette", Appearance, "edges dark glasses vr ar app.vignette"),
+    item("appearance.pane-bar", "Pane bar", Appearance, "panes title buttons hover hidden app.panes.bar"),
+    item("appearance.pane-opacity", "Pane opacity", Appearance, "transparent see-through glass app.panes.opacity"),
     // the Mac's Keys › Reply box (SettingsPages.swift `vim`)
     item("keys.vim", "Vim keys in the reply box", Keys, "vim reply box compose normal insert visual mode modal editing compose.vim"),
     item("keys.actions", "Keyboard shortcuts", Keys, "keys bindings shortcuts rebind hotkeys record app.keys"),
@@ -220,7 +224,8 @@ mod tests {
         assert_eq!(ids("retry"), vec!["terminals.on-exit"]);
         assert_eq!(ids("terminal theme")[0], "terminals.theme");
         assert_eq!(ids("app.panes.terminal.theme"), vec!["terminals.theme"]);
-        assert_eq!(ids("see-through"), vec!["terminals.opacity"]);
+        // the panes' opacity and the terminals', the Mac's order (neither title has the words)
+        assert_eq!(ids("see-through"), vec!["appearance.pane-opacity", "terminals.opacity"]);
         assert_eq!(ids("terminal opacity")[0], "terminals.opacity");
         assert!(ids("").is_empty());
         assert!(ids("zzzz").is_empty());

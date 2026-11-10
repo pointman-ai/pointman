@@ -381,6 +381,33 @@ mod tests {
     }
 
     #[test]
+    fn your_look_settings_load_with_everything_and_follow_config_updated() {
+        use next_board::{LookConfig, PaneBar};
+        // James's: the bar hidden, the vignette set to 0; then another device sets the opacity and a vignette
+        let answers = std::sync::atomic::AtomicUsize::new(0);
+        let (url, _) = next_device::stand_in::core(move |method, path, _| match (method, path.split('?').next().unwrap()) {
+            ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+            ("GET", r) if r.ends_with("/config") => {
+                let values = match answers.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                    0 => json!({"app.panes.bar": "hidden", "app.vignette": 0}),
+                    _ => json!({"app.panes.opacity": 0.5, "app.vignette": 1.5}),
+                };
+                (200, json!({"config": {"version": 3, "values": values}}))
+            }
+            _ => (200, json!({})),
+        });
+        let b = LiveBoard::open(&url, "tok");
+        assert_eq!(b.look_config(), LookConfig::default(), "app.toml's defaults until core says");
+        assert_eq!(LookConfig::default(), LookConfig { bar: PaneBar::Hover, opacity: 1., vignette: 0. });
+        until("the first load", || b.loaded());
+        assert_eq!(b.look_config(), LookConfig { bar: PaneBar::Hidden, opacity: 1., vignette: 0. });
+        let event = serde_json::from_value::<next_board::pb::Event>(json!({"configUpdated": {"config": {"version": 4}}})).unwrap();
+        crate::apply(&b.shared, event);
+        until("GetConfig again", || b.look_config().opacity == 0.5);
+        assert_eq!(b.look_config(), LookConfig { bar: PaneBar::Hover, opacity: 0.5, vignette: 1. }, "unset: hover again; kept to 0–1");
+    }
+
+    #[test]
     fn a_post_named_alone_finds_its_thread_once_and_a_gone_one_is_not_asked_again() {
         let (url, seen) = config_core(None);
         let b = LiveBoard::open(&url, "tok");

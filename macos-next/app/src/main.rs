@@ -54,6 +54,14 @@ fn main() {
             cx.set_global(row);
         }
         let (board, status, sign_in) = (launch.board, launch.status, launch.sign_in);
+        // POINTMAN_NEXT_CONFIG='{"app.panes.bar":"hidden"}': your settings on the fixture board, for a still or a smoke
+        // run with them set (VEL-88); never on a real or a test board
+        if settings.board_url.is_none()
+            && settings.test_board.is_none()
+            && let Some(values) = pointman_next::config_at_launch(std::env::var("POINTMAN_NEXT_CONFIG").ok().as_deref())
+        {
+            let _ = board.borrow_mut().set_config(values);
+        }
         #[cfg(feature = "bench")]
         let keep = if bench_out.is_some() { pointman_next::kept::Store::None } else { pointman_next::kept::Store::for_launch() };
         #[cfg(not(feature = "bench"))]

@@ -859,7 +859,9 @@ fn terminal_opacity_moves_by_five_percent_and_is_saved_once_it_rests(cx: &mut Te
     assert_eq!(board.borrow().terminal_config().opacity, 0.15);
     v.update(cx, |v, cx| {
         v.set_query("see-through", cx);
-        assert_eq!(v.hits(), vec!["terminals.opacity"]);
+        assert_eq!(v.hits(), vec!["appearance.pane-opacity", "terminals.opacity"], "the panes' and the terminals', as the Mac's search");
+        v.set_query("terminal opacity", cx);
+        assert_eq!(v.hits()[0], "terminals.opacity");
     });
 }
 
@@ -1203,4 +1205,79 @@ fn let_agents_arrange_my_panes_is_a_switch_saved_for_every_device(cx: &mut TestA
     assert_eq!(fixture.borrow().acts(), ["UpdateConfig app.panes.agents=false"], "every device's: no layer of its own");
     press(cx, "space");
     assert!(board.borrow().panes_agents());
+}
+
+#[gpui::test]
+fn appearance_has_the_vignette_and_the_panes_bar_and_opacity_as_the_macs(cx: &mut TestAppContext) {
+    use next_board::PaneBar;
+    let mut f = FixtureBoard::new();
+    f.look_config.bar = PaneBar::Hidden;
+    let (fixture, board) = shared(f);
+    let (v, cx) = windowed(cx, "appearance-look", board.clone());
+    v.update(cx, |v, cx| v.show(Page::Appearance, cx));
+    let ids: Vec<String> = v.read_with(cx, |v, _| v.rows().iter().filter_map(|r| r.id.clone()).collect());
+    assert_eq!(ids, ["appearance.theme", "appearance.vignette", "appearance.pane-bar", "appearance.pane-opacity"], "Theme, Scene, Panes");
+    let words: Vec<String> = v.read_with(cx, |v, _| {
+        v.rows()
+            .iter()
+            .filter_map(|r| match &r.kind {
+                Kind::Section(t) => Some(format!("# {t}")),
+                Kind::Note(t) => Some(t.clone()),
+                _ => None,
+            })
+            .collect()
+    });
+    assert_eq!(&words[2..], [
+        "# Scene".to_string(),
+        "# Panes".into(),
+        "Below 100%, the theme's backdrop shows through panes. These follow you to each of your devices and to ~/.config/pointman/app.toml, unless a group's or a device's file there sets one.".into(),
+    ]);
+    // the bar: James's Hidden picked, in the Mac's words; → goes round to Always
+    assert_eq!(row_node(&v, cx, Page::Appearance, "appearance.pane-bar"), (Role::RadioGroup, "Pane bar".into()));
+    assert_eq!(options(&v, cx), [("Always".to_string(), false), ("On hover".into(), false), ("Hidden".into(), true)]);
+    press(cx, "right");
+    assert_eq!(board.borrow().look_config().bar, PaneBar::Always, "shown at once");
+    press(cx, "right");
+    assert_eq!(fixture.borrow().acts(), ["UpdateConfig app.panes.bar=\"always\"", "UpdateConfig app.panes.bar=\"hover\""]);
+    // the vignette: off, as it's always been; → twice is 10%, saved once it rests; down to 0%, not the opacities' 10%
+    let slider = |v: &Entity<SettingsView>, cx: &mut VisualTestContext, id: &str| {
+        let (role, label) = row_node(v, cx, Page::Appearance, id);
+        let ix = v.read_with(cx, |v, _| stop_of(v, id));
+        let f = cx.update(|_, cx| v.read(cx).fragment(cx));
+        let n = f.nodes.iter().find(|(n, _)| n.0 == A_ROW0 + ix as u64).unwrap().1.clone();
+        (role, label, n.value().map(str::to_string), n.description().map(str::to_string), n.min_numeric_value())
+    };
+    assert_eq!(
+        slider(&v, cx, "appearance.vignette"),
+        (Role::Slider, "Vignette".into(), Some("0%".into()), Some("Darker toward the window's edges, for glasses".into()), Some(0.))
+    );
+    press(cx, "right");
+    press(cx, "right");
+    assert_eq!(slider(&v, cx, "appearance.vignette").2.as_deref(), Some("10%"));
+    assert_eq!(fixture.borrow().acts().len(), 2, "held keys are one change");
+    cx.executor().advance_clock(OPACITY_REST);
+    cx.run_until_parked();
+    assert_eq!(fixture.borrow().acts()[2], "UpdateConfig app.vignette=0.1");
+    assert_eq!(board.borrow().look_config().vignette, 0.1);
+    for _ in 0..4 {
+        press(cx, "left");
+    }
+    cx.executor().advance_clock(OPACITY_REST);
+    cx.run_until_parked();
+    assert_eq!((fixture.borrow().acts()[3].as_str(), board.borrow().look_config().vignette), ("UpdateConfig app.vignette=0.0", 0.));
+    // the panes' opacity: solid, app.toml's default; ← once is 95%
+    assert_eq!(slider(&v, cx, "appearance.pane-opacity"), (Role::Slider, "Pane opacity".into(), Some("100%".into()), None, Some(10.)));
+    press(cx, "left");
+    cx.executor().advance_clock(OPACITY_REST);
+    cx.run_until_parked();
+    assert_eq!(fixture.borrow().acts()[4], "UpdateConfig app.panes.opacity=0.95");
+    assert_eq!(board.borrow().look_config().opacity, 0.95);
+    assert_eq!(board.borrow().terminal_config().opacity, 1., "the terminals' own stays");
+    // found by their keys, as the Mac's search finds them
+    v.update(cx, |v, cx| {
+        for (words, id) in [("app.vignette", "appearance.vignette"), ("app.panes.bar", "appearance.pane-bar"), ("see-through glass", "appearance.pane-opacity")] {
+            v.set_query(words, cx);
+            assert_eq!(v.hits(), vec![id], "{words}");
+        }
+    });
 }

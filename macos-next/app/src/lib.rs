@@ -48,6 +48,16 @@ pub fn activates_at_launch(no_activate: Option<&str>) -> bool {
     !matches!(no_activate.map(str::trim), Some("1" | "true" | "yes"))
 }
 
+/// Your settings for the fixture board at launch, from `POINTMAN_NEXT_CONFIG`: a JSON object of `app.*` keys
+/// (`{"app.panes.bar": "hidden", "app.vignette": 0.6}`), for a still or a smoke run with them set. Unset, empty or not
+/// an object: None. main.rs gives them only to the fixture, never to a real or a test board.
+pub fn config_at_launch(config: Option<&str>) -> Option<Vec<(String, serde_json::Value)>> {
+    match serde_json::from_str::<serde_json::Value>(config?.trim()).ok()? {
+        serde_json::Value::Object(m) if !m.is_empty() => Some(m.into_iter().collect()),
+        _ => None,
+    }
+}
+
 /// The keys.toml actions `POINTMAN_NEXT_OPEN` names, read once at launch: a sheet or picker up over the window, or the
 /// Settings window beside it, from the start, for a still of it taken without pressing its keys. Unset or unknown:
 /// None, nothing opens.
@@ -168,6 +178,16 @@ mod launch_tests {
         assert!(super::activates_at_launch(Some("")));
         for no in ["1", "true", "yes", " 1 "] {
             assert!(!super::activates_at_launch(Some(no)), "{no:?}: stays behind");
+        }
+    }
+
+    #[test]
+    fn your_settings_for_the_fixture_are_a_json_object_of_app_keys() {
+        let got = super::config_at_launch(Some(r#"{"app.panes.bar": "hidden", "app.vignette": 0.6}"#)).expect("an object");
+        assert_eq!(got.len(), 2);
+        assert!(got.contains(&("app.panes.bar".to_string(), serde_json::json!("hidden"))));
+        for none in [None, Some(""), Some("{}"), Some("hidden"), Some("[1]"), Some("{")] {
+            assert_eq!(super::config_at_launch(none), None, "{none:?}");
         }
     }
 }

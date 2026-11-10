@@ -140,8 +140,9 @@ pub struct SettingsView {
     asking: Option<i32>,
     /// Today's sections' editor, while it's open (EditToday.swift's sheet)
     editing: Option<Editing>,
-    /// the terminal opacity while it moves, until it's saved (OpacityRow's `moving`); each move bumps `opacity_moves`
-    opacity_moving: Option<f64>,
+    /// a slider's value while it moves, until it's saved (OpacityRow's and VignetteRow's `moving`), by its row's id; each
+    /// move bumps `opacity_moves`
+    opacity_moving: Option<(String, f64)>,
     opacity_moves: u64,
     zoom_to_apply: Option<f32>,
     /// the page the window's title last named (Swift's Settings window is titled with its page: "General")
@@ -433,8 +434,10 @@ impl SettingsView {
         let now = self.data.awake.now;
         self.data.awake = awake::Here { now, offset: awake::tz_offset(now), ..here };
         // the opacity shows as it moves until it's saved; the editor follows your order changed elsewhere
-        if let Some(v) = self.opacity_moving {
-            self.data.terminal_config.opacity = v;
+        if let Some((id, v)) = &self.opacity_moving
+            && let Some(at) = rows::slider_value(&mut self.data, id)
+        {
+            *at = *v;
         }
         if let Some(e) = self.editing.as_mut() {
             e.order.follow(&self.data.today_sections);
@@ -672,10 +675,12 @@ impl SettingsView {
                 self.choose(row.id.as_deref(), next as usize, cx);
                 true
             }
-            Kind::Slider { value, .. } => {
-                let next = rows::opacity_stepped(value, by);
-                if next != value {
-                    self.set_opacity(next, cx);
+            Kind::Slider { value, least, .. } => {
+                let next = rows::stepped(value, by, least);
+                if next != value
+                    && let Some(id) = &row.id
+                {
+                    self.set_slider(id, next, cx);
                 }
                 true
             }
@@ -710,6 +715,11 @@ impl SettingsView {
                     self.send_config(next_board::TERMINAL_ON_EXIT_KEY, serde_json::json!(o.word()), cx);
                 }
             }
+            Some("appearance.pane-bar") => {
+                if let Some(b) = next_board::PaneBar::ALL.get(k).filter(|b| **b != self.data.look_config.bar) {
+                    self.send_config(next_board::PANES_BAR_KEY, serde_json::json!(b.word()), cx);
+                }
+            }
             Some("terminals.theme") => {
                 let themes = rows::terminal_themes();
                 let now = themes.iter().position(|(id, _)| *id == self.data.terminal_config.theme).unwrap_or(0);
@@ -736,9 +746,25 @@ impl SettingsView {
 
     /// The terminal opacity moved (←→, the tree): shown at once, and saved once it rests, so held keys are one change.
     pub fn set_opacity(&mut self, value: f64, cx: &mut Context<Self>) {
-        let value = rows::opacity_stepped(value, 0);
-        self.opacity_moving = Some(value);
-        self.data.terminal_config.opacity = value;
+        self.set_slider("terminals.opacity", value, cx);
+    }
+
+    /// A slider moved (←→, the tree), by its row's id: the terminal's or the panes' opacity, or the vignette. Shown at once,
+    /// and saved once it rests, so held keys are one change (OpacityRow, VignetteRow).
+    pub fn set_slider(&mut self, id: &str, value: f64, cx: &mut Context<Self>) {
+        let Some((_, least)) = rows::slider(id) else { return };
+        let value = rows::stepped(value, 0, least);
+        if let Some((was, v)) = self.opacity_moving.take()
+            && was != id
+            && let Some((key, _)) = rows::slider(&was)
+        {
+            // another slider's move, still resting: saved now, not lost
+            self.send_config(key, serde_json::json!(v), cx);
+        }
+        self.opacity_moving = Some((id.to_string(), value));
+        if let Some(at) = rows::slider_value(&mut self.data, id) {
+            *at = value;
+        }
         self.rebuild(false);
         self.opacity_moves += 1;
         let moves = self.opacity_moves;
@@ -755,8 +781,10 @@ impl SettingsView {
     }
 
     fn save_opacity(&mut self, cx: &mut Context<Self>) {
-        if let Some(v) = self.opacity_moving.take() {
-            self.send_config(next_board::TERMINAL_OPACITY_KEY, serde_json::json!(v), cx);
+        if let Some((id, v)) = self.opacity_moving.take()
+            && let Some((key, _)) = rows::slider(&id)
+        {
+            self.send_config(key, serde_json::json!(v), cx);
         }
     }
 
@@ -1759,12 +1787,15 @@ impl SettingsView {
                     v.activate(Some(window), cx);
                 }))
                 .into_any_element(),
-            Kind::Slider { title, value } => {
-                let fill = ((value - next_board::LEAST_OPACITY) / (1. - next_board::LEAST_OPACITY)).clamp(0., 1.) as f32;
+            Kind::Slider { title, value, least, caption } => {
+                let fill = ((value - least) / (1. - least).max(f64::EPSILON)).clamp(0., 1.) as f32;
                 self.card(ix, &p)
                     .items_center()
                     .gap(pt(Space::M))
-                    .child(div().flex_1().child(title))
+                    // its title, and a caption under it in the secondary (VignetteRow's LabeledContent label)
+                    .child(div().flex_1().flex().flex_col().gap(pt(2.)).child(title).when_some(caption, |d, c| {
+                        d.child(div().typed(TypeStyle::Caption, &p).text_color(p.dim).child(c))
+                    }))
                     .child(
                         div()
                             .flex_none()
@@ -2410,12 +2441,15 @@ impl Screen for SettingsView {
                     n.add_action(A11yAction::Click);
                     n
                 }
-                Kind::Slider { title, value } => {
+                Kind::Slider { title, value, least, caption } => {
                     let mut n = Node::new(Role::Slider);
                     n.set_label(title.clone());
+                    if let Some(c) = caption {
+                        n.set_description(c.clone());
+                    }
                     n.set_value(rows::percent(*value));
                     n.set_numeric_value((value * 100.).round());
-                    n.set_min_numeric_value(next_board::LEAST_OPACITY * 100.);
+                    n.set_min_numeric_value((least * 100.).round());
                     n.set_max_numeric_value(100.);
                     n.set_numeric_value_step(5.);
                     n.add_action(A11yAction::Increment);
@@ -2675,11 +2709,13 @@ impl Screen for SettingsView {
                         self.select(ix, cx);
                         self.open_today(cx);
                     }
-                    (Kind::Slider { value, .. }, A11yAction::Increment | A11yAction::Decrement) => {
+                    (Kind::Slider { value, least, .. }, A11yAction::Increment | A11yAction::Decrement) => {
                         self.select(ix, cx);
-                        let next = rows::opacity_stepped(value, if action == A11yAction::Increment { 1 } else { -1 });
-                        if next != value {
-                            self.set_opacity(next, cx);
+                        let next = rows::stepped(value, if action == A11yAction::Increment { 1 } else { -1 }, least);
+                        if next != value
+                            && let Some(id) = &row.id
+                        {
+                            self.set_slider(id, next, cx);
                         }
                     }
                     // "60%", "60" or "0.6"
@@ -2687,7 +2723,8 @@ impl Screen for SettingsView {
                         self.select(ix, cx);
                         let v = value.unwrap_or_default();
                         let Ok(n) = v.trim().trim_end_matches('%').trim().parse::<f64>() else { return false };
-                        self.set_opacity(if n > 1. || v.contains('%') { n / 100. } else { n }, cx);
+                        let Some(id) = &row.id else { return false };
+                        self.set_slider(id, if n > 1. || v.contains('%') { n / 100. } else { n }, cx);
                     }
                     (Kind::Key { action, .. }, A11yAction::Click) => {
                         self.select(ix, cx);

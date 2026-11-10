@@ -442,6 +442,76 @@ impl TerminalConfig {
     }
 }
 
+/// `app.panes.bar`, `app.panes.opacity` and `app.vignette` in GetConfig's values
+pub const PANES_BAR_KEY: &str = "app.panes.bar";
+pub const PANES_OPACITY_KEY: &str = "app.panes.opacity";
+pub const VIGNETTE_KEY: &str = "app.vignette";
+
+/// A panel's bar, its title and buttons, with several panels on screen: your `app.panes.bar` (AppConfig.Bar).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PaneBar {
+    /// on top, the panel under it
+    Always,
+    /// over the panel's top while the pointer's near it: app.toml's default
+    #[default]
+    Hover,
+    /// none: the keys split, move and close
+    Hidden,
+}
+
+impl PaneBar {
+    /// The choices, in the Mac's order (PaneSettings.swift's picker): Always, On hover, Hidden.
+    pub const ALL: [PaneBar; 3] = [PaneBar::Always, PaneBar::Hover, PaneBar::Hidden];
+
+    /// GetConfig's word; another, or none, is the default, as AppConfig.swift reads it
+    pub fn from_config(v: Option<&str>) -> PaneBar {
+        match v {
+            Some("always") => PaneBar::Always,
+            Some("hidden") => PaneBar::Hidden,
+            _ => PaneBar::Hover,
+        }
+    }
+
+    pub fn word(self) -> &'static str {
+        match self {
+            PaneBar::Always => "always",
+            PaneBar::Hover => "hover",
+            PaneBar::Hidden => "hidden",
+        }
+    }
+}
+
+/// How the window looks by your settings kept in core (Settings › Appearance; AppConfig.swift's `panesBar`,
+/// `panesOpacity` and `vignette`): the same on each of your devices.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LookConfig {
+    /// a panel's bar with several panels
+    pub bar: PaneBar,
+    /// every panel's own sky, 0.1 to 1 (1: solid): below 1 what's behind the panels shows through
+    pub opacity: f64,
+    /// how strongly the window's background darkens toward its edges, 0 (off) to 1 (black at the edges)
+    pub vignette: f64,
+}
+
+impl Default for LookConfig {
+    fn default() -> Self {
+        LookConfig { bar: PaneBar::Hover, opacity: 1., vignette: 0. }
+    }
+}
+
+impl LookConfig {
+    /// From GetConfig's values: each one not set, or not of its kind, is its default; the opacity is kept to 0.1–1 and
+    /// the vignette to 0–1, as AppConfig.swift reads them.
+    pub fn from_config(values: &serde_json::Map<String, Value>) -> LookConfig {
+        let number = |k: &str| values.get(k).and_then(Value::as_f64).filter(|v| v.is_finite());
+        LookConfig {
+            bar: PaneBar::from_config(values.get(PANES_BAR_KEY).and_then(Value::as_str)),
+            opacity: number(PANES_OPACITY_KEY).map_or(1., |v| v.clamp(LEAST_OPACITY, 1.)),
+            vignette: number(VIGNETTE_KEY).map_or(0., |v| v.clamp(0., 1.)),
+        }
+    }
+}
+
 /// This Mac's device key as a live board knows it (terminals-signing.md, "One check per device").
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeviceState {
@@ -884,6 +954,11 @@ pub trait Board {
     /// your terminal panes' settings (`GetConfig`'s `app.panes.terminal.*`); the defaults until they're loaded
     fn terminal_config(&self) -> TerminalConfig {
         TerminalConfig::default()
+    }
+    /// your panels' bar and opacity and the window's vignette (`GetConfig`'s `app.panes.bar`, `app.panes.opacity`,
+    /// `app.vignette`); the defaults until they're loaded
+    fn look_config(&self) -> LookConfig {
+        LookConfig::default()
     }
     /// whether this Mac checks for a newer build by itself (`GetConfig`'s `app.mac.updates`); on until it's loaded, as
     /// app.toml's default
@@ -1351,6 +1426,9 @@ pub struct FixtureBoard {
     pub shares_panes: Option<bool>,
     /// your `app.panes.terminal.*`
     pub terminal_config: TerminalConfig,
+    /// your `app.panes.bar`, `app.panes.opacity` and `app.vignette`: the bar always shows here, as every panel test before
+    /// `app.panes.bar` was read had it
+    pub look_config: LookConfig,
     /// your `app.mac.updates`
     pub mac_updates: bool,
     /// this Mac's name as core says it (GetConfig's `device`), whose layer `app.mac.updates` goes on; None: not said
@@ -1615,7 +1693,7 @@ impl FixtureBoard {
         }
         let context = vec![("thr_28818".to_string(), response_of(PLANNING)), ("thr_17421".to_string(), response_of(UPDATES)),
             ("thr_30003".to_string(), response_of(BLOCKS))];
-        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), mac_updates: true, config_device: Some("mac-m4".into()),
+        FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), look_config: LookConfig { bar: PaneBar::Always, ..Default::default() }, mac_updates: true, config_device: Some("mac-m4".into()),
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, posts_coming: vec![], in_view: Default::default(), media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
             // VEL-89's, on a line of their own
             panes_asked: vec![], open_refuse: None, open_tries: 0,
@@ -2566,6 +2644,10 @@ impl Board for FixtureBoard {
         self.terminal_config.clone()
     }
 
+    fn look_config(&self) -> LookConfig {
+        self.look_config.clone()
+    }
+
     fn mac_updates(&self) -> bool {
         self.mac_updates
     }
@@ -3441,6 +3523,23 @@ mod tests {
         assert_eq!(retry.borrow().terminal_config().on_exit, OnExit::Retry);
         assert!(fixture().borrow().mac_updates(), "app.mac.updates is on unless you turn it off");
         assert!(!fixture_with(|f| f.mac_updates = false).borrow().mac_updates());
+    }
+
+    #[test]
+    fn look_settings_read_app_toml_words_as_app_config_swift_does() {
+        let v = |j: Value| j.as_object().cloned().unwrap();
+        let look = |j: Value| LookConfig::from_config(&v(j));
+        assert_eq!(look(serde_json::json!({})), LookConfig { bar: PaneBar::Hover, opacity: 1., vignette: 0. }, "app.toml's defaults");
+        assert_eq!(
+            look(serde_json::json!({"app.panes.bar": "hidden", "app.panes.opacity": 0.6, "app.vignette": 0.35})),
+            LookConfig { bar: PaneBar::Hidden, opacity: 0.6, vignette: 0.35 }
+        );
+        assert_eq!(look(serde_json::json!({"app.panes.bar": "always"})).bar, PaneBar::Always);
+        let odd = look(serde_json::json!({"app.panes.bar": "sometimes", "app.panes.opacity": 0.01, "app.vignette": -2}));
+        assert_eq!(odd, LookConfig { bar: PaneBar::Hover, opacity: 0.1, vignette: 0. }, "another word, too see-through, below none");
+        assert_eq!(look(serde_json::json!({"app.vignette": 4, "app.panes.opacity": "half"})), LookConfig { vignette: 1., ..Default::default() });
+        assert_eq!(PaneBar::ALL.map(PaneBar::word), ["always", "hover", "hidden"]);
+        assert_eq!(fixture().borrow().look_config().bar, PaneBar::Always, "the fixture's panels show their bars");
     }
 
     #[test]

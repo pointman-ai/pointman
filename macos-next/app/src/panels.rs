@@ -15,6 +15,7 @@ use std::collections::HashMap;
 
 use gpui::{AnyElement, Context, Entity, Focusable, IntoElement, SharedString, Window, div, prelude::*, relative, rems};
 use next_actions::Stroke;
+use next_board::PaneBar;
 use next_panes::tiles::{Axis, Content, Dir, Node as TreeNode, Tile, TileId, Tiles, Zone};
 use next_reply::ReplyBox;
 use next_theme::palette;
@@ -65,6 +66,14 @@ pub const P_MENU_EVEN: u64 = 32;
 pub const P_KEYS: u64 = 33;
 /// the panel's bar (VEL-75's panel headers, a: one bar)
 pub const P_BAR: u64 = 34;
+/// with the bar shown on hover (`app.panes.bar`), the band at the panel's top where the pointer shows it
+pub const P_TOP: u64 = 35;
+/// the band's height: the bar's and a little more (PanelFrame.band)
+pub const TOP_BAND: f32 = 42.;
+/// with the bar shown on hover, how far down a workflow's instructions sit: under where the bar shows (PanelsView.swift)
+pub const HOVER_INSTRUCTIONS: f32 = 30.;
+/// with a hover bar over a thread panel, what covers the thread's own header under it
+pub const P_COVER: u64 = 36;
 /// the dividers between panels: A_DIVIDER0 + the split's place in the tree (its order, depth first), up to 89
 pub const A_DIVIDER0: u64 = 40_010;
 /// the saved layouts' line under several panels: each layout's button (A_LAYOUT0 + its index), Save Layout's +, its name
@@ -85,7 +94,7 @@ pub fn panel_node(tile: TileId, part: u64) -> u64 {
 }
 
 use next_theme::icon;
-use next_theme::tokens::{Fill, Parts, Radius, Space, TypeStyle, Typed, alpha, pt, sky};
+use next_theme::tokens::{Fill, Parts, Radius, Space, TypeStyle, Typed, alpha, over, pt, sky_at};
 
 /// KeyPicker.swift's fills: its field and rows (the text colour at 0.05), and the row Return picks (the accent at 0.22,
 /// its edge at 0.6). // vel63-token
@@ -629,6 +638,10 @@ pub struct Panels {
     pub bars: Bars,
     /// the panel held by its strip while it's dragged (drawn faded where it was), and its name for where it'd land
     pub lifted: Option<(TileId, String, &'static str)>,
+    /// with the bar shown on hover (`app.panes.bar`), the panel the pointer's near the top of (PanelFrame's `nearTop`)
+    pub near_top: Option<TileId>,
+    /// each panel's bounds as last laid out, kept before the window's rects are forgotten for the next draw
+    pub laid: HashMap<TileId, gpui::Bounds<gpui::Pixels>>,
     next: u64,
 }
 
@@ -665,6 +678,8 @@ impl Panels {
             bars: Default::default(),
             picker_scrolls: Default::default(),
             lifted: None,
+            near_top: None,
+            laid: HashMap::new(),
             next: 2,
         }
     }
@@ -1316,7 +1331,7 @@ impl Root {
         if alone {
             // a workflow's instructions over the one panel too, with its place for their nodes
             let tile = self.panels.tiles.focused;
-            let card = self.instructions_element(tile, cx);
+            let card = self.instructions_element(tile, 0., cx);
             let thread = if self.posts_thread.is_none() { self.no_thread(cx) } else { thread };
             // no bar: the thread's own header names it (VEL-75)
             if let Some(v) = self.posts_view.clone() {
@@ -1865,15 +1880,40 @@ impl Root {
             Some(side) => self.split_element(body, side, id, cx),
             None => body,
         };
-        // VEL-75 (a: one bar): a thread panel's bar says what its thread's header did, and the thread draws none
+        // your `app.panes.bar` (PanelFrame): on top; over the panel's top while the pointer's near it (a panel waiting for
+        // what goes in it has it always, so the mouse can move it); or none, the keys split, move and close
+        let mode = self.look.bar;
+        let empty = key.as_ref().and_then(|k| self.panels.held.get(k)).is_none();
+        let stripped = mode == PaneBar::Always || (empty && mode == PaneBar::Hover);
+        let lifted = self.panels.lifted.as_ref().is_some_and(|(t, _, _)| *t == id);
+        // kept while it's held, as the pointer leaves the panel mid-drag
+        let hovering = mode == PaneBar::Hover && !empty && (self.panels.near_top == Some(id) || lifted);
+        // VEL-75 (a: one bar): a thread panel's bar says what its thread's header did, and the thread draws none while
+        // the bar is always there; under a hover bar, or none, it draws its own (ThreadView.swift's `bar`)
         let about = self.panel_thread_view(key.as_deref()).map(|v| {
             v.update(cx, |v, _| {
-                v.set_header_in_draw(false);
+                v.set_header_in_draw(!stripped);
                 About::of(v)
             })
         });
-        let bar = self.strip(t, title, about, cx);
-        let lifted = self.panels.lifted.as_ref().is_some_and(|(t, _, _)| *t == id);
+        let terminal_keys = match key.as_ref().and_then(|k| self.panels.held.get(k)) {
+            Some(Panel::Terminal(v, _)) if mode == PaneBar::Hidden => terminals::panel_keys(v, cx).map(|k| (v.clone(), k)),
+            _ => None,
+        };
+        let bar = (stripped || hovering).then(|| self.strip(t, title, about, cx));
+        let (on_top, hover_bar) = if stripped { (bar, None) } else { (None, bar) };
+        // over a thread's own header, the hover bar covers all of it, to its divider, so none of its lines shows cut
+        // under the bar: from the panel's top to where its posts start, as last painted
+        let cover = hover_bar.as_ref().and_then(|_| {
+            let top = self.panels.laid.get(&id)?.top();
+            let posts = self.panel_thread_view(key.as_deref())?.read(cx).ctx().rects.borrow().get(&next_posts::post::A_ROOT).copied()?;
+            Some(f32::from(posts.top() - top)).filter(|h| *h > 0.)
+        });
+        // the hover bar over the panel's top, not above it: what's under keeps its size
+        let band = (mode == PaneBar::Hover && !empty).then(|| self.top_band(id, hover_bar, cover, cx));
+        let instructions = self.instructions_element(id, if mode == PaneBar::Hover { HOVER_INSTRUCTIONS } else { 0. }, cx);
+        // a session's Take Over or Give Back, over the terminal's corner when there's no bar (TerminalPane.swift)
+        let corner = terminal_keys.map(|(v, (action, label))| self.corner_keys(id, v, action, label, cx));
         div()
             .id(("panel", id as usize))
             .relative()
@@ -1882,14 +1922,17 @@ impl Root {
             .flex()
             .flex_col()
             .overflow_hidden()
-            // its own sky, rounded (PaneSky in the panel's shape), and its edge over it: the theme's, or the keys' mark
+            // its own sky, rounded (PaneSky in the panel's shape), `app.panes.opacity` of it, and its edge over it: the
+            // theme's, or the keys' mark
             .rounded(pt(Radius::CARD))
-            .bg(sky(&p))
+            .bg(sky_at(&p, self.look.opacity as f32))
             // held by its strip: it waits, faded, for where it's let go
             .when(lifted, |d| d.opacity(0.4))
             .child(track(&self.rects, panel_node(id, P_PANEL)))
-            .child(bar)
-            .child(div().relative().flex_1().min_h_0().flex().child(body).children(self.instructions_element(id, cx)))
+            .children(on_top)
+            .child(div().relative().flex_1().min_h_0().flex().child(body).children(instructions))
+            .children(corner)
+            .children(band)
             .child(edge(&p, marked, false))
             .children(self.drop_highlight(id, cx))
             // a panel dragged by its bar lands beside this one, on the side the pointer is nearest
@@ -2008,6 +2051,84 @@ impl Root {
     /// Whether a panel's bar, as last painted, is narrow: its Split Right and Split Down go in its ⋯ menu (VEL-75)
     fn bar_narrow(&self, id: TileId) -> bool {
         self.panels.bars.borrow().get(&id).is_some_and(|b| b.width < NARROW_BAR)
+    }
+
+    /// With the bar shown on hover (`app.panes.bar`): the band at a panel's top, the bar's height and a little more, where
+    /// the pointer shows the bar over what's under it, which keeps its size (PanelFrame's `nearTop`); `bar` while it
+    /// shows. Empty, it takes no clicks from what's under it; with the bar, what's under it is behind the bar. `cover`:
+    /// the height (px) of a thread's own header under it, hidden whole in its colour, its divider kept, while the bar shows.
+    fn top_band(&self, id: TileId, bar: Option<AnyElement>, cover: Option<f32>, cx: &mut Context<Self>) -> AnyElement {
+        let p = palette(cx).clone();
+        let shown = bar.is_some();
+        div()
+            .id(("panel-top", id as usize))
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .min_h(pt(TOP_BAND))
+            .when(shown, |d| d.occlude())
+            .child(track(&self.rects, panel_node(id, P_TOP)))
+            .when_some(cover.filter(|_| shown), |d, h| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(gpui::px(h))
+                        .rounded_t(pt(Radius::CARD))
+                        .bg(p.top)
+                        .border_b_1()
+                        .border_color(p.edge)
+                        .child(track(&self.rects, panel_node(id, P_COVER))),
+                )
+            })
+            .children(bar)
+            .on_hover(cx.listener(move |r, near: &bool, _, cx| {
+                let now = if *near {
+                    Some(id)
+                } else if r.panels.near_top == Some(id) {
+                    None
+                } else {
+                    r.panels.near_top
+                };
+                if now != r.panels.near_top {
+                    r.panels.near_top = now;
+                    cx.notify();
+                }
+            }))
+            .into_any_element()
+    }
+
+    /// A terminal panel's Take Over or Give Back over its bottom-right corner when there's no bar to have it
+    /// (TerminalPane.swift's TerminalKeysButton, bordered, a medium space in).
+    fn corner_keys(&self, id: TileId, v: Entity<TerminalPanel>, action: &'static str, label: &'static str, cx: &mut Context<Self>) -> AnyElement {
+        let p = palette(cx).clone();
+        div()
+            .id(("panel-keys", id as usize))
+            .absolute()
+            .bottom(pt(Space::M))
+            .right(pt(Space::M))
+            .px(pt(Space::S))
+            .h(pt(Parts::HOVER_TARGET))
+            .flex()
+            .items_center()
+            .rounded(pt(Radius::CHIP))
+            .border_1()
+            .border_color(p.edge)
+            .bg(p.surface)
+            .cursor_pointer()
+            .typed(TypeStyle::Callout, &p)
+            .text_color(p.chrome)
+            .hover(|d| d.bg(over(p.surface, p.text, Fill::HOVER_TARGET)))
+            .child(track(&self.rects, panel_node(id, P_KEYS)))
+            .child(label)
+            .on_click(cx.listener(move |_, _, window, cx| {
+                terminals::panel_run(&v, action, window, cx);
+                cx.notify();
+            }))
+            .into_any_element()
     }
 
     /// A panel's bar (VEL-75's panel headers, a: one bar, where PanelsView.swift had a strip over the thread's header):
@@ -3306,10 +3427,11 @@ impl Root {
     /// The card over the panel's top (PaneInstructionsCard): who put it there, the text as written (no Markdown, no
     /// links), Done and Hide with their keys; under half the panel, scrolling past that. Put away: a tab that brings it
     /// back.
-    fn instructions_element(&self, tile: TileId, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// `top`: how far down from the panel's top they sit (under a hover bar, HOVER_INSTRUCTIONS)
+    fn instructions_element(&self, tile: TileId, top: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let i = self.instructions_of(tile, cx)?;
         let p = palette(cx).clone();
-        let over = div().absolute().top_0().left_0().right_0().px_3().pt_2().flex().flex_col();
+        let over = div().absolute().top(pt(top)).left_0().right_0().px_3().pt_2().flex().flex_col();
         if self.shown_instructions(tile, cx).is_none() {
             let tab = div()
                 .id(("instructions-show", tile as usize))
@@ -4637,6 +4759,67 @@ mod tests {
         act(&root, cx, "panels.close");
         assert_eq!(root.read_with(cx, |r, _| r.panels.count()), 1);
         assert!(root.read_with(cx, |r, cx| r.posts_view.as_ref().expect("the window's posts").read(cx).header()), "the header's back");
+    }
+
+    /// Your `app.panes.bar` (PanelFrame): hidden (James's), no bar on any panel, the waiting one's either, and a thread
+    /// panel's thread draws its own header; on hover, a panel's bar over its top only while the pointer's in the band
+    /// there, what's under it keeping its place; always, on top, the thread's header in it (VEL-75).
+    #[gpui::test]
+    fn the_pane_bar_is_hidden_on_hover_or_always_as_you_set_it(cx: &mut TestAppContext) {
+        let board = next_board::fixture_with(|f| f.look_config.bar = PaneBar::Hidden);
+        let (root, cx) = open_on(cx, board.clone());
+        cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(900.)));
+        root.update(cx, |r, _| r.open_item(0));
+        draw(cx);
+        act(&root, cx, "panels.split_right");
+        let (one, two) = root.read_with(cx, |r, _| {
+            let l = r.panels.tiles.leaves();
+            (l[0].id, l[1].id)
+        });
+        let drawn = |cx: &mut VisualTestContext, id: TileId, part: u64| root.read_with(cx, |r, _| r.rects.borrow().get(&panel_node(id, part)).copied());
+        let header = |cx: &mut VisualTestContext| root.read_with(cx, |r, cx| r.posts_view.as_ref().expect("the window's posts").read(cx).header());
+        // hidden: no bar, nor a band to show one; the thread names itself, as alone
+        for id in [one, two] {
+            assert!(drawn(cx, id, P_BAR).is_none() && drawn(cx, id, P_TOP).is_none() && drawn(cx, id, P_CLOSE).is_none(), "hidden: {id}");
+        }
+        assert!(header(cx), "the thread's own header");
+        assert_eq!(root.read_with(cx, |r, _| r.panels.count()), 2, "still two panels: the keys split and close them");
+        // on hover: a band at each panel's top, and the bar only once the pointer's in it
+        board.borrow_mut().set_config(vec![(next_board::PANES_BAR_KEY.into(), serde_json::json!("hover"))]).unwrap();
+        root.update(cx, |r, cx| r.sync_board(cx));
+        draw(cx);
+        let panel = drawn(cx, one, P_PANEL).expect("panel 1");
+        let band = drawn(cx, one, P_TOP).expect("its band");
+        assert_eq!((band.top(), band.left()), (panel.top(), panel.left()), "over the panel's top");
+        assert!(drawn(cx, one, P_BAR).is_none() && header(cx), "no bar until the pointer's there");
+        assert!(drawn(cx, two, P_BAR).is_some(), "a panel waiting for what goes in it shows its bar, so the mouse can move it");
+        let posts_top = |cx: &mut VisualTestContext| root.read_with(cx, |r, _| r.rects.borrow().get(&panel_node(one, P_PANEL)).map(|b| b.top()));
+        let before = posts_top(cx);
+        cx.simulate_mouse_move(gpui::point(band.center().x, band.top() + gpui::px(6.)), None, gpui::Modifiers::none());
+        draw(cx);
+        let bar = drawn(cx, one, P_BAR).expect("the bar, with the pointer in the band");
+        assert_eq!(bar.top(), panel.top(), "over the top, not above it");
+        assert!(drawn(cx, one, P_CLOSE).is_some() && posts_top(cx) == before, "its buttons; what's under it stays");
+        // the thread's own header under it is covered whole, to where its posts start: no line of it shows cut. The cover's
+        // node sits inside its 1 pt divider (an absolute child starts inside its parent's border), so the divider is the
+        // last point between it and the posts
+        draw(cx);
+        let cover = drawn(cx, one, P_COVER).expect("the header covered");
+        let posts = root.read_with(cx, |r, cx| {
+            r.posts_view.as_ref().expect("the window's posts").read(cx).ctx().rects.borrow().get(&next_posts::post::A_ROOT).copied()
+        });
+        let posts = posts.expect("the posts' list");
+        let divider = 1.;
+        assert!((f32::from(posts.top() - cover.bottom()) - divider).abs() < 0.5 && cover.top() == panel.top(), "{cover:?} to {posts:?}");
+        cx.simulate_mouse_move(panel.center(), None, gpui::Modifiers::none());
+        draw(cx);
+        assert!(drawn(cx, one, P_BAR).is_none(), "gone once the pointer's below the band");
+        // always: on top of each, and the thread's title is in it
+        board.borrow_mut().set_config(vec![(next_board::PANES_BAR_KEY.into(), serde_json::json!("always"))]).unwrap();
+        root.update(cx, |r, cx| r.sync_board(cx));
+        draw(cx);
+        assert!(drawn(cx, one, P_BAR).is_some() && drawn(cx, two, P_BAR).is_some() && drawn(cx, one, P_TOP).is_none());
+        assert!(!header(cx), "the bar has the thread's title, so the thread draws none");
     }
 
     /// A narrow thread panel's bar (VEL-75): at 150 pt it keeps its number, ⋯ and Close at their spacing; at ~72 pt (the

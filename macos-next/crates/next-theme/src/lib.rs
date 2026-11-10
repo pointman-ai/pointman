@@ -9,6 +9,7 @@ pub mod settings;
 pub mod system;
 pub mod theme;
 pub mod tokens;
+pub mod vignette;
 pub mod zoom;
 
 pub use icon::icon;
