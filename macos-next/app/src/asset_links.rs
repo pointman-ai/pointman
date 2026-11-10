@@ -1,14 +1,15 @@
-//! A file link tapped in a post (VEL-84): `pointman://asset/2610?v=70&t=12.5` opens the file in Files at that version,
-//! a video or audio at that moment once its player has it (next-files' asset_link.rs). Files' view is made as it's
-//! first drawn: until then the file waits in `file_wanted`, and its version and moment here.
+//! A file link tapped in a post (VEL-84): `pointman://asset/2610?v=70&t=12.5` opens the file in a panel beside the
+//! thread, as the Mac app's do (Navigator.open's `.asset`, MB-737; task_panels.rs's `open_file_panel`), at that version,
+//! a video or audio at that moment once its player has it (next-files' asset_link.rs). A panel needs the window, so the
+//! link waits for the frame, as a task ref's card does.
 //!
 //! A child module of root.rs, so it reaches the window's own fields.
 
-use gpui::Context;
+use gpui::{Context, Window};
 
-use super::{Place, Root};
+use super::Root;
 
-/// A file link's version and moment, for its file.
+/// A file link: its file, version and moment.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct At {
     pub file: String,
@@ -16,59 +17,59 @@ pub struct At {
     pub seek: Option<f64>,
 }
 
-/// The version and moment kept for `file` (taken), or none when they're another file's.
-pub fn at_for(kept: &mut Option<At>, file: &str) -> At {
-    match kept.take() {
-        Some(at) if at.file == file => at,
-        _ => At { file: file.to_string(), ..Default::default() },
-    }
-}
-
 impl Root {
-    /// Files, at the file, its version and its moment.
+    /// The file's panel, as the frame draws.
     pub(super) fn open_asset(&mut self, file: &str, version: Option<String>, seek: Option<f64>, cx: &mut Context<Self>) {
-        if self.place != Place::Files {
-            self.open_place(Place::Files);
-        }
-        match self.files.clone() {
-            Some(f) => f.update(cx, |f, cx| f.open_file_at(file, version, seek, cx)),
-            None => {
-                self.file_wanted = Some(file.to_string());
-                self.asset_at = Some(At { file: file.to_string(), version, seek });
-            }
+        self.asset_at = Some(At { file: file.to_string(), version, seek });
+        cx.notify();
+    }
+
+    /// The frame: a file link waiting, opened in its panel (one already showing the file comes forward at the version).
+    pub(super) fn open_asset_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(at) = self.asset_at.take()
+            && self.open_file_panel(&at.file, at.version, at.seek, None, window, cx).is_none()
+        {
+            self.status = "Couldn't open that file".into();
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::panels::{self, task_panels::Card};
     use super::*;
 
-    #[test]
-    fn a_links_version_and_moment_go_with_its_file_only() {
-        let mut kept = Some(At { file: "file_7".into(), version: Some("ver_70".into()), seek: Some(3.) });
-        assert_eq!(at_for(&mut kept, "file_8"), At { file: "file_8".into(), ..Default::default() }, "another file's");
-        assert_eq!(kept, None, "taken either way");
-        let mut kept = Some(At { file: "file_7".into(), version: Some("ver_70".into()), seek: Some(3.) });
-        assert_eq!(at_for(&mut kept, "file_7").version.as_deref(), Some("ver_70"));
-    }
-
-    /// A file link in a post opens Files at the file and the version it names, its moment waiting for the player.
+    /// A file link in a post opens the file in a panel beside the thread, at the version it names; another link to it,
+    /// with a moment, brings the same panel forward, the moment waiting for its player.
     #[gpui::test]
-    fn an_asset_link_opens_files_at_its_file_and_version(cx: &mut gpui::TestAppContext) {
+    fn an_asset_link_opens_its_file_in_a_panel_at_its_version(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let (root, cx) = cx.add_window_view(|window, cx| Root::new(next_board::fixture(), next_theme::settings::Settings::default(), window, cx));
+        let panel = |cx: &mut gpui::VisualTestContext| {
+            root.read_with(cx, |r, cx| {
+                r.panels.held.values().find_map(|p| match p {
+                    panels::Panel::Card(Card::File(v, _)) => {
+                        Some((v.read(cx).file().map(|f| f.id.clone()), v.read(cx).shown_version().map(|v| v.id.clone())))
+                    }
+                    _ => None,
+                })
+            })
+        };
         root.update(cx, |r, cx| r.open_link("pointman://asset/9001?v=9101", cx));
+        assert_eq!(panel(cx), None, "the panel waits for the frame");
         cx.update(|window, cx| window.draw(cx).clear());
-        assert!(root.read_with(cx, |r, _| r.place == Place::Files), "Files is open");
-        let files = root.read_with(cx, |r, _| r.files_view()).expect("Files was made");
-        let (file, version) = files.read_with(cx, |f, _| (f.file().map(|f| f.id.clone()), f.shown_version().map(|v| v.id.clone())));
-        assert_eq!((file.as_deref(), version.as_deref()), (Some("file_9001"), Some("ver_9101")), "its older version, as the link says");
-        // once Files is there: a video at a moment
-        root.update(cx, |r, cx| r.open_link("pointman://asset/9002?t=12.5", cx));
-        let (file, seek) = files.read_with(cx, |f, _| (f.file().map(|f| f.id.clone()), f.seek_wanted().map(|s| (s.file.clone(), s.at))));
-        assert_eq!(file.as_deref(), Some("file_9002"));
-        assert_eq!(seek, Some(("file_9002".to_string(), 12.5)), "the moment waits for its player");
-        assert!(root.read_with(cx, |r, _| r.status.is_empty()), "no line saying it can't");
+        assert_eq!(panel(cx), Some((Some("file_9001".into()), Some("ver_9101".into()))), "its older version, as the link says");
+        let count = root.read_with(cx, |r, _| r.panels.count());
+        root.update(cx, |r, cx| r.open_link("pointman://asset/9001?t=12.5", cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert_eq!(root.read_with(cx, |r, _| r.panels.count()), count, "the same panel, forward");
+        let seek = root.read_with(cx, |r, cx| {
+            r.panels.held.values().find_map(|p| match p {
+                panels::Panel::Card(Card::File(v, _)) => v.read(cx).seek_wanted().map(|s| (s.file.clone(), s.at)),
+                _ => None,
+            })
+        });
+        assert_eq!(seek, Some(("file_9001".to_string(), 12.5)), "the moment waits for its player");
+        assert!(root.read_with(cx, |r, _| r.status.is_empty()), "no line saying it can't: {:?}", root.read_with(cx, |r, _| r.status.clone()));
     }
 }

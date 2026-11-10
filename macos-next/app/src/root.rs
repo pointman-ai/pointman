@@ -196,7 +196,7 @@ pub struct Root {
     bar_has_keys: bool,
     /// a file a search result opened, for Files to open once its view is made (`view_here`)
     file_wanted: Option<String>,
-    /// a file link's version and moment, for that file when Files opens it (asset_links.rs)
+    /// a file link, waiting for the frame to open its panel (it needs the window; asset_links.rs)
     asset_at: Option<asset_links::At>,
     /// the thread row under the pointer (ThreadListView.swift:415 `.onHover { hovering = $0 }`): its details show
     pub hovered_item: Option<usize>,
@@ -2420,6 +2420,8 @@ impl Render for Root {
         if let Some(r) = self.refs_deferred.take() {
             self.open_reference(&r, window, cx);
         }
+        // dd-files: a file link's panel
+        self.open_asset_waiting(window, cx);
         let p = palette(cx).clone();
         let me = cx.entity();
 
@@ -2779,8 +2781,7 @@ impl Root {
                     v.update(cx, |v, _| v.set_mac_online(online));
                     // a search result's file, asked for before this screen was made (search.rs `reveal_file`)
                     if let Some(file) = self.file_wanted.take() {
-                        let at = asset_links::at_for(&mut self.asset_at, &file);
-                        v.update(cx, |v, cx| v.open_file_at(&file, at.version, at.seek, cx));
+                        v.update(cx, |v, cx| v.open_file(&file, None, cx));
                     }
                     self.files = Some(v);
                     self.files_thread = Some(thread.clone());
