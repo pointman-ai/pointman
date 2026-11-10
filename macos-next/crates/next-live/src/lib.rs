@@ -14,6 +14,8 @@ mod files;
 pub mod local;
 mod mcp_writes;
 mod media;
+/// the Inbox, Needs you, Asked of you and records item by item (VEL-82)
+mod notify;
 pub mod open;
 /// A pane's edits applied the one way core, the node and the Swift app apply them: the node's own file, shared as it is,
 /// with its test of every case in proto/fixtures/panes/edits.json.
@@ -138,6 +140,8 @@ struct State {
     /// thread ids, as the inbox and Needs you list them
     inbox: Vec<String>,
     needs_you: Vec<String>,
+    /// the same lists item by item, with Asked of you and Needs you's records (notify.rs)
+    attention: notify::Kept,
     /// Threads asked for from outside the cached channels (an inbox's thread of a channel not loaded yet).
     extra: HashMap<String, Thread>,
     /// your terminals open now, from all your devices
@@ -1030,6 +1034,9 @@ fn attention(shared: &Shared, client: &Client) -> Result<(), String> {
     let mut st = shared.state.lock().unwrap();
     st.inbox = inbox_ids;
     st.needs_you = needs_ids;
+    drop(st);
+    // item by item, and Asked of you and the records after them (notify.rs)
+    notify::read(shared, client, &inbox, &needs);
     Ok(())
 }
 
@@ -1210,6 +1217,8 @@ fn apply(shared: &Shared, event: pb::Event) {
         Some(
             P::ChannelUpdated(_) | P::ChannelDeleted(_) | P::ChannelRestored(_) | P::ProjectUpdated(_) | P::ProjectArchived(_),
         ) => shared.want(Want::Lists),
+        // what waits on you changed: Needs you, Asked of you and the records again, with their names (notify.rs)
+        Some(P::NeedsYouChanged(_)) => shared.want(Want::Attention),
         // the rest (presence, runs, jobs…) isn't drawn yet
         _ => {}
     }
@@ -2037,6 +2046,23 @@ impl Board for LiveBoard {
     /// GetPost answered, with no thread: gone, or not yours to see
     fn post_gone(&self, post: &str) -> bool {
         matches!(self.shared.state.lock().unwrap().post_threads.get(post), Some(None))
+    }
+
+    // dd-notify
+    fn inbox_items(&self) -> Option<Vec<next_board::notify::Item>> {
+        self.shared.state.lock().unwrap().attention.inbox.clone()
+    }
+
+    fn asked_items(&self) -> Vec<next_board::notify::Item> {
+        self.shared.state.lock().unwrap().attention.asked.clone()
+    }
+
+    fn needs_items(&self) -> Vec<next_board::notify::Item> {
+        self.shared.state.lock().unwrap().attention.needs.clone()
+    }
+
+    fn need_records(&self) -> Vec<next_board::notify::Record> {
+        self.shared.state.lock().unwrap().attention.records.clone()
     }
 }
 

@@ -35,8 +35,10 @@ pub enum Writes {
 /// node's token sending `Pointman-Reads-As: owner`, which this client never sends. GetToday builds its sections from
 /// reads alone (VEL-44's audit of core's server/v1/today.py: SELECTs, and the nodes' extensions as they reported them;
 /// the inbox it counts isn't taken). SearchPosts notes which tasks it showed a person (`search_impressions`, for
-/// search's ranking): allowed, as it changes nothing anyone sees (VEL-67). Every call with a token also stamps its
-/// last use (core's sign-in check), whatever the method. Anything not here is a write.
+/// search's ranking): allowed, as it changes nothing anyone sees (VEL-67). ListAsked is the other half of ListNeedsYou's
+/// own query (server/v1/conversations.py's `waiting_items`), and ListNeedRecords only SELECTs (server/needs.py's
+/// `for_member`): the Inbox and Needs you item by item (VEL-82). Every call with a token also stamps its last use
+/// (core's sign-in check), whatever the method. Anything not here is a write.
 pub const READS: &[&str] = &[
     "GetConfig",
     "GetFile",
@@ -54,9 +56,11 @@ pub const READS: &[&str] = &[
     "ListExtensions",
     "ListFilePosts",
     "ListFollows",
+    "ListAsked",
     "ListInbox",
     "ListMachines",
     "ListMembers",
+    "ListNeedRecords",
     "ListNeedsYou",
     "ListNodes",
     "ListNotes",
@@ -178,7 +182,9 @@ mod tests {
         for r in READS {
             assert!(crate::http::door_of(r).is_ok(), "{r} isn't a method of the API");
         }
-        for w in ["TakeInbox", "UpdateThreadReadState", "CreatePost", "UpdatePost", "DeletePost", "OpenDm", "TestWorkflow", "CreateDevice", "RunCommand", "CreateJob"] {
+        for w in ["TakeInbox", "UpdateThreadReadState", "CreatePost", "UpdatePost", "DeletePost", "OpenDm", "TestWorkflow", "CreateDevice", "RunCommand", "CreateJob",
+            // Needs you's and the inbox's writes, beside the reads that list them (VEL-82)
+            "ClearNeedsYou", "AcknowledgeNeedRecord", "DismissNeedRecord", "UpdateInboxReadState"] {
             assert!(!READS.contains(&w), "{w} writes");
         }
     }
@@ -236,6 +242,21 @@ mod tests {
         assert!(is_withheld(check(&w, "CreateTask", &json!({"thread": {"id": "thr_9"}}), "tok", &ask)), "only a post's writes");
         let said = check(&w, "CreatePost", &json!({"thread": {"id": "thr_1"}}), "tok", &ask).unwrap_err().to_string();
         assert_eq!(said, "CreatePost not sent: Next writes only in thr_9");
+    }
+
+    /// The Inbox and Needs you item by item (VEL-82): their four reads go read-only and in a scratch thread alike; taking
+    /// one off Needs you, acknowledging or dismissing a record, and marking the inbox seen stay writes, withheld.
+    #[test]
+    fn inbox_and_needs_you_items_are_read_and_their_marks_are_writes() {
+        for w in [Writes::None, Writes::Thread("thr_43983".into())] {
+            for read in ["ListInbox", "ListNeedsYou", "ListAsked", "ListNeedRecords"] {
+                assert!(check(&w, read, &json!({}), "tok", &no_ask).is_ok(), "{read} under {w:?}");
+            }
+            assert!(is_withheld(check(&w, "ClearNeedsYou", &json!({"post": {"id": "post_1"}}), "tok", &no_ask)));
+            assert!(is_withheld(check(&w, "AcknowledgeNeedRecord", &json!({"record": {"id": "a/b"}, "version": 1}), "tok", &no_ask)));
+            assert!(is_withheld(check(&w, "DismissNeedRecord", &json!({"record": {"id": "a/b"}, "version": 1}), "tok", &no_ask)));
+            assert!(is_withheld(check(&w, "UpdateInboxReadState", &json!({"through": {"id": "post_1"}}), "tok", &no_ask)));
+        }
     }
 
     #[test]

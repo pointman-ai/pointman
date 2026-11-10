@@ -30,6 +30,8 @@ pub mod file_writes;
 pub mod files;
 pub mod machines;
 pub mod mcp_writes;
+/// Inbox and Needs you item by item, banners and the Dock's badge (VEL-82)
+pub mod notify;
 
 pub mod pane_input;
 pub mod pins;
@@ -1167,6 +1169,24 @@ pub trait Board {
     /// (`/media/…`) on the board's address, a whole one as it is. None: a path, and no address to put it on.
     fn web_url(&self, url: &str) -> Option<String> {
         file_writes::absolute(&self.connection().board, url)
+    }
+    // dd-notify
+    /// Core's inbox (ListInbox), item by item, newest first: why each is there, read or not, whether it notifies you
+    /// (notify.rs). None until core has first answered, so the first banners' look waits for it.
+    fn inbox_items(&self) -> Option<Vec<notify::Item>> {
+        None
+    }
+    /// Asked of you (ListAsked): agents' questions and requests, and posts that name you, oldest first
+    fn asked_items(&self) -> Vec<notify::Item> {
+        Vec::new()
+    }
+    /// Needs you's posts (ListNeedsYou), newest first: decisions put to you, stuck and offline runs
+    fn needs_items(&self) -> Vec<notify::Item> {
+        Vec::new()
+    }
+    /// Needs you's records (ListNeedRecords), newest first: blocked, failed, and done until seen
+    fn need_records(&self) -> Vec<notify::Record> {
+        Vec::new()
     }
 }
 
@@ -2667,6 +2687,23 @@ impl Board for FixtureBoard {
 
     fn workflow_schema(&self) -> WorkflowSchema {
         workflows::fixture().schema.clone()
+    }
+
+    // dd-notify
+    fn inbox_items(&self) -> Option<Vec<notify::Item>> {
+        Some(self.notify_inbox())
+    }
+
+    fn asked_items(&self) -> Vec<notify::Item> {
+        self.notify_asked()
+    }
+
+    fn needs_items(&self) -> Vec<notify::Item> {
+        self.notify_needs()
+    }
+
+    fn need_records(&self) -> Vec<notify::Record> {
+        self.notify_records()
     }
 }
 
