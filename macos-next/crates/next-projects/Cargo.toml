@@ -13,6 +13,7 @@ next-theme.workspace = true
 next-actions.workspace = true
 next-ui.workspace = true
 next-posts.workspace = true
+next-reply.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

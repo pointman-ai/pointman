@@ -8,6 +8,7 @@
 //!   - an accessibility tree in node ids 120_000–129_999, so agent-desktop can read and click it.
 //! Sizes are rems, colours come from `palette(cx)`.
 
+pub mod comments;
 pub mod gantt;
 pub mod model;
 
@@ -263,6 +264,8 @@ pub struct ProjectsView {
     rects: Rects,
     meta: HashMap<u64, Meta>,
     focus: FocusHandle,
+    /// dd-tasks: the open task's comments and their box (comments.rs)
+    comments: Option<comments::Comments>,
 }
 
 /// The screen: the projects list.
@@ -298,6 +301,7 @@ pub fn view(board: SharedBoard, cx: &mut App) -> Entity<ProjectsView> {
             rects: Rects::default(),
             meta: HashMap::new(),
             focus: cx.focus_handle(),
+            comments: None,
         }
     })
 }
@@ -1338,7 +1342,8 @@ impl ProjectsView {
             let here = c == cat;
             moves = moves.child(self.button(A_MOVE0 + i as u64, c.title(), here, p, cx, move |v, cx| v.move_to(&id, c, cx)));
         }
-        col.child(moves).into_any_element()
+        // dd-tasks: its comments under it, and the box to add one (comments.rs)
+        self.with_comments(col.child(moves), &t, p, cx)
     }
 
     // the Timeline (A)
@@ -1908,7 +1913,12 @@ impl Render for ProjectsView {
             .size_full()
             .key_context("Projects")
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|v, e: &KeyDownEvent, _, cx| v.key(e, cx)))
+            .on_key_down(cx.listener(|v, e: &KeyDownEvent, window, cx| {
+                // dd-tasks: a comment being typed has the keys (comments.rs)
+                if !v.typing_comment(window, cx) {
+                    v.key(e, cx)
+                }
+            }))
             .on_mouse_down(gpui::MouseButton::Left, cx.listener(|v, _, window, _| window.focus(&v.focus)))
             .on_drop(cx.listener(|v, _: &Grip, _, cx| v.drop_grip(cx)))
             .child(root)

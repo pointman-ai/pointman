@@ -36,6 +36,7 @@ pub mod pins;
 pub mod reactions;
 pub mod search;
 pub mod task_writes;
+pub mod tasks;
 pub mod terminal_stream;
 pub mod today;
 pub mod trace_pages;
@@ -1168,6 +1169,12 @@ pub trait Board {
     fn web_url(&self, url: &str) -> Option<String> {
         file_writes::absolute(&self.connection().board, url)
     }
+    // dd-tasks
+    /// A task's own thread, made the first time it's asked for (DiscussTask; tasks.rs): its id. Only the first comment
+    /// asks (a post sent to `tasks::task_thread`), never opening the card. An Err: core's words, nothing made.
+    fn discuss_task(&mut self, _task: &str) -> Result<String, String> {
+        Err(writes::CANT.into())
+    }
 }
 
 /// The fixture's `app.sidebar.items`: every row Next's sidebar has (Next's own `traces`, `files`, `terminals` and
@@ -2162,6 +2169,11 @@ impl Board for FixtureBoard {
     }
 
     fn send(&mut self, thread: &str, out: Outgoing) -> Result<Post, SendError> {
+        // dd-tasks: a task's first comment makes its thread, then goes there (tasks.rs)
+        if let Some(task) = tasks::task_of(thread) {
+            let made = self.discuss(task).map_err(SendError)?;
+            return self.send(&made, out);
+        }
         if !self.posts.iter().any(|(t, _)| t == thread) {
             return Err(SendError(format!("no thread {thread}")));
         }
@@ -2667,6 +2679,11 @@ impl Board for FixtureBoard {
 
     fn workflow_schema(&self) -> WorkflowSchema {
         workflows::fixture().schema.clone()
+    }
+
+    // dd-tasks
+    fn discuss_task(&mut self, task: &str) -> Result<String, String> {
+        self.discuss(task)
     }
 }
 
