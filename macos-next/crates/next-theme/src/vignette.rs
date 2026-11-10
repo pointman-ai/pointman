@@ -104,27 +104,39 @@ fn inside(piece: &Bounds<Pixels>, of: &Bounds<Pixels>) -> bool {
 /// (`.child(shade())` on a `.relative()` piece, before what's on it). Draws nothing at 0, or inside a panel that
 /// floats on it. Takes no clicks.
 pub fn shade() -> impl IntoElement {
-    canvas(|_, _, _| {}, |bounds, _, window, cx| paint(bounds, None, window, cx)).absolute().top_0().left_0().size_full()
+    canvas(|_, _, _| {}, |bounds, _, window, cx| paint(bounds, None, 1., window, cx)).absolute().top_0().left_0().size_full()
 }
 
-/// The vignette over a rounded piece, cut to its corners of `radius` points too, so none of it darkens what's outside
-/// them: the sidebar's card, Swift's glass over the sky.
-pub fn shade_rounded(radius: f32) -> impl IntoElement {
-    shade_corners([radius; 4])
+/// How much of the sky's fade Swift's glass sidebar lets through to its card: Swift draws the vignette on the sky only
+/// (`SkyBackground`, `skyEdgeBackground`), and its sidebar's material over the sky passes about 0.22 of the darkening
+/// in light and none in dark. Measured on Swift's 60% stills, Day and Night, at six spots on the card, each 0.21 to
+/// 0.24 of the full fade.
+pub fn glass_share(dark: bool) -> f32 {
+    if dark { 0. } else { GLASS_LIGHT }
 }
 
-/// The same, rounded at its foot only (the sidebar's foot, square under the card's rows).
+/// `glass_share` in light
+pub const GLASS_LIGHT: f32 = 0.22;
+
+/// The vignette over the sidebar's card, as Swift's glass over the sky shows it (`glass_share`), cut to its corners of
+/// `radius` points too, so none of it darkens what's outside them.
+pub fn shade_glass(radius: f32, dark: bool) -> impl IntoElement {
+    shade_corners([radius; 4], glass_share(dark))
+}
+
+/// The vignette over a piece of the sky rounded at its foot only (the sidebar's foot, square under the card's rows),
+/// in full.
 pub fn shade_rounded_bottom(radius: f32) -> impl IntoElement {
-    shade_corners([0., radius, radius, 0.])
+    shade_corners([0., radius, radius, 0.], 1.)
 }
 
-/// `radii`: top right, bottom right, bottom left, top left, in points
-fn shade_corners(radii: [f32; 4]) -> impl IntoElement {
-    canvas(|_, _, _| {}, move |bounds, _, window, cx| paint(bounds, Some(radii), window, cx)).absolute().top_0().left_0().size_full()
+/// `radii`: top right, bottom right, bottom left, top left, in points; `share`: how much of the fade shows (0 to 1)
+fn shade_corners(radii: [f32; 4], share: f32) -> impl IntoElement {
+    canvas(|_, _, _| {}, move |bounds, _, window, cx| paint(bounds, Some(radii), share, window, cx)).absolute().top_0().left_0().size_full()
 }
 
-fn paint(bounds: Bounds<Pixels>, radii: Option<[f32; 4]>, window: &mut gpui::Window, cx: &mut App) {
-    let Some(v) = cx.try_global::<Vignette>().filter(|v| v.strength > 0.) else { return };
+fn paint(bounds: Bounds<Pixels>, radii: Option<[f32; 4]>, share: f32, window: &mut gpui::Window, cx: &mut App) {
+    let Some(v) = cx.try_global::<Vignette>().filter(|v| v.strength > 0. && share > 0.) else { return };
     if v.off.iter().any(|o| inside(&bounds, o)) {
         return;
     }
@@ -141,7 +153,7 @@ fn paint(bounds: Bounds<Pixels>, radii: Option<[f32; 4]>, window: &mut gpui::Win
                 continue;
             }
             let Some(r) = r else {
-                let fade: Background = linear_gradient(s.angle, linear_color_stop(black(s.from), 0.), linear_color_stop(black(s.to), 1.));
+                let fade: Background = linear_gradient(s.angle, linear_color_stop(black(s.from * share), 0.), linear_color_stop(black(s.to * share), 1.));
                 window.paint_quad(gpui::fill(rect, fade));
                 continue;
             };
@@ -158,7 +170,7 @@ fn paint(bounds: Bounds<Pixels>, radii: Option<[f32; 4]>, window: &mut gpui::Win
             }
             b.close();
             if let Ok(path) = b.build() {
-                window.paint_path(path, linear_gradient(s.angle, linear_color_stop(black(from), 0.), linear_color_stop(black(to), 1.)));
+                window.paint_path(path, linear_gradient(s.angle, linear_color_stop(black(from * share), 0.), linear_color_stop(black(to * share), 1.)));
             }
         }
     });
@@ -273,6 +285,20 @@ mod tests {
         assert_eq!(right[0].x + right[0].w, 1000., "the right side's from its edge");
         let bottom: Vec<&Step> = all.iter().filter(|s| s.angle == 0.).collect();
         assert_eq!((bottom[0].y + bottom[0].h, bottom[0].w), (600., 1000.), "the bottom's, the whole width");
+    }
+
+    /// Swift's glass sidebar over the sky (Swift's 60% stills, Day): the card's darkening is about a fifth of the sky's
+    /// beside it, in Night none of it. Grey levels there, 251 unshaded: Swift E0 where the full fade gives 7A (left
+    /// edge, halfway down), E9 where it gives A9 (right part, 92% down).
+    #[test]
+    fn the_sidebar_glass_lets_a_fifth_of_the_fade_through_in_light_and_none_in_dark() {
+        assert_eq!(glass_share(true), 0., "Night: the card stays as it is");
+        let share = glass_share(false);
+        assert!((0.2..=0.25).contains(&share), "{share}");
+        let seen = |full: f32| 251. * (1. - share * (1. - full / 251.));
+        for (full, swift) in [(0x7A as f32, 0xE0 as f32), (0xA4 as f32, 0xE6 as f32), (0xA9 as f32, 0xE9 as f32), (0x50 as f32, 0xD6 as f32)] {
+            assert!((seen(full) - swift).abs() <= 4., "full {full}: {} where Swift has {swift}", seen(full));
+        }
     }
 
     #[test]
