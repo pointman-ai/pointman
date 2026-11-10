@@ -272,7 +272,7 @@ impl Root {
     fn panel_row(&self, key: &str, which: Which, row: PanelRow, on: bool, separator: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let needs = which == Which::NeedsYou;
         let tint = if needs || row.why == "mention" { p.alert } else { p.accent };
-        let face = next_posts::post::avatar(if row.agent { &row.handle } else { &row.name }, row.agent, p).size(pt(FACE));
+        let face = next_posts::post::face(&row.handle, &row.name, row.agent, FACE, p);
         // why it's there: the symbol in its tone, the label semibold (Needs you's with "· #channel" after it), then when
         let label = if needs { "Needs you".to_string() } else { row.kind() };
         let what = div()
