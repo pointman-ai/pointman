@@ -67,6 +67,8 @@ use panels::Panels;
 
 // accessibility node ids: the app shell's, all below 50,000 (screen crates have 100,000 and up)
 pub const A_ROOT: u64 = 1;
+/// the thread's More button over it, and its menu's items after it
+pub const A_THREAD_MORE: u64 = 9480;
 /// the thread's More button over it (the Mac app's stills: a 47.5 by 32 pt capsule)
 const THREAD_MORE_W: f32 = 47.5;
 const THREAD_MORE_H: f32 = 32.;
@@ -251,6 +253,8 @@ pub struct Root {
     new_menu: bool,
     /// the thread's More menu, open under its button over the thread (ThreadMenuAbove)
     thread_menu: bool,
+    /// an item of it pressed through the accessibility tree: run on the next draw, where there's a window
+    thread_menu_deferred: Option<&'static str>,
     /// what was last said, as a notice at the window's top (MainWindow.swift:97), and since when: it goes after 5 s
     notice: Option<(String, Instant)>,
 }
@@ -364,6 +368,7 @@ impl Root {
             a11y_focus: None,
             new_menu: false,
             thread_menu: false,
+            thread_menu_deferred: None,
             notice: None,
         };
         root.publish_updates(cx);
@@ -2063,6 +2068,7 @@ impl Root {
             .cursor_pointer()
             .when(open, |d| d.bg(alpha(p.text, Fill::HOVER_TARGET)))
             .hover(|d| d.bg(alpha(p.text, Fill::HOVER_TARGET)))
+            .child(track(&self.rects, A_THREAD_MORE))
             .child(next_theme::icon("ellipsis.circle").size(TypeStyle::Title3.size()).color(p.text))
             .child(next_theme::icon("chevron.down").size(TypeStyle::Caption2.size()).weight(gpui::FontWeight::SEMIBOLD).color(p.dim))
             .on_click(cx.listener(|r, _, _, cx| {
@@ -2082,9 +2088,12 @@ impl Root {
         }
         let open = self.open_thread_item()?.clone();
         let p = palette(cx).clone();
-        let item = |id: &'static str, title: &'static str, run: &'static str, alert: bool, cx: &mut Context<Self>| {
+        let rects = self.rects.clone();
+        let item = |id: (&'static str, usize), title: &'static str, run: &'static str, alert: bool, i: usize, cx: &mut Context<Self>| {
             div()
                 .id(id)
+                .relative()
+                .child(track(&rects, A_THREAD_MORE + 1 + i as u64))
                 .px(pt(Space::S))
                 .py(pt(Space::XS))
                 .rounded(pt(Radius::CHIP))
@@ -2099,15 +2108,13 @@ impl Root {
                 }))
                 .into_any_element()
         };
-        let mut items = vec![item("thread-more-copy", "Copy Link", "thread.copy_link", false, cx), item("thread-more-rename", "Rename\u{2026}", "thread.rename", false, cx)];
-        items.push(if open.archived {
-            item("thread-more-archive", "Unarchive Thread", "thread.archive", false, cx)
-        } else {
-            item("thread-more-archive", "Archive Thread", "thread.archive", false, cx)
-        });
-        if open.sync.is_some() {
-            items.push(div().my(pt(Space::XS)).h(px(1.)).bg(p.edge).into_any_element());
-            items.push(item("thread-more-stop-sync", "Stop Auto-Sync", "thread.stop_sync", true, cx));
+        let mut items = vec![];
+        for (i, (title, run, alert)) in Self::thread_menu_items(&open).into_iter().enumerate() {
+            // Stop Auto-Sync under a line, as the Mac app's Divider
+            if alert {
+                items.push(div().my(pt(Space::XS)).h(px(1.)).bg(p.edge).into_any_element());
+            }
+            items.push(item(("thread-more-item", i), title, run, alert, i, cx));
         }
         let width = 200.;
         Some(
@@ -2140,6 +2147,19 @@ impl Root {
                 )
                 .into_any_element(),
         )
+    }
+
+    /// The thread's More menu's items for the open thread: their words, actions, and whether it's the destructive one.
+    fn thread_menu_items(open: &Item) -> Vec<(&'static str, &'static str, bool)> {
+        let mut items = vec![
+            ("Copy Link", "thread.copy_link", false),
+            ("Rename\u{2026}", "thread.rename", false),
+            (if open.archived { "Unarchive Thread" } else { "Archive Thread" }, "thread.archive", false),
+        ];
+        if open.sync.is_some() {
+            items.push(("Stop Auto-Sync", "thread.stop_sync", true));
+        }
+        items
     }
 
     /// the middle column's element (the `Column` view draws it)
@@ -2263,6 +2283,11 @@ impl Render for Root {
         }
         // side threads inside panels that show another thread now close
         self.keep_sides();
+        if let Some(run) = self.thread_menu_deferred.take() {
+            self.run(run, window, cx);
+        }
+        // the More button and its menu are drawn again below, or not at all
+        forget(&self.rects, A_THREAD_MORE..A_THREAD_MORE + 10);
         if let Some(item) = self.jump_deferred.take() {
             self.open_jump_item(&item, window, cx);
         }
@@ -2976,6 +3001,34 @@ impl Screen for Root {
             bounds(A_DIVIDER, &mut n);
             nodes.push((NodeId(A_DIVIDER), n));
         }
+        // the thread's More over it, and its menu while it's open
+        let more = columns && rects.contains_key(&A_THREAD_MORE);
+        if more {
+            let mut n = Node::new(Role::Button);
+            n.set_label("More");
+            n.add_action(A11yAction::Click);
+            if self.thread_menu {
+                n.set_expanded(true);
+            }
+            bounds(A_THREAD_MORE, &mut n);
+            nodes.push((NodeId(A_THREAD_MORE), n));
+        }
+        let menu_items: Vec<NodeId> = match self.open_thread_item().filter(|_| more && self.thread_menu) {
+            Some(open) => Self::thread_menu_items(open)
+                .into_iter()
+                .enumerate()
+                .map(|(i, (title, _, _))| {
+                    let id = A_THREAD_MORE + 1 + i as u64;
+                    let mut n = Node::new(Role::MenuItem);
+                    n.set_label(title);
+                    n.add_action(A11yAction::Click);
+                    bounds(id, &mut n);
+                    nodes.push((NodeId(id), n));
+                    NodeId(id)
+                })
+                .collect(),
+            None => vec![],
+        };
         drop(rects);
         let (panels, focus) = if columns { self.panel_nodes(&mut nodes, cx) } else { (None, None) };
         let mut root = Node::new(Role::Group);
@@ -2988,6 +3041,16 @@ impl Screen for Root {
             kids.push(NodeId(A_THREADS));
         }
         kids.extend(panels);
+        if more {
+            kids.push(NodeId(A_THREAD_MORE));
+        }
+        if !menu_items.is_empty() {
+            let mut menu = Node::new(Role::Menu);
+            menu.set_label("More");
+            menu.set_children(menu_items);
+            nodes.push((NodeId(A_THREAD_MORE + 9), menu));
+            kids.push(NodeId(A_THREAD_MORE + 9));
+        }
         if columns {
             self.side_nodes(&mut nodes, &mut kids, cx);
         }
@@ -3054,6 +3117,17 @@ impl Screen for Root {
             (A11yAction::Decrement, A_DIVIDER) => {
                 self.step_divider(-layout::STEP, cx);
                 true
+            }
+            // the thread's More: its menu opens or closes; an item of it runs on the next draw
+            (A11yAction::Click, A_THREAD_MORE) => {
+                self.thread_menu = !self.thread_menu;
+                true
+            }
+            (A11yAction::Click, i) if self.thread_menu && (A_THREAD_MORE + 1..A_THREAD_MORE + 9).contains(&i) => {
+                let run = self.open_thread_item().and_then(|open| Self::thread_menu_items(open).get((i - A_THREAD_MORE - 1) as usize).map(|x| x.1));
+                self.thread_menu = false;
+                self.thread_menu_deferred = run;
+                run.is_some()
             }
             (A11yAction::Click, A_SIDE_ME) if self.me.is_some() => {
                 self.open_account(cx);
