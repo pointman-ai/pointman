@@ -33,6 +33,7 @@ pub mod mcp_writes;
 
 pub mod pane_input;
 pub mod pins;
+pub mod reactions;
 pub mod search;
 pub mod task_writes;
 pub mod terminal_stream;
@@ -949,6 +950,11 @@ pub trait Board {
     }
     /// follows its side thread (`CreateFollow {post}`), or stops (`DeleteFollow {post}`)
     fn follow(&mut self, _root: &str, _on: bool) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
+    /// Your reaction on a post (VEL-74; reactions.rs): on if it wasn't yours, off if it was, as Swift's `react`
+    /// (`CreateReaction {post, emoji}`, `DeleteReaction {post, emoji}`). Ok: whether yours is on now.
+    fn react(&mut self, _post: &str, _emoji: &str) -> Result<bool, String> {
         Err(writes::CANT.into())
     }
     /// Stop on the banner: the pane's grant ends (`ControlPane {pane}` with no grant)
@@ -2318,6 +2324,10 @@ impl Board for FixtureBoard {
 
     fn follow(&mut self, root: &str, on: bool) -> Result<(), String> {
         self.write_follow(root, on)
+    }
+
+    fn react(&mut self, post: &str, emoji: &str) -> Result<bool, String> {
+        self.write_react(post, emoji)
     }
 
     fn stop_control(&mut self, pane: &str) -> Result<(), String> {

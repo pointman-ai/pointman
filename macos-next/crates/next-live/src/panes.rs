@@ -19,10 +19,7 @@ use serde_json::{Value, json};
 use crate::{Shared, Want, pane_edits};
 
 /// How long an input waits for its machine's answer.
-#[cfg(not(test))]
 pub(crate) const ANSWER_WITHIN: Duration = Duration::from_secs(20);
-#[cfg(test)]
-pub(crate) const ANSWER_WITHIN: Duration = Duration::from_millis(1500);
 
 const NO_STREAM: &str = "Not connected to the board's stream, so it can't go.";
 /// Swift's words for a refusal with no reason
@@ -51,6 +48,8 @@ pub(crate) struct Inputs {
     waiting: HashMap<String, Vec<Waiting>>,
     /// the panes asked to `resend` whose whole content hasn't come yet
     resending: HashSet<String>,
+    /// how long its inputs wait, if not `ANSWER_WITHIN`: only the test of lapsing shortens it
+    within: Option<Duration>,
 }
 
 /// A stream frame's whole number: a string in protobuf's JSON, 0 left out.
@@ -89,10 +88,11 @@ pub(crate) fn send(shared: &Arc<Shared>, pane: &str, input: PaneInput) -> Result
     let ticket = ins.last;
     ins.answers.insert(ticket, PaneAnswer::Waiting);
     ins.waiting.entry(pane.to_string()).or_default().push(Waiting { ticket, block: input.block().to_string(), before });
+    let within = ins.within.unwrap_or(ANSWER_WITHIN);
     drop(guard);
     let (weak, pane) = (Arc::downgrade(shared), pane.to_string());
     let _ = std::thread::Builder::new().name("live-pane-wait".into()).spawn(move || {
-        std::thread::sleep(ANSWER_WITHIN);
+        std::thread::sleep(within);
         if let Some(shared) = weak.upgrade() {
             lapse(&shared, &pane, ticket);
         }
@@ -742,10 +742,13 @@ mod tests {
     #[test]
     fn no_answer_in_time_lapses_and_a_late_one_answers_nothing() {
         let (core, mut b) = open();
+        // (only this test shortens the wait: the others get the real 20 s, so a slow, busy machine can't lapse them)
+        let within = Duration::from_millis(1500);
+        b.shared.inputs.lock().unwrap().within = Some(within);
         let t = b.pane_input("pane_6", tap()).unwrap();
         core.next_up();
         let v = b.version();
-        std::thread::sleep(ANSWER_WITHIN / 2);
+        std::thread::sleep(within / 2);
         assert_eq!(b.pane_answer(t), Some(PaneAnswer::Waiting));
         until("its time to run out", || b.pane_answer(t) == Some(PaneAnswer::Lapsed));
         assert!(b.version() > v, "the view draws again");
@@ -756,7 +759,7 @@ mod tests {
         assert_eq!(b.pane_answer(t), Some(PaneAnswer::Lapsed), "lapsed stays lapsed");
         assert_eq!(b.pane_answer(next), Some(PaneAnswer::Waiting), "another pane's isn't its");
         assert!(b.pane_input("pane_6", tap()).is_ok(), "lapsed, its block takes another");
-        assert_eq!(ANSWER_WITHIN, Duration::from_millis(1500), "(20 s outside tests)");
+        assert_eq!(ANSWER_WITHIN, Duration::from_secs(20), "the window everything else gets, tests too");
     }
 
     #[test]

@@ -518,8 +518,10 @@ impl Root {
 
     /// The sheet over the window, while it's up, as Sheets.swift draws New Thread, New Channel and New DM: a title3
     /// heading, the fields, then Cancel and the filled go button at the trailing edge.
-    pub(super) fn sheet_element(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn sheet_element(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let s = self.sheet.as_ref()?;
+        // a window that isn't key draws no focus ring (AppKit's fields): the field with the keys keeps its plain edge
+        let active = window.is_window_active();
         let p = palette(cx).clone();
         let can = self.sheet_can_go(cx);
         let edge = looks::secondary(&p, 0.25);
@@ -533,7 +535,7 @@ impl Root {
                 .py(pt(4.))
                 .rounded(pt(Radius::CHIP))
                 .border_1()
-                .border_color(if on { p.accent } else { looks::field_edge(&p) })
+                .border_color(if on && active { p.accent } else { looks::field_edge(&p) })
                 .child(track(&self.rects, id))
                 .child(f.clone())
         };
@@ -639,7 +641,9 @@ impl Root {
                     .child(popup);
                 body = body
                     .child(post_in)
-                    .child(div().text_size(TypeStyle::Title3.rems()).child(boxed(A_SHEET_FIELD0, &s.fields[0], s.at == 0)))
+                    // Sheets.swift:34 `.font(.title3)`: the app's title3 is semibold (Type.swift), prompt and words alike
+                    .child(div().text_size(TypeStyle::Title3.rems()).font_weight(TypeStyle::Title3.weight())
+                        .child(boxed(A_SHEET_FIELD0, &s.fields[0], s.at == 0)))
                     // the text: a text editor, 140 pt and its 6 pt padding each way, on the text background, its edge 25%
                     // grey; 12 pt further down than the stack's spacing, where Swift's empty suggestion lists sit
                     .child(
@@ -647,7 +651,7 @@ impl Root {
                             boxed(A_SHEET_FIELD0 + 1, &s.fields[1], s.at == 1)
                                 .flex_1()
                                 .bg(looks::text_field_fill(&p))
-                                .border_color(if s.at == 1 { p.accent } else { edge }),
+                                .border_color(if s.at == 1 && active { p.accent } else { edge }),
                         ),
                     )
                     .child(div().relative().child(track(&self.rects, A_SHEET_NOTE)).child(caption("Files can't be attached here yet: post, then add them in the thread".into())));

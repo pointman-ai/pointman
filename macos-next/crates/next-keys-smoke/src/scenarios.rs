@@ -3591,18 +3591,23 @@ fn g_jumps_post_links(cx: &mut TestAppContext) {
     tap_link(&mut s, "pointman://thread/5000?post=5262");
     assert!(landed(&mut s, "post_5262"), "jump: the same link again, after scrolling away, goes back to it");
 
-    // the post it lands on is marked as ThreadView.swift marks the selected post (MessageViews.swift:372): the accent's
-    // 3 pt bar down its leading edge, where Swift's smoke reads the colour (main.swift:3628), over the row so the post
-    // stands where the one beside it does; and selected as the accessibility tree has it
+    // the post it lands on is marked as ThreadView.swift marks a jump's post (its `landed`, JumpToLatest.swift:123's
+    // LandedMark): the highlight's 3 pt bar down its leading edge, where Swift's smoke reads the colour
+    // (main.swift:3628), not the keys' accent bar; over the row so the post stands where the one beside it does; and
+    // selected as the accessibility tree has it, so the keys go on from it
     let (marked, _) = drawn_post(&mut s, "post_5262").expect("5262 drawn");
     let (beside, _) = drawn_post(&mut s, "post_5263").expect("5263 drawn");
     assert_eq!(marked.left(), beside.left(), "jump: the mark moves nothing");
-    let bar = s.read(|r| r.posts_view()).and_then(|v| s.cx.read_entity(&v, |v, _| v.ctx().rects.borrow().get(&next_posts::post::A_MARK).copied()));
-    let on_edge = bar.is_some_and(|b| {
-        let near = |a: gpui::Pixels, b: gpui::Pixels| (f32::from(a) - f32::from(b)).abs() < 0.5;
-        near(b.left(), marked.left()) && near(b.top(), marked.top()) && near(b.bottom(), marked.bottom()) && near(b.size.width, gpui::px(3.))
-    });
-    assert!(on_edge, "jump: the post it lands on has the bar down its leading edge: bar {bar:?}, post {marked:?}");
+    let bar = |s: &mut harness::Smoke, id: u64| s.read(|r| r.posts_view()).and_then(|v| s.cx.read_entity(&v, |v, _| v.ctx().rects.borrow().get(&id).copied()));
+    let on_edge = |bar: Option<gpui::Bounds<gpui::Pixels>>, row: gpui::Bounds<gpui::Pixels>| {
+        bar.is_some_and(|b| {
+            let near = |a: gpui::Pixels, b: gpui::Pixels| (f32::from(a) - f32::from(b)).abs() < 0.5;
+            near(b.left(), row.left()) && near(b.top(), row.top()) && near(b.bottom(), row.bottom()) && near(b.size.width, gpui::px(3.))
+        })
+    };
+    let (landed_bar, keys_bar) = (bar(&mut s, next_posts::post::A_LANDED), bar(&mut s, next_posts::post::A_MARK));
+    assert!(on_edge(landed_bar, marked), "jump: the post it lands on has the highlight's bar down its leading edge: bar {landed_bar:?}, post {marked:?}");
+    assert_eq!(keys_bar, None, "jump: not the keys' accent bar");
     let selected: Vec<String> = s
         .nodes()
         .into_iter()
@@ -3611,6 +3616,12 @@ fn g_jumps_post_links(cx: &mut TestAppContext) {
         .filter(|l| l.contains("of the long thread"))
         .collect();
     assert!(selected.len() == 1 && selected[0].contains("Post 5262 of"), "the one selected post: {selected:?}");
+
+    // j goes on from it: the post below, picked with the keys, has the accent's bar; the landed mark is gone
+    s.press("j");
+    let (next, _) = drawn_post(&mut s, "post_5263").expect("5263 drawn");
+    let (landed_bar, keys_bar) = (bar(&mut s, next_posts::post::A_LANDED), bar(&mut s, next_posts::post::A_MARK));
+    assert!(on_edge(keys_bar, next) && landed_bar.is_none(), "j: the accent's bar on 5263, no landed mark: keys {keys_bar:?}, landed {landed_bar:?}, 5263 {next:?}");
 
     // a post further back than a page of ListPosts (200: 290 posts after it), by an older post's messageboard://: there
     tap_link(&mut s, "messageboard://thread/5000?post=5010");

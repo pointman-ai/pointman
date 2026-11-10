@@ -11,7 +11,7 @@
 use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
 
-use next_board::{Pin, pb};
+use next_board::{Pin, pb, reactions};
 use pointman_client::Client;
 use serde_json::{Value, json};
 
@@ -137,6 +137,70 @@ fn set_pin(st: &mut State, post: &str, pin: Option<Pin>) {
     if let Some(p) = pin {
         list.insert(0, p);
     }
+}
+
+/// You, as a reaction names its people.
+fn me_ref(st: &State) -> pb::MemberRef {
+    pb::MemberRef { id: st.me_id.clone(), name: st.me.clone(), ..Default::default() }
+}
+
+/// Each activity list here that holds `post`: its thread's main stream, the side threads it's in.
+fn each_activity(st: &mut State, post: &str, mut f: impl FnMut(&mut Vec<pb::PostActivity>)) {
+    let st = &mut *st;
+    for (thread, posts) in st.posts.iter() {
+        if posts.iter().any(|p| p.id == post) {
+            f(st.activity.entry(thread.clone()).or_default());
+        }
+    }
+    for side in st.sides.values_mut().filter(|s| s.posts.iter().any(|p| p.id == post)) {
+        f(&mut side.activity);
+    }
+}
+
+/// Your reaction on a post, on if it wasn't yours, off if it was (next_board::reactions, Swift's `react`): in its
+/// activity at once, wherever it's shown, then CreateReaction or DeleteReaction {post, emoji} on the writer. Core's
+/// answer to an add is the emoji as core has it, everyone on it. One core turns down goes back, unless changed since:
+/// "Couldn't react: …", in core's words. Ok: whether yours is on now.
+pub(crate) fn react(shared: &Arc<Shared>, client: &Client, post: &str, emoji: &str) -> Result<bool, String> {
+    let on = {
+        let mut st = shared.state.lock().unwrap();
+        let me = me_ref(&st);
+        let mut was = None;
+        each_activity(&mut st, post, |a| {
+            was.get_or_insert(reactions::mine(a, post, emoji, &me));
+        });
+        let Some(was) = was else { return Err("That post isn't loaded here".into()) };
+        each_activity(&mut st, post, |a| {
+            reactions::set(a, post, emoji, &me, !was);
+        });
+        !was
+    };
+    shared.changed();
+    let (method, req) = reactions::request(post, emoji, on);
+    let (p1, p2, e1, e2) = (post.to_string(), post.to_string(), emoji.to_string(), emoji.to_string());
+    send(shared, client, Job {
+        method,
+        req,
+        late: None,
+        back: Box::new(move |st, e| {
+            let me = me_ref(st);
+            let mut put = false;
+            each_activity(st, &p1, |a| put |= reactions::set(a, &p1, &e1, &me, !on));
+            put.then(|| format!("{}: {}", reactions::REFUSED, words(e)))
+        }),
+        took: Box::new(move |st, v| {
+            let Ok(r) = serde_json::from_value::<pb::CreateReactionResponse>(v) else { return };
+            let Some(reaction) = r.reaction.into_option() else { return };
+            let me = me_ref(st);
+            // still yours as the write made it: core's people on it, in place of ours
+            each_activity(st, &p2, |a| {
+                if reactions::mine(a, &p2, &e2, &me) == on {
+                    reactions::took(a, &p2, reaction.clone());
+                }
+            });
+        }),
+    });
+    Ok(on)
 }
 
 fn pinned(st: &State, post: &str) -> Option<bool> {
@@ -306,7 +370,7 @@ mod tests {
     /// A stand-in core with a thread of two posts, one pin and one follow; `refuse` turns writes down, and
     /// `slow` holds each write's answer a moment (to see it shown before core's answer).
     fn core(refuse: Arc<AtomicBool>) -> (String, next_device::stand_in::Seen) {
-        next_device::stand_in::core(move |method, path, _body| {
+        next_device::stand_in::core(move |method, path, body| {
             let (route, _) = path.split_once('?').unwrap_or((path, ""));
             let linked = json!({"members": [{"id": "mem_5", "handle": "velocity", "name": "Velocity"}],
                 "channels": [{"id": "ch_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}],
@@ -325,6 +389,24 @@ mod tests {
                     {"id": "post_2", "thread": {"id": "thr_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [{"text": {"markdown": "second"}}]}]})),
                 ("GET", "/v1/workspaces/ws_1/pins") => (200, json!({"postPins": [pin("post_2", false)], "linked": linked})),
                 ("GET", "/v1/workspaces/ws_1/follows") => (200, json!({"follows": [{"post": {"id": "post_2"}, "thread": {"id": "thr_9"}}]})),
+                ("GET", r) if r.starts_with("/v1/workspaces/ws_1/posts/post_") && !r.contains("/reactions") => {
+                    let post = r.rsplit('/').next().unwrap_or_default();
+                    (200, json!({"post": {"id": post, "thread": {"id": "thr_9"}}}))
+                }
+                (_, r) if r.contains("/reactions") => {
+                    // turned down or not as it comes in (a write still on its way isn't caught by a later refuse)
+                    let no = refuse.load(Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(150));
+                    if no {
+                        return refused();
+                    }
+                    if method == "POST" {
+                        // core's answer: the emoji with everyone on it, someone else's first
+                        let emoji = body["emoji"].as_str().unwrap_or_default();
+                        return (200, json!({"reaction": {"emoji": emoji, "by": [{"id": "mem_5", "name": "velocity"}, {"id": "mem_1", "name": "james"}]}}));
+                    }
+                    (200, json!({}))
+                }
                 (_, r) if r.ends_with(":pin") || r.ends_with(":unpin") || r.ends_with("/follows") || r.contains("/follows/") || r.ends_with(":control") => {
                     std::thread::sleep(Duration::from_millis(150));
                     if refuse.load(Ordering::SeqCst) {
@@ -339,6 +421,16 @@ mod tests {
                 _ => (200, json!({})),
             }
         })
+    }
+
+    /// a post's reactions as the board shows them: each emoji and who's on it
+    fn reactions_of(b: &LiveBoard, post: &str) -> Vec<(String, Vec<String>)> {
+        b.activity("thr_9")
+            .into_iter()
+            .filter(|a| a.post.as_option().is_some_and(|p| p.id == post))
+            .flat_map(|a| a.reactions)
+            .map(|r| (r.emoji, r.by.into_iter().map(|m| m.name).collect()))
+            .collect()
     }
 
     fn writes(seen: &next_device::stand_in::Seen) -> Vec<(String, String, Value)> {
@@ -400,6 +492,58 @@ mod tests {
         let w = writes(&seen);
         assert_eq!((w[1].0.as_str(), w[1].1.as_str()), ("DELETE", "/v1/workspaces/ws_1/follows/post_2"));
         assert!(b.take_refused().is_empty(), "said once");
+    }
+
+    /// VEL-74: a reaction shows at once, then goes to core as Swift sends it (CreateReaction on the post's reactions,
+    /// DeleteReaction with its emoji in the path); core's answer names everyone on it; one core turns down goes back,
+    /// saying why in core's words. Next once dropped the tap: nothing reached core and nothing was said.
+    #[test]
+    fn a_reaction_shows_at_once_goes_to_core_as_swifts_and_one_turned_down_goes_back_saying_why() {
+        let (mut b, seen, refuse) = board();
+        let on = |b: &LiveBoard| reactions_of(b, "post_1");
+        let named = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(b.react("post_1", "👍"), Ok(true));
+        assert_eq!(on(&b), [("👍".to_string(), named(&["james"]))], "at once");
+        until("CreateReaction", || !writes(&seen).is_empty());
+        let (m, path, body) = writes(&seen)[0].clone();
+        assert_eq!((m.as_str(), path.as_str()), ("POST", "/v1/workspaces/ws_1/posts/post_1/reactions"));
+        assert_eq!((body["post"]["id"].clone(), body["emoji"].clone()), (json!("post_1"), json!("👍")));
+        until("core's people on it", || on(&b) == [("👍".to_string(), named(&["velocity", "james"]))]);
+        // a second tap takes yours off; core hears it with the emoji in its path
+        assert_eq!(b.react("post_1", "👍"), Ok(false));
+        assert_eq!(on(&b), [("👍".to_string(), named(&["velocity"]))], "off at once, velocity's kept");
+        until("DeleteReaction", || writes(&seen).len() == 2);
+        let (m, path, _) = writes(&seen)[1].clone();
+        assert_eq!((m.as_str(), path.as_str()), ("DELETE", "/v1/workspaces/ws_1/posts/post_1/reactions/%F0%9F%91%8D"));
+        assert!(b.take_refused().is_empty());
+        // turned down: shown, then put back, saying why
+        refuse.store(true, Ordering::SeqCst);
+        assert_eq!(b.react("post_2", "✅"), Ok(true));
+        assert_eq!(reactions_of(&b, "post_2").len(), 1, "shown before core's answer");
+        until("put back", || reactions_of(&b, "post_2").is_empty());
+        assert_eq!(b.take_refused(), ["Couldn't react: not today"]);
+        assert_eq!(b.react("post_nowhere", "✅"), Err("That post isn't loaded here".into()));
+    }
+
+    /// VEL-74 on James's board: Next writes only in the scratch thread there. A reaction on a post in it goes out (the
+    /// guard asks core the post's thread first, GetPost); one on a post elsewhere is refused before anything changes,
+    /// saying so.
+    #[test]
+    fn in_a_scratch_thread_board_a_reaction_there_goes_out_and_one_elsewhere_is_refused_saying_so() {
+        let (b, seen, _) = board();
+        let mut b = b.with_writes(pointman_client::Writes::Thread("thr_9".into()));
+        assert_eq!(b.react("post_1", "👀"), Ok(true));
+        until("CreateReaction", || !writes(&seen).is_empty());
+        let asked: Vec<String> = seen.lock().unwrap().iter().map(|(m, p, _)| format!("{m} {p}")).collect();
+        assert!(asked.iter().any(|a| a == "GET /v1/workspaces/ws_1/posts/post_1"), "the guard asked its thread: {asked:?}");
+        assert_eq!(writes(&seen)[0].1, "/v1/workspaces/ws_1/posts/post_1/reactions");
+        until("core's answer", || reactions_of(&b, "post_1").first().is_some_and(|(_, by)| by.len() == 2));
+        assert!(b.take_refused().is_empty(), "nothing said");
+        let mut elsewhere = b.with_writes(pointman_client::Writes::Thread("thr_43983".into()));
+        let before = reactions_of(&elsewhere, "post_2");
+        let said = elsewhere.react("post_2", "👀").unwrap_err();
+        assert!(said.starts_with("Not sent: "), "{said}");
+        assert_eq!(reactions_of(&elsewhere, "post_2"), before, "nothing changed");
     }
 
     #[test]

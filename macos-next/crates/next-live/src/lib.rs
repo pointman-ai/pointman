@@ -1824,6 +1824,13 @@ impl Board for LiveBoard {
         writes::follow(&self.shared, &self.client, root, on)
     }
 
+    fn react(&mut self, post: &str, emoji: &str) -> Result<bool, String> {
+        if let Some(why) = self.withheld("your reaction", self.post_thread(post).as_deref()) {
+            return Err(why);
+        }
+        writes::react(&self.shared, &self.client, post, emoji)
+    }
+
     fn stop_control(&mut self, pane: &str) -> Result<(), String> {
         if let Some(why) = self.withheld("stopping control", None) {
             return Err(why);

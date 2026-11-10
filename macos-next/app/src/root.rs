@@ -148,9 +148,10 @@ pub struct Root {
     posts_view: Option<Entity<next_posts::ThreadView>>,
     posts_thread: Option<String>,
     posts_stale: bool,
-    /// a thread just opened from the list, and its unread count before opening marked it read: the posts view's
-    /// "N new" line (taken when the view is pointed at it)
-    opened_unread: Option<(String, i32)>,
+    /// a thread just opened from the list, its unread count before opening marked it read, and whether you opened it
+    /// (not a channel's first thread, nor a panel coming back): the posts view's "N new" line and the post it lands on
+    /// (taken when the view is pointed at it)
+    opened_unread: Option<(String, i32, bool)>,
     pub keys: Keys,
     pub settings: Settings,
     pub settings_seen: Option<std::time::SystemTime>,
@@ -236,6 +237,9 @@ pub struct Root {
     refs_deferred: Option<refs::Ref>,
     /// a link to a post in a side thread: (its thread, the side thread's post, the post), opened as the frame draws
     pub side_wanted: Option<(String, String, Option<String>)>,
+    /// a post pressed from the accessibility tree in this thread view's posts: its panel takes the keys as the frame
+    /// draws (`press_in_posts`)
+    pub press_wanted: Option<gpui::EntityId>,
     /// a Go to row VoiceOver pressed: it goes on the next draw, where there's a window (search.rs)
     jump_deferred: Option<jump::Item>,
     /// New Thread, New Channel or New Direct Message while its sheet is up (sheets.rs)
@@ -360,6 +364,7 @@ impl Root {
             refs_deferred: None,
             side_wanted: None,
             bar_in_list: false,
+            press_wanted: None,
             jump_deferred: None,
             sheet: None,
             keymap: false,
@@ -486,6 +491,15 @@ impl Root {
         self.post_list.reset(0);
         if let Some(ix) = self.items.iter().position(|i| i.thread.is_some()) {
             self.open_item(ix);
+            self.open_unasked();
+        }
+    }
+
+    /// The thread just opened wasn't opened by you (a place's first thread, a panel coming back): it marks only a post
+    /// you hadn't read, not its newest (ThreadView.swift's showFocused, Navigator.swift:180).
+    pub(crate) fn open_unasked(&mut self) {
+        if let Some(o) = self.opened_unread.as_mut() {
+            o.2 = false;
         }
     }
 
@@ -594,7 +608,13 @@ impl Root {
         self.posts_stale = true;
         self.post_list.reset(self.posts.len());
         self.post_list.scroll_to(ListOffset { item_ix: self.posts.len().saturating_sub(1), offset_in_item: px(0.) });
-        self.opened_unread = Some((id.clone(), item.unread));
+        // opened again before the view took it (a channel's first thread, then the same thread by id, as kept panels
+        // come back): the count from before the first open marked it read
+        let unread = match &self.opened_unread {
+            Some((t, u, _)) if *t == id => (*u).max(item.unread),
+            _ => item.unread,
+        };
+        self.opened_unread = Some((id.clone(), unread, true));
         if item.unread > 0 || item.mentions > 0 {
             self.board.borrow_mut().read(&id);
             if let Some(i) = self.items.get_mut(ix) {
@@ -2297,6 +2317,9 @@ impl Render for Root {
         if let Some((thread, root, post)) = self.side_wanted.take() {
             self.open_side(&thread, &root, post.as_deref(), panels::SidePlace::Inside, false, window, cx);
         }
+        if let Some(view) = self.press_wanted.take() {
+            self.press_in_posts(view, window, cx);
+        }
         // side threads inside panels that show another thread now close
         self.keep_sides();
         if let Some(run) = self.thread_menu_deferred.take() {
@@ -2546,7 +2569,7 @@ impl Render for Root {
             .children(self.thread_menu_element(cx))
             .children(self.notice_element(cx))
             .children(self.references_element(cx))
-            .children(self.sheet_element(cx))
+            .children(self.sheet_element(window, cx))
             .children(self.keymap_element(window, cx))
             .children(self.update_element(cx))
             .children(self.toast_element(cx))
@@ -2693,10 +2716,17 @@ impl Root {
                 a11y::add_screen_for(cx, self.window_id, &v);
                 // a link tapped in a post opens here (the view only draws)
                 let root = cx.entity().downgrade();
+                let view = v.entity_id();
                 v.update(cx, |v, _| {
                     v.on_event(move |e, cx| match e {
                         next_posts::ctx::PostEvent::Open(link) => {
                             let _ = root.update(cx, |r, cx| r.open_link(&link, cx));
+                        }
+                        next_posts::ctx::PostEvent::Pressed => {
+                            let _ = root.update(cx, |r, cx| {
+                                r.press_wanted = Some(view);
+                                cx.notify();
+                            });
                         }
                         // a post's replies chip: its side thread inside the panel, as the frame draws
                         next_posts::ctx::PostEvent::OpenSide(post) => {
@@ -2706,6 +2736,9 @@ impl Root {
                                     cx.notify();
                                 }
                             });
+                        }
+                        next_posts::ctx::PostEvent::React { post, emoji } => {
+                            let _ = root.update(cx, |r, cx| r.react(&post, &emoji, cx));
                         }
                         _ => {}
                     })
@@ -2737,17 +2770,34 @@ impl Root {
             });
             self.reply_thread = Some(id.clone());
         }
-        // just opened from the list: the "N new" line over the first post you hadn't read, and the thread opens there
-        // (a post to land on, below, wins)
-        if let (Some((t, unread)), Some(v)) = (self.opened_unread.take(), self.posts_view.clone()) {
+        // just opened from the list: the "N new" line over the first post you hadn't read, and the thread opens there,
+        // landed on (that post, else, opened by you, the newest: ThreadView.swift's markOpening). A post to land on,
+        // below, wins.
+        if let (Some((t, unread, asked)), Some(v)) = (self.opened_unread.take(), self.posts_view.clone()) {
             if t == id {
-                v.update(cx, |v, _| v.mark_new_in_draw(unread));
+                v.update(cx, |v, _| v.opened_in_draw(unread, asked));
                 moved = true;
             }
         }
         self.posts_thread = Some(id);
         if let (Some(ix), Some(v)) = (self.reveal_post.take(), self.posts_view.clone()) {
             v.update(cx, |v, _| v.land_in_draw(ix));
+            moved = true;
+        }
+        // the post it landed on is the keys' pick: j and k go on from it (ThreadView.swift:1046)
+        if let (true, Some(v)) = (moved, &self.posts_view) {
+            let v = v.read(cx);
+            if v.landed().is_some() {
+                self.post_ix = v.selected();
+            }
+        }
+        // the keys' mark on the selected post (the accent's row and bar, its chips) only while the posts have the keys
+        // (ThreadView.swift:168's postsFocused): not while the reply box, the list, the sidebar, another panel or a screen
+        // has them. The post stays selected, for when they come back.
+        let keys_here = self.keys_in_posts(window);
+        if let Some(v) = self.posts_view.clone()
+            && v.update(cx, |v, _| v.set_keys_here_in_draw(keys_here))
+        {
             moved = true;
         }
         // The posts are drawn again only when they change or the window refreshes, so a keystroke in the reply box no longer
@@ -2841,6 +2891,16 @@ impl Root {
         }
         self.status = if files.is_empty() { "That post has no file" } else { "That post's file isn't on this Mac" }.into();
         true
+    }
+
+    /// The open thread's posts have the keys (ThreadView.swift's postsFocused): the window's own handle has them, in the
+    /// thread's panel, and no screen is up. The reply box, a side thread, a terminal or another panel with them, or the
+    /// list or the sidebar, and they don't.
+    fn keys_in_posts(&self, window: &Window) -> bool {
+        self.area == Area::Thread
+            && !self.shows_view()
+            && self.focus.is_focused(window)
+            && (self.panels.count() <= 1 || self.panels.active_tile() == Some(self.panels.tiles.focused))
     }
 
     /// the open thread's posts view, once one is drawn (what it shows: its text map, its status lines)
@@ -3367,6 +3427,61 @@ mod tests {
         cx.update(|_, cx| a11y::nodes(cx, window).iter().map(|(id, _)| id.0).collect())
     }
 
+    /// VEL-73 and VEL-74 through the window, on a thread at its newest (as every thread opens): the pointer on the
+    /// newest post, with no scroll, shows its quick reactions; 👍 there puts yours on the post and the board asks core as
+    /// Swift does; 👍 again takes it off; one core turns down goes back, the status line saying why in core's words.
+    /// Before, nothing hovered at the newest until a scroll, and a tapped reaction went nowhere, saying nothing.
+    #[gpui::test]
+    fn at_the_newest_the_pointer_shows_the_quick_reactions_and_a_tap_reacts(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let fixture = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        let board: SharedBoard = fixture.clone();
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            next_ui::a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(board, Settings::default(), window, cx)
+        });
+        cx.simulate_resize(gpui::size(px(1400.), px(900.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.run_until_parked();
+        };
+        draw(cx);
+        root.update(cx, |r, _| r.open_thread_by_id("thr_28818"));
+        draw(cx);
+        let posts = root.read_with(cx, |r, _| r.posts_view.clone()).expect("the thread's posts");
+        let (foot, newest) = posts.read_with(cx, |v, _| {
+            let vp = v.list_viewport();
+            (gpui::point(vp.center().x, vp.bottom() - px(12.)), v.posts().last().expect("posts").id.clone())
+        });
+        cx.simulate_mouse_move(foot, None, gpui::Modifiers::none());
+        draw(cx);
+        let row = posts.read_with(cx, |v, cx| v.hover_view().read(cx).row().map(|r| r.post.clone()));
+        assert_eq!(row, Some(newest.clone()), "the newest post hovered, with no scroll");
+        let mine = |b: &next_board::FixtureBoard| {
+            next_board::reactions::mine(&next_board::Board::activity(b, "thr_28818"), &newest, "👍", &next_board::pb::MemberRef { name: "james".into(), ..Default::default() })
+        };
+        let tap = |cx: &mut gpui::VisualTestContext| {
+            let at = cx.debug_bounds("hover-react-👍").expect("its quick reactions").center();
+            cx.simulate_click(at, gpui::Modifiers::none());
+            draw(cx);
+        };
+        tap(cx);
+        assert!(mine(&fixture.borrow()), "yours on it");
+        assert_eq!(fixture.borrow().acts().last(), Some(&format!("CreateReaction {newest} 👍")));
+        tap(cx);
+        assert!(!mine(&fixture.borrow()), "off again");
+        assert_eq!(fixture.borrow().acts().last(), Some(&format!("DeleteReaction {newest} 👍")));
+        // turned down: shown, then put back at the next poll, saying why
+        fixture.borrow_mut().refuse_writes(Some("not in this thread"));
+        tap(cx);
+        assert!(mine(&fixture.borrow()), "shown before core's answer");
+        root.update(cx, |r, cx| r.sync_board(cx));
+        draw(cx);
+        assert!(!mine(&fixture.borrow()), "put back");
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "Couldn't react: not in this thread");
+    }
+
     /// A thread row under the pointer shows its number and counts (ThreadListView.swift:418, showsDetails = hovering ||
     /// selected), from the row's own hover kept on Root. Moving from row to row draws each frame without a panic: the
     /// details were a group_hover style before, and gpui works a style out again between prepaint and paint.
@@ -3866,6 +3981,161 @@ mod tests {
         assert_eq!(line(cx), None, "a thread with nothing new has no line");
         open(cx, "thr_28818");
         assert_eq!(line(cx), None, "opened again: read, so no line");
+    }
+
+    /// Where a thread opens is marked as a jump's post is (ThreadView.swift:1069's markOpening): the first post you
+    /// hadn't read, else, opened by you, the newest; a place's first thread, opened for you, marks only what's new. The
+    /// post it lands on is the keys' pick: k goes on to the one above it, and the mark goes.
+    #[gpui::test]
+    fn a_thread_opens_landed_on_its_first_unread_post_else_on_its_newest(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (root, cx) = cx.add_window_view(|window, cx| Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx));
+        cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear());
+        let open = |cx: &mut gpui::VisualTestContext, t: &str| {
+            root.update(cx, |r, cx| {
+                let ix = r.items.iter().position(|i| i.thread.as_deref() == Some(t)).expect(t);
+                r.open_item(ix);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+        };
+        // what the view has landed on, the "N new" line's post, the keys' pick and the newest post's index
+        let state = |cx: &mut gpui::VisualTestContext| {
+            root.read_with(cx, |r, cx| {
+                let v = r.posts_view().expect("the posts view").read(cx);
+                let ix_of = |id: &str| v.posts().iter().position(|p| p.id == id);
+                (v.landed().and_then(ix_of), v.new_line().and_then(|(p, _)| ix_of(p)), r.post_ix, v.posts().len().checked_sub(1))
+            })
+        };
+        // the window opens on Planning, which has 2 unread: opened for you, it lands on the first of them all the same
+        let (landed, new, keys, _) = state(cx);
+        assert!(new.is_some() && landed == new && keys == new, "Planning lands on its first unread post: landed {landed:?}, line {new:?}, keys {keys:?}");
+        let launched = state(cx);
+        // its channel picked: its first thread, Planning again, opened for you with nothing new now: its line and mark
+        // stay as they were, not moved to its newest
+        root.update(cx, |r, cx| {
+            r.open_place(Place::Channel("ch_2".into()));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"), "the channel opens on Planning");
+        assert_eq!(state(cx), launched, "opened for you again, nothing new: the same line, mark and pick");
+        // Updates, opened by you with 1 unread: on that post
+        open(cx, "thr_17421");
+        let (landed, new, keys, _) = state(cx);
+        assert!(new.is_some() && landed == new && keys == new, "Updates lands on its unread post: landed {landed:?}, line {new:?}, keys {keys:?}");
+        // a thread with nothing new, opened by you: on its newest post
+        open(cx, "thr_30001");
+        let (landed, new, keys, newest) = state(cx);
+        assert_eq!((landed, new, keys), (newest, None, newest), "nothing new: it lands on the newest post");
+        // k goes on from it to the post above, which the keys mark: the landed mark goes
+        cx.update(|window, cx| assert!(root.update(cx, |r, cx| r.run("post.previous", window, cx))));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let (landed, _, keys, newest) = state(cx);
+        assert_eq!((landed, keys), (None, newest.map(|i| i.saturating_sub(1))), "k: the one above, picked with the keys");
+    }
+
+    /// Kept panels coming back at launch aren't an open by you: Planning, kept in its panel with 2 unread, keeps its
+    /// "N new" line though its channel opened it again first, and lands on that post, not its newest. Both ways round:
+    /// restored before the window's first frame, and after it, as main.rs does (open_window draws once).
+    #[gpui::test]
+    fn a_kept_thread_comes_back_landed_on_its_first_unread_post(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        kept_thread_comes_back(cx, true);
+        kept_thread_comes_back(cx, false);
+    }
+
+    /// The keys' mark is the posts' while they have the keys (ThreadView.swift:168's postsFocused): with the list or the
+    /// reply box having them, the post picked with the keys draws no accent bar and stays picked; back in the posts, the
+    /// bar is there again.
+    #[gpui::test]
+    fn the_keys_mark_goes_while_the_keys_are_out_of_the_posts(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (root, cx) = cx.add_window_view(|window, cx| Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx));
+        cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
+        cx.update(|window, cx| window.focus(&root.read(cx).focus));
+        cx.run_until_parked();
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.update(|window, cx| window.draw(cx).clear());
+        };
+        draw(cx);
+        let mark = |cx: &mut gpui::VisualTestContext| {
+            root.read_with(cx, |r, cx| r.posts_view().expect("the posts view").read(cx).ctx().rects.borrow().get(&next_posts::post::A_MARK).copied())
+        };
+        let picked = |cx: &mut gpui::VisualTestContext| root.read_with(cx, |r, cx| (r.post_ix, r.posts_view().expect("the posts view").read(cx).selected()));
+        // into the posts on the newest, then k: picked with the keys, the accent's bar on it
+        cx.update(|window, cx| assert!(root.update(cx, |r, cx| r.run("thread.select_post", window, cx))));
+        cx.update(|window, cx| assert!(root.update(cx, |r, cx| r.run("post.previous", window, cx))));
+        draw(cx);
+        let at = picked(cx);
+        assert!(at.0.is_some() && at.0 == at.1, "a post picked with the keys: {at:?}");
+        assert!(mark(cx).is_some(), "the keys in the posts: the accent's bar");
+        // the list has the keys
+        root.update(cx, |r, cx| {
+            r.area = Area::List;
+            cx.notify();
+        });
+        draw(cx);
+        assert_eq!((mark(cx), picked(cx)), (None, at), "the list has the keys: no bar, the post still picked");
+        // back in the posts
+        root.update(cx, |r, cx| {
+            r.area = Area::Thread;
+            cx.notify();
+        });
+        draw(cx);
+        assert!(mark(cx).is_some(), "back in the posts: the bar again");
+        // the reply box has them
+        root.update(cx, |r, cx| r.reply.update(cx, |b, cx| b.focus(cx)));
+        draw(cx);
+        assert!(cx.update(|window, cx| root.read(cx).reply.focus_handle(cx).is_focused(window)), "the reply box has the keys");
+        assert_eq!((mark(cx), picked(cx)), (None, at), "the reply box has the keys: no bar, the post still picked");
+    }
+
+    fn kept_thread_comes_back(cx: &mut TestAppContext, before_first_frame: bool) {
+        let board = next_board::fixture();
+        let kept = serde_json::json!({
+            "tree": {"leaf": {"_0": {"id": "8A7A5C33-79BA-4DDC-889A-CAE510C6608F", "content": {"kind": "thread", "thread": 28818}}}},
+            "focused": "8A7A5C33-79BA-4DDC-889A-CAE510C6608F",
+            "layouts": [{"id": "A48492E1-75D7-43FE-866E-8B690EA09704", "name": "Chat",
+                         "tree": {"leaf": {"_0": {"id": "75171306-8E2B-4A12-A738-A962167BB3A6"}}}}],
+            "current": 0
+        });
+        let file = std::env::temp_dir().join(format!("next-kept-open-{}-{before_first_frame}.json", std::process::id()));
+        std::fs::write(&file, serde_json::to_vec(&kept).unwrap()).unwrap();
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            let mut r = Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx);
+            if before_first_frame {
+                r.restore_panels(crate::kept::Store::File(file.clone()), window, cx);
+            }
+            r
+        });
+        cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear());
+        if !before_first_frame {
+            let f = file.clone();
+            cx.update(|window, cx| root.update(cx, |r, cx| r.restore_panels(crate::kept::Store::File(f), window, cx)));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear());
+        }
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"), "the kept thread");
+        let (landed, line, keys, newest) = root.read_with(cx, |r, cx| {
+            let v = r.posts_view().expect("the posts view").read(cx);
+            let ix_of = |id: &str| v.posts().iter().position(|p| p.id == id);
+            (v.landed().and_then(ix_of), v.new_line().map(|(p, n)| (ix_of(p), n)), r.post_ix, v.posts().len().checked_sub(1))
+        });
+        let w = if before_first_frame { "restored before the first frame" } else { "restored after it" };
+        let (at, n) = line.unwrap_or_else(|| panic!("{w}: the kept thread keeps its N new line"));
+        assert_eq!(n, 2, "{w}: the count from before its channel's open marked it read");
+        assert!(at.is_some() && at != newest && landed == at && keys == at, "{w}: landed on its first unread post: landed {landed:?}, line {at:?}, keys {keys:?}, newest {newest:?}");
     }
 
     #[gpui::test]
