@@ -104,31 +104,135 @@ fn inside(piece: &Bounds<Pixels>, of: &Bounds<Pixels>) -> bool {
 /// (`.child(shade())` on a `.relative()` piece, before what's on it). Draws nothing at 0, or inside a panel that
 /// floats on it. Takes no clicks.
 pub fn shade() -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        |bounds, _, window, cx| {
-            let Some(v) = cx.try_global::<Vignette>().filter(|v| v.strength > 0.) else { return };
-            if v.off.iter().any(|o| inside(&bounds, o)) {
-                return;
+    canvas(|_, _, _| {}, |bounds, _, window, cx| paint(bounds, None, window, cx)).absolute().top_0().left_0().size_full()
+}
+
+/// The vignette over a rounded piece, cut to its corners of `radius` points too, so none of it darkens what's outside
+/// them: the sidebar's card, Swift's glass over the sky.
+pub fn shade_rounded(radius: f32) -> impl IntoElement {
+    shade_corners([radius; 4])
+}
+
+/// The same, rounded at its foot only (the sidebar's foot, square under the card's rows).
+pub fn shade_rounded_bottom(radius: f32) -> impl IntoElement {
+    shade_corners([0., radius, radius, 0.])
+}
+
+/// `radii`: top right, bottom right, bottom left, top left, in points
+fn shade_corners(radii: [f32; 4]) -> impl IntoElement {
+    canvas(|_, _, _| {}, move |bounds, _, window, cx| paint(bounds, Some(radii), window, cx)).absolute().top_0().left_0().size_full()
+}
+
+fn paint(bounds: Bounds<Pixels>, radii: Option<[f32; 4]>, window: &mut gpui::Window, cx: &mut App) {
+    let Some(v) = cx.try_global::<Vignette>().filter(|v| v.strength > 0.) else { return };
+    if v.off.iter().any(|o| inside(&bounds, o)) {
+        return;
+    }
+    let room = window.viewport_size();
+    let (w, h) = (f32::from(room.width), f32::from(room.height));
+    let all = steps(w, h, v.strength, window.scale_factor());
+    let rem = f32::from(window.rem_size()) / 16.;
+    let r = radii.map(|r| r.map(|pt| pt * rem));
+    let piece = [f32::from(bounds.origin.x), f32::from(bounds.origin.y), f32::from(bounds.size.width), f32::from(bounds.size.height)];
+    window.with_content_mask(Some(ContentMask { bounds }), |window| {
+        for s in all {
+            let rect = Bounds { origin: point(px(s.x), px(s.y)), size: size(px(s.w), px(s.h)) };
+            if !rect.intersects(&bounds) {
+                continue;
             }
-            let room = window.viewport_size();
-            let (w, h) = (f32::from(room.width), f32::from(room.height));
-            let all = steps(w, h, v.strength, window.scale_factor());
-            window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                for s in all {
-                    let rect = Bounds { origin: point(px(s.x), px(s.y)), size: size(px(s.w), px(s.h)) };
-                    if rect.intersects(&bounds) {
-                        let fade: Background = linear_gradient(s.angle, linear_color_stop(black(s.from), 0.), linear_color_stop(black(s.to), 1.));
-                        window.paint_quad(gpui::fill(rect, fade));
-                    }
+            let Some(r) = r else {
+                let fade: Background = linear_gradient(s.angle, linear_color_stop(black(s.from), 0.), linear_color_stop(black(s.to), 1.));
+                window.paint_quad(gpui::fill(rect, fade));
+                continue;
+            };
+            // the step cut to the piece's rounded shape: a path, its fade across what's left of the step
+            let Some((cut, from, to)) = cut_step(&s, piece) else { continue };
+            let shape = rounded_clip(cut, piece, r);
+            if shape.len() < 3 {
+                continue;
+            }
+            let mut b = gpui::PathBuilder::fill();
+            b.move_to(point(px(shape[0].0), px(shape[0].1)));
+            for (x, y) in &shape[1..] {
+                b.line_to(point(px(*x), px(*y)));
+            }
+            b.close();
+            if let Ok(path) = b.build() {
+                window.paint_path(path, linear_gradient(s.angle, linear_color_stop(black(from), 0.), linear_color_stop(black(to), 1.)));
+            }
+        }
+    });
+}
+
+/// A step cut to a piece (`[x, y, w, h]`): what's left of it, and how dark it is at that part's two ends, along the
+/// way its fade runs. None: none of it is on the piece.
+pub fn cut_step(s: &Step, piece: [f32; 4]) -> Option<([f32; 4], f32, f32)> {
+    let (x0, y0) = (s.x.max(piece[0]), s.y.max(piece[1]));
+    let (x1, y1) = ((s.x + s.w).min(piece[0] + piece[2]), (s.y + s.h).min(piece[1] + piece[3]));
+    if x1 <= x0 || y1 <= y0 {
+        return None;
+    }
+    // where the cut's ends fall along the step, 0 at its start (its `from`) to 1 at its end
+    let (t0, t1) = match s.angle as i32 {
+        90 => ((x0 - s.x) / s.w, (x1 - s.x) / s.w),
+        270 => ((s.x + s.w - x1) / s.w, (s.x + s.w - x0) / s.w),
+        180 => ((y0 - s.y) / s.h, (y1 - s.y) / s.h),
+        _ => ((s.y + s.h - y1) / s.h, (s.y + s.h - y0) / s.h),
+    };
+    let at = |t: f32| s.from + (s.to - s.from) * t;
+    Some(([x0, y0, x1 - x0, y1 - y0], at(t0), at(t1)))
+}
+
+/// The part of `rect` (`[x, y, w, h]`) inside `piece` rounded by `radii` at its corners (top right, bottom right, bottom
+/// left, top left; 0: square), as a polygon (each rounded corner in 8 straight pieces).
+pub fn rounded_clip(rect: [f32; 4], piece: [f32; 4], radii: [f32; 4]) -> Vec<(f32, f32)> {
+    let [px0, py0, pw, ph] = piece;
+    let r = radii.map(|r| r.min(pw / 2.).min(ph / 2.).max(0.));
+    let corners = [
+        (px0 + pw - r[0], py0 + r[0], -90f32, r[0]),
+        (px0 + pw - r[1], py0 + ph - r[1], 0., r[1]),
+        (px0 + r[2], py0 + ph - r[2], 90., r[2]),
+        (px0 + r[3], py0 + r[3], 180., r[3]),
+    ];
+    let mut shape: Vec<(f32, f32)> = vec![];
+    for (cx, cy, start, r) in corners {
+        if r <= 0. {
+            shape.push((cx, cy));
+            continue;
+        }
+        for k in 0..=8 {
+            let a = (start + 90. * k as f32 / 8.).to_radians();
+            shape.push((cx + r * a.cos(), cy + r * a.sin()));
+        }
+    }
+    // clipped to the rect's four sides in turn (Sutherland–Hodgman: the shape is convex, so is what's left)
+    let [x0, y0, w, h] = rect;
+    let (x1, y1) = (x0 + w, y0 + h);
+    let sides: [(fn(&(f32, f32), f32) -> bool, fn((f32, f32), (f32, f32), f32) -> (f32, f32), f32); 4] = [
+        (|p, v| p.0 >= v, |a, b, v| (v, a.1 + (b.1 - a.1) * (v - a.0) / (b.0 - a.0)), x0),
+        (|p, v| p.0 <= v, |a, b, v| (v, a.1 + (b.1 - a.1) * (v - a.0) / (b.0 - a.0)), x1),
+        (|p, v| p.1 >= v, |a, b, v| (a.0 + (b.0 - a.0) * (v - a.1) / (b.1 - a.1), v), y0),
+        (|p, v| p.1 <= v, |a, b, v| (a.0 + (b.0 - a.0) * (v - a.1) / (b.1 - a.1), v), y1),
+    ];
+    for (keep, cross, v) in sides {
+        let input = std::mem::take(&mut shape);
+        for (i, cur) in input.iter().enumerate() {
+            let prev = input[(i + input.len() - 1) % input.len()];
+            match (keep(cur, v), keep(&prev, v)) {
+                (true, true) => shape.push(*cur),
+                (true, false) => {
+                    shape.push(cross(prev, *cur, v));
+                    shape.push(*cur);
                 }
-            });
-        },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+                (false, true) => shape.push(cross(prev, *cur, v)),
+                (false, false) => {}
+            }
+        }
+        if shape.is_empty() {
+            break;
+        }
+    }
+    shape
 }
 
 #[cfg(test)]
@@ -169,6 +273,28 @@ mod tests {
         assert_eq!(right[0].x + right[0].w, 1000., "the right side's from its edge");
         let bottom: Vec<&Step> = all.iter().filter(|s| s.angle == 0.).collect();
         assert_eq!((bottom[0].y + bottom[0].h, bottom[0].w), (600., 1000.), "the bottom's, the whole width");
+    }
+
+    #[test]
+    fn on_a_rounded_piece_each_step_is_cut_to_its_corners_and_keeps_its_fade() {
+        // the left side's first step, 0 to 10 in, over a card from 6 to 306 across and 6 to 594 down, rounded 12
+        let s = Step { x: 0., y: 0., w: 10., h: 600., angle: 90., from: 0.8, to: 0.6 };
+        let card = [6., 6., 300., 588.];
+        let (cut, from, to) = cut_step(&s, card).expect("on the card");
+        assert_eq!(cut, [6., 6., 4., 588.], "only the part on the card");
+        assert!((from - 0.68).abs() < 1e-6 && (to - 0.6).abs() < 1e-6, "its fade where the cut starts and ends: {from} {to}");
+        let shape = rounded_clip(cut, card, [12.; 4]);
+        let top = shape.iter().map(|p| p.1).fold(f32::MAX, f32::min);
+        assert!(top > 6. + 1., "the corner's curve: nothing at the card's very corner ({top})");
+        assert!(shape.iter().all(|p| p.0 >= 6. - 1e-3 && p.0 <= 10. + 1e-3 && p.1 >= 6. - 1e-3 && p.1 <= 594. + 1e-3), "inside the cut");
+        // the middle of a side: the whole cut, a rectangle
+        let mid = rounded_clip([100., 6., 10., 50.], card, [12.; 4]);
+        let area: f32 = mid.iter().zip(mid.iter().cycle().skip(1)).map(|(a, b)| a.0 * b.1 - b.0 * a.1).sum::<f32>().abs() / 2.;
+        assert!((area - 500.).abs() < 0.5, "{area}");
+        assert!(cut_step(&Step { x: 400., ..s }, card).is_none(), "off the card");
+        // square at its top: the whole corner of the cut
+        let foot = rounded_clip(cut, card, [0., 12., 12., 0.]);
+        assert!(foot.iter().any(|p| (p.0 - 6.).abs() < 1e-3 && (p.1 - 6.).abs() < 1e-3), "{foot:?}");
     }
 
     #[test]

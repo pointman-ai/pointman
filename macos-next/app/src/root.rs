@@ -1929,7 +1929,8 @@ impl Root {
             .relative()
             .size_full()
             .child(track(&self.rects, A_SIDE))
-            .child(card().bg(next_theme::tokens::sidebar_card(&p)).shadow(vec![shadow]))
+            // the card, darker toward the window's edges with your vignette, as Swift's glass over the sky is
+            .child(card().bg(next_theme::tokens::sidebar_card(&p)).shadow(vec![shadow]).child(next_theme::vignette::shade_rounded(radius)))
             .child(
                 div()
                     .relative()
@@ -1943,11 +1944,13 @@ impl Root {
                     .child(
                         // the foot: a hairline over it, on the foot of the sky to the card's rounded corners
                         div()
+                            .relative()
                             .flex_none()
                             .border_t_1()
                             .border_color(p.edge)
                             .rounded_b(pt(radius))
                             .bg(p.bottom)
+                            .child(next_theme::vignette::shade_rounded_bottom(radius))
                             .child(self.footer_element(cx))
                             // the board's mode (VEL-44: read-only), Next's own, under the foot while there's one; what's
                             // said goes to the notice at the window's top
