@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use gpui::{AnyElement, Bounds, FontWeight, IntoElement, PathBuilder, Pixels, Rgba, SharedString, canvas, div, point, prelude::*, px, rems};
+use gpui::{AnyElement, Bounds, FontWeight, IntoElement, Pixels, Rgba, SharedString, canvas, div, point, prelude::*, px, rems};
 use next_board::pb;
 use next_posts::blocks::{self as post_blocks, Bx};
 use next_posts::text::with_alpha;
@@ -264,66 +264,92 @@ pub fn stat_value(c: &pb::Chart) -> (Option<f64>, f64) {
     (v, c.options.as_option().and_then(|o| o.max).unwrap_or(0.0))
 }
 
-/// A ring (the Swift app's TodayRing): how full against `options.max`, the number in the middle, the title and
-/// "of max" beside it.
+/// How many of a ring's dots are lit (DotRing.lit, Dots.swift:171): one for anything above nothing, all of them only when
+/// it's full.
+pub fn ring_lit(fill: f32) -> usize {
+    if !fill.is_finite() || fill <= 0.0 {
+        0
+    } else if fill >= 1.0 {
+        RING_DOTS
+    } else {
+        ((fill * RING_DOTS as f32).round() as usize).clamp(1, RING_DOTS - 1)
+    }
+}
+
+/// a ring's dots (DotRing.count)
+pub const RING_DOTS: usize = 24;
+/// across a ring at most (TodayRing.ringSize: 92 pt and its line's 7)
+const RING_MOST: f32 = 99.;
+
+/// A ring, the Swift app's TodayRing (Today.swift:97), wherever a `ring` block is: DotRing's 24 dots round the number,
+/// lit from the top in its tone, brightening to the head, which glows, the rest the mark at 20% (Dots.swift:164); the
+/// number with "/max" after it, smaller and secondary, where it has a max; the title under it and its line under that,
+/// centred. Its share of the row wide (four sit in one row), up to 99 pt, and square.
 fn ring(c: &pb::Chart, p: &Palette, key: SharedString) -> AnyElement {
     let (v, max) = stat_value(c);
-    let fill = ring_fill(c);
+    let lit = ring_lit(ring_fill(c));
     let detail = ring_detail(c);
     let f = c.encoding.as_option().and_then(|e| e.y.as_option()).and_then(|y| y.format.as_option());
     let shown = v.map(|v| next_posts::fmt::number(v, f)).unwrap_or_else(|| "–".into());
+    let of = (max > 0.0).then(|| next_posts::fmt::number(max, f));
     let color = tone(p, c.tone.to_i32());
-    let track_color = with_alpha(p.text, 0.1);
-    let face = canvas(|b, _, _| b, move |b: Bounds<Pixels>, _: Bounds<Pixels>, window, _| {
+    let unlit = with_alpha(p.text, 0.2);
+    let dots = canvas(|b, _, _| b, move |b: Bounds<Pixels>, _: Bounds<Pixels>, window, _| {
         let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
-        let stroke = 4.0_f32;
-        let r = w.min(h) / 2.0 - stroke / 2.0;
+        let side = w.min(h);
         let (cx, cy) = (f32::from(b.origin.x) + w / 2.0, f32::from(b.origin.y) + h / 2.0);
-        let arc = |to: f32, color: Rgba, window: &mut gpui::Window| {
-            let steps = ((64.0 * to).ceil() as usize).max(1);
-            let at = |k: usize| {
-                let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * to * k as f32 / steps as f32;
-                point(px(cx + r * a.cos()), px(cy + r * a.sin()))
+        // a dot's radius, and the circle they sit on, with the head's glow inside the square
+        let r = side * 3.1 / 96.0;
+        let around = side / 2.0 - 3.0 * r;
+        for i in 0..RING_DOTS {
+            let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * i as f32 / RING_DOTS as f32;
+            let (x, y) = (cx + around * a.cos(), cy + around * a.sin());
+            let mut disc = |rad: f32, color: Rgba| {
+                let at = Bounds::new(point(px(x - rad), px(y - rad)), gpui::size(px(2.0 * rad), px(2.0 * rad)));
+                window.paint_quad(gpui::fill(at, color).corner_radii(px(rad)));
             };
-            let mut pb = PathBuilder::stroke(px(stroke));
-            pb.move_to(at(0));
-            for k in 1..=steps {
-                pb.line_to(at(k));
+            if i + 1 == lit {
+                // the head's glow (DotPaint.glow, 3 dots' radius, 55% at its middle), as discs fading outwards
+                for (k, a) in [(3.0, 0.1), (2.3, 0.14), (1.7, 0.2)] {
+                    disc(k * r, with_alpha(color, a));
+                }
+                disc(r, color);
+            } else if i < lit {
+                disc(r, with_alpha(color, 0.55 + 0.45 * i as f32 / lit as f32));
+            } else {
+                disc(r, unlit);
             }
-            if let Ok(path) = pb.build() {
-                window.paint_path(path, color);
-            }
-        };
-        arc(1.0, track_color, window);
-        if fill > 0.0 {
-            arc(fill, color, window);
         }
     })
     .absolute()
     .size_full();
+    let number = div()
+        .flex()
+        .items_baseline()
+        .typed(TypeStyle::LargeTitle, p)
+        .font_weight(FontWeight::NORMAL)
+        .text_color(p.text)
+        .child(shown)
+        .when_some(of, |d, of| d.child(div().typed(TypeStyle::Title3, p).font_weight(FontWeight::NORMAL).text_color(p.dim).child(format!("/{of}"))));
+    let mut square = div().relative().w_full().max_w(pt(RING_MOST)).flex().items_center().justify_center().child(dots).child(number);
+    square.style().aspect_ratio = Some(1.0);
     div()
         .id(key)
+        .flex_1()
+        .min_w_0()
         .flex()
+        .flex_col()
         .items_center()
-        .gap(rems(0.6))
-        .child(
-            div()
-                .relative()
-                .flex_none()
-                .size(rems(3.5))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(face)
-                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(color).child(shown)),
-        )
+        .gap(pt(Space::XS))
+        .child(square)
         .child(
             div()
                 .flex()
                 .flex_col()
-                .child(div().text_sm().child(c.title.clone()))
-                .when_some(detail, |d, line| d.child(div().text_xs().text_color(p.dim).child(line)))
-                .when(max > 0.0 && ring_detail(c).is_none(), |d| d.child(div().text_xs().text_color(p.dim).child(format!("of {}", next_posts::fmt::number(max, f))))),
+                .items_center()
+                .gap(px(2.))
+                .child(div().whitespace_nowrap().typed(TypeStyle::Subheadline, p).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(c.title.clone()))
+                .when_some(detail, |d, line| d.child(div().text_center().typed(TypeStyle::Caption, p).text_color(p.dim).child(line))),
         )
         .into_any_element()
 }
