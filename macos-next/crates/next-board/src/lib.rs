@@ -37,6 +37,7 @@ pub mod pins;
 pub mod reactions;
 pub mod search;
 pub mod task_writes;
+pub mod tasks;
 pub mod terminal_stream;
 pub mod today;
 pub mod trace_pages;
@@ -1186,6 +1187,13 @@ pub trait Board {
     fn open_pane(&mut self, _spec: &serde_json::Map<String, Value>) -> Result<(), String> {
         Err("This board can't open a pane.".into())
     }
+
+    // dd-tasks
+    /// A task's own thread, made the first time it's asked for (DiscussTask; tasks.rs): its id. Only the first comment
+    /// asks (a post sent to `tasks::task_thread`), never opening the card. An Err: core's words, nothing made.
+    fn discuss_task(&mut self, _task: &str) -> Result<String, String> {
+        Err(writes::CANT.into())
+    }
 }
 
 /// The fixture's `app.sidebar.items`: every row Next's sidebar has (Next's own `traces`, `files`, `terminals` and
@@ -1493,6 +1501,8 @@ impl FixtureBoard {
             // VEL-89's, on a line of their own
             panes_asked: vec![], open_refuse: None,
             machines: Default::default(), controlled: controlled_from_env(), today_unread: false, status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default(), extensions: settings_fixture::extensions(), wf: Default::default(), loads: Default::default(), searched: vec![] }
+            // dd-tasks: VEL-37's comments (tasks.rs)
+            .with_task_comments()
     }
 
     /// A list's load as a test set it (`loads`), else Loaded.
@@ -2202,6 +2212,11 @@ impl Board for FixtureBoard {
     }
 
     fn send(&mut self, thread: &str, out: Outgoing) -> Result<Post, SendError> {
+        // dd-tasks: a task's first comment makes its thread, then goes there (tasks.rs)
+        if let Some(task) = tasks::task_of(thread) {
+            let made = self.discuss(task).map_err(SendError)?;
+            return self.send(&made, out);
+        }
         if !self.posts.iter().any(|(t, _)| t == thread) {
             return Err(SendError(format!("no thread {thread}")));
         }
@@ -2716,6 +2731,11 @@ impl Board for FixtureBoard {
 
     fn arranged_closed(&mut self, spec: &serde_json::Map<String, Value>) {
         arranged::fixture_closed_now(spec);
+    }
+
+    // dd-tasks
+    fn discuss_task(&mut self, task: &str) -> Result<String, String> {
+        self.discuss(task)
     }
 }
 

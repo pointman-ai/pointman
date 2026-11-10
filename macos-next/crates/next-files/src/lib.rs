@@ -28,6 +28,7 @@
 //! has the keys, never while you type a note. Node ids: 180000–189999.
 
 pub mod compare;
+pub mod file_only;
 pub mod fmt;
 pub mod local;
 pub mod more;
@@ -291,6 +292,8 @@ pub struct FilesView {
     /// What the app asked the first file opened to show (`show_at_launch`), for a still taken without keys or a pointer:
     /// (zoomed in to twice fit, the More menu open). Used once, then gone.
     launch_show: Option<(bool, bool)>,
+    /// dd-tasks: one file alone, as a file panel shows it (file_only.rs): no list beside it
+    file_only: bool,
     /// this Mac's node is online (the app's footer says so): a request says when the Mac will see it
     mac_online: bool,
     /// set: Save As… asks this where to save (a test's answer) in place of the Mac's save panel
@@ -433,6 +436,7 @@ pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView>
             focus_field: None,
             more_open: false,
             launch_show: launch_show(cx),
+            file_only: false,
             mac_online: false,
             save_answer: None,
             saving: None,
@@ -3254,7 +3258,7 @@ impl Render for FilesView {
             window.focus(&field.focus_handle(cx));
         }
         let p = palette(cx).clone();
-        let left = self.left(cx);
+        let left = (!self.file_only).then(|| self.left(cx));
         let page = self.page(window, cx);
         // the toast (AssetDetailView.swift:106-111): a capsule of the material at the bottom's middle, 20 up, callout
         // medium, 14 across and 8 up and down
@@ -3295,7 +3299,7 @@ impl Render for FilesView {
             .child(native::frame_start())
             .child(catcher(cx.entity().downgrade()))
             .child(track(&self.rects, A_ROOT))
-            .child(left)
+            .children(left)
             .child(page)
             .children(status)
             .children(self.asking_delete.as_ref().map(|(_, name)| self.ask_el(name, &p, cx)))

@@ -243,6 +243,7 @@ impl Root {
         }
         let thread = thread_of(spec);
         let before = self.panels.tiles.focused;
+        let keys = window.focused(cx);
         if let Some(t) = thread.as_deref().and_then(|t| self.thread_tile(t)) {
             self.panels.tiles.focus(t);
         }
@@ -263,9 +264,14 @@ impl Root {
                 None
             }
         };
-        // the panel you were in keeps the focus (and the keys: nothing here took them)
+        // the panel you were in keeps the focus, and whatever had the keys has them again (a panel's opener may take them)
         if self.panels.tiles.leaves().iter().any(|t| t.id == before) {
             self.panels.tiles.focus(before);
+        }
+        if let Some(k) = keys
+            && !k.is_focused(window)
+        {
+            window.focus(&k);
         }
         let (tile, panel) = made?;
         self.opened(cx).push(Entry { key, panel, spec: spec.clone() });
@@ -314,21 +320,28 @@ impl Root {
         Some((tile, self.panels.key_of(tile)?))
     }
 
-    /// A file: dd-tasks' file panel, once it's here (VEL-86); till then, a panel Next can't show.
-    fn file_arranged(&mut self, spec: &Map<String, Value>, _thread: Option<&str>, _window: &mut Window, _cx: &mut Context<Self>) -> Option<(TileId, String)> {
-        Some(self.put_beside(Panel::Kept(kept_pane(spec))))
+    /// A file on the board, at the version and place the layout says (`asset: 2610`, `version: 70`, `seek`): a file
+    /// panel (VEL-86's).
+    fn file_arranged(&mut self, spec: &Map<String, Value>, thread: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> Option<(TileId, String)> {
+        let (file, version, seek) = file_of(spec)?;
+        let tile = self.open_file_panel(&file, version, seek, thread, window, cx)?;
+        Some((tile, self.panels.key_of(tile)?))
     }
 
-    /// A task's card: dd-tasks' item panel, once it's here (VEL-86); till then, a panel Next can't show.
-    fn item_arranged(&mut self, item: &str, _window: &mut Window, _cx: &mut Context<Self>) -> Option<(TileId, String)> {
-        let c = json!({"kind": "item", "item": item});
-        Some(self.put_beside(Panel::Kept(c.as_object().cloned().unwrap_or_default())))
+    /// A task's card (`item: "VEL-51"`): a task panel (VEL-86's).
+    fn item_arranged(&mut self, item: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<(TileId, String)> {
+        let tile = self.open_item_panel(item, window, cx)?;
+        Some((tile, self.panels.key_of(tile)?))
     }
 }
 
-/// A pane Next can't show yet, kept as the Mac app keeps one (`{kind: "pane", pane}`), so saving the window keeps it.
-fn kept_pane(spec: &Map<String, Value>) -> Map<String, Value> {
-    json!({"kind": "pane", "pane": spec}).as_object().cloned().unwrap_or_default()
+/// A layout's file pane as a file panel opens it: Next's file id (`file_2610`, from `asset_2610` or 2610), its version
+/// (`ver_70`, from 70) and where in it (seconds).
+pub fn file_of(spec: &Map<String, Value>) -> Option<(String, Option<String>, Option<f64>)> {
+    let n = number(spec, "asset", "asset_").or_else(|| number(spec, "asset", "file_"))?;
+    let version = number(spec, "version", "ver_").map(|v| format!("ver_{v}"));
+    let seek = spec.get("seek").and_then(Value::as_f64).filter(|s| s.is_finite() && *s >= 0.);
+    Some((format!("file_{n}"), version, seek))
 }
 
 #[cfg(test)]
@@ -363,6 +376,10 @@ mod tests {
         let shell = m(json!({"kind": "terminal", "terminal": {"kind": "shell", "machine": "mac-m4", "folder": "~/vel29", "driver": "velocity"}, "ref": "r1"}));
         assert_eq!(opens(&shell), Opens::Own(m(json!({"kind": "terminal", "pane": shell}))));
         assert_eq!(opens(&m(json!({"kind": "profile", "handle": "cairn"}))), Opens::Not("a profile pane".into()));
+        assert_eq!(file_of(&asset), Some(("file_2610".into(), Some("ver_70".into()), None)));
+        assert_eq!(file_of(&m(json!({"kind": "asset", "asset": 2610, "version": "ver_3", "seek": 12.5}))), Some(("file_2610".into(), Some("ver_3".into()), Some(12.5))));
+        assert_eq!(file_of(&m(json!({"kind": "asset", "asset": "file_9", "seek": -1}))), Some(("file_9".into(), None, None)), "a place before its start is left out");
+        assert_eq!(file_of(&m(json!({"kind": "asset"}))), None);
         assert_eq!(thread_of(&page).as_deref(), Some("thr_28818"));
         assert_eq!(thread_of(&m(json!({"thread": 40}))).as_deref(), Some("thr_40"));
     }

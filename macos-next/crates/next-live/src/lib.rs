@@ -27,6 +27,7 @@ mod search;
 mod settings;
 mod sides;
 mod task_writes;
+mod tasks;
 mod today;
 pub mod board;
 pub mod sign_in;
@@ -1639,6 +1640,11 @@ impl Board for LiveBoard {
     /// for core's answer (one round trip): the post as core has it, kept where it belongs (sides::keep). Files can't
     /// go up from here yet.
     fn send(&mut self, thread: &str, out: Outgoing) -> Result<Post, SendError> {
+        // dd-tasks: a task's first comment makes its thread, then goes there (tasks.rs)
+        if let Some(task) = next_board::tasks::task_of(thread) {
+            let made = self.discuss_task(task).map_err(SendError)?;
+            return self.send(&made, out);
+        }
         if let Some(why) = self.withheld("your post", Some(thread)) {
             return Err(SendError(why));
         }
@@ -2066,6 +2072,18 @@ impl Board for LiveBoard {
             return Err(why);
         }
         pane_open::open(&self.shared, &self.client, spec)
+    }
+
+    // dd-tasks
+    /// The task's thread: the one it has, else made now (DiscussTask), unless writes are held (it'd be a new thread).
+    fn discuss_task(&mut self, task: &str) -> Result<String, String> {
+        if let Some(thread) = tasks::known(&self.shared, task) {
+            return Ok(thread);
+        }
+        if let Some(why) = self.withheld("a task's thread", None) {
+            return Err(why);
+        }
+        tasks::discuss(&self.shared, &self.client, task)
     }
 }
 

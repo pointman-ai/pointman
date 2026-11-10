@@ -273,4 +273,21 @@ mod tests {
             assert!(check(&Writes::All, m, req, "tok", &no_ask).is_ok(), "{m} with every write");
         }
     }
+
+    // dd-tasks
+    /// A task's first comment asks core for its thread (DiscussTask): a write, and one that makes a new thread, so only
+    /// "all" lets it go; the scratch thread's lock withholds it whatever thread the request names.
+    #[test]
+    fn a_tasks_new_thread_goes_only_when_everything_may() {
+        assert!(crate::http::door_of("DiscussTask").is_ok(), "a method of the API");
+        assert!(!READS.contains(&"DiscussTask"), "it writes");
+        let req = json!({"task": {"id": "task_40"}});
+        assert!(check(&Writes::All, "DiscussTask", &req, "tok", &no_ask).is_ok());
+        assert!(is_withheld(check(&Writes::None, "DiscussTask", &req, "tok", &no_ask)));
+        let scratch = Writes::Thread("thr_43983".into());
+        assert!(is_withheld(check(&scratch, "DiscussTask", &req, "tok", &no_ask)));
+        let naming = json!({"task": {"id": "task_40"}, "thread": {"id": "thr_43983"}});
+        assert!(is_withheld(check(&scratch, "DiscussTask", &naming, "tok", &no_ask)), "naming the scratch thread doesn't let it in");
+        assert_eq!(check(&scratch, "DiscussTask", &req, "tok", &no_ask).unwrap_err().to_string(), "DiscussTask not sent: Next writes only in thr_43983");
+    }
 }
