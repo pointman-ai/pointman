@@ -893,7 +893,7 @@ impl SettingsView {
             Some(id) if id.starts_with("mcp.edit.") => {
                 self.mcp_toggle(id, on, cx);
             }
-            Some("general.vim") => self.set_vim(on, cx),
+            Some("keys.vim") => self.set_vim(on, cx),
             // this Mac's own, on its own layer (Swift's setMacUpdates)
             Some("general.updates") => self.send_config(next_board::MAC_UPDATES_KEY, serde_json::json!(on), cx),
             _ => self.set_notifications(on, cx),

@@ -691,9 +691,6 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
                     "Each device has panes of its own, unless you share them: devices that share show the same ones. Changing it, and panes kept in step through core: not in Pointman Next yet.",
                 ));
             }
-            out.push(Row::section("Reply box"));
-            out.push(Row::stop("general.vim", Kind::Toggle { title: "Vim keys".into(), on: settings.vim }));
-            out.push(Row::note("Esc for normal mode, i to type again, as in Vim. The open reply box switches at once."));
             if let Some(u) = &data.updates {
                 out.push(Row::section("Updates"));
                 // the board's at once, as Swift's toggle reads your config (the updater follows it)
@@ -716,6 +713,10 @@ pub fn rows(page: Page, data: &Data, settings: &Settings, keys: &Keys, file: &st
             out.push(Row::note("Automatic is Day by day and Night by night, as the Mac's appearance is. The theme is this Mac's own."));
         }
         Page::Keys => {
+            // the Mac's Keys page starts with the reply box's Vim keys (SettingsPageContent.swift's ReplyBoxSection)
+            out.push(Row::section("Reply box"));
+            out.push(Row::stop("keys.vim", Kind::Toggle { title: "Vim keys".into(), on: settings.vim }));
+            out.push(Row::note("Esc for normal mode, i to type again, as in Vim. The open reply box switches at once."));
             let mut groups: Vec<(String, Vec<&next_actions::Action>)> = vec![];
             for a in keys.actions_here() {
                 let g = group_name(a.group());

@@ -120,8 +120,9 @@ pub const ITEMS: &[Item] = &[
     item("general.notifications", "Notifications", General, "banners alerts mentions dms replies badge notify"),
     item("general.share-panes", "Share panes with my other devices", General, "panes same sync devices layout"),
     item("general.zoom", "Zoom", General, "size bigger smaller actual size text scale"),
-    item("general.vim", "Vim keys", General, "vim reply box compose normal insert visual mode modal editing compose.vim"),
     item("appearance.theme", "Theme", Appearance, "look automatic dark light colours colors night day dusk aurora"),
+    // the Mac's Keys › Reply box (SettingsPages.swift `vim`)
+    item("keys.vim", "Vim keys in the reply box", Keys, "vim reply box compose normal insert visual mode modal editing compose.vim"),
     item("keys.actions", "Keyboard shortcuts", Keys, "keys bindings shortcuts rebind hotkeys record app.keys"),
     item("terminals.list", "Your terminals", Terminals, "terminals open shells sessions machines devices away approve here"),
     // the Mac's four (SettingsPages.swift), with its titles and words
