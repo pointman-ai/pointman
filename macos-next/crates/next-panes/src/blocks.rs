@@ -507,20 +507,6 @@ fn tabs_view(tabs: &[Tab], selected: Option<&str>, d: &Draw, key: &SharedString,
 mod tests {
     use super::headline;
 
-    /// Done today's results as Swift's TodayText.headline says them
-    #[test]
-    fn a_result_as_a_headline() {
-        assert_eq!(headline("✅ Terminal settings rows and Ghostty's look"), "Terminal settings rows and Ghostty's look");
-        assert_eq!(headline("@james ✅ the Mac's node is back\nmore below"), "the Mac's node is back");
-        assert_eq!(headline("**✅ Fixed:** the pill"), "Fixed: the pill");
-        assert_eq!(headline("@loupe, @vel63-look: ✅ `next-theme` lands"), "next-theme lands");
-        assert_eq!(headline("## Release 18"), "Release 18");
-        assert_eq!(headline("✅"), "✅", "nothing left: the line as it was");
-        let long = format!("✅ {}", "a".repeat(100));
-        assert_eq!(headline(&long).chars().count(), 80);
-        assert!(headline(&long).ends_with('…'));
-    }
-
     /// A card's face and name come from the workspace's members when its thread's aren't there (Today's): velocity
     /// is an agent called Velocity, found by handle or by id
     #[test]
@@ -535,5 +521,19 @@ mod tests {
         assert_eq!(by("", "velocity"), velocity, "by handle, as the fixture's cards come");
         assert_eq!(by("mem_20805", ""), velocity, "by id, as core's do");
         assert_eq!(by("", "nobody-here"), ("nobody-here".to_string(), "nobody-here".to_string(), false), "unknown: its handle, a person's face");
+    }
+
+    /// Done today's results as Swift's TodayText.headline says them
+    #[test]
+    fn a_result_as_a_headline() {
+        assert_eq!(headline("✅ Terminal settings rows and Ghostty's look"), "Terminal settings rows and Ghostty's look");
+        assert_eq!(headline("@james ✅ the Mac's node is back\nmore below"), "the Mac's node is back");
+        assert_eq!(headline("**✅ Fixed:** the pill"), "Fixed: the pill");
+        assert_eq!(headline("@loupe, @vel63-look: ✅ `next-theme` lands"), "next-theme lands");
+        assert_eq!(headline("## Release 18"), "Release 18");
+        assert_eq!(headline("✅"), "✅", "nothing left: the line as it was");
+        let long = format!("✅ {}", "a".repeat(100));
+        assert_eq!(headline(&long).chars().count(), 80);
+        assert!(headline(&long).ends_with('…'));
     }
 }
