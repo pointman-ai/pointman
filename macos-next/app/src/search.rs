@@ -23,7 +23,7 @@ use gpui::{
     prelude::*, px, relative,
 };
 use next_board::{Board, Channel, ListLoad, Member};
-use next_theme::tokens::{Fill, Radius, Shell, Space, TypeStyle, Typed, alpha, pt};
+use next_theme::tokens::{Fill, Radius, Shell, Space, TypeStyle, Typed, alpha, over, pt};
 use next_theme::{Palette, icon, palette};
 use next_ui::text_input::{Changed, Escaped, TextInput};
 use next_ui::{LoadFailure, stale_banner, track};
@@ -34,6 +34,12 @@ use super::{Area, Place, Root};
 /// the field, and each result row by its place in the list
 pub const A_SEARCH_FIELD: u64 = 65_000;
 pub const A_SEARCH_ROW: u64 = 65_100;
+/// each chip by its place in the row; the open chip's menu, its rows from `A_SEARCH_MENU + 1`; the list beside it, its
+/// rows from `A_SEARCH_BESIDE + 1`, up to `A_SEARCH_END`
+pub const A_SEARCH_CHIP: u64 = 64_500;
+pub const A_SEARCH_MENU: u64 = 64_550;
+pub const A_SEARCH_BESIDE: u64 = 64_600;
+pub const A_SEARCH_END: u64 = 65_000;
 
 /// typing pauses this long before the words go to the board (SearchResultsView's `.task(id: asked)`)
 pub const PAUSE: Duration = Duration::from_millis(250);
@@ -564,14 +570,19 @@ impl Root {
 
     /// SearchChips over the results (SearchResultsView's top inset, 8 pt over and under it): the chips in a row 8 pt
     /// apart, in from the column's sides as the rows' words are, scrolling sideways and fading out at its end, so one
-    /// past the column's edge reads as more to scroll to rather than a chip cut off mid-word.
+    /// past the column's edge reads as more to scroll to rather than a chip cut off mid-word. In the bar's tint, as the
+    /// toolbar over it is (`.background(.bar)`), and the fade ends in it.
     fn search_chips(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let members = self.board.borrow().members();
-        let row: Vec<AnyElement> = chips(&self.search.asked).into_iter().map(|c| self.search_chip_element(c, &members, p, cx)).collect();
+        let row: Vec<AnyElement> =
+            chips(&self.search.asked).into_iter().enumerate().map(|(i, c)| self.search_chip_element(i, c, &members, p, cx)).collect();
+        let bar = Fill::BAR.of(p);
+        let end = over(p.top, p.highlight, bar);
         div()
             .relative()
             .flex_none()
             .w_full()
+            .bg(alpha(p.highlight, bar))
             .py(pt(Space::S))
             .child(
                 div()
@@ -588,7 +599,7 @@ impl Root {
                     .bottom_0()
                     .right_0()
                     .w(pt(CHIP_FADE))
-                    .bg(linear_gradient(90., linear_color_stop(alpha(p.top, 0.), 0.), linear_color_stop(p.top, 1.))),
+                    .bg(linear_gradient(90., linear_color_stop(alpha(end, 0.), 0.), linear_color_stop(end, 1.))),
             )
             .into_any_element()
     }
@@ -596,7 +607,7 @@ impl Root {
     /// One chip (ChipLabel): its icon and words in the callout, an × on one that's on, a chevron on one that opens a
     /// menu; the accent's tint on one that's on, else the secondary's; the hover target's tint under the pointer and
     /// while its menu is open; its menu under it.
-    fn search_chip_element(&self, chip: Chip, members: &[Member], p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn search_chip_element(&self, ix: usize, chip: Chip, members: &[Member], p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let (title, symbol, on, opens) = chip.look(members);
         let open = matches!(chip, Chip::Menu(m) if self.search.chip_menu == Some(m));
         let menu = match chip {
@@ -632,6 +643,7 @@ impl Root {
             .cursor_pointer()
             .hover(|d| d.bg(hover))
             .when(open, |d| d.bg(hover))
+            .child(track(&self.rects, A_SEARCH_CHIP + ix as u64))
             .child(label)
             // under the chip, its left edge on the chip's (a pull-down's menu)
             .when_some(menu, |d, menu| d.child(div().absolute().left_0().top(relative(1.)).child(deferred(anchored().anchor(Corner::TopLeft).child(menu)).with_priority(1))))
@@ -642,14 +654,14 @@ impl Root {
     /// A chip's menu, in Next's menu look (root.rs's New menu): its rows, and beside its More or Robots row, while the
     /// pointer's on it, that list. A row sets its filter; a click outside closes it.
     fn chip_menu_element(&self, menu: ChipMenu, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let rows = {
-            let b = self.board.borrow();
-            menu_rows(menu, &b.members(), &b.me(), &b.channels(), jiff::Zoned::now().date())
-        };
+        let rows = self.search_menu_rows(menu);
         let tint = alpha(p.accent, Fill::CHIP);
         let item = |id: (&'static str, usize), title: String| {
+            let node = if id.0 == "search-chip-beside" { A_SEARCH_BESIDE } else { A_SEARCH_MENU } + 1 + id.1 as u64;
             div()
                 .id(id)
+                .relative()
+                .child(track(&self.rects, node))
                 .h(pt(MENU_ROW))
                 .px(pt(Space::S))
                 .flex()
@@ -726,7 +738,14 @@ impl Root {
                 .map(|(k, (title, f))| item(("search-chip-beside", k), title).on_click(cx.listener(move |r, _, _, cx| r.search_set(&f, cx))).into_any_element())
                 .collect();
             // its first row level with the row that opened it
-            panel("search-chip-beside").ml(pt(2.)).mt(pt(n as f32 * MENU_ROW)).max_h(pt(MENU_MAX)).overflow_y_scroll().children(rows)
+            panel("search-chip-beside")
+                .relative()
+                .child(track(&self.rects, A_SEARCH_BESIDE))
+                .ml(pt(2.))
+                .mt(pt(n as f32 * MENU_ROW))
+                .max_h(pt(MENU_MAX))
+                .overflow_y_scroll()
+                .children(rows)
         });
         div()
             .mt(pt(Space::XS))
@@ -737,9 +756,53 @@ impl Root {
                 r.search.chip_closed = Some((menu, Instant::now()));
                 cx.notify();
             }))
-            .child(panel("search-chip-menu").children(items))
+            .child(panel("search-chip-menu").relative().child(track(&self.rects, A_SEARCH_MENU)).children(items))
             .children(beside)
             .into_any_element()
+    }
+
+    /// The open chip's menu's rows, as it draws them (and as VoiceOver reads and presses them, root.rs)
+    pub(super) fn search_menu_rows(&self, menu: ChipMenu) -> Vec<MenuRow> {
+        let b = self.board.borrow();
+        menu_rows(menu, &b.members(), &b.me(), &b.channels(), jiff::Zoned::now().date())
+    }
+
+    /// The list beside the open menu's More or Robots row, while it's open: its rows' words and filters
+    pub(super) fn search_beside(&self, rows: &[MenuRow]) -> Option<Vec<(String, Filter)>> {
+        let open = self.search.chip_sub?;
+        rows.iter().find_map(|r| match r {
+            MenuRow::Sub(_, which, list) if *which == open => Some(list.clone()),
+            _ => None,
+        })
+    }
+
+    /// VoiceOver's press on a chip, on a row of the open chip's menu or on one of the list beside it (root.rs gives them
+    /// their nodes): what a click on it does. False: no such chip or row now.
+    pub(super) fn search_press(&mut self, id: u64, cx: &mut Context<Self>) -> bool {
+        if (A_SEARCH_CHIP..A_SEARCH_MENU).contains(&id) {
+            let Some(chip) = chips(&self.search.asked).into_iter().nth((id - A_SEARCH_CHIP) as usize) else { return false };
+            self.search_chip(&chip, cx);
+            return true;
+        }
+        let Some(menu) = self.search.chip_menu else { return false };
+        let rows = self.search_menu_rows(menu);
+        if id > A_SEARCH_BESIDE && id < A_SEARCH_END {
+            let Some((_, f)) = self.search_beside(&rows).and_then(|l| l.into_iter().nth((id - A_SEARCH_BESIDE - 1) as usize)) else { return false };
+            self.search_set(&f, cx);
+            return true;
+        }
+        if id > A_SEARCH_MENU && id < A_SEARCH_BESIDE {
+            match rows.into_iter().nth((id - A_SEARCH_MENU - 1) as usize) {
+                Some(MenuRow::Set(_, f)) => self.search_set(&f, cx),
+                Some(MenuRow::Sub(_, which, _)) => {
+                    self.search.chip_sub = if self.search.chip_sub == Some(which) { None } else { Some(which) };
+                    cx.notify();
+                }
+                None => return false,
+            }
+            return true;
+        }
+        false
     }
 
     /// LoadFailedView with Try Again, as the place lists have it (list.rs `load_failed`).
@@ -1242,7 +1305,7 @@ pub enum Chip {
 
 impl Chip {
     /// its words, its icon, whether it's on, whether it opens a menu
-    fn look(&self, members: &[Member]) -> (String, &'static str, bool, bool) {
+    pub(crate) fn look(&self, members: &[Member]) -> (String, &'static str, bool, bool) {
         match self {
             Chip::Menu(ChipMenu::From) => ("From".into(), "person", false, true),
             Chip::Menu(ChipMenu::In) => ("In".into(), "number", false, true),
@@ -1262,7 +1325,7 @@ impl Chip {
     }
 
     /// its element's id, the Swift app's accessibility identifier: search-chip-from, search-chip-has, search-chip-date
-    fn id(&self) -> SharedString {
+    pub(crate) fn id(&self) -> SharedString {
         match self {
             Chip::Menu(ChipMenu::From) => "search-chip-from".into(),
             Chip::Menu(ChipMenu::In) => "search-chip-in".into(),
@@ -1628,6 +1691,63 @@ mod tests {
             r.search_chip(&Chip::Toggle { filter: Filter::file(), on: true }, cx);
         });
         assert!(root.read_with(cx, |r, cx| !r.searching() && r.search.field.read(cx).value().is_empty()), "the last filter out: the place's list is back");
+    }
+
+    /// The chips are in the tree as the Mac app's are: buttons by its identifiers, one that's on selected and saying a
+    /// press takes it out. VoiceOver's press opens From's menu, which is in the tree with its rows, and a press on a row
+    /// sets its filter and closes it.
+    #[gpui::test]
+    fn the_chips_and_an_open_menu_are_in_the_tree_and_a_press_works_them(cx: &mut TestAppContext) {
+        use next_ui::a11y::{self, Screen};
+        use next_ui::accesskit::{Action, ActionRequest, Node, NodeId, Role, TreeId};
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            a11y::attach_untethered(window, cx, "Pointman Next");
+            Root::new(next_board::fixture(), next_theme::settings::Settings::default(), window, cx)
+        });
+        cx.update(|_, cx| a11y::add_screen(cx, &root));
+        let window = cx.update(|window, _| window.window_handle().window_id());
+        root.update(cx, |r, cx| {
+            r.search.field.update(cx, |f, cx| f.set_text("release has:file", cx));
+            r.search_typed(cx);
+        });
+        cx.executor().advance_clock(PAUSE * 2);
+        cx.run_until_parked();
+        let tree = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.update(|_, cx| a11y::nodes(cx, window))
+        };
+        let node = |nodes: &[(NodeId, Node)], id: u64| nodes.iter().find(|(n, _)| n.0 == id).map(|(_, n)| n.clone());
+        let press = |cx: &mut gpui::VisualTestContext, id: u64| {
+            let req = ActionRequest { action: Action::Click, target_tree: TreeId::ROOT, target_node: NodeId(id), data: None };
+            cx.update(|_, cx| root.update(cx, |r, cx| r.act(&req, cx)))
+        };
+
+        let nodes = tree(cx);
+        let from = node(&nodes, A_SEARCH_CHIP).expect("From's node");
+        assert_eq!((from.role(), from.label(), from.author_id(), from.is_expanded()), (Role::Button, Some("From"), Some("search-chip-from"), Some(false)));
+        let files = node(&nodes, A_SEARCH_CHIP + 2).expect("Files' node");
+        assert_eq!((files.label(), files.author_id(), files.is_selected()), (Some("Files"), Some("search-chip-has"), Some(true)), "Files is on");
+        assert!(node(&nodes, A_SEARCH_MENU).is_none(), "no menu yet");
+
+        assert!(press(cx, A_SEARCH_CHIP), "From pressed");
+        let nodes = tree(cx);
+        assert_eq!(node(&nodes, A_SEARCH_CHIP).and_then(|n| n.is_expanded()), Some(true), "From's menu is open");
+        let menu = node(&nodes, A_SEARCH_MENU).expect("From's menu in the tree");
+        assert_eq!((menu.role(), menu.label()), (Role::Menu, Some("From")));
+        let me = node(&nodes, A_SEARCH_MENU + 1).expect("its first row");
+        assert_eq!((me.role(), me.label()), (Role::MenuItem, Some("Me")));
+        assert_eq!(menu.children().first(), Some(&NodeId(A_SEARCH_MENU + 1)));
+
+        assert!(press(cx, A_SEARCH_MENU + 1), "Me pressed");
+        assert_eq!(root.read_with(cx, |r, cx| r.search.field.read(cx).value().to_string()), "release has:file from:@james ");
+        let nodes = tree(cx);
+        assert!(node(&nodes, A_SEARCH_MENU).is_none(), "the menu's closed");
+        let on = node(&nodes, A_SEARCH_CHIP).expect("From's place");
+        assert!(on.label().is_some_and(|l| l.starts_with("From ")), "From's chip names who: {:?}", on.label());
+        assert_eq!((on.is_selected(), on.description()), (Some(true), Some("Removes this filter")));
+        assert!(press(cx, A_SEARCH_CHIP), "a press on it");
+        assert_eq!(root.read_with(cx, |r, cx| r.search.field.read(cx).value().to_string()), "release has:file ", "takes it out");
     }
 
     #[test]

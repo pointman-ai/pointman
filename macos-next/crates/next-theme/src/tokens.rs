@@ -105,6 +105,10 @@ impl Fill {
     pub const SIDEBAR_SHADOW: Lit = Lit { day: 0.1, night: 0.24 };
     /// lit: the sidebar's search field, the highlight over the card (EDEDED by day, 3B3B3B by night)
     pub const SEARCH_FIELD: Lit = Lit { day: 0.06, night: 0.14 };
+    /// lit: `.bar`, the material behind the search's toolbar and chips (SearchResultsView's top inset), the highlight
+    /// over the sky (the Mac app's stills: 1E1E1E on black by night; by day F8F8F8 on F7F7F7, a level lighter than the
+    /// sky where the day's highlight darkens, so none)
+    pub const BAR: Lit = Lit { day: 0., night: 0.09 };
 }
 
 /// The one status card's fill and edge (Tokens.swift `statusCard`): a light tint of what it's about and a border, at

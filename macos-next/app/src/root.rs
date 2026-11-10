@@ -2166,6 +2166,7 @@ impl Root {
     pub fn middle_element(&self, cx: &mut Context<Self>) -> AnyElement {
         forget(&self.rects, A_THREADS..A_REPLY);
         forget(&self.rects, search::A_SEARCH_ROW..search::A_SEARCH_ROW + 10_000);
+        forget(&self.rects, search::A_SEARCH_CHIP..search::A_SEARCH_END);
         let me = cx.entity();
         let p = palette(cx).clone();
         div()
@@ -2180,7 +2181,14 @@ impl Root {
             // (Today.swift:213) with no buttons of its own on the Mac (MainWindow.swift:140); while the search field has
             // words, "Search" (SearchResultsView's title) over its results, in place of the place's list (search.rs)
             .child(if self.searching() {
-                crate::columns::toolbar("search-toolbar", &p, Some("Search".into()), None, vec![], !self.sidebar_shown)
+                // in the bar's tint, as the chips under it are (the Mac app's chips' `.background(.bar)` reaches up
+                // under its toolbar)
+                div()
+                    .flex_none()
+                    .w_full()
+                    .bg(alpha(p.highlight, Fill::BAR.of(&p)))
+                    .child(crate::columns::toolbar("search-toolbar", &p, Some("Search".into()), None, vec![], !self.sidebar_shown))
+                    .into_any_element()
             } else {
                 self.list_toolbar(&p, cx)
             })
@@ -2954,6 +2962,8 @@ impl Screen for Root {
         // the middle column and the reply box: not there while a trace, telemetry or projects view fills the window
         let columns = !self.shows_view();
         let mut threads = Node::new(Role::List);
+        // while searching, the chips over the results, and an open chip's menu (they go before the results)
+        let mut filters: Vec<NodeId> = vec![];
         if self.searching() {
             // the search's results in the middle column (search.rs)
             let hits = self.search.rows();
@@ -2968,6 +2978,81 @@ impl Screen for Root {
             }
             threads.set_label(format!("Search: {} results", hits.len()));
             threads.set_children(shown.iter().map(|i| NodeId(search::A_SEARCH_ROW + *i as u64)).collect::<Vec<_>>());
+            // the filter chips over them: buttons with the Mac app's identifiers (search-chip-from); one that's on is
+            // selected and says what a press does, one with a menu says whether it's open (SearchChips' accessibility)
+            if columns {
+                let members = self.board.borrow().members();
+                for (i, chip) in search::chips(&self.search.asked).into_iter().enumerate() {
+                    let id = search::A_SEARCH_CHIP + i as u64;
+                    if !rects.contains_key(&id) {
+                        continue;
+                    }
+                    let (title, _, on, _) = chip.look(&members);
+                    let mut n = Node::new(Role::Button);
+                    n.set_label(title);
+                    n.set_author_id(chip.id().to_string());
+                    n.add_action(A11yAction::Click);
+                    if on {
+                        n.set_selected(true);
+                    }
+                    if matches!(chip, search::Chip::On(_)) {
+                        n.set_description("Removes this filter");
+                    }
+                    if let search::Chip::Menu(m) = chip {
+                        n.set_expanded(self.search.chip_menu == Some(m));
+                    }
+                    bounds(id, &mut n);
+                    nodes.push((NodeId(id), n));
+                    filters.push(NodeId(id));
+                }
+                // the open chip's menu, and the list beside its More or Robots row
+                if let Some(m) = self.search.chip_menu.filter(|_| rects.contains_key(&search::A_SEARCH_MENU)) {
+                    let rows = self.search_menu_rows(m);
+                    let item = |id: u64, title: &str, nodes: &mut Vec<(NodeId, Node)>| {
+                        let mut n = Node::new(Role::MenuItem);
+                        n.set_label(title.to_string());
+                        n.add_action(A11yAction::Click);
+                        bounds(id, &mut n);
+                        nodes.push((NodeId(id), n));
+                        NodeId(id)
+                    };
+                    let mut kids = vec![];
+                    for (k, row) in rows.iter().enumerate() {
+                        let id = search::A_SEARCH_MENU + 1 + k as u64;
+                        if !rects.contains_key(&id) {
+                            continue;
+                        }
+                        let (search::MenuRow::Set(title, _) | search::MenuRow::Sub(title, ..)) = row;
+                        kids.push(item(id, title, &mut nodes));
+                        if let search::MenuRow::Sub(_, which, _) = row {
+                            nodes.last_mut().expect("just pushed").1.set_expanded(self.search.chip_sub == Some(*which));
+                        }
+                    }
+                    let mut menu = Node::new(Role::Menu);
+                    menu.set_label(match m {
+                        search::ChipMenu::From => "From",
+                        search::ChipMenu::In => "In",
+                        search::ChipMenu::Date => "Date",
+                    });
+                    menu.set_children(kids);
+                    bounds(search::A_SEARCH_MENU, &mut menu);
+                    nodes.push((NodeId(search::A_SEARCH_MENU), menu));
+                    filters.push(NodeId(search::A_SEARCH_MENU));
+                    if let Some(list) = self.search_beside(&rows).filter(|_| rects.contains_key(&search::A_SEARCH_BESIDE)) {
+                        let kids: Vec<NodeId> = (0..list.len())
+                            .map(|k| search::A_SEARCH_BESIDE + 1 + k as u64)
+                            .filter(|id| *id < search::A_SEARCH_END && rects.contains_key(id))
+                            .map(|id| item(id, &list[(id - search::A_SEARCH_BESIDE - 1) as usize].0, &mut nodes))
+                            .collect();
+                        let mut beside = Node::new(Role::Menu);
+                        beside.set_label(if self.search.chip_sub == Some(search::ChipSub::Robots) { "Robots" } else { "More" });
+                        beside.set_children(kids);
+                        bounds(search::A_SEARCH_BESIDE, &mut beside);
+                        nodes.push((NodeId(search::A_SEARCH_BESIDE), beside));
+                        filters.push(NodeId(search::A_SEARCH_BESIDE));
+                    }
+                }
+            }
         } else {
             let its = if columns { visible(A_THREAD_ROW, self.items.len()) } else { vec![] };
             for i in &its {
@@ -3038,6 +3123,7 @@ impl Screen for Root {
             kids.push(NodeId(A_SIDE));
         }
         if columns {
+            kids.extend(filters);
             kids.push(NodeId(A_THREADS));
         }
         kids.extend(panels);
@@ -3129,6 +3215,8 @@ impl Screen for Root {
                 self.thread_menu_deferred = run;
                 run.is_some()
             }
+            // a search chip, a row of its menu or of the list beside it: as a click (search.rs)
+            (A11yAction::Click, i) if self.searching() && (search::A_SEARCH_CHIP..search::A_SEARCH_END).contains(&i) => self.search_press(i, cx),
             (A11yAction::Click, A_SIDE_ME) if self.me.is_some() => {
                 self.open_account(cx);
                 true
