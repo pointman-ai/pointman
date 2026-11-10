@@ -56,6 +56,8 @@ pub fn cut(text: &str, most: usize) -> (String, usize) {
             used += n;
         } else {
             out.extend(line.chars().take((most - used) * CHARS_PER_LINE));
+            // "…" on the last letter shown: after a space it is a word of its own, alone on a line when the line is full
+            out.truncate(out.trim_end().len());
             out.push('…');
             return (out, most);
         }
@@ -137,6 +139,13 @@ mod tests {
         let (shown, used) = cut(&format!("a\n{long}"), 3);
         assert_eq!(used, 3);
         assert_eq!(shown, format!("a\n{}…", "y".repeat(2 * CHARS_PER_LINE)), "two lines' letters of it, then …");
+    }
+
+    #[test]
+    fn cut_puts_the_ellipsis_on_the_last_word() {
+        // 18 "word "s fill the line and end on a space: the "…" goes on the last word, not after the space
+        let (shown, _) = cut(&format!("a\n{}", "word ".repeat(40)), 2);
+        assert!(shown.ends_with(" word…"), "{shown:?}");
     }
 
     #[test]

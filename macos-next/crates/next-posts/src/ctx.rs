@@ -129,11 +129,15 @@ impl PostCtx {
     }
 
     pub fn member_is_agent(&self, id: &str) -> bool {
-        self.linked.members.iter().any(|m| m.id == id && m.kind.to_i32() == 2)
+        self.member_is(id, next_board::pb::member::Kind::KIND_AGENT)
     }
 
     pub fn member_is_robot(&self, id: &str) -> bool {
-        self.linked.members.iter().any(|m| m.id == id && m.kind.to_i32() == 3)
+        self.member_is(id, next_board::pb::member::Kind::KIND_ROBOT)
+    }
+
+    fn member_is(&self, id: &str, kind: next_board::pb::member::Kind) -> bool {
+        self.linked.members.iter().any(|m| m.id == id && m.kind.as_known() == Some(kind))
     }
 
     /// a file's name: the thread's linked summary of it, else the file as the board has it
