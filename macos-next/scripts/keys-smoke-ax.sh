@@ -162,10 +162,15 @@ snap() {
 
 # A window's id by its title. agent-desktop's list-windows has the windows' own titles only where the node may record
 # the screen; without that it names every window for the binary ("pointman-next", the main window and Settings alike).
-# So: the window list's title when one matches, else the window whose tree names it (its window node: "Pointman Next",
-# "Settings").
+# So: the window list's title when one matches, else the window whose tree names it (its window node: "Pointman Next").
+# "Settings" isn't a title: Settings' window is titled for the page it shows ("Account & devices" at launch), as the Mac
+# app's is, so it's found as the window that isn't the main one and holds Settings' pages (settings_window_id).
 window_id() {
     local title="$1" ids w
+    if [[ "$title" == "Settings" ]]; then
+        settings_window_id
+        return
+    fi
     ids="$("$AD" list-windows --app "$APP" 2>/dev/null | python3 -I -c '
 import json, sys
 title = sys.argv[1]
@@ -193,6 +198,30 @@ try:
 except Exception:
     pass
 ')" == "$title" ]]; then
+            echo "$w"
+            return
+        fi
+    done
+}
+
+# Settings' window id: the app's window that isn't the main one (MAIN_WIN) and has Settings' list of pages in its tree.
+settings_window_id() {
+    local others w
+    others="$("$AD" list-windows --app "$APP" 2>/dev/null | python3 -I -c '
+import json, sys
+main = sys.argv[1]
+try:
+    d = json.load(sys.stdin).get("data") or {}
+except Exception:
+    sys.exit(0)
+ws = (d.get("windows") if isinstance(d, dict) else d) or []
+for w in ws:
+    if (w.get("id") or "") not in ("", main):
+        print(w["id"])
+' "$MAIN_WIN")"
+    [[ -n "$MAIN_WIN" ]] || return 0
+    for w in $others; do
+        if "$AD" snapshot --app "$APP" --window-id "$w" --compact --max-depth 40 2>/dev/null | axq has "Settings pages"; then
             echo "$w"
             return
         fi
@@ -437,8 +466,9 @@ g_sidebar_keys() {
     key "g>g"
     ok "gg: the top" starts "$(sidebar_row)" "Today"
     key j
-    ok "j moves down and opens Inbox" starts "$(sidebar_row)" "Inbox"
-    ok "the list is the inbox's" starts "$(threads_list)" "Inbox:"
+    # Inbox opens its list in a panel (MainWindow.swift:739, a panelRow): the keys only point at it, as the GPUI test
+    ok "j moves down onto Inbox" starts "$(sidebar_row)" "Inbox"
+    ok "j only points at Inbox: the list is still Today's" starts "$(threads_list)" "Today:"
     key k
     ok "k moves up" starts "$(sidebar_row)" "Today"
 }
