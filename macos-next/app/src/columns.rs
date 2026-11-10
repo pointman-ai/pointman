@@ -103,7 +103,7 @@ impl Column {
 }
 
 impl Render for Column {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         gpui::frame_stats::count(match self.which {
             Which::Side => "Column: sidebar rebuilt",
             Which::Middle => "Column: middle rebuilt",
@@ -112,7 +112,7 @@ impl Render for Column {
         match self.root.upgrade() {
             Some(root) => root.update(cx, |r, cx| -> AnyElement {
                 match which {
-                    Which::Side => r.sidebar_element(cx),
+                    Which::Side => r.sidebar_element(window.is_window_active(), cx),
                     Which::Middle => r.middle_element(cx),
                 }
             }),

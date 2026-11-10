@@ -237,8 +237,6 @@ pub struct Root {
     new_menu: bool,
     /// what was last said, as a notice at the window's top (MainWindow.swift:97), and since when: it goes after 5 s
     notice: Option<(String, Instant)>,
-    /// the thread's part of the toolbar, for a thread at a board version (`thread_band`)
-    band: std::cell::RefCell<Option<(String, u64, (String, Option<String>))>>,
 }
 
 impl Root {
@@ -346,7 +344,6 @@ impl Root {
             a11y_focus: None,
             new_menu: false,
             notice: None,
-            band: Default::default(),
         };
         root.publish_updates(cx);
         root.refresh_rows();
@@ -1623,14 +1620,15 @@ impl Root {
             .child(text)
     }
 
-    fn sidebar_row(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn sidebar_row(&self, i: usize, key: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
         let row = &self.rows[i];
         let keys = self.area == Area::Sidebar;
         // the picked row (PaneBackdrop.swift PickedRowBackground): where the keys are while the sidebar has them, else
-        // what's open; in the accent while the sidebar has the keys, the highlight's tint while it doesn't
+        // what's open; in the accent while the sidebar has the keys in the key window, the highlight's tint otherwise:
+        // AppKit greys a selection in a window that isn't key (Mail, Finder), as the reply box hides its caret then
         let picked = if keys { i == self.cursor } else { row.place() == Some(&self.place) };
-        let chip = alpha(if keys { p.accent } else { p.highlight }, Fill::CHIP);
+        let chip = alpha(if keys && key { p.accent } else { p.highlight }, Fill::CHIP);
         let base = div()
             .id(("side-row", i))
             .relative()
@@ -1770,10 +1768,11 @@ impl Root {
     /// the sidebar's element (the `Column` view draws it): on the window's sky with no edge of its own (the Mac app's
     /// sidebar is glass over the sky), its part of the toolbar at its top with the traffic lights, New and the sidebar's
     /// switch, the rows, the foot, and the keys' edge round it all while it has them (KeysEdge)
-    pub fn sidebar_element(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// `key`: whether the window is the key window (`window.is_window_active()`), for the picked row's colour.
+    pub fn sidebar_element(&self, key: bool, cx: &mut Context<Self>) -> AnyElement {
         forget(&self.rects, A_SIDE..A_THREADS);
         let p = palette(cx).clone();
-        let side_rows: Vec<AnyElement> = (0..self.rows.len()).map(|i| self.sidebar_row(i, cx)).collect();
+        let side_rows: Vec<AnyElement> = (0..self.rows.len()).map(|i| self.sidebar_row(i, key, cx)).collect();
         // New (+): its menu of New Thread, New Channel…, New Direct Message…; the sidebar's switch is the band's own
         let me = cx.entity().downgrade();
         let new = crate::columns::button("side-new", "plus", &p, move |_, cx| {
@@ -1813,58 +1812,11 @@ impl Root {
             .into_any_element()
     }
 
-    /// The thread the thread column's part of the toolbar names: the open thread, while its column is the one panel on
-    /// screen. The Mac app's title is the thread view's own (ThreadView.swift ThreadWindowTitle), so with no thread open
-    /// (MainWindow.swift:567), or another panel alone (a project's board), there's none. Several panels each name
-    /// themselves on their strips, and the window has no title (`chrome: multi`, `.toolbar(removing: .title)`).
-    pub(crate) fn band_thread(&self) -> Option<String> {
-        let thread_alone = self.panels.count() == 1 && self.panels.active_tile().is_some();
-        self.current_thread().filter(|_| thread_alone)
-    }
-
     /// Several panels go up into the window's header, with no band over them: each names itself on its strip, and the
     /// window has no title (PanelsView.swift:103, MainWindow.swift's `panelsReachTop`). Not in full screen, where the
     /// toolbar keeps its room.
     pub(crate) fn panels_reach_top(&self, window: &Window) -> bool {
         self.panels.count() > 1 && !window.is_fullscreen()
-    }
-
-    /// A thread's title (else "Thread") and its channel's title, for the thread's part of the toolbar: as core's channel
-    /// title has it (ThreadView.swift:353 `channel.title`), a channel's "#pm-velocity", a direct message's people by name.
-    /// Kept until the thread or the board changes: Root draws often.
-    fn thread_band(&self, thread: &str) -> (String, Option<String>) {
-        let version = self.board_version.get();
-        if let Some((t, v, band)) = self.band.borrow().as_ref()
-            && t == thread
-            && *v == version
-        {
-            return band.clone();
-        }
-        let b = self.board.borrow();
-        let channels = b.channels();
-        let found = channels.iter().find_map(|c| b.threads(&c.id).into_iter().find(|t| t.id == thread).map(|t| (t, c)));
-        let band = match found {
-            Some((t, c)) => {
-                let title = if t.title.is_empty() { "Thread".to_string() } else { t.title.clone() };
-                let channel = if next_board::is_dm(c) && !c.members.is_empty() {
-                    let members = b.members();
-                    let names: Vec<String> = c
-                        .members
-                        .iter()
-                        .map(|m| members.iter().find(|x| x.id == m.id || x.handle == m.name).map(|x| x.name.clone()).unwrap_or_else(|| m.name.clone()))
-                        .collect();
-                    names.join(", ")
-                } else {
-                    format!("#{}", next_board::title(c))
-                };
-                (title, Some(channel).filter(|c| c != "#"))
-            }
-            // not in a channel's threads yet: the list's row for it, if there's one
-            None => (self.items.iter().find(|i| i.thread.as_deref() == Some(thread)).map(|i| i.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| "Thread".into()), None),
-        };
-        drop(b);
-        *self.band.borrow_mut() = Some((thread.to_string(), version, band.clone()));
-        band
     }
 
     /// What was last said, as the Mac app's notice (MainWindow.swift:97-112): a capsule at the top of the window, under
@@ -2166,9 +2118,11 @@ impl Render for Root {
             what(&mut h);
             h.finish()
         };
+        // the window's key state too: the picked row greys while it isn't (sidebar_row)
+        let key = window.is_window_active();
         let side_sig = sig(&|h| {
             use std::hash::Hasher;
-            h.write(format!("{:?}|{}|{:?}|{:?}|{}|{:?}|{:?}", self.rows, self.cursor, self.area == Area::Sidebar, self.place, self.status, self.footer, self.machine_here).as_bytes())
+            h.write(format!("{:?}|{}|{:?}|{:?}|{}|{:?}|{:?}|{}", self.rows, self.cursor, self.area == Area::Sidebar, self.place, self.status, self.footer, self.machine_here, key).as_bytes())
         });
         let mid_sig = sig(&|h| {
             use std::hash::Hasher;
@@ -2218,14 +2172,10 @@ impl Render for Root {
             })
             // no line over the reply box: the Mac app's sits on the foot of the sky (ThreadView.swift, skyEdgeBackground)
             .child(div().relative().child(self.reply.clone()));
-        let (title, channel) = match self.band_thread() {
-            Some(t) => {
-                let (title, channel) = self.thread_band(&t);
-                (Some(title), channel)
-            }
-            None => (None, None),
-        };
-        let band = crate::columns::toolbar("thread-toolbar", &p, title.map(Into::into), channel.map(Into::into), vec![], false);
+        // the thread column's part of the toolbar names nothing: the window's title is the list's ("#pm-velocity",
+        // "Today"), over the middle column, as the Mac app's three columns have it (its stills: nothing over the thread
+        // but its menu); the thread names itself in its own header (ThreadView.swift)
+        let band = crate::columns::toolbar("thread-toolbar", &p, None, None, vec![], false);
         let reach_top = self.panels_reach_top(window);
         let panels = self.panels_element(thread_column.into_any_element(), cx);
         let panels = div()

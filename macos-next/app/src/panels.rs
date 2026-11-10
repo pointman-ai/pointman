@@ -3558,27 +3558,26 @@ mod tests {
         assert_eq!(thread(&root, cx), second, "with its thread");
     }
 
-    /// The toolbar over the panels names the open thread only while its column is the one panel (ThreadView.swift's
-    /// ThreadWindowTitle is on the thread's view): with several, each names itself on its strip, and a Project panel left
-    /// alone has no thread's title over it.
+    /// Several panels go up into the window's header, with no band over them (each names itself on its strip), and a
+    /// Project panel left alone brings the band back, with the window's thread still the open one. The band names no
+    /// thread: the Mac app's window title is the list's, over the middle column (its stills of the main window and
+    /// Today show nothing over the thread but its menu).
     #[gpui::test]
-    fn the_toolbar_names_the_thread_only_while_the_thread_is_the_one_panel(cx: &mut TestAppContext) {
+    fn several_panels_go_up_into_the_header_and_one_brings_the_band_back(cx: &mut TestAppContext) {
         let (root, cx) = open(cx);
         let first = thread(&root, cx);
         assert!(first.is_some(), "a thread is open");
-        assert_eq!(root.read_with(cx, |r, _| r.band_thread()), first, "the one thread panel: its thread over it");
+        cx.update(|window, cx| assert!(!root.read(cx).panels_reach_top(window), "one panel: under the band"));
         act(&root, cx, "panels.split_right");
         cx.update(|window, cx| root.update(cx, |r, cx| assert!(r.pick(Kind::Project, window, cx))));
         draw(cx);
-        assert_eq!(root.read_with(cx, |r, _| r.band_thread()), None, "two panels: each has its own strip");
-        cx.update(|window, cx| assert!(root.read(cx).panels_reach_top(window), "and no band: they go up into the header"));
+        cx.update(|window, cx| assert!(root.read(cx).panels_reach_top(window), "two panels: no band, they go up into the header"));
         act(&root, cx, "panels.focus_left");
         act(&root, cx, "panels.close");
         root.read_with(cx, |r, _| {
             assert_eq!(r.panels.count(), 1);
             assert!(matches!(r.panels.focused_panel(), Some(Panel::Project(_))), "the Project panel, alone");
             assert_eq!(r.current_thread(), first, "the window's thread is still the open one");
-            assert_eq!(r.band_thread(), None, "but no thread's title over a project's board");
         });
         cx.update(|window, cx| assert!(!root.read(cx).panels_reach_top(window), "one panel: the band's back, empty"));
     }
