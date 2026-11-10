@@ -8,6 +8,8 @@
 //! read-only, every write refused.
 //! `[performance] warm_up` (off unless true): wakes the CPU for a moment before the first scroll, click or key after a
 //! pause, for a quicker first frame, at a cost in battery (VEL-56 round 7); never in Low Power Mode.
+//! `[window]` is the main window's frame as you last left it (VEL-78; `WindowFrame`): the app writes it once a move or
+//! resize settles and opens there next launch. It isn't a setting the app takes while it runs.
 //! The app looks at the file every couple of seconds and takes what changed, so a remap needs no restart.
 //! Later this is core's `app.toml` through the client; the shape (`app.keys.<id>`) is the same.
 
@@ -156,6 +158,90 @@ impl Settings {
 
     pub fn mtime() -> Option<std::time::SystemTime> {
         std::fs::metadata(path()).and_then(|m| m.modified()).ok()
+    }
+}
+
+/// `[window]`: the main window's frame (VEL-78), in points from the top left of its screen, as the window was last
+/// left. `screen` is that screen's display UUID, and with `full_screen` the frame is the one full screen goes back to.
+/// `x`/`y` and `screen` may be left out: a scratch file with only `width` and `height` opens the window at that size,
+/// centred on the main screen (a still at a chosen size, without a resize).
+#[derive(Clone, Debug, PartialEq)]
+pub struct WindowFrame {
+    pub x: Option<f32>,
+    pub y: Option<f32>,
+    pub width: f32,
+    pub height: f32,
+    pub screen: Option<String>,
+    pub full_screen: bool,
+}
+
+impl WindowFrame {
+    /// The file's `[window]`, or None: no table, or no positive `width` and `height` in it.
+    pub fn parse(text: &str) -> Option<WindowFrame> {
+        let v = toml::from_str::<toml::Value>(text).ok()?;
+        let w = v.get("window")?;
+        let num = |k: &str| w.get(k).and_then(|n| n.as_float().or_else(|| n.as_integer().map(|i| i as f64))).map(|n| n as f32).filter(|n| n.is_finite());
+        let (width, height) = (num("width").filter(|n| *n > 0.)?, num("height").filter(|n| *n > 0.)?);
+        // a place is both or neither
+        let (x, y) = num("x").zip(num("y")).unzip();
+        Some(WindowFrame {
+            x,
+            y,
+            width,
+            height,
+            screen: w.get("screen").and_then(|s| s.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string),
+            full_screen: w.get("full_screen").and_then(|b| b.as_bool()).unwrap_or(false),
+        })
+    }
+
+    pub fn load_from(p: &Path) -> Option<WindowFrame> {
+        std::fs::read_to_string(p).ok().and_then(|t| WindowFrame::parse(&t))
+    }
+
+    /// `text` with its `[window]` table this frame (whole points), everything else as it was. A file that isn't TOML
+    /// is left alone: the error says so.
+    pub fn written(&self, text: &str) -> Result<String, String> {
+        let mut doc: toml_edit::DocumentMut =
+            text.parse().map_err(|e: toml_edit::TomlError| format!("the settings file isn't TOML: {}", e.message()))?;
+        // the table where it is, with your comment over it (and dotted if you wrote it so); its keys are this frame's
+        if !doc.get("window").is_some_and(|w| w.is_table()) {
+            doc.insert("window", toml_edit::table());
+        }
+        let t = doc["window"].as_table_mut().ok_or("window in the settings file isn't a table")?;
+        t.clear();
+        let pt = |n: f32| toml_edit::value(n.round() as i64);
+        if let (Some(x), Some(y)) = (self.x, self.y) {
+            t.insert("x", pt(x));
+            t.insert("y", pt(y));
+        }
+        t.insert("width", pt(self.width));
+        t.insert("height", pt(self.height));
+        if let Some(s) = &self.screen {
+            t.insert("screen", toml_edit::value(s.as_str()));
+        }
+        t.insert("full_screen", toml_edit::value(self.full_screen));
+        Ok(doc.to_string())
+    }
+
+    /// Writes this frame into the settings file at `p`, only when it isn't what the file has already (whole points),
+    /// so a window that didn't move doesn't touch it.
+    pub fn save_to(&self, p: &Path) -> Result<(), String> {
+        if WindowFrame::load_from(p).as_ref() == Some(&self.whole()) {
+            return Ok(());
+        }
+        edit(p, |text| self.written(text))
+    }
+
+    /// As it's written: whole points.
+    pub fn whole(&self) -> WindowFrame {
+        let (x, y) = self.x.zip(self.y).map(|(x, y)| (x.round(), y.round())).unzip();
+        WindowFrame {
+            x,
+            y,
+            width: self.width.round(),
+            height: self.height.round(),
+            ..self.clone()
+        }
     }
 }
 
@@ -393,6 +479,58 @@ mod tests {
         assert_eq!(s.board_writes.as_deref(), Some("thr_42"));
         assert_eq!(Settings::parse("[board]\nwrites = \"  \"").board_writes, None, "empty: read-only");
         assert_eq!(Settings::parse("[board]\nwrites = 1").board_writes, None, "not words: read-only");
+    }
+
+    /// VEL-78: the main window's frame is its own table, written whole, the rest of the file kept; it's not a setting
+    /// the app takes while it runs, so writing it changes nothing in `Settings`.
+    #[test]
+    fn the_window_frame_is_kept_in_its_table_and_the_rest_of_the_file_stays() {
+        assert_eq!(WindowFrame::parse(""), None, "first launch: none");
+        let f = WindowFrame { x: Some(120.4), y: Some(64.), width: 1100.6, height: 760., screen: Some("37D8832A-2D66-02CA-B9F7-8F30A301B230".into()), full_screen: false };
+        let before = "# mine\ntheme = \"day\"\n[keys]\ngo.inbox = [\"opt+cmd+9\"]\n";
+        let t = f.written(before).unwrap();
+        assert_eq!(WindowFrame::parse(&t), Some(f.whole()), "{t}");
+        assert_eq!(f.whole().x, Some(120.), "whole points: {t}");
+        assert_eq!(Settings::parse(&t), Settings::parse(before), "nothing else changed: {t}");
+        assert!(t.contains("# mine"), "{t}");
+        // full screen, written over the old frame: said once
+        let full = WindowFrame { full_screen: true, width: 900., ..f.clone() };
+        let t = full.written(&t).unwrap();
+        assert_eq!(WindowFrame::parse(&t), Some(full.whole()));
+        assert_eq!(t.matches("[window]").count(), 1, "{t}");
+        // your comment over the table stays, and a dotted table stays dotted
+        let t = f.written("theme = \"night\"\n# mine\n[window]\nwidth = 820\nheight = 600\n").unwrap();
+        assert!(t.contains("# mine\n[window]"), "{t}");
+        let t = f.written("window.width = 820\nwindow.height = 600\nzoom = 1.5\n").unwrap();
+        assert_eq!((WindowFrame::parse(&t), Settings::parse(&t).zoom), (Some(f.whole()), 1.5), "{t}");
+        let t = f.written("window = { width = 820, height = 600 }\n").unwrap();
+        assert_eq!(WindowFrame::parse(&t), Some(f.whole()), "an inline table is written as a table: {t}");
+        // a scratch file's size alone: no place, no screen
+        let only = WindowFrame::parse("[window]\nwidth = 820\nheight = 600\n").unwrap();
+        assert_eq!((only.x, only.y, only.width, only.height, only.screen, only.full_screen), (None, None, 820., 600., None, false));
+        assert_eq!(WindowFrame::parse("window.width = 820\nwindow.height = 600.5").map(|f| f.height), Some(600.5), "a dotted key too");
+        assert_eq!(WindowFrame::parse("[window]\nx = 10\nwidth = 820\nheight = 600").map(|f| f.x), Some(None), "a place is both or neither");
+        for bad in ["[window]\nwidth = 820", "[window]\nwidth = 0\nheight = 600", "[window]\nwidth = \"wide\"\nheight = 600", "window = 3", "not toml ["] {
+            assert_eq!(WindowFrame::parse(bad), None, "{bad:?}");
+        }
+        assert!(f.written("not toml [").is_err(), "a file that isn't TOML is left alone");
+    }
+
+    #[test]
+    fn a_frame_that_didnt_change_doesnt_touch_the_file() {
+        let dir = std::env::temp_dir().join(format!("next-theme-frame-{}", std::process::id()));
+        let p = dir.join("settings.toml");
+        let f = WindowFrame { x: Some(40.), y: Some(50.), width: 1280., height: 800., screen: None, full_screen: false };
+        f.save_to(&p).unwrap();
+        assert_eq!(WindowFrame::load_from(&p), Some(f.clone()), "made with the file");
+        let mtime = || std::fs::metadata(&p).and_then(|m| m.modified()).unwrap();
+        let first = mtime();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        WindowFrame { x: Some(40.2), ..f.clone() }.save_to(&p).unwrap();
+        assert_eq!(mtime(), first, "the same in whole points: not written");
+        WindowFrame { width: 1300., ..f.clone() }.save_to(&p).unwrap();
+        assert_eq!(WindowFrame::load_from(&p).map(|f| f.width), Some(1300.));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
