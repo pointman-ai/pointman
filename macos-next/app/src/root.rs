@@ -457,8 +457,10 @@ impl Root {
         }
     }
 
-    /// Takes the middle column to a place: its threads (a project's: its tasks), the first one open. Today keeps the
-    /// thread that's open, as the Mac app does: picked in its list when it's one of Today's, else kept beside it.
+    /// Takes the middle column to a place: its threads (a project's: its tasks), the first one open. Today and a channel
+    /// keep the thread that's open, as the Mac app does (picking in its sidebar leaves `nav.thread` alone, and its
+    /// thread list selects the open thread only where it's one of its own): picked in the list when it's there, else
+    /// kept beside it until a thread is picked from the list. With none open, the first one opens.
     pub fn open_place(&mut self, place: Place) {
         let open = self.open_thread_item().cloned();
         if let Some(t) = open.as_ref().and_then(|i| i.thread.clone()) {
@@ -471,7 +473,7 @@ impl Root {
         self.place = place;
         self.say_in_view();
         self.items_list.reset(self.items.len());
-        if let Some(open) = open.filter(|_| self.place == Place::Today) {
+        if let Some(open) = open.filter(|_| matches!(self.place, Place::Today | Place::Channel(_))) {
             self.item_ix = self.items.iter().position(|i| i.thread == open.thread);
             self.kept = self.item_ix.is_none().then_some(open);
             return;
@@ -3565,7 +3567,7 @@ mod tests {
 
     /// Today keeps the thread that's open, as the Mac app does (its sidebar never changes the thread open,
     /// Navigator.swift): one that isn't Today's stays beside its list, through the board changing; one that is gets
-    /// picked in it. A pick in Today's list opens that one, and a channel still opens its first thread.
+    /// picked in it. A pick in Today's list opens that one, and its channel picks it in its own list.
     #[gpui::test]
     fn today_keeps_the_thread_that_is_open(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
@@ -3602,7 +3604,7 @@ mod tests {
             assert_eq!(r.item_ix.and_then(|i| r.items[i].thread.clone()).as_deref(), Some(second.as_str()), "picked in Today's list");
             assert!(r.kept.is_none());
         });
-        // a pick in Today's list opens it; a channel opens its first thread
+        // a pick in Today's list opens it; its channel, #pm-velocity, keeps it, picked in its own list
         root.update(cx, |r, _| {
             r.open_thread_by_id(&other);
             r.open_place(Place::Today);
@@ -3612,8 +3614,63 @@ mod tests {
         assert_eq!(root.read_with(cx, |r, _| (r.current_thread(), r.kept.is_none())), (Some(today[0].clone()), true));
         root.update(cx, |r, _| r.open_place(Place::Channel("ch_2".into())));
         root.read_with(cx, |r, _| {
-            assert_eq!(r.item_ix, r.items.iter().position(|i| i.thread.is_some()), "a channel opens its first thread");
+            assert_eq!(r.current_thread(), Some(today[0].clone()), "the thread stays open");
+            assert_eq!(r.item_ix.and_then(|i| r.items[i].thread.clone()), Some(today[0].clone()), "picked in its channel's list");
             assert!(r.kept.is_none());
+        });
+    }
+
+    /// A channel keeps the thread that's open too, as the Mac app does (picking a channel in its sidebar leaves
+    /// `nav.thread` alone; its thread list selects it only where it's one of the list's): one from another channel
+    /// stays beside the list, nothing picked, through the board changing, until a thread is picked from the list; in
+    /// its own channel it's picked. With no thread open, a channel opens its first.
+    #[gpui::test]
+    fn a_channel_keeps_the_thread_that_is_open(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (root, cx) = cx.add_window_view(|window, cx| Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx));
+        // the window opens on Today's first thread, Planning, in #pm-velocity
+        let planning = root.read_with(cx, |r, _| r.current_thread()).expect("a thread open at launch");
+        assert_eq!(planning, "thr_28818");
+        // another channel: Planning stays open beside its list, nothing picked in it
+        root.update(cx, |r, _| r.open_place(Place::Channel("ch_3".into())));
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.place, Place::Channel("ch_3".into()));
+            assert!(r.items.iter().all(|i| i.thread.as_deref() != Some("thr_28818")), "Planning isn't #pm-pointman's");
+            assert_eq!(r.current_thread().as_deref(), Some("thr_28818"), "the thread stays open beside the channel");
+            assert_eq!(r.item_ix, None, "nothing picked in the channel's list");
+            assert!(!r.posts.is_empty(), "its posts stay");
+        });
+        board.borrow_mut().start_thread("ch_3", "the newest", "words").unwrap();
+        root.update(cx, |r, cx| r.sync_board(cx));
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.current_thread().as_deref(), Some("thr_28818"), "kept through the board changing");
+            assert_eq!(r.item_ix, None);
+        });
+        // its own channel: picked in its list
+        root.update(cx, |r, _| r.open_place(Place::Channel("ch_2".into())));
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.item_ix.and_then(|i| r.items[i].thread.clone()).as_deref(), Some("thr_28818"), "picked in #pm-velocity's list");
+            assert!(r.kept.is_none());
+        });
+        // a pick in the other channel's list opens that one
+        root.update(cx, |r, _| {
+            r.open_place(Place::Channel("ch_3".into()));
+            let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("thr_31001")).expect("Release 18");
+            r.open_item(ix);
+        });
+        assert_eq!(root.read_with(cx, |r, _| (r.current_thread(), r.kept.is_none())), (Some("thr_31001".into()), true));
+        // no thread open (Projects fills the window and closes it): a channel opens its first
+        root.update(cx, |r, _| {
+            r.open_place(Place::Projects);
+            assert_eq!(r.current_thread(), None, "Projects has no thread open");
+            r.open_place(Place::Channel("ch_1".into()));
+        });
+        root.read_with(cx, |r, _| {
+            let first = r.items.iter().position(|i| i.thread.is_some());
+            assert!(first.is_some(), "#general has threads");
+            assert_eq!(r.item_ix, first, "nothing open: the channel opens its first thread");
+            assert_eq!(r.current_thread(), first.and_then(|i| r.items[i].thread.clone()));
         });
     }
 
