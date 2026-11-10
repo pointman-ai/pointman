@@ -67,6 +67,9 @@ use panels::Panels;
 
 // accessibility node ids: the app shell's, all below 50,000 (screen crates have 100,000 and up)
 pub const A_ROOT: u64 = 1;
+/// the thread's More button over it (the Mac app's stills: a 47.5 by 32 pt capsule)
+const THREAD_MORE_W: f32 = 47.5;
+const THREAD_MORE_H: f32 = 32.;
 /// how long a link waits for the board to find what it names
 const PENDING_LINK: std::time::Duration = std::time::Duration::from_secs(10);
 pub const A_SIDE: u64 = 100;
@@ -246,6 +249,8 @@ pub struct Root {
     a11y_focus: Option<NodeId>,
     /// the toolbar's New menu is open (the sidebar's +: New Thread, New Channel…, New Direct Message…)
     new_menu: bool,
+    /// the thread's More menu, open under its button over the thread (ThreadMenuAbove)
+    thread_menu: bool,
     /// what was last said, as a notice at the window's top (MainWindow.swift:97), and since when: it goes after 5 s
     notice: Option<(String, Instant)>,
 }
@@ -358,6 +363,7 @@ impl Root {
             last_key: Instant::now(),
             a11y_focus: None,
             new_menu: false,
+            thread_menu: false,
             notice: None,
         };
         root.publish_updates(cx);
@@ -1052,6 +1058,11 @@ impl Root {
         if ks.key == "escape" && cx.has_active_drag() && self.cancel_panel_drag(window, cx) {
             return true;
         }
+        // Esc while the thread's More menu is open: it closes
+        if ks.key == "escape" && ks.modifiers.number_of_modifiers() == 0 && std::mem::take(&mut self.thread_menu) {
+            cx.notify();
+            return true;
+        }
         // Esc while a layout's menu is open (a right-click on its button): the menu closes
         if ks.key == "escape" && ks.modifiers.number_of_modifiers() == 0 && self.panels.layout_menu.take().is_some() {
             cx.notify();
@@ -1493,6 +1504,15 @@ impl Root {
             "view.terminal" => self.show_terminal(window, cx),
             "task.references" => self.open_references(window, cx),
             "go.jump" => self.open_jump(window, cx),
+            // the open thread's link (RefLink.thread: pointman://thread/40), as the Mac app's Copy Link
+            "thread.copy_link" => match self.current_thread() {
+                Some(t) => {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(format!("pointman://thread/{}", t.trim_start_matches("thr_"))));
+                    self.status = "Copied the thread's link".into();
+                    true
+                }
+                None => false,
+            },
             // ⌘F, and / in the sidebar, the list or the posts: the sidebar's field (MainWindow.swift's `.searchable`)
             "go.search" | "sidebar.search" | "list.search" | "post.search" => {
                 self.search_focus(window, cx);
@@ -2026,6 +2046,102 @@ impl Root {
         )
     }
 
+    /// The thread's More over it, at the toolbar's right end (ThreadView.swift's ThreadMenuAbove: `ellipsis.circle`, a
+    /// pull-down's chevron, on the toolbar's glass), while a thread is open and no panels go up into the header.
+    fn thread_more_button(&self, p: &next_theme::Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.current_thread()?;
+        let open = self.thread_menu;
+        let button = div()
+            .id("thread-more")
+            .w(pt(THREAD_MORE_W))
+            .h(pt(THREAD_MORE_H))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(pt(Space::XS))
+            .rounded_full()
+            .cursor_pointer()
+            .when(open, |d| d.bg(alpha(p.text, Fill::HOVER_TARGET)))
+            .hover(|d| d.bg(alpha(p.text, Fill::HOVER_TARGET)))
+            .child(next_theme::icon("ellipsis.circle").size(TypeStyle::Title3.size()).color(p.text))
+            .child(next_theme::icon("chevron.down").size(TypeStyle::Caption2.size()).weight(gpui::FontWeight::SEMIBOLD).color(p.dim))
+            .on_click(cx.listener(|r, _, _, cx| {
+                cx.stop_propagation();
+                r.thread_menu = !r.thread_menu;
+                cx.notify();
+            }));
+        // 8 pt from the window's edge, as the Mac app's (the toolbar keeps 12)
+        Some(crate::columns::glass(p, vec![button.into_any_element()]).mr(pt(8. - Space::M)).into_any_element())
+    }
+
+    /// The thread's More menu under its button (ThreadMenuAbove's): Copy Link, Rename…, Archive or Unarchive Thread, and
+    /// Stop Auto-Sync while it syncs. A click anywhere else, or Esc, closes it.
+    fn thread_menu_element(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.thread_menu {
+            return None;
+        }
+        let open = self.open_thread_item()?.clone();
+        let p = palette(cx).clone();
+        let item = |id: &'static str, title: &'static str, run: &'static str, alert: bool, cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .px(pt(Space::S))
+                .py(pt(Space::XS))
+                .rounded(pt(Radius::CHIP))
+                .cursor_pointer()
+                .when(alert, |d| d.text_color(p.alert))
+                .hover(|d| d.bg(alpha(p.accent, Fill::CHIP)))
+                .child(title)
+                .on_click(cx.listener(move |r, _, window, cx| {
+                    r.thread_menu = false;
+                    r.run(run, window, cx);
+                    cx.notify();
+                }))
+                .into_any_element()
+        };
+        let mut items = vec![item("thread-more-copy", "Copy Link", "thread.copy_link", false, cx), item("thread-more-rename", "Rename\u{2026}", "thread.rename", false, cx)];
+        items.push(if open.archived {
+            item("thread-more-archive", "Unarchive Thread", "thread.archive", false, cx)
+        } else {
+            item("thread-more-archive", "Archive Thread", "thread.archive", false, cx)
+        });
+        if open.sync.is_some() {
+            items.push(div().my(pt(Space::XS)).h(px(1.)).bg(p.edge).into_any_element());
+            items.push(item("thread-more-stop-sync", "Stop Auto-Sync", "thread.stop_sync", true, cx));
+        }
+        let width = 200.;
+        Some(
+            div()
+                .id("thread-menu-away")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .on_mouse_down(gpui::MouseButton::Left, cx.listener(|r, _, _, cx| {
+                    r.thread_menu = false;
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .id("thread-menu")
+                        .occlude()
+                        .absolute()
+                        .top(pt(Shell::TOOLBAR - Space::S))
+                        .right(pt(8.))
+                        .w(pt(width))
+                        .p(pt(Space::XS))
+                        .rounded(pt(Radius::CONTROL))
+                        .border_1()
+                        .border_color(p.edge)
+                        .bg(p.surface)
+                        .shadow_md()
+                        .text_color(p.text)
+                        .children(items),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// the middle column's element (the `Column` view draws it)
     pub fn middle_element(&self, cx: &mut Context<Self>) -> AnyElement {
         forget(&self.rects, A_THREADS..A_REPLY);
@@ -2280,7 +2396,7 @@ impl Render for Root {
         // the thread column's part of the toolbar names nothing: the window's title is the list's ("#pm-velocity",
         // "Today"), over the middle column, as the Mac app's three columns have it (its stills: nothing over the thread
         // but its menu); the thread names itself in its own header (ThreadView.swift)
-        let band = crate::columns::toolbar("thread-toolbar", &p, None, None, vec![], false);
+        let band = crate::columns::toolbar("thread-toolbar", &p, None, None, self.thread_more_button(&p, cx).into_iter().collect(), false);
         let reach_top = self.panels_reach_top(window);
         let panels = self.panels_element(thread_column.into_any_element(), cx);
         let panels = div()
@@ -2367,6 +2483,7 @@ impl Render for Root {
             })
             .when(view.is_none(), |d| d.child(middle).child(detail))
             .children(self.new_menu_element(cx))
+            .children(self.thread_menu_element(cx))
             .children(self.notice_element(cx))
             .children(self.references_element(cx))
             .children(self.jump_element(cx))

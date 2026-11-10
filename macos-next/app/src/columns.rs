@@ -77,6 +77,29 @@ pub fn sidebar_toolbar(id: impl Into<ElementId>, p: &Palette, trailing: Vec<AnyE
         .into_any_element()
 }
 
+/// A toolbar item's glass (macOS 26: a capsule of the window's own fill, a hairline round it and a soft shadow by day),
+/// round a button or a group of them: the thread's More (the list's New Thread and Mark All Read have the same look).
+pub fn glass(p: &Palette, items: Vec<AnyElement>) -> gpui::Div {
+    let fill = if p.dark { gpui::rgb(0x1c1c1c) } else { gpui::rgb(0xffffff) };
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .rounded_full()
+        .bg(fill)
+        .border_1()
+        .border_color(alpha(p.text, if p.dark { 0.14 } else { 0.05 }))
+        .when(!p.dark, |d| {
+            d.shadow(vec![gpui::BoxShadow {
+                color: gpui::hsla(0., 0., 0., 0.08),
+                offset: gpui::point(gpui::px(0.), gpui::px(1.)),
+                blur_radius: gpui::px(6.),
+                spread_radius: gpui::px(0.),
+            }])
+        })
+        .children(items)
+}
+
 /// The sidebar's switch (⌃⌘S, View › Show Sidebar)
 fn sidebar_switch(p: &Palette) -> gpui::Stateful<gpui::Div> {
     button("toolbar-sidebar", "sidebar.left", p, |window, cx| {
