@@ -116,6 +116,9 @@ impl Fill {
     /// over the sky (the Mac app's stills: 1E1E1E on black by night; by day F8F8F8 on F7F7F7, a level lighter than the
     /// sky where the day's highlight darkens, so none)
     pub const BAR: Lit = Lit { day: 0., night: 0.09 };
+    /// the ⌘K bar's hairline, in the edge colour, and its keycap's fill, in the highlight (VEL-75 b)
+    pub const SEARCH_BAR_EDGE: f32 = 0.6;
+    pub const KEYCAP: f32 = 0.08;
 }
 
 /// The one status card's fill and edge (Tokens.swift `statusCard`): a light tint of what it's about and a border, at
@@ -236,6 +239,14 @@ impl Shell {
     pub const SEARCH_FIELD_Y: f32 = 9.;
     pub const SEARCH_FIELD_X: f32 = 9.;
     pub const SEARCH_FIELD_GAP: f32 = 7.;
+    /// the ⌘K bar that jumps and searches (VEL-75 b): its height and its width at most, and the room it leaves at each
+    /// end of the band it's centred in (the thread's More is in the right end's); at the top of the list column, in from
+    /// the column's sides and its room over and under it
+    pub const SEARCH_BAR: f32 = 30.;
+    pub const SEARCH_BAR_W: f32 = 380.;
+    pub const SEARCH_BAR_ROOM: f32 = 72.;
+    pub const SEARCH_BAR_X: f32 = 12.;
+    pub const SEARCH_BAR_Y: f32 = 6.;
     /// the sidebar's foot (MacStatusFooter): across, and up and down; its avatar
     pub const FOOTER_X: f32 = 12.;
     pub const FOOTER_Y: f32 = 8.;

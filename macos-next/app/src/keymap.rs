@@ -104,7 +104,6 @@ impl Root {
     /// ⌘/ (or ?): the sheet over the window.
     pub(super) fn open_keymap(&mut self, window: &mut Window) -> bool {
         self.keymap = true;
-        self.jump = None;
         self.refs = None;
         window.focus(&self.focus);
         true

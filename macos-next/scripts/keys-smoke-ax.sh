@@ -774,18 +774,21 @@ g_sidebar_panel_rows() {
     ok "Return: a Machines panel" eq "$(panels | tail -1)" "Panel: Machines"
 }
 
-# search's ⌘K half: Jump To opens with the keys in its field; "planning" ↩ opens the Planning thread with the keys in its
-# reply box (you jumped there to reply); ⌘K then Esc closes it (the GPUI twin also opens a task by its ref)
+# search's ⌘K half, in the ⌘K bar (VEL-75 b): ⌘K puts the keys in the bar, with no sheet over the window; "planning" ↩
+# (Go to's first row) opens the Planning thread with the keys in its reply box (you jumped there to reply); ⌘K, then Esc
+# on the empty bar, gives the keys back to the reply box (the GPUI twin also opens a task by its ref, and a channel)
 g_search_jump_to() {
     key "cmd+k"
-    ok "⌘K opens Jump To" has_id "jump-sheet"
-    ok "its field has the keys" starts "$(focused_name)" "Jump to a task"
+    ok "⌘K: the bar has the keys" eq "$(focused_name)" "Jump to or search"
+    ok "no sheet over the window" lacks_id "jump-sheet"
     key p l a n n i n g enter
     sleep 0.5
-    ok "planning ↩: the sheet goes" lacks_id "jump-sheet"
-    ok "and the thread's reply box has the keys" starts "$(focused)" "textfield"
-    key escape "cmd+k" escape
-    ok "⌘K, Esc: closed again" lacks_id "jump-sheet"
+    ok "planning ↩: not the bar" ne "$(focused_name)" "Jump to or search"
+    ok "the thread's reply box has the keys" starts "$(focused)" "textfield"
+    key "cmd+k" escape
+    sleep 0.3
+    ok "⌘K, Esc: not the bar" ne "$(focused_name)" "Jump to or search"
+    ok "the reply box has the keys again" starts "$(focused)" "textfield"
 }
 
 # updates: ⌃⌘U shows the prompt at once, over the window, with the keys. This build is 202611061200 and the fixture's

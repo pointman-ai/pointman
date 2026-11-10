@@ -1,9 +1,17 @@
-//! Search the board (VEL-67), as the Swift Mac app's: the "Search the board" field at the top of the sidebar
-//! (MainWindow.swift's `.searchable(placement: .sidebar)`), and while it has words, what they found in the middle column
-//! instead of the place's list (MainWindow.swift:213, ThreadListView.swift:1206 SearchResultsView): tasks, threads with
-//! the words in bold, files. Loading, "No Results", failed with Try Again, and a refresh that failed over what's shown.
-//! Typing waits for a 250 ms pause before the words go to the board; ↓ in the field gives the results the keys, ↩ opens
-//! the top row (once the board answers, if it hasn't yet), ⎋ empties the field, then gives the keys back.
+//! Search the board and Jump To in one ⌘K bar (VEL-75's direction b, James's pick; VEL-67 built the search): "Jump to
+//! or search", centred in the band over the thread (or a screen's toolbar); with several panels up in the window's
+//! header and no band, at the top of the list column. While it has words, the list column has what they found instead of
+//! the place's list (from a screen of its own, the column comes back beside it): first "Go to", the top rows of what Jump
+//! To finds for the words (jump.rs: a channel, a thread, a person, a task, an action), then the chips, then the board's
+//! results (ThreadListView.swift:1206 SearchResultsView's: tasks, threads with the words in bold, files), and a key line
+//! at the foot. Loading, "No Results", failed with Try Again, and a refresh that failed over what's shown.
+//!
+//! Keys: ⌘K or ⌘F (/ in the sidebar, the list or the posts) put them in the bar. Typing waits for a 250 ms pause before
+//! the words go to the board, but Go to is there at once. ↩ in the bar goes to Go to's first row (with none, opens the top
+//! result, once the board answers if it hasn't yet); ↓ gives the column the keys on its top row, and ↑↓ (j k) move
+//! through Go to into the results and back, ↑ from the top giving them back to the bar; ↩ (l →) opens the row. Going to
+//! a Go to row empties the bar (the place's list is back, as the sheet closed); a result opens beside, the keys staying
+//! in the results. ⎋ empties the bar, then gives the keys back to the sidebar.
 //!
 //! The board's half is next-board's `search` (ask), `search_results` and `search_load` (what it has for the words):
 //! core's SearchPosts on a live board, what the fixture holds on the fixture (next-board's search.rs).
@@ -18,22 +26,31 @@ use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Context, Corner, Entity, Focusable, FontWeight, HighlightStyle, IntoElement, Keystroke, ListAlignment,
-    ListState, SharedString, StyledText, Task, Window, anchored, deferred, div, linear_color_stop, linear_gradient, list,
+    AnyElement, App, Context, Corner, Entity, FocusHandle, Focusable, FontWeight, HighlightStyle, IntoElement, Keystroke, ListAlignment,
+    ListState, SharedString, StyledText, Task, Window, anchored, deferred, div, list,
     prelude::*, px, relative,
 };
 use next_board::{Board, Channel, ListLoad, Member};
-use next_theme::tokens::{Fill, Radius, Shell, Space, TypeStyle, Typed, alpha, over, pt};
+use next_theme::tokens::{Fill, Radius, Shell, Space, TypeStyle, Typed, alpha, pt};
 use next_theme::{Palette, icon, palette};
 use next_ui::text_input::{Changed, Escaped, TextInput};
 use next_ui::{LoadFailure, stale_banner, track};
 
+use super::jump::Item;
 use super::list::{ago, loading, now, unavailable};
 use super::{Area, Place, Root};
 
-/// the field, and each result row by its place in the list
+/// the bar, and each result row by its place in the list (at most `ROWS_MAX` of them: the window's own ids follow)
 pub const A_SEARCH_FIELD: u64 = 65_000;
 pub const A_SEARCH_ROW: u64 = 65_100;
+pub const ROWS_MAX: usize = 900;
+/// Go to's list, its rows from `A_SEARCH_GO + 1`; the key line at the column's foot
+pub const A_SEARCH_GO: u64 = 64_400;
+pub const A_SEARCH_KEYS: u64 = 64_450;
+/// the ids the list column draws for search, which the window keeps while the column's view is cached (root.rs)
+pub const A_SEARCH_IDS: Range<u64> = A_SEARCH_GO..A_SEARCH_ROW + ROWS_MAX as u64;
+/// how many of Jump To's rows Go to shows over the results
+pub const GO_TO: usize = 4;
 /// each chip by its place in the row; the open chip's menu, its rows from `A_SEARCH_MENU + 1`; the list beside it, its
 /// rows from `A_SEARCH_BESIDE + 1`, up to `A_SEARCH_END`
 pub const A_SEARCH_CHIP: u64 = 64_500;
@@ -56,9 +73,8 @@ const SECTION_GAP: f32 = 27.5;
 const HEADING_UNDER: f32 = 5.5;
 /// a file result's picture (SearchResultsView's Files rows)
 const THUMB: f32 = 36.;
-/// the chips' row fades out over its last 20 pt (Tokens.swift `fadesAtTrailingEdge`); a chip's hover target is at least
-/// 24 pt tall (`hoverTarget`), its icons the small scale of its words (`.imageScale(.small)`)
-const CHIP_FADE: f32 = 20.;
+/// a chip's hover target is at least 24 pt tall (`hoverTarget`), its icons the small scale of its words
+/// (`.imageScale(.small)`)
 const CHIP_TARGET: f32 = 24.;
 const CHIP_ICON: f32 = 0.8;
 /// a chip's menu: a row's height, its width at least, and the list beside it at most this tall before it scrolls
@@ -67,6 +83,35 @@ const MENU_MIN: f32 = 160.;
 const MENU_MAX: f32 = 320.;
 /// a click outside a chip's menu closes it; on its own chip, that click doesn't open it again
 const MENU_REOPEN: Duration = Duration::from_millis(300);
+/// a Go to row: its face or symbol, in from the column's picked-row inset and round its words, its corners
+const GO_MARK: f32 = 20.;
+const GO_X: f32 = 8.;
+const GO_Y: f32 = 5.;
+const GO_RADIUS: f32 = 7.;
+/// the key line's words: apart, and the key each names (the last is Keyboard Shortcuts', as keys.toml has it)
+const KEYS_GAP: f32 = 14.;
+const KEY_LINE: [&str; 3] = ["\u{2191}\u{2193} move", "\u{21A9} open", "esc clear"];
+
+/// the bar's prompt, and its label for VoiceOver
+pub const PROMPT: &str = "Jump to or search";
+
+/// Where the bar is: centred in the band over the thread (or a screen's toolbar), or at the top of the list column
+/// while several panels are up in the window's header with no band over them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BarAt {
+    Band,
+    Column,
+}
+
+/// Go to's rows for what's typed: the top `GO_TO` of what Jump To lists for the words without their filters (none for
+/// filters alone).
+pub fn go_rows(b: &dyn Board, query: &str) -> Vec<Item> {
+    let words = text(query);
+    if words.is_empty() {
+        return vec![];
+    }
+    super::jump::items(b, &words).into_iter().take(GO_TO).collect()
+}
 
 /// One result: a task, a thread with its best post, or a file.
 #[derive(Clone, Debug, PartialEq)]
@@ -113,8 +158,14 @@ pub struct Search {
     pub failed: Option<(String, bool)>,
     /// the picked result, through every section
     pub picked: Option<usize>,
+    /// Go to's rows for the words (Jump To's top `GO_TO`), and the one the keys are on (then no result is picked)
+    pub go: Vec<Item>,
+    pub go_at: Option<usize>,
     /// ↩ in the field before the board answered: the top row opens once it does
     pub open_when_answered: bool,
+    /// where the keys were before ⌘K put them in the bar (the reply box, a screen, the window's own handle and the part
+    /// it had them in): Esc on an empty bar gives them back there
+    back: Option<(Option<FocusHandle>, Area)>,
     pub lines: Vec<Line>,
     pub list: ListState,
     /// the result under the pointer
@@ -129,7 +180,7 @@ pub struct Search {
 
 impl Search {
     pub fn new(window: &mut Window, cx: &mut Context<Root>) -> Search {
-        let field = cx.new(|cx| TextInput::new(cx, "Search the board").plain());
+        let field = cx.new(|cx| TextInput::new(cx, PROMPT).plain());
         cx.subscribe_in(&field, window, |r: &mut Root, _, _: &Changed, _, cx| r.search_typed(cx)).detach();
         cx.subscribe_in(&field, window, |r: &mut Root, _, _: &Escaped, window, cx| r.search_escape(window, cx)).detach();
         Search {
@@ -139,7 +190,10 @@ impl Search {
             shown_for: String::new(),
             failed: None,
             picked: None,
+            go: vec![],
+            go_at: None,
             open_when_answered: false,
+            back: None,
             lines: vec![],
             list: ListState::new(0, ListAlignment::Top, px(300.)),
             hovered: None,
@@ -182,6 +236,8 @@ impl Search {
         self.shown_for.clear();
         self.failed = None;
         self.picked = None;
+        self.go.clear();
+        self.go_at = None;
         self.open_when_answered = false;
         self.lines.clear();
         self.list.reset(0);
@@ -213,6 +269,10 @@ impl Root {
             cx.notify();
             return;
         }
+        // Go to's rows at once, from what's here; new words pick from the top again
+        self.search.go = go_rows(&*self.board.borrow(), &q);
+        self.search.go_at = None;
+        self.search.picked = None;
         self.search.asked = q;
         self.search.open_when_answered = false;
         self.search.pause = Some(cx.spawn(async move |this, cx| {
@@ -244,6 +304,11 @@ impl Root {
             return;
         }
         let (hits, load) = found(&*self.board.borrow(), &q);
+        // the board moved: Go to's rows again (the keys stay on the row they were on, while it's there)
+        self.search.go = go_rows(&*self.board.borrow(), &q);
+        if self.search.go_at.is_some_and(|g| g >= self.search.go.len()) {
+            self.search.go_at = None;
+        }
         if let Some(hits) = hits {
             self.search.set_hits(hits);
             self.search.shown_for = q;
@@ -269,6 +334,7 @@ impl Root {
             return;
         }
         self.search.field.update(cx, |f, cx| f.set_text(&words, cx));
+        self.search.go = go_rows(&*self.board.borrow(), &words);
         self.search.asked = words;
         self.search_send(cx);
         // POINTMAN_NEXT_SEARCH_MENU=from, in or date, and :more or :robots: that chip's menu open too, and the list beside it
@@ -289,10 +355,18 @@ impl Root {
         cx.notify();
     }
 
-    /// ⌘F, or / in the sidebar or the list: the field takes the keys, its words selected, the sidebar shown.
+    /// ⌘K or ⌘F, or / in the sidebar, the list or the posts: the bar takes the keys, its words selected (↩ goes to Go
+    /// to's first row again).
     pub(super) fn search_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.sidebar_shown = true;
+        self.search.go_at = None;
+        if !self.search.go.is_empty() {
+            self.search.picked = None;
+        }
         let field = self.search.field.clone();
+        let here = window.focused(cx);
+        if here.as_ref() != Some(&field.focus_handle(cx)) {
+            self.search.back = Some((here, self.area));
+        }
         field.update(cx, |f, cx| {
             let n = f.value().len();
             f.select(0..n, cx);
@@ -301,12 +375,22 @@ impl Root {
         cx.notify();
     }
 
-    /// ↓ in the field: the results take the keys, on the picked row or the top one.
+    /// The bar takes the keys back from the column (↑ from its top row, Esc, /): the row they were on stays picked.
+    fn search_back_to_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.go_at = None;
+        let field = self.search.field.clone();
+        window.focus(&field.focus_handle(cx));
+    }
+
+    /// ↓ in the bar: the column takes the keys on its top row: Go to's first, else the picked result or the top one.
     fn search_take_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.searching() {
             return;
         }
-        if self.search.picked.is_none() && !self.search.rows().is_empty() {
+        if !self.search.go.is_empty() {
+            self.search.go_at = Some(0);
+            self.search.picked = None;
+        } else if self.search.picked.is_none() && !self.search.rows().is_empty() {
             self.search.picked = Some(0);
         }
         self.area = Area::List;
@@ -314,9 +398,62 @@ impl Root {
         cx.notify();
     }
 
-    /// ↩ in the field: the results take the keys and the top row opens, now or once the board answers what's typed.
+    /// The column's rows in the keys' order, Go to's then the results: where the keys are, if on one.
+    fn search_at(&self) -> Option<usize> {
+        let s = &self.search;
+        s.go_at.or(s.picked.map(|p| s.go.len() + p))
+    }
+
+    /// ↓ or ↑ in the column: the next row or the one before, from Go to's last into the results and back.
+    fn search_step(&mut self, down: bool) {
+        let (g, n) = (self.search.go.len(), self.search.rows().len());
+        if g + n == 0 {
+            return;
+        }
+        let to = match (self.search_at(), down) {
+            (None, _) => 0,
+            (Some(at), true) => (at + 1).min(g + n - 1),
+            (Some(at), false) => at.saturating_sub(1),
+        };
+        if to < g {
+            self.search.go_at = Some(to);
+            self.search.picked = None;
+        } else {
+            self.search.go_at = None;
+            self.search_pick(to - g);
+        }
+    }
+
+    /// Goes where Go to's row says, as Jump To did: the bar empties first, so the place's list is back for where it
+    /// went (a result, by contrast, opens beside what the search found).
+    pub fn search_go(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(item) = self.search.go.get(ix).cloned() {
+            self.search_go_item(&item, window, cx);
+        }
+    }
+
+    pub(super) fn search_go_item(&mut self, item: &Item, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.field.update(cx, |f, cx| f.set_text("", cx));
+        self.search.clear();
+        self.search.back = None;
+        self.open_jump_item(item, window, cx);
+    }
+
+    /// VoiceOver's press on a Go to row: it goes on the next draw, where there's a window (root.rs's `jump_deferred`).
+    pub(super) fn search_go_press(&mut self, id: u64) -> bool {
+        let Some(item) = id.checked_sub(A_SEARCH_GO + 1).and_then(|i| self.search.go.get(i as usize)).cloned() else { return false };
+        self.jump_deferred = Some(item);
+        true
+    }
+
+    /// ↩ in the bar: Go to's first row, as Jump To's ↩ went to its first; with no Go to, the results take the keys and
+    /// the top one opens, now or once the board answers what's typed.
     fn search_return(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.searching() {
+            return;
+        }
+        if !self.search.go.is_empty() {
+            self.search_go(0, window, cx);
             return;
         }
         self.area = Area::List;
@@ -334,7 +471,8 @@ impl Root {
         cx.notify();
     }
 
-    /// ⎋ in the field: its words go, and the place's list is back; with none, the keys go back to the sidebar.
+    /// ⎋ in the field: its words go, and the place's list is back; with none, the keys go back where they were before
+    /// ⌘K put them in the bar (the sidebar, when that's not known).
     pub(super) fn search_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // a chip's menu open: ⎋ closes it first, as a menu's
         if self.search.chip_menu.is_some() {
@@ -344,8 +482,9 @@ impl Root {
         }
         let empty = self.search.field.read(cx).value().is_empty();
         if empty {
-            self.area = Area::Sidebar;
-            window.focus(&self.focus);
+            let (handle, area) = self.search.back.take().unwrap_or((None, Area::Sidebar));
+            self.area = area;
+            window.focus(&handle.unwrap_or_else(|| self.focus.clone()));
         } else {
             self.search.field.update(cx, |f, cx| f.set_text("", cx));
             self.search.clear();
@@ -382,30 +521,21 @@ impl Root {
                 _ => false,
             });
         }
-        if !self.searching() || self.area != Area::List || self.shows_view() || !self.focus.is_focused(window) {
+        // the column's rows have the keys (it's there beside a screen of its own too, while searching)
+        if !self.searching() || self.area != Area::List || !self.focus.is_focused(window) {
             return None;
         }
-        let n = self.search.rows().len();
-        let picked = self.search.picked;
         match (ks.key.as_str(), plain) {
-            ("down" | "j", true) => self.search_pick(picked.map_or(0, |p| (p + 1).min(n.saturating_sub(1)))),
-            ("up" | "k", true) => match picked {
-                // ↑ from the top row: back to the field, as the Mac's list hands it back
-                Some(0) | None if ks.key == "up" => {
-                    let field = self.search.field.clone();
-                    window.focus(&field.focus_handle(cx));
-                }
-                _ => self.search_pick(picked.map_or(0, |p| p.saturating_sub(1))),
+            ("down" | "j", true) => self.search_step(true),
+            // ↑ from the top row: back to the bar, as the Mac's list hands it back
+            ("up", true) if self.search_at().is_none_or(|at| at == 0) => self.search_back_to_bar(window, cx),
+            ("up" | "k", true) => self.search_step(false),
+            ("enter" | "l" | "right", true) => match (self.search.go_at, self.search.picked) {
+                (Some(g), _) => self.search_go(g, window, cx),
+                (None, Some(p)) => self.search_open(p, cx),
+                (None, None) => {}
             },
-            ("enter" | "l" | "right", true) => {
-                if let Some(p) = picked {
-                    self.search_open(p, cx);
-                }
-            }
-            ("escape", true) | ("/", true) => {
-                let field = self.search.field.clone();
-                window.focus(&field.focus_handle(cx));
-            }
+            ("escape", true) | ("/", true) => self.search_back_to_bar(window, cx),
             _ => return None,
         }
         cx.notify();
@@ -502,25 +632,45 @@ impl Root {
 
     // ---- drawing
 
-    /// The field at the sidebar's top, under its toolbar (the Mac's sidebar search field): a capsule on the sidebar's
-    /// card, in from its sides as its rows' picks are, the magnifying glass, "Search the board"; ✕ while it has words.
-    pub(super) fn search_field_element(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    /// The ⌘K bar: a capsule in the search field's fill with a hairline round it, the magnifying glass, "Jump to or
+    /// search", and ⌘K's keycap at its end while it's empty (✕ while it has words). In the band it's centred, at most
+    /// `SEARCH_BAR_W` wide, clear of the band's ends (the thread's More); at the top of the list column it's the column's
+    /// width, in from its sides. A click anywhere on it gives it the keys.
+    pub(super) fn search_bar_element(&self, at: BarAt, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let has_words = !self.search.field.read(cx).value().is_empty();
-        div()
-            .flex_none()
-            .mx(pt(Shell::ROW_INSET))
-            .my(pt(Shell::SEARCH_FIELD_Y))
-            .h(pt(Shell::SEARCH_FIELD))
-            .px(pt(Shell::SEARCH_FIELD_X))
+        let keys = self.keys.keys("go.jump").first().map(|k| k.symbol()).unwrap_or_else(|| "\u{2318}K".into());
+        let bar = div()
+            .id(match at {
+                BarAt::Band => "search-bar",
+                BarAt::Column => "search-bar-column",
+            })
+            .relative()
+            .h(pt(Shell::SEARCH_BAR))
+            .px(pt(Shell::SEARCH_FIELD_X + 2.))
             .flex()
             .items_center()
             .gap(pt(Shell::SEARCH_FIELD_GAP))
             .rounded_full()
             .bg(alpha(p.highlight, Fill::SEARCH_FIELD.of(p)))
-            .relative()
+            .border_1()
+            .border_color(alpha(p.edge, Fill::SEARCH_BAR_EDGE))
+            .cursor_text()
             .child(track(&self.rects, A_SEARCH_FIELD))
             .child(icon("magnifyingglass").size(TypeStyle::Body.size()).color(p.dim))
             .child(div().flex_1().min_w_0().typed(TypeStyle::Body, p).text_color(p.text).child(self.search.field.clone()))
+            .when(!has_words, |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .px(pt(Space::XS + 2.))
+                        .rounded(pt(Radius::CHIP))
+                        .bg(alpha(p.highlight, Fill::KEYCAP))
+                        .typed(TypeStyle::Caption, p)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.dim)
+                        .child(keys),
+                )
+            })
             .when(has_words, |d| {
                 d.child(
                     div()
@@ -529,6 +679,7 @@ impl Root {
                         .cursor_pointer()
                         .child(icon("xmark.circle.fill").size(TypeStyle::Body.size()).color(p.dim))
                         .on_click(cx.listener(|r, _, window, cx| {
+                            cx.stop_propagation();
                             r.search.field.update(cx, |f, cx| f.set_text("", cx));
                             r.search.clear();
                             let field = r.search.field.clone();
@@ -537,11 +688,136 @@ impl Root {
                         })),
                 )
             })
+            .on_click(cx.listener(|r, _, window, cx| {
+                let field = r.search.field.clone();
+                if !field.focus_handle(cx).is_focused(window) {
+                    r.search.go_at = None;
+                    window.focus(&field.focus_handle(cx));
+                    cx.notify();
+                }
+            }));
+        match at {
+            BarAt::Band => div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(pt(Shell::SEARCH_BAR_ROOM))
+                .right(pt(Shell::SEARCH_BAR_ROOM))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(bar.w(pt(Shell::SEARCH_BAR_W)).min_w_0().flex_shrink())
+                .into_any_element(),
+            BarAt::Column => div()
+                .flex_none()
+                .w_full()
+                .px(pt(Shell::SEARCH_BAR_X))
+                .pb(pt(Shell::SEARCH_BAR_Y))
+                .child(bar.w_full())
+                .into_any_element(),
+        }
+    }
+
+    /// Go to, over the chips: its heading, then its rows (a face for a person or a DM, else the kind's symbol; the words,
+    /// then where or what it is, an action's keys). The row the keys are on has the accent; with the keys in the bar,
+    /// its first row has the accent's tint and ↩, for that's where ↩ goes.
+    fn search_go_element(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let s = &self.search;
+        if s.go.is_empty() {
+            return None;
+        }
+        let (channels, me, people) = {
+            let b = self.board.borrow();
+            (b.channels(), b.me(), b.members())
+        };
+        let rows = s.go.iter().enumerate().map(|(pos, item)| {
+            let keys_here = s.go_at == Some(pos);
+            let next = keys_here || (s.go_at.is_none() && s.picked.is_none() && pos == 0);
+            let detail = match &item.target {
+                super::jump::Target::Action(id) => self.keys.keys(id).first().map(|k| k.symbol()).unwrap_or_default(),
+                _ => item.detail.clone(),
+            };
+            let ink = if keys_here { p.ink } else { p.text };
+            let quiet = if keys_here { alpha(p.ink, 0.8) } else { p.dim };
+            let it = item.clone();
+            div()
+                .id(("search-go", pos))
+                .relative()
+                .flex()
+                .items_center()
+                .gap(pt(Space::S + 1.))
+                .mx(pt(GO_X))
+                .px(pt(GO_X))
+                .py(pt(GO_Y))
+                .rounded(pt(GO_RADIUS))
+                .cursor_pointer()
+                .typed(TypeStyle::Body, p)
+                .text_color(ink)
+                .when(keys_here, |d| d.bg(p.accent))
+                .when(next && !keys_here, |d| d.bg(alpha(p.accent, Fill::CHIP)))
+                .when(!next, |d| d.hover(|d| d.bg(alpha(p.text, Fill::HOVER_TARGET))))
+                .child(track(&self.rects, A_SEARCH_GO + 1 + pos as u64))
+                .child(super::jump::mark(item, GO_MARK, if keys_here { p.ink } else { p.dim }, (&channels, &me, &people), p))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_baseline()
+                        .gap(pt(Space::S))
+                        .child(div().min_w_0().truncate().child(item.title.clone()))
+                        .child(div().flex_none().typed(TypeStyle::Callout, p).text_color(quiet).child(detail)),
+                )
+                .when(next, |d| d.child(div().flex_none().typed(TypeStyle::Callout, p).font_weight(FontWeight::SEMIBOLD).text_color(quiet).child("\u{21A9}")))
+                .on_click(cx.listener(move |r, _, window, cx| r.search_go_item(&it, window, cx)))
+        });
+        Some(
+            div()
+                .flex_none()
+                .relative()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(pt(1.))
+                .pb(pt(Space::S))
+                .child(track(&self.rects, A_SEARCH_GO))
+                .child(div().px(pt(ROW_LEAD)).pt(pt(Space::S)).pb(pt(Space::XS)).typed(TypeStyle::Caption, p).font_weight(FontWeight::SEMIBOLD).text_color(p.dim).child("Go to"))
+                .children(rows)
+                .into_any_element(),
+        )
+    }
+
+    /// The key line at the column's foot, in the bar's tint with a line over it (Jump To's sheet had one): ↑↓ move, ↩
+    /// open, esc clear, and Keyboard Shortcuts' keys for every key. It wraps rather than cut a word off.
+    fn search_keys_element(&self, p: &Palette) -> AnyElement {
+        let every = self.keys.keys("view.shortcuts").first().map(|k| format!("{} every key", k.symbol())).unwrap_or_else(|| "\u{2318}/ every key".into());
+        let caption = |words: String| div().flex_none().whitespace_nowrap().typed(TypeStyle::Caption, p).font_weight(FontWeight::MEDIUM).text_color(p.dim).child(words);
+        div()
+            .relative()
+            .flex_none()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .gap_x(pt(KEYS_GAP))
+            .px(pt(ROW_LEAD))
+            .py(pt(Space::S))
+            .border_t_1()
+            .border_color(p.edge)
+            .bg(alpha(p.highlight, Fill::BAR.of(p)))
+            .child(track(&self.rects, A_SEARCH_KEYS))
+            .children(KEY_LINE.iter().map(|w| caption(w.to_string())))
+            .child(caption(every))
             .into_any_element()
     }
 
-    /// The middle column under its toolbar while searching: the filter chips, a failed refresh over what's shown, then
-    /// the results in their sections, or why there are none.
+    /// The key line's words for VoiceOver.
+    pub fn search_keys_words(&self) -> String {
+        let every = self.keys.keys("view.shortcuts").first().map(|k| k.symbol()).unwrap_or_else(|| "\u{2318}/".into());
+        format!("Keys: up and down arrows move, Return opens, Escape clears, {every} shows every key")
+    }
+
+    /// The middle column under its toolbar while searching: Go to, the filter chips, a failed refresh over what's shown,
+    /// then the results in their sections, or why there are none, and the key line.
     pub(super) fn search_column(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
         let me = cx.entity();
@@ -562,45 +838,35 @@ impl Root {
             .w_full()
             .flex()
             .flex_col()
+            .children(self.search_go_element(&p, cx))
             .child(self.search_chips(&p, cx))
             .children(s.hits.as_ref().and(s.failed.as_ref()).map(|(why, offline)| self.search_stale(&p, why, *offline, cx)))
             .child(div().flex_1().min_h_0().w_full().child(body))
+            .child(self.search_keys_element(&p))
             .into_any_element()
     }
 
-    /// SearchChips over the results (SearchResultsView's top inset, 8 pt over and under it): the chips in a row 8 pt
-    /// apart, in from the column's sides as the rows' words are, scrolling sideways and fading out at its end, so one
-    /// past the column's edge reads as more to scroll to rather than a chip cut off mid-word. In the bar's tint, as the
-    /// toolbar over it is (`.background(.bar)`), and the fade ends in it.
+    /// SearchChips over the results (SearchResultsView's top inset, 8 pt over and under it): the chips 8 pt apart, in
+    /// from the column's sides as the rows' words are, onto as many lines as they need: a chip is never cut off, and one
+    /// wider than the column on its own ends its words in "…". In the bar's tint, as the toolbar over it is
+    /// (`.background(.bar)`).
     fn search_chips(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let members = self.board.borrow().members();
         let row: Vec<AnyElement> =
             chips(&self.search.asked).into_iter().enumerate().map(|(i, c)| self.search_chip_element(i, c, &members, p, cx)).collect();
-        let bar = Fill::BAR.of(p);
-        let end = over(p.top, p.highlight, bar);
         div()
+            .id("search-chips")
             .relative()
             .flex_none()
             .w_full()
-            .bg(alpha(p.highlight, bar))
+            .bg(alpha(p.highlight, Fill::BAR.of(p)))
             .py(pt(Space::S))
-            .child(
-                div()
-                    .id("search-chips")
-                    .w_full()
-                    .flex()
-                    .overflow_x_scroll()
-                    .child(div().flex_none().flex().items_center().gap(pt(Space::S)).px(pt(ROW_LEAD)).children(row)),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .right_0()
-                    .w(pt(CHIP_FADE))
-                    .bg(linear_gradient(90., linear_color_stop(alpha(end, 0.), 0.), linear_color_stop(end, 1.))),
-            )
+            .px(pt(ROW_LEAD))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(pt(Space::S))
+            .children(row)
             .into_any_element()
     }
 
@@ -617,6 +883,7 @@ impl Root {
         let ink = if on { p.accent } else { p.text };
         let small = TypeStyle::Callout.size() * CHIP_ICON;
         let label = div()
+            .min_w_0()
             .flex()
             .items_center()
             .gap(pt(Space::XS))
@@ -628,7 +895,7 @@ impl Root {
             .text_color(ink)
             .whitespace_nowrap()
             .child(icon(symbol).size(small).color(ink))
-            .child(title)
+            .child(div().min_w_0().truncate().child(title))
             .when(on, |d| d.child(icon("xmark").size(small).weight(FontWeight::SEMIBOLD).color(ink)))
             .when(!on && opens, |d| d.child(icon("chevron.down").size(small).color(ink)));
         let hover = alpha(p.text, Fill::HOVER_TARGET);
@@ -636,6 +903,7 @@ impl Root {
             .id(chip.id())
             .relative()
             .flex_none()
+            .max_w_full()
             .min_h(pt(CHIP_TARGET))
             .flex()
             .items_center()
@@ -921,12 +1189,14 @@ impl Root {
     pub(super) fn search_sig(&self) -> String {
         let s = &self.search;
         format!(
-            "{}|{}|{}|{:?}|{:?}|{:?}|{}|{:?}|{:?}|{:?}",
+            "{}|{}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{}|{:?}|{:?}|{:?}",
             s.asked,
             s.shown_for,
             s.rows().len(),
             s.failed,
             s.picked,
+            s.go,
+            s.go_at,
             s.hovered,
             now() / 60,
             self.area,
@@ -1570,6 +1840,20 @@ mod tests {
         assert_eq!(root.read_with(cx, |r, _| r.current_thread()), Some(thread), "its thread opens");
         root.update_in(cx, |r, window, cx| r.search_escape(window, cx));
         assert!(root.read_with(cx, |r, cx| !r.searching() && r.search.field.read(cx).value().is_empty()), "⎋ empties the field");
+    }
+
+    /// Go to's rows are the top of what Jump To finds for the words without their filters: a thread's title is its
+    /// thread first, a task's ref typed whole its task, at most `GO_TO` of them; filters alone find nothing to go to.
+    #[test]
+    fn go_to_is_the_top_of_what_jump_to_finds_for_the_words() {
+        use super::super::jump::Target;
+        let b = next_board::fixture();
+        let b = b.borrow();
+        assert_eq!(go_rows(&*b, "planning").first().map(|i| i.target.clone()), Some(Target::Thread("thr_28818".into())));
+        assert_eq!(go_rows(&*b, "vel-44 from:@james").first().map(|i| i.target.clone()), Some(Target::Task("VEL-44".into())));
+        assert!(go_rows(&*b, "release").len() <= GO_TO && !go_rows(&*b, "release").is_empty());
+        assert!(go_rows(&*b, "from:@james has:file").is_empty(), "filters alone: nowhere to go");
+        assert!(!go_rows(&*b, "search").iter().any(|i| i.target == Target::Action("go.search".into())), "not Search the Board: the bar searches");
     }
 
     #[test]
