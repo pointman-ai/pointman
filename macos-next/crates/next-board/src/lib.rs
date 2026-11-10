@@ -1305,6 +1305,12 @@ pub trait Board {
     fn task_posts(&self, _task: &str) -> Option<Vec<(Post, String)>> {
         None
     }
+
+    /// A permission card's Approve, signed by this device (ApprovePermission, `permission.add`), or its Not now
+    /// (DeclinePermission, unsigned), as Swift's PermissionCard. A session question's option is `answer_ask`'s.
+    fn decide_permission(&mut self, _post: &str, _approve: bool) -> Result<(), String> {
+        Err(writes::CANT.into())
+    }
 }
 
 /// The fixture's `app.sidebar.items`: every row Next's sidebar has (Next's own `traces`, `files`, `terminals` and
@@ -2900,6 +2906,10 @@ impl Board for FixtureBoard {
 
     fn task_posts(&self, task: &str) -> Option<Vec<(Post, String)>> {
         self.posts_about(task)
+    }
+
+    fn decide_permission(&mut self, post: &str, approve: bool) -> Result<(), String> {
+        self.fixture_decide(post, approve)
     }
 }
 

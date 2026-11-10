@@ -104,12 +104,26 @@ fn still(st: &State, post: &str, made: &Post) -> bool {
     find(st, post).is_some_and(|(_, p)| p == *made)
 }
 
+/// Whether the post asks a session's question (answered on its machine, not in its thread).
+pub(crate) fn is_question(shared: &Shared, post: &str) -> bool {
+    use next_board::pb::__buffa::oneof::ask::Kind;
+    find(&shared.state.lock().unwrap(), post).is_some_and(|(_, p)| matches!(posts::ask_of(&p).and_then(|a| a.kind.as_ref()), Some(Kind::Question(_))))
+}
+
 /// Its thread, for the board's lock (`LiveBoard::withheld`): the main stream's or a side thread's.
 pub(crate) fn thread_of(shared: &Shared, post: &str) -> Option<String> {
     find(&shared.state.lock().unwrap(), post).map(|(t, _)| t)
 }
 
 pub(crate) fn answer(shared: &Arc<Shared>, client: &Client, post: &str, choice: Option<i32>, text: Option<&str>) -> Result<(), String> {
+    // a session's question: its option's key, signed (`answer_question`)
+    let question = {
+        let st = shared.state.lock().unwrap();
+        find(&st, post).and_then(|(_, p)| choice.and_then(|n| posts::question_answer(&p, n)))
+    };
+    if let Some(q) = question {
+        return answer_question(shared, client, post, q);
+    }
     let (was, now, write) = {
         let mut st = shared.state.lock().unwrap();
         let me = me_ref(&st);
@@ -146,6 +160,104 @@ pub(crate) fn answer(shared: &Arc<Shared>, client: &Client, post: &str, choice: 
                 show(st, &p2, Some(&posts::with_ask(&cur, ask)));
             }
         }),
+    });
+    Ok(())
+}
+
+/// This Mac's device key while it's in (your machines take what it signs); None: there's none to sign with.
+fn signer(shared: &Shared) -> Option<next_device::DeviceKey> {
+    matches!(*shared.device.lock().unwrap(), Some(next_board::DeviceState::In)).then(|| shared.key.lock().unwrap().clone()).flatten()
+}
+
+/// The workspace calls are made in (GetMe's first), which a signature names.
+fn workspace(client: &Client) -> Result<String, String> {
+    let me: Value = call(client, "GetMe", json!({}))?;
+    me["me"]["workspaces"][0]["id"].as_str().filter(|w| !w.is_empty()).map(str::to_string).ok_or_else(|| "You're in no workspace here.".into())
+}
+
+/// `fields` signed by `key` for `machine` in the caller's workspace, as a request carries it (SignedPayload.make).
+fn sign(client: &Client, key: &next_device::DeviceKey, machine: &str, fields: &[(&str, Value)]) -> Result<Value, String> {
+    let ws = workspace(client)?;
+    let payload = next_device::payload(&ws, Some(machine), fields, next_device::now(), &next_device::nonce());
+    Ok(key.sign(&payload).map_err(|e| e.to_string())?.json())
+}
+
+/// A session's question answered with an option's key (AnswerQuestion, Swift's QuestionCard): signed by this Mac's
+/// device when it's in and the question names its pane and machine, else unsigned, as Swift's. Shown answered with
+/// the option's words at once; one core turns down goes back, saying why.
+fn answer_question(shared: &Arc<Shared>, client: &Client, post: &str, q: posts::QuestionAnswer) -> Result<(), String> {
+    let (was, made, write) = {
+        let mut st = shared.state.lock().unwrap();
+        let me = me_ref(&st);
+        let (_, was) = find(&st, post).ok_or("That post isn't loaded here")?;
+        let made = posts::decided(&was, true, Some(&q.label), &me).ok_or_else(|| posts::why_not(&was))?;
+        show(&mut st, post, Some(&made));
+        let write = st.post_writes.hold(post, Shown::Now(made.clone()));
+        (was, made, write)
+    };
+    shared.changed();
+    let key = signer(shared);
+    let (p1, p2) = (post.to_string(), post.to_string());
+    send_work(shared, client, Work::Run {
+        run: Box::new(move |_, c| {
+            let signed = match (&key, &q.machine, &q.pane) {
+                (Some(k), Some(m), Some(_)) => Some(sign(c, k, m, &posts::answer_fields(&q))?),
+                _ => None,
+            };
+            call(c, "AnswerQuestion", posts::question_request(&q, signed))
+        }),
+        back: Box::new(move |st, e| {
+            st.post_writes.release(&p1, write);
+            if still(st, &p1, &made) {
+                show(st, &p1, Some(&was));
+            }
+            Some(format!("{}: {}", posts::ANSWER_REFUSED, words(e)))
+        }),
+        took: Box::new(move |st, _| st.post_writes.release(&p2, write)),
+    });
+    Ok(())
+}
+
+/// A permission card's Approve (ApprovePermission, `permission.add` signed by this Mac's device) or Not now
+/// (DeclinePermission, unsigned), as Swift's PermissionCard. Approve with no device that's in changes nothing and says
+/// so. Shown decided at once; core's `permission.updated` brings how it went (added, or the node's refusal).
+pub(crate) fn decide(shared: &Arc<Shared>, client: &Client, post: &str, approve: bool) -> Result<(), String> {
+    let key = signer(shared);
+    if approve && key.is_none() {
+        return Err(posts::NO_KEY.into());
+    }
+    let (was, made, write, perm) = {
+        let mut st = shared.state.lock().unwrap();
+        let me = me_ref(&st);
+        let (_, was) = find(&st, post).ok_or("That post isn't loaded here")?;
+        let perm = posts::open_permission(&was).ok_or_else(|| posts::why_not(&was))?;
+        let made = posts::decided(&was, approve, None, &me).ok_or_else(|| posts::why_not(&was))?;
+        show(&mut st, post, Some(&made));
+        let write = st.post_writes.hold(post, Shown::Now(made.clone()));
+        (was, made, write, perm)
+    };
+    shared.changed();
+    let machine = perm.machine.as_option().map(|m| m.name.clone()).unwrap_or_default();
+    let (p1, p2) = (post.to_string(), post.to_string());
+    send_work(shared, client, Work::Run {
+        run: Box::new(move |_, c| match key.filter(|_| approve) {
+            Some(k) => {
+                if machine.is_empty() {
+                    return Err("the card doesn't say which machine it's for".into());
+                }
+                let signed = sign(c, &k, &machine, &posts::approve_fields(&perm))?;
+                call(c, "ApprovePermission", posts::permission_request(&perm, Some(signed)))
+            }
+            None => call(c, "DeclinePermission", posts::permission_request(&perm, None)),
+        }),
+        back: Box::new(move |st, e| {
+            st.post_writes.release(&p1, write);
+            if still(st, &p1, &made) {
+                show(st, &p1, Some(&was));
+            }
+            Some(format!("{}: {}", if approve { posts::APPROVE_REFUSED } else { posts::DECLINE_REFUSED }, words(e)))
+        }),
+        took: Box::new(move |st, _| st.post_writes.release(&p2, write)),
     });
     Ok(())
 }
@@ -592,6 +704,151 @@ mod tests {
         assert_eq!(names(&b), ["spawn", "pin"], "the last list meanwhile");
         until("read again", || names(&b) == ["despawn", "pin"]);
         assert_eq!(c.listed.load(Ordering::SeqCst), 2);
+    }
+
+    /// A stand-in core with a session's question (post_5, asked in mac-m4's pane w1:p2) and a permission (post_6, a
+    /// rule for mac-m4) in thr_9; `refuse` turns their answers down.
+    fn signed_core(refuse: Arc<AtomicBool>) -> (String, next_device::stand_in::Seen) {
+        next_device::stand_in::core_parallel(move |method, path, _| {
+            let (route, _) = path.split_once('?').unwrap_or((path, ""));
+            match (method, route) {
+                ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                ("GET", "/v1/workspaces/ws_1/channels") => (200, json!({"channels": [{"id": "ch_2", "kind": "KIND_CHANNEL", "name": "pm-velocity"}]})),
+                ("GET", "/v1/workspaces/ws_1/threads") => (200, json!({"threads": [{"id": "thr_9", "title": "Planning", "channel": {"id": "ch_2"}}]})),
+                ("GET", "/v1/workspaces/ws_1/posts") => (200, json!({"posts": [
+                    {"id": "post_6", "thread": {"id": "thr_9"}, "author": {"id": "mem_370", "name": "patchbay"}, "blocks": [{"ask": {"state": "STATE_OPEN",
+                        "permission": {"id": "perm_3", "rule": "Bash(cargo build:*)", "list": "permissions.allow", "machine": {"id": "machine_1", "name": "mac-m4"},
+                                       "file": "~/.claude/settings.json", "why": "builds"}}}]},
+                    {"id": "post_5", "thread": {"id": "thr_9"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [{"ask": {"state": "STATE_OPEN",
+                        "question": {"id": "q_4", "text": "Run it?", "options": [{"key": "1", "label": "Yes"}, {"key": "esc", "label": "No"}],
+                                     "machine": {"id": "machine_1", "name": "mac-m4"}, "pane": "w1:p2"}}}]}]})),
+                ("POST", r) if r.contains("/questions/") || r.contains("/permissions/") => {
+                    std::thread::sleep(Duration::from_millis(100));
+                    if refuse.load(Ordering::SeqCst) {
+                        return (409, json!({"error": {"code": "conflict", "message": "decided already"}}));
+                    }
+                    (200, json!({}))
+                }
+                _ => (200, json!({})),
+            }
+        })
+    }
+
+    /// The board on `signed_core`, with this Mac's device key in (Some) or none.
+    fn signed_board(key: Option<next_device::DeviceKey>, writes: Writes) -> (LiveBoard, next_device::stand_in::Seen, Arc<AtomicBool>) {
+        let refuse = Arc::new(AtomicBool::new(false));
+        let (url, seen) = signed_core(refuse.clone());
+        let b = LiveBoard::open(&url, "tok").with_writes(writes);
+        until("the first load", || b.loaded());
+        b.threads("ch_2");
+        until("the channel's threads", || b.threads("ch_2").len() == 1);
+        b.posts("thr_9");
+        until("the thread's posts", || b.posts("thr_9").len() == 2);
+        // in, as register_device leaves it once core says so (after the load, which reads this Mac's device)
+        if let Some(k) = key {
+            *b.shared.key.lock().unwrap() = Some(k);
+            *b.shared.device.lock().unwrap() = Some(next_board::DeviceState::In);
+        }
+        (b, seen, refuse)
+    }
+
+    /// A stand-in device key, and its public half to check signatures with.
+    fn device() -> (next_device::DeviceKey, Vec<u8>) {
+        let signer = Arc::new(next_device::stand_in::StandIn::new());
+        let public = signer.public_key_bytes();
+        (next_device::DeviceKey::new(signer), public)
+    }
+
+    /// The signature a request carries, checked as the node checks it (over "pointman-sig-v1\n" + payload), and its
+    /// payload as JSON.
+    fn signed_payload(req: &Value, public: &[u8], fp: &str) -> Value {
+        use base64::Engine;
+        let s = &req["signed"];
+        assert_eq!(s["device"].as_str(), Some(fp), "signed by this Mac's device");
+        let payload = s["payload"].as_str().expect("a payload");
+        let sig = base64::engine::general_purpose::STANDARD.decode(s["signature"].as_str().unwrap()).unwrap();
+        assert!(next_device::stand_in::verify(public, format!("{}{payload}", next_device::DOMAIN).as_bytes(), &sig), "a good signature");
+        serde_json::from_str(payload).unwrap()
+    }
+
+    /// VEL-83: a session's option answered from Next goes as Swift's QuestionCard sends it: AnswerQuestion with the
+    /// option's key, signed by this Mac's device (session.answer, the question, its pane, key, workspace and machine);
+    /// shown answered with the option's words at once. With no device key in, it goes unsigned, as Swift's.
+    #[test]
+    fn a_sessions_question_is_answered_with_its_key_signed_by_this_macs_device() {
+        let (key, public) = device();
+        let fp = key.fingerprint().unwrap();
+        let (mut b, seen, _) = signed_board(Some(key), Writes::All);
+        b.answer_ask("post_5", Some(2), None).unwrap();
+        let shown = post(&b, "post_5").unwrap();
+        let ask = rules::ask_of(&shown).unwrap();
+        assert_eq!((ask.state.to_i32(), ask.answer.as_option().and_then(|a| a.text.clone())), (ANSWERED, Some("No".into())), "at once");
+        until("AnswerQuestion", || !writes(&seen).is_empty());
+        let (m, path, req) = writes(&seen)[0].clone();
+        assert_eq!((m.as_str(), path.as_str()), ("POST", "/v1/workspaces/ws_1/questions/q_4:answer"));
+        assert_eq!((req["question"]["id"].clone(), req["key"].clone()), (json!("q_4"), json!("esc")));
+        let p = signed_payload(&req, &public, &fp);
+        assert_eq!((p["op"].clone(), p["question"].clone(), p["pane"].clone(), p["key"].clone()), (json!("session.answer"), json!("q_4"), json!("w1:p2"), json!("esc")));
+        assert_eq!((p["ws"].clone(), p["machine"].clone()), (json!("ws_1"), json!("mac-m4")));
+        assert!(p["ts"].as_i64().is_some() && p["nonce"].as_str().is_some_and(|n| n.len() == 32));
+        assert!(b.take_refused().is_empty());
+        // no device key in: unsigned
+        let (mut b, seen, _) = signed_board(None, Writes::All);
+        b.answer_ask("post_5", Some(1), None).unwrap();
+        until("AnswerQuestion", || !writes(&seen).is_empty());
+        let (_, _, req) = writes(&seen)[0].clone();
+        assert_eq!(req["key"], json!("1"));
+        assert!(req.get("signed").is_none(), "unsigned: {req}");
+    }
+
+    /// A permission's Approve goes as Swift's PermissionCard sends it: ApprovePermission signed by this Mac's device
+    /// (permission.add with the card's request, rule, list and file, the workspace and its machine); Not now goes
+    /// unsigned (DeclinePermission). Approve with no key in changes nothing and sends nothing; one core turns down goes
+    /// back, saying why.
+    #[test]
+    fn a_permissions_approve_is_signed_and_not_now_is_not() {
+        let (key, public) = device();
+        let fp = key.fingerprint().unwrap();
+        let (mut b, seen, refuse) = signed_board(Some(key), Writes::All);
+        b.decide_permission("post_6", true).unwrap();
+        assert_eq!(state(&b, "post_6"), Some(ANSWERED), "approved at once");
+        until("ApprovePermission", || !writes(&seen).is_empty());
+        let (m, path, req) = writes(&seen)[0].clone();
+        assert_eq!((m.as_str(), path.as_str()), ("POST", "/v1/workspaces/ws_1/permissions/perm_3:approve"));
+        assert_eq!(req["permission"]["id"], json!("perm_3"));
+        let p = signed_payload(&req, &public, &fp);
+        assert_eq!(p, json!({"op": "permission.add", "request": "perm_3", "rule": "Bash(cargo build:*)", "list": "permissions.allow",
+            "file": "~/.claude/settings.json", "ws": "ws_1", "machine": "mac-m4", "ts": p["ts"], "nonce": p["nonce"]}));
+        assert!(b.decide_permission("post_6", false).is_err(), "decided already: nothing sent");
+        // Not now, and turned down: back to open, saying why
+        let (mut b, seen, refuse2) = signed_board(None, Writes::All);
+        assert_eq!(b.decide_permission("post_6", true), Err(rules::NO_KEY.into()), "no key: nothing changes");
+        assert_eq!(state(&b, "post_6"), Some(OPEN));
+        refuse2.store(true, Ordering::SeqCst);
+        b.decide_permission("post_6", false).unwrap();
+        assert_eq!(state(&b, "post_6"), Some(4), "declined at once");
+        until("put back", || state(&b, "post_6") == Some(OPEN));
+        let (m, path, req) = writes(&seen)[0].clone();
+        assert_eq!((m.as_str(), path.as_str()), ("POST", "/v1/workspaces/ws_1/permissions/perm_3:decline"));
+        assert!(req.get("signed").is_none(), "unsigned");
+        let lines = b.take_refused();
+        assert!(lines.len() == 1 && lines[0].starts_with("Couldn't decline it: ") && lines[0].contains("decided already"), "{lines:?}");
+        assert_eq!(writes(&seen).len(), 1, "the Approve with no key sent nothing");
+        let _ = refuse;
+    }
+
+    /// Held to the scratch thread, a question's answer and a permission's Approve or Not now are refused before
+    /// anything changes: they act on a machine, not in a thread.
+    #[test]
+    fn a_scratch_only_board_answers_no_question_and_decides_no_permission() {
+        let (key, _) = device();
+        let (mut b, seen, _) = signed_board(Some(key), Writes::Thread("thr_9".into()));
+        assert!(b.answer_ask("post_5", Some(1), None).unwrap_err().contains("Next writes only in thr_9"));
+        assert!(b.decide_permission("post_6", true).unwrap_err().contains("Next writes only in thr_9"));
+        assert!(b.decide_permission("post_6", false).is_err());
+        assert_eq!((state(&b, "post_5"), state(&b, "post_6")), (Some(OPEN), Some(OPEN)), "nothing changed");
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(writes(&seen).is_empty(), "nothing sent");
     }
 
     /// Held to the scratch thread (VEL-44), a decision, an edit and a delete in another thread are refused before

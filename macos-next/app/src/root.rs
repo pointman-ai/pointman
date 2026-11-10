@@ -291,6 +291,8 @@ pub struct Root {
     notice: Option<(String, Instant)>,
     /// a post's menu, open where it was right-clicked (post_writes.rs)
     post_menu: Option<post_writes::PostMenu>,
+    /// an item of it pressed through the accessibility tree: run on the next draw, where there's a window
+    post_menu_deferred: Option<(post_writes::PostMenu, &'static str)>,
 }
 
 impl Root {
@@ -387,6 +389,7 @@ impl Root {
             banner_line: None,
             pin_undo: None,
             post_menu: None,
+            post_menu_deferred: None,
             banner_problem: None,
             footer: (false, true),
             me: None,
@@ -2414,6 +2417,7 @@ impl Render for Root {
         if let Some(run) = self.thread_menu_deferred.take() {
             self.run(run, window, cx);
         }
+        self.post_menu_frame(window, cx);
         // the More button and its menu are drawn again below, or not at all
         forget(&self.rects, A_THREAD_MORE..A_THREAD_MORE + 10);
         if let Some(item) = self.jump_deferred.take() {
@@ -2866,6 +2870,9 @@ impl Root {
                         // dd-posts: a decision's option, a post's menu (post_writes.rs)
                         next_posts::ctx::PostEvent::Answer { post, option } => {
                             let _ = root.update(cx, |r, cx| r.answer_ask(&post, option, cx));
+                        }
+                        next_posts::ctx::PostEvent::Decide { post, approve } => {
+                            let _ = root.update(cx, |r, cx| r.decide_permission(&post, approve, cx));
                         }
                         next_posts::ctx::PostEvent::Menu { post, at } => {
                             let _ = root.update(cx, |r, cx| {
@@ -3457,6 +3464,8 @@ impl Screen for Root {
             }
             None => focus,
         };
+        // a post's menu, over everything, its first item with the focus (post_writes.rs)
+        let focus = self.post_menu_nodes(&mut nodes, &mut kids).or(focus);
         root.set_children(kids);
         nodes.push((NodeId(A_ROOT), root));
         Fragment { root: NodeId(A_ROOT), nodes, focus }
@@ -3484,6 +3493,8 @@ impl Screen for Root {
                 self.thread_menu = !self.thread_menu;
                 true
             }
+            // a post menu's item: run on the next draw (post_writes.rs)
+            (A11yAction::Click, i) if self.is_post_menu_item(i) => self.post_menu_press(i, cx),
             (A11yAction::Click, i) if self.thread_menu && (A_THREAD_MORE + 1..A_THREAD_MORE + 9).contains(&i) => {
                 let run = self.open_thread_item().and_then(|open| Self::thread_menu_items(open).get((i - A_THREAD_MORE - 1) as usize).map(|x| x.1));
                 self.thread_menu = false;

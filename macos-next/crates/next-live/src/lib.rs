@@ -2274,7 +2274,9 @@ impl Board for LiveBoard {
     }
 
     fn answer_ask(&mut self, post: &str, choice: Option<i32>, text: Option<&str>) -> Result<(), String> {
-        if let Some(why) = self.withheld("your answer", posts::thread_of(&self.shared, post).as_deref()) {
+        // a session's question types into its pane, on its machine: it names no thread
+        let thread = if posts::is_question(&self.shared, post) { None } else { posts::thread_of(&self.shared, post) };
+        if let Some(why) = self.withheld("your answer", thread.as_deref()) {
             return Err(why);
         }
         posts::answer(&self.shared, &self.client, post, choice, text)
@@ -2313,6 +2315,14 @@ impl Board for LiveBoard {
         drop(st);
         self.shared.want_once(Want::TaskPosts(task.to_string()));
         None
+    }
+
+    /// a machine's settings change: never from a client held to one thread (it names no thread)
+    fn decide_permission(&mut self, post: &str, approve: bool) -> Result<(), String> {
+        if let Some(why) = self.withheld(if approve { "approving it" } else { "declining it" }, None) {
+            return Err(why);
+        }
+        posts::decide(&self.shared, &self.client, post, approve)
     }
 }
 

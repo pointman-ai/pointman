@@ -944,6 +944,8 @@ impl Screen for ThreadView {
             n.add_action(A11yAction::ScrollIntoView);
             n.add_action(A11yAction::Click);
             n.add_action(A11yAction::Focus);
+            // VoiceOver's Show Menu: the post's menu, as a right-click (dd-posts, VEL-83)
+            n.add_action(A11yAction::ShowContextMenu);
             // selected as it's drawn: only while the posts have the keys (ThreadView.swift:168's postsFocused && selected);
             // the pick stays for when they come back, and says it's where you are
             n.set_selected(self.selected == Some(ix) && self.keys_here);
@@ -1091,6 +1093,16 @@ impl Screen for ThreadView {
             return true;
         }
         let is_row = id >= A_OFF0 || (A_POST0..A_POST0 + 9_900).contains(&id) && (id - A_POST0) % PER_POST == 0;
+        // dd-posts (VEL-83): Show Menu on a drawn post opens its menu over it, as a right-click there would
+        if req.action == A11yAction::ShowContextMenu && is_row && id < A_OFF0 {
+            let Some(ix) = self.ctx.seen.borrow().get(&id).copied() else { return false };
+            let Some(post) = self.posts.get(ix).map(|p| p.id.clone()) else { return false };
+            let Some(b) = self.ctx.rects.borrow().get(&id).copied() else { return false };
+            let at = b.origin + gpui::point(gpui::px(56.), gpui::px(24.));
+            let on = self.ctx.on_event.clone();
+            cx.defer(move |cx| on(PostEvent::Menu { post, at }, cx));
+            return true;
+        }
         let row_action = matches!(req.action, A11yAction::ScrollIntoView | A11yAction::Click | A11yAction::Focus);
         if row_action && is_row {
             let ix = if id >= A_OFF0 {
