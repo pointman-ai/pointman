@@ -99,3 +99,21 @@ fn a_clamp_that_fits_is_left_as_it_is(cx: &mut TestAppContext) {
     let (lines, _) = draw(cx, &layout, 240., div().w(px(240.)).line_clamp(2).child(text));
     assert_eq!(lines, vec!["Thanks, that's it.".to_string()]);
 }
+
+/// A word's "…" wraps with its word: "bbb…" doesn't fit after "aaa ", so it goes to the next line whole. GPUI's wrapper
+/// kept only Zed's "⋯" with the word before it and broke before a "…", so a folded post in a narrow panel ended a line
+/// in "bbb" and put its "…" alone on the next.
+#[gpui::test]
+fn a_words_ellipsis_wraps_with_it(cx: &mut TestAppContext) {
+    let cx = cx.add_empty_window();
+    let one = cx.update(|window, _| {
+        let style = window.text_style();
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        f32::from(window.text_system().layout_line("a", font_size, &[style.to_run(1)], None).width)
+    });
+    let width = one * 7.5;
+    let text = StyledText::new("aaa bbb…");
+    let layout = text.layout().clone();
+    let (lines, _) = draw(cx, &layout, width, div().w(px(width)).child(text));
+    assert_eq!(lines, vec!["aaa ".to_string(), "bbb…".to_string()], "\"bbb…\" on a line of its own, not \"…\"");
+}
