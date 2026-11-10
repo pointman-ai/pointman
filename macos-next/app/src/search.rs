@@ -7,15 +7,22 @@
 //!
 //! The board's half is next-board's `search` (ask), `search_results` and `search_load` (what it has for the words):
 //! core's SearchPosts on a live board, what the fixture holds on the fixture (next-board's search.rs).
+//!
+//! Over the results, the filter chips (Search.swift's SearchChips): From, In, Files, Decisions and Date, then a chip for
+//! each other filter typed. Filters live in the field's words, written as the board reads them (from:@x in:#y has:file
+//! is:decision after:/before:YYYY-MM-DD): a chip writes its filter into the words and takes it out again, so typing one
+//! and tapping one are the same thing, and either asks the board again.
 
+use std::cmp::Reverse;
 use std::ops::Range;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, Context, Entity, Focusable, FontWeight, HighlightStyle, IntoElement, Keystroke, ListAlignment, ListState,
-    StyledText, Task, Window, div, list, prelude::*, px,
+    AnyElement, App, Context, Corner, Entity, Focusable, FontWeight, HighlightStyle, IntoElement, Keystroke, ListAlignment,
+    ListState, SharedString, StyledText, Task, Window, anchored, deferred, div, linear_color_stop, linear_gradient, list,
+    prelude::*, px, relative,
 };
-use next_board::{Board, ListLoad};
+use next_board::{Board, Channel, ListLoad, Member};
 use next_theme::tokens::{Fill, Radius, Shell, Space, TypeStyle, Typed, alpha, pt};
 use next_theme::{Palette, icon, palette};
 use next_ui::text_input::{Changed, Escaped, TextInput};
@@ -43,6 +50,17 @@ const SECTION_GAP: f32 = 27.5;
 const HEADING_UNDER: f32 = 5.5;
 /// a file result's picture (SearchResultsView's Files rows)
 const THUMB: f32 = 36.;
+/// the chips' row fades out over its last 20 pt (Tokens.swift `fadesAtTrailingEdge`); a chip's hover target is at least
+/// 24 pt tall (`hoverTarget`), its icons the small scale of its words (`.imageScale(.small)`)
+const CHIP_FADE: f32 = 20.;
+const CHIP_TARGET: f32 = 24.;
+const CHIP_ICON: f32 = 0.8;
+/// a chip's menu: a row's height, its width at least, and the list beside it at most this tall before it scrolls
+const MENU_ROW: f32 = 22.;
+const MENU_MIN: f32 = 160.;
+const MENU_MAX: f32 = 320.;
+/// a click outside a chip's menu closes it; on its own chip, that click doesn't open it again
+const MENU_REOPEN: Duration = Duration::from_millis(300);
 
 /// One result: a task, a thread with its best post, or a file.
 #[derive(Clone, Debug, PartialEq)]
@@ -95,6 +113,11 @@ pub struct Search {
     pub list: ListState,
     /// the result under the pointer
     pub hovered: Option<usize>,
+    /// the chip whose menu is open, and the list beside it that's open (From's More or Robots, In's More)
+    pub chip_menu: Option<ChipMenu>,
+    pub chip_sub: Option<ChipSub>,
+    /// the menu a click outside it closed, and when: that click on its own chip leaves it closed
+    chip_closed: Option<(ChipMenu, Instant)>,
     pause: Option<Task<()>>,
 }
 
@@ -114,6 +137,9 @@ impl Search {
             lines: vec![],
             list: ListState::new(0, ListAlignment::Top, px(300.)),
             hovered: None,
+            chip_menu: None,
+            chip_sub: None,
+            chip_closed: None,
             pause: None,
         }
     }
@@ -154,7 +180,13 @@ impl Search {
         self.lines.clear();
         self.list.reset(0);
         self.hovered = None;
+        self.close_chip_menu();
         self.pause = None;
+    }
+
+    fn close_chip_menu(&mut self) {
+        self.chip_menu = None;
+        self.chip_sub = None;
     }
 }
 
@@ -233,6 +265,21 @@ impl Root {
         self.search.field.update(cx, |f, cx| f.set_text(&words, cx));
         self.search.asked = words;
         self.search_send(cx);
+        // POINTMAN_NEXT_SEARCH_MENU=from, in or date, and :more or :robots: that chip's menu open too, and the list beside it
+        if let Ok(menu) = std::env::var("POINTMAN_NEXT_SEARCH_MENU") {
+            let (menu, beside) = menu.split_once(':').unwrap_or((menu.as_str(), ""));
+            self.search.chip_menu = match menu {
+                "from" => Some(ChipMenu::From),
+                "in" => Some(ChipMenu::In),
+                "date" => Some(ChipMenu::Date),
+                _ => None,
+            };
+            self.search.chip_sub = match beside {
+                "more" => Some(ChipSub::More),
+                "robots" => Some(ChipSub::Robots),
+                _ => None,
+            };
+        }
         cx.notify();
     }
 
@@ -283,6 +330,12 @@ impl Root {
 
     /// ⎋ in the field: its words go, and the place's list is back; with none, the keys go back to the sidebar.
     pub(super) fn search_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // a chip's menu open: ⎋ closes it first, as a menu's
+        if self.search.chip_menu.is_some() {
+            self.search.close_chip_menu();
+            cx.notify();
+            return;
+        }
         let empty = self.search.field.read(cx).value().is_empty();
         if empty {
             self.area = Area::Sidebar;
@@ -297,6 +350,11 @@ impl Root {
     /// The keys while the field has them, or the results do. None: not the search's.
     pub(super) fn search_key(&mut self, ks: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> Option<bool> {
         let plain = ks.modifiers.number_of_modifiers() == 0;
+        if self.search.chip_menu.is_some() && ks.key == "escape" && plain {
+            self.search.close_chip_menu();
+            cx.notify();
+            return Some(true);
+        }
         if self.search.field.focus_handle(cx).is_focused(window) {
             // ⌘ keys go on to the window's; what's typed is the field's
             if ks.modifiers.platform {
@@ -396,6 +454,46 @@ impl Root {
         }
     }
 
+    // ---- the chips
+
+    /// the field's words as they are, untrimmed (a chip writes into them)
+    fn search_words(&self, cx: &App) -> String {
+        self.search.field.read(cx).value().to_string()
+    }
+
+    /// New words in the field, from a chip: they're asked of the board as typed words are (its menu closes; the keys stay
+    /// where they were, the caret at the words' end, after their trailing space for typing on).
+    pub fn search_write(&mut self, words: &str, cx: &mut Context<Self>) {
+        self.search.close_chip_menu();
+        self.search.field.update(cx, |f, cx| f.set_text(words, cx));
+        self.search_typed(cx);
+        cx.notify();
+    }
+
+    /// A filter on, from a chip's menu: any other value for its key comes out (BoardSearch.setting).
+    fn search_set(&mut self, f: &Filter, cx: &mut Context<Self>) {
+        let words = setting(f, &self.search_words(cx));
+        self.search_write(&words, cx);
+    }
+
+    /// A chip clicked: a menu's opens (or closes), Files and Decisions go on or off, a filter that's on comes out.
+    pub fn search_chip(&mut self, chip: &Chip, cx: &mut Context<Self>) {
+        match chip {
+            Chip::Menu(m) => {
+                let s = &mut self.search;
+                let just_closed = s.chip_closed.take().is_some_and(|(c, at)| c == *m && at.elapsed() < MENU_REOPEN);
+                s.chip_sub = None;
+                s.chip_menu = if just_closed || s.chip_menu == Some(*m) { None } else { Some(*m) };
+                cx.notify();
+            }
+            Chip::Toggle { filter, on: false } => self.search_set(filter, cx),
+            Chip::Toggle { filter, on: true } | Chip::On(filter) => {
+                let words = clearing(&filter.key, &self.search_words(cx));
+                self.search_write(&words, cx);
+            }
+        }
+    }
+
     // ---- drawing
 
     /// The field at the sidebar's top, under its toolbar (the Mac's sidebar search field): a capsule on the sidebar's
@@ -436,8 +534,8 @@ impl Root {
             .into_any_element()
     }
 
-    /// The middle column under its toolbar while searching: a failed refresh over what's shown, then the results in
-    /// their sections, or why there are none.
+    /// The middle column under its toolbar while searching: the filter chips, a failed refresh over what's shown, then
+    /// the results in their sections, or why there are none.
     pub(super) fn search_column(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
         let me = cx.entity();
@@ -458,8 +556,189 @@ impl Root {
             .w_full()
             .flex()
             .flex_col()
+            .child(self.search_chips(&p, cx))
             .children(s.hits.is_some().then(|| s.failed.as_ref()).flatten().map(|(why, offline)| self.search_stale(&p, why, *offline, cx)))
             .child(div().flex_1().min_h_0().w_full().child(body))
+            .into_any_element()
+    }
+
+    /// SearchChips over the results (SearchResultsView's top inset, 8 pt over and under it): the chips in a row 8 pt
+    /// apart, in from the column's sides as the rows' words are, scrolling sideways and fading out at its end, so one
+    /// past the column's edge reads as more to scroll to rather than a chip cut off mid-word.
+    fn search_chips(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let members = self.board.borrow().members();
+        let row: Vec<AnyElement> = chips(&self.search.asked).into_iter().map(|c| self.search_chip_element(c, &members, p, cx)).collect();
+        div()
+            .relative()
+            .flex_none()
+            .w_full()
+            .py(pt(Space::S))
+            .child(
+                div()
+                    .id("search-chips")
+                    .w_full()
+                    .flex()
+                    .overflow_x_scroll()
+                    .child(div().flex_none().flex().items_center().gap(pt(Space::S)).px(pt(ROW_LEAD)).children(row)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right_0()
+                    .w(pt(CHIP_FADE))
+                    .bg(linear_gradient(90., linear_color_stop(alpha(p.top, 0.), 0.), linear_color_stop(p.top, 1.))),
+            )
+            .into_any_element()
+    }
+
+    /// One chip (ChipLabel): its icon and words in the callout, an × on one that's on, a chevron on one that opens a
+    /// menu; the accent's tint on one that's on, else the secondary's; the hover target's tint under the pointer and
+    /// while its menu is open; its menu under it.
+    fn search_chip_element(&self, chip: Chip, members: &[Member], p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let (title, symbol, on, opens) = chip.look(members);
+        let open = matches!(chip, Chip::Menu(m) if self.search.chip_menu == Some(m));
+        let menu = match chip {
+            Chip::Menu(m) if open => Some(self.chip_menu_element(m, p, cx)),
+            _ => None,
+        };
+        let ink = if on { p.accent } else { p.text };
+        let small = TypeStyle::Callout.size() * CHIP_ICON;
+        let label = div()
+            .flex()
+            .items_center()
+            .gap(pt(Space::XS))
+            .px(pt(Space::S))
+            .py(pt(Space::XS))
+            .rounded(pt(Radius::CONTROL))
+            .bg(alpha(if on { p.accent } else { p.dim }, Fill::CHIP))
+            .typed(TypeStyle::Callout, p)
+            .text_color(ink)
+            .whitespace_nowrap()
+            .child(icon(symbol).size(small).color(ink))
+            .child(title)
+            .when(on, |d| d.child(icon("xmark").size(small).weight(FontWeight::SEMIBOLD).color(ink)))
+            .when(!on && opens, |d| d.child(icon("chevron.down").size(small).color(ink)));
+        let hover = alpha(p.text, Fill::HOVER_TARGET);
+        div()
+            .id(chip.id())
+            .relative()
+            .flex_none()
+            .min_h(pt(CHIP_TARGET))
+            .flex()
+            .items_center()
+            .rounded(pt(Radius::CHIP))
+            .cursor_pointer()
+            .hover(|d| d.bg(hover))
+            .when(open, |d| d.bg(hover))
+            .child(label)
+            // under the chip, its left edge on the chip's (a pull-down's menu)
+            .when_some(menu, |d, menu| d.child(div().absolute().left_0().top(relative(1.)).child(deferred(anchored().anchor(Corner::TopLeft).child(menu)).with_priority(1))))
+            .on_click(cx.listener(move |r, _, _, cx| r.search_chip(&chip, cx)))
+            .into_any_element()
+    }
+
+    /// A chip's menu, in Next's menu look (root.rs's New menu): its rows, and beside its More or Robots row, while the
+    /// pointer's on it, that list. A row sets its filter; a click outside closes it.
+    fn chip_menu_element(&self, menu: ChipMenu, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let rows = {
+            let b = self.board.borrow();
+            menu_rows(menu, &b.members(), &b.me(), &b.channels(), jiff::Zoned::now().date())
+        };
+        let tint = alpha(p.accent, Fill::CHIP);
+        let item = |id: (&'static str, usize), title: String| {
+            div()
+                .id(id)
+                .h(pt(MENU_ROW))
+                .px(pt(Space::S))
+                .flex()
+                .items_center()
+                .gap(pt(Space::S))
+                .rounded(pt(Radius::CHIP))
+                .cursor_pointer()
+                .whitespace_nowrap()
+                .hover(|d| d.bg(tint))
+                .child(div().flex_1().child(title))
+        };
+        let open = self.search.chip_sub;
+        let mut beside: Option<(usize, Vec<(String, Filter)>)> = None;
+        let mut items: Vec<AnyElement> = vec![];
+        for (n, row) in rows.into_iter().enumerate() {
+            match row {
+                MenuRow::Set(title, f) => items.push(
+                    item(("search-chip-item", n), title)
+                        // onto a row of its own: the list beside closes, as a menu's does
+                        .on_hover(cx.listener(|r, hovering: &bool, _, cx| {
+                            if *hovering && r.search.chip_sub.take().is_some() {
+                                cx.notify();
+                            }
+                        }))
+                        .on_click(cx.listener(move |r, _, _, cx| r.search_set(&f, cx)))
+                        .into_any_element(),
+                ),
+                MenuRow::Sub(title, which, list) => {
+                    let on = open == Some(which);
+                    if on {
+                        beside = Some((n, list));
+                    }
+                    items.push(
+                        item(("search-chip-item", n), title)
+                            .when(on, |d| d.bg(tint))
+                            .child(icon("chevron.right").size(TypeStyle::Caption.size()).weight(FontWeight::SEMIBOLD).color(p.dim))
+                            .on_hover(cx.listener(move |r, hovering: &bool, _, cx| {
+                                if *hovering && r.search.chip_sub != Some(which) {
+                                    r.search.chip_sub = Some(which);
+                                    cx.notify();
+                                }
+                            }))
+                            .on_click(cx.listener(move |r, _, _, cx| {
+                                r.search.chip_sub = if r.search.chip_sub == Some(which) { None } else { Some(which) };
+                                cx.notify();
+                            }))
+                            .into_any_element(),
+                    );
+                }
+            }
+        }
+        let panel = |id: &'static str| {
+            div()
+                .id(id)
+                .occlude()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .min_w(pt(MENU_MIN))
+                .p(pt(Space::XS))
+                .rounded(pt(Radius::CONTROL))
+                .border_1()
+                .border_color(p.edge)
+                .bg(p.top)
+                .shadow_md()
+                .typed(TypeStyle::Body, p)
+                .font_weight(FontWeight::NORMAL)
+                .text_color(p.text)
+        };
+        let beside = beside.map(|(n, list)| {
+            let rows: Vec<AnyElement> = list
+                .into_iter()
+                .enumerate()
+                .map(|(k, (title, f))| item(("search-chip-beside", k), title).on_click(cx.listener(move |r, _, _, cx| r.search_set(&f, cx))).into_any_element())
+                .collect();
+            // its first row level with the row that opened it
+            panel("search-chip-beside").ml(pt(2.)).mt(pt(n as f32 * MENU_ROW)).max_h(pt(MENU_MAX)).overflow_y_scroll().children(rows)
+        });
+        div()
+            .mt(pt(Space::XS))
+            .flex()
+            .items_start()
+            .on_mouse_down_out(cx.listener(move |r, _, _, cx| {
+                r.search.close_chip_menu();
+                r.search.chip_closed = Some((menu, Instant::now()));
+                cx.notify();
+            }))
+            .child(panel("search-chip-menu").children(items))
+            .children(beside)
             .into_any_element()
     }
 
@@ -578,7 +857,19 @@ impl Root {
     /// The middle column's signature while searching (columns.rs draws it only when this changes).
     pub(super) fn search_sig(&self) -> String {
         let s = &self.search;
-        format!("{}|{}|{}|{:?}|{:?}|{:?}|{}|{:?}", s.asked, s.shown_for, s.rows().len(), s.failed, s.picked, s.hovered, now() / 60, self.area)
+        format!(
+            "{}|{}|{}|{:?}|{:?}|{:?}|{}|{:?}|{:?}|{:?}",
+            s.asked,
+            s.shown_for,
+            s.rows().len(),
+            s.failed,
+            s.picked,
+            s.hovered,
+            now() / 60,
+            self.area,
+            s.chip_menu,
+            s.chip_sub
+        )
     }
 }
 
@@ -766,14 +1057,299 @@ const STOPWORDS: &[&str] = &[
 
 /// The query without its filters (from:, in:, has:, is:, before:, after:), as BoardSearch.text.
 pub fn text(query: &str) -> String {
-    query
-        .split_whitespace()
-        .filter(|w| {
-            let lower = w.to_lowercase();
-            !["from:", "in:", "has:", "is:", "before:", "after:"].iter().any(|k| lower.starts_with(k) && lower.len() > k.len())
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+    let mut out = query.to_string();
+    for (at, _, _) in filter_spans(query).into_iter().rev() {
+        out.replace_range(at, " ");
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+// ---- the filters (Search.swift's SearchFilter, and BoardSearch's filters, setting, clearing, removing and label)
+
+/// the keys the board reads a filter by
+const FILTER_KEYS: [&str; 6] = ["from", "in", "has", "is", "before", "after"];
+
+/// One filter in the words: its key (from, in, has, is, before or after) and its value, without @ or #.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Filter {
+    pub key: String,
+    pub value: String,
+}
+
+impl Filter {
+    pub fn new(key: &str, value: &str) -> Filter {
+        Filter { key: key.to_string(), value: value.to_string() }
+    }
+
+    pub fn file() -> Filter {
+        Filter::new("has", "file")
+    }
+
+    pub fn decision() -> Filter {
+        Filter::new("is", "decision")
+    }
+
+    /// as it's written in the words: from:@james, in:#ops, has:file; a value with a space in quotes
+    pub fn token(&self) -> String {
+        let v = if self.value.contains(' ') { format!("\"{}\"", self.value) } else { self.value.clone() };
+        match self.key.as_str() {
+            "from" => format!("from:@{v}"),
+            "in" => format!("in:#{v}"),
+            key => format!("{key}:{v}"),
+        }
+    }
+
+    pub fn is_file(&self) -> bool {
+        self.key == "has" && ["file", "files", "attachment"].contains(&self.value.to_lowercase().as_str())
+    }
+
+    pub fn is_decision(&self) -> bool {
+        self.key == "is" && self.value.eq_ignore_ascii_case("decision")
+    }
+
+    /// after: this many days before `today` (the board takes days as YYYY-MM-DD)
+    pub fn since(days_ago: i64, today: jiff::civil::Date) -> Filter {
+        let day = today.checked_sub(jiff::Span::new().days(days_ago)).unwrap_or(today);
+        Filter::new("after", &day.to_string())
+    }
+}
+
+/// Each filter written in `query`, in order: where it is (bytes), its key in lower case, its value as written. As
+/// BoardSearch's pattern `(?<!\S)(from|in|has|is|before|after):("[^"]*"|\S+)`, any case: at a word's start, a value
+/// in quotes (spaces and all) or up to the next space.
+fn filter_spans(query: &str) -> Vec<(Range<usize>, String, String)> {
+    let mut out = vec![];
+    let mut at = 0;
+    let mut word_start = true;
+    while let Some(c) = query[at..].chars().next() {
+        if word_start
+            && !c.is_whitespace()
+            && let Some((key, value, len)) = filter_at(&query[at..])
+        {
+            out.push((at..at + len, key, value));
+            at += len;
+            word_start = false;
+            continue;
+        }
+        word_start = c.is_whitespace();
+        at += c.len_utf8();
+    }
+    out
+}
+
+/// The filter `s` starts with, if it does: its key in lower case, its value as written, and how long it is (bytes).
+fn filter_at(s: &str) -> Option<(String, String, usize)> {
+    let colon = s.find(':')?;
+    let key = s[..colon].to_ascii_lowercase();
+    if !FILTER_KEYS.contains(&key.as_str()) {
+        return None;
+    }
+    let rest = &s[colon + 1..];
+    let len = match rest.strip_prefix('"').and_then(|r| r.find('"')) {
+        Some(close) => close + 2,
+        None => rest.find(char::is_whitespace).unwrap_or(rest.len()),
+    };
+    (len > 0).then(|| (key, rest[..len].to_string(), colon + 1 + len))
+}
+
+/// The filters in the words, in the order they're written; a key written twice keeps its last value, as the board does
+/// (BoardSearch.filters).
+pub fn filters(query: &str) -> Vec<Filter> {
+    let mut out: Vec<Filter> = vec![];
+    for (_, key, value) in filter_spans(query) {
+        let value = value.trim_matches('"').trim_start_matches(['@', '#']);
+        if value.is_empty() {
+            continue;
+        }
+        out.retain(|f| f.key != key);
+        out.push(Filter { key, value: value.to_string() });
+    }
+    out
+}
+
+/// The words without the filter for `key` (BoardSearch.removing).
+pub fn removing(key: &str, query: &str) -> String {
+    let mut out = query.to_string();
+    for (at, k, _) in filter_spans(query).into_iter().rev() {
+        if k == key {
+            out.replace_range(at, "");
+        }
+    }
+    out.split(' ').filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+/// The words with `f` on: any other value for its key comes out, and it goes on the end, followed by a space for typing
+/// on (BoardSearch.setting).
+pub fn setting(f: &Filter, query: &str) -> String {
+    let rest = removing(&f.key, query);
+    format!("{}{} ", if rest.is_empty() { String::new() } else { format!("{rest} ") }, f.token())
+}
+
+/// The words with the filter for `key` taken out, followed by a space for typing on, unless that leaves nothing
+/// (BoardSearch.clearing).
+pub fn clearing(key: &str, query: &str) -> String {
+    let rest = removing(key, query);
+    if rest.is_empty() { rest } else { format!("{rest} ") }
+}
+
+/// What a chip that's on says: "Since 25 Sep", "Files", "From James", "In #board-eng" (BoardSearch.label).
+pub fn label(f: &Filter, members: &[Member]) -> String {
+    if f.is_file() {
+        return "Files".into();
+    }
+    if f.is_decision() {
+        return "Decisions".into();
+    }
+    match f.key.as_str() {
+        "from" => match members.iter().find(|m| m.handle.eq_ignore_ascii_case(&f.value)) {
+            Some(m) => format!("From {}", m.name),
+            None => format!("From @{}", f.value),
+        },
+        "in" => format!("In #{}", f.value),
+        "after" | "before" => match f.value.parse::<jiff::civil::Date>() {
+            Ok(d) => format!("{} {}", if f.key == "after" { "Since" } else { "Before" }, d.strftime("%-d %b")),
+            Err(_) => f.token(),
+        },
+        _ => f.token(),
+    }
+}
+
+/// A chip's menu: From, In or Date (SearchChips' menus).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChipMenu {
+    From,
+    In,
+    Date,
+}
+
+/// A list inside a chip's menu, beside it (SearchChips' nested Menus): From's More and Robots, In's More.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChipSub {
+    More,
+    Robots,
+}
+
+/// One chip in the row, as SearchChips.row lays them out.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Chip {
+    /// a menu, none of its filters on
+    Menu(ChipMenu),
+    /// Files or Decisions, on or off
+    Toggle { filter: Filter, on: bool },
+    /// a filter that's on: a click takes it out
+    On(Filter),
+}
+
+impl Chip {
+    /// its words, its icon, whether it's on, whether it opens a menu
+    fn look(&self, members: &[Member]) -> (String, &'static str, bool, bool) {
+        match self {
+            Chip::Menu(ChipMenu::From) => ("From".into(), "person", false, true),
+            Chip::Menu(ChipMenu::In) => ("In".into(), "number", false, true),
+            Chip::Menu(ChipMenu::Date) => ("Date".into(), "calendar", false, true),
+            Chip::Toggle { filter, on } if filter.is_file() => ("Files".into(), "paperclip", *on, false),
+            Chip::Toggle { on, .. } => ("Decisions".into(), "hand.point.up.left", *on, false),
+            Chip::On(f) => {
+                let symbol = match f.key.as_str() {
+                    "from" => "person",
+                    "in" => "number",
+                    "after" => "calendar",
+                    _ => "line.3.horizontal.decrease",
+                };
+                (label(f, members), symbol, true, false)
+            }
+        }
+    }
+
+    /// its element's id, the Swift app's accessibility identifier: search-chip-from, search-chip-has, search-chip-date
+    fn id(&self) -> SharedString {
+        match self {
+            Chip::Menu(ChipMenu::From) => "search-chip-from".into(),
+            Chip::Menu(ChipMenu::In) => "search-chip-in".into(),
+            Chip::Menu(ChipMenu::Date) => "search-chip-date".into(),
+            Chip::Toggle { filter, .. } | Chip::On(filter) => format!("search-chip-{}", filter.key).into(),
+        }
+    }
+}
+
+/// The chips for the words (SearchChips.row): From, In, Files, Decisions and Date, each a filter that's on in its place
+/// when one is; then a chip for each other filter, as typed.
+pub fn chips(query: &str) -> Vec<Chip> {
+    let on = filters(query);
+    let find = |key: &str| on.iter().find(|f| f.key == key).cloned();
+    let mut out = vec![
+        find("from").map_or(Chip::Menu(ChipMenu::From), Chip::On),
+        find("in").map_or(Chip::Menu(ChipMenu::In), Chip::On),
+        Chip::Toggle { filter: Filter::file(), on: on.iter().any(Filter::is_file) },
+        Chip::Toggle { filter: Filter::decision(), on: on.iter().any(Filter::is_decision) },
+        find("after").map_or(Chip::Menu(ChipMenu::Date), Chip::On),
+    ];
+    let slotted = |f: &Filter| matches!(f.key.as_str(), "from" | "in" | "after") || f.is_file() || f.is_decision();
+    out.extend(on.iter().filter(|f| !slotted(f)).cloned().map(Chip::On));
+    out
+}
+
+/// A row of a chip's menu: one that sets a filter, or one with a list beside it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MenuRow {
+    Set(String, Filter),
+    Sub(String, ChipSub, Vec<(String, Filter)>),
+}
+
+fn is_robot(m: &Member) -> bool {
+    m.kind.as_known() == Some(next_board::pb::member::Kind::KIND_ROBOT)
+}
+
+/// A chip's menu, as SearchChips builds it. From: Me, then the four people and agents seen most recently, everyone else
+/// under More, robots under Robots (EXT-83). In: the five channels with the newest posts, the rest under More. Date:
+/// Today, Past week, Past month.
+pub fn menu_rows(menu: ChipMenu, members: &[Member], me: &str, channels: &[Channel], today: jiff::civil::Date) -> Vec<MenuRow> {
+    let by_name = |list: &mut Vec<&Member>| list.sort_by(|a, b| a.name.cmp(&b.name));
+    let from = |m: &Member| (m.name.clone(), Filter::new("from", &m.handle));
+    let place = |c: &Channel| {
+        let name = c.name.clone().unwrap_or_default();
+        (format!("#{name}"), Filter::new("in", &name))
+    };
+    let set = |(title, f): (String, Filter)| MenuRow::Set(title, f);
+    match menu {
+        ChipMenu::From => {
+            let others: Vec<&Member> = members.iter().filter(|m| !is_robot(m) && m.handle != me).collect();
+            let mut recent = others.clone();
+            recent.sort_by_key(|m| Reverse(m.last_seen_at.as_option().map_or(0, |t| t.seconds)));
+            recent.truncate(4);
+            let mut rest: Vec<&Member> = others.into_iter().filter(|m| !recent.iter().any(|r| r.id == m.id)).collect();
+            by_name(&mut rest);
+            let mut robots: Vec<&Member> = members.iter().filter(|m| is_robot(m)).collect();
+            by_name(&mut robots);
+            let mut rows: Vec<MenuRow> = vec![];
+            if !me.is_empty() {
+                rows.push(MenuRow::Set("Me".into(), Filter::new("from", me)));
+            }
+            rows.extend(recent.into_iter().map(|m| set(from(m))));
+            if !rest.is_empty() {
+                rows.push(MenuRow::Sub("More".into(), ChipSub::More, rest.into_iter().map(from).collect()));
+            }
+            if !robots.is_empty() {
+                rows.push(MenuRow::Sub("Robots".into(), ChipSub::Robots, robots.into_iter().map(from).collect()));
+            }
+            rows
+        }
+        ChipMenu::In => {
+            let mut all: Vec<&Channel> = channels.iter().filter(|c| !next_board::is_dm(c) && c.name.is_some()).collect();
+            all.sort_by_key(|c| Reverse(c.last_post_at.as_option().map_or(0, |t| t.seconds)));
+            let mut rest = all.split_off(all.len().min(5));
+            rest.sort_by(|a, b| a.name.cmp(&b.name));
+            let mut rows: Vec<MenuRow> = all.into_iter().map(|c| set(place(c))).collect();
+            if !rest.is_empty() {
+                rows.push(MenuRow::Sub("More".into(), ChipSub::More, rest.into_iter().map(place).collect()));
+            }
+            rows
+        }
+        ChipMenu::Date => [("Today", 0), ("Past week", 7), ("Past month", 30)]
+            .into_iter()
+            .map(|(title, days)| MenuRow::Set(title.into(), Filter::since(days, today)))
+            .collect(),
+    }
 }
 
 /// The words to show in bold (BoardSearch.words): the query's text, lower case, without filters or small words.
@@ -938,6 +1514,120 @@ mod tests {
         assert_eq!(words("from:@james the Deploy in:#ops of releases"), ["deploy", "releases"]);
         assert_eq!(words("a"), Vec::<String>::new());
         assert_eq!(text("deploy has:file  after:2026-10-01 now"), "deploy now");
+    }
+
+    /// MacAppTests' testFiltersComeOutOfTheQuery, and the pattern's edges: any case, a quoted value, only at a word's
+    /// start.
+    #[test]
+    fn filters_come_out_of_the_words_as_the_board_reads_them() {
+        let q = "where did we deploy from:@Shipwright in:#board-eng has:file after:2026-09-25";
+        assert_eq!(filters(q), [Filter::new("from", "Shipwright"), Filter::new("in", "board-eng"), Filter::file(), Filter::new("after", "2026-09-25")]);
+        assert_eq!(text(q), "where did we deploy");
+        assert_eq!(words(q), ["deploy"], "small words and filters aren't bolded");
+        assert_eq!(filters("in:#a x in:#b email:x"), [Filter::new("in", "b")], "a key written twice keeps its last value; email:x isn't one");
+        assert_eq!(filters(r#"From:"James Briggs" xin:#a in: has:"#), [Filter::new("from", "James Briggs")]);
+        assert_eq!(text(r#"deploy from:"James Briggs" now"#), "deploy now", "a quoted value comes out whole");
+        assert_eq!(filters(r#"from:"open"#), [Filter::new("from", "open")], "an unclosed quote: up to the next space");
+    }
+
+    /// MacAppTests' testChipsWriteAndTakeOutTheirFilter: a chip's filter goes on the end with a space for typing on, any
+    /// other value for its key comes out, and taking the last one out leaves nothing.
+    #[test]
+    fn a_chip_writes_its_filter_into_the_words_and_takes_it_out() {
+        assert_eq!(setting(&Filter::file(), ""), "has:file ");
+        assert_eq!(setting(&Filter::new("from", "james"), "deploy from:@scene  later"), "deploy later from:@james ");
+        assert_eq!(clearing("from", "deploy from:@james later"), "deploy later ");
+        assert_eq!(clearing("is", "is:decision"), "");
+        assert_eq!(removing("has", "x has:file y has:link"), "x y", "every value for the key");
+        assert_eq!(Filter::new("in", "board-eng").token(), "in:#board-eng");
+        assert_eq!(Filter::new("from", "James Briggs").token(), r#"from:@"James Briggs""#);
+        let week = Filter::since(7, jiff::civil::date(2026, 10, 2));
+        assert_eq!(week.token(), "after:2026-09-25");
+        assert_eq!(label(&week, &[]), "Since 25 Sep");
+        assert_eq!(label(&Filter::new("before", "2026-10-01"), &[]), "Before 1 Oct");
+        assert_eq!(label(&Filter::new("after", "soon"), &[]), "after:soon", "not a day: as written");
+        assert_eq!(label(&Filter::new("has", "files"), &[]), "Files");
+        assert_eq!(label(&Filter::decision(), &[]), "Decisions");
+        assert_eq!(label(&Filter::new("from", "nobody"), &[]), "From @nobody");
+        assert_eq!(label(&Filter::new("in", "ops"), &[]), "In #ops");
+        let members = next_board::fixture().borrow().members();
+        assert_eq!(label(&Filter::new("from", "Velocity"), &members), "From Velocity", "a member's name, by handle in any case");
+    }
+
+    #[test]
+    fn the_chips_are_from_in_files_decisions_and_a_date_then_the_other_filters() {
+        let off = |f: Filter| Chip::Toggle { filter: f, on: false };
+        assert_eq!(chips("deploy"), [Chip::Menu(ChipMenu::From), Chip::Menu(ChipMenu::In), off(Filter::file()), off(Filter::decision()), Chip::Menu(ChipMenu::Date)]);
+        assert_eq!(
+            chips("deploy from:@james has:files before:2026-10-01 after:2026-09-25"),
+            [
+                Chip::On(Filter::new("from", "james")),
+                Chip::Menu(ChipMenu::In),
+                Chip::Toggle { filter: Filter::file(), on: true },
+                off(Filter::decision()),
+                Chip::On(Filter::new("after", "2026-09-25")),
+                Chip::On(Filter::new("before", "2026-10-01")),
+            ]
+        );
+        assert_eq!(chips("is:open").last(), Some(&Chip::On(Filter::new("is", "open"))), "is: that isn't a decision has a chip of its own");
+    }
+
+    #[test]
+    fn from_lists_you_and_who_was_seen_last_with_the_rest_and_robots_beside_and_in_the_busiest_channels() {
+        let b = next_board::fixture();
+        let b = b.borrow();
+        let today = jiff::civil::date(2026, 11, 10);
+        let rows = menu_rows(ChipMenu::From, &b.members(), &b.me(), &b.channels(), today);
+        assert_eq!(rows[0], MenuRow::Set("Me".into(), Filter::new("from", "james")));
+        let set = rows.iter().filter(|r| matches!(r, MenuRow::Set(..))).count();
+        assert_eq!(set, 5, "you, then four: {rows:?}");
+        let subs: Vec<(&str, usize)> = rows.iter().filter_map(|r| if let MenuRow::Sub(t, _, l) = r { Some((t.as_str(), l.len())) } else { None }).collect();
+        assert_eq!(subs, [("More", 3), ("Robots", 2)], "the fixture's three others past those four, and its two robots");
+        assert!(rows.iter().all(|r| !matches!(r, MenuRow::Set(t, _) if t == "James")), "you're Me, not a name");
+        let rows = menu_rows(ChipMenu::In, &b.members(), &b.me(), &b.channels(), today);
+        assert!(rows.iter().filter(|r| matches!(r, MenuRow::Set(..))).count() <= 5);
+        assert!(rows.iter().all(|r| match r {
+            MenuRow::Set(t, f) => t.starts_with('#') && f.key == "in",
+            MenuRow::Sub(t, ..) => t == "More",
+        }));
+        let rows = menu_rows(ChipMenu::Date, &[], "", &[], today);
+        assert_eq!(rows[1], MenuRow::Set("Past week".into(), Filter::new("after", "2026-11-03")));
+    }
+
+    /// A chip writes its filter into the field's words and the board is asked again; a filter's chip takes it out; From's
+    /// menu opens, a click on its chip closes it, ⎋ too.
+    #[gpui::test]
+    fn a_chip_sets_its_filter_in_the_field_and_asks_again(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let (root, cx) = cx.add_window_view(|window, cx| Root::new(next_board::fixture(), next_theme::settings::Settings::default(), window, cx));
+        root.update(cx, |r, cx| {
+            r.search.field.update(cx, |f, cx| f.set_text("release", cx));
+            r.search_typed(cx);
+        });
+        cx.executor().advance_clock(PAUSE * 2);
+        cx.run_until_parked();
+        root.update(cx, |r, cx| r.search_chip(&Chip::Toggle { filter: Filter::file(), on: false }, cx));
+        assert_eq!(root.read_with(cx, |r, cx| (r.search.field.read(cx).value().to_string(), r.search.asked.clone())), ("release has:file ".to_string(), "release has:file".to_string()));
+        cx.executor().advance_clock(PAUSE * 2);
+        cx.run_until_parked();
+        assert_eq!(root.read_with(cx, |r, _| r.search.shown_for.clone()), "release has:file", "asked again");
+        assert!(root.read_with(cx, |r, _| chips(&r.search.asked).contains(&Chip::Toggle { filter: Filter::file(), on: true })));
+        root.update(cx, |r, cx| r.search_chip(&Chip::Menu(ChipMenu::From), cx));
+        assert_eq!(root.read_with(cx, |r, _| r.search.chip_menu), Some(ChipMenu::From));
+        root.update(cx, |r, cx| r.search_chip(&Chip::Menu(ChipMenu::From), cx));
+        assert_eq!(root.read_with(cx, |r, _| r.search.chip_menu), None, "its chip again closes it");
+        root.update(cx, |r, cx| r.search_chip(&Chip::Menu(ChipMenu::From), cx));
+        root.update_in(cx, |r, window, cx| r.search_escape(window, cx));
+        assert!(root.read_with(cx, |r, cx| r.search.chip_menu.is_none() && r.searching() && !r.search.field.read(cx).value().is_empty()), "⎋ closes the menu, the words stay");
+        root.update(cx, |r, cx| r.search_set(&Filter::new("from", "velocity"), cx));
+        assert_eq!(root.read_with(cx, |r, cx| r.search.field.read(cx).value().to_string()), "release has:file from:@velocity ");
+        root.update(cx, |r, cx| r.search_chip(&Chip::On(Filter::new("from", "velocity")), cx));
+        assert_eq!(root.read_with(cx, |r, cx| r.search.field.read(cx).value().to_string()), "release has:file ");
+        root.update(cx, |r, cx| {
+            r.search_write("has:file ", cx);
+            r.search_chip(&Chip::Toggle { filter: Filter::file(), on: true }, cx);
+        });
+        assert!(root.read_with(cx, |r, cx| !r.searching() && r.search.field.read(cx).value().is_empty()), "the last filter out: the place's list is back");
     }
 
     #[test]
