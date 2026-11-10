@@ -3675,7 +3675,8 @@ impl Root {
                     What::Pane(spec, t) => Some(self.pane_panel(spec.clone(), *t, cx)),
                     What::Terminal(_) => self.terminal_panel(panel.content.clone(), window, cx),
                     What::Side(t, r) => Some(Panel::Side(self.make_side(t, r, window, cx))),
-                    What::Page(c) => self.page_panel(c, window, cx),
+                    What::Page(c) if crate::page::panes_on() => self.page_panel(c, window, cx),
+                    What::Page(c) => Some(Panel::Kept(c.clone())),
                     What::Kept(_) => self.kept_or_card(panel.content.clone(), window, cx),
                 };
                 let content = match made {

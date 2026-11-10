@@ -260,7 +260,15 @@ impl Root {
             self.panels.tiles.focus(t);
         }
         let made: Option<(TileId, String)> = match opens(spec) {
-            Opens::Page(s) => self.page_panel(&s, window, cx).map(|p| self.put_beside(p)),
+            Opens::Page(s) if crate::page::panes_on() => self.page_panel(&s, window, cx).map(|p| self.put_beside(p)),
+            // page panels switched off: the page opens in your browser
+            Opens::Page(s) => {
+                if let Some(url) = word(&s, "url") {
+                    cx.open_url(url);
+                    self.status = format!("@{by} opened {} for you, in your browser", crate::page::host(url).unwrap_or_else(|| url.to_string()));
+                }
+                None
+            }
             Opens::Own(c) => {
                 // a shell an agent asked to type in: opened here at once, signed by this Mac (its panel shows it once
                 // it's open); one that can't be says why
@@ -463,6 +471,7 @@ mod tests {
 
     #[gpui::test]
     fn an_agents_page_opens_beside_the_panels_you_keep_your_focus_and_its_close_closes_it(cx: &mut TestAppContext) {
+        crate::page::force_panes(Some(true));
         let (root, cx) = open(cx);
         let (count, focused) = root.read_with(cx, |r, _| (r.panels.count(), r.panels.tiles.focused));
         let page = m(json!({"kind": "page", "url": "https://github.com/pointman-ai/pointman/pull/42", "opened_by": "velocity"}));
@@ -489,6 +498,7 @@ mod tests {
 
     #[gpui::test]
     fn a_page_you_close_goes_from_cores_layout_and_a_thread_opens_beside_its_own(cx: &mut TestAppContext) {
+        crate::page::force_panes(Some(true));
         let (root, cx) = open(cx);
         let other = root.read_with(cx, |r, _| {
             let now = r.current_thread();
@@ -622,6 +632,39 @@ mod tests {
         let tile = root.read_with(cx, |r, _| r.thread_tile(&other)).expect("its panel");
         let i = cx.update(|_, cx| root.read(cx).instructions_of(tile, cx)).expect("its instructions");
         assert_eq!((i.text.as_str(), i.by.as_deref()), ("Ship what's green.", Some("board")));
+    }
+
+    /// Page panels switched off (the default until VEL-92): an agent's page opens in your browser, with no panel and
+    /// a line saying so; a page panel the window kept from before comes back as a kept panel, not a page.
+    #[gpui::test]
+    fn with_page_panels_off_a_page_opens_in_the_browser_and_none_is_restored(cx: &mut TestAppContext) {
+        crate::page::force_panes(Some(false));
+        let (root, cx) = open(cx);
+        let count = root.read_with(cx, |r, _| r.panels.count());
+        let page = m(json!({"kind": "page", "url": "https://github.com/pointman-ai/pointman/pull/42", "opened_by": "velocity"}));
+        layout::fixture_arrange(Arranged::Open { spec: page, by: "velocity".into() });
+        sync(&root, cx);
+        assert_eq!(pages(&root, cx), Vec::<String>::new());
+        assert_eq!(root.read_with(cx, |r, _| r.panels.count()), count);
+        assert_eq!(cx.opened_url().as_deref(), Some("https://github.com/pointman-ai/pointman/pull/42"));
+        assert_eq!(root.read_with(cx, |r, _| r.status.clone()), "@velocity opened github.com for you, in your browser");
+        // a window kept with a page panel in it (the Mac app's, or one from before the switch)
+        let content = m(json!({"kind": "page", "url": "https://example.com/"}));
+        let id = "33333333-3333-4333-8333-333333333333".to_string();
+        let saved = kept::Saved {
+            tree: SNode::Leaf { panel: SPanel { id: id.clone(), content: Some(content.clone()) } },
+            focused: id,
+            layouts: vec![kept::chat()],
+            current: Some(0),
+            sides: None,
+        };
+        let file = std::env::temp_dir().join(format!("next-arranged-off-{}.json", std::process::id()));
+        std::fs::write(&file, saved.bytes()).unwrap();
+        cx.update(|window, cx| root.update(cx, |r, cx| r.restore_panels(Store::File(file), window, cx)));
+        draw(cx);
+        assert_eq!(pages(&root, cx), Vec::<String>::new(), "not a page panel");
+        let kept_as_it_came = root.read_with(cx, |r, _| r.panels.held.values().any(|p| matches!(p, Panel::Kept(c) if *c == content)));
+        assert!(kept_as_it_came, "kept as it came, so saving the window keeps it");
     }
 
     #[gpui::test]
