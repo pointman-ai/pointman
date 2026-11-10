@@ -16,6 +16,7 @@
 //! 190_000..200_000.
 
 pub mod drafts;
+pub mod editing;
 pub mod icons;
 pub mod looks;
 pub mod mention;
@@ -146,6 +147,8 @@ pub struct ReplyBox {
     /// a private command's answer (/token, /member), for you only, above the box until closed
     answer: Option<Answer>,
     _subs: Vec<Subscription>,
+    /// your post being edited here, and the draft that waits meanwhile (editing.rs)
+    editing: Option<editing::Editing>,
 }
 
 /// What a private command answered: run, never posted.
@@ -306,6 +309,7 @@ impl ReplyBox {
             error: None,
             answer: None,
             _subs: subs,
+            editing: None,
         }
     }
 
@@ -378,6 +382,9 @@ impl ReplyBox {
 
     /// the box says what it answers
     pub fn placeholder(&self) -> String {
+        if self.editing.is_some() {
+            return editing::EDITING.into();
+        }
         match (&self.quote, &self.target.side_of) {
             (Some(q), _) => format!("Reply to {}", q.author),
             (None, Some(_)) => "Comment on the post".into(),
@@ -388,6 +395,8 @@ impl ReplyBox {
     /// Points the box at a thread, a post to answer, or a post's side thread: this place's draft and files come back,
     /// what's typed in the one it leaves was kept already.
     pub fn open(&mut self, target: Target, cx: &mut Context<Self>) {
+        // another place: an edit here is left (its draft was this place's, kept already)
+        self.editing = None;
         self.target = target;
         let board = self.board.borrow();
         self.title = board
@@ -454,7 +463,14 @@ impl ReplyBox {
     fn typed(&mut self, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value().to_string();
         self.picker.text_changed(&text);
-        self.drafts.save(&text, &self.target.place(), drafts::now());
+        // an edit's words aren't the draft (editing.rs)
+        if self.editing.is_none() {
+            self.drafts.save(&text, &self.target.place(), drafts::now());
+        }
+        // "/": the board's commands as they are now (a live board's list comes from core, read again when it's old)
+        if text.starts_with('/') {
+            self.picker.load_commands(&*self.board.borrow());
+        }
         self.refresh_menu(&text, cx);
     }
 
@@ -484,7 +500,9 @@ impl ReplyBox {
     /// sets the text without it counting as typing (a name shown by ↑/↓ keeps the list as it was)
     fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.input.update(cx, |t, cx| t.set_text(text, cx));
-        self.drafts.save(text, &self.target.place(), drafts::now());
+        if self.editing.is_none() {
+            self.drafts.save(text, &self.target.place(), drafts::now());
+        }
         self.refresh_menu(text, cx);
     }
 
@@ -504,6 +522,10 @@ impl ReplyBox {
     /// Return, or the arrow: the words and files go to the board, the box empties and its draft goes. A private command
     /// (/token, /member) is run instead and never posted: its answer shows above the box, the typed text goes.
     pub fn send(&mut self, cx: &mut Context<Self>) {
+        // editing your post: Return saves it (editing.rs)
+        if self.editing.is_some() {
+            return self.save_edit(cx);
+        }
         if !self.can_send(cx) || self.target.thread.is_empty() {
             return;
         }
@@ -677,6 +699,10 @@ impl ReplyBox {
             && vim.press(Key::Escape, &mut b) == Outcome::Handled
         {
             self.apply(b, cx);
+            return;
+        }
+        // editing your post: Esc leaves it as it was, the keys staying here
+        if self.cancel_edit(cx) {
             return;
         }
         cx.emit(Left);
@@ -1044,6 +1070,7 @@ impl Render for ReplyBox {
             .children(self.menu(cx))
             .children(self.answer_row(cx))
             .children(self.quote_row(cx))
+            .children(self.edit_row(cx))
             .children(self.chips(cx))
             .children(self.error_row(cx))
             .child(
@@ -1135,6 +1162,7 @@ impl Screen for ReplyBox {
             bounds(&mut n, A_ANSWER);
             add(A_ANSWER, n, &mut kids);
         }
+        self.edit_nodes(&bounds, &mut |id, n| add(id, n, &mut kids));
         if let Some(q) = &self.quote {
             let mut n = Node::new(Role::GenericContainer);
             n.set_label(format!("Replying to {}: {}", q.author, q.excerpt));
@@ -1229,6 +1257,9 @@ impl Screen for ReplyBox {
             (A_INPUT, A11yAction::Focus) => self.focus(cx),
             (A_SEND, A11yAction::Click) => self.send(cx),
             (A_QUOTE_CLEAR, A11yAction::Click) => self.drop_quote(cx),
+            (editing::A_EDIT_CANCEL, A11yAction::Click) => {
+                self.cancel_edit(cx);
+            }
             (A_ANSWER_COPY, A11yAction::Click) => self.copy_answer(cx),
             (A_ANSWER_CLOSE, A11yAction::Click) => self.close_answer(cx),
             (i, A11yAction::Click) if (A_ITEM0..A_ITEMS_END).contains(&i) => self.pick((i - A_ITEM0) as usize, cx),
