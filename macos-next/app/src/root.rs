@@ -2907,16 +2907,16 @@ impl Root {
         true
     }
 
-    /// The open thread's posts have the keys (ThreadView.swift's postsFocused): the window's own handle has them, in the
-    /// thread's panel, and no screen is up. The reply box, a side thread, a terminal or another panel with them, or the
-    /// list or the sidebar, and they don't.
     /// The column whose keys edge shows (and whose picked row has the accent): where the keys are, the sidebar or the
     /// list; none while the ⌘K bar has them, so the keys show in one place only (the bar's focus ring). Esc in the bar
-    /// gives them back, edge and all.
+    /// gives them back, edge and all. A search's pick keeps the accent while the bar has them (`search_pick_lit`).
     pub fn keys_edge(&self) -> Option<Area> {
         (!self.bar_has_keys && matches!(self.area, Area::Sidebar | Area::List)).then_some(self.area)
     }
 
+    /// The open thread's posts have the keys (ThreadView.swift's postsFocused): the window's own handle has them, in the
+    /// thread's panel, and no screen is up. The reply box, a side thread, a terminal or another panel with them, or the
+    /// list or the sidebar, and they don't.
     fn keys_in_posts(&self, window: &Window) -> bool {
         self.area == Area::Thread
             && !self.shows_view()

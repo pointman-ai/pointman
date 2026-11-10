@@ -4636,7 +4636,7 @@ fn g_search_bar_where_and_what(cx: &mut TestAppContext) {
 #[gpui::test]
 fn g_search_empty_bar_goes_to(cx: &mut TestAppContext) {
     use pointman_next::root::jump::Target;
-    use pointman_next::root::search::{A_SEARCH_FIELD, A_SEARCH_GO, A_SEARCH_KEYS};
+    use pointman_next::root::search::{A_SEARCH_FIELD, A_SEARCH_GO, A_SEARCH_KEYS, PAUSE};
     let mut s = harness::open(cx);
     // the keys show in one place at a time: the sidebar's edge at launch; none while the bar has them; back on Esc
     assert_eq!(s.read(|r| r.keys_edge()), Some(Area::Sidebar), "at launch: the sidebar's keys edge");
@@ -4681,6 +4681,35 @@ fn g_search_empty_bar_goes_to(cx: &mut TestAppContext) {
     assert!(s.read(|r| r.search_shown()), "and Go to is up");
     s.press("escape");
     assert!(s.typing(), "Esc on the empty bar: the reply box has the keys again");
+    // the pick keeps the accent while the bar has the keys in the key window, as Spotlight's and Open Quickly's do:
+    // ⌘K and words, ↓ onto a result, Esc back to the bar; the highlight only once the window isn't key
+    s.cx.update(|window, _| window.activate_window());
+    s.draw();
+    s.press("cmd+k");
+    s.type_text("release");
+    s.cx.executor().advance_clock(PAUSE * 2);
+    s.draw();
+    assert!(s.read(|r| r.search_pick_lit()), "⌘K and words in the key window: Go to's next row in the accent");
+    s.press("down");
+    assert_eq!(s.area(), Area::List, "↓: the column has the keys");
+    let rows = s.read(|r| r.search.go.len() + r.search.rows().len());
+    for _ in 0..rows {
+        if s.read(|r| r.search.picked.is_some()) {
+            break;
+        }
+        s.press("down");
+    }
+    let picked = s.read(|r| r.search.picked);
+    assert!(picked.is_some(), "↓ onto a result: {rows} rows");
+    assert!(s.read(|r| r.search_pick_lit()), "⌘K ↓: the picked result in the accent");
+    s.press("escape");
+    assert_eq!(s.focused().0, A_SEARCH_FIELD, "Esc in the column: the bar has the keys back");
+    assert_eq!(s.read(|r| r.search.picked), picked, "and the result stays picked, where ↩ in the column goes");
+    assert!(s.read(|r| r.search_pick_lit()), "in the accent, not the highlight, while the bar has the keys");
+    assert_eq!(s.read(|r| r.keys_edge()), None, "with no column's keys edge");
+    s.cx.deactivate_window();
+    s.draw();
+    assert!(s.read(|r| !r.search_pick_lit()), "the window not key: the pick in the highlight");
 }
 
 /// keys-smoke-ax.sh's g_panels_terminal_by_keys: ⌃W v and 4 make a terminal panel at Open a terminal, with the keys on
