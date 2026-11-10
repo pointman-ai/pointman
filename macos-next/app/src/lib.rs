@@ -69,6 +69,8 @@ pub fn opens_at_launch(open: Option<&str>) -> Option<&'static str> {
         "files-zoomed-more" => FILES_ZOOMED_MORE,
         // the Inbox's first thread, a chip on its reply in each state of going up (reply_files.rs)
         "reply-files" => REPLY_FILES,
+        // the Inbox's first thread, and a file link's panel beside it: render.jpg at its first version (asset_links.rs)
+        "asset-panel" => ASSET_PANEL,
         _ => return None,
     })
 }
@@ -81,6 +83,10 @@ const FILES_ZOOMED_MORE: &str = "place.files.zoomed_more";
 const SETTINGS_GENERAL: &str = "settings.open.general";
 /// `reply-files`: the Inbox's first thread with a chip in each upload state on its reply
 const REPLY_FILES: &str = "reply.files.staged";
+/// `asset-panel`: the Inbox's first thread with a file link's panel beside it
+const ASSET_PANEL: &str = "asset.panel.staged";
+/// the link it follows: the fixture's render.jpg, at the older of its two versions
+pub const ASSET_PANEL_LINK: &str = "pointman://asset/9001?v=9101";
 
 /// Opens what `POINTMAN_NEXT_OPEN` named (`opens_at_launch`), as its keys would. Open a Reference needs something with
 /// the keys: the Inbox's first thread and its newest post have them first, as ⇧⌘I, the list's first row and → would.
@@ -95,6 +101,15 @@ pub fn open_at_launch(root: &mut Root, action: &str, window: &mut gpui::Window, 
         let done = root.run("settings.open", window, cx);
         cx.notify();
         return done;
+    }
+    if action == ASSET_PANEL {
+        for step in ["go.inbox", "list.first"] {
+            root.run(step, window, cx);
+        }
+        // the panel opens as the next frame draws
+        root.open_link(ASSET_PANEL_LINK, cx);
+        cx.notify();
+        return true;
     }
     if action == REPLY_FILES {
         for step in ["go.inbox", "list.first"] {

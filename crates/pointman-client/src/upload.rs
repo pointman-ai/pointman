@@ -166,7 +166,15 @@ fn through_core(inner: &Inner, bytes: &dyn Bytes, up: &Plan, what: &For, sent: &
         let body = bytes.read(offset..end).map_err(|e| Error::Request(format!("couldn't read the file: {e}")))?;
         let url = format!("{}/v1/workspaces/{ws}/uploads/{}?offset={offset}", inner.base, up.id);
         let at = offset;
-        let (status, text) = put(inner, &url, Some(&inner.auth.token()), body, what, &|n| sent(at + n))?;
+        // a 401: the sign-in asked once for its token again and, given another, the piece sent once more with it, as
+        // `send` does for a call (core turned the first away before taking any of it)
+        let token = inner.auth.token();
+        let (mut status, mut text) = put(inner, &url, Some(&token), body.clone(), what, &|n| sent(at + n))?;
+        if status == 401 && !token.is_empty() {
+            if let Some(fresh) = inner.auth.refused(&token) {
+                (status, text) = put(inner, &url, Some(&fresh), body, what, &|n| sent(at + n))?;
+            }
+        }
         if status >= 400 {
             return Err(crate::http::status_error(status, &text));
         }

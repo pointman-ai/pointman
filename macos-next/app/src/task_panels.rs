@@ -268,8 +268,8 @@ impl Root {
                 let v = v.clone();
                 s.version = spec.version.clone();
                 s.seek = spec.seek;
-                v.update(cx, |v, cx| v.open_file(file, spec.version.clone(), cx));
-                seek_to(spec.seek);
+                // dd-files: its moment once the player has the file (next-files' asset_link.rs)
+                v.update(cx, |v, cx| v.open_file_at(file, spec.version.clone(), spec.seek, cx));
             }
             return Some(self.bring(tile, window, cx));
         }
@@ -290,12 +290,11 @@ impl Root {
             cx.notify();
         })
         .detach();
-        let (file, version) = (spec.file.clone(), spec.version.clone());
+        let (file, version, seek) = (spec.file.clone(), spec.version.clone(), spec.seek);
         v.update(cx, |v, cx| {
             v.file_only(true, cx);
-            v.open_file(&file, version, cx);
+            v.open_file_at(&file, version, seek, cx);
         });
-        seek_to(spec.seek);
         v
     }
 
@@ -356,13 +355,6 @@ impl Root {
             self.panels.held.insert(key, Panel::Card(Card::Item(v, id)));
             cx.notify();
         }
-    }
-}
-
-/// A place in the file's video or sound (its player is the Files screen's one viewer); none, nothing.
-fn seek_to(seek: Option<f64>) {
-    if let Some(s) = seek {
-        next_files::native::seek(next_files::VIEWER, s, false);
     }
 }
 

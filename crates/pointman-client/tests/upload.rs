@@ -17,9 +17,15 @@ struct Asked {
 }
 
 type Answer = dyn Fn(&str, &[u8]) -> (u16, Value) + Send + Sync;
+type AnswerAs = dyn Fn(&str, &[u8], &str) -> (u16, Value) + Send + Sync;
 
 /// A stand-in core: `answer(line, body)` is the status and JSON for each request.
 fn stand_in(answer: Arc<Answer>) -> (String, Arc<Mutex<Vec<Asked>>>) {
+    serve(Arc::new(move |line, body, _| answer(line, body)))
+}
+
+/// `stand_in`, its answer also given the request's Authorization header ("Bearer …", or "" with none).
+fn serve(answer: Arc<AnswerAs>) -> (String, Arc<Mutex<Vec<Asked>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let seen: Arc<Mutex<Vec<Asked>>> = Arc::default();
@@ -30,7 +36,7 @@ fn stand_in(answer: Arc<Answer>) -> (String, Arc<Mutex<Vec<Asked>>>) {
             let mut r = BufReader::new(conn.try_clone().unwrap());
             let mut first = String::new();
             r.read_line(&mut first).unwrap();
-            let (mut len, mut token) = (0, false);
+            let (mut len, mut token, mut auth) = (0, false, String::new());
             loop {
                 let mut h = String::new();
                 r.read_line(&mut h).unwrap();
@@ -42,11 +48,14 @@ fn stand_in(answer: Arc<Answer>) -> (String, Arc<Mutex<Vec<Asked>>>) {
                     len = v.trim().parse().unwrap_or(0);
                 }
                 token |= lower.starts_with("authorization: bearer tok");
+                if lower.starts_with("authorization:") {
+                    auth = h.split_once(':').map(|(_, v)| v.trim().to_string()).unwrap_or_default();
+                }
             }
             let mut body = vec![0; len];
             r.read_exact(&mut body).unwrap();
             let line = first.trim().to_string();
-            let (status, out) = answer(&line, &body);
+            let (status, out) = answer(&line, &body, &auth);
             kept.lock().unwrap().push(Asked { line, token, body });
             let out = out.to_string();
             let _ = write!(conn, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}", out.len());
@@ -240,4 +249,39 @@ fn a_thread_clients_createfile_goes_for_its_thread_only() {
     assert!(seen.lock().unwrap().is_empty());
     assert!(call(pointman_client::For::Thread("thr_43983".into())).is_ok());
     assert_eq!(seen.lock().unwrap().len(), 1);
+}
+
+/// A piece core turns away for its token (401): the sign-in is asked once for another, and the piece goes again with
+/// it; nothing is lost. A refresh that finds none: the upload says why, the piece not sent twice.
+#[test]
+fn a_piece_turned_away_for_its_token_goes_again_with_a_fresh_one() {
+    let (url, seen) = serve(Arc::new(|line, body, auth| {
+        if line.starts_with("POST") {
+            (201, json!({"upload": {"id": "upl_7", "via": "VIA_CORE"}}))
+        } else if auth == "Bearer new" {
+            (200, json!({"done": true, "received": body.len()}))
+        } else {
+            (401, json!({"error": {"code": "unauthenticated", "message": "sign in again"}}))
+        }
+    }));
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let n = asked.clone();
+    let c = Client::new(&url, "old").with_workspace("ws_1").with_refresh(Arc::new(move || {
+        n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Some("new".to_string())
+    }));
+    let (got, _) = up(&c, b"0123456789", "thr_9");
+    assert!(got.is_ok(), "{got:?}");
+    let puts: Vec<Asked> = seen.lock().unwrap().iter().filter(|a| a.line.starts_with("PUT")).cloned().collect();
+    assert_eq!(puts.len(), 2, "once refused, once with the new token");
+    assert_eq!((puts[0].body.as_slice(), puts[1].body.as_slice()), (&b"0123456789"[..], &b"0123456789"[..]), "the same piece, whole");
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1, "the sign-in asked once");
+    // no new token to be had: it fails saying so, with one PUT
+    let (url, seen) = serve(Arc::new(|line, _, _| {
+        if line.starts_with("POST") { (201, json!({"upload": {"id": "upl_8", "via": "VIA_CORE"}})) } else { (401, json!({"error": {"code": "unauthenticated", "message": "sign in again"}})) }
+    }));
+    let c = Client::new(&url, "old").with_workspace("ws_1").with_refresh(Arc::new(|| None));
+    let (got, _) = up(&c, b"abc", "thr_9");
+    assert!(matches!(got, Err(Error::Status { status: 401, .. })), "{got:?}");
+    assert_eq!(seen.lock().unwrap().iter().filter(|a| a.line.starts_with("PUT")).count(), 1);
 }
