@@ -1305,6 +1305,11 @@ mod tests {
             });
             let note = vcx.debug_bounds("permission-nokey post_70006-b1").is_some();
             if signs {
+                // side by side, each its words on one line: not squeezed to its padding (round-o's stills: "App / rove")
+                for b in ["post_70006-b1-ok", "post_70006-b1-no"] {
+                    let r = vcx.debug_bounds(Box::leak(format!("ask-button {b}").into_boxed_str())).expect("drawn");
+                    assert!(r.size.width > px(50.) && r.size.height < px(40.), "{b}: one line, its own width: {r:?}");
+                }
                 assert_eq!((buttons, note), (vec!["Approve".to_string(), "Not now".to_string()], false), "a key to sign with: its buttons");
             } else {
                 assert_eq!((buttons, note), (vec![], true), "no key: the line saying where, no buttons");

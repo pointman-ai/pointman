@@ -972,6 +972,14 @@ pub fn files_view(f: &Files, bx: &Bx, block_ix: usize) -> AnyElement {
 // ---- asks
 
 fn button(p: &Palette, id: SharedString, node: Option<(&Rc<PostCtx>, u64)>, label: String, on: bool, enabled: bool, primary: bool, f: impl Fn(&mut gpui::App) + 'static) -> AnyElement {
+    button_of(p, id, node, label, on, enabled, primary, true, f)
+}
+
+/// `button`, or with `wraps` false one sized to its words on one line, for buttons side by side (a permission's Approve
+/// and Not now): a label that wraps has no width of its own, so a row of them would squeeze each to its padding.
+#[allow(clippy::too_many_arguments)]
+fn button_of(p: &Palette, id: SharedString, node: Option<(&Rc<PostCtx>, u64)>, label: String, on: bool, enabled: bool, primary: bool, wraps: bool, f: impl Fn(&mut gpui::App) + 'static) -> AnyElement {
+    let selector = format!("ask-button {id}");
     let (fg, bg, edge) = if primary {
         (p.ink, p.accent, p.accent)
     } else if on {
@@ -992,13 +1000,14 @@ fn button(p: &Palette, id: SharedString, node: Option<(&Rc<PostCtx>, u64)>, labe
         .border_color(edge)
         .text_color(fg)
         .text_size(rems(0.8125))
-        .min_w_0()
+        .when(wraps, |d| d.min_w_0())
+        .when(!wraps, |d| d.flex_none().debug_selector(move || selector))
         .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
         .when(!enabled, |d| d.opacity(0.55))
         .when(enabled, |d| d.cursor_pointer().on_click(move |_, _, cx| f(cx)))
         .when_some(node, |d, (ctx, id)| d.child(track(&ctx.rects, id)))
         // a long option wraps inside its row rather than running past the card
-        .child(div().flex_1().min_w_0().child(label))
+        .child(if wraps { div().flex_1().min_w_0().child(label) } else { div().whitespace_nowrap().child(label) })
         .into_any_element()
 }
 
@@ -1068,10 +1077,10 @@ fn ask_view(a: &Ask, bx: &Bx, key: &SharedString) -> AnyElement {
                     div()
                         .flex()
                         .gap(rems(0.5))
-                        .child(button(p, SharedString::from(format!("{key}-ok")), Some((ctx, bx.base + OFF_APPROVE)), "Approve".into(), false, me_decides, true, move |cx| {
+                        .child(button_of(p, SharedString::from(format!("{key}-ok")), Some((ctx, bx.base + OFF_APPROVE)), "Approve".into(), false, me_decides, true, false, move |cx| {
                             c1.emit(PostEvent::Decide { post: post.clone(), approve: true }, cx)
                         }))
-                        .child(button(p, SharedString::from(format!("{key}-no")), Some((ctx, bx.base + OFF_DECLINE)), "Not now".into(), false, me_decides, false, move |cx| {
+                        .child(button_of(p, SharedString::from(format!("{key}-no")), Some((ctx, bx.base + OFF_DECLINE)), "Not now".into(), false, me_decides, false, false, move |cx| {
                             c2.emit(PostEvent::Decide { post: post2.clone(), approve: false }, cx)
                         })),
                 );
