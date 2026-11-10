@@ -247,11 +247,14 @@ impl Shell {
     pub const SEARCH_FIELD_Y: f32 = 9.;
     pub const SEARCH_FIELD_X: f32 = 9.;
     pub const SEARCH_FIELD_GAP: f32 = 7.;
-    /// the ⌘K bar that jumps and searches (VEL-75 b): its height and its width at most, and the room it leaves at each
-    /// end of the band it's centred in (the thread's More is in the right end's); at the top of the list column, in from
-    /// the column's sides and its room over and under it
+    /// the ⌘K bar that jumps and searches (VEL-75 b): its height, its width at most and at least (its icon, a few words
+    /// and ⌘K's keycap at the text size: a band that can't give it that and the room at its ends sends it to the list
+    /// column's top), and the room it leaves at each end of the band it's centred in (the thread's More, 58 pt with its
+    /// glass, is in the right end's); at the top of the list column, in from the column's sides and its room over and
+    /// under it
     pub const SEARCH_BAR: f32 = 30.;
     pub const SEARCH_BAR_W: f32 = 380.;
+    pub const SEARCH_BAR_MIN: f32 = 160.;
     pub const SEARCH_BAR_ROOM: f32 = 72.;
     pub const SEARCH_BAR_X: f32 = 12.;
     pub const SEARCH_BAR_Y: f32 = 6.;

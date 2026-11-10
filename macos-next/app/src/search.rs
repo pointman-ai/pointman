@@ -100,11 +100,19 @@ const KEY_LINE: [&str; 2] = ["\u{2191}\u{2193} move", "\u{21A9} open"];
 pub const PROMPT: &str = "Jump to or search";
 
 /// Where the bar is: centred in the band over the thread (or a screen's toolbar), or at the top of the list column
-/// while several panels are up in the window's header with no band over them.
+/// while several panels are up in the window's header with no band over them, or the band is too narrow for it
+/// (`bar_fits`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BarAt {
     Band,
     Column,
+}
+
+/// Whether a band `band` px wide, at a rem of `rem` px (the zoom), gives the bar its floor (`SEARCH_BAR_MIN`: its icon,
+/// a few words and ⌘K at the text size) with the room at each end that keeps it off the thread's More. One that
+/// doesn't sends it to the list column's top, so it never shrinks to a sliver over ⋯.
+pub fn bar_fits(band: f32, rem: f32) -> bool {
+    band >= (Shell::SEARCH_BAR_MIN + 2. * Shell::SEARCH_BAR_ROOM) * rem / 16.
 }
 
 /// Go to's rows for what's typed: the top `GO_TO` of what Jump To lists for the words without their filters (none for
@@ -699,8 +707,8 @@ impl Root {
     /// The ⌘K bar: a capsule in the search field's fill with a hairline round it (the accent and a focus ring while it
     /// has the keys in a key window), the magnifying glass, "Jump to or search", and ⌘K's keycap at its end while it's
     /// empty (✕ while it has words). In the band it's centred, at most
-    /// `SEARCH_BAR_W` wide, clear of the band's ends (the thread's More); at the top of the list column it's the column's
-    /// width, in from its sides. A click anywhere on it gives it the keys.
+    /// `SEARCH_BAR_W` wide and never under `SEARCH_BAR_MIN`, clear of the band's ends (the thread's More); at the top of
+    /// the list column it's the column's width, in from its sides. A click anywhere on it gives it the keys.
     pub(super) fn search_bar_element(&self, at: BarAt, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let has_words = !self.search.field.read(cx).value().is_empty();
         let keys = self.keys.keys("go.jump").first().map(|k| k.symbol()).unwrap_or_else(|| "\u{2318}K".into());
@@ -784,7 +792,7 @@ impl Root {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(bar.w(pt(Shell::SEARCH_BAR_W)).min_w_0().flex_shrink())
+                .child(bar.w(pt(Shell::SEARCH_BAR_W)).min_w(pt(Shell::SEARCH_BAR_MIN)).flex_shrink())
                 .into_any_element(),
             BarAt::Column => div()
                 .flex_none()
@@ -1914,6 +1922,19 @@ pub fn found(b: &dyn Board, query: &str) -> (Option<Vec<Hit>>, ListLoad) {
 mod tests {
     use super::*;
     use gpui::TestAppContext;
+
+    /// The band gives the bar its floor and the room at both ends, or the bar goes to the list column: 304 pt at any
+    /// zoom, so at 200% (a rem of 32 px) the Air's window leaves the band ~187 pt and the bar moves.
+    #[test]
+    fn the_bar_fits_a_band_with_its_floor_and_room_at_both_ends() {
+        let need = Shell::SEARCH_BAR_MIN + 2. * Shell::SEARCH_BAR_ROOM;
+        assert_eq!(need, 304.);
+        assert!(bar_fits(need, 16.) && !bar_fits(need - 1., 16.), "100%: 304 px fits, 303 doesn't");
+        assert!(bar_fits(2. * need, 32.) && !bar_fits(need, 32.), "200%: twice the px");
+        // the Air at 200%: 1470 px less the sidebar's 228 pt and the list's 320, 2 px a pt
+        assert!(!bar_fits(1470. - (228. + 320.) * 2., 32.), "the Air at 200%: no room in the band");
+        assert!(bar_fits(1470. - (228. + 320.), 16.), "the Air at 100%: room");
+    }
 
     /// Words in the field go to the board once typing pauses, and what it found shows in the middle column: tasks,
     /// threads, files, in that order. A thread's result opens it; ⎋ empties the field and the place's list is back.

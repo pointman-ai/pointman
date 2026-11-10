@@ -86,6 +86,8 @@ pub const A_THREAD_ROW: u64 = 2100;
 pub const A_REPLY: u64 = 9000;
 /// the open thread's column with the pane beside it, the pane, and the divider between them (layout.rs)
 pub const A_DETAIL: u64 = 9400;
+/// the band over the thread or a screen: its width decides whether the ⌘K bar is in it (search::bar_fits)
+pub const A_BAND: u64 = 9420;
 pub const A_BESIDE: u64 = 9450;
 pub const A_DIVIDER: u64 = 9500;
 pub const A_POSTS: u64 = 10_000;
@@ -1962,6 +1964,30 @@ impl Root {
         self.panels.count() > 1 && !window.is_fullscreen()
     }
 
+    /// Measures the band over the thread or a screen as it's laid out (`A_BAND`). Where the ⌘K bar goes was chosen on
+    /// the last frame's width (`fits`), so a band whose width now gives the other answer (a resize, a zoom, a pane
+    /// beside the thread) draws once more, with the bar where it belongs (search::bar_fits).
+    fn band_meter(&self, fits: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let rects = self.rects.clone();
+        let root = cx.entity().downgrade();
+        gpui::canvas(
+            move |b, window, _| {
+                rects.borrow_mut().insert(A_BAND, b);
+                if search::bar_fits(f32::from(b.size.width), f32::from(window.rem_size())) != fits {
+                    window.on_next_frame(move |_, cx| {
+                        root.update(cx, |_, cx| cx.notify()).ok();
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .bottom_0()
+    }
+
     /// What was last said, as the Mac app's notice (MainWindow.swift:97-112): a capsule at the top of the window, under
     /// the toolbar, in callout's medium weight, up to three lines; gone after 5 s or on a click.
     fn notice_element(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -2312,6 +2338,8 @@ impl Render for Root {
             self.layouts.save();
         }
         let detail_width = self.rects.borrow().get(&A_DETAIL).map(|b| f32::from(b.size.width));
+        // the band's width as it was last laid out (band_meter draws again when it gives another answer)
+        let band_width = self.rects.borrow().get(&A_BAND).map(|b| f32::from(b.size.width));
         let min_side = f32::from(window.rem_size()) * layout::MIN_REMS;
         self.divider_room.set(detail_width.map(|w| (w, min_side)));
         // the sidebar's and the middle column's rects (100..9000, and search's) are their views' to forget: they are drawn
@@ -2420,9 +2448,12 @@ impl Render for Root {
             )
         });
         // the ⌘K bar: in the band over the thread or a screen's toolbar, or at the list column's top while several
-        // panels are up in the header with no band; and whether it has words (its ✕ shows then, search.rs)
+        // panels are up in the header with no band, or while the band is too narrow for it (and the column is drawn:
+        // beside a screen only while searching); and whether it has words (its ✕ shows then, search.rs)
         let reach_top = self.panels_reach_top(window);
-        self.bar_in_list = reach_top && view.is_none();
+        let band_fits = band_width.is_none_or(|w| search::bar_fits(w, rem));
+        let list_drawn = view.is_none() || self.search_shown();
+        self.bar_in_list = list_drawn && ((reach_top && view.is_none()) || !band_fits);
         // Go to for an empty bar goes with the keys, and where they are is kept for Esc in the bar
         self.search_follow_keys(window, cx);
         let field_words = !self.search.field.read(cx).value().is_empty();
@@ -2484,6 +2515,7 @@ impl Render for Root {
             .relative()
             .flex_none()
             .w_full()
+            .child(self.band_meter(band_fits, cx))
             .child(crate::columns::toolbar("thread-toolbar", &p, None, None, self.thread_more_button(&p, cx).into_iter().collect(), false))
             .when(!self.bar_in_list, |d| d.child(self.search_bar_element(search::BarAt::Band, &p, cx)));
         let panels = self.panels_element(thread_column.into_any_element(), cx);
@@ -2572,8 +2604,9 @@ impl Render for Root {
                                 .relative()
                                 .flex_none()
                                 .w_full()
+                                .child(self.band_meter(band_fits, cx))
                                 .child(crate::columns::toolbar("view-toolbar", &p, Some(self.place_title().into()), None, vec![], !self.sidebar_shown && !self.search_shown()))
-                                .child(self.search_bar_element(search::BarAt::Band, &p, cx)),
+                                .when(!self.bar_in_list, |d| d.child(self.search_bar_element(search::BarAt::Band, &p, cx))),
                         )
                         .child(div().relative().flex_1().min_h_0().w_full().child(v)),
                 )
