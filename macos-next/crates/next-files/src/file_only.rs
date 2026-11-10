@@ -78,6 +78,7 @@ impl FilesView {
             .when(!self.pin_numbers().is_empty(), |d| {
                 d.child(div().w(gpui::px(1.)).h(pt(18.)).bg(p.edge)).child(
                     button("files-pins-eye", A_PINS_EYE, glyph(if self.pins_hidden { "eye.slash" } else { "eye" }))
+                        .tooltip(next_ui::tip(self.eye_help()))
                         .on_click(cx.listener(|v, _, _, cx| v.toggle_pins(cx))),
                 )
             });
@@ -97,6 +98,13 @@ impl FilesView {
     pub fn toggle_pins(&mut self, cx: &mut Context<Self>) {
         self.pins_hidden = !self.pins_hidden;
         cx.notify();
+    }
+
+    /// The eye's help tag: what it does, and its key (keys.toml's `files.toggle_pins`): "Hide Pins (P)".
+    pub fn eye_help(&self) -> String {
+        let what = if self.pins_hidden { "Show Pins" } else { "Hide Pins" };
+        let keys = next_actions::Keys::builtin().keys("files.toggle_pins").iter().map(|k| k.symbol()).collect::<Vec<_>>().join(" or ");
+        if keys.is_empty() { what.to_string() } else { format!("{what} ({keys})") }
     }
 
     /// Whether the eye has the pins hidden.
@@ -224,6 +232,10 @@ mod tests {
         assert!(v.read_with(cx, |v, _| v.pins_hidden()));
         v.update(cx, |v, cx| assert!(v.act(&press(super::A_PINS_EYE), cx)));
         assert!(!v.read_with(cx, |v, _| v.pins_hidden()), "and shows them again");
+        // its key, keys.toml's files.toggle_pins, and its help tag names it
+        v.update(cx, |v, cx| assert!(v.run("files.toggle_pins", cx)));
+        assert!(v.read_with(cx, |v, _| v.pins_hidden()), "P hides them");
+        assert_eq!(v.read_with(cx, |v, _| v.eye_help()), "Show Pins (P)");
         assert_eq!(pins_drawn(cx), before);
     }
 }

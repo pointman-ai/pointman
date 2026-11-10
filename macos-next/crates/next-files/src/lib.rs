@@ -1356,6 +1356,11 @@ impl FilesView {
             "view.zoom_out" => self.zoom_key(-1, cx),
             "files.next" => self.step(1, cx),
             "files.previous" => self.step(-1, cx),
+            // dd-tasks: the pins' eye (file_only.rs)
+            "files.toggle_pins" => {
+                self.toggle_pins(cx);
+                true
+            }
             "files.show_in_finder" => {
                 self.show_in_finder(cx);
                 true
