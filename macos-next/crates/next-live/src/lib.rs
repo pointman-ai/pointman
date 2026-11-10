@@ -250,7 +250,7 @@ struct Shared {
     local_node: Mutex<Option<local::LocalNode>>,
     /// where writes go to core, in order (writes.rs)
     writer: writes::Writer,
-    /// the next want a loader takes panics (stable_tests.rs: it comes back, keep.rs)
+    /// the next want live-loader takes panics (stable_tests.rs: it comes back, keep.rs)
     #[cfg(test)]
     panic_once: AtomicBool,
     /// files' bytes fetched to this Mac (media.rs)
@@ -657,8 +657,9 @@ fn load_loop(shared: &Arc<Shared>, client: &Client, rx: &Receiver<Want>) {
             return;
         }
         for want in batch {
+            // (the loader the test's next read goes to: live-loader's)
             #[cfg(test)]
-            if shared.panic_once.swap(false, Ordering::SeqCst) {
+            if std::thread::current().name() == Some("live-loader") && shared.panic_once.swap(false, Ordering::SeqCst) {
                 panic!("a loader's panic (test): {want:?}");
             }
             let result = serve(shared, client, &want);
@@ -1098,6 +1099,8 @@ fn follow(
         match item {
             Ok(Heard::Event(event)) => apply(&shared, event),
             Ok(Heard::Frame(frame)) => route(&shared, frame),
+            // core welcomed it again after a break (or a sign-in): live now, before any event (stream_down, above)
+            Ok(Heard::Back) => {}
             // behind, or reconnected: what's cached may be stale
             Err(pointman_client::Error::Gap(_)) => {
                 shared.want(Want::Everything);

@@ -142,6 +142,7 @@ impl Core {
     }
 }
 
+#[allow(clippy::result_large_err)] // (tungstenite's handshake callback returns its ErrorResponse)
 async fn serve(
     sock: TcpStream,
     kept: Arc<Mutex<Kept>>,
@@ -435,4 +436,53 @@ fn with_no_new_token_it_is_signed_out_and_waits_then_goes_on_once_signed_in_agai
     assert!(!client.signed_out());
     let e1 = core.publish();
     assert_eq!(id(&next(&rx, Duration::from_secs(5))), e1);
+}
+
+/// Everything the stream gives (events, frames, Back, errors), each as it came.
+fn collect_all(client: &Client) -> std_mpsc::Receiver<(Instant, Result<crate::Heard, Error>)> {
+    let (tx, rx) = std_mpsc::channel();
+    let (stream, _up) = client.stream(None);
+    std::thread::spawn(move || {
+        let _up = _up;
+        let mut stream = Box::pin(stream);
+        while let Some(item) = futures::executor::block_on(stream.next()) {
+            if tx.send((Instant::now(), item)).is_err() {
+                return;
+            }
+        }
+    });
+    rx
+}
+
+#[test]
+fn back_is_said_on_each_welcome_after_a_break_before_anything_new_comes() {
+    let mut core = Core::new("0.1s");
+    let client = Client::new(&core.url(), "tok").with_timing(FAST);
+    let rx = collect_all(&client);
+    hello(&core, 1, Duration::from_secs(5));
+    let e1 = core.publish();
+    // the first welcome says nothing: there was no break
+    assert!(matches!(&rx.recv_timeout(Duration::from_secs(5)).unwrap().1, Ok(crate::Heard::Event(e)) if e.id == e1));
+    core.away();
+    assert!(matches!(rx.recv_timeout(Duration::from_secs(5)).unwrap().1, Err(Error::Stream(_))));
+    core.back();
+    // a quiet core: nothing new, and the app hears it's back all the same
+    let back = rx.recv_timeout(Duration::from_secs(5)).expect("Back, with nothing new from core").1;
+    assert_eq!(back, Ok(crate::Heard::Back));
+    assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "said once");
+    let e2 = core.publish();
+    assert!(matches!(&rx.recv_timeout(Duration::from_secs(5)).unwrap().1, Ok(crate::Heard::Event(e)) if e.id == e2));
+}
+
+#[test]
+fn signed_in_again_with_a_silent_core_the_stream_says_back_at_once() {
+    let core = Core::new("0.1s");
+    core.takes_only("new");
+    let client = Client::new(&core.url(), "old").with_timing(FAST).with_refresh(Arc::new(|| None));
+    let rx = collect_all(&client);
+    assert!(matches!(rx.recv_timeout(Duration::from_secs(5)).unwrap().1, Err(Error::Refused(_))));
+    client.set_token("new");
+    let (at, back) = rx.recv_timeout(Duration::from_secs(5)).expect("Back, with no event from core");
+    assert_eq!(back, Ok(crate::Heard::Back));
+    assert_eq!(hello(&core, 1, Duration::from_secs(1)).0 <= at, true, "after core welcomed it");
 }

@@ -164,3 +164,25 @@ fn a_panic_with_the_board_s_locks_held_takes_nothing_down_after_it() {
 }
 
 use futures::StreamExt as _;
+
+#[test]
+fn back_after_a_break_or_a_sign_in_is_live_at_once_with_no_event_from_core() {
+    let b = LiveBoard::with_client(Client::new("http://127.0.0.1:9", "tok"));
+    let (items, events) = futures::channel::mpsc::unbounded::<Result<Heard, Error>>();
+    let shared = b.shared.clone();
+    let following = std::thread::spawn(move || crate::follow_events(shared, events));
+    let down = |b: &LiveBoard| b.shared.stream_down.load(Ordering::Relaxed);
+    let gone = |b: &LiveBoard| b.shared.stream_gone.load(Ordering::Relaxed);
+    // an ordinary drop, then core welcomes it again and says nothing new
+    items.unbounded_send(Err(Error::Stream("core closed the connection".into()))).unwrap();
+    wait_for("the break said", || down(&b));
+    items.unbounded_send(Ok(Heard::Back)).unwrap();
+    wait_for("live again, with no event", || !down(&b));
+    // signed out, then signed in again on a silent core: pane input goes up it at once
+    items.unbounded_send(Err(Error::Refused("core refused the stream: HTTP 403".into()))).unwrap();
+    wait_for("signed out: nothing goes up it", || down(&b) && gone(&b));
+    items.unbounded_send(Ok(Heard::Back)).unwrap();
+    wait_for("back: input taken at once", || !down(&b) && !gone(&b));
+    drop(items);
+    following.join().unwrap();
+}
