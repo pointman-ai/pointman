@@ -282,3 +282,56 @@ fn a_failed_load_puts_the_stale_banner_over_the_page_and_retry_asks_again(cx: &m
     assert!(node(&v, cx, A_STALE).is_none(), "loaded: no banner");
 }
 
+
+/// Today's summary as James picked it (VEL-75 c): Needs you, Asked and Agents are their numbers, in their tone when
+/// there's something to count and secondary at nought (as an unlit ring); only Nodes, a part of a whole, keeps its
+/// ring. The row's words for VoiceOver are what they were, on the summary's own node.
+#[gpui::test]
+fn the_summary_is_plain_counts_with_a_ring_only_for_nodes(cx: &mut TestAppContext) {
+    let (v, _, cx) = shown(cx, |_| {});
+    cx.update(|window, cx| window.draw(cx).clear());
+    let p = cx.update(|_, cx| palette(cx).clone());
+    v.read_with(cx, |v, _| {
+        let page = v.shown().unwrap();
+        let charts = summary_charts(&page.sections[0]);
+        assert_eq!(charts.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["Needs you", "Asked", "Agents", "Nodes"]);
+        assert_eq!(charts.iter().map(is_nodes).collect::<Vec<_>>(), [false, false, false, true], "a ring for Nodes only");
+        let (two, red) = count_number(&charts[0], &p);
+        assert_eq!((two.as_str(), red), ("2", next_posts::blocks::tone_color(&p, charts[0].tone.to_i32())), "Needs you's 2, in its tone");
+    });
+    // while it loads, every count at nought: secondary, not red
+    let nought = summary_charts(&loading_page().sections[0]);
+    assert_eq!(nought.iter().map(is_nodes).collect::<Vec<_>>(), [false, false, false, true]);
+    assert_eq!(count_number(&nought[0], &p), ("0".to_string(), p.dim));
+    let words = node(&v, cx, A_BLOCK0).expect("the summary's node");
+    assert_eq!(words.description(), Some("Needs you. 2, 2 decisions; Asked. 1, 1 question; Agents. 2, 2 busy; Nodes. 2, 2 of 3 online"));
+    assert!(words.bounds().is_some_and(|b| b.y1 - b.y0 > 60.), "where the row is drawn: {:?}", words.bounds());
+}
+
+/// The summary's four share one line while their names fit; where they don't (a narrow panel, Next at its largest
+/// zoom) the row wraps onto another line, so it grows taller rather than cutting a name, and Waiting on you moves down
+/// with it.
+#[gpui::test]
+fn the_summary_wraps_rather_than_cut_where_its_names_dont_fit(cx: &mut TestAppContext) {
+    let (v, _, cx) = shown(cx, |_| {});
+    let row = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear());
+        let b = node(&v, cx, A_BLOCK0).and_then(|n| n.bounds()).expect("the summary is drawn");
+        let next = node(&v, cx, A_SECTION0 + 1).and_then(|n| n.bounds()).expect("Waiting on you is drawn");
+        (b.y1 - b.y0, next.y0)
+    };
+    let (one_line, under) = row(cx);
+    // a panel 200 points wide: Today's 168 inside its margins can't hold four names side by side
+    cx.simulate_resize(gpui::size(px(200.), px(800.)));
+    let (narrow, narrow_under) = row(cx);
+    assert!(narrow > one_line * 1.6, "wrapped onto another line: {narrow} high, {one_line} on one");
+    assert!(narrow_under > under, "Waiting on you below it");
+    // at 900 wide again but Next's largest zoom (200%): the same wrap, at twice the size
+    cx.simulate_resize(gpui::size(px(900.), px(800.)));
+    assert_eq!(row(cx).0, one_line, "one line again at 900");
+    cx.update(|window, _| next_theme::zoom::apply(window, 2.0));
+    cx.simulate_resize(gpui::size(px(400.), px(800.)));
+    let (zoomed, _) = row(cx);
+    assert!(zoomed > narrow * 1.6, "at 200% in a 400-wide panel it wraps too, each line twice as tall: {zoomed} vs {narrow}");
+}
