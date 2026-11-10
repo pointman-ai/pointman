@@ -50,9 +50,10 @@ pub fn toolbar(
         .into_any_element()
 }
 
-/// The sidebar's own part of the toolbar: room for the traffic lights, then its buttons at its right end and the
-/// sidebar's switch last, as macOS 26 lays out a shown sidebar's (the Mac app's stills: New's + and its menu's chevron,
-/// then the switch). Folded away, the switch moves beside the lights, on the list's part (`toolbar`'s `lights`).
+/// The sidebar's own part of the toolbar, in its card (from the card's left edge): room for the traffic lights, then
+/// its buttons at its right end and the sidebar's switch last, as macOS 26 lays out a shown sidebar's (the Mac app's
+/// stills: New's + and its menu's chevron, then the switch). Folded away, the switch moves beside the lights, on the
+/// list's part (`toolbar`'s `lights`).
 pub fn sidebar_toolbar(id: impl Into<ElementId>, p: &Palette, trailing: Vec<AnyElement>) -> AnyElement {
     div()
         .id(id)
@@ -64,7 +65,7 @@ pub fn sidebar_toolbar(id: impl Into<ElementId>, p: &Palette, trailing: Vec<AnyE
         .items_center()
         .justify_end()
         .gap(pt(Space::S))
-        .pl(pt(Shell::LIGHTS_ROOM))
+        .pl(pt(Shell::LIGHTS_ROOM - Shell::SIDEBAR_INSET))
         .pr(pt(Space::M))
         .on_click(|e: &ClickEvent, window, _| {
             if e.click_count() == 2 {
@@ -75,6 +76,35 @@ pub fn sidebar_toolbar(id: impl Into<ElementId>, p: &Palette, trailing: Vec<AnyE
         .child(sidebar_switch(p))
         .into_any_element()
 }
+
+/// A toolbar item's glass (macOS 26: a capsule of the window's own fill, a hairline round it and a soft shadow by day),
+/// round a button or a group of them: the thread's More, the list's New Thread and Mark All Read. Its shadow drops
+/// `GLASS_SHADOW_Y` and blurs `GLASS_SHADOW_BLUR` (mac-main-light.png).
+pub fn glass(p: &Palette, items: Vec<AnyElement>) -> gpui::Div {
+    let grey = Fill::GLASS.of(p);
+    let shadow = Fill::GLASS_SHADOW.of(p);
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .rounded_full()
+        .bg(gpui::Rgba { r: grey, g: grey, b: grey, a: 1. })
+        .border_1()
+        .border_color(alpha(p.text, Fill::GLASS_EDGE.of(p)))
+        .when(shadow > 0., |d| {
+            d.shadow(vec![gpui::BoxShadow {
+                color: gpui::hsla(0., 0., 0., shadow),
+                offset: gpui::point(gpui::px(0.), gpui::px(GLASS_SHADOW_Y)),
+                blur_radius: gpui::px(GLASS_SHADOW_BLUR),
+                spread_radius: gpui::px(0.),
+            }])
+        })
+        .children(items)
+}
+
+/// the glass's shadow: how far it drops and how wide it blurs, in points
+const GLASS_SHADOW_Y: f32 = 1.;
+const GLASS_SHADOW_BLUR: f32 = 6.;
 
 /// The sidebar's switch (⌃⌘S, View › Show Sidebar)
 fn sidebar_switch(p: &Palette) -> gpui::Stateful<gpui::Div> {

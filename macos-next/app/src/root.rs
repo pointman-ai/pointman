@@ -60,10 +60,18 @@ pub mod banner;
 /// a window's own light or dark (its title bar) as the theme's
 #[path = "scheme.rs"]
 pub mod scheme;
+/// Search the board (VEL-67): the sidebar's field and its results in the middle column
+#[path = "search.rs"]
+pub mod search;
 use panels::Panels;
 
 // accessibility node ids: the app shell's, all below 50,000 (screen crates have 100,000 and up)
 pub const A_ROOT: u64 = 1;
+/// the thread's More button over it, and its menu's items after it
+pub const A_THREAD_MORE: u64 = 9480;
+/// the thread's More button over it (the Mac app's stills: a 47.5 by 32 pt capsule)
+const THREAD_MORE_W: f32 = 47.5;
+const THREAD_MORE_H: f32 = 32.;
 /// how long a link waits for the board to find what it names
 const PENDING_LINK: std::time::Duration = std::time::Duration::from_secs(10);
 pub const A_SIDE: u64 = 100;
@@ -153,6 +161,14 @@ pub struct Root {
     pub place: Place,
     pub items: Vec<Item>,
     pub item_ix: Option<usize>,
+    /// The thread open beside a list it isn't in: Today keeps what you were reading, as the Mac app's sidebar never
+    /// changes the thread open (Navigator.swift `sidebar` and `thread`). None while the open thread is the list's
+    /// picked row (`item_ix`). It counts only while its posts are on screen: whatever closes the thread clears them.
+    pub kept: Option<Item>,
+    /// Search the board: the sidebar's field, and while it has words their results in the middle column (search.rs)
+    pub search: search::Search,
+    /// a file a search result opened, for Files to open once its view is made (`view_here`)
+    file_wanted: Option<String>,
     /// the thread row under the pointer (ThreadListView.swift:415 `.onHover { hovering = $0 }`): its details show
     pub hovered_item: Option<usize>,
     /// the Inbox and Needs you panels' own state (For you or Pinned, the picked row), by their panels' keys
@@ -239,6 +255,10 @@ pub struct Root {
     a11y_focus: Option<NodeId>,
     /// the toolbar's New menu is open (the sidebar's +: New Thread, New Channel…, New Direct Message…)
     new_menu: bool,
+    /// the thread's More menu, open under its button over the thread (ThreadMenuAbove)
+    thread_menu: bool,
+    /// an item of it pressed through the accessibility tree: run on the next draw, where there's a window
+    thread_menu_deferred: Option<&'static str>,
     /// what was last said, as a notice at the window's top (MainWindow.swift:97), and since when: it goes after 5 s
     notice: Option<(String, Instant)>,
 }
@@ -249,6 +269,7 @@ impl Root {
         let me = cx.weak_entity();
         let (side_col, mid_col) = (cx.new(|_| Column::new(me.clone(), Which::Side)), cx.new(|_| Column::new(me.clone(), Which::Middle)));
         let today = next_today::view(board.clone(), cx);
+        let search = search::Search::new(window, cx);
         a11y::add_screen_for(cx, window.window_handle().window_id(), &today);
         cx.subscribe_in(&today, window, |r: &mut Root, _, e: &next_today::TodayEvent, window, cx| r.today_event(e, window, cx)).detach();
         Root::watch_reply(&reply, window.window_handle().window_id(), window, cx);
@@ -303,6 +324,9 @@ impl Root {
             place: Place::Today,
             items: vec![],
             item_ix: None,
+            kept: None,
+            search,
+            file_wanted: None,
             hovered_item: None,
             list_panels: Default::default(),
             items_list: ListState::new(0, ListAlignment::Top, px(300.)),
@@ -348,6 +372,8 @@ impl Root {
             last_key: Instant::now(),
             a11y_focus: None,
             new_menu: false,
+            thread_menu: false,
+            thread_menu_deferred: None,
             notice: None,
         };
         root.publish_updates(cx);
@@ -436,9 +462,13 @@ impl Root {
         }
     }
 
-    /// Takes the middle column to a place: its threads (a project's: its tasks), the first one open.
+    /// Takes the middle column to a place: its threads (a project's: its tasks), the first one open. Today and a channel
+    /// keep the thread that's open, as the Mac app does (picking in its sidebar leaves `nav.thread` alone, and its
+    /// thread list selects the open thread only where it's one of its own): picked in the list when it's there, else
+    /// kept beside it until a thread is picked from the list. With none open, the first one opens.
     pub fn open_place(&mut self, place: Place) {
-        if let Some(t) = self.current_thread() {
+        let open = self.open_thread_item().cloned();
+        if let Some(t) = open.as_ref().and_then(|i| i.thread.clone()) {
             self.last_thread = Some(t);
         }
         if !Self::is_view(&self.place) {
@@ -448,6 +478,12 @@ impl Root {
         self.place = place;
         self.say_in_view();
         self.items_list.reset(self.items.len());
+        if let Some(open) = open.filter(|_| matches!(self.place, Place::Today | Place::Channel(_))) {
+            self.item_ix = self.items.iter().position(|i| i.thread == open.thread);
+            self.kept = self.item_ix.is_none().then_some(open);
+            return;
+        }
+        self.kept = None;
         self.item_ix = None;
         self.posts.clear();
         self.post_ix = None;
@@ -503,6 +539,10 @@ impl Root {
             }
         }
         self.board_version.set(v);
+        // the search's answer may have come in, or the board moved under it
+        if self.searching() {
+            self.search_read(cx);
+        }
         // app.mac.updates, as Settings shows it
         self.publish_updates(cx);
         let tc = self.board.borrow().terminal_config();
@@ -536,6 +576,10 @@ impl Root {
             }
         }
         self.item_ix = open.as_ref().and_then(|id| self.items.iter().position(|i| i.thread.as_ref() == Some(id)));
+        // a thread Today kept beside its list is picked in it once it's there; else it stays kept
+        if self.item_ix.is_some() {
+            self.kept = None;
+        }
         if let Some(id) = open {
             let before = self.posts.len();
             let n = self.board.borrow().post_count(&id);
@@ -554,6 +598,7 @@ impl Root {
         let _s = gpui::frame_stats::span("Root::open_item");
         let Some(item) = self.items.get(ix).cloned() else { return };
         self.item_ix = Some(ix);
+        self.kept = None;
         let Some(id) = item.thread else { return };
         // Root keeps the count only: the posts view reads and draws the posts
         let n = self.board.borrow().post_count(&id);
@@ -845,7 +890,17 @@ impl Root {
     }
 
     pub fn current_thread(&self) -> Option<String> {
-        self.item_ix.and_then(|i| self.items.get(i)).and_then(|i| i.thread.clone())
+        self.open_thread_item().and_then(|i| i.thread.clone())
+    }
+
+    /// The open thread's row: the list's picked one, else the one Today keeps beside its list (`kept`) while its posts
+    /// are on screen.
+    fn open_thread_item(&self) -> Option<&Item> {
+        match self.item_ix {
+            Some(i) => self.items.get(i),
+            None => self.kept.as_ref().filter(|_| !self.posts.is_empty()),
+        }
+        .filter(|i| i.thread.is_some())
     }
 
     /// The pane's share of the open thread's column: where you left its divider, else half.
@@ -1030,6 +1085,11 @@ impl Root {
         if ks.key == "escape" && cx.has_active_drag() && self.cancel_panel_drag(window, cx) {
             return true;
         }
+        // Esc while the thread's More menu is open: it closes
+        if ks.key == "escape" && ks.modifiers.number_of_modifiers() == 0 && std::mem::take(&mut self.thread_menu) {
+            cx.notify();
+            return true;
+        }
         // Esc while a layout's menu is open (a right-click on its button): the menu closes
         if ks.key == "escape" && ks.modifiers.number_of_modifiers() == 0 && self.panels.layout_menu.take().is_some() {
             cx.notify();
@@ -1060,8 +1120,12 @@ impl Root {
         }
         // Today has the keys: its own go to it (what's typed in its fields, Space ↩ ↑↓ ←, ⌘⌫ and ⌥⌘↑↓ on a todo, its
         // history's arrows and Esc); other ⌘ keys go on to the window's
-        if self.place == Place::Today && self.today.read(cx).has_keys(window, cx) && next_today::owns(ks, self.today.read(cx), window, cx) {
+        if self.today_shown() && self.today.read(cx).has_keys(window, cx) && next_today::owns(ks, self.today.read(cx), window, cx) {
             return false;
+        }
+        // the search field, or its results in the middle column, have the keys (search.rs)
+        if let Some(done) = self.search_key(ks, window, cx) {
+            return done;
         }
         let Some(stroke) = Stroke::from_gpui(ks) else { return false };
         let now = Instant::now();
@@ -1467,6 +1531,20 @@ impl Root {
             "view.terminal" => self.show_terminal(window, cx),
             "task.references" => self.open_references(window, cx),
             "go.jump" => self.open_jump(window, cx),
+            // the open thread's link (RefLink.thread: pointman://thread/40), as the Mac app's Copy Link
+            "thread.copy_link" => match self.current_thread() {
+                Some(t) => {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(format!("pointman://thread/{}", t.trim_start_matches("thr_"))));
+                    self.status = "Copied the thread's link".into();
+                    true
+                }
+                None => false,
+            },
+            // ⌘F, and / in the sidebar, the list or the posts: the sidebar's field (MainWindow.swift's `.searchable`)
+            "go.search" | "sidebar.search" | "list.search" | "post.search" => {
+                self.search_focus(window, cx);
+                true
+            }
             "new.thread" | "new.channel" | "new.dm" => self.open_sheet(sheets::Kind::of(id).expect("a new.* action"), window, cx),
             "app.check_updates" => self.check_updates(window, cx),
             "view.shortcuts" | "list.shortcuts" | "post.shortcuts" => self.open_keymap(window),
@@ -1559,15 +1637,15 @@ impl Root {
 
     /// A row that goes somewhere (a place, or a panel): its icon in an 18 pt column, its title, and its count
     /// (MainWindow.swift's `Label` rows and SidebarChannelRow: a channel is semibold and primary while it has something
-    /// new, else quiet).
+    /// new, else quiet). `lead`: its icon column in from its picked row's edge, a `Label`'s or a channel's (Shell).
     #[allow(clippy::too_many_arguments)]
-    fn side_item(base: gpui::Stateful<gpui::Div>, p: &next_theme::Palette, title: &str, badge: Option<u32>, tone: Tone, icon: AnyElement, indent: u8, new: Option<bool>, mentions: u32) -> AnyElement {
+    fn side_item(base: gpui::Stateful<gpui::Div>, p: &next_theme::Palette, title: &str, badge: Option<u32>, tone: Tone, icon: AnyElement, lead: f32, indent: u8, new: Option<bool>, mentions: u32) -> AnyElement {
         let (weight, color) = match new {
             Some(true) => (gpui::FontWeight::SEMIBOLD, p.text),
             Some(false) => (gpui::FontWeight::NORMAL, p.dim),
             None => (gpui::FontWeight::NORMAL, p.text),
         };
-        base.pl(pt(Space::S + Shell::GROUP_INDENT * indent as f32))
+        base.pl(pt(lead + Shell::GROUP_INDENT * indent as f32))
             .child(div().flex_none().w(pt(Shell::SIDEBAR_ICON)).flex().items_center().justify_center().child(icon))
             .child(div().flex_1().min_w_0().truncate().font_weight(weight).text_color(color).child(title.to_string()))
             .when_some(badge, |d, n| {
@@ -1658,7 +1736,7 @@ impl Root {
             .items_center()
             .h(pt(Shell::SIDEBAR_ROW))
             .mx(pt(Shell::ROW_INSET))
-            .pr(pt(Space::S))
+            .pr(pt(Shell::ROW_TRAIL))
             .gap(pt(Shell::SIDEBAR_GAP))
             .rounded(pt(Radius::CONTROL))
             .cursor_pointer()
@@ -1678,7 +1756,7 @@ impl Root {
             // Board's Direct messages: small, quietest, not a row the keys are on (SidebarSubheading)
             Row::Label(t) => div()
                 .mx(pt(Shell::ROW_INSET))
-                .px(pt(Space::S))
+                .px(pt(Shell::CHANNEL_LEAD))
                 .pt(pt(6.))
                 .pb(pt(Space::XS))
                 .typed(TypeStyle::Caption, &p)
@@ -1688,7 +1766,7 @@ impl Root {
                 .into_any_element(),
             // a group of yours: its folder, its name, its channels' badge while folded, then the chevron
             Row::Heading { id, title, folded, unread, mentions, .. } if id.starts_with("group:") => base
-                .pl(pt(Space::S))
+                .pl(pt(Shell::CHANNEL_LEAD))
                 .gap(pt(Shell::HEADING_GAP))
                 .child(div().flex_none().w(pt(Shell::SIDEBAR_ICON)).flex().items_center().justify_center().child(next_theme::icon(if *folded { "folder" } else { "folder.fill" }).color(p.dim)))
                 .child(div().flex_1().min_w_0().truncate().font_weight(gpui::FontWeight::MEDIUM).child(title.clone()))
@@ -1700,23 +1778,28 @@ impl Root {
                 .into_any_element(),
             // a section's (Projects, Board): a section label, small and quiet, the chevron at its end
             Row::Heading { title, folded, .. } => base
-                .pl(pt(Space::S))
+                .pl(pt(Shell::CHANNEL_LEAD))
                 .gap(pt(Shell::HEADING_GAP))
-                .child(div().flex_1().min_w_0().truncate().typed(TypeStyle::Label, &p).text_color(p.dim).child(label(title)))
+                // its capitals spaced out as Swift's label style has them (0.14 em: `tracked`)
+                .child(div().flex_1().min_w_0().overflow_hidden().text_color(p.dim).child(next_theme::tokens::tracked(&label(title), TypeStyle::Label, &p)))
                 .child(chevron(*folded))
                 .into_any_element(),
             Row::Item { place, title, badge, tone, icon, indent, new, mentions } => {
                 let mark = Self::side_mark(&p, icon, title, matches!(place, Place::Project(_)));
-                Self::side_item(base, &p, title, *badge, *tone, mark, *indent, *new, *mentions)
+                // a channel's or DM's row starts further left than a `Label`'s (SidebarChannelRow)
+                let lead = if matches!(place, Place::Channel(_)) { Shell::CHANNEL_LEAD } else { Shell::LABEL_LEAD };
+                Self::side_item(base, &p, title, *badge, *tone, mark, lead, *indent, *new, *mentions)
             }
-            Row::Panel { title, badge, tone, icon, .. } => Self::side_item(base, &p, title, *badge, *tone, Self::side_mark(&p, icon, title, false), 0, None, 0),
+            Row::Panel { title, badge, tone, icon, .. } => {
+                Self::side_item(base, &p, title, *badge, *tone, Self::side_mark(&p, icon, title, false), Shell::LABEL_LEAD, 0, None, 0)
+            }
         }
     }
 
     /// The Mac app's MacStatusFooter: whether this Mac's node is online, as a link to it in Machines once it's set up here;
     /// a sign while live updates are off (refreshing every few seconds); and your avatar, which opens Settings on Account,
-    /// the nearest Next has to the Mac app's profile (MainWindow.swift:1022). 12 by 8 pt, a hairline over it, on the foot of
-    /// the sky (MainWindow.swift:1002-1031).
+    /// the nearest Next has to the Mac app's profile (MainWindow.swift:1022). 12 by 8 pt (MainWindow.swift:1002-1031); the
+    /// hairline over it and the foot of the sky under it are the sidebar's (`sidebar_element`), round the board's mode too.
     fn footer_element(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
         let (online, live) = self.footer;
@@ -1736,9 +1819,6 @@ impl Root {
             });
         div()
             .flex_none()
-            .border_t_1()
-            .border_color(p.edge)
-            .bg(p.bottom)
             .px(pt(Shell::FOOTER_X))
             .py(pt(Shell::FOOTER_Y))
             .flex()
@@ -1786,9 +1866,10 @@ impl Root {
         }
     }
 
-    /// the sidebar's element (the `Column` view draws it): on the window's sky with no edge of its own (the Mac app's
-    /// sidebar is glass over the sky), its part of the toolbar at its top with the traffic lights, New and the sidebar's
-    /// switch, the rows, the foot, and the keys' edge round it all while it has them (KeysEdge)
+    /// the sidebar's element (the `Column` view draws it): a card on the window's sky, in from its top, left and bottom
+    /// (macOS 26's sidebar, glass over the sky, its rim lit and a soft shadow under it: the Mac app's stills), with its
+    /// part of the toolbar at its top round the traffic lights, New and the sidebar's switch, the rows, the foot on the
+    /// foot of the sky under a hairline, and the keys' edge inside it while it has them (KeysEdge)
     /// `key`: whether the window is the key window (`window.is_window_active()`), for the picked row's colour.
     pub fn sidebar_element(&self, key: bool, cx: &mut Context<Self>) -> AnyElement {
         forget(&self.rects, A_SIDE..A_THREADS);
@@ -1810,25 +1891,59 @@ impl Root {
         .child(next_theme::icon("chevron.down").size(TypeStyle::Caption2.size()).weight(gpui::FontWeight::SEMIBOLD).color(p.dim))
         .into_any_element();
         let trailing = vec![new];
+        let (inset, radius) = (Shell::SIDEBAR_INSET, Shell::SIDEBAR_RADIUS);
+        // the card's place: in from the window's top, left and bottom, to the column's right edge
+        let card = || div().absolute().top(pt(inset)).left(pt(inset)).bottom(pt(inset)).right_0().rounded(pt(radius));
+        let white = gpui::Rgba { r: 1., g: 1., b: 1., a: 1. };
+        let shadow = gpui::BoxShadow {
+            color: gpui::hsla(0., 0., 0., Fill::SIDEBAR_SHADOW.of(&p)),
+            offset: gpui::point(px(0.), px(2.)),
+            blur_radius: px(16.),
+            spread_radius: px(0.),
+        };
         div()
             .relative()
             .size_full()
-            .flex()
-            .flex_col()
             .child(track(&self.rects, A_SIDE))
-            .child(crate::columns::sidebar_toolbar("side-toolbar", &p, trailing))
-            .child(div().id("sidebar-scroll").flex_1().overflow_y_scroll().pb(pt(Space::S)).children(side_rows))
-            .child(self.footer_element(cx))
-            // the board's mode (VEL-44: read-only), Next's own, under the foot while there's one; what's said goes to the
-            // notice at the window's top
-            .when_some(self.mode.clone(), |d, mode| {
-                d.child(div().flex_none().bg(p.bottom).px(pt(Shell::FOOTER_X)).pb(pt(Shell::FOOTER_Y)).typed(TypeStyle::Caption, &p).text_color(p.dim).truncate().child(mode))
-            })
+            .child(card().bg(next_theme::tokens::sidebar_card(&p)).shadow(vec![shadow]))
+            .child(
+                div()
+                    .relative()
+                    .size_full()
+                    .pl(pt(inset))
+                    .pb(pt(inset))
+                    .flex()
+                    .flex_col()
+                    .child(crate::columns::sidebar_toolbar("side-toolbar", &p, trailing))
+                    // Search the board, under the toolbar (search.rs)
+                    .child(self.search_field_element(&p, cx))
+                    .child(div().id("sidebar-scroll").flex_1().overflow_y_scroll().pb(pt(Space::S)).children(side_rows))
+                    .child(
+                        // the foot: a hairline over it, on the foot of the sky to the card's rounded corners
+                        div()
+                            .flex_none()
+                            .border_t_1()
+                            .border_color(p.edge)
+                            .rounded_b(pt(radius))
+                            .bg(p.bottom)
+                            .child(self.footer_element(cx))
+                            // the board's mode (VEL-44: read-only), Next's own, under the foot while there's one; what's
+                            // said goes to the notice at the window's top
+                            .when_some(self.mode.clone(), |d, mode| {
+                                d.child(div().px(pt(Shell::FOOTER_X)).pb(pt(Shell::FOOTER_Y)).typed(TypeStyle::Caption, &p).text_color(p.dim).truncate().child(mode))
+                            }),
+                    ),
+            )
+            // the card's lit rim, over the foot too
+            .child(card().border_pt(1.).border_color(alpha(white, Fill::SIDEBAR_RIM.of(&p))))
             .when(self.area == Area::Sidebar, |d| {
                 d.child(
                     div()
                         .absolute()
-                        .inset(pt(Parts::KEYS_EDGE_INSET))
+                        .top(pt(inset + Parts::KEYS_EDGE_INSET))
+                        .left(pt(inset + Parts::KEYS_EDGE_INSET))
+                        .bottom(pt(inset + Parts::KEYS_EDGE_INSET))
+                        .right(pt(Parts::KEYS_EDGE_INSET))
                         .rounded(pt(Radius::CARD))
                         .border_pt(Parts::KEYS_EDGE)
                         .border_color(p.chrome),
@@ -1943,7 +2058,7 @@ impl Root {
                         .occlude()
                         .absolute()
                         .top(pt(Shell::TOOLBAR - Space::S))
-                        .left(pt(Shell::SIDEBAR - Space::M - width))
+                        .left(pt(Shell::SIDEBAR_INSET + Shell::SIDEBAR - Space::M - width))
                         .w(pt(width))
                         .p(pt(Space::XS))
                         .rounded(pt(Radius::CONTROL))
@@ -1958,9 +2073,122 @@ impl Root {
         )
     }
 
+    /// The thread's More over it, at the toolbar's right end (ThreadView.swift's ThreadMenuAbove: `ellipsis.circle`, a
+    /// pull-down's chevron, on the toolbar's glass), while a thread is open and no panels go up into the header.
+    fn thread_more_button(&self, p: &next_theme::Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.current_thread()?;
+        let open = self.thread_menu;
+        let button = div()
+            .id("thread-more")
+            .w(pt(THREAD_MORE_W))
+            .h(pt(THREAD_MORE_H))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(pt(Space::XS))
+            .rounded_full()
+            .cursor_pointer()
+            .when(open, |d| d.bg(alpha(p.text, Fill::HOVER_TARGET)))
+            .hover(|d| d.bg(alpha(p.text, Fill::HOVER_TARGET)))
+            .child(track(&self.rects, A_THREAD_MORE))
+            .child(next_theme::icon("ellipsis.circle").size(TypeStyle::Title3.size()).color(p.text))
+            .child(next_theme::icon("chevron.down").size(TypeStyle::Caption2.size()).weight(gpui::FontWeight::SEMIBOLD).color(p.dim))
+            .on_click(cx.listener(|r, _, _, cx| {
+                cx.stop_propagation();
+                r.thread_menu = !r.thread_menu;
+                cx.notify();
+            }));
+        // 8 pt from the window's edge, as the Mac app's (the toolbar keeps 12)
+        Some(crate::columns::glass(p, vec![button.into_any_element()]).mr(pt(8. - Space::M)).into_any_element())
+    }
+
+    /// The thread's More menu under its button (ThreadMenuAbove's): Copy Link, Rename…, Archive or Unarchive Thread, and
+    /// Stop Auto-Sync while it syncs. A click anywhere else, or Esc, closes it.
+    fn thread_menu_element(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.thread_menu {
+            return None;
+        }
+        let open = self.open_thread_item()?.clone();
+        let p = palette(cx).clone();
+        let rects = self.rects.clone();
+        let item = |id: (&'static str, usize), title: &'static str, run: &'static str, alert: bool, i: usize, cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .relative()
+                .child(track(&rects, A_THREAD_MORE + 1 + i as u64))
+                .px(pt(Space::S))
+                .py(pt(Space::XS))
+                .rounded(pt(Radius::CHIP))
+                .cursor_pointer()
+                .when(alert, |d| d.text_color(p.alert))
+                .hover(|d| d.bg(alpha(p.accent, Fill::CHIP)))
+                .child(title)
+                .on_click(cx.listener(move |r, _, window, cx| {
+                    r.thread_menu = false;
+                    r.run(run, window, cx);
+                    cx.notify();
+                }))
+                .into_any_element()
+        };
+        let mut items = vec![];
+        for (i, (title, run, alert)) in Self::thread_menu_items(&open).into_iter().enumerate() {
+            // Stop Auto-Sync under a line, as the Mac app's Divider
+            if alert {
+                items.push(div().my(pt(Space::XS)).h(px(1.)).bg(p.edge).into_any_element());
+            }
+            items.push(item(("thread-more-item", i), title, run, alert, i, cx));
+        }
+        let width = 200.;
+        Some(
+            div()
+                .id("thread-menu-away")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .on_mouse_down(gpui::MouseButton::Left, cx.listener(|r, _, _, cx| {
+                    r.thread_menu = false;
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .id("thread-menu")
+                        .occlude()
+                        .absolute()
+                        .top(pt(Shell::TOOLBAR - Space::S))
+                        .right(pt(8.))
+                        .w(pt(width))
+                        .p(pt(Space::XS))
+                        .rounded(pt(Radius::CONTROL))
+                        .border_1()
+                        .border_color(p.edge)
+                        .bg(p.surface)
+                        .shadow_md()
+                        .text_color(p.text)
+                        .children(items),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// The thread's More menu's items for the open thread: their words, actions, and whether it's the destructive one.
+    fn thread_menu_items(open: &Item) -> Vec<(&'static str, &'static str, bool)> {
+        let mut items = vec![
+            ("Copy Link", "thread.copy_link", false),
+            ("Rename\u{2026}", "thread.rename", false),
+            (if open.archived { "Unarchive Thread" } else { "Archive Thread" }, "thread.archive", false),
+        ];
+        if open.sync.is_some() {
+            items.push(("Stop Auto-Sync", "thread.stop_sync", true));
+        }
+        items
+    }
+
     /// the middle column's element (the `Column` view draws it)
     pub fn middle_element(&self, cx: &mut Context<Self>) -> AnyElement {
         forget(&self.rects, A_THREADS..A_REPLY);
+        forget(&self.rects, search::A_SEARCH_ROW..search::A_SEARCH_ROW + 10_000);
+        forget(&self.rects, search::A_SEARCH_CHIP..search::A_SEARCH_END);
         let me = cx.entity();
         let p = palette(cx).clone();
         div()
@@ -1972,11 +2200,24 @@ impl Root {
             .border_color(p.edge)
             .child(track(&self.rects, A_THREADS))
             // its part of the toolbar (list.rs): Today's has its title only, as `.navigationTitle("Today")` gives it
-            // (Today.swift:213) with no buttons of its own on the Mac (MainWindow.swift:140)
-            .child(self.list_toolbar(&p, cx))
+            // (Today.swift:213) with no buttons of its own on the Mac (MainWindow.swift:140); while the search field has
+            // words, "Search" (SearchResultsView's title) over its results, in place of the place's list (search.rs)
+            .child(if self.searching() {
+                // in the bar's tint, as the chips under it are (the Mac app's chips' `.background(.bar)` reaches up
+                // under its toolbar)
+                div()
+                    .flex_none()
+                    .w_full()
+                    .bg(alpha(p.highlight, Fill::BAR.of(&p)))
+                    .child(crate::columns::toolbar("search-toolbar", &p, Some("Search".into()), None, vec![], !self.sidebar_shown))
+                    .into_any_element()
+            } else {
+                self.list_toolbar(&p, cx)
+            })
+            .when(self.searching(), |d| d.child(self.search_column(cx)))
             // Today is its own screen in this column, as the Swift app's content column has it
-            .when(self.place == Place::Today, |d| d.child(div().flex_1().min_h_0().w_full().child(self.today.clone())))
-            .when(self.place != Place::Today, |d| {
+            .when(self.today_shown(), |d| d.child(div().flex_1().min_h_0().w_full().child(self.today.clone())))
+            .when(!self.searching() && self.place != Place::Today, |d| {
                 let empty = self.list_empty(cx);
                 let stale = self.list_stale(&p, cx);
                 // a refresh that failed over what's still shown, the room under the toolbar, the channel's topic over its
@@ -2075,6 +2316,11 @@ impl Render for Root {
         }
         // side threads inside panels that show another thread now close
         self.keep_sides();
+        if let Some(run) = self.thread_menu_deferred.take() {
+            self.run(run, window, cx);
+        }
+        // the More button and its menu are drawn again below, or not at all
+        forget(&self.rects, A_THREAD_MORE..A_THREAD_MORE + 10);
         if let Some(item) = self.jump_deferred.take() {
             self.open_jump_item(&item, window, cx);
         }
@@ -2085,8 +2331,9 @@ impl Render for Root {
         let p = palette(cx).clone();
         let me = cx.entity();
 
-        // Today in the middle column: the keys in the list are Today's, and a click in Today puts them there
-        if self.place == Place::Today {
+        // Today in the middle column: the keys in the list are Today's, and a click in Today puts them there (not while
+        // search's results are in its place: those keys are the results')
+        if self.today_shown() {
             let mut has = self.today.read(cx).has_keys(window, cx);
             if has && !self.today_keys && self.area != Area::List {
                 self.area = Area::List; // a click in Today
@@ -2112,7 +2359,7 @@ impl Render for Root {
         }
         // the window's tree has the screens drawn now and no others: Root's own, then the one view or the open thread
         let mut shown = vec![me.entity_id()];
-        if self.place == Place::Today {
+        if self.today_shown() {
             shown.push(self.today.entity_id());
         }
         match &view {
@@ -2148,13 +2395,18 @@ impl Render for Root {
         };
         // the window's key state too: the picked row greys while it isn't (sidebar_row)
         let key = window.is_window_active();
+        // and whether the search field has words: its ✕ shows then (search.rs)
+        let field_words = !self.search.field.read(cx).value().is_empty();
         let side_sig = sig(&|h| {
             use std::hash::Hasher;
-            h.write(format!("{:?}|{}|{:?}|{:?}|{}|{:?}|{:?}|{}", self.rows, self.cursor, self.area == Area::Sidebar, self.place, self.status, self.footer, self.machine_here, key).as_bytes())
+            h.write(
+                format!("{:?}|{}|{:?}|{:?}|{}|{:?}|{:?}|{}|{}", self.rows, self.cursor, self.area == Area::Sidebar, self.place, self.status, self.footer, self.machine_here, key, field_words)
+                    .as_bytes(),
+            )
         });
         let mid_sig = sig(&|h| {
             use std::hash::Hasher;
-            h.write(format!("{:?}|{:?}|{:?}|{}|{}", self.items, self.item_ix, self.area == Area::List, self.place_title(), self.list_sig()).as_bytes())
+            h.write(format!("{:?}|{:?}|{:?}|{}|{}|{}", self.items, self.item_ix, self.area == Area::List, self.place_title(), self.list_sig(), self.search_sig()).as_bytes())
         });
         let column = |col: &Entity<Column>, sig: u64, width: f32, cx: &mut Context<Self>| {
             let changed = Column::show(col, sig, cx);
@@ -2162,8 +2414,8 @@ impl Render for Root {
             let inner: AnyElement = if changed { view.into_any_element() } else { view.cached(gpui::StyleRefinement::default().size_full()).into_any_element() };
             div().relative().w(rems(width)).h_full().flex_none().child(inner)
         };
-        // the sidebar at its ideal 220 pt (MainWindow.swift:210), the list at 320
-        let sidebar = column(&self.side_col, side_sig, Shell::SIDEBAR / 16., cx);
+        // the sidebar's card at its ideal 220 pt (MainWindow.swift:210) and its inset, the list at 320
+        let sidebar = column(&self.side_col, side_sig, (Shell::SIDEBAR_INSET + Shell::SIDEBAR) / 16., cx);
         let middle = column(&self.mid_col, mid_sig, 20., cx);
         let thread_column = div()
             .relative()
@@ -2203,7 +2455,7 @@ impl Render for Root {
         // the thread column's part of the toolbar names nothing: the window's title is the list's ("#pm-velocity",
         // "Today"), over the middle column, as the Mac app's three columns have it (its stills: nothing over the thread
         // but its menu); the thread names itself in its own header (ThreadView.swift)
-        let band = crate::columns::toolbar("thread-toolbar", &p, None, None, vec![], false);
+        let band = crate::columns::toolbar("thread-toolbar", &p, None, None, self.thread_more_button(&p, cx).into_iter().collect(), false);
         let reach_top = self.panels_reach_top(window);
         let panels = self.panels_element(thread_column.into_any_element(), cx);
         let panels = div()
@@ -2290,6 +2542,7 @@ impl Render for Root {
             })
             .when(view.is_none(), |d| d.child(middle).child(detail))
             .children(self.new_menu_element(cx))
+            .children(self.thread_menu_element(cx))
             .children(self.notice_element(cx))
             .children(self.references_element(cx))
             .children(self.jump_element(window, cx))
@@ -2316,6 +2569,11 @@ impl Root {
 
     fn shows_view(&self) -> bool {
         Self::is_view(&self.place)
+    }
+
+    /// Whether Today's screen is in the middle column: on Today, unless search's results are there in its place.
+    fn today_shown(&self) -> bool {
+        self.place == Place::Today && !self.searching()
     }
 
     fn is_view(place: &Place) -> bool {
@@ -2376,6 +2634,10 @@ impl Root {
                     a11y::add_screen_for(cx, id, &v);
                     let online = self.footer.0;
                     v.update(cx, |v, _| v.set_mac_online(online));
+                    // a search result's file, asked for before this screen was made (search.rs `reveal_file`)
+                    if let Some(file) = self.file_wanted.take() {
+                        v.update(cx, |v, cx| v.open_file(&file, None, cx));
+                    }
                     self.files = Some(v);
                     self.files_thread = Some(thread.clone());
                 } else if self.files_thread.as_ref() != Some(&thread) && !thread.is_empty() {
@@ -2663,7 +2925,11 @@ impl Screen for Root {
     /// While the window's own handle has the keys, where they act (`area`): the sidebar, the thread list, or the open
     /// thread's posts (the panels'). A screen that has GPUI's focus itself (the reply box, a terminal, a view) says so
     /// instead; with neither, the tree's focus is Root's own top node, the window's root view (next-ui's fallback).
-    fn focus(&self, window: &Window, _cx: &App) -> Option<NodeId> {
+    fn focus(&self, window: &Window, cx: &App) -> Option<NodeId> {
+        // the sidebar's search field has the keys (search.rs)
+        if self.sidebar_shown && self.search.field.focus_handle(cx).is_focused(window) {
+            return Some(NodeId(search::A_SEARCH_FIELD));
+        }
         if !self.focus.is_focused(window) {
             return None;
         }
@@ -2712,6 +2978,14 @@ impl Screen for Root {
         sidebar.set_label("Sidebar");
         let mut kids: Vec<NodeId> = side.iter().map(|i| NodeId(A_SIDE_ROW + *i as u64)).collect();
         if self.sidebar_shown {
+            // Search the board, over the rows (search.rs)
+            let mut field = Node::new(Role::SearchInput);
+            field.set_label("Search the board");
+            field.set_value(self.search.field.read(cx).value().to_string());
+            field.set_author_id("search-field");
+            bounds(search::A_SEARCH_FIELD, &mut field);
+            nodes.push((NodeId(search::A_SEARCH_FIELD), field));
+            kids.insert(0, NodeId(search::A_SEARCH_FIELD));
             // the footer: Mac online or offline (a button to Machines once this Mac's node is set up), live updates off
             let (online, live) = self.footer;
             let words = if online { "Mac online" } else { "Mac offline" };
@@ -2755,20 +3029,113 @@ impl Screen for Root {
         }
         // the middle column and the reply box: not there while a trace, telemetry or projects view fills the window
         let columns = !self.shows_view();
-        let its = if columns { visible(A_THREAD_ROW, self.items.len()) } else { vec![] };
-        for i in &its {
-            let t = &self.items[*i];
-            let mut n = Node::new(Role::ListItem);
-            n.set_label(format!("{}{}", t.title, if t.unread > 0 { format!(", {} unread", t.unread) } else { String::new() }));
-            n.set_description(t.sub.clone());
-            n.set_selected(self.item_ix == Some(*i));
-            n.add_action(A11yAction::Click);
-            bounds(A_THREAD_ROW + *i as u64, &mut n);
-            nodes.push((NodeId(A_THREAD_ROW + *i as u64), n));
-        }
         let mut threads = Node::new(Role::List);
-        threads.set_label(format!("{}: {} threads", self.place_title(), self.items.len()));
-        threads.set_children(its.iter().map(|i| NodeId(A_THREAD_ROW + *i as u64)).collect::<Vec<_>>());
+        // while searching, the chips over the results, and an open chip's menu (they go before the results)
+        let mut filters: Vec<NodeId> = vec![];
+        if self.searching() {
+            // the search's results in the middle column (search.rs)
+            let hits = self.search.rows();
+            let shown = if columns { visible(search::A_SEARCH_ROW, hits.len()) } else { vec![] };
+            for i in &shown {
+                let mut n = Node::new(Role::ListItem);
+                n.set_label(hits[*i].words());
+                n.set_selected(self.search.picked == Some(*i));
+                n.add_action(A11yAction::Click);
+                bounds(search::A_SEARCH_ROW + *i as u64, &mut n);
+                nodes.push((NodeId(search::A_SEARCH_ROW + *i as u64), n));
+            }
+            threads.set_label(format!("Search: {} results", hits.len()));
+            threads.set_children(shown.iter().map(|i| NodeId(search::A_SEARCH_ROW + *i as u64)).collect::<Vec<_>>());
+            // the filter chips over them: buttons with the Mac app's identifiers (search-chip-from); one that's on is
+            // selected and says what a press does, one with a menu says whether it's open (SearchChips' accessibility)
+            if columns {
+                let members = self.board.borrow().members();
+                for (i, chip) in search::chips(&self.search.asked).into_iter().enumerate() {
+                    let id = search::A_SEARCH_CHIP + i as u64;
+                    if !rects.contains_key(&id) {
+                        continue;
+                    }
+                    let (title, _, on, _) = chip.look(&members);
+                    let mut n = Node::new(Role::Button);
+                    n.set_label(title);
+                    n.set_author_id(chip.id().to_string());
+                    n.add_action(A11yAction::Click);
+                    if on {
+                        n.set_selected(true);
+                    }
+                    if matches!(chip, search::Chip::On(_)) {
+                        n.set_description("Removes this filter");
+                    }
+                    if let search::Chip::Menu(m) = chip {
+                        n.set_expanded(self.search.chip_menu == Some(m));
+                    }
+                    bounds(id, &mut n);
+                    nodes.push((NodeId(id), n));
+                    filters.push(NodeId(id));
+                }
+                // the open chip's menu, and the list beside its More or Robots row
+                if let Some(m) = self.search.chip_menu.filter(|_| rects.contains_key(&search::A_SEARCH_MENU)) {
+                    let rows = self.search_menu_rows(m);
+                    let item = |id: u64, title: &str, nodes: &mut Vec<(NodeId, Node)>| {
+                        let mut n = Node::new(Role::MenuItem);
+                        n.set_label(title.to_string());
+                        n.add_action(A11yAction::Click);
+                        bounds(id, &mut n);
+                        nodes.push((NodeId(id), n));
+                        NodeId(id)
+                    };
+                    let mut kids = vec![];
+                    for (k, row) in rows.iter().enumerate() {
+                        let id = search::A_SEARCH_MENU + 1 + k as u64;
+                        if !rects.contains_key(&id) {
+                            continue;
+                        }
+                        let (search::MenuRow::Set(title, _) | search::MenuRow::Sub(title, ..)) = row;
+                        kids.push(item(id, title, &mut nodes));
+                        if let search::MenuRow::Sub(_, which, _) = row {
+                            nodes.last_mut().expect("just pushed").1.set_expanded(self.search.chip_sub == Some(*which));
+                        }
+                    }
+                    let mut menu = Node::new(Role::Menu);
+                    menu.set_label(match m {
+                        search::ChipMenu::From => "From",
+                        search::ChipMenu::In => "In",
+                        search::ChipMenu::Date => "Date",
+                    });
+                    menu.set_children(kids);
+                    bounds(search::A_SEARCH_MENU, &mut menu);
+                    nodes.push((NodeId(search::A_SEARCH_MENU), menu));
+                    filters.push(NodeId(search::A_SEARCH_MENU));
+                    if let Some(list) = self.search_beside(&rows).filter(|_| rects.contains_key(&search::A_SEARCH_BESIDE)) {
+                        let kids: Vec<NodeId> = (0..list.len())
+                            .map(|k| search::A_SEARCH_BESIDE + 1 + k as u64)
+                            .filter(|id| *id < search::A_SEARCH_END && rects.contains_key(id))
+                            .map(|id| item(id, &list[(id - search::A_SEARCH_BESIDE - 1) as usize].0, &mut nodes))
+                            .collect();
+                        let mut beside = Node::new(Role::Menu);
+                        beside.set_label(if self.search.chip_sub == Some(search::ChipSub::Robots) { "Robots" } else { "More" });
+                        beside.set_children(kids);
+                        bounds(search::A_SEARCH_BESIDE, &mut beside);
+                        nodes.push((NodeId(search::A_SEARCH_BESIDE), beside));
+                        filters.push(NodeId(search::A_SEARCH_BESIDE));
+                    }
+                }
+            }
+        } else {
+            let its = if columns { visible(A_THREAD_ROW, self.items.len()) } else { vec![] };
+            for i in &its {
+                let t = &self.items[*i];
+                let mut n = Node::new(Role::ListItem);
+                n.set_label(format!("{}{}", t.title, if t.unread > 0 { format!(", {} unread", t.unread) } else { String::new() }));
+                n.set_description(t.sub.clone());
+                n.set_selected(self.item_ix == Some(*i));
+                n.add_action(A11yAction::Click);
+                bounds(A_THREAD_ROW + *i as u64, &mut n);
+                nodes.push((NodeId(A_THREAD_ROW + *i as u64), n));
+            }
+            threads.set_label(format!("{}: {} threads", self.place_title(), self.items.len()));
+            threads.set_children(its.iter().map(|i| NodeId(A_THREAD_ROW + *i as u64)).collect::<Vec<_>>());
+        }
         bounds(A_THREADS, &mut threads);
         if columns {
             nodes.push((NodeId(A_THREADS), threads));
@@ -2787,6 +3154,34 @@ impl Screen for Root {
             bounds(A_DIVIDER, &mut n);
             nodes.push((NodeId(A_DIVIDER), n));
         }
+        // the thread's More over it, and its menu while it's open
+        let more = columns && rects.contains_key(&A_THREAD_MORE);
+        if more {
+            let mut n = Node::new(Role::Button);
+            n.set_label("More");
+            n.add_action(A11yAction::Click);
+            if self.thread_menu {
+                n.set_expanded(true);
+            }
+            bounds(A_THREAD_MORE, &mut n);
+            nodes.push((NodeId(A_THREAD_MORE), n));
+        }
+        let menu_items: Vec<NodeId> = match self.open_thread_item().filter(|_| more && self.thread_menu) {
+            Some(open) => Self::thread_menu_items(open)
+                .into_iter()
+                .enumerate()
+                .map(|(i, (title, _, _))| {
+                    let id = A_THREAD_MORE + 1 + i as u64;
+                    let mut n = Node::new(Role::MenuItem);
+                    n.set_label(title);
+                    n.add_action(A11yAction::Click);
+                    bounds(id, &mut n);
+                    nodes.push((NodeId(id), n));
+                    NodeId(id)
+                })
+                .collect(),
+            None => vec![],
+        };
         drop(rects);
         let (panels, focus) = if columns { self.panel_nodes(&mut nodes, cx) } else { (None, None) };
         let mut root = Node::new(Role::Group);
@@ -2796,9 +3191,20 @@ impl Screen for Root {
             kids.push(NodeId(A_SIDE));
         }
         if columns {
+            kids.extend(filters);
             kids.push(NodeId(A_THREADS));
         }
         kids.extend(panels);
+        if more {
+            kids.push(NodeId(A_THREAD_MORE));
+        }
+        if !menu_items.is_empty() {
+            let mut menu = Node::new(Role::Menu);
+            menu.set_label("More");
+            menu.set_children(menu_items);
+            nodes.push((NodeId(A_THREAD_MORE + 9), menu));
+            kids.push(NodeId(A_THREAD_MORE + 9));
+        }
         if columns {
             self.side_nodes(&mut nodes, &mut kids, cx);
         }
@@ -2866,6 +3272,19 @@ impl Screen for Root {
                 self.step_divider(-layout::STEP, cx);
                 true
             }
+            // the thread's More: its menu opens or closes; an item of it runs on the next draw
+            (A11yAction::Click, A_THREAD_MORE) => {
+                self.thread_menu = !self.thread_menu;
+                true
+            }
+            (A11yAction::Click, i) if self.thread_menu && (A_THREAD_MORE + 1..A_THREAD_MORE + 9).contains(&i) => {
+                let run = self.open_thread_item().and_then(|open| Self::thread_menu_items(open).get((i - A_THREAD_MORE - 1) as usize).map(|x| x.1));
+                self.thread_menu = false;
+                self.thread_menu_deferred = run;
+                run.is_some()
+            }
+            // a search chip, a row of its menu or of the list beside it: as a click (search.rs)
+            (A11yAction::Click, i) if self.searching() && (search::A_SEARCH_CHIP..search::A_SEARCH_END).contains(&i) => self.search_press(i, cx),
             (A11yAction::Click, A_SIDE_ME) if self.me.is_some() => {
                 self.open_account(cx);
                 true
@@ -3265,6 +3684,120 @@ mod tests {
         let now = top(cx);
         assert_eq!(now.1, px(0.), "at the top");
         assert_eq!(root.read_with(cx, |r, _| r.items.first().and_then(|i| i.thread.clone())), now.0, "the newest first, shown");
+    }
+
+    /// Today keeps the thread that's open, as the Mac app does (its sidebar never changes the thread open,
+    /// Navigator.swift): one that isn't Today's stays beside its list, through the board changing. A pick in Today's list
+    /// opens that one, and its channel picks it in its own list. On the fixture, Today is the threads that mention you
+    /// and opening one reads it, so a thread opened from Today isn't Today's once Today opens again: it stays beside the
+    /// list too. (Picked in the place's list when it's one of its own: a_channel_keeps_the_thread_that_is_open.)
+    #[gpui::test]
+    fn today_keeps_the_thread_that_is_open(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (root, cx) = cx.add_window_view(|window, cx| Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx));
+        let today: Vec<String> = root.read_with(cx, |r, _| r.items.iter().filter_map(|i| i.thread.clone()).collect());
+        assert!(today.len() >= 2, "Today's threads: {today:?}");
+        let other = {
+            let b = board.borrow();
+            b.channels().iter().flat_map(|c| b.threads(&c.id)).map(|t| t.id.clone()).find(|t| !today.contains(t) && b.post_count(t) > 0)
+        }
+        .expect("a thread with posts that Today doesn't list");
+        root.update(cx, |r, _| {
+            r.open_thread_by_id(&other);
+            r.open_place(Place::Today);
+        });
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.place, Place::Today);
+            assert_eq!(r.current_thread().as_deref(), Some(other.as_str()), "the thread stays open beside Today");
+            assert_eq!(r.item_ix, None, "nothing picked in Today's list");
+            assert!(!r.posts.is_empty(), "its posts stay");
+        });
+        board.borrow_mut().start_thread("ch_2", "the newest", "words").unwrap();
+        root.update(cx, |r, cx| r.sync_board(cx));
+        assert_eq!(root.read_with(cx, |r, _| r.current_thread()), Some(other.clone()), "kept through the board changing");
+        // a pick in Today's list opens it, and the kept one goes; its channel keeps it, picked in its own list
+        let picked = root.update(cx, |r, _| {
+            r.open_thread_by_id(&other);
+            r.open_place(Place::Today);
+            let first = r.items.iter().position(|i| i.thread.is_some()).expect("a thread in Today's list");
+            r.open_item(first);
+            r.items[first].thread.clone().unwrap()
+        });
+        assert_eq!(root.read_with(cx, |r, _| (r.current_thread(), r.kept.is_none())), (Some(picked.clone()), true));
+        let channel = {
+            let b = board.borrow();
+            b.channels().iter().find(|c| b.threads(&c.id).iter().any(|t| t.id == picked)).map(|c| c.id.clone()).expect("its channel")
+        };
+        root.update(cx, |r, _| r.open_place(Place::Channel(channel)));
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.current_thread(), Some(picked.clone()), "the thread stays open");
+            assert_eq!(r.item_ix.and_then(|i| r.items[i].thread.clone()), Some(picked.clone()), "picked in its channel's list");
+            assert!(r.kept.is_none());
+        });
+        // Today again: opening it read it, so it's no longer one of Today's (the threads that mention you): it stays
+        // open beside the list, nothing picked
+        root.update(cx, |r, _| r.open_place(Place::Today));
+        root.read_with(cx, |r, _| {
+            assert!(r.items.iter().all(|i| i.thread.as_deref() != Some(picked.as_str())), "read, it isn't one of Today's now");
+            assert_eq!(r.current_thread(), Some(picked.clone()), "the thread stays open beside Today");
+            assert_eq!(r.item_ix, None, "nothing picked in Today's list");
+            assert!(!r.posts.is_empty(), "its posts stay");
+        });
+    }
+
+    /// A channel keeps the thread that's open too, as the Mac app does (picking a channel in its sidebar leaves
+    /// `nav.thread` alone; its thread list selects it only where it's one of the list's): one from another channel
+    /// stays beside the list, nothing picked, through the board changing, until a thread is picked from the list; in
+    /// its own channel it's picked. With no thread open, a channel opens its first.
+    #[gpui::test]
+    fn a_channel_keeps_the_thread_that_is_open(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (root, cx) = cx.add_window_view(|window, cx| Root::new(board.clone(), next_theme::settings::Settings::default(), window, cx));
+        // the window opens on Today's first thread, Planning, in #pm-velocity
+        let planning = root.read_with(cx, |r, _| r.current_thread()).expect("a thread open at launch");
+        assert_eq!(planning, "thr_28818");
+        // another channel: Planning stays open beside its list, nothing picked in it
+        root.update(cx, |r, _| r.open_place(Place::Channel("ch_3".into())));
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.place, Place::Channel("ch_3".into()));
+            assert!(r.items.iter().all(|i| i.thread.as_deref() != Some("thr_28818")), "Planning isn't #pm-pointman's");
+            assert_eq!(r.current_thread().as_deref(), Some("thr_28818"), "the thread stays open beside the channel");
+            assert_eq!(r.item_ix, None, "nothing picked in the channel's list");
+            assert!(!r.posts.is_empty(), "its posts stay");
+        });
+        board.borrow_mut().start_thread("ch_3", "the newest", "words").unwrap();
+        root.update(cx, |r, cx| r.sync_board(cx));
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.current_thread().as_deref(), Some("thr_28818"), "kept through the board changing");
+            assert_eq!(r.item_ix, None);
+        });
+        // its own channel: picked in its list
+        root.update(cx, |r, _| r.open_place(Place::Channel("ch_2".into())));
+        root.read_with(cx, |r, _| {
+            assert_eq!(r.item_ix.and_then(|i| r.items[i].thread.clone()).as_deref(), Some("thr_28818"), "picked in #pm-velocity's list");
+            assert!(r.kept.is_none());
+        });
+        // a pick in the other channel's list opens that one
+        root.update(cx, |r, _| {
+            r.open_place(Place::Channel("ch_3".into()));
+            let ix = r.items.iter().position(|i| i.thread.as_deref() == Some("thr_31001")).expect("Release 18");
+            r.open_item(ix);
+        });
+        assert_eq!(root.read_with(cx, |r, _| (r.current_thread(), r.kept.is_none())), (Some("thr_31001".into()), true));
+        // no thread open (Projects fills the window and closes it): a channel opens its first
+        root.update(cx, |r, _| {
+            r.open_place(Place::Projects);
+            assert_eq!(r.current_thread(), None, "Projects has no thread open");
+            r.open_place(Place::Channel("ch_1".into()));
+        });
+        root.read_with(cx, |r, _| {
+            let first = r.items.iter().position(|i| i.thread.is_some());
+            assert!(first.is_some(), "#general has threads");
+            assert_eq!(r.item_ix, first, "nothing open: the channel opens its first thread");
+            assert_eq!(r.current_thread(), first.and_then(|i| r.items[i].thread.clone()));
+        });
     }
 
     /// VEL-66: the board hears what's in view, the first first: the open channel, then the sidebar's channels from the top
