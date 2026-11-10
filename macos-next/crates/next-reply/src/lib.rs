@@ -764,7 +764,7 @@ impl ReplyBox {
                     .min_h(pt(32.))
                     .rounded(pt(Radius::CHIP))
                     .when(!s.active && s.kind != Kind::Person && ix != hi, |d| d.opacity(0.55))
-                    .child(next_posts::post::avatar(&s.name, s.kind == Kind::Agent, p).size(pt(22.)).text_size(TypeStyle::Caption2.rems()))
+                    .child(next_posts::post::face(&s.insert, &s.name, s.kind == Kind::Agent, 22., p))
                     .child(div().flex_none().text_size(TypeStyle::Callout.rems()).font_weight(FontWeight::SEMIBOLD).child(s.label()))
                     .when(s.active, |d| {
                         d.child(
