@@ -3572,9 +3572,10 @@ mod tests {
         });
     }
 
-    /// The keys' pick shows (its mark, and Selected to VoiceOver) only in the thread panel that has the keys
-    /// (ThreadView.swift:168's postsFocused): the other keeps its pick for when they come back, and a press on one of its
-    /// posts from the accessibility tree brings them there, as a click on it does.
+    /// The keys' pick shows as theirs (its mark in the accent, and Selected to VoiceOver) only in the thread panel that
+    /// has the keys (ThreadView.swift:168's postsFocused): the other keeps its pick marked in grey for when they come
+    /// back (VEL-75's c), and a press on one of its posts from the accessibility tree brings them there, as a click on it
+    /// does.
     #[gpui::test]
     fn only_the_thread_panel_with_the_keys_shows_its_pick(cx: &mut TestAppContext) {
         use next_ui::a11y::Screen;
@@ -3597,16 +3598,16 @@ mod tests {
             let Some(Panel::Thread(Some(slot))) = r.panels.held.get(&key) else { panic!("the left panel has its own views") };
             (slot.posts_view.clone().expect("its posts"), r.posts_view().expect("the window's posts"))
         });
-        // (picked, its mark drawn, Selected in the tree)
+        // (picked, its mark drawn, the mark the accent's (the keys here) not grey, Selected in the tree)
         let shows = |v: &Entity<next_posts::ThreadView>, cx: &mut VisualTestContext| {
             v.read_with(cx, |v, cx| {
                 let mark = v.ctx().rects.borrow().get(&next_posts::post::A_MARK).is_some();
                 let selected = v.fragment(cx).nodes.iter().any(|(_, n)| n.role() == Role::ListItem && n.is_selected() == Some(true));
-                (v.selected().is_some(), mark, selected)
+                (v.selected().is_some(), mark, v.keys_here(), selected)
             })
         };
-        assert_eq!(shows(&right, cx), (true, true, true), "the right panel has the keys: its pick marked and selected");
-        assert_eq!(shows(&left, cx), (true, false, false), "the left panel keeps its pick, unmarked and not selected");
+        assert_eq!(shows(&right, cx), (true, true, true, true), "the right panel has the keys: its pick marked in the accent, and selected");
+        assert_eq!(shows(&left, cx), (true, true, false, false), "the left panel keeps its pick, marked in grey, not selected");
 
         // a press on a post in the left panel: it takes the keys
         let ix = left.read_with(cx, |v, _| v.posts().len() - 2);
@@ -3615,9 +3616,9 @@ mod tests {
         draw(cx);
         draw(cx);
         assert_eq!(root.read_with(cx, |r, _| r.posts_view().map(|v| v.entity_id())), Some(left.entity_id()), "the left panel is the window's");
-        assert_eq!((shows(&left, cx), left.read_with(cx, |v, _| v.selected())), ((true, true, true), Some(ix)), "pressed: marked, selected");
+        assert_eq!((shows(&left, cx), left.read_with(cx, |v, _| v.selected())), ((true, true, true, true), Some(ix)), "pressed: marked in the accent, selected");
         assert_eq!(root.read_with(cx, |r, _| r.post_ix), Some(ix), "the keys' pick");
-        assert_eq!(shows(&right, cx), (true, false, false), "the right keeps its pick, unmarked and not selected");
+        assert_eq!(shows(&right, cx), (true, true, false, false), "the right keeps its pick, marked in grey, not selected");
     }
 
     #[gpui::test]

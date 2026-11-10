@@ -3850,6 +3850,7 @@ dependencies = [
  "next-board",
  "next-theme",
  "next-ui",
+ "objc2-app-kit 0.3.2",
  "serde_json",
 ]
 

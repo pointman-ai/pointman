@@ -30,11 +30,17 @@ pub const A_FOLD0: u64 = 109_900;
 pub const FOLDS: usize = 90;
 /// the status lines' pill, when two or more fold into it
 pub const A_PILL: u64 = 109_990;
-/// The selected post's bar down its leading edge: where it's drawn, and no node of its own (the post is Selected in
-/// the tree). Past the ring (109_991), before the reply box (110_000).
+/// The marked post's bar down its leading edge (you are here): where it's drawn, and no node of its own (the post
+/// says it in the tree). Past the ring (109_991), before the reply box (110_000).
 pub const A_MARK: u64 = 109_992;
-/// A landed post's bar (a jump's: the highlight's, not the accent's), drawn the same way
-pub const A_LANDED: u64 = 109_993;
+/// A marked pinned post's gold edge, beside the mark's bar so it still shows: where it's drawn
+pub const A_PIN_EDGE: u64 = 109_993;
+/// How long a jump's flash takes to fade (the mark's colour behind the row, from `FLASH` to nothing)
+pub const FLASH_FOR: std::time::Duration = std::time::Duration::from_millis(900);
+/// a jump's flash at its strongest: the mark's colour at 40% behind the row
+pub const FLASH: f32 = 0.40;
+/// What the tree says of the marked post, after what it says of a pin
+pub const HERE_WORDS: &str = "You are here";
 
 pub fn fold_node(index: usize) -> u64 {
     A_FOLD0 + (index % FOLDS) as u64
@@ -218,7 +224,7 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
         })
         // min_w_0: a long code line scrolls in its box, not widening the post past its panel
         .child(div().w_full().min_w_0().max_w(pt(COLUMN)).flex().gap(pt(10.)).child(gutter).child(body));
-    let row = mark(row, item, p);
+    let row = mark(row, item, pinned.is_some(), p);
     match (&item.new_day, item.new_posts, item.side_replies) {
         (None, None, None) => row.into_any_element(),
         (day, new, replies) => div()
@@ -234,21 +240,33 @@ pub fn post_view(item: &PostItem, cx: &mut gpui::App) -> AnyElement {
     }
 }
 
-/// A post a jump landed on: the highlight at 10% behind its row and the highlight's 3 pt bar down its leading edge
-/// (MessageViews.swift:372's highlighted, JumpToLatest.swift:133's LandedMark). Picked with the keyboard: the accent at
-/// 12% and its bar. Over the row so nothing moves, and on the post's own row only: the day line and the "N new" line
-/// over it stay as they are, as ThreadView.swift draws them outside the message.
-fn mark(row: gpui::Stateful<gpui::Div>, item: &PostItem, p: &Palette) -> AnyElement {
-    let (color, tint, node) = match (item.landed, item.selected) {
-        (true, _) => (p.highlight, 0.10, A_LANDED),
-        (false, true) => (p.accent, 0.12, A_MARK),
-        (false, false) => return row.into_any_element(),
-    };
+/// The mark's colour (you are here): the accent while the posts have the keys, the highlight (grey) while they're
+/// elsewhere. None: the post isn't marked.
+pub fn mark_color(item: &PostItem, p: &Palette) -> Option<gpui::Rgba> {
+    item.marked.then(|| if item.keys { p.accent } else { p.highlight })
+}
+
+/// A jump's flash `elapsed` after it landed: 1 at first, easing out to nothing at `FLASH_FOR`; None from then on.
+pub fn flash_at(elapsed: std::time::Duration) -> Option<f32> {
+    let t = elapsed.as_secs_f32() / FLASH_FOR.as_secs_f32();
+    // ease-out quint, as the flash goes: most of it gone in the first third
+    (t < 1.).then(|| (1. - t).powi(5))
+}
+
+/// You are here: the thread's place, picked with the keys or landed on by a jump, has a 3 pt bar down its leading
+/// edge and no tint, in the accent while the posts have the keys and the highlight while they're elsewhere (VEL-75's
+/// c). A jump's post flashes the mark's colour behind its row for a moment (`flash_at`). A pinned post keeps its gold
+/// edge, just inside the bar. Over the row so nothing moves, and on the post's own row only: the day line and the "N
+/// new" line over it stay as they are.
+fn mark(row: gpui::Stateful<gpui::Div>, item: &PostItem, pinned: bool, p: &Palette) -> AnyElement {
+    let Some(color) = mark_color(item, p) else { return row.into_any_element() };
+    let edge = |left: f32, color, node| div().absolute().left(pt(left)).top_0().bottom_0().w(pt(3.)).bg(color).child(track(&item.ctx.rects, node));
     div()
         .relative()
-        .bg(alpha(color, tint))
+        .when_some(item.flash, |d, f| d.bg(alpha(color, FLASH * f)))
         .child(row)
-        .child(div().absolute().left_0().top_0().bottom_0().w(pt(3.)).bg(color).child(track(&item.ctx.rects, node)))
+        .child(edge(0., color, A_MARK))
+        .when(pinned, |d| d.child(edge(3., p.pinned, A_PIN_EDGE)))
         .into_any_element()
 }
 

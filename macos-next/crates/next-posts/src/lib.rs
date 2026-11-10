@@ -60,8 +60,8 @@ pub struct ThreadView {
     status: Vec<StatusLine>,
     ctx: Rc<PostCtx>,
     selected: Option<usize>,
-    /// the post a jump landed on, and when (ThreadView.swift's `landed`): marked with the highlight, not the keys'
-    /// accent, till the keys pick a post or it's scrolled out of sight (JumpToLatest.swift's LandedMark)
+    /// the post a jump landed on, and when (ThreadView.swift's `landed`): marked, without its chips, till the keys pick a
+    /// post or it's scrolled out of sight (JumpToLatest.swift's LandedMark)
     landed: Option<(String, std::time::Instant)>,
     list: ListState,
     focus: FocusHandle,
@@ -80,9 +80,27 @@ pub struct ThreadView {
     /// opened and not landed yet, its posts still coming: the thread's unread count as it opened, and whether you opened
     /// it (`opened_in_draw`)
     opening: Option<(i32, bool)>,
-    /// the posts have the keys (ThreadView.swift's postsFocused): the selected post draws the keys' mark and its chips
-    /// only then. The app says (`set_keys_here_in_draw`); a view it doesn't tell keeps them on.
+    /// the posts have the keys (ThreadView.swift's postsFocused): the mark is the accent's, and the selected post draws
+    /// its chips, only then. The app says for a thread's main stream (`set_keys_here_in_draw`); a side thread's view
+    /// knows from its own focus (`render`).
     keys_here: bool,
+    /// the post a jump just landed on, and when: it flashes (`post::flash_at`). A jump's only, not where a thread
+    /// opens, and none with Reduce Motion on.
+    flash: Option<(String, std::time::Instant)>,
+    /// whether the Mac asks for less motion (Accessibility, Display, Reduce motion): read as a jump lands
+    reduce_motion: fn() -> bool,
+}
+
+/// The Mac's Reduce Motion (Accessibility, Display): on, a jump lands without its flash.
+fn reduce_motion() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
 }
 
 /// The screen: a thread's posts (the first thread of the first channel, until the app says which; the
@@ -122,9 +140,11 @@ impl ThreadView {
                     v.update(cx, |v, cx| {
                         if let Some(ix) = v.posts.iter().position(|p| p.id == *post) {
                             l3.scroll_to_reveal_item(ix);
-                            // a quote's post: landed on, as the Mac's onQuote goes there (ThreadView.swift:1038)
+                            // a quote's post: landed on, as the Mac's onQuote goes there (ThreadView.swift:1038), with
+                            // a jump's flash
                             v.selected = Some(ix);
                             v.landed = Some((post.clone(), std::time::Instant::now()));
+                            v.flash_on(ix);
                             cx.notify();
                         }
                     });
@@ -159,6 +179,8 @@ impl ThreadView {
             new_mark: None,
             opening: None,
             keys_here: true,
+            flash: None,
+            reduce_motion,
         };
         v.load(thread);
         v
@@ -270,6 +292,7 @@ impl ThreadView {
         self.selected = None;
         self.landed = None;
         self.opening = None;
+        self.flash = None;
     }
 
     /// The thread's posts read again, keeping your place (VEL-64): following the newest, the list goes on following it;
@@ -385,10 +408,11 @@ impl ThreadView {
     }
 
     pub fn select(&mut self, ix: Option<usize>, cx: &mut Context<Self>) {
-        // picked with the keys: the accent's mark from now on, a landed post's goes (ThreadView.swift:272), and an open
-        // still waiting for its posts lands nowhere
+        // picked with the keys: no longer a jump's post (its chips show, its flash stops; ThreadView.swift:272), and an
+        // open still waiting for its posts lands nowhere
         self.landed = None;
         self.opening = None;
+        self.flash = None;
         let was = self.selected;
         self.selected = ix.filter(|i| *i < self.posts.len());
         // the ring is the selected post's
@@ -407,8 +431,9 @@ impl ThreadView {
     }
 
     /// Whether the posts have the keys (ThreadView.swift's postsFocused), from inside a draw that draws this view afresh
-    /// when it changed (see `open_in_draw`): the selected post keeps its place, but the keys' mark and its chips show only
-    /// while they're here (ThreadView.swift:168). True when it changed.
+    /// when it changed (see `open_in_draw`): the selected post keeps its place and its mark, but the mark is the accent's
+    /// and its chips show only while they're here, the highlight's (grey) while they're elsewhere (VEL-75's c). True
+    /// when it changed.
     pub fn set_keys_here_in_draw(&mut self, on: bool) -> bool {
         // the keys gone, the item h/l ringed goes with them (ThreadView.swift:292)
         if !on {
@@ -417,9 +442,39 @@ impl ThreadView {
         std::mem::replace(&mut self.keys_here, on) != on
     }
 
+    /// whether the posts have the keys, as last told (`set_keys_here_in_draw`): the mark's accent, else its grey
+    pub fn keys_here(&self) -> bool {
+        self.keys_here
+    }
+
     /// the post a jump landed on, while it's marked so
     pub fn landed(&self) -> Option<&str> {
         self.landed.as_ref().map(|(id, _)| id.as_str())
+    }
+
+    /// What the tree says of post `ix` after its words: that it's pinned (PostPins.swift's PinMark), and, while the keys
+    /// are elsewhere, that it's the marked post (its grey bar): "You are here". With the keys in the posts it's Selected
+    /// in the tree instead, as its bar is the accent's. None: neither.
+    fn tree_description(&self, ix: usize) -> Option<String> {
+        let post = self.posts.get(ix)?;
+        let pin = self.ctx.board.borrow().pinned(&post.id).map(post::pin_words);
+        let marked = self.selected == Some(ix) || self.landed().is_some_and(|id| id == post.id);
+        let here = (marked && !self.keys_here).then_some(post::HERE_WORDS);
+        match (pin, here) {
+            (Some(pin), Some(here)) => Some(format!("{pin}. {here}")),
+            (Some(pin), None) => Some(pin.to_string()),
+            (None, here) => here.map(str::to_string),
+        }
+    }
+
+    /// A jump landed on post `ix`: it flashes, unless the Mac asks for less motion.
+    fn flash_on(&mut self, ix: usize) {
+        self.flash = (!(self.reduce_motion)()).then(|| (self.posts[ix].id.clone(), std::time::Instant::now()));
+    }
+
+    /// the post flashing now, if one is (a jump's, for `post::FLASH_FOR`)
+    pub fn flashing(&self) -> Option<&str> {
+        self.flash.as_ref().filter(|(_, at)| post::flash_at(at.elapsed()).is_some()).map(|(id, _)| id.as_str())
     }
 
     /// The landed post scrolled out of sight a second or more after it landed: its mark goes (ThreadView.swift:184).
@@ -447,7 +502,7 @@ impl ThreadView {
     }
 
     /// A jump's post (a link to it): selected, at the top of the posts (the list fills from the bottom when it's one of
-    /// the newest), and landed on: the highlight's mark, till the keys pick a post (`landed`). Put there exactly,
+    /// the newest), and landed on: marked, with a flash, its chips not till the keys pick a post (`landed`). Put there exactly,
     /// whatever rows between have been drawn: `scroll_to_reveal_item` counts a row not drawn yet as no height, so going
     /// far down a long thread it stops short.
     pub fn land(&mut self, ix: usize, cx: &mut Context<Self>) {
@@ -461,6 +516,7 @@ impl ThreadView {
             self.opening = None; // a jump marks its own post (ThreadView.swift:1078)
             self.selected = Some(ix);
             self.landed = Some((self.posts[ix].id.clone(), std::time::Instant::now()));
+            self.flash_on(ix);
             self.list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: px(0.) });
         }
     }
@@ -544,7 +600,8 @@ impl ThreadView {
     /// relay, 2 of 5"), Err with what to say when it has none.
     pub fn ring_step(&mut self, by: i32, cx: &mut Context<Self>) -> Result<String, &'static str> {
         let Some(ix) = self.selected.filter(|i| *i < self.posts.len()) else { return Err("No post is selected") };
-        self.landed = None; // the keys are on it now: the accent's mark, and its chips to ring
+        self.landed = None; // the keys are on it now: its chips to ring, and no more flash
+        self.flash = None;
         let all = self.ring_items();
         let from = self.ringed().map(|i| i.id);
         let Some(item) = ring::step(&all, from.as_deref(), by).cloned() else { return Err("That post has nothing to open") };
@@ -606,9 +663,13 @@ impl ThreadView {
             Some((who, if words.is_empty() { "Deleted post".into() } else { words }))
         });
         let activity = self.activity.iter().find(|a| a.post.as_option().is_some_and(|p| p.id == post.id)).cloned();
-        // the post a jump landed on draws as the Mac's does, unpicked (MessageViews.swift:372's highlighted): no accent, no chips
+        // you are here: the selected post (or a jump's) is marked wherever the keys are, its bar the accent's while they're
+        // in the posts and grey while they're elsewhere (VEL-75's c); a jump's post flashes as it lands
         let landed = self.landed.as_ref().is_some_and(|(id, _)| *id == post.id);
-        // the keys' mark only while the posts have them (ThreadView.swift:168's postsFocused)
+        let marked = self.selected == Some(ix) || landed;
+        let flash = self.flash.as_ref().filter(|(id, _)| marked && *id == post.id).and_then(|(_, at)| post::flash_at(at.elapsed()));
+        // its chips only while the keys picked it and are in the posts (ThreadView.swift:168's postsFocused): not a
+        // jump's post till the keys move on from it
         let selected = self.selected == Some(ix) && !landed && self.keys_here;
         // a day's first post has the day over it (ThreadView.swift:1416), and its name and face
         let new_day = (ix == 0 || fmt::date_of(at(&self.posts[ix - 1])) != fmt::date_of(at(&post))).then(|| fmt::day(at(&post), fmt::now()));
@@ -620,7 +681,23 @@ impl ThreadView {
         let show_header = !spawn(&post) && (!same_before || after_spawn || quote.is_some() || new_day.is_some() || new_posts.is_some());
         let in_side = self.side_of.is_some();
         let side_replies = (in_side && ix == 0).then(|| self.posts.len().saturating_sub(1));
-        Some(PostItem { post, activity, index: ix, show_header, quote, selected, landed, new_day, new_posts, in_side, side_replies, ctx: self.ctx.clone() })
+        Some(PostItem {
+            post,
+            activity,
+            index: ix,
+            show_header,
+            quote,
+            selected,
+            landed,
+            marked,
+            keys: self.keys_here,
+            flash,
+            new_day,
+            new_posts,
+            in_side,
+            side_replies,
+            ctx: self.ctx.clone(),
+        })
     }
 }
 
@@ -642,6 +719,16 @@ impl Focusable for ThreadView {
 impl Render for ThreadView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.unland_when_out_of_sight();
+        // a side thread's posts have the keys when its own handle has them (the window's posts are told, by the app)
+        if self.side_of.is_some() {
+            self.set_keys_here_in_draw(self.focus.is_focused(window));
+        }
+        // a jump's flash fades frame by frame, then it's done
+        if self.flashing().is_some() {
+            window.request_animation_frame();
+        } else {
+            self.flash = None;
+        }
         forget(&self.ctx.rects, A_ROOT..A_POST0 + 10_000);
         self.ctx.seen.borrow_mut().clear();
         self.ctx.text_map.borrow_mut().clear();
@@ -786,8 +873,8 @@ impl Screen for ThreadView {
                 let words: String = text_of(post).chars().take(80).collect();
                 let mut n = Node::new(Role::ListItem);
                 n.set_label(format!("{who}, {}: {words}", fmt::time(at, now)));
-                if let Some(side) = self.ctx.board.borrow().pinned(&post.id) {
-                    n.set_description(post::pin_words(side));
+                if let Some(d) = self.tree_description(ix) {
+                    n.set_description(d);
                 }
                 n.add_action(A11yAction::ScrollIntoView);
                 n.add_action(A11yAction::Click);
@@ -809,10 +896,10 @@ impl Screen for ThreadView {
             n.add_action(A11yAction::Click);
             n.add_action(A11yAction::Focus);
             // selected as it's drawn: only while the posts have the keys (ThreadView.swift:168's postsFocused && selected);
-            // the pick stays for when they come back
+            // the pick stays for when they come back, and says it's where you are
             n.set_selected(self.selected == Some(ix) && self.keys_here);
-            if let Some(side) = self.ctx.board.borrow().pinned(&post.id) {
-                n.set_description(post::pin_words(side));
+            if let Some(d) = self.tree_description(ix) {
+                n.set_description(d);
             }
             if let Some(b) = rects.get(&base) {
                 n.set_bounds(arect(*b));
@@ -1266,7 +1353,7 @@ mod tests {
             let line = ix_of(v, v.new_line().map(|(p, _)| p));
             assert!(line.is_some_and(|i| i < newest), "3 unread: a line above the newest: {line:?}");
             assert_eq!((ix_of(v, v.landed()), v.selected()), (line, line), "landed on the first unread post, and selected");
-            assert!(v.item(line.unwrap()).is_some_and(|it| it.landed && !it.selected), "drawn with the landed mark, not the keys'");
+            assert!(v.item(line.unwrap()).is_some_and(|it| it.landed && it.marked && !it.selected), "marked where it lands, no chips yet");
 
             v.opened_in_draw(0, true);
             assert_eq!((ix_of(v, v.landed()), v.selected()), (Some(newest), Some(newest)), "nothing new, opened by you: the newest");
@@ -1286,24 +1373,29 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear());
     }
 
-    /// The keys' mark is while the posts have the keys (ThreadView.swift:168's postsFocused): told they've gone, the
-    /// selected post stays selected but draws no accent and no chips, and the item h/l ringed goes; back, the mark is too.
+    /// You are here (VEL-75's c): the selected post is marked wherever the keys are, its bar the accent while the posts
+    /// have them (ThreadView.swift:168's postsFocused) and the highlight (grey) while they're elsewhere, with no tint
+    /// either way. Told they've gone, the post stays selected and marked, its chips and the item h/l ringed go; back, the
+    /// accent and the chips come back.
     #[gpui::test]
-    fn the_keys_mark_shows_only_while_the_posts_have_the_keys(cx: &mut TestAppContext) {
+    fn the_mark_is_the_accents_with_the_keys_and_grey_without_them(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::fixture();
         let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        let p = cx.update(|_, cx| palette(cx).clone());
         let last = view.read_with(cx, |v, _| v.posts.len() - 1);
+        let look = |v: &ThreadView| v.item(last).map(|it| (it.marked, post::mark_color(&it, &p), it.selected));
         view.update(cx, |v, cx| v.select(Some(last), cx));
-        view.read_with(cx, |v, _| assert!(v.item(last).is_some_and(|it| it.selected), "the keys here: the selected post has their mark"));
+        view.read_with(cx, |v, _| assert_eq!(look(v), Some((true, Some(p.accent), true)), "the keys here: marked in the accent, its chips"));
         view.update(cx, |v, _| {
             assert!(!v.set_keys_here_in_draw(true), "already here: no change");
             assert!(v.set_keys_here_in_draw(false), "gone: a change");
             assert_eq!(v.selected(), Some(last), "still the selected post");
-            assert!(v.item(last).is_some_and(|it| !it.selected), "no mark, no chips");
+            assert_eq!(look(v), Some((true, Some(p.highlight), false)), "still marked, in grey; no chips");
             assert!(v.ctx.ring.borrow().is_none(), "no ring");
+            assert_eq!(v.item(last - 1).map(|it| (it.marked, post::mark_color(&it, &p))), Some((false, None)), "only the one post is marked");
             assert!(v.set_keys_here_in_draw(true));
-            assert!(v.item(last).is_some_and(|it| it.selected), "back: the mark again");
+            assert_eq!(look(v), Some((true, Some(p.accent), true)), "back: the accent and the chips again");
         });
         cx.update(|window, cx| window.draw(cx).clear());
     }
@@ -1477,12 +1569,12 @@ mod tests {
         });
     }
 
-    /// A jump's post is marked as the Mac marks the post it lands on (ThreadView.swift:167, JumpToLatest.swift:123): the
-    /// highlight's 3 pt bar down its leading edge, not the keys' accent bar, and selected all the same, so the keys go on
-    /// from it. Picking a post with the keys gives the accent's mark; a landed post scrolled out of sight a second after
-    /// it landed loses its mark.
+    /// A jump's post is where you are (VEL-75's c): the mark's 3 pt bar down its leading edge, and selected, so the keys
+    /// go on from it; its row flashes the mark's colour as it lands, fading over `FLASH_FOR` (none with Reduce Motion).
+    /// Picking a post with the keys moves the bar there and stops the flash. A landed post scrolled out of sight a
+    /// second after it landed is no longer a jump's (its chips come back), but it stays the place.
     #[gpui::test]
-    fn a_jump_lands_with_the_highlights_mark_till_the_keys_pick_a_post(cx: &mut TestAppContext) {
+    fn a_jump_lands_marked_with_a_flash_and_the_keys_go_on_from_it(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::bench_fixture(300);
         let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
@@ -1491,44 +1583,78 @@ mod tests {
             view.update(cx, |_, cx| cx.notify());
             cx.update(|window, cx| window.draw(cx).clear());
         };
-        let bars = |cx: &mut gpui::VisualTestContext| {
-            view.read_with(cx, |v, _| {
-                let r = v.ctx.rects.borrow();
-                (r.get(&post::A_LANDED).copied(), r.get(&post::A_MARK).copied())
-            })
-        };
+        let bar = |cx: &mut gpui::VisualTestContext| view.read_with(cx, |v, _| v.ctx.rects.borrow().get(&post::A_MARK).copied());
         let row = |cx: &mut gpui::VisualTestContext, ix: usize| view.read_with(cx, |v, _| v.ctx.rects.borrow().get(&post::base_of(ix)).copied());
         let on_edge = |bar: gpui::Bounds<gpui::Pixels>, row: gpui::Bounds<gpui::Pixels>| {
             let near = |a: gpui::Pixels, b: gpui::Pixels| (f32::from(a) - f32::from(b)).abs() < 0.5;
             near(bar.left(), row.left()) && near(bar.top(), row.top()) && near(bar.bottom(), row.bottom()) && near(bar.size.width, px(3.))
         };
+        let flash = |cx: &mut gpui::VisualTestContext, ix: usize| view.read_with(cx, |v, _| v.item(ix).and_then(|it| it.flash));
+        // the Mac's own setting doesn't decide the test
+        view.update(cx, |v, _| v.reduce_motion = || false);
         draw(cx);
 
-        // a jump: the highlight's bar on its leading edge, no accent bar, and it's the selected post
+        // a jump: the bar on its leading edge, it's the selected post, and it flashes from its strongest
         view.update(cx, |v, cx| v.land(250, cx));
         draw(cx);
         let id = view.read_with(cx, |v, _| v.posts()[250].id.clone());
-        view.read_with(cx, |v, _| assert_eq!((v.landed(), v.selected()), (Some(id.as_str()), Some(250)), "landed on and selected"));
-        let (landed, mark) = bars(cx);
+        view.read_with(cx, |v, _| assert_eq!((v.landed(), v.selected(), v.flashing()), (Some(id.as_str()), Some(250), Some(id.as_str())), "landed on, selected, flashing"));
         let at = row(cx, 250).expect("the landed post is drawn");
-        assert!(landed.is_some_and(|b| on_edge(b, at)), "the highlight's bar down its leading edge: {landed:?}, row {at:?}");
-        assert_eq!(mark, None, "not the keys' accent bar");
+        assert!(bar(cx).is_some_and(|b| on_edge(b, at)), "the bar down its leading edge: {:?}, row {at:?}", bar(cx));
+        // (the draws since it landed took some milliseconds, and the flash eases out fast: read it as it lands)
+        view.update(cx, |v, _| {
+            if let Some(f) = v.flash.as_mut() {
+                f.1 = std::time::Instant::now();
+            }
+        });
+        assert!(flash(cx, 250).is_some_and(|f| f > 0.95), "the flash at its strongest as it lands: {:?}", flash(cx, 250));
+        assert!(view.read_with(cx, |v, _| v.item(250).is_some_and(|it| it.marked && !it.selected)), "marked, its chips not yet");
 
-        // the keys pick the next post: the accent's mark there, the landed mark gone
+        // its flash fades, and is gone after FLASH_FOR
+        view.update(cx, |v, _| {
+            if let Some(f) = v.flash.as_mut() {
+                f.1 = std::time::Instant::now() - post::FLASH_FOR / 2;
+            }
+        });
+        assert!(flash(cx, 250).is_some_and(|f| f > 0. && f < 0.1), "half way: nearly gone (ease-out): {:?}", flash(cx, 250));
+        view.update(cx, |v, _| {
+            if let Some(f) = v.flash.as_mut() {
+                f.1 = std::time::Instant::now() - post::FLASH_FOR;
+            }
+        });
+        assert_eq!(flash(cx, 250), None, "after FLASH_FOR: no flash");
+        draw(cx);
+        assert_eq!(view.read_with(cx, |v, _| v.flash.clone()), None, "and the draw lets it go");
+        assert!(bar(cx).is_some_and(|b| on_edge(b, at)), "the mark stays");
+
+        // the keys pick the next post: the bar there, no flash, the jump's post no longer landed
+        view.update(cx, |v, cx| v.land(250, cx));
         view.update(cx, |v, cx| v.select(Some(251), cx));
         draw(cx);
-        let (landed, mark) = bars(cx);
         let next = row(cx, 251).expect("the next post is drawn");
-        assert_eq!((landed, view.read_with(cx, |v, _| v.landed().map(str::to_string))), (None, None), "picked with the keys: no landed mark");
-        assert!(mark.is_some_and(|b| on_edge(b, next)), "the accent's bar on the post the keys picked: {mark:?}, row {next:?}");
+        assert_eq!(view.read_with(cx, |v, _| (v.landed().map(str::to_string), v.flashing().map(str::to_string))), (None, None), "picked with the keys: not a jump's, no flash");
+        assert!(bar(cx).is_some_and(|b| on_edge(b, next)), "the bar on the post the keys picked: {:?}, row {next:?}", bar(cx));
+        assert!(view.read_with(cx, |v, _| v.item(251).is_some_and(|it| it.marked && it.selected && it.flash.is_none())), "marked, its chips");
 
-        // landed again, then scrolled away: kept within the second it landed, gone after it
+        // with Reduce Motion: a jump lands marked, without its flash
+        view.update(cx, |v, cx| {
+            v.reduce_motion = || true;
+            v.land(200, cx);
+        });
+        draw(cx);
+        view.read_with(cx, |v, _| {
+            assert_eq!((v.selected(), v.flashing()), (Some(200), None), "Reduce Motion: landed, no flash");
+            assert!(v.item(200).is_some_and(|it| it.marked && it.flash.is_none()));
+        });
+        view.update(cx, |v, _| v.reduce_motion = || false);
+
+        // landed again, then scrolled away: kept within the second it landed, a jump's no more after it, still the place
         view.update(cx, |v, cx| v.land(100, cx));
         draw(cx);
         view.update(cx, |v, cx| v.jump_to_latest(cx));
         draw(cx);
         draw(cx);
-        assert!(view.read_with(cx, |v, _| v.landed().is_some()), "scrolled away within a second of landing: still marked");
+        assert!(view.read_with(cx, |v, _| v.landed().is_some()), "scrolled away within a second of landing: still a jump's");
         view.update(cx, |v, _| {
             let at = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(2)).unwrap_or_else(std::time::Instant::now);
             if let Some(l) = v.landed.as_mut() {
@@ -1536,11 +1662,129 @@ mod tests {
             }
         });
         draw(cx);
-        assert_eq!(view.read_with(cx, |v, _| v.landed().map(str::to_string)), None, "out of sight a second after landing: unmarked");
-        assert_eq!(bars(cx).0, None, "no landed bar drawn");
+        assert_eq!(view.read_with(cx, |v, _| (v.landed().map(str::to_string), v.selected())), (None, Some(100)), "out of sight a second after landing: not a jump's, still the pick");
+        assert_eq!(bar(cx), None, "out of sight: no bar drawn");
+        assert!(view.read_with(cx, |v, _| v.item(100).is_some_and(|it| it.marked)), "still where you are");
     }
 
-    /// A marked post's tint and bar are on its own row: the day line and the "N new" line over it stay unmarked, as
+    /// A jump's flash: at its strongest as it lands, easing out (most of it gone in the first third), none from
+    /// `FLASH_FOR` on.
+    #[test]
+    fn a_jumps_flash_eases_out_over_its_time() {
+        use std::time::Duration;
+        let at = |ms: u64| post::flash_at(Duration::from_millis(ms));
+        assert_eq!(at(0), Some(1.));
+        let (a, b, c) = (at(100).unwrap(), at(300).unwrap(), at(600).unwrap());
+        assert!(1. > a && a > b && b > c && c > 0., "fading all the way: {a} {b} {c}");
+        assert!(b < 0.2, "most of it gone in the first third: {b}");
+        assert_eq!((at(900), at(2_000)), (None, None), "done at FLASH_FOR");
+    }
+
+    /// Opening a thread lands where it opens without a flash: only a jump flashes.
+    #[gpui::test]
+    fn a_thread_opening_lands_without_a_flash(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        view.update(cx, |v, _| {
+            v.reduce_motion = || false;
+            v.opened_in_draw(2, true);
+            let ix = v.selected().expect("landed where it opens");
+            assert!(v.item(ix).is_some_and(|it| it.marked && it.flash.is_none()), "marked, no flash");
+            assert_eq!(v.flashing(), None);
+        });
+        cx.update(|window, cx| window.draw(cx).clear());
+    }
+
+    /// A pinned post keeps its gold edge while it's marked: the mark's bar on the leading edge, the gold edge just
+    /// inside it, both its row's height.
+    #[gpui::test]
+    fn a_marked_pinned_post_keeps_its_gold_edge_beside_the_bar(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board.clone(), "thr_28818", cx));
+        cx.simulate_resize(gpui::size(px(900.), px(800.)));
+        let last = view.read_with(cx, |v, _| v.posts.len() - 1);
+        let id = view.read_with(cx, |v, _| v.posts()[last].id.clone());
+        board.borrow_mut().pin_post(&id, false).expect("pinned");
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            view.update(cx, |_, cx| cx.notify());
+            cx.update(|window, cx| window.draw(cx).clear());
+        };
+        let rect = |cx: &mut gpui::VisualTestContext, id: u64| view.read_with(cx, |v, _| v.ctx.rects.borrow().get(&id).copied());
+        let near = |a: gpui::Pixels, b: gpui::Pixels| (f32::from(a) - f32::from(b)).abs() < 0.5;
+        draw(cx);
+        assert_eq!(rect(cx, post::A_PIN_EDGE), None, "not marked: its own gold edge, under no bar");
+        for keys in [true, false] {
+            view.update(cx, |v, cx| {
+                v.select(Some(last), cx);
+                v.set_keys_here_in_draw(keys);
+            });
+            draw(cx);
+            let (row, bar, gold) = (rect(cx, post::base_of(last)).expect("drawn"), rect(cx, post::A_MARK).expect("a bar"), rect(cx, post::A_PIN_EDGE).expect("a gold edge"));
+            assert!(near(bar.left(), row.left()) && near(bar.size.width, px(3.)), "keys {keys}: the bar on the leading edge: {bar:?}, row {row:?}");
+            assert!(near(gold.left(), bar.right()) && near(gold.size.width, px(3.)), "keys {keys}: the gold edge just inside it: {gold:?}, bar {bar:?}");
+            assert!(near(gold.top(), row.top()) && near(gold.bottom(), row.bottom()), "keys {keys}: its row's height: {gold:?}, row {row:?}");
+        }
+    }
+
+    /// VoiceOver hears where you are: with the keys in the posts the marked post is Selected (as its bar is the
+    /// accent's); with them elsewhere it isn't, and says "You are here" after its words (as its bar is grey), after
+    /// "Pinned" when it's pinned.
+    #[gpui::test]
+    fn voiceover_hears_where_you_are_with_the_keys_elsewhere(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board.clone(), "thr_28818", cx));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            view.update(cx, |_, cx| cx.notify());
+            cx.update(|window, cx| window.draw(cx).clear());
+        };
+        // (Selected, its description) of the drawn post `ix`
+        let said = |cx: &mut gpui::VisualTestContext, ix: usize| {
+            view.read_with(cx, |v, cx| {
+                let base = v.ctx.seen.borrow().iter().find(|(_, i)| **i == ix).map(|(b, _)| *b).expect("drawn");
+                v.fragment(cx).nodes.into_iter().find(|(id, _)| id.0 == base).map(|(_, n)| (n.is_selected() == Some(true), n.description().map(str::to_string)))
+            })
+        };
+        let last = view.read_with(cx, |v, _| v.posts.len() - 1);
+        view.update(cx, |v, cx| v.select(Some(last), cx));
+        draw(cx);
+        assert_eq!(said(cx, last), Some((true, None)), "the keys here: Selected");
+        view.update(cx, |v, _| assert!(v.set_keys_here_in_draw(false)));
+        draw(cx);
+        assert_eq!(said(cx, last), Some((false, Some("You are here".into()))), "the keys elsewhere: where you are");
+        assert_eq!(said(cx, last - 1).map(|(_, d)| d), Some(None), "only the marked post says it");
+        let id = view.read_with(cx, |v, _| v.posts()[last].id.clone());
+        board.borrow_mut().pin_post(&id, false).expect("pinned");
+        draw(cx);
+        assert_eq!(said(cx, last), Some((false, Some("Pinned. You are here".into()))), "pinned too");
+        view.update(cx, |v, _| assert!(v.set_keys_here_in_draw(true)));
+        draw(cx);
+        assert_eq!(said(cx, last), Some((true, Some("Pinned".into()))), "the keys back: Selected, and pinned");
+    }
+
+    /// A side thread's posts have the keys while its own handle does (the app tells only the main stream's): the mark is
+    /// the accent's then, grey while the keys are elsewhere.
+    #[gpui::test]
+    fn a_side_threads_mark_follows_its_own_focus(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let root = board.borrow().posts("thr_28818").first().map(|p| p.id.clone()).expect("a post");
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new_side(board, "thr_28818", &root, cx));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            view.update(cx, |_, cx| cx.notify());
+            cx.update(|window, cx| window.draw(cx).clear());
+        };
+        view.update(cx, |v, cx| v.select(Some(0), cx));
+        draw(cx);
+        assert!(view.read_with(cx, |v, _| v.item(0).is_some_and(|it| it.marked && !it.keys)), "its handle unfocused: grey");
+        cx.update(|window, cx| window.focus(&view.read(cx).focus));
+        draw(cx);
+        assert!(view.read_with(cx, |v, _| v.item(0).is_some_and(|it| it.marked && it.keys && it.selected)), "focused: the accent, its chips");
+    }
+
+    /// A marked post's bar (and a jump's flash) is on its own row: the day line and the "N new" line over it stay unmarked, as
     /// ThreadView.swift draws its dividers outside the message. Which posts start a day depends on this machine's zone,
     /// so the test finds one.
     #[gpui::test]
@@ -1566,8 +1810,8 @@ mod tests {
         view.update(cx, |v, cx| v.land(ix, cx));
         draw(cx);
         let row = rect(cx, post::base_of(ix)).expect("drawn");
-        let landed = rect(cx, post::A_LANDED);
-        assert!(on_row(landed, row), "the landed bar on the row, not over its day line: {landed:?}, row {row:?}");
+        let landed = rect(cx, post::A_MARK);
+        assert!(on_row(landed, row), "a jump's bar on the row, not over its day line: {landed:?}, row {row:?}");
         view.update(cx, |v, cx| v.select(Some(ix), cx));
         draw(cx);
         let row = rect(cx, post::base_of(ix)).expect("drawn");
@@ -1579,7 +1823,7 @@ mod tests {
         draw(cx);
         let ix = view.read_with(cx, |v, _| v.new_line().and_then(|(id, _)| v.posts().iter().position(|p| p.id == id))).expect("a new line");
         let row = rect(cx, post::base_of(ix)).expect("drawn");
-        let landed = rect(cx, post::A_LANDED);
-        assert!(on_row(landed, row), "the landed bar on the row, not over the new line: {landed:?}, row {row:?}");
+        let landed = rect(cx, post::A_MARK);
+        assert!(on_row(landed, row), "the bar on the row, not over the new line: {landed:?}, row {row:?}");
     }
 }
