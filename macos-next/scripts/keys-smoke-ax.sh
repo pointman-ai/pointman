@@ -84,6 +84,16 @@ if q[0] == "selected":
                     print(m.get("name") or m.get("value") or "")
                     sys.exit(0)
     sys.exit(1)
+if q[0] == "selected_id":
+    # the identifier (AXIdentifier) of the selected row: the same row reads the same, while its words can tick with
+    # the clock (the duration of a live trace, "247h 37m", turned "38m" between two reads, 11-10, g_tracenav_keys)
+    for n in walk(tree):
+        if (n.get("name") or "").startswith(q[1]):
+            for m in walk(n):
+                if m is not n and "selected" in states(m):
+                    print((m.get("native_id") or {}).get("value") or "")
+                    sys.exit(0)
+    sys.exit(1)
 if q[0] == "has":
     sys.exit(0 if any((n.get("name") or "").startswith(q[1]) for n in walk(tree)) else 1)
 if q[0] == "has_in":
@@ -539,15 +549,20 @@ g_navkeys_columns() {
     ok "Esc in the reply box: back to the posts" ne "$(focused | cut -f1)" "textfield"
 }
 
+# the picked trace's or workflow's row by its identifier (trace-item-<id>, workflow-item-<id>), not its words: they
+# hold a live trace's duration and cost and a last run's "4m ago", which tick between two reads
+picked_trace() { snap | axq selected_id "Traces: "; }
+picked_workflow() { snap | axq selected_id "Workflows: "; }
+
 g_tracenav_keys() {
     sidebar_to "Traces" || { ok "the Traces row" false; return; }
     local first
-    first="$(snap | axq selected "Traces: ")"
-    ok "a trace is selected" ne "$first" ""
+    first="$(picked_trace)"
+    ok "a trace is selected" starts "$first" "trace-item-"
     key j
-    ok "j moves the navigator's list" ne "$(snap | axq selected "Traces: ")" "$first"
+    ok "j moves the navigator's list" ne "$(picked_trace)" "$first"
     key k
-    ok "k moves back" eq "$(snap | axq selected "Traces: ")" "$first"
+    ok "k moves back" eq "$(picked_trace)" "$first"
     key /
     ok "/ searches" starts "$(focused)" "textfield"
 }
@@ -565,12 +580,12 @@ g_trace_keys() {
 g_workflows_list_keys() {
     sidebar_to "Workflows" || { ok "the Workflows row" false; return; }
     local first
-    first="$(snap | axq selected "Workflows: ")"
-    ok "a workflow is selected" ne "$first" ""
+    first="$(picked_workflow)"
+    ok "a workflow is selected" starts "$first" "workflow-item-"
     key j
-    ok "j moves down" ne "$(snap | axq selected "Workflows: ")" "$first"
+    ok "j moves down" ne "$(picked_workflow)" "$first"
     key k
-    ok "k moves up" eq "$(snap | axq selected "Workflows: ")" "$first"
+    ok "k moves up" eq "$(picked_workflow)" "$first"
 }
 
 g_graph_keys() {
@@ -626,13 +641,14 @@ g_tracefocus_trace_panel_keeps_keys() {
     key "opt+cmd+up" "ctrl+w>s" t r a enter
     ok "the traces, in a panel below" eq "$(panels | tail -1)" "Panel: Traces"
     local first
-    first="$(snap | axq selected "Traces: ")"
+    first="$(picked_trace)"
+    ok "a trace is picked in the panel" starts "$first" "trace-item-"
     key down j
     local moved
-    moved="$(snap | axq selected "Traces: ")"
+    moved="$(picked_trace)"
     ok "↓ and j move the traces" ne "$moved" "$first"
     key "opt+cmd+up" j
-    ok "⌥⌘↑ then j: the thread's posts move, not the traces" eq "$(snap | axq selected "Traces: ")" "$moved"
+    ok "⌥⌘↑ then j: the thread's posts move, not the traces" eq "$(picked_trace)" "$moved"
 }
 
 # the names of the thread views' post lists in the tree ("Posts in <thread>"), one a line

@@ -1866,6 +1866,9 @@ impl Screen for WorkflowsView {
                 if wf.on { "on" } else { "off" },
                 w::last_run(wf, self.now)
             ));
+            // the row's own name: its words tick with the clock ("Succeeded · 4m ago"), so a check that a row is the
+            // same row reads this
+            n.set_author_id(format!("workflow-item-{}", wf.id));
             n.set_selected(ix == self.cursor);
             n.add_action(A11yAction::Click);
             bounds(id, &mut n);

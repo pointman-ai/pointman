@@ -168,6 +168,9 @@ fn its_tree_names_what_is_on_screen(cx: &mut TestAppContext) {
     assert_eq!(f.root, NodeId(A_ROOT));
     assert!(label(A_LIST).unwrap().starts_with("Workflows: 14 workflows"));
     assert_eq!(label(A_ROW).unwrap(), "Canary fired: Canary, on, Never run");
+    // and its own name, which doesn't tick with the clock as the words do
+    let author = |id: u64| f.nodes.iter().find(|(n, _)| n.0 == id).and_then(|(_, n)| n.author_id().map(str::to_string));
+    assert_eq!(author(A_ROW).as_deref(), Some("workflow-item-flow_1"));
     assert_eq!(label(A_TAB).unwrap(), "Steps");
     assert!(label(A_CANVAS).unwrap().starts_with("Graph: 6 nodes"));
     assert_eq!(label(A_NODE).unwrap(), "t: Canary");

@@ -772,6 +772,9 @@ impl Screen for NavigatorView {
             let mut n = Node::new(Role::ListItem);
             let state = if it.live { "live".to_string() } else { it.end.map(|e| ago(e, now)).unwrap_or_default() };
             n.set_label(format!("{}: {}, {}", it.title_or_thread(), it.meta(now), state));
+            // the row's own name, as the Mac app's (TraceNavigator.swift: trace-item-<id>): its words tick with the
+            // clock (a live trace's duration and cost, "4m ago"), so a check that a row is the same row reads this
+            n.set_author_id(format!("trace-item-{}", it.id));
             n.set_selected(sel.as_deref() == Some(it.id.as_str()));
             n.add_action(A11yAction::Click);
             items.extend(node(A_ITEM0 + pos as u64, n, &mut nodes));
@@ -1008,6 +1011,30 @@ mod tests {
             window.focus(&v.read(cx).focus);
             window.draw(cx).clear();
             assert_eq!(next_ui::a11y::focused(cx, window), NodeId(A_ITEM0), "the selected row");
+        });
+    }
+
+    #[gpui::test]
+    fn each_row_has_its_traces_own_name_beside_words_that_tick(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "night"));
+        let (host, cx) = cx.add_window_view(|_, cx| Host(new(next_board::fixture(), cx)));
+        let v = host.read_with(cx, |h, _| h.0.clone());
+        cx.update(|w, cx| {
+            w.refresh();
+            w.draw(cx).clear();
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let f = v.read(cx).fragment(cx);
+            let row = |pos: u64| f.nodes.iter().find(|(id, _)| id.0 == A_ITEM0 + pos).map(|(_, n)| n.clone()).expect("the row is drawn");
+            let (first, second) = (row(0), row(1));
+            // the live one: its words hold its duration and cost, which move on as it runs
+            assert!(first.label().is_some_and(|l| l.starts_with("Planning: ") && l.ends_with(", live")), "{:?}", first.label());
+            assert_eq!(first.author_id(), Some("trace-item-28818"));
+            assert_eq!(first.is_selected(), Some(true));
+            let listed = v.read(cx).listed();
+            assert_eq!(second.author_id().map(str::to_string), Some(format!("trace-item-{}", listed[1])));
+            assert_eq!(second.is_selected(), Some(false));
         });
     }
 }
