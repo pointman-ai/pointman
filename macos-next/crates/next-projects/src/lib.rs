@@ -271,6 +271,10 @@ pub struct ProjectsView {
     card_only: bool,
     /// dd-tasks: the card's open menu, its state pill's or ⋯ (card.rs)
     card_menu: Option<card::CardMenu>,
+    /// dd-tasks: ⎋ in the comment box: the card takes the keys back at the next draw (comments.rs)
+    keys_back: bool,
+    /// dd-tasks: the card's scroll, for its ↓ while there's more below (card.rs)
+    card_scroll: gpui::ScrollHandle,
 }
 
 /// The screen: the projects list.
@@ -309,6 +313,8 @@ pub fn view(board: SharedBoard, cx: &mut App) -> Entity<ProjectsView> {
             comments: None,
             card_only: false,
             card_menu: None,
+            keys_back: false,
+            card_scroll: gpui::ScrollHandle::new(),
         }
     })
 }
@@ -1826,6 +1832,10 @@ impl Render for ProjectsView {
         forget(&self.rects, A_ROOT..A_END);
         self.meta.clear();
         a11y::request(window, cx);
+        // dd-tasks: ⎋ in the comment box gives the keys back to the card (comments.rs)
+        if std::mem::take(&mut self.keys_back) {
+            window.focus(&self.focus);
+        }
         if self.grip.is_some() && !cx.has_active_drag() {
             self.grip = None;
         }
@@ -1981,6 +1991,7 @@ impl Screen for ProjectsView {
             // dd-tasks: the card's state pill and ⋯ (card.rs)
             card::A_STATE => self.toggle_card_menu(card::CardMenu::State, cx),
             card::A_CARD_MORE => self.toggle_card_menu(card::CardMenu::More, cx),
+            i if card::clicks(i) => return self.card_click(i, cx),
             i if (A_GROW0..A_GROW0 + 1000).contains(&i) => {
                 let rows = self.plan().timeline(self.today, self.unscheduled);
                 if let Some(r) = rows.get((i - A_GROW0) as usize).filter(|r| r.kind == RowKind::Task) {

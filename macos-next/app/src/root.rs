@@ -847,6 +847,10 @@ impl Root {
                 self.refs_deferred = Some(refs::Ref { title: id.clone(), target: refs::Target::Machine(id) });
             }
             Link::File { file, version, seek } => self.open_asset(&file, version, seek, cx),
+            // dd-tasks: someone's profile, in a panel beside the thread, as the frame draws (task_panels.rs)
+            Link::NotHere { kind, id } if kind == "member" => {
+                self.refs_deferred = Some(refs::Ref { title: id.clone(), target: refs::Target::Member(id) });
+            }
             Link::NotHere { kind, .. } => self.status = links::not_here(&kind),
             Link::Unknown(_) => self.status = "Pointman Next doesn't open that kind of link".into(),
         }
@@ -5157,6 +5161,54 @@ mod tests {
         assert_eq!(ids.len(), inputs.len(), "each at its own id: {inputs:?}");
     }
 
+    /// A post's author (⌥⌘L's row, by their id) and a member link (by handle) open their profile in a panel beside
+    /// the thread, once each: asked again, that panel comes forward. Kept as Swift keeps it, {kind: profile, handle}.
+    #[gpui::test]
+    fn someones_profile_opens_beside_the_thread(cx: &mut TestAppContext) {
+        use panels::task_panels::Card;
+        let (root, vcx) = planning(next_board::fixture(), cx);
+        let profiles = |root: &Entity<Root>, vcx: &mut gpui::VisualTestContext| {
+            root.read_with(vcx, |r, cx| {
+                r.panels
+                    .tiles
+                    .leaves()
+                    .iter()
+                    .filter_map(|t| match t.content.key().and_then(|k| r.panels.held.get(&k)) {
+                        Some(panels::Panel::Card(c @ Card::Profile(v))) => Some((v.read(cx).handle.clone(), c.title(cx), c.content(cx))),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            })
+        };
+        let r = refs::Ref { title: "Velocity".into(), target: refs::Target::Member("mem_20805".into()) };
+        assert_eq!(r.why_not(), None);
+        vcx.update(|window, cx| root.update(cx, |root, cx| root.open_reference(&r, window, cx)));
+        vcx.update(|window, cx| window.draw(cx).clear());
+        let shown = profiles(&root, vcx);
+        assert_eq!(shown.len(), 1);
+        assert_eq!((shown[0].0.as_str(), shown[0].1.as_str()), ("velocity", "Velocity"));
+        assert_eq!(serde_json::Value::Object(shown[0].2.clone()), serde_json::json!({"kind": "profile", "handle": "velocity"}));
+        assert_eq!(root.read_with(vcx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"), "the thread stays beside it");
+        // in the window's tree: who it is, and their posts, each a row a click opens
+        let tree = vcx.update(|window, cx| {
+            window.draw(cx).clear();
+            a11y::nodes(cx, window.window_handle().window_id())
+        });
+        let label = |id: u64| tree.iter().find(|(n, _)| n.0 == id).and_then(|(_, n)| n.label().map(str::to_string));
+        assert_eq!(label(panels::task_panels::profile::A_PROFILE).as_deref(), Some("Profile: Velocity"));
+        assert!(label(panels::task_panels::profile::A_NAME).is_some_and(|l| l.starts_with("Velocity, @velocity")), "{:?}", label(panels::task_panels::profile::A_NAME));
+        assert!(label(panels::task_panels::profile::A_POST0).is_some(), "a post's row");
+        tap(&root, vcx, "pm:member:velocity");
+        assert_eq!(profiles(&root, vcx).len(), 1, "the same panel, forward");
+        tap(&root, vcx, "pm:member:james");
+        assert_eq!(profiles(&root, vcx).iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["velocity", "james"]);
+        // kept, it comes back as a profile
+        let back = vcx.update(|window, cx| {
+            root.update(cx, |r, cx| matches!(r.kept_or_card(serde_json::json!({"kind": "profile", "handle": "airlane"}).as_object().cloned(), window, cx), Some(panels::Panel::Card(Card::Profile(_)))))
+        });
+        assert!(back);
+    }
+
     /// ⌥⌘L's row for a post's task opens its card beside the thread too (it said "not in Pointman Next yet").
     #[gpui::test]
     fn a_tasks_reference_opens_its_card(cx: &mut TestAppContext) {
@@ -5187,7 +5239,7 @@ mod tests {
         let tile = tile.expect("a panel");
         let shown = |vcx: &mut gpui::VisualTestContext| {
             root.read_with(vcx, |r, cx| match r.panels.key_of(tile).and_then(|k| r.panels.held.get(&k)) {
-                Some(panels::Panel::Card(c @ Card::File(v, _))) => Some((v.read(cx).file().map(|f| f.id.clone()), c.content())),
+                Some(panels::Panel::Card(c @ Card::File(v, _))) => Some((v.read(cx).file().map(|f| f.id.clone()), c.content(cx))),
                 _ => None,
             })
         };
@@ -5206,7 +5258,7 @@ mod tests {
         let back = |c: serde_json::Value, vcx: &mut gpui::VisualTestContext| {
             vcx.update(|window, cx| {
                 root.update(cx, |r, cx| match r.kept_or_card(c.as_object().cloned(), window, cx) {
-                    Some(panels::Panel::Card(c)) => c.content().get("kind").and_then(|k| k.as_str()).unwrap_or_default().to_string(),
+                    Some(panels::Panel::Card(c)) => c.content(cx).get("kind").and_then(|k| k.as_str()).unwrap_or_default().to_string(),
                     Some(panels::Panel::Kept(_)) => "kept".into(),
                     _ => "other".into(),
                 })
@@ -5230,8 +5282,9 @@ mod tests {
     #[gpui::test]
     fn a_link_to_what_next_has_no_screen_for_says_so_and_opens_nothing(cx: &mut TestAppContext) {
         let (root, vcx) = planning(next_board::fixture(), cx);
-        tap(&root, vcx, "pm:member:velocity");
-        assert_eq!(status(&root, vcx), "Profiles: not in Pointman Next yet");
+        // (a member's link opens their profile now: someones_profile_opens_beside_the_thread)
+        tap(&root, vcx, "pm:epic:VEL-30");
+        assert_eq!(status(&root, vcx), "Projects from a link: not in Pointman Next yet");
         tap(&root, vcx, "file:///etc/passwd");
         assert_eq!(status(&root, vcx), "Pointman Next doesn't open that kind of link");
         assert_eq!(vcx.opened_url(), None, "nothing went to the browser");

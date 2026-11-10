@@ -76,6 +76,12 @@ impl ProjectsView {
             cx.notify();
         })
         .detach();
+        // ⎋ with no list open: the keys go back to the card, the draft kept (as a thread's box gives them to its posts)
+        cx.subscribe(&reply, |v: &mut ProjectsView, _, _: &next_reply::Left, cx| {
+            v.keys_back = true;
+            cx.notify();
+        })
+        .detach();
         cx.emit(CommentEvent::Made(reply.clone()));
         self.comments = Some(Comments { task: t.id.clone(), at, reply: reply.clone(), ctx: None });
         reply
@@ -161,11 +167,36 @@ impl ProjectsView {
                 list = list.child(next_posts::post::post_view(&item, cx));
             }
         }
+        // Swift's ↓ over the box while there's more of the card below: it scrolls to the end
+        let more = crate::card::more_below(&self.card_scroll).then(|| {
+            let tag = self.node(crate::card::A_MORE_BELOW, next_ui::accesskit::Role::Button, "Scroll to the end".into(), false, true);
+            div()
+                .id("projects-task-more-below")
+                .absolute()
+                .right(pt(Space::L))
+                .bottom(pt(Space::S))
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(pt(32.))
+                .rounded_full()
+                .cursor_pointer()
+                .bg(p.top)
+                .border_1()
+                .border_color(p.edge)
+                .shadow_md()
+                .child(tag)
+                .child(next_theme::icon("arrow.down").size(TypeStyle::Body.size()).color(p.text))
+                .on_click(cx.listener(|v, _, _, cx| {
+                    v.card_scroll.scroll_to_bottom();
+                    cx.notify();
+                }))
+        });
         div()
             .size_full()
             .flex()
             .flex_col()
-            .child(div().flex_1().min_h_0().child(card.child(list)))
+            .child(div().relative().flex_1().min_h_0().child(card.child(list)).children(more))
             // a click in the box is the box's: the card doesn't take the keys back from it
             .child(div().on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(reply))
             .into_any_element()
@@ -198,7 +229,10 @@ mod tests {
     /// A drawn window on the fixture's VEL-40 (no comments yet), the fixture kept to see what's asked of core, and what
     /// the card told the app.
     fn card(cx: &mut TestAppContext) -> (Entity<ProjectsView>, Rc<RefCell<FixtureBoard>>, Rc<RefCell<Vec<String>>>, &mut VisualTestContext) {
-        cx.update(|cx| next_theme::install(cx, "night"));
+        cx.update(|cx| {
+            next_theme::install(cx, "night");
+            next_ui::text_input::bind_keys(cx);
+        });
         let fixture = Rc::new(RefCell::new(FixtureBoard::new()));
         let board: SharedBoard = fixture.clone();
         let (host, cx) = cx.add_window_view(|_, cx| Host(crate::view(board, cx)));
@@ -334,6 +368,36 @@ mod tests {
         assert_eq!(more, ["Copy VEL-40", "Copy Link"]);
     }
 
+    /// The card's boxes keep their height in its scroll (the fields' rows are drawn, not squeezed to nothing), and while
+    /// there's more of it below, a ↓ over the box scrolls to the end; at the end it goes.
+    #[gpui::test]
+    fn the_cards_boxes_keep_their_height_and_a_down_arrow_says_theres_more(cx: &mut TestAppContext) {
+        let (v, _, _, cx) = card(cx);
+        cx.simulate_resize(gpui::size(gpui::px(600.), gpui::px(420.)));
+        let draw = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear());
+            cx.update(|window, cx| window.draw(cx).clear());
+        };
+        draw(cx);
+        let (field, fields) = v.read_with(cx, |v, _| {
+            let r = v.rects.borrow();
+            (r.get(&crate::A_FIELD0).copied().expect("a field's row"), r.get(&crate::card::A_FIELDS).copied().expect("the fields' box"))
+        });
+        let rows = v.read_with(cx, |v, _| v.task().map(|t| crate::card::field_rows(v, t).len())).unwrap_or(0);
+        assert!(rows > 1 && fields.size.height >= field.size.height * rows as f32, "the box holds its {rows} rows: {fields:?}, a row {field:?}");
+        let arrow = |v: &Entity<ProjectsView>, cx: &mut VisualTestContext| v.read_with(cx, |v, _| v.rects.borrow().contains_key(&crate::card::A_MORE_BELOW));
+        assert!(arrow(&v, cx), "more below: the ↓ is there");
+        let press = next_ui::accesskit::ActionRequest {
+            action: next_ui::accesskit::Action::Click,
+            target_tree: next_ui::accesskit::TreeId::ROOT,
+            target_node: next_ui::accesskit::NodeId(crate::card::A_MORE_BELOW),
+            data: None,
+        };
+        v.update(cx, |v, cx| assert!(v.act(&press, cx)));
+        draw(cx);
+        assert!(!arrow(&v, cx), "at the end: no ↓");
+    }
+
     /// A card alone (a task panel): no header over it, and ⎋ leaves it on the card.
     #[gpui::test]
     fn a_card_alone_has_no_header_and_no_back(cx: &mut TestAppContext) {
@@ -359,6 +423,8 @@ mod tests {
         assert!(cx.update(|window, cx| v.read(cx).typing_comment(window, cx)));
         cx.simulate_keystrokes("escape");
         v.read_with(cx, |v, _| assert!(matches!(v.page, crate::Page::Task(_)), "still on the card"));
+        cx.update(|window, cx| window.draw(cx).clear());
+        assert!(cx.update(|window, cx| !v.read(cx).typing_comment(window, cx) && v.read(cx).focus.is_focused(window)), "the card has the keys back");
         // with the card's own keys, ⎋ goes back to the board
         cx.update(|window, cx| window.focus(&v.read(cx).focus));
         cx.simulate_keystrokes("escape");

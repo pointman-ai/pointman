@@ -46,6 +46,28 @@ pub(crate) fn discuss(shared: &Shared, client: &Client, task: &str) -> Result<St
     Ok(thread)
 }
 
+/// ListPosts {task, elsewhere}: a page of the posts about the task outside its thread, newest first, each with its
+/// thread's title from what the answer links (Swift's TaskPosts.entries).
+pub(crate) fn posts_about(shared: &Shared, client: &Client, task: &str) -> Result<(), String> {
+    let id = loaded(shared, task).map(|t| t.id).unwrap_or_else(|| task.to_string());
+    let req = json!({"task": {"id": id}, "elsewhere": true, "page": {"limit": next_board::tasks::POSTS_PAGE}});
+    let got: pb::ListPostsResponse = futures::executor::block_on(client.call::<serde_json::Value, _>("ListPosts", &req)).map_err(words)?;
+    let titles: std::collections::HashMap<String, String> =
+        got.linked.as_option().map(|l| l.threads.iter().map(|t| (t.id.clone(), t.title.clone())).collect()).unwrap_or_default();
+    let posts: Vec<(next_board::Post, String)> = got
+        .posts
+        .into_iter()
+        .map(|p| {
+            let th = p.thread.as_option().map(|t| t.id.clone()).unwrap_or_default();
+            let title = titles.get(&th).cloned().filter(|t| !t.is_empty()).unwrap_or_else(|| th.clone());
+            (p, title)
+        })
+        .collect();
+    shared.state.lock().unwrap().task_posts.insert(task.to_string(), posts);
+    shared.changed();
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
@@ -168,6 +190,30 @@ mod tests {
         let to: Vec<String> = writes(&seen).iter().map(|(_, b)| b["to"].as_str().unwrap_or_default().to_string()).collect();
         assert_eq!(to, ["triage", "backlog", "todo", "active", "review", "done"]);
         assert!(writes(&seen).iter().all(|(r, _)| r == "/v1/workspaces/ws_1/tasks/task_40:transition"));
+    }
+
+    /// The card's Posts: ListPosts {task, elsewhere} as Swift asks, once; each post with its thread's title from what
+    /// core links.
+    #[test]
+    fn a_tasks_posts_elsewhere_are_listposts_by_task_with_their_threads_titles() {
+        let (url, seen) = next_device::stand_in::core(|method, path, body| {
+            let route = path.split('?').next().unwrap_or(path);
+            match (method, route) {
+                ("GET", "/v1/me") => (200, json!({"me": {"id": "mem_1", "handle": "james", "workspaces": [{"id": "ws_1"}]}})),
+                (_, r) if r.ends_with("/posts") && (body.get("task").is_some() || path.contains("task")) => (200, json!({
+                    "posts": [{"id": "post_7", "thread": {"id": "thr_3"}, "author": {"id": "mem_5", "name": "velocity"}, "blocks": [{"text": {"markdown": "VEL-40 is next."}}]}],
+                    "linked": {"threads": [{"id": "thr_3", "title": "Standup"}]}})),
+                _ => (200, json!({})),
+            }
+        });
+        let b = LiveBoard::open(&url, "tok").with_writes(Writes::Thread("thr_43983".into()));
+        until("the first load", || b.loaded());
+        assert!(b.task_posts("VEL-40").is_none(), "asked");
+        until("its posts", || b.task_posts("VEL-40").is_some());
+        let got = b.task_posts("VEL-40").unwrap();
+        assert_eq!((got[0].0.id.as_str(), got[0].1.as_str()), ("post_7", "Standup"));
+        let asked: Vec<Value> = seen.lock().unwrap().iter().filter(|(_, p, b)| p.contains("/posts") && (b.get("task").is_some() || p.contains("task"))).map(|(_, p, b)| json!({"path": p, "body": b})).collect();
+        assert_eq!(asked.len(), 1, "{asked:?}");
     }
 
     /// Core turning the thread down: its words, no post, and the task still has no thread.

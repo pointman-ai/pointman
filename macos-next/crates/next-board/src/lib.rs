@@ -39,6 +39,7 @@ pub mod pins;
 pub mod posts;
 pub mod reactions;
 pub mod search;
+pub mod profiles;
 pub mod task_writes;
 pub mod tasks;
 pub mod terminal_stream;
@@ -1292,6 +1293,17 @@ pub trait Board {
     /// Your post deleted (DeletePost), gone from its thread at once; asked first by the window ("Delete this post?")
     fn delete_post(&mut self, _post: &str) -> Result<(), String> {
         Err(writes::CANT.into())
+    }
+
+    /// Someone's profile, by handle (GetProfile; profiles.rs): who they are, their posts you can see, newest first, and
+    /// where they post most. None while it loads (asked the first time), or for no one by that handle.
+    fn member_profile(&self, _handle: &str) -> Option<pb::GetProfileResponse> {
+        None
+    }
+    /// The posts about a task outside its own thread (ListPosts {task, elsewhere}; tasks.rs), newest first, a page,
+    /// each with its thread's title: the card's Posts. None while it loads (asked the first time).
+    fn task_posts(&self, _task: &str) -> Option<Vec<(Post, String)>> {
+        None
     }
 }
 
@@ -2879,6 +2891,15 @@ impl Board for FixtureBoard {
     }
     fn delete_post(&mut self, post: &str) -> Result<(), String> {
         self.fixture_delete(post)
+    }
+
+
+    fn member_profile(&self, handle: &str) -> Option<pb::GetProfileResponse> {
+        self.profile_of(handle)
+    }
+
+    fn task_posts(&self, task: &str) -> Option<Vec<(Post, String)>> {
+        self.posts_about(task)
     }
 }
 

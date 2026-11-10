@@ -10,7 +10,7 @@
 //!
 //! A child module of panels.rs, so it reaches the window's and the panels' own fields.
 
-use gpui::{AnyElement, Context, Entity, Focusable, IntoElement, Window};
+use gpui::{AnyElement, AppContext, Context, Entity, Focusable, IntoElement, Window};
 use next_files::FilesView;
 use next_panes::tiles::{Content, TileId};
 use next_projects::ProjectsView;
@@ -19,12 +19,19 @@ use serde_json::{Map, Value, json};
 
 use super::{Panel, Root};
 
+/// someone's profile in a panel (a child of this module)
+#[path = "profile_panel.rs"]
+pub mod profile;
+use profile::{ProfileEvent, ProfileView};
+
 /// What a task or file panel holds.
 pub enum Card {
     /// a task's card: its project's screen on the task, and the task's id
     Item(Entity<ProjectsView>, String),
     /// a file: the Files screen on it, and where in it
     File(Entity<FilesView>, FileSpec),
+    /// someone's profile (profile_panel.rs)
+    Profile(Entity<ProfileView>),
 }
 
 /// A file panel's file, and where in it: its version (none: the newest), a place in a video or sound, the thread it was
@@ -98,14 +105,16 @@ impl Card {
         match self {
             Card::Item(..) => "checkmark.square",
             Card::File(..) => "doc",
+            Card::Profile(..) => "person.crop.circle",
         }
     }
 
     /// what Swift keeps for it
-    pub fn content(&self) -> Map<String, Value> {
+    pub fn content(&self, cx: &gpui::App) -> Map<String, Value> {
         match self {
             Card::Item(_, id) => json!({"kind": "item", "item": id}).as_object().cloned().unwrap_or_default(),
             Card::File(_, spec) => spec.content(),
+            Card::Profile(v) => json!({"kind": "profile", "handle": v.read(cx).handle}).as_object().cloned().unwrap_or_default(),
         }
     }
 
@@ -122,6 +131,7 @@ impl Card {
             Card::File(v, spec) => {
                 v.read(cx).file().map(|f| f.name.clone()).filter(|n| !n.is_empty()).or_else(|| spec.title.clone()).unwrap_or_else(|| "File".into())
             }
+            Card::Profile(v) => v.read(cx).title(),
         }
     }
 
@@ -129,6 +139,7 @@ impl Card {
         match self {
             Card::Item(v, _) => v.focus_handle(cx),
             Card::File(v, _) => v.focus_handle(cx),
+            Card::Profile(v) => v.focus_handle(cx),
         }
     }
 
@@ -138,6 +149,7 @@ impl Card {
         match self {
             Card::Item(v, _) => (1, v.entity_id()),
             Card::File(v, _) => (9, v.entity_id()),
+            Card::Profile(v) => (10, v.entity_id()),
         }
     }
 
@@ -145,6 +157,7 @@ impl Card {
         match self {
             Card::Item(v, _) => v.clone().into_any_element(),
             Card::File(v, _) => v.clone().into_any_element(),
+            Card::Profile(v) => v.clone().into_any_element(),
         }
     }
 
@@ -152,7 +165,7 @@ impl Card {
     fn shows_task(&self, task: &str, cx: &gpui::App) -> bool {
         match self {
             Card::Item(v, id) => id == task || v.read(cx).task().is_some_and(|t| t.id == task || t.r#ref.eq_ignore_ascii_case(task)),
-            Card::File(..) => false,
+            Card::File(..) | Card::Profile(..) => false,
         }
     }
 }
@@ -277,6 +290,37 @@ impl Root {
         Some(self.open_beside(Panel::Card(Card::File(v, spec)), window, cx))
     }
 
+    /// Someone's profile in a panel beside the thread (a mention, an author's row in Open a Reference): the panel showing
+    /// them comes forward, else a new one opens. `who`: a handle (with or without @) or a member's id.
+    pub fn open_profile_panel(&mut self, who: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<TileId> {
+        let who = who.trim_start_matches('@');
+        if who.is_empty() {
+            return None;
+        }
+        let handle = self.board.borrow().members().into_iter().find(|m| m.id == who || m.handle == who).map(|m| m.handle).unwrap_or_else(|| who.to_string());
+        self.back_to_panels();
+        if let Some(tile) = self.card_tile(|c| matches!(c, Card::Profile(v) if v.read(cx).handle == handle)) {
+            return Some(self.bring(tile, window, cx));
+        }
+        let v = self.profile_view(&handle, cx);
+        Some(self.open_beside(Panel::Card(Card::Profile(v)), window, cx))
+    }
+
+    /// A profile's view: a post's link or reaction goes as any post's does, and a post opens where it is.
+    pub(super) fn profile_view(&mut self, handle: &str, cx: &mut Context<Self>) -> Entity<ProfileView> {
+        let v = cx.new(|cx| ProfileView::new(self.board.clone(), handle, cx));
+        next_ui::a11y::add_screen_for(cx, self.window_id, &v);
+        cx.subscribe(&v, |r: &mut Root, _, e: &ProfileEvent, cx| match e {
+            ProfileEvent::Open(link) | ProfileEvent::Post(next_posts::ctx::PostEvent::Open(link)) => {
+                r.open_link(link, cx);
+            }
+            ProfileEvent::Post(next_posts::ctx::PostEvent::React { post, emoji }) => r.react(post, emoji, cx),
+            ProfileEvent::Post(_) => {}
+        })
+        .detach();
+        v
+    }
+
     /// A file's Files screen, open on it: a post it names opens in its thread.
     pub(super) fn file_view(&mut self, spec: &FileSpec, window: &mut Window, cx: &mut Context<Self>) -> Entity<FilesView> {
         #[cfg(not(test))] // a test window has no platform view
@@ -310,6 +354,12 @@ impl Root {
         if let Some(spec) = FileSpec::of(&c) {
             let v = self.file_view(&spec, window, cx);
             return Some(Panel::Card(Card::File(v, spec)));
+        }
+        if c.get("kind").and_then(Value::as_str) == Some("profile")
+            && let Some(h) = c.get("handle").and_then(Value::as_str).filter(|h| !h.is_empty())
+        {
+            let v = self.profile_view(h, cx);
+            return Some(Panel::Card(Card::Profile(v)));
         }
         Some(Panel::Kept(c))
     }
