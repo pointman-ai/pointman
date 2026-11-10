@@ -36,6 +36,7 @@ pub mod pins;
 pub mod reactions;
 pub mod search;
 pub mod task_writes;
+pub mod tasks;
 pub mod terminal_stream;
 pub mod today;
 pub mod trace_pages;
@@ -1168,6 +1169,12 @@ pub trait Board {
     fn web_url(&self, url: &str) -> Option<String> {
         file_writes::absolute(&self.connection().board, url)
     }
+    // dd-tasks
+    /// A task's own thread, made the first time it's asked for (DiscussTask; tasks.rs): its id. Only the first comment
+    /// asks (a post sent to `tasks::task_thread`), never opening the card. An Err: core's words, nothing made.
+    fn discuss_task(&mut self, _task: &str) -> Result<String, String> {
+        Err(writes::CANT.into())
+    }
 }
 
 /// The fixture's `app.sidebar.items`: every row Next's sidebar has (Next's own `traces`, `files`, `terminals` and
@@ -1469,6 +1476,8 @@ impl FixtureBoard {
         FixtureBoard { channels, groups, projects, threads, posts, tasks, epics, sprints, context, next_post: 99_000, layout: None, made: unix_now(), files, members, uploads: vec![], runs: vec![], links_open: LinksOpen::Pane, today_sections: today_from_config(None), sidebar_items: FIXTURE_SIDEBAR.iter().map(|s| s.to_string()).collect(), today: Default::default(), shares_panes: Some(false), terminal_config: TerminalConfig::default(), mac_updates: true, config_device: Some("mac-m4".into()),
             pane_inputs: vec![], pane_delay: std::time::Duration::from_millis(700), pane_refuse: None, posts_coming: vec![], in_view: Default::default(), media_problems: Default::default(), media_coming: Default::default(), media_held: Default::default(), pane_lapse: false, pane_sent: vec![], pane_given: Default::default(), pins: Some(pins::fixture()),
             machines: Default::default(), controlled: controlled_from_env(), today_unread: false, status_lines: Default::default(), changes: 0, gone: Default::default(), sides: vec![], writes: Default::default(), next_made: 0, create_refuse: None, workspace: Default::default(), awake: Default::default(), extensions: settings_fixture::extensions(), wf: Default::default(), loads: Default::default(), searched: vec![] }
+            // dd-tasks: VEL-37's comments (tasks.rs)
+            .with_task_comments()
     }
 
     /// A list's load as a test set it (`loads`), else Loaded.
@@ -2162,6 +2171,11 @@ impl Board for FixtureBoard {
     }
 
     fn send(&mut self, thread: &str, out: Outgoing) -> Result<Post, SendError> {
+        // dd-tasks: a task's first comment makes its thread, then goes there (tasks.rs)
+        if let Some(task) = tasks::task_of(thread) {
+            let made = self.discuss(task).map_err(SendError)?;
+            return self.send(&made, out);
+        }
         if !self.posts.iter().any(|(t, _)| t == thread) {
             return Err(SendError(format!("no thread {thread}")));
         }
@@ -2667,6 +2681,11 @@ impl Board for FixtureBoard {
 
     fn workflow_schema(&self) -> WorkflowSchema {
         workflows::fixture().schema.clone()
+    }
+
+    // dd-tasks
+    fn discuss_task(&mut self, task: &str) -> Result<String, String> {
+        self.discuss(task)
     }
 }
 

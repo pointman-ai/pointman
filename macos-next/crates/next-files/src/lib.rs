@@ -28,6 +28,7 @@
 //! has the keys, never while you type a note. Node ids: 180000–189999.
 
 pub mod compare;
+pub mod file_only;
 pub mod fmt;
 pub mod local;
 pub mod more;
@@ -291,6 +292,8 @@ pub struct FilesView {
     /// What the app asked the first file opened to show (`show_at_launch`), for a still taken without keys or a pointer:
     /// (zoomed in to twice fit, the More menu open). Used once, then gone.
     launch_show: Option<(bool, bool)>,
+    /// dd-tasks: one file alone, as a file panel shows it (file_only.rs): no list beside it
+    file_only: bool,
     /// this Mac's node is online (the app's footer says so): a request says when the Mac will see it
     mac_online: bool,
     /// set: Save As… asks this where to save (a test's answer) in place of the Mac's save panel
@@ -433,6 +436,7 @@ pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView>
             focus_field: None,
             more_open: false,
             launch_show: launch_show(cx),
+            file_only: false,
             mac_online: false,
             save_answer: None,
             saving: None,
@@ -1982,8 +1986,8 @@ impl FilesView {
         let boxed = |d: gpui::Div| {
             d.relative()
                 .w_full()
-                .h(rems(24.))
-                .flex_none()
+                // dd-tasks: a file alone fills its panel, as Swift's file panel does (file_only.rs)
+                .map(|d| if self.file_only { d.flex_1().min_h(rems(12.)) } else { d.h(rems(24.)).flex_none() })
                 .rounded(pt(Radius::CARD))
                 .overflow_hidden()
                 .bg(gpui::black())
@@ -2311,19 +2315,23 @@ impl FilesView {
             .child(
                 div()
                     .flex()
+                    // dd-tasks: in a narrow panel the buttons go under the name rather than squeeze it
+                    .flex_wrap()
                     .items_start()
                     .gap(pt(Space::S))
                     .child(
                         div()
                             .relative()
                             .flex_1()
-                            .min_w_0()
+                            .min_w(pt(file_only::NAME_LEAST))
                             .flex()
                             .flex_col()
                             .gap(pt(3.))
                             .child(track(&self.rects, A_TITLE))
                             // AssetDetailView.swift:184-193: title2 bold, its path in callout under it, both whole
-                            .child(div().typed(TypeStyle::Title2, &p).font_weight(FontWeight::BOLD).child(f.name.clone()))
+                            // dd-tasks: on one line, cut with … where the buttons leave it too little (a file panel), never a
+                            // word broken across lines
+                            .child(div().typed(TypeStyle::Title2, &p).font_weight(FontWeight::BOLD).truncate().child(f.name.clone()))
                             .child(
                                 div()
                                     .flex()
@@ -3254,8 +3262,9 @@ impl Render for FilesView {
             window.focus(&field.focus_handle(cx));
         }
         let p = palette(cx).clone();
-        let left = self.left(cx);
-        let page = self.page(window, cx);
+        let left = (!self.file_only).then(|| self.left(cx));
+        // dd-tasks: a file alone is its viewer only (file_only.rs)
+        let page = if self.file_only { self.file_only_page(window, cx) } else { self.page(window, cx) };
         // the toast (AssetDetailView.swift:106-111): a capsule of the material at the bottom's middle, 20 up, callout
         // medium, 14 across and 8 up and down
         let status = (!self.status.is_empty()).then(|| {
@@ -3295,7 +3304,7 @@ impl Render for FilesView {
             .child(native::frame_start())
             .child(catcher(cx.entity().downgrade()))
             .child(track(&self.rects, A_ROOT))
-            .child(left)
+            .children(left)
             .child(page)
             .children(status)
             .children(self.asking_delete.as_ref().map(|(_, name)| self.ask_el(name, &p, cx)))

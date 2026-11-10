@@ -19,6 +19,7 @@ pub mod drafts;
 pub mod icons;
 pub mod looks;
 pub mod mention;
+pub mod named;
 pub mod vim;
 
 use std::collections::HashMap;
@@ -145,6 +146,8 @@ pub struct ReplyBox {
     error: Option<String>,
     /// a private command's answer (/token, /member), for you only, above the box until closed
     answer: Option<Answer>,
+    /// dd-tasks: what it's called in place of "Reply to …" (a task card's "Comment on VEL-40"; named.rs)
+    called: Option<String>,
     _subs: Vec<Subscription>,
 }
 
@@ -305,6 +308,7 @@ impl ReplyBox {
             vim: None,
             error: None,
             answer: None,
+            called: None,
             _subs: subs,
         }
     }
@@ -378,6 +382,9 @@ impl ReplyBox {
 
     /// the box says what it answers
     pub fn placeholder(&self) -> String {
+        if let Some(c) = self.called.as_ref().filter(|_| self.quote.is_none() && self.target.side_of.is_none()) {
+            return c.clone();
+        }
         match (&self.quote, &self.target.side_of) {
             (Some(q), _) => format!("Reply to {}", q.author),
             (None, Some(_)) => "Comment on the post".into(),
