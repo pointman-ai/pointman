@@ -249,8 +249,13 @@ mod mac {
 
 #[cfg(target_os = "macos")]
 pub use mac::{new_panel, panel_keys, panel_let_go, panel_pane, panel_run, panel_shows, panel_spec, panel_subtitle, panel_title};
+// dd-panes
+#[cfg(target_os = "macos")]
+pub use mac::panel_wait_for;
 #[cfg(not(target_os = "macos"))]
 pub use elsewhere::{new_panel, panel_keys, panel_let_go, panel_pane, panel_run, panel_shows, panel_spec, panel_subtitle, panel_title};
+#[cfg(not(target_os = "macos"))]
+pub use elsewhere::panel_wait_for;
 
 #[cfg(not(target_os = "macos"))]
 mod elsewhere {

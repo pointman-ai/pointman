@@ -263,7 +263,7 @@ impl Root {
                 // a shell an agent asked to type in: opened here at once, signed by this Mac (its panel shows it once
                 // it's open); one that can't be says why
                 if spec.get("kind").and_then(Value::as_str) == Some("terminal")
-                    && spec.pointer("/terminal/driver").is_some()
+                    && spec.get("terminal").and_then(|t| t.get("driver")).is_some()
                     && let Err(why) = self.board.borrow_mut().open_agent_shell(spec)
                 {
                     self.status = format!("@{by}'s shell: {why}");
