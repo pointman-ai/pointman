@@ -1550,6 +1550,21 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_narrow_spawn_card_cuts_its_machine_chip_and_keeps_its_state(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board = next_board::fixture();
+        let (_view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        // too narrow for "@vel23-gpui · Claude Code on jamess-macbook-air · Ready" on one line, as at 200% on the Air
+        cx.simulate_resize(gpui::size(gpui::px(360.), gpui::px(700.)));
+        cx.update(|window, cx| window.draw(cx).clear());
+        let card = cx.debug_bounds("spawn-card").expect("Planning's spawn card is drawn");
+        let state = cx.debug_bounds("spawn-state").expect("its state");
+        let chip = cx.debug_bounds("spawn-machine").expect("its machine chip");
+        assert!(state.right() <= card.right(), "its state stays in the card: {state:?} in {card:?}");
+        assert!(chip.right() <= state.left(), "the chip gives way, before the state: {chip:?} then {state:?}");
+    }
+
+    #[gpui::test]
     fn the_tree_has_one_node_per_post_and_offscreen_ones_scroll(cx: &mut TestAppContext) {
         cx.update(|cx| next_theme::install(cx, "day"));
         let board = next_board::fixture();

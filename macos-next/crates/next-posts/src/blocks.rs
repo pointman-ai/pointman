@@ -1123,9 +1123,11 @@ fn spawn_view(s: &Spawn, bx: &Bx, key: &SharedString) -> AnyElement {
     let machine = s.machine.as_option().map(|m| m.name.clone()).filter(|m| !m.is_empty());
     let dot = || div().text_color(p.faint).child("·");
 
-    // the handle and the state keep their room; what it runs and where give way first
+    // the handle and the state keep their room; what it runs and where give way first (SpawnCard.swift's layoutPriority:
+    // 3 for those two, 1 for its kind and its machine chip)
     let line = div()
         .flex()
+        .min_w_0()
         .items_center()
         .gap(pt(6.))
         .typed(TypeStyle::Callout, p)
@@ -1138,6 +1140,7 @@ fn spawn_view(s: &Spawn, bx: &Bx, key: &SharedString) -> AnyElement {
         .child(dot())
         .child(
             div()
+                .debug_selector(|| "spawn-state".into())
                 .flex()
                 .flex_none()
                 .items_center()
@@ -1182,6 +1185,7 @@ fn spawn_view(s: &Spawn, bx: &Bx, key: &SharedString) -> AnyElement {
             .when_some(folder.clone(), |d, f| d.child(div().mono(TypeStyle::Caption).text_color(p.dim).whitespace_nowrap().overflow_hidden().child(f)))
     });
     div()
+        .debug_selector(|| "spawn-card".into())
         .flex()
         .flex_col()
         .gap(pt(Space::XS))
@@ -1197,11 +1201,13 @@ fn spawn_view(s: &Spawn, bx: &Bx, key: &SharedString) -> AnyElement {
 }
 
 /// A machine as a small chip (RefLink.swift:342's RefChip, small): its icon and name in the accent, on the accent at
-/// 16% with an edge at 35%
+/// 16% with an edge at 35%. In a line too narrow for it, it gives way and its name ends in "…", as the Mac's chip does.
 fn machine_chip(name: &str, p: &Palette) -> AnyElement {
     div()
+        .debug_selector(|| "spawn-machine".into())
         .flex()
-        .flex_none()
+        .min_w_0()
+        .overflow_hidden()
         .items_center()
         .gap(pt(3.))
         .px(pt(6.))
@@ -1212,7 +1218,7 @@ fn machine_chip(name: &str, p: &Palette) -> AnyElement {
         .border_color(alpha(p.accent, 0.35))
         .text_color(p.accent)
         .child(icon("desktopcomputer").size(TypeStyle::Caption2.size()).weight(FontWeight::SEMIBOLD).color(p.accent))
-        .child(div().mono(TypeStyle::Caption).font_weight(FontWeight::MEDIUM).child(name.to_string()))
+        .child(div().min_w_0().truncate().mono(TypeStyle::Caption).font_weight(FontWeight::MEDIUM).child(name.to_string()))
         .into_any_element()
 }
 
