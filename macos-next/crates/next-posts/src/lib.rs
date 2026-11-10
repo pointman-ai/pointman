@@ -74,6 +74,9 @@ pub struct ThreadView {
     /// the first post you hadn't read as the thread opened, and the thread's unread count then: the "N new" line goes
     /// over it until another thread opens (ThreadView.swift's firstUnread and newCount)
     new_mark: Option<(String, usize)>,
+    /// whether it draws its own header: not in a panel, whose bar carries the title, the where-line, Archived and the
+    /// loading word instead (VEL-75's panel headers, a: one bar)
+    header: bool,
 }
 
 /// The screen: a thread's posts (the first thread of the first channel, until the app says which; the
@@ -145,6 +148,7 @@ impl ThreadView {
             channel_title: String::new(),
             files: 0,
             new_mark: None,
+            header: true,
         };
         v.load(thread);
         v
@@ -324,18 +328,49 @@ impl ThreadView {
     /// The header's where-line (ThreadView.swift:612's wherePieces): "board-eng · Thread 2255 · 13 replies · 2 files",
     /// with "loading older…" while older pages are still coming (VEL-64).
     pub fn where_line(&self) -> String {
+        self.pieces(true).join(" · ")
+    }
+
+    /// The where-line's pieces without "loading older…": a panel's bar keeps its loading word apart, so it stays when
+    /// the pieces don't all fit (VEL-75)
+    pub fn where_pieces(&self) -> Vec<String> {
+        self.pieces(false)
+    }
+
+    fn pieces(&self, loading: bool) -> Vec<String> {
         // board-eng · Thread 2255 · 13 replies · 2 files (ThreadView.swift:612's wherePieces)
         let replies = self.posts.len().saturating_sub(1);
         let mut where_ = vec![self.channel_title.clone(), format!("Thread {}", self.ctx.thread.trim_start_matches("thr_"))];
         where_.push(format!("{replies} repl{}", if replies == 1 { "y" } else { "ies" }));
         // older pages still coming (VEL-64)
-        if self.loading && !self.posts.is_empty() {
+        if loading && self.loading && !self.posts.is_empty() {
             where_.push("loading older…".into());
         }
         if self.files > 0 {
             where_.push(format!("{} file{}", self.files, if self.files == 1 { "" } else { "s" }));
         }
-        where_.into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" · ")
+        where_.into_iter().filter(|w| !w.is_empty()).collect()
+    }
+
+    /// What a panel's bar says while the thread's posts are coming (VEL-64, VEL-75): "loading posts…" with none here
+    /// yet, "loading older…" while older pages come
+    pub fn loading_word(&self) -> Option<&'static str> {
+        self.loading.then_some(if self.posts.is_empty() { "loading posts…" } else { "loading older…" })
+    }
+
+    /// whether the thread is archived (ThreadArchive.swift:188's ArchivedMark shows)
+    pub fn archived(&self) -> bool {
+        self.thread.as_ref().is_some_and(|t| t.archived_at.as_option().is_some())
+    }
+
+    /// Whether it draws its own header (VEL-75): off in a panel, whose bar says it all. From inside the panels' draw,
+    /// which draws this view afresh after it.
+    pub fn set_header_in_draw(&mut self, on: bool) {
+        self.header = on;
+    }
+
+    pub fn header(&self) -> bool {
+        self.header
     }
 
     /// asks the board again
@@ -553,7 +588,7 @@ impl Render for ThreadView {
         let p = palette(cx);
         let me = cx.entity();
         let title = self.thread.as_ref().map(|t| t.title.clone()).unwrap_or_default();
-        let archived = self.thread.as_ref().is_some_and(|t| t.archived_at.as_option().is_some());
+        let archived = self.archived();
         let where_ = self.where_line();
         // one line is its row; more fold into the pill, their rows above it while it's open
         let status = if status::folds(&self.status) {
@@ -570,8 +605,9 @@ impl Render for ThreadView {
             .flex_col()
             .size_full()
             // pinned above the posts: the title, then where the thread is (ThreadView.swift:546's titleBar), on the
-            // sky's top colour with a divider under it; a side thread has its own header instead (sides.rs)
-            .when(self.side_of.is_none(), |d| d.child(
+            // sky's top colour with a divider under it; a side thread has its own header instead (sides.rs), and a panel
+            // its bar (VEL-75)
+            .when(self.side_of.is_none() && self.header, |d| d.child(
                 div()
                     .flex()
                     .flex_col()
@@ -1100,6 +1136,7 @@ mod tests {
         let board: SharedBoard = fixture.clone();
         let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_new", cx));
         cx.update(|window, cx| window.draw(cx).clear());
+        view.read_with(cx, |v, _| assert_eq!(v.loading_word(), Some("loading posts…"), "a panel's bar says so too (VEL-75)"));
         view.read_with(cx, |v, cx| {
             assert_eq!(v.loading_line(), Some("Loading posts…"));
             let f = v.fragment(cx);
@@ -1110,10 +1147,17 @@ mod tests {
         view.read_with(cx, |v, _| {
             assert_eq!(v.loading_line(), None, "some posts here");
             assert!(v.where_line().contains(" · loading older…"), "{}", v.where_line());
+            // a panel's bar: the pieces without it, and its word apart (VEL-75)
+            assert!(!v.where_pieces().iter().any(|p| p.contains("loading")), "{:?}", v.where_pieces());
+            assert_eq!(v.loading_word(), Some("loading older…"));
         });
         fixture.borrow_mut().posts_coming.clear();
         view.update(cx, |v, cx| v.reload_quiet(cx));
-        view.read_with(cx, |v, _| assert!(v.loading_line().is_none() && !v.where_line().contains("loading older"), "{}", v.where_line()));
+        view.read_with(cx, |v, _| {
+            assert!(v.loading_line().is_none() && !v.where_line().contains("loading older"), "{}", v.where_line());
+            assert_eq!(v.loading_word(), None);
+            assert_eq!(v.where_pieces().join(" · "), v.where_line(), "all here: the bar's pieces are the header's line");
+        });
     }
 
     /// The "N new" line (ReadPlace.swift's firstUnread): over the unread-th post by someone else, counting back from the
