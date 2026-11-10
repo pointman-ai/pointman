@@ -2109,6 +2109,11 @@ impl Board for LiveBoard {
         Ok(())
     }
 
+    fn panes_agents(&self) -> bool {
+        let st = self.shared.state.lock().unwrap();
+        next_board::config_writes::Shown::of(&st.config.as_ref().map(|c| c.values.clone()).unwrap_or_default()).panes_agents
+    }
+
     fn agent_shell(&self, spec: &serde_json::Map<String, Value>) -> Option<String> {
         let key = agent_shell::key_of(spec)?;
         self.shared.state.lock().unwrap().layout.shells.terminal(&key)

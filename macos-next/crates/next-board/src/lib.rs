@@ -1199,6 +1199,10 @@ pub trait Board {
     fn agent_shell(&self, _spec: &serde_json::Map<String, Value>) -> Option<String> {
         None
     }
+    /// Your "Let agents arrange my panes" (`app.panes.agents`), as this device reads it: unset is on.
+    fn panes_agents(&self) -> bool {
+        true
+    }
 
     // dd-tasks
     /// A task's own thread, made the first time it's asked for (DiscussTask; tasks.rs): its id. Only the first comment
@@ -2743,6 +2747,10 @@ impl Board for FixtureBoard {
 
     fn arranged_closed(&mut self, spec: &serde_json::Map<String, Value>) {
         arranged::fixture_closed_now(spec);
+    }
+
+    fn panes_agents(&self) -> bool {
+        self.shown().panes_agents
     }
 
     // dd-tasks
