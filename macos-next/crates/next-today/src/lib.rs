@@ -35,7 +35,7 @@ use next_theme::{Palette, icon, palette};
 use next_ui::a11y::{self, Fragment, Screen};
 use next_ui::accesskit::{self, Action as A11yAction, Node, NodeId, Role};
 use next_ui::text_input::{Escaped, Submitted, TextInput};
-use next_ui::{Rects, arect, forget, track};
+use next_ui::{LoadFailure, Rects, arect, forget, stale_banner, track};
 
 /// this screen's node ids: 200_000 to 209_999
 pub const A_ROOT: u64 = 200_000;
@@ -1041,38 +1041,19 @@ impl Render for TodayView {
         let history = self.history.as_ref().map(|h| self.history_el(h, &day, cx));
         // offline, its zeros would read as a quiet day: the banner in the page, over it, Space.l in and Space.s down
         // (Today.swift:185), as wide as the page rather than the column
-        let stale = stale_line(&self.board.borrow().today_load()).map(|(name, words, offline)| {
-            div().w_full().px(pt(Space::L)).pt(pt(Space::S)).child(
-                div()
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .gap(pt(Space::S))
-                    .px(pt(Space::M))
-                    .py(pt(Space::XS))
-                    .rounded(pt(Radius::CARD))
-                    .bg(p.surface)
-                    .border_b_1()
-                    .border_color(p.edge)
-                    .typed(TypeStyle::Footnote, &p)
-                    .child(track(&self.rects, A_STALE))
-                    // offline is grey, as an offline machine's dot: nothing failed; a refresh that failed is red
-                    .child(icon(name).size(12.).color(if offline { p.dim } else { p.alert }))
-                    .child(div().flex_1().min_w_0().line_clamp(2).text_color(p.text).child(words))
-                    .child(
-                        div()
-                            .id("today-retry")
-                            .relative()
-                            .flex_none()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.accent)
-                            .cursor_pointer()
-                            .child(track(&self.rects, A_RETRY))
-                            .child("Retry")
-                            .on_click(cx.listener(|v, _, _, cx| v.retry(cx))),
+        let stale = match self.board.borrow().today_load() {
+            // next-ui's StaleBanner, the thread list's too, clipped to a card as Today.swift:189 clips it; Swift's banner is
+            // one element with Retry as its action, so Retry's node has the banner's box
+            ListLoad::Failed { why, offline } => Some(
+                div().w_full().px(pt(Space::L)).pt(pt(Space::S)).child(
+                    div().relative().child(track(&self.rects, A_STALE)).child(track(&self.rects, A_RETRY)).child(
+                        stale_banner("today-retry", &why, offline, &p, cx.listener(|v, _, _, cx| v.retry(cx)))
+                            .rounded(pt(Radius::CARD)),
                     ),
-            )
-        });
+                ),
+            ),
+            ListLoad::Loading | ListLoad::Loaded => None,
+        };
         let scroll = div().id("today-scroll").size_full().overflow_y_scroll().flex().flex_col().items_center();
         div()
             .id("today")
@@ -1083,16 +1064,6 @@ impl Render for TodayView {
             .child(track(&self.rects, A_ROOT))
             .child(scroll.children(stale).child(col))
             .children(history)
-    }
-}
-
-/// StaleBanner's icon, line and whether it's offline (LoadStates.swift:247), when Today's load failed: core out of reach is
-/// grey wifi.slash, "Offline: this may be out of date"; anything else a red triangle, "Couldn't refresh:" and core's words.
-pub fn stale_line(load: &ListLoad) -> Option<(&'static str, String, bool)> {
-    match load {
-        ListLoad::Failed { offline: true, .. } => Some(("wifi.slash", "Offline: this may be out of date".into(), true)),
-        ListLoad::Failed { why, offline: false } => Some(("exclamationmark.triangle", format!("Couldn't refresh: {why}"), false)),
-        ListLoad::Loading | ListLoad::Loaded => None,
     }
 }
 
@@ -1150,13 +1121,13 @@ impl Screen for TodayView {
         let mut h = Node::new(Role::Heading);
         h.set_label(if day.is_empty() { "Today".to_string() } else { format!("Today, {}", long_day(&day, None)) });
         kids.extend(put(&mut nodes, A_HEADER, h));
-        if let Some((_, words, _)) = stale_line(&self.board.borrow().today_load()) {
+        if let ListLoad::Failed { why, offline } = self.board.borrow().today_load() {
             let mut retry = Node::new(Role::Button);
             retry.set_label("Retry");
             retry.add_action(A11yAction::Click);
             let retry = put(&mut nodes, A_RETRY, retry);
             let mut banner = Node::new(Role::Status);
-            banner.set_label(words);
+            banner.set_label(LoadFailure::of(&why, offline).stale_words());
             banner.set_author_id("stale-banner");
             banner.set_children(retry.into_iter().collect::<Vec<_>>());
             kids.extend(put(&mut nodes, A_STALE, banner));

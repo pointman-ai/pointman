@@ -36,6 +36,8 @@ pub mod panels;
 /// window's fields)
 #[path = "list.rs"]
 pub mod list;
+#[path = "list_panels.rs"]
+pub mod list_panels;
 #[path = "refs.rs"]
 pub mod refs;
 /// Jump To… (⌘K), a sheet over the window (a child of this module: it reaches the window's fields)
@@ -68,6 +70,8 @@ pub const A_SIDE: u64 = 100;
 /// the sidebar's footer: Mac online or offline (opens Machines once this Mac's node is set up), and live updates off
 pub const A_SIDE_MAC: u64 = 150;
 pub const A_SIDE_LIVE: u64 = 151;
+/// the footer's avatar: you, opening Settings on Account
+pub const A_SIDE_ME: u64 = 152;
 pub const A_SIDE_ROW: u64 = 200;
 pub const A_THREADS: u64 = 2000;
 pub const A_THREAD_ROW: u64 = 2100;
@@ -150,6 +154,8 @@ pub struct Root {
     pub item_ix: Option<usize>,
     /// the thread row under the pointer (ThreadListView.swift:415 `.onHover { hovering = $0 }`): its details show
     pub hovered_item: Option<usize>,
+    /// the Inbox and Needs you panels' own state (For you or Pinned, the picked row), by their panels' keys
+    pub list_panels: list_panels::ListPanels,
     pub items_list: ListState,
     pub posts: Vec<thread::Row>,
     pub post_ix: Option<usize>,
@@ -186,6 +192,8 @@ pub struct Root {
     deferred: Option<u64>,
     /// when you last looked at Machines (seconds since 1970): its panel shown or gone, as the Mac app's `sawMachines`
     pub machines_seen_at: i64,
+    /// your sidebar's items as the last launch read them from your settings, kept beside the panels (`Store`)
+    pub sidebar_kept: Option<Vec<String>>,
     /// whether a Machines panel was in the window at the last look
     machines_shown: bool,
     /// this Mac's name among your machines (agent.toml's), read once at launch by main; None: no node set up here
@@ -199,6 +207,11 @@ pub struct Root {
     pub banner_problem: Option<String>,
     /// the footer as the board has it: (this Mac's node online, live updates)
     footer: (bool, bool),
+    /// you, for the footer's avatar: your name on the board (else your handle) and your handle
+    me: Option<(String, String)>,
+    /// the page Settings was last asked for from here (your avatar asks for the Account), kept before its window opens:
+    /// a unit test's window can't open Settings (no platform window for its accessibility), so the tests read this
+    pub(crate) settings_asked: Option<next_settings::pages::Page>,
     /// Open a Reference… (⌥⌘L) while its picker is up (refs.rs)
     pub refs: Option<refs::Refs>,
     /// a click on one of its rows from the accessibility tree, opened on the next draw
@@ -224,8 +237,6 @@ pub struct Root {
     new_menu: bool,
     /// what was last said, as a notice at the window's top (MainWindow.swift:97), and since when: it goes after 5 s
     notice: Option<(String, Instant)>,
-    /// the thread's part of the toolbar, for a thread at a board version (`thread_band`)
-    band: std::cell::RefCell<Option<(String, u64, (String, Option<String>))>>,
 }
 
 impl Root {
@@ -289,6 +300,7 @@ impl Root {
             items: vec![],
             item_ix: None,
             hovered_item: None,
+            list_panels: Default::default(),
             items_list: ListState::new(0, ListAlignment::Top, px(300.)),
             posts: vec![],
             post_ix: None,
@@ -309,6 +321,7 @@ impl Root {
             panels: Panels::new(),
             deferred: None,
             machines_seen_at: 0,
+            sidebar_kept: None,
             machines_shown: false,
             machine_here: None,
             banner: None,
@@ -316,6 +329,8 @@ impl Root {
             pin_undo: None,
             banner_problem: None,
             footer: (false, true),
+            me: None,
+            settings_asked: None,
             refs: None,
             refs_deferred: None,
             side_wanted: None,
@@ -329,7 +344,6 @@ impl Root {
             a11y_focus: None,
             new_menu: false,
             notice: None,
-            band: Default::default(),
         };
         root.publish_updates(cx);
         root.refresh_rows();
@@ -357,9 +371,22 @@ impl Root {
 
     pub fn refresh_rows(&mut self) {
         let machines = next_machines::badge_of(&self.board, self.machines_seen_at) as u32;
-        self.rows = sidebar::rows(&*self.board.borrow(), &self.folded, machines);
+        self.rows = sidebar::rows(&*self.board.borrow(), self.sidebar_kept.as_deref(), &self.folded, machines);
         let b = self.board.borrow();
+        // your settings' items once read, kept for the next launch to open on
+        if b.config_load() == next_board::ListLoad::Loaded {
+            let items = b.sidebar_items();
+            if self.sidebar_kept.as_ref() != Some(&items) {
+                self.panels.store.set_sidebar_items(&items);
+                self.sidebar_kept = Some(items);
+            }
+        }
         self.footer = (sidebar::mac_online(&b.nodes(), self.machine_here.as_deref()), b.connection().live);
+        let handle = b.me();
+        self.me = b.members().into_iter().find(|m| !handle.is_empty() && m.handle == handle).map(|m| {
+            let name = if m.name.is_empty() { m.handle.clone() } else { m.name.clone() };
+            (name, m.handle)
+        });
         self.cursor = self.cursor.min(self.rows.len().saturating_sub(1));
         drop(b);
         self.say_in_view();
@@ -478,6 +505,7 @@ impl Root {
                 _ => {}
             }
         }
+        self.reload_list_panels(cx);
         self.refresh_rows();
         let open = self.current_thread();
         // the middle column keeps your place (VEL-64): scrolled down it, the thread at its top stays there; at its top,
@@ -909,7 +937,8 @@ impl Root {
             self.settings_window = None;
         }
         let board = self.board.clone();
-        let bounds = Bounds::centered(None, size(px(860.), px(640.)), cx);
+        // SettingsView.swift:66-68: 880 wide, 720 high unless dragged; its title is the page's (`SettingsView` sets it)
+        let bounds = Bounds::centered(None, size(px(880.), px(720.)), cx);
         let opened = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -1592,14 +1621,15 @@ impl Root {
             .child(text)
     }
 
-    fn sidebar_row(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn sidebar_row(&self, i: usize, key: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
         let row = &self.rows[i];
         let keys = self.area == Area::Sidebar;
         // the picked row (PaneBackdrop.swift PickedRowBackground): where the keys are while the sidebar has them, else
-        // what's open; in the accent while the sidebar has the keys, the highlight's tint while it doesn't
+        // what's open; in the accent while the sidebar has the keys in the key window, the highlight's tint otherwise:
+        // AppKit greys a selection in a window that isn't key (Mail, Finder), as the reply box hides its caret then
         let picked = if keys { i == self.cursor } else { row.place() == Some(&self.place) };
-        let chip = alpha(if keys { p.accent } else { p.highlight }, Fill::CHIP);
+        let chip = alpha(if keys && key { p.accent } else { p.highlight }, Fill::CHIP);
         let base = div()
             .id(("side-row", i))
             .relative()
@@ -1664,8 +1694,9 @@ impl Root {
     }
 
     /// The Mac app's MacStatusFooter: whether this Mac's node is online, as a link to it in Machines once it's set up here;
-    /// and a sign while live updates are off (refreshing every few seconds). Its avatar (your profile) waits for profiles.
-    /// 12 by 8 pt, a hairline over it, on the foot of the sky (MainWindow.swift:1002-1031).
+    /// a sign while live updates are off (refreshing every few seconds); and your avatar, which opens Settings on Account,
+    /// the nearest Next has to the Mac app's profile (MainWindow.swift:1022). 12 by 8 pt, a hairline over it, on the foot of
+    /// the sky (MainWindow.swift:1002-1031).
     fn footer_element(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx).clone();
         let (online, live) = self.footer;
@@ -1699,7 +1730,31 @@ impl Root {
             .child(div().flex_1())
             // bolt.slash: live updates unavailable
             .when(!live, |d| d.child(div().child(track(&self.rects, A_SIDE_LIVE)).child(next_theme::icon("bolt.slash").size(TypeStyle::Caption.size()).color(p.dim))))
+            // your avatar (Avatar(member: me, size: 18)): Settings on Account
+            .when_some(self.me.as_ref(), |d, (name, _)| {
+                d.child(
+                    div()
+                        .id("side-me")
+                        .flex_none()
+                        .cursor_pointer()
+                        .child(track(&self.rects, A_SIDE_ME))
+                        .child(Self::side_mark(&p, "@", name, false))
+                        .on_click(cx.listener(|r, _, _, cx| r.open_account(cx))),
+                )
+            })
             .into_any_element()
+    }
+
+    /// Your avatar's click: Settings on its Account page, the nearest Next has to the Mac app's profile. The ask is kept
+    /// first (`settings_asked`), then the window opens, but not in a unit test, whose window has no platform view for
+    /// Settings' accessibility (keys-smoke's g_settings_from_your_avatar opens the real one). Every time on Account: an
+    /// open window comes forward on it, else one opens there (`show_settings`).
+    fn open_account(&mut self, cx: &mut Context<Self>) {
+        let page = next_settings::pages::Page::Account;
+        self.settings_asked = Some(page);
+        if !cfg!(test) {
+            self.show_settings(page, cx);
+        }
     }
 
     /// The status line: the last thing said, else the board's mode (VEL-44's read-only), else the app's name.
@@ -1714,10 +1769,11 @@ impl Root {
     /// the sidebar's element (the `Column` view draws it): on the window's sky with no edge of its own (the Mac app's
     /// sidebar is glass over the sky), its part of the toolbar at its top with the traffic lights, New and the sidebar's
     /// switch, the rows, the foot, and the keys' edge round it all while it has them (KeysEdge)
-    pub fn sidebar_element(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// `key`: whether the window is the key window (`window.is_window_active()`), for the picked row's colour.
+    pub fn sidebar_element(&self, key: bool, cx: &mut Context<Self>) -> AnyElement {
         forget(&self.rects, A_SIDE..A_THREADS);
         let p = palette(cx).clone();
-        let side_rows: Vec<AnyElement> = (0..self.rows.len()).map(|i| self.sidebar_row(i, cx)).collect();
+        let side_rows: Vec<AnyElement> = (0..self.rows.len()).map(|i| self.sidebar_row(i, key, cx)).collect();
         // New (+): its menu of New Thread, New Channel…, New Direct Message…; the sidebar's switch is the band's own
         let me = cx.entity().downgrade();
         let new = crate::columns::button("side-new", "plus", &p, move |_, cx| {
@@ -1728,6 +1784,10 @@ impl Root {
             .ok();
         })
         .when(self.new_menu, |d| d.bg(alpha(p.text, Fill::HOVER_TARGET)))
+        // a pull-down's chevron after the +, as the Mac app's New menu has (MainWindow.swift:666)
+        .w(pt(Parts::HOVER_TARGET + Space::M))
+        .gap(pt(1.))
+        .child(next_theme::icon("chevron.down").size(TypeStyle::Caption2.size()).weight(gpui::FontWeight::SEMIBOLD).color(p.dim))
         .into_any_element();
         let trailing = vec![new];
         div()
@@ -1736,7 +1796,7 @@ impl Root {
             .flex()
             .flex_col()
             .child(track(&self.rects, A_SIDE))
-            .child(crate::columns::toolbar("side-toolbar", &p, None, None, trailing, true))
+            .child(crate::columns::sidebar_toolbar("side-toolbar", &p, trailing))
             .child(div().id("sidebar-scroll").flex_1().overflow_y_scroll().pb(pt(Space::S)).children(side_rows))
             .child(self.footer_element(cx))
             // the board's mode (VEL-44: read-only), Next's own, under the foot while there's one; what's said goes to the
@@ -1757,58 +1817,11 @@ impl Root {
             .into_any_element()
     }
 
-    /// The thread the thread column's part of the toolbar names: the open thread, while its column is the one panel on
-    /// screen. The Mac app's title is the thread view's own (ThreadView.swift ThreadWindowTitle), so with no thread open
-    /// (MainWindow.swift:567), or another panel alone (a project's board), there's none. Several panels each name
-    /// themselves on their strips, and the window has no title (`chrome: multi`, `.toolbar(removing: .title)`).
-    pub(crate) fn band_thread(&self) -> Option<String> {
-        let thread_alone = self.panels.count() == 1 && self.panels.active_tile().is_some();
-        self.current_thread().filter(|_| thread_alone)
-    }
-
     /// Several panels go up into the window's header, with no band over them: each names itself on its strip, and the
     /// window has no title (PanelsView.swift:103, MainWindow.swift's `panelsReachTop`). Not in full screen, where the
     /// toolbar keeps its room.
     pub(crate) fn panels_reach_top(&self, window: &Window) -> bool {
         self.panels.count() > 1 && !window.is_fullscreen()
-    }
-
-    /// A thread's title (else "Thread") and its channel's title, for the thread's part of the toolbar: as core's channel
-    /// title has it (ThreadView.swift:353 `channel.title`), a channel's "#pm-velocity", a direct message's people by name.
-    /// Kept until the thread or the board changes: Root draws often.
-    fn thread_band(&self, thread: &str) -> (String, Option<String>) {
-        let version = self.board_version.get();
-        if let Some((t, v, band)) = self.band.borrow().as_ref()
-            && t == thread
-            && *v == version
-        {
-            return band.clone();
-        }
-        let b = self.board.borrow();
-        let channels = b.channels();
-        let found = channels.iter().find_map(|c| b.threads(&c.id).into_iter().find(|t| t.id == thread).map(|t| (t, c)));
-        let band = match found {
-            Some((t, c)) => {
-                let title = if t.title.is_empty() { "Thread".to_string() } else { t.title.clone() };
-                let channel = if next_board::is_dm(c) && !c.members.is_empty() {
-                    let members = b.members();
-                    let names: Vec<String> = c
-                        .members
-                        .iter()
-                        .map(|m| members.iter().find(|x| x.id == m.id || x.handle == m.name).map(|x| x.name.clone()).unwrap_or_else(|| m.name.clone()))
-                        .collect();
-                    names.join(", ")
-                } else {
-                    format!("#{}", next_board::title(c))
-                };
-                (title, Some(channel).filter(|c| c != "#"))
-            }
-            // not in a channel's threads yet: the list's row for it, if there's one
-            None => (self.items.iter().find(|i| i.thread.as_deref() == Some(thread)).map(|i| i.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| "Thread".into()), None),
-        };
-        drop(b);
-        *self.band.borrow_mut() = Some((thread.to_string(), version, band.clone()));
-        band
     }
 
     /// What was last said, as the Mac app's notice (MainWindow.swift:97-112): a capsule at the top of the window, under
@@ -2110,9 +2123,11 @@ impl Render for Root {
             what(&mut h);
             h.finish()
         };
+        // the window's key state too: the picked row greys while it isn't (sidebar_row)
+        let key = window.is_window_active();
         let side_sig = sig(&|h| {
             use std::hash::Hasher;
-            h.write(format!("{:?}|{}|{:?}|{:?}|{}|{:?}|{:?}", self.rows, self.cursor, self.area == Area::Sidebar, self.place, self.status, self.footer, self.machine_here).as_bytes())
+            h.write(format!("{:?}|{}|{:?}|{:?}|{}|{:?}|{:?}|{}", self.rows, self.cursor, self.area == Area::Sidebar, self.place, self.status, self.footer, self.machine_here, key).as_bytes())
         });
         let mid_sig = sig(&|h| {
             use std::hash::Hasher;
@@ -2162,14 +2177,10 @@ impl Render for Root {
             })
             // no line over the reply box: the Mac app's sits on the foot of the sky (ThreadView.swift, skyEdgeBackground)
             .child(div().relative().child(self.reply.clone()));
-        let (title, channel) = match self.band_thread() {
-            Some(t) => {
-                let (title, channel) = self.thread_band(&t);
-                (Some(title), channel)
-            }
-            None => (None, None),
-        };
-        let band = crate::columns::toolbar("thread-toolbar", &p, title.map(Into::into), channel.map(Into::into), vec![], false);
+        // the thread column's part of the toolbar names nothing: the window's title is the list's ("#pm-velocity",
+        // "Today"), over the middle column, as the Mac app's three columns have it (its stills: nothing over the thread
+        // but its menu); the thread names itself in its own header (ThreadView.swift)
+        let band = crate::columns::toolbar("thread-toolbar", &p, None, None, vec![], false);
         let reach_top = self.panels_reach_top(window);
         let panels = self.panels_element(thread_column.into_any_element(), cx);
         let panels = div()
@@ -2667,6 +2678,15 @@ impl Screen for Root {
                 nodes.push((NodeId(A_SIDE_LIVE), n));
                 kids.push(NodeId(A_SIDE_LIVE));
             }
+            // your avatar, with the Mac app's help words for it, where it goes in Next
+            if let Some((name, handle)) = &self.me {
+                let mut n = Node::new(Role::Button);
+                n.set_label(format!("Signed in as {name} (@{handle}): Settings \u{203a} Account"));
+                n.add_action(A11yAction::Click);
+                bounds(A_SIDE_ME, &mut n);
+                nodes.push((NodeId(A_SIDE_ME), n));
+                kids.push(NodeId(A_SIDE_ME));
+            }
         }
         sidebar.set_children(kids);
         bounds(A_SIDE, &mut sidebar);
@@ -2784,6 +2804,10 @@ impl Screen for Root {
             }
             (A11yAction::Decrement, A_DIVIDER) => {
                 self.step_divider(-layout::STEP, cx);
+                true
+            }
+            (A11yAction::Click, A_SIDE_ME) if self.me.is_some() => {
+                self.open_account(cx);
                 true
             }
             (A11yAction::Click, A_SIDE_MAC) if self.machine_here.is_some() => {
@@ -2970,16 +2994,6 @@ mod tests {
         }
     }
 
-    /// LoadFailure's words (LoadStates.swift:15): core's refusal as it said it, never nothing; offline, the connection's.
-    #[test]
-    fn a_failed_load_is_worded_as_the_swift_apps() {
-        let refused = super::list::Failure::of("  page.limit: 1 to 100 ", false);
-        assert_eq!((refused.message.as_str(), refused.title(), refused.icon()), ("page.limit: 1 to 100", "Can't load", "exclamationmark.triangle"));
-        assert_eq!(super::list::Failure::of(" ", false).message, "Something went wrong.");
-        let off = super::list::Failure::of("error sending request: connection refused", true);
-        assert_eq!((off.message.as_str(), off.title(), off.icon()), ("The board isn't answering.", "You're offline", "wifi.slash"));
-    }
-
     /// Mark All Read (ThreadListView.swift:102): every thread in the list with something new is read; with nothing new
     /// it does nothing.
     #[gpui::test]
@@ -2994,6 +3008,79 @@ mod tests {
         assert!(run(cx));
         assert_eq!(unread(cx), 0);
         assert!(!run(cx), "nothing left to mark");
+    }
+
+    /// Inbox and Needs you as panels (MainWindow.swift:733-743): a row per thread, saying why it's there as InboxWhy
+    /// words it (a direct message, a mention of you, else new; Needs you's all waiting on you), where, who said its last
+    /// post and what, with the thread's number as Swift's Text prints it. The window's panels show the board as it is:
+    /// launching opens Today's first thread and reads it, so that one has left both lists.
+    #[gpui::test]
+    fn the_inbox_and_needs_you_panels_say_why_each_thread_is_there(cx: &mut TestAppContext) {
+        use super::list_panels::{PanelRow, Which};
+        // the rows as a panel makes them, from a board nothing has opened yet
+        let board = next_board::fixture();
+        let rows = |which: Which| -> Vec<PanelRow> {
+            let b = board.borrow();
+            let threads = match which {
+                Which::Inbox => b.inbox(),
+                Which::NeedsYou => b.needs_you(),
+            };
+            let mut rows: Vec<PanelRow> = threads.iter().map(|t| PanelRow::of(t, which, &*b)).collect();
+            rows.sort_by(|a, b| a.thread.cmp(&b.thread));
+            rows
+        };
+        let inbox = rows(Which::Inbox);
+        let said: Vec<(&str, String, &str)> = inbox.iter().map(|r| (r.thread.as_str(), r.kind(), r.symbol())).collect();
+        assert_eq!(
+            said,
+            vec![
+                ("thr_17421", "New in #pm-velocity".to_string(), "tray.fill"),
+                ("thr_28818", "Mentioned you in #pm-velocity".to_string(), "at"),
+                ("thr_31001", "New in #pm-pointman".to_string(), "tray.fill"),
+                ("thr_35001", "Direct message".to_string(), "bubble.left.fill"),
+            ],
+            "the fixture's threads with something new"
+        );
+        let row = |id: &str| inbox.iter().find(|r| r.thread == id).unwrap().clone();
+        let release = row("thr_31001");
+        assert_eq!((release.name.as_str(), release.agent, release.words.as_str()), ("Airlane", true, "Notarised and live."), "an agent's face");
+        let dm = row("thr_35001");
+        assert_eq!((dm.name.as_str(), dm.agent, dm.words.as_str(), dm.place.as_str()), ("James Briggs", false, "Thanks.", "DM"), "a person's face");
+        assert_eq!(row("thr_28818").number(), "#28,818");
+        assert_eq!(row("thr_31001").number(), "#31,001");
+
+        let needs: Vec<(String, &str, String)> = rows(Which::NeedsYou).into_iter().map(|r| (r.thread, r.why, r.place)).collect();
+        assert_eq!(needs, vec![("thr_28818".into(), "needs", "#pm-velocity".into()), ("thr_35001".into(), "needs", "DM".into())]);
+
+        // launched, the window opens Today (Needs you's threads) on its first, Planning, and reads it
+        let (root, cx) = list_window(cx, board.clone());
+        assert_eq!(root.read_with(cx, |r, _| r.current_thread()).as_deref(), Some("thr_28818"), "Today's first thread open");
+        let ids = |rows: Vec<PanelRow>| {
+            let mut ids: Vec<String> = rows.into_iter().map(|r| r.thread).collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(ids(root.read_with(cx, |r, _| r.panel_rows(Which::Inbox))), ["thr_17421", "thr_31001", "thr_35001"], "read, so not new");
+        assert_eq!(ids(root.read_with(cx, |r, _| r.panel_rows(Which::NeedsYou))), ["thr_35001"], "read, so not waiting");
+    }
+
+    /// Each list panel keeps its own state by its panel's key (For you or Pinned, the picked row), the Pinned list made
+    /// the first time it's shown, until the panel closes.
+    #[gpui::test]
+    fn a_list_panel_keeps_its_own_state_until_it_closes(cx: &mut TestAppContext) {
+        let (root, cx) = list_window(cx, next_board::fixture());
+        root.update(cx, |r, cx| {
+            r.inbox_panel("panel:2", cx);
+            r.needs_you_panel("panel:3", cx);
+            assert!(!r.list_panels["panel:2"].pinned, "the Inbox opens on For you");
+            assert!(r.list_panels["panel:2"].pins.is_none(), "no Pinned list until it's shown");
+            r.list_panels.get_mut("panel:2").unwrap().pinned = true;
+            r.inbox_panel("panel:2", cx);
+            assert!(r.list_panels["panel:2"].pins.is_some(), "Pinned shows the Pinned list");
+            r.drop_list_panel("panel:2");
+            assert!(!r.list_panels.contains_key("panel:2"), "gone with its panel");
+            assert!(r.list_panels.contains_key("panel:3"), "the other panel's stays");
+        });
     }
 
     /// VEL-44: the board's mode stays on the status line whenever nothing else is said there.

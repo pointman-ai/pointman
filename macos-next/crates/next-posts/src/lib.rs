@@ -294,7 +294,9 @@ impl ThreadView {
         let channels = b.channels();
         let found = channels.iter().find_map(|c| b.threads(&c.id).into_iter().find(|t| t.id == thread).map(|t| (c, t)));
         (self.channel_title, self.thread) = match found {
-            Some((c, t)) => (next_board::title(c), Some(t)),
+            // as core's channel title reads, which ThreadView.swift's channelName shows: a channel's "#pm-velocity", a
+            // direct message's people
+            Some((c, t)) => (if next_board::is_dm(c) { next_board::title(c) } else { format!("#{}", next_board::title(c)) }, Some(t)),
             None => (String::new(), None),
         };
         drop(s1);
@@ -321,10 +323,10 @@ impl ThreadView {
         (self.loading && self.posts.is_empty()).then_some("Loading posts…")
     }
 
-    /// The header's where-line (ThreadView.swift:612's wherePieces): "board-eng · Thread 2255 · 13 replies · 2 files",
+    /// The header's where-line (ThreadView.swift:612's wherePieces): "#board-eng · Thread 2255 · 13 replies · 2 files",
     /// with "loading older…" while older pages are still coming (VEL-64).
     pub fn where_line(&self) -> String {
-        // board-eng · Thread 2255 · 13 replies · 2 files (ThreadView.swift:612's wherePieces)
+        // #board-eng · Thread 2255 · 13 replies · 2 files (ThreadView.swift:612's wherePieces)
         let replies = self.posts.len().saturating_sub(1);
         let mut where_ = vec![self.channel_title.clone(), format!("Thread {}", self.ctx.thread.trim_start_matches("thr_"))];
         where_.push(format!("{replies} repl{}", if replies == 1 { "y" } else { "ies" }));
@@ -1088,6 +1090,15 @@ mod tests {
             assert_eq!(v.posts().len(), 302);
             assert!(v.list.logical_scroll_top().item_ix >= v.list.item_count(), "following the newest");
         });
+    }
+
+    /// The header's where-line names a channel as Swift's does (ThreadView.swift:612, core's channel title): "#pm-velocity".
+    #[gpui::test]
+    fn the_where_line_names_the_channel_with_its_hash(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        let board: SharedBoard = std::rc::Rc::new(std::cell::RefCell::new(next_board::FixtureBoard::new()));
+        let (view, cx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+        view.read_with(cx, |v, _| assert!(v.where_line().starts_with("#pm-velocity · Thread 28818 · "), "{}", v.where_line()));
     }
 
     /// VEL-64: a thread whose posts are still coming says "Loading posts…", in the window and to VoiceOver, rather than

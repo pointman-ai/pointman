@@ -36,9 +36,7 @@ pub fn toolbar(
                 window.titlebar_double_click();
             }
         })
-        .when(lights, |d| d.child(button("toolbar-sidebar", "sidebar.left", p, |window, cx| {
-            window.dispatch_action(Box::new(crate::menus::Run { id: "view.sidebar".into() }), cx)
-        })))
+        .when(lights, |d| d.child(sidebar_switch(p)))
         .child(
             div()
                 .flex_1()
@@ -50,6 +48,39 @@ pub fn toolbar(
         )
         .children(trailing)
         .into_any_element()
+}
+
+/// The sidebar's own part of the toolbar: room for the traffic lights, then its buttons at its right end and the
+/// sidebar's switch last, as macOS 26 lays out a shown sidebar's (the Mac app's stills: New's + and its menu's chevron,
+/// then the switch). Folded away, the switch moves beside the lights, on the list's part (`toolbar`'s `lights`).
+pub fn sidebar_toolbar(id: impl Into<ElementId>, p: &Palette, trailing: Vec<AnyElement>) -> AnyElement {
+    div()
+        .id(id)
+        .relative()
+        .flex_none()
+        .h(pt(Shell::TOOLBAR))
+        .w_full()
+        .flex()
+        .items_center()
+        .justify_end()
+        .gap(pt(Space::S))
+        .pl(pt(Shell::LIGHTS_ROOM))
+        .pr(pt(Space::M))
+        .on_click(|e: &ClickEvent, window, _| {
+            if e.click_count() == 2 {
+                window.titlebar_double_click();
+            }
+        })
+        .children(trailing)
+        .child(sidebar_switch(p))
+        .into_any_element()
+}
+
+/// The sidebar's switch (⌃⌘S, View › Show Sidebar)
+fn sidebar_switch(p: &Palette) -> gpui::Stateful<gpui::Div> {
+    button("toolbar-sidebar", "sidebar.left", p, |window, cx| {
+        window.dispatch_action(Box::new(crate::menus::Run { id: "view.sidebar".into() }), cx)
+    })
 }
 
 /// A toolbar's icon button: its SF Symbol, at least 24 pt, a soft fill under the pointer and the hand (Tokens.swift
@@ -103,7 +134,7 @@ impl Column {
 }
 
 impl Render for Column {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         gpui::frame_stats::count(match self.which {
             Which::Side => "Column: sidebar rebuilt",
             Which::Middle => "Column: middle rebuilt",
@@ -112,7 +143,7 @@ impl Render for Column {
         match self.root.upgrade() {
             Some(root) => root.update(cx, |r, cx| -> AnyElement {
                 match which {
-                    Which::Side => r.sidebar_element(cx),
+                    Which::Side => r.sidebar_element(window.is_window_active(), cx),
                     Which::Middle => r.middle_element(cx),
                 }
             }),

@@ -741,6 +741,11 @@ pub trait Board {
     fn search_load(&self, _query: &str) -> ListLoad {
         ListLoad::Failed { why: "This board can't search.".into(), offline: false }
     }
+    /// how far your settings have got (GetConfig): until they're read, what comes from them (the sidebar's items) is
+    /// the defaults', not yours
+    fn config_load(&self) -> ListLoad {
+        ListLoad::Loaded
+    }
     /// The channels a screen shows, the first first (the open thread's, then the sidebar's): a live board lists their
     /// threads before the rest's in its first load (VEL-66). A board that has them all at once has nothing to order.
     fn load_first(&self, _channels: &[String]) {}
@@ -2027,6 +2032,10 @@ impl Board for FixtureBoard {
 
     fn search_load(&self, query: &str) -> ListLoad {
         if self.searched.iter().any(|q| q == query) { self.load("search") } else { ListLoad::Loading }
+    }
+
+    fn config_load(&self) -> ListLoad {
+        self.load("config")
     }
 
     fn side_posts(&self, thread: &str, root: &str) -> Vec<Post> {

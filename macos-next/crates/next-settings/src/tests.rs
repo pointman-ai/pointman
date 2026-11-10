@@ -45,10 +45,9 @@ fn the_keys_go_through_pages_and_into_one(cx: &mut TestAppContext) {
         assert_eq!(v.stop_id(), Some("general.notifications"));
         v.move_stop(1, cx);
         assert_eq!(v.stop_id(), Some("general.share-panes"));
+        // Vim keys are on Keys, as the Mac's (its Reply box section)
         v.move_stop(1, cx);
-        assert_eq!(v.stop_id(), Some("general.vim"));
-        v.move_stop(1, cx);
-        assert_eq!(v.stop_id(), Some("general.vim"), "the last stays");
+        assert_eq!(v.stop_id(), Some("general.share-panes"), "the last stays");
         v.back(cx);
         assert_eq!(v.side(), Side::Pages);
         assert_eq!(v.stop_id(), None);
@@ -90,9 +89,9 @@ fn notifications_zoom_and_theme_go_to_the_file(cx: &mut TestAppContext) {
 fn the_vim_keys_switch_goes_to_the_file_and_keeps_the_rest(cx: &mut TestAppContext) {
     let (v, file) = open(cx, "vim", "# yours\nzoom = 1.5\n[keys]\ngo.inbox = [\"opt+cmd+9\"]\n");
     v.update(cx, |v, cx| {
-        v.show(Page::General, cx);
+        v.show(Page::Keys, cx);
         v.enter_page(cx);
-        while v.stop_id() != Some("general.vim") {
+        while v.stop_id() != Some("keys.vim") {
             v.move_stop(1, cx);
         }
         assert!(matches!(v.rows()[v.stop.unwrap()].kind, Kind::Toggle { on: false, .. }), "off unless turned on");
@@ -108,7 +107,7 @@ fn the_vim_keys_switch_goes_to_the_file_and_keeps_the_rest(cx: &mut TestAppConte
     assert!(!Settings::load_from(&file).vim, "and off again");
     v.update(cx, |v, cx| {
         v.set_query("vim", cx);
-        assert_eq!(v.hits()[0], "general.vim", "a search finds it");
+        assert_eq!(v.hits()[0], "keys.vim", "a search finds it");
     });
 }
 
@@ -1171,4 +1170,19 @@ fn it_opens_on_a_page_the_app_asks_for_once_then_the_account_again(cx: &mut Test
     v.read_with(cx, |v, _| assert_eq!(v.page(), Page::General));
     let (v, _) = open(cx, "opens-on-again", "");
     v.read_with(cx, |v, _| assert_eq!(v.page(), Page::Account, "used once"));
+}
+
+/// The window's title is its page's, as Swift's (`.navigationTitle(nav.page.title)`, SettingsView.swift:69): "General",
+/// not "Settings", and it follows the page.
+#[gpui::test]
+fn its_window_is_titled_with_the_page_it_shows(cx: &mut TestAppContext) {
+    let (v, cx) = windowed(cx, "window-title", next_board::fixture());
+    let first = v.read_with(cx, |v, _| v.page());
+    assert_eq!(cx.window_title().as_deref(), Some(first.title()));
+    v.update(cx, |v, cx| {
+        v.show(Page::General, cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.window_title().as_deref(), Some("General"));
 }

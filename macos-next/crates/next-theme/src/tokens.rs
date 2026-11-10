@@ -184,8 +184,9 @@ impl Shell {
     pub const LIST_MAX: f32 = 420.;
     /// the thread's least width
     pub const DETAIL_MIN: f32 = 400.;
-    /// a sidebar row's height (AppKit's medium sidebar rows, which the Mac app's `.listStyle(.sidebar)` has)
-    pub const SIDEBAR_ROW: f32 = 28.;
+    /// a sidebar row's height (AppKit's medium sidebar rows, which the Mac app's `.listStyle(.sidebar)` has): 32 pt on
+    /// macOS 26 (a `.listStyle(.sidebar)` List measured on 26.5, and the Mac app's sidebar in its stills), 28 before it
+    pub const SIDEBAR_ROW: f32 = 32.;
     /// a sidebar row's icon column (SidebarChannelRow's 18 pt symbol or avatar) and the gap after it
     pub const SIDEBAR_ICON: f32 = 18.;
     pub const SIDEBAR_GAP: f32 = 8.;

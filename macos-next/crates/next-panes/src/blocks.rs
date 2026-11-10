@@ -115,18 +115,19 @@ fn done_lines(l: &pb::List, d: &Draw, key: &SharedString) -> AnyElement {
     let shown = if all { l.items.len() } else { limit.map_or(l.items.len(), |n| n.min(l.items.len())) };
     let mut col = div().flex().flex_col().gap(pt(Space::S));
     for (i, it) in l.items.iter().take(shown).enumerate() {
-        let who = it.who.as_option().map(|w| (ctx.member_handle(&w.id, &w.name), ctx.member_is_agent(&w.id)));
-        let face = |size: f32, letter: f32| {
-            let (name, agent) = who.clone().unwrap_or_default();
-            next_posts::post::avatar(&name, agent, p).flex_none().size(pt(size)).text_size(pt(letter))
+        // the member's face at the row's size (Avatar(member:), and HandleAvatar's member for a closed task's owner)
+        let who = it.who.as_option().map(|w| (ctx.member_handle(&w.id, &w.name), ctx.member_name(&w.id, &w.name), ctx.member_is_agent(&w.id)));
+        let face = |size: f32| {
+            let (handle, name, agent) = who.clone().unwrap_or_default();
+            next_posts::post::face(&handle, &name, agent, size, p)
         };
         let (lead, title, owner) = match it.icon.as_deref() {
             Some(name) => {
                 let tint = if it.tone.to_i32() == 0 { p.done } else { post_blocks::tone_color(p, it.tone.to_i32()) };
                 let mark = div().flex_none().size(pt(28.)).flex().items_center().justify_center().child(icon(name.to_string()).size(22.).color(tint));
-                (mark, it.title.clone(), who.is_some().then(|| face(20., 10.)))
+                (mark, it.title.clone(), who.is_some().then(|| face(20.)))
             }
-            None => (face(28., 13.), headline(&it.title), None),
+            None => (face(28.), headline(&it.title), None),
         };
         // the clock only, as Swift's `formatted(date: .omitted, time: .shortened)`: a time on its own day says no date
         let at = it.at.as_option().map(|t| fmt::time(t.seconds, t.seconds));

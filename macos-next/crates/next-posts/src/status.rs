@@ -16,7 +16,7 @@ use next_ui::track;
 
 use crate::ctx::PostCtx;
 use crate::fmt;
-use crate::post::{A_PILL, A_STATUS0, avatar, face};
+use crate::post::{A_PILL, A_STATUS0, face};
 use crate::text::{MONO, with_alpha};
 
 /// A line's kind as the pill counts it, most urgent first: late with what it said it'd report, gone quiet (maybe
@@ -193,6 +193,15 @@ const PILL_FACE: f32 = 20.;
 const PILL_STEP: f32 = 14.;
 /// each face is ringed 1.5 points out in what's behind it (`.padding(-1.5)`)
 const PILL_RING: f32 = 1.5;
+/// a status row's face is 20 points across, as the pill's (ThreadStatus.swift:416, `Avatar(member:, size: 20)`)
+const ROW_FACE: f32 = 20.;
+
+/// A status line's member's face, `size` points across, with their own name and kind. A member the thread doesn't
+/// know is an agent's: status lines come from agents' runs.
+fn line_face(ctx: &PostCtx, id: &str, who: &str, size: f32, p: &Palette) -> gpui::Div {
+    let agent = ctx.member_is_agent(id) || ctx.member_handle(id, "").is_empty();
+    face(&ctx.member_handle(id, who), &ctx.member_name(id, who), agent, size, p)
+}
 
 /// The pill (ThreadStatus.swift's `pill`): up to three faces, then the counts beside them, then the chevron at the
 /// end. Filled in the accent while they're at work or waiting; in the warm tint and not filled when one may need a
@@ -226,9 +235,6 @@ pub fn pill(lines: &[StatusLine], open: bool, ctx: &Rc<PostCtx>, p: &Palette) ->
         .h(pt(PILL_FACE))
         .children(shown.iter().enumerate().map(|(i, who)| {
             let id = lines.iter().find_map(|l| l.member.as_option().filter(|m| m.name == *who).map(|m| m.id.clone())).unwrap_or_default();
-            let handle = ctx.member_handle(&id, who);
-            // a line's member the thread doesn't know is an agent's, as its row draws it
-            let agent = ctx.member_is_agent(&id) || ctx.member_handle(&id, "").is_empty();
             div()
                 .absolute()
                 .left(pt(PILL_STEP * i as f32 - PILL_RING))
@@ -239,7 +245,7 @@ pub fn pill(lines: &[StatusLine], open: bool, ctx: &Rc<PostCtx>, p: &Palette) ->
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(face(&handle, &ctx.member_name(&id, who), agent, PILL_FACE, p))
+                .child(line_face(ctx, &id, who, PILL_FACE, p))
         }));
     let (thread, lines2) = (ctx.thread.clone(), lines.to_vec());
     div()
@@ -308,7 +314,8 @@ pub fn status_rows(lines: &[StatusLine], ctx: &Rc<PostCtx>, p: &Palette) -> Vec<
         .iter()
         .enumerate()
         .map(|(i, l)| {
-            let name = l.member.as_option().map(|m| ctx.member_handle(&m.id, &m.name)).unwrap_or_default();
+            let (id, who) = l.member.as_option().map(|m| (m.id.clone(), m.name.clone())).unwrap_or_default();
+            let name = ctx.member_handle(&id, &who);
             let (headline, detail, warm) = words(l, now);
             let edge = if warm { p.warm } else if l.state.to_i32() == 3 { p.dim } else { p.accent };
             div()
@@ -326,7 +333,7 @@ pub fn status_rows(lines: &[StatusLine], ctx: &Rc<PostCtx>, p: &Palette) -> Vec<
                 .border_l_2()
                 .border_color(edge)
                 .child(track(&ctx.rects, A_STATUS0 + i as u64))
-                .child(avatar(&name, true, p))
+                .child(line_face(ctx, &id, &who, ROW_FACE, p))
                 .child(
                     div()
                         .flex_1()

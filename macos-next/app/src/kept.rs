@@ -20,6 +20,9 @@ pub const KEY: &str = "panels.window.v1";
 pub const SEEN_KEY: &str = "machinesSeenAt";
 /// the most saved layouts there are (⌃1–9)
 pub const MOST_LAYOUTS: usize = 9;
+/// Your sidebar's items as the last launch read them from your settings: Next's own key (the Mac app opens on its whole
+/// config, kept in its disk cache's config.json, which Next doesn't keep yet).
+pub const SIDEBAR_KEPT_KEY: &str = "next.sidebar.items.v1";
 
 /// Panels.swift's `Saved`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -137,6 +140,10 @@ pub enum What {
     Pinned,
     /// your machines (an Inbox panel on its Machines list)
     Machines,
+    /// an Inbox panel on its own list (PanelContent.list(.inbox): no `list`)
+    Inbox,
+    /// an Inbox panel on its Needs you list
+    NeedsYou,
     /// the panes extensions have open (Next's Extensions row)
     Extensions,
     /// Next's traces navigator
@@ -167,6 +174,9 @@ pub fn what(content: Option<&Map<String, Value>>) -> What {
         "inbox" if s("list") == Some("workflows") => What::Workflows,
         "inbox" if s("list") == Some("pinned") => What::Pinned,
         "inbox" if s("list") == Some("machines") => What::Machines,
+        "inbox" if s("list") == Some("needs_you") => What::NeedsYou,
+        // Telemetry isn't in Next yet; no list, or one Swift doesn't know, is the Inbox (PanelList's decoder)
+        "inbox" if s("list") != Some("usage") => What::Inbox,
         "extensions" if s("listing").is_none() => What::Extensions,
         "terminal" => What::Terminal(c.get("pane").and_then(Value::as_object).cloned()),
         "pane" => {
@@ -197,6 +207,8 @@ pub fn content(what: &What) -> Option<Map<String, Value>> {
         What::Workflows => json!({"kind": "inbox", "list": "workflows"}),
         What::Pinned => json!({"kind": "inbox", "list": "pinned"}),
         What::Machines => json!({"kind": "inbox", "list": "machines"}),
+        What::Inbox => json!({"kind": "inbox"}),
+        What::NeedsYou => json!({"kind": "inbox", "list": "needs_you"}),
         What::Extensions => json!({"kind": "extensions"}),
         What::Traces => json!({"kind": "pane", "pane": {"kind": "next.traces"}}),
         What::Trace(t) => json!({"kind": "pane", "pane": {"kind": "next.trace", "thread": t}}),
@@ -355,6 +367,29 @@ impl Store {
             Store::Defaults(_) => defaults::write_double(SEEN_KEY, secs as f64),
         }
     }
+
+    /// Your sidebar's items as a launch last read them from your settings (None: never), for the next to open on before
+    /// it reads them again; kept where the panels are: [`SIDEBAR_KEPT_KEY`] in UserDefaults, else `sidebar_items.json`
+    /// beside the panels' file.
+    pub fn sidebar_items(&self) -> Option<Vec<String>> {
+        let bytes = match self {
+            Store::None => None,
+            Store::File(p) => std::fs::read(p.with_file_name("sidebar_items.json")).ok(),
+            Store::Defaults(_) => defaults::read(SIDEBAR_KEPT_KEY),
+        }?;
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    pub fn set_sidebar_items(&self, items: &[String]) {
+        let Ok(bytes) = serde_json::to_vec(items) else { return };
+        match self {
+            Store::None => {}
+            Store::File(p) => {
+                let _ = std::fs::write(p.with_file_name("sidebar_items.json"), bytes);
+            }
+            Store::Defaults(_) => defaults::write(SIDEBAR_KEPT_KEY, &bytes),
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -464,8 +499,16 @@ mod tests {
         assert_eq!(what(json!({"kind": "inbox", "list": "pinned"}).as_object()), What::Pinned, "the Mac app's Pinned panel");
         assert_eq!(s(What::Machines), json!({"kind": "inbox", "list": "machines"}));
         assert_eq!(what(json!({"kind": "inbox", "list": "machines"}).as_object()), What::Machines);
+        // Swift writes the Inbox's own list as no `list` at all, and reads a list it doesn't know as the Inbox
+        assert_eq!(s(What::Inbox), json!({"kind": "inbox"}));
+        assert_eq!(what(json!({"kind": "inbox"}).as_object()), What::Inbox, "the Mac app's Inbox panel");
+        assert_eq!(what(json!({"kind": "inbox", "list": "inbox"}).as_object()), What::Inbox);
+        assert_eq!(what(json!({"kind": "inbox", "list": "later"}).as_object()), What::Inbox, "a list Swift doesn't know");
+        assert_eq!(s(What::NeedsYou), json!({"kind": "inbox", "list": "needs_you"}));
+        assert_eq!(what(json!({"kind": "inbox", "list": "needs_you"}).as_object()), What::NeedsYou);
+        assert_eq!(what(json!({"kind": "inbox", "list": "usage"}).as_object()), What::Kept("Telemetry".into()), "not in Next yet");
         assert_eq!(s(What::Extensions), json!({"kind": "extensions"}));
-        for w in [What::Thread(Some("thr_40".into())), What::Project(None), What::Workflows, What::Extensions, What::Traces, What::Trace("thr_7".into())] {
+        for w in [What::Thread(Some("thr_40".into())), What::Project(None), What::Workflows, What::Inbox, What::NeedsYou, What::Extensions, What::Traces, What::Trace("thr_7".into())] {
             assert_eq!(what(content(&w).as_ref()), w, "{w:?} reads back as it was");
         }
         assert_eq!(content(&What::Empty), None, "an empty panel has no content, as Swift's nil");
@@ -503,6 +546,21 @@ mod tests {
         assert_eq!(Store::from_env(None, None), Store::Defaults(KEY.into()), "the Mac app's place");
         assert_eq!(Store::from_env(None, Some("/tmp/k/state/settings.toml".into())), Store::File("/tmp/k/state/panels.json".into()));
         assert_eq!(Store::from_env(Some("/tmp/p.json".into()), Some("/tmp/k/settings.toml".into())), Store::File("/tmp/p.json".into()));
+    }
+
+    /// The sidebar's items are kept beside the panels' file, and read back as they were; none kept, none read.
+    #[test]
+    fn the_sidebars_items_are_kept_beside_the_panels() {
+        let f = std::env::temp_dir().join(format!("next-kept-sidebar-{}", std::process::id())).join("panels.json");
+        let _ = std::fs::create_dir_all(f.parent().unwrap());
+        let _ = std::fs::remove_file(f.with_file_name("sidebar_items.json"));
+        let store = Store::File(f.clone());
+        assert_eq!(store.sidebar_items(), None, "never read");
+        let items = ["today", "needs_you", "inbox"].map(String::from);
+        store.set_sidebar_items(&items);
+        assert_eq!(store.sidebar_items().as_deref(), Some(&items[..]));
+        assert_eq!(Store::None.sidebar_items(), None);
+        let _ = std::fs::remove_dir_all(f.parent().unwrap());
     }
 
     #[cfg(target_os = "macos")]

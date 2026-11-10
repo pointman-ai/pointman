@@ -703,7 +703,7 @@ impl ProjectsView {
                             .child(div().truncate().typed(TypeStyle::Body, p).font_weight(gpui::FontWeight::SEMIBOLD).child(title_of(pr)))
                             .child(div().truncate().typed(TypeStyle::Subheadline, p).text_color(p.dim).child(line)),
                     )
-                    .when_some(lead, |d, l| d.child(next_posts::post::avatar(&l, false, p).flex_none().size(pt(24.)).text_size(pt(10.))))
+                    .when_some(lead, |d, l| d.child(next_posts::post::face(&l, &l, false, 24., p)))
                     .when_some(share, |d, s| d.child(progress_ring(s, 28., p)))
                     .on_click(cx.listener(move |v, _, _, cx| {
                         v.picked = ix;
@@ -901,7 +901,7 @@ impl ProjectsView {
                             .child(kind),
                     )
                     .child(div().flex_1())
-                    .when_some(owner, |d, o| d.child(next_posts::post::avatar(&o, false, p).flex_none().size(pt(20.)).text_size(pt(9.)))),
+                    .when_some(owner, |d, o| d.child(next_posts::post::face(&o, &o, false, 20., p))),
             )
             .child(div().typed(TypeStyle::Subheadline, p).font_weight(gpui::FontWeight::SEMIBOLD).child(task_title(t)))
             .on_drag(drag, |d, _, _, cx| cx.new(|_| DragGhost(d.label.clone())))
