@@ -11,6 +11,7 @@ mod events;
 mod guard;
 mod http;
 pub mod route;
+mod upload;
 
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -19,7 +20,8 @@ use serde::Serialize;
 
 pub use error::Error;
 pub use events::{Heard, Upstream};
-pub use guard::{Writes, lock_process, stricter};
+pub use guard::{For, Writes, lock_process, stricter};
+pub use upload::{Bytes, FileBytes, Uploaded};
 pub use pointman_types::pb;
 
 /// A connection's settings and the runtime its I/O runs on. Cheap to clone; its calls and streams end with the last
@@ -98,12 +100,23 @@ impl Client {
         Req: Serialize + ?Sized,
         Resp: DeserializeOwned,
     {
+        self.call_for(method, req, For::Nothing).await
+    }
+
+    /// [`Client::call`] for a write whose request doesn't say where it lands (guard.rs): a reply's file made of its
+    /// uploads ([`For::Thread`]), a note on a file ([`For::File`]). Held to one thread, the client sends it only when
+    /// that's the thread.
+    pub async fn call_for<Req, Resp>(&self, method: &str, req: &Req, what: For) -> Result<Resp, Error>
+    where
+        Req: Serialize + ?Sized,
+        Resp: DeserializeOwned,
+    {
         let req = serde_json::to_value(req).map_err(|e| Error::Request(format!("{method}: {e}")))?;
         let (inner, name) = (self.inner.clone(), method.to_string());
         let out = self
             .inner
             .rt
-            .spawn_blocking(move || http::call(&inner, &name, req))
+            .spawn_blocking(move || http::call_for(&inner, &name, req, &what))
             .await
             .map_err(|e| Error::Request(format!("{method}: {e}")))??;
         serde_json::from_value(out).map_err(|e| Error::Decode(format!("{method}: {e}")))

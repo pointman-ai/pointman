@@ -38,6 +38,9 @@ pub mod terminal;
 mod traces;
 mod workflow_writes;
 mod writes;
+// dd-files
+mod note_writes;
+mod uploads;
 /// The API's types where the node's files look for them (`crate::types`), for `pane_edits`.
 mod types {
     pub use pointman_types::*;
@@ -1648,21 +1651,25 @@ impl Board for LiveBoard {
     }
 
     /// Sends it with the post it answers and the side thread it goes in (CreatePost's reply_to and side_of), and waits
-    /// for core's answer (one round trip): the post as core has it, kept where it belongs (sides::keep). Files can't
-    /// go up from here yet.
+    /// for core's answer (one round trip): the post as core has it, kept where it belongs (sides::keep). Its files go
+    /// up first, on this thread (uploads.rs); the reply box starts them as they're attached, and sends with
+    /// `send_uploaded`.
     fn send(&mut self, thread: &str, out: Outgoing) -> Result<Post, SendError> {
+        self.send_uploaded(thread, out, &[])
+    }
+
+    /// `send`, the files those uploads (uploads.rs): the post names the files they made.
+    fn send_uploaded(&mut self, thread: &str, out: Outgoing, tickets: &[u64]) -> Result<Post, SendError> {
         // dd-tasks: a task's first comment makes its thread, then goes there (tasks.rs)
         if let Some(task) = next_board::tasks::task_of(thread) {
             let made = self.discuss_task(task).map_err(SendError)?;
-            return self.send(&made, out);
+            return self.send_uploaded(&made, out, tickets);
         }
         if let Some(why) = self.withheld("your post", Some(thread)) {
             return Err(SendError(why));
         }
-        if !out.files.is_empty() {
-            return Err(SendError("this board can't take files yet".into()));
-        }
-        let mut req = json!({"thread": ws(thread), "blocks": [{"text": {"markdown": out.text}}]});
+        let blocks = uploads::blocks(self, thread, &out, tickets).map_err(SendError)?;
+        let mut req = json!({"thread": ws(thread), "blocks": blocks});
         if let Some(p) = &out.reply_to {
             req["replyTo"] = ws(p);
         }
@@ -1673,6 +1680,7 @@ impl Board for LiveBoard {
         let why = match done {
             Ok(r) if r.post.is_set() => {
                 let post = r.post.into_option().expect("set");
+                uploads::sent(tickets);
                 // (its event may have come first: kept once)
                 sides::keep(&self.shared, post.clone(), None);
                 self.shared.changed();
@@ -2118,6 +2126,32 @@ impl Board for LiveBoard {
             return Err(why);
         }
         notify::clear(&self.shared, &self.client, post, dismissed)
+    }
+
+    // dd-files
+    /// Its bytes go up at once, on a thread of their own (uploads.rs). Held to writes that don't reach `thread`, it
+    /// fails at once, nothing sent, its chip saying why.
+    fn start_upload(&mut self, thread: &str, file: &next_board::Attachment) -> Option<u64> {
+        let t = uploads::start(&self.shared, &self.client, thread, file);
+        Some(t)
+    }
+
+    fn upload_state(&self, ticket: u64) -> Option<next_board::UploadState> {
+        uploads::state(ticket)
+    }
+
+    fn cancel_upload(&mut self, ticket: u64) {
+        uploads::cancel(ticket)
+    }
+
+    /// CreateNote, then the note in the file's notes here (note_writes.rs).
+    fn add_note(&mut self, req: pb::CreateNoteRequest) -> Option<pb::Note> {
+        note_writes::add(self, req)
+    }
+
+    /// UpdateNote {resolved}, then the note as core has it, here (note_writes.rs).
+    fn resolve_note(&mut self, note: &str, resolved: bool) -> Option<pb::Note> {
+        note_writes::resolve(self, note, resolved)
     }
 }
 

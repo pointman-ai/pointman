@@ -72,7 +72,7 @@ fn tls() -> Result<TlsConfig, Error> {
 /// Connections kept open to the board between calls (ureq's default is 3).
 pub(crate) const IDLE_PER_HOST: usize = 8;
 
-fn agent(inner: &Inner) -> Result<&ureq::Agent, Error> {
+pub(crate) fn agent(inner: &Inner) -> Result<&ureq::Agent, Error> {
     inner
         .agent
         .get_or_init(|| {
@@ -140,7 +140,7 @@ fn not_sent(e: &ureq::Error) -> bool {
 }
 
 /// /v1's `{"error": {"code", "message", …}}` (what else it says in `more`), else FastAPI's `detail`, else the text.
-fn status_error(status: u16, text: &str) -> Error {
+pub(crate) fn status_error(status: u16, text: &str) -> Error {
     let v: Value = serde_json::from_str(text).unwrap_or(Value::Null);
     let code = v["error"]["code"].as_str().unwrap_or("").to_string();
     let message = match (v["error"]["message"].as_str(), &v["detail"]) {
@@ -156,7 +156,7 @@ fn status_error(status: u16, text: &str) -> Error {
 }
 
 /// The caller's workspace: the one given, else the token's person's first (`GetMe`), kept.
-fn workspace(inner: &Inner) -> Result<String, Error> {
+pub(crate) fn workspace(inner: &Inner) -> Result<String, Error> {
     if let Some(ws) = inner.workspace.lock().unwrap().clone() {
         return Ok(ws);
     }
@@ -177,14 +177,19 @@ fn workspace(inner: &Inner) -> Result<String, Error> {
 
 /// One method's call: `req` in protobuf's standard JSON, checked against its message; the answer read as its response
 /// message, in the same JSON.
-pub(crate) fn call(inner: &Inner, method: &str, mut req: Value) -> Result<Value, Error> {
+pub(crate) fn call(inner: &Inner, method: &str, req: Value) -> Result<Value, Error> {
+    call_for(inner, method, req, &crate::guard::For::Nothing)
+}
+
+/// [`call`], with what the write is for when its request doesn't say (guard.rs's `For`).
+pub(crate) fn call_for(inner: &Inner, method: &str, mut req: Value, what: &crate::guard::For) -> Result<Value, Error> {
     let d = door_of(method)?;
     let bad = |e: anyhow::Error| Error::Request(format!("{method}: {e:#}"));
     if !req.is_object() {
         return Err(Error::Request(format!("{method}: a request is an object, not {req}")));
     }
     // before anything is asked of core, even the workspace: a write it may not send never leaves (guard.rs)
-    crate::guard::check(&inner.effective_writes(), &d.method, &req, &inner.token, &|m, r| call(inner, m, r))?;
+    crate::guard::check_for(&inner.effective_writes(), &d.method, &req, &inner.token, &|m, r| call(inner, m, r), what)?;
     if in_workspace(d).map_err(bad)? && req.get("workspace").is_none() {
         req["workspace"] = json!({"id": workspace(inner)?});
     }

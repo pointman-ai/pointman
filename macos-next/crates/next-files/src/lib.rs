@@ -36,6 +36,8 @@ pub mod native;
 pub mod share;
 pub mod thumbs;
 pub mod zoom;
+// dd-files
+pub mod asset_link;
 
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -304,6 +306,8 @@ pub struct FilesView {
     board_seen: u64,
     /// a file asked for that the board hadn't got yet (a live board reads it behind): it, its version, since when
     opening: Option<(String, Option<String>, Instant)>,
+    /// a link's moment in the open video, gone to once its player's there (asset_link.rs)
+    seek_wanted: Option<asset_link::Seek>,
 }
 
 /// Where Save As… saves a file, given its name: a test's answer to the save panel (None: cancelled).
@@ -442,6 +446,7 @@ pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView>
             saving: None,
             board_seen: 0,
             opening: None,
+            seek_wanted: None,
         };
         // a playing video's time, for the stamp: drawn again when it moves
         cx.spawn(async move |this, cx| {
@@ -456,6 +461,7 @@ pub fn view(board: SharedBoard, thread: &str, cx: &mut App) -> Entity<FilesView>
                     v.age_status(Instant::now(), cx);
                     v.follow_board(cx);
                     v.finish_save(cx);
+                    v.seek_when_shown(cx);
                 });
                 if ok.is_err() {
                     break;

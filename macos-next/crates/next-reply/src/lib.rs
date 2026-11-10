@@ -21,6 +21,8 @@ pub mod looks;
 pub mod mention;
 pub mod named;
 pub mod vim;
+// dd-files
+pub mod upload_chip;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -118,6 +120,8 @@ struct Quote {
 pub struct Pending {
     pub id: u64,
     pub file: Attachment,
+    /// its upload, started as it was attached (`Board::start_upload`); None where the board takes files at send
+    pub ticket: Option<u64>,
 }
 
 /// The reply went (the post as the board has it).
@@ -148,6 +152,10 @@ pub struct ReplyBox {
     answer: Option<Answer>,
     /// dd-tasks: what it's called in place of "Reply to …" (a task card's "Comment on VEL-40"; named.rs)
     called: Option<String>,
+    /// files going up: the chips are drawn again on a timer while any is (VEL-84)
+    watching: bool,
+    /// Return pressed while this place's files went up: it sends by itself once they're up
+    send_when_up: Option<String>,
     _subs: Vec<Subscription>,
 }
 
@@ -309,6 +317,8 @@ impl ReplyBox {
             error: None,
             answer: None,
             called: None,
+            watching: false,
+            send_when_up: None,
             _subs: subs,
         }
     }
@@ -540,6 +550,17 @@ impl ReplyBox {
             return;
         }
         let place = self.target.place();
+        self.send_when_up = None;
+        let tickets = self.tickets();
+        if let Some(wait) = self.upload_wait(&tickets) {
+            // still going up: it sends by itself once they're up (the words and files stay till then)
+            if wait.1 {
+                self.send_when_up = Some(place);
+            }
+            self.error = Some(wait.0);
+            cx.notify();
+            return;
+        }
         let out = Outgoing {
             text: self.text(cx).trim().to_string(),
             reply_to: self.target.reply_to.clone(),
@@ -547,7 +568,7 @@ impl ReplyBox {
             files: self.files().iter().map(|p| p.file.clone()).collect(),
         };
         // an error keeps everything: the words, the files, the quote
-        let sent = self.board.borrow_mut().send(&self.target.thread, out);
+        let sent = self.board.borrow_mut().send_uploaded(&self.target.thread, out, &tickets);
         let post = match sent {
             Ok(post) => post,
             Err(e) => {
@@ -607,13 +628,23 @@ impl ReplyBox {
         if let (Source::Bytes(b), Some(format)) = (&file.source, gpui::ImageFormat::from_mime_type(&file.mime)) {
             self.previews.insert(id, std::sync::Arc::new(gpui::Image::from_bytes(format, b.to_vec())));
         }
-        self.files.entry(self.target.place()).or_default().push(Pending { id, file });
+        // it starts going up now, as the Mac's does (VEL-84)
+        let ticket = if self.target.thread.is_empty() { None } else { self.board.borrow_mut().start_upload(&self.target.thread, &file) };
+        self.files.entry(self.target.place()).or_default().push(Pending { id, file, ticket });
+        if ticket.is_some() {
+            self.watch_uploads(cx);
+        }
         cx.notify();
     }
 
     pub fn remove_file(&mut self, id: u64, cx: &mut Context<Self>) {
         self.previews.remove(&id);
         if let Some(list) = self.files.get_mut(&self.target.place()) {
+            for p in list.iter().filter(|p| p.id == id) {
+                if let Some(t) = p.ticket {
+                    self.board.borrow_mut().cancel_upload(t);
+                }
+            }
             list.retain(|p| p.id != id);
         }
         self.error = None;
@@ -850,8 +881,10 @@ impl ReplyBox {
             return None;
         }
         let p = palette(cx);
+        let board = self.board.clone();
         let chips = files.into_iter().enumerate().map(|(ix, f)| {
             let id = f.id;
+            let up = f.ticket.and_then(|t| board.borrow().upload_state(t));
             let picture: Option<gpui::ImageSource> = match &f.file.source {
                 Source::Path(path) if f.file.mime.starts_with("image/") => Some(path.clone().into()),
                 _ => self.previews.get(&id).cloned().map(Into::into),
@@ -873,7 +906,7 @@ impl ReplyBox {
                 .pt(pt(9.))
                 .pr(pt(9.))
                 .child(track(&self.rects, A_CHIP0 + ix as u64))
-                .child(tile)
+                .child(div().relative().child(tile).children(upload_chip::overlay(up.as_ref())))
                 .child(
                     div()
                         .id(("reply-chip-remove", ix))
@@ -1164,7 +1197,8 @@ impl Screen for ReplyBox {
                 bounds(&mut c, clear);
                 add(clear, c, &mut Vec::new());
                 let mut n = Node::new(Role::ListItem);
-                n.set_label(format!("{}, {}", f.file.name, size_text(f.file.bytes)));
+                let up = f.ticket.and_then(|t| self.board.borrow().upload_state(t));
+                n.set_label(upload_chip::label(&f.file.name, &size_text(f.file.bytes), up.as_ref()));
                 n.set_children(vec![NodeId(clear)]);
                 bounds(&mut n, id);
                 add(id, n, &mut chips);
@@ -1820,5 +1854,104 @@ mod tests {
         let click = accesskit::ActionRequest { action: A11yAction::Click, target_node: NodeId(A_SEND), data: None, ..req };
         w.update(cx, |r, _, cx| assert!(r.act(&click, cx))).unwrap();
         assert_eq!(text(&w, cx), "");
+    }
+
+    // dd-files: a chip's file goes up as it's attached (VEL-84; the fixture stages its state by the file's name)
+
+    fn attach(view: &Entity<ReplyBox>, cx: &mut VisualTestContext, names: &[&str]) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("next-reply-uploads-{}-{}", std::process::id(), names[0]));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths: Vec<std::path::PathBuf> = names.iter().map(|n| dir.join(n)).collect();
+        for p in &paths {
+            std::fs::write(p, [1u8, 2, 3]).unwrap();
+        }
+        view.update(cx, |r, cx| r.attach_paths(&paths, cx));
+        cx.update(|window, cx| window.draw(cx).clear());
+        dir
+    }
+
+    fn chip_label(view: &Entity<ReplyBox>, cx: &mut VisualTestContext, ix: u64) -> Option<String> {
+        let f = cx.read_entity(view, |r, cx| r.fragment(cx));
+        node(&f, A_CHIP0 + ix).and_then(|n| n.label().map(str::to_string))
+    }
+
+    #[gpui::test]
+    fn a_chip_shows_its_file_going_up_and_return_sends_once_its_up(cx: &mut TestAppContext) {
+        let (view, board, cx) = keyed(cx);
+        opened(&view, cx, Target::thread("thr_30001"));
+        cx.simulate_input("the render");
+        let dir = attach(&view, cx, &["render-uploading-42.png"]);
+        assert!(cx.read_entity(&view, |r, _| r.files()[0].ticket.is_some()), "it started going up as it was attached");
+        assert_eq!(chip_label(&view, cx, 0).as_deref(), Some("render-uploading-42.png, 3 B, 42 percent uploaded"));
+        let before = board.borrow().posts("thr_30001").len();
+        cx.simulate_keystrokes("enter");
+        assert_eq!(board.borrow().posts("thr_30001").len(), before, "not while it's going up");
+        assert_eq!(cx.read_entity(&view, |r, _| r.error().map(str::to_string)), Some("Sending once render-uploading-42.png is up".into()));
+        assert_eq!(cx.read_entity(&view, |r, cx| r.text(cx)), "the render", "the words stay till it goes");
+        // a tick while it's going does nothing more; once it's up, the next one sends it
+        assert!(view.update(cx, |r, cx| r.uploads_moved(cx)));
+        assert_eq!(board.borrow().posts("thr_30001").len(), before);
+        board.borrow_mut().finish_uploads();
+        assert!(!view.update(cx, |r, cx| r.uploads_moved(cx)), "nothing's going any more");
+        let posts = board.borrow().posts("thr_30001");
+        assert_eq!(posts.len(), before + 1, "it sent itself");
+        assert_eq!(post_text(posts.last().unwrap()), "the render\n\u{1F4CE} render-uploading-42.png");
+        assert_eq!(cx.read_entity(&view, |r, _| (r.files().len(), r.error().map(str::to_string))), (0, None));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[gpui::test]
+    fn a_file_that_didnt_go_up_says_so_and_keeps_the_reply(cx: &mut TestAppContext) {
+        let (view, board, cx) = keyed(cx);
+        opened(&view, cx, Target::thread("thr_30001"));
+        let dir = attach(&view, cx, &["notes-failed.pdf", "shot.png"]);
+        assert_eq!(chip_label(&view, cx, 0).as_deref(), Some("notes-failed.pdf, 3 B, didn't upload: core: 413 files are at most 5 GB here"));
+        assert_eq!(chip_label(&view, cx, 1).as_deref(), Some("shot.png, 3 B"), "one that's up reads as before");
+        let before = board.borrow().posts("thr_30001").len();
+        cx.simulate_keystrokes("enter");
+        assert_eq!(board.borrow().posts("thr_30001").len(), before);
+        assert_eq!(
+            cx.read_entity(&view, |r, _| r.error().map(str::to_string)),
+            Some("notes-failed.pdf didn't upload: core: 413 files are at most 5 GB here".into())
+        );
+        assert_eq!(cx.read_entity(&view, |r, _| r.files().len()), 2);
+        // without it, the reply goes
+        let id = cx.read_entity(&view, |r, _| r.files()[0].id);
+        view.update(cx, |r, cx| r.remove_file(id, cx));
+        cx.simulate_keystrokes("enter");
+        assert_eq!(board.borrow().posts("thr_30001").len(), before + 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[gpui::test]
+    fn a_removed_chip_stops_its_upload(cx: &mut TestAppContext) {
+        let (view, board, cx) = keyed(cx);
+        opened(&view, cx, Target::thread("thr_30001"));
+        let dir = attach(&view, cx, &["clip-preparing.mov"]);
+        assert_eq!(chip_label(&view, cx, 0).as_deref(), Some("clip-preparing.mov, 3 B, getting ready to upload"));
+        let (id, ticket) = cx.read_entity(&view, |r, _| (r.files()[0].id, r.files()[0].ticket.unwrap()));
+        view.update(cx, |r, cx| r.remove_file(id, cx));
+        assert_eq!(board.borrow().cancelled_uploads(), [ticket]);
+        assert_eq!(board.borrow().upload_state(ticket), None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[gpui::test]
+    fn a_reply_waiting_for_its_files_stays_put_when_you_go_elsewhere(cx: &mut TestAppContext) {
+        let (view, board, cx) = keyed(cx);
+        opened(&view, cx, Target::thread("thr_30001"));
+        cx.simulate_input("later");
+        let dir = attach(&view, cx, &["cut-uploading-10.mov"]);
+        cx.simulate_keystrokes("enter");
+        opened(&view, cx, Target::thread("thr_30004"));
+        board.borrow_mut().finish_uploads();
+        view.update(cx, |r, cx| r.uploads_moved(cx));
+        let before = board.borrow().posts("thr_30001").len();
+        assert!(post_text(board.borrow().posts("thr_30001").last().unwrap()) != "later\n\u{1F4CE} cut-uploading-10.mov", "not sent from elsewhere");
+        opened(&view, cx, Target::thread("thr_30001"));
+        assert_eq!(cx.read_entity(&view, |r, cx| (r.text(cx), r.files().len())), ("later".to_string(), 1), "its words and file wait there");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(board.borrow().posts("thr_30001").len(), before + 1);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
