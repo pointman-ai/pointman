@@ -238,7 +238,13 @@ fn cards(l: &pb::List, d: &Draw, key: &SharedString, lit: bool) -> AnyElement {
                 lit_runs.push((sp.range.start + off..sp.range.end + off, HighlightStyle { color: Some(p.alert.into()), ..Default::default() }));
             }
         }
-        let said = div().line_clamp(2).typed(TypeStyle::Subheadline, p).text_color(p.dim).child(StyledText::new(words).with_highlights(lit_runs));
+        // two lines at most, the second ending in "…" when there's more (gpui's clamp alone clips it mid-letter)
+        let said = div()
+            .line_clamp(2)
+            .text_ellipsis()
+            .typed(TypeStyle::Subheadline, p)
+            .text_color(p.dim)
+            .child(StyledText::new(words).with_highlights(lit_runs));
         let note = it.note.clone().map(|n| div().truncate().typed(TypeStyle::Caption, p).text_color(p.dim).child(n));
         let (fill, edge) = if lit { status_card(p.alert, false, true, p) } else { (p.surface, p.surface) };
         let link = it.link.clone();
@@ -509,5 +515,42 @@ mod tests {
         let long = format!("✅ {}", "a".repeat(100));
         assert_eq!(headline(&long).chars().count(), 80);
         assert!(headline(&long).ends_with('…'));
+    }
+
+    /// A card's "what they said" (`line_clamp(2).text_ellipsis()`) as drawn at a card's width, a line each
+    fn said_lines(cx: &mut gpui::TestAppContext, words: &'static str, width: f32) -> (Vec<String>, Vec<f32>) {
+        use gpui::{AvailableSpace, ParentElement, Styled, StyledText, div, point, px, size};
+        let cx = cx.add_empty_window();
+        let said = StyledText::new(words);
+        let layout = said.layout().clone();
+        cx.draw(point(px(0.), px(0.)), size(AvailableSpace::Definite(px(width)), AvailableSpace::MinContent), |_, _| {
+            div().w(px(width)).line_clamp(2).text_ellipsis().child(said)
+        });
+        let lines: Vec<String> = layout.wrapped_text().lines().map(str::to_string).collect();
+        let widths = cx.update(|window, _| {
+            let style = window.text_style();
+            let size = style.font_size.to_pixels(window.rem_size());
+            lines.iter().map(|l| f32::from(window.text_system().layout_line(l.trim_end(), size, &[style.to_run(l.trim_end().len())], None).width)).collect()
+        });
+        (lines, widths)
+    }
+
+    /// Waiting on you's cards: what they said wraps inside the card, and its second line ends in "…" when there's
+    /// more, as Swift's lineLimit(2); gpui's line_clamp alone left the rest on that line, clipped mid-letter
+    #[gpui::test]
+    fn a_cards_second_line_ends_in_an_ellipsis_inside_the_card(cx: &mut gpui::TestAppContext) {
+        let words = "velocity  @vel23-gpui you've just been spawned by @velocity to take one part of the work: Claude Code on jamess-macbook-air, working in ~/Documents/message-board.";
+        let (lines, widths) = said_lines(cx, words, 240.);
+        assert_eq!(lines.len(), 2, "two lines: {lines:?}");
+        assert!(lines[1].ends_with('…'), "the second ends in an ellipsis: {lines:?}");
+        assert!(widths.iter().all(|w| *w <= 240.), "every line fits the card's 240 px: {widths:?} {lines:?}");
+        let shown = lines.concat();
+        assert!(words.starts_with(shown.trim_end_matches('…').trim_end()), "the start of what they said: {shown}");
+    }
+
+    #[gpui::test]
+    fn a_short_said_is_left_as_it_is(cx: &mut gpui::TestAppContext) {
+        let (lines, _) = said_lines(cx, "james-briggs  Thanks.", 240.);
+        assert_eq!(lines, vec!["james-briggs  Thanks.".to_string()]);
     }
 }
