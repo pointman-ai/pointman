@@ -163,7 +163,7 @@ mod tests {
     use std::rc::Rc;
 
     use gpui::{EntityInputHandler, TestAppContext, WindowHandle};
-    use next_board::{Board, FixtureBoard, SharedBoard, posts};
+    use next_board::{FixtureBoard, SharedBoard, posts};
 
     use super::*;
     use crate::drafts::Drafts;
