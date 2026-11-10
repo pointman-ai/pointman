@@ -96,8 +96,12 @@ pub fn open_at_launch(root: &mut Root, action: &str, window: &mut gpui::Window, 
         for step in ["go.inbox", "list.first"] {
             root.run(step, window, cx);
         }
-        let Ok(paths) = reply_files::staged() else { return false };
-        root.reply.update(cx, |r, cx| r.attach_paths(&paths, cx));
+        let (Some(thread), Ok(paths)) = (root.current_thread(), reply_files::staged()) else { return false };
+        // the box on that thread now (it follows the thread on the next frame by itself), so the files are its
+        root.reply.update(cx, |r, cx| {
+            r.open_quiet(next_reply::Target::thread(&thread), cx);
+            r.attach_paths(&paths, cx);
+        });
         cx.notify();
         return true;
     }

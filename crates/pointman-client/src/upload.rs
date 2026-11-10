@@ -34,7 +34,7 @@ pub trait Bytes: Sync {
     }
 }
 
-impl Bytes for [u8] {
+impl Bytes for &[u8] {
     fn len(&self) -> u64 {
         <[u8]>::len(self) as u64
     }
@@ -285,7 +285,7 @@ mod tests {
         let f = FileBytes::open(&path).unwrap();
         assert_eq!(f.len(), 10);
         assert_eq!(f.read(3..7).unwrap(), b"3456");
-        assert_eq!(Bytes::read(&b"abcdef"[..], 1..3).unwrap(), b"bc");
+        assert_eq!(Bytes::read(&&b"abcdef"[..], 1..3).unwrap(), b"bc");
         std::fs::remove_file(&path).unwrap();
     }
 }

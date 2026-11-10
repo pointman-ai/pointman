@@ -60,7 +60,7 @@ mod tests {
         let (root, cx) = cx.add_window_view(|window, cx| Root::new(next_board::fixture(), next_theme::settings::Settings::default(), window, cx));
         root.update(cx, |r, cx| r.open_link("pointman://asset/9001?v=9101", cx));
         cx.update(|window, cx| window.draw(cx).clear());
-        assert_eq!(root.read_with(cx, |r, _| r.place), Place::Files);
+        assert!(root.read_with(cx, |r, _| r.place == Place::Files), "Files is open");
         let files = root.read_with(cx, |r, _| r.files_view()).expect("Files was made");
         let (file, version) = files.read_with(cx, |f, _| (f.file().map(|f| f.id.clone()), f.shown_version().map(|v| v.id.clone())));
         assert_eq!((file.as_deref(), version.as_deref()), (Some("file_9001"), Some("ver_9101")), "its older version, as the link says");

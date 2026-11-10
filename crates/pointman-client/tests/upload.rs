@@ -59,7 +59,7 @@ const SHA: &str = "0000000000000000000000000000000000000000000000000000000000000
 
 fn up(c: &Client, bytes: &[u8], thread: &str) -> (Result<pointman_client::Uploaded, Error>, Vec<u64>) {
     let heard = Mutex::new(vec![]);
-    let got = c.upload(bytes, SHA, "image/png", thread, &|n| heard.lock().unwrap().push(n), &AtomicBool::new(false));
+    let got = c.upload(&bytes, SHA, "image/png", thread, &|n| heard.lock().unwrap().push(n), &AtomicBool::new(false));
     (got, heard.into_inner().unwrap())
 }
 
