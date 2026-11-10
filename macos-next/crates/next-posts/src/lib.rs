@@ -189,7 +189,11 @@ impl ThreadView {
             return None;
         }
         let start = self.list.logical_scroll_top().item_ix;
-        for ix in start..self.posts.len() {
+        // VEL-73: following the newest (as a thread opens), the list's top reads as its end, so its rows are looked
+        // for up from the newest; scrolled, down from the top
+        let up = start >= self.posts.len();
+        let rows: Box<dyn Iterator<Item = usize>> = if up { Box::new((0..self.posts.len()).rev()) } else { Box::new(start..self.posts.len()) };
+        for ix in rows {
             let b = self.list.bounds_for_item(ix)?;
             if b.contains(&pos) {
                 let time = self.item(ix).filter(|i| !i.show_header).map(|_| {
@@ -198,7 +202,8 @@ impl ThreadView {
                 });
                 return Some(hover::HoverRow { ix, bounds: b, time, post: self.posts[ix].id.clone() });
             }
-            if b.top() > pos.y {
+            // past the pointer: a row below it going down, above it going up
+            if if up { b.bottom() <= pos.y } else { b.top() > pos.y } {
                 break;
             }
         }
@@ -1040,6 +1045,43 @@ mod tests {
         frame(cx, 500, 0, "the middle drawn again", &|cx| cx.update(|window, cx| window.draw(cx).clear()));
         frame(cx, 0, 8, "a jump to the oldest", &|cx| view.update(cx, |v, cx| v.land(0, cx)));
         frame(cx, 0, 0, "the oldest drawn again", &|cx| cx.update(|window, cx| window.draw(cx).clear()));
+    }
+
+    /// VEL-73: a thread at its newest, as every thread opens, hovers the post under the pointer before any scroll: a
+    /// thread of one post that can't scroll (James's scratch thread) and the last posts of a long one. Following its end,
+    /// the list keeps no top of its own (its top reads as its end), and the rows were looked for from there, so none was
+    /// found until a scroll gave the list a top; hover, and the quick reactions with it, came only after a scroll.
+    #[gpui::test]
+    fn at_the_newest_the_post_under_the_pointer_is_hovered_without_a_scroll(cx: &mut TestAppContext) {
+        cx.update(|cx| next_theme::install(cx, "day"));
+        for n in [1usize, 300] {
+            let board = next_board::bench_fixture(n);
+            let (view, vcx) = cx.add_window_view(|_, cx| ThreadView::new(board, "thr_28818", cx));
+            vcx.simulate_resize(gpui::size(px(900.), px(800.)));
+            vcx.update(|window, cx| window.draw(cx).clear());
+            view.read_with(vcx, |v, _| {
+                assert_eq!(v.posts().len(), n);
+                assert!(v.list.logical_scroll_top().item_ix >= v.list.item_count(), "{n} posts: following the newest");
+            });
+            // the newest post, and (in the long thread) two above it, at the middle of where each was drawn
+            for ix in [n - 1, n.saturating_sub(3)] {
+                let drawn = view.read_with(vcx, |v, _| v.ctx.rects.borrow().get(&post::base_of(ix)).copied());
+                let drawn = drawn.unwrap_or_else(|| panic!("{n} posts: post {ix} is drawn"));
+                let (row, id) = view.read_with(vcx, |v, _| (v.hover_row(drawn.center()), v.posts()[ix].id.clone()));
+                let row = row.unwrap_or_else(|| panic!("{n} posts: post {ix} hovered at {:?}", drawn.center()));
+                assert_eq!((row.ix, row.post.as_str()), (ix, id.as_str()), "{n} posts: the post under the pointer");
+                // the highlight and its quick reactions sit on the post's row: all of it (with its day line over it, when
+                // it's a day's first), ending where it ends
+                let b = row.bounds;
+                assert!(
+                    b.top() <= drawn.top() && (b.bottom(), b.left(), b.right()) == (drawn.bottom(), drawn.left(), drawn.right()),
+                    "{n} posts: post {ix}'s hover {b:?} is on it, drawn at {drawn:?}"
+                );
+            }
+            // off the posts: none
+            let row = view.read_with(vcx, |v, _| v.hover_row(gpui::point(px(-5.), px(-5.))));
+            assert_eq!(row, None, "{n} posts: off the list");
+        }
     }
 
     /// VEL-64: scrolled up in a thread, the board changing (anything: a live board reloads the thread on every event)
